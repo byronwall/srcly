@@ -151,6 +151,16 @@
         "INT-022",
         "INT-004"
       ]
+    },
+    {
+      "id": "SRC-009",
+      "type": "repository-fact",
+      "location": "server/app/services/compare/git_refs.py, server/app/services/changelens/window.py",
+      "anchor": "PR_REF 'pr:<n>' / '#<n>'; AUTO base follows open PR; WINDOW_SPANS 24h, 7d",
+      "authority": "repository fact",
+      "supports": [
+        "INT-023"
+      ]
     }
   ],
   "intent": {
@@ -425,6 +435,18 @@
         "sources": [
           "SRC-008"
         ]
+      },
+      {
+        "id": "INT-023",
+        "type": "current repository reality",
+        "statement": "Compare resolves a GitHub PR as pr:<n> (head vs merge-base), auto base follows the open PR, and Change Lens has 24h and 7d windows. The PR view and date windows build on these.",
+        "commitment": "derived",
+        "importance": "supporting",
+        "status": "active",
+        "time_horizon": "proof",
+        "sources": [
+          "SRC-009"
+        ]
       }
     ],
     "themes": [
@@ -472,7 +494,8 @@
         "id": "HQ-004",
         "question": "Where does a PR come from: a GitHub PR number, or any branch against its base?",
         "reason": "Sets the input seam and whether coworker PRs need GitHub access.",
-        "status": "open"
+        "status": "resolved",
+        "answer": "Answered by the repository: Compare already reads pr:<n> and branches against their base (INT-023)."
       },
       {
         "id": "HQ-005",
@@ -484,6 +507,12 @@
         "id": "HQ-006",
         "question": "Who writes and maintains the capability map: an agent on request, the agent in each code PR, or Byron?",
         "reason": "Decides whether the map stays current or turns into a chore.",
+        "status": "open"
+      },
+      {
+        "id": "HQ-007",
+        "question": "First slice: a PR view of code and tests only (no map file), or one that also shows changed capabilities (needs a first map file)?",
+        "reason": "Decides the order of W2.1 and whether the Capability Atlas map comes first.",
         "status": "open"
       }
     ]

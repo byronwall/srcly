@@ -66,13 +66,14 @@ Before Byron asks an agent to review a PR, or while the agent reviews it, he ope
 ## Current reality that matters
 
 - Srcly already has the treemap, the Changes view for Git hunks in a time window, Commits and Churn fills, an import graph and Data Flow. Git history covers every change; session logs cover only some.
+- Compare already reads a GitHub PR as `pr:<n>` (its head against its merge-base), and its `auto` base follows a branch's open PR. Change Lens already has `24h` and `7d` windows. The PR view and the date window start from these.
 - The Agent footprint package says that a Git change alone never gets an agent mark. That stays true for the claim "an agent did this", but the PR view shows all changes from Git, and the agent mark becomes an extra detail.
 - The Capability Atlas pilot found the right code and test for 11 of 12 tasks, against 7 of 12 for CODE_MAP. Its author wrote the answer key. The Test Atlas pilot tagged 29 checks and has no speed result.
 - Commits in the last 30 days: plan-viewer 222, srcly 175, diagram-studio 156, explorEDA 145.
 
 ## What still needs your input
 
-1. Where does a PR come from: a GitHub PR number, or any branch compared to its base?
+1. Which first slice: a PR view of code and tests only, which needs no map file, or one that also shows changed capabilities, which needs a first map file?
 2. How should the view relate a file to the PR description: show both side by side, or have Srcly or an agent mark files the description does not explain?
 3. Who writes and maintains the capability map: an agent on request, the agent in every PR that changes code, or Byron?
 
