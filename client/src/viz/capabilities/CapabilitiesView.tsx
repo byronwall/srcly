@@ -1,6 +1,6 @@
 import { For, Show, createEffect, createMemo, createSignal, on, onCleanup, onMount, type JSX } from "solid-js";
 import { Portal } from "solid-js/web";
-import { FlaskConical, PanelRight, Search, X } from "lucide-solid";
+import { PanelRight, Search, X, ZoomIn, ZoomOut } from "lucide-solid";
 import { ViewTools } from "../viewToolbar";
 import { setCapTrail } from "./trail";
 import FileList, { TestOutline, type FileItem } from "./FileList";
@@ -109,7 +109,7 @@ export default function CapabilitiesView(props: {
         if (query()) setQuery("");
         else if (weakOnly()) setWeakOnly(null);
         else if (selected()) select(null);
-        else if (zoom()) setZoom(null);
+        else if (focus()) setZoom(byId().get(focus()!)!.parent);
         else return;
         if (typing) (e.target as HTMLElement).blur();
       }
@@ -130,9 +130,10 @@ export default function CapabilitiesView(props: {
   });
 
   const byId = createMemo(() => new Map((props.map?.nodes ?? []).map((n) => [n.id, n])));
+  /** The zoomed node: an area shows its capabilities, a capability its files. */
   const focus = () => {
     const z = zoom();
-    return z && byId().get(z)?.children.length ? z : null;
+    return z && byId().has(z) ? z : null;
   };
   const boxes = createMemo(() => {
     const m = props.map;
@@ -290,8 +291,16 @@ export default function CapabilitiesView(props: {
                 {(g) => {
                   const n = () => byId().get(g.id);
                   const unclaimed = g.id === UNCLAIMED;
-                  const canZoom = () => !unclaimed && (n()?.children.length ?? 0) > 0 && g.id !== focus();
-                  const weak = () => (unclaimed ? 0 : weakUnder(g.id));
+                  const leaf = () => !unclaimed && (n()?.children.length ?? 0) === 0;
+                  const here = () => g.id === focus();
+                  // A leaf's own tiles carry its test color, so only an area counts its weak capabilities.
+                  const weak = () => (unclaimed || leaf() ? 0 : weakUnder(g.id));
+                  const head = () => {
+                    if (unclaimed) return select(UNCLAIMED);
+                    if (here()) return setZoom(n()?.parent ?? null);
+                    setZoom(g.id);
+                    if (leaf()) select(g.id);
+                  };
                   return (
                     <div
                       class="cap-area"
@@ -302,20 +311,24 @@ export default function CapabilitiesView(props: {
                       <button
                         type="button"
                         class="cap-area-head"
-                        classList={{ "cap-area-hit": !unclaimed && !!query().trim() && lit(g.id) }}
-                        aria-label={unclaimed ? "Unclaimed code" : canZoom() ? `Zoom into ${n()?.title}` : n()?.title}
-                        onClick={() => (unclaimed ? select(UNCLAIMED) : canZoom() ? setZoom(g.id) : select(g.id))}
+                        classList={{ "cap-area-hit": !unclaimed && !!query().trim() && lit(g.id), "cap-area-zoom": !unclaimed }}
+                        aria-label={unclaimed ? "Unclaimed code" : here() ? `Zoom out of ${n()?.title}` : `Zoom into ${n()?.title}`}
+                        onClick={head}
                         onPointerEnter={(e) => !unclaimed && hoverIn(g.id, e.currentTarget)}
                         onPointerLeave={hoverOut}
                       >
                         <span class="truncate">{unclaimed ? "Unclaimed code" : n()?.title}</span>
                         <span class="cap-loc">{fmt(g.value)}</span>
-                        <Show when={weak() > 0 && g.w > 150}>
-                          <span class="cap-area-weak" title="">
-                            <FlaskConical size={10} aria-hidden="true" />
-                            {weak()}
-                          </span>
-                        </Show>
+                        <span class="cap-area-end">
+                          <Show when={weak() > 0 && g.w > 150}>
+                            <span class="cap-area-weak">{weak()} weak</span>
+                          </Show>
+                          <Show when={!unclaimed && g.w > 90}>
+                            <span class="cap-area-mag" classList={{ "cap-area-mag-here": here() }} aria-hidden="true">
+                              {here() ? <ZoomOut size={13} /> : <ZoomIn size={13} />}
+                            </span>
+                          </Show>
+                        </span>
                       </button>
                     </div>
                   );
@@ -326,8 +339,14 @@ export default function CapabilitiesView(props: {
                   const folder = folderOfUnclaimed(t.id);
                   const n = () => byId().get(t.id);
                   const level = (): TestLevel => (n() ? testLevel(n()!) : "group");
-                  const label = () => (folder ?? (t.own && t.group === t.id && n()!.children.length ? `${n()!.title} · own code` : n()?.title ?? ""));
+                  const file = t.file;
+                  const label = () =>
+                    file ? file.slice(file.lastIndexOf("/") + 1) : folder ?? (t.own && t.group === t.id && n()!.children.length ? `${n()!.title} · own code` : n()?.title ?? "");
+                  /** A file's own LOC (its tile is sized by the capability's share of it). */
+                  const loc = () => (file ? n()?.refs.find((r) => r.path === file)?.loc ?? t.value : t.value);
                   const fits = () => t.w > 46 && t.h > 18;
+                  // A word wider than the tile would break mid-word ("Comma nd"): one line with an ellipsis instead.
+                  const oneLine = () => !!file || Math.max(...label().split(/\s+/).map((w) => w.length)) * 6.6 > t.w - 12;
                   // Title lines that fit above the LOC line (14px each), so nothing is cut through.
                   const showLoc = () => t.h >= 38;
                   const lines = () => Math.max(1, Math.min(4, Math.floor((t.h - 8 - (showLoc() ? 14 : 0)) / 14.5)));
@@ -337,7 +356,8 @@ export default function CapabilitiesView(props: {
                       class="cap-tile"
                       classList={{
                         "cap-tile-unclaimed": !!folder || t.id === UNCLAIMED,
-                        "cap-selected": selected() === t.id && t.id !== UNCLAIMED,
+                        "cap-selected": !file && selected() === t.id && t.id !== UNCLAIMED,
+                        "cap-tile-file": !!file,
                         "cap-lit": !folder && filtering() && lit(t.id),
                         "cap-dim": filtering() && (!!folder || !lit(t.id)),
                       }}
@@ -350,24 +370,28 @@ export default function CapabilitiesView(props: {
                         "--cap-bg-hover": folder || t.id === UNCLAIMED ? "var(--plc-surface-hover)" : LEVEL_STYLE[level()].hover,
                         "--cap-mark": LEVEL_STYLE[level()].mark,
                       }}
-                      aria-label={`${label()}, ${fmt(t.value)} LOC`}
-                      data-capability={folder ? undefined : t.id}
+                      aria-label={file ? `Open ${file}, ${fmt(loc())} LOC` : `${label()}, ${fmt(t.value)} LOC`}
+                      data-capability={folder || file ? undefined : t.id}
+                      data-cap-file-tile={file}
                       data-cap-folder={folder ?? undefined}
                       data-test-level={folder ? undefined : level()}
-                      onClick={() => select(t.id)}
-                      onPointerEnter={(e) => !folder && t.id !== UNCLAIMED && hoverIn(t.id, e.currentTarget)}
+                      onClick={() => {
+                        select(t.id);
+                        if (file) props.onOpenAt(file);
+                      }}
+                      onPointerEnter={(e) => !folder && !file && t.id !== UNCLAIMED && hoverIn(t.id, e.currentTarget)}
                       onPointerLeave={hoverOut}
-                      onFocus={(e) => !folder && t.id !== UNCLAIMED && hoverIn(t.id, e.currentTarget, true)}
+                      onFocus={(e) => !folder && !file && t.id !== UNCLAIMED && hoverIn(t.id, e.currentTarget, true)}
                       onBlur={hoverOut}
                     >
                       <Show when={fits()}>
-                        <span class="cap-tile-title" classList={{ "cap-tile-folder": !!folder }} style={{ "-webkit-line-clamp": lines() }}>
+                        <span class="cap-tile-title" classList={{ "cap-tile-folder": !!folder, "cap-tile-one": oneLine() && !folder }} style={{ "-webkit-line-clamp": oneLine() && !folder ? 1 : lines() }}>
                           {folder ? <For each={label().split("/")}>{(seg, i) => <>{i() ? "/" : ""}<wbr />{seg}</>}</For> : label()}
                         </span>
                         <Show when={showLoc()}>
                           <span class="cap-loc">
-                            {fmt(t.value)}
-                            <Show when={isWeak(level()) && t.w > 90}>
+                            {fmt(loc())}
+                            <Show when={!file && isWeak(level()) && t.w > 90}>
                               <span class="cap-tile-flag" style={{ color: LEVEL_STYLE[level()].mark }}>
                                 {level() === "none" ? " · no test" : " · thin"}
                               </span>
@@ -379,6 +403,10 @@ export default function CapabilitiesView(props: {
                   );
                 }}
               </For>
+              {/* A selected leaf is a group of file tiles: ring the whole group, above its tiles. */}
+              <Show when={lay().groups.find((g) => g.id === selected() && !byId().get(g.id)?.children.length)}>
+                {(g) => <div class="cap-ring" style={{ left: `${g().x}px`, top: `${g().y}px`, width: `${g().w}px`, height: `${g().h}px` }} data-cap-ring={g().id} />}
+              </Show>
             </>
           )}
         </Show>
@@ -771,10 +799,19 @@ const CSS = `
 .cap-area-head { display: flex; align-items: baseline; gap: 6px; width: 100%; height: 22px; padding: 3px 7px 0; text-align: left; font-size: 12.5px; font-weight: 600; letter-spacing: -0.005em; color: var(--plc-on-surface); transition: color 140ms ease; }
 .cap-area-unclaimed .cap-area-head { color: var(--plc-on-muted); font-weight: 500; }
 .cap-area-hit { box-shadow: inset 0 -2px 0 var(--plc-accent); }
-.cap-area-weak { margin-left: auto; display: inline-flex; align-items: center; gap: 2px; font-size: 10.5px; font-weight: 500; color: var(--plc-warning); font-variant-numeric: tabular-nums; }
+.cap-area-end { margin-left: auto; display: inline-flex; align-items: center; gap: 6px; align-self: center; flex: none; }
+.cap-area-weak { font-size: 10.5px; font-weight: 500; color: var(--plc-warning); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.cap-area-mag { display: grid; place-items: center; color: var(--plc-on-subtle); opacity: 0; transition: opacity 140ms ease, color 140ms ease; }
+.cap-area-mag-here { opacity: 1; }
+.cap-area-zoom { cursor: zoom-in; }
+.cap-area-zoom:has(.cap-area-mag-here) { cursor: zoom-out; }
+.cap-area-zoom:hover .cap-area-mag, .cap-area-zoom:focus-visible .cap-area-mag { opacity: 1; color: var(--plc-accent); }
+.cap-ring { position: absolute; box-sizing: border-box; pointer-events: none; z-index: 3; border-radius: 3px; box-shadow: inset 0 0 0 2px var(--plc-accent); }
 .cap-loc { font-family: var(--plc-font-mono, ui-monospace, monospace); font-size: 10.5px; font-weight: 400; color: var(--plc-on-subtle); font-variant-numeric: tabular-nums; }
 .cap-tile { position: absolute; box-sizing: border-box; display: flex; flex-direction: column; justify-content: flex-start; gap: 1px; overflow: hidden; padding: 4px 6px; text-align: left; border-radius: 2px; background: var(--cap-bg); color: var(--plc-on-surface); transition: background-color 140ms ease, opacity 160ms ease, box-shadow 140ms ease; }
-.cap-tile-title { display: -webkit-box; -webkit-box-orient: vertical; overflow: hidden; font-size: 11.5px; line-height: 14.5px; overflow-wrap: break-word; hyphens: auto; flex: none; }
+.cap-tile-title { display: -webkit-box; -webkit-box-orient: vertical; overflow: hidden; font-size: 11.5px; line-height: 14.5px; overflow-wrap: normal; hyphens: manual; flex: none; }
+.cap-tile-one { display: block; white-space: nowrap; text-overflow: ellipsis; }
+.cap-tile-file .cap-tile-title { font-size: 11px; color: var(--plc-on-muted); }
 .cap-tile-folder { font-family: var(--plc-font-mono, ui-monospace, monospace); font-size: 10.5px; overflow-wrap: normal; hyphens: none; }
 .cap-tile-flag { font-family: inherit; white-space: nowrap; }
 .cap-tile-unclaimed { color: var(--plc-on-muted); }

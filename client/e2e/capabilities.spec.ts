@@ -144,9 +144,12 @@ test("one breadcrumb follows the selection, and Escape over the code preview kee
   // Zoomed into Notes, a pick from another area moves the map there, so the selected tile is on screen.
   await page.locator('[data-cap-area="notes"] .cap-area-head').click();
   await expect(crumbs).toHaveText(["Notes"]);
+  // A level down shows each capability's files, not its title again; a file tile opens the file.
+  await expect(page.locator('[data-cap-file-tile="src/editor.ts"]')).toBeVisible();
+  await expect(page.locator('[data-cap-area="note-editor"]')).toBeVisible();
   await page.locator("[data-cap-search] input").fill("Tick a task");
   await page.keyboard.press("Enter");
-  await expect(page.locator('[data-capability="task-tick"]')).toHaveClass(/cap-selected/);
+  await expect(page.locator('[data-cap-ring="task-tick"]')).toBeVisible();
   await expect(crumbs).toHaveText(["Tasks", "Tick a task"]);
   // Its test file says what it tests: the suite, its count, then the cases on a click.
   const outline = page.locator('[data-cap-detail="task-tick"] [data-cap-outline]');
