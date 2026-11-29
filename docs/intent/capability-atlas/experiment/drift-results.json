@@ -1,0 +1,87 @@
+[
+  {
+    "case": "Tracked entry point moves",
+    "changes": [
+      "M\tclient/src/changelens/ChangeLensView.tsx",
+      "R100\tclient/src/changelens/WindowBar.tsx\tclient/src/changelens/RangeBar.tsx"
+    ],
+    "alerts": [
+      {
+        "group": "change-review",
+        "kind": "source",
+        "path": "client/src/changelens/ChangeLensView.tsx",
+        "action": "recheck evidence",
+        "replacement": null
+      },
+      {
+        "group": "change-review",
+        "kind": "source",
+        "path": "client/src/changelens/WindowBar.tsx",
+        "action": "propose rebind",
+        "replacement": "client/src/changelens/RangeBar.tsx"
+      }
+    ],
+    "passed": true,
+    "limitation": null
+  },
+  {
+    "case": "Verification file removed",
+    "changes": [
+      "D\tserver/tests/test_changed_paths.py"
+    ],
+    "alerts": [
+      {
+        "group": "change-review",
+        "kind": "test",
+        "path": "server/tests/test_changed_paths.py",
+        "action": "verification missing",
+        "replacement": null
+      }
+    ],
+    "passed": true,
+    "limitation": null
+  },
+  {
+    "case": "Evidence-bearing operation changes",
+    "changes": [
+      "M\tengine/src/srcly/ops/route-path.ts"
+    ],
+    "alerts": [
+      {
+        "group": "trace-value",
+        "kind": "source",
+        "path": "engine/src/srcly/ops/route-path.ts",
+        "action": "recheck evidence",
+        "replacement": null
+      }
+    ],
+    "passed": true,
+    "limitation": null
+  },
+  {
+    "case": "Unrelated README copy",
+    "changes": [
+      "M\tREADME.md"
+    ],
+    "alerts": [],
+    "passed": true,
+    "limitation": null
+  },
+  {
+    "case": "Blank line inside a watched source file",
+    "changes": [
+      "M\tengine/src/srcly/ops/route-path.ts"
+    ],
+    "alerts": [
+      {
+        "group": "trace-value",
+        "kind": "source",
+        "path": "engine/src/srcly/ops/route-path.ts",
+        "action": "recheck evidence",
+        "replacement": null
+      }
+    ],
+    "passed": true,
+    "limitation": "Expected false positive of file-level detection"
+  }
+]
