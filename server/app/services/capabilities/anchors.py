@@ -21,10 +21,7 @@ from typing import Dict, Iterable, List
 
 from app.services.deps.typescript_deps import TS_EXTENSIONS
 
-_TITLE_RE = re.compile(
-    r"""(?<![\w$.])(?:describe|it|test|suite|context)(?:\.\w+)*\s*\(\s*"""
-    r"""(?:'((?:\\.|[^'\\\n])*)'|"((?:\\.|[^"\\\n])*)"|`((?:\\.|[^`\\$])*)`)"""
-)
+_TEST_CALLS = {"describe", "it", "test", "suite", "context"}
 _UNESCAPE_RE = re.compile(r"\\(.)")
 
 
@@ -74,12 +71,58 @@ def declarations(root: Path, rels: Iterable[str]) -> Dict[str, Dict[str, List[An
     return out
 
 
-def test_titles(text: str) -> Dict[str, List[Anchor]]:
-    """``{title: [Anchor]}`` for every static test suite or case title in a TS/JS test file."""
+def test_titles(text: str, rel: str = "x.ts") -> Dict[str, List[Anchor]]:
+    """``{title: [Anchor]}`` for every static test suite or case title in a TS/JS test file.
+
+    Parsed with tree-sitter, so a commented-out test or a title inside a string never counts. The
+    callee is ``describe``/``it``/``test``/``suite``/``context``, a member chain on one of them
+    (``test.describe``, ``it.only``), or a parameterized factory (``test.each(rows)("title")``).
+    The first argument must be a plain string or a template literal with no ``${...}``.
+    """
+    from tree_sitter import Parser
+
+    from app.services.typescript.typescript_analysis import TSX_LANGUAGE, TYPESCRIPT_LANGUAGE
+
+    lang = TSX_LANGUAGE if rel.endswith((".tsx", ".jsx")) else TYPESCRIPT_LANGUAGE
+    tree = Parser(lang).parse(text.encode("utf-8"))
     out: Dict[str, List[Anchor]] = {}
-    for m in _TITLE_RE.finditer(text):
-        raw = next((g for g in m.groups() if g is not None), "")
-        title = _UNESCAPE_RE.sub(r"\1", raw)
-        line = text.count("\n", 0, m.start()) + 1
-        out.setdefault(title, []).append(Anchor("test", title, line, line, "title"))
+    stack = [tree.root_node]
+    while stack:
+        node = stack.pop()
+        stack.extend(node.children)
+        if node.type != "call_expression" or not _is_test_callee(node.child_by_field_name("function")):
+            continue
+        args = node.child_by_field_name("arguments")
+        first = args.named_children[0] if args is not None and args.named_children else None
+        title = _static_string(first)
+        if title is not None:
+            line = node.start_point[0] + 1
+            out.setdefault(title, []).append(Anchor("test", title, line, node.end_point[0] + 1, "title"))
     return out
+
+
+def _is_test_callee(fn) -> bool:
+    if fn is None:
+        return False
+    if fn.type == "identifier":
+        return fn.text.decode() in _TEST_CALLS
+    if fn.type == "member_expression":
+        return _is_test_callee(fn.child_by_field_name("object"))
+    if fn.type == "call_expression":
+        # test.each(rows)("title"): the factory must be an `.each` on a test call.
+        inner = fn.child_by_field_name("function")
+        return (
+            inner is not None
+            and inner.type == "member_expression"
+            and (inner.child_by_field_name("property") or inner).text.decode() == "each"
+            and _is_test_callee(inner.child_by_field_name("object"))
+        )
+    return False
+
+
+def _static_string(node) -> str | None:
+    if node is None or node.type not in ("string", "template_string"):
+        return None
+    if any(c.type == "template_substitution" for c in node.named_children):
+        return None
+    return _UNESCAPE_RE.sub(r"\1", node.text.decode("utf-8")[1:-1])

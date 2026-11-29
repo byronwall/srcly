@@ -29,6 +29,7 @@ from __future__ import annotations
 
 import fnmatch
 import json
+import os
 import subprocess
 import tempfile
 from dataclasses import dataclass
@@ -50,6 +51,7 @@ from app.services.capabilities.model import (
 )
 
 DEFAULT_BASE = "origin/main"
+TEST_CLASSES = ("test", "fixture")
 
 
 def _git(root: Path, *args: str, check: bool = True) -> str:
@@ -69,7 +71,24 @@ class Tree:
 
 def _head_tree(root: Path) -> Tree:
     out = _git(root, "ls-files", "-z", "--cached", "--others", "--exclude-standard")
-    files = {p for p in out.split("\0") if p and (root / p).is_file()}
+    listing: Dict[Path, Set[str]] = {}
+
+    def spelled(rel: str) -> bool:
+        # The index can keep an old spelling after a case-only rename; on a case-insensitive disk
+        # it would still open. Accept a path only when each part matches its directory entry.
+        d = root
+        for part in rel.split("/"):
+            if d not in listing:
+                try:
+                    listing[d] = set(os.listdir(d))
+                except OSError:
+                    listing[d] = set()
+            if part not in listing[d]:
+                return False
+            d = d / part
+        return True
+
+    files = {p for p in out.split("\0") if p and (root / p).is_file() and spelled(p)}
 
     def read(rel: str) -> Optional[str]:
         try:
@@ -157,7 +176,7 @@ class _Anchors:
         found = list(self.decls.get(rel, {}).get(name, []))
         if tests and not rel.endswith(".py"):
             if rel not in self.titles:
-                self.titles[rel] = anchors.test_titles(self.tree.read(rel) or "")
+                self.titles[rel] = anchors.test_titles(self.tree.read(rel) or "", rel)
             found += self.titles[rel].get(name, [])
         return found
 
@@ -210,6 +229,9 @@ def _resolve_ref(ref: Ref, head: Tree, idx: _Anchors) -> Dict[str, Any]:
                 }
             )
     out["resolves"] = out["exists"] and all(a["resolved"] for a in out.get("only", []))
+    # A tests link counts only when it is a test or fixture file; a README is not proof.
+    if ref.role == "tests" and out.get("class") not in TEST_CLASSES:
+        out["resolves"] = False
     return out
 
 
@@ -225,9 +247,13 @@ def check(root: Path, base: Optional[str] = DEFAULT_BASE, *, verbose: bool = Fal
     base_tree = _base_tree(root, base_info["sha"]) if base_info else None
     renames = _renames(root, base_info["sha"]) if base_info else {}
 
+    if base is not None and base_info is None:
+        diags_base = [Diagnostic("base-missing", "error", f"cannot compare with base: {base_note}", suggestion="fetch the base ref, pass --base <ref>, or --no-base to skip the base rules")]
+    else:
+        diags_base = []
     head_texts = _area_texts(head)
     base_texts = _area_texts(base_tree) if base_tree else {}
-    diags: List[Diagnostic] = []
+    diags: List[Diagnostic] = list(diags_base)
     for p in sorted(head.files):
         if p.startswith(AREA_DIR + "/") and p.count("/") == AREA_DIR.count("/") + 1 and not is_area_file(p):
             diags.append(Diagnostic("invalid-data", "warning", "not read: area files end in .yaml", file=p))
@@ -239,6 +265,7 @@ def check(root: Path, base: Optional[str] = DEFAULT_BASE, *, verbose: bool = Fal
         "area_files": sorted(head_texts),
     }
     if not head_texts:
+        diags = [d for d in diags if d.rule != "base-missing"]  # nothing to compare: an unenrolled repo passes
         if base_texts:
             diags.append(Diagnostic("map-removed", "error", f"base had {len(base_texts)} area files under {AREA_DIR}/ and head has none"))
         result.update(status="no-map", ok=not any(d.severity == "error" for d in diags), diagnostics=[d.to_json() for d in diags], nodes=[])
@@ -248,6 +275,8 @@ def check(root: Path, base: Optional[str] = DEFAULT_BASE, *, verbose: bool = Fal
     diags.extend(cmap.diagnostics)
     base_map = load(base_texts) if base_texts else None
     sizes = eligible_loc(root, verbose=verbose) if sizes is None else sizes
+    # One inventory for every rule: a file Git does not list (inside a submodule) is not eligible.
+    sizes = {p: v for p, v in sizes.items() if p in head.files}
 
     # Every path an `only:` must resolve in, on each side.
     head_rels = {r.path for n in cmap.nodes.values() for r in n.refs if r.only is not None}
@@ -291,8 +320,8 @@ def check(root: Path, base: Optional[str] = DEFAULT_BASE, *, verbose: bool = Fal
                 diags.append(
                     Diagnostic("not-code", "warning", f"{r.role}: {r.path} is {cls}, not eligible code; it adds no LOC", file=n.file, node=cid, path=r.path)
                 )
-            if r.role == "tests" and cls not in ("test", "fixture"):
-                diags.append(Diagnostic("not-a-test", "warning", f"tests: {r.path} is {cls}, not a test file", file=n.file, node=cid, path=r.path))
+            if r.role == "tests" and cls not in TEST_CLASSES:
+                diags.append(Diagnostic("not-a-test", "warning", f"tests: {r.path} is {cls}, not a test file; it does not count as a test", file=n.file, node=cid, path=r.path))
         for d in n.docs:
             if d not in head.files:
                 diags.append(
@@ -429,8 +458,8 @@ def _size(cmap: CapabilityMap, nodes_json: Dict[str, Dict[str, Any]], claimants:
     for cid, n in cmap.nodes.items():
         files = [p for p in n.code_paths() if p in sizes]
         nodes_json[cid]["loc"] = {
-            "direct": round(float(direct[cid]), 2),
-            "total": round(float(roll(cid)), 2),
+            "direct": float(direct[cid]),
+            "total": float(roll(cid)),
             "files": len(files),
             "shared_files": sum(len(claimants[p]) > 1 for p in files),
         }
@@ -439,7 +468,7 @@ def _size(cmap: CapabilityMap, nodes_json: Dict[str, Dict[str, Any]], claimants:
     claimed_files = sum(p in claimants for p in sizes)
     return {
         "eligible": eligible,
-        "claimed": round(float(claimed), 2),
+        "claimed": float(claimed),
         "unclaimed": unclaimed,
         "eligible_files": len(sizes),
         "claimed_files": claimed_files,

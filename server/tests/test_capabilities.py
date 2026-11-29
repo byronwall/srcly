@@ -201,6 +201,7 @@ def test_no_map_is_a_pass_and_removing_it_fails(repo):
         ("a:\n  title: A\n  promise: P\n  tests: []\n", "leave the field out"),
         ("a:\n  title: A\n  promise: P\n  entry:\n    - path: src/a.ts\n", "needs only"),
         ("Board:\n  title: A\n  promise: P\n", "lower-kebab-case"),
+        ("? [a, b]\n: {}\n", "a key must be plain text"),
         ("a:\n  title: yes\n  promise: P\n", "title must be non-empty text"),
     ],
 )
@@ -212,3 +213,56 @@ def test_invalid_data(text, fragment):
 def test_ids_are_unique_across_area_files():
     m = model.load({"docs/capabilities/a.yaml": "x:\n  title: X\n  promise: P\n", "docs/capabilities/b.yaml": "x:\n  title: Y\n  promise: Q\n"})
     assert [d.message for d in m.diagnostics] == ["duplicate ID 'x'; it is also in docs/capabilities/a.yaml"]
+
+
+def test_missing_base_fails_unless_skipped(repo):
+    _write(repo, {"src/agenda.ts": "export const agenda = 1;\n"})
+    r = check(repo, "origin/main")  # no such ref in the fixture
+    assert not r["ok"] and _rules(r, "error") == ["base-missing"]
+    assert check(repo, None)["ok"]  # --no-base skips the new-code rule on purpose
+
+
+def test_a_readme_is_not_a_test(repo):
+    _write(repo, {"README.md": "# Hi\n"})
+    area = repo / "docs/capabilities/collections.yaml"
+    area.write_text(area.read_text().replace("    - path: src/group.test.ts\n      only: [calendar]", "    - README.md"))
+    r = check(repo, "base")
+    assert "missing-test" in _rules(r, "error")
+    cal = next(n for n in r["nodes"] if n["id"] == "calendar")
+    assert cal["tests"] == {"linked": 1, "resolved": 0}
+
+
+def test_test_titles_are_parsed_not_matched():
+    from app.services.capabilities.anchors import test_titles
+
+    text = """
+// test("commented out", () => {});
+const s = 'it("inside a string")';
+test.each([[1]])("each title", (n) => {});
+describe.skip(`static template`, () => {});
+it(`dynamic ${x}`, () => {});
+test("prefix" + suffix, () => {});
+test.describe("playwright group", () => {});
+"""
+    assert sorted(test_titles(text)) == ["each title", "playwright group", "static template"]
+
+
+def test_case_only_rename_on_disk_makes_the_old_spelling_stale(repo):
+    (repo / "src/Board.tsx").rename(repo / "src/board.tsx")  # not staged: the index keeps Board.tsx
+    r = check(repo, "base")
+    stale = [d for d in r["diagnostics"] if d["rule"] == "stale-pointer"]
+    assert [d["path"] for d in stale] == ["src/Board.tsx"]
+
+
+def test_serialized_shares_add_up(repo):
+    _write(repo, {"src/three.ts": "".join(f"export const v{i} = {i};\n" for i in range(10))})
+    area = repo / "docs/capabilities/collections.yaml"
+    extra = "".join(
+        f"\nthree-{i}:\n  title: T{i}\n  promise: P{i}.\n  implementation: [src/three.ts]\n  tests: [src/group.test.ts]\n" for i in range(3)
+    )
+    area.write_text(area.read_text() + extra)
+    import json
+
+    r = json.loads(json.dumps(check(repo, "base")))
+    roots = sum(n["loc"]["total"] for n in r["nodes"] if n["id"] in r["roots"])
+    assert roots + r["loc"]["unclaimed"] == pytest.approx(r["loc"]["eligible"], abs=1e-6)
