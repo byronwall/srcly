@@ -1,20 +1,30 @@
-import { For, Show, createMemo, createSignal, onCleanup, onMount } from "solid-js";
-import { ChevronRight, FileCode, FlaskConical } from "lucide-solid";
+import { For, Show, createMemo, createSignal, onCleanup, onMount, type JSX } from "solid-js";
+import { Portal } from "solid-js/web";
+import { ChevronRight, FlaskConical, Search, X } from "lucide-solid";
 import { ViewTools } from "../viewToolbar";
-import { Button } from "../../components/ui/Button";
 import {
   LEVEL_STYLE,
-  TEST_LEVELS,
   UNCLAIMED,
+  WEAK_LEVELS,
+  isWeak,
   layout,
+  matches,
   testLevel,
+  unclaimedGroups,
+  weakest,
   type CapMap,
   type CapNode,
   type CapRef,
+  type TestLevel,
 } from "./model";
 
 const fmt = (n: number) => Math.round(n).toLocaleString("en-US");
-const LABEL_PX = 18;
+const LABEL_PX = 22;
+/** Below this view width the rail leaves the layout and opens over the map. */
+const NARROW_PX = 980;
+const HOVER_OPEN_MS = 420;
+/** The scale end of the small test bars: 50 linked test lines per 100 LOC fills one. */
+const BAR_FULL = 50;
 
 function readParam(name: string): string | null {
   return new URLSearchParams(window.location.search).get(name);
@@ -28,19 +38,42 @@ function writeParam(name: string, value: string | null) {
   window.history.replaceState(window.history.state, "", `${window.location.pathname}?${params}${window.location.hash}`);
 }
 
+const folderOfUnclaimed = (id: string) => (id.startsWith(`${UNCLAIMED}:`) ? id.slice(UNCLAIMED.length + 1) : null);
+
+function splitPath(path: string): [string, string] {
+  const i = path.lastIndexOf("/");
+  return i < 0 ? ["", path] : [path.slice(0, i + 1), path.slice(i + 1)];
+}
+
+/** How a node's tests read in one line. */
+function testsLine(n: CapNode): string {
+  const level = testLevel(n);
+  if (level === "group") return "No code of its own";
+  if (level === "none") return n.tests.linked ? "Its linked tests do not resolve" : "No linked test";
+  return `${n.tests.lines_per_100_loc} test lines per 100 LOC`;
+}
+
 /**
- * The snapshot view of a repo's capabilities map: each product area is a box of its
- * capabilities, sized by allocated LOC and colored by how much test code each links. A click
- * selects a capability and the rail shows its promise, files and tests; an area's label zooms in.
+ * The snapshot view of a repo's capabilities map. Each product area is a box of its capabilities,
+ * sized by allocated LOC. Only weak tests get color, so they stand out at a glance. Hover a
+ * capability for its promise; click it for its files and tests in the rail. An area's label zooms in.
  */
 export default function CapabilitiesView(props: {
   map: CapMap | undefined;
   onOpenAt: (at: string, line?: number) => void;
 }) {
-  let box: HTMLDivElement | undefined;
+  let canvas: HTMLDivElement | undefined;
+  let root: HTMLDivElement | undefined;
+  let searchInput: HTMLInputElement | undefined;
   const [size, setSize] = createSignal({ w: 0, h: 0 });
+  const [viewWidth, setViewWidth] = createSignal(1600);
   const [zoom, setZoomSignal] = createSignal<string | null>(readParam("capzoom"));
   const [selected, setSelectedSignal] = createSignal<string | null>(readParam("cap"));
+  const [query, setQuery] = createSignal("");
+  const [weakOnly, setWeakOnly] = createSignal<"thin" | "none" | null>(null);
+  const [hover, setHover] = createSignal<{ id: string; rect: DOMRect } | null>(null);
+  let hoverTimer: number | undefined;
+
   const setZoom = (id: string | null) => {
     setZoomSignal(id);
     writeParam("capzoom", id);
@@ -48,13 +81,36 @@ export default function CapabilitiesView(props: {
   const select = (id: string | null) => {
     setSelectedSignal(id);
     writeParam("cap", id);
+    setHover(null);
   };
 
   onMount(() => {
-    if (!box) return;
-    const ro = new ResizeObserver(([e]) => e && setSize({ w: e.contentRect.width, h: e.contentRect.height }));
-    ro.observe(box);
-    onCleanup(() => ro.disconnect());
+    const ro = new ResizeObserver(() => {
+      if (canvas) setSize({ w: canvas.clientWidth, h: canvas.clientHeight });
+      if (root) setViewWidth(root.clientWidth);
+    });
+    if (canvas) ro.observe(canvas);
+    if (root) ro.observe(root);
+    const onKey = (e: KeyboardEvent) => {
+      const typing = e.target instanceof HTMLElement && e.target.closest("input, textarea, [contenteditable]");
+      if (e.key === "/" && !typing) {
+        e.preventDefault();
+        searchInput?.focus();
+      } else if (e.key === "Escape") {
+        if (query()) setQuery("");
+        else if (weakOnly()) setWeakOnly(null);
+        else if (selected()) select(null);
+        else if (zoom()) setZoom(null);
+        else return;
+        if (typing) (e.target as HTMLElement).blur();
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    onCleanup(() => {
+      ro.disconnect();
+      window.removeEventListener("keydown", onKey);
+      window.clearTimeout(hoverTimer);
+    });
   });
 
   const byId = createMemo(() => new Map((props.map?.nodes ?? []).map((n) => [n.id, n])));
@@ -68,6 +124,7 @@ export default function CapabilitiesView(props: {
     if (!m || m.status !== "checked" || w < 10 || h < 10) return null;
     return layout(m, focus(), w, h, LABEL_PX);
   });
+  const narrow = () => viewWidth() < NARROW_PX;
   const current = (): CapNode | null => {
     const id = selected();
     return (id && byId().get(id)) || null;
@@ -77,46 +134,104 @@ export default function CapabilitiesView(props: {
     for (let n = id ? byId().get(id) : undefined; n; n = n.parent ? byId().get(n.parent) : undefined) out.unshift(n);
     return out;
   };
-  const weak = createMemo(() => (props.map?.nodes ?? []).filter((n) => ["thin", "none"].includes(testLevel(n))).length);
+  const weakCounts = createMemo(() => {
+    const out = { thin: 0, none: 0 };
+    for (const n of props.map?.nodes ?? []) {
+      const l = testLevel(n);
+      if (l === "thin" || l === "none") out[l]++;
+    }
+    return out;
+  });
+  /** Weak descendants (and the node itself) under an area, for its header. */
+  const weakUnder = (id: string): number => {
+    const n = byId().get(id);
+    if (!n) return 0;
+    return (isWeak(testLevel(n)) ? 1 : 0) + n.children.reduce((s, c) => s + weakUnder(c), 0);
+  };
+  /** A tile is lit when it matches the search and the weak-tests filter; others fade back. */
+  const lit = (id: string): boolean => {
+    const n = byId().get(id);
+    if (!n) return !query() && !weakOnly();
+    if (weakOnly() && testLevel(n) !== weakOnly()) return false;
+    return matches(n, query());
+  };
+  const filtering = () => !!query().trim() || !!weakOnly();
+  const matchCount = createMemo(() => (filtering() ? (props.map?.nodes ?? []).filter((n) => lit(n.id) && n.loc.direct > 0).length : 0));
   const errors = () => (props.map?.diagnostics ?? []).filter((d) => d.severity === "error");
 
+  const hoverIn = (id: string, el: HTMLElement, now = false) => {
+    window.clearTimeout(hoverTimer);
+    const open = () => setHover({ id, rect: el.getBoundingClientRect() });
+    if (now || hover()) open();
+    else hoverTimer = window.setTimeout(open, HOVER_OPEN_MS);
+  };
+  const hoverOut = () => {
+    window.clearTimeout(hoverTimer);
+    hoverTimer = window.setTimeout(() => setHover(null), 120);
+  };
+
+  const railOpen = () => !narrow() || selected() !== null;
+
   return (
-    <div class="flex h-full min-h-0 w-full" data-view="capabilities" data-cap-status={props.map?.status ?? "loading"}>
+    <div ref={root} class="cap-view relative flex h-full min-h-0 w-full" data-view="capabilities" data-cap-status={props.map?.status ?? "loading"}>
+      <style>{CSS}</style>
       <ViewTools>
-        <div class="flex shrink-0 items-center gap-1 text-xs text-[var(--plc-on-muted)]">
-          <Button variant="ghost" size="sm" onClick={() => setZoom(null)} disabled={!focus()} data-cap-crumb="all">
+        <nav class="flex shrink-0 items-center gap-1 text-[12px]" aria-label="Capability area">
+          <button type="button" class="cap-crumb" classList={{ "cap-crumb-here": !focus() }} onClick={() => setZoom(null)} data-cap-crumb="all">
             All areas
-          </Button>
+          </button>
           <For each={crumb(focus())}>
             {(n) => (
               <>
-                <ChevronRight size={12} aria-hidden="true" />
-                <span class="font-medium text-[var(--plc-on-surface)]">{n.title}</span>
+                <ChevronRight size={12} aria-hidden="true" class="text-[var(--plc-on-subtle)]" />
+                <button type="button" class="cap-crumb" classList={{ "cap-crumb-here": n.id === focus() }} onClick={() => setZoom(n.id)}>
+                  {n.title}
+                </button>
               </>
             )}
           </For>
-        </div>
-        <Show when={props.map?.loc}>
-          {(loc) => (
-            <span class="shrink-0 text-xs tabular-nums text-[var(--plc-on-muted)]" data-cap-summary>
-              {props.map!.nodes.length} capabilities · {loc().claimed_pct}% of code claimed · {weak()} with thin or no tests
-            </span>
-          )}
-        </Show>
-        <div class="flex shrink-0 items-center gap-2 text-[11px] text-[var(--plc-on-subtle)]" aria-label="Linked test lines per 100 LOC">
-          <span>Tests / 100 LOC</span>
-          <For each={TEST_LEVELS}>
+        </nav>
+        <label class="cap-search" data-cap-search>
+          <Search size={13} aria-hidden="true" />
+          <input
+            ref={searchInput}
+            type="search"
+            placeholder="Find a capability or file"
+            aria-label="Find a capability or file"
+            value={query()}
+            onInput={(e) => setQuery(e.currentTarget.value)}
+            onKeyDown={(e) => {
+              if (e.key !== "Enter") return;
+              const first = (props.map?.nodes ?? []).find((n) => n.loc.direct > 0 && lit(n.id));
+              if (first) select(first.id);
+            }}
+          />
+          <Show when={query()}>
+            <span class="tabular-nums text-[11px] text-[var(--plc-on-subtle)]">{matchCount()}</span>
+          </Show>
+          <kbd class={query() ? "hidden" : ""}>/</kbd>
+        </label>
+        <div class="flex shrink-0 items-center gap-1" role="group" aria-label="Show weak tests">
+          <For each={WEAK_LEVELS}>
             {(l) => (
-              <span class="flex items-center gap-1" title={l.hint}>
-                <i class="inline-block h-2.5 w-2.5 rounded-sm border-l-[3px]" style={{ background: LEVEL_STYLE[l.id].bg, "border-color": LEVEL_STYLE[l.id].edge }} />
+              <button
+                type="button"
+                class="cap-weak"
+                disabled={weakCounts()[l.id] === 0}
+                aria-pressed={weakOnly() === l.id}
+                data-cap-weak={l.id}
+                onClick={() => setWeakOnly(weakOnly() === l.id ? null : l.id)}
+              >
+                <i style={{ background: LEVEL_STYLE[l.id].mark }} aria-hidden="true" />
                 {l.label}
-              </span>
+                <span class="tabular-nums opacity-70">{weakCounts()[l.id]}</span>
+              </button>
             )}
           </For>
         </div>
       </ViewTools>
 
-      <div ref={box} class="relative min-w-0 flex-1 overflow-hidden">
+      <div ref={canvas} class="cap-canvas relative min-w-0 flex-1 overflow-hidden" classList={{ "cap-filtering": filtering() }}>
         <Show when={props.map === undefined}>
           <div class="p-4 text-sm text-[var(--plc-on-subtle)]">Reading the capabilities map…</div>
         </Show>
@@ -135,60 +250,88 @@ export default function CapabilitiesView(props: {
                   const n = () => byId().get(g.id);
                   const unclaimed = g.id === UNCLAIMED;
                   const canZoom = () => !unclaimed && (n()?.children.length ?? 0) > 0 && g.id !== focus();
+                  const weak = () => (unclaimed ? 0 : weakUnder(g.id));
                   return (
                     <div
-                      class="absolute box-border overflow-hidden rounded-sm border border-[var(--plc-border)]"
-                      style={{
-                        left: `${g.x}px`,
-                        top: `${g.y}px`,
-                        width: `${g.w}px`,
-                        height: `${g.h}px`,
-                        background: unclaimed
-                          ? "repeating-linear-gradient(45deg, var(--plc-surface-muted) 0 6px, var(--plc-surface) 6px 12px)"
-                          : "var(--plc-surface)",
-                      }}
+                      class="cap-area"
+                      classList={{ "cap-area-unclaimed": unclaimed }}
+                      style={{ left: `${g.x}px`, top: `${g.y}px`, width: `${g.w}px`, height: `${g.h}px` }}
                       data-cap-area={g.id}
                     >
                       <button
                         type="button"
-                        class="flex h-[18px] w-full items-center gap-1 truncate px-1.5 text-left text-[11.5px] font-semibold text-[var(--plc-on-surface)] hover:bg-[var(--plc-surface-hover)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--plc-border-focus)]"
-                        title={unclaimed ? "Code no capability claims" : canZoom() ? `Zoom into ${n()?.title}` : n()?.title}
+                        class="cap-area-head"
+                        aria-label={unclaimed ? "Unclaimed code" : canZoom() ? `Zoom into ${n()?.title}` : n()?.title}
                         onClick={() => (unclaimed ? select(UNCLAIMED) : canZoom() ? setZoom(g.id) : select(g.id))}
+                        onPointerEnter={(e) => !unclaimed && hoverIn(g.id, e.currentTarget)}
+                        onPointerLeave={hoverOut}
                       >
-                        <span class="truncate">{unclaimed ? "Unclaimed" : n()?.title}</span>
-                        <span class="shrink-0 font-mono text-[10px] font-normal text-[var(--plc-on-subtle)]">{fmt(g.value)}</span>
+                        <span class="truncate">{unclaimed ? "Unclaimed code" : n()?.title}</span>
+                        <span class="cap-loc">{fmt(g.value)}</span>
+                        <Show when={weak() > 0 && g.w > 150}>
+                          <span class="cap-area-weak" title="">
+                            <FlaskConical size={10} aria-hidden="true" />
+                            {weak()}
+                          </span>
+                        </Show>
                       </button>
                     </div>
                   );
                 }}
               </For>
-              <For each={lay().tiles.filter((t) => t.id !== UNCLAIMED)}>
+              <For each={lay().tiles}>
                 {(t) => {
-                  const n = () => byId().get(t.id)!;
-                  const level = () => testLevel(n());
+                  const folder = folderOfUnclaimed(t.id);
+                  const n = () => byId().get(t.id);
+                  const level = (): TestLevel => (n() ? testLevel(n()!) : "group");
+                  const label = () => (folder ?? (t.own && t.group === t.id && n()!.children.length ? `${n()!.title} · shared code` : n()?.title ?? ""));
+                  const fits = () => t.w > 46 && t.h > 18;
+                  // Title lines that fit above the LOC line (14px each), so nothing is cut through.
+                  const showLoc = () => t.h >= 38;
+                  const lines = () => Math.max(1, Math.min(4, Math.floor((t.h - 8 - (showLoc() ? 14 : 0)) / 14.5)));
                   return (
                     <button
                       type="button"
-                      class="absolute box-border overflow-hidden border-l-[3px] px-1 py-0.5 text-left text-[11px] leading-tight text-[var(--plc-on-surface)] hover:z-10 hover:outline hover:outline-2 hover:-outline-offset-2 hover:outline-[var(--plc-border-focus)] focus-visible:z-10 focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[var(--plc-border-focus)]"
-                      classList={{ "z-10 outline outline-2 -outline-offset-2 outline-[var(--plc-accent)]": selected() === t.id }}
+                      class="cap-tile"
+                      classList={{
+                        "cap-tile-unclaimed": !!folder || t.id === UNCLAIMED,
+                        "cap-selected": selected() === t.id,
+                        "cap-lit": !folder && filtering() && lit(t.id),
+                        "cap-dim": filtering() && (!!folder || !lit(t.id)),
+                      }}
                       style={{
                         left: `${t.x}px`,
                         top: `${t.y}px`,
                         width: `${t.w}px`,
                         height: `${t.h}px`,
-                        background: LEVEL_STYLE[level()].bg,
-                        "border-color": LEVEL_STYLE[level()].edge,
+                        "--cap-bg": folder || t.id === UNCLAIMED ? "transparent" : LEVEL_STYLE[level()].bg,
+                        "--cap-bg-hover": folder || t.id === UNCLAIMED ? "var(--plc-surface-hover)" : LEVEL_STYLE[level()].hover,
+                        "--cap-mark": LEVEL_STYLE[level()].mark,
                       }}
-                      title={`${n().title} · ${fmt(t.value)} LOC`}
-                      data-capability={t.id}
-                      data-test-level={level()}
-                      onClick={() => select(t.id)}
+                      aria-label={`${label()}, ${fmt(t.value)} LOC`}
+                      data-capability={folder ? undefined : t.id}
+                      data-cap-folder={folder ?? undefined}
+                      data-test-level={folder ? undefined : level()}
+                      onClick={() => select(folder || t.id === UNCLAIMED ? UNCLAIMED : t.id)}
+                      onPointerEnter={(e) => !folder && t.id !== UNCLAIMED && hoverIn(t.id, e.currentTarget)}
+                      onPointerLeave={hoverOut}
+                      onFocus={(e) => !folder && t.id !== UNCLAIMED && hoverIn(t.id, e.currentTarget, true)}
+                      onBlur={hoverOut}
                     >
-                      <Show when={t.w > 44 && t.h > 14}>
-                        <span class="block truncate">{t.own && t.group === t.id && n().children.length ? `${n().title} (own files)` : n().title}</span>
-                      </Show>
-                      <Show when={t.w > 44 && t.h > 30}>
-                        <span class="block font-mono text-[10px] text-[var(--plc-on-subtle)]">{fmt(t.value)}</span>
+                      <Show when={fits()}>
+                        <span class="cap-tile-title" classList={{ "cap-tile-folder": !!folder }} style={{ "-webkit-line-clamp": lines() }}>
+                          {folder ? <For each={label().split("/")}>{(seg, i) => <>{i() ? "/" : ""}<wbr />{seg}</>}</For> : label()}
+                        </span>
+                        <Show when={showLoc()}>
+                          <span class="cap-loc">
+                            {fmt(t.value)}
+                            <Show when={isWeak(level()) && t.w > 90}>
+                              <span class="cap-tile-flag" style={{ color: LEVEL_STYLE[level()].mark }}>
+                                {level() === "none" ? " · no test" : " · thin"}
+                              </span>
+                            </Show>
+                          </span>
+                        </Show>
                       </Show>
                     </button>
                   );
@@ -199,112 +342,222 @@ export default function CapabilitiesView(props: {
         </Show>
       </div>
 
-      <aside class="flex w-[340px] shrink-0 flex-col gap-3 overflow-y-auto border-l border-[var(--plc-border)] bg-[var(--plc-surface)] p-3 text-[13px] max-lg:w-[280px]" data-cap-rail>
-        <Show when={errors().length}>
-          <div class="rounded border border-[var(--plc-error-border)] bg-[var(--plc-error-subtle)] p-2 text-xs" data-cap-errors>
-            <div class="mb-1 font-semibold text-[var(--plc-error)]">{errors().length} check errors</div>
-            <For each={errors().slice(0, 5)}>{(d) => <div class="break-words">{d.node ? `${d.node}: ` : ""}{d.message}</div>}</For>
-          </div>
-        </Show>
-        <Show
-          when={selected() === UNCLAIMED}
-          fallback={
-            <Show when={current()} fallback={<Overview map={props.map} onSelect={select} />}>
-              {(n) => <Detail node={n()} byId={byId()} crumb={crumb(n().id)} onSelect={select} onOpenAt={props.onOpenAt} />}
-            </Show>
-          }
-        >
-          <Unclaimed map={props.map} onOpenAt={props.onOpenAt} />
-        </Show>
-      </aside>
+      <Show when={railOpen()}>
+        <aside class="cap-rail" classList={{ "cap-rail-over": narrow() }} data-cap-rail>
+          <Show when={narrow()}>
+            <button type="button" class="cap-rail-close" aria-label="Close details" onClick={() => select(null)}>
+              <X size={14} />
+            </button>
+          </Show>
+          <Show when={errors().length}>
+            <details class="cap-errors" data-cap-errors>
+              <summary>
+                {errors().length} capabilities check {errors().length === 1 ? "error" : "errors"}
+              </summary>
+              <For each={errors().slice(0, 8)}>
+                {(d) => (
+                  <p>
+                    <Show when={d.node}>
+                      <button type="button" class="cap-link" onClick={() => d.node && select(d.node)}>
+                        {d.node}
+                      </button>
+                      {": "}
+                    </Show>
+                    {d.message}
+                  </p>
+                )}
+              </For>
+            </details>
+          </Show>
+          <Show
+            when={selected() === UNCLAIMED}
+            fallback={
+              <Show when={current()} fallback={<Overview map={props.map} byId={byId()} weakUnder={weakUnder} onSelect={select} onZoom={setZoom} onHover={hoverIn} onHoverOut={hoverOut} />}>
+                {(n) => <Detail node={n()} byId={byId()} crumb={crumb(n().id)} onSelect={select} onOpenAt={props.onOpenAt} />}
+              </Show>
+            }
+          >
+            <Unclaimed map={props.map} onOpenAt={props.onOpenAt} />
+          </Show>
+        </aside>
+      </Show>
+
+      <Show when={hover() && byId().get(hover()!.id)}>
+        <HoverCard node={byId().get(hover()!.id)!} rect={hover()!.rect} crumb={crumb(hover()!.id)} />
+      </Show>
     </div>
   );
 }
 
-function LevelChip(props: { node: CapNode }) {
+/** A thin bar of linked test lines per 100 LOC, on a fixed scale. */
+function TestBar(props: { node: CapNode; width?: number }) {
   const level = () => testLevel(props.node);
-  const label = () => {
-    const t = props.node.tests;
-    if (level() === "group") return "No code of its own";
-    if (level() === "none") return "No linked test";
-    return `${t.lines_per_100_loc} test lines / 100 LOC`;
-  };
+  const ratio = () => props.node.tests.lines_per_100_loc ?? 0;
   return (
-    <span
-      class="inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px]"
-      style={{ "border-color": LEVEL_STYLE[level()].edge, background: LEVEL_STYLE[level()].bg }}
-      data-cap-level={level()}
-    >
-      <FlaskConical size={11} aria-hidden="true" />
-      {label()}
+    <span class="cap-bar" style={{ width: `${props.width ?? 56}px` }} aria-hidden="true">
+      <span style={{ width: `${Math.min(100, (ratio() / BAR_FULL) * 100)}%`, background: LEVEL_STYLE[level()].mark }} />
     </span>
   );
 }
 
-function Overview(props: { map: CapMap | undefined; onSelect: (id: string) => void }) {
-  const areas = () =>
-    (props.map?.roots ?? [])
-      .map((id) => props.map!.nodes.find((n) => n.id === id)!)
-      .sort((a, b) => b.loc.total - a.loc.total);
+/** The signal rows of a capability: code size and how much test code it links. */
+function Signals(props: { node: CapNode; compact?: boolean }) {
+  const n = () => props.node;
+  const t = () => n().tests;
+  return (
+    <dl class="cap-signals">
+      <dt>Code</dt>
+      <dd class="tabular-nums">
+        {fmt(n().loc.total)} LOC
+        <span class="text-[var(--plc-on-subtle)]">
+          {" "}
+          · {n().loc.files} {n().loc.files === 1 ? "file" : "files"}
+          {n().loc.shared_files ? ` · ${n().loc.shared_files} shared` : ""}
+          {n().children.length ? ` · ${n().children.length} inside` : ""}
+        </span>
+      </dd>
+      <dt>Tests</dt>
+      <dd>
+        <Show when={testLevel(n()) !== "group"} fallback={<span class="text-[var(--plc-on-subtle)]">No code of its own</span>}>
+          <span class="flex items-center gap-2">
+            <TestBar node={n()} />
+            <span style={{ color: isWeak(testLevel(n())) ? LEVEL_STYLE[testLevel(n())].mark : undefined }}>{testsLine(n())}</span>
+          </span>
+          <Show when={!props.compact && t().unit_lines + t().e2e_lines > 0}>
+            <span class="block text-[11.5px] tabular-nums text-[var(--plc-on-subtle)]">
+              {fmt(t().unit_lines)} unit · {fmt(t().e2e_lines)} end-to-end lines
+            </span>
+          </Show>
+        </Show>
+      </dd>
+      <Show when={!props.compact && n().tasks.length}>
+        <dt>Tasks</dt>
+        <dd class="font-mono text-[11.5px]">{n().tasks.join(", ")}</dd>
+      </Show>
+    </dl>
+  );
+}
+
+function HoverCard(props: { node: CapNode; rect: DOMRect; crumb: CapNode[] }) {
+  const W = 380;
+  const pos = (): JSX.CSSProperties => {
+    const r = props.rect;
+    const right = r.right + 10 + W < window.innerWidth;
+    const left = right ? r.right + 10 : Math.max(8, r.left - 10 - W);
+    const top = Math.min(Math.max(8, r.top), window.innerHeight - 220);
+    return { left: `${left}px`, top: `${top}px`, width: `${W}px` };
+  };
+  return (
+    <Portal>
+      <div class="cap-card" style={pos()} role="tooltip" data-cap-card={props.node.id}>
+        <div class="cap-card-crumb">{props.crumb.slice(0, -1).map((c) => c.title).join(" › ") || "Product area"}</div>
+        <div class="cap-card-title">{props.node.title}</div>
+        <p class="cap-card-promise">{props.node.promise}</p>
+        <Signals node={props.node} compact />
+        <div class="cap-card-foot">{props.node.children.length ? "Click the label to zoom in" : "Click for files and tests"}</div>
+      </div>
+    </Portal>
+  );
+}
+
+function Overview(props: {
+  map: CapMap | undefined;
+  byId: Map<string, CapNode>;
+  weakUnder: (id: string) => number;
+  onSelect: (id: string) => void;
+  onZoom: (id: string) => void;
+  onHover: (id: string, el: HTMLElement) => void;
+  onHoverOut: () => void;
+}) {
+  const areas = () => (props.map?.roots ?? []).map((id) => props.byId.get(id)!).sort((a, b) => b.loc.total - a.loc.total);
+  const weak = () => (props.map ? weakest(props.map).slice(0, 7) : []);
+  const loc = () => props.map?.loc;
   return (
     <Show when={props.map?.status === "checked"}>
-      <div class="flex flex-col gap-2">
-        <h2 class="text-sm font-semibold">Product areas</h2>
-        <p class="text-xs text-[var(--plc-on-muted)]">
-          Select a capability to read its promise, files and tests. An area's label zooms into it.
-        </p>
-        <div class="flex flex-col gap-1">
-          <For each={areas()}>
-            {(a) => (
-              <button
-                type="button"
-                class="flex items-baseline justify-between gap-2 rounded px-1.5 py-1 text-left hover:bg-[var(--plc-surface-hover)]"
-                onClick={() => props.onSelect(a.id)}
-              >
-                <span class="min-w-0">
-                  <span class="block font-medium">{a.title}</span>
-                  <span class="block text-xs text-[var(--plc-on-muted)]">{a.promise}</span>
-                </span>
-                <span class="shrink-0 font-mono text-[11px] text-[var(--plc-on-subtle)]">{fmt(a.loc.total)}</span>
-              </button>
-            )}
-          </For>
-        </div>
+      <div class="flex flex-col gap-4" data-cap-overview>
+        <Show when={loc()}>
+          {(l) => (
+            <p class="cap-lede">
+              <b>{props.map!.nodes.length} capabilities</b> in {areas().length} areas claim <b>{l().claimed_pct}%</b> of the code.{" "}
+              <span class="text-[var(--plc-on-muted)]">{fmt(l().unclaimed)} LOC is unclaimed.</span>
+            </p>
+          )}
+        </Show>
+        <Show when={weak().length}>
+          <section>
+            <h3 class="cap-h">Weakest tests</h3>
+            <ul class="flex flex-col" data-cap-weakest>
+              <For each={weak()}>
+                {(n) => (
+                  <li>
+                    <button
+                      type="button"
+                      class="cap-row"
+                      onClick={() => props.onSelect(n.id)}
+                      onPointerEnter={(e) => props.onHover(n.id, e.currentTarget)}
+                      onPointerLeave={props.onHoverOut}
+                    >
+                      <span class="min-w-0">
+                        <span class="block truncate">{n.title}</span>
+                        <span class="block truncate text-[11.5px] text-[var(--plc-on-subtle)]">{props.byId.get(n.parent ?? "")?.title ?? "Area"}</span>
+                      </span>
+                      <span class="flex shrink-0 flex-col items-end gap-1">
+                        <span class="text-[11.5px] tabular-nums" style={{ color: LEVEL_STYLE[testLevel(n)].mark }}>
+                          {testLevel(n) === "none" ? "no test" : `${n.tests.lines_per_100_loc} / 100`}
+                        </span>
+                        <TestBar node={n} width={44} />
+                      </span>
+                    </button>
+                  </li>
+                )}
+              </For>
+            </ul>
+          </section>
+        </Show>
+        <section>
+          <h3 class="cap-h">Areas</h3>
+          <ul class="flex flex-col">
+            <For each={areas()}>
+              {(a) => (
+                <li>
+                  <button type="button" class="cap-row cap-row-area" onClick={() => (a.children.length ? props.onZoom(a.id) : props.onSelect(a.id))}>
+                    <span class="min-w-0">
+                      <span class="flex items-baseline gap-2">
+                        <span class="font-medium">{a.title}</span>
+                        <Show when={props.weakUnder(a.id) > 0}>
+                          <span class="text-[11px] tabular-nums text-[var(--plc-warning)]">{props.weakUnder(a.id)} weak</span>
+                        </Show>
+                      </span>
+                      <span class="block text-[12px] leading-snug text-[var(--plc-on-muted)]">{a.promise}</span>
+                    </span>
+                    <span class="cap-loc shrink-0">{fmt(a.loc.total)}</span>
+                  </button>
+                </li>
+              )}
+            </For>
+          </ul>
+        </section>
       </div>
     </Show>
   );
 }
 
-function RefRow(props: { r: CapRef; onOpenAt: (at: string, line?: number) => void }) {
+function FileRow(props: { r: CapRef; onOpenAt: (at: string, line?: number) => void }) {
   const names = () => props.r.only ?? [];
+  const parts = () => splitPath(props.r.path);
   return (
-    <li class="flex flex-col">
-      <button
-        type="button"
-        class="flex min-w-0 items-center gap-1 break-all text-left font-mono text-[11.5px] hover:underline disabled:no-underline disabled:opacity-60"
-        classList={{ "text-[var(--plc-error)]": !props.r.resolves }}
-        disabled={!props.r.exists}
-        onClick={() => props.onOpenAt(props.r.path, names()[0]?.resolved?.line)}
-      >
-        <FileCode size={12} class="shrink-0" aria-hidden="true" />
-        {props.r.path}
+    <li class="cap-file" classList={{ "cap-file-bad": !props.r.resolves }}>
+      <button type="button" class="cap-file-path" disabled={!props.r.exists} onClick={() => props.onOpenAt(props.r.path, names()[0]?.resolved?.line)}>
+        <span class="cap-file-dir">{parts()[0]}</span>
+        <span class="cap-file-name">{parts()[1]}</span>
       </button>
       <Show when={names().length}>
-        <span class="pl-4 font-mono text-[11px] text-[var(--plc-on-subtle)]">
+        <span class="cap-anchors">
           <For each={names()}>
-            {(a, i) => (
-              <>
-                {i() > 0 ? ", " : ""}
-                <button
-                  type="button"
-                  class="hover:underline"
-                  classList={{ "text-[var(--plc-error)]": !a.resolved }}
-                  disabled={!a.resolved}
-                  onClick={() => props.onOpenAt(props.r.path, a.resolved?.line)}
-                >
-                  {a.name}
-                </button>
-              </>
+            {(a) => (
+              <button type="button" class="cap-anchor" classList={{ "cap-file-bad": !a.resolved }} disabled={!a.resolved} onClick={() => props.onOpenAt(props.r.path, a.resolved?.line)}>
+                {a.name}
+              </button>
             )}
           </For>
         </span>
@@ -322,104 +575,195 @@ function Detail(props: {
 }) {
   const role = (r: CapRef["role"]) => props.node.refs.filter((x) => x.role === r);
   const kids = () => props.node.children.map((c) => props.byId.get(c)!).sort((a, b) => b.loc.total - a.loc.total);
-  const t = () => props.node.tests;
   return (
-    <div class="flex flex-col gap-2" data-cap-detail={props.node.id}>
-      <div class="flex flex-wrap items-center gap-1 font-mono text-[11px] text-[var(--plc-on-subtle)]">
-        <button type="button" class="hover:underline" onClick={() => props.onSelect(null)}>
-          All
+    <div class="flex flex-col gap-3" data-cap-detail={props.node.id}>
+      <nav class="flex flex-wrap items-center gap-1 text-[11.5px] text-[var(--plc-on-subtle)]" aria-label="Capability path">
+        <button type="button" class="cap-link-quiet" onClick={() => props.onSelect(null)}>
+          Overview
         </button>
-        <For each={props.crumb}>
+        <For each={props.crumb.slice(0, -1)}>
           {(c) => (
             <>
               <ChevronRight size={11} aria-hidden="true" />
-              <button type="button" class="hover:underline" onClick={() => props.onSelect(c.id)}>
-                {c.id}
+              <button type="button" class="cap-link-quiet" onClick={() => props.onSelect(c.id)}>
+                {c.title}
               </button>
             </>
           )}
         </For>
+      </nav>
+      <div>
+        <h2 class="cap-title">
+          {props.node.title}
+          <Show when={props.node.state === "planned"}>
+            <span class="ml-2 text-xs font-normal text-[var(--plc-on-muted)]">planned</span>
+          </Show>
+        </h2>
+        <p class="cap-promise">{props.node.promise}</p>
       </div>
-      <h2 class="text-base font-semibold leading-snug">
-        {props.node.title}
-        <Show when={props.node.state === "planned"}>
-          <span class="ml-2 text-xs font-normal text-[var(--plc-on-muted)]">planned</span>
-        </Show>
-      </h2>
-      <p class="leading-relaxed">{props.node.promise}</p>
-      <div class="flex flex-wrap items-center gap-2 text-xs text-[var(--plc-on-muted)]">
-        <LevelChip node={props.node} />
-        <span class="tabular-nums">
-          {fmt(props.node.loc.total)} LOC · {props.node.loc.files} files
-          {props.node.loc.shared_files ? ` (${props.node.loc.shared_files} shared)` : ""}
-        </span>
-      </div>
-      <Show when={t().unit_lines + t().e2e_lines > 0}>
-        <div class="text-xs tabular-nums text-[var(--plc-on-muted)]">
-          Linked tests: {fmt(t().unit_lines)} unit lines, {fmt(t().e2e_lines)} e2e lines
-        </div>
-      </Show>
+      <Signals node={props.node} />
       <Show when={kids().length}>
-        <h3 class="mt-1 text-[11px] font-semibold uppercase tracking-wide text-[var(--plc-on-muted)]">Capabilities inside</h3>
-        <div class="flex flex-col gap-0.5">
-          <For each={kids()}>
-            {(k) => (
-              <button
-                type="button"
-                class="flex items-baseline justify-between gap-2 border-l-[3px] px-1.5 py-0.5 text-left hover:bg-[var(--plc-surface-hover)]"
-                style={{ "border-color": LEVEL_STYLE[testLevel(k)].edge }}
-                onClick={() => props.onSelect(k.id)}
-              >
-                <span class="min-w-0 truncate">{k.title}</span>
-                <span class="shrink-0 font-mono text-[11px] text-[var(--plc-on-subtle)]">{fmt(k.loc.total)}</span>
-              </button>
-            )}
-          </For>
-        </div>
+        <section>
+          <h3 class="cap-h">Inside</h3>
+          <ul class="flex flex-col">
+            <For each={kids()}>
+              {(k) => (
+                <li>
+                  <button type="button" class="cap-row" onClick={() => props.onSelect(k.id)}>
+                    <span class="flex min-w-0 items-center gap-2">
+                      <i class="cap-dot" style={{ background: isWeak(testLevel(k)) ? LEVEL_STYLE[testLevel(k)].mark : "transparent" }} aria-hidden="true" />
+                      <span class="truncate">{k.title}</span>
+                    </span>
+                    <span class="cap-loc shrink-0">{fmt(k.loc.total)}</span>
+                  </button>
+                </li>
+              )}
+            </For>
+          </ul>
+        </section>
       </Show>
-      <For each={[["entry", "Entry"], ["implementation", "Implementation"], ["tests", "Tests"]] as const}>
+      <For each={[["entry", "Start reading"], ["implementation", "Implementation"], ["tests", "Tests"]] as const}>
         {([r, label]) => (
           <Show when={role(r).length}>
-            <h3 class="mt-1 text-[11px] font-semibold uppercase tracking-wide text-[var(--plc-on-muted)]">{label}</h3>
-            <ul class="flex flex-col gap-1" data-cap-role={r}>
-              <For each={role(r)}>{(x) => <RefRow r={x} onOpenAt={props.onOpenAt} />}</For>
-            </ul>
+            <section>
+              <h3 class="cap-h">
+                {label} <span class="font-normal normal-case tracking-normal text-[var(--plc-on-subtle)]">{role(r).length}</span>
+              </h3>
+              <ul class="flex flex-col gap-1" data-cap-role={r}>
+                <For each={role(r)}>{(x) => <FileRow r={x} onOpenAt={props.onOpenAt} />}</For>
+              </ul>
+            </section>
           </Show>
         )}
       </For>
       <Show when={props.node.docs.length}>
-        <h3 class="mt-1 text-[11px] font-semibold uppercase tracking-wide text-[var(--plc-on-muted)]">Docs</h3>
-        <ul class="flex flex-col gap-1">
-          <For each={props.node.docs}>
-            {(d) => <RefRow r={{ role: "entry", path: d, exists: true, resolves: true }} onOpenAt={props.onOpenAt} />}
-          </For>
-        </ul>
+        <section>
+          <h3 class="cap-h">Guides</h3>
+          <ul class="flex flex-col gap-1">
+            <For each={props.node.docs}>{(d) => <FileRow r={{ role: "entry", path: d, exists: true, resolves: true }} onOpenAt={props.onOpenAt} />}</For>
+          </ul>
+        </section>
       </Show>
-      <div class="mt-1 font-mono text-[11px] text-[var(--plc-on-subtle)]">docs/capabilities/{props.node.file.split("/").pop()}</div>
+      <button type="button" class="cap-source" onClick={() => props.onOpenAt(props.node.file)}>
+        Defined in {props.node.file}
+      </button>
     </div>
   );
 }
 
 function Unclaimed(props: { map: CapMap | undefined; onOpenAt: (at: string, line?: number) => void }) {
+  const groups = () => (props.map ? unclaimedGroups(props.map) : []);
   return (
-    <div class="flex flex-col gap-2" data-cap-detail="unclaimed">
-      <h2 class="text-base font-semibold">Unclaimed code</h2>
-      <p class="text-xs text-[var(--plc-on-muted)]">
-        {fmt(props.map?.loc?.unclaimed ?? 0)} LOC in {fmt(props.map?.loc?.unclaimed_files ?? 0)} files that no capability claims.
-        A new file here fails <code>srcly capabilities check</code>.
-      </p>
-      <ul class="flex flex-col gap-0.5">
-        <For each={(props.map?.unclaimed ?? []).slice(0, 60)}>
-          {(u) => (
-            <li class="flex gap-2 font-mono text-[11.5px]">
-              <span class="w-12 shrink-0 text-right tabular-nums text-[var(--plc-on-subtle)]">{fmt(u.loc)}</span>
-              <button type="button" class="min-w-0 break-all text-left hover:underline" onClick={() => props.onOpenAt(u.path)}>
-                {u.path}
-              </button>
-            </li>
-          )}
-        </For>
-      </ul>
+    <div class="flex flex-col gap-3" data-cap-detail="unclaimed">
+      <div>
+        <h2 class="cap-title">Unclaimed code</h2>
+        <p class="cap-promise">
+          {fmt(props.map?.loc?.unclaimed ?? 0)} LOC in {fmt(props.map?.loc?.unclaimed_files ?? 0)} files that no capability claims. Existing
+          unclaimed code is allowed; a new file here fails <code class="font-mono text-[12px]">srcly capabilities check</code>.
+        </p>
+      </div>
+      <For each={groups().slice(0, 14)}>
+        {(g) => (
+          <section>
+            <h3 class="cap-h flex justify-between normal-case tracking-normal">
+              <span class="font-mono text-[11.5px]">{g.folder}</span>
+              <span class="cap-loc">{fmt(g.loc)}</span>
+            </h3>
+            <ul class="flex flex-col gap-0.5">
+              <For each={g.files.slice(0, 5)}>
+                {(u) => (
+                  <li class="flex items-baseline justify-between gap-2">
+                    <button type="button" class="cap-file-path" onClick={() => props.onOpenAt(u.path)}>
+                      <span class="cap-file-name">{splitPath(u.path)[1]}</span>
+                    </button>
+                    <span class="cap-loc">{fmt(u.loc)}</span>
+                  </li>
+                )}
+              </For>
+              <Show when={g.files.length > 5}>
+                <li class="text-[11.5px] text-[var(--plc-on-subtle)]">+{g.files.length - 5} more</li>
+              </Show>
+            </ul>
+          </section>
+        )}
+      </For>
     </div>
   );
 }
+
+const CSS = `
+.cap-view { --cap-gap: 2px; font-size: 13px; }
+.cap-canvas { background: var(--plc-surface-muted); }
+.cap-area { position: absolute; box-sizing: border-box; background: color-mix(in oklab, var(--plc-on-surface) 9%, var(--plc-surface)); border-radius: 3px; overflow: hidden; }
+.cap-area-unclaimed { background: repeating-linear-gradient(135deg, var(--plc-surface) 0 7px, color-mix(in oklab, var(--plc-on-surface) 5%, var(--plc-surface)) 7px 8px); }
+.cap-area-head { display: flex; align-items: baseline; gap: 6px; width: 100%; height: 22px; padding: 3px 7px 0; text-align: left; font-size: 12.5px; font-weight: 600; letter-spacing: -0.005em; color: var(--plc-on-surface); transition: color 140ms ease; }
+.cap-area-unclaimed .cap-area-head { color: var(--plc-on-muted); font-weight: 500; }
+.cap-area-weak { margin-left: auto; display: inline-flex; align-items: center; gap: 2px; font-size: 10.5px; font-weight: 500; color: var(--plc-warning); font-variant-numeric: tabular-nums; }
+.cap-loc { font-family: var(--plc-font-mono, ui-monospace, monospace); font-size: 10.5px; font-weight: 400; color: var(--plc-on-subtle); font-variant-numeric: tabular-nums; }
+.cap-tile { position: absolute; box-sizing: border-box; display: flex; flex-direction: column; justify-content: flex-start; gap: 1px; overflow: hidden; padding: 4px 6px; text-align: left; border-radius: 2px; background: var(--cap-bg); color: var(--plc-on-surface); transition: background-color 140ms ease, opacity 160ms ease, box-shadow 140ms ease; }
+.cap-tile-title { display: -webkit-box; -webkit-box-orient: vertical; overflow: hidden; font-size: 11.5px; line-height: 14.5px; overflow-wrap: break-word; hyphens: auto; flex: none; }
+.cap-tile-folder { font-family: var(--plc-font-mono, ui-monospace, monospace); font-size: 10.5px; overflow-wrap: normal; hyphens: none; }
+.cap-tile-flag { font-family: inherit; white-space: nowrap; }
+.cap-tile-unclaimed { color: var(--plc-on-muted); }
+.cap-tile-unclaimed .cap-tile-title { color: var(--plc-on-muted); }
+@media (hover: hover) {
+  .cap-tile:hover { background: var(--cap-bg-hover); }
+  .cap-area-head:hover { color: var(--plc-accent); }
+  .cap-row:hover { background: var(--plc-surface-hover); }
+}
+.cap-tile:active { transform: scale(0.99); }
+.cap-tile:focus-visible, .cap-area-head:focus-visible, .cap-row:focus-visible { outline: 2px solid var(--plc-border-focus); outline-offset: -2px; }
+.cap-selected { box-shadow: inset 0 0 0 2px var(--plc-accent); z-index: 2; }
+.cap-dim { opacity: 0.14; }
+.cap-filtering .cap-lit { box-shadow: inset 0 0 0 1.5px var(--plc-accent); }
+.cap-rail { display: flex; flex-direction: column; gap: 12px; width: 360px; flex: none; overflow-y: auto; padding: 14px 16px 24px; border-left: 1px solid var(--plc-border); background: var(--plc-surface); }
+.cap-rail-over { position: absolute; right: 0; top: 0; bottom: 0; z-index: 20; width: min(360px, 92%); box-shadow: var(--plc-menu-shadow); }
+.cap-rail-close { position: absolute; right: 8px; top: 8px; display: grid; place-items: center; width: 24px; height: 24px; border-radius: 4px; color: var(--plc-on-muted); }
+.cap-rail-close:hover { background: var(--plc-surface-hover); }
+.cap-lede { margin: 0; font-size: 13px; line-height: 1.5; }
+.cap-h { margin: 0 0 4px; font-size: 10.5px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: var(--plc-on-muted); }
+.cap-row { display: flex; width: 100%; align-items: center; justify-content: space-between; gap: 10px; padding: 5px 6px; margin: 0 -6px; width: calc(100% + 12px); border-radius: 4px; text-align: left; transition: background-color 120ms ease; }
+.cap-row-area { align-items: flex-start; padding-block: 6px; }
+.cap-dot { display: inline-block; width: 6px; height: 6px; border-radius: 999px; flex: none; }
+.cap-title { margin: 0; font-size: 17px; font-weight: 600; line-height: 1.3; letter-spacing: -0.01em; text-wrap: balance; }
+.cap-promise { margin: 6px 0 0; font-size: 14px; line-height: 1.55; color: var(--plc-on-surface); max-width: 60ch; }
+.cap-signals { display: grid; grid-template-columns: 52px 1fr; gap: 5px 10px; margin: 0; font-size: 12.5px; }
+.cap-signals dt { color: var(--plc-on-muted); font-size: 11.5px; padding-top: 1px; }
+.cap-signals dd { margin: 0; min-width: 0; }
+.cap-bar { position: relative; display: inline-block; height: 4px; border-radius: 2px; background: color-mix(in oklab, var(--plc-on-surface) 9%, var(--plc-surface)); overflow: hidden; flex: none; }
+.cap-bar > span { position: absolute; inset: 0 auto 0 0; border-radius: 2px; }
+.cap-file { display: flex; flex-direction: column; min-width: 0; }
+.cap-file-path { display: block; min-width: 0; max-width: 100%; text-align: left; font-size: 12.5px; line-height: 1.35; overflow-wrap: anywhere; }
+.cap-file-path:disabled { cursor: default; }
+.cap-file-dir { color: var(--plc-on-subtle); }
+.cap-file-name { color: var(--plc-accent); }
+@media (hover: hover) { .cap-file-path:not(:disabled):hover .cap-file-name, .cap-anchor:not(:disabled):hover { color: var(--plc-accent-hover); } }
+.cap-file-bad .cap-file-name, .cap-anchor.cap-file-bad { color: var(--plc-error); }
+.cap-anchors { display: flex; flex-wrap: wrap; gap: 2px 8px; padding-left: 10px; font-family: var(--plc-font-mono, ui-monospace, monospace); font-size: 11px; }
+.cap-anchor { color: var(--plc-on-muted); }
+.cap-source { align-self: flex-start; font-family: var(--plc-font-mono, ui-monospace, monospace); font-size: 11px; color: var(--plc-on-subtle); }
+.cap-source:hover, .cap-link-quiet:hover { color: var(--plc-accent); }
+.cap-link { color: var(--plc-accent); }
+.cap-errors { border-radius: 4px; background: color-mix(in oklab, var(--plc-error) 8%, var(--plc-surface)); padding: 6px 10px; font-size: 12px; }
+.cap-errors summary { cursor: pointer; font-weight: 600; color: var(--plc-error); }
+.cap-errors p { margin: 4px 0 0; overflow-wrap: anywhere; }
+.cap-crumb { height: 24px; padding: 0 6px; border-radius: 4px; color: var(--plc-on-muted); }
+.cap-crumb-here { color: var(--plc-on-surface); font-weight: 600; }
+@media (hover: hover) { .cap-crumb:hover { background: var(--plc-surface-hover); } }
+.cap-search { display: flex; align-items: center; gap: 6px; height: 26px; width: 230px; flex: none; padding: 0 8px; border: 1px solid var(--plc-border); border-radius: 6px; background: var(--plc-surface); color: var(--plc-on-subtle); cursor: text; }
+.cap-search:focus-within { border-color: var(--plc-border-focus); box-shadow: 0 0 0 3px color-mix(in oklab, var(--plc-border-focus) 18%, transparent); }
+.cap-search input { flex: 1; min-width: 0; height: 100%; border: 0; outline: 0; background: transparent; font-size: 12.5px; color: var(--plc-on-surface); }
+.cap-search kbd { font-family: inherit; font-size: 10.5px; padding: 0 5px; border: 1px solid var(--plc-border); border-radius: 4px; color: var(--plc-on-subtle); }
+.cap-weak { display: inline-flex; align-items: center; gap: 5px; height: 26px; padding: 0 8px; border-radius: 6px; font-size: 12px; color: var(--plc-on-muted); transition: background-color 120ms ease; }
+.cap-weak i { width: 7px; height: 7px; border-radius: 2px; }
+.cap-weak:disabled { opacity: 0.45; cursor: not-allowed; }
+.cap-weak[aria-pressed="true"] { background: var(--plc-surface-selected); color: var(--plc-on-surface); }
+@media (hover: hover) { .cap-weak:hover { background: var(--plc-surface-hover); } }
+.cap-card { position: fixed; z-index: 1000; pointer-events: none; padding: 12px 14px; border-radius: 8px; border: 1px solid var(--plc-border); background: var(--plc-surface); box-shadow: var(--plc-menu-shadow); font-size: 12.5px; animation: cap-card-in 140ms ease-out; }
+.cap-card-crumb { font-size: 11px; color: var(--plc-on-subtle); }
+.cap-card-title { margin-top: 1px; font-size: 14px; font-weight: 600; }
+.cap-card-promise { margin: 6px 0 10px; font-size: 13px; line-height: 1.5; }
+.cap-card-foot { margin-top: 10px; font-size: 11px; color: var(--plc-on-subtle); }
+@keyframes cap-card-in { from { opacity: 0; transform: translateY(2px); } to { opacity: 1; transform: none; } }
+@media (prefers-reduced-motion: reduce) { .cap-card { animation: none; } .cap-tile, .cap-row { transition: none; } }
+`;

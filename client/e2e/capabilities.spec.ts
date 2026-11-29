@@ -35,7 +35,7 @@ function makeRepo(withMap: boolean): string {
   const files: Record<string, string> = {
     "src/editor.ts": Array.from({ length: 40 }, (_, i) => `export const e${i} = ${i};`).join("\n") + "\n",
     "src/editor.test.ts": `import { e1 } from "./editor";\ntest("saves", () => expect(e1).toBe(1));\n`,
-    "src/export.ts": Array.from({ length: 20 }, (_, i) => `export const x${i} = ${i};`).join("\n") + "\n",
+    "src/export.ts": Array.from({ length: 200 }, (_, i) => `export const x${i} = ${i};`).join("\n") + "\n",
     "src/legacy.ts": "export const old = 1;\n",
   };
   if (withMap) files["docs/capabilities/notes.yaml"] = AREA;
@@ -72,6 +72,19 @@ test("a repo with a map opens on its capabilities; one without keeps the treemap
   await expect(detail.locator('[data-cap-role="implementation"]')).toContainText("src/export.ts");
   await expect(page).toHaveURL(/cap=note-export/);
   await page.screenshot({ path: path.join(SHOTS, "capabilities.png") });
+
+  // The rail at rest ranks the weak capability first; the weak filter and search keep it lit.
+  await page.keyboard.press("Escape");
+  await expect(page.locator("[data-cap-weakest]")).toContainText("Export a note");
+  await page.locator('[data-cap-weak="none"]').click();
+  await expect(page.locator('[data-capability="note-editor"]')).toHaveClass(/cap-dim/);
+  await expect(page.locator('[data-capability="note-export"]')).not.toHaveClass(/cap-dim/);
+  await page.locator('[data-cap-weak="none"]').click();
+  await page.keyboard.press("/");
+  await page.keyboard.type("editor.ts");
+  await expect(page.locator('[data-capability="note-export"]')).toHaveClass(/cap-dim/);
+  await page.keyboard.press("Enter");
+  await expect(page.locator('[data-cap-detail="note-editor"]')).toBeVisible();
 
   const plain = makeRepo(false);
   await page.goto(`/?${new URLSearchParams({ repo: plain })}`);

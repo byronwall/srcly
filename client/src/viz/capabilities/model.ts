@@ -55,12 +55,12 @@ export async function fetchCapabilities(root: string): Promise<CapMap> {
  */
 export type TestLevel = "none" | "thin" | "some" | "solid" | "group";
 
-export const TEST_LEVELS: { id: TestLevel; label: string; hint: string }[] = [
-  { id: "solid", label: "25+", hint: "25 or more linked test lines per 100 LOC" },
-  { id: "some", label: "5–25", hint: "5 to 25 linked test lines per 100 LOC" },
-  { id: "thin", label: "Under 5", hint: "Fewer than 5 linked test lines per 100 LOC" },
+/** The two levels the map colors: everything else stays neutral, so weak tests stand out. */
+export const WEAK_LEVELS: { id: "thin" | "none"; label: string; hint: string }[] = [
   { id: "none", label: "No test", hint: "Claims code but links no test that resolves" },
+  { id: "thin", label: "Thin tests", hint: "Fewer than 5 linked test lines per 100 LOC" },
 ];
+export const isWeak = (level: TestLevel) => level === "thin" || level === "none";
 
 export function testLevel(n: CapNode): TestLevel {
   const ratio = n.tests.lines_per_100_loc;
@@ -70,15 +70,53 @@ export function testLevel(n: CapNode): TestLevel {
 }
 
 /** Fill and edge for each level, from the theme tokens. */
-// The `-subtle` tokens are near the page color, too faint to read as a fill across a whole map.
+// Color only what needs attention: tested capabilities share one calm neutral, and the two weak
+// levels get soft amber and red fills. `mark` is the saturated color for small data marks.
 const tint = (token: string, pct: number) => `color-mix(in oklab, var(${token}) ${pct}%, var(--plc-surface))`;
-export const LEVEL_STYLE: Record<TestLevel, { bg: string; edge: string }> = {
-  solid: { bg: tint("--plc-success", 24), edge: "var(--plc-success)" },
-  some: { bg: tint("--plc-accent", 18), edge: "var(--plc-accent)" },
-  thin: { bg: tint("--plc-warning", 26), edge: "var(--plc-warning)" },
-  none: { bg: tint("--plc-error", 26), edge: "var(--plc-error)" },
-  group: { bg: "var(--plc-surface-subtle)", edge: "var(--plc-border-strong)" },
+export const LEVEL_STYLE: Record<TestLevel, { bg: string; hover: string; mark: string }> = {
+  solid: { bg: "var(--plc-surface)", hover: tint("--plc-on-surface", 5), mark: "var(--plc-success)" },
+  some: { bg: "var(--plc-surface)", hover: tint("--plc-on-surface", 5), mark: "var(--plc-accent)" },
+  thin: { bg: tint("--plc-warning", 22), hover: tint("--plc-warning", 32), mark: "var(--plc-warning)" },
+  none: { bg: tint("--plc-error", 20), hover: tint("--plc-error", 30), mark: "var(--plc-error)" },
+  group: { bg: "var(--plc-surface)", hover: tint("--plc-on-surface", 5), mark: "var(--plc-on-subtle)" },
 };
+
+/** Weak capabilities worth a look, worst first: no test, then the fewest test lines per LOC. Tiny ones (under `minLoc`) are left out. */
+export function weakest(map: CapMap, minLoc = 150): CapNode[] {
+  return map.nodes
+    .filter((n) => isWeak(testLevel(n)) && n.loc.direct >= minLoc)
+    .sort((a, b) => {
+      const na = testLevel(a) === "none" ? 0 : 1;
+      const nb = testLevel(b) === "none" ? 0 : 1;
+      return na - nb || (a.tests.lines_per_100_loc ?? 0) - (b.tests.lines_per_100_loc ?? 0) || b.loc.direct - a.loc.direct;
+    });
+}
+
+/** The folder an unclaimed file is grouped under: two levels deep, three under `src/`. */
+export function unclaimedFolder(path: string): string {
+  const parts = path.split("/").slice(0, -1);
+  const depth = parts.includes("src") ? Math.min(parts.indexOf("src") + 2, parts.length) : Math.min(2, parts.length);
+  return parts.slice(0, depth).join("/") || "(repo root)";
+}
+
+export function unclaimedGroups(map: CapMap): { folder: string; loc: number; files: { path: string; loc: number }[] }[] {
+  const groups = new Map<string, { folder: string; loc: number; files: { path: string; loc: number }[] }>();
+  for (const u of map.unclaimed ?? []) {
+    const folder = unclaimedFolder(u.path);
+    const g = groups.get(folder) ?? { folder, loc: 0, files: [] };
+    g.loc += u.loc;
+    g.files.push(u);
+    groups.set(folder, g);
+  }
+  return [...groups.values()].sort((a, b) => b.loc - a.loc);
+}
+
+/** A capability matches a search when its title, promise, ID or any of its file paths contains the text. */
+export function matches(n: CapNode, query: string): boolean {
+  const q = query.trim().toLowerCase();
+  if (!q) return true;
+  return [n.title, n.promise, n.id, ...n.refs.map((r) => r.path)].some((s) => s.toLowerCase().includes(q));
+}
 
 export const UNCLAIMED = "__unclaimed";
 
@@ -105,7 +143,9 @@ export function layout(map: CapMap, focus: string | null, width: number, height:
     const n = byId.get(focus);
     if (n && n.loc.direct > 0) groups.push({ id: focus, children: [{ id: focus, own: true, value: n.loc.direct }] });
   } else if (map.loc && map.loc.unclaimed > 0) {
-    groups.push({ id: UNCLAIMED, children: [{ id: UNCLAIMED, own: true, value: map.loc.unclaimed }] });
+    // Unclaimed code by folder, so its box says where the unmapped code lives.
+    const folders = unclaimedGroups(map).map((g) => ({ id: `${UNCLAIMED}:${g.folder}`, own: true, value: g.loc }));
+    groups.push({ id: UNCLAIMED, children: folders.length ? folders : [{ id: UNCLAIMED, own: true, value: map.loc.unclaimed }] });
   }
   const root = d3
     .hierarchy<Datum>({ id: "", children: groups })
