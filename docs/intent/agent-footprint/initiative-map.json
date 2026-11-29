@@ -6,32 +6,159 @@
     "scale": "feature",
     "current_phase": "shape",
     "last_updated": "2026-11-28",
-    "summary": "Keep the existing treemap and add source-backed agent edit marks, time focus, and a route to review evidence.",
+    "summary": "Keep the treemap and add two independent signals: source-backed agent edit marks and last Git commit freshness.",
     "status": "planned",
-    "next_action": "Review the four live-HTML mockups; if Footprint plus Focus is accepted, prove it on one synthetic local input before choosing any importer."
+    "next_action": "Review the four agent mockups and separate Last committed scope. Prove Git recency on known Git fixtures and the agent marks on one explicit local input before choosing any importer."
   },
   "artifacts": {
-    "intent_brief": {"path": "intent-brief.md", "status": "current", "updated_at": "2026-11-28"},
-    "brainstorm": {"path": "brainstorm.md", "status": "current", "updated_at": "2026-11-28"},
-    "shape_brief": {"path": "shape-brief.md", "status": "current", "updated_at": "2026-11-28"},
-    "implementation_plan": {"path": "implementation-plan.md", "status": "not-created", "updated_at": null}
+    "intent_brief": {
+      "path": "intent-brief.md",
+      "status": "current",
+      "updated_at": "2026-11-28"
+    },
+    "brainstorm": {
+      "path": "brainstorm.md",
+      "status": "current",
+      "updated_at": "2026-11-28"
+    },
+    "shape_brief": {
+      "path": "shape-brief.md",
+      "status": "current",
+      "updated_at": "2026-11-28"
+    },
+    "implementation_plan": {
+      "path": "implementation-plan.md",
+      "status": "not-created",
+      "updated_at": null
+    }
   },
   "sources": [
-    {"id": "request", "type": "conversation", "location": "November 28 maintainer request (private; not included)", "anchor": "Review SessionGraph and the HN discussion; show 3–5 approaches using live Srcly HTML and open an intent PR.", "authority": "user"},
-    {"id": "previous", "type": "repo", "location": "https://github.com/byronwall/srcly/issues/397", "anchor": "Change Lens and the Read / Edit / Ship follow-on.", "authority": "repo"},
-    {"id": "repo", "type": "repo", "location": "https://github.com/byronwall/srcly/commit/77dc8cfb6bb26f5190ea7204a3b663216a963306", "anchor": "Treemap geometry, Canvas, toolbar slot, Git activity, Change Lens.", "authority": "repo"},
-    {"id": "product", "type": "doc", "location": "https://github.com/arvindell/sessiongraph/blob/main/docs/import-coverage.md", "anchor": "Different sources record different levels of file and commit evidence.", "authority": "research"},
-    {"id": "discussion", "type": "doc", "location": "https://news.ycombinator.com/item?id=50671651", "anchor": "Artifact-first review, legibility, repeated effort and coverage misses.", "authority": "research"},
-    {"id": "captures", "type": "qa", "location": "research.md#mockups-and-capture-notes", "anchor": "Live Chromium capture from a public checkout; activity data is synthetic.", "authority": "research"}
+    {
+      "id": "request",
+      "type": "conversation",
+      "location": "November 28 maintainer request (private; not included)",
+      "anchor": "Review SessionGraph and the HN discussion; show 3–5 approaches using live Srcly HTML and open an intent PR.",
+      "authority": "user"
+    },
+    {
+      "id": "previous",
+      "type": "repo",
+      "location": "https://github.com/byronwall/srcly/issues/397",
+      "anchor": "Change Lens and the Read / Edit / Ship follow-on.",
+      "authority": "repo"
+    },
+    {
+      "id": "repo",
+      "type": "repo",
+      "location": "https://github.com/byronwall/srcly/commit/77dc8cfb6bb26f5190ea7204a3b663216a963306",
+      "anchor": "Treemap geometry, Canvas, toolbar slot, Git activity, Change Lens.",
+      "authority": "repo"
+    },
+    {
+      "id": "product",
+      "type": "doc",
+      "location": "https://github.com/arvindell/sessiongraph/blob/main/docs/import-coverage.md",
+      "anchor": "Different sources record different levels of file and commit evidence.",
+      "authority": "research"
+    },
+    {
+      "id": "discussion",
+      "type": "doc",
+      "location": "https://news.ycombinator.com/item?id=50671651",
+      "anchor": "Artifact-first review, legibility, repeated effort and coverage misses.",
+      "authority": "research"
+    },
+    {
+      "id": "captures",
+      "type": "qa",
+      "location": "research.md#mockups-and-capture-notes",
+      "anchor": "Live Chromium capture from a public checkout; activity data is synthetic.",
+      "authority": "research"
+    },
+    {
+      "id": "git-followup",
+      "type": "conversation",
+      "location": "Maintainer follow-up (private; not included)",
+      "anchor": "Keep one layer for agent logs and add Git freshness if no such color exists.",
+      "authority": "user"
+    }
   ],
   "intent": {
     "claims": [
-      {"id": "map", "type": "requirement", "statement": "Show agent activity within the existing treemap.", "commitment": "explicit", "importance": "core", "status": "active", "time_horizon": "near-term", "sources": ["request", "repo"]},
-      {"id": "choices", "type": "requirement", "statement": "Compare 3–5 alternatives with live-HTML mockups in an intent PR.", "commitment": "explicit", "importance": "core", "status": "active", "time_horizon": "now", "sources": ["request", "captures"]},
-      {"id": "time", "type": "preference", "statement": "Make recent activity easy to isolate without duplicating the Changes view.", "commitment": "repeated", "importance": "supporting", "status": "active", "time_horizon": "near-term", "sources": ["request", "previous"]},
-      {"id": "proof", "type": "requirement", "statement": "Distinguish recorded actions from Git-only events and acknowledge incomplete coverage.", "commitment": "derived", "importance": "core", "status": "active", "time_horizon": "near-term", "sources": ["previous", "product", "discussion"]}
+      {
+        "id": "map",
+        "type": "requirement",
+        "statement": "Show agent activity within the existing treemap.",
+        "commitment": "explicit",
+        "importance": "core",
+        "status": "active",
+        "time_horizon": "near-term",
+        "sources": [
+          "request",
+          "repo"
+        ]
+      },
+      {
+        "id": "choices",
+        "type": "requirement",
+        "statement": "Compare 3–5 alternatives with live-HTML mockups in an intent PR.",
+        "commitment": "explicit",
+        "importance": "core",
+        "status": "active",
+        "time_horizon": "now",
+        "sources": [
+          "request",
+          "captures"
+        ]
+      },
+      {
+        "id": "time",
+        "type": "preference",
+        "statement": "Make recent activity easy to isolate without duplicating the Changes view.",
+        "commitment": "repeated",
+        "importance": "supporting",
+        "status": "active",
+        "time_horizon": "near-term",
+        "sources": [
+          "request",
+          "previous"
+        ]
+      },
+      {
+        "id": "proof",
+        "type": "requirement",
+        "statement": "Distinguish recorded actions from Git-only events and acknowledge incomplete coverage.",
+        "commitment": "derived",
+        "importance": "core",
+        "status": "active",
+        "time_horizon": "near-term",
+        "sources": [
+          "previous",
+          "product",
+          "discussion"
+        ]
+      },
+      {
+        "id": "git-freshness",
+        "type": "requirement",
+        "statement": "Reuse existing Commits and Churn colors; add Last committed as a separate Git history fill. Agent marks can be toggled independently.",
+        "commitment": "explicit",
+        "importance": "core",
+        "status": "active",
+        "time_horizon": "near-term",
+        "sources": [
+          "git-followup",
+          "repo"
+        ]
+      }
     ],
-    "themes": ["Stable spatial context", "Recorded agent writes", "Time filtering", "Verifiable review evidence"],
+    "themes": [
+      "Stable spatial context",
+      "Recorded agent writes",
+      "Time filtering",
+      "Verifiable review evidence",
+      "Git commit freshness distinct from activity volume"
+    ],
     "conflicts": [],
     "human_questions": []
   },
@@ -39,10 +166,26 @@
     "status": "complete",
     "requested_count": 4,
     "options": [
-      {"id": "footprint", "name": "Footprint marks", "premise": "A stable repository map with an orthogonal spatial mark."},
-      {"id": "focus", "name": "Focus on recent touches", "premise": "Temporal attention and filtering before inspection."},
-      {"id": "replay", "name": "Session replay", "premise": "Ordered evidence of an itinerary rather than a single summary."},
-      {"id": "review", "name": "Review deltas", "premise": "An outcome comparison receipt grounded in explicit revision boundaries."}
+      {
+        "id": "footprint",
+        "name": "Footprint marks",
+        "premise": "A stable repository map with an orthogonal spatial mark."
+      },
+      {
+        "id": "focus",
+        "name": "Focus on recent touches",
+        "premise": "Temporal attention and filtering before inspection."
+      },
+      {
+        "id": "replay",
+        "name": "Session replay",
+        "premise": "Ordered evidence of an itinerary rather than a single summary."
+      },
+      {
+        "id": "review",
+        "name": "Review deltas",
+        "premise": "An outcome comparison receipt grounded in explicit revision boundaries."
+      }
     ],
     "selected_option": null
   },
@@ -50,33 +193,66 @@
     "status": "current",
     "appetite": "A single checkout and deterministic fixture before introducing a session provider.",
     "problem": "The current complexity map cannot distinguish agent activity from Git changes or lack of data.",
-    "recommended_shape": {"primary": "Footprint marks plus a single time selector and optional mute.", "status": "Recommended; not accepted or implemented."},
+    "recommended_shape": {
+      "primary": "Two independent controls: footprint marks with a session time filter and optional mute; Last committed as an Activity fill beside existing Commits and Churn.",
+      "status": "Recommended; not accepted or implemented."
+    },
     "success_moves": [
       "Preserve the current geometry, metric and analysis cache.",
       "Use an explicit checkout-bound source and deduplicate confirmed writes.",
       "Make partial coverage and unmatched events visible.",
       "Reuse Changes receipts and stop when a historical diff cannot be shown.",
-      "Verify pointer, keyboard, stable placement and attribution against controls."
+      "Verify pointer, keyboard, stable placement and attribution against controls.",
+      "Calculate Git freshness from ref-bound committer time without using local mtime, changing geometry, or borrowing agent attribution."
     ],
     "first_proof": {
       "question": "Can the current treemap lead to a correct diff faster than Changes alone while explaining a reverted touch?",
-      "artifact": "One seeded repo, deterministic write input, negative controls, and a browser A/B against Changes.",
+      "artifact": "One seeded repo, deterministic agent and Git fixtures, negative controls, and a browser comparison against Changes and a same-receipt list.",
       "decision_rule": "Continue only if review improves and geometry, evidence identity and attribution remain correct."
     },
-    "rabbit_holes": ["Unreadable 3D layout", "Broad local transcript import", "Interpreting complexity as quality", "Guessed worktree or historical scope matches"],
-    "open_decisions": ["Which visual direction should advance to the first proof?"]
+    "rabbit_holes": [
+      "Unreadable 3D layout",
+      "Broad local transcript import",
+      "Interpreting complexity as quality",
+      "Guessed worktree or historical scope matches"
+    ],
+    "open_decisions": [
+      "Which visual direction should advance to the first proof?"
+    ]
   },
   "implementation": {
     "status": "not-started",
-    "repository_snapshot": {"revision": "77dc8cfb6bb26f5190ea7204a3b663216a963306"},
+    "repository_snapshot": {
+      "revision": "77dc8cfb6bb26f5190ea7204a3b663216a963306"
+    },
     "dependencies": [],
     "fast_local_loop": null,
     "milestones": [],
-    "cut_line": ["Automatic session ingestion", "Replay and live monitoring", "In-map complexity delta panel"],
+    "cut_line": [
+      "Automatic session ingestion",
+      "Replay and live monitoring",
+      "In-map complexity delta panel"
+    ],
     "open_decisions": []
   },
   "history": [
-    {"date": "2026-11-28", "event": "created", "phase": "intent", "note": "Separated recorded activity from existing Git/change capabilities."},
-    {"date": "2026-11-28", "event": "shape-drafted", "phase": "shape", "note": "Compared four visual overlays and proposed the fixture-first proof. No implementation authorized by this artifact."}
+    {
+      "date": "2026-11-28",
+      "event": "created",
+      "phase": "intent",
+      "note": "Separated recorded activity from existing Git/change capabilities."
+    },
+    {
+      "date": "2026-11-28",
+      "event": "shape-drafted",
+      "phase": "shape",
+      "note": "Compared four visual overlays and proposed the fixture-first proof. No implementation authorized by this artifact."
+    },
+    {
+      "date": "2026-11-29",
+      "event": "scope-expanded",
+      "phase": "shape",
+      "note": "Verified existing Git volume metrics and filesystem mtime tooltip. Added an independent Git last-commit age fill and proof conditions; existing mockups still depict only the agent layer."
+    }
   ]
 }

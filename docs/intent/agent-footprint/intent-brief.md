@@ -8,7 +8,7 @@ Open Srcly after a coding session and see where the agent went on the treemap yo
 
 - Keep code structure and complexity visible. A small edit in a complicated file often needs more scrutiny than a much larger edit to a sample or fixture. The map should let the reviewer see both signals together.
 - Let a recent time window narrow attention. Recent work should be findable even if unchanged code still occupies most of the screen.
-- Show what was actually observed. Git proves a committed change, not a tool's read or an agent's authorship. A recorded attempt can matter even if it was reverted before the end.
+- Keep two independent signals on the map: recorded agent edits and Git commit recency. Git proves a committed change, not a tool's read or an agent's authorship. A recorded attempt can matter even if it was reverted before the end.
 - Make the next action obvious. The visual should lead to the selected path and actual evidence, or explain why that evidence isn't available. A beautiful activity overview on its own is not enough.
 
 ## Boundaries
@@ -19,7 +19,7 @@ This PR is for intention and design review, not implementation. The pictures use
 
 ## What seems settled
 
-The existing treemap is the place to orient. The Changes view remains the place to inspect time-windowed Git hunks. No new commit history engine is needed to connect those jobs.
+The existing treemap is the place to orient. The Changes view remains the place to inspect time-windowed Git hunks. Commits and Churn already color by activity volume. Add a Git freshness color that answers when a file was last committed rather than how much it changed. The file-modified tooltip remains a local filesystem signal.
 
 ## Next step after confirmation
 
