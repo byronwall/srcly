@@ -1,5 +1,5 @@
 import { For, Show, type Accessor } from "solid-js";
-import { ChartScatter, GitCommitHorizontal, GitFork, LayoutGrid } from "lucide-solid";
+import { Blocks, ChartScatter, GitCommitHorizontal, GitFork, LayoutGrid } from "lucide-solid";
 import {
   metricLabel,
   type MetricId,
@@ -34,28 +34,32 @@ export type TreemapHeaderProps = {
 
   view: Accessor<View>;
   onViewChange: (view: View) => void;
+  /** The repo has a capabilities map, so the Capabilities view is offered. */
+  hasCapabilities: Accessor<boolean>;
 };
 
 const VIEWS: { id: View; label: string; icon: typeof GitFork }[] = [
+  { id: "capabilities", label: "Capabilities", icon: Blocks },
   { id: "treemap", label: "Treemap", icon: LayoutGrid },
   { id: "graph", label: "Graph", icon: GitFork },
   { id: "scatter", label: "2x2", icon: ChartScatter },
   { id: "changes", label: "Changes", icon: GitCommitHorizontal },
 ];
 
-const VIEW_IDS = VIEWS.map((v) => v.id);
-
 export default function TreemapHeader(props: TreemapHeaderProps) {
+  // A repo with no capabilities map shows normal Srcly: no Capabilities switch.
+  const views = () => VIEWS.filter((v) => v.id !== "capabilities" || props.hasCapabilities());
+  const viewIds = () => views().map((v) => v.id);
   return (
     <div class="plc-toolbar plc-view-toolbar flex items-center gap-1.5 overflow-x-auto px-2 border-b scrollbar-hide">
       {/* One switch for both projections of the same place. */}
       <div
         role="radiogroup"
         aria-label="View"
-        onKeyDown={(e) => segmentedKeyDown(e, VIEW_IDS, props.view(), props.onViewChange)}
+        onKeyDown={(e) => segmentedKeyDown(e, viewIds(), props.view(), props.onViewChange)}
         class="flex shrink-0 rounded-md border border-[var(--plc-border)] bg-[var(--plc-surface-muted)] p-0.5"
       >
-        <For each={VIEWS}>
+        <For each={views()}>
           {(v) => (
             <Button
               variant="tab"
@@ -66,6 +70,7 @@ export default function TreemapHeader(props: TreemapHeaderProps) {
               active={props.view() === v.id}
               class="gap-1.5 px-2"
               title={v.label}
+              data-view-option={v.id}
               onClick={() => props.onViewChange(v.id)}
             >
               <v.icon size={13} aria-hidden="true" />
@@ -80,7 +85,7 @@ export default function TreemapHeader(props: TreemapHeaderProps) {
       <div class="min-w-0 flex-1" />
 
       {/* The Changes view colors by its own lenses and shows every edit, so it has no use for these two. */}
-      <Show when={props.view() !== "changes"}>
+      <Show when={props.view() !== "changes" && props.view() !== "capabilities"}>
       {/* Filters */}
       <div class="shrink-0">
         <FileTypeFilter

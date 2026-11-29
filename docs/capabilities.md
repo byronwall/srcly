@@ -97,3 +97,8 @@ The check asserts that the roots' totals plus Unclaimed equal the eligible LOC, 
 - `nodes`, depth-first from each root: `id`, `file`, `title`, `promise`, `parent`, `children`, `state`, `tasks`, `docs`, `refs` (each with `role`, `path`, `exists`, `class`, `resolves`, and for `only:` each name's `resolved` anchor or its `candidates`), `loc` (`direct`, `total`, `total_exact`, `files`, `shared_files`) and `tests` (`linked`, `resolved`).
 - `roots`, `diagnostics` (`rule`, `severity`, `message`, and `file`, `node`, `path`, `suggestion` when known).
 - `unclaimed` (largest first, `new` marks a file added since base) and `shared` (files with several owners).
+- Each node's `tests` also carries `unit_lines` and `e2e_lines` (the lines of each resolving test reference: the named suites or cases when `only:` narrows the file, else the whole file; a path under `e2e/` or named `*.spec.*` is e2e) and `lines_per_100_loc` against the node's own allocated LOC. It measures what is linked, not coverage.
+
+## In the app
+
+When a repo has area files, Srcly opens on the **Capabilities** view: each product area is a box of its capabilities, sized by allocated LOC, with Unclaimed as its own hatched box. A capability's color is its linked test lines per 100 LOC: none, under 5, 5 to 25, or 25 and more. Select one to read its promise, files and tests, and open any file at its anchor. `GET /api/capabilities?path=<repo>` serves the same result as `--no-base --format json`. A repo with no area files shows normal Srcly.
