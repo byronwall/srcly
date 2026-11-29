@@ -27,6 +27,7 @@ check asserts it.
 
 from __future__ import annotations
 
+import fnmatch
 import json
 import subprocess
 import tempfile
@@ -179,6 +180,8 @@ def _anchor_index(root: Path, tree: Tree, rels: Set[str], materialize: bool) -> 
 
 
 def _missing_hint(path: str, files: Set[str], renames: Dict[str, str]) -> Optional[str]:
+    if set("*?[]{}") & set(path) and any(fnmatch.fnmatchcase(f, path) for f in files):
+        return "globs are not allowed; name each file"
     if path in renames:
         return f"Git renamed it to {renames[path]}; rebind the path"
     lower = path.lower()

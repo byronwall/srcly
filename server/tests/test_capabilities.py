@@ -152,6 +152,17 @@ def test_stale_pointers_name_the_fix(repo):
     assert "missing-test" in _rules(r, "error")
 
 
+def test_bracket_route_files_are_paths_and_globs_are_not(repo):
+    _write(repo, {"src/routes/[id].tsx": "export default function Page() {\n  return 1;\n}\n"})
+    area = repo / "docs/capabilities/collections.yaml"
+    area.write_text(area.read_text().replace("entry: [src/Board.tsx]", 'entry: [src/Board.tsx, "src/routes/[id].tsx"]'))
+    assert check(repo, "base")["ok"]
+    area.write_text(area.read_text().replace('"src/routes/[id].tsx"', '"src/*.tsx"'))
+    r = check(repo, "base")
+    [d] = [d for d in r["diagnostics"] if d["rule"] == "stale-pointer"]
+    assert d["suggestion"] == "globs are not allowed; name each file"
+
+
 def test_deleted_test_case_is_listed_for_review(repo):
     test = repo / "src/group.test.ts"
     test.write_text(test.read_text().replace('describe("calendar"', 'describe("dates"'))
@@ -185,7 +196,6 @@ def test_no_map_is_a_pass_and_removing_it_fails(repo):
         ("a:\n  title: A\n  promise: P\na:\n  title: B\n  promise: Q\n", "duplicate key"),
         ("a:\n  title: A\n  promise: P\n  owner: me\n", "unknown field 'owner'"),
         ("a:\n  title: A\n  promise: P\n  parent: b\nb:\n  title: B\n  promise: Q\n  parent: a\n", "loops back"),
-        ("a:\n  title: A\n  promise: P\n  entry: [src/*.ts]\n", "globs are not allowed"),
         ("a:\n  title: A\n  promise: P\n  entry: [src/]\n", "name a file, not a folder"),
         ("a:\n  title: A\n  promise: P\n  entry: [./src/a.ts]\n", "canonical path"),
         ("a:\n  title: A\n  promise: P\n  tests: []\n", "leave the field out"),

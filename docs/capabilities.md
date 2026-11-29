@@ -71,8 +71,8 @@ Head is the working tree: tracked files and untracked files that Git does not ig
 
 | Rule | Severity | Fails when |
 |---|---|---|
-| `invalid-data` | error | A file is not valid YAML, an ID repeats (in one file or across files), a field is unknown or empty, a `parent` is missing or loops, or a path is not canonical (`./a`, `a//b`, `src/`, `*.ts`, `\`). |
-| `stale-pointer` | error | A path is not a file at head, or an `only:` name matches zero or several declarations or titles. The message lists the candidates. A Git rename, a case-only match (`Group.ts` for `group.ts`) or a folder gets a suggestion. The check never applies it. |
+| `invalid-data` | error | A file is not valid YAML, an ID repeats (in one file or across files), a field is unknown or empty, a `parent` is missing or loops, or a path is not canonical (`./a`, `a//b`, `src/`, `\`). Brackets are legal, because `[id].tsx` is a route file. |
+| `stale-pointer` | error | A path is not a file at head, or an `only:` name matches zero or several declarations or titles. The message lists the candidates. A Git rename, a case-only match (`Group.ts` for `group.ts`), a folder or a glob that matches files gets a suggestion. The check never applies it. |
 | `unclaimed-new-code` | error | A code file added since base has no `entry` or `implementation` claim. Code that was unclaimed at base is allowed and shows as Unclaimed, so a repo can adopt the map one area at a time. A file Git sees as renamed is not new. |
 | `missing-test` | error | A built node that claims code has no test reference that resolves. Use `state: planned` for a node that is not built yet. |
 | `map-removed` | error | Base had area files and head has none. |

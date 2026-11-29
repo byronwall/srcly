@@ -7,7 +7,8 @@ file paths grouped by role. An ``only:`` list narrows a path to named declaratio
 
 Loading takes file texts, not paths on disk, so the head and the base of a check read the map with
 one code path. Paths are kept exactly as written: a path that is not already canonical (``./a``,
-``a//b``, a trailing slash, a glob) is an error, never silently fixed.
+``a//b``, a trailing slash) is an error, never silently fixed. Brackets are legal (``[id].tsx`` is
+a route file); a glob that matches no file fails as a stale pointer at check time.
 """
 
 from __future__ import annotations
@@ -24,7 +25,6 @@ CODE_ROLES = ("entry", "implementation")
 FIELDS = {"title", "promise", "parent", "state", "tasks", "entry", "implementation", "tests", "docs"}
 STATES = ("planned", "built")
 ID_RE = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
-_GLOB_CHARS = set("*?[]{}")
 
 Severity = Literal["error", "review", "warning"]
 
@@ -117,8 +117,6 @@ def path_problem(p: Any) -> Optional[str]:
         return "use a repo-relative path, not an absolute one"
     if p.endswith("/"):
         return "name a file, not a folder"
-    if _GLOB_CHARS & set(p):
-        return "globs are not allowed; name each file"
     if any(part in ("", ".", "..") for part in p.split("/")):
         return "write the canonical path (no '.', '..' or '//')"
     return None
