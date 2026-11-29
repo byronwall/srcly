@@ -318,9 +318,11 @@ export default function CapabilitiesView(props: {
                         onPointerLeave={hoverOut}
                       >
                         <span class="truncate">{unclaimed ? "Unclaimed code" : n()?.title}</span>
-                        <span class="cap-loc">{fmt(g.value)}</span>
+                        <Show when={g.w > 120}>
+                          <span class="cap-loc">{fmt(g.value)}</span>
+                        </Show>
                         <span class="cap-area-end">
-                          <Show when={weak() > 0 && g.w > 150}>
+                          <Show when={weak() > 0 && g.w > 210}>
                             <span class="cap-area-weak">{weak()} weak</span>
                           </Show>
                           <Show when={!unclaimed && g.w > 90}>
@@ -341,7 +343,7 @@ export default function CapabilitiesView(props: {
                   const level = (): TestLevel => (n() ? testLevel(n()!) : "group");
                   const file = t.file;
                   const label = () =>
-                    file ? file.slice(file.lastIndexOf("/") + 1) : folder ?? (t.own && t.group === t.id && n()!.children.length ? `${n()!.title} · own code` : n()?.title ?? "");
+                    file ? file.slice(file.lastIndexOf("/") + 1) : folder ?? (t.own && t.group === t.id && n()!.children.length ? "Own code" : n()?.title ?? "");
                   /** A file's own LOC (its tile is sized by the capability's share of it). */
                   const loc = () => (file ? n()?.refs.find((r) => r.path === file)?.loc ?? t.value : t.value);
                   const fits = () => t.w > 46 && t.h > 18;
@@ -808,7 +810,7 @@ const CSS = `
 .cap-area-zoom:hover .cap-area-mag, .cap-area-zoom:focus-visible .cap-area-mag { opacity: 1; color: var(--plc-accent); }
 .cap-ring { position: absolute; box-sizing: border-box; pointer-events: none; z-index: 3; border-radius: 3px; box-shadow: inset 0 0 0 2px var(--plc-accent); }
 .cap-loc { font-family: var(--plc-font-mono, ui-monospace, monospace); font-size: 10.5px; font-weight: 400; color: var(--plc-on-subtle); font-variant-numeric: tabular-nums; }
-.cap-tile { position: absolute; box-sizing: border-box; display: flex; flex-direction: column; justify-content: flex-start; gap: 1px; overflow: hidden; padding: 4px 6px; text-align: left; border-radius: 2px; background: var(--cap-bg); color: var(--plc-on-surface); transition: background-color 140ms ease, opacity 160ms ease, box-shadow 140ms ease; }
+.cap-tile { position: absolute; box-sizing: border-box; display: flex; flex-direction: column; justify-content: flex-start; gap: 1px; overflow: hidden; padding: 4px 6px; text-align: left; border-radius: 2px; background: var(--cap-bg); color: var(--plc-on-surface); transition: background-color 140ms ease, opacity 160ms ease, filter 160ms ease, box-shadow 140ms ease; }
 .cap-tile-title { display: -webkit-box; -webkit-box-orient: vertical; overflow: hidden; font-size: 11.5px; line-height: 14.5px; overflow-wrap: normal; hyphens: manual; flex: none; }
 .cap-tile-one { display: block; white-space: nowrap; text-overflow: ellipsis; }
 .cap-tile-file .cap-tile-title { font-size: 11px; color: var(--plc-on-muted); }
@@ -824,7 +826,7 @@ const CSS = `
 .cap-tile:active { transform: scale(0.99); }
 .cap-tile:focus-visible, .cap-area-head:focus-visible, .cap-row:focus-visible { outline: 2px solid var(--plc-border-focus); outline-offset: -2px; }
 .cap-selected { box-shadow: inset 0 0 0 2px var(--plc-accent); z-index: 2; }
-.cap-dim { opacity: 0.14; }
+.cap-dim { opacity: 0.22; filter: saturate(0.2); }
 .cap-filtering .cap-lit { box-shadow: inset 0 0 0 1.5px var(--plc-accent); }
 .cap-rail { display: flex; flex-direction: column; gap: 12px; width: 360px; flex: none; overflow-y: auto; padding: 14px 16px 24px; border-left: 1px solid var(--plc-border); background: var(--plc-surface); }
 .cap-rail-over { position: absolute; right: 0; top: 0; bottom: 0; z-index: 20; width: min(360px, 92%); box-shadow: var(--plc-menu-shadow); }

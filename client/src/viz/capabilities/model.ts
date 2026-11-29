@@ -164,7 +164,7 @@ export function layout(map: CapMap, focus: string | null, width: number, height:
   const groups: Datum[] = top.map(group);
   if (zoomed && !leafFocus) {
     if (zoomed.loc.direct > 0) groups.push({ id: zoomed.id, children: [{ id: zoomed.id, own: true, value: zoomed.loc.direct }] });
-  } else if (map.loc && map.loc.unclaimed > 0) {
+  } else if (!zoomed && map.loc && map.loc.unclaimed > 0) {
     // Unclaimed code by folder, so its box says where the unmapped code lives.
     const folders = unclaimedGroups(map).map((g) => ({ id: `${UNCLAIMED}:${g.folder}`, own: true, value: g.loc }));
     groups.push({ id: UNCLAIMED, children: folders.length ? folders : [{ id: UNCLAIMED, own: true, value: map.loc.unclaimed }] });
