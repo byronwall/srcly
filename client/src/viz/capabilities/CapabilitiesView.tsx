@@ -1,7 +1,8 @@
-import { For, Show, createMemo, createSignal, onCleanup, onMount, type JSX } from "solid-js";
+import { For, Show, createEffect, createMemo, createSignal, on, onCleanup, onMount, type JSX } from "solid-js";
 import { Portal } from "solid-js/web";
-import { ChevronRight, FlaskConical, PanelRight, Search, X } from "lucide-solid";
+import { FlaskConical, PanelRight, Search, X } from "lucide-solid";
 import { ViewTools } from "../viewToolbar";
+import { setCapTrail } from "./trail";
 import {
   LEVEL_STYLE,
   UNCLAIMED,
@@ -71,7 +72,8 @@ export default function CapabilitiesView(props: {
   const [selected, setSelectedSignal] = createSignal<string | null>(readParam("cap"));
   const [query, setQuery] = createSignal("");
   const [weakOnly, setWeakOnly] = createSignal<"thin" | "none" | null>(null);
-  const [hover, setHover] = createSignal<{ id: string; rect: DOMRect } | null>(null);
+  /** The hovered element itself, not a saved rect: the card is placed from it while it is still on screen. */
+  const [hover, setHover] = createSignal<{ id: string; el: HTMLElement } | null>(null);
   /** Narrow views: the rail is shown over the map on demand (always when something is selected). */
   const [railShown, setRailShown] = createSignal(false);
   let hoverTimer: number | undefined;
@@ -81,6 +83,12 @@ export default function CapabilitiesView(props: {
     writeParam("capzoom", id);
   };
   const select = (id: string | null) => {
+    // The map always shows what the rail does: a pick outside the zoomed area zooms to where it lives.
+    const z = focus();
+    if (id && z) {
+      if (id === UNCLAIMED || folderOfUnclaimed(id) !== null) setZoom(null);
+      else if (byId().has(id) && !crumb(id).some((c) => c.id === z)) setZoom(byId().get(id)!.parent);
+    }
     setSelectedSignal(id);
     writeParam("cap", id);
     setHover(null);
@@ -100,6 +108,8 @@ export default function CapabilitiesView(props: {
         e.preventDefault();
         searchInput?.focus();
       } else if (e.key === "Escape") {
+        // A dialog over the view (the code preview) takes its own Escape; the rail keeps its place.
+        if (e.defaultPrevented || document.querySelector('[aria-modal="true"]')) return;
         if (query()) setQuery("");
         else if (weakOnly()) setWeakOnly(null);
         else if (selected()) select(null);
@@ -135,6 +145,18 @@ export default function CapabilitiesView(props: {
     return layout(m, focus(), w, h, LABEL_PX);
   });
   const narrow = () => viewWidth() < NARROW_PX;
+  /** A breadcrumb's target: an area zooms in and shows its detail; a capability is selected where it lives. */
+  const goTo = (id: string | null) => {
+    if (id === UNCLAIMED || folderOfUnclaimed(id ?? "") !== null) return select(id);
+    const n = id ? byId().get(id) : undefined;
+    if (!n) {
+      select(null);
+      setZoom(null);
+      return;
+    }
+    setZoom(n.children.length ? n.id : n.parent);
+    select(n.id);
+  };
   const current = (): CapNode | null => {
     const id = selected();
     return (id && byId().get(id)) || null;
@@ -172,7 +194,11 @@ export default function CapabilitiesView(props: {
 
   const hoverIn = (id: string, el: HTMLElement, now = false) => {
     window.clearTimeout(hoverTimer);
-    const open = () => setHover({ id, rect: el.getBoundingClientRect() });
+    const open = () => {
+      // The element can be gone by the time the delay ends (a click re-rendered the rail): no card then.
+      const r = el.getBoundingClientRect();
+      if (el.isConnected && r.width > 0 && r.height > 0) setHover({ id, el });
+    };
     if (now || hover()) open();
     else hoverTimer = window.setTimeout(open, HOVER_OPEN_MS);
   };
@@ -181,27 +207,26 @@ export default function CapabilitiesView(props: {
     hoverTimer = window.setTimeout(() => setHover(null), 120);
   };
 
+  // A new layout replaces the tiles a card could be anchored to.
+  createEffect(on(boxes, () => setHover(null), { defer: true }));
+  // The app's breadcrumb shows the area chain down to the selection (or the zoomed area).
+  createEffect(() => {
+    const sel = selected();
+    const folder = folderOfUnclaimed(sel ?? "");
+    const crumbs =
+      sel === UNCLAIMED || folder !== null
+        ? [{ id: UNCLAIMED, title: "Unclaimed code" }, ...(folder ? [{ id: sel!, title: folder }] : [])]
+        : crumb(sel && byId().has(sel) ? sel : focus()).map((n) => ({ id: n.id, title: n.title }));
+    setCapTrail({ crumbs, go: goTo });
+  });
+  onCleanup(() => setCapTrail(null));
+
   const railOpen = () => !narrow() || selected() !== null || railShown();
 
   return (
     <div ref={root} class="cap-view relative flex h-full min-h-0 w-full" data-view="capabilities" data-cap-status={props.map?.status ?? "loading"}>
       <style>{CSS}</style>
       <ViewTools>
-        <nav class="flex shrink-0 items-center gap-1 text-[12px]" aria-label="Capability area">
-          <button type="button" class="cap-crumb" classList={{ "cap-crumb-here": !focus() }} onClick={() => setZoom(null)} data-cap-crumb="all">
-            All areas
-          </button>
-          <For each={crumb(focus())}>
-            {(n) => (
-              <>
-                <ChevronRight size={12} aria-hidden="true" class="text-[var(--plc-on-subtle)]" />
-                <button type="button" class="cap-crumb" classList={{ "cap-crumb-here": n.id === focus() }} onClick={() => setZoom(n.id)}>
-                  {n.title}
-                </button>
-              </>
-            )}
-          </For>
-        </nav>
         <label class="cap-search" data-cap-search>
           <Search size={13} aria-hidden="true" />
           <input
@@ -214,10 +239,7 @@ export default function CapabilitiesView(props: {
             onKeyDown={(e) => {
               if (e.key !== "Enter") return;
               const first = results()[0];
-              if (!first) return;
-              // A result outside the zoomed area: zoom out, so the map shows what the rail does.
-              if (focus() && !crumb(first.id).some((c) => c.id === focus())) setZoom(null);
-              select(first.id);
+              if (first) select(first.id);
             }}
           />
           <Show when={query()}>
@@ -397,7 +419,7 @@ export default function CapabilitiesView(props: {
             when={selected() === UNCLAIMED || folderOfUnclaimed(selected() ?? "") !== null}
             fallback={
               <Show when={current()} fallback={<Overview map={props.map} byId={byId()} weakUnder={weakUnder} onSelect={select} onZoom={setZoom} onHover={hoverIn} onHoverOut={hoverOut} />}>
-                {(n) => <Detail node={n()} byId={byId()} crumb={crumb(n().id)} onSelect={select} onOpenAt={props.onOpenAt} />}
+                {(n) => <Detail node={n()} byId={byId()} onSelect={select} onOpenAt={props.onOpenAt} />}
               </Show>
             }
           >
@@ -407,7 +429,7 @@ export default function CapabilitiesView(props: {
       </Show>
 
       <Show when={hover() && byId().get(hover()!.id)}>
-        <HoverCard node={byId().get(hover()!.id)!} rect={hover()!.rect} crumb={crumb(hover()!.id)} />
+        <HoverCard node={byId().get(hover()!.id)!} el={hover()!.el} crumb={crumb(hover()!.id)} />
       </Show>
     </div>
   );
@@ -462,18 +484,21 @@ function Signals(props: { node: CapNode; compact?: boolean }) {
   );
 }
 
-function HoverCard(props: { node: CapNode; rect: DOMRect; crumb: CapNode[] }) {
+function HoverCard(props: { node: CapNode; el: HTMLElement; crumb: CapNode[] }) {
   const W = 380;
+  let card: HTMLDivElement | undefined;
+  const [cardH, setCardH] = createSignal(220);
+  onMount(() => card && setCardH(card.offsetHeight));
   const pos = (): JSX.CSSProperties => {
-    const r = props.rect;
+    const r = props.el.getBoundingClientRect();
     const right = r.right + 10 + W < window.innerWidth;
     const left = right ? r.right + 10 : Math.max(8, r.left - 10 - W);
-    const top = Math.min(Math.max(8, r.top), window.innerHeight - 220);
+    const top = Math.max(8, Math.min(r.top, window.innerHeight - cardH() - 8));
     return { left: `${left}px`, top: `${top}px`, width: `${W}px` };
   };
   return (
     <Portal>
-      <div class="cap-card" style={pos()} role="tooltip" data-cap-card={props.node.id}>
+      <div ref={card} class="cap-card" style={pos()} role="tooltip" data-cap-card={props.node.id}>
         <div class="cap-card-crumb">{props.crumb.slice(0, -1).map((c) => c.title).join(" › ") || "Product area"}</div>
         <div class="cap-card-title">{props.node.title}</div>
         <p class="cap-card-promise">{props.node.promise}</p>
@@ -593,7 +618,6 @@ function FileRow(props: { r: CapRef; onOpenAt: (at: string, line?: number) => vo
 function Detail(props: {
   node: CapNode;
   byId: Map<string, CapNode>;
-  crumb: CapNode[];
   onSelect: (id: string | null) => void;
   onOpenAt: (at: string, line?: number) => void;
 }) {
@@ -601,21 +625,6 @@ function Detail(props: {
   const kids = () => props.node.children.map((c) => props.byId.get(c)!).sort((a, b) => b.loc.total - a.loc.total);
   return (
     <div class="flex flex-col gap-3" data-cap-detail={props.node.id}>
-      <nav class="flex flex-wrap items-center gap-1 text-[11.5px] text-[var(--plc-on-subtle)]" aria-label="Capability path">
-        <button type="button" class="cap-link-quiet" onClick={() => props.onSelect(null)}>
-          Overview
-        </button>
-        <For each={props.crumb.slice(0, -1)}>
-          {(c) => (
-            <>
-              <ChevronRight size={11} aria-hidden="true" />
-              <button type="button" class="cap-link-quiet" onClick={() => props.onSelect(c.id)}>
-                {c.title}
-              </button>
-            </>
-          )}
-        </For>
-      </nav>
       <div>
         <h2 class="cap-title">
           {props.node.title}
@@ -686,11 +695,6 @@ function Unclaimed(props: {
   return (
     <div class="flex flex-col gap-3" data-cap-detail={props.folder ? `unclaimed:${props.folder}` : "unclaimed"}>
       <div>
-        <Show when={props.folder}>
-          <button type="button" class="cap-link-quiet text-[11.5px] text-[var(--plc-on-subtle)]" onClick={() => props.onSelect(UNCLAIMED)}>
-            All unclaimed code
-          </button>
-        </Show>
         <h2 class="cap-title">{props.folder ? <span class="font-mono text-[15px]">{props.folder}</span> : "Unclaimed code"}</h2>
         <p class="cap-promise">
           <Show

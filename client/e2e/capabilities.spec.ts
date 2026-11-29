@@ -30,6 +30,18 @@ note-export:
   implementation: [src/export.ts]
 `;
 
+const TASKS = `tasks:
+  title: Tasks
+  promise: Track what to do.
+
+task-tick:
+  parent: tasks
+  title: Tick a task
+  promise: A tick marks a task done.
+  implementation: [src/tasks.ts]
+  tests: [src/tasks.test.ts]
+`;
+
 function makeRepo(withMap: boolean): string {
   const dir = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "srcly-e2e-caps-")), "repo");
   const files: Record<string, string> = {
@@ -37,8 +49,13 @@ function makeRepo(withMap: boolean): string {
     "src/editor.test.ts": `import { e1 } from "./editor";\ntest("saves", () => expect(e1).toBe(1));\n`,
     "src/export.ts": Array.from({ length: 200 }, (_, i) => `export const x${i} = ${i};`).join("\n") + "\n",
     "src/legacy.ts": "export const old = 1;\n",
+    "src/tasks.ts": Array.from({ length: 30 }, (_, i) => `export const t${i} = ${i};`).join("\n") + "\n",
+    "src/tasks.test.ts": `import { t1 } from "./tasks";\ndescribe("ticking", () => {\n  test("marks done", () => expect(t1).toBe(1));\n});\n`,
   };
-  if (withMap) files["docs/capabilities/notes.yaml"] = AREA;
+  if (withMap) {
+    files["docs/capabilities/notes.yaml"] = AREA;
+    files["docs/capabilities/tasks.yaml"] = TASKS;
+  }
   for (const [rel, text] of Object.entries(files)) {
     fs.mkdirSync(path.dirname(path.join(dir, rel)), { recursive: true });
     fs.writeFileSync(path.join(dir, rel), text);
@@ -116,6 +133,35 @@ test("a repo with a map opens on its capabilities; one without keeps the treemap
   await expect(page.locator('[data-view-option="treemap"]')).toHaveAttribute("aria-checked", "true", { timeout: 60_000 });
   await expect(page.locator('[data-view-option="capabilities"]')).toHaveCount(0);
   expect(errors).toEqual([]);
+});
+
+test("one breadcrumb follows the selection, and Escape over the code preview keeps it", async ({ page }) => {
+  const mapped = makeRepo(true);
+  await page.goto(`/?${new URLSearchParams({ repo: mapped, view: "capabilities" })}`);
+  await expect(page.locator('[data-view="capabilities"]')).toHaveAttribute("data-cap-status", "checked", { timeout: 60_000 });
+  const crumbs = page.locator('nav[aria-label="Location"] [data-crumb]');
+
+  // Zoomed into Notes, a pick from another area moves the map there, so the selected tile is on screen.
+  await page.locator('[data-cap-area="notes"] .cap-area-head').click();
+  await expect(crumbs).toHaveText(["Notes"]);
+  await page.locator("[data-cap-search] input").fill("Tick a task");
+  await page.keyboard.press("Enter");
+  await expect(page.locator('[data-capability="task-tick"]')).toHaveClass(/cap-selected/);
+  await expect(crumbs).toHaveText(["Tasks", "Tick a task"]);
+  await page.locator("[data-cap-search] input").fill("");
+
+  // A crumb moves the map: the root crumb is every area.
+  await page.locator('nav[aria-label="Location"] [data-crumb-root]').click();
+  await expect(crumbs).toHaveCount(0);
+  await expect(page.locator('[data-cap-area="notes"]')).toBeVisible();
+
+  // Escape closes the code preview only; the rail keeps the capability it showed.
+  await page.locator('[data-capability="note-export"]').click();
+  await page.locator('[data-cap-detail="note-export"] .cap-file-path').first().click();
+  await expect(page.locator('[aria-modal="true"]')).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page.locator('[aria-modal="true"]')).toHaveCount(0);
+  await expect(page.locator('[data-cap-detail="note-export"]')).toBeVisible();
 });
 
 test("narrow views open the overview on demand, and a failed map request says so", async ({ page }) => {
