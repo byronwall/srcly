@@ -4,7 +4,7 @@
     "title": "Understand a repo and what changed in it",
     "slug": "repo-understanding",
     "scale": "capability",
-    "current_phase": "intent",
+    "current_phase": "shape",
     "last_updated": "2026-11-28",
     "summary": "One Srcly product built on a repo-held, lint-enforced, hierarchical capability map. Two time-based modes: snapshot (a treemap of capabilities on main) and diff (a PR view with capability changes, affected tests, gaps and purpose-labeled change groups). Any author. Byron reads the visuals; agents read the same facts as data."
   },
@@ -209,6 +209,18 @@
       "supports": [
         "INT-034",
         "INT-035"
+      ]
+    },
+    {
+      "id": "SRC-014",
+      "type": "direct-user-input",
+      "location": "planning TASK-0100 intent interview, acceptance (2026-11-28)",
+      "anchor": "'good to accept this stuff and start building'; Visual Notes as first repo; no Boxtown data model; revisit the validator ban",
+      "authority": "direct current decision",
+      "supports": [
+        "INT-036",
+        "INT-037",
+        "INT-038"
       ]
     }
   ],
@@ -643,6 +655,42 @@
         "sources": [
           "SRC-013"
         ]
+      },
+      {
+        "id": "INT-036",
+        "type": "decision",
+        "statement": "Byron accepts the intent and the two-prototype order, and wants to start building prototype 1.",
+        "commitment": "explicit",
+        "importance": "core",
+        "status": "active",
+        "time_horizon": "proof",
+        "sources": [
+          "SRC-014"
+        ]
+      },
+      {
+        "id": "INT-037",
+        "type": "decision",
+        "statement": "Visual Notes gets the first capabilities file: it 'has a very simple-to-explain set of features'.",
+        "commitment": "explicit",
+        "importance": "core",
+        "status": "active",
+        "time_horizon": "proof",
+        "sources": [
+          "SRC-014"
+        ]
+      },
+      {
+        "id": "INT-038",
+        "type": "anti-goal",
+        "statement": "Do not adopt Boxtown's data model. It was mentioned only as prior art for a related idea.",
+        "commitment": "explicit",
+        "importance": "supporting",
+        "status": "active",
+        "time_horizon": "proof",
+        "sources": [
+          "SRC-014"
+        ]
       }
     ],
     "themes": [
@@ -718,13 +766,15 @@
         "id": "HQ-008",
         "question": "Which repo gets the first capability map: srcly (pilot seed) or plan-viewer (busiest)?",
         "reason": "Sets the first proof's fixture and who reviews the map.",
-        "status": "open"
+        "status": "resolved",
+        "answer": "Visual Notes (INT-037)."
       },
       {
         "id": "HQ-009",
         "question": "Reuse anything from Boxtown (data model, CLI, canvas), or start fresh in Srcly?",
         "reason": "Direction choice between two of Byron's products.",
-        "status": "open"
+        "status": "resolved",
+        "answer": "Start fresh; Boxtown is prior art only (INT-038)."
       },
       {
         "id": "HQ-010",
@@ -741,14 +791,21 @@
     "selected_option": null
   },
   "shape": {
-    "status": "not-started",
-    "appetite": null,
-    "problem": null,
-    "recommended_shape": null,
+    "status": "draft",
+    "appetite": "Two prototypes, each with a UI result Byron can test for real.",
+    "problem": "No repo has a human-readable list of what the product does, so every PR is read as raw code.",
+    "recommended_shape": {
+      "prototype_1": "Hierarchical capabilities file in Visual Notes, an agent recipe that drafts it from Srcly facts, a lint (unclaimed file, stale pointer, capability without test), and a capability treemap in Srcly snapshot mode. No file = normal Srcly.",
+      "prototype_2": "PR view for pr:<n>: capabilities added/removed/changed from the file at base and head, files grouped by capability, tests touched, lint gaps, purpose-labeled change groups (LLM)."
+    },
     "success_moves": [],
-    "first_proof": null,
+    "first_proof": "An agent drafts the Visual Notes capabilities file; Byron reads it and judges in about 10 minutes whether it describes the product.",
     "rabbit_holes": [],
-    "open_decisions": []
+    "open_decisions": [],
+    "acceptance": {
+      "prototype_1": "On Visual Notes main, Byron opens the capability treemap and in under a minute names the main capabilities and points at one with weak tests, without opening code. A PR adding an unclaimed file fails the lint and passes after the agent updates the file.",
+      "prototype_2": "On three real Visual Notes PRs made after the file exists, Byron says 'looks right' or names a file that does not fit, before asking an agent, without line-by-line reading."
+    }
   },
   "implementation": {
     "status": "not-started",
@@ -791,6 +848,11 @@
       "date": "2026-11-28",
       "phase": "intent",
       "change": "Recorded Boxtown's frontier idea: a capability's spec becomes its description; possible planned/built states."
+    },
+    {
+      "date": "2026-11-28",
+      "phase": "intent",
+      "change": "Byron confirmed the intent and the prototype order. Visual Notes is the first repo. Boxtown is prior art only. Phase moved to shape; shape-brief.md not written yet (the build session may write it)."
     }
   ]
 }

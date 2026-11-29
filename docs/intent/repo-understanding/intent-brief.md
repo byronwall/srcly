@@ -2,7 +2,7 @@
 title: "Understand a repo and what changed in it"
 slug: "repo-understanding"
 phase: intent
-status: draft
+status: confirmed
 last_updated: "2026-11-28"
 ---
 
@@ -72,13 +72,9 @@ In **diff** mode, before or while an agent reviews a PR, he opens it in Srcly. H
 
 - Srcly already has the treemap, Changes, Commits and Churn fills, the import graph and Data Flow. Compare reads a GitHub PR as `pr:<n>`, and Change Lens has `24h` and `7d` windows.
 - No repo of Byron's has a capabilities file. The Capability Atlas pilot froze three capabilities for srcly and found the right code and test for 11 of 12 tasks, against 7 of 12 for CODE_MAP.
-- Boxtown aimed at a product map of nested boxes for humans and agents. Byron "could never nail the agent integration and data structures in a useful way". Its data lived outside the code.
-
-## What still needs your input
-
-1. Which repo gets the first capabilities file: srcly, which has the pilot seed, or plan-viewer, the busiest repo?
-2. Should this reuse anything from Boxtown, or start fresh in Srcly?
+- Boxtown aimed at a product map of nested boxes for humans and agents. Byron "could never nail the agent integration and data structures in a useful way". Its data lived outside the code. It is prior art only: this work does not adopt its data model.
+- Visual Notes gets the first capabilities file. It has "a very simple-to-explain set of features" (docs, people, events, tasks, collections, pathways, AI) and 320 commits on `main` in the last 30 days.
 
 ## Next step after confirmation
 
-Shape the first slice: a capabilities file, its lint, and the snapshot treemap of capabilities on one repo. The PR view with capability changes follows.
+Confirmed on 2026-11-28. Build prototype 1 on Visual Notes: a capabilities file, its lint, and the snapshot treemap of capabilities in Srcly. The PR view with capability changes is prototype 2. Planning task TASK-0100 holds the work breakdown and the acceptance tests.
