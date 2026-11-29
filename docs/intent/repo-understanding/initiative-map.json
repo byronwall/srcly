@@ -1,0 +1,74 @@
+{
+  "schema_version": "0.4.0",
+  "initiative": {
+    "title": "Understand a repo and what changed in it",
+    "slug": "repo-understanding",
+    "scale": "capability",
+    "current_phase": "intent",
+    "last_updated": "2026-11-28",
+    "summary": "One Srcly product that shows what changed in a repo (by anyone), what the code does, and what its tests prove. It joins the Capability Atlas, Test Atlas and Agent footprint packages. Byron reads the visuals; agents read the same facts as data."
+  },
+  "artifacts": {
+    "intent_brief": { "path": "intent-brief.md", "status": "draft", "updated_at": "2026-11-28" },
+    "brainstorm": { "path": "brainstorm.md", "status": "not-requested", "updated_at": null },
+    "shape_brief": { "path": "shape-brief.md", "status": "not-created", "updated_at": null },
+    "implementation_plan": { "path": "implementation-plan.md", "status": "not-created", "updated_at": null }
+  },
+  "child_packages": [
+    { "slug": "capability-atlas", "path": "../capability-atlas/", "ref": "byronwall/srcly#499", "state": "merged", "role": "Names what the repo does and leads from a capability to code and a test." },
+    { "slug": "test-atlas", "path": "../test-atlas/", "ref": "byronwall/srcly#500", "state": "open PR", "role": "Shows what a check asserts, what really runs, and what a pass does not prove." },
+    { "slug": "agent-footprint", "path": "../agent-footprint/", "ref": "byronwall/srcly#498", "state": "open PR", "role": "Marks recorded agent edits on the treemap; adds a Last committed fill and Since last review." }
+  ],
+  "sources": [
+    { "id": "SRC-001", "type": "direct-user-input", "location": "planning TASK-0100 intent interview, round 1 (2026-11-28)", "anchor": "answers to questions 1-5: the moment, the reader, one product, real prototype, repos", "authority": "direct current intent", "supports": ["INT-001", "INT-002", "INT-003", "INT-004", "INT-005", "INT-006", "INT-007", "INT-008", "INT-009", "INT-010", "INT-011", "INT-012"] },
+    { "id": "SRC-002", "type": "direct-user-input", "location": "planning TASK-0100 intent interview, mid-round message (2026-11-28)", "anchor": "follow the software-design-sleuth process; a single branch or a master intent, whichever works best", "authority": "direct current instruction", "supports": ["INT-016"] },
+    { "id": "SRC-003", "type": "prior-intent-package", "location": "docs/intent/capability-atlas/", "anchor": "intent-brief.md, shape-brief.md, experiment/README.md (11/12 vs 7/12)", "authority": "agent-authored analysis confirmed by merge", "supports": ["INT-013"] },
+    { "id": "SRC-004", "type": "prior-intent-package", "location": "branch docs/test-atlas-manual-pilot: docs/intent/test-atlas/", "anchor": "intent-brief.md, shape-brief.md, pilot/README.md (29 checks)", "authority": "agent-authored analysis, open PR", "supports": ["INT-013"] },
+    { "id": "SRC-005", "type": "prior-intent-package", "location": "branch docs/agent-footprint-treemap-intent: docs/intent/agent-footprint/", "anchor": "shape-brief.md behavior table: 'Git records a change but there is no matching agent evidence -> no agent mark'", "authority": "agent-authored analysis, open PR", "supports": ["INT-013", "INT-014"] },
+    { "id": "SRC-006", "type": "agent-summary", "location": "planning TASK-0100 summary of ChatGPT thread 'Analyze Note Followups'", "anchor": "granular code views matter less as agents improve; test one evidence-backed semantic map of a real app", "authority": "external analysis", "supports": ["INT-015"] },
+    { "id": "SRC-007", "type": "repository-fact", "location": "git log --since='30 days ago' across ~/Projects", "anchor": "plan-viewer 222, srcly 175, diagram-studio 156, explorEDA 145, wall-portfolio 119, flower-power 105", "authority": "measured", "supports": ["INT-012"] }
+  ],
+  "intent": {
+    "claims": [
+      { "id": "INT-001", "type": "outcome", "statement": "After an agent works overnight, Byron can get 'a feel for what all it has changed': the changed code and the added or changed tests.", "commitment": "explicit", "importance": "core", "status": "active", "time_horizon": "proof", "sources": ["SRC-001"] },
+      { "id": "INT-002", "type": "audience", "statement": "A coworker's PR is the same job as an agent's run: 'Coworker made change = same as my agent made change.' Byron does not know what is in it until he researches it.", "commitment": "explicit", "importance": "core", "status": "active", "time_horizon": "proof", "sources": ["SRC-001"] },
+      { "id": "INT-003", "type": "problem", "statement": "Byron has not reviewed most of his repos' code lately. He wants to judge code quality and see how tests relate to critical flows.", "commitment": "explicit", "importance": "core", "status": "active", "time_horizon": "first-release", "sources": ["SRC-001"] },
+      { "id": "INT-004", "type": "desired experience", "statement": "On request, an agent runs 'an initial mapping' and returns 'a richer set of diagnostics about problems or dead/dumb code'.", "commitment": "tentative", "importance": "supporting", "status": "active", "time_horizon": "later", "sources": ["SRC-001"], "notes": "Byron called it 'really powerful'. None of the three child packages proposes diagnostics." },
+      { "id": "INT-005", "type": "audience", "statement": "Byron consumes the visuals. Agents consume the same information in a structured form.", "commitment": "explicit", "importance": "core", "status": "active", "time_horizon": "first-release", "sources": ["SRC-001"] },
+      { "id": "INT-006", "type": "decision", "statement": "One product inside Srcly. The mapping and human-readable summary are 'a thin additional layer on top of the rich static analysis and data flows'.", "commitment": "explicit", "importance": "core", "status": "active", "time_horizon": "first-release", "sources": ["SRC-001"] },
+      { "id": "INT-007", "type": "implementation hypothesis", "statement": "A few annotations or hints in the repo 'BRIDGE the static analysis with an agentic analysis'. A pre-commit check or lint keeps them current.", "commitment": "tentative", "importance": "supporting", "status": "active", "time_horizon": "first-release", "sources": ["SRC-001"] },
+      { "id": "INT-008", "type": "implementation hypothesis", "statement": "Test discovery combines static analysis with the test definitions to show which kinds of tests run and give 'an initial feel for possible coverage'.", "commitment": "tentative", "importance": "supporting", "status": "active", "time_horizon": "first-release", "sources": ["SRC-001"] },
+      { "id": "INT-009", "type": "decision", "statement": "'Where has the agent been' is the same question as 'where have other people been in the repo'. Code is changing, and Byron wants to see where and when, whatever the source.", "commitment": "explicit", "importance": "core", "status": "active", "time_horizon": "proof", "sources": ["SRC-001"] },
+      { "id": "INT-010", "type": "constraint", "statement": "'The UI is king.' A real visual in the Srcly UI is the bar for usefulness, and the work must land there 'eventually (quickly)'.", "commitment": "explicit", "importance": "core", "status": "active", "time_horizon": "first-release", "sources": ["SRC-001"] },
+      { "id": "INT-011", "type": "sequence", "statement": "A CLI report is an acceptable first step if it has 'enough meat that I can test it for real'.", "commitment": "explicit", "importance": "supporting", "status": "active", "time_horizon": "proof", "sources": ["SRC-001"] },
+      { "id": "INT-012", "type": "constraint", "statement": "Start with the repos Byron works in most; all of them would benefit.", "commitment": "explicit", "importance": "supporting", "status": "active", "time_horizon": "proof", "sources": ["SRC-001", "SRC-007"] },
+      { "id": "INT-013", "type": "current repository reality", "statement": "Capability Atlas pilot: 11/12 vs CODE_MAP 7/12, builder-authored key. Test Atlas pilot: 29 checks tagged, boundary mistakes found, no speed result. Agent footprint: mockups only.", "commitment": "derived", "importance": "supporting", "status": "active", "time_horizon": "proof", "sources": ["SRC-003", "SRC-004", "SRC-005"] },
+      { "id": "INT-014", "type": "current repository reality", "statement": "Srcly already has the treemap, the Changes view (time-windowed Git hunks), Commits and Churn fills, the import graph and Data Flow. Git history covers every change; session logs cover only some.", "commitment": "derived", "importance": "supporting", "status": "active", "time_horizon": "proof", "sources": ["SRC-005"] },
+      { "id": "INT-015", "type": "derived implication", "statement": "The three child packages become lenses on one question set: what changed, what does this code do, and what proves it. The capability can be the shared name across them.", "commitment": "derived", "importance": "supporting", "status": "active", "time_horizon": "first-release", "sources": ["SRC-001", "SRC-006"] },
+      { "id": "INT-016", "type": "decision", "statement": "Capture intent durably with the software-design-sleuth process, as one master intent package that links the three child packages.", "commitment": "explicit", "importance": "supporting", "status": "active", "time_horizon": "proof", "sources": ["SRC-002"] }
+    ],
+    "themes": ["change review regardless of author", "repo re-entry and code quality", "one Srcly product over static analysis", "UI is the bar", "shared facts for humans and agents"],
+    "conflicts": [
+      { "id": "CF-001", "claims": ["INT-009"], "against": "SRC-005 agent-footprint shape-brief: a Git-only change never gets an agent mark", "resolution": "Leaning: keep the rule for the claim 'an agent did this', but make all changes (from Git) the base layer of the view; the agent mark becomes optional detail.", "status": "open" }
+    ],
+    "human_questions": [
+      { "id": "HQ-001", "question": "On a review morning, what sets the window: a saved 'reviewed up to here' point, a time like 'last 24h', or a PR or branch?", "reason": "Decides the core interaction and whether review state is stored.", "status": "open" },
+      { "id": "HQ-002", "question": "What does the first screen show: the treemap with changes lit up, a list of changed capabilities, or one card per PR?", "reason": "Decides which child package leads the first slice.", "status": "open" },
+      { "id": "HQ-003", "question": "What result in two weeks tells you this works, and what tells you to stop?", "reason": "Sets the acceptance test.", "status": "open" }
+    ]
+  },
+  "brainstorm": { "status": "not-requested", "requested_count": 7, "options": [], "selected_option": null },
+  "shape": { "status": "not-started", "appetite": null, "problem": null, "recommended_shape": null, "success_moves": [], "first_proof": null, "rabbit_holes": [], "open_decisions": [] },
+  "implementation": {
+    "status": "not-started",
+    "repository_snapshot": { "root": null, "revision": null, "worktree_status": null, "subsystems": [], "test_commands": [], "deployment_surfaces": [] },
+    "dependencies": [],
+    "fast_local_loop": null,
+    "milestones": [],
+    "cut_line": [],
+    "open_decisions": []
+  },
+  "history": [
+    { "date": "2026-11-28", "phase": "intent", "change": "Created the master intent from interview round 1. Reframed the agent footprint as 'who changed what' for any author. Linked the three child packages." }
+  ]
+}
