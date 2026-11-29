@@ -10,82 +10,74 @@ last_updated: "2026-11-28"
 
 ## My read
 
-Byron works across many repos, and most of their code he has not reviewed lately. Agents now write much of it, often overnight, and coworkers send PRs he knows nothing about until he researches them. Today he "can't make sense of all the changes". So he relies too much on agentic review, which has no good visuals, or he reads "line by line".
+Byron works across many repos, and most of their code he has not reviewed lately. Agents write much of it, and coworkers send PRs he knows nothing about until he researches them. Today he "can't make sense of all the changes". So he relies too much on agentic review, which has no good visuals, or he reads "line by line".
 
-Srcly should have two critical modes, both set by time:
+The missing piece in all his repos is a **human-readable list of what the product does**. The repos are "basically just code, or some markdown that is not structured". What he wants most is "the human readable capabilities and tracking how the product changes over time without reading the code".
 
-- **Snapshot:** explore the state of the repo at one point in time, with no comparison. This is how he gets back into a repo: what it does, how good the code is, and how the tests relate to the critical flows.
-- **Diff:** compare before and after. A PR is the easy way to get the before and after marks, and a date can set them too.
+Srcly should read that list from a capabilities file in the repo and show it in two time-based modes:
 
-For the diff mode, Srcly should give him **one useful view of a PR in the Srcly UI**. He scopes to a PR and sees the code it touched, the capabilities it added, removed or changed, and the tests it affected. From that view he can say "that looks right" or ask "why did that file get changed?" against the PR description. He can also spot a gap: a change no test covers, or a new capability or file with no matching docs or map update. He reads the visuals. Agents read the same facts as data, and he can review alongside an agent.
+- **Snapshot:** browse the repo at one point in time, usually `main`, with no PR or comparison. The first screen is a treemap of capabilities.
+- **Diff:** compare before and after. A PR is the easiest source of the two points, and a date also works. The PR view shows the touched code, the capabilities added, removed or changed, the affected tests, and a plain-language reading of what each group of changes does.
 
-This is one product, not three. Three earlier packages each found a part of it:
-
-- the [Capability Atlas](../capability-atlas/intent-brief.md) names what the repo does and leads to code and a test;
-- the Test Atlas ([#500](https://github.com/byronwall/srcly/pull/500)) tells what a check really proves;
-- the Agent footprint ([#498](https://github.com/byronwall/srcly/pull/498)) shows on the treemap where code changed.
-
-This package holds the intent that spans all three. Where this package and a part disagree, this one wins.
+Byron reads the visuals. Agents read the same facts as data. This is one product. It joins three earlier packages: the [Capability Atlas](../capability-atlas/intent-brief.md), the Test Atlas ([#500](https://github.com/byronwall/srcly/pull/500)) and the Agent footprint ([#498](https://github.com/byronwall/srcly/pull/498)). Where they disagree with this package, this one wins.
 
 ## What matters most
 
-- **Two modes, snapshot and diff.** A good point-in-time exploration mode matters as much as the comparison. It is not a diff with no changes.
-- **A PR is the easiest unit for a diff.** It does not matter who wrote it: "Coworker made change = same as my agent made change."
-- **The view answers "does this match what it says?"** Touched code, changed capabilities and affected tests sit next to the PR description.
-- **Gaps are visible.** A change without a test, or a new capability or file without a docs or map update, shows up.
-- **A thin layer on what Srcly already knows.** The capability map and its readable summary sit on top of Srcly's static analysis and data flows.
+- **Capabilities first.** The list of what the product does is the foundation. Without it, no PR in his repos is easy to review.
+- **The capabilities file stays in lock step with the code.** A lint fails when code changes and the file does not. The coding agent must update it. Humans review that change quickly and see when the product drifts from "what we want the product to be doing".
+- **Diffs explained by purpose.** "These lines here relate to plumbing the new feature. This set is about writing to the DB."
+- **Who wrote a change does not matter.** "Coworker made change = same as my agent made change."
+- **A thin layer on Srcly's static analysis and data flows**, not a new engine.
 
 ## The experience you appear to want
 
-Before Byron asks an agent to review a PR, or while the agent reviews it, he opens Srcly on that PR. He sees which files changed on the visuals he knows. He sees which capabilities they belong to, and whether each capability was added, removed or changed. He sees which tests changed or cover the changed code. He reads that against the description and either accepts it or finds the file that does not fit. Outside a PR, a "since a date" window gives the same picture for everything that changed in the repo.
+In **snapshot** mode, Byron opens Srcly on `main` and sees the repo as a treemap of capabilities, not folders. He sees what it does, where each capability lives, and how well tests cover it.
 
-In snapshot mode he picks a point in time, usually now, and explores. The same capability map, test evidence and static analysis tell him what the repo does, where it is weak, and which flows the tests prove.
+In **diff** mode, before or while an agent reviews a PR, he opens it in Srcly. He sees which capabilities changed, the code and tests behind each, and groups of changes labeled by purpose. He reads that against the description and says "that looks right" or asks "why did that file get changed?". Gaps stand out: a new file no capability claims, code with no covering test, a capability with no docs change, or a deleted test. "All of those are real problems."
 
 ## Boundaries
 
 ### Must be true
 
-- The Srcly UI is the real bar. "The UI is king." A CLI report is a good first step only when it has "enough meat that I can test it for real", and the work must land in the UI quickly.
+- "The UI is king." A CLI report is fine as a first step only when it has "enough meat that I can test it for real", and the work must land in the UI quickly.
+- The capabilities file is a separate file in the repo. It is hierarchical, with more detail where the code needs it, and it is likely larger than 10 entries.
+- A lint enforces the file in every PR. When Byron works alone, his agent writes the file change from the code change.
+- Snapshot mode works on plain `main` with no PR context.
+- Windows start as dates. Other timestamps can set the date later.
 - Human views and agent data come from one source of facts.
-- The capability map is a separate file in the repo. It is hierarchical, with more detail where the code needs it, and it is likely larger than 10 flows. A cheap check such as a lint keeps it current.
-- Time windows start as dates. Other timestamps can set the date later.
-- The first trials run on the repos Byron works in most.
 
 ### Must be avoided
 
-- A view for agent changes only. Who wrote a change is secondary.
-- A view that forces line-by-line reading before Byron has the shape of the change.
-- Docs-only output that nobody opens, or that goes stale without a warning.
+- A view for agent changes only.
+- A product list that lives outside the repo or drifts from the code with no warning.
+- Forcing line-by-line reading before Byron has the shape of a change.
 
 ## What seems settled
 
-- One product inside Srcly with two modes: a point-in-time snapshot and a before-and-after diff.
-- The PR view is the main use of the diff mode.
-- Byron reads the visuals, and agents read structured data.
-- Changes by agents and changes by people are the same problem.
-- Windows are date-based at first.
-- A separate, hierarchical capability map file.
+- One product in Srcly, with snapshot and diff modes.
+- The capabilities file comes first, and the PR view includes capabilities.
+- A failing lint keeps the file current, and humans review its changes.
+- Semantic grouping of diffs is part of the diff mode.
+- The snapshot's first screen is a treemap of capabilities.
 
 ## Possibilities, not decisions
 
-- An agent drafts the first capability map from Srcly's facts, and a lint flags stale pointers after that.
-- Test discovery that joins static analysis with test definitions to show the kinds of tests and a rough feel for coverage.
-- An on-request diagnostics report for an unfamiliar repo: dead code, risky code, untested flows. What it should contain is not clear yet.
+- An agent drafts each repo's first capabilities file from Srcly's facts, seeded by the Capability Atlas pilot.
+- Test discovery joins static analysis with test definitions for a rough feel for coverage.
+- A diagnostics report for an unfamiliar repo. What it should hold is not clear yet.
+- The agent footprint becomes an optional layer in diff mode.
 
 ## Current reality that matters
 
-- Srcly already has the treemap, the Changes view for Git hunks in a time window, Commits and Churn fills, an import graph and Data Flow. Git history covers every change; session logs cover only some.
-- Compare already reads a GitHub PR as `pr:<n>` (its head against its merge-base), and its `auto` base follows a branch's open PR. Change Lens already has `24h` and `7d` windows. The PR view and the date window start from these.
-- The Agent footprint package says that a Git change alone never gets an agent mark. That stays true for the claim "an agent did this", but the PR view shows all changes from Git, and the agent mark becomes an extra detail.
-- The Capability Atlas pilot found the right code and test for 11 of 12 tasks, against 7 of 12 for CODE_MAP. Its author wrote the answer key. The Test Atlas pilot tagged 29 checks and has no speed result.
-- Commits in the last 30 days: plan-viewer 222, srcly 175, diagram-studio 156, explorEDA 145.
+- Srcly already has the treemap, Changes, Commits and Churn fills, the import graph and Data Flow. Compare reads a GitHub PR as `pr:<n>`, and Change Lens has `24h` and `7d` windows.
+- No repo of Byron's has a capabilities file. The Capability Atlas pilot froze three capabilities for srcly and found the right code and test for 11 of 12 tasks, against 7 of 12 for CODE_MAP.
+- Boxtown aimed at a product map of nested boxes for humans and agents. Byron "could never nail the agent integration and data structures in a useful way". Its data lived outside the code.
 
 ## What still needs your input
 
-1. Which first slice: a PR view of code and tests only, which needs no map file, or one that also shows changed capabilities, which needs a first map file?
-2. How should the view relate a file to the PR description: show both side by side, or have Srcly or an agent mark files the description does not explain?
-3. Who writes and maintains the capability map: an agent on request, the agent in every PR that changes code, or Byron?
+1. Which repo gets the first capabilities file: srcly, which has the pilot seed, or plan-viewer, the busiest repo?
+2. Should this reuse anything from Boxtown, or start fresh in Srcly?
 
 ## Next step after confirmation
 
-Shape the first slice: a PR view in the Srcly UI on recent plan-viewer or srcly PRs. It shows touched files, changed capabilities from a first map file, affected tests, and gaps.
+Shape the first slice: a capabilities file, its lint, and the snapshot treemap of capabilities on one repo. The PR view with capability changes follows.

@@ -6,12 +6,12 @@
     "scale": "capability",
     "current_phase": "intent",
     "last_updated": "2026-11-28",
-    "summary": "One Srcly product with two time-based modes: a point-in-time snapshot for exploring the repo, and a before/after diff whose main use is a single PR view (touched code, changed capabilities, affected tests, gaps, read against the description). Any author. Byron reads the visuals; agents read the same facts as data."
+    "summary": "One Srcly product built on a repo-held, lint-enforced, hierarchical capability map. Two time-based modes: snapshot (a treemap of capabilities on main) and diff (a PR view with capability changes, affected tests, gaps and purpose-labeled change groups). Any author. Byron reads the visuals; agents read the same facts as data."
   },
   "artifacts": {
     "intent_brief": {
       "path": "intent-brief.md",
-      "status": "draft",
+      "status": "current",
       "updated_at": "2026-11-28"
     },
     "brainstorm": {
@@ -171,6 +171,33 @@
       "supports": [
         "INT-024",
         "INT-025"
+      ]
+    },
+    {
+      "id": "SRC-011",
+      "type": "direct-user-input",
+      "location": "planning TASK-0100 intent interview, round 3 (2026-11-28)",
+      "anchor": "answers to round 3 questions 1-7",
+      "authority": "direct current intent",
+      "supports": [
+        "INT-026",
+        "INT-027",
+        "INT-028",
+        "INT-029",
+        "INT-030",
+        "INT-031",
+        "INT-032",
+        "INT-033"
+      ]
+    },
+    {
+      "id": "SRC-012",
+      "type": "repository-fact",
+      "location": "github.com/byronwall/boxtown README",
+      "anchor": "'Map your product as a town of boxes ... that you and your coding agents edit'; data in app/data/projects.json",
+      "authority": "repository fact",
+      "supports": [
+        "INT-032"
       ]
     }
   ],
@@ -484,16 +511,112 @@
         "sources": [
           "SRC-010"
         ]
+      },
+      {
+        "id": "INT-026",
+        "type": "decision",
+        "statement": "Include capabilities in the PR view. Capabilities live in the repo and are part of PR review; when Byron works alone, his agent generates them from the change.",
+        "commitment": "explicit",
+        "importance": "core",
+        "status": "active",
+        "time_horizon": "proof",
+        "sources": [
+          "SRC-011"
+        ]
+      },
+      {
+        "id": "INT-027",
+        "type": "desired experience",
+        "statement": "A semantic interpretation of diffs: 'These lines here related to plumbing the new feature. This set is about writing to the DB.'",
+        "commitment": "explicit",
+        "importance": "core",
+        "status": "active",
+        "time_horizon": "first-release",
+        "sources": [
+          "SRC-011"
+        ]
+      },
+      {
+        "id": "INT-028",
+        "type": "decision",
+        "statement": "A lint fails when the capability map is not updated, so the coding agent must update it. Humans review that file quickly and see additions not 'in lock step with what we want the product to be doing'.",
+        "commitment": "explicit",
+        "importance": "core",
+        "status": "active",
+        "time_horizon": "proof",
+        "sources": [
+          "SRC-011"
+        ]
+      },
+      {
+        "id": "INT-029",
+        "type": "outcome",
+        "statement": "'Most interested in the human readable capabilities and tracking how the product changes over time without reading the code.' All listed gaps are real problems.",
+        "commitment": "explicit",
+        "importance": "core",
+        "status": "active",
+        "time_horizon": "first-release",
+        "sources": [
+          "SRC-011"
+        ]
+      },
+      {
+        "id": "INT-030",
+        "type": "current repository reality",
+        "statement": "No repo has capabilities written: they are 'basically just code, or some markdown that is not structured'. The capability map is the key missing piece, and no PR makes a good test until one exists.",
+        "commitment": "explicit",
+        "importance": "core",
+        "status": "active",
+        "time_horizon": "proof",
+        "sources": [
+          "SRC-011"
+        ]
+      },
+      {
+        "id": "INT-031",
+        "type": "desired experience",
+        "statement": "The snapshot's first screen is a treemap of capabilities.",
+        "commitment": "explicit",
+        "importance": "core",
+        "status": "active",
+        "time_horizon": "proof",
+        "sources": [
+          "SRC-011"
+        ]
+      },
+      {
+        "id": "INT-032",
+        "type": "derived implication",
+        "statement": "Boxtown aimed at the same idea, a product map of nested boxes edited by humans and agents, but Byron 'could never nail the agent integration and data structures in a useful way'. Its map lived outside the code; this map lives in the repo and a lint ties it to the code.",
+        "commitment": "derived",
+        "importance": "supporting",
+        "status": "active",
+        "time_horizon": "proof",
+        "sources": [
+          "SRC-011",
+          "SRC-012"
+        ]
+      },
+      {
+        "id": "INT-033",
+        "type": "required behavior",
+        "statement": "Snapshot mode works when Byron is 'just exploring a repo without any PR for context': 'browse main and have it still work'.",
+        "commitment": "explicit",
+        "importance": "core",
+        "status": "active",
+        "time_horizon": "proof",
+        "sources": [
+          "SRC-011"
+        ]
       }
     ],
     "themes": [
+      "capability map as the missing foundation",
       "two modes: point-in-time snapshot and before/after diff",
-      "PR as the unit of review",
+      "lint keeps the map in lock step with code",
+      "diffs explained by purpose",
       "change review regardless of author",
-      "gaps between code, tests and the capability map",
-      "one Srcly product over static analysis",
-      "UI is the bar",
-      "shared facts for humans and agents"
+      "UI is the bar"
     ],
     "conflicts": [
       {
@@ -539,18 +662,33 @@
         "id": "HQ-005",
         "question": "Should the view only show the description beside the changes, or should Srcly or an agent mark files the description does not explain?",
         "reason": "Decides whether the first slice needs an LLM.",
-        "status": "open"
+        "status": "resolved",
+        "answer": "A semantic interpretation of the diffs, grouped by purpose (INT-027)."
       },
       {
         "id": "HQ-006",
         "question": "Who writes and maintains the capability map: an agent on request, the agent in each code PR, or Byron?",
         "reason": "Decides whether the map stays current or turns into a chore.",
-        "status": "open"
+        "status": "resolved",
+        "answer": "The coding agent, forced by a failing lint; humans review the map change (INT-028)."
       },
       {
         "id": "HQ-007",
         "question": "First slice: a PR view of code and tests only (no map file), or one that also shows changed capabilities (needs a first map file)?",
         "reason": "Decides the order of W2.1 and whether the Capability Atlas map comes first.",
+        "status": "resolved",
+        "answer": "Include capabilities; the map must exist first (INT-026, INT-030)."
+      },
+      {
+        "id": "HQ-008",
+        "question": "Which repo gets the first capability map: srcly (pilot seed) or plan-viewer (busiest)?",
+        "reason": "Sets the first proof's fixture and who reviews the map.",
+        "status": "open"
+      },
+      {
+        "id": "HQ-009",
+        "question": "Reuse anything from Boxtown (data model, CLI, canvas), or start fresh in Srcly?",
+        "reason": "Direction choice between two of Byron's products.",
         "status": "open"
       }
     ]
@@ -602,6 +740,11 @@
       "date": "2026-11-28",
       "phase": "intent",
       "change": "Split the product into two time-based modes: snapshot (explore, not a comparison) and diff (before/after, PR as the main source of marks)."
+    },
+    {
+      "date": "2026-11-28",
+      "phase": "intent",
+      "change": "Round 3: the capability map is the foundation, enforced by a lint and reviewed by humans; snapshot first screen is a capability treemap; diff mode adds purpose-labeled change groups. Brief rewritten and trimmed. Intent is near shape-ready."
     }
   ]
 }
