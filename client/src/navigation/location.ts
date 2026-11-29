@@ -20,6 +20,11 @@ export interface Location {
   at: string;
   view: View;
   /**
+   * The person picked the treemap themselves (`view=treemap` in the URL). A repo with a
+   * capabilities map otherwise lands on the Capabilities view; this keeps the choice in links.
+   */
+  pinned?: boolean;
+  /**
    * Graph only: folders and files opened in place (graph ids, which are `at`
    * values). Kept across focus changes, so a mixed-scale cut survives a drill.
    */
@@ -180,6 +185,7 @@ export function parseLocation(search: string): Location {
     repo: params.get(REPO_PARAM) ?? "",
     at: normalizeAt(rawAt),
     view,
+    ...(view === "treemap" && rawView === "treemap" ? { pinned: true } : {}),
     ...(open.length ? { open } : {}),
     ...(flow !== null ? { flow } : {}),
     ...(field ? { field } : {}),
@@ -223,7 +229,7 @@ export function toSearch(loc: Location, currentSearch = ""): string {
   if (loc.view === "changes" && loc.changes) for (const [key, value] of new URLSearchParams(loc.changes)) params.set(key, value);
   if (loc.repo) params.set(REPO_PARAM, loc.repo);
   if (loc.at) params.set(AT_PARAM, loc.at);
-  if (loc.view !== "treemap") params.set(VIEW_PARAM, loc.view);
+  if (loc.view !== "treemap" || loc.pinned) params.set(VIEW_PARAM, loc.view);
   if (loc.open?.length) params.set(OPEN_PARAM, loc.open.join(","));
   if (loc.view === "graph" && loc.anchor) {
     params.set(ANCHOR_PARAM, loc.anchor);
