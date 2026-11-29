@@ -1,0 +1,98 @@
+# Capabilities files
+
+A capabilities file says, in human words, what a product does, and points at the code and tests behind each promise. It lives in the repo, next to the code. `srcly capabilities check` keeps it in lock step with the code: a PR that adds a code file no capability claims fails.
+
+The design choice and its reasons are in the repo-understanding intent package (`docs/intent/repo-understanding/capabilities-schema.md`, PR byronwall/srcly#501). To draft a first map for a repo, use the agent recipe in [`skills/srcly-capabilities/SKILL.md`](../skills/srcly-capabilities/SKILL.md).
+
+## Schema
+
+Each product area is one YAML file, `docs/capabilities/<area>.yaml`. Srcly reads every `.yaml` file in that folder as one map. A `.yml` file or a file in a subfolder is not read (the check warns about the first).
+
+```ts
+type Id = string                     // lower-kebab-case, unique across all area files; never renamed
+type Path = string                   // exact repo-relative POSIX path to a file; no folders, no globs
+type Ref = Path | { path: Path; only: string[] }
+
+type Capability = {
+  title: string
+  promise: string                    // 1–2 sentences of observable behavior; the capability's own docs
+  parent?: Id
+  state?: "planned" | "built"        // default built; a planned node may claim no code
+  tasks?: string[]                   // planning IDs, such as TASK-0101
+  entry?: Ref[]                      // where to start reading or invoking it: a route, a page, a CLI command
+  implementation?: Ref[]
+  tests?: Ref[]
+  docs?: Path[]                      // extra guides only
+}
+
+type AreaFile = Record<Id, Capability>
+```
+
+- The ID is the identity. The file only groups related edits, so moving a node to another file or parent changes one or two lines.
+- Leave out empty fields. An empty list is an error.
+- A node with children may also claim code.
+- `only:` narrows a shared file to named parts:
+  - In `entry` and `implementation`, each name is a declaration's qualified name in that file, from Srcly's TS and Python symbol extractors: `groupRows` for a top-level function, `Store.bump` for a member. A TypeScript type and value with one name count as one declaration.
+  - In `tests`, a name can also be a static test title: the literal first argument of `describe`, `it`, `test`, `suite` or `context`, with modifiers such as `.only`, `.each` or Playwright's `test.describe`. A template literal with `${...}` is not static. Python test functions and classes are declarations.
+  - A name must match exactly one declaration or title in the file.
+
+Example (`docs/capabilities/collections.yaml` in Visual Notes):
+
+```yaml
+collections:
+  title: Collections
+  promise: Organize ordinary notes into collections with typed properties.
+  docs: [app/docs/collections.md]
+
+board-columns:
+  parent: collections
+  title: Group notes on a board
+  promise: >
+    Group notes by a select or status property, in option order.
+    Empty values and deleted options go in the No value column.
+  entry: [app/src/components/collections/board/CollectionBoard.tsx]
+  implementation:
+    - path: app/src/lib/collections/group.ts
+      only: [canGroupBy, groupRows, rankForDrop]
+  tests:
+    - path: app/src/lib/collections/group.test.ts
+      only: [groupRows, rankForDrop]
+```
+
+## The check
+
+```bash
+uvx srcly capabilities check .                     # text, against the merge base with origin/main
+uvx srcly capabilities check . --base main         # another base ref
+uvx srcly capabilities check . --format json --out tmp/capabilities.json
+```
+
+Head is the working tree: tracked files and untracked files that Git does not ignore. So the check runs before a commit, and it sees a new file an agent has not added yet. Base is the merge base of `HEAD` with `--base` (default `origin/main`). `--no-base` skips the rules that compare two sides. The command exits 1 when any error is found. A repo with no area files passes with "nothing to check".
+
+| Rule | Severity | Fails when |
+|---|---|---|
+| `invalid-data` | error | A file is not valid YAML, an ID repeats (in one file or across files), a field is unknown or empty, a `parent` is missing or loops, or a path is not canonical (`./a`, `a//b`, `src/`, `*.ts`, `\`). |
+| `stale-pointer` | error | A path is not a file at head, or an `only:` name matches zero or several declarations or titles. The message lists the candidates. A Git rename, a case-only match (`Group.ts` for `group.ts`) or a folder gets a suggestion. The check never applies it. |
+| `unclaimed-new-code` | error | A code file added since base has no `entry` or `implementation` claim. Code that was unclaimed at base is allowed and shows as Unclaimed, so a repo can adopt the map one area at a time. A file Git sees as renamed is not new. |
+| `missing-test` | error | A built node that claims code has no test reference that resolves. Use `state: planned` for a node that is not built yet. |
+| `map-removed` | error | Base had area files and head has none. |
+| `deleted-test` | review | A test file or case that the base map linked is gone at head. It is listed even when the node keeps other tests. It does not fail the check. |
+| `not-code`, `not-a-test` | warning | A code role names a file that is not eligible code (it adds no LOC), or `tests` names a file that is not a test or fixture. |
+
+"Code" is a file in Srcly's scan whose file class is `code` (`server/app/services/file_classes.py`), the same files the treemap shows.
+
+## Sizing
+
+Each eligible code file gives `LOC / k` to each of its `k` direct claimants. This is "allocated LOC": a shared file adds one file's worth of area in all, and makes no claim that half of its lines serve each owner. `entry` and `implementation` of one node count once. Tests and docs add no area. A parent's total is its own allocation plus its children's totals. Unclaimed code is its own box.
+
+The check asserts that the roots' totals plus Unclaimed equal the eligible LOC, and the result says so (`loc.invariant_holds`).
+
+## JSON output
+
+`--format json` gives agents and the UI the same facts the text shows:
+
+- `ok`, `status` (`checked` or `no-map`), `counts` by severity, `base` (`ref` and `sha`) or `base_note`.
+- `loc`: `eligible`, `claimed`, `unclaimed`, file counts, `claimed_pct` and `invariant_holds`.
+- `nodes`, depth-first from each root: `id`, `file`, `title`, `promise`, `parent`, `children`, `state`, `tasks`, `docs`, `refs` (each with `role`, `path`, `exists`, `class`, `resolves`, and for `only:` each name's `resolved` anchor or its `candidates`), `loc` (`direct`, `total`, `files`, `shared_files`) and `tests` (`linked`, `resolved`).
+- `roots`, `diagnostics` (`rule`, `severity`, `message`, and `file`, `node`, `path`, `suggestion` when known).
+- `unclaimed` (largest first, `new` marks a file added since base) and `shared` (files with several owners).

@@ -1,0 +1,291 @@
+"""
+Load and validate a repo's capabilities: every ``docs/capabilities/*.yaml`` area file, read as one map.
+
+The schema is in ``docs/capabilities.md``. Each area file is a flat map of stable IDs to
+capabilities, with ``parent`` for the hierarchy, a ``promise`` of observable behavior, and exact
+file paths grouped by role. An ``only:`` list narrows a path to named declarations or test titles.
+
+Loading takes file texts, not paths on disk, so the head and the base of a check read the map with
+one code path. Paths are kept exactly as written: a path that is not already canonical (``./a``,
+``a//b``, a trailing slash, a glob) is an error, never silently fixed.
+"""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass, field
+from typing import Any, Dict, List, Literal, Optional
+
+import yaml
+
+AREA_DIR = "docs/capabilities"
+ROLES = ("entry", "implementation", "tests")
+CODE_ROLES = ("entry", "implementation")
+FIELDS = {"title", "promise", "parent", "state", "tasks", "entry", "implementation", "tests", "docs"}
+STATES = ("planned", "built")
+ID_RE = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
+_GLOB_CHARS = set("*?[]{}")
+
+Severity = Literal["error", "review", "warning"]
+
+
+@dataclass
+class Diagnostic:
+    rule: str
+    severity: Severity
+    message: str
+    file: Optional[str] = None  # the area file
+    node: Optional[str] = None
+    path: Optional[str] = None  # the code path the diagnostic is about
+    suggestion: Optional[str] = None
+
+    def to_json(self) -> Dict[str, Any]:
+        return {k: v for k, v in self.__dict__.items() if v is not None}
+
+
+@dataclass
+class Ref:
+    role: str
+    path: str
+    only: Optional[List[str]] = None  # None: the whole file
+
+
+@dataclass
+class Capability:
+    id: str
+    file: str
+    title: str = ""
+    promise: str = ""
+    parent: Optional[str] = None
+    state: str = "built"
+    tasks: List[str] = field(default_factory=list)
+    refs: List[Ref] = field(default_factory=list)  # entry, implementation and tests, in file order
+    docs: List[str] = field(default_factory=list)
+    children: List[str] = field(default_factory=list)
+
+    def role(self, role: str) -> List[Ref]:
+        return [r for r in self.refs if r.role == role]
+
+    def code_paths(self) -> List[str]:
+        """Distinct paths this node claims as code (``entry`` or ``implementation``), in order."""
+        return list(dict.fromkeys(r.path for r in self.refs if r.role in CODE_ROLES))
+
+
+@dataclass
+class CapabilityMap:
+    nodes: Dict[str, Capability]
+    files: List[str]
+    diagnostics: List[Diagnostic]
+
+    def roots(self) -> List[str]:
+        return [i for i, n in self.nodes.items() if n.parent is None or n.parent not in self.nodes]
+
+
+class _StrictLoader(yaml.SafeLoader):
+    """SafeLoader that fails on a duplicate key instead of keeping the last one."""
+
+
+def _construct_mapping(loader: _StrictLoader, node: yaml.MappingNode, deep: bool = False) -> Dict[Any, Any]:
+    out: Dict[Any, Any] = {}
+    for key_node, value_node in node.value:
+        key = loader.construct_object(key_node, deep=deep)
+        if key in out:
+            raise yaml.constructor.ConstructorError(
+                None, None, f"duplicate key {key!r}", key_node.start_mark
+            )
+        out[key] = loader.construct_object(value_node, deep=deep)
+    return out
+
+
+_StrictLoader.add_constructor(yaml.resolver.BaseResolver.DEFAULT_MAPPING_TAG, _construct_mapping)
+
+
+def is_area_file(rel: str) -> bool:
+    head, _, name = rel.rpartition("/")
+    return head == AREA_DIR and name.endswith(".yaml") and not name.startswith(".")
+
+
+def path_problem(p: Any) -> Optional[str]:
+    """Why ``p`` is not an exact repo-relative POSIX file path, or None."""
+    if not isinstance(p, str) or not p:
+        return "a path must be a non-empty string"
+    if p != p.strip():
+        return "a path must not start or end with whitespace"
+    if "\\" in p:
+        return "use forward slashes"
+    if p.startswith("/"):
+        return "use a repo-relative path, not an absolute one"
+    if p.endswith("/"):
+        return "name a file, not a folder"
+    if _GLOB_CHARS & set(p):
+        return "globs are not allowed; name each file"
+    if any(part in ("", ".", "..") for part in p.split("/")):
+        return "write the canonical path (no '.', '..' or '//')"
+    return None
+
+
+def load(texts: Dict[str, str]) -> CapabilityMap:
+    """Parse and validate the area files ``{repo-relative path: text}`` as one map."""
+    diags: List[Diagnostic] = []
+    nodes: Dict[str, Capability] = {}
+    files = sorted(texts)
+
+    def err(message: str, file: str, node: Optional[str] = None, path: Optional[str] = None) -> None:
+        diags.append(Diagnostic("invalid-data", "error", message, file=file, node=node, path=path))
+
+    for file in files:
+        try:
+            data = yaml.load(texts[file], Loader=_StrictLoader)
+        except yaml.YAMLError as exc:
+            err(f"not valid YAML: {exc}".replace("\n", " "), file)
+            continue
+        if data is None:
+            err("the area file is empty", file)
+            continue
+        if not isinstance(data, dict):
+            err("an area file must be a map of capability IDs", file)
+            continue
+        for cid, raw in data.items():
+            if not isinstance(cid, str) or not ID_RE.match(cid):
+                err(f"ID {cid!r} must be lower-kebab-case", file)
+                continue
+            if cid in nodes:
+                err(f"duplicate ID {cid!r}; it is also in {nodes[cid].file}", file, cid)
+                continue
+            if not isinstance(raw, dict):
+                err("a capability must be a map of fields", file, cid)
+                continue
+            nodes[cid] = _node(cid, file, raw, err)
+
+    for cid, n in nodes.items():
+        if n.parent is None:
+            continue
+        if n.parent == cid:
+            err("a capability cannot be its own parent", n.file, cid)
+            n.parent = None
+        elif n.parent not in nodes:
+            err(f"parent {n.parent!r} is not a capability ID", n.file, cid)
+            n.parent = None
+    for cid in _cycle_members(nodes):
+        err("the parent chain loops back to this capability", nodes[cid].file, cid)
+        nodes[cid].parent = None
+    for cid, n in nodes.items():
+        if n.parent is not None:
+            nodes[n.parent].children.append(cid)
+    return CapabilityMap(nodes, files, diags)
+
+
+def _node(cid: str, file: str, raw: Dict[Any, Any], err) -> Capability:
+    n = Capability(cid, file)
+    for key in raw:
+        if key not in FIELDS:
+            err(f"unknown field {key!r}", file, cid)
+    for key in ("title", "promise"):
+        value = raw.get(key)
+        if not isinstance(value, str) or not value.strip():
+            err(f"{key} must be non-empty text", file, cid)
+        else:
+            setattr(n, key, " ".join(value.split()))
+    if "parent" in raw:
+        if isinstance(raw["parent"], str) and raw["parent"]:
+            n.parent = raw["parent"]
+        else:
+            err("parent must be a capability ID", file, cid)
+    if "state" in raw:
+        if raw["state"] in STATES:
+            n.state = raw["state"]
+        else:
+            err(f"state must be one of {', '.join(STATES)}", file, cid)
+    if "tasks" in raw:
+        tasks = raw["tasks"]
+        if _non_empty_list(tasks, err, file, cid, "tasks") and all(isinstance(t, str) and t.strip() for t in tasks):
+            n.tasks = list(tasks)
+        elif isinstance(tasks, list) and tasks:
+            err("tasks must be a list of planning IDs", file, cid)
+    for role in ROLES:
+        if role not in raw:
+            continue
+        items = raw[role]
+        if not _non_empty_list(items, err, file, cid, role):
+            continue
+        seen: set[str] = set()
+        for i, item in enumerate(items):
+            ref = _ref(role, item, f"{role}[{i}]", file, cid, err)
+            if ref is None:
+                continue
+            if ref.path in seen:
+                err(f"{role} lists {ref.path} twice; merge the entries", file, cid, ref.path)
+                continue
+            seen.add(ref.path)
+            n.refs.append(ref)
+    if "docs" in raw and _non_empty_list(raw["docs"], err, file, cid, "docs"):
+        for i, p in enumerate(raw["docs"]):
+            if problem := path_problem(p):
+                err(f"docs[{i}]: {problem}", file, cid, p if isinstance(p, str) else None)
+            elif p in n.docs:
+                err(f"docs lists {p} twice", file, cid, p)
+            else:
+                n.docs.append(p)
+    return n
+
+
+def _non_empty_list(value: Any, err, file: str, cid: str, key: str) -> bool:
+    if not isinstance(value, list):
+        err(f"{key} must be a list", file, cid)
+        return False
+    if not value:
+        err(f"{key} is empty; leave the field out", file, cid)
+        return False
+    return True
+
+
+def _ref(role: str, item: Any, where: str, file: str, cid: str, err) -> Optional[Ref]:
+    if isinstance(item, str):
+        if problem := path_problem(item):
+            err(f"{where}: {problem}", file, cid, item)
+            return None
+        return Ref(role, item)
+    if not isinstance(item, dict):
+        err(f"{where}: write a path, or a map with path and only", file, cid)
+        return None
+    extra = set(item) - {"path", "only"}
+    if extra:
+        err(f"{where}: unknown keys {sorted(map(str, extra))}", file, cid)
+        return None
+    path, only = item.get("path"), item.get("only")
+    if problem := path_problem(path):
+        err(f"{where}: {problem}", file, cid, path if isinstance(path, str) else None)
+        return None
+    if "only" not in item:
+        err(f"{where}: a map needs only:; write a plain path to claim the whole file", file, cid, path)
+        return None
+    if not isinstance(only, list) or not only:
+        err(f"{where}: only must be a non-empty list of names", file, cid, path)
+        return None
+    if not all(isinstance(x, str) and x and x == x.strip() for x in only):
+        err(f"{where}: each only name must be non-empty text", file, cid, path)
+        return None
+    if len(set(only)) != len(only):
+        err(f"{where}: only lists a name twice", file, cid, path)
+        return None
+    return Ref(role, path, list(only))
+
+
+def _cycle_members(nodes: Dict[str, Capability]) -> List[str]:
+    """IDs on a parent cycle (each cycle reported once, at its smallest ID)."""
+    out: List[str] = []
+    done: set[str] = set()
+    for start in sorted(nodes):
+        trail: List[str] = []
+        on_trail: set[str] = set()
+        cur: Optional[str] = start
+        while cur is not None and cur not in done and cur not in on_trail:
+            trail.append(cur)
+            on_trail.add(cur)
+            cur = nodes[cur].parent if nodes[cur].parent in nodes else None
+        if cur is not None and cur in on_trail:
+            cycle = trail[trail.index(cur):]
+            out.append(min(cycle))
+        done.update(trail)
+    return out
+

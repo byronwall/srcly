@@ -1,0 +1,204 @@
+"""`srcly capabilities check` on a small Git repo: each lint rule, and the LOC invariant."""
+
+import subprocess
+from pathlib import Path
+
+import pytest
+
+from app.services.capabilities import model
+from app.services.capabilities.check import check
+
+GROUP_TS = """\
+export function groupRows(rows: string[]) {
+  return rows.map((r) => r.trim());
+}
+
+export function moveDate(d: number) {
+  return d + 1;
+}
+
+export class Board {
+  rank() {
+    return 1;
+  }
+}
+"""
+
+GROUP_TEST = """\
+import { groupRows, moveDate } from "./group";
+
+describe("groupRows", () => {
+  it("trims each row", () => expect(groupRows([" a"])).toEqual(["a"]));
+});
+
+describe("calendar", () => {
+  it(`moves a date`, () => expect(moveDate(1)).toBe(2));
+});
+"""
+
+AREA = """\
+collections:
+  title: Collections
+  promise: Organize notes into collections.
+
+board:
+  parent: collections
+  title: Board
+  promise: Group notes on a board.
+  entry: [src/Board.tsx]
+  implementation:
+    - path: src/group.ts
+      only: [groupRows, Board.rank]
+  tests:
+    - path: src/group.test.ts
+      only: [groupRows]
+
+calendar:
+  parent: collections
+  title: Calendar
+  promise: Arrange notes on a calendar.
+  implementation:
+    - path: src/group.ts
+      only: [moveDate]
+  tests:
+    - path: src/group.test.ts
+      only: [calendar]
+"""
+
+
+def _git(root: Path, *args: str) -> None:
+    subprocess.run(["git", "-C", str(root), *args], check=True, capture_output=True)
+
+
+def _write(root: Path, files: dict) -> None:
+    for rel, text in files.items():
+        p = root / rel
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(text)
+
+
+@pytest.fixture
+def repo(tmp_path):
+    root = tmp_path / "repo"
+    root.mkdir()
+    _git(root, "init", "-q", "-b", "main")
+    _git(root, "config", "user.email", "t@example.com")
+    _git(root, "config", "user.name", "T")
+    _write(
+        root,
+        {
+            "src/group.ts": GROUP_TS,
+            "src/group.test.ts": GROUP_TEST,
+            "src/Board.tsx": "export function Board() {\n  return 1;\n}\n",
+            "src/legacy.ts": "export const old = 1;\nexport const older = 2;\n",
+            "docs/capabilities/collections.yaml": AREA,
+        },
+    )
+    _git(root, "add", ".")
+    _git(root, "commit", "-q", "-m", "base")
+    _git(root, "branch", "base")
+    return root
+
+
+def _rules(result, severity=None):
+    return sorted(d["rule"] for d in result["diagnostics"] if severity is None or d["severity"] == severity)
+
+
+def test_clean_map_passes_and_loc_adds_up(repo):
+    r = check(repo, "base")
+    assert r["ok"], r["diagnostics"]
+    loc = r["loc"]
+    assert loc["invariant_holds"]
+    nodes = {n["id"]: n for n in r["nodes"]}
+    group = 13  # non-blank lines of group.ts in Srcly's scan
+    board = 3
+    # group.ts has two claimants, so each gets half; legacy.ts is existing unclaimed code.
+    assert nodes["board"]["loc"]["total"] == pytest.approx(board + group / 2, abs=1)
+    assert nodes["calendar"]["loc"]["total"] == pytest.approx(group / 2, abs=1)
+    assert nodes["collections"]["loc"]["total"] == pytest.approx(nodes["board"]["loc"]["total"] + nodes["calendar"]["loc"]["total"])
+    assert [u["path"] for u in r["unclaimed"]] == ["src/legacy.ts"]
+    assert loc["claimed"] + loc["unclaimed"] == pytest.approx(loc["eligible"])
+    assert r["shared"][0]["owners"] == ["board", "calendar"]
+    resolved = nodes["calendar"]["refs"][1]["only"][0]["resolved"]
+    assert resolved["kind"] == "test" and resolved["line"] == 7
+
+
+def test_new_unclaimed_file_fails_until_claimed(repo):
+    _write(repo, {"src/agenda.ts": "export const agenda = () => 1;\n"})  # untracked, like an agent's new file
+    r = check(repo, "base")
+    assert not r["ok"] and _rules(r, "error") == ["unclaimed-new-code"]
+    area = repo / "docs/capabilities/collections.yaml"
+    area.write_text(area.read_text().replace("  implementation:\n    - path: src/group.ts\n      only: [moveDate]", "  implementation:\n    - src/agenda.ts\n    - path: src/group.ts\n      only: [moveDate]"))
+    assert check(repo, "base")["ok"]
+
+
+def test_stale_pointers_name_the_fix(repo):
+    _git(repo, "mv", "src/Board.tsx", "src/BoardView.tsx")
+    area = repo / "docs/capabilities/collections.yaml"
+    text = area.read_text().replace("only: [groupRows, Board.rank]", "only: [groupRows, rank, gone]")
+    area.write_text(text.replace("src/group.test.ts\n      only: [calendar]", "src/Group.test.ts\n      only: [calendar]"))
+    r = check(repo, "base")
+    diags = [d for d in r["diagnostics"] if d["rule"] == "stale-pointer"]
+    by_path = {}
+    for d in diags:
+        by_path.setdefault(d["path"], []).append(d)
+    assert "src/BoardView.tsx" in by_path["src/Board.tsx"][0]["suggestion"]
+    assert "case-sensitive" in by_path["src/Group.test.ts"][0]["suggestion"]
+    group_msgs = sorted(d["message"] for d in by_path["src/group.ts"])
+    # `rank` is a member, so only its qualified name matches; `gone` matches nothing.
+    assert any("'gone' matches no declaration" in m for m in group_msgs)
+    assert any("'rank' matches no declaration" in m for m in group_msgs)
+    # The calendar node's only test link is now broken, so it also has no resolving test.
+    assert "missing-test" in _rules(r, "error")
+
+
+def test_deleted_test_case_is_listed_for_review(repo):
+    test = repo / "src/group.test.ts"
+    test.write_text(test.read_text().replace('describe("calendar"', 'describe("dates"'))
+    area = repo / "docs/capabilities/collections.yaml"
+    area.write_text(area.read_text().replace("only: [calendar]", "only: [dates]"))
+    r = check(repo, "base")
+    assert r["ok"]
+    reviews = [d for d in r["diagnostics"] if d["severity"] == "review"]
+    assert [(d["rule"], d["node"]) for d in reviews] == [("deleted-test", "calendar")]
+    assert "'calendar'" in reviews[0]["message"]
+
+
+def test_built_node_without_tests_fails_and_planned_is_allowed(repo):
+    area = repo / "docs/capabilities/collections.yaml"
+    area.write_text(area.read_text() + "\nagenda:\n  title: Agenda\n  promise: List today's notes.\n  entry: [src/legacy.ts]\n")
+    assert _rules(check(repo, "base"), "error") == ["missing-test"]
+    area.write_text(area.read_text() + "  state: planned\n")
+    assert check(repo, "base")["ok"]
+
+
+def test_no_map_is_a_pass_and_removing_it_fails(repo):
+    (repo / "docs/capabilities/collections.yaml").unlink()
+    r = check(repo, "base")
+    assert r["status"] == "no-map" and _rules(r) == ["map-removed"] and not r["ok"]
+    assert check(repo, None)["ok"]
+
+
+@pytest.mark.parametrize(
+    "text, fragment",
+    [
+        ("a:\n  title: A\n  promise: P\na:\n  title: B\n  promise: Q\n", "duplicate key"),
+        ("a:\n  title: A\n  promise: P\n  owner: me\n", "unknown field 'owner'"),
+        ("a:\n  title: A\n  promise: P\n  parent: b\nb:\n  title: B\n  promise: Q\n  parent: a\n", "loops back"),
+        ("a:\n  title: A\n  promise: P\n  entry: [src/*.ts]\n", "globs are not allowed"),
+        ("a:\n  title: A\n  promise: P\n  entry: [src/]\n", "name a file, not a folder"),
+        ("a:\n  title: A\n  promise: P\n  entry: [./src/a.ts]\n", "canonical path"),
+        ("a:\n  title: A\n  promise: P\n  tests: []\n", "leave the field out"),
+        ("a:\n  title: A\n  promise: P\n  entry:\n    - path: src/a.ts\n", "needs only"),
+        ("Board:\n  title: A\n  promise: P\n", "lower-kebab-case"),
+        ("a:\n  title: yes\n  promise: P\n", "title must be non-empty text"),
+    ],
+)
+def test_invalid_data(text, fragment):
+    diags = model.load({"docs/capabilities/a.yaml": text}).diagnostics
+    assert any(fragment in d.message for d in diags), [d.message for d in diags]
+
+
+def test_ids_are_unique_across_area_files():
+    m = model.load({"docs/capabilities/a.yaml": "x:\n  title: X\n  promise: P\n", "docs/capabilities/b.yaml": "x:\n  title: Y\n  promise: Q\n"})
+    assert [d.message for d in m.diagnostics] == ["duplicate ID 'x'; it is also in docs/capabilities/a.yaml"]
