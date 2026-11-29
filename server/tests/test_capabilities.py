@@ -280,3 +280,11 @@ def test_serialized_shares_add_up(repo):
 
     roots = sum((Fraction(*n["loc"]["total_exact"]) for n in r["nodes"] if n["id"] in r["roots"]), Fraction(0))
     assert roots + r["loc"]["unclaimed"] == r["loc"]["eligible"]
+
+
+def test_a_same_named_helper_does_not_stand_in_for_a_deleted_test(repo):
+    test = repo / "src/group.test.ts"
+    test.write_text(test.read_text().replace('describe("calendar"', 'test.step("calendar"'))
+    r = check(repo, "base")
+    assert "stale-pointer" in _rules(r, "error")
+    assert [(d["rule"], d["node"]) for d in r["diagnostics"] if d["severity"] == "review"] == [("deleted-test", "calendar")]
