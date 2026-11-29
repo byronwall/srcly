@@ -1,0 +1,545 @@
+"""
+``srcly capabilities check``: lint a repo's capabilities against its code, and size each capability.
+
+Head is the working tree (tracked files plus untracked ones Git does not ignore), so the check runs
+before a commit. Base is the merge base of HEAD with a ref (``origin/main`` by default); the rules
+that compare two sides read the base's map and files from that commit with ``git``.
+
+Rules (see ``docs/capabilities.md``):
+
+- ``invalid-data`` (error): the area files break the schema (``model.load``).
+- ``stale-pointer`` (error): a path is not a file at head, or an ``only:`` name matches zero or
+  several declarations or test titles. A Git rename, a case-only match or a folder gets a suggestion.
+- ``unclaimed-new-code`` (error): a code file added since base that no ``entry`` or
+  ``implementation`` claims. Code that was unclaimed at base stays allowed, and shows as Unclaimed.
+- ``missing-test`` (error): a built capability that claims code has no test reference that resolves.
+- ``deleted-test`` (review): a test file or case the base map linked is gone at head. Listed even
+  when the capability keeps other tests; it never fails the check on its own.
+- ``map-removed`` (error): base had area files and head has none.
+- ``not-code`` / ``not-a-test`` (warning): a code role names a file that is not code, or ``tests``
+  names a file that is not a test.
+
+Sizing: each eligible code file (in Srcly's scan, file class ``code``) gives ``LOC / k`` to each of
+its ``k`` direct claimants ("allocated LOC"); tests and docs add no area. A parent's total is its own
+allocation plus its children's. The roots' totals plus Unclaimed equal the eligible LOC, and the
+check asserts it.
+"""
+
+from __future__ import annotations
+
+import fnmatch
+import json
+import os
+import subprocess
+import tempfile
+from dataclasses import dataclass
+from fractions import Fraction
+from pathlib import Path
+from typing import Any, Callable, Dict, List, Optional, Set, Tuple
+
+from app.services import file_classes
+from app.services.capabilities import anchors
+from app.services.capabilities.model import (
+    AREA_DIR,
+    CODE_ROLES,
+    Capability,
+    CapabilityMap,
+    Diagnostic,
+    Ref,
+    is_area_file,
+    load,
+)
+
+DEFAULT_BASE = "origin/main"
+TEST_CLASSES = ("test", "fixture")
+
+
+def _git(root: Path, *args: str, check: bool = True) -> str:
+    proc = subprocess.run(["git", "-C", str(root), *args], capture_output=True, text=True)
+    if check and proc.returncode != 0:
+        raise SystemExit(f"git {' '.join(args)} failed: {proc.stderr.strip()}")
+    return proc.stdout if proc.returncode == 0 else ""
+
+
+@dataclass
+class Tree:
+    """One side of a check: its file set and how to read a file's text."""
+
+    files: Set[str]
+    read: Callable[[str], Optional[str]]
+
+
+def _head_tree(root: Path) -> Tree:
+    out = _git(root, "ls-files", "-z", "--cached", "--others", "--exclude-standard")
+    listing: Dict[Path, Set[str]] = {}
+
+    def spelled(rel: str) -> bool:
+        # The index can keep an old spelling after a case-only rename; on a case-insensitive disk
+        # it would still open. Accept a path only when each part matches its directory entry.
+        d = root
+        for part in rel.split("/"):
+            if d not in listing:
+                try:
+                    listing[d] = set(os.listdir(d))
+                except OSError:
+                    listing[d] = set()
+            if part not in listing[d]:
+                return False
+            d = d / part
+        return True
+
+    files = {p for p in out.split("\0") if p and (root / p).is_file() and spelled(p)}
+
+    def read(rel: str) -> Optional[str]:
+        try:
+            return (root / rel).read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            return None
+
+    return Tree(files, read)
+
+
+def _base_tree(root: Path, sha: str) -> Tree:
+    out = _git(root, "ls-tree", "-r", "-z", "--name-only", sha)
+    files = {p for p in out.split("\0") if p}
+
+    def read(rel: str) -> Optional[str]:
+        if rel not in files:
+            return None
+        proc = subprocess.run(["git", "-C", str(root), "cat-file", "blob", f"{sha}:{rel}"], capture_output=True)
+        return proc.stdout.decode("utf-8", errors="replace") if proc.returncode == 0 else None
+
+    return Tree(files, read)
+
+
+def _resolve_base(root: Path, base: Optional[str]) -> Tuple[Optional[Dict[str, str]], Optional[str]]:
+    """``({ref, sha}, None)`` for the merge base of HEAD with ``base``, or ``(None, why not)``."""
+    if base is None:
+        return None, "no base asked for"
+    if not _git(root, "rev-parse", "--verify", "--quiet", f"{base}^{{commit}}", check=False).strip():
+        return None, f"{base} is not a commit here"
+    sha = _git(root, "merge-base", "HEAD", base, check=False).strip()
+    if not sha:
+        return None, f"HEAD and {base} share no history"
+    return {"ref": base, "sha": sha}, None
+
+
+def _renames(root: Path, sha: str) -> Dict[str, str]:
+    """Old path → new path for every rename Git sees between ``sha`` and the working tree."""
+    out = _git(root, "diff", "-z", "-M", "--name-status", "--diff-filter=R", sha, check=False)
+    parts = out.split("\0")
+    renames: Dict[str, str] = {}
+    i = 0
+    while i + 2 < len(parts):
+        if parts[i].startswith("R"):
+            renames[parts[i + 1]] = parts[i + 2]
+            i += 3
+        else:
+            i += 1
+    return renames
+
+
+def _area_texts(tree: Tree) -> Dict[str, str]:
+    return {p: tree.read(p) or "" for p in sorted(tree.files) if is_area_file(p)}
+
+
+def eligible_loc(root: Path, verbose: bool = False) -> Dict[str, int]:
+    """Repo-relative path → LOC for every file in Srcly's scan whose file class is ``code``."""
+    from app.services import cache
+    from app.services.reporting import load_or_scan
+
+    data, *_ = load_or_scan(root, cache.fingerprint(root), verbose=verbose)
+    out: Dict[str, int] = {}
+    stack = [data]
+    while stack:
+        node = stack.pop()
+        if node.get("type") == "file":
+            p = Path(node["path"])
+            rel = (p.relative_to(root) if p.is_absolute() else p).as_posix()
+            if file_classes.classify(rel)[0] == "code":
+                out[rel] = int((node.get("metrics") or {}).get("loc") or 0)
+            continue
+        stack.extend(node.get("children") or [])
+    return out
+
+
+class _Anchors:
+    """``only:`` lookups for one tree. Builds declaration and test-title tables on demand."""
+
+    def __init__(self, root: Path, tree: Tree, rels: Set[str]):
+        self.tree = tree
+        supported = sorted(r for r in rels if r in tree.files and anchors.supported(r))
+        self.decls = anchors.declarations(root, supported) if supported else {}
+        self.titles: Dict[str, Dict[str, List[anchors.Anchor]]] = {}
+
+    def candidates(self, rel: str, name: str, tests: bool) -> List[anchors.Anchor]:
+        found = list(self.decls.get(rel, {}).get(name, []))
+        if tests and not rel.endswith(".py"):
+            if rel not in self.titles:
+                self.titles[rel] = anchors.test_titles(self.tree.read(rel) or "", rel)
+            found += self.titles[rel].get(name, [])
+        return found
+
+
+def _anchor_index(root: Path, tree: Tree, rels: Set[str], materialize: bool) -> _Anchors:
+    """Anchors over ``tree``. A base tree is written to a temp folder first, so both sides use one extractor."""
+    if not materialize:
+        return _Anchors(root, tree, rels)
+    with tempfile.TemporaryDirectory(prefix="srcly-capabilities-") as tmp:
+        tmp_root = Path(tmp)
+        for rel in rels:
+            text = tree.read(rel)
+            if text is None or not anchors.supported(rel):
+                continue
+            dest = tmp_root / rel
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            dest.write_text(text, encoding="utf-8")
+        # Declarations are read here, while the folder exists; test titles read the tree itself later.
+        return _Anchors(tmp_root, tree, rels)
+
+
+def _missing_hint(path: str, files: Set[str], renames: Dict[str, str]) -> Optional[str]:
+    if set("*?[]{}") & set(path) and any(fnmatch.fnmatchcase(f, path) for f in files):
+        return "globs are not allowed; name each file"
+    if path in renames:
+        return f"Git renamed it to {renames[path]}; rebind the path"
+    lower = path.lower()
+    same = sorted(f for f in files if f.lower() == lower)
+    if same:
+        return f"the file is {same[0]} (paths are case-sensitive)"
+    if any(f.startswith(path + "/") for f in files):
+        return "this is a folder; name each file instead"
+    return None
+
+
+def _resolve_ref(ref: Ref, head: Tree, idx: _Anchors) -> Dict[str, Any]:
+    """The resolved form of one reference at head, for the JSON and the rules."""
+    out: Dict[str, Any] = {"role": ref.role, "path": ref.path, "exists": ref.path in head.files}
+    if out["exists"]:
+        out["class"] = file_classes.classify(ref.path)[0]
+    if ref.only is not None:
+        out["only"] = []
+        for name in ref.only:
+            cands = idx.candidates(ref.path, name, ref.role == "tests") if out["exists"] else []
+            out["only"].append(
+                {
+                    "name": name,
+                    "resolved": cands[0].to_json() if len(cands) == 1 else None,
+                    "candidates": [c.to_json() for c in cands] if len(cands) != 1 else [],
+                }
+            )
+    out["resolves"] = out["exists"] and all(a["resolved"] for a in out.get("only", []))
+    # A tests link counts only when it is a test or fixture file; a README is not proof.
+    if ref.role == "tests" and out.get("class") not in TEST_CLASSES:
+        out["resolves"] = False
+    return out
+
+
+def check(root: Path, base: Optional[str] = DEFAULT_BASE, *, verbose: bool = False, sizes: Optional[Dict[str, int]] = None) -> Dict[str, Any]:
+    """The full check of ``root`` against ``base`` as one JSON-ready result."""
+    root = root.resolve()
+    top = Path(_git(root, "rev-parse", "--show-toplevel").strip()).resolve()
+    if top != root:
+        raise SystemExit(f"run it on the repository root ({top}), not a folder inside it")
+
+    head = _head_tree(root)
+    base_info, base_note = _resolve_base(root, base)
+    base_tree = _base_tree(root, base_info["sha"]) if base_info else None
+    renames = _renames(root, base_info["sha"]) if base_info else {}
+
+    if base is not None and base_info is None:
+        diags_base = [Diagnostic("base-missing", "error", f"cannot compare with base: {base_note}", suggestion="fetch the base ref, pass --base <ref>, or --no-base to skip the base rules")]
+    else:
+        diags_base = []
+    head_texts = _area_texts(head)
+    base_texts = _area_texts(base_tree) if base_tree else {}
+    diags: List[Diagnostic] = list(diags_base)
+    for p in sorted(head.files):
+        if p.startswith(AREA_DIR + "/") and p.count("/") == AREA_DIR.count("/") + 1 and not is_area_file(p):
+            diags.append(Diagnostic("invalid-data", "warning", "not read: area files end in .yaml", file=p))
+
+    result: Dict[str, Any] = {
+        "root": str(root),
+        "base": base_info,
+        "base_note": base_note,
+        "area_files": sorted(head_texts),
+    }
+    if not head_texts:
+        if base_texts:
+            diags.append(Diagnostic("map-removed", "error", f"base had {len(base_texts)} area files under {AREA_DIR}/ and head has none"))
+        result.update(status="no-map", ok=not any(d.severity == "error" for d in diags), diagnostics=[d.to_json() for d in diags], nodes=[])
+        return result
+
+    cmap = load(head_texts)
+    diags.extend(cmap.diagnostics)
+    base_map = load(base_texts) if base_texts else None
+    sizes = eligible_loc(root, verbose=verbose) if sizes is None else sizes
+    # One inventory for every rule: a file Git does not list (inside a submodule) is not eligible.
+    sizes = {p: v for p, v in sizes.items() if p in head.files}
+
+    # Every path an `only:` must resolve in, on each side.
+    head_rels = {r.path for n in cmap.nodes.values() for r in n.refs if r.only is not None}
+    base_tests: List[Tuple[Capability, Ref]] = []
+    if base_map is not None:
+        base_tests = [(n, r) for n in base_map.nodes.values() for r in n.role("tests") if r.path in base_tree.files]
+        head_rels |= {renames.get(r.path, r.path) for _, r in base_tests if r.only is not None}
+    head_idx = _anchor_index(root, head, head_rels, materialize=False)
+
+    nodes_json: Dict[str, Dict[str, Any]] = {}
+    for cid, n in cmap.nodes.items():
+        refs = [_resolve_ref(r, head, head_idx) for r in n.refs]
+        for r, res in zip(n.refs, refs):
+            if not res["exists"]:
+                diags.append(
+                    Diagnostic(
+                        "stale-pointer",
+                        "error",
+                        f"{r.role}: {r.path} is not a file at head",
+                        file=n.file,
+                        node=cid,
+                        path=r.path,
+                        suggestion=_missing_hint(r.path, head.files, renames),
+                    )
+                )
+                continue
+            for a in res.get("only", []):
+                if a["resolved"]:
+                    continue
+                what = "declaration or test title" if r.role == "tests" else "declaration"
+                if a["candidates"]:
+                    lines = ", ".join(f"{c['detail']} at line {c['line']}" for c in a["candidates"])
+                    msg = f"{r.role}: only {a['name']!r} matches {len(a['candidates'])} of them in {r.path} ({lines})"
+                    hint = "use the qualified name (Class.method) or rename one"
+                else:
+                    msg = f"{r.role}: only {a['name']!r} matches no {what} in {r.path}"
+                    hint = None if anchors.supported(r.path) else "only: works in TS, JS and Python files"
+                diags.append(Diagnostic("stale-pointer", "error", msg, file=n.file, node=cid, path=r.path, suggestion=hint))
+            cls = res["class"]
+            if r.role in CODE_ROLES and r.path not in sizes:
+                diags.append(
+                    Diagnostic("not-code", "warning", f"{r.role}: {r.path} is {cls}, not eligible code; it adds no LOC", file=n.file, node=cid, path=r.path)
+                )
+            if r.role == "tests" and cls not in TEST_CLASSES:
+                diags.append(Diagnostic("not-a-test", "warning", f"tests: {r.path} is {cls}, not a test file; it does not count as a test", file=n.file, node=cid, path=r.path))
+        for d in n.docs:
+            if d not in head.files:
+                diags.append(
+                    Diagnostic("stale-pointer", "error", f"docs: {d} is not a file at head", file=n.file, node=cid, path=d, suggestion=_missing_hint(d, head.files, renames))
+                )
+        tests = [res for res in refs if res["role"] == "tests"]
+        if n.state == "built" and n.code_paths() and not any(t["resolves"] for t in tests):
+            diags.append(
+                Diagnostic(
+                    "missing-test",
+                    "error",
+                    "claims code but has no test reference that resolves" if tests else "claims code but links no test",
+                    file=n.file,
+                    node=cid,
+                    suggestion="add a tests entry, or state: planned if it is not built yet",
+                )
+            )
+        nodes_json[cid] = {
+            "id": cid,
+            "file": n.file,
+            "title": n.title,
+            "promise": n.promise,
+            "parent": n.parent,
+            "children": list(n.children),
+            "state": n.state,
+            "tasks": list(n.tasks),
+            "refs": refs,
+            "docs": list(n.docs),
+        }
+
+    # Unclaimed new code: added since base, eligible, and no code claim at head.
+    claimants: Dict[str, List[str]] = {}
+    for cid, n in cmap.nodes.items():
+        for p in n.code_paths():
+            claimants.setdefault(p, []).append(cid)
+    renamed_to = set(renames.values())
+    added: Set[str] = set()
+    if base_tree is not None:
+        added = {p for p in head.files - base_tree.files if p in sizes and p not in renamed_to}
+        for p in sorted(added):
+            if p not in claimants:
+                diags.append(
+                    Diagnostic(
+                        "unclaimed-new-code",
+                        "error",
+                        f"{p} ({sizes[p]} LOC) is new since base and no capability claims it",
+                        path=p,
+                        suggestion="add it to the entry or implementation of the capability it serves",
+                    )
+                )
+
+    # Deleted tests: what the base map linked and head no longer has.
+    if base_map is not None:
+        base_rels = {r.path for _, r in base_tests if r.only is not None}
+        base_idx = _anchor_index(root, base_tree, base_rels, materialize=True)
+        for n, r in base_tests:
+            now = renames.get(r.path, r.path)
+            if now not in head.files:
+                diags.append(
+                    Diagnostic("deleted-test", "review", f"the linked test file {r.path} was deleted", file=n.file, node=n.id, path=r.path)
+                )
+                continue
+            for name in r.only or []:
+                if len(base_idx.candidates(r.path, name, True)) == 1 and not head_idx.candidates(now, name, True):
+                    diags.append(
+                        Diagnostic(
+                            "deleted-test",
+                            "review",
+                            f"the linked test {name!r} in {now} was deleted",
+                            file=n.file,
+                            node=n.id,
+                            path=now,
+                        )
+                    )
+
+    loc = _size(cmap, nodes_json, claimants, sizes)
+    unclaimed = sorted(
+        ({"path": p, "loc": v, "new": p in added} for p, v in sizes.items() if p not in claimants),
+        key=lambda x: (-x["loc"], x["path"]),
+    )
+    shared = sorted(
+        ({"path": p, "loc": sizes[p], "owners": owners} for p, owners in claimants.items() if p in sizes and len(owners) > 1),
+        key=lambda x: (-x["loc"], x["path"]),
+    )
+    order = _tree_order(cmap)
+    result.update(
+        status="checked",
+        ok=not any(d.severity == "error" for d in diags),
+        counts={sev: sum(d.severity == sev for d in diags) for sev in ("error", "review", "warning")},
+        loc=loc,
+        nodes=[nodes_json[i] for i in order],
+        roots=[i for i in order if i in cmap.roots()],
+        diagnostics=[d.to_json() for d in diags],
+        unclaimed=unclaimed,
+        shared=shared,
+    )
+    return result
+
+
+def _tree_order(cmap: CapabilityMap) -> List[str]:
+    """IDs depth-first from each root, in file order."""
+    out: List[str] = []
+
+    def walk(cid: str) -> None:
+        out.append(cid)
+        for c in cmap.nodes[cid].children:
+            walk(c)
+
+    for r in cmap.roots():
+        walk(r)
+    return out
+
+
+def _size(cmap: CapabilityMap, nodes_json: Dict[str, Dict[str, Any]], claimants: Dict[str, List[str]], sizes: Dict[str, int]) -> Dict[str, Any]:
+    direct: Dict[str, Fraction] = {cid: Fraction(0) for cid in cmap.nodes}
+    for p, owners in claimants.items():
+        if p in sizes:
+            for cid in owners:
+                direct[cid] += Fraction(sizes[p], len(owners))
+    total: Dict[str, Fraction] = {}
+
+    def roll(cid: str) -> Fraction:
+        if cid not in total:
+            total[cid] = direct[cid] + sum((roll(c) for c in cmap.nodes[cid].children), Fraction(0))
+        return total[cid]
+
+    roots = cmap.roots()
+    claimed = sum((roll(r) for r in roots), Fraction(0))
+    eligible = sum(sizes.values())
+    unclaimed = sum(v for p, v in sizes.items() if p not in claimants)
+    holds = claimed + unclaimed == eligible
+    if not holds:
+        raise AssertionError(f"capability LOC {float(claimed)} + unclaimed {unclaimed} != eligible {eligible}")
+    for cid, n in cmap.nodes.items():
+        files = [p for p in n.code_paths() if p in sizes]
+        nodes_json[cid]["loc"] = {
+            "direct": float(direct[cid]),
+            "total": float(roll(cid)),
+            # Exact shares for a consumer that checks conservation: [numerator, denominator].
+            "total_exact": [roll(cid).numerator, roll(cid).denominator],
+            "files": len(files),
+            "shared_files": sum(len(claimants[p]) > 1 for p in files),
+        }
+        tests = [r for r in nodes_json[cid]["refs"] if r["role"] == "tests"]
+        nodes_json[cid]["tests"] = {"linked": len(tests), "resolved": sum(r["resolves"] for r in tests)}
+    claimed_files = sum(p in claimants for p in sizes)
+    return {
+        "eligible": eligible,
+        "claimed": float(claimed),
+        "claimed_exact": [claimed.numerator, claimed.denominator],
+        "unclaimed": unclaimed,
+        "eligible_files": len(sizes),
+        "claimed_files": claimed_files,
+        "unclaimed_files": len(sizes) - claimed_files,
+        "claimed_pct": round(100 * float(claimed) / eligible, 1) if eligible else None,
+        "invariant": "capability totals + unclaimed = eligible",
+        "invariant_holds": holds,
+    }
+
+
+def render(result: Dict[str, Any], *, unclaimed_limit: int = 15) -> str:
+    """The check as text: the verdict and diagnostics first, then each capability's size and tests."""
+    lines: List[str] = []
+    if result["status"] == "no-map":
+        lines.append(f"No area files under {AREA_DIR}/; nothing to check.")
+    else:
+        loc = result["loc"]
+        lines.append(f"Capabilities: {len(result['nodes'])} in {len(result['area_files'])} area files ({AREA_DIR}/)")
+    b = result.get("base")
+    lines.append(f"Base: {b['ref']} merge base {b['sha'][:10]}" if b else f"Base: none ({result.get('base_note')}); new-code and deleted-test rules skipped")
+    if result["status"] == "checked":
+        lines.append(
+            f"Code: {loc['eligible']:,} LOC in {loc['eligible_files']:,} files. "
+            f"Claimed {loc['claimed']:,.0f} LOC ({loc['claimed_pct']}%, {loc['claimed_files']:,} files); "
+            f"unclaimed {loc['unclaimed']:,} LOC ({loc['unclaimed_files']:,} files). "
+            + ("Totals + unclaimed = eligible." if loc["invariant_holds"] else "TOTALS DO NOT ADD UP.")
+        )
+    by_sev: Dict[str, List[Dict[str, Any]]] = {}
+    for d in result["diagnostics"]:
+        by_sev.setdefault(d["severity"], []).append(d)
+    for sev, label in (("error", "Errors"), ("review", "For review"), ("warning", "Warnings")):
+        items = by_sev.get(sev, [])
+        if not items:
+            continue
+        lines.append("")
+        lines.append(f"{label} ({len(items)}):")
+        for d in items:
+            where = ":".join(x for x in (d.get("file"), d.get("node")) if x)
+            lines.append(f"  [{d['rule']}] {where + ': ' if where else ''}{d['message']}")
+            if d.get("suggestion"):
+                lines.append(f"      → {d['suggestion']}")
+    if result["status"] == "checked":
+        lines.append("")
+        lines.append("Capabilities (allocated LOC, own files, tests resolved/linked):")
+        depth: Dict[str, int] = {}
+        for n in result["nodes"]:
+            depth[n["id"]] = depth[n["parent"]] + 1 if n["parent"] in depth else 0
+            pad = "  " * (depth[n["id"]] + 1)
+            t = n["tests"]
+            planned = " (planned)" if n["state"] == "planned" else ""
+            lines.append(
+                f"{pad}{n['id']}{planned}: {n['loc']['total']:,.0f} LOC, {n['loc']['files']} files, tests {t['resolved']}/{t['linked']} · {n['title']}"
+            )
+        if result["unclaimed"]:
+            lines.append("")
+            lines.append(f"Largest unclaimed files ({len(result['unclaimed'])} in all):")
+            for u in result["unclaimed"][:unclaimed_limit]:
+                lines.append(f"  {u['loc']:>6,} {u['path']}{' (new)' if u['new'] else ''}")
+    lines.append("")
+    c = result.get("counts") or {"error": sum(d["severity"] == "error" for d in result["diagnostics"])}
+    lines.append("PASS" if result["ok"] else f"FAIL: {c['error']} errors")
+    return "\n".join(lines)
+
+
+def run(root: Path, base: Optional[str], fmt: str, out: Optional[str] = None) -> int:
+    result = check(root, base)
+    text = json.dumps(result, indent=2) if fmt == "json" else render(result)
+    if out:
+        Path(out).write_text(text + "\n", encoding="utf-8")
+    else:
+        print(text)
+    return 0 if result["ok"] else 1
