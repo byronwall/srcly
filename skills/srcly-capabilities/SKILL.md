@@ -1,0 +1,74 @@
+---
+name: srcly-capabilities
+description: Draft or update a repo's capabilities files (docs/capabilities/*.yaml) from Srcly's facts, and keep them passing `srcly capabilities check`. Use when asked to map what a product does, write a first capabilities map for a repo, or fix a failing capabilities check after a code change.
+---
+
+# Srcly capabilities
+
+A capabilities map says, in human words, what the product does, and points at the code and tests behind each promise. The schema and the check's rules are in Srcly's `docs/capabilities.md`. Read it first.
+
+## Update the map in a PR (every code change)
+
+1. Run the check from the repository root:
+
+   ```bash
+   uvx srcly capabilities check .
+   ```
+
+2. Fix each error:
+   - `unclaimed-new-code`: add the new file to the `entry` or `implementation` of the capability it serves. If it serves a new behavior, add a node with a `promise` and a `tests` entry.
+   - `stale-pointer`: rebind the path or the `only:` name. Take the suggestion only when it is right; the check never applies it.
+   - `missing-test`: link the test that proves the promise. If none exists, write one, or set `state: planned` when the behavior is not built.
+3. When the code changes what a capability does, edit its `promise` in the same PR. The promise is the capability's docs.
+4. Read each `deleted-test` review item. Say in the PR body why the remaining tests still prove the promise, or add a replacement.
+
+## Draft a first map
+
+The goal is a map a person can read in 10 minutes and say "yes, that is the product". Coverage comes second. Unclaimed code is honest; a capability invented to claim a file is not.
+
+### 1. Gather the facts
+
+Run these from the repository root. Each one reuses Srcly's saved analysis.
+
+```bash
+uvx srcly report . --out .srcly --format both     # folders, sizes, file classes ("Not ranked as code")
+uvx srcly explain .                                # top folders by size
+uvx srcly explain . --at app/src/routes            # one folder: its files, largest first
+uvx srcly explain . --at app/src/lib/x.ts          # one file: its declarations, to pick only: names
+uvx srcly refs groupRows .                         # where a declaration is used, tests included
+```
+
+Also read the repo's own words: `README.md`, `docs/`, the routes or pages folder (each route is a user-visible screen), and the test names (`describe` and `it` titles say what the authors think the product does).
+
+### 2. Choose the areas
+
+- One area file per product area a user would name: notes, people, tasks, search. Not one per folder.
+- About 5 to 15 areas for an app. Each area has a root node and 2 to 10 children. Go deeper only where the code is large or the behaviors differ.
+- Name IDs for the behavior (`board-columns`), not the file (`collection-board-tsx`). IDs never change after the first PR, so choose them with care.
+- Plumbing that serves every area (the UI kit, theme, database client, auth) can be its own area, such as `app-shell`, when it has a promise a user sees ("sign in with a passkey"). Otherwise leave it unclaimed.
+
+### 3. Write each node
+
+- `promise`: 1 or 2 sentences of observable behavior, in the user's words. Say what a person can do or see, and the rule that matters ("Empty values go in the No value column"). Do not describe the code ("uses a reducer").
+- `entry`: where a reader starts: the route, page or top component, the API router, the CLI command, the MCP tool file.
+- `implementation`: the files that do the work. List each file. No folders, no globs.
+- `tests`: the unit and end-to-end tests that prove the promise. A node that claims code needs at least one.
+- `only:`: use it when a file serves two capabilities. Name the declarations (`explain --at <file>` lists them) or, in a test file, the `describe` or `it` titles. A file that one capability owns needs no `only:`.
+- `docs`: only a guide with its own steps. The promise is already the docs.
+- Leave out empty fields. Do not add `state: built`; it is the default.
+
+### 4. Loop with the check
+
+```bash
+uvx srcly capabilities check . --no-base
+uvx srcly capabilities check . --no-base --format json --out tmp/capabilities.json
+```
+
+- Fix every error. Each message names the file, the node and the fix.
+- Read `unclaimed` in the JSON, largest first. For each large file, claim it under the capability it serves, or decide that it is plumbing and leave it.
+- Read `shared`: a file with many owners usually needs `only:` names, or it belongs to the parent.
+- Stop when the main areas are mapped and the check passes. Report the claimed and unclaimed LOC (`loc.claimed`, `loc.unclaimed`, `loc.claimed_pct`) and the largest unclaimed files, so the reviewer sees what is left.
+
+### 5. Hand it to a person
+
+Ask the reviewer to read two areas: the one the product is known for, and the largest one. The question is "do these promises describe the product?", not "is every file claimed?".

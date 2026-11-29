@@ -80,7 +80,7 @@ def _main(argv: list[str] | None = None) -> None:
     - Opens the default browser to the app URL.
     """
     argv = list(argv) if argv is not None else sys.argv[1:]
-    if argv and argv[0] in {"scan", "report", "hotspots", "explain", "compare", "changes", "findings", "fix", "check", "refs", "trace", "impact"}:
+    if argv and argv[0] in {"scan", "report", "hotspots", "explain", "compare", "changes", "findings", "fix", "check", "refs", "trace", "impact", "capabilities"}:
         # stderr, so JSON on stdout stays clean.
         print(startup_info.version_line(), file=sys.stderr, flush=True)
         _run_headless(argv)
@@ -103,6 +103,7 @@ def _main(argv: list[str] | None = None) -> None:
             "  findings  every finding, one per line, with a count per rule (--rule)\n"
             "  fix       show, then apply (--write), safe fixes for srcly's own findings\n"
             "  check     --ratchet: fail when a file over the size budget grows\n"
+            "  capabilities check  lint docs/capabilities/*.yaml against the code; sizes each capability\n"
             "  trace     where a value comes from and goes (data flow), or --effects\n"
             "  impact    what a change to a function, field or prop affects\n"
             "  scan      write the raw analysis tree as JSON"
@@ -527,6 +528,20 @@ def _run_headless(argv: list[str]) -> None:
     refs_parser.add_argument("--limit", type=_positive_int, default=20, help="Referencing symbols shown per declaration (default 20).")
     refs_parser.add_argument("--no-tests", action="store_true", help="Leave references from test files out.")
 
+    cap_parser = subparsers.add_parser("capabilities", help="Lint and size the capabilities in docs/capabilities/*.yaml.")
+    cap_sub = cap_parser.add_subparsers(dest="capabilities_command", required=True)
+    cap_check = cap_sub.add_parser(
+        "check",
+        help="Fail on invalid area files, stale pointers, unclaimed new code or a built capability with no test.",
+    )
+    cap_check.add_argument("path", nargs="?", help="Repository root. Defaults to the enclosing Git repo root.")
+    cap_check.add_argument(
+        "--base", default="origin/main", help="Compare with the merge base of HEAD and this ref (default origin/main)."
+    )
+    cap_check.add_argument("--no-base", action="store_true", help="Skip the rules that compare with a base.")
+    cap_check.add_argument("--format", choices=("text", "json"), default="text", help="text (default) or json.")
+    cap_check.add_argument("--out", default=None, help="Write the output to this file instead of stdout.")
+
     _add_trace_parsers(subparsers)
 
     args = parser.parse_args(argv)
@@ -566,6 +581,12 @@ def _dispatch(args) -> None:
         code, text = size_budget.check(root, Path(args.budget) if args.budget else root / ".srcly" / size_budget.FILE_NAME)
         print(text)
         raise SystemExit(code)
+
+    if args.command == "capabilities":
+        from app.services.capabilities import check as capabilities
+
+        root = _resolve_target_path(args.path)
+        raise SystemExit(capabilities.run(root, None if args.no_base else args.base, args.format, args.out))
 
     if args.command == "compare":
         _run_compare(args)

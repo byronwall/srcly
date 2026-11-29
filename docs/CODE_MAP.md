@@ -163,6 +163,8 @@ A metric is its analyzer plus one catalog entry; the step-by-step checklist is `
 | Findings queue (profile-weighted mix; zeros count, N/A drops out) / tree summary | `server/app/services/reporting.py` (`rank_nodes`, `build_findings`, `summarize_tree`) |
 | Named 2x2 presets (axes, absolute cut-offs, quadrant names), quadrant assignment, fan-in; `report --quadrant` section + `quadrants.json` | `server/app/services/quadrants.py`; served in the catalog as `quadrant_presets`; client mirror `client/src/viz/scatter/quadrants.ts` |
 | Agent skill shipped with the repo | `skills/srcly-code-quality/SKILL.md` |
+| `srcly capabilities check`: load and validate `docs/capabilities/*.yaml` (strict YAML, flat IDs, `parent`, exact paths), resolve `only:` names to declarations or static test titles, lint against the merge base (stale pointers with rename hints, unclaimed new code, missing and deleted tests), allocated LOC per capability with the totals + unclaimed = eligible check, text and JSON output; schema and rules in `docs/capabilities.md` | `server/app/services/capabilities/` (`model.py` `load`, `anchors.py`, `check.py` `check`/`render`); CLI in `server/app/run.py`; scan reuse in `reporting.py` (`load_or_scan`); test `server/tests/test_capabilities.py` |
+| Agent recipe: draft or update a repo's capabilities map from Srcly's facts | `skills/srcly-capabilities/SKILL.md` |
 
 ### Compare two git refs (PR compare)
 
