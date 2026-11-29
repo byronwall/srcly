@@ -242,6 +242,16 @@
       "supports": [
         "INT-039"
       ]
+    },
+    {
+      "id": "SRC-017",
+      "type": "direct-user-input",
+      "location": "planning TASK-0100 (2026-11-28)",
+      "anchor": "'Yes, defaults' to the three schema choices",
+      "authority": "direct current decision",
+      "supports": [
+        "INT-040"
+      ]
     }
   ],
   "intent": {
@@ -716,15 +726,28 @@
         "id": "INT-039",
         "type": "implementation hypothesis",
         "statement": "Store capabilities as one YAML file per product area under docs/capabilities/: flat stable IDs, parent, promise, role-grouped exact paths with optional only: anchors; facts computed at read time.",
-        "commitment": "derived",
+        "commitment": "explicit",
         "importance": "core",
         "status": "active",
         "time_horizon": "proof",
         "sources": [
           "SRC-015",
-          "SRC-016"
+          "SRC-016",
+          "SRC-017"
         ],
-        "notes": "Draft; three choices open in capabilities-schema.md."
+        "notes": "Accepted with defaults (INT-040)."
+      },
+      {
+        "id": "INT-040",
+        "type": "decision",
+        "statement": "Schema defaults accepted: no folder claims (exact file paths only), the promise counts as the docs update, shared-file LOC split equally as allocated LOC.",
+        "commitment": "explicit",
+        "importance": "core",
+        "status": "active",
+        "time_horizon": "proof",
+        "sources": [
+          "SRC-017"
+        ]
       }
     ],
     "themes": [
@@ -842,11 +865,11 @@
     },
     "data_contract": {
       "path": "capabilities-schema.md",
-      "status": "draft",
-      "open_choices": [
-        "folder claims",
+      "status": "current",
+      "decided": [
+        "no folder claims",
         "promise counts as docs",
-        "shared-file sizing"
+        "equal split, allocated LOC"
       ]
     }
   },
@@ -901,6 +924,11 @@
       "date": "2026-11-28",
       "phase": "shape",
       "change": "Drafted the capabilities storage schema from a Codex Astra brainstorm plus a consider-contrast pass; area YAML files chosen; three choices await Byron."
+    },
+    {
+      "date": "2026-11-28",
+      "phase": "shape",
+      "change": "Byron accepted the three schema defaults; schema is settled."
     }
   ]
 }

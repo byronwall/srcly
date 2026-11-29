@@ -1,6 +1,6 @@
-# Capabilities storage: draft schema
+# Capabilities storage schema
 
-**Status:** draft, 2026-11-28. Three choices wait on Byron (see the end). The build starts after he decides them.
+**Status:** settled, 2026-11-28. Byron accepted the three defaults at the end.
 
 **Problem:** A capabilities file must read as a product change in a PR diff, take about 10 new files a day from agents, and size a treemap over 1,338 code files in Visual Notes. A design that is good at one of these is usually bad at another. Shared files make it worse: `app/src/lib/collections/group.ts` serves both the board (`groupRows`) and the calendar (`moveDate`). A file-level rule would flag the board's capability on a calendar change.
 
@@ -26,7 +26,7 @@ Area files win on the two things Byron ranked highest: a map diff that shows a p
 
 ```ts
 type Id = string                     // immutable, lower-kebab-case, unique across all area files
-type Path = string                   // exact repo-relative POSIX path, or a folder ending in "/" (open choice 1)
+type Path = string                   // exact repo-relative POSIX path to a tracked file; no folders, no globs
 type Ref = Path | { path: Path; only: string[] }  // only: declaration names, or static test suite/case titles
 
 type Capability = {
@@ -102,8 +102,8 @@ Treemap sizing: a file with `k` direct claimants gives `LOC / k` to each. Unclai
 - A scoped PR-body line, such as `Capability-unchanged: calendar-dates | moveDate | <reason>`, to clear a review request without editing the promise.
 - Test evidence for each test reference (real run, stub or fixture), kept apart from run results.
 
-## Choices for Byron
+## Decided choices (2026-11-28)
 
-1. **Folder claims.** May a path end in `/` to claim a whole folder, now and in the future? Yes gives broad coverage on day one, but a new file in that folder passes the lint, and the PR view lists it only as "joined by folder". No means every one of about 10 new files a day needs a line written by its agent.
-2. **The promise as docs.** Does changing `promise` count as the docs update, so that a separate guide edit is needed only when a guide's steps change? Codex and Claude both recommend yes.
-3. **Shared-file size.** Is an equal split among claimants (labeled "allocated LOC") right? Or should each shared file name one sizing owner, so that a box means "code this capability mainly owns"?
+1. **No folder claims.** Every path names one file. Each new code file needs a line from the agent that adds it (about 10 a day in Visual Notes).
+2. **The promise is the docs.** A change to `promise` counts as the docs update. A separate guide edit is needed only when a guide's own steps change.
+3. **Equal split.** A shared file's LOC is split equally among its claimants and labeled "allocated LOC".
