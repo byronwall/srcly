@@ -1,0 +1,314 @@
+{
+  "schema_version": "0.5.0",
+  "initiative": {
+    "title": "Srcly capability atlas",
+    "slug": "capability-atlas",
+    "scale": "capability",
+    "current_phase": "plan",
+    "last_updated": "2026-11-29",
+    "summary": "Curate cross-folder capabilities and derive human and agent navigation with checkable revision evidence.",
+    "status": "planned",
+    "next_action": "After the intent lands, run a fixture-backed three-capability proof with unseen tasks before implementing or defaulting a new UI."
+  },
+  "artifacts": {
+    "intent_brief": {
+      "path": "intent-brief.md",
+      "status": "current",
+      "updated_at": "2026-11-29"
+    },
+    "brainstorm": {
+      "path": "brainstorm.md",
+      "status": "current",
+      "updated_at": "2026-11-29"
+    },
+    "shape_brief": {
+      "path": "shape-brief.md",
+      "status": "current",
+      "updated_at": "2026-11-29"
+    },
+    "implementation_plan": {
+      "path": "implementation-plan.md",
+      "status": "current",
+      "updated_at": "2026-11-29"
+    }
+  },
+  "sources": [
+    {
+      "id": "maintainer",
+      "type": "conversation",
+      "location": "November 28\u201329 maintainer requests (private; not embedded)",
+      "anchor": "Generate human and agent docs from a curated map over raw paths; compare approaches on Srcly and land intent.",
+      "authority": "user"
+    },
+    {
+      "id": "repo",
+      "type": "repo",
+      "location": "https://github.com/byronwall/srcly/commit/77dc8cfb6bb26f5190ea7204a3b663216a963306",
+      "anchor": "Existing CODE_MAP, canonical navigation and native report/graph.",
+      "authority": "repo"
+    },
+    {
+      "id": "pilot",
+      "type": "qa",
+      "location": "experiment/README.md",
+      "anchor": "Four map treatments, two baselines, 12 small retrieval prompts and five drift controls.",
+      "authority": "research"
+    },
+    {
+      "id": "reviews",
+      "type": "repo",
+      "location": "https://github.com/byronwall/srcly/pull/498",
+      "anchor": "Complementary change and review work; not a prerequisite.",
+      "authority": "repo"
+    },
+    {
+      "id": "docs-move",
+      "type": "repo",
+      "location": "https://github.com/byronwall/srcly/pull/496",
+      "anchor": "Retired plan links and replacement symbol-binding guidance; proposed drift fixture, not yet replayed.",
+      "authority": "repo"
+    }
+  ],
+  "intent": {
+    "claims": [
+      {
+        "id": "navigation",
+        "type": "requirement",
+        "statement": "Add a high-level way to browse capabilities without replacing the raw tree.",
+        "commitment": "explicit",
+        "importance": "core",
+        "status": "active",
+        "time_horizon": "near-term",
+        "sources": [
+          "maintainer",
+          "repo"
+        ]
+      },
+      {
+        "id": "audiences",
+        "type": "requirement",
+        "statement": "Generate targeted human and agent navigation from the same curated source.",
+        "commitment": "explicit",
+        "importance": "core",
+        "status": "active",
+        "time_horizon": "near-term",
+        "sources": [
+          "maintainer"
+        ]
+      },
+      {
+        "id": "fidelity",
+        "type": "requirement",
+        "statement": "Keep observation, maintainer intent, and inference distinct; show missing and stale evidence.",
+        "commitment": "derived",
+        "importance": "core",
+        "status": "active",
+        "time_horizon": "near-term",
+        "sources": [
+          "maintainer",
+          "repo",
+          "pilot"
+        ]
+      },
+      {
+        "id": "refresh",
+        "type": "requirement",
+        "statement": "Refresh facts without rewriting editorial guidance for every commit.",
+        "commitment": "explicit",
+        "importance": "core",
+        "status": "active",
+        "time_horizon": "near-term",
+        "sources": [
+          "maintainer",
+          "pilot"
+        ]
+      },
+      {
+        "id": "budget",
+        "type": "proposal",
+        "statement": "A deeper curation budget is optional after held-out navigation and drift proofs.",
+        "commitment": "tentative",
+        "importance": "core",
+        "status": "active",
+        "time_horizon": "near-term",
+        "sources": [
+          "maintainer",
+          "pilot"
+        ]
+      }
+    ],
+    "themes": [
+      "Navigation should match tasks",
+      "Overlapping curated membership",
+      "Claim-level freshness",
+      "Source-backed verification"
+    ],
+    "conflicts": [],
+    "human_questions": []
+  },
+  "brainstorm": {
+    "status": "complete",
+    "requested_count": 8,
+    "options": [
+      {
+        "id": "files",
+        "name": "Indexed files",
+        "premise": "Inventory first"
+      },
+      {
+        "id": "imports",
+        "name": "Import communities",
+        "premise": "Grouping by observed structural coupling"
+      },
+      {
+        "id": "capabilities",
+        "name": "Curated capabilities",
+        "premise": "Grouping by maintainer-recognized work"
+      },
+      {
+        "id": "recipes",
+        "name": "Change recipes",
+        "premise": "A minimal action and verification path for recurring edits"
+      },
+      {
+        "id": "journeys",
+        "name": "User journeys",
+        "premise": "Walk through actual user behavior across boundaries"
+      },
+      {
+        "id": "claims",
+        "name": "Maintainer claims",
+        "premise": "Human judgment for unresolved intent"
+      },
+      {
+        "id": "tournament",
+        "name": "Navigation tournament",
+        "premise": "Task performance as the curation selector"
+      },
+      {
+        "id": "misses",
+        "name": "Real navigation misses",
+        "premise": "Feedback-led maintenance"
+      }
+    ],
+    "selected_option": "capabilities"
+  },
+  "shape": {
+    "status": "current",
+    "appetite": "Three cards and receipts, no required new product surface.",
+    "problem": "A raw repository tree and import graph do not give a reliable starting point for cross-folder work.",
+    "recommended_shape": {
+      "primary": "Curated capability cards, generated human and agent recipes, and revision-aware evidence checks."
+    },
+    "success_moves": [
+      "Start with an optional map and deterministic renderer; no new remote provider.",
+      "Use existing tree, symbols, imports and exact Git revision links, with known evidence limits.",
+      "Counterbalance unseen tasks against Files, CODE_MAP and ordinary search.",
+      "Track dependency roles without treating overlaps or imports as ownership.",
+      "Separate byte-stable prose from rolling freshness receipts."
+    ],
+    "first_proof": {
+      "question": "Can a fresh reviewer find the correct change entry and verification on unseen work?",
+      "artifact": "Three capability fixtures, a paired guide/recipe, unseen task receipts and real-checkout walkthrough.",
+      "decision_rule": "Promote only if correct verification survives and irrelevant opens fall; keep docs-only if the product surface adds no benefit."
+    },
+    "rabbit_holes": [
+      "Whole-repo taxonomy before proof",
+      "Generative rewrites on every commit",
+      "External provider in the read path",
+      "All-at-once 10M run"
+    ],
+    "open_decisions": []
+  },
+  "implementation": {
+    "status": "current",
+    "repository_snapshot": {
+      "revision": "77dc8cfb6bb26f5190ea7204a3b663216a963306",
+      "repo": "byronwall/srcly"
+    },
+    "dependencies": [
+      {
+        "id": "facts",
+        "name": "Local revision-bound facts adapter",
+        "material": false,
+        "application_seam": "Resolve anchor, evidence type, revision, and coverage against pinned source.",
+        "failure_modes": [
+          "Unresolved symbol",
+          "Partial graph",
+          "Missing revision"
+        ],
+        "proof_rungs": [
+          "Fixture",
+          "Real Srcly checkout"
+        ],
+        "first_proof_role": {
+          "mode": "local-substitute",
+          "rationale": "Prove reading and rendering before coupling to extraction."
+        },
+        "local_proof": "Deterministic fixture plus an actual native report and disposable Git comparison.",
+        "live_proof": "No deployment required; real local Srcly repo suffices.",
+        "rollout": "Optional source, bypass on absence; never write author input from the adapter."
+      }
+    ],
+    "fast_local_loop": {
+      "command": "cd server && uv run pytest -q tests/test_atlas.py",
+      "status": "proposed, not yet implemented"
+    },
+    "milestones": [
+      {
+        "id": "cards",
+        "title": "Three capabilities with evidence you can open",
+        "outcome": "Paired human and agent cards from one fixture-backed map.",
+        "dependencies_introduced": [],
+        "proof": "Correct code and test on unseen tasks; evidence resolves on pinned Srcly.",
+        "valid_intermediate_state": "Static local artifacts; no UI dependency.",
+        "rollback": "Do not pass the optional map.",
+        "status": "planned"
+      },
+      {
+        "id": "drift",
+        "title": "Drift that prompts a useful review",
+        "outcome": "Proposed rebinds and invalidation with stable prose.",
+        "dependencies_introduced": [],
+        "proof": "Rename, deletion, actual semantic change, ambiguous match, and no-op controls.",
+        "valid_intermediate_state": "Local advisory; last known good guide retained.",
+        "rollback": "Do not run drift report; fall back to the reviewed snapshot.",
+        "status": "planned"
+      },
+      {
+        "id": "entry",
+        "title": "Give people a place to start in Srcly",
+        "outcome": "Optional capability entry alongside Files if it helps.",
+        "dependencies_introduced": [],
+        "proof": "Compare static guide vs UI; prove Back, repo isolation and keyboard navigation.",
+        "valid_intermediate_state": "Files remains primary fallback.",
+        "rollback": "Remove the entry flag or omit the map.",
+        "status": "planned"
+      }
+    ],
+    "cut_line": [
+      "Generation service, giant curation run, and automatic PRs",
+      "Draftably and Planboard integrations",
+      "Full-tree auto-labeling"
+    ],
+    "open_decisions": [
+      "One taxonomy or additional audience overlays?",
+      "Versioned repo-owned editing or lightweight local-only flow?",
+      "Advisory local drift report or later non-blocking CI?"
+    ]
+  },
+  "history": [
+    {
+      "date": "2026-11-29",
+      "event": "prior-pilot-reviewed",
+      "phase": "shape",
+      "note": "Four actual Srcly maps compared directionally; this did not implement or validate a product feature."
+    },
+    {
+      "date": "2026-11-29",
+      "event": "intent-packaged",
+      "phase": "plan",
+      "note": "Documented the approved direction, optional staged proof, deferred areas and experiment replay for a separate intent PR."
+    }
+  ]
+}
