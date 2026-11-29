@@ -199,6 +199,17 @@
       "supports": [
         "INT-032"
       ]
+    },
+    {
+      "id": "SRC-013",
+      "type": "direct-user-input",
+      "location": "planning TASK-0100 intent interview, mid-round message after round 3 (2026-11-28)",
+      "anchor": "Boxtown 'frontier': the spec for a planned feature transitions to a description of how it works",
+      "authority": "direct current intent",
+      "supports": [
+        "INT-034",
+        "INT-035"
+      ]
     }
   ],
   "intent": {
@@ -608,6 +619,30 @@
         "sources": [
           "SRC-011"
         ]
+      },
+      {
+        "id": "INT-034",
+        "type": "future possibility",
+        "statement": "Boxtown's 'frontier': the spec for a planned feature transitions into a description of how the feature works. It 'never worked well', but it is 'very similar to the core idea within capabilities'.",
+        "commitment": "explicit",
+        "importance": "supporting",
+        "status": "active",
+        "time_horizon": "later",
+        "sources": [
+          "SRC-013"
+        ]
+      },
+      {
+        "id": "INT-035",
+        "type": "implementation hypothesis",
+        "statement": "Capability entries carry a state (planned, built). Diff mode shows a PR moving a planned capability to built, and planned entries link to planning tasks.",
+        "commitment": "derived",
+        "importance": "supporting",
+        "status": "active",
+        "time_horizon": "later",
+        "sources": [
+          "SRC-013"
+        ]
       }
     ],
     "themes": [
@@ -690,6 +725,12 @@
         "question": "Reuse anything from Boxtown (data model, CLI, canvas), or start fresh in Srcly?",
         "reason": "Direction choice between two of Byron's products.",
         "status": "open"
+      },
+      {
+        "id": "HQ-010",
+        "question": "Should planned capabilities live in the capabilities file (and link to planning tasks), or stay out until built?",
+        "reason": "Decides whether Srcly and the planning workspace share one list of what the product does and will do.",
+        "status": "open"
       }
     ]
   },
@@ -745,6 +786,11 @@
       "date": "2026-11-28",
       "phase": "intent",
       "change": "Round 3: the capability map is the foundation, enforced by a lint and reviewed by humans; snapshot first screen is a capability treemap; diff mode adds purpose-labeled change groups. Brief rewritten and trimmed. Intent is near shape-ready."
+    },
+    {
+      "date": "2026-11-28",
+      "phase": "intent",
+      "change": "Recorded Boxtown's frontier idea: a capability's spec becomes its description; possible planned/built states."
     }
   ]
 }

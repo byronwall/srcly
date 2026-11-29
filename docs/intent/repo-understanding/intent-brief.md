@@ -66,6 +66,7 @@ In **diff** mode, before or while an agent reviews a PR, he opens it in Srcly. H
 - Test discovery joins static analysis with test definitions for a rough feel for coverage.
 - A diagnostics report for an unfamiliar repo. What it should hold is not clear yet.
 - The agent footprint becomes an optional layer in diff mode.
+- A capability has a life: planned, then built. Boxtown's "frontier" tried this, where a feature's spec turned into the description of how it works. It "never worked well", but it is "very similar to the core idea within capabilities". The capabilities file could hold planned entries, and a PR could move one to built.
 
 ## Current reality that matters
 
