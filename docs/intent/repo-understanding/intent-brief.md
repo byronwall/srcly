@@ -12,7 +12,12 @@ last_updated: "2026-11-28"
 
 Byron works across many repos, and most of their code he has not reviewed lately. Agents now write much of it, often overnight, and coworkers send PRs he knows nothing about until he researches them. Today he "can't make sense of all the changes". So he relies too much on agentic review, which has no good visuals, or he reads "line by line".
 
-Srcly should give him **one useful view of a PR in the Srcly UI**. He scopes to a PR and sees the code it touched, the capabilities it added, removed or changed, and the tests it affected. From that view he can say "that looks right" or ask "why did that file get changed?" against the PR description. He can also spot a gap: a change no test covers, or a new capability or file with no matching docs or map update. He reads the visuals. Agents read the same facts as data, and he can review alongside an agent.
+Srcly should have two critical modes, both set by time:
+
+- **Snapshot:** explore the state of the repo at one point in time, with no comparison. This is how he gets back into a repo: what it does, how good the code is, and how the tests relate to the critical flows.
+- **Diff:** compare before and after. A PR is the easy way to get the before and after marks, and a date can set them too.
+
+For the diff mode, Srcly should give him **one useful view of a PR in the Srcly UI**. He scopes to a PR and sees the code it touched, the capabilities it added, removed or changed, and the tests it affected. From that view he can say "that looks right" or ask "why did that file get changed?" against the PR description. He can also spot a gap: a change no test covers, or a new capability or file with no matching docs or map update. He reads the visuals. Agents read the same facts as data, and he can review alongside an agent.
 
 This is one product, not three. Three earlier packages each found a part of it:
 
@@ -24,7 +29,8 @@ This package holds the intent that spans all three. Where this package and a par
 
 ## What matters most
 
-- **A PR is the unit of review.** It does not matter who wrote it: "Coworker made change = same as my agent made change."
+- **Two modes, snapshot and diff.** A good point-in-time exploration mode matters as much as the comparison. It is not a diff with no changes.
+- **A PR is the easiest unit for a diff.** It does not matter who wrote it: "Coworker made change = same as my agent made change."
 - **The view answers "does this match what it says?"** Touched code, changed capabilities and affected tests sit next to the PR description.
 - **Gaps are visible.** A change without a test, or a new capability or file without a docs or map update, shows up.
 - **A thin layer on what Srcly already knows.** The capability map and its readable summary sit on top of Srcly's static analysis and data flows.
@@ -32,6 +38,8 @@ This package holds the intent that spans all three. Where this package and a par
 ## The experience you appear to want
 
 Before Byron asks an agent to review a PR, or while the agent reviews it, he opens Srcly on that PR. He sees which files changed on the visuals he knows. He sees which capabilities they belong to, and whether each capability was added, removed or changed. He sees which tests changed or cover the changed code. He reads that against the description and either accepts it or finds the file that does not fit. Outside a PR, a "since a date" window gives the same picture for everything that changed in the repo.
+
+In snapshot mode he picks a point in time, usually now, and explores. The same capability map, test evidence and static analysis tell him what the repo does, where it is weak, and which flows the tests prove.
 
 ## Boundaries
 
@@ -51,7 +59,8 @@ Before Byron asks an agent to review a PR, or while the agent reviews it, he ope
 
 ## What seems settled
 
-- One product inside Srcly, centered on a PR-scoped view.
+- One product inside Srcly with two modes: a point-in-time snapshot and a before-and-after diff.
+- The PR view is the main use of the diff mode.
 - Byron reads the visuals, and agents read structured data.
 - Changes by agents and changes by people are the same problem.
 - Windows are date-based at first.

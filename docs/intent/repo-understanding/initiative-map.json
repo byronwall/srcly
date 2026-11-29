@@ -6,7 +6,7 @@
     "scale": "capability",
     "current_phase": "intent",
     "last_updated": "2026-11-28",
-    "summary": "One Srcly product centered on a single PR view: touched code, capabilities added/removed/changed, affected tests and gaps, read against the PR description. Any author. Byron reads the visuals; agents read the same facts as data. Joins the Capability Atlas, Test Atlas and Agent footprint packages."
+    "summary": "One Srcly product with two time-based modes: a point-in-time snapshot for exploring the repo, and a before/after diff whose main use is a single PR view (touched code, changed capabilities, affected tests, gaps, read against the description). Any author. Byron reads the visuals; agents read the same facts as data."
   },
   "artifacts": {
     "intent_brief": {
@@ -161,6 +161,17 @@
       "supports": [
         "INT-023"
       ]
+    },
+    {
+      "id": "SRC-010",
+      "type": "direct-user-input",
+      "location": "planning TASK-0100 intent interview, between rounds 2 and 3 (2026-11-28)",
+      "anchor": "'2 critical modes: time based snapshot ... time based diff'",
+      "authority": "direct current intent",
+      "supports": [
+        "INT-024",
+        "INT-025"
+      ]
     }
   ],
   "intent": {
@@ -199,7 +210,8 @@
         "time_horizon": "first-release",
         "sources": [
           "SRC-001"
-        ]
+        ],
+        "notes": "Served by the snapshot mode (INT-025)."
       },
       {
         "id": "INT-004",
@@ -374,7 +386,8 @@
         "time_horizon": "proof",
         "sources": [
           "SRC-008"
-        ]
+        ],
+        "notes": "Refined by INT-024: the PR view is the main use of the diff mode, not the whole product."
       },
       {
         "id": "INT-018",
@@ -447,9 +460,34 @@
         "sources": [
           "SRC-009"
         ]
+      },
+      {
+        "id": "INT-024",
+        "type": "decision",
+        "statement": "Two critical modes: a time-based snapshot ('just explore the state of things') and a time-based diff ('compare before and after'). A PR is an easy way to get the before and after marks.",
+        "commitment": "explicit",
+        "importance": "core",
+        "status": "active",
+        "time_horizon": "first-release",
+        "sources": [
+          "SRC-010"
+        ]
+      },
+      {
+        "id": "INT-025",
+        "type": "required behavior",
+        "statement": "'We still need a really good exploration mode for point in time that is not a comparison.' The snapshot mode serves repo re-entry, code quality, and how tests relate to critical flows.",
+        "commitment": "explicit",
+        "importance": "core",
+        "status": "active",
+        "time_horizon": "first-release",
+        "sources": [
+          "SRC-010"
+        ]
       }
     ],
     "themes": [
+      "two modes: point-in-time snapshot and before/after diff",
       "PR as the unit of review",
       "change review regardless of author",
       "gaps between code, tests and the capability map",
@@ -559,6 +597,11 @@
       "date": "2026-11-28",
       "phase": "intent",
       "change": "Round 2: centered the product on a PR-scoped view checked against the PR description, with visible gaps. Date-based windows. Separate hierarchical map file. Success is opening Srcly before or alongside agent review."
+    },
+    {
+      "date": "2026-11-28",
+      "phase": "intent",
+      "change": "Split the product into two time-based modes: snapshot (explore, not a comparison) and diff (before/after, PR as the main source of marks)."
     }
   ]
 }
