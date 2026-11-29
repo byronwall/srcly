@@ -24,7 +24,8 @@ from app.services.deps.typescript_deps import TS_EXTENSIONS
 _TEST_CALLS = {"describe", "it", "test", "suite", "context"}
 # Members that still register a test or suite (`it.only`, Playwright's `test.describe.serial`).
 # Anything else (`test.step`, `test.describe.configure`, `test.use`) is a helper, never a test.
-_TEST_MODIFIERS = {"only", "skip", "todo", "fixme", "fails", "concurrent", "sequential", "shuffle", "serial", "parallel", "describe", "failing"}
+# `test.fail("title", fn)` is a test; `test.fail()` with no title is an annotation and has no static title.
+_TEST_MODIFIERS = {"only", "skip", "todo", "fixme", "fail", "fails", "concurrent", "sequential", "shuffle", "serial", "parallel", "describe", "failing"}
 # Factories called with options first, then the title: `test.each(rows)("title")`, `it.skipIf(x)("title")`.
 _TEST_FACTORIES = {"each", "for", "skipIf", "runIf"}
 _UNESCAPE_RE = re.compile(r"\\(.)")
@@ -99,7 +100,8 @@ def test_titles(text: str, rel: str = "x.ts") -> Dict[str, List[Anchor]]:
         if node.type != "call_expression" or not _is_test_callee(node.child_by_field_name("function")):
             continue
         args = node.child_by_field_name("arguments")
-        first = args.named_children[0] if args is not None and args.named_children else None
+        named = [c for c in args.named_children if c.type != "comment"] if args is not None else []
+        first = named[0] if named else None
         title = _static_string(first)
         if title is not None:
             line = node.start_point[0] + 1

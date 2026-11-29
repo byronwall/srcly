@@ -249,8 +249,12 @@ test.describe.serial("serial group", () => {});
 test.step("a step, not a test", async () => {});
 test.describe.configure({ mode: "serial" });
 it.skipIf(ci)("skipped on ci", () => {});
+test.fail("expected to fail", async () => {});
+test(/* feature 42 */ "after a comment", () => {});
 """
-    assert sorted(test_titles(text)) == ["each title", "playwright group", "serial group", "skipped on ci", "static template"]
+    assert sorted(test_titles(text)) == [
+        "after a comment", "each title", "expected to fail", "playwright group", "serial group", "skipped on ci", "static template"
+    ]
     jsx = 'test("renders the page", () => { render(<Page />); });\ntest("second", () => {});\n'
     assert sorted(test_titles(jsx, "page.test.js")) == ["renders the page", "second"]
 
