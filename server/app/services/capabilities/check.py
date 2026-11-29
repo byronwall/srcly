@@ -235,25 +235,32 @@ def _resolve_ref(ref: Ref, head: Tree, idx: _Anchors) -> Dict[str, Any]:
     return out
 
 
+_E2E_DIRS = {"e2e", "playwright", "cypress"}
+
+
 def _test_evidence(refs: List[Dict[str, Any]], head: Tree) -> Dict[str, Any]:
     """
-    How much test code a node links: the lines of each resolving test reference (the named
-    suites or cases when ``only:`` narrows the file, else the whole file), split into unit and
-    end-to-end by path. A size of what is linked, not coverage.
+    How much test code a node links: the distinct lines of its resolving test references (the
+    named suites or cases when ``only:`` narrows a file, else the whole file), split into unit and
+    end-to-end by folder (``e2e/``, ``playwright/``, ``cypress/``). A nested case inside a linked
+    suite adds no lines. A size of what is linked, not coverage.
     """
-    unit = e2e = 0
+    lines: Dict[str, Set[int]] = {}
     for r in refs:
         if r["role"] != "tests" or not r["resolves"]:
             continue
+        seen = lines.setdefault(r["path"], set())
         if r.get("only"):
-            lines = sum(a["resolved"]["end_line"] - a["resolved"]["line"] + 1 for a in r["only"])
+            for a in r["only"]:
+                seen.update(range(a["resolved"]["line"], a["resolved"]["end_line"] + 1))
         else:
-            lines = (head.read(r["path"]) or "").count("\n")
-        name = r["path"].rsplit("/", 1)[-1]
-        if "/e2e/" in f"/{r['path']}" or ".spec." in name:
-            e2e += lines
+            seen.update(range(1, len((head.read(r["path"]) or "").splitlines()) + 1))
+    unit = e2e = 0
+    for path, seen in lines.items():
+        if _E2E_DIRS & set(path.split("/")[:-1]):
+            e2e += len(seen)
         else:
-            unit += lines
+            unit += len(seen)
     return {"unit_lines": unit, "e2e_lines": e2e}
 
 

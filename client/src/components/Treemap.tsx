@@ -25,7 +25,7 @@ import { atFromTreePath, baseName, folderOf } from "../navigation/location";
 import { addAnchorPatch, refsPatch, tracePatch } from "../navigation/nodeActions";
 import NodeActionsMenu, { type NodeMenuTarget } from "../navigation/NodeActionsMenu";
 import { go, location, replace } from "../navigation/store";
-import { fetchCapabilities } from "../viz/capabilities/model";
+import { fetchCapabilities, landingOff, setLandingOff } from "../viz/capabilities/model";
 import { buildMetricsIndex } from "../viz/deps/metrics";
 import { linkedPathFor, setHoverFrom } from "../utils/hoverLink";
 
@@ -74,7 +74,7 @@ export default function Treemap(props: TreemapProps) {
   // Until the map's status is known, a URL with no view could still land on Capabilities:
   // hold the treemap canvas (under a second) instead of flashing it and switching away.
   const viewAsked = new URLSearchParams(window.location.search).has("view");
-  const deciding = () => !viewAsked && !capMap() && capabilities.state !== "errored" && location().view === "treemap";
+  const deciding = () => !viewAsked && !capMap() && capabilities.state !== "errored" && location().view === "treemap" && !landingOff(props.rootPath);
   const covered = () => showDependencyGraph() || showScatter() || showChanges() || showCapabilities() || deciding();
   // The capabilities map (docs/capabilities/*.yaml), read again with each new scan of the root.
   const [capabilities] = createResource(
@@ -90,7 +90,7 @@ export default function Treemap(props: TreemapProps) {
     const map = capMap();
     if (!map || landed) return;
     landed = true;
-    const asked = new URLSearchParams(window.location.search).has("view");
+    const asked = new URLSearchParams(window.location.search).has("view") || landingOff(props.rootPath);
     if (map.status === "checked" && !asked && location().view === "treemap") replace({ view: "capabilities" });
     else if (map.status !== "checked" && location().view === "capabilities") replace({ view: "treemap" });
   });
@@ -272,7 +272,11 @@ export default function Treemap(props: TreemapProps) {
         showMetricPopover={showMetricPopover}
         setShowMetricPopover={setShowMetricPopover}
         view={() => location().view}
-        onViewChange={(view) => go({ view })}
+        onViewChange={(view) => {
+          // Leaving Capabilities on a mapped repo is a choice to keep; coming back undoes it.
+          if (hasCapabilities()) setLandingOff(props.rootPath, view !== "capabilities");
+          go({ view });
+        }}
         hasCapabilities={hasCapabilities}
       />
 

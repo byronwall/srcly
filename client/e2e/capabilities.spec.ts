@@ -86,6 +86,30 @@ test("a repo with a map opens on its capabilities; one without keeps the treemap
   await page.keyboard.press("Enter");
   await expect(page.locator('[data-cap-detail="note-editor"]')).toBeVisible();
 
+  // An area with no code of its own is a search result too.
+  await page.locator("[data-cap-search] input").fill("Write and read notes");
+  await expect(page.locator("[data-cap-matches]")).toHaveText("1");
+  await page.keyboard.press("Enter");
+  await expect(page.locator('[data-cap-detail="notes"]')).toBeVisible();
+  await page.locator("[data-cap-search] input").fill("");
+
+  // An unclaimed folder tile opens that folder's files.
+  await page.locator('[data-cap-folder="src"]').click();
+  await expect(page.locator('[data-cap-detail="unclaimed:src"]')).toContainText("legacy.ts");
+
+  // Back follows the URL: the previous selection comes back in the rail.
+  await page.locator('[data-capability="note-export"]').click();
+  await page.locator('[data-view-option="treemap"]').click();
+  await page.goBack();
+  await expect(page.locator('[data-cap-detail="note-export"]')).toBeVisible();
+
+  // Picking Treemap on a mapped repo is kept on reload.
+  await page.locator('[data-view-option="treemap"]').click();
+  await page.goto(`/?${new URLSearchParams({ repo: mapped })}`);
+  await expect(page.locator('[data-view-option="treemap"]')).toHaveAttribute("aria-checked", "true", { timeout: 60_000 });
+  await page.locator('[data-view-option="capabilities"]').click();
+  await expect(page.locator('[data-view="capabilities"]')).toHaveAttribute("data-cap-status", "checked");
+
   const plain = makeRepo(false);
   await page.goto(`/?${new URLSearchParams({ repo: plain })}`);
   await expect(page.locator('[data-view-option="treemap"]')).toHaveAttribute("aria-checked", "true", { timeout: 60_000 });

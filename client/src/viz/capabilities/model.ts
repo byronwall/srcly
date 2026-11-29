@@ -43,10 +43,35 @@ export type CapMap = {
   unclaimed?: { path: string; loc: number; new: boolean }[];
 };
 
-export async function fetchCapabilities(root: string): Promise<CapMap> {
-  const res = await fetch(`/api/capabilities?path=${encodeURIComponent(root)}`);
-  if (!res.ok) return { status: "unavailable", reason: `The server answered ${res.status}.`, ok: false, nodes: [], diagnostics: [] };
-  return (await res.json()) as CapMap;
+const unavailable = (reason: string): CapMap => ({ status: "unavailable", reason, ok: false, nodes: [], diagnostics: [] });
+
+/** The map, or `unavailable` with the reason: a failed or stalled request never leaves the view loading. */
+export async function fetchCapabilities(root: string, timeoutMs = 60_000): Promise<CapMap> {
+  try {
+    const res = await fetch(`/api/capabilities?path=${encodeURIComponent(root)}`, { signal: AbortSignal.timeout(timeoutMs) });
+    if (!res.ok) return unavailable(`the server answered ${res.status}`);
+    return (await res.json()) as CapMap;
+  } catch (error) {
+    return unavailable(error instanceof DOMException && error.name === "TimeoutError" ? "the request timed out" : "the request failed");
+  }
+}
+
+/** A person who picks another view on a mapped repo keeps it on reload: Capabilities stops being the landing view. */
+const OPT_OUT_KEY = "srcly.capabilities.landing-off";
+export function landingOff(root: string): boolean {
+  try {
+    return JSON.parse(localStorage.getItem(OPT_OUT_KEY) ?? "[]").includes(root);
+  } catch {
+    return false;
+  }
+}
+export function setLandingOff(root: string, off: boolean) {
+  try {
+    const list: string[] = JSON.parse(localStorage.getItem(OPT_OUT_KEY) ?? "[]").filter((r: string) => r !== root);
+    localStorage.setItem(OPT_OUT_KEY, JSON.stringify(off ? [...list, root].slice(-50) : list));
+  } catch {
+    // Storage is a convenience: without it the map stays the landing view.
+  }
 }
 
 /**

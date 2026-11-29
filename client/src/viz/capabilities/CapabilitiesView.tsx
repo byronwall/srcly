@@ -1,6 +1,6 @@
 import { For, Show, createMemo, createSignal, onCleanup, onMount, type JSX } from "solid-js";
 import { Portal } from "solid-js/web";
-import { ChevronRight, FlaskConical, Search, X } from "lucide-solid";
+import { ChevronRight, FlaskConical, PanelRight, Search, X } from "lucide-solid";
 import { ViewTools } from "../viewToolbar";
 import {
   LEVEL_STYLE,
@@ -72,6 +72,8 @@ export default function CapabilitiesView(props: {
   const [query, setQuery] = createSignal("");
   const [weakOnly, setWeakOnly] = createSignal<"thin" | "none" | null>(null);
   const [hover, setHover] = createSignal<{ id: string; rect: DOMRect } | null>(null);
+  /** Narrow views: the rail is shown over the map on demand (always when something is selected). */
+  const [railShown, setRailShown] = createSignal(false);
   let hoverTimer: number | undefined;
 
   const setZoom = (id: string | null) => {
@@ -82,6 +84,7 @@ export default function CapabilitiesView(props: {
     setSelectedSignal(id);
     writeParam("cap", id);
     setHover(null);
+    if (id === null) setRailShown(false);
   };
 
   onMount(() => {
@@ -105,9 +108,16 @@ export default function CapabilitiesView(props: {
         if (typing) (e.target as HTMLElement).blur();
       }
     };
+    // Back and Forward restore the URL; follow it, so the rail and zoom match.
+    const onPop = () => {
+      setSelectedSignal(readParam("cap"));
+      setZoomSignal(readParam("capzoom"));
+    };
     window.addEventListener("keydown", onKey);
+    window.addEventListener("popstate", onPop);
     onCleanup(() => {
       ro.disconnect();
+      window.removeEventListener("popstate", onPop);
       window.removeEventListener("keydown", onKey);
       window.clearTimeout(hoverTimer);
     });
@@ -156,7 +166,8 @@ export default function CapabilitiesView(props: {
     return matches(n, query());
   };
   const filtering = () => !!query().trim() || !!weakOnly();
-  const matchCount = createMemo(() => (filtering() ? (props.map?.nodes ?? []).filter((n) => lit(n.id) && n.loc.direct > 0).length : 0));
+  /** One result set for the count, the highlights and Enter: every matching capability, areas included. */
+  const results = createMemo(() => (filtering() ? (props.map?.nodes ?? []).filter((n) => lit(n.id)) : []));
   const errors = () => (props.map?.diagnostics ?? []).filter((d) => d.severity === "error");
 
   const hoverIn = (id: string, el: HTMLElement, now = false) => {
@@ -170,7 +181,7 @@ export default function CapabilitiesView(props: {
     hoverTimer = window.setTimeout(() => setHover(null), 120);
   };
 
-  const railOpen = () => !narrow() || selected() !== null;
+  const railOpen = () => !narrow() || selected() !== null || railShown();
 
   return (
     <div ref={root} class="cap-view relative flex h-full min-h-0 w-full" data-view="capabilities" data-cap-status={props.map?.status ?? "loading"}>
@@ -202,12 +213,12 @@ export default function CapabilitiesView(props: {
             onInput={(e) => setQuery(e.currentTarget.value)}
             onKeyDown={(e) => {
               if (e.key !== "Enter") return;
-              const first = (props.map?.nodes ?? []).find((n) => n.loc.direct > 0 && lit(n.id));
+              const first = results()[0];
               if (first) select(first.id);
             }}
           />
           <Show when={query()}>
-            <span class="tabular-nums text-[11px] text-[var(--plc-on-subtle)]">{matchCount()}</span>
+            <span class="tabular-nums text-[11px] text-[var(--plc-on-subtle)]" data-cap-matches>{results().length}</span>
           </Show>
           <kbd class={query() ? "hidden" : ""}>/</kbd>
         </label>
@@ -229,6 +240,15 @@ export default function CapabilitiesView(props: {
             )}
           </For>
         </div>
+        <Show when={narrow()}>
+          <button type="button" class="cap-weak" aria-pressed={railOpen()} data-cap-rail-toggle onClick={() => (railOpen() ? select(null) : setRailShown(true))}>
+            <PanelRight size={13} aria-hidden="true" />
+            Overview
+            <Show when={errors().length}>
+              <span class="tabular-nums text-[var(--plc-error)]">{errors().length}</span>
+            </Show>
+          </button>
+        </Show>
       </ViewTools>
 
       <div ref={canvas} class="cap-canvas relative min-w-0 flex-1 overflow-hidden" classList={{ "cap-filtering": filtering() }}>
@@ -261,6 +281,7 @@ export default function CapabilitiesView(props: {
                       <button
                         type="button"
                         class="cap-area-head"
+                        classList={{ "cap-area-hit": !unclaimed && !!query().trim() && lit(g.id) }}
                         aria-label={unclaimed ? "Unclaimed code" : canZoom() ? `Zoom into ${n()?.title}` : n()?.title}
                         onClick={() => (unclaimed ? select(UNCLAIMED) : canZoom() ? setZoom(g.id) : select(g.id))}
                         onPointerEnter={(e) => !unclaimed && hoverIn(g.id, e.currentTarget)}
@@ -284,7 +305,7 @@ export default function CapabilitiesView(props: {
                   const folder = folderOfUnclaimed(t.id);
                   const n = () => byId().get(t.id);
                   const level = (): TestLevel => (n() ? testLevel(n()!) : "group");
-                  const label = () => (folder ?? (t.own && t.group === t.id && n()!.children.length ? `${n()!.title} · shared code` : n()?.title ?? ""));
+                  const label = () => (folder ?? (t.own && t.group === t.id && n()!.children.length ? `${n()!.title} · own code` : n()?.title ?? ""));
                   const fits = () => t.w > 46 && t.h > 18;
                   // Title lines that fit above the LOC line (14px each), so nothing is cut through.
                   const showLoc = () => t.h >= 38;
@@ -295,7 +316,7 @@ export default function CapabilitiesView(props: {
                       class="cap-tile"
                       classList={{
                         "cap-tile-unclaimed": !!folder || t.id === UNCLAIMED,
-                        "cap-selected": selected() === t.id,
+                        "cap-selected": selected() === t.id && t.id !== UNCLAIMED,
                         "cap-lit": !folder && filtering() && lit(t.id),
                         "cap-dim": filtering() && (!!folder || !lit(t.id)),
                       }}
@@ -312,7 +333,7 @@ export default function CapabilitiesView(props: {
                       data-capability={folder ? undefined : t.id}
                       data-cap-folder={folder ?? undefined}
                       data-test-level={folder ? undefined : level()}
-                      onClick={() => select(folder || t.id === UNCLAIMED ? UNCLAIMED : t.id)}
+                      onClick={() => select(t.id)}
                       onPointerEnter={(e) => !folder && t.id !== UNCLAIMED && hoverIn(t.id, e.currentTarget)}
                       onPointerLeave={hoverOut}
                       onFocus={(e) => !folder && t.id !== UNCLAIMED && hoverIn(t.id, e.currentTarget, true)}
@@ -345,7 +366,7 @@ export default function CapabilitiesView(props: {
       <Show when={railOpen()}>
         <aside class="cap-rail" classList={{ "cap-rail-over": narrow() }} data-cap-rail>
           <Show when={narrow()}>
-            <button type="button" class="cap-rail-close" aria-label="Close details" onClick={() => select(null)}>
+            <button type="button" class="cap-rail-close" aria-label="Close the panel" onClick={() => (selected() ? select(null) : setRailShown(false))}>
               <X size={14} />
             </button>
           </Show>
@@ -370,14 +391,14 @@ export default function CapabilitiesView(props: {
             </details>
           </Show>
           <Show
-            when={selected() === UNCLAIMED}
+            when={selected() === UNCLAIMED || folderOfUnclaimed(selected() ?? "") !== null}
             fallback={
               <Show when={current()} fallback={<Overview map={props.map} byId={byId()} weakUnder={weakUnder} onSelect={select} onZoom={setZoom} onHover={hoverIn} onHoverOut={hoverOut} />}>
                 {(n) => <Detail node={n()} byId={byId()} crumb={crumb(n().id)} onSelect={select} onOpenAt={props.onOpenAt} />}
               </Show>
             }
           >
-            <Unclaimed map={props.map} onOpenAt={props.onOpenAt} />
+            <Unclaimed map={props.map} folder={folderOfUnclaimed(selected() ?? "")} onSelect={select} onOpenAt={props.onOpenAt} />
           </Show>
         </aside>
       </Show>
@@ -651,37 +672,68 @@ function Detail(props: {
   );
 }
 
-function Unclaimed(props: { map: CapMap | undefined; onOpenAt: (at: string, line?: number) => void }) {
+function Unclaimed(props: {
+  map: CapMap | undefined;
+  folder: string | null;
+  onSelect: (id: string | null) => void;
+  onOpenAt: (at: string, line?: number) => void;
+}) {
   const groups = () => (props.map ? unclaimedGroups(props.map) : []);
+  const shown = () => (props.folder ? groups().filter((g) => g.folder === props.folder) : groups());
   return (
-    <div class="flex flex-col gap-3" data-cap-detail="unclaimed">
+    <div class="flex flex-col gap-3" data-cap-detail={props.folder ? `unclaimed:${props.folder}` : "unclaimed"}>
       <div>
-        <h2 class="cap-title">Unclaimed code</h2>
+        <Show when={props.folder}>
+          <button type="button" class="cap-link-quiet text-[11.5px] text-[var(--plc-on-subtle)]" onClick={() => props.onSelect(UNCLAIMED)}>
+            All unclaimed code
+          </button>
+        </Show>
+        <h2 class="cap-title">{props.folder ? <span class="font-mono text-[15px]">{props.folder}</span> : "Unclaimed code"}</h2>
         <p class="cap-promise">
-          {fmt(props.map?.loc?.unclaimed ?? 0)} LOC in {fmt(props.map?.loc?.unclaimed_files ?? 0)} files that no capability claims. Existing
-          unclaimed code is allowed; a new file here fails <code class="font-mono text-[12px]">srcly capabilities check</code>.
+          <Show
+            when={props.folder}
+            fallback={
+              <>
+                {fmt(props.map?.loc?.unclaimed ?? 0)} LOC in {fmt(props.map?.loc?.unclaimed_files ?? 0)} files that no capability claims. Existing
+                unclaimed code is allowed; a new file here fails <code class="font-mono text-[12px]">srcly capabilities check</code>.
+              </>
+            }
+          >
+            {fmt(shown()[0]?.loc ?? 0)} LOC in {shown()[0]?.files.length ?? 0} files that no capability claims.
+          </Show>
         </p>
       </div>
-      <For each={groups().slice(0, 14)}>
+      <For each={shown()}>
         {(g) => (
           <section>
             <h3 class="cap-h flex justify-between normal-case tracking-normal">
-              <span class="font-mono text-[11.5px]">{g.folder}</span>
+              <Show when={!props.folder} fallback={<span>Files</span>}>
+                <button type="button" class="cap-link-quiet font-mono text-[11.5px]" onClick={() => props.onSelect(`${UNCLAIMED}:${g.folder}`)}>
+                  {g.folder}
+                </button>
+              </Show>
               <span class="cap-loc">{fmt(g.loc)}</span>
             </h3>
             <ul class="flex flex-col gap-0.5">
-              <For each={g.files.slice(0, 5)}>
+              <For each={props.folder ? g.files : g.files.slice(0, 3)}>
                 {(u) => (
                   <li class="flex items-baseline justify-between gap-2">
                     <button type="button" class="cap-file-path" onClick={() => props.onOpenAt(u.path)}>
+                      <Show when={props.folder}>
+                        <span class="cap-file-dir">{splitPath(u.path)[0].slice(g.folder.length + 1)}</span>
+                      </Show>
                       <span class="cap-file-name">{splitPath(u.path)[1]}</span>
                     </button>
                     <span class="cap-loc">{fmt(u.loc)}</span>
                   </li>
                 )}
               </For>
-              <Show when={g.files.length > 5}>
-                <li class="text-[11.5px] text-[var(--plc-on-subtle)]">+{g.files.length - 5} more</li>
+              <Show when={!props.folder && g.files.length > 3}>
+                <li>
+                  <button type="button" class="cap-link-quiet text-[11.5px] text-[var(--plc-on-subtle)]" onClick={() => props.onSelect(`${UNCLAIMED}:${g.folder}`)}>
+                    +{g.files.length - 3} more
+                  </button>
+                </li>
               </Show>
             </ul>
           </section>
@@ -698,6 +750,7 @@ const CSS = `
 .cap-area-unclaimed { background: repeating-linear-gradient(135deg, var(--plc-surface) 0 7px, color-mix(in oklab, var(--plc-on-surface) 5%, var(--plc-surface)) 7px 8px); }
 .cap-area-head { display: flex; align-items: baseline; gap: 6px; width: 100%; height: 22px; padding: 3px 7px 0; text-align: left; font-size: 12.5px; font-weight: 600; letter-spacing: -0.005em; color: var(--plc-on-surface); transition: color 140ms ease; }
 .cap-area-unclaimed .cap-area-head { color: var(--plc-on-muted); font-weight: 500; }
+.cap-area-hit { box-shadow: inset 0 -2px 0 var(--plc-accent); }
 .cap-area-weak { margin-left: auto; display: inline-flex; align-items: center; gap: 2px; font-size: 10.5px; font-weight: 500; color: var(--plc-warning); font-variant-numeric: tabular-nums; }
 .cap-loc { font-family: var(--plc-font-mono, ui-monospace, monospace); font-size: 10.5px; font-weight: 400; color: var(--plc-on-subtle); font-variant-numeric: tabular-nums; }
 .cap-tile { position: absolute; box-sizing: border-box; display: flex; flex-direction: column; justify-content: flex-start; gap: 1px; overflow: hidden; padding: 4px 6px; text-align: left; border-radius: 2px; background: var(--cap-bg); color: var(--plc-on-surface); transition: background-color 140ms ease, opacity 160ms ease, box-shadow 140ms ease; }
