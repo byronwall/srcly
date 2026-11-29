@@ -103,9 +103,10 @@ test("a repo with a map opens on its capabilities; one without keeps the treemap
   await page.goBack();
   await expect(page.locator('[data-cap-detail="note-export"]')).toBeVisible();
 
-  // Picking Treemap on a mapped repo is kept on reload.
+  // Picking Treemap on a mapped repo is kept in the URL, so a reload (or a shared link) stays there.
   await page.locator('[data-view-option="treemap"]').click();
-  await page.goto(`/?${new URLSearchParams({ repo: mapped })}`);
+  await expect(page).toHaveURL(/view=treemap/);
+  await page.reload();
   await expect(page.locator('[data-view-option="treemap"]')).toHaveAttribute("aria-checked", "true", { timeout: 60_000 });
   await page.locator('[data-view-option="capabilities"]').click();
   await expect(page.locator('[data-view="capabilities"]')).toHaveAttribute("data-cap-status", "checked");

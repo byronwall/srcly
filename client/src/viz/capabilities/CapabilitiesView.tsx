@@ -214,7 +214,10 @@ export default function CapabilitiesView(props: {
             onKeyDown={(e) => {
               if (e.key !== "Enter") return;
               const first = results()[0];
-              if (first) select(first.id);
+              if (!first) return;
+              // A result outside the zoomed area: zoom out, so the map shows what the rail does.
+              if (focus() && !crumb(first.id).some((c) => c.id === focus())) setZoom(null);
+              select(first.id);
             }}
           />
           <Show when={query()}>

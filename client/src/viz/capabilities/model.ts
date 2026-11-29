@@ -56,24 +56,6 @@ export async function fetchCapabilities(root: string, timeoutMs = 60_000): Promi
   }
 }
 
-/** A person who picks another view on a mapped repo keeps it on reload: Capabilities stops being the landing view. */
-const OPT_OUT_KEY = "srcly.capabilities.landing-off";
-export function landingOff(root: string): boolean {
-  try {
-    return JSON.parse(localStorage.getItem(OPT_OUT_KEY) ?? "[]").includes(root);
-  } catch {
-    return false;
-  }
-}
-export function setLandingOff(root: string, off: boolean) {
-  try {
-    const list: string[] = JSON.parse(localStorage.getItem(OPT_OUT_KEY) ?? "[]").filter((r: string) => r !== root);
-    localStorage.setItem(OPT_OUT_KEY, JSON.stringify(off ? [...list, root].slice(-50) : list));
-  } catch {
-    // Storage is a convenience: without it the map stays the landing view.
-  }
-}
-
 /**
  * How much test code a capability links, per 100 allocated LOC of its own code. A size of what is
  * linked, not coverage. `group`: the node claims no code of its own.
