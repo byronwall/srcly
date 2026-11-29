@@ -35,7 +35,7 @@ function makeRepo(withMap: boolean): string {
   const files: Record<string, string> = {
     "src/editor.ts": Array.from({ length: 40 }, (_, i) => `export const e${i} = ${i};`).join("\n") + "\n",
     "src/editor.test.ts": `import { e1 } from "./editor";\ntest("saves", () => expect(e1).toBe(1));\n`,
-    "src/export.ts": Array.from({ length: 20 }, (_, i) => `export const x${i} = ${i};`).join("\n") + "\n",
+    "src/export.ts": Array.from({ length: 200 }, (_, i) => `export const x${i} = ${i};`).join("\n") + "\n",
     "src/legacy.ts": "export const old = 1;\n",
   };
   if (withMap) files["docs/capabilities/notes.yaml"] = AREA;
@@ -73,9 +73,68 @@ test("a repo with a map opens on its capabilities; one without keeps the treemap
   await expect(page).toHaveURL(/cap=note-export/);
   await page.screenshot({ path: path.join(SHOTS, "capabilities.png") });
 
+  // The rail at rest ranks the weak capability first; the weak filter and search keep it lit.
+  await page.keyboard.press("Escape");
+  await expect(page.locator("[data-cap-weakest]")).toContainText("Export a note");
+  await page.locator('[data-cap-weak="none"]').click();
+  await expect(page.locator('[data-capability="note-editor"]')).toHaveClass(/cap-dim/);
+  await expect(page.locator('[data-capability="note-export"]')).not.toHaveClass(/cap-dim/);
+  await page.locator('[data-cap-weak="none"]').click();
+  await page.keyboard.press("/");
+  await page.keyboard.type("editor.ts");
+  await expect(page.locator('[data-capability="note-export"]')).toHaveClass(/cap-dim/);
+  await page.keyboard.press("Enter");
+  await expect(page.locator('[data-cap-detail="note-editor"]')).toBeVisible();
+
+  // An area with no code of its own is a search result too.
+  await page.locator("[data-cap-search] input").fill("Write and read notes");
+  await expect(page.locator("[data-cap-matches]")).toHaveText("1");
+  await page.keyboard.press("Enter");
+  await expect(page.locator('[data-cap-detail="notes"]')).toBeVisible();
+  await page.locator("[data-cap-search] input").fill("");
+
+  // An unclaimed folder tile opens that folder's files.
+  await page.locator('[data-cap-folder="src"]').click();
+  await expect(page.locator('[data-cap-detail="unclaimed:src"]')).toContainText("legacy.ts");
+
+  // Back follows the URL: the previous selection comes back in the rail.
+  await page.locator('[data-capability="note-export"]').click();
+  await page.locator('[data-view-option="treemap"]').click();
+  await page.goBack();
+  await expect(page.locator('[data-cap-detail="note-export"]')).toBeVisible();
+
+  // Picking Treemap on a mapped repo is kept in the URL, so a reload (or a shared link) stays there.
+  await page.locator('[data-view-option="treemap"]').click();
+  await expect(page).toHaveURL(/view=treemap/);
+  await page.reload();
+  await expect(page.locator('[data-view-option="treemap"]')).toHaveAttribute("aria-checked", "true", { timeout: 60_000 });
+  await page.locator('[data-view-option="capabilities"]').click();
+  await expect(page.locator('[data-view="capabilities"]')).toHaveAttribute("data-cap-status", "checked");
+
   const plain = makeRepo(false);
   await page.goto(`/?${new URLSearchParams({ repo: plain })}`);
   await expect(page.locator('[data-view-option="treemap"]')).toHaveAttribute("aria-checked", "true", { timeout: 60_000 });
   await expect(page.locator('[data-view-option="capabilities"]')).toHaveCount(0);
   expect(errors).toEqual([]);
+});
+
+test("narrow views open the overview on demand, and a failed map request says so", async ({ page }) => {
+  const mapped = makeRepo(true);
+  await page.setViewportSize({ width: 1100, height: 800 });
+  await page.goto(`/?${new URLSearchParams({ repo: mapped, view: "capabilities" })}`);
+  await expect(page.locator('[data-view="capabilities"]')).toHaveAttribute("data-cap-status", "checked", { timeout: 60_000 });
+  // The explorer takes part of the width, so the view is under 980 px: the rail waits for a click.
+  await expect(page.locator("[data-cap-overview]")).toHaveCount(0);
+  await page.locator("[data-cap-rail-toggle]").click();
+  await expect(page.locator("[data-cap-weakest]")).toContainText("Export a note");
+  await expect(page.locator("[data-cap-errors]")).toContainText("note-export");
+
+  // A request that fails: an explicit Capabilities URL stays and names the failure; a plain URL shows the treemap.
+  await page.route("**/api/capabilities**", (route) => route.abort());
+  await page.goto(`/?${new URLSearchParams({ repo: mapped, view: "capabilities" })}`);
+  await expect(page.locator('[data-view="capabilities"]')).toHaveAttribute("data-cap-status", "unavailable", { timeout: 60_000 });
+  await expect(page.locator('[data-view="capabilities"]')).toContainText("could not be read");
+  await page.goto(`/?${new URLSearchParams({ repo: mapped })}`);
+  await expect(page.locator('[data-view-option="treemap"]')).toHaveAttribute("aria-checked", "true", { timeout: 60_000 });
+  await expect(page.locator('[data-view-option="capabilities"]')).toHaveCount(0);
 });

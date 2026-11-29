@@ -306,3 +306,17 @@ def test_api_serves_the_snapshot_and_no_map(repo, tmp_path):
     plain.mkdir()
     _git(plain, "init", "-q")
     assert client.get("/api/capabilities", params={"path": str(plain)}).json()["status"] == "no-map"
+
+
+def test_test_lines_are_a_union_and_e2e_is_by_folder(repo):
+    from app.services.capabilities.check import Tree, _test_evidence
+
+    files = {"src/a.spec.ts": "x\ny", "e2e/b.spec.ts": "1\n2\n3\n"}
+    head = Tree(set(files), files.get)
+    suite = {"name": "s", "resolved": {"line": 1, "end_line": 3}}
+    case = {"name": "c", "resolved": {"line": 2, "end_line": 2}}
+    refs = [
+        {"role": "tests", "path": "e2e/b.spec.ts", "resolves": True, "only": [suite, case]},
+        {"role": "tests", "path": "src/a.spec.ts", "resolves": True},  # a unit test named .spec, no final newline
+    ]
+    assert _test_evidence(refs, head) == {"unit_lines": 2, "e2e_lines": 3}

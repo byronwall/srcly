@@ -73,26 +73,26 @@ export default function Treemap(props: TreemapProps) {
   const showCapabilities = () => location().view === "capabilities";
   // Until the map's status is known, a URL with no view could still land on Capabilities:
   // hold the treemap canvas (under a second) instead of flashing it and switching away.
-  const viewAsked = new URLSearchParams(window.location.search).has("view");
-  const deciding = () => !viewAsked && !capMap() && capabilities.state !== "errored" && location().view === "treemap";
+  const deciding = () => !location().pinned && !capMap() && capabilities.state !== "errored" && location().view === "treemap";
   const covered = () => showDependencyGraph() || showScatter() || showChanges() || showCapabilities() || deciding();
   // The capabilities map (docs/capabilities/*.yaml), read again with each new scan of the root.
+  // Keyed on the root, not the filtered tree: an Explorer filter that matches nothing must not stall it.
   const [capabilities] = createResource(
-    () => (props.data ? { root: props.rootPath, data: props.data } : null),
-    ({ root }) => fetchCapabilities(root),
+    () => props.rootPath || null,
+    (root) => fetchCapabilities(root),
   );
   // Read the value only once it exists: a first read of a resource suspends the boundary above it.
   const capMap = () => (capabilities.state === "ready" || capabilities.state === "refreshing" ? capabilities.latest : undefined);
   const hasCapabilities = () => capMap()?.status === "checked";
   // A repo with a map opens on it, unless the URL already names a view; one without stays on the treemap.
-  let landed = false;
+  let landedFor = "";
   createEffect(() => {
     const map = capMap();
-    if (!map || landed) return;
-    landed = true;
-    const asked = new URLSearchParams(window.location.search).has("view");
-    if (map.status === "checked" && !asked && location().view === "treemap") replace({ view: "capabilities" });
-    else if (map.status !== "checked" && location().view === "capabilities") replace({ view: "treemap" });
+    if (!map || landedFor === props.rootPath) return;
+    landedFor = props.rootPath;
+    if (map.status === "checked" && !location().pinned && location().view === "treemap") replace({ view: "capabilities" });
+    // Only a confirmed missing map leaves an explicit Capabilities URL; a failed request stays and says why.
+    else if (map.status === "no-map" && location().view === "capabilities") replace({ view: "treemap" });
   });
   const [menu, setMenu] = createSignal<NodeMenuTarget | null>(null);
 
@@ -272,7 +272,7 @@ export default function Treemap(props: TreemapProps) {
         showMetricPopover={showMetricPopover}
         setShowMetricPopover={setShowMetricPopover}
         view={() => location().view}
-        onViewChange={(view) => go({ view })}
+        onViewChange={(view) => go({ view, pinned: view === "treemap" })}
         hasCapabilities={hasCapabilities}
       />
 

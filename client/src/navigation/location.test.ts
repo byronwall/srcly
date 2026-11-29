@@ -28,7 +28,9 @@ describe("parseLocation / toSearch", () => {
     expect(parseLocation(toSearch(picking))).toEqual(picking);
     // Imports mode has no flow param, and the treemap ignores one.
     expect(parseLocation(toSearch({ ...loc, flow: undefined }))).toEqual({ repo: "/r", at: "", view: "graph" });
-    expect(parseLocation("?view=treemap&flow=route:abc")).toEqual({ repo: "", at: "", view: "treemap" });
+    // An explicit view=treemap is a pinned choice (it outranks the capabilities landing view).
+    expect(parseLocation("?view=treemap&flow=route:abc")).toEqual({ repo: "", at: "", view: "treemap", pinned: true });
+    expect(toSearch(parseLocation("?view=treemap"))).toBe("?view=treemap");
   });
 
   it("round-trips a selected origin and destination, which never make a new place", () => {
@@ -56,7 +58,7 @@ describe("parseLocation / toSearch", () => {
   it("reads the legacy depFocus alias as the graph view", () => {
     expect(parseLocation("?depFocus=server%2Fapp")).toEqual({ repo: "", at: "server/app", view: "graph" });
     expect(parseLocation("?depFocus=%2F")).toEqual({ repo: "", at: "", view: "graph" });
-    expect(parseLocation("?depFocus=a&at=b&view=treemap")).toEqual({ repo: "", at: "b", view: "treemap" });
+    expect(parseLocation("?depFocus=a&at=b&view=treemap")).toEqual({ repo: "", at: "b", view: "treemap", pinned: true });
   });
 
   it("keeps foreign params and drops the legacy one", () => {
@@ -209,7 +211,7 @@ describe("anchor mode", () => {
     expect(search).not.toContain("flow=");
     // A broken anchor is ignored; the treemap ignores both.
     expect(parseLocation("?view=graph&anchor=nonsense")).toEqual({ repo: "", at: "", view: "graph" });
-    expect(parseLocation(`?view=treemap&anchor=${anchor}&dir=forward`)).toEqual({ repo: "", at: "", view: "treemap" });
+    expect(parseLocation(`?view=treemap&anchor=${anchor}&dir=forward`)).toEqual({ repo: "", at: "", view: "treemap", pinned: true });
     // The direction and the anchor are part of the place: a new anchor is a new history entry, a new direction is not.
     const a = { repo: "", at: "", view: "graph" as const, anchor };
     expect(samePlace(a, { ...a, anchor: "src/b.tsx:1:1-1:2" })).toBe(false);
