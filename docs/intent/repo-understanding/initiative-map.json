@@ -222,6 +222,26 @@
         "INT-037",
         "INT-038"
       ]
+    },
+    {
+      "id": "SRC-015",
+      "type": "agent-analysis",
+      "location": "research/codex-schema-brainstorm.md",
+      "anchor": "Codex Astra (gpt-6.2-astra) five storage designs; recommends area YAML files with anchors",
+      "authority": "external analysis",
+      "supports": [
+        "INT-039"
+      ]
+    },
+    {
+      "id": "SRC-016",
+      "type": "direct-user-input",
+      "location": "planning TASK-0100 (2026-11-28)",
+      "anchor": "'Use /consider-contrast and at least one brainstorming session with Codex Astra ... CRITICAL to get RIGHT'",
+      "authority": "direct current instruction",
+      "supports": [
+        "INT-039"
+      ]
     }
   ],
   "intent": {
@@ -691,6 +711,20 @@
         "sources": [
           "SRC-014"
         ]
+      },
+      {
+        "id": "INT-039",
+        "type": "implementation hypothesis",
+        "statement": "Store capabilities as one YAML file per product area under docs/capabilities/: flat stable IDs, parent, promise, role-grouped exact paths with optional only: anchors; facts computed at read time.",
+        "commitment": "derived",
+        "importance": "core",
+        "status": "active",
+        "time_horizon": "proof",
+        "sources": [
+          "SRC-015",
+          "SRC-016"
+        ],
+        "notes": "Draft; three choices open in capabilities-schema.md."
       }
     ],
     "themes": [
@@ -805,6 +839,15 @@
     "acceptance": {
       "prototype_1": "On Visual Notes main, Byron opens the capability treemap and in under a minute names the main capabilities and points at one with weak tests, without opening code. A PR adding an unclaimed file fails the lint and passes after the agent updates the file.",
       "prototype_2": "On three real Visual Notes PRs made after the file exists, Byron says 'looks right' or names a file that does not fit, before asking an agent, without line-by-line reading."
+    },
+    "data_contract": {
+      "path": "capabilities-schema.md",
+      "status": "draft",
+      "open_choices": [
+        "folder claims",
+        "promise counts as docs",
+        "shared-file sizing"
+      ]
     }
   },
   "implementation": {
@@ -853,6 +896,11 @@
       "date": "2026-11-28",
       "phase": "intent",
       "change": "Byron confirmed the intent and the prototype order. Visual Notes is the first repo. Boxtown is prior art only. Phase moved to shape; shape-brief.md not written yet (the build session may write it)."
+    },
+    {
+      "date": "2026-11-28",
+      "phase": "shape",
+      "change": "Drafted the capabilities storage schema from a Codex Astra brainstorm plus a consider-contrast pass; area YAML files chosen; three choices await Byron."
     }
   ]
 }
