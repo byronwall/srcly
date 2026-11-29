@@ -86,7 +86,7 @@ test("a repo with a map opens on its capabilities; one without keeps the treemap
   await page.locator('[data-capability="note-export"]').click();
   const detail = page.locator('[data-cap-detail="note-export"]');
   await expect(detail).toContainText("Download a note as Markdown.");
-  await expect(detail.locator('[data-cap-role="implementation"]')).toContainText("src/export.ts");
+  await expect(detail.locator('[data-cap-file="src/export.ts"]')).toBeVisible();
   await expect(page).toHaveURL(/cap=note-export/);
   await page.screenshot({ path: path.join(SHOTS, "capabilities.png") });
 
@@ -148,6 +148,11 @@ test("one breadcrumb follows the selection, and Escape over the code preview kee
   await page.keyboard.press("Enter");
   await expect(page.locator('[data-capability="task-tick"]')).toHaveClass(/cap-selected/);
   await expect(crumbs).toHaveText(["Tasks", "Tick a task"]);
+  // Its test file says what it tests: the suite, its count, then the cases on a click.
+  const outline = page.locator('[data-cap-detail="task-tick"] [data-cap-outline]');
+  await expect(outline).toContainText("ticking");
+  await outline.getByRole("button", { name: "1 test" }).click();
+  await expect(outline).toContainText("marks done");
   await page.locator("[data-cap-search] input").fill("");
 
   // A crumb moves the map: the root crumb is every area.

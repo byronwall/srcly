@@ -12,6 +12,10 @@ export type CapRef = {
   class?: string;
   resolves: boolean;
   only?: { name: string; resolved: { line: number; end_line: number; detail: string } | null; candidates: unknown[] }[];
+  /** Whole-file LOC, for code files. */
+  loc?: number;
+  /** A TS/JS test file's suites and cases in source order (`title` null: built with `${...}`). */
+  outline?: { title: string | null; line: number; suite: boolean; depth: number }[];
 };
 
 export type CapNode = {

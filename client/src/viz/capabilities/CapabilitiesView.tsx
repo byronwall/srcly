@@ -3,6 +3,7 @@ import { Portal } from "solid-js/web";
 import { FlaskConical, PanelRight, Search, X } from "lucide-solid";
 import { ViewTools } from "../viewToolbar";
 import { setCapTrail } from "./trail";
+import FileList, { TestOutline, type FileItem } from "./FileList";
 import {
   LEVEL_STYLE,
   UNCLAIMED,
@@ -40,11 +41,6 @@ function writeParam(name: string, value: string | null) {
 }
 
 const folderOfUnclaimed = (id: string) => (id.startsWith(`${UNCLAIMED}:`) ? id.slice(UNCLAIMED.length + 1) : null);
-
-function splitPath(path: string): [string, string] {
-  const i = path.lastIndexOf("/");
-  return i < 0 ? ["", path] : [path.slice(0, i + 1), path.slice(i + 1)];
-}
 
 /** How a node's tests read in one line. */
 function testsLine(n: CapNode): string {
@@ -416,7 +412,7 @@ export default function CapabilitiesView(props: {
             </details>
           </Show>
           <Show
-            when={selected() === UNCLAIMED || folderOfUnclaimed(selected() ?? "") !== null}
+            when={props.map?.status === "checked" && (selected() === UNCLAIMED || folderOfUnclaimed(selected() ?? "") !== null)}
             fallback={
               <Show when={current()} fallback={<Overview map={props.map} byId={byId()} weakUnder={weakUnder} onSelect={select} onZoom={setZoom} onHover={hoverIn} onHoverOut={hoverOut} />}>
                 {(n) => <Detail node={n()} byId={byId()} onSelect={select} onOpenAt={props.onOpenAt} />}
@@ -591,28 +587,33 @@ function Overview(props: {
   );
 }
 
-function FileRow(props: { r: CapRef; onOpenAt: (at: string, line?: number) => void }) {
-  const names = () => props.r.only ?? [];
-  const parts = () => splitPath(props.r.path);
+/** The names an `only:` list narrows a file to; each opens the file at its line. */
+function Anchors(props: { r: CapRef; onOpenAt: (at: string, line?: number) => void }) {
   return (
-    <li class="cap-file" classList={{ "cap-file-bad": !props.r.resolves }}>
-      <button type="button" class="cap-file-path" disabled={!props.r.exists} onClick={() => props.onOpenAt(props.r.path, names()[0]?.resolved?.line)}>
-        <span class="cap-file-dir">{parts()[0]}</span>
-        <span class="cap-file-name">{parts()[1]}</span>
-      </button>
-      <Show when={names().length}>
-        <span class="cap-anchors">
-          <For each={names()}>
-            {(a) => (
-              <button type="button" class="cap-anchor" classList={{ "cap-file-bad": !a.resolved }} disabled={!a.resolved} onClick={() => props.onOpenAt(props.r.path, a.resolved?.line)}>
-                {a.name}
-              </button>
-            )}
-          </For>
-        </span>
-      </Show>
-    </li>
+    <span class="cap-anchors">
+      <For each={props.r.only ?? []}>
+        {(a) => (
+          <button type="button" class="cap-anchor" classList={{ "cap-file-bad": !a.resolved }} disabled={!a.resolved} onClick={() => props.onOpenAt(props.r.path, a.resolved?.line)}>
+            {a.name}
+          </button>
+        )}
+      </For>
+    </span>
   );
+}
+
+/** A reference as a file-list row: the folder is named by the list, the file opens at its first `only:` name. */
+function refItem(r: CapRef, onOpenAt: (at: string, line?: number) => void): FileItem {
+  const only = r.only?.length ? r.only : null;
+  const outline = r.role === "tests" && !only ? r.outline : undefined;
+  return {
+    path: r.path,
+    loc: r.role === "tests" ? undefined : r.loc,
+    start: r.role === "entry",
+    bad: !r.resolves,
+    line: only?.[0]?.resolved?.line,
+    below: only ? <Anchors r={r} onOpenAt={onOpenAt} /> : outline?.length ? <TestOutline rows={outline} onOpen={(line) => onOpenAt(r.path, line)} /> : undefined,
+  };
 }
 
 function Detail(props: {
@@ -621,7 +622,8 @@ function Detail(props: {
   onSelect: (id: string | null) => void;
   onOpenAt: (at: string, line?: number) => void;
 }) {
-  const role = (r: CapRef["role"]) => props.node.refs.filter((x) => x.role === r);
+  const code = () => props.node.refs.filter((r) => r.role !== "tests").map((r) => refItem(r, props.onOpenAt));
+  const tests = () => props.node.refs.filter((r) => r.role === "tests").map((r) => refItem(r, props.onOpenAt));
   const kids = () => props.node.children.map((c) => props.byId.get(c)!).sort((a, b) => b.loc.total - a.loc.total);
   return (
     <div class="flex flex-col gap-3" data-cap-detail={props.node.id}>
@@ -655,25 +657,35 @@ function Detail(props: {
           </ul>
         </section>
       </Show>
-      <For each={[["entry", "Start reading"], ["implementation", "Implementation"], ["tests", "Tests"]] as const}>
-        {([r, label]) => (
-          <Show when={role(r).length}>
-            <section>
-              <h3 class="cap-h">
-                {label} <span class="font-normal normal-case tracking-normal text-[var(--plc-on-subtle)]">{role(r).length}</span>
-              </h3>
-              <ul class="flex flex-col gap-1" data-cap-role={r}>
-                <For each={role(r)}>{(x) => <FileRow r={x} onOpenAt={props.onOpenAt} />}</For>
-              </ul>
-            </section>
-          </Show>
-        )}
-      </For>
+      <Show when={code().length}>
+        <section>
+          <h3 class="cap-h">
+            Files <span class="cap-h-count">{code().length}</span>
+          </h3>
+          <FileList files={code()} onOpen={props.onOpenAt} />
+        </section>
+      </Show>
+      <Show when={tests().length}>
+        <section>
+          <h3 class="cap-h">
+            Tests <span class="cap-h-count">{tests().length}</span>
+          </h3>
+          <FileList files={tests()} onOpen={props.onOpenAt} />
+        </section>
+      </Show>
       <Show when={props.node.docs.length}>
         <section>
           <h3 class="cap-h">Guides</h3>
           <ul class="flex flex-col gap-1">
-            <For each={props.node.docs}>{(d) => <FileRow r={{ role: "entry", path: d, exists: true, resolves: true }} onOpenAt={props.onOpenAt} />}</For>
+            <For each={props.node.docs}>
+              {(d) => (
+                <li>
+                  <button type="button" class="cap-file-path" onClick={() => props.onOpenAt(d)}>
+                    <span class="cap-file-name">{d}</span>
+                  </button>
+                </li>
+              )}
+            </For>
           </ul>
         </section>
       </Show>
@@ -691,14 +703,14 @@ function Unclaimed(props: {
   onOpenAt: (at: string, line?: number) => void;
 }) {
   const groups = () => (props.map ? unclaimedGroups(props.map) : []);
-  const shown = () => (props.folder ? groups().filter((g) => g.folder === props.folder) : groups());
+  const group = () => groups().find((g) => g.folder === props.folder);
   return (
     <div class="flex flex-col gap-3" data-cap-detail={props.folder ? `unclaimed:${props.folder}` : "unclaimed"}>
       <div>
-        <h2 class="cap-title">{props.folder ? <span class="font-mono text-[15px]">{props.folder}</span> : "Unclaimed code"}</h2>
+        <h2 class="cap-title">{props.folder ? <span class="cap-title-path">{props.folder}/</span> : "Unclaimed code"}</h2>
         <p class="cap-promise">
           <Show
-            when={props.folder}
+            when={group()}
             fallback={
               <>
                 {fmt(props.map?.loc?.unclaimed ?? 0)} LOC in {fmt(props.map?.loc?.unclaimed_files ?? 0)} files that no capability claims. Existing
@@ -706,46 +718,47 @@ function Unclaimed(props: {
               </>
             }
           >
-            {fmt(shown()[0]?.loc ?? 0)} LOC in {shown()[0]?.files.length ?? 0} files that no capability claims.
+            {(g) => (
+              <>
+                {fmt(g().loc)} LOC in {g().files.length} {g().files.length === 1 ? "file" : "files"} that no capability claims.
+              </>
+            )}
           </Show>
         </p>
       </div>
-      <For each={shown()}>
-        {(g) => (
+      <Show
+        when={group()}
+        fallback={
           <section>
-            <h3 class="cap-h flex justify-between normal-case tracking-normal">
-              <Show when={!props.folder} fallback={<span>Files</span>}>
-                <button type="button" class="cap-link-quiet font-mono text-[11.5px]" onClick={() => props.onSelect(`${UNCLAIMED}:${g.folder}`)}>
-                  {g.folder}
-                </button>
-              </Show>
-              <span class="cap-loc">{fmt(g.loc)}</span>
+            <h3 class="cap-h">
+              Folders <span class="cap-h-count">{groups().length}</span>
             </h3>
-            <ul class="flex flex-col gap-0.5">
-              <For each={props.folder ? g.files : g.files.slice(0, 3)}>
-                {(u) => (
-                  <li class="flex items-baseline justify-between gap-2">
-                    <button type="button" class="cap-file-path" onClick={() => props.onOpenAt(u.path)}>
-                      <Show when={props.folder}>
-                        <span class="cap-file-dir">{splitPath(u.path)[0].slice(g.folder.length + 1)}</span>
-                      </Show>
-                      <span class="cap-file-name">{splitPath(u.path)[1]}</span>
+            <ul class="flex flex-col">
+              <For each={groups()}>
+                {(g) => (
+                  <li>
+                    <button type="button" class="cap-row" onClick={() => props.onSelect(`${UNCLAIMED}:${g.folder}`)} data-cap-unclaimed-folder={g.folder}>
+                      <span class="min-w-0 truncate font-mono text-[12px]">{g.folder}/</span>
+                      <span class="flex shrink-0 items-baseline gap-2">
+                        <span class="text-[11px] tabular-nums text-[var(--plc-on-subtle)]">
+                          {g.files.length} {g.files.length === 1 ? "file" : "files"}
+                        </span>
+                        <span class="cap-loc w-[3.25rem] text-right">{fmt(g.loc)}</span>
+                      </span>
                     </button>
-                    <span class="cap-loc">{fmt(u.loc)}</span>
                   </li>
                 )}
               </For>
-              <Show when={!props.folder && g.files.length > 3}>
-                <li>
-                  <button type="button" class="cap-link-quiet text-[11.5px] text-[var(--plc-on-subtle)]" onClick={() => props.onSelect(`${UNCLAIMED}:${g.folder}`)}>
-                    +{g.files.length - 3} more
-                  </button>
-                </li>
-              </Show>
             </ul>
           </section>
+        }
+      >
+        {(g) => (
+          <section>
+            <FileList files={g().files} base={g().folder} hideBase limit={8} onOpen={props.onOpenAt} />
+          </section>
         )}
-      </For>
+      </Show>
     </div>
   );
 }
@@ -792,15 +805,36 @@ const CSS = `
 .cap-signals dd { margin: 0; min-width: 0; }
 .cap-bar { position: relative; display: inline-block; height: 4px; border-radius: 2px; background: color-mix(in oklab, var(--plc-on-surface) 9%, var(--plc-surface)); overflow: hidden; flex: none; }
 .cap-bar > span { position: absolute; inset: 0 auto 0 0; border-radius: 2px; }
+.cap-h-count { font-weight: 400; letter-spacing: 0; color: var(--plc-on-subtle); }
+.cap-title-path { font-family: var(--plc-font-mono, ui-monospace, monospace); font-size: 14px; font-weight: 600; overflow-wrap: anywhere; }
+.cap-files { display: flex; flex-direction: column; gap: 6px; }
+.cap-files-base { font-family: var(--plc-font-mono, ui-monospace, monospace); font-size: 11px; color: var(--plc-on-subtle); overflow-wrap: anywhere; margin-bottom: -2px; }
+.cap-fgroup-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+.cap-fgroup-dir { min-width: 0; font-family: var(--plc-font-mono, ui-monospace, monospace); font-size: 11px; color: var(--plc-on-muted); overflow-wrap: anywhere; }
+.cap-fgroup-files { display: flex; flex-direction: column; }
+.cap-fgroup-nested { padding-left: 10px; border-left: 1px solid var(--plc-border); margin: 2px 0 0 3px; }
 .cap-file { display: flex; flex-direction: column; min-width: 0; }
-.cap-file-path { display: block; min-width: 0; max-width: 100%; text-align: left; font-size: 12.5px; line-height: 1.35; overflow-wrap: anywhere; }
+.cap-file-row { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; min-height: 21px; }
+.cap-file-path { display: inline-flex; align-items: baseline; gap: 6px; min-width: 0; text-align: left; font-size: 12.5px; line-height: 1.4; padding: 1px 0; }
 .cap-file-path:disabled { cursor: default; }
-.cap-file-dir { color: var(--plc-on-subtle); }
-.cap-file-name { color: var(--plc-accent); }
-@media (hover: hover) { .cap-file-path:not(:disabled):hover .cap-file-name, .cap-anchor:not(:disabled):hover { color: var(--plc-accent-hover); } }
+.cap-file-name { color: var(--plc-accent); overflow-wrap: normal; }
+.cap-file-start { flex: none; font-size: 11px; color: var(--plc-on-subtle); }
+@media (hover: hover) { .cap-file-path:not(:disabled):hover .cap-file-name, .cap-anchor:not(:disabled):hover, .cap-test-title:hover, .cap-more:hover, .cap-suite-count:hover { color: var(--plc-accent-hover); } }
+.cap-file-path:focus-visible, .cap-test-title:focus-visible, .cap-more:focus-visible, .cap-suite-toggle:focus-visible, .cap-suite-count:focus-visible, .cap-anchor:focus-visible { outline: 2px solid var(--plc-border-focus); outline-offset: 1px; border-radius: 2px; }
 .cap-file-bad .cap-file-name, .cap-anchor.cap-file-bad { color: var(--plc-error); }
-.cap-anchors { display: flex; flex-wrap: wrap; gap: 2px 8px; padding-left: 10px; font-family: var(--plc-font-mono, ui-monospace, monospace); font-size: 11px; }
+.cap-anchors { display: flex; flex-wrap: wrap; gap: 0 10px; padding: 0 0 2px 0; font-family: var(--plc-font-mono, ui-monospace, monospace); font-size: 11px; }
 .cap-anchor { color: var(--plc-on-muted); }
+.cap-more { display: inline-flex; align-items: center; gap: 3px; padding: 2px 0; font-size: 11.5px; color: var(--plc-on-subtle); }
+.cap-outline { display: flex; flex-direction: column; padding: 0 0 3px 0; }
+.cap-outline-cases { padding-left: 15px; }
+.cap-suite { display: flex; align-items: baseline; gap: 3px; min-width: 0; }
+.cap-suite-toggle { flex: none; display: grid; place-items: center; width: 12px; height: 12px; align-self: center; color: var(--plc-on-subtle); transition: transform 140ms ease; }
+.cap-suite-toggle[aria-expanded="true"] { transform: rotate(90deg); }
+.cap-suite-count { flex: none; font-size: 11px; color: var(--plc-on-subtle); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.cap-test-title { min-width: 0; text-align: left; font-size: 12px; line-height: 1.4; color: var(--plc-on-muted); padding: 1px 0; }
+.cap-suite-title { color: var(--plc-on-surface); }
+.cap-outline > li > .cap-test-title { padding-left: 15px; }
+.cap-test-dynamic { font-style: italic; color: var(--plc-on-subtle); }
 .cap-source { align-self: flex-start; font-family: var(--plc-font-mono, ui-monospace, monospace); font-size: 11px; color: var(--plc-on-subtle); }
 .cap-source:hover, .cap-link-quiet:hover { color: var(--plc-accent); }
 .cap-link { color: var(--plc-accent); }

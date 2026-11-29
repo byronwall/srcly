@@ -320,3 +320,11 @@ def test_test_lines_are_a_union_and_e2e_is_by_folder(repo):
         {"role": "tests", "path": "src/a.spec.ts", "resolves": True},  # a unit test named .spec, no final newline
     ]
     assert _test_evidence(refs, head) == {"unit_lines": 2, "e2e_lines": 3}
+
+
+def test_test_outline_keeps_nesting_and_never_guesses_a_dynamic_title():
+    from app.services.capabilities.anchors import test_outline
+
+    text = 'describe("tree", () => {\n  it("builds", () => {});\n  test.each([1])(`row ${1}`, () => {});\n  describe.skip("empty", () => { it("is empty", () => {}); });\n});\n// it("commented", () => {});\ntest("top", () => {});\n'
+    rows = [(r["title"], r["suite"], r["depth"]) for r in test_outline(text)]
+    assert rows == [("tree", True, 0), ("builds", False, 1), (None, False, 1), ("empty", True, 1), ("is empty", False, 2), ("top", False, 0)]
