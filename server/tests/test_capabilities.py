@@ -121,6 +121,9 @@ def test_clean_map_passes_and_loc_adds_up(repo):
     assert r["shared"][0]["owners"] == ["board", "calendar"]
     resolved = nodes["calendar"]["refs"][1]["only"][0]["resolved"]
     assert resolved["kind"] == "test" and resolved["line"] == 7
+    # Only the `calendar` suite's lines count for the calendar node, not the whole test file.
+    assert nodes["calendar"]["tests"]["unit_lines"] == 3 and nodes["calendar"]["tests"]["e2e_lines"] == 0
+    assert nodes["collections"]["tests"]["lines_per_100_loc"] is None
 
 
 def test_new_unclaimed_file_fails_until_claimed(repo):
@@ -231,7 +234,7 @@ def test_a_readme_is_not_a_test(repo):
     r = check(repo, "base")
     assert "missing-test" in _rules(r, "error")
     cal = next(n for n in r["nodes"] if n["id"] == "calendar")
-    assert cal["tests"] == {"linked": 1, "resolved": 0}
+    assert (cal["tests"]["linked"], cal["tests"]["resolved"], cal["tests"]["unit_lines"]) == (1, 0, 0)
 
 
 def test_test_titles_are_parsed_not_matched():
@@ -288,3 +291,18 @@ def test_a_same_named_helper_does_not_stand_in_for_a_deleted_test(repo):
     r = check(repo, "base")
     assert "stale-pointer" in _rules(r, "error")
     assert [(d["rule"], d["node"]) for d in r["diagnostics"] if d["severity"] == "review"] == [("deleted-test", "calendar")]
+
+
+def test_api_serves_the_snapshot_and_no_map(repo, tmp_path):
+    from fastapi.testclient import TestClient
+
+    from app.main import app
+
+    client = TestClient(app)
+    body = client.get("/api/capabilities", params={"path": str(repo)}).json()
+    assert body["status"] == "checked" and body["base"] is None and body["ok"]
+    assert {n["id"] for n in body["nodes"]} == {"collections", "board", "calendar"}
+    plain = tmp_path / "plain"
+    plain.mkdir()
+    _git(plain, "init", "-q")
+    assert client.get("/api/capabilities", params={"path": str(plain)}).json()["status"] == "no-map"

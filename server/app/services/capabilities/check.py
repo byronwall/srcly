@@ -235,6 +235,28 @@ def _resolve_ref(ref: Ref, head: Tree, idx: _Anchors) -> Dict[str, Any]:
     return out
 
 
+def _test_evidence(refs: List[Dict[str, Any]], head: Tree) -> Dict[str, Any]:
+    """
+    How much test code a node links: the lines of each resolving test reference (the named
+    suites or cases when ``only:`` narrows the file, else the whole file), split into unit and
+    end-to-end by path. A size of what is linked, not coverage.
+    """
+    unit = e2e = 0
+    for r in refs:
+        if r["role"] != "tests" or not r["resolves"]:
+            continue
+        if r.get("only"):
+            lines = sum(a["resolved"]["end_line"] - a["resolved"]["line"] + 1 for a in r["only"])
+        else:
+            lines = (head.read(r["path"]) or "").count("\n")
+        name = r["path"].rsplit("/", 1)[-1]
+        if "/e2e/" in f"/{r['path']}" or ".spec." in name:
+            e2e += lines
+        else:
+            unit += lines
+    return {"unit_lines": unit, "e2e_lines": e2e}
+
+
 def check(root: Path, base: Optional[str] = DEFAULT_BASE, *, verbose: bool = False, sizes: Optional[Dict[str, int]] = None) -> Dict[str, Any]:
     """The full check of ``root`` against ``base`` as one JSON-ready result."""
     root = root.resolve()
@@ -339,6 +361,7 @@ def check(root: Path, base: Optional[str] = DEFAULT_BASE, *, verbose: bool = Fal
                 )
             )
         nodes_json[cid] = {
+            "_evidence": _test_evidence(refs, head),
             "id": cid,
             "file": n.file,
             "title": n.title,
@@ -465,7 +488,15 @@ def _size(cmap: CapabilityMap, nodes_json: Dict[str, Dict[str, Any]], claimants:
             "shared_files": sum(len(claimants[p]) > 1 for p in files),
         }
         tests = [r for r in nodes_json[cid]["refs"] if r["role"] == "tests"]
-        nodes_json[cid]["tests"] = {"linked": len(tests), "resolved": sum(r["resolves"] for r in tests)}
+        ev = nodes_json[cid].pop("_evidence")
+        lines = ev["unit_lines"] + ev["e2e_lines"]
+        nodes_json[cid]["tests"] = {
+            "linked": len(tests),
+            "resolved": sum(r["resolves"] for r in tests),
+            **ev,
+            # Linked test lines per 100 allocated LOC of the node's own code; None when it claims no code.
+            "lines_per_100_loc": round(100 * lines / float(direct[cid]), 1) if direct[cid] else None,
+        }
     claimed_files = sum(p in claimants for p in sizes)
     return {
         "eligible": eligible,

@@ -1,6 +1,7 @@
 import {
   createEffect,
   createMemo,
+  createResource,
   createSignal,
   lazy,
   onCleanup,
@@ -23,13 +24,15 @@ import { useTreemapTooltip } from "../viz/treemap/hooks/useTreemapTooltip";
 import { atFromTreePath, baseName, folderOf } from "../navigation/location";
 import { addAnchorPatch, refsPatch, tracePatch } from "../navigation/nodeActions";
 import NodeActionsMenu, { type NodeMenuTarget } from "../navigation/NodeActionsMenu";
-import { go, location } from "../navigation/store";
+import { go, location, replace } from "../navigation/store";
+import { fetchCapabilities } from "../viz/capabilities/model";
 import { buildMetricsIndex } from "../viz/deps/metrics";
 import { linkedPathFor, setHoverFrom } from "../utils/hoverLink";
 
 const DependencyView = lazy(() => import("../viz/deps/DependencyView"));
 const ScatterView = lazy(() => import("../viz/scatter/ScatterView"));
 const ChangeLensView = lazy(() => import("../changelens/ChangeLensView"));
+const CapabilitiesView = lazy(() => import("../viz/capabilities/CapabilitiesView"));
 
 interface TreemapProps {
   data: any;
@@ -67,7 +70,30 @@ export default function Treemap(props: TreemapProps) {
   const showScatter = () => location().view === "scatter";
   /** The treemap canvas is covered by another view. */
   const showChanges = () => location().view === "changes";
-  const covered = () => showDependencyGraph() || showScatter() || showChanges();
+  const showCapabilities = () => location().view === "capabilities";
+  // Until the map's status is known, a URL with no view could still land on Capabilities:
+  // hold the treemap canvas (under a second) instead of flashing it and switching away.
+  const viewAsked = new URLSearchParams(window.location.search).has("view");
+  const deciding = () => !viewAsked && !capMap() && capabilities.state !== "errored" && location().view === "treemap";
+  const covered = () => showDependencyGraph() || showScatter() || showChanges() || showCapabilities() || deciding();
+  // The capabilities map (docs/capabilities/*.yaml), read again with each new scan of the root.
+  const [capabilities] = createResource(
+    () => (props.data ? { root: props.rootPath, data: props.data } : null),
+    ({ root }) => fetchCapabilities(root),
+  );
+  // Read the value only once it exists: a first read of a resource suspends the boundary above it.
+  const capMap = () => (capabilities.state === "ready" || capabilities.state === "refreshing" ? capabilities.latest : undefined);
+  const hasCapabilities = () => capMap()?.status === "checked";
+  // A repo with a map opens on it, unless the URL already names a view; one without stays on the treemap.
+  let landed = false;
+  createEffect(() => {
+    const map = capMap();
+    if (!map || landed) return;
+    landed = true;
+    const asked = new URLSearchParams(window.location.search).has("view");
+    if (map.status === "checked" && !asked && location().view === "treemap") replace({ view: "capabilities" });
+    else if (map.status !== "checked" && location().view === "capabilities") replace({ view: "treemap" });
+  });
   const [menu, setMenu] = createSignal<NodeMenuTarget | null>(null);
 
   const openTileMenu = (event: MouseEvent, tile: TreemapTile) => {
@@ -247,6 +273,7 @@ export default function Treemap(props: TreemapProps) {
         setShowMetricPopover={setShowMetricPopover}
         view={() => location().view}
         onViewChange={(view) => go({ view })}
+        hasCapabilities={hasCapabilities}
       />
 
       <div ref={containerRef} class="relative flex-1 overflow-hidden">
@@ -270,6 +297,9 @@ export default function Treemap(props: TreemapProps) {
           </Show>
           <Show when={showChanges()}>
             <ChangeLensView data={props.data} rootPath={props.rootPath} />
+          </Show>
+          <Show when={showCapabilities()}>
+            <CapabilitiesView map={capMap()} onOpenAt={props.onOpenAt} />
           </Show>
         </Suspense>
         <Show when={!covered() && layoutRoot()}>

@@ -1,0 +1,81 @@
+// Browser smoke for the Capabilities view: a repo with docs/capabilities/*.yaml opens on its
+// capability treemap, a capability with no linked test is marked, a click shows its promise and
+// files, and a repo with no map keeps normal Srcly (no Capabilities switch).
+import { expect, test } from "@playwright/test";
+import { execFileSync } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const SHOTS = path.resolve(here, "../../tmp/e2e");
+fs.mkdirSync(SHOTS, { recursive: true });
+
+const AREA = `notes:
+  title: Notes
+  promise: Write and read notes.
+
+note-editor:
+  parent: notes
+  title: Edit a note
+  promise: Typing in a note saves it.
+  implementation: [src/editor.ts]
+  tests: [src/editor.test.ts]
+
+note-export:
+  parent: notes
+  title: Export a note
+  promise: Download a note as Markdown.
+  implementation: [src/export.ts]
+`;
+
+function makeRepo(withMap: boolean): string {
+  const dir = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "srcly-e2e-caps-")), "repo");
+  const files: Record<string, string> = {
+    "src/editor.ts": Array.from({ length: 40 }, (_, i) => `export const e${i} = ${i};`).join("\n") + "\n",
+    "src/editor.test.ts": `import { e1 } from "./editor";\ntest("saves", () => expect(e1).toBe(1));\n`,
+    "src/export.ts": Array.from({ length: 20 }, (_, i) => `export const x${i} = ${i};`).join("\n") + "\n",
+    "src/legacy.ts": "export const old = 1;\n",
+  };
+  if (withMap) files["docs/capabilities/notes.yaml"] = AREA;
+  for (const [rel, text] of Object.entries(files)) {
+    fs.mkdirSync(path.dirname(path.join(dir, rel)), { recursive: true });
+    fs.writeFileSync(path.join(dir, rel), text);
+  }
+  const git = (...args: string[]) => execFileSync("git", ["-C", dir, ...args], { stdio: "ignore" });
+  git("init", "-q", "-b", "main");
+  git("-c", "user.email=e2e@example.com", "-c", "user.name=e2e", "add", ".");
+  git("-c", "user.email=e2e@example.com", "-c", "user.name=e2e", "commit", "-q", "-m", "init");
+  return dir;
+}
+
+test("a repo with a map opens on its capabilities; one without keeps the treemap", async ({ page }) => {
+  const errors: string[] = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  const mapped = makeRepo(true);
+
+  await page.goto(`/?${new URLSearchParams({ repo: mapped })}`);
+  const view = page.locator('[data-view="capabilities"]');
+  await expect(view).toHaveAttribute("data-cap-status", "checked", { timeout: 60_000 });
+  await expect(page).toHaveURL(/view=capabilities/);
+
+  // The editor links a test; the export claims code and links none.
+  await expect(page.locator('[data-capability="note-editor"]')).toHaveAttribute("data-test-level", /solid|some|thin/);
+  await expect(page.locator('[data-capability="note-export"]')).toHaveAttribute("data-test-level", "none");
+  await expect(page.locator('[data-cap-area="__unclaimed"]')).toBeVisible();
+  await expect(page.locator("[data-cap-errors]")).toContainText("note-export");
+
+  await page.locator('[data-capability="note-export"]').click();
+  const detail = page.locator('[data-cap-detail="note-export"]');
+  await expect(detail).toContainText("Download a note as Markdown.");
+  await expect(detail.locator('[data-cap-role="implementation"]')).toContainText("src/export.ts");
+  await expect(page).toHaveURL(/cap=note-export/);
+  await page.screenshot({ path: path.join(SHOTS, "capabilities.png") });
+
+  const plain = makeRepo(false);
+  await page.goto(`/?${new URLSearchParams({ repo: plain })}`);
+  await expect(page.locator('[data-view-option="treemap"]')).toHaveAttribute("aria-checked", "true", { timeout: 60_000 });
+  await expect(page.locator('[data-view-option="capabilities"]')).toHaveCount(0);
+  expect(errors).toEqual([]);
+});
