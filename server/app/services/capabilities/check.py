@@ -265,7 +265,6 @@ def check(root: Path, base: Optional[str] = DEFAULT_BASE, *, verbose: bool = Fal
         "area_files": sorted(head_texts),
     }
     if not head_texts:
-        diags = [d for d in diags if d.rule != "base-missing"]  # nothing to compare: an unenrolled repo passes
         if base_texts:
             diags.append(Diagnostic("map-removed", "error", f"base had {len(base_texts)} area files under {AREA_DIR}/ and head has none"))
         result.update(status="no-map", ok=not any(d.severity == "error" for d in diags), diagnostics=[d.to_json() for d in diags], nodes=[])
@@ -460,6 +459,8 @@ def _size(cmap: CapabilityMap, nodes_json: Dict[str, Dict[str, Any]], claimants:
         nodes_json[cid]["loc"] = {
             "direct": float(direct[cid]),
             "total": float(roll(cid)),
+            # Exact shares for a consumer that checks conservation: [numerator, denominator].
+            "total_exact": [roll(cid).numerator, roll(cid).denominator],
             "files": len(files),
             "shared_files": sum(len(claimants[p]) > 1 for p in files),
         }
@@ -469,6 +470,7 @@ def _size(cmap: CapabilityMap, nodes_json: Dict[str, Dict[str, Any]], claimants:
     return {
         "eligible": eligible,
         "claimed": float(claimed),
+        "claimed_exact": [claimed.numerator, claimed.denominator],
         "unclaimed": unclaimed,
         "eligible_files": len(sizes),
         "claimed_files": claimed_files,

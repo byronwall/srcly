@@ -33,7 +33,7 @@ type AreaFile = Record<Id, Capability>
 - A node with children may also claim code.
 - `only:` narrows a shared file to named parts:
   - In `entry` and `implementation`, each name is a declaration's qualified name in that file, from Srcly's TS and Python symbol extractors: `groupRows` for a top-level function, `Store.bump` for a member. A TypeScript type and value with one name count as one declaration.
-  - In `tests`, a name can also be a static test title: the literal first argument of `describe`, `it`, `test`, `suite` or `context`, with modifiers such as `.only`, `.each` or Playwright's `test.describe`. A template literal with `${...}` is not static. Python test functions and classes are declarations.
+  - In `tests`, a name can also be a static test title: the literal first argument of `describe`, `it`, `test`, `suite` or `context`, with modifiers that still register a test (`.only`, `.skip`, Playwright's `test.describe.serial`) or a factory (`test.each(rows)("title")`, `it.skipIf(x)("title")`). Helpers such as `test.step` are not tests. A template literal with `${...}` is not static, and a commented-out test never counts. Python test functions and classes are declarations.
   - A name must match exactly one declaration or title in the file.
 
 Example (`docs/capabilities/collections.yaml` in Visual Notes):
@@ -74,8 +74,9 @@ Head is the working tree: tracked files and untracked files that Git does not ig
 | `invalid-data` | error | A file is not valid YAML, an ID repeats (in one file or across files), a field is unknown or empty, a `parent` is missing or loops, or a path is not canonical (`./a`, `a//b`, `src/`, `\`). Brackets are legal, because `[id].tsx` is a route file. |
 | `stale-pointer` | error | A path is not a file at head, or an `only:` name matches zero or several declarations or titles. The message lists the candidates. A Git rename, a case-only match (`Group.ts` for `group.ts`), a folder or a glob that matches files gets a suggestion. The check never applies it. |
 | `unclaimed-new-code` | error | A code file added since base has no `entry` or `implementation` claim. Code that was unclaimed at base is allowed and shows as Unclaimed, so a repo can adopt the map one area at a time. A file Git sees as renamed is not new. |
-| `missing-test` | error | A built node that claims code has no test reference that resolves. Use `state: planned` for a node that is not built yet. |
+| `missing-test` | error | A built node that claims code has no test reference that resolves to a test or fixture file. A README in `tests` does not count. Use `state: planned` for a node that is not built yet. |
 | `map-removed` | error | Base had area files and head has none. |
+| `base-missing` | error | The base ref or its merge base with `HEAD` is not available (a shallow clone, an unfetched ref). Fetch it, or pass `--no-base`. |
 | `deleted-test` | review | A test file or case that the base map linked is gone at head. It is listed even when the node keeps other tests. It does not fail the check. |
 | `not-code`, `not-a-test` | warning | A code role names a file that is not eligible code (it adds no LOC), or `tests` names a file that is not a test or fixture. |
 
@@ -92,7 +93,7 @@ The check asserts that the roots' totals plus Unclaimed equal the eligible LOC, 
 `--format json` gives agents and the UI the same facts the text shows:
 
 - `ok`, `status` (`checked` or `no-map`), `counts` by severity, `base` (`ref` and `sha`) or `base_note`.
-- `loc`: `eligible`, `claimed`, `unclaimed`, file counts, `claimed_pct` and `invariant_holds`.
-- `nodes`, depth-first from each root: `id`, `file`, `title`, `promise`, `parent`, `children`, `state`, `tasks`, `docs`, `refs` (each with `role`, `path`, `exists`, `class`, `resolves`, and for `only:` each name's `resolved` anchor or its `candidates`), `loc` (`direct`, `total`, `files`, `shared_files`) and `tests` (`linked`, `resolved`).
+- `loc`: `eligible`, `claimed` (and `claimed_exact` as `[numerator, denominator]`), `unclaimed`, file counts, `claimed_pct` and `invariant_holds`.
+- `nodes`, depth-first from each root: `id`, `file`, `title`, `promise`, `parent`, `children`, `state`, `tasks`, `docs`, `refs` (each with `role`, `path`, `exists`, `class`, `resolves`, and for `only:` each name's `resolved` anchor or its `candidates`), `loc` (`direct`, `total`, `total_exact`, `files`, `shared_files`) and `tests` (`linked`, `resolved`).
 - `roots`, `diagnostics` (`rule`, `severity`, `message`, and `file`, `node`, `path`, `suggestion` when known).
 - `unclaimed` (largest first, `new` marks a file added since base) and `shared` (files with several owners).

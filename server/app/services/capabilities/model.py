@@ -136,7 +136,7 @@ def load(texts: Dict[str, str]) -> CapabilityMap:
     for file in files:
         try:
             data = yaml.load(texts[file], Loader=_StrictLoader)
-        except yaml.YAMLError as exc:
+        except (yaml.YAMLError, ValueError, TypeError) as exc:  # a bad implicit date raises ValueError
             err(f"not valid YAML: {exc}".replace("\n", " "), file)
             continue
         if data is None:

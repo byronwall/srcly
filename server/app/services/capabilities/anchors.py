@@ -22,6 +22,11 @@ from typing import Dict, Iterable, List
 from app.services.deps.typescript_deps import TS_EXTENSIONS
 
 _TEST_CALLS = {"describe", "it", "test", "suite", "context"}
+# Members that still register a test or suite (`it.only`, Playwright's `test.describe.serial`).
+# Anything else (`test.step`, `test.describe.configure`, `test.use`) is a helper, never a test.
+_TEST_MODIFIERS = {"only", "skip", "todo", "fixme", "fails", "concurrent", "sequential", "shuffle", "serial", "parallel", "describe", "failing"}
+# Factories called with options first, then the title: `test.each(rows)("title")`, `it.skipIf(x)("title")`.
+_TEST_FACTORIES = {"each", "for", "skipIf", "runIf"}
 _UNESCAPE_RE = re.compile(r"\\(.)")
 
 
@@ -83,7 +88,8 @@ def test_titles(text: str, rel: str = "x.ts") -> Dict[str, List[Anchor]]:
 
     from app.services.typescript.typescript_analysis import TSX_LANGUAGE, TYPESCRIPT_LANGUAGE
 
-    lang = TSX_LANGUAGE if rel.endswith((".tsx", ".jsx")) else TYPESCRIPT_LANGUAGE
+    # TypeScript files parse as TS (``<T>x`` casts); every other file allows JSX, as the symbol extractor does.
+    lang = TYPESCRIPT_LANGUAGE if rel.endswith((".ts", ".mts", ".cts")) else TSX_LANGUAGE
     tree = Parser(lang).parse(text.encode("utf-8"))
     out: Dict[str, List[Anchor]] = {}
     stack = [tree.root_node]
@@ -107,16 +113,12 @@ def _is_test_callee(fn) -> bool:
     if fn.type == "identifier":
         return fn.text.decode() in _TEST_CALLS
     if fn.type == "member_expression":
-        return _is_test_callee(fn.child_by_field_name("object"))
+        prop = fn.child_by_field_name("property")
+        return prop is not None and prop.text.decode() in _TEST_MODIFIERS and _is_test_callee(fn.child_by_field_name("object"))
     if fn.type == "call_expression":
-        # test.each(rows)("title"): the factory must be an `.each` on a test call.
         inner = fn.child_by_field_name("function")
-        return (
-            inner is not None
-            and inner.type == "member_expression"
-            and (inner.child_by_field_name("property") or inner).text.decode() == "each"
-            and _is_test_callee(inner.child_by_field_name("object"))
-        )
+        prop = inner.child_by_field_name("property") if inner is not None and inner.type == "member_expression" else None
+        return prop is not None and prop.text.decode() in _TEST_FACTORIES and _is_test_callee(inner.child_by_field_name("object"))
     return False
 
 

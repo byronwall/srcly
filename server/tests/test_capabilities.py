@@ -187,6 +187,7 @@ def test_no_map_is_a_pass_and_removing_it_fails(repo):
     (repo / "docs/capabilities/collections.yaml").unlink()
     r = check(repo, "base")
     assert r["status"] == "no-map" and _rules(r) == ["map-removed"] and not r["ok"]
+    assert _rules(check(repo, "origin/main")) == ["base-missing"]  # cannot tell whether a map was removed
     assert check(repo, None)["ok"]
 
 
@@ -202,6 +203,7 @@ def test_no_map_is_a_pass_and_removing_it_fails(repo):
         ("a:\n  title: A\n  promise: P\n  entry:\n    - path: src/a.ts\n", "needs only"),
         ("Board:\n  title: A\n  promise: P\n", "lower-kebab-case"),
         ("? [a, b]\n: {}\n", "a key must be plain text"),
+        ("a:\n  title: 2026-02-30\n  promise: P\n", "not valid YAML"),
         ("a:\n  title: yes\n  promise: P\n", "title must be non-empty text"),
     ],
 )
@@ -243,8 +245,14 @@ describe.skip(`static template`, () => {});
 it(`dynamic ${x}`, () => {});
 test("prefix" + suffix, () => {});
 test.describe("playwright group", () => {});
+test.describe.serial("serial group", () => {});
+test.step("a step, not a test", async () => {});
+test.describe.configure({ mode: "serial" });
+it.skipIf(ci)("skipped on ci", () => {});
 """
-    assert sorted(test_titles(text)) == ["each title", "playwright group", "static template"]
+    assert sorted(test_titles(text)) == ["each title", "playwright group", "serial group", "skipped on ci", "static template"]
+    jsx = 'test("renders the page", () => { render(<Page />); });\ntest("second", () => {});\n'
+    assert sorted(test_titles(jsx, "page.test.js")) == ["renders the page", "second"]
 
 
 def test_case_only_rename_on_disk_makes_the_old_spelling_stale(repo):
@@ -264,5 +272,7 @@ def test_serialized_shares_add_up(repo):
     import json
 
     r = json.loads(json.dumps(check(repo, "base")))
-    roots = sum(n["loc"]["total"] for n in r["nodes"] if n["id"] in r["roots"])
-    assert roots + r["loc"]["unclaimed"] == pytest.approx(r["loc"]["eligible"], abs=1e-6)
+    from fractions import Fraction
+
+    roots = sum((Fraction(*n["loc"]["total_exact"]) for n in r["nodes"] if n["id"] in r["roots"]), Fraction(0))
+    assert roots + r["loc"]["unclaimed"] == r["loc"]["eligible"]
