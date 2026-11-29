@@ -117,3 +117,24 @@ test("a repo with a map opens on its capabilities; one without keeps the treemap
   await expect(page.locator('[data-view-option="capabilities"]')).toHaveCount(0);
   expect(errors).toEqual([]);
 });
+
+test("narrow views open the overview on demand, and a failed map request says so", async ({ page }) => {
+  const mapped = makeRepo(true);
+  await page.setViewportSize({ width: 1100, height: 800 });
+  await page.goto(`/?${new URLSearchParams({ repo: mapped, view: "capabilities" })}`);
+  await expect(page.locator('[data-view="capabilities"]')).toHaveAttribute("data-cap-status", "checked", { timeout: 60_000 });
+  // The explorer takes part of the width, so the view is under 980 px: the rail waits for a click.
+  await expect(page.locator("[data-cap-overview]")).toHaveCount(0);
+  await page.locator("[data-cap-rail-toggle]").click();
+  await expect(page.locator("[data-cap-weakest]")).toContainText("Export a note");
+  await expect(page.locator("[data-cap-errors]")).toContainText("note-export");
+
+  // A request that fails: an explicit Capabilities URL stays and names the failure; a plain URL shows the treemap.
+  await page.route("**/api/capabilities**", (route) => route.abort());
+  await page.goto(`/?${new URLSearchParams({ repo: mapped, view: "capabilities" })}`);
+  await expect(page.locator('[data-view="capabilities"]')).toHaveAttribute("data-cap-status", "unavailable", { timeout: 60_000 });
+  await expect(page.locator('[data-view="capabilities"]')).toContainText("could not be read");
+  await page.goto(`/?${new URLSearchParams({ repo: mapped })}`);
+  await expect(page.locator('[data-view-option="treemap"]')).toHaveAttribute("aria-checked", "true", { timeout: 60_000 });
+  await expect(page.locator('[data-view-option="capabilities"]')).toHaveCount(0);
+});
