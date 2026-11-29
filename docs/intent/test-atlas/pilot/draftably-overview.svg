@@ -1,0 +1,46 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1080 550" role="img" aria-labelledby="title desc">
+<title id="title">Draftably test overview</title>
+<desc id="desc">Start by behavior. Follow the checks from source through browser and package.</desc>
+<rect width="1080" height="550" rx="14" fill="#f4f6f4"/>
+<text x="32" y="45" font-family="system-ui,sans-serif" font-size="14" font-weight="700" fill="#376d68">TEST ATLAS   /   MANUAL PILOT</text>
+<text x="32" y="93" font-family="system-ui,sans-serif" font-size="39" font-weight="700" fill="#1c2d36">Draftably</text>
+<text x="32" y="126" font-family="system-ui,sans-serif" font-size="19" font-weight="400" fill="#1c2d36">Start by behavior. Follow the checks from source through browser and package.</text>
+<text x="214" y="174" font-family="system-ui,sans-serif" font-size="14" font-weight="650" fill="#52616a">A WITNESS</text>
+<text x="497" y="174" font-family="system-ui,sans-serif" font-size="14" font-weight="650" fill="#52616a">ANOTHER BOUNDARY</text>
+<text x="780" y="174" font-family="system-ui,sans-serif" font-size="14" font-weight="650" fill="#52616a">SEPARATE EVIDENCE</text>
+<rect x="30" y="194" width="1020" height="66" rx="6" fill="#fff"/>
+<text x="46" y="222" font-family="system-ui,sans-serif" font-size="18" font-weight="650" fill="#1c2d36">Theme behavior</text>
+<path d="M202 206v42" stroke="#d2dbd5"/>
+<text x="214" y="221" font-family="system-ui,sans-serif" font-size="16" font-weight="400" fill="#1c2d36">Contrast and no movement</text>
+<text x="214" y="244" font-family="system-ui,sans-serif" font-size="15" font-weight="650" fill="#26665f">D1 • D2</text>
+<path d="M485 206v42" stroke="#d2dbd5"/>
+<text x="497" y="221" font-family="system-ui,sans-serif" font-size="16" font-weight="400" fill="#1c2d36">Dark SVG contrast on examples</text>
+<text x="497" y="244" font-family="system-ui,sans-serif" font-size="15" font-weight="650" fill="#26665f">D3</text>
+<path d="M768 206v42" stroke="#d2dbd5"/>
+<text x="780" y="221" font-family="system-ui,sans-serif" font-size="16" font-weight="400" fill="#1c2d36">Built host switches scheme</text>
+<text x="780" y="244" font-family="system-ui,sans-serif" font-size="15" font-weight="650" fill="#26665f">D4</text>
+<rect x="30" y="275" width="1020" height="66" rx="6" fill="#fff"/>
+<text x="46" y="303" font-family="system-ui,sans-serif" font-size="18" font-weight="650" fill="#1c2d36">Edit and save</text>
+<path d="M202 287v42" stroke="#d2dbd5"/>
+<text x="214" y="302" font-family="system-ui,sans-serif" font-size="16" font-weight="400" fill="#1c2d36">DSL examples compile</text>
+<text x="214" y="325" font-family="system-ui,sans-serif" font-size="15" font-weight="650" fill="#26665f">D8</text>
+<path d="M485 287v42" stroke="#d2dbd5"/>
+<text x="497" y="302" font-family="system-ui,sans-serif" font-size="16" font-weight="400" fill="#1c2d36">Simulated edit → source → redraw</text>
+<text x="497" y="325" font-family="system-ui,sans-serif" font-size="15" font-weight="650" fill="#26665f">D6</text>
+<path d="M768 287v42" stroke="#d2dbd5"/>
+<text x="780" y="302" font-family="system-ui,sans-serif" font-size="16" font-weight="400" fill="#1c2d36">Scene and export agree</text>
+<text x="780" y="325" font-family="system-ui,sans-serif" font-size="15" font-weight="650" fill="#26665f">D7</text>
+<rect x="30" y="356" width="1020" height="66" rx="6" fill="#fff"/>
+<text x="46" y="384" font-family="system-ui,sans-serif" font-size="18" font-weight="650" fill="#1c2d36">Consumption</text>
+<path d="M202 368v42" stroke="#d2dbd5"/>
+<text x="214" y="383" font-family="system-ui,sans-serif" font-size="16" font-weight="400" fill="#1c2d36">Mount rejection with stub</text>
+<text x="214" y="406" font-family="system-ui,sans-serif" font-size="15" font-weight="650" fill="#26665f">D5</text>
+<path d="M485 368v42" stroke="#d2dbd5"/>
+<text x="497" y="383" font-family="system-ui,sans-serif" font-size="16" font-weight="400" fill="#1c2d36">Fresh archive: Node and types</text>
+<text x="497" y="406" font-family="system-ui,sans-serif" font-size="15" font-weight="650" fill="#26665f">D9 • D13</text>
+<path d="M768 368v42" stroke="#d2dbd5"/>
+<text x="780" y="383" font-family="system-ui,sans-serif" font-size="16" font-weight="400" fill="#1c2d36">Packed docs-host consumers</text>
+<text x="780" y="406" font-family="system-ui,sans-serif" font-size="15" font-weight="650" fill="#26665f">D10</text>
+<text x="32" y="466" font-family="system-ui,sans-serif" font-size="16" font-weight="650" fill="#184a46">PR: source + Vitest   |   Nightly: engines, edit matrix, browser, packages   |   Release: candidate checks</text>
+<text x="32" y="510" font-family="system-ui,sans-serif" font-size="18" font-weight="400" fill="#1c2d36">A real browser, a real packaged artifact, and a deployed service are distinct boundaries.</text>
+</svg>
