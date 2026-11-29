@@ -1,0 +1,606 @@
+{
+  "revision": "77dc8cfb6bb26f5190ea7204a3b663216a963306",
+  "tracked": 1681,
+  "ranked": 1567,
+  "graph_files": 1124,
+  "graph_nodes": 6335,
+  "graph_edges": 11335,
+  "file_edges": 2942,
+  "graph_isolates": 232,
+  "cap_unique": 72,
+  "recipe_unique": 29,
+  "stats": {
+    "Paths only": {
+      "all": {
+        "n": 12,
+        "source5": 6,
+        "test5": 9,
+        "both5": 5,
+        "first": 4
+      },
+      "core": {
+        "n": 8,
+        "source5": 5,
+        "test5": 6,
+        "both5": 4,
+        "first": 3
+      },
+      "transfer": {
+        "n": 4,
+        "source5": 1,
+        "test5": 3,
+        "both5": 1,
+        "first": 1
+      }
+    },
+    "Existing CODE_MAP": {
+      "all": {
+        "n": 12,
+        "source5": 9,
+        "test5": 10,
+        "both5": 7,
+        "first": 6
+      },
+      "core": {
+        "n": 8,
+        "source5": 6,
+        "test5": 7,
+        "both5": 5,
+        "first": 4
+      },
+      "transfer": {
+        "n": 4,
+        "source5": 3,
+        "test5": 3,
+        "both5": 2,
+        "first": 2
+      }
+    },
+    "Folder + symbols": {
+      "all": {
+        "n": 12,
+        "source5": 8,
+        "test5": 10,
+        "both5": 7,
+        "first": 5
+      },
+      "core": {
+        "n": 8,
+        "source5": 5,
+        "test5": 6,
+        "both5": 4,
+        "first": 2
+      },
+      "transfer": {
+        "n": 4,
+        "source5": 3,
+        "test5": 4,
+        "both5": 3,
+        "first": 3
+      }
+    },
+    "Dependency communities": {
+      "all": {
+        "n": 12,
+        "source5": 6,
+        "test5": 9,
+        "both5": 5,
+        "first": 4
+      },
+      "core": {
+        "n": 8,
+        "source5": 5,
+        "test5": 6,
+        "both5": 4,
+        "first": 3
+      },
+      "transfer": {
+        "n": 4,
+        "source5": 1,
+        "test5": 3,
+        "both5": 1,
+        "first": 1
+      }
+    },
+    "Capability atlas": {
+      "all": {
+        "n": 12,
+        "source5": 12,
+        "test5": 11,
+        "both5": 11,
+        "first": 6
+      },
+      "core": {
+        "n": 8,
+        "source5": 8,
+        "test5": 7,
+        "both5": 7,
+        "first": 4
+      },
+      "transfer": {
+        "n": 4,
+        "source5": 4,
+        "test5": 4,
+        "both5": 4,
+        "first": 2
+      }
+    },
+    "Task recipes": {
+      "all": {
+        "n": 12,
+        "source5": 10,
+        "test5": 11,
+        "both5": 10,
+        "first": 6
+      },
+      "core": {
+        "n": 8,
+        "source5": 8,
+        "test5": 8,
+        "both5": 8,
+        "first": 5
+      },
+      "transfer": {
+        "n": 4,
+        "source5": 2,
+        "test5": 3,
+        "both5": 2,
+        "first": 1
+      }
+    }
+  },
+  "cap_graph": {
+    "change-review": {
+      "cluster_spread": {
+        "g02": 2,
+        "g01": 4
+      },
+      "within_group_edges": 7
+    },
+    "compare-revisions": {
+      "cluster_spread": {
+        "g02": 1,
+        "g01": 3
+      },
+      "within_group_edges": 3
+    },
+    "scan-repo": {
+      "cluster_spread": {
+        "g02": 1,
+        "g01": 4
+      },
+      "within_group_edges": 5
+    },
+    "tree-transport": {
+      "cluster_spread": {
+        "g02": 1,
+        "g01": 1
+      },
+      "within_group_edges": 0
+    },
+    "git-activity": {
+      "cluster_spread": {
+        "g02": 1,
+        "g01": 2
+      },
+      "within_group_edges": 1
+    },
+    "metrics": {
+      "cluster_spread": {
+        "g02": 1,
+        "g01": 3
+      },
+      "within_group_edges": 1
+    },
+    "treemap": {
+      "cluster_spread": {
+        "g02": 4
+      },
+      "within_group_edges": 4
+    },
+    "navigation": {
+      "cluster_spread": {
+        "g02": 2,
+        "g04": 1
+      },
+      "within_group_edges": 2
+    },
+    "trace-value": {
+      "cluster_spread": {
+        "g04": 1,
+        "g03": 2,
+        "g01": 1
+      },
+      "within_group_edges": 0
+    },
+    "effects": {
+      "cluster_spread": {
+        "g04": 1,
+        "g07": 1,
+        "g03": 1
+      },
+      "within_group_edges": 1
+    },
+    "findings": {
+      "cluster_spread": {
+        "g01": 3
+      },
+      "within_group_edges": 1
+    },
+    "reporting": {
+      "cluster_spread": {
+        "g01": 3
+      },
+      "within_group_edges": 3
+    },
+    "imports": {
+      "cluster_spread": {
+        "g04": 1,
+        "g01": 2
+      },
+      "within_group_edges": 1
+    }
+  },
+  "cross_root_edges": [
+    {
+      "a": "engine",
+      "b": "server",
+      "count": 6
+    },
+    {
+      "a": "scripts",
+      "b": "server",
+      "count": 4
+    }
+  ],
+  "prompts": [
+    {
+      "id": "Q01",
+      "ranks": {
+        "Paths only": [
+          null,
+          1
+        ],
+        "Existing CODE_MAP": [
+          32,
+          1
+        ],
+        "Folder + symbols": [
+          40,
+          2
+        ],
+        "Dependency communities": [
+          null,
+          1
+        ],
+        "Capability atlas": [
+          4,
+          1
+        ],
+        "Task recipes": [
+          2,
+          1
+        ]
+      }
+    },
+    {
+      "id": "Q02",
+      "ranks": {
+        "Paths only": [
+          4,
+          null
+        ],
+        "Existing CODE_MAP": [
+          4,
+          14
+        ],
+        "Folder + symbols": [
+          2,
+          9
+        ],
+        "Dependency communities": [
+          2,
+          15
+        ],
+        "Capability atlas": [
+          4,
+          15
+        ],
+        "Task recipes": [
+          2,
+          1
+        ]
+      }
+    },
+    {
+      "id": "Q03",
+      "ranks": {
+        "Paths only": [
+          1,
+          1
+        ],
+        "Existing CODE_MAP": [
+          1,
+          1
+        ],
+        "Folder + symbols": [
+          1,
+          1
+        ],
+        "Dependency communities": [
+          1,
+          1
+        ],
+        "Capability atlas": [
+          1,
+          1
+        ],
+        "Task recipes": [
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "id": "Q04",
+      "ranks": {
+        "Paths only": [
+          1,
+          1
+        ],
+        "Existing CODE_MAP": [
+          1,
+          2
+        ],
+        "Folder + symbols": [
+          2,
+          1
+        ],
+        "Dependency communities": [
+          1,
+          1
+        ],
+        "Capability atlas": [
+          1,
+          1
+        ],
+        "Task recipes": [
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "id": "Q05",
+      "ranks": {
+        "Paths only": [
+          5,
+          1
+        ],
+        "Existing CODE_MAP": [
+          1,
+          1
+        ],
+        "Folder + symbols": [
+          6,
+          1
+        ],
+        "Dependency communities": [
+          5,
+          1
+        ],
+        "Capability atlas": [
+          1,
+          1
+        ],
+        "Task recipes": [
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "id": "Q06",
+      "ranks": {
+        "Paths only": [
+          1,
+          1
+        ],
+        "Existing CODE_MAP": [
+          1,
+          1
+        ],
+        "Folder + symbols": [
+          1,
+          1
+        ],
+        "Dependency communities": [
+          1,
+          1
+        ],
+        "Capability atlas": [
+          1,
+          1
+        ],
+        "Task recipes": [
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "id": "Q07",
+      "ranks": {
+        "Paths only": [
+          null,
+          null
+        ],
+        "Existing CODE_MAP": [
+          6,
+          2
+        ],
+        "Folder + symbols": [
+          187,
+          null
+        ],
+        "Dependency communities": [
+          null,
+          null
+        ],
+        "Capability atlas": [
+          3,
+          3
+        ],
+        "Task recipes": [
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "id": "Q08",
+      "ranks": {
+        "Paths only": [
+          12,
+          3
+        ],
+        "Existing CODE_MAP": [
+          3,
+          1
+        ],
+        "Folder + symbols": [
+          4,
+          5
+        ],
+        "Dependency communities": [
+          12,
+          3
+        ],
+        "Capability atlas": [
+          2,
+          1
+        ],
+        "Task recipes": [
+          2,
+          1
+        ]
+      }
+    },
+    {
+      "id": "Q09",
+      "ranks": {
+        "Paths only": [
+          15,
+          10
+        ],
+        "Existing CODE_MAP": [
+          3,
+          10
+        ],
+        "Folder + symbols": [
+          1,
+          4
+        ],
+        "Dependency communities": [
+          15,
+          10
+        ],
+        "Capability atlas": [
+          4,
+          1
+        ],
+        "Task recipes": [
+          20,
+          12
+        ]
+      }
+    },
+    {
+      "id": "Q10",
+      "ranks": {
+        "Paths only": [
+          6,
+          2
+        ],
+        "Existing CODE_MAP": [
+          1,
+          2
+        ],
+        "Folder + symbols": [
+          1,
+          1
+        ],
+        "Dependency communities": [
+          6,
+          2
+        ],
+        "Capability atlas": [
+          1,
+          1
+        ],
+        "Task recipes": [
+          3,
+          2
+        ]
+      }
+    },
+    {
+      "id": "Q11",
+      "ranks": {
+        "Paths only": [
+          1,
+          1
+        ],
+        "Existing CODE_MAP": [
+          1,
+          2
+        ],
+        "Folder + symbols": [
+          1,
+          2
+        ],
+        "Dependency communities": [
+          1,
+          1
+        ],
+        "Capability atlas": [
+          1,
+          1
+        ],
+        "Task recipes": [
+          1,
+          2
+        ]
+      }
+    },
+    {
+      "id": "Q12",
+      "ranks": {
+        "Paths only": [
+          15,
+          2
+        ],
+        "Existing CODE_MAP": [
+          54,
+          3
+        ],
+        "Folder + symbols": [
+          14,
+          3
+        ],
+        "Dependency communities": [
+          15,
+          2
+        ],
+        "Capability atlas": [
+          2,
+          1
+        ],
+        "Task recipes": [
+          15,
+          2
+        ]
+      }
+    }
+  ]
+}
