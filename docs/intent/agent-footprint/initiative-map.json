@@ -8,7 +8,7 @@
     "last_updated": "2026-11-28",
     "summary": "Keep the treemap and add two independent signals: source-backed agent edit marks and last Git commit freshness.",
     "status": "planned",
-    "next_action": "Review the four agent mockups and separate Last committed scope. Prove Git recency on known Git fixtures and the agent marks on one explicit local input before choosing any importer."
+    "next_action": "Review the Since last review write-up, then test the checkpoint and short queue with a plain list and the treemap before expanding product scope."
   },
   "artifacts": {
     "intent_brief": {
@@ -81,6 +81,13 @@
       "location": "Maintainer follow-up (private; not included)",
       "anchor": "Keep one layer for agent logs and add Git freshness if no such color exists.",
       "authority": "user"
+    },
+    {
+      "id": "review-followup",
+      "type": "conversation",
+      "location": "Maintainer follow-up (private; not included)",
+      "anchor": "Write up the proposed repeat-review loop in the PR.",
+      "authority": "user"
     }
   ],
   "intent": {
@@ -150,6 +157,19 @@
           "git-followup",
           "repo"
         ]
+      },
+      {
+        "id": "since-review",
+        "type": "proposal",
+        "statement": "Test a saved review point and explainable queue across two rounds; retain the treemap only where it earns its place.",
+        "commitment": "tentative",
+        "importance": "core",
+        "status": "active",
+        "time_horizon": "near-term",
+        "sources": [
+          "review-followup",
+          "repo"
+        ]
       }
     ],
     "themes": [
@@ -206,9 +226,9 @@
       "Calculate Git freshness from ref-bound committer time without using local mtime, changing geometry, or borrowing agent attribution."
     ],
     "first_proof": {
-      "question": "Can the current treemap lead to a correct diff faster than Changes alone while explaining a reverted touch?",
-      "artifact": "One seeded repo, deterministic agent and Git fixtures, negative controls, and a browser comparison against Changes and a same-receipt list.",
-      "decision_rule": "Continue only if review improves and geometry, evidence identity and attribution remain correct."
+      "question": "Across two branch revisions, do review checkpoints reduce rereads, and does the treemap help more than a list with the same evidence?",
+      "artifact": "Two equivalent fixtures and a counterbalanced Changes baseline, same-evidence list, and treemap comparison; see since-last-review.md.",
+      "decision_rule": "Keep checkpoints and exact receipts if the repeat-review loop improves; grow the treemap only if it adds value over the list without attribution errors."
     },
     "rabbit_holes": [
       "Unreadable 3D layout",
@@ -253,6 +273,12 @@
       "event": "scope-expanded",
       "phase": "shape",
       "note": "Verified existing Git volume metrics and filesystem mtime tooltip. Added an independent Git last-commit age fill and proof conditions; existing mockups still depict only the agent layer."
+    },
+    {
+      "date": "2026-11-29",
+      "event": "review-loop-shaped",
+      "phase": "shape",
+      "note": "Added the requested repeat-review proposal, first file-level slice, and equal-evidence comparison. No implementation or additional UI approved by the write-up."
     }
   ]
 }

@@ -23,4 +23,6 @@ The existing treemap is the place to orient. The Changes view remains the place 
 
 ## Next step after confirmation
 
+Test [Since last review](since-last-review.md) across two rounds on the same branch. The review checkpoint and exact evidence should help even without the map; compare the two surfaces before expanding the overlay.
+
 Choose which [visual approach](brainstorm.md) earns a small browser proof. My pick is the [footprint marks and time-window shape](shape-brief.md), with a mute toggle that keeps the same map geometry.
