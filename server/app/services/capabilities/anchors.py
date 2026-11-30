@@ -109,6 +109,41 @@ def test_titles(text: str, rel: str = "x.ts") -> Dict[str, List[Anchor]]:
     return out
 
 
+def test_outline(text: str, rel: str = "x.ts") -> List[Dict[str, object]]:
+    """The tests in a TS/JS test file in source order: ``{title, line, suite, depth}`` per call.
+
+    ``suite`` is a ``describe``/``suite``/``context`` block (or ``test.describe``); ``depth`` counts the
+    test calls around it. A title with ``${...}`` is not static: ``title`` is None, so a reader can
+    count it without guessing its text.
+    """
+    from tree_sitter import Parser
+
+    from app.services.typescript.typescript_analysis import TSX_LANGUAGE, TYPESCRIPT_LANGUAGE
+
+    lang = TYPESCRIPT_LANGUAGE if rel.endswith((".ts", ".mts", ".cts")) else TSX_LANGUAGE
+    tree = Parser(lang).parse(text.encode("utf-8"))
+    out: List[Dict[str, object]] = []
+
+    # Depth-first in source order, without recursion: a long expression chain nests deep.
+    stack = [(tree.root_node, 0)]
+    while stack:
+        node, depth = stack.pop()
+        fn = node.child_by_field_name("function") if node.type == "call_expression" else None
+        if fn is not None and _is_test_callee(fn):
+            args = node.child_by_field_name("arguments")
+            named = [c for c in args.named_children if c.type != "comment"] if args is not None else []
+            out.append({"title": _static_string(named[0] if named else None), "line": node.start_point[0] + 1, "suite": _is_suite(fn), "depth": depth})
+            depth += 1
+        stack.extend((c, depth) for c in reversed(node.children))
+    return out
+
+
+def _is_suite(fn) -> bool:
+    """A test callee that groups tests: ``describe``, ``suite``, ``context``, or a chain through one."""
+    names = {n.decode() for n in re.findall(rb"[A-Za-z_]+", fn.text)}
+    return bool(names & {"describe", "suite", "context"})
+
+
 def _is_test_callee(fn) -> bool:
     if fn is None:
         return False

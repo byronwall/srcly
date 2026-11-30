@@ -1,0 +1,47 @@
+import { describe, expect, it } from "vitest";
+import { UNCLAIMED, layout, type CapMap, type CapNode } from "./model";
+
+const node = (id: string, parent: string | null, children: string[], direct: number, files: [string, number][] = []): CapNode => ({
+  id,
+  file: "docs/capabilities/a.yaml",
+  title: id,
+  promise: "",
+  parent,
+  children,
+  state: "built",
+  tasks: [],
+  docs: [],
+  refs: files.map(([path, loc]) => ({ role: "implementation", path, loc, exists: true, resolves: true })),
+  loc: { direct, total: direct, files: files.length, shared_files: 0 },
+  tests: { linked: 0, resolved: 0, unit_lines: 0, e2e_lines: 0, lines_per_100_loc: null },
+});
+
+const map: CapMap = {
+  status: "checked",
+  ok: true,
+  roots: ["area"],
+  nodes: [
+    { ...node("area", null, ["leaf"], 0), loc: { direct: 0, total: 300, files: 2, shared_files: 0 } },
+    // A shared file: the leaf is allocated 300 LOC of 400 whole-file LOC.
+    node("leaf", "area", [], 300, [["src/a.ts", 300], ["src/b.ts", 100]]),
+  ],
+  diagnostics: [],
+  loc: { eligible: 400, claimed: 300, unclaimed: 100, eligible_files: 3, claimed_files: 2, unclaimed_files: 1, claimed_pct: 75 },
+  unclaimed: [{ path: "src/old.ts", loc: 100, new: false }],
+};
+
+describe("layout", () => {
+  it("fills a leaf with its files a level down, never a tile that repeats its title", () => {
+    const lay = layout(map, "area", 400, 300);
+    expect(lay.groups.map((g) => g.id)).toEqual(["leaf"]);
+    expect(lay.tiles.map((t) => t.file).sort()).toEqual(["src/a.ts", "src/b.ts"]);
+    // File tiles split the allocated LOC by whole-file size, so the group still adds up.
+    expect(lay.tiles.reduce((s, t) => s + t.value, 0)).toBeCloseTo(300);
+  });
+
+  it("zoomed into one capability shows only it, not the unclaimed code", () => {
+    const lay = layout(map, "leaf", 400, 300);
+    expect(lay.groups.map((g) => g.id)).toEqual(["leaf"]);
+    expect(lay.groups.some((g) => g.id === UNCLAIMED)).toBe(false);
+  });
+});

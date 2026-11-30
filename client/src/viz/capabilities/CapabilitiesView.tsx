@@ -1,7 +1,9 @@
-import { For, Show, createMemo, createSignal, onCleanup, onMount, type JSX } from "solid-js";
+import { For, Show, createEffect, createMemo, createSignal, on, onCleanup, onMount, type JSX } from "solid-js";
 import { Portal } from "solid-js/web";
-import { ChevronRight, FlaskConical, PanelRight, Search, X } from "lucide-solid";
+import { PanelRight, Search, X, ZoomIn, ZoomOut } from "lucide-solid";
 import { ViewTools } from "../viewToolbar";
+import { setCapTrail } from "./trail";
+import FileList, { TestOutline, type FileItem } from "./FileList";
 import {
   LEVEL_STYLE,
   UNCLAIMED,
@@ -40,11 +42,6 @@ function writeParam(name: string, value: string | null) {
 
 const folderOfUnclaimed = (id: string) => (id.startsWith(`${UNCLAIMED}:`) ? id.slice(UNCLAIMED.length + 1) : null);
 
-function splitPath(path: string): [string, string] {
-  const i = path.lastIndexOf("/");
-  return i < 0 ? ["", path] : [path.slice(0, i + 1), path.slice(i + 1)];
-}
-
 /** How a node's tests read in one line. */
 function testsLine(n: CapNode): string {
   const level = testLevel(n);
@@ -71,7 +68,8 @@ export default function CapabilitiesView(props: {
   const [selected, setSelectedSignal] = createSignal<string | null>(readParam("cap"));
   const [query, setQuery] = createSignal("");
   const [weakOnly, setWeakOnly] = createSignal<"thin" | "none" | null>(null);
-  const [hover, setHover] = createSignal<{ id: string; rect: DOMRect } | null>(null);
+  /** The hovered element itself, not a saved rect: the card is placed from it while it is still on screen. */
+  const [hover, setHover] = createSignal<{ id: string; el: HTMLElement } | null>(null);
   /** Narrow views: the rail is shown over the map on demand (always when something is selected). */
   const [railShown, setRailShown] = createSignal(false);
   let hoverTimer: number | undefined;
@@ -81,6 +79,12 @@ export default function CapabilitiesView(props: {
     writeParam("capzoom", id);
   };
   const select = (id: string | null) => {
+    // The map always shows what the rail does: a pick outside the zoomed area zooms to where it lives.
+    const z = focus();
+    if (id && z) {
+      if (id === UNCLAIMED || folderOfUnclaimed(id) !== null) setZoom(null);
+      else if (byId().has(id) && !crumb(id).some((c) => c.id === z)) setZoom(byId().get(id)!.parent);
+    }
     setSelectedSignal(id);
     writeParam("cap", id);
     setHover(null);
@@ -100,10 +104,12 @@ export default function CapabilitiesView(props: {
         e.preventDefault();
         searchInput?.focus();
       } else if (e.key === "Escape") {
+        // A dialog over the view (the code preview) takes its own Escape; the rail keeps its place.
+        if (e.defaultPrevented || document.querySelector('[aria-modal="true"]')) return;
         if (query()) setQuery("");
         else if (weakOnly()) setWeakOnly(null);
         else if (selected()) select(null);
-        else if (zoom()) setZoom(null);
+        else if (focus()) setZoom(byId().get(focus()!)!.parent);
         else return;
         if (typing) (e.target as HTMLElement).blur();
       }
@@ -124,9 +130,10 @@ export default function CapabilitiesView(props: {
   });
 
   const byId = createMemo(() => new Map((props.map?.nodes ?? []).map((n) => [n.id, n])));
+  /** The zoomed node: an area shows its capabilities, a capability its files. */
   const focus = () => {
     const z = zoom();
-    return z && byId().get(z)?.children.length ? z : null;
+    return z && byId().has(z) ? z : null;
   };
   const boxes = createMemo(() => {
     const m = props.map;
@@ -135,6 +142,18 @@ export default function CapabilitiesView(props: {
     return layout(m, focus(), w, h, LABEL_PX);
   });
   const narrow = () => viewWidth() < NARROW_PX;
+  /** A breadcrumb's target: an area zooms in and shows its detail; a capability is selected where it lives. */
+  const goTo = (id: string | null) => {
+    if (id === UNCLAIMED || folderOfUnclaimed(id ?? "") !== null) return select(id);
+    const n = id ? byId().get(id) : undefined;
+    if (!n) {
+      select(null);
+      setZoom(null);
+      return;
+    }
+    setZoom(n.children.length ? n.id : n.parent);
+    select(n.id);
+  };
   const current = (): CapNode | null => {
     const id = selected();
     return (id && byId().get(id)) || null;
@@ -172,7 +191,11 @@ export default function CapabilitiesView(props: {
 
   const hoverIn = (id: string, el: HTMLElement, now = false) => {
     window.clearTimeout(hoverTimer);
-    const open = () => setHover({ id, rect: el.getBoundingClientRect() });
+    const open = () => {
+      // The element can be gone by the time the delay ends (a click re-rendered the rail): no card then.
+      const r = el.getBoundingClientRect();
+      if (el.isConnected && r.width > 0 && r.height > 0) setHover({ id, el });
+    };
     if (now || hover()) open();
     else hoverTimer = window.setTimeout(open, HOVER_OPEN_MS);
   };
@@ -181,27 +204,26 @@ export default function CapabilitiesView(props: {
     hoverTimer = window.setTimeout(() => setHover(null), 120);
   };
 
+  // A new layout replaces the tiles a card could be anchored to.
+  createEffect(on(boxes, () => setHover(null), { defer: true }));
+  // The app's breadcrumb shows the area chain down to the selection (or the zoomed area).
+  createEffect(() => {
+    const sel = selected();
+    const folder = folderOfUnclaimed(sel ?? "");
+    const crumbs =
+      sel === UNCLAIMED || folder !== null
+        ? [{ id: UNCLAIMED, title: "Unclaimed code" }, ...(folder ? [{ id: sel!, title: folder }] : [])]
+        : crumb(sel && byId().has(sel) ? sel : focus()).map((n) => ({ id: n.id, title: n.title }));
+    setCapTrail({ crumbs, go: goTo });
+  });
+  onCleanup(() => setCapTrail(null));
+
   const railOpen = () => !narrow() || selected() !== null || railShown();
 
   return (
     <div ref={root} class="cap-view relative flex h-full min-h-0 w-full" data-view="capabilities" data-cap-status={props.map?.status ?? "loading"}>
       <style>{CSS}</style>
       <ViewTools>
-        <nav class="flex shrink-0 items-center gap-1 text-[12px]" aria-label="Capability area">
-          <button type="button" class="cap-crumb" classList={{ "cap-crumb-here": !focus() }} onClick={() => setZoom(null)} data-cap-crumb="all">
-            All areas
-          </button>
-          <For each={crumb(focus())}>
-            {(n) => (
-              <>
-                <ChevronRight size={12} aria-hidden="true" class="text-[var(--plc-on-subtle)]" />
-                <button type="button" class="cap-crumb" classList={{ "cap-crumb-here": n.id === focus() }} onClick={() => setZoom(n.id)}>
-                  {n.title}
-                </button>
-              </>
-            )}
-          </For>
-        </nav>
         <label class="cap-search" data-cap-search>
           <Search size={13} aria-hidden="true" />
           <input
@@ -214,10 +236,7 @@ export default function CapabilitiesView(props: {
             onKeyDown={(e) => {
               if (e.key !== "Enter") return;
               const first = results()[0];
-              if (!first) return;
-              // A result outside the zoomed area: zoom out, so the map shows what the rail does.
-              if (focus() && !crumb(first.id).some((c) => c.id === focus())) setZoom(null);
-              select(first.id);
+              if (first) select(first.id);
             }}
           />
           <Show when={query()}>
@@ -272,8 +291,16 @@ export default function CapabilitiesView(props: {
                 {(g) => {
                   const n = () => byId().get(g.id);
                   const unclaimed = g.id === UNCLAIMED;
-                  const canZoom = () => !unclaimed && (n()?.children.length ?? 0) > 0 && g.id !== focus();
-                  const weak = () => (unclaimed ? 0 : weakUnder(g.id));
+                  const leaf = () => !unclaimed && (n()?.children.length ?? 0) === 0;
+                  const here = () => g.id === focus();
+                  // A leaf's own tiles carry its test color, so only an area counts its weak capabilities.
+                  const weak = () => (unclaimed || leaf() ? 0 : weakUnder(g.id));
+                  const head = () => {
+                    if (unclaimed) return select(UNCLAIMED);
+                    if (here()) return setZoom(n()?.parent ?? null);
+                    setZoom(g.id);
+                    if (leaf()) select(g.id);
+                  };
                   return (
                     <div
                       class="cap-area"
@@ -284,20 +311,26 @@ export default function CapabilitiesView(props: {
                       <button
                         type="button"
                         class="cap-area-head"
-                        classList={{ "cap-area-hit": !unclaimed && !!query().trim() && lit(g.id) }}
-                        aria-label={unclaimed ? "Unclaimed code" : canZoom() ? `Zoom into ${n()?.title}` : n()?.title}
-                        onClick={() => (unclaimed ? select(UNCLAIMED) : canZoom() ? setZoom(g.id) : select(g.id))}
+                        classList={{ "cap-area-hit": !unclaimed && !!query().trim() && lit(g.id), "cap-area-zoom": !unclaimed }}
+                        aria-label={unclaimed ? "Unclaimed code" : here() ? `Zoom out of ${n()?.title}` : `Zoom into ${n()?.title}`}
+                        onClick={head}
                         onPointerEnter={(e) => !unclaimed && hoverIn(g.id, e.currentTarget)}
                         onPointerLeave={hoverOut}
                       >
                         <span class="truncate">{unclaimed ? "Unclaimed code" : n()?.title}</span>
-                        <span class="cap-loc">{fmt(g.value)}</span>
-                        <Show when={weak() > 0 && g.w > 150}>
-                          <span class="cap-area-weak" title="">
-                            <FlaskConical size={10} aria-hidden="true" />
-                            {weak()}
-                          </span>
+                        <Show when={g.w > 120}>
+                          <span class="cap-loc">{fmt(g.value)}</span>
                         </Show>
+                        <span class="cap-area-end">
+                          <Show when={weak() > 0 && g.w > 210}>
+                            <span class="cap-area-weak">{weak()} weak</span>
+                          </Show>
+                          <Show when={!unclaimed && g.w > 90}>
+                            <span class="cap-area-mag" classList={{ "cap-area-mag-here": here() }} aria-hidden="true">
+                              {here() ? <ZoomOut size={13} /> : <ZoomIn size={13} />}
+                            </span>
+                          </Show>
+                        </span>
                       </button>
                     </div>
                   );
@@ -308,8 +341,14 @@ export default function CapabilitiesView(props: {
                   const folder = folderOfUnclaimed(t.id);
                   const n = () => byId().get(t.id);
                   const level = (): TestLevel => (n() ? testLevel(n()!) : "group");
-                  const label = () => (folder ?? (t.own && t.group === t.id && n()!.children.length ? `${n()!.title} · own code` : n()?.title ?? ""));
+                  const file = t.file;
+                  const label = () =>
+                    file ? file.slice(file.lastIndexOf("/") + 1) : folder ?? (t.own && t.group === t.id && n()!.children.length ? "Own code" : n()?.title ?? "");
+                  /** A file's own LOC (its tile is sized by the capability's share of it). */
+                  const loc = () => (file ? n()?.refs.find((r) => r.path === file)?.loc ?? t.value : t.value);
                   const fits = () => t.w > 46 && t.h > 18;
+                  // A word wider than the tile would break mid-word ("Comma nd"): one line with an ellipsis instead.
+                  const oneLine = () => !!file || Math.max(...label().split(/\s+/).map((w) => w.length)) * 6.6 > t.w - 12;
                   // Title lines that fit above the LOC line (14px each), so nothing is cut through.
                   const showLoc = () => t.h >= 38;
                   const lines = () => Math.max(1, Math.min(4, Math.floor((t.h - 8 - (showLoc() ? 14 : 0)) / 14.5)));
@@ -319,7 +358,8 @@ export default function CapabilitiesView(props: {
                       class="cap-tile"
                       classList={{
                         "cap-tile-unclaimed": !!folder || t.id === UNCLAIMED,
-                        "cap-selected": selected() === t.id && t.id !== UNCLAIMED,
+                        "cap-selected": !file && selected() === t.id && t.id !== UNCLAIMED,
+                        "cap-tile-file": !!file,
                         "cap-lit": !folder && filtering() && lit(t.id),
                         "cap-dim": filtering() && (!!folder || !lit(t.id)),
                       }}
@@ -332,24 +372,28 @@ export default function CapabilitiesView(props: {
                         "--cap-bg-hover": folder || t.id === UNCLAIMED ? "var(--plc-surface-hover)" : LEVEL_STYLE[level()].hover,
                         "--cap-mark": LEVEL_STYLE[level()].mark,
                       }}
-                      aria-label={`${label()}, ${fmt(t.value)} LOC`}
-                      data-capability={folder ? undefined : t.id}
+                      aria-label={file ? `Open ${file}, ${fmt(loc())} LOC` : `${label()}, ${fmt(t.value)} LOC`}
+                      data-capability={folder || file ? undefined : t.id}
+                      data-cap-file-tile={file}
                       data-cap-folder={folder ?? undefined}
                       data-test-level={folder ? undefined : level()}
-                      onClick={() => select(t.id)}
-                      onPointerEnter={(e) => !folder && t.id !== UNCLAIMED && hoverIn(t.id, e.currentTarget)}
+                      onClick={() => {
+                        select(t.id);
+                        if (file) props.onOpenAt(file);
+                      }}
+                      onPointerEnter={(e) => !folder && !file && t.id !== UNCLAIMED && hoverIn(t.id, e.currentTarget)}
                       onPointerLeave={hoverOut}
-                      onFocus={(e) => !folder && t.id !== UNCLAIMED && hoverIn(t.id, e.currentTarget, true)}
+                      onFocus={(e) => !folder && !file && t.id !== UNCLAIMED && hoverIn(t.id, e.currentTarget, true)}
                       onBlur={hoverOut}
                     >
                       <Show when={fits()}>
-                        <span class="cap-tile-title" classList={{ "cap-tile-folder": !!folder }} style={{ "-webkit-line-clamp": lines() }}>
+                        <span class="cap-tile-title" classList={{ "cap-tile-folder": !!folder, "cap-tile-one": oneLine() && !folder }} style={{ "-webkit-line-clamp": oneLine() && !folder ? 1 : lines() }}>
                           {folder ? <For each={label().split("/")}>{(seg, i) => <>{i() ? "/" : ""}<wbr />{seg}</>}</For> : label()}
                         </span>
                         <Show when={showLoc()}>
                           <span class="cap-loc">
-                            {fmt(t.value)}
-                            <Show when={isWeak(level()) && t.w > 90}>
+                            {fmt(loc())}
+                            <Show when={!file && isWeak(level()) && t.w > 90}>
                               <span class="cap-tile-flag" style={{ color: LEVEL_STYLE[level()].mark }}>
                                 {level() === "none" ? " · no test" : " · thin"}
                               </span>
@@ -361,6 +405,10 @@ export default function CapabilitiesView(props: {
                   );
                 }}
               </For>
+              {/* A selected leaf is a group of file tiles: ring the whole group, above its tiles. */}
+              <Show when={lay().groups.find((g) => g.id === selected() && !byId().get(g.id)?.children.length)}>
+                {(g) => <div class="cap-ring" style={{ left: `${g().x}px`, top: `${g().y}px`, width: `${g().w}px`, height: `${g().h}px` }} data-cap-ring={g().id} />}
+              </Show>
             </>
           )}
         </Show>
@@ -394,10 +442,10 @@ export default function CapabilitiesView(props: {
             </details>
           </Show>
           <Show
-            when={selected() === UNCLAIMED || folderOfUnclaimed(selected() ?? "") !== null}
+            when={props.map?.status === "checked" && (selected() === UNCLAIMED || folderOfUnclaimed(selected() ?? "") !== null)}
             fallback={
               <Show when={current()} fallback={<Overview map={props.map} byId={byId()} weakUnder={weakUnder} onSelect={select} onZoom={setZoom} onHover={hoverIn} onHoverOut={hoverOut} />}>
-                {(n) => <Detail node={n()} byId={byId()} crumb={crumb(n().id)} onSelect={select} onOpenAt={props.onOpenAt} />}
+                {(n) => <Detail node={n()} byId={byId()} onSelect={select} onOpenAt={props.onOpenAt} />}
               </Show>
             }
           >
@@ -407,7 +455,7 @@ export default function CapabilitiesView(props: {
       </Show>
 
       <Show when={hover() && byId().get(hover()!.id)}>
-        <HoverCard node={byId().get(hover()!.id)!} rect={hover()!.rect} crumb={crumb(hover()!.id)} />
+        <HoverCard node={byId().get(hover()!.id)!} el={hover()!.el} crumb={crumb(hover()!.id)} />
       </Show>
     </div>
   );
@@ -462,18 +510,21 @@ function Signals(props: { node: CapNode; compact?: boolean }) {
   );
 }
 
-function HoverCard(props: { node: CapNode; rect: DOMRect; crumb: CapNode[] }) {
+function HoverCard(props: { node: CapNode; el: HTMLElement; crumb: CapNode[] }) {
   const W = 380;
+  let card: HTMLDivElement | undefined;
+  const [cardH, setCardH] = createSignal(220);
+  onMount(() => card && setCardH(card.offsetHeight));
   const pos = (): JSX.CSSProperties => {
-    const r = props.rect;
+    const r = props.el.getBoundingClientRect();
     const right = r.right + 10 + W < window.innerWidth;
     const left = right ? r.right + 10 : Math.max(8, r.left - 10 - W);
-    const top = Math.min(Math.max(8, r.top), window.innerHeight - 220);
+    const top = Math.max(8, Math.min(r.top, window.innerHeight - cardH() - 8));
     return { left: `${left}px`, top: `${top}px`, width: `${W}px` };
   };
   return (
     <Portal>
-      <div class="cap-card" style={pos()} role="tooltip" data-cap-card={props.node.id}>
+      <div ref={card} class="cap-card" style={pos()} role="tooltip" data-cap-card={props.node.id}>
         <div class="cap-card-crumb">{props.crumb.slice(0, -1).map((c) => c.title).join(" › ") || "Product area"}</div>
         <div class="cap-card-title">{props.node.title}</div>
         <p class="cap-card-promise">{props.node.promise}</p>
@@ -566,56 +617,46 @@ function Overview(props: {
   );
 }
 
-function FileRow(props: { r: CapRef; onOpenAt: (at: string, line?: number) => void }) {
-  const names = () => props.r.only ?? [];
-  const parts = () => splitPath(props.r.path);
+/** The names an `only:` list narrows a file to; each opens the file at its line. */
+function Anchors(props: { r: CapRef; onOpenAt: (at: string, line?: number) => void }) {
   return (
-    <li class="cap-file" classList={{ "cap-file-bad": !props.r.resolves }}>
-      <button type="button" class="cap-file-path" disabled={!props.r.exists} onClick={() => props.onOpenAt(props.r.path, names()[0]?.resolved?.line)}>
-        <span class="cap-file-dir">{parts()[0]}</span>
-        <span class="cap-file-name">{parts()[1]}</span>
-      </button>
-      <Show when={names().length}>
-        <span class="cap-anchors">
-          <For each={names()}>
-            {(a) => (
-              <button type="button" class="cap-anchor" classList={{ "cap-file-bad": !a.resolved }} disabled={!a.resolved} onClick={() => props.onOpenAt(props.r.path, a.resolved?.line)}>
-                {a.name}
-              </button>
-            )}
-          </For>
-        </span>
-      </Show>
-    </li>
+    <span class="cap-anchors">
+      <For each={props.r.only ?? []}>
+        {(a) => (
+          <button type="button" class="cap-anchor" classList={{ "cap-file-bad": !a.resolved }} disabled={!a.resolved} onClick={() => props.onOpenAt(props.r.path, a.resolved?.line)}>
+            {a.name}
+          </button>
+        )}
+      </For>
+    </span>
   );
+}
+
+/** A reference as a file-list row: the folder is named by the list, the file opens at its first `only:` name. */
+function refItem(r: CapRef, onOpenAt: (at: string, line?: number) => void): FileItem {
+  const only = r.only?.length ? r.only : null;
+  const outline = r.role === "tests" && !only ? r.outline : undefined;
+  return {
+    path: r.path,
+    loc: r.role === "tests" ? undefined : r.loc,
+    start: r.role === "entry",
+    bad: !r.resolves,
+    line: only?.[0]?.resolved?.line,
+    below: only ? <Anchors r={r} onOpenAt={onOpenAt} /> : outline?.length ? <TestOutline rows={outline} onOpen={(line) => onOpenAt(r.path, line)} /> : undefined,
+  };
 }
 
 function Detail(props: {
   node: CapNode;
   byId: Map<string, CapNode>;
-  crumb: CapNode[];
   onSelect: (id: string | null) => void;
   onOpenAt: (at: string, line?: number) => void;
 }) {
-  const role = (r: CapRef["role"]) => props.node.refs.filter((x) => x.role === r);
+  const code = () => props.node.refs.filter((r) => r.role !== "tests").map((r) => refItem(r, props.onOpenAt));
+  const tests = () => props.node.refs.filter((r) => r.role === "tests").map((r) => refItem(r, props.onOpenAt));
   const kids = () => props.node.children.map((c) => props.byId.get(c)!).sort((a, b) => b.loc.total - a.loc.total);
   return (
     <div class="flex flex-col gap-3" data-cap-detail={props.node.id}>
-      <nav class="flex flex-wrap items-center gap-1 text-[11.5px] text-[var(--plc-on-subtle)]" aria-label="Capability path">
-        <button type="button" class="cap-link-quiet" onClick={() => props.onSelect(null)}>
-          Overview
-        </button>
-        <For each={props.crumb.slice(0, -1)}>
-          {(c) => (
-            <>
-              <ChevronRight size={11} aria-hidden="true" />
-              <button type="button" class="cap-link-quiet" onClick={() => props.onSelect(c.id)}>
-                {c.title}
-              </button>
-            </>
-          )}
-        </For>
-      </nav>
       <div>
         <h2 class="cap-title">
           {props.node.title}
@@ -646,25 +687,35 @@ function Detail(props: {
           </ul>
         </section>
       </Show>
-      <For each={[["entry", "Start reading"], ["implementation", "Implementation"], ["tests", "Tests"]] as const}>
-        {([r, label]) => (
-          <Show when={role(r).length}>
-            <section>
-              <h3 class="cap-h">
-                {label} <span class="font-normal normal-case tracking-normal text-[var(--plc-on-subtle)]">{role(r).length}</span>
-              </h3>
-              <ul class="flex flex-col gap-1" data-cap-role={r}>
-                <For each={role(r)}>{(x) => <FileRow r={x} onOpenAt={props.onOpenAt} />}</For>
-              </ul>
-            </section>
-          </Show>
-        )}
-      </For>
+      <Show when={code().length}>
+        <section>
+          <h3 class="cap-h">
+            Files <span class="cap-h-count">{code().length}</span>
+          </h3>
+          <FileList files={code()} onOpen={props.onOpenAt} />
+        </section>
+      </Show>
+      <Show when={tests().length}>
+        <section>
+          <h3 class="cap-h">
+            Tests <span class="cap-h-count">{tests().length}</span>
+          </h3>
+          <FileList files={tests()} onOpen={props.onOpenAt} />
+        </section>
+      </Show>
       <Show when={props.node.docs.length}>
         <section>
           <h3 class="cap-h">Guides</h3>
           <ul class="flex flex-col gap-1">
-            <For each={props.node.docs}>{(d) => <FileRow r={{ role: "entry", path: d, exists: true, resolves: true }} onOpenAt={props.onOpenAt} />}</For>
+            <For each={props.node.docs}>
+              {(d) => (
+                <li>
+                  <button type="button" class="cap-file-path" onClick={() => props.onOpenAt(d)}>
+                    <span class="cap-file-name">{d}</span>
+                  </button>
+                </li>
+              )}
+            </For>
           </ul>
         </section>
       </Show>
@@ -682,19 +733,14 @@ function Unclaimed(props: {
   onOpenAt: (at: string, line?: number) => void;
 }) {
   const groups = () => (props.map ? unclaimedGroups(props.map) : []);
-  const shown = () => (props.folder ? groups().filter((g) => g.folder === props.folder) : groups());
+  const group = () => groups().find((g) => g.folder === props.folder);
   return (
     <div class="flex flex-col gap-3" data-cap-detail={props.folder ? `unclaimed:${props.folder}` : "unclaimed"}>
       <div>
-        <Show when={props.folder}>
-          <button type="button" class="cap-link-quiet text-[11.5px] text-[var(--plc-on-subtle)]" onClick={() => props.onSelect(UNCLAIMED)}>
-            All unclaimed code
-          </button>
-        </Show>
-        <h2 class="cap-title">{props.folder ? <span class="font-mono text-[15px]">{props.folder}</span> : "Unclaimed code"}</h2>
+        <h2 class="cap-title">{props.folder ? <span class="cap-title-path">{props.folder}/</span> : "Unclaimed code"}</h2>
         <p class="cap-promise">
           <Show
-            when={props.folder}
+            when={group()}
             fallback={
               <>
                 {fmt(props.map?.loc?.unclaimed ?? 0)} LOC in {fmt(props.map?.loc?.unclaimed_files ?? 0)} files that no capability claims. Existing
@@ -702,46 +748,47 @@ function Unclaimed(props: {
               </>
             }
           >
-            {fmt(shown()[0]?.loc ?? 0)} LOC in {shown()[0]?.files.length ?? 0} files that no capability claims.
+            {(g) => (
+              <>
+                {fmt(g().loc)} LOC in {g().files.length} {g().files.length === 1 ? "file" : "files"} that no capability claims.
+              </>
+            )}
           </Show>
         </p>
       </div>
-      <For each={shown()}>
-        {(g) => (
+      <Show
+        when={group()}
+        fallback={
           <section>
-            <h3 class="cap-h flex justify-between normal-case tracking-normal">
-              <Show when={!props.folder} fallback={<span>Files</span>}>
-                <button type="button" class="cap-link-quiet font-mono text-[11.5px]" onClick={() => props.onSelect(`${UNCLAIMED}:${g.folder}`)}>
-                  {g.folder}
-                </button>
-              </Show>
-              <span class="cap-loc">{fmt(g.loc)}</span>
+            <h3 class="cap-h">
+              Folders <span class="cap-h-count">{groups().length}</span>
             </h3>
-            <ul class="flex flex-col gap-0.5">
-              <For each={props.folder ? g.files : g.files.slice(0, 3)}>
-                {(u) => (
-                  <li class="flex items-baseline justify-between gap-2">
-                    <button type="button" class="cap-file-path" onClick={() => props.onOpenAt(u.path)}>
-                      <Show when={props.folder}>
-                        <span class="cap-file-dir">{splitPath(u.path)[0].slice(g.folder.length + 1)}</span>
-                      </Show>
-                      <span class="cap-file-name">{splitPath(u.path)[1]}</span>
+            <ul class="flex flex-col">
+              <For each={groups()}>
+                {(g) => (
+                  <li>
+                    <button type="button" class="cap-row" onClick={() => props.onSelect(`${UNCLAIMED}:${g.folder}`)} data-cap-unclaimed-folder={g.folder}>
+                      <span class="min-w-0 truncate font-mono text-[12px]">{g.folder}/</span>
+                      <span class="flex shrink-0 items-baseline gap-2">
+                        <span class="text-[11px] tabular-nums text-[var(--plc-on-subtle)]">
+                          {g.files.length} {g.files.length === 1 ? "file" : "files"}
+                        </span>
+                        <span class="cap-loc w-[3.25rem] text-right">{fmt(g.loc)}</span>
+                      </span>
                     </button>
-                    <span class="cap-loc">{fmt(u.loc)}</span>
                   </li>
                 )}
               </For>
-              <Show when={!props.folder && g.files.length > 3}>
-                <li>
-                  <button type="button" class="cap-link-quiet text-[11.5px] text-[var(--plc-on-subtle)]" onClick={() => props.onSelect(`${UNCLAIMED}:${g.folder}`)}>
-                    +{g.files.length - 3} more
-                  </button>
-                </li>
-              </Show>
             </ul>
           </section>
+        }
+      >
+        {(g) => (
+          <section>
+            <FileList files={g().files} base={g().folder} hideBase limit={8} onOpen={props.onOpenAt} />
+          </section>
         )}
-      </For>
+      </Show>
     </div>
   );
 }
@@ -754,10 +801,19 @@ const CSS = `
 .cap-area-head { display: flex; align-items: baseline; gap: 6px; width: 100%; height: 22px; padding: 3px 7px 0; text-align: left; font-size: 12.5px; font-weight: 600; letter-spacing: -0.005em; color: var(--plc-on-surface); transition: color 140ms ease; }
 .cap-area-unclaimed .cap-area-head { color: var(--plc-on-muted); font-weight: 500; }
 .cap-area-hit { box-shadow: inset 0 -2px 0 var(--plc-accent); }
-.cap-area-weak { margin-left: auto; display: inline-flex; align-items: center; gap: 2px; font-size: 10.5px; font-weight: 500; color: var(--plc-warning); font-variant-numeric: tabular-nums; }
+.cap-area-end { margin-left: auto; display: inline-flex; align-items: center; gap: 6px; align-self: center; flex: none; }
+.cap-area-weak { font-size: 10.5px; font-weight: 500; color: var(--plc-warning); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.cap-area-mag { display: grid; place-items: center; color: var(--plc-on-subtle); opacity: 0; transition: opacity 140ms ease, color 140ms ease; }
+.cap-area-mag-here { opacity: 1; }
+.cap-area-zoom { cursor: zoom-in; }
+.cap-area-zoom:has(.cap-area-mag-here) { cursor: zoom-out; }
+.cap-area-zoom:hover .cap-area-mag, .cap-area-zoom:focus-visible .cap-area-mag { opacity: 1; color: var(--plc-accent); }
+.cap-ring { position: absolute; box-sizing: border-box; pointer-events: none; z-index: 3; border-radius: 3px; box-shadow: inset 0 0 0 2px var(--plc-accent); }
 .cap-loc { font-family: var(--plc-font-mono, ui-monospace, monospace); font-size: 10.5px; font-weight: 400; color: var(--plc-on-subtle); font-variant-numeric: tabular-nums; }
-.cap-tile { position: absolute; box-sizing: border-box; display: flex; flex-direction: column; justify-content: flex-start; gap: 1px; overflow: hidden; padding: 4px 6px; text-align: left; border-radius: 2px; background: var(--cap-bg); color: var(--plc-on-surface); transition: background-color 140ms ease, opacity 160ms ease, box-shadow 140ms ease; }
-.cap-tile-title { display: -webkit-box; -webkit-box-orient: vertical; overflow: hidden; font-size: 11.5px; line-height: 14.5px; overflow-wrap: break-word; hyphens: auto; flex: none; }
+.cap-tile { position: absolute; box-sizing: border-box; display: flex; flex-direction: column; justify-content: flex-start; gap: 1px; overflow: hidden; padding: 4px 6px; text-align: left; border-radius: 2px; background: var(--cap-bg); color: var(--plc-on-surface); transition: background-color 140ms ease, opacity 160ms ease, filter 160ms ease, box-shadow 140ms ease; }
+.cap-tile-title { display: -webkit-box; -webkit-box-orient: vertical; overflow: hidden; font-size: 11.5px; line-height: 14.5px; overflow-wrap: normal; hyphens: manual; flex: none; }
+.cap-tile-one { display: block; white-space: nowrap; text-overflow: ellipsis; }
+.cap-tile-file .cap-tile-title { font-size: 11px; color: var(--plc-on-muted); }
 .cap-tile-folder { font-family: var(--plc-font-mono, ui-monospace, monospace); font-size: 10.5px; overflow-wrap: normal; hyphens: none; }
 .cap-tile-flag { font-family: inherit; white-space: nowrap; }
 .cap-tile-unclaimed { color: var(--plc-on-muted); }
@@ -770,7 +826,7 @@ const CSS = `
 .cap-tile:active { transform: scale(0.99); }
 .cap-tile:focus-visible, .cap-area-head:focus-visible, .cap-row:focus-visible { outline: 2px solid var(--plc-border-focus); outline-offset: -2px; }
 .cap-selected { box-shadow: inset 0 0 0 2px var(--plc-accent); z-index: 2; }
-.cap-dim { opacity: 0.14; }
+.cap-dim { opacity: 0.22; filter: saturate(0.2); }
 .cap-filtering .cap-lit { box-shadow: inset 0 0 0 1.5px var(--plc-accent); }
 .cap-rail { display: flex; flex-direction: column; gap: 12px; width: 360px; flex: none; overflow-y: auto; padding: 14px 16px 24px; border-left: 1px solid var(--plc-border); background: var(--plc-surface); }
 .cap-rail-over { position: absolute; right: 0; top: 0; bottom: 0; z-index: 20; width: min(360px, 92%); box-shadow: var(--plc-menu-shadow); }
@@ -788,15 +844,36 @@ const CSS = `
 .cap-signals dd { margin: 0; min-width: 0; }
 .cap-bar { position: relative; display: inline-block; height: 4px; border-radius: 2px; background: color-mix(in oklab, var(--plc-on-surface) 9%, var(--plc-surface)); overflow: hidden; flex: none; }
 .cap-bar > span { position: absolute; inset: 0 auto 0 0; border-radius: 2px; }
+.cap-h-count { font-weight: 400; letter-spacing: 0; color: var(--plc-on-subtle); }
+.cap-title-path { font-family: var(--plc-font-mono, ui-monospace, monospace); font-size: 14px; font-weight: 600; overflow-wrap: anywhere; }
+.cap-files { display: flex; flex-direction: column; gap: 6px; }
+.cap-files-base { font-family: var(--plc-font-mono, ui-monospace, monospace); font-size: 11px; color: var(--plc-on-subtle); overflow-wrap: anywhere; margin-bottom: -2px; }
+.cap-fgroup-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+.cap-fgroup-dir { min-width: 0; font-family: var(--plc-font-mono, ui-monospace, monospace); font-size: 11px; color: var(--plc-on-muted); overflow-wrap: anywhere; }
+.cap-fgroup-files { display: flex; flex-direction: column; }
+.cap-fgroup-nested { padding-left: 10px; border-left: 1px solid var(--plc-border); margin: 2px 0 0 3px; }
 .cap-file { display: flex; flex-direction: column; min-width: 0; }
-.cap-file-path { display: block; min-width: 0; max-width: 100%; text-align: left; font-size: 12.5px; line-height: 1.35; overflow-wrap: anywhere; }
+.cap-file-row { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; min-height: 21px; }
+.cap-file-path { display: inline-flex; align-items: baseline; gap: 6px; min-width: 0; text-align: left; font-size: 12.5px; line-height: 1.4; padding: 1px 0; }
 .cap-file-path:disabled { cursor: default; }
-.cap-file-dir { color: var(--plc-on-subtle); }
-.cap-file-name { color: var(--plc-accent); }
-@media (hover: hover) { .cap-file-path:not(:disabled):hover .cap-file-name, .cap-anchor:not(:disabled):hover { color: var(--plc-accent-hover); } }
+.cap-file-name { color: var(--plc-accent); overflow-wrap: normal; }
+.cap-file-start { flex: none; font-size: 11px; color: var(--plc-on-subtle); }
+@media (hover: hover) { .cap-file-path:not(:disabled):hover .cap-file-name, .cap-anchor:not(:disabled):hover, .cap-test-title:hover, .cap-more:hover, .cap-suite-count:hover { color: var(--plc-accent-hover); } }
+.cap-file-path:focus-visible, .cap-test-title:focus-visible, .cap-more:focus-visible, .cap-suite-toggle:focus-visible, .cap-suite-count:focus-visible, .cap-anchor:focus-visible { outline: 2px solid var(--plc-border-focus); outline-offset: 1px; border-radius: 2px; }
 .cap-file-bad .cap-file-name, .cap-anchor.cap-file-bad { color: var(--plc-error); }
-.cap-anchors { display: flex; flex-wrap: wrap; gap: 2px 8px; padding-left: 10px; font-family: var(--plc-font-mono, ui-monospace, monospace); font-size: 11px; }
+.cap-anchors { display: flex; flex-wrap: wrap; gap: 0 10px; padding: 0 0 2px 0; font-family: var(--plc-font-mono, ui-monospace, monospace); font-size: 11px; }
 .cap-anchor { color: var(--plc-on-muted); }
+.cap-more { display: inline-flex; align-items: center; gap: 3px; padding: 2px 0; font-size: 11.5px; color: var(--plc-on-subtle); }
+.cap-outline { display: flex; flex-direction: column; padding: 0 0 3px 0; }
+.cap-outline-cases { padding-left: 15px; }
+.cap-suite { display: flex; align-items: baseline; gap: 3px; min-width: 0; }
+.cap-suite-toggle { flex: none; display: grid; place-items: center; width: 12px; height: 12px; align-self: center; color: var(--plc-on-subtle); transition: transform 140ms ease; }
+.cap-suite-toggle[aria-expanded="true"] { transform: rotate(90deg); }
+.cap-suite-count { flex: none; font-size: 11px; color: var(--plc-on-subtle); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.cap-test-title { min-width: 0; text-align: left; font-size: 12px; line-height: 1.4; color: var(--plc-on-muted); padding: 1px 0; }
+.cap-suite-title { color: var(--plc-on-surface); }
+.cap-outline > li > .cap-test-title { padding-left: 15px; }
+.cap-test-dynamic { font-style: italic; color: var(--plc-on-subtle); }
 .cap-source { align-self: flex-start; font-family: var(--plc-font-mono, ui-monospace, monospace); font-size: 11px; color: var(--plc-on-subtle); }
 .cap-source:hover, .cap-link-quiet:hover { color: var(--plc-accent); }
 .cap-link { color: var(--plc-accent); }
