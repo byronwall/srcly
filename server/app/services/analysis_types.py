@@ -217,8 +217,11 @@ DATAFLOW_METRICS = frozenset(
         "dataflow_path_depth",
     }
 )
+# Implicit state machines from the engine's tier-1 ``stateSignals`` (``services/dataflow/state``):
+# TypeScript and TSX only, laid over the tree when ``srcly state`` or ``report --state`` left a result.
+STATE_METRICS = frozenset({"dataflow_implicit_state"})
 # Filled after the scan, so never "not measured for <language>".
-OVERLAY_METRICS = ACTIVITY_METRICS | FINDINGS_METRICS | DATAFLOW_METRICS
+OVERLAY_METRICS = ACTIVITY_METRICS | FINDINGS_METRICS | DATAFLOW_METRICS | STATE_METRICS
 
 # Means over a file's functions; with no functions there is nothing to average.
 MEAN_OVER_FUNCTIONS = frozenset({"complexity_avg", "average_function_length"})

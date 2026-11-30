@@ -29,6 +29,7 @@ from starlette.responses import Response
 from app.models import Metrics, Node
 from app.services import activity, analysis, cache, findings
 from app.services.dataflow import signals as dataflow_signals
+from app.services.dataflow import state as dataflow_state
 from app.services.scan_progress import ScanObserver
 from app.services.scan_workers import CancelToken, ScanCancelled
 
@@ -286,9 +287,11 @@ class ScanJob(ScanObserver):
         # Data-flow metrics only from a `--dataflow` run on these very files: the engine never starts here.
         flow = dataflow_signals.cached(self.root_path)
         flow = flow if flow is not None and flow.status == "ok" and flow.fingerprint == self.fingerprint else None
+        machines = dataflow_state.cached(self.root_path)
+        machines = machines if machines is not None and machines.status == "ok" and machines.fingerprint == self.fingerprint else None
         signature = (
             result.status, result.reason, result.note, result.head, result.repo_root, len(result.files),
-            checks.status, id(self.findings_job), id(flow),
+            checks.status, id(self.findings_job), id(flow), id(machines),
         )
         with self._result_json_lock:
             hit = self._overlay_json.get(window)
@@ -299,6 +302,8 @@ class ScanJob(ScanObserver):
         findings.apply_to_tree(tree, checks)
         if flow is not None:
             dataflow_signals.apply_to_tree(tree, flow)
+        if machines is not None:
+            dataflow_state.apply_to_tree(tree, machines)
         data = json.dumps(compact_tree(tree), separators=(",", ":")).encode()
         with self._result_json_lock:
             self._overlay_json[window] = (signature, data)

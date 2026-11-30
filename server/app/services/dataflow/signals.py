@@ -11,15 +11,13 @@ the files still match.
 
 from __future__ import annotations
 
-import gzip
-import hashlib
-import json
 import os
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, Optional
 
 from app.services.analysis_types import DATAFLOW_METRICS
+from app.services.dataflow import saved
 from app.services.dataflow.engine import EngineError
 from app.services.dataflow.models import FileSignalsResult
 
@@ -100,44 +98,12 @@ class Signals:
 
 # -- running and caching ------------------------------------------------------
 
-
-def _cache_file(root: Path) -> Path:
-    from app.services.cache import cache_dir
-
-    digest = hashlib.sha256(str(root).encode()).hexdigest()[:24]
-    return cache_dir().parent / "dataflow-signals" / f"{digest}.json.gz"
-
-
-# Saved file → (its mtime, the parsed result): the app reads it on every tree request.
-_memo: dict[Path, tuple[float, Signals]] = {}
+KIND = "dataflow-signals"
 
 
 def cached(root: Path) -> Optional[Signals]:
     """The last finished result for ``root``, whatever its fingerprint."""
-    path = _cache_file(root.resolve())
-    try:
-        mtime = path.stat().st_mtime
-        hit = _memo.get(path)
-        if hit is not None and hit[0] == mtime:
-            return hit[1]
-        with gzip.open(path, "rt", encoding="utf-8") as fh:
-            signals = Signals.from_dict(json.load(fh))
-    except Exception:  # noqa: BLE001 - a missing or bad entry is a miss
-        return None
-    _memo[path] = (mtime, signals)
-    return signals
-
-
-def _save(root: Path, signals: Signals) -> None:
-    target = _cache_file(root)
-    try:
-        target.parent.mkdir(parents=True, exist_ok=True)
-        tmp = target.with_suffix(f".{os.getpid()}.tmp")
-        with gzip.open(tmp, "wt", encoding="utf-8") as fh:
-            json.dump(signals.as_dict(), fh)
-        os.replace(tmp, target)
-    except OSError:
-        pass  # the cache is best-effort
+    return saved.load(KIND, root, Signals.from_dict)
 
 
 def collect(
@@ -178,7 +144,7 @@ def collect(
             registry.close(root)
     signals = Signals(str(root), "ok", result=result, fingerprint=fingerprint)
     if fingerprint:
-        _save(root, signals)
+        saved.save(KIND, root, signals.as_dict())
     return signals
 
 
@@ -266,20 +232,5 @@ def markers_for(path: str, signals: Optional[Signals]) -> dict[str, list[dict]]:
 
 
 def latest_for_file(path: Path) -> Optional[Signals]:
-    """
-    The saved result for the nearest folder above ``path`` that has one, when
-    the file has not changed since it was computed (so the lines still match).
-    """
-    path = path.resolve()
-    for folder in path.parents:
-        hit = cached(folder)
-        if hit is None:
-            continue
-        try:
-            saved = _cache_file(folder).stat().st_mtime
-            if path.stat().st_mtime > saved:
-                return None
-        except OSError:
-            return None
-        return hit
-    return None
+    """The saved result above ``path``, while the file is unchanged since (so the lines still match)."""
+    return saved.latest_for_file(KIND, path, Signals.from_dict)
