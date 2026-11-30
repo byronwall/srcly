@@ -38,7 +38,8 @@ describe("stateSignals", () => {
     const store = result.clusters.find((c) => c.file === "src/state/upload-store.ts");
     expect(store?.slots).toEqual(["this.failed", "this.sending", "this.sent"]);
     expect(store?.writers.map((w) => w.name).sort()).toEqual(["begin", "finish"]);
-    expect(result.tokens.filter((t) => t.file === "src/state/upload-store.ts").flatMap((t) => t.findings)).toEqual([]);
+    const findings = result.tokens.filter((t) => t.file === "src/state/upload-store.ts").flatMap((t) => t.findings);
+    expect(findings.map((f) => [f.slot, f.writer.name, f.stuck])).toEqual([["this.holding", "hold", true]]);
   });
 
   it("Rule B: scanStore's activityLoading stays on when start supersedes the refetch", () => {
@@ -47,7 +48,7 @@ describe("stateSignals", () => {
     const stuck = token?.findings.filter((f) => f.stuck) ?? [];
     expect(stuck.map((f) => [f.slot, f.writer.name])).toEqual([["activityLoading", "setActivityWindow"]]);
     expect(stuck[0].missing.map((m) => m.name)).toContain("start");
-    expect(result.counts.stuck).toBe(1);
+    expect(result.counts.stuck).toBe(2);
   });
 
   it("Rule C: draftably's file session sets status to 6 values from 7 functions", () => {

@@ -34,7 +34,7 @@ export function stateSignalsRead(rel: string): boolean {
 const RESET = /^(reset|init|clear|load|hydrate|dispose|constructor)/i;
 
 /** A slot: what outlives one call, by the declaration it is (`key`), the name shown, and the file it lives in. */
-type Slot = { key: string; name: string; home: string };
+type Slot = { key: string; name: string; home: string; line: number };
 type Write = { slot: Slot; node: Node; fn: Fn | null; file: string; own: boolean };
 
 /** A file to read and the checker that binds it: its own tsconfig's, when that resolves imports differently from the primary's. */
@@ -100,7 +100,7 @@ export function stateSignals(ts: Ts, files: readonly BoundFile[], rel: (file: st
   const classField = (d: Node | null): d is TypeScript.PropertyDeclaration | TypeScript.ParameterDeclaration =>
     !!d && (ts.isPropertyDeclaration(d) || (ts.isParameter(d) && ts.isConstructorDeclaration(d.parent) && !!ts.getModifiers(d)?.length));
   const variableSlot = (d: TypeScript.VariableDeclaration | TypeScript.BindingElement | TypeScript.ParameterDeclaration, fallback: string) => ({
-    slot: { key: at(d), name: ts.isIdentifier(d.name) ? d.name.text : fallback, home: rel(d.getSourceFile().fileName) },
+    slot: { key: at(d), name: ts.isIdentifier(d.name) ? d.name.text : fallback, home: rel(d.getSourceFile().fileName), line: line(d) },
     life: lifetime(d),
   });
 
@@ -110,14 +110,16 @@ export function stateSignals(ts: Ts, files: readonly BoundFile[], rel: (file: st
     const role = pairRole(cells!.handleOf(callee));
     if (!role) return null;
     const getter = role.getter;
-    const slot: Slot = { key: at(getter), name: getter.text, home: rel(getter.getSourceFile().fileName) };
+    const slot: Slot = { key: at(getter), name: getter.text, home: rel(getter.getSourceFile().fileName), line: line(getter) };
     return { role: role.role, slot, maker: lifetime(ts.findAncestor(getter, ts.isVariableDeclaration) ?? getter) };
   };
 
   /**
    * The slot an expression names, and the function or file it lives as long
-   * as: a variable, a class field (`this.x`, `store.x`), a field of a variable
-   * (`a.b`; `ref.current` is the ref). Deeper paths are the first field's slot.
+   * as: a variable, a class field (`this.x`, `store.x`, `ns.store.x`), a field
+   * of a variable (`a.b`; `ref.current` is the ref). Deeper paths are the
+   * first field's slot. A class field lives as long as its receiver: `this`
+   * outlives the method, a `new X()` kept in a local dies with the call.
    */
   const slotOf = (e: TypeScript.Expression): { slot: Slot; life: Node } | null => {
     e = unwrap(e);
@@ -132,27 +134,34 @@ export function stateSignals(ts: Ts, files: readonly BoundFile[], rel: (file: st
       chain.unshift(base);
       base = unwrap(base.expression);
     }
-    let root: { slot: Slot; life: Node } | null = null;
+    let root: { slot: Slot; life: Node } | null;
     let next = 0;
-    const field = declarationOf(chain[0].name);
-    if (ts.isIdentifier(base) && (symbolOf(base)?.flags ?? 0) & ts.SymbolFlags.Module) {
+    if (base.kind === ts.SyntaxKind.ThisKeyword) root = { slot: { key: "this", name: "this", home: "", line: 0 }, life: e.getSourceFile() };
+    else if (ts.isIdentifier(base) && (symbolOf(base)?.flags ?? 0) & ts.SymbolFlags.Module) {
       // `ns.state.x`: a namespace import's member is the variable it exports.
-      const d = field;
+      const d = declarationOf(chain[0].name);
       if (!d || !variableLike(d)) return null;
       root = variableSlot(d, chain[0].name.text);
       next = 1;
-    } else if (classField(field)) {
-      return { slot: { key: at(field), name: `this.${chain[0].name.text}`, home: rel(field.getSourceFile().fileName) }, life: field.getSourceFile() };
-    } else if (base.kind === ts.SyntaxKind.ThisKeyword) {
+    } else root = slotOf(base);
+    if (next >= chain.length) return root;
+    const at0 = chain[next];
+    const field = declarationOf(at0.name);
+    if (classField(field)) {
+      // A receiver that is no slot (a call's result, `new X()`) or a local dies with the writer's call.
+      const life = root?.life ?? lifetime(e);
+      return { slot: { key: at(field), name: `this.${at0.name.text}`, home: rel(field.getSourceFile().fileName), line: line(field) }, life };
+    }
+    if (base.kind === ts.SyntaxKind.ThisKeyword) {
       // A field the class never declares (assigned in a method): one slot per class.
       const cls = ts.findAncestor(e, ts.isClassLike);
       if (!cls) return null;
-      return { slot: { key: `${at(cls)}#this.${chain[0].name.text}`, name: `this.${chain[0].name.text}`, home: rel(cls.getSourceFile().fileName) }, life: cls.getSourceFile() };
-    } else root = slotOf(base);
-    if (!root || next >= chain.length) return root;
-    const name = chain[next].name.text;
+      return { slot: { key: `${at(cls)}#this.${at0.name.text}`, name: `this.${at0.name.text}`, home: rel(cls.getSourceFile().fileName), line: line(cls) }, life: cls.getSourceFile() };
+    }
+    if (!root) return null;
+    const name = at0.name.text;
     if (name === "current") return root;
-    return { slot: { key: `${root.slot.key}.${name}`, name: `${root.slot.name}.${name}`, home: root.slot.home }, life: root.life };
+    return { slot: { key: `${root.slot.key}.${name}`, name: `${root.slot.name}.${name}`, home: root.slot.home, line: root.slot.line }, life: root.life };
   };
   /** A slot a writer in `w` changes: one that outlives the writer's call. */
   const writtenSlot = (e: TypeScript.Expression, w: Fn | null): Slot | null => {
@@ -268,13 +277,17 @@ export function stateSignals(ts: Ts, files: readonly BoundFile[], rel: (file: st
     for (const [p, n] of pairs) if (n >= 2) for (const x of p.split("\n")) coupled.add(x);
     const writers = [...byWriter].filter(([k, { slots }]) => !isReset(k) && [...slots.keys()].filter((x) => coupled.has(x)).length >= 2);
     if (coupled.size < 3 || writers.length < 2) continue;
-    const names = new Map(here.filter((x) => coupled.has(x.slot.key)).map((x) => [x.slot.key, x.slot.name]));
+    // One label per slot: two declarations that share a name (`this.ready` in two classes) get their line.
+    const coupledSlots = new Map(here.filter((x) => coupled.has(x.slot.key)).map((x) => [x.slot.key, x.slot]));
+    const taken = new Map<string, number>();
+    for (const slot of coupledSlots.values()) taken.set(slot.name, (taken.get(slot.name) ?? 0) + 1);
+    const names = new Map([...coupledSlots].map(([key, slot]) => [key, taken.get(slot.name)! > 1 ? `${slot.name}@${slot.line}` : slot.name]));
     const cluster: StateCluster = {
       file: home,
       slots: [...names.values()].sort(),
       writers: writers.map(([k, { fn, slots }]) => ({
         ...fnOf(fn, home),
-        slots: [...slots].filter(([x]) => coupled.has(x)).map(([, name]) => name),
+        slots: [...slots.keys()].filter((x) => coupled.has(x)).map((x) => names.get(x)!),
         lines: unique(here.filter((x) => keyOf(x.fn) === k && coupled.has(x.slot.key)).map((x) => line(x.node))),
       })),
       resets: [...byWriter.keys()].filter(isReset).map((k) => k.slice(k.indexOf("#") + 1).split("@")[0]),
@@ -321,7 +334,7 @@ export function stateSignals(ts: Ts, files: readonly BoundFile[], rel: (file: st
     const around = (n: Node): Node[] => {
       const out: Node[] = [];
       for (let c: Node = n, p: Node | undefined = n.parent; p; c = p, p = p.parent) {
-        if (ts.isFunctionLike(p) && !(ts.isJsxExpression(p.parent) && ts.isJsxElement(p.parent.parent))) break;
+        if (ts.isFunctionLike(p) && !(ts.isJsxExpression(p.parent) && ts.isJsxElement(p.parent.parent) && testAttributes(p.parent.parent.openingElement).length)) break;
         if (ts.isIfStatement(p) && c !== p.expression) out.push(p.expression);
         else if (ts.isConditionalExpression(p) && c !== p.condition) out.push(p.condition);
         else if (ts.isBinaryExpression(p) && c === p.right && (p.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken || p.operatorToken.kind === ts.SyntaxKind.BarBarToken)) out.push(p.left);
@@ -348,7 +361,7 @@ export function stateSignals(ts: Ts, files: readonly BoundFile[], rel: (file: st
       const all = new Set([...own, ...around(cond).flatMap((c) => [...reads(c)])]);
       for (const { cluster, keys } of clusterKeys) {
         if (![...own].some((k) => keys.has(k))) continue;
-        const slots = [...new Set([...all].filter((k) => keys.has(k)).map((k) => keys.get(k)!))].sort();
+        const slots = [...all].filter((k) => keys.has(k)).map((k) => keys.get(k)!).sort();
         if (slots.length < 2) continue;
         const guard: StateGuard = { file: rel(cond.getSourceFile().fileName), line: line(cond), slots };
         if (!cluster.guards.some((g) => g.file === guard.file && g.line === guard.line && g.slots.join() === guard.slots.join())) cluster.guards.push(guard);
@@ -381,12 +394,25 @@ export function stateSignals(ts: Ts, files: readonly BoundFile[], rel: (file: st
     };
     const exits = (st: TypeScript.Statement) => ts.isReturnStatement(st) || ts.isThrowStatement(st) || (ts.isBlock(st) && st.statements.some((s) => ts.isReturnStatement(s) || ts.isThrowStatement(s)));
     const flip = (k: "eq" | "ne" | null) => (k === "eq" ? "ne" : k === "ne" ? "eq" : null);
+    /** Whether a write puts back an empty value (`false`, `null`, `undefined`, `0`, `""`): a reset, not a new state. */
+    const resets = (n: Node) => {
+      const value = ts.isBinaryExpression(n) && n.operatorToken.kind === ts.SyntaxKind.EqualsToken ? n.right : ts.isCallExpression(n) && n.arguments.length === 1 ? n.arguments[0] : null;
+      if (!value) return false;
+      const v = unwrap(value);
+      return v.kind === ts.SyntaxKind.FalseKeyword || v.kind === ts.SyntaxKind.NullKeyword || (ts.isIdentifier(v) && v.text === "undefined") || (ts.isNumericLiteral(v) && v.text === "0") || (ts.isStringLiteral(v) && v.text === "");
+    };
     /** Whether a write runs only while the token is current (`current`), only once it is superseded (`stale`), or either way (null). */
-    const guarded = (n: Node, t: string, w: Fn): "current" | "stale" | null => {
+    const guarded = (n: Node, t: string, w: Fn): "current" | "stale" | "reset" | null => {
       const when = (k: "eq" | "ne" | null) => (k === "eq" ? "current" : k === "ne" ? "stale" : null);
+      /** A write that always runs once the branch is taken: only statements and blocks between it and the branch. */
+      const always = (branch: Node) => {
+        for (let x: Node = n.parent; x !== branch; x = x.parent) if (!ts.isExpressionStatement(x) && !ts.isBlock(x)) return false;
+        return true;
+      };
+      const stale = (branch: Node) => (always(branch) && resets(n) ? "reset" : "stale");
       for (let c: Node = n, p: Node | undefined = n.parent; p && c !== w; c = p, p = p.parent) {
-        if (ts.isIfStatement(p) && c === p.thenStatement && compares(p.expression, t)) return when(compares(p.expression, t));
-        if (ts.isIfStatement(p) && c === p.elseStatement && compares(p.expression, t)) return when(flip(compares(p.expression, t)));
+        if (ts.isIfStatement(p) && c === p.thenStatement && compares(p.expression, t)) return when(compares(p.expression, t)) === "stale" ? stale(c) : when(compares(p.expression, t));
+        if (ts.isIfStatement(p) && c === p.elseStatement && compares(p.expression, t)) return when(flip(compares(p.expression, t))) === "stale" ? stale(c) : when(flip(compares(p.expression, t)));
         if (ts.isConditionalExpression(p) && c === p.whenTrue && compares(p.condition, t)) return when(compares(p.condition, t));
         if (ts.isBinaryExpression(p) && p.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken && c === p.right && compares(p.left, t)) return when(compares(p.left, t));
         if (ts.isBlock(p) || ts.isSourceFile(p)) {
@@ -419,7 +445,8 @@ export function stateSignals(ts: Ts, files: readonly BoundFile[], rel: (file: st
           const g = u.guarded.get(slot.key) ?? { name: slot.name, lines: [] };
           g.lines.push(line(node));
           u.guarded.set(slot.key, g);
-        } else if (when === "stale") u.clears.add(slot.key);
+        } else if (when === "reset") u.clears.add(slot.key);
+        else if (when === "stale") continue;
         else u.plain.add(slot.key);
       }
       const guardUsers = [...users].filter(([, u]) => u.guarded.size);
@@ -434,7 +461,7 @@ export function stateSignals(ts: Ts, files: readonly BoundFile[], rel: (file: st
       const findings: StateToken["findings"] = [];
       for (const [f, u] of guardUsers) {
         for (const [key, { name, lines }] of u.guarded) {
-          // The writer sets the slot again on the superseded path: the newer call cannot leave it stale.
+          // The superseded path always resets the slot: the newer call cannot leave it set.
           if (u.clears.has(key)) continue;
           const missing = [...bumpers].filter((b) => !bumperWrites.get(b)!.has(key)).map((b) => fnOf(b));
           if (missing.length) findings.push({ slot: name, writer: fnOf(f), lines: unique(lines), stuck: u.plain.has(key), missing });

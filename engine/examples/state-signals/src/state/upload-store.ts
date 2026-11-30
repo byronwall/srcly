@@ -1,6 +1,7 @@
 // Review cases for the checker binding (TASK-0102 layer 2, Codex round 1):
 // - Class fields are one slot each, shared by a base class, a subclass and reads through an instance.
-// - A busy flag that the superseded path clears is not stuck.
+// - A busy flag that the superseded path always clears is not stuck; one it clears only sometimes is.
+// - Fields of a fresh instance that never leaves its function are no shared state.
 class Transfer {
   protected sending = false;
   protected sent = 0;
@@ -24,7 +25,7 @@ export class Upload extends Transfer {
   }
 
   async retry(send: () => Promise<void>) {
-    const request = ++this.request;
+    const request = this.request;
     this.busy = true;
     await send();
     if (request !== this.request) {
@@ -32,6 +33,19 @@ export class Upload extends Transfer {
       return;
     }
     this.busy = false;
+  }
+
+  holding = false;
+
+  async hold(send: () => Promise<void>, release: boolean) {
+    const request = this.request;
+    this.holding = true;
+    await send();
+    if (request !== this.request) {
+      if (release) this.holding = false;
+      return;
+    }
+    this.holding = false;
   }
 
   cancel() {
@@ -44,3 +58,25 @@ export class Upload extends Transfer {
 }
 
 export const upload = new Upload();
+
+class Draft {
+  title = "";
+  body = "";
+  tags: string[] = [];
+}
+
+export function draftFrom(title: string) {
+  const d = new Draft();
+  d.title = title;
+  d.body = "";
+  d.tags = [];
+  return JSON.stringify(d);
+}
+
+export function emptyDraft() {
+  const d = new Draft();
+  d.title = "";
+  d.body = "";
+  d.tags = [];
+  return JSON.stringify(d);
+}
