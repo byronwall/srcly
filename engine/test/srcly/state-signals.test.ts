@@ -15,7 +15,7 @@ const result = stateSignalsOp(createEngineSession({ root, source, tsconfig: null
 describe("stateSignals", () => {
   it("lists every file it read, hits or not", () => {
     expect(result.outcome).toBe("ok");
-    expect(result.files).toEqual(expect.arrayContaining(["src/saver.ts", "src/state/scanStore.ts", "src/state/file-session.ts", "src/services/scanJobs.ts"]));
+    expect(result.files).toEqual(expect.arrayContaining(["src/saver.ts", "src/state/scanStore.ts", "src/state/file-session.ts", "src/services/scanJobs.ts", "src/App.tsx"]));
   });
 
   it("narrows to files however the path is spelled", () => {
@@ -27,6 +27,11 @@ describe("stateSignals", () => {
     const saver = result.clusters.find((c) => c.file === "src/saver.ts");
     expect(saver?.slots).toEqual(["this.failure", "this.inFlight", "this.onDisk", "this.pending", "this.writing"]);
     expect(saver?.writers.map((w) => w.name).sort()).toEqual(["cancel", "start", "write"]);
+  });
+
+  it("binds through the checker: the view's Cancel guard tests the store's slots", () => {
+    const store = result.clusters.find((c) => c.file === "src/state/scanStore.ts");
+    expect(store?.guards).toContainEqual({ file: "src/App.tsx", line: expect.any(Number), slots: ["clientStage", "scan"] });
   });
 
   it("Rule B: scanStore's activityLoading stays on when start supersedes the refetch", () => {

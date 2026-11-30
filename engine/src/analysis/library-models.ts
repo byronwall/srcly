@@ -20,10 +20,12 @@ const IS_BUNDLE = typeof __SRCLY_ENGINE_BUNDLE__ !== "undefined" && __SRCLY_ENGI
  * given, `cell`: a call that makes one state each time it runs
  * (`createSignal`, zustand's `create`), and `slot`: a JSX component that
  * calls a function it is given with values (`<For each>{(row) => …}</For>`),
- * and `keyed`: a call that writes, reads or clears an entry of a store under
- * a key (a context, the query cache, `localStorage`).
+ * `keyed`: a call that writes, reads or clears an entry of a store under
+ * a key (a context, the query cache, `localStorage`), and `mutates`: a method
+ * that changes its receiver and keeps none of its arguments (`Map.delete`,
+ * `Set.clear`, `Array.pop`).
  */
-export const LIBRARY_MODEL_TYPES = ["origin", "terminal", "passes-through", "consumes", "calls-back", "wraps", "cell", "slot", "keyed"] as const;
+export const LIBRARY_MODEL_TYPES = ["origin", "terminal", "passes-through", "consumes", "calls-back", "wraps", "cell", "slot", "keyed", "mutates"] as const;
 
 /** The models that say what they do only with `flows` access paths. */
 const FLOW_MODELS = new Set<(typeof LIBRARY_MODEL_TYPES)[number]>(["calls-back", "wraps", "passes-through", "slot"]);

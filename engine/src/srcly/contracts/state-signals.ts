@@ -20,6 +20,15 @@ export const stateFunctionSchema = z.strictObject({
   /** The named function (`start`), a JSX handler (`<onClick>`), or `<module>`. */
   name: z.string(),
   line: z.number().int().positive(),
+  /** Set when the function is in another file than the slots: a view that calls a store's setters. */
+  file: z.string().optional(),
+});
+
+/** A test that reads 2+ of a cluster's slots, with the tests around it (`<Show when>`, an enclosing `if`): a combination the code checks. */
+export const stateGuardSchema = z.strictObject({
+  file: z.string(),
+  line: z.number().int().positive(),
+  slots: z.array(z.string()),
 });
 
 export const stateWriterSchema = z.strictObject({
@@ -40,6 +49,8 @@ export const stateClusterSchema = z.strictObject({
   resets: z.array(z.string()),
   /** slots × writers: ranks clusters against each other, nothing more. */
   score: z.number().int().nonnegative(),
+  /** Tests of the slots, the cluster's file first, then other files (a view that guards the store's transition). */
+  guards: z.array(stateGuardSchema),
 });
 
 export const tokenFindingSchema = z.strictObject({
@@ -93,6 +104,7 @@ export const stateSignalsResultSchema = z.strictObject({
 });
 
 export type StateFunction = z.infer<typeof stateFunctionSchema>;
+export type StateGuard = z.infer<typeof stateGuardSchema>;
 export type StateCluster = z.infer<typeof stateClusterSchema>;
 export type StateToken = z.infer<typeof stateTokenSchema>;
 export type StateStatus = z.infer<typeof stateStatusSchema>;

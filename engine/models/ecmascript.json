@@ -78,6 +78,62 @@
     {
       "language": "ts",
       "module": "lib",
+      "member": "Map.delete",
+      "model": "mutates",
+      "note": "The call changes the receiver; it keeps none of its arguments."
+    },
+    {
+      "language": "ts",
+      "module": "lib",
+      "member": "Map.clear",
+      "model": "mutates",
+      "note": "The call changes the receiver; it keeps none of its arguments."
+    },
+    {
+      "language": "ts",
+      "module": "lib",
+      "member": "Set.delete",
+      "model": "mutates",
+      "note": "The call changes the receiver; it keeps none of its arguments."
+    },
+    {
+      "language": "ts",
+      "module": "lib",
+      "member": "Set.clear",
+      "model": "mutates",
+      "note": "The call changes the receiver; it keeps none of its arguments."
+    },
+    {
+      "language": "ts",
+      "module": "lib",
+      "member": "WeakMap.delete",
+      "model": "mutates",
+      "note": "The call changes the receiver; it keeps none of its arguments."
+    },
+    {
+      "language": "ts",
+      "module": "lib",
+      "member": "WeakSet.delete",
+      "model": "mutates",
+      "note": "The call changes the receiver; it keeps none of its arguments."
+    },
+    {
+      "language": "ts",
+      "module": "lib",
+      "member": "Array.pop",
+      "model": "mutates",
+      "note": "The call changes the receiver; it keeps none of its arguments."
+    },
+    {
+      "language": "ts",
+      "module": "lib",
+      "member": "Array.shift",
+      "model": "mutates",
+      "note": "The call changes the receiver; it keeps none of its arguments."
+    },
+    {
+      "language": "ts",
+      "module": "lib",
       "member": "Array.map",
       "model": "calls-back",
       "flows": [
