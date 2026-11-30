@@ -53,6 +53,9 @@ function writeParam(name: string, value: string | null) {
   window.history.replaceState(window.history.state, "", `${window.location.pathname}?${params}${window.location.hash}`);
 }
 
+/** The breadcrumb's "All areas": the whole map, nothing zoomed or selected. */
+const ALL = "__all";
+
 /** ⌘-click (Ctrl on Windows and Linux) zooms, like a double-click; a bare click only selects. */
 const zoomKey = (e: MouseEvent) => e.metaKey || e.ctrlKey;
 
@@ -197,6 +200,7 @@ export default function CapabilitiesView(props: {
   };
   /** A breadcrumb's target: an area zooms in and shows its detail; a capability is selected where it lives. */
   const goTo = (id: string | null) => {
+    if (id === ALL) id = null;
     if (id === UNCLAIMED || folderOfUnclaimed(id ?? "") !== null) return select(id);
     const n = id ? byId().get(id) : undefined;
     if (!n) {
@@ -326,7 +330,8 @@ export default function CapabilitiesView(props: {
       sel === UNCLAIMED || folder !== null
         ? [{ id: UNCLAIMED, title: "Unclaimed code" }, ...(folder ? [{ id: sel!, title: folder }] : [])]
         : crumb(sel && byId().has(sel) ? sel : focus()).map((n) => ({ id: n.id, title: n.title }));
-    setCapTrail({ crumbs, go: goTo });
+    // "All areas" always leads: one click from anywhere back to the whole map, nothing zoomed or selected.
+    setCapTrail({ crumbs: [{ id: ALL, title: "All areas" }, ...crumbs], go: goTo });
   });
   onCleanup(() => setCapTrail(null));
 
@@ -624,8 +629,15 @@ export default function CapabilitiesView(props: {
 
       <Show when={railOpen()}>
         <aside class="cap-rail" classList={{ "cap-rail-over": narrow() }} data-cap-rail>
-          <Show when={narrow()}>
-            <button type="button" class="cap-rail-close" aria-label="Close the panel" onClick={() => (selected() ? select(null) : setRailShown(false))}>
+          {/* With something selected, × clears it (back to the overview); on a narrow view it also closes the panel. */}
+          <Show when={narrow() || selected()}>
+            <button
+              type="button"
+              class="cap-rail-close"
+              aria-label={selected() ? "Clear the selection" : "Close the panel"}
+              data-cap-clear
+              onClick={() => (selected() ? select(null) : setRailShown(false))}
+            >
               <X size={14} />
             </button>
           </Show>
