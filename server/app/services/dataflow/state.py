@@ -243,6 +243,8 @@ def render_section(report: StateReport, where: Callable[[str], str] = lambda f: 
     if report.status != "ok" or report.result is None:
         return "\n".join([*lines, f"Not analyzed: {report.reason}", ""])
     r = report.result
+    if not r.files:
+        return "\n".join([*lines, "Not analyzed: the engine read no TypeScript files under this root (no tsconfig includes them, or all are tests or fixtures).", ""])
     stuck, stale = report.stuck(), report.stale()
     lines.append(
         f"The data-flow engine read {r.counts.files} TypeScript files and found {len(stuck)} stuck busy "
