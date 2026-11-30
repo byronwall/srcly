@@ -288,10 +288,12 @@ class ScanJob(ScanObserver):
         flow = dataflow_signals.cached(self.root_path)
         flow = flow if flow is not None and flow.status == "ok" and flow.fingerprint == self.fingerprint else None
         machines = dataflow_state.cached(self.root_path)
-        machines = machines if machines is not None and machines.status == "ok" and machines.fingerprint == self.fingerprint else None
+        if machines is None or machines.fingerprint != self.fingerprint:
+            # No result for these files: the count is N/A with how to get one, never "not measured".
+            machines = dataflow_state.StateReport(str(self.root_path), "na", dataflow_state.NOT_RUN)
         signature = (
             result.status, result.reason, result.note, result.head, result.repo_root, len(result.files),
-            checks.status, id(self.findings_job), id(flow), id(machines),
+            checks.status, id(self.findings_job), id(flow), (machines.status, machines.fingerprint, machines.started),
         )
         with self._result_json_lock:
             hit = self._overlay_json.get(window)
@@ -302,8 +304,7 @@ class ScanJob(ScanObserver):
         findings.apply_to_tree(tree, checks)
         if flow is not None:
             dataflow_signals.apply_to_tree(tree, flow)
-        if machines is not None:
-            dataflow_state.apply_to_tree(tree, machines)
+        dataflow_state.apply_to_tree(tree, machines)
         data = json.dumps(compact_tree(tree), separators=(",", ":")).encode()
         with self._result_json_lock:
             self._overlay_json[window] = (signature, data)

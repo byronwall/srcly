@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import json
 import os
+import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, Optional
@@ -38,6 +39,12 @@ class StateReport:
     reason: str = ""
     result: Optional[StateSignalsResult] = None
     fingerprint: Optional[str] = None
+    started: float = 0.0
+    """When the engine began reading the files: a file changed after it has lines this result does not match."""
+
+    def path(self, rel: str) -> str:
+        """An engine path (``/``-separated, relative to the root) as the scan spells absolute paths."""
+        return os.path.normpath(os.path.join(self.root, rel))
 
     def stuck(self) -> list[tuple[str, Any]]:
         """``(file, finding)`` for every busy flag a superseding call never clears."""
@@ -54,10 +61,10 @@ class StateReport:
         """Absolute path → hits that live in the file (clusters, stuck flags, status cells), for every file the op read."""
         if self.result is None:
             return {}
-        out = {os.path.join(self.root, f): 0 for f in self.result.files}
+        out = {self.path(f): 0 for f in self.result.files}
         hits = [c.file for c in self.result.clusters] + [f for f, _ in self.stuck()] + [s.file for s in self.result.statuses]
         for f in hits:
-            key = os.path.join(self.root, f)
+            key = self.path(f)
             if key in out:
                 out[key] += 1
         return out
@@ -68,7 +75,8 @@ class StateReport:
             "status": self.status,
             "reason": self.reason,
             "fingerprint": self.fingerprint,
-            "result": self.result.model_dump() if self.result else None,
+            "started": self.started,
+            "result": self.result.model_dump(exclude_unset=True) if self.result else None,
         }
 
     @classmethod
@@ -79,6 +87,7 @@ class StateReport:
             status=data["status"],
             reason=data.get("reason", ""),
             fingerprint=data.get("fingerprint"),
+            started=data.get("started", 0.0),
             result=StateSignalsResult.model_validate(result) if result else None,
         )
 
@@ -88,7 +97,20 @@ def cached(root: Path) -> Optional[StateReport]:
 
 
 def latest_for_file(path: Path) -> Optional[StateReport]:
-    return saved.latest_for_file(KIND, path, StateReport.from_dict)
+    """The saved result for the nearest folder above ``path``, while the file is unchanged since the engine read it."""
+    path = path.resolve()
+    for folder in path.parents:
+        hit = cached(folder)
+        if hit is None:
+            continue
+        try:
+            return None if path.stat().st_mtime > hit.started else hit
+        except OSError:
+            return None
+    return None
+
+
+NOT_RUN = "Not checked yet: run `srcly state` (or `srcly report --state`) on this folder"
 
 
 def collect(
@@ -111,17 +133,21 @@ def collect(
         if hit is not None and hit.fingerprint == fingerprint and hit.status == "ok":
             return hit
     registry = registry or dataflow_engine.registry
+    started = time.time()
     try:
         found = registry.probe(root)
         if not found.available:
-            return StateReport(str(root), "na", found.message or found.reason or "The data-flow engine is unavailable")
-        if found.language != "typescript":
-            return StateReport(str(root), "na", "Implicit-state checks cover TypeScript and TSX only")
-        timeout = dataflow_engine.timeout_override() or STATE_TIMEOUT
-        result = StateSignalsResult.model_validate(registry.query(root, "stateSignals", {}, timeout=timeout))
+            report = StateReport(str(root), "na", found.message or found.reason or "The data-flow engine is unavailable")
+        elif found.language != "typescript":
+            report = StateReport(str(root), "na", "Implicit-state checks cover TypeScript and TSX only")
+        else:
+            timeout = dataflow_engine.timeout_override() or STATE_TIMEOUT
+            result = StateSignalsResult.model_validate(registry.query(root, "stateSignals", {}, timeout=timeout))
+            report = StateReport(str(root), "ok", result=result)
     except EngineError as exc:
-        return StateReport(str(root), "na", f"Implicit state not analyzed: {exc.message}")
-    report = StateReport(str(root), "ok", result=result, fingerprint=fingerprint)
+        report = StateReport(str(root), "na", f"Implicit state not analyzed: {exc.message}")
+    report.fingerprint, report.started = fingerprint, started
+    # An N/A result is saved too, so the app can say why the count is missing; the next run tries again.
     if fingerprint:
         saved.save(KIND, root, report.as_dict())
     return report
@@ -169,7 +195,8 @@ def markers_for(path: str, report: Optional[StateReport]) -> dict[str, list[dict
     """Code-viewer lines behind the implicit-state hits: each cluster write and guard, each stuck flag, each status value."""
     if report is None or report.status != "ok" or report.result is None:
         return {}
-    here = lambda f: os.path.join(report.root, f) == path  # noqa: E731
+    path = os.path.normpath(path)
+    here = lambda f: report.path(f) == path  # noqa: E731
     marks: list[dict] = []
     for c in report.result.clusters:
         slots = ", ".join(c.slots)
@@ -185,10 +212,13 @@ def markers_for(path: str, report: Optional[StateReport]) -> dict[str, list[dict
             missing = ", ".join(m.name for m in f.missing)
             marks += [{"line": n, "end_line": n, "note": f"implicit state: {f.slot} stays set when {missing} supersedes {f.writer.name}"} for n in f.lines]
     for s in report.result.statuses:
-        if here(s.file):
-            values = ", ".join(v.value for v in s.values)
-            for v in s.values:
-                marks += [{"line": n, "end_line": n, "note": f"implicit state: {s.cell} = {v.value!r} (one of {values}, set by {s.writers} functions)"} for n in v.lines]
+        values = ", ".join(v.value for v in s.values)
+        for v in s.values:
+            note = f"implicit state: {s.cell} = {v.value!r} (one of {values}, set by {s.writers} functions)"
+            if here(s.file):
+                marks += [{"line": n, "end_line": n, "note": note} for n in v.lines]
+            # A writer in another file: its lines are not in the result, so mark the function that sets the value.
+            marks += [{"line": w.line, "end_line": w.line, "note": f"{note}; {s.file}'s state"} for w in v.writers if w.file and here(w.file)]
     return {METRIC: sorted(marks, key=lambda m: m["line"])} if marks else {}
 
 
@@ -252,7 +282,10 @@ def run(root: Path, output_format: str = "md", refresh: bool = False) -> str:
 
     report = collect(root, fingerprint=cache.fingerprint(root.resolve()), use_cache=not refresh)
     if output_format == "json":
-        return json.dumps(report.as_dict(), indent=1)
+        # The engine's own result, as its schema writes it; an N/A run names its outcome and reason.
+        if report.result is None:
+            return json.dumps({"outcome": "not-analyzed", "reason": report.reason}, indent=1)
+        return json.dumps(report.result.model_dump(mode="json", exclude_unset=True), indent=1)
     base = Path(report.root)
     prefix = os.path.relpath(base, root.resolve())
     return render_section(report, lambda f: f if prefix in (".", "") else f"{prefix}/{f}")

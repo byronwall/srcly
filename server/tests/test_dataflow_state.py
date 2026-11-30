@@ -45,8 +45,18 @@ def _report() -> state.StateReport:
                     ],
                 }
             ],
-            "statuses": [],
-            "counts": {"files": 3, "clusters": 1, "tokens": 1, "stuck": 1, "stale": 1, "statuses": 0},
+            "statuses": [
+                {
+                    "file": "src/store.ts",
+                    "cell": "status",
+                    "values": [
+                        {"value": "saving", "writers": [fn("save", 60)], "lines": [61]},
+                        {"value": "offline", "writers": [fn("listen", 70, file="src/App.tsx")], "lines": []},
+                    ],
+                    "writers": 2,
+                }
+            ],
+            "counts": {"files": 3, "clusters": 1, "tokens": 1, "stuck": 1, "stale": 1, "statuses": 1},
         }
     )
     return state.StateReport(ROOT, "ok", result=result)
@@ -61,12 +71,12 @@ def _tree() -> dict:
 def test_overlay_counts_hits_where_they_live_and_unread_ts_is_na():
     tree = state.apply_to_tree(_tree(), _report())
     store, app, util, spec, py = tree["children"][0]["children"]
-    assert store["metrics"][state.METRIC] == 2  # the cluster and the stuck flag; the stale value is detail
+    assert store["metrics"][state.METRIC] == 3  # the cluster, the stuck flag and the status cell; the stale value is detail
     assert (app["metrics"][state.METRIC], util["metrics"][state.METRIC]) == (0, 0)
     assert spec["metrics"][state.METRIC] is None
     assert "Not read" in spec["metrics"]["na_reasons"][state.METRIC]
     assert state.METRIC not in py["metrics"]
-    assert tree["children"][0]["metrics"][state.METRIC] == 2
+    assert tree["children"][0]["metrics"][state.METRIC] == 3
 
 
 def test_no_engine_is_na_with_the_reason_never_zero():
@@ -80,10 +90,10 @@ def test_no_engine_is_na_with_the_reason_never_zero():
 def test_marks_follow_writers_and_guards_into_the_view():
     report = _report()
     app = state.markers_for(f"{ROOT}/src/App.tsx", report)[state.METRIC]
-    assert [m["line"] for m in app] == [41, 42, 50]
+    assert [m["line"] for m in app] == [41, 42, 50, 70]  # a status value set from the view marks its writer there
     assert "src/store.ts's state" in app[0]["note"] and "should own this guard" in app[2]["note"]
     store = [m["line"] for m in state.markers_for(f"{ROOT}/src/store.ts", report)[state.METRIC]]
-    assert store == [11, 12, 13, 25]
+    assert store == [11, 12, 13, 25, 61]
 
 
 def test_saved_result_reads_back():
