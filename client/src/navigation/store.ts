@@ -85,7 +85,7 @@ export function returnBack() {
   if (canReturn()) window.history.back();
 }
 
-/** The location after `patch`. A new place (repo, view or zoom) drops the treemap selection and closes the code view unless the patch sets them. */
+/** The location after `patch`. A new place (repo, view or zoom) drops the selection and closes the code view unless the patch sets them. */
 function patched(patch: Partial<Location>): Location {
   const next = { ...location(), ...patch };
   const newPlace = "at" in patch || "view" in patch || "repo" in patch;

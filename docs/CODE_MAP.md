@@ -300,8 +300,8 @@ Navigation rules:
 | Feature | Where |
 | --- | --- |
 | Layout, zoom, isolate/exclude, tile context menu | `client/src/components/Treemap.tsx` |
-| Click model (a click selects into `?sel=`, a double-click, ⌘/Ctrl-click or Enter zooms or opens the code view; Escape clears the selection, then zooms out) for tiles and file-tree rows | `client/src/App.tsx` (`selectNode`, `actNode`), `components/Treemap.tsx` (`handlePick`, Escape), `components/TreeNode.tsx`; e2e `client/e2e/treemap.spec.ts` |
-| Right inspector: the selection (or the zoomed node) with Code, Complexity, Activity and Findings rows, claiming capabilities, folders, files by the color metric, scopes inside, recent commits, and Open / Zoom / Graph / References | `client/src/viz/treemap/components/TreemapInspector.tsx` |
+| Click model (a click selects into `?sel=`, a double-click, ⌘/Ctrl-click or Enter zooms or opens the code view; Escape clears the selection, then zooms out) for treemap tiles, 2x2 points and member rows, and file-tree rows, on the treemap and the 2x2 (`hasInspector`) | `client/src/App.tsx` (`selectNode`, `actNode`), `components/Treemap.tsx` (`handlePick`, Escape), `components/TreeNode.tsx`; e2e `client/e2e/treemap.spec.ts` |
+| Right inspector (treemap and 2x2; the 2x2 keeps it in the layout down to a narrower width): the selection (or the zoomed node) with Code, Complexity, Activity and Findings rows, claiming capabilities, folders, files by the color metric, scopes inside, recent commits, and Open / Zoom / Graph / References | `client/src/viz/treemap/components/TreemapInspector.tsx` |
 | Shared inspector rail (panel, section heads, signal rows, list rows, grouped file list, hover card), used by the treemap and Capabilities | `client/src/components/rail/` (`Rail.tsx`, `FileList.tsx`, `rail.css`) |
 | View toolbar (Treemap \| Graph \| 2x2 switch with arrow keys via `components/ui/segmentedKeys.ts`, slot for the active view's own tools, filter, color metric, legend) | `client/src/viz/treemap/components/TreemapHeader.tsx`; slot in `client/src/viz/viewToolbar.tsx` (`ViewToolSlot`, `ViewTools`) |
 | Canvas tile rendering + keyboard selection | `client/src/viz/treemap/components/TreemapCanvas.tsx`, `viz/treemap/utils/hitTest.ts` |
@@ -319,9 +319,9 @@ Graph-to-code rule: there is one `CodeModal`. Opening from the graph resolves th
 
 | Feature | Where |
 | --- | --- |
-| `?view=scatter` (the "2x2" switch beside Treemap/Graph), preset/cohort/quadrant URL params, fan-in fetch, opening points | `client/src/viz/scatter/ScatterView.tsx`; mounted in `client/src/components/Treemap.tsx` |
+| `?view=scatter` (the "2x2" switch beside Treemap/Graph), preset/cohort/quadrant URL params, fan-in fetch, selecting and acting (see the treemap's click model; e2e `client/e2e/scatter.spec.ts`) | `client/src/viz/scatter/ScatterView.tsx`; mounted in `client/src/components/Treemap.tsx` |
 | 2x2 controls in the view toolbar (preset menu with axes + description, Files/Functions switch, reset cut-offs) and its status line | `client/src/viz/scatter/PresetPicker.tsx`, `ScatterView.tsx` (`ViewTools`) |
-| Plot: log/linear axes, quadrant fields + names, draggable cut-offs, hover card, linked hover | `client/src/viz/scatter/ScatterPlot.tsx` |
+| Plot: log/linear axes, quadrant fields + names, draggable cut-offs, hover card, linked hover, the selected point's ring (`data-point-selected`) | `client/src/viz/scatter/ScatterPlot.tsx` |
 | Quadrant grid + member list (reuses `HotSpotItem` via `HotSpotRowContext`) | `client/src/viz/scatter/QuadrantPanel.tsx` |
 | Points, quadrant assignment, scales, "why no data" reasons | `client/src/viz/scatter/quadrants.ts` |
 

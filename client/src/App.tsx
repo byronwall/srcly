@@ -21,7 +21,7 @@ import { Button } from "./components/ui/Button";
 import { extractFilePath, filterTree, findScopeForSymbol, findTreeNodeByPath } from "./utils/dataProcessing";
 import { describeResult, formatCount } from "./utils/scanProgress";
 import { MetricsStoreProvider, useMetricsStore } from "./utils/metricsStore";
-import { atFromTreePath, encodeCode, isDataFlow, isExternal, normalizeScopeName, parseCode, splitAt, treePathFromAt } from "./navigation/location";
+import { atFromTreePath, encodeCode, hasInspector, isDataFlow, isExternal, normalizeScopeName, parseCode, splitAt, treePathFromAt } from "./navigation/location";
 import { resolveTreeAt } from "./navigation/resolveTree";
 import { go, history, location, replace } from "./navigation/store";
 import { scanStore } from "./state/scanStore";
@@ -219,13 +219,13 @@ function AppContent(props: { active: boolean }) {
     if (at !== null) go({ at });
   };
 
-  // One click model for the treemap and the file tree (and the Capabilities view): a click selects
+  // One click model for the treemap, the 2x2 and the file tree (and the Capabilities view): a click selects
   // and the inspector shows it; a double-click or ⌘/Ctrl-click acts on it.
   const selectNode = (node: any) => {
     const at = node?.path ? atFromTreePath(node.path, rootPath()) : null;
     if (at === null) return;
     // Other views have no inspector: a click there still focuses (graph) or opens, as before.
-    if (location().view !== "treemap") return node.type === "folder" ? go({ at }) : openAt(at);
+    if (!hasInspector(location().view)) return node.type === "folder" ? go({ at }) : openAt(at);
     replace({ sel: at === location().at ? undefined : at });
   };
   /** Zoom into a node with something inside; open the code of one without. */
@@ -578,7 +578,7 @@ function AppContent(props: { active: boolean }) {
                 onZoom={zoomTo}
                 onSelectNode={selectNode}
                 onActNode={actNode}
-                selectedPath={location().view === "treemap" && location().sel !== undefined ? treePathFromAt(location().sel!, rootPath()) : null}
+                selectedPath={hasInspector(location().view) && location().sel !== undefined ? treePathFromAt(location().sel!, rootPath()) : null}
                 filter={filterQuery()}
                 onFilterChange={setFilterQuery}
                 onCollapse={() => sidebar.setCollapsed(true)}
