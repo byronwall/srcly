@@ -125,6 +125,10 @@ export default function CapabilitiesView(props: {
     });
     if (canvas) ro.observe(canvas);
     if (root) ro.observe(root);
+    const bar = lensBar?.closest<HTMLElement>(".plc-view-toolbar");
+    const barRo = new ResizeObserver(fitToolbar);
+    if (bar) barRo.observe(bar);
+    onCleanup(() => barRo.disconnect());
     const onKey = (e: KeyboardEvent) => {
       const typing = e.target instanceof HTMLElement && e.target.closest("input, textarea, [contenteditable]");
       if (e.key === "/" && !typing) {
@@ -169,6 +173,22 @@ export default function CapabilitiesView(props: {
     return layout(m, focus(), w, h, LABEL_PX);
   });
   const narrow = () => viewWidth() < NARROW_PX;
+  /**
+   * The toolbar row is shared with the view switcher and scrolls sideways when full, which hides the
+   * legend. Compact (chip names off, short lens labels) whenever the full row does not fit; leave it
+   * once the row is as wide as the full controls needed.
+   */
+  const [compact, setCompact] = createSignal(false);
+  let lensBar: HTMLDivElement | undefined;
+  let fullNeed = 0;
+  const fitToolbar = () => {
+    const bar = lensBar?.closest<HTMLElement>(".plc-view-toolbar");
+    if (!bar) return;
+    if (!compact() && bar.scrollWidth > bar.clientWidth + 1) {
+      fullNeed = bar.scrollWidth;
+      setCompact(true);
+    } else if (compact() && bar.clientWidth >= fullNeed) setCompact(false);
+  };
   /** A breadcrumb's target: an area zooms in and shows its detail; a capability is selected where it lives. */
   const goTo = (id: string | null) => {
     if (id === UNCLAIMED || folderOfUnclaimed(id ?? "") !== null) return select(id);
@@ -203,6 +223,11 @@ export default function CapabilitiesView(props: {
   // A new scan of the repo can change the diff: read it again.
   createEffect(on(() => props.map, () => setChangedCache({}), { defer: true }));
   const changedNow = () => changedCache()[since()];
+  /** The main branch by its short name ("main"), once Git has named it. */
+  const mainLabel = () => {
+    const r = changedCache().pr;
+    return r?.status === "ok" ? r.base.label.replace(/^origin\//, "") : "main";
+  };
   /** The last good result, kept on screen while a new base is read, so nothing blanks out. */
   let lastOk: Extract<ChangedFiles, { status: "ok" }> | undefined;
   const changedFiles = createMemo(() => {
@@ -274,6 +299,17 @@ export default function CapabilitiesView(props: {
     hoverTimer = window.setTimeout(() => setHover(null), 120);
   };
 
+  // A lens or a base changes the toolbar's controls: check the fit after they render.
+  // Measure the full row again first: both steps run before the next paint, so nothing flickers.
+  createEffect(
+    on([lens, since, () => changedNow()], () =>
+      requestAnimationFrame(() => {
+        setCompact(false);
+        fitToolbar();
+      }),
+      { defer: true }
+    )
+  );
   // A new layout replaces the tiles a card could be anchored to.
   createEffect(on(boxes, () => setHover(null), { defer: true }));
   // The app's breadcrumb shows the area chain down to the selection (or the zoomed area).
@@ -314,7 +350,7 @@ export default function CapabilitiesView(props: {
           </Show>
           <kbd class={query() ? "hidden" : ""}>/</kbd>
         </label>
-        <div class="cap-seg" role="radiogroup" aria-label="Color by" data-cap-lens={lens()}>
+        <div ref={lensBar} class="cap-seg" role="radiogroup" aria-label="Color by" data-cap-lens={lens()}>
           <For each={[["weak", "Weak tests", "Tests"], ["changed", "Changed", "Changed"]] as const}>
             {([id, label, short]) => {
               const count = () => (id === "weak" ? String(weakTotal()) : changedNow()?.status === "ok" ? String(changes().size) : changedNow() ? "–" : "");
@@ -327,7 +363,7 @@ export default function CapabilitiesView(props: {
                   data-cap-lens-option={id}
                   onClick={() => setLens(id)}
                 >
-                  {narrow() ? short : label}
+                  {compact() || narrow() ? short : label}
                   <span class="cap-seg-count">{count()}</span>
                 </button>
               );
@@ -337,13 +373,13 @@ export default function CapabilitiesView(props: {
         <Show when={lens() === "changed"}>
           <select class="cap-since" aria-label="Changed since" onChange={(e) => setSince(e.currentTarget.value)} data-cap-since>
             <option value="pr" selected={since() === "pr"}>
-              since {changedFiles()?.base.ref === "pr" ? changedFiles()!.base.label : "the main branch"}
+              since {mainLabel()}
             </option>
             <option value="commit" selected={since() === "commit"}>
-              in the last commit
+              last commit
             </option>
             <option value="week" selected={since() === "week"}>
-              in the last 7 days
+              last 7 days
             </option>
             <Show when={!["pr", "week", "commit"].includes(since())}>
               <option value={since()} selected>
@@ -378,7 +414,7 @@ export default function CapabilitiesView(props: {
                 >
                   <i style={{ background: l.mark }} aria-hidden="true" />
                   {/* A narrow view keeps the dot and the count; the name is in the hint and the label. */}
-                  <Show when={!narrow()}>{l.label}</Show>
+                  <Show when={!compact() && !narrow()}>{l.label}</Show>
                   <span class="tabular-nums opacity-70">{levelCounts()[l.id] ?? 0}</span>
                 </button>
               )}
@@ -609,7 +645,13 @@ export default function CapabilitiesView(props: {
               </Show>
             }
           >
-            <Unclaimed map={props.map} folder={folderOfUnclaimed(selected() ?? "")} onSelect={select} onOpenAt={props.onOpenAt} />
+            <Unclaimed
+              map={props.map}
+              folder={folderOfUnclaimed(selected() ?? "")}
+              diff={lens() === "changed" ? changedFiles()?.files : undefined}
+              onSelect={select}
+              onOpenAt={props.onOpenAt}
+            />
           </Show>
         </aside>
       </Show>
@@ -876,8 +918,8 @@ function ChangedSection(props: {
           {ranked().length} {ranked().length === 1 ? "capability" : "capabilities"} changed {since()}, in {fmt(files().length)} {files().length === 1 ? "file" : "files"}
           {outside() ? `; ${fmt(outside())} ${outside() === 1 ? "file is" : "files are"} outside the map` : ""}.
         </Show>{" "}
-        <span class="text-[11px] text-[var(--plc-on-subtle)]">
-          Base <span class="font-mono">{props.changed.base.sha.slice(0, 7)}</span> · {props.changed.base.subject}
+        <span class="cap-base-line">
+          <span class="font-mono">{props.changed.base.sha.slice(0, 7)}</span> {props.changed.base.subject}
         </span>
       </p>
       <ul class="flex flex-col">
@@ -1022,6 +1064,7 @@ function Detail(props: {
 }
 
 function Unclaimed(props: {
+  diff: Record<string, [number, number]> | undefined;
   map: CapMap | undefined;
   folder: string | null;
   onSelect: (id: string | null) => void;
@@ -1080,7 +1123,16 @@ function Unclaimed(props: {
       >
         {(g) => (
           <section>
-            <FileList files={g().files} base={g().folder} hideBase limit={8} onOpen={props.onOpenAt} />
+            <FileList
+              files={g().files.map((f) => {
+                const d = props.diff?.[f.path];
+                return d ? { ...f, badge: `+${d[0]} −${d[1]}` } : f;
+              })}
+              base={g().folder}
+              hideBase
+              limit={8}
+              onOpen={props.onOpenAt}
+            />
           </section>
         )}
       </Show>
@@ -1211,6 +1263,7 @@ const CSS = `
 .cap-lens-note { min-width: 0; font-size: 12px; color: var(--plc-on-subtle); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .cap-area-changed { color: var(--plc-chart-6); }
 .cap-file-badge { font-family: var(--plc-font-mono, ui-monospace, monospace); font-size: 10.5px; color: var(--plc-chart-6); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.cap-base-line { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; margin-top: 2px; font-size: 11px; color: var(--plc-on-subtle); overflow-wrap: anywhere; }
 .cap-card-foot { margin-top: 10px; font-size: 11px; color: var(--plc-on-subtle); }
 @keyframes cap-card-in { from { opacity: 0; transform: translateY(2px); } to { opacity: 1; transform: none; } }
 @media (prefers-reduced-motion: reduce) { .cap-card { animation: none; } .cap-tile, .cap-row { transition: none; } }
