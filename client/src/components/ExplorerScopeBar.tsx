@@ -95,7 +95,7 @@ export function ExplorerScopeBar(props: {
             {(top) => (
               <button
                 type="button"
-                class="-ml-1 flex min-w-0 flex-1 items-center gap-1.5 rounded px-1 text-left transition-colors duration-150 hover:bg-[var(--plc-surface-hover)]"
+                class="-ml-1 flex min-w-0 flex-1 items-center gap-1.5 rounded px-1 text-left transition-colors duration-150 hover:bg-[var(--plc-surface-hover)] active:bg-[var(--plc-surface-pressed)]"
                 title={witness() ? `Open ${witness()!.name} in ${witnessFile()}` : `Open ${top().node.path}`}
                 onClick={openTop}
               >

@@ -28,6 +28,7 @@
   --plc-primary-hover: #1e293b;
   --plc-accent: #2563eb;
   --plc-accent-hover: #1d4ed8;
+  --plc-accent-pressed: #1e40af;
   --plc-accent-subtle: #eff6ff;
   --plc-accent-border: #bfdbfe;
   --plc-secondary: #475569;
@@ -37,6 +38,8 @@
   --plc-surface-subtle: #f8fafc;
   --plc-surface-muted: #f1f5f9;
   --plc-surface-hover: #f2f5f9;
+  /* Pressed is one step past hover; it snaps in while hover fades. */
+  --plc-surface-pressed: #e4e9f0;
   --plc-surface-selected: #eaf2ff;
   --plc-surface-inset: #f6f8fb;
   --plc-border: #e2e8f0;
@@ -84,6 +87,16 @@ body {
   font-size: 14px;
 }
 
+/* Controls: Tailwind 4 gives <button> the arrow cursor, so every control that does something shows the
+   hand here. In the base layer, so a cursor-* utility (col-resize, zoom-in) still wins. */
+@layer base {
+  button:not(:disabled),
+  [role="button"]:not([aria-disabled="true"]),
+  summary {
+    cursor: pointer;
+  }
+}
+
 /* Code and data never fall back to the browser's default Courier. */
 pre,
 code,
@@ -99,9 +112,12 @@ samp {
   color: var(--plc-on-surface);
 }
 
-:focus-visible {
-  outline: 2px solid var(--plc-border-focus);
-  outline-offset: 1px;
+/* In the base layer, so an outline-offset utility (an inset ring in a clipping scroller) wins. */
+@layer base {
+  :focus-visible {
+    outline: 2px solid var(--plc-border-focus);
+    outline-offset: 1px;
+  }
 }
 
 * {
@@ -205,13 +221,26 @@ samp {
 
 .plc-row {
   min-height: 32px;
+  transition: background-color 120ms ease;
   background: var(--plc-surface);
   border-color: var(--plc-divider);
   color: var(--plc-on-surface);
 }
 
-.plc-row:hover {
-  background: var(--plc-surface-hover);
+@media (hover: hover) {
+  .plc-row:hover {
+    background: var(--plc-surface-hover);
+  }
+}
+
+.plc-row:active {
+  background: var(--plc-surface-pressed);
+}
+
+/* Rows sit in scrollers that clip an outside ring, so their ring is inside. */
+.plc-row:focus-visible,
+.plc-row :focus-visible {
+  outline-offset: -2px;
 }
 
 /* The row for whatever the pointer is over in the treemap. */

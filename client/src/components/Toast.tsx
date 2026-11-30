@@ -40,7 +40,7 @@ export default function Toast(props: ToastProps) {
         </span>
         <button
           type="button"
-          class="-my-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded text-[var(--plc-on-subtle)] hover:bg-[var(--plc-surface-muted)] hover:text-[var(--plc-on-surface)]"
+          class="-my-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded text-[var(--plc-on-subtle)] transition-colors duration-150 hover:bg-[var(--plc-surface-muted)] hover:text-[var(--plc-on-surface)] active:scale-[0.94] active:bg-[var(--plc-surface-pressed)]"
           aria-label="Dismiss"
           onClick={hide}
         >

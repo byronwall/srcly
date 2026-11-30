@@ -1187,7 +1187,7 @@ const CSS = `
 .cap-anchor.rail-file-bad { color: var(--plc-error); }
 .cap-anchors { display: flex; flex-wrap: wrap; gap: 0 10px; padding: 0 0 2px 0; font-family: var(--plc-font-mono, ui-monospace, monospace); font-size: 11px; }
 .cap-anchor { color: var(--plc-on-muted); }
-.cap-source { align-self: flex-start; font-family: var(--plc-font-mono, ui-monospace, monospace); font-size: 11px; color: var(--plc-on-subtle); }
+.cap-source { align-self: flex-start; font-family: var(--plc-font-mono, ui-monospace, monospace); font-size: 11px; color: var(--plc-on-subtle); transition: color 120ms ease; }
 @media (hover: hover) { .cap-source:hover, .cap-link-quiet:hover, .cap-link:hover { color: var(--plc-accent-hover); } }
 .cap-link { color: var(--plc-accent); }
 .cap-errors { border-radius: 4px; background: color-mix(in oklab, var(--plc-error) 8%, var(--plc-surface)); padding: 6px 10px; font-size: 12px; }
@@ -1205,6 +1205,10 @@ const CSS = `
 .cap-weak:disabled { opacity: 0.45; cursor: not-allowed; }
 .cap-weak[aria-pressed="true"] { background: var(--plc-surface-selected); color: var(--plc-on-surface); }
 @media (hover: hover) { .cap-weak:hover { background: var(--plc-surface-hover); } }
+/* Pressed: one step past hover, and it snaps in. Compact buttons also shrink a little. */
+.cap-area-title:active, .cap-source:active { color: var(--plc-accent-pressed); }
+.cap-area-mag:active, .cap-weak:active, .cap-seg button[aria-checked="false"]:active { background: var(--plc-surface-pressed); }
+.cap-area-mag:active, .cap-weak:active { transform: scale(0.94); }
 .cap-card-promise { margin: 6px 0 10px; font-size: 13px; line-height: 1.5; }
 .cap-change-line { margin: 0; font-size: 12.5px; line-height: 1.45; }
 .cap-card-lens { margin: 6px 0 2px; padding: 6px 8px; border-radius: 6px; background: color-mix(in oklab, var(--plc-chart-6) 7%, var(--plc-surface)); }
