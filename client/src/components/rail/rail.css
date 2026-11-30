@@ -3,8 +3,8 @@
 @media (hover: hover) { .rail-row:hover { background: var(--plc-surface-hover); } }
 .rail { display: flex; flex-direction: column; gap: 12px; width: 360px; flex: none; overflow-y: auto; padding: 14px 16px 24px; border-left: 1px solid var(--plc-border); background: var(--plc-surface); }
 .rail-over { position: absolute; right: 0; top: 0; bottom: 0; z-index: 20; width: min(360px, 92%); box-shadow: var(--plc-menu-shadow); }
-.rail-close { position: absolute; right: 8px; top: 8px; display: grid; place-items: center; width: 24px; height: 24px; border-radius: 4px; color: var(--plc-on-muted); }
-.rail-close:hover { background: var(--plc-surface-hover); }
+.rail-close { position: absolute; right: 8px; top: 8px; display: grid; place-items: center; width: 24px; height: 24px; border-radius: 4px; color: var(--plc-on-muted); transition: background-color 120ms ease; }
+@media (hover: hover) { .rail-close:hover { background: var(--plc-surface-hover); } }
 .rail-lede { margin: 0; font-size: 13px; line-height: 1.5; }
 .rail-h { margin: 0 0 4px; font-size: 10.5px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: var(--plc-on-muted); }
 .rail-row { display: flex; width: 100%; align-items: center; justify-content: space-between; gap: 10px; padding: 5px 6px; margin: 0 -6px; width: calc(100% + 12px); border-radius: 4px; text-align: left; transition: background-color 120ms ease; }
@@ -54,6 +54,10 @@
   .rail-more:hover, .rail-suite-count:hover { color: var(--plc-accent); }
 }
 .rail-file-path:active .rail-file-name, .rail-test-title:active { color: var(--plc-accent-hover); }
+/* Pressed: one step past hover, and it snaps in. Compact buttons also shrink a little. */
+.rail-row:active, .rail-close:active, .rail-suite-toggle:active, .rail-action:active { background: var(--plc-surface-pressed); }
+.rail-close:active, .rail-action:active { transform: scale(0.94); }
+.rail-suite-count:active, .rail-more:active, .rail-link:active { color: var(--plc-accent-pressed); }
 /* Tailwind 4 gives buttons the arrow cursor; everything that does something in a rail shows the hand. */
 .rail button:not(:disabled), .rail-card button:not(:disabled) { cursor: pointer; }
 .rail-row:focus-visible { outline: 2px solid var(--plc-border-focus); outline-offset: -2px; }

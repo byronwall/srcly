@@ -19,7 +19,7 @@ export function IconButton(props: IconButtonProps) {
       title={props.title ?? local.label}
       {...rest}
       class={cx(
-        "inline-flex items-center justify-center rounded-md text-[var(--plc-on-muted)] transition-colors hover:bg-[var(--plc-surface-hover)] hover:text-[var(--plc-on-surface)] focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--plc-border-focus)] focus-visible:ring-offset-1 disabled:cursor-not-allowed disabled:opacity-50",
+        "inline-flex items-center justify-center rounded-md text-[var(--plc-on-muted)] transition-colors hover:bg-[var(--plc-surface-hover)] hover:text-[var(--plc-on-surface)] active:scale-[0.94] active:bg-[var(--plc-surface-pressed)] focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--plc-border-focus)] focus-visible:ring-offset-1 disabled:cursor-not-allowed disabled:opacity-50",
         sizeClass(),
         local.class
       )}

@@ -53,7 +53,7 @@ export function TreeNode(props: {
 
   return (
     <div
-      class={`plc-row plc-body-sm flex h-6 shrink-0 items-center cursor-pointer border-b select-none focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--plc-border-focus)] ${
+      class={`group/row plc-row plc-body-sm flex h-6 shrink-0 items-center cursor-pointer border-b select-none focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--plc-border-focus)] ${
         isHidden() ? "opacity-50" : ""
       }`}
       style={{ "min-height": "0", "padding-left": `${props.depth * 12}px` }}
@@ -75,12 +75,18 @@ export function TreeNode(props: {
       }}
       onKeyDown={(e) => {
         if ((e.target as HTMLElement).closest("button")) return;
+        // H hides or shows the row in the treemap, like Alt-click and the eye button.
+        if (e.key === "h" && !e.metaKey && !e.ctrlKey && !e.altKey) {
+          e.preventDefault();
+          toggleExcludedPath(props.node.path);
+          return;
+        }
         ctx.onTreeKeyDown(props.index, e);
       }}
     >
       <button
         type="button"
-        class="flex h-full w-6 shrink-0 items-center justify-center text-[var(--plc-on-subtle)] hover:text-[var(--plc-on-surface)] disabled:cursor-default"
+        class="flex h-full w-6 shrink-0 items-center justify-center text-[var(--plc-on-subtle)] transition-colors duration-150 hover:text-[var(--plc-on-surface)] active:bg-[var(--plc-surface-pressed)] disabled:cursor-default"
         aria-label={`${props.expanded ? "Collapse" : "Expand"} ${props.node.name}`}
         aria-expanded={hasChildren ? props.expanded : undefined}
         disabled={!hasChildren}
@@ -110,8 +116,9 @@ export function TreeNode(props: {
         </Show>
         <button
           type="button"
-          class="ml-auto mr-1 hidden h-5 w-5 shrink-0 items-center justify-center rounded text-[var(--plc-on-subtle)] hover:bg-[var(--plc-surface-muted)] hover:text-[var(--plc-on-surface)] focus-visible:flex group-hover:flex"
-          title={isHidden() ? "Show in treemap" : "Hide from treemap"}
+          class="ml-auto mr-1 hidden h-5 w-5 shrink-0 items-center justify-center rounded text-[var(--plc-on-subtle)] hover:bg-[var(--plc-surface-muted)] hover:text-[var(--plc-on-surface)] active:bg-[var(--plc-surface-pressed)] group-hover:flex group-focus-visible/row:flex [@media(hover:none)]:flex"
+          tabindex={-1}
+          title={isHidden() ? "Show in treemap (H)" : "Hide from treemap (H)"}
           aria-label={isHidden() ? `Show ${props.node.name} in treemap` : `Hide ${props.node.name} from treemap`}
           onClick={handleToggleHidden}
         >
@@ -157,7 +164,7 @@ export function TreeNode(props: {
                   <button
                     type="button"
                     tabindex={-1}
-                    class="relative underline decoration-dotted decoration-[var(--plc-on-subtle)] underline-offset-2 hover:text-[var(--plc-accent)] hover:decoration-[var(--plc-accent)]"
+                    class="relative underline decoration-dotted transition-colors duration-150 decoration-[var(--plc-on-subtle)] underline-offset-2 hover:text-[var(--plc-accent)] hover:decoration-[var(--plc-accent)] active:text-[var(--plc-accent-pressed)]"
                     aria-label={`Open ${w().name}, the most complex function in ${props.node.name}`}
                     onClick={(e) => {
                       e.stopPropagation();
