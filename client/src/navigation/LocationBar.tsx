@@ -1,7 +1,7 @@
 import { createMemo, For, Show, type ComponentProps } from "solid-js";
 import { ChevronRight, CornerLeftUp, FolderGit2, House } from "lucide-solid";
 import FolderMenu from "./FolderMenu";
-import { baseName, crumbsFor, parentAt } from "./location";
+import { baseName, crumbsFor, hasInspector, parentAt } from "./location";
 import { go, location } from "./store";
 import { capTrail } from "../viz/capabilities/trail";
 
@@ -19,8 +19,8 @@ export default function LocationBar(props: {
   menu: Omit<ComponentProps<typeof FolderMenu>, "path">;
 }) {
   const caps = () => (location().view === "capabilities" ? capTrail() : null);
-  // The treemap names the selection, like Capabilities: the path runs down to it, not only to the zoom.
-  const here = () => (location().view === "treemap" && location().sel !== undefined ? location().sel! : location().at);
+  // The treemap and the 2x2 name the selection, like Capabilities: the path runs down to it, not only to the zoom.
+  const here = () => (hasInspector(location().view) && location().sel !== undefined ? location().sel! : location().at);
   const crumbs = createMemo(() => {
     const t = caps();
     const top = crumbsFor(here(), baseName(props.rootPath))[0];
@@ -38,7 +38,7 @@ export default function LocationBar(props: {
   /** Zoomed or drilled in below the top level. */
   const below = () => (caps() ? path().length > 0 : location().at !== "");
   /**
-   * One level up: on Capabilities the crumb before the last; elsewhere the zoom's parent (a treemap
+   * One level up: on Capabilities the crumb before the last; elsewhere the zoom's parent (a
    * selection is not a level). Null at the top.
    */
   const up = (): { label: string; at: string | null } | null => {

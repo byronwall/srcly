@@ -29,8 +29,9 @@ const TICK_GAP = 26;
 /**
  * The 2x2 plot: tinted quadrant fields with their names and counts, points
  * colored by quadrant, and two dashed cut-off lines you can drag. Hovering
- * a point shows its card and lights it in the explorer; clicking opens it;
- * clicking empty space picks that quadrant.
+ * a point shows its card and lights it in the explorer; clicking selects it
+ * (ringed), a double-click, ⌘/Ctrl-click or Enter acts on it; clicking empty
+ * space picks that quadrant.
  */
 export default function ScatterPlot(props: {
   preset: QuadrantPreset;
@@ -40,7 +41,10 @@ export default function ScatterPlot(props: {
   onCutChange: (next: Cut) => void;
   selected: QuadrantId;
   onSelect: (id: QuadrantId) => void;
-  onOpen: (point: Point) => void;
+  /** Scan path of the selected node; its point, when plotted, is ringed. */
+  picked: string | null;
+  onPick: (point: Point) => void;
+  onAct: (point: Point) => void;
   /** Shown over empty axes when the preset's data source is missing. */
   unavailable: string;
   /** Shown top-left while a data source loads. */
@@ -111,6 +115,7 @@ export default function ScatterPlot(props: {
     d3.quadtree<Point>().x((p) => px(p.x)).y((p) => py(p.y)).addAll(inner().width > 0 ? props.points : [])
   );
   const [hover, setHover] = createSignal<Point | null>(null);
+  const pickedPoint = createMemo(() => props.points.find((p) => p.node.path === props.picked) ?? null);
   const linkedPoints = createMemo(() => {
     const target = linkedPathFor("treemap");
     if (!target) return [];
@@ -145,6 +150,9 @@ export default function ScatterPlot(props: {
     swallowClick = true;
   };
 
+  /** The point under the pointer. A click tests it too: a tap has no hover before it. */
+  const pointAt = (at: { x: number; y: number }) => quadtree().find(at.x, at.y, 10) ?? null;
+
   const onPointerMove = (e: PointerEvent) => {
     if (!svgRef) return;
     const at = local(e);
@@ -155,7 +163,7 @@ export default function ScatterPlot(props: {
       props.onCutChange({ ...props.cut, [drag.axis]: value });
       return;
     }
-    const found = quadtree().find(at.x, at.y, 10) ?? null;
+    const found = pointAt(at);
     setHover(found);
     setHoverFrom("treemap", found?.node.path ?? null);
   };
@@ -165,12 +173,27 @@ export default function ScatterPlot(props: {
       swallowClick = false;
       return;
     }
-    const found = hover();
-    if (found) return props.onOpen(found);
     const at = local(e);
+    const found = pointAt(at);
+    if (found) {
+      svgRef?.focus({ preventScroll: true });
+      return e.metaKey || e.ctrlKey ? props.onAct(found) : props.onPick(found);
+    }
     if (at.x < 0 || at.y < 0 || at.x > inner().width || at.y > inner().height) return;
     const { x, y } = cutPx();
     props.onSelect(at.x >= x ? (at.y <= y ? "high_both" : "high_x") : at.y <= y ? "high_y" : "low_both");
+  };
+
+  // The first click of a double-click selected the point; the second one acts on it.
+  const onDblClick = (e: MouseEvent) => {
+    const found = pointAt(local(e));
+    if (found && !e.metaKey && !e.ctrlKey) props.onAct(found);
+  };
+  const onKeyDown = (e: KeyboardEvent) => {
+    const picked = pickedPoint();
+    if (e.key !== "Enter" || !picked) return;
+    e.preventDefault();
+    props.onAct(picked);
   };
 
   const axisTitle = (axis: QuadrantAxis) => ` · ${axis.unit}${axis.scale === "log" ? ", log" : ""} →`;
@@ -182,14 +205,17 @@ export default function ScatterPlot(props: {
           ref={svgRef}
           width={size().width}
           height={size().height}
-          class="block select-none"
-          role="img"
+          class="block select-none outline-none focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[var(--plc-border-focus)]"
+          role="group"
+          tabIndex={0}
           aria-label={`${props.preset.label}: ${props.preset.x.label} by ${props.preset.y.label}`}
           onPointerMove={onPointerMove}
           onPointerUp={endDrag}
           onPointerCancel={endDrag}
           onPointerLeave={() => !drag && clearHover()}
           onClick={onClick}
+          onDblClick={onDblClick}
+          onKeyDown={onKeyDown}
           style={{ cursor: hover() ? "pointer" : "default" }}
         >
           <g transform={`translate(${MARGIN.left},${MARGIN.top})`}>
@@ -275,6 +301,7 @@ export default function ScatterPlot(props: {
                     fill-opacity={quadrantOf(p) === props.selected ? 0.75 : 0.3}
                     stroke="var(--plc-surface)"
                     stroke-width={0.75}
+                    data-point={p.node.path}
                   />
                 )}
               </For>
@@ -284,6 +311,15 @@ export default function ScatterPlot(props: {
             </For>
             <Show when={hover()}>
               {(h) => <circle cx={px(h().x)} cy={py(h().y)} r={POINT_R + 3} fill="none" stroke="var(--plc-on-surface)" stroke-width={1.5} />}
+            </Show>
+            {/* The selection: drawn over its neighbours at full strength, with a ring that stays. */}
+            <Show when={pickedPoint()}>
+              {(s) => (
+                <g class="pointer-events-none" data-point-selected={s().node.path}>
+                  <circle cx={px(s().x)} cy={py(s().y)} r={POINT_R + 5} fill="var(--plc-surface)" fill-opacity={0.55} stroke="var(--plc-on-surface)" stroke-width={2.5} />
+                  <circle cx={px(s().x)} cy={py(s().y)} r={POINT_R + 1} fill={QUADRANT_COLORS[quadrantOf(s())]} />
+                </g>
+              )}
             </Show>
 
             {/* Cut-offs: dashed lines, a wide grab area, and a value tag on the axis */}

@@ -71,7 +71,7 @@ export interface Location {
    */
   changes?: string;
   /**
-   * Treemap only: the selected node (an `at` inside the zoomed one), shown in the inspector.
+   * Treemap and 2x2 only (`hasInspector`): the selected node (an `at` inside the zoomed one), shown in the inspector.
    * A click selects and the map stays put; absent, the inspector shows the zoomed node.
    */
   sel?: string;
@@ -175,6 +175,9 @@ const LEGACY_FOCUS_PARAM = "depFocus";
 
 const EXTERNAL_PREFIX = "ext:";
 
+/** The views where a click selects and the right inspector shows the selection (`sel`). */
+export const hasInspector = (view: View) => view === "treemap" || view === "scatter";
+
 export function parseLocation(search: string): Location {
   const params = new URLSearchParams(search);
   const legacy = params.get(LEGACY_FOCUS_PARAM);
@@ -202,7 +205,7 @@ export function parseLocation(search: string): Location {
   const field = flow !== null ? params.get(FIELD_PARAM) : null;
   const dest = field !== null ? params.get(DEST_PARAM) : null;
   const lens = flow !== null && params.get(LENS_PARAM) === "components" ? "components" : null;
-  const sel = view === "treemap" ? params.get(SEL_PARAM) : null;
+  const sel = hasInspector(view) ? params.get(SEL_PARAM) : null;
   const code = params.get(CODE_PARAM);
   const changes = new URLSearchParams();
   if (view === "changes") for (const key of CHANGES_PARAMS) if (params.get(key)) changes.set(key, params.get(key)!);
@@ -260,7 +263,7 @@ export function toSearch(loc: Location, currentSearch = ""): string {
   if (loc.at) params.set(AT_PARAM, loc.at);
   if (loc.view !== "treemap" || loc.pinned) params.set(VIEW_PARAM, loc.view);
   if (loc.open?.length) params.set(OPEN_PARAM, loc.open.join(","));
-  if (loc.view === "treemap" && loc.sel !== undefined) params.set(SEL_PARAM, loc.sel);
+  if (hasInspector(loc.view) && loc.sel !== undefined) params.set(SEL_PARAM, loc.sel);
   if (loc.code) params.set(CODE_PARAM, loc.code);
   if (loc.view === "graph" && loc.anchor) {
     params.set(ANCHOR_PARAM, loc.anchor);

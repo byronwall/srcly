@@ -21,7 +21,7 @@ import type { TreemapTile } from "../viz/treemap/utils/hitTest";
 import TreemapHeader from "../viz/treemap/components/TreemapHeader";
 import TreemapTooltip from "../viz/treemap/components/TreemapTooltip";
 import { useTreemapTooltip } from "../viz/treemap/hooks/useTreemapTooltip";
-import { atFromTreePath, baseName, folderOf, parentAt, treePathFromAt } from "../navigation/location";
+import { atFromTreePath, baseName, folderOf, hasInspector, parentAt, treePathFromAt } from "../navigation/location";
 import { resolveTreeAt } from "../navigation/resolveTree";
 import TreemapInspector from "../viz/treemap/components/TreemapInspector";
 import { RailPanel } from "./rail/Rail";
@@ -45,7 +45,7 @@ interface TreemapProps {
   /** Open a file or scope (by location) in the code viewer. */
   onOpenAt: (at: string, line?: number) => void;
   onZoom?: (node: any) => void;
-  /** A click on a tile or an inspector row: select it (the inspector shows it; the map stays). */
+  /** A click on a tile, a 2x2 point or an inspector row: select it (the inspector shows it; the map stays). */
   onSelectNode: (node: any) => void;
   /** A double-click, ⌘/Ctrl-click or Enter: zoom into it, or open the code of one with nothing inside. */
   onActNode: (node: any) => void;
@@ -65,6 +65,11 @@ interface TreemapProps {
 
 /** Below this width the inspector leaves the layout and opens over the map, like the Capabilities rail. */
 const NARROW_PX = 980;
+/**
+ * The 2x2 keeps it in the layout further down: it makes room by moving its member list under the
+ * plot, and an overlay would cover that list (or the high-x points) on the click that selects.
+ */
+const SCATTER_NARROW_PX = 720;
 
 export default function Treemap(props: TreemapProps) {
   let containerRef: HTMLDivElement | undefined;
@@ -219,12 +224,14 @@ export default function Treemap(props: TreemapProps) {
     const sel = location().sel;
     return sel === undefined ? null : treePathFromAt(sel, props.rootPath);
   };
-  const narrow = () => rowWidth() < NARROW_PX;
-  const inspectorOpen = () => !covered() && (!narrow() || location().sel !== undefined);
+  const narrow = () => rowWidth() < (showScatter() ? SCATTER_NARROW_PX : NARROW_PX);
+  /** The view on screen is the treemap or the 2x2: it selects into the inspector. */
+  const inspects = () => showScatter() || !covered();
+  const inspectorOpen = () => inspects() && (!narrow() || location().sel !== undefined);
 
   onMount(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key !== "Escape" || covered() || location().view !== "treemap") return;
+      if (e.key !== "Escape" || !inspects() || !hasInspector(location().view)) return;
       // A dialog over the view (the code view) takes its own Escape; typing in a field keeps it too.
       if (e.defaultPrevented || document.querySelector('[aria-modal="true"]')) return;
       if (e.target instanceof HTMLElement && e.target.closest("input, textarea, select, [contenteditable]")) return;
@@ -327,6 +334,9 @@ export default function Treemap(props: TreemapProps) {
               data={processedData()}
               scanRoot={props.data}
               rootPath={props.rootPath}
+              selectedPath={selectedPath()}
+              onSelectNode={props.onSelectNode}
+              onActNode={props.onActNode}
               onFileSelect={(path, start, end, node) => props.onFileSelect?.(path, start, end, node)}
               onZoom={(node) => props.onZoom?.(node)}
             />

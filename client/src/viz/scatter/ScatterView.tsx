@@ -1,8 +1,7 @@
 import { For, Show, createEffect, createMemo, createResource, createSignal, onCleanup, onMount } from "solid-js";
 import { Braces, Component, File, RotateCcw } from "lucide-solid";
 import { metricDef, quadrantPresets } from "../../utils/metricsStore";
-import { extractFilePath } from "../../utils/dataProcessing";
-import { witnessOf, type CellWitness } from "../../utils/explorerColumns";
+import type { CellWitness } from "../../utils/explorerColumns";
 import { HotSpotRowContext } from "../../components/HotSpotItem";
 import { findNodeByPath, type Node } from "../../components/Explorer";
 import { Button } from "../../components/ui/Button";
@@ -47,14 +46,21 @@ async function fetchFanIn(root: string): Promise<Map<string, number>> {
  * The 2x2 view beside the treemap: a preset's two metrics, absolute
  * cut-offs you can drag, and four named quadrants. Points come from the
  * treemap's current scope and filters. Hover links to the explorer like a
- * treemap tile; a click opens the point's source (a file opens on the
- * function or component behind its max).
+ * treemap tile, and the click model is the treemap's: a click selects into the
+ * shared inspector, a double-click, ⌘/Ctrl-click or Enter acts.
  */
 export default function ScatterView(props: {
   data: Node | null;
   /** The whole scan's root: carries Git `activity` and `findings` status. */
   scanRoot: Node | null;
   rootPath: string;
+  /** Scan path of the selected node (`sel`), ringed on the plot and marked in the list. */
+  selectedPath: string | null;
+  /** A click on a point or a member row. */
+  onSelectNode: (node: any) => void;
+  /** A double-click, ⌘/Ctrl-click or Enter: the treemap's act. */
+  onActNode: (node: any) => void;
+  /** Open the function behind a row's value (its "in name" link). */
   onFileSelect: (path: string, startLine?: number, endLine?: number, node?: any) => void;
   onZoom: (node: any) => void;
 }) {
@@ -111,7 +117,7 @@ export default function ScatterView(props: {
     onCleanup(() => observer.disconnect());
   });
 
-  // --- Opening sources --------------------------------------------------------------
+  // --- Witnesses --------------------------------------------------------------------
   /** The witnessed axis metric (complexity, component LOC…) whose function a file opens on. */
   const witnessMetric = () => {
     const p = preset();
@@ -122,14 +128,6 @@ export default function ScatterView(props: {
     const node = props.data ? findNodeByPath(props.data, w.path) : null;
     props.onFileSelect(w.path.split("::")[0], w.start_line > 0 ? w.start_line : undefined, w.end_line > 0 ? w.end_line : undefined, node ?? undefined);
   };
-  const openPoint = ({ node }: Point) => {
-    const w = node.type === "file" ? witnessOf(node, witnessMetric()) : null;
-    if (w) return openWitness(w);
-    const file = extractFilePath(node.path, node.type);
-    if (!file) return;
-    const line = (n?: number) => (n && n > 0 ? n : undefined);
-    props.onFileSelect(file, line(node.start_line), line(node.end_line), node);
-  };
 
   const noun = () => (cohort() === "file" ? "files" : cohort() === "component" ? "components" : "functions");
 
@@ -139,6 +137,9 @@ export default function ScatterView(props: {
         onSelect: props.onFileSelect,
         onOpenWitness: openWitness,
         onZoom: props.onZoom,
+        onSelectNode: props.onSelectNode,
+        onAct: props.onActNode,
+        selectedPath: () => props.selectedPath,
         get rootData() {
           return props.data;
         },
@@ -198,7 +199,9 @@ export default function ScatterView(props: {
                 onCutChange={(next) => setMoved((all) => ({ ...all, [p().id]: next }))}
                 selected={selected()}
                 onSelect={setSelected}
-                onOpen={openPoint}
+                picked={props.selectedPath}
+                onPick={(point) => props.onSelectNode(point.node)}
+                onAct={(point) => props.onActNode(point.node)}
                 unavailable={unavailable()}
                 loading={needsFanIn() && fanIn.loading ? "Reading the import graph…" : undefined}
                 rootPath={props.rootPath}
