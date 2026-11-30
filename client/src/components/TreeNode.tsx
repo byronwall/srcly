@@ -1,6 +1,5 @@
 import { useContext, For, Show } from "solid-js";
 import { Braces, ChevronRight, Eye, EyeOff, File, Folder, FolderOpen } from "lucide-solid";
-import { extractFilePath } from "../utils/dataProcessing";
 import { type Node, ExplorerContext } from "./Explorer";
 import { useMetricsStore } from "../utils/metricsStore";
 import { metricCellColor, metricCellIsFaint, metricCellTitle, witnessOf } from "../utils/explorerColumns";
@@ -35,22 +34,9 @@ export function TreeNode(props: {
       toggleExcludedPath(props.node.path);
       return;
     }
-
-    if (props.node.type === "folder") {
-      ctx.onZoom(props.node);
-      return;
-    }
-
-    const filePath = extractFilePath(props.node.path, props.node.type);
-    if (!filePath) return;
-
-    const startLine = props.node.start_line && props.node.start_line > 0
-      ? props.node.start_line
-      : undefined;
-    const endLine = props.node.end_line && props.node.end_line > 0
-      ? props.node.end_line
-      : undefined;
-    ctx.onSelect(filePath, startLine, endLine, props.node);
+    // Like the treemap: a click selects, ⌘/Ctrl-click acts like a double-click.
+    if (e.metaKey || e.ctrlKey) ctx.onActNode(props.node);
+    else ctx.onSelectNode(props.node);
   };
 
   const NodeIcon = () => {
@@ -74,7 +60,8 @@ export function TreeNode(props: {
       role="treeitem"
       aria-level={props.depth + 1}
       aria-expanded={hasChildren ? props.expanded : undefined}
-      aria-selected={ctx.focusedPath() === props.node.path}
+      aria-selected={ctx.selectedPath() === props.node.path}
+      data-explorer-path={props.node.path}
       tabindex={ctx.tabbablePath() === props.node.path ? 0 : -1}
       data-explorer-index={props.index}
       data-linked={ctx.linkedRowPath() === props.node.path ? "" : undefined}
@@ -82,6 +69,10 @@ export function TreeNode(props: {
       onPointerLeave={() => setHoverFrom("explorer", null)}
       onFocus={() => ctx.setFocusedPath(props.node.path)}
       onClick={handleClick}
+      onDblClick={(e) => {
+        if (e.altKey || e.metaKey || e.ctrlKey || (e.target as HTMLElement).closest("button")) return;
+        ctx.onActNode(props.node);
+      }}
       onKeyDown={(e) => {
         if ((e.target as HTMLElement).closest("button")) return;
         ctx.onTreeKeyDown(props.index, e);

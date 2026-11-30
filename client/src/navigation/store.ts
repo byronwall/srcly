@@ -85,16 +85,24 @@ export function returnBack() {
   if (canReturn()) window.history.back();
 }
 
+/** The location after `patch`. A new place (repo, view or zoom) drops the treemap selection unless the patch sets one. */
+function patched(patch: Partial<Location>): Location {
+  const next = { ...location(), ...patch };
+  if (!("sel" in patch) && ("at" in patch || "view" in patch || "repo" in patch)) delete next.sel;
+  if (next.sel === undefined) delete next.sel;
+  return next;
+}
+
 /** Move to a new place, adding a Back step. A no-op when nothing changes. */
 export function go(patch: Partial<Location>) {
-  const next = { ...location(), ...patch };
+  const next = patched(patch);
   if (sameLocation(next, location())) return;
   write(next, "push");
 }
 
 /** Correct the current place in place (redirects, fallbacks). No Back step. */
 export function replace(patch: Partial<Location>) {
-  write({ ...location(), ...patch }, "replace");
+  write(patched(patch), "replace");
 }
 
 if (hasWindow) {

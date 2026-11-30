@@ -14,6 +14,8 @@ export type FileItem = {
   line?: number;
   /** A short note beside the size, such as the lines a diff changed. */
   badge?: string;
+  /** A neutral value beside the size, such as the map's color metric. */
+  note?: string;
   /** Rows under the file: its `only:` names or its tests. */
   below?: JSX.Element;
 };
@@ -82,9 +84,9 @@ export default function FileList(props: {
   const groups = createMemo(() => groupFiles(props.files, base()));
   const showLoc = () => props.files.some((f) => f.loc !== undefined);
   return (
-    <div class="cap-files" data-cap-files>
+    <div class="rail-files" data-file-list>
       <Show when={base() && !props.hideBase}>
-        <div class="cap-files-base" data-cap-files-base>
+        <div class="rail-files-base" data-file-list-base>
           {base()}/
         </div>
       </Show>
@@ -97,41 +99,44 @@ export default function FileList(props: {
             return Math.max(props.limit, at + 1);
           };
           return (
-            <div class="cap-fgroup" data-cap-dir={g.dir}>
+            <div class="rail-fgroup" data-file-dir={g.dir}>
               <Show when={g.dir}>
-                <div class="cap-fgroup-head">
-                  <span class="cap-fgroup-dir">{g.dir}/</span>
+                <div class="rail-fgroup-head">
+                  <span class="rail-fgroup-dir">{g.dir}/</span>
                   <Show when={showLoc() && groups().length > 1}>
-                    <span class="cap-loc">{fmt(g.loc)}</span>
+                    <span class="rail-loc">{fmt(g.loc)}</span>
                   </Show>
                 </div>
               </Show>
-              <ul class="cap-fgroup-files" classList={{ "cap-fgroup-nested": !!g.dir }}>
+              <ul class="rail-fgroup-files" classList={{ "rail-fgroup-nested": !!g.dir }}>
                 <For each={g.files.slice(0, cut())}>
                   {(f) => (
                     <li
-                      class="cap-file"
-                      classList={{ "cap-file-bad": !!f.bad, "cap-file-current": props.current === f.path }}
+                      class="rail-file"
+                      classList={{ "rail-file-bad": !!f.bad, "rail-file-current": props.current === f.path }}
                       ref={(el) => {
                         // Bring a file picked on the map into view in the rail.
                         createEffect(() => props.current === f.path && el.scrollIntoView({ block: "nearest", behavior: "smooth" }));
                       }}
                     >
-                      <div class="cap-file-row">
-                        <button type="button" class="cap-file-path" onClick={() => props.onOpen(f.path, f.line)} data-cap-file={f.path}>
-                          <span class="cap-file-name">
+                      <div class="rail-file-row">
+                        <button type="button" class="rail-file-path" onClick={() => props.onOpen(f.path, f.line)} data-file={f.path}>
+                          <span class="rail-file-name">
                             <Name name={nameOf(f.path)} />
                           </span>
                           <Show when={f.start}>
-                            <span class="cap-file-start">start</span>
+                            <span class="rail-file-start">start</span>
                           </Show>
                         </button>
                         <span class="flex shrink-0 items-baseline gap-2">
+                          <Show when={f.note}>
+                            <span class="rail-file-note">{f.note}</span>
+                          </Show>
                           <Show when={f.badge}>
-                            <span class="cap-file-badge" data-cap-file-badge>{f.badge}</span>
+                            <span class="rail-file-badge" data-file-badge>{f.badge}</span>
                           </Show>
                           <Show when={f.loc !== undefined}>
-                            <span class="cap-loc">{fmt(f.loc!)}</span>
+                            <span class="rail-loc">{fmt(f.loc!)}</span>
                           </Show>
                         </span>
                       </div>
@@ -141,7 +146,7 @@ export default function FileList(props: {
                 </For>
                 <Show when={cut() < g.files.length}>
                   <li>
-                    <button type="button" class="cap-more" onClick={() => setOpen(true)}>
+                    <button type="button" class="rail-more" onClick={() => setOpen(true)}>
                       <ChevronRight size={11} aria-hidden="true" />
                       {g.files.length - cut()} more
                     </button>
@@ -182,7 +187,7 @@ export function TestOutline(props: { rows: OutlineRow[]; onOpen: (line: number) 
   });
   const caseCount = (cases: OutlineRow[]) => `${cases.length} ${cases.length === 1 ? "test" : "tests"}`;
   return (
-    <ul class="cap-outline" data-cap-outline>
+    <ul class="rail-outline" data-outline>
       <For each={items()}>
         {(i) =>
           "cases" in i ? (
@@ -202,19 +207,19 @@ function SuiteRow(props: { suite: { row: OutlineRow; cases: OutlineRow[] }; coun
   const [open, setOpen] = createSignal(false);
   return (
     <li>
-      <div class="cap-suite">
-        <button type="button" class="cap-suite-toggle" aria-expanded={open()} aria-label={open() ? "Hide the tests" : "Show the tests"} onClick={() => setOpen(!open())}>
+      <div class="rail-suite">
+        <button type="button" class="rail-suite-toggle" aria-expanded={open()} aria-label={open() ? "Hide the tests" : "Show the tests"} onClick={() => setOpen(!open())}>
           <ChevronRight size={11} aria-hidden="true" />
         </button>
-        <button type="button" class="cap-test-title cap-suite-title" onClick={() => props.onOpen(props.suite.row.line)}>
+        <button type="button" class="rail-test-title rail-suite-title" onClick={() => props.onOpen(props.suite.row.line)}>
           {props.suite.row.title ?? <i>a dynamic name</i>}
         </button>
-        <button type="button" class="cap-suite-count" onClick={() => setOpen(!open())}>
+        <button type="button" class="rail-suite-count" onClick={() => setOpen(!open())}>
           {props.count}
         </button>
       </div>
       <Show when={open()}>
-        <ul class="cap-outline cap-outline-cases">
+        <ul class="rail-outline rail-outline-cases">
           <For each={props.suite.cases}>
             {(c) => (
               <li>
@@ -230,7 +235,7 @@ function SuiteRow(props: { suite: { row: OutlineRow; cases: OutlineRow[] }; coun
 
 function CaseTitle(props: { row: OutlineRow; onOpen: (line: number) => void }) {
   return (
-    <button type="button" class="cap-test-title" classList={{ "cap-test-dynamic": props.row.title === null }} onClick={() => props.onOpen(props.row.line)}>
+    <button type="button" class="rail-test-title" classList={{ "rail-test-dynamic": props.row.title === null }} onClick={() => props.onOpen(props.row.line)}>
       {props.row.title ?? "a test with a dynamic name"}
     </button>
   );

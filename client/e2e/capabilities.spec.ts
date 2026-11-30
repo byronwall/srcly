@@ -86,7 +86,7 @@ test("a repo with a map opens on its capabilities; one without keeps the treemap
   await page.locator('[data-capability="note-export"]').click();
   const detail = page.locator('[data-cap-detail="note-export"]');
   await expect(detail).toContainText("Download a note as Markdown.");
-  await expect(detail.locator('[data-cap-file="src/export.ts"]')).toBeVisible();
+  await expect(detail.locator('[data-file="src/export.ts"]')).toBeVisible();
   await expect(page).toHaveURL(/cap=note-export/);
   await page.screenshot({ path: path.join(SHOTS, "capabilities.png") });
 
@@ -153,7 +153,7 @@ test("one breadcrumb follows the selection, and Escape over the code preview kee
   // One click on a file tile selects its capability and marks the file; only a double-click opens it.
   await page.locator('[data-cap-file-tile="src/editor.ts"]').click();
   await expect(page.locator('[aria-modal="true"]')).toHaveCount(0);
-  await expect(page.locator('[data-cap-detail="note-editor"] .cap-file-current [data-cap-file="src/editor.ts"]')).toBeVisible();
+  await expect(page.locator('[data-cap-detail="note-editor"] .rail-file-current [data-file="src/editor.ts"]')).toBeVisible();
   await page.locator('[data-cap-file-tile="src/editor.ts"]').dblclick();
   await expect(page.locator('[aria-modal="true"]')).toBeVisible();
   await page.keyboard.press("Escape");
@@ -164,7 +164,7 @@ test("one breadcrumb follows the selection, and Escape over the code preview kee
   await expect(page.locator('[data-cap-ring="task-tick"]')).toBeVisible();
   await expect(crumbs).toHaveText(["All areas", "Tasks", "Tick a task"]);
   // Its test file says what it tests: the suite, its count, then the cases on a click.
-  const outline = page.locator('[data-cap-detail="task-tick"] [data-cap-outline]');
+  const outline = page.locator('[data-cap-detail="task-tick"] [data-outline]');
   await expect(outline).toContainText("ticking");
   await outline.getByRole("button", { name: "1 test" }).click();
   await expect(outline).toContainText("marks done");
@@ -178,13 +178,13 @@ test("one breadcrumb follows the selection, and Escape over the code preview kee
 
   // Escape closes the code preview only; the rail keeps the capability it showed.
   await page.locator('[data-capability="note-export"]').click();
-  await page.locator('[data-cap-detail="note-export"] .cap-file-path').first().click();
+  await page.locator('[data-cap-detail="note-export"] .rail-file-path').first().click();
   await expect(page.locator('[aria-modal="true"]')).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(page.locator('[aria-modal="true"]')).toHaveCount(0);
   await expect(page.locator('[data-cap-detail="note-export"]')).toBeVisible();
   // × on the rail clears the selection without the keyboard.
-  await page.locator("[data-cap-clear]").click();
+  await page.locator("[data-rail-clear]").click();
   await expect(page.locator("[data-cap-overview]")).toBeVisible();
 });
 
@@ -209,7 +209,7 @@ test("Color by Changes marks what changed since the main branch, and says so whe
   await expect(page.locator("[data-cap-changed]")).toContainText("Export a note");
   await page.locator('[data-capability="note-export"]').click();
   await expect(page.locator('[data-cap-detail="note-export"] [data-cap-change-line]')).toContainText("of its code changed");
-  await expect(page.locator('[data-cap-detail="note-export"] [data-cap-file-badge]')).toHaveText("+40 −0");
+  await expect(page.locator('[data-cap-detail="note-export"] [data-file-badge]')).toHaveText("+40 −0");
 
   // Weak tests is one click back, and the default lens leaves no trace in the URL.
   await page.locator('[data-cap-lens-option="weak"]').click();

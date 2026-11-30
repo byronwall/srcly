@@ -70,6 +70,11 @@ export interface Location {
    * string in a fixed order. `client/src/changelens/urlState.ts` reads and writes it.
    */
   changes?: string;
+  /**
+   * Treemap only: the selected node (an `at` inside the zoomed one), shown in the inspector.
+   * A click selects and the map stays put; absent, the inspector shows the zoomed node.
+   */
+  sel?: string;
 }
 
 export type Direction = "forward" | "backward" | "both";
@@ -145,6 +150,7 @@ const DEPTH_PARAM = "depth";
 const LINKS_PARAM = "links";
 const SYMBOLS_PARAM = "symbols";
 const TO_PARAM = "to";
+const SEL_PARAM = "sel";
 /** The Changes view's parameters, in the order `changes` keeps them. */
 export const CHANGES_PARAMS = ["cw", "cm", "cl", "cc", "cs", "cbase", "chead", "csince", "cuntil", "clens", "chist", "cpanel", "cpath", "cpside", "cpline", "cworktree"] as const;
 /** Pre-location graph focus parameter. Read as an alias of `at` + graph view. */
@@ -179,6 +185,7 @@ export function parseLocation(search: string): Location {
   const field = flow !== null ? params.get(FIELD_PARAM) : null;
   const dest = field !== null ? params.get(DEST_PARAM) : null;
   const lens = flow !== null && params.get(LENS_PARAM) === "components" ? "components" : null;
+  const sel = view === "treemap" ? params.get(SEL_PARAM) : null;
   const changes = new URLSearchParams();
   if (view === "changes") for (const key of CHANGES_PARAMS) if (params.get(key)) changes.set(key, params.get(key)!);
   return {
@@ -199,6 +206,7 @@ export function parseLocation(search: string): Location {
     ...(symbols !== null ? { symbols } : {}),
     ...(to ? { to } : {}),
     ...(changes.size ? { changes: changes.toString() } : {}),
+    ...(sel !== null ? { sel: normalizeAt(sel) } : {}),
   };
 }
 
@@ -225,12 +233,14 @@ export function toSearch(loc: Location, currentSearch = ""): string {
   params.delete(LINKS_PARAM);
   params.delete(SYMBOLS_PARAM);
   params.delete(TO_PARAM);
+  params.delete(SEL_PARAM);
   for (const key of CHANGES_PARAMS) params.delete(key);
   if (loc.view === "changes" && loc.changes) for (const [key, value] of new URLSearchParams(loc.changes)) params.set(key, value);
   if (loc.repo) params.set(REPO_PARAM, loc.repo);
   if (loc.at) params.set(AT_PARAM, loc.at);
   if (loc.view !== "treemap" || loc.pinned) params.set(VIEW_PARAM, loc.view);
   if (loc.open?.length) params.set(OPEN_PARAM, loc.open.join(","));
+  if (loc.view === "treemap" && loc.sel !== undefined) params.set(SEL_PARAM, loc.sel);
   if (loc.view === "graph" && loc.anchor) {
     params.set(ANCHOR_PARAM, loc.anchor);
     if (loc.dir && loc.dir !== "both") params.set(DIR_PARAM, loc.dir);
@@ -256,7 +266,7 @@ export function toSearch(loc: Location, currentSearch = ""): string {
 
 export function sameLocation(a: Location, b: Location): boolean {
   return (
-    samePlace(a, b) && (a.open ?? []).join(",") === (b.open ?? []).join(",") && a.field === b.field && a.dest === b.dest && (a.dir ?? "both") === (b.dir ?? "both") && a.model === b.model && a.depth === b.depth && a.links === b.links &&
+    samePlace(a, b) && (a.open ?? []).join(",") === (b.open ?? []).join(",") && a.field === b.field && a.dest === b.dest && (a.dir ?? "both") === (b.dir ?? "both") && a.model === b.model && a.depth === b.depth && a.links === b.links && a.sel === b.sel &&
     (a.view !== "changes" || (a.changes ?? "") === (b.changes ?? ""))
   );
 }

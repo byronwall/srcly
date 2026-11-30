@@ -176,6 +176,8 @@ test.describe("Show references by position", () => {
     test(`a use of a split name opens ${focus}`, async ({ page }) => {
       await page.goto(`/?${new URLSearchParams({ repo: fixture, view: "treemap", at: "src" })}`);
       await page.getByRole("treeitem", { name: /use\.tsx/ }).click();
+    // A click selects; the inspector's Open shows the code.
+    await page.locator("[data-inspector-open]").click();
       await showReferences(page, context, "Row");
       await expect.poll(() => new URL(page.url()).searchParams.get("symbols"), { timeout: 90_000 }).toBe(focus);
       await expect(stats(page)).toHaveAttribute("data-symbol-stats", "ready", { timeout: 90_000 });

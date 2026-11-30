@@ -17,11 +17,11 @@ const shortDate = (iso: string) => {
 };
 
 /** The last few commits touching the file: the evidence behind Commits and Churn. */
-export function RecentCommits(props: { path: string }) {
+export function RecentCommits(props: { path: string; /** In an inspector rail: its section head, no rule above, rows flush. */ bare?: boolean }) {
   const [data] = createResource(() => props.path, fetchCommits);
   return (
-    <section class="mt-4 border-t border-[var(--plc-divider)] pt-2.5" aria-label="Recent commits">
-      <h3 class="mb-1.5 pl-1.5 text-[11px] font-semibold uppercase tracking-wide text-[var(--plc-on-subtle)]">
+    <section class={props.bare ? "-mx-1.5" : "mt-4 border-t border-[var(--plc-divider)] pt-2.5"} aria-label="Recent commits" data-recent-commits>
+      <h3 class={props.bare ? "rail-h pl-1.5" : "mb-1.5 pl-1.5 text-[11px] font-semibold uppercase tracking-wide text-[var(--plc-on-subtle)]"}>
         Recent commits
       </h3>
       <Show

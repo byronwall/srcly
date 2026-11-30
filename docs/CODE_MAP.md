@@ -279,7 +279,7 @@ Which code chunks a branch or a time window edited. User guide: `site/src/docs/p
 | View-state registry: what Back and Return restore beyond the URL (camera, selection, reach mode, metric, graph filters); snapshots in sessionStorage under a token in `history.state`; Return button and Alt+← in the data-flow graph | `client/src/navigation/viewState.ts`, `client/src/navigation/store.ts` (`canReturn`, `returnBack`), owners in `client/src/viz/deps/flow/FlowView.tsx` (`graph.view`), `client/src/utils/metricsStore.tsx` (`metrics`), `client/src/navigation/store.ts` (`graph.filters`); camera get/set and hold in `client/src/viz/deps/DependencyCanvas.tsx` |
 | Missing-path fallback + toast, treemap/explorer zoom → `go`, `?repo=` → analyze | `client/src/App.tsx` (`resolved`, `zoomTo`, `handleFileSelect`) |
 | History dropdown (last 30 places, MRU) | `client/src/navigation/HistoryMenu.tsx`, ring in `client/src/navigation/history.ts` |
-| Header location bar: analyzed folder › breadcrumb, one for every view | `client/src/navigation/LocationBar.tsx` |
+| Header location bar: Up button, analyzed folder (home) › breadcrumb down to the treemap selection, one for every view | `client/src/navigation/LocationBar.tsx` |
 | Folder menu (chevron beside the folder name): rescan, type/browse another path, recent folders | `client/src/navigation/FolderMenu.tsx`; recents in `client/src/utils/recentPaths.ts` |
 | Node actions menu (Focus · Open code · Show folder; right-click in both views, hover "⋯" on graph nodes) | `client/src/navigation/NodeActionsMenu.tsx`, availability rules in `client/src/navigation/nodeActions.ts` |
 | Open any location in the code viewer (scope, graph symbol, file) | `client/src/App.tsx` (`openAt`) |
@@ -300,6 +300,9 @@ Navigation rules:
 | Feature | Where |
 | --- | --- |
 | Layout, zoom, isolate/exclude, tile context menu | `client/src/components/Treemap.tsx` |
+| Click model (a click selects into `?sel=`, a double-click, ⌘/Ctrl-click or Enter zooms or opens the code view; Escape clears the selection, then zooms out) for tiles and file-tree rows | `client/src/App.tsx` (`selectNode`, `actNode`), `components/Treemap.tsx` (`handlePick`, Escape), `components/TreeNode.tsx`; e2e `client/e2e/treemap.spec.ts` |
+| Right inspector: the selection (or the zoomed node) with Code, Complexity, Activity and Findings rows, claiming capabilities, folders, files by the color metric, scopes inside, recent commits, and Open / Zoom / Graph / References | `client/src/viz/treemap/components/TreemapInspector.tsx` |
+| Shared inspector rail (panel, section heads, signal rows, list rows, grouped file list, hover card), used by the treemap and Capabilities | `client/src/components/rail/` (`Rail.tsx`, `FileList.tsx`, `rail.css`) |
 | View toolbar (Treemap \| Graph \| 2x2 switch with arrow keys via `components/ui/segmentedKeys.ts`, slot for the active view's own tools, filter, color metric, legend) | `client/src/viz/treemap/components/TreemapHeader.tsx`; slot in `client/src/viz/viewToolbar.tsx` (`ViewToolSlot`, `ViewTools`) |
 | Canvas tile rendering + keyboard selection | `client/src/viz/treemap/components/TreemapCanvas.tsx`, `viz/treemap/utils/hitTest.ts` |
 | Canvas zoom motion through a shared tile | `client/src/viz/treemap/utils/zoom.ts`, `viz/treemap/components/TreemapCanvas.tsx` |

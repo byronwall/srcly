@@ -197,7 +197,8 @@ describe.skipIf(!fs.existsSync(path.join(srclyClient, "src/components/HotSpotIte
     const result = ledger("src/components/HotSpotList.tsx", "item.node", "row(item.node");
     // The graph's answer: the value goes on into HotSpotItem and stops there later, never at row's other call.
     expect(result.outcome).toBe("partial");
-    expect(result.rows.filter((row) => row.kind === "boundary").map((row) => row.reason).sort()).toEqual(["disconnected", "unresolved-symbol"]);
+    // The kinds of stop, not their count: HotSpotItem hands `node` to more than one context callback (select, open).
+    expect([...new Set(result.rows.filter((row) => row.kind === "boundary").map((row) => row.reason))].sort()).toEqual(["disconnected", "unresolved-symbol"]);
     expect(result.rows.find((row) => row.kind === "terminal" && row.label === "HotSpotItem")).toMatchObject({ note: "handed to a component" });
     // Line 109 is the other call of row: it is not this walk's.
     const lines = fs.readFileSync(path.join(srclyClient, "src/components/HotSpotList.tsx"), "utf8").split("\n");

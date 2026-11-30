@@ -30,6 +30,7 @@ import LocationBar from "./navigation/LocationBar";
 import { enterCompare, readCompareParam } from "./compare/api";
 import { useSidebarLayout } from "./hooks/useSidebarLayout";
 import { SidebarRail } from "./components/SidebarRail";
+import { canZoom } from "./viz/treemap/components/TreemapInspector";
 import { scopeDisplayName } from "./utils/explorerScope";
 import { rememberPath } from "./utils/recentPaths";
 
@@ -225,6 +226,23 @@ function AppContent(props: { active: boolean }) {
   const zoomTo = (node: any) => {
     const at = node?.path ? atFromTreePath(node.path, rootPath()) : null;
     if (at !== null) go({ at });
+  };
+
+  // One click model for the treemap and the file tree (and the Capabilities view): a click selects
+  // and the inspector shows it; a double-click or ⌘/Ctrl-click acts on it.
+  const selectNode = (node: any) => {
+    const at = node?.path ? atFromTreePath(node.path, rootPath()) : null;
+    if (at === null) return;
+    // Other views have no inspector: a click there still focuses (graph) or opens, as before.
+    if (location().view !== "treemap") return node.type === "folder" ? go({ at }) : openAt(at);
+    replace({ sel: at === location().at ? undefined : at });
+  };
+  /** Zoom into a node with something inside; open the code of one without. */
+  const actNode = (node: any) => {
+    const at = node?.path ? atFromTreePath(node.path, rootPath()) : null;
+    if (at === null) return;
+    if (node.type === "folder" || canZoom(node)) go({ at });
+    else openAt(at);
   };
 
   onMount(async () => {
@@ -587,6 +605,9 @@ function AppContent(props: { active: boolean }) {
                 scanRoot={visualizationData()}
                 onFileSelect={handleFileFromTreemap}
                 onZoom={zoomTo}
+                onSelectNode={selectNode}
+                onActNode={actNode}
+                selectedPath={location().view === "treemap" && location().sel !== undefined ? treePathFromAt(location().sel!, rootPath()) : null}
                 filter={filterQuery()}
                 onFilterChange={setFilterQuery}
                 onCollapse={() => sidebar.setCollapsed(true)}
@@ -619,6 +640,8 @@ function AppContent(props: { active: boolean }) {
                 rootPath={rootPath()}
                 onOpenAt={openAt}
                 onZoom={zoomTo}
+                onSelectNode={selectNode}
+                onActNode={actNode}
                 onFileSelect={handleFileFromTreemap}
                 onPaint={() => resolveTreemapPaint?.()}
               />

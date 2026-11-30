@@ -1,9 +1,9 @@
-import { For, Show, createEffect, createMemo, createSignal, on, onCleanup, onMount, type JSX } from "solid-js";
-import { Portal } from "solid-js/web";
-import { PanelRight, Search, X, ZoomIn, ZoomOut } from "lucide-solid";
+import { For, Show, createEffect, createMemo, createSignal, on, onCleanup, onMount } from "solid-js";
+import { PanelRight, Search, ZoomIn, ZoomOut } from "lucide-solid";
 import { ViewTools } from "../viewToolbar";
 import { setCapTrail } from "./trail";
-import FileList, { TestOutline, type FileItem } from "./FileList";
+import FileList, { TestOutline, type FileItem } from "../../components/rail/FileList";
+import { CLICK_HINT, HoverCard, RailPanel, RailSection } from "../../components/rail/Rail";
 import {
   CHANGE_LEVELS,
   CHANGE_STYLE,
@@ -493,7 +493,7 @@ export default function CapabilitiesView(props: {
                             <span class="cap-area-own">own files</span>
                           </Show>
                           <Show when={g.w > 120}>
-                            <span class="cap-loc">{fmt(g.value)}</span>
+                            <span class="rail-loc">{fmt(g.value)}</span>
                           </Show>
                           <Show when={weak() > 0 && g.w > 210}>
                             <span class="cap-area-weak" classList={{ "cap-area-changed": lens() === "changed" }}>
@@ -604,7 +604,7 @@ export default function CapabilitiesView(props: {
                           {folder ? <For each={label().split("/")}>{(seg, i) => <>{i() ? "/" : ""}<wbr />{seg}</>}</For> : label()}
                         </span>
                         <Show when={showLoc()}>
-                          <span class="cap-loc">
+                          <span class="rail-loc">
                             {fmt(loc())}
                             <Show when={flag() && t.w > 90}>
                               <span class="cap-tile-flag" style={{ color: paint().mark }}>
@@ -628,19 +628,12 @@ export default function CapabilitiesView(props: {
       </div>
 
       <Show when={railOpen()}>
-        <aside class="cap-rail" classList={{ "cap-rail-over": narrow() }} data-cap-rail>
-          {/* With something selected, × clears it (back to the overview); on a narrow view it also closes the panel. */}
-          <Show when={narrow() || selected()}>
-            <button
-              type="button"
-              class="cap-rail-close"
-              aria-label={selected() ? "Clear the selection" : "Close the panel"}
-              data-cap-clear
-              onClick={() => (selected() ? select(null) : setRailShown(false))}
-            >
-              <X size={14} />
-            </button>
-          </Show>
+        {/* With something selected, × clears it (back to the overview); on a narrow view it also closes the panel. */}
+        <RailPanel
+          over={narrow()}
+          close={narrow() || selected() ? { label: selected() ? "Clear the selection" : "Close the panel", onClick: () => (selected() ? select(null) : setRailShown(false)) } : undefined}
+          data-cap-rail=""
+        >
           <Show when={errors().length}>
             <details class="cap-errors" data-cap-errors>
               <summary>
@@ -685,11 +678,11 @@ export default function CapabilitiesView(props: {
               onOpenAt={props.onOpenAt}
             />
           </Show>
-        </aside>
+        </RailPanel>
       </Show>
 
       <Show when={hover() && byId().get(hover()!.id)}>
-        <HoverCard node={byId().get(hover()!.id)!} el={hover()!.el} crumb={crumb(hover()!.id)} change={lensChange(hover()!.id)} />
+        <CapCard node={byId().get(hover()!.id)!} el={hover()!.el} crumb={crumb(hover()!.id)} change={lensChange(hover()!.id)} />
       </Show>
     </div>
   );
@@ -711,7 +704,7 @@ function Signals(props: { node: CapNode; compact?: boolean }) {
   const n = () => props.node;
   const t = () => n().tests;
   return (
-    <dl class="cap-signals">
+    <dl class="rail-signals">
       <dt>Code</dt>
       <dd class="tabular-nums">
         {fmt(n().loc.total)} LOC
@@ -773,23 +766,15 @@ function ChangeLine(props: { node: CapNode; change: Change | null; since: string
   );
 }
 
-function HoverCard(props: { node: CapNode; el: HTMLElement; crumb: CapNode[]; change: { change: Change | null; since: string } | null }) {
-  const W = 380;
-  let card: HTMLDivElement | undefined;
-  const [cardH, setCardH] = createSignal(220);
-  onMount(() => card && setCardH(card.offsetHeight));
-  const pos = (): JSX.CSSProperties => {
-    const r = props.el.getBoundingClientRect();
-    const right = r.right + 10 + W < window.innerWidth;
-    const left = right ? r.right + 10 : Math.max(8, r.left - 10 - W);
-    const top = Math.max(8, Math.min(r.top, window.innerHeight - cardH() - 8));
-    return { left: `${left}px`, top: `${top}px`, width: `${W}px` };
-  };
+function CapCard(props: { node: CapNode; el: HTMLElement; crumb: CapNode[]; change: { change: Change | null; since: string } | null }) {
   return (
-    <Portal>
-      <div ref={card} class="cap-card" style={pos()} role="tooltip" data-cap-card={props.node.id}>
-        <div class="cap-card-crumb">{props.crumb.slice(0, -1).map((c) => c.title).join(" › ") || "Product area"}</div>
-        <div class="cap-card-title">{props.node.title}</div>
+    <HoverCard
+      anchor={props.el}
+      crumb={props.crumb.slice(0, -1).map((c) => c.title).join(" › ") || "Product area"}
+      title={props.node.title}
+      foot={CLICK_HINT}
+      data-cap-card={props.node.id}
+    >
         {/* The active lens leads: the card first says why this tile has its color. */}
         <Show when={props.change}>
           {(c) => (
@@ -801,7 +786,7 @@ function HoverCard(props: { node: CapNode; el: HTMLElement; crumb: CapNode[]; ch
                     {(f) => (
                       <li>
                         <span class="min-w-0 truncate">{f.path.slice(f.path.lastIndexOf("/") + 1)}</span>
-                        <span class="cap-file-badge">
+                        <span class="rail-file-badge">
                           +{f.added} −{f.deleted}
                         </span>
                       </li>
@@ -817,9 +802,7 @@ function HoverCard(props: { node: CapNode; el: HTMLElement; crumb: CapNode[]; ch
         </Show>
         <p class="cap-card-promise">{props.node.promise}</p>
         <Signals node={props.node} compact />
-        <div class="cap-card-foot">Click to select · ⌘-click or double-click to zoom in</div>
-      </div>
-    </Portal>
+    </HoverCard>
   );
 }
 
@@ -843,7 +826,7 @@ function Overview(props: {
       <div class="flex flex-col gap-4" data-cap-overview>
         <Show when={loc()}>
           {(l) => (
-            <p class="cap-lede">
+            <p class="rail-lede">
               <b>{props.map!.nodes.length} capabilities</b> in {areas().length} areas claim <b>{l().claimed_pct}%</b> of the code.{" "}
               <span class="text-[var(--plc-on-muted)]">{fmt(l().unclaimed)} LOC is unclaimed.</span>
             </p>
@@ -853,15 +836,14 @@ function Overview(props: {
           {(c) => <ChangedSection map={props.map!} byId={props.byId} changes={props.changes} changed={c()} onSelect={props.onSelect} onHover={props.onHover} onHoverOut={props.onHoverOut} />}
         </Show>
         <Show when={props.lens === "weak" && weak().length}>
-          <section>
-            <h3 class="cap-h">Weakest tests</h3>
+          <RailSection title="Weakest tests">
             <ul class="flex flex-col" data-cap-weakest>
               <For each={weak()}>
                 {(n) => (
                   <li>
                     <button
                       type="button"
-                      class="cap-row"
+                      class="rail-row"
                       onClick={() => props.onSelect(n.id)}
                       onPointerEnter={(e) => props.onHover(n.id, e.currentTarget)}
                       onPointerLeave={props.onHoverOut}
@@ -881,15 +863,14 @@ function Overview(props: {
                 )}
               </For>
             </ul>
-          </section>
+          </RailSection>
         </Show>
-        <section>
-          <h3 class="cap-h">Areas</h3>
+        <RailSection title="Areas">
           <ul class="flex flex-col">
             <For each={areas()}>
               {(a) => (
                 <li>
-                  <button type="button" class="cap-row cap-row-area" onClick={() => props.onSelect(a.id)}>
+                  <button type="button" class="rail-row cap-row-area" onClick={() => props.onSelect(a.id)}>
                     <span class="min-w-0">
                       <span class="flex items-baseline gap-2">
                         <span class="font-medium">{a.title}</span>
@@ -901,13 +882,13 @@ function Overview(props: {
                       </span>
                       <span class="block text-[12px] leading-snug text-[var(--plc-on-muted)]">{a.promise}</span>
                     </span>
-                    <span class="cap-loc shrink-0">{fmt(a.loc.total)}</span>
+                    <span class="rail-loc shrink-0">{fmt(a.loc.total)}</span>
                   </button>
                 </li>
               )}
             </For>
           </ul>
-        </section>
+        </RailSection>
       </div>
     </Show>
   );
@@ -934,8 +915,7 @@ function ChangedSection(props: {
   const outside = () => files().filter((p) => !claimed().has(p)).length;
   const since = () => sinceText(props.changed);
   return (
-    <section data-cap-changed>
-      <h3 class="cap-h">Most changed</h3>
+    <RailSection title="Most changed" data-cap-changed>
       <p class="mb-2 text-[12px] leading-snug text-[var(--plc-on-muted)]" data-cap-changed-summary>
         <Show
           when={ranked().length}
@@ -957,7 +937,7 @@ function ChangedSection(props: {
         <For each={ranked().slice(0, 10)}>
           {({ n, c }) => (
             <li>
-              <button type="button" class="cap-row" onClick={() => props.onSelect(n.id)} onPointerEnter={(e) => props.onHover(n.id, e.currentTarget)} onPointerLeave={props.onHoverOut}>
+              <button type="button" class="rail-row" onClick={() => props.onSelect(n.id)} onPointerEnter={(e) => props.onHover(n.id, e.currentTarget)} onPointerLeave={props.onHoverOut}>
                 <span class="min-w-0">
                   <span class="block truncate">{n.title}</span>
                   <span class="block truncate text-[11.5px] text-[var(--plc-on-subtle)]">{props.byId.get(n.parent ?? "")?.title ?? "Area"}</span>
@@ -975,7 +955,7 @@ function ChangedSection(props: {
           )}
         </For>
       </ul>
-    </section>
+    </RailSection>
   );
 }
 
@@ -984,7 +964,7 @@ function Anchors(props: { r: CapRef; onOpenAt: (at: string, line?: number) => vo
     <span class="cap-anchors">
       <For each={props.r.only ?? []}>
         {(a) => (
-          <button type="button" class="cap-anchor" classList={{ "cap-file-bad": !a.resolved }} disabled={!a.resolved} onClick={() => props.onOpenAt(props.r.path, a.resolved?.line)}>
+          <button type="button" class="cap-anchor" classList={{ "rail-file-bad": !a.resolved }} disabled={!a.resolved} onClick={() => props.onOpenAt(props.r.path, a.resolved?.line)}>
             {a.name}
           </button>
         )}
@@ -1026,67 +1006,59 @@ function Detail(props: {
   return (
     <div class="flex flex-col gap-3" data-cap-detail={props.node.id}>
       <div>
-        <h2 class="cap-title">
+        <h2 class="rail-title">
           {props.node.title}
           <Show when={props.node.state === "planned"}>
             <span class="ml-2 text-xs font-normal text-[var(--plc-on-muted)]">planned</span>
           </Show>
         </h2>
-        <p class="cap-promise">{props.node.promise}</p>
+        <p class="rail-prose">{props.node.promise}</p>
       </div>
       <Signals node={props.node} />
       <Show when={props.change}>{(c) => <ChangeLine node={props.node} change={c().change} since={c().since} />}</Show>
       <Show when={kids().length}>
-        <section>
-          <h3 class="cap-h">Inside</h3>
+        <RailSection title="Inside">
           <ul class="flex flex-col">
             <For each={kids()}>
               {(k) => (
                 <li>
-                  <button type="button" class="cap-row" onClick={() => props.onSelect(k.id)}>
+                  <button type="button" class="rail-row" onClick={() => props.onSelect(k.id)}>
                     <span class="flex min-w-0 items-center gap-2">
-                      <i class="cap-dot" style={{ background: isWeak(testLevel(k)) ? LEVEL_STYLE[testLevel(k)].mark : "transparent" }} aria-hidden="true" />
+                      <i class="rail-dot" style={{ background: isWeak(testLevel(k)) ? LEVEL_STYLE[testLevel(k)].mark : "transparent" }} aria-hidden="true" />
                       <span class="truncate">{k.title}</span>
                     </span>
-                    <span class="cap-loc shrink-0">{fmt(k.loc.total)}</span>
+                    <span class="rail-loc shrink-0">{fmt(k.loc.total)}</span>
                   </button>
                 </li>
               )}
             </For>
           </ul>
-        </section>
+        </RailSection>
       </Show>
       <Show when={code().length}>
-        <section>
-          <h3 class="cap-h">
-            Files <span class="cap-h-count">{code().length}</span>
-          </h3>
+        <RailSection title="Files" count={code().length}>
           <FileList files={code()} current={props.current} onOpen={props.onOpenAt} />
-        </section>
+        </RailSection>
       </Show>
       <Show when={tests().length}>
-        <section>
-          <h3 class="cap-h">
-            Tests <span class="cap-h-count">{tests().length}</span>
-          </h3>
+        <RailSection title="Tests" count={tests().length}>
           <FileList files={tests()} current={props.current} onOpen={props.onOpenAt} />
-        </section>
+        </RailSection>
       </Show>
       <Show when={props.node.docs.length}>
-        <section>
-          <h3 class="cap-h">Guides</h3>
+        <RailSection title="Guides">
           <ul class="flex flex-col gap-1">
             <For each={props.node.docs}>
               {(d) => (
                 <li>
-                  <button type="button" class="cap-file-path" onClick={() => props.onOpenAt(d)}>
-                    <span class="cap-file-name">{d}</span>
+                  <button type="button" class="rail-file-path" onClick={() => props.onOpenAt(d)}>
+                    <span class="rail-file-name">{d}</span>
                   </button>
                 </li>
               )}
             </For>
           </ul>
-        </section>
+        </RailSection>
       </Show>
       <button type="button" class="cap-source" onClick={() => props.onOpenAt(props.node.file)}>
         Defined in {props.node.file}
@@ -1107,8 +1079,8 @@ function Unclaimed(props: {
   return (
     <div class="flex flex-col gap-3" data-cap-detail={props.folder ? `unclaimed:${props.folder}` : "unclaimed"}>
       <div>
-        <h2 class="cap-title">{props.folder ? <span class="cap-title-path">{props.folder}/</span> : "Unclaimed code"}</h2>
-        <p class="cap-promise">
+        <h2 class="rail-title">{props.folder ? <span class="rail-title-path">{props.folder}/</span> : "Unclaimed code"}</h2>
+        <p class="rail-prose">
           <Show
             when={group()}
             fallback={
@@ -1129,28 +1101,25 @@ function Unclaimed(props: {
       <Show
         when={group()}
         fallback={
-          <section>
-            <h3 class="cap-h">
-              Folders <span class="cap-h-count">{groups().length}</span>
-            </h3>
+          <RailSection title="Folders" count={groups().length}>
             <ul class="flex flex-col">
               <For each={groups()}>
                 {(g) => (
                   <li>
-                    <button type="button" class="cap-row" onClick={() => props.onSelect(`${UNCLAIMED}:${g.folder}`)} data-cap-unclaimed-folder={g.folder}>
+                    <button type="button" class="rail-row" onClick={() => props.onSelect(`${UNCLAIMED}:${g.folder}`)} data-cap-unclaimed-folder={g.folder}>
                       <span class="min-w-0 truncate font-mono text-[12px]">{g.folder}/</span>
                       <span class="flex shrink-0 items-baseline gap-2">
                         <span class="text-[11px] tabular-nums text-[var(--plc-on-subtle)]">
                           {g.files.length} {g.files.length === 1 ? "file" : "files"}
                         </span>
-                        <span class="cap-loc w-[3.25rem] text-right">{fmt(g.loc)}</span>
+                        <span class="rail-loc w-[3.25rem] text-right">{fmt(g.loc)}</span>
                       </span>
                     </button>
                   </li>
                 )}
               </For>
             </ul>
-          </section>
+          </RailSection>
         }
       >
         {(g) => (
@@ -1193,7 +1162,6 @@ const CSS = `
 @media (hover: hover) { .cap-area-mag:hover { color: var(--plc-accent); background: color-mix(in oklab, var(--plc-on-surface) 7%, transparent); } }
 @media (hover: none) { .cap-area-mag { opacity: 1; } }
 .cap-ring { position: absolute; box-sizing: border-box; pointer-events: none; z-index: 3; border-radius: 3px; box-shadow: inset 0 0 0 2px var(--plc-accent); }
-.cap-loc { font-family: var(--plc-font-mono, ui-monospace, monospace); font-size: 10.5px; font-weight: 400; color: var(--plc-on-subtle); font-variant-numeric: tabular-nums; }
 .cap-tile { position: absolute; box-sizing: border-box; display: flex; flex-direction: column; justify-content: flex-start; gap: 1px; overflow: hidden; padding: 4px 6px; text-align: left; border-radius: 2px; background: var(--cap-bg); color: var(--plc-on-surface); transition: background-color 140ms ease, opacity 160ms ease, filter 160ms ease, box-shadow 140ms ease; }
 .cap-tile-title { display: -webkit-box; -webkit-box-orient: vertical; overflow: hidden; font-size: 11.5px; line-height: 14.5px; overflow-wrap: normal; hyphens: manual; flex: none; }
 .cap-tile-one { display: block; white-space: nowrap; text-overflow: ellipsis; }
@@ -1205,67 +1173,20 @@ const CSS = `
 @media (hover: hover) {
   .cap-tile:hover { background: var(--cap-bg-hover); }
   .cap-area-title:hover { color: var(--plc-accent); }
-  .cap-row:hover { background: var(--plc-surface-hover); }
 }
 .cap-tile:active { transform: scale(0.99); }
-.cap-tile:focus-visible, .cap-area-title:focus-visible, .cap-area-mag:focus-visible, .cap-row:focus-visible { outline: 2px solid var(--plc-border-focus); outline-offset: -2px; }
+.cap-tile:focus-visible, .cap-area-title:focus-visible, .cap-area-mag:focus-visible { outline: 2px solid var(--plc-border-focus); outline-offset: -2px; }
 .cap-selected { box-shadow: inset 0 0 0 2px var(--plc-accent); z-index: 2; }
 .cap-dim { opacity: 0.22; filter: saturate(0.2); }
 .cap-filtering .cap-lit { box-shadow: inset 0 0 0 1.5px var(--plc-accent); }
-.cap-rail { display: flex; flex-direction: column; gap: 12px; width: 360px; flex: none; overflow-y: auto; padding: 14px 16px 24px; border-left: 1px solid var(--plc-border); background: var(--plc-surface); }
-.cap-rail-over { position: absolute; right: 0; top: 0; bottom: 0; z-index: 20; width: min(360px, 92%); box-shadow: var(--plc-menu-shadow); }
-.cap-rail-close { position: absolute; right: 8px; top: 8px; display: grid; place-items: center; width: 24px; height: 24px; border-radius: 4px; color: var(--plc-on-muted); }
-.cap-rail-close:hover { background: var(--plc-surface-hover); }
-.cap-lede { margin: 0; font-size: 13px; line-height: 1.5; }
-.cap-h { margin: 0 0 4px; font-size: 10.5px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: var(--plc-on-muted); }
-.cap-row { display: flex; width: 100%; align-items: center; justify-content: space-between; gap: 10px; padding: 5px 6px; margin: 0 -6px; width: calc(100% + 12px); border-radius: 4px; text-align: left; transition: background-color 120ms ease; }
 .cap-row-area { align-items: flex-start; padding-block: 6px; }
-.cap-dot { display: inline-block; width: 6px; height: 6px; border-radius: 999px; flex: none; }
-.cap-title { margin: 0; font-size: 17px; font-weight: 600; line-height: 1.3; letter-spacing: -0.01em; text-wrap: balance; }
-.cap-promise { margin: 6px 0 0; font-size: 14px; line-height: 1.55; color: var(--plc-on-surface); max-width: 60ch; }
-.cap-signals { display: grid; grid-template-columns: 52px 1fr; gap: 5px 10px; margin: 0; font-size: 12.5px; }
-.cap-signals dt { color: var(--plc-on-muted); font-size: 11.5px; padding-top: 1px; }
-.cap-signals dd { margin: 0; min-width: 0; }
 .cap-bar { position: relative; display: inline-block; height: 4px; border-radius: 2px; background: color-mix(in oklab, var(--plc-on-surface) 9%, var(--plc-surface)); overflow: hidden; flex: none; }
 .cap-bar > span { position: absolute; inset: 0 auto 0 0; border-radius: 2px; }
-.cap-h-count { font-weight: 400; letter-spacing: 0; color: var(--plc-on-subtle); }
-.cap-title-path { font-family: var(--plc-font-mono, ui-monospace, monospace); font-size: 14px; font-weight: 600; overflow-wrap: anywhere; }
-.cap-files { display: flex; flex-direction: column; gap: 6px; }
-.cap-files-base { font-family: var(--plc-font-mono, ui-monospace, monospace); font-size: 11px; color: var(--plc-on-subtle); overflow-wrap: anywhere; margin-bottom: -2px; }
-.cap-fgroup-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
-.cap-fgroup-dir { min-width: 0; font-family: var(--plc-font-mono, ui-monospace, monospace); font-size: 11px; color: var(--plc-on-muted); overflow-wrap: anywhere; }
-.cap-fgroup-files { display: flex; flex-direction: column; }
-.cap-fgroup-nested { padding-left: 10px; border-left: 1px solid var(--plc-border); margin: 2px 0 0 3px; }
-.cap-file { display: flex; flex-direction: column; min-width: 0; }
-/* The whole file row is the hover target: a soft fill, so a link reads as clickable before the click. */
-.cap-file-row { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; min-height: 21px; margin: 0 -6px; padding: 0 6px; border-radius: 4px; transition: background-color 120ms ease; }
-.cap-file-path { display: inline-flex; align-items: baseline; gap: 6px; min-width: 0; text-align: left; font-size: 12.5px; line-height: 1.4; padding: 1px 0; }
-.cap-file-path:disabled { cursor: default; }
-.cap-file-name { color: var(--plc-accent); overflow-wrap: normal; }
-.cap-file-start { flex: none; font-size: 11px; color: var(--plc-on-subtle); }
-@media (hover: hover) {
-  .cap-file-row:has(.cap-file-path:not(:disabled):hover) { background: var(--plc-surface-hover); }
-  .cap-file-path:not(:disabled):hover .cap-file-name { color: var(--plc-accent-hover); }
-  .cap-test-title:hover, .cap-suite-toggle:hover { background: var(--plc-surface-hover); color: var(--plc-on-surface); }
-  .cap-anchor:not(:disabled):hover, .cap-more:hover, .cap-suite-count:hover { color: var(--plc-accent); }
-}
-.cap-file-path:active .cap-file-name, .cap-test-title:active { color: var(--plc-accent-hover); }
-.cap-file-path:focus-visible, .cap-test-title:focus-visible, .cap-more:focus-visible, .cap-suite-toggle:focus-visible, .cap-suite-count:focus-visible, .cap-anchor:focus-visible { outline: 2px solid var(--plc-border-focus); outline-offset: 1px; border-radius: 2px; }
-.cap-file-current > .cap-file-row { background: var(--plc-surface-selected); }
-.cap-file-bad .cap-file-name, .cap-anchor.cap-file-bad { color: var(--plc-error); }
+@media (hover: hover) { .cap-anchor:not(:disabled):hover { color: var(--plc-accent); } }
+.cap-anchor:focus-visible { outline: 2px solid var(--plc-border-focus); outline-offset: 1px; border-radius: 2px; }
+.cap-anchor.rail-file-bad { color: var(--plc-error); }
 .cap-anchors { display: flex; flex-wrap: wrap; gap: 0 10px; padding: 0 0 2px 0; font-family: var(--plc-font-mono, ui-monospace, monospace); font-size: 11px; }
 .cap-anchor { color: var(--plc-on-muted); }
-.cap-more { display: inline-flex; align-items: center; gap: 3px; padding: 2px 0; font-size: 11.5px; color: var(--plc-on-subtle); transition: color 120ms ease; }
-.cap-outline { display: flex; flex-direction: column; padding: 0 0 3px 0; }
-.cap-outline-cases { padding-left: 15px; }
-.cap-suite { display: flex; align-items: baseline; gap: 3px; min-width: 0; }
-.cap-suite-toggle { flex: none; display: grid; place-items: center; width: 16px; height: 16px; align-self: center; border-radius: 3px; color: var(--plc-on-subtle); transition: transform 140ms ease, background-color 120ms ease; }
-.cap-suite-toggle[aria-expanded="true"] { transform: rotate(90deg); }
-.cap-suite-count { flex: none; font-size: 11px; color: var(--plc-on-subtle); font-variant-numeric: tabular-nums; white-space: nowrap; }
-.cap-test-title { min-width: 0; text-align: left; font-size: 12px; line-height: 1.4; color: var(--plc-on-muted); padding: 1px 4px; margin-left: -4px; border-radius: 3px; transition: background-color 120ms ease, color 120ms ease; }
-.cap-suite-title { color: var(--plc-on-surface); }
-.cap-outline > li > .cap-test-title { padding-left: 15px; }
-.cap-test-dynamic { font-style: italic; color: var(--plc-on-subtle); }
 .cap-source { align-self: flex-start; font-family: var(--plc-font-mono, ui-monospace, monospace); font-size: 11px; color: var(--plc-on-subtle); }
 @media (hover: hover) { .cap-source:hover, .cap-link-quiet:hover, .cap-link:hover { color: var(--plc-accent-hover); } }
 .cap-link { color: var(--plc-accent); }
@@ -1284,9 +1205,6 @@ const CSS = `
 .cap-weak:disabled { opacity: 0.45; cursor: not-allowed; }
 .cap-weak[aria-pressed="true"] { background: var(--plc-surface-selected); color: var(--plc-on-surface); }
 @media (hover: hover) { .cap-weak:hover { background: var(--plc-surface-hover); } }
-.cap-card { position: fixed; z-index: 1000; pointer-events: none; padding: 12px 14px; border-radius: 8px; border: 1px solid var(--plc-border); background: var(--plc-surface); box-shadow: var(--plc-menu-shadow); font-size: 12.5px; animation: cap-card-in 140ms ease-out; }
-.cap-card-crumb { font-size: 11px; color: var(--plc-on-subtle); }
-.cap-card-title { margin-top: 1px; font-size: 14px; font-weight: 600; }
 .cap-card-promise { margin: 6px 0 10px; font-size: 13px; line-height: 1.5; }
 .cap-change-line { margin: 0; font-size: 12.5px; line-height: 1.45; }
 .cap-card-lens { margin: 6px 0 2px; padding: 6px 8px; border-radius: 6px; background: color-mix(in oklab, var(--plc-chart-6) 7%, var(--plc-surface)); }
@@ -1307,9 +1225,6 @@ const CSS = `
 .cap-since { flex: none; height: 26px; padding: 0 6px; border: 1px solid var(--plc-border); border-radius: 6px; background: var(--plc-surface); font-size: 12px; color: var(--plc-on-surface); }
 .cap-lens-note { min-width: 0; font-size: 12px; color: var(--plc-on-subtle); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .cap-area-changed { color: var(--plc-chart-6); }
-.cap-file-badge { font-family: var(--plc-font-mono, ui-monospace, monospace); font-size: 10.5px; color: var(--plc-chart-6); white-space: nowrap; font-variant-numeric: tabular-nums; }
 .cap-base-line { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; margin-top: 2px; font-size: 11px; color: var(--plc-on-subtle); overflow-wrap: anywhere; }
-.cap-card-foot { margin-top: 10px; font-size: 11px; color: var(--plc-on-subtle); }
-@keyframes cap-card-in { from { opacity: 0; transform: translateY(2px); } to { opacity: 1; transform: none; } }
-@media (prefers-reduced-motion: reduce) { .cap-card { animation: none; } .cap-tile, .cap-row { transition: none; } }
+@media (prefers-reduced-motion: reduce) { .cap-tile { transition: none; } }
 `;

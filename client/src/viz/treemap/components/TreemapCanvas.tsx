@@ -32,7 +32,12 @@ type TreemapCanvasProps = {
   metricId: () => string;
   altPressed: () => boolean;
   isolateMode: () => boolean;
-  onActivate: (node: TreemapTile, modifiers: ActivationModifiers) => void;
+  /** A click (and the arrow keys): selects; with ⌘/Ctrl it acts, with Alt it hides the tile. */
+  onPick: (node: TreemapTile, modifiers: ActivationModifiers) => void;
+  /** A double-click or Enter: zoom into the tile, or open the code of one with nothing inside. */
+  onAct: (node: TreemapTile) => void;
+  /** The selected node's scan path: ringed on the map. */
+  selectedPath?: () => string | null;
   onHover: (event: MouseEvent | null, node: TreemapTile | null) => void;
   /** Right-click on a tile (the browser menu is suppressed only over a tile). */
   onContextMenu?: (event: MouseEvent, node: TreemapTile) => void;
@@ -156,6 +161,14 @@ export default function TreemapCanvas(props: TreemapCanvasProps) {
     () => visibleNodes().find((node) => tileKey(node) === activeKey()) ?? null
   );
   const activeName = () => String(active()?.data?.name ?? "No tile selected");
+  // The selection, or the nearest drawn tile that holds it (a scope too small to draw).
+  const selectedTile = createMemo(() =>
+    nearestLinked(
+      visibleNodes().filter((node) => node.depth > 0),
+      props.selectedPath?.() ?? null,
+      (node) => node.data?.path
+    )
+  );
   const linked = createMemo(() =>
     nearestLinked(
       visibleNodes().filter((node) => node.depth > 0),
@@ -251,7 +264,8 @@ export default function TreemapCanvas(props: TreemapCanvasProps) {
     }
 
     const activeNode = active();
-    if (activeNode && activeNode.depth > 0 && nodes.includes(activeNode)) {
+    // The keyboard's place, when it is not the selection (arrow keys select as they move).
+    if (activeNode && activeNode.depth > 0 && nodes.includes(activeNode) && activeNode !== selectedTile()) {
       context.lineWidth = 2.5;
       context.strokeStyle = ACTIVE_STROKE;
       context.strokeRect(
@@ -261,8 +275,22 @@ export default function TreemapCanvas(props: TreemapCanvasProps) {
         Math.max(0, activeNode.y1 - activeNode.y0 - 2.5)
       );
     }
+    const sel = selectedTile();
+    if (sel) {
+      // The selection: a solid accent frame, inset, with a white inner edge so it reads on any fill.
+      const w = sel.x1 - sel.x0;
+      const h = sel.y1 - sel.y0;
+      context.lineWidth = 3;
+      context.strokeStyle = ACTIVE_STROKE;
+      context.strokeRect(sel.x0 + 1.5, sel.y0 + 1.5, Math.max(0, w - 3), Math.max(0, h - 3));
+      if (w > 10 && h > 10) {
+        context.lineWidth = 1;
+        context.strokeStyle = "#ffffff";
+        context.strokeRect(sel.x0 + 3.5, sel.y0 + 3.5, Math.max(0, w - 7), Math.max(0, h - 7));
+      }
+    }
     const linkedNode = linked();
-    if (linkedNode) {
+    if (linkedNode && linkedNode !== sel) {
       // Accent ring with a white inner edge, so it reads on red, amber and blue fills alike.
       const w = linkedNode.x1 - linkedNode.x0;
       const h = linkedNode.y1 - linkedNode.y0;
@@ -323,7 +351,7 @@ export default function TreemapCanvas(props: TreemapCanvasProps) {
         ? "default"
         : props.altPressed()
           ? "not-allowed"
-          : props.isolateMode() || node.data?.type === "folder"
+          : props.isolateMode()
             ? "zoom-in"
             : "pointer";
     }
@@ -347,15 +375,16 @@ export default function TreemapCanvas(props: TreemapCanvasProps) {
         ? 0
         : (current + direction + selectable.length) % selectable.length;
       setActiveKey(tileKey(selectable[next]));
+      props.onPick(selectable[next], { metaKey: false, ctrlKey: false, altKey: false });
       schedulePaint();
       return;
     }
 
     if (event.key === "Enter" || event.key === " ") {
-      const node = active() ?? hovered();
+      const node = active() ?? selectedTile() ?? hovered();
       if (!node) return;
       event.preventDefault();
-      props.onActivate(node, event);
+      props.onAct(node);
     }
   }
 
@@ -366,6 +395,7 @@ export default function TreemapCanvas(props: TreemapCanvasProps) {
     activeKey();
     active();
     linked();
+    selectedTile();
     const currentHovered = hovered();
     if (currentHovered && !visibleNodes().includes(currentHovered)) {
       setHovered(null);
@@ -407,7 +437,7 @@ export default function TreemapCanvas(props: TreemapCanvasProps) {
         ref={canvas}
         class="absolute inset-0 block h-full w-full outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--plc-border-focus)]"
         role="group"
-        aria-label="Treemap. Use arrow keys to select a tile and Enter to open it."
+        aria-label="Treemap. Click or use the arrow keys to select a tile; double-click or press Enter to zoom into it or open its code."
         aria-describedby="treemap-active-tile"
         tabIndex={0}
         style={{ "transform-origin": "0 0" }}
@@ -425,7 +455,15 @@ export default function TreemapCanvas(props: TreemapCanvasProps) {
             return;
           }
           const node = nodeAtEvent(event);
-          if (node) props.onActivate(node, event);
+          if (!node) return;
+          setActiveKey(tileKey(node));
+          props.onPick(node, event);
+        }}
+        onDblClick={(event) => {
+          if (event.altKey || event.metaKey || event.ctrlKey) return;
+          finishMotion();
+          const node = nodeAtEvent(event);
+          if (node) props.onAct(node);
         }}
         onContextMenu={(event) => {
           if (!props.onContextMenu || animations.length) return;
@@ -435,13 +473,6 @@ export default function TreemapCanvas(props: TreemapCanvasProps) {
           props.onContextMenu(event, node);
         }}
         onKeyDown={handleKeyDown}
-        onFocus={() => {
-          if (!active()) {
-            setActiveKey(
-              tileKey(visibleNodes().find((node) => node.depth > 0) ?? null)
-            );
-          }
-        }}
       >
         Treemap view
       </canvas>
