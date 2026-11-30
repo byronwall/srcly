@@ -14,14 +14,19 @@ import type { CellWitness } from "../utils/explorerColumns";
  * What a row needs from its list. The explorer provides it through
  * `ExplorerContext`; other lists (the 2x2's quadrant members) provide this.
  */
-export const HotSpotRowContext = createContext<{
+type RowContext = {
   onSelect: (path: string, startLine?: number, endLine?: number, node?: any) => void;
   onOpenWitness: (witness: CellWitness) => void;
   onZoom: (node: any) => void;
   rootData: Node | null;
   /** When set, a click selects the row's node and a double-click opens it, like the tree. */
   onSelectNode?: (node: any) => void;
-}>();
+  /** When set, a double-click, ⌘/Ctrl-click or Enter acts on the node (the treemap's act) instead of opening its code. */
+  onAct?: (node: any) => void;
+  /** Scan path of the selected node; its row is marked. */
+  selectedPath?: () => string | null;
+};
+export const HotSpotRowContext = createContext<RowContext>();
 
 /**
  * One Hot Spots row: rank, name, cohort and path, the value with its unit,
@@ -44,7 +49,7 @@ export function HotSpotItem(props: {
   /** Replaces the value cell (and its swatch), e.g. both axes of a 2x2 point. */
   valueText?: string;
 }) {
-  const ctx = useContext(HotSpotRowContext) ?? useContext(ExplorerContext)!;
+  const ctx: RowContext = useContext(HotSpotRowContext) ?? useContext(ExplorerContext)!;
   const def = () => metricDef(props.metric);
   const witness = () => witnessOf(props.node, props.metric);
   const value = () => {
@@ -59,6 +64,7 @@ export function HotSpotItem(props: {
   };
 
   const open = () => {
+    if (ctx.onAct) return ctx.onAct(props.node);
     const filePath = extractFilePath(props.node.path, props.node.type);
     if (!filePath) return;
     const startLine = props.node.start_line && props.node.start_line > 0 ? props.node.start_line : undefined;
@@ -86,7 +92,9 @@ export function HotSpotItem(props: {
     let relative = fileOrFolderPath;
     if (rootPath && fileOrFolderPath.startsWith(rootPath)) relative = fileOrFolderPath.slice(rootPath.length).replace(/^\//, "");
     // A function's own name is the row title; show where it lives.
-    return props.cohort === "function" ? [relative, ...rest.slice(0, -1)].join(" › ") : [relative, ...rest].join("::");
+    const shown = props.cohort === "function" ? [relative, ...rest.slice(0, -1)].join(" › ") : [relative, ...rest].join("::");
+    // A list zoomed into this very file has nothing left of the path: name the file.
+    return shown || props.node.name;
   };
 
   const naReason = () => {
@@ -97,11 +105,16 @@ export function HotSpotItem(props: {
     <div
       ref={props.ref}
       role="option"
-      aria-selected={false}
+      aria-selected={ctx.selectedPath?.() === props.node.path}
+      data-hotspot-path={props.node.path}
       tabIndex={props.tabbable ? 0 : -1}
-      class="plc-row plc-body-sm group relative flex cursor-pointer items-start gap-2 border-b px-2 pb-2 pt-1 outline-none focus-visible:bg-[var(--plc-surface-muted)] focus-visible:shadow-[inset_2px_0_0_var(--plc-accent)]"
+      class="plc-row plc-body-sm group relative flex cursor-pointer items-start gap-2 border-b px-2 pb-2 pt-1 outline-none aria-selected:!bg-[var(--plc-surface-selected)] focus-visible:bg-[var(--plc-surface-muted)] focus-visible:shadow-[inset_2px_0_0_var(--plc-accent)]"
       onClick={(e) => (ctx.onSelectNode && !e.metaKey && !e.ctrlKey ? ctx.onSelectNode(props.node) : open())}
-      onDblClick={() => ctx.onSelectNode && open()}
+      onDblClick={(e) => {
+        // A double-click on the row's own buttons is not a double-click on the row.
+        if (!ctx.onSelectNode || e.metaKey || e.ctrlKey || (e.target as HTMLElement).closest("button")) return;
+        open();
+      }}
       onKeyDown={(e) => {
         if (e.key === "Enter") {
           e.preventDefault();
