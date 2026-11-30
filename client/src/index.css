@@ -219,9 +219,10 @@ samp {
   background: var(--plc-surface-selected);
 }
 
-/* The tree's current row, while the tree has focus (keyboard or click). */
-[role="tree"]:focus-within .plc-row[aria-selected="true"] {
+/* The selected row: the node the treemap's inspector shows. */
+.plc-row[aria-selected="true"] {
   background: var(--plc-surface-selected);
+  box-shadow: inset 2px 0 0 var(--plc-accent);
 }
 
 /* Set on <body> while a resize handle is dragged. */

@@ -19,6 +19,8 @@ export const HotSpotRowContext = createContext<{
   onOpenWitness: (witness: CellWitness) => void;
   onZoom: (node: any) => void;
   rootData: Node | null;
+  /** When set, a click selects the row's node and a double-click opens it, like the tree. */
+  onSelectNode?: (node: any) => void;
 }>();
 
 /**
@@ -98,7 +100,8 @@ export function HotSpotItem(props: {
       aria-selected={false}
       tabIndex={props.tabbable ? 0 : -1}
       class="plc-row plc-body-sm group relative flex cursor-pointer items-start gap-2 border-b px-2 pb-2 pt-1 outline-none focus-visible:bg-[var(--plc-surface-muted)] focus-visible:shadow-[inset_2px_0_0_var(--plc-accent)]"
-      onClick={open}
+      onClick={(e) => (ctx.onSelectNode && !e.metaKey && !e.ctrlKey ? ctx.onSelectNode(props.node) : open())}
+      onDblClick={() => ctx.onSelectNode && open()}
       onKeyDown={(e) => {
         if (e.key === "Enter") {
           e.preventDefault();

@@ -1,4 +1,5 @@
 import { createEffect, For, Show, type Accessor } from "solid-js";
+import { CLICK_HINT } from "../../../components/rail/hints";
 import { placeFloating, type TreemapTooltipModel } from "../hooks/useTreemapTooltip";
 
 const MAX_PATH_CHARS = 46;
@@ -57,7 +58,7 @@ export default function TreemapTooltip(props: { model: Accessor<TreemapTooltipMo
       {(m) => (
         <div
           ref={card}
-          class="plc-floating pointer-events-none fixed z-50 w-max min-w-[300px] max-w-[min(420px,calc(100vw-8px))] rounded-md border px-2.5 py-2 text-[12px] leading-[1.35]"
+          class="rail-card w-max min-w-[300px] max-w-[min(420px,calc(100vw-8px))] !px-3 !py-2.5 text-[12px] leading-[1.35]"
           style={{ left: "0px", top: "0px", visibility: "hidden" }}
           role="tooltip"
         >
@@ -167,6 +168,10 @@ export default function TreemapTooltip(props: { model: Accessor<TreemapTooltipMo
               </Show>
             </div>
           </Show>
+          {/* The same foot as the Capabilities cards: how a click works here. */}
+          <div class="rail-card-foot !mt-2">
+            {m().children.length > 0 || m().moreChildren > 0 ? CLICK_HINT : "Click to select · ⌘-click or double-click to open the code"}
+          </div>
         </div>
       )}
     </Show>

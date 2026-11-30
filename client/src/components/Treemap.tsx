@@ -10,7 +10,7 @@ import {
   Suspense,
 } from "solid-js";
 import * as d3 from "d3";
-import { extractFilePath, filterData } from "../utils/dataProcessing";
+import { filterData } from "../utils/dataProcessing";
 import { useMetricsStore } from "../utils/metricsStore";
 import { addScopeBodyDummyNodes } from "../viz/treemap/utils/tree";
 import { resolveNodeByPath } from "../viz/treemap/utils/path";
@@ -21,7 +21,10 @@ import type { TreemapTile } from "../viz/treemap/utils/hitTest";
 import TreemapHeader from "../viz/treemap/components/TreemapHeader";
 import TreemapTooltip from "../viz/treemap/components/TreemapTooltip";
 import { useTreemapTooltip } from "../viz/treemap/hooks/useTreemapTooltip";
-import { atFromTreePath, baseName, folderOf } from "../navigation/location";
+import { atFromTreePath, baseName, folderOf, parentAt, treePathFromAt } from "../navigation/location";
+import { resolveTreeAt } from "../navigation/resolveTree";
+import TreemapInspector from "../viz/treemap/components/TreemapInspector";
+import { RailPanel } from "./rail/Rail";
 import { addAnchorPatch, refsPatch, tracePatch } from "../navigation/nodeActions";
 import NodeActionsMenu, { type NodeMenuTarget } from "../navigation/NodeActionsMenu";
 import { go, location, replace } from "../navigation/store";
@@ -42,6 +45,10 @@ interface TreemapProps {
   /** Open a file or scope (by location) in the code viewer. */
   onOpenAt: (at: string, line?: number) => void;
   onZoom?: (node: any) => void;
+  /** A click on a tile or an inspector row: select it (the inspector shows it; the map stays). */
+  onSelectNode: (node: any) => void;
+  /** A double-click, ⌘/Ctrl-click or Enter: zoom into it, or open the code of one with nothing inside. */
+  onActNode: (node: any) => void;
   onFileSelect?: (
     path: string,
     startLine?: number,
@@ -56,8 +63,13 @@ interface TreemapProps {
   onPaint?: () => void;
 }
 
+/** Below this width the inspector leaves the layout and opens over the map, like the Capabilities rail. */
+const NARROW_PX = 980;
+
 export default function Treemap(props: TreemapProps) {
   let containerRef: HTMLDivElement | undefined;
+  let rowRef: HTMLDivElement | undefined;
+  const [rowWidth, setRowWidth] = createSignal(1600);
   const [dimensions, setDimensions] = createSignal({ width: 0, height: 0 });
   const [currentRoot, setCurrentRoot] = createSignal<any>(null);
   const [activeExtensions, setActiveExtensions] = createSignal<string[]>([]);
@@ -158,7 +170,12 @@ export default function Treemap(props: TreemapProps) {
       });
     });
     observer.observe(containerRef);
-    onCleanup(() => observer.disconnect());
+    const rowObserver = new ResizeObserver(() => rowRef && setRowWidth(rowRef.clientWidth));
+    if (rowRef) rowObserver.observe(rowRef);
+    onCleanup(() => {
+      observer.disconnect();
+      rowObserver.disconnect();
+    });
   });
 
   createEffect(() => {
@@ -180,26 +197,44 @@ export default function Treemap(props: TreemapProps) {
     );
   };
 
-  function handleHierarchyClick(node: TreemapTile, event: ActivationModifiers) {
+  /** A click selects, ⌘/Ctrl-click acts like a double-click, Alt-click hides the tile. */
+  function handlePick(node: TreemapTile, event: ActivationModifiers) {
     if (event.altKey) {
       if (node.data.path) toggleExcludedPath(node.data.path);
       return;
     }
-    if (event.metaKey || event.ctrlKey || node.data.type === "folder") {
-      props.onZoom?.(node.data);
-      return;
-    }
-    if (!props.onFileSelect) return;
-    const path = extractFilePath(node.data?.path, node.data?.type);
-    if (path) {
-      props.onFileSelect(
-        path,
-        node.data?.start_line,
-        node.data?.end_line,
-        node.data
-      );
-    }
+    if (event.metaKey || event.ctrlKey) props.onActNode(node.data);
+    else props.onSelectNode(node.data);
   }
+
+  /** The selected node, or the zoomed one when nothing (or nothing that still exists) is selected. */
+  const inspected = createMemo(() => {
+    const sel = location().sel;
+    const root = currentRoot();
+    if (sel === undefined || !props.data) return { node: root, zoomed: true };
+    const r = resolveTreeAt(props.data, props.rootPath, sel);
+    return r.match === "exact" ? { node: r.node, zoomed: false } : { node: root, zoomed: true };
+  });
+  const selectedPath = () => {
+    const sel = location().sel;
+    return sel === undefined ? null : treePathFromAt(sel, props.rootPath);
+  };
+  const narrow = () => rowWidth() < NARROW_PX;
+  const inspectorOpen = () => !covered() && (!narrow() || location().sel !== undefined);
+
+  onMount(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape" || covered() || location().view !== "treemap") return;
+      // A dialog over the view (the code view) takes its own Escape; typing in a field keeps it too.
+      if (e.defaultPrevented || document.querySelector('[aria-modal="true"]')) return;
+      if (e.target instanceof HTMLElement && e.target.closest("input, textarea, select, [contenteditable]")) return;
+      const loc = location();
+      if (loc.sel !== undefined) replace({ sel: undefined });
+      else if (loc.at) go({ at: parentAt(loc.at) ?? "" });
+    };
+    window.addEventListener("keydown", onKey);
+    onCleanup(() => window.removeEventListener("keydown", onKey));
+  });
 
   const processedData = createMemo(() => {
     const rootData = currentRoot();
@@ -276,7 +311,8 @@ export default function Treemap(props: TreemapProps) {
         hasCapabilities={hasCapabilities}
       />
 
-      <div ref={containerRef} class="relative flex-1 overflow-hidden">
+      <div ref={rowRef} class="relative flex min-h-0 flex-1">
+      <div ref={containerRef} class="relative min-w-0 flex-1 overflow-hidden" data-treemap-canvas>
         <Suspense fallback={<div class="p-3 text-[var(--plc-on-subtle)]">Loading dependencies…</div>}>
           <Show when={showDependencyGraph()}>
             <DependencyView
@@ -311,7 +347,9 @@ export default function Treemap(props: TreemapProps) {
             metricId={primaryMetric}
             altPressed={isAltPressed}
             isolateMode={isIsolateMode}
-            onActivate={handleHierarchyClick}
+            onPick={handlePick}
+            onAct={(node) => props.onActNode(node.data)}
+            selectedPath={selectedPath}
             onContextMenu={openTileMenu}
             onHover={(event, node) => {
               if (event && node) showTooltip(event, node);
@@ -327,6 +365,25 @@ export default function Treemap(props: TreemapProps) {
             No files match the selected filters
           </div>
         </Show>
+      </div>
+      <Show when={inspectorOpen() && inspected().node}>
+        <RailPanel
+          over={narrow()}
+          close={location().sel !== undefined ? { label: "Clear the selection", onClick: () => replace({ sel: undefined }) } : undefined}
+          data-treemap-inspector=""
+        >
+          <TreemapInspector
+            node={inspected().node}
+            zoomed={inspected().zoomed}
+            rootPath={props.rootPath}
+            metricId={primaryMetric()}
+            capMap={capMap()}
+            onSelect={props.onSelectNode}
+            onAct={props.onActNode}
+            onOpenAt={props.onOpenAt}
+          />
+        </RailPanel>
+      </Show>
       </div>
       <TreemapTooltip model={tooltip} />
       <Show when={menu()}>

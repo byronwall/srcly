@@ -25,6 +25,8 @@ test("Inspect value flow opens the NoteView title ledger from the source menu", 
   const repo = path.resolve(here, "../../engine/examples/symbol-graph");
   await page.goto(url({ repo, view: "treemap", at: "src/components" }));
   await page.getByRole("treeitem", { name: /NoteView\.tsx/ }).click();
+  // A click selects; the inspector's Open shows the code.
+  await page.locator("[data-inspector-open]").click();
   const dialog = page.getByRole("dialog");
   const line = dialog.locator("span.line").filter({ hasText: "props.note.title" });
   await line.scrollIntoViewIfNeeded();
@@ -288,6 +290,8 @@ test.describe("Data flow on solid-route", () => {
     });
     await page.goto(url({ view: "treemap", at: "src/components" }));
     await page.getByRole("treeitem", { name: /ViewerCard\.tsx/ }).click();
+    // A click selects; the inspector's Open shows the code.
+    await page.locator("[data-inspector-open]").click();
     const dialog = page.getByRole("dialog");
     const effects = dialog.getByLabel("Function effects");
     await expect(effects).toHaveAttribute("data-effects-state", "unselected");
@@ -516,7 +520,7 @@ test.describe("Data flow on solid-route", () => {
 
   test("treemap menu: trace a function tile", async ({ page }) => {
     await page.goto(url({ view: "treemap", at: "src/components/ViewerCard.tsx" }));
-    const canvas = page.getByLabel("Treemap. Use arrow keys to select a tile and Enter to open it.");
+    const canvas = page.locator("[data-treemap-canvas] canvas[role=group]");
     await expect(canvas).toBeVisible({ timeout: 90_000 });
     // The file holds one function, so its tile fills the canvas: right-click its middle.
     const rect = (await canvas.boundingBox())!;

@@ -1,0 +1,75 @@
+/* The right-hand inspector shared by the treemap and Capabilities: panel, sections, rows, signal rows, file lists and hover cards. */
+.rail-loc { font-family: var(--plc-font-mono, ui-monospace, monospace); font-size: 10.5px; font-weight: 400; color: var(--plc-on-subtle); font-variant-numeric: tabular-nums; }
+@media (hover: hover) { .rail-row:hover { background: var(--plc-surface-hover); } }
+.rail { display: flex; flex-direction: column; gap: 12px; width: 360px; flex: none; overflow-y: auto; padding: 14px 16px 24px; border-left: 1px solid var(--plc-border); background: var(--plc-surface); }
+.rail-over { position: absolute; right: 0; top: 0; bottom: 0; z-index: 20; width: min(360px, 92%); box-shadow: var(--plc-menu-shadow); }
+.rail-close { position: absolute; right: 8px; top: 8px; display: grid; place-items: center; width: 24px; height: 24px; border-radius: 4px; color: var(--plc-on-muted); }
+.rail-close:hover { background: var(--plc-surface-hover); }
+.rail-lede { margin: 0; font-size: 13px; line-height: 1.5; }
+.rail-h { margin: 0 0 4px; font-size: 10.5px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: var(--plc-on-muted); }
+.rail-row { display: flex; width: 100%; align-items: center; justify-content: space-between; gap: 10px; padding: 5px 6px; margin: 0 -6px; width: calc(100% + 12px); border-radius: 4px; text-align: left; transition: background-color 120ms ease; }
+.rail-dot { display: inline-block; width: 6px; height: 6px; border-radius: 999px; flex: none; }
+.rail-title { margin: 0; font-size: 17px; font-weight: 600; line-height: 1.3; letter-spacing: -0.01em; text-wrap: balance; }
+.rail-prose { margin: 6px 0 0; font-size: 14px; line-height: 1.55; color: var(--plc-on-surface); max-width: 60ch; }
+.rail-signals { display: grid; grid-template-columns: minmax(52px, max-content) 1fr; gap: 5px 10px; margin: 0; font-size: 12.5px; }
+.rail-signals dt { color: var(--plc-on-muted); font-size: 11.5px; padding-top: 1px; }
+.rail-signals dd { margin: 0; min-width: 0; }
+.rail-h-count { font-weight: 400; letter-spacing: 0; color: var(--plc-on-subtle); }
+.rail-title-path { font-family: var(--plc-font-mono, ui-monospace, monospace); font-size: 14px; font-weight: 600; overflow-wrap: anywhere; }
+.rail-files { display: flex; flex-direction: column; gap: 6px; }
+.rail-files-base { font-family: var(--plc-font-mono, ui-monospace, monospace); font-size: 11px; color: var(--plc-on-subtle); overflow-wrap: anywhere; margin-bottom: -2px; }
+.rail-fgroup-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+.rail-fgroup-dir { min-width: 0; font-family: var(--plc-font-mono, ui-monospace, monospace); font-size: 11px; color: var(--plc-on-muted); overflow-wrap: anywhere; }
+.rail-fgroup-files { display: flex; flex-direction: column; }
+.rail-fgroup-nested { padding-left: 10px; border-left: 1px solid var(--plc-border); margin: 2px 0 0 3px; }
+.rail-file { display: flex; flex-direction: column; min-width: 0; }
+/* The whole file row is the hover target: a soft fill, so a link reads as clickable before the click. */
+.rail-file-row { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; min-height: 21px; margin: 0 -6px; padding: 0 6px; border-radius: 4px; transition: background-color 120ms ease; }
+.rail-file-path { display: inline-flex; align-items: baseline; gap: 6px; min-width: 0; text-align: left; font-size: 12.5px; line-height: 1.4; padding: 1px 0; }
+.rail-file-path:disabled { cursor: default; }
+.rail-file-name { color: var(--plc-accent); overflow-wrap: normal; }
+.rail-file-start { flex: none; font-size: 11px; color: var(--plc-on-subtle); }
+.rail-file-current > .rail-file-row { background: var(--plc-surface-selected); }
+.rail-more { display: inline-flex; align-items: center; gap: 3px; padding: 2px 0; font-size: 11.5px; color: var(--plc-on-subtle); transition: color 120ms ease; }
+.rail-outline { display: flex; flex-direction: column; padding: 0 0 3px 0; }
+.rail-outline-cases { padding-left: 15px; }
+.rail-suite { display: flex; align-items: baseline; gap: 3px; min-width: 0; }
+.rail-suite-toggle { flex: none; display: grid; place-items: center; width: 16px; height: 16px; align-self: center; border-radius: 3px; color: var(--plc-on-subtle); transition: transform 140ms ease, background-color 120ms ease; }
+.rail-suite-toggle[aria-expanded="true"] { transform: rotate(90deg); }
+.rail-suite-count { flex: none; font-size: 11px; color: var(--plc-on-subtle); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.rail-test-title { min-width: 0; text-align: left; font-size: 12px; line-height: 1.4; color: var(--plc-on-muted); padding: 1px 4px; margin-left: -4px; border-radius: 3px; transition: background-color 120ms ease, color 120ms ease; }
+.rail-suite-title { color: var(--plc-on-surface); }
+.rail-outline > li > .rail-test-title { padding-left: 15px; }
+.rail-test-dynamic { font-style: italic; color: var(--plc-on-subtle); }
+.rail-card { position: fixed; z-index: 1000; pointer-events: none; padding: 12px 14px; border-radius: 8px; border: 1px solid var(--plc-border); background: var(--plc-surface); box-shadow: var(--plc-menu-shadow); font-size: 12.5px; animation: rail-card-in 140ms ease-out; }
+.rail-card-crumb { font-size: 11px; color: var(--plc-on-subtle); }
+.rail-card-title { margin-top: 1px; font-size: 14px; font-weight: 600; }
+.rail-file-badge { font-family: var(--plc-font-mono, ui-monospace, monospace); font-size: 10.5px; color: var(--plc-chart-6); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.rail-card-foot { margin-top: 10px; font-size: 11px; color: var(--plc-on-subtle); }
+@keyframes rail-card-in { from { opacity: 0; transform: translateY(2px); } to { opacity: 1; transform: none; } }
+@media (hover: hover) {
+  .rail-file-row:has(.rail-file-path:not(:disabled):hover) { background: var(--plc-surface-hover); }
+  .rail-file-path:not(:disabled):hover .rail-file-name { color: var(--plc-accent-hover); }
+  .rail-test-title:hover, .rail-suite-toggle:hover { background: var(--plc-surface-hover); color: var(--plc-on-surface); }
+  .rail-more:hover, .rail-suite-count:hover { color: var(--plc-accent); }
+}
+.rail-file-path:active .rail-file-name, .rail-test-title:active { color: var(--plc-accent-hover); }
+/* Tailwind 4 gives buttons the arrow cursor; everything that does something in a rail shows the hand. */
+.rail button:not(:disabled), .rail-card button:not(:disabled) { cursor: pointer; }
+.rail-row:focus-visible { outline: 2px solid var(--plc-border-focus); outline-offset: -2px; }
+.rail-file-path:focus-visible, .rail-test-title:focus-visible, .rail-more:focus-visible, .rail-suite-toggle:focus-visible, .rail-suite-count:focus-visible { outline: 2px solid var(--plc-border-focus); outline-offset: 1px; border-radius: 2px; }
+.rail-file-bad .rail-file-name { color: var(--plc-error); }
+@media (prefers-reduced-motion: reduce) { .rail-card { animation: none; } .rail-row { transition: none; } }
+/* Inspector heads and actions. */
+.rail-kicker { font-size: 11px; color: var(--plc-on-subtle); margin-bottom: 2px; }
+.rail-path { margin: 3px 0 0; font-family: var(--plc-font-mono, ui-monospace, monospace); font-size: 11px; color: var(--plc-on-subtle); overflow-wrap: anywhere; }
+.rail-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.rail-action { display: inline-flex; align-items: center; gap: 5px; height: 26px; padding: 0 9px; border: 1px solid var(--plc-border); border-radius: 6px; background: var(--plc-surface); font-size: 12px; color: var(--plc-on-surface); transition: background-color 120ms ease, border-color 120ms ease; }
+.rail-action:first-child { border-color: color-mix(in oklab, var(--plc-accent) 45%, var(--plc-border)); color: var(--plc-accent); }
+@media (hover: hover) { .rail-action:hover { background: var(--plc-surface-hover); } }
+.rail-action:focus-visible { outline: 2px solid var(--plc-border-focus); outline-offset: 1px; }
+.rail-link { color: var(--plc-accent); font-family: var(--plc-font-mono, ui-monospace, monospace); font-size: 12px; }
+@media (hover: hover) { .rail-link:hover { color: var(--plc-accent-hover); text-decoration: underline; } }
+.rail-file-note { font-family: var(--plc-font-mono, ui-monospace, monospace); font-size: 10.5px; color: var(--plc-on-muted); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.rail-row-current { background: var(--plc-surface-selected); }
+.rail:has(> .rail-close) .rail-title, .rail:has(> .rail-close) .rail-kicker { padding-right: 26px; }

@@ -1,7 +1,7 @@
 import { createMemo, For, Show, type ComponentProps } from "solid-js";
-import { ChevronRight, FolderGit2 } from "lucide-solid";
+import { ChevronRight, CornerLeftUp, FolderGit2, House } from "lucide-solid";
 import FolderMenu from "./FolderMenu";
-import { baseName, crumbsFor } from "./location";
+import { baseName, crumbsFor, parentAt } from "./location";
 import { go, location } from "./store";
 import { capTrail } from "../viz/capabilities/trail";
 
@@ -19,10 +19,12 @@ export default function LocationBar(props: {
   menu: Omit<ComponentProps<typeof FolderMenu>, "path">;
 }) {
   const caps = () => (location().view === "capabilities" ? capTrail() : null);
+  // The treemap names the selection, like Capabilities: the path runs down to it, not only to the zoom.
+  const here = () => (location().view === "treemap" && location().sel !== undefined ? location().sel! : location().at);
   const crumbs = createMemo(() => {
     const t = caps();
-    const top = crumbsFor(location().at, baseName(props.rootPath))[0];
-    if (!t) return crumbsFor(location().at, baseName(props.rootPath));
+    const top = crumbsFor(here(), baseName(props.rootPath))[0];
+    if (!t) return crumbsFor(here(), baseName(props.rootPath));
     return [top, ...t.crumbs.map((c) => ({ label: c.title, at: c.id }))];
   });
   const root = () => crumbs()[0];
@@ -33,18 +35,49 @@ export default function LocationBar(props: {
     if (t) t.go(at);
     else go({ at: at ?? root().at });
   };
+  /** Zoomed or drilled in below the top level. */
+  const below = () => (caps() ? path().length > 0 : location().at !== "");
+  /**
+   * One level up: on Capabilities the crumb before the last; elsewhere the zoom's parent (a treemap
+   * selection is not a level). Null at the top.
+   */
+  const up = (): { label: string; at: string | null } | null => {
+    if (caps()) return path().length ? { label: path().length > 1 ? path()[path().length - 2].label : root().label, at: path().length > 1 ? path()[path().length - 2].at : null } : null;
+    const at = location().at;
+    if (!at) return null;
+    const parent = parentAt(at) ?? "";
+    return { label: parent ? baseName(parent.split("#").pop()!.split("::").pop()!) : root().label, at: parent || null };
+  };
 
   return (
     <nav aria-label="Location" class="flex min-w-0 flex-1 items-center overflow-hidden text-[14px]">
+      {/* Up one level, with no keyboard needed (Escape does the same). */}
+      <button
+        type="button"
+        class={`${crumbClass} w-7 shrink-0 justify-center px-0 text-[var(--plc-on-muted)] disabled:opacity-40 disabled:hover:bg-transparent`}
+        disabled={!up()}
+        aria-label={up() ? `Up to ${up()!.label}` : "At the top level"}
+        title={up() ? `Up to ${up()!.label} (Esc)` : "At the top level"}
+        onClick={() => {
+          const u = up();
+          if (u) visit(u.at);
+        }}
+        data-crumb-up
+      >
+        <CornerLeftUp size={15} aria-hidden="true" />
+      </button>
       <button
         type="button"
         class={`${crumbClass} min-w-[6rem] max-w-[16rem] shrink-[4] gap-1.5 font-medium text-[var(--plc-on-surface)]`}
         aria-current={path().length === 0 ? "location" : undefined}
-        title={caps() ? `${props.rootPath}\nShow every capability area` : `${props.rootPath}\nGo to the top level`}
+        title={caps() ? `${props.rootPath}\nShow every capability area` : `${props.rootPath}\nBack to the top level`}
         onClick={() => visit(null)}
         data-crumb-root
       >
-        <FolderGit2 size={15} class="shrink-0 text-[var(--plc-on-subtle)]" aria-hidden="true" />
+        {/* Below the top, the root reads as the way home. */}
+        <Show when={below()} fallback={<FolderGit2 size={15} class="shrink-0 text-[var(--plc-on-subtle)]" aria-hidden="true" />}>
+          <House size={15} class="shrink-0 text-[var(--plc-accent)]" aria-hidden="true" />
+        </Show>
         <span class="truncate">{root().label}</span>
       </button>
       <span class="flex shrink-0">
