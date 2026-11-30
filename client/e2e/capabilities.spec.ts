@@ -177,7 +177,8 @@ test("Color by Changes marks what changed since the main branch, and says so whe
   await page.goto(`/?${new URLSearchParams({ repo: mapped, view: "capabilities" })}`);
   await expect(page.locator('[data-view="capabilities"]')).toHaveAttribute("data-cap-status", "checked", { timeout: 60_000 });
 
-  // Nothing changed yet: the lens says so by name; no tile is colored.
+  // The switch counts each lens before it is picked. Nothing changed yet: the lens says so by name.
+  await expect(page.locator('[data-cap-lens-option="changed"]')).toContainText("0");
   await page.locator('[data-cap-lens-option="changed"]').click();
   await expect(page).toHaveURL(/color=changed/);
   await expect(page.locator("[data-cap-changed-summary]")).toContainText("No mapped code changed");
@@ -187,6 +188,7 @@ test("Color by Changes marks what changed since the main branch, and says so whe
   fs.appendFileSync(path.join(mapped, "src/export.ts"), Array.from({ length: 40 }, (_, i) => `export const y${i} = ${i};`).join("\n") + "\n");
   await page.reload();
   await expect(page.locator('[data-capability="note-export"]')).toHaveAttribute("data-change", "rewritten", { timeout: 60_000 });
+  await expect(page.locator('[data-cap-lens-option="changed"]')).toContainText("1");
   await expect(page.locator('[data-capability="note-editor"]')).not.toHaveAttribute("data-change", /.+/);
   await expect(page.locator("[data-cap-changed]")).toContainText("Export a note");
   await page.locator('[data-capability="note-export"]').click();

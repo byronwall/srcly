@@ -14,11 +14,13 @@ from app.services.compare.git_refs import GitError, default_branch, run_git
 
 
 def _resolve_base(root: Path, base: str, head: Optional[str]) -> Tuple[str, str]:
-    """``(sha, label)`` for a preset or a ref. ``pr``: the merge base with the default branch."""
+    """``(sha, label)`` for a preset or a ref. ``pr``: the merge base with the default branch; ``commit``: the head's parent."""
     tip = head or "HEAD"
     if base == "pr":
         branch = default_branch(root)
         return run_git(root, "merge-base", branch, tip).strip(), branch
+    if base == "commit":
+        return run_git(root, "rev-parse", "--verify", "--quiet", f"{tip}^{{commit}}^").strip(), "the last commit"
     if base == "week":
         sha = run_git(root, "rev-list", "-1", "--first-parent", "--before=7 days ago", tip).strip()
         if not sha:
