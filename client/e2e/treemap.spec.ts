@@ -68,3 +68,38 @@ test("the code view opens only from an explicit action", async ({ page }) => {
   await expect.poll(() => param(page, "sel")).toBeNull();
   await expect(inspector.locator("[data-inspector]")).toHaveAttribute("data-inspector", "src/components");
 });
+
+test("the code view is a place in the URL: a reload reopens it, Back and Escape close it", async ({ page }) => {
+  await page.goto(`/?${new URLSearchParams({ repo: REPO, view: "treemap", at: "src/components", sel: "src/components/NoteView.tsx" })}`);
+  const inspector = page.locator("[data-treemap-inspector]");
+  // Select a scope of the file, then open its code from the inspector.
+  await inspector.locator("[data-inspector-row]").first().click();
+  await expect.poll(() => param(page, "sel")).toMatch(/^src\/components\/NoteView\.tsx#/);
+  await inspector.locator("[data-inspector-open]").click();
+  const code = page.locator("[data-code-file]");
+  await expect(code).toBeVisible();
+  await expect.poll(() => param(page, "code")).toBe(param(page, "sel"));
+  const file = await code.getAttribute("data-code-file");
+  const start = await code.getAttribute("data-code-start");
+  expect(file).toBe(`${REPO}/src/components/NoteView.tsx`);
+  expect(Number(start)).toBeGreaterThan(0);
+
+  // A reload reopens the same file on the same lines.
+  await page.reload();
+  await expect(code).toHaveAttribute("data-code-file", file!);
+  await expect(code).toHaveAttribute("data-code-start", start!);
+  await page.screenshot({ path: path.join(SHOTS, "code-view-reloaded.png") });
+
+  // Back closes it; Forward opens it again.
+  await page.goBack();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  expect(param(page, "code")).toBeNull();
+  await page.goForward();
+  await expect(code).toHaveAttribute("data-code-start", start!);
+
+  // Escape closes it and clears the parameter; the selection stays.
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect.poll(() => param(page, "code")).toBeNull();
+  expect(param(page, "sel")).toMatch(/^src\/components\/NoteView\.tsx#/);
+});
