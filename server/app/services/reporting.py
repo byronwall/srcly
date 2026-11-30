@@ -59,13 +59,14 @@ def scan_tree(
         checks = pool.submit(
             lambda: lint_findings.collect(root, fingerprint=fingerprint, use_cache=not refresh)
         )
-        flow = (
-            pool.submit(lambda: dataflow_signals.collect(root, fingerprint=fingerprint, use_cache=not refresh))
-            if dataflow
-            else None
-        )
         machines = (
             pool.submit(lambda: dataflow_state.collect(root, fingerprint=fingerprint, use_cache=not refresh)) if state else None
+        )
+        # The engine answers one request at a time: the seconds-long state checks go before the minutes-long legacy report.
+        flow = (
+            pool.submit(lambda: (machines.result() if machines else None, dataflow_signals.collect(root, fingerprint=fingerprint, use_cache=not refresh))[1])
+            if dataflow
+            else None
         )
         data, entry, scanned_at, scan_seconds = load_or_scan(root, fingerprint, refresh=refresh, verbose=verbose)
         data = activity.apply_to_scan(data, root, activity_window)

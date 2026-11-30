@@ -93,7 +93,9 @@ class StateReport:
 
 
 def cached(root: Path) -> Optional[StateReport]:
-    return saved.load(KIND, root, StateReport.from_dict)
+    """The last saved result for ``root``; an entry from before ``started`` was recorded is a miss, so the next run recomputes it."""
+    hit = saved.load(KIND, root, StateReport.from_dict)
+    return hit if hit is not None and hit.started else None
 
 
 def latest_for_file(path: Path) -> Optional[StateReport]:
@@ -176,7 +178,10 @@ def apply_to_tree(tree: dict[str, Any], report: StateReport, path_of: Callable[[
         metrics = node.setdefault("metrics", {})
         if node.get("type") == "file":
             path = path_of(node.get("path", ""))
-            if path is None or not path.endswith(TS_SUFFIXES) or path.endswith(".d.ts"):
+            if path is None or not path.endswith(TS_SUFFIXES):
+                return None
+            if path.endswith(".d.ts"):
+                set_value(metrics, None, "Declaration files hold no state")
                 return None
             value = per_file.get(path)
             set_value(metrics, value, None if value is not None else missing)
@@ -184,7 +189,8 @@ def apply_to_tree(tree: dict[str, Any], report: StateReport, path_of: Callable[[
         if node.get("type") != "folder":
             return None
         values = [v for v in (visit(child) for child in node.get("children") or []) if v is not None]
-        set_value(metrics, sum(values) if values else None, None)
+        # A folder with no measured file says why: the run's reason when it did not run, else that nothing below was read.
+        set_value(metrics, sum(values) if values else None, None if values else (missing if report.status != "ok" else "No file below was read by the implicit-state checks"))
         return sum(values) if values else None
 
     visit(tree)
