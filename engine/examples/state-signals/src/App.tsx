@@ -4,6 +4,7 @@
 // accepts Starting and Loading.
 import { Show } from "solid-js";
 import { scanStore } from "./state/scanStore";
+import { upload } from "./state/upload-store";
 
 export function ScanPanel() {
   const { scan, clientStage, cancelling } = scanStore;
@@ -11,7 +12,7 @@ export function ScanPanel() {
   return (
     <Show when={scan()} fallback={<p>Loading analysis…</p>}>
       {(snapshot) => (
-        <button disabled={cancelling()} onClick={snapshot().id && !clientStage() ? handleCancelScan : undefined}>
+        <button disabled={cancelling() || (upload.busy && upload.state.sending)} onClick={snapshot().id && !clientStage() ? handleCancelScan : undefined}>
           Cancel
         </button>
       )}

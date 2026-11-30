@@ -212,9 +212,23 @@ function declaringPackage(ts: typeof TypeScript, node: TypeScript.Node): string 
   return parts[0].startsWith("@") ? `${parts[0]}/${parts[1]}` : parts[0];
 }
 
-/** The row for a method the standard library declares (`rows.push`), found by its interface (`Array.push`, a `lib` row). */
+/**
+ * The row for a method the standard library declares (`rows.push`), found by its interface (`Array.push`, a `lib` row).
+ * A `mutates` row is for the implicit-state rules only (`standardMutation`): value flow keeps the fallback it had without one.
+ */
 export function standardMemberModel(models: LibraryModels, member: { owner: string; name: string } | null): LibraryModelRow | null {
-  return member ? models.lookup("ts", "lib", `${member.owner}.${member.name}`) : null;
+  const row = member ? models.lookup("ts", "lib", `${member.owner}.${member.name}`) : null;
+  return row?.model === "mutates" ? null : row;
+}
+
+/** Whether a row says the call changes its receiver: `mutates` (`Map.delete`), or `consumes` with `writes: "this"` (`Map.set`). */
+export function changesReceiver(row: LibraryModelRow | null): boolean {
+  return !!row && (row.model === "mutates" || (row.model === "consumes" && row.writes === "this"));
+}
+
+/** Whether a standard-library method changes its receiver, by its `lib` row. */
+export function standardMutation(models: LibraryModels, member: { owner: string; name: string } | null): boolean {
+  return changesReceiver(member ? models.lookup("ts", "lib", `${member.owner}.${member.name}`) : null);
 }
 
 /** An origin's or terminal's role, the element kind it marks, else null. */

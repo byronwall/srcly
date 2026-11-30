@@ -1,6 +1,7 @@
 import type * as TypeScript from "typescript";
 import { CellSites, pairRole } from "../analysis/cells";
-import { builtinLibraryModels, builtinTsModel, libraryMemberModel, standardMemberModel, type LibraryModelRow } from "../analysis/library-models";
+import { builtinLibraryModels, builtinTsModel, changesReceiver, libraryMemberModel, standardMutation } from "../analysis/library-models";
+import { browserMember } from "../analysis/program-evidence-support";
 import { testsProp } from "../analysis/slots";
 import type { StateCluster, StateFunction, StateGuard, StateStatus, StateToken } from "./contracts/state-signals";
 
@@ -36,8 +37,20 @@ const RESET = /^(reset|init|clear|load|hydrate|dispose|constructor)/i;
 type Slot = { key: string; name: string; home: string };
 type Write = { slot: Slot; node: Node; fn: Fn | null; file: string; own: boolean };
 
-export function stateSignals(ts: Ts, checker: TypeScript.TypeChecker, sources: readonly TypeScript.SourceFile[], rel: (file: string) => string): StateSignals {
-  const cells = new CellSites(ts, checker, sources);
+/** A file to read and the checker that binds it: its own tsconfig's, when that resolves imports differently from the primary's. */
+export type BoundFile = { source: TypeScript.SourceFile; checker: TypeScript.TypeChecker };
+
+export function stateSignals(ts: Ts, files: readonly BoundFile[], rel: (file: string) => string): StateSignals {
+  // One cell index per checker, over the files it binds.
+  const cellsOf = new Map<TypeScript.TypeChecker, CellSites>();
+  for (const f of files) if (!cellsOf.has(f.checker)) cellsOf.set(f.checker, new CellSites(ts, f.checker, files.filter((g) => g.checker === f.checker).map((g) => g.source)));
+  // The file being read: every lookup below binds with its checker.
+  let checker = files[0]?.checker;
+  let cells = files[0] ? cellsOf.get(files[0].checker)! : null;
+  const bindWith = (f: BoundFile) => {
+    checker = f.checker;
+    cells = cellsOf.get(f.checker)!;
+  };
   const models = builtinLibraryModels();
   const isFn = (n: Node): n is Fn =>
     ts.isFunctionDeclaration(n) || ts.isMethodDeclaration(n) || ts.isArrowFunction(n) || ts.isFunctionExpression(n) || ts.isGetAccessor(n) || ts.isSetAccessor(n) || ts.isConstructorDeclaration(n);
@@ -74,18 +87,27 @@ export function stateSignals(ts: Ts, checker: TypeScript.TypeChecker, sources: r
     return e;
   };
 
-  // A value's declaration, through import aliases.
-  const declarationOf = (id: TypeScript.Identifier): TypeScript.Declaration | null => {
+  // A name's symbol and declaration, through import aliases.
+  const symbolOf = (id: TypeScript.Node): TypeScript.Symbol | undefined => {
     let symbol = checker.getSymbolAtLocation(id);
     if (symbol && symbol.flags & ts.SymbolFlags.Alias) symbol = checker.getAliasedSymbol(symbol);
-    return symbol?.valueDeclaration ?? null;
+    return symbol;
   };
-  const variableLike = (d: Node) => ts.isVariableDeclaration(d) || ts.isBindingElement(d) || ts.isParameter(d);
+  const declarationOf = (id: TypeScript.Node): TypeScript.Declaration | null => symbolOf(id)?.valueDeclaration ?? null;
+  const variableLike = (d: Node): d is TypeScript.VariableDeclaration | TypeScript.BindingElement | TypeScript.ParameterDeclaration =>
+    ts.isVariableDeclaration(d) || ts.isBindingElement(d) || ts.isParameter(d);
+  /** A class field: a property declaration or a constructor parameter property, shared by every method and subclass and by reads through an instance. */
+  const classField = (d: Node | null): d is TypeScript.PropertyDeclaration | TypeScript.ParameterDeclaration =>
+    !!d && (ts.isPropertyDeclaration(d) || (ts.isParameter(d) && ts.isConstructorDeclaration(d.parent) && !!ts.getModifiers(d)?.length));
+  const variableSlot = (d: TypeScript.VariableDeclaration | TypeScript.BindingElement | TypeScript.ParameterDeclaration, fallback: string) => ({
+    slot: { key: at(d), name: ts.isIdentifier(d.name) ? d.name.text : fallback, home: rel(d.getSourceFile().fileName) },
+    life: lifetime(d),
+  });
 
   /** The half of a state pair a callee is, through the checker (`setX`, `state.setX`, `{ x } = store`). */
   const pair = (callee: TypeScript.Expression) => {
     if (!ts.isIdentifier(callee) && !ts.isPropertyAccessExpression(callee)) return null;
-    const role = pairRole(cells.handleOf(callee));
+    const role = pairRole(cells!.handleOf(callee));
     if (!role) return null;
     const getter = role.getter;
     const slot: Slot = { key: at(getter), name: getter.text, home: rel(getter.getSourceFile().fileName) };
@@ -94,34 +116,43 @@ export function stateSignals(ts: Ts, checker: TypeScript.TypeChecker, sources: r
 
   /**
    * The slot an expression names, and the function or file it lives as long
-   * as: a variable, `this.field`, a field of either (`a.b`; `ref.current` is
-   * the ref).
+   * as: a variable, a class field (`this.x`, `store.x`), a field of a variable
+   * (`a.b`; `ref.current` is the ref). Deeper paths are the first field's slot.
    */
   const slotOf = (e: TypeScript.Expression): { slot: Slot; life: Node } | null => {
     e = unwrap(e);
     if (ts.isIdentifier(e)) {
       const d = declarationOf(e);
+      return d && variableLike(d) ? variableSlot(d, e.text) : null;
+    }
+    if (!ts.isPropertyAccessExpression(e)) return null;
+    const chain: TypeScript.PropertyAccessExpression[] = [];
+    let base: TypeScript.Expression = e;
+    while (ts.isPropertyAccessExpression(base)) {
+      chain.unshift(base);
+      base = unwrap(base.expression);
+    }
+    let root: { slot: Slot; life: Node } | null = null;
+    let next = 0;
+    const field = declarationOf(chain[0].name);
+    if (ts.isIdentifier(base) && (symbolOf(base)?.flags ?? 0) & ts.SymbolFlags.Module) {
+      // `ns.state.x`: a namespace import's member is the variable it exports.
+      const d = field;
       if (!d || !variableLike(d)) return null;
-      return { slot: { key: at(d), name: e.text, home: rel(d.getSourceFile().fileName) }, life: lifetime(d) };
-    }
-    if (ts.isPropertyAccessExpression(e)) {
-      let base: TypeScript.Expression = e;
-      const chain: string[] = [];
-      while (ts.isPropertyAccessExpression(base)) {
-        chain.unshift(base.name.text);
-        base = unwrap(base.expression);
-      }
-      if (base.kind === ts.SyntaxKind.ThisKeyword) {
-        const cls = ts.findAncestor(e, ts.isClassLike);
-        if (!cls) return null;
-        return { slot: { key: `${at(cls)}#this.${chain[0]}`, name: `this.${chain[0]}`, home: rel(cls.getSourceFile().fileName) }, life: cls.getSourceFile() };
-      }
-      const b = slotOf(base);
-      if (!b) return null;
-      if (chain[0] === "current") return b;
-      return { slot: { key: `${b.slot.key}.${chain[0]}`, name: `${b.slot.name}.${chain[0]}`, home: b.slot.home }, life: b.life };
-    }
-    return null;
+      root = variableSlot(d, chain[0].name.text);
+      next = 1;
+    } else if (classField(field)) {
+      return { slot: { key: at(field), name: `this.${chain[0].name.text}`, home: rel(field.getSourceFile().fileName) }, life: field.getSourceFile() };
+    } else if (base.kind === ts.SyntaxKind.ThisKeyword) {
+      // A field the class never declares (assigned in a method): one slot per class.
+      const cls = ts.findAncestor(e, ts.isClassLike);
+      if (!cls) return null;
+      return { slot: { key: `${at(cls)}#this.${chain[0].name.text}`, name: `this.${chain[0].name.text}`, home: rel(cls.getSourceFile().fileName) }, life: cls.getSourceFile() };
+    } else root = slotOf(base);
+    if (!root || next >= chain.length) return root;
+    const name = chain[next].name.text;
+    if (name === "current") return root;
+    return { slot: { key: `${root.slot.key}.${name}`, name: `${root.slot.name}.${name}`, home: root.slot.home }, life: root.life };
   };
   /** A slot a writer in `w` changes: one that outlives the writer's call. */
   const writtenSlot = (e: TypeScript.Expression, w: Fn | null): Slot | null => {
@@ -139,18 +170,10 @@ export function stateSignals(ts: Ts, checker: TypeScript.TypeChecker, sources: r
     return slotOf(e)?.slot ?? null;
   };
 
-  /** Whether a method call changes its receiver, by its library row. */
+  /** Whether a method call changes its receiver, by its row: a standard-library member's (`Map.delete`), else a package member's. */
   const mutates = (callee: TypeScript.PropertyAccessExpression): boolean => {
-    let row: LibraryModelRow | null = null;
-    for (const d of checker.getSymbolAtLocation(callee.name)?.declarations ?? []) {
-      const parent = d.parent;
-      if (d.getSourceFile().isDeclarationFile && (ts.isInterfaceDeclaration(parent) || ts.isClassDeclaration(parent)) && parent.name) {
-        row = standardMemberModel(models, { owner: parent.name.text, name: callee.name.text });
-        if (row) break;
-      }
-    }
-    row ??= libraryMemberModel(models, ts, checker, callee);
-    return !!row && (row.model === "mutates" || (row.model === "consumes" && row.writes === "this"));
+    const standard = browserMember(ts, checker, callee);
+    return standard ? standardMutation(models, standard) : changesReceiver(libraryMemberModel(models, ts, checker, callee));
   };
 
   // ---- Every write, every bump and every status literal, over all files.
@@ -159,7 +182,9 @@ export function stateSignals(ts: Ts, checker: TypeScript.TypeChecker, sources: r
   type Local = { bumps: { token: string; fn: Fn }[]; calls: [Fn, string][]; byName: Map<string, Fn[]> };
   const perFile = new Map<TypeScript.SourceFile, Local>();
   const assignment = (k: TypeScript.SyntaxKind) => k >= ts.SyntaxKind.FirstAssignment && k <= ts.SyntaxKind.LastAssignment;
-  for (const sf of sources) {
+  for (const bound of files) {
+    bindWith(bound);
+    const sf = bound.source;
     const file = rel(sf.fileName);
     const local: Local = { bumps: [], calls: [], byName: new Map() };
     perFile.set(sf, local);
@@ -288,10 +313,15 @@ export function stateSignals(ts: Ts, checker: TypeScript.TypeChecker, sources: r
         ts.isJsxAttribute(a) && ts.isIdentifier(a.name) && a.initializer && ts.isJsxExpression(a.initializer) && a.initializer.expression && testsProp(row, a.name.text) ? [a.initializer.expression] : [],
       );
     };
-    /** The tests a node runs under: branches it sits in, up to the file. */
+    /**
+     * The tests a node runs under: branches it sits in, up to its function. A
+     * function runs later, under its own tests, unless it is a JSX child that
+     * its element calls as it renders (`<Show when>{(s) => …}</Show>`).
+     */
     const around = (n: Node): Node[] => {
       const out: Node[] = [];
       for (let c: Node = n, p: Node | undefined = n.parent; p; c = p, p = p.parent) {
+        if (ts.isFunctionLike(p) && !(ts.isJsxExpression(p.parent) && ts.isJsxElement(p.parent.parent))) break;
         if (ts.isIfStatement(p) && c !== p.expression) out.push(p.expression);
         else if (ts.isConditionalExpression(p) && c !== p.condition) out.push(p.condition);
         else if (ts.isBinaryExpression(p) && c === p.right && (p.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken || p.operatorToken.kind === ts.SyntaxKind.BarBarToken)) out.push(p.left);
@@ -299,17 +329,20 @@ export function stateSignals(ts: Ts, checker: TypeScript.TypeChecker, sources: r
       }
       return out;
     };
-    const conditions: Node[] = [];
-    for (const sf of sources) {
+    const conditions: { cond: Node; bound: BoundFile }[] = [];
+    for (const bound of files) {
+      bindWith(bound);
+      const push = (cond: Node) => conditions.push({ cond, bound });
       (function v(n: Node) {
-        if (ts.isIfStatement(n) || ts.isWhileStatement(n) || ts.isDoStatement(n)) conditions.push(n.expression);
-        else if (ts.isConditionalExpression(n)) conditions.push(n.condition);
-        else if (ts.isBinaryExpression(n) && (n.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken || n.operatorToken.kind === ts.SyntaxKind.BarBarToken)) conditions.push(n.left);
-        else if (ts.isJsxOpeningElement(n) || ts.isJsxSelfClosingElement(n)) conditions.push(...testAttributes(n));
+        if (ts.isIfStatement(n) || ts.isWhileStatement(n) || ts.isDoStatement(n)) push(n.expression);
+        else if (ts.isConditionalExpression(n)) push(n.condition);
+        else if (ts.isBinaryExpression(n) && (n.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken || n.operatorToken.kind === ts.SyntaxKind.BarBarToken)) push(n.left);
+        else if (ts.isJsxOpeningElement(n) || ts.isJsxSelfClosingElement(n)) testAttributes(n).forEach(push);
         ts.forEachChild(n, v);
-      })(sf);
+      })(bound.source);
     }
-    for (const cond of conditions) {
+    for (const { cond, bound } of conditions) {
+      bindWith(bound);
       const own = reads(cond);
       if (!own.size) continue;
       const all = new Set([...own, ...around(cond).flatMap((c) => [...reads(c)])]);
@@ -330,32 +363,41 @@ export function stateSignals(ts: Ts, checker: TypeScript.TypeChecker, sources: r
   // ---- Rule B: token guards, within the file that bumps the token.
   const tokens: StateToken[] = [];
   const EQ = new Set([ts.SyntaxKind.EqualsEqualsEqualsToken, ts.SyntaxKind.ExclamationEqualsEqualsToken, ts.SyntaxKind.EqualsEqualsToken, ts.SyntaxKind.ExclamationEqualsToken]);
-  for (const sf of sources) {
+  const NE = new Set([ts.SyntaxKind.ExclamationEqualsEqualsToken, ts.SyntaxKind.ExclamationEqualsToken]);
+  for (const bound of files) {
+    bindWith(bound);
+    const sf = bound.source;
     const { bumps, calls, byName } = perFile.get(sf)!;
     if (!bumps.length) continue;
     const file = rel(sf.fileName);
-    const compares = (cond: Node, t: string) => {
-      let hit = false;
+    /** How a test compares the token: `eq` (still current when true), `ne` (superseded when true), or null. */
+    const compares = (cond: Node, t: string): "eq" | "ne" | null => {
+      let hit: "eq" | "ne" | null = null;
       (function v(x: Node) {
-        if (ts.isBinaryExpression(x) && EQ.has(x.operatorToken.kind) && (slotOf(x.left)?.slot.key === t || slotOf(x.right)?.slot.key === t)) hit = true;
+        if (!hit && ts.isBinaryExpression(x) && EQ.has(x.operatorToken.kind) && (slotOf(x.left)?.slot.key === t || slotOf(x.right)?.slot.key === t)) hit = NE.has(x.operatorToken.kind) ? "ne" : "eq";
         ts.forEachChild(x, v);
       })(cond);
       return hit;
     };
     const exits = (st: TypeScript.Statement) => ts.isReturnStatement(st) || ts.isThrowStatement(st) || (ts.isBlock(st) && st.statements.some((s) => ts.isReturnStatement(s) || ts.isThrowStatement(s)));
-    const guarded = (n: Node, t: string, w: Fn) => {
+    const flip = (k: "eq" | "ne" | null) => (k === "eq" ? "ne" : k === "ne" ? "eq" : null);
+    /** Whether a write runs only while the token is current (`current`), only once it is superseded (`stale`), or either way (null). */
+    const guarded = (n: Node, t: string, w: Fn): "current" | "stale" | null => {
+      const when = (k: "eq" | "ne" | null) => (k === "eq" ? "current" : k === "ne" ? "stale" : null);
       for (let c: Node = n, p: Node | undefined = n.parent; p && c !== w; c = p, p = p.parent) {
-        if (ts.isIfStatement(p) && c === p.thenStatement && compares(p.expression, t)) return true;
-        if (ts.isConditionalExpression(p) && c === p.whenTrue && compares(p.condition, t)) return true;
-        if (ts.isBinaryExpression(p) && p.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken && c === p.right && compares(p.left, t)) return true;
+        if (ts.isIfStatement(p) && c === p.thenStatement && compares(p.expression, t)) return when(compares(p.expression, t));
+        if (ts.isIfStatement(p) && c === p.elseStatement && compares(p.expression, t)) return when(flip(compares(p.expression, t)));
+        if (ts.isConditionalExpression(p) && c === p.whenTrue && compares(p.condition, t)) return when(compares(p.condition, t));
+        if (ts.isBinaryExpression(p) && p.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken && c === p.right && compares(p.left, t)) return when(compares(p.left, t));
         if (ts.isBlock(p) || ts.isSourceFile(p)) {
           for (const st of p.statements) {
             if (st === c) break;
-            if (ts.isIfStatement(st) && exits(st.thenStatement) && compares(st.expression, t)) return true;
+            // Code after `if (stale) return;` runs only while the token is current.
+            if (ts.isIfStatement(st) && exits(st.thenStatement) && compares(st.expression, t)) return when(flip(compares(st.expression, t)));
           }
         }
       }
-      return false;
+      return null;
     };
     const reach = (f: Fn, seen = new Set<Fn>()): Set<Fn> => {
       if (seen.has(f)) return seen;
@@ -367,16 +409,18 @@ export function stateSignals(ts: Ts, checker: TypeScript.TypeChecker, sources: r
     for (const { token, fn } of bumps) tokenBumpers.set(token, (tokenBumpers.get(token) ?? new Set()).add(fn));
     const inFile = writes.filter((x) => x.file === file);
     for (const [t, bumpers] of tokenBumpers) {
-      const users = new Map<Fn, { guarded: Map<string, { name: string; lines: number[] }>; plain: Set<string> }>();
+      const users = new Map<Fn, { guarded: Map<string, { name: string; lines: number[] }>; plain: Set<string>; clears: Set<string> }>();
       for (const { slot, node, fn } of inFile) {
         if (!fn || slot.key === t || bumpers.has(fn)) continue;
         let u = users.get(fn);
-        if (!u) users.set(fn, (u = { guarded: new Map(), plain: new Set() }));
-        if (guarded(node, t, fn)) {
+        if (!u) users.set(fn, (u = { guarded: new Map(), plain: new Set(), clears: new Set() }));
+        const when = guarded(node, t, fn);
+        if (when === "current") {
           const g = u.guarded.get(slot.key) ?? { name: slot.name, lines: [] };
           g.lines.push(line(node));
           u.guarded.set(slot.key, g);
-        } else u.plain.add(slot.key);
+        } else if (when === "stale") u.clears.add(slot.key);
+        else u.plain.add(slot.key);
       }
       const guardUsers = [...users].filter(([, u]) => u.guarded.size);
       if (!guardUsers.length) continue;
@@ -390,6 +434,8 @@ export function stateSignals(ts: Ts, checker: TypeScript.TypeChecker, sources: r
       const findings: StateToken["findings"] = [];
       for (const [f, u] of guardUsers) {
         for (const [key, { name, lines }] of u.guarded) {
+          // The writer sets the slot again on the superseded path: the newer call cannot leave it stale.
+          if (u.clears.has(key)) continue;
           const missing = [...bumpers].filter((b) => !bumperWrites.get(b)!.has(key)).map((b) => fnOf(b));
           if (missing.length) findings.push({ slot: name, writer: fnOf(f), lines: unique(lines), stuck: u.plain.has(key), missing });
         }

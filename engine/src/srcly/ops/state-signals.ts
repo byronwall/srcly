@@ -4,6 +4,7 @@ import { stateSignalsResultSchema, type StateSignalsResult } from "../contracts/
 import { EngineError } from "../protocol";
 import { checkGeneration, requireTypescript, type EngineSession } from "../session";
 import { stateSignals, stateSignalsRead } from "../state-signals";
+import { owners } from "./symbol-refs";
 
 /**
  * Implicit state machines in the Program's own files (rules A, B and C,
@@ -28,7 +29,14 @@ export function stateSignalsOp(session: EngineSession, params: { files?: unknown
     .sort((a, b) => (a.fileName < b.fileName ? -1 : a.fileName > b.fileName ? 1 : 0));
 
   cancellation?.throwIfCancelled();
-  const found = stateSignals(ts, program.getTypeChecker(), sources, (file) => rel(file));
+  // A file whose own tsconfig resolves imports differently binds in that config's Program, as `symbolRefs` does.
+  const primary = program.getTypeChecker();
+  const routedOf = owners(tier1);
+  const bound = sources.map((source) => {
+    const routed = routedOf(source.fileName);
+    return { source: routed?.program.getSourceFile(source.fileName) ?? source, checker: routed?.checker ?? primary };
+  });
+  const found = stateSignals(ts, bound, (file) => rel(file));
   const out: Pick<StateSignalsResult, "files" | "clusters" | "tokens" | "statuses"> = { files: sources.map((s) => rel(s.fileName)), ...found };
   out.clusters.sort((a, b) => b.score - a.score || (a.file < b.file ? -1 : 1));
   const findings = out.tokens.flatMap((t) => t.findings);

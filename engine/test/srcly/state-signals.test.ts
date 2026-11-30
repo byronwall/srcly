@@ -34,6 +34,13 @@ describe("stateSignals", () => {
     expect(store?.guards).toContainEqual({ file: "src/App.tsx", line: expect.any(Number), slots: ["clientStage", "scan"] });
   });
 
+  it("binds class fields once: a base class, its subclass and a busy flag the stale path clears", () => {
+    const store = result.clusters.find((c) => c.file === "src/state/upload-store.ts");
+    expect(store?.slots).toEqual(["this.failed", "this.sending", "this.sent"]);
+    expect(store?.writers.map((w) => w.name).sort()).toEqual(["begin", "finish"]);
+    expect(result.tokens.filter((t) => t.file === "src/state/upload-store.ts").flatMap((t) => t.findings)).toEqual([]);
+  });
+
   it("Rule B: scanStore's activityLoading stays on when start supersedes the refetch", () => {
     const token = result.tokens.find((t) => t.file === "src/state/scanStore.ts");
     expect(token?.token).toBe("activeRequest");
