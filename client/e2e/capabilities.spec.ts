@@ -141,16 +141,28 @@ test("one breadcrumb follows the selection, and Escape over the code preview kee
   await expect(page.locator('[data-view="capabilities"]')).toHaveAttribute("data-cap-status", "checked", { timeout: 60_000 });
   const crumbs = page.locator('nav[aria-label="Location"] [data-crumb]');
 
-  // Zoomed into Notes, a pick from another area moves the map there, so the selected tile is on screen.
-  await page.locator('[data-cap-area="notes"] .cap-area-head').click();
-  await expect(crumbs).toHaveText(["Notes"]);
-  // A level down shows each capability's files, not its title again; a file tile opens the file.
+  // One click on a header selects it and leaves the map alone; the magnifier zooms.
+  await page.locator('[data-cap-area="notes"] .cap-area-title').click();
+  await expect(page.locator('[data-cap-detail="notes"]')).toBeVisible();
+  await expect(page.locator('[data-cap-area="__unclaimed"]')).toBeVisible();
+  await page.locator('[data-cap-area="notes"] .cap-area-title').click({ modifiers: ["ControlOrMeta"] });
+  await expect(crumbs).toHaveText(["All areas", "Notes"]);
+  // A level down shows each capability's files, not its title again.
   await expect(page.locator('[data-cap-file-tile="src/editor.ts"]')).toBeVisible();
   await expect(page.locator('[data-cap-area="note-editor"]')).toBeVisible();
+  // One click on a file tile selects its capability and marks the file; only a double-click opens it.
+  await page.locator('[data-cap-file-tile="src/editor.ts"]').click();
+  await expect(page.locator('[aria-modal="true"]')).toHaveCount(0);
+  await expect(page.locator('[data-cap-detail="note-editor"] .cap-file-current [data-cap-file="src/editor.ts"]')).toBeVisible();
+  await page.locator('[data-cap-file-tile="src/editor.ts"]').dblclick();
+  await expect(page.locator('[aria-modal="true"]')).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page.locator('[data-cap-detail="note-editor"]')).toBeVisible();
+  // Zoomed into Notes, a pick from another area moves the map there, so the selected tile is on screen.
   await page.locator("[data-cap-search] input").fill("Tick a task");
   await page.keyboard.press("Enter");
   await expect(page.locator('[data-cap-ring="task-tick"]')).toBeVisible();
-  await expect(crumbs).toHaveText(["Tasks", "Tick a task"]);
+  await expect(crumbs).toHaveText(["All areas", "Tasks", "Tick a task"]);
   // Its test file says what it tests: the suite, its count, then the cases on a click.
   const outline = page.locator('[data-cap-detail="task-tick"] [data-cap-outline]');
   await expect(outline).toContainText("ticking");
@@ -158,9 +170,10 @@ test("one breadcrumb follows the selection, and Escape over the code preview kee
   await expect(outline).toContainText("marks done");
   await page.locator("[data-cap-search] input").fill("");
 
-  // A crumb moves the map: the root crumb is every area.
-  await page.locator('nav[aria-label="Location"] [data-crumb-root]').click();
-  await expect(crumbs).toHaveCount(0);
+  // "All areas" is always the first crumb: one click back to the whole map, nothing zoomed or selected.
+  await page.locator('nav[aria-label="Location"] [data-crumb="__all"]').click();
+  await expect(crumbs).toHaveText(["All areas"]);
+  await expect(page.locator("[data-cap-overview]")).toBeVisible();
   await expect(page.locator('[data-cap-area="notes"]')).toBeVisible();
 
   // Escape closes the code preview only; the rail keeps the capability it showed.
@@ -170,6 +183,9 @@ test("one breadcrumb follows the selection, and Escape over the code preview kee
   await page.keyboard.press("Escape");
   await expect(page.locator('[aria-modal="true"]')).toHaveCount(0);
   await expect(page.locator('[data-cap-detail="note-export"]')).toBeVisible();
+  // × on the rail clears the selection without the keyboard.
+  await page.locator("[data-cap-clear]").click();
+  await expect(page.locator("[data-cap-overview]")).toBeVisible();
 });
 
 test("Color by Changes marks what changed since the main branch, and says so when nothing did", async ({ page }) => {
