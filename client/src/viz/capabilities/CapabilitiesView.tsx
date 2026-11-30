@@ -281,7 +281,7 @@ export default function CapabilitiesView(props: {
           <input
             ref={searchInput}
             type="search"
-            placeholder="Find a capability or file"
+            placeholder="Search"
             aria-label="Find a capability or file"
             value={query()}
             onInput={(e) => setQuery(e.currentTarget.value)}
@@ -794,7 +794,7 @@ function ChangedSection(props: {
   const claimed = createMemo(() => new Set(props.map.nodes.flatMap((n) => n.refs.map((r) => r.path))));
   const files = () => Object.keys(props.changed.files);
   const outside = () => files().filter((p) => !claimed().has(p)).length;
-  const sinceText = () => (props.changed.base.ref === "week" ? "in the last 7 days" : `since ${props.changed.base.label}`);
+  const since = () => sinceText(props.changed);
   return (
     <section data-cap-changed>
       <h3 class="cap-h">Most changed</h3>
@@ -803,12 +803,12 @@ function ChangedSection(props: {
           when={ranked().length}
           fallback={
             <>
-              No mapped code changed {sinceText()}.
+              No mapped code changed {since()}.
               {files().length ? ` ${fmt(files().length)} other ${files().length === 1 ? "file" : "files"} changed.` : ""}
             </>
           }
         >
-          {ranked().length} {ranked().length === 1 ? "capability" : "capabilities"} changed {sinceText()}, in {fmt(files().length)} {files().length === 1 ? "file" : "files"}
+          {ranked().length} {ranked().length === 1 ? "capability" : "capabilities"} changed {since()}, in {fmt(files().length)} {files().length === 1 ? "file" : "files"}
           {outside() ? `; ${fmt(outside())} ${outside() === 1 ? "file is" : "files are"} outside the map` : ""}.
         </Show>{" "}
         <span class="text-[11px] text-[var(--plc-on-subtle)]">
