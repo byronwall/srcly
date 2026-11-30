@@ -86,8 +86,9 @@ export default function SymbolsView(props: { rootPath: string; onOpen: (at: stri
   const root = () => props.rootPath;
   const focus = createMemo(() => location().symbols || derivedFocus(location().at));
   /** Path mode: the symbol the chain from the focus is drawn to. */
-  const to = () => location().to;
-  const openList = () => location().open ?? [];
+  // Memos, so a change elsewhere in the URL (the code view's `code`) neither rebuilds the layout nor refits the camera.
+  const to = createMemo(() => location().to);
+  const openList = createMemo(() => location().open ?? [], undefined, { equals: (a, b) => a.join(",") === b.join(",") });
   const [kinds, setKinds] = createSignal<Set<RefKind>>(readKinds());
   const [tests, setTests] = createSignal(readFlag(TESTS_KEY, false));
   const [inspector, setInspector] = createSignal(readFlag(INSPECTOR_KEY, true));

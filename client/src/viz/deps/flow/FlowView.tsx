@@ -95,15 +95,21 @@ export default function FlowView(props: {
   const routesKey = createMemo(() => (availability() === "ready" ? root() : null));
   const routesFetch = createFetch(routesKey, (r) => fetchRoutes(r));
   const routes = routesFetch.value;
-  const routeKey = () => location().flow ?? "";
-  const field = () => location().field;
+  // Memos, so a change elsewhere in the URL (the code view's `code`) neither rebuilds the layout nor refits the camera.
+  const routeKey = createMemo(() => location().flow ?? "");
+  const field = createMemo(() => location().field);
   // Anchor mode: Data flow traced from an expression instead of a route.
-  const anchorKey = () => location().anchor;
+  const anchorKey = createMemo(() => location().anchor);
   // Several anchors share one `anchor` value (T20): the first is the one every single-anchor path reads.
   const anchorSpecs = () => parseAnchors(anchorKey());
   const anchorSpec = () => anchorSpecs()[0] ?? null;
   const primaryAnchorKey = () => (anchorSpec() ? encodeAnchor(anchorSpec()!) : undefined);
-  const dir = (): Direction => location().dir ?? "both";
+  const dir = createMemo((): Direction => location().dir ?? "both");
+  const drawOpts = createMemo(
+    () => ({ expanded: location().open ?? [], model: location().model, depth: location().depth, links: location().links !== "off" }),
+    undefined,
+    { equals: (a, b) => a.expanded.join(",") === b.expanded.join(",") && a.model === b.model && a.depth === b.depth && a.links === b.links },
+  );
   // The backbone first (T9): the same boxes from the route file alone, drawn
   // while the complete graph (origins, handoffs, gaps) is still being traced.
   // The engine answers one request at a time, so the complete graph is asked
@@ -282,17 +288,17 @@ export default function FlowView(props: {
   const model = createMemo(() => {
     if (exportsSpec()) {
       const result = fileExports()?.exports;
-      return result ? exportsToViewModel(result, { expanded: location().open ?? [], graphs: expansionFetch.value() ?? new Map(), dir: dir() }) : null;
+      return result ? exportsToViewModel(result, { expanded: drawOpts().expanded, graphs: expansionFetch.value() ?? new Map(), dir: dir() }) : null;
     }
     if (anchorKey()) {
       const many = merged();
       if (many) return many.model;
       if (anchorSpecs().length > 1 && !extraAnchors()) return null;
       const a = anchorGraph()?.graph;
-      return a ? anchorGraphToViewModel(a, { expanded: location().open ?? [], model: location().model, depth: location().depth, links: location().links !== "off" }) : null;
+      return a ? anchorGraphToViewModel(a, drawOpts()) : null;
     }
     const g = drawnGraph();
-    return g ? routeGraphToViewModel(g, { expanded: location().open ?? [] }) : null;
+    return g ? routeGraphToViewModel(g, { expanded: drawOpts().expanded }) : null;
   });
 
   const [layout, setLayout] = createSignal<ViewLayout | null>(null);
