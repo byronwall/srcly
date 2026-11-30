@@ -11,6 +11,7 @@ from typing import Any, Dict
 
 from fastapi import APIRouter, HTTPException
 
+from app.services.capabilities import anchors
 from app.services.capabilities.check import check
 
 router = APIRouter(prefix="/api/capabilities", tags=["capabilities"])
@@ -24,6 +25,25 @@ def get_capabilities(path: str) -> Dict[str, Any]:
         raise HTTPException(status_code=404, detail="Path not found")
     try:
         # A snapshot reads one tree, so the rules that compare with a base do not apply.
-        return check(root, None)
+        result = check(root, None)
     except SystemExit as exc:  # not a Git repository root, or Git failed
         return {"status": "unavailable", "reason": str(exc.code), "ok": False, "nodes": [], "diagnostics": []}
+    _add_test_outlines(root, result)
+    return result
+
+
+def _add_test_outlines(root: Path, result: Dict[str, Any]) -> None:
+    """Each linked TS/JS test file's suites and cases, so the view can say what is tested. Read once per file."""
+    seen: Dict[str, Any] = {}
+    for node in result.get("nodes", []):
+        for ref in node.get("refs", []):
+            path = ref["path"]
+            if ref["role"] != "tests" or not ref.get("exists") or path.endswith(".py"):
+                continue
+            if path not in seen:
+                try:
+                    seen[path] = anchors.test_outline((root / path).read_text(encoding="utf-8"), path)
+                except (OSError, UnicodeDecodeError):
+                    seen[path] = None
+            if seen[path] is not None:
+                ref["outline"] = seen[path]

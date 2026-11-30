@@ -12,6 +12,10 @@ export type CapRef = {
   class?: string;
   resolves: boolean;
   only?: { name: string; resolved: { line: number; end_line: number; detail: string } | null; candidates: unknown[] }[];
+  /** Whole-file LOC, for code files. */
+  loc?: number;
+  /** A TS/JS test file's suites and cases in source order (`title` null: built with `${...}`). */
+  outline?: { title: string | null; line: number; suite: boolean; depth: number }[];
 };
 
 export type CapNode = {
@@ -127,29 +131,40 @@ export function matches(n: CapNode, query: string): boolean {
 
 export const UNCLAIMED = "__unclaimed";
 
-export type Box = { id: string; own: boolean; x: number; y: number; w: number; h: number; value: number };
+/** `file`: a tile for one code file of a leaf capability (`id` is the capability). */
+export type Box = { id: string; own: boolean; file?: string; x: number; y: number; w: number; h: number; value: number };
 export type Layout = { groups: Box[]; tiles: (Box & { group: string })[] };
 
 /**
  * Two levels under `focus` (null: every root area, plus Unclaimed): each child is a group box with
- * a label strip, and its children are tiles. A group's own code is one more tile ("own files"), and
- * a child with no children of its own fills its group as one tile.
+ * a label strip, and its children are tiles. A group's own code is one more tile ("own files"). A
+ * leaf capability's tiles are its code files, so a level down never repeats the label above it.
+ * File tiles split the capability's allocated LOC in proportion to whole-file LOC, so sizes add up.
+ * Zoomed into a leaf, the leaf is the one group.
  */
 export function layout(map: CapMap, focus: string | null, width: number, height: number, label = 18): Layout {
   const byId = new Map(map.nodes.map((n) => [n.id, n]));
-  const top = focus ? (byId.get(focus)?.children ?? []) : (map.roots ?? []);
-  type Datum = { id: string; own?: boolean; value?: number; children?: Datum[] };
+  const zoomed = focus ? byId.get(focus) : undefined;
+  const leafFocus = !!zoomed && !zoomed.children.length;
+  const top = zoomed ? (leafFocus ? [zoomed.id] : zoomed.children) : (map.roots ?? []);
+  type Datum = { id: string; own?: boolean; file?: string; value?: number; children?: Datum[] };
+  const files = (n: CapNode): Datum[] => {
+    const code = [...new Map(n.refs.filter((r) => r.role !== "tests" && (r.loc ?? 0) > 0).map((r) => [r.path, r.loc!])).entries()];
+    const sum = code.reduce((s, [, loc]) => s + loc, 0);
+    return code.map(([path, loc]) => ({ id: n.id, own: true, file: path, value: (loc / sum) * n.loc.direct }));
+  };
   const group = (id: string): Datum => {
     const n = byId.get(id)!;
     const kids: Datum[] = n.children.map((c) => ({ id: c, value: byId.get(c)!.loc.total }));
-    if (n.loc.direct > 0 || !kids.length) kids.push({ id, own: true, value: n.loc.direct });
+    const own = !kids.length ? files(n) : [];
+    if (own.length) kids.push(...own);
+    else if (n.loc.direct > 0 || !kids.length) kids.push({ id, own: true, value: n.loc.direct });
     return { id, children: kids };
   };
   const groups: Datum[] = top.map(group);
-  if (focus) {
-    const n = byId.get(focus);
-    if (n && n.loc.direct > 0) groups.push({ id: focus, children: [{ id: focus, own: true, value: n.loc.direct }] });
-  } else if (map.loc && map.loc.unclaimed > 0) {
+  if (zoomed && !leafFocus) {
+    if (zoomed.loc.direct > 0) groups.push({ id: zoomed.id, children: [{ id: zoomed.id, own: true, value: zoomed.loc.direct }] });
+  } else if (!zoomed && map.loc && map.loc.unclaimed > 0) {
     // Unclaimed code by folder, so its box says where the unmapped code lives.
     const folders = unclaimedGroups(map).map((g) => ({ id: `${UNCLAIMED}:${g.folder}`, own: true, value: g.loc }));
     groups.push({ id: UNCLAIMED, children: folders.length ? folders : [{ id: UNCLAIMED, own: true, value: map.loc.unclaimed }] });
@@ -168,6 +183,7 @@ export function layout(map: CapMap, focus: string | null, width: number, height:
   const box = (d: d3.HierarchyRectangularNode<Datum>): Box => ({
     id: d.data.id,
     own: !!d.data.own,
+    file: d.data.file,
     x: d.x0,
     y: d.y0,
     w: Math.max(0, d.x1 - d.x0),

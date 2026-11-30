@@ -317,6 +317,9 @@ def check(root: Path, base: Optional[str] = DEFAULT_BASE, *, verbose: bool = Fal
     nodes_json: Dict[str, Dict[str, Any]] = {}
     for cid, n in cmap.nodes.items():
         refs = [_resolve_ref(r, head, head_idx) for r in n.refs]
+        for res in refs:
+            if res["path"] in sizes:  # whole-file LOC, so a reader can see where the code is
+                res["loc"] = sizes[res["path"]]
         for r, res in zip(n.refs, refs):
             if not res["exists"]:
                 diags.append(
