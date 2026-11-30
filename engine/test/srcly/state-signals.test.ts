@@ -18,6 +18,11 @@ describe("stateSignals", () => {
     expect(result.files).toEqual(expect.arrayContaining(["src/saver.ts", "src/state/scanStore.ts", "src/state/file-session.ts", "src/services/scanJobs.ts"]));
   });
 
+  it("narrows to files however the path is spelled", () => {
+    const one = stateSignalsOp(createEngineSession({ root, source, tsconfig: null, typescriptFrom: chooseTypescript(root, source).from }), { files: ["./src/saver.ts"] });
+    expect(one.files).toEqual(["src/saver.ts"]);
+  });
+
   it("Rule A: explorEDA's saver is one cluster of 5 slots written by 3 functions", () => {
     const saver = result.clusters.find((c) => c.file === "src/saver.ts");
     expect(saver?.slots).toEqual(["this.failure", "this.inFlight", "this.onDisk", "this.pending", "this.writing"]);
