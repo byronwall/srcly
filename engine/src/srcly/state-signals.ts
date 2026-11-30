@@ -213,7 +213,7 @@ export function fileStateSignals(ts: Ts, sf: TypeScript.SourceFile, rel: string)
       writers: writers.map(([, { fn, slots }]) => ({
         ...fnOf(fn),
         slots: [...slots].filter((x) => coupled.has(x)),
-        lines: unique(writes.filter((x) => x.fn === fn && !x.own && coupled.has(x.slot)).map((x) => line(x.node))),
+        lines: unique(writes.filter((x) => x.fn && keyOf(x.fn) === keyOf(fn) && !x.own && coupled.has(x.slot)).map((x) => line(x.node))),
       })),
       resets: resets.map((k) => k.split("@")[0]),
       score: coupled.size * writers.length,

@@ -22,7 +22,7 @@ export function stateSignalsOp(session: EngineSession, params: { files?: unknown
   program.getTypeChecker();
   const root = slash(path.resolve(tier1.root));
   const rel = (file: string) => path.posix.relative(root, slash(file));
-  const wanted = params.files ? new Set((params.files as string[]).map(slash)) : null;
+  const wanted = params.files ? new Set((params.files as string[]).map((f) => path.posix.normalize(slash(f)))) : null;
   const sources = program
     .getSourceFiles()
     .filter((source) => slash(source.fileName).startsWith(`${root}/`) && !source.fileName.includes("/node_modules/") && !source.isDeclarationFile)
