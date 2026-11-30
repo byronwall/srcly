@@ -1,4 +1,4 @@
-import { createSignal, createMemo, For, Show, createContext, createEffect, onCleanup } from "solid-js";
+import { createSignal, createMemo, For, Show, createContext, createEffect, on, onCleanup } from "solid-js";
 import {
   ArrowDown,
   ArrowUp,
@@ -18,7 +18,6 @@ import { metricDef, metricDefs, useMetricsStore, type MetricId } from "../utils/
 import { HotSpotList } from "./HotSpotList";
 import type { HotSpotCohort } from "../utils/hotSpotRanking";
 import { TreeNode } from "./TreeNode";
-import { extractFilePath } from "../utils/dataProcessing";
 import {
   EXPLORER_ROW_HEIGHT,
   autoExpandPaths,
@@ -91,6 +90,12 @@ interface ExplorerContextType {
     node?: any
   ) => void;
   onZoom: (node: any) => void;
+  /** A click on a row: select it (the treemap's inspector shows it). */
+  onSelectNode: (node: any) => void;
+  /** A double-click, ⌘/Ctrl-click or Enter on a row: zoom into it, or open its code. */
+  onActNode: (node: any) => void;
+  /** The selected node's scan path. */
+  selectedPath: () => string | null;
   onOpenWitness: (witness: Witness) => void;
   filter: string;
   columns: () => ExplorerColumn[];
@@ -141,6 +146,9 @@ export default function Explorer(props: {
     node?: any
   ) => void;
   onZoom: (node: any) => void;
+  onSelectNode: (node: any) => void;
+  onActNode: (node: any) => void;
+  selectedPath?: string | null;
   filter: string;
   onFilterChange: (val: string) => void;
   /** The zoomed node before filtering, so the scope bar survives a filter with no matches. */
@@ -237,6 +245,38 @@ export default function Explorer(props: {
     onCleanup(() => resizeObserver.disconnect());
   });
 
+  // A selection made on the map shows here too: open its folders and scroll its row into view.
+  createEffect(
+    on(
+      () => props.selectedPath,
+      (sel) => {
+        const root = props.data as Node | null;
+        if (!sel || !root) return;
+        const open: string[] = [];
+        let node: Node | undefined = root;
+        while (node && node.path !== sel) {
+          if (node !== root) open.push(node.path);
+          node = node.children?.find((c) => sel === c.path || sel.startsWith(`${c.path}/`) || sel.startsWith(`${c.path}::`));
+        }
+        if (!node) return;
+        if (open.some((p) => !expandedPaths().has(p) || collapsedPaths().has(p))) {
+          setExpandedPaths((paths) => new Set([...paths, ...open]));
+          setCollapsedPaths((paths) => new Set([...paths].filter((p) => !open.includes(p))));
+        }
+        requestAnimationFrame(() => {
+          const index = treeRows().findIndex((row) => row.node.path === sel);
+          if (index < 0 || !treeScroller) return;
+          const rowTop = index * EXPLORER_ROW_HEIGHT;
+          const { scrollTop: top, clientHeight: height } = treeScroller;
+          if (rowTop < top || rowTop + EXPLORER_ROW_HEIGHT > top + height) {
+            treeScroller.scrollTop = Math.max(0, rowTop - height / 3);
+            setScrollTop(treeScroller.scrollTop);
+          }
+        });
+      },
+    ),
+  );
+
   const toggleExpanded = (node: Node) => {
     const path = node.path;
     if (isExpanded(node)) {
@@ -295,14 +335,9 @@ export default function Explorer(props: {
           }
         }
       }
-    } else if (event.key === "Enter" || event.key === " ") {
-      const node = row.node;
-      if (node.type === "folder") props.onZoom(node);
-      else {
-        const path = extractFilePath(node.path, node.type);
-        if (path) props.onFileSelect(path, node.start_line, node.end_line, node);
-      }
-    } else return;
+    } else if (event.key === "Enter") props.onActNode(row.node);
+    else if (event.key === " ") props.onSelectNode(row.node);
+    else return;
     event.preventDefault();
   };
 
@@ -353,6 +388,9 @@ export default function Explorer(props: {
         onSelect: props.onFileSelect,
         onOpenWitness: openWitness,
         onZoom: props.onZoom,
+        onSelectNode: props.onSelectNode,
+        onActNode: props.onActNode,
+        selectedPath: () => props.selectedPath ?? null,
         filter: props.filter,
         columns,
         colorMetric,
