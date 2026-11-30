@@ -77,6 +77,7 @@ export const stateStatusSchema = z.strictObject({
   file: z.string(),
   /** The cell's getter name. */
   cell: z.string(),
+  /** Each value, the functions that set it, and the lines in the cell's own file that set it (a writer in another file carries its `file`). */
   values: z.array(z.strictObject({ value: z.string(), writers: z.array(stateFunctionSchema), lines: z.array(z.number().int().positive()) })),
   /** Distinct functions that set a literal value. */
   writers: z.number().int().nonnegative(),

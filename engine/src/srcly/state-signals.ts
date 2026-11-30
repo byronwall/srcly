@@ -148,8 +148,11 @@ export function stateSignals(ts: Ts, files: readonly BoundFile[], rel: (file: st
     const at0 = chain[next];
     const field = declarationOf(at0.name);
     if (classField(field)) {
-      // A receiver that is no slot (a call's result, `new X()`) or a local dies with the writer's call.
-      const life = root?.life ?? lifetime(e);
+      // A static field lives with its class; an instance field as long as its receiver. A receiver
+      // that is no slot (a call's result, `new X()`) or a fresh local dies with the writer's call;
+      // a `const` copy of a shared object is that object.
+      const isStatic = !!ts.getModifiers(field)?.some((m) => m.kind === ts.SyntaxKind.StaticKeyword);
+      const life = isStatic ? field.getSourceFile() : (next === 0 ? receiverLife(base, root) : root?.life) ?? lifetime(e);
       return { slot: { key: at(field), name: `this.${at0.name.text}`, home: rel(field.getSourceFile().fileName), line: line(field) }, life };
     }
     if (base.kind === ts.SyntaxKind.ThisKeyword) {
@@ -163,6 +166,17 @@ export function stateSignals(ts: Ts, files: readonly BoundFile[], rel: (file: st
     if (name === "current") return root;
     return { slot: { key: `${root.slot.key}.${name}`, name: `${root.slot.name}.${name}`, home: root.slot.home, line: root.slot.line }, life: root.life };
   };
+  /** How long a receiver lives: `this` outlives the method; a `const` copy lives as long as what it copies; else its own slot's life. */
+  function receiverLife(base: TypeScript.Expression, root: { slot: Slot; life: Node } | null, depth = 0): Node | null {
+    if (base.kind === ts.SyntaxKind.ThisKeyword) return base.getSourceFile();
+    if (ts.isIdentifier(base) && depth < 4) {
+      const d = declarationOf(base);
+      const init = d && ts.isVariableDeclaration(d) && ts.isIdentifier(d.name) && d.initializer ? unwrap(d.initializer) : null;
+      const constant = d && ts.isVariableDeclarationList(d.parent) && (d.parent.flags & ts.NodeFlags.Const) !== 0;
+      if (constant && init && (ts.isIdentifier(init) || ts.isPropertyAccessExpression(init))) return receiverLife(init, slotOf(init), depth + 1);
+    }
+    return root?.life ?? null;
+  }
   /** A slot a writer in `w` changes: one that outlives the writer's call. */
   const writtenSlot = (e: TypeScript.Expression, w: Fn | null): Slot | null => {
     const found = slotOf(e);
@@ -282,6 +296,13 @@ export function stateSignals(ts: Ts, files: readonly BoundFile[], rel: (file: st
     const taken = new Map<string, number>();
     for (const slot of coupledSlots.values()) taken.set(slot.name, (taken.get(slot.name) ?? 0) + 1);
     const names = new Map([...coupledSlots].map(([key, slot]) => [key, taken.get(slot.name)! > 1 ? `${slot.name}@${slot.line}` : slot.name]));
+    // Declarations on one line still collide: number them.
+    const seen = new Map<string, number>();
+    for (const [key, name] of names) {
+      const n = (seen.get(name) ?? 0) + 1;
+      seen.set(name, n);
+      if (n > 1) names.set(key, `${name}#${n}`);
+    }
     const cluster: StateCluster = {
       file: home,
       slots: [...names.values()].sort(),
@@ -307,6 +328,8 @@ export function stateSignals(ts: Ts, files: readonly BoundFile[], rel: (file: st
       if (cached) return cached;
       const out = new Set<string>();
       (function v(x: Node) {
+        // A function in a test runs later, or not at all: its reads are not the test's.
+        if (x !== cond && ts.isFunctionLike(x)) return;
         if (ts.isExpression(x)) {
           const s = readSlot(x);
           if (s && wanted.has(s.key)) {
@@ -481,7 +504,8 @@ export function stateSignals(ts: Ts, files: readonly BoundFile[], rel: (file: st
     let v = cell.values.get(value);
     if (!v) cell.values.set(value, (v = { writers: new Map(), lines: [] }));
     v.writers.set(keyOf(fn), fnOf(fn, slot.home));
-    v.lines.push(line(node));
+    // Lines are in the cell's file; a writer in another file names its own file and line.
+    if (rel(node.getSourceFile().fileName) === slot.home) v.lines.push(line(node));
   }
   for (const { slot, values } of byCell.values()) {
     const all = new Set([...values.values()].flatMap((v) => [...v.writers.keys()]));

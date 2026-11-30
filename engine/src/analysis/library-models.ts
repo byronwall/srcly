@@ -134,9 +134,12 @@ export class LibraryModels {
     return this.exact.size + this.prefixes.length;
   }
 
-  lookup(language: LibraryModelRow["language"], module: string, nameOrMember: string): LibraryModelRow | null {
+  /** The row for a member; `skip` passes over rows of a kind the caller does not read, so a prefix row still matches. */
+  lookup(language: LibraryModelRow["language"], module: string, nameOrMember: string, skip?: (row: LibraryModelRow) => boolean): LibraryModelRow | null {
     const key = libraryModelKey(language, module, nameOrMember);
-    return this.exact.get(key)?.row ?? this.prefixes.find((item) => key.startsWith(item.key))?.loaded.row ?? null;
+    const exact = this.exact.get(key)?.row;
+    if (exact && !skip?.(exact)) return exact;
+    return this.prefixes.find((item) => key.startsWith(item.key) && !skip?.(item.loaded.row))?.loaded.row ?? null;
   }
 
   /** Every row, exact ones first. */
@@ -217,8 +220,7 @@ function declaringPackage(ts: typeof TypeScript, node: TypeScript.Node): string 
  * A `mutates` row is for the implicit-state rules only (`standardMutation`): value flow keeps the fallback it had without one.
  */
 export function standardMemberModel(models: LibraryModels, member: { owner: string; name: string } | null): LibraryModelRow | null {
-  const row = member ? models.lookup("ts", "lib", `${member.owner}.${member.name}`) : null;
-  return row?.model === "mutates" ? null : row;
+  return member ? models.lookup("ts", "lib", `${member.owner}.${member.name}`, (row) => row.model === "mutates") : null;
 }
 
 /** Whether a row says the call changes its receiver: `mutates` (`Map.delete`), or `consumes` with `writes: "this"` (`Map.set`). */
