@@ -64,3 +64,19 @@ describe("changedShares", () => {
     expect(out.has("c")).toBe(false);
   });
 });
+
+describe("layout, own files", () => {
+  it("gives a zoomed area's own files a box of file tiles, like its children", () => {
+    const m: CapMap = {
+      ...map,
+      nodes: [
+        { ...node("area", null, ["leaf"], 100, [["src/area-a.ts", 60], ["src/area-b.ts", 40]]), loc: { direct: 100, total: 400, files: 4, shared_files: 0 } },
+        node("leaf", "area", [], 300, [["src/a.ts", 300]]),
+      ],
+    };
+    const lay = layout(m, "area", 400, 300);
+    const own = lay.groups.find((g) => g.id === "area")!;
+    expect(own.own).toBe(true);
+    expect(lay.tiles.filter((t) => t.group === "area").map((t) => t.file).sort()).toEqual(["src/area-a.ts", "src/area-b.ts"]);
+  });
+});
