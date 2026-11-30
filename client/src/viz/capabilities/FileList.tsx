@@ -12,6 +12,8 @@ export type FileItem = {
   bad?: boolean;
   /** Opens at this line (the first `only:` name). */
   line?: number;
+  /** A short note beside the size, such as the lines a diff changed. */
+  badge?: string;
   /** Rows under the file: its `only:` names or its tests. */
   below?: JSX.Element;
 };
@@ -110,9 +112,14 @@ export default function FileList(props: {
                             <span class="cap-file-start">start</span>
                           </Show>
                         </button>
-                        <Show when={f.loc !== undefined}>
-                          <span class="cap-loc">{fmt(f.loc!)}</span>
-                        </Show>
+                        <span class="flex shrink-0 items-baseline gap-2">
+                          <Show when={f.badge}>
+                            <span class="cap-file-badge" data-cap-file-badge>{f.badge}</span>
+                          </Show>
+                          <Show when={f.loc !== undefined}>
+                            <span class="cap-loc">{fmt(f.loc!)}</span>
+                          </Show>
+                        </span>
                       </div>
                       {f.below}
                     </li>

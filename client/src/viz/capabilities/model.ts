@@ -37,6 +37,8 @@ export type CapDiagnostic = { rule: string; severity: "error" | "review" | "warn
 
 export type CapMap = {
   status: "checked" | "no-map" | "unavailable";
+  /** The repo root the map was read from. */
+  root?: string;
   reason?: string;
   ok: boolean;
   area_files?: string[];
@@ -196,3 +198,66 @@ export function layout(map: CapMap, focus: string | null, width: number, height:
     tiles: (rect.children ?? []).flatMap((g) => (g.children ?? []).filter((t) => (t.value ?? 0) > 0).map((t) => ({ ...box(t), group: g.data.id }))),
   };
 }
+
+// --- Color by -------------------------------------------------------------------------------
+
+/** What the map's color answers. Weak tests is the default; Changed since needs Git. */
+export type Lens = "weak" | "changed";
+
+export type ChangedFiles =
+  | { status: "ok"; base: { ref: string; label: string; sha: string; subject: string }; head: string | null; files: Record<string, [number, number]> }
+  | { status: "unavailable"; reason: string };
+
+/** Lines changed per file since a base (`pr`: the merge base with the default branch, `week`, or a ref). */
+export async function fetchChanged(root: string, base: string, head: string | null): Promise<ChangedFiles> {
+  const q = new URLSearchParams({ path: root, base });
+  if (head) q.set("head", head);
+  try {
+    const res = await fetch(`/api/capabilities/changed?${q}`, { signal: AbortSignal.timeout(30_000) });
+    if (!res.ok) return { status: "unavailable", reason: `the server answered ${res.status}` };
+    return (await res.json()) as ChangedFiles;
+  } catch {
+    return { status: "unavailable", reason: "the request failed" };
+  }
+}
+
+export type ChangeLevel = "rewritten" | "touched";
+export type Change = { share: number; lines: number; files: { path: string; added: number; deleted: number; loc: number }[] };
+/** At or above this share of its code, a capability reads as rewritten rather than touched. */
+export const REWRITTEN = 0.1;
+export const changeLevel = (share: number): ChangeLevel => (share >= REWRITTEN ? "rewritten" : "touched");
+/** A file's changed share: changed lines over its LOC, at most all of it. */
+export const fileShare = (added: number, deleted: number, loc: number) => Math.min(1, (added + deleted) / Math.max(1, loc));
+
+/**
+ * The share of each capability's allocated code that changed. A shared file counts toward each
+ * claimant by its allocated part, as the map's sizes do. A capability with no changed file is left
+ * out (neutral), never given a 0.
+ */
+export function changedShares(map: CapMap, files: Record<string, [number, number]>): Map<string, Change> {
+  const code = (n: CapNode) => new Map(n.refs.filter((r) => r.role !== "tests" && (r.loc ?? 0) > 0).map((r) => [r.path, r.loc!]));
+  const claimants = new Map<string, number>();
+  for (const n of map.nodes) for (const p of code(n).keys()) claimants.set(p, (claimants.get(p) ?? 0) + 1);
+  const out = new Map<string, Change>();
+  for (const n of map.nodes) {
+    const own = code(n);
+    const hit = [...own].filter(([p]) => files[p]);
+    if (!hit.length) continue;
+    const alloc = (p: string, loc: number) => loc / (claimants.get(p) ?? 1);
+    const total = [...own].reduce((s, [p, loc]) => s + alloc(p, loc), 0);
+    const share = hit.reduce((s, [p, loc]) => s + fileShare(files[p][0], files[p][1], loc) * alloc(p, loc), 0) / total;
+    const list = hit.map(([path, loc]) => ({ path, added: files[path][0], deleted: files[path][1], loc })).sort((a, b) => b.added + b.deleted - (a.added + a.deleted));
+    out.set(n.id, { share, lines: list.reduce((s, f) => s + f.added + f.deleted, 0), files: list });
+  }
+  return out;
+}
+
+export const CHANGE_LEVELS: { id: ChangeLevel; label: string; hint: string }[] = [
+  { id: "rewritten", label: "Rewritten", hint: `${REWRITTEN * 100}% or more of its code changed` },
+  { id: "touched", label: "Touched", hint: `Under ${REWRITTEN * 100}% of its code changed` },
+];
+
+export const CHANGE_STYLE: Record<ChangeLevel, { bg: string; hover: string; mark: string }> = {
+  rewritten: { bg: tint("--plc-accent", 30), hover: tint("--plc-accent", 40), mark: "var(--plc-accent)" },
+  touched: { bg: tint("--plc-accent", 11), hover: tint("--plc-accent", 18), mark: "color-mix(in oklab, var(--plc-accent) 60%, var(--plc-surface))" },
+};
