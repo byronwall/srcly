@@ -279,7 +279,10 @@ export default function TreemapInspector(props: {
             right={(s) => (
               <span class="flex items-baseline gap-2">
                 <Show when={showMetric() && metricValue(s) !== null}>
-                  <span class="text-[11.5px] tabular-nums">{formatMetricValue(props.metricId, metricValue(s))}</span>
+                  <span class="text-[11.5px] tabular-nums">
+                    {formatMetricValue(props.metricId, metricValue(s))}
+                    <span class="text-[var(--plc-on-subtle)]"> {metricDef(props.metricId)?.short_label}</span>
+                  </span>
                 </Show>
                 <span class="rail-loc">{fmt(s.metrics?.loc ?? 0)}</span>
               </span>

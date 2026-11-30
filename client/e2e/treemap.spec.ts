@@ -1,0 +1,66 @@
+// The treemap's click model and inspector: a click selects (the map stays, the inspector shows it,
+// the URL keeps it), a double-click acts (zoom, or open the code view), Escape steps back, and the
+// breadcrumb's Up button leaves a zoom with no keyboard.
+import { expect, test, type Page } from "@playwright/test";
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const REPO = path.resolve(here, "../../engine/examples/symbol-graph");
+const SHOTS = path.resolve(here, "../../tmp/e2e");
+fs.mkdirSync(SHOTS, { recursive: true });
+
+const param = (page: Page, name: string) => new URL(page.url()).searchParams.get(name);
+/** A file-tree row by its path under the repo. */
+const row = (page: Page, rel: string) => page.locator(`[data-explorer-path="${REPO}/${rel}"]`);
+
+test("a click selects into the inspector; a double-click zooms; Escape steps back", async ({ page }) => {
+  await page.goto(`/?${new URLSearchParams({ repo: REPO, view: "treemap", at: "src" })}`);
+  const inspector = page.locator("[data-treemap-inspector]");
+  // Nothing selected: the inspector shows the zoomed folder.
+  await expect(inspector.locator("[data-inspector]")).toHaveAttribute("data-inspector", "src");
+
+  // A click on a folder row selects it: the map stays at `src`, the inspector and URL name it.
+  await row(page, "src/components").click();
+  await expect.poll(() => param(page, "sel")).toBe("src/components");
+  expect(param(page, "at")).toBe("src");
+  await expect(inspector.locator("[data-inspector]")).toHaveAttribute("data-inspector", "src/components");
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+
+  // A file inside: the inspector lists its scopes; a row there selects one.
+  await row(page, "src/components/NoteView.tsx").click();
+  await expect(inspector.locator("[data-inspector]")).toHaveAttribute("data-inspector-kind", "file");
+  await page.screenshot({ path: path.join(SHOTS, "treemap-inspector-file.png") });
+  await inspector.locator("[data-inspector-row]").first().click();
+  await expect.poll(() => param(page, "sel")).toMatch(/^src\/components\/NoteView\.tsx#/);
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+
+  // Escape clears the selection, then zooms out.
+  await page.keyboard.press("Escape");
+  await expect.poll(() => param(page, "sel")).toBeNull();
+  expect(param(page, "at")).toBe("src");
+  await page.keyboard.press("Escape");
+  await expect.poll(() => param(page, "at")).toBeNull();
+
+  // A double-click zooms into a folder.
+  await row(page, "src").dblclick();
+  await expect.poll(() => param(page, "at")).toBe("src");
+  // The breadcrumb's Up button leaves the zoom without a key.
+  await page.locator("[data-crumb-up]").click();
+  await expect.poll(() => param(page, "at")).toBeNull();
+  await expect(page.locator("[data-crumb-up]")).toBeDisabled();
+});
+
+test("the code view opens only from an explicit action", async ({ page }) => {
+  await page.goto(`/?${new URLSearchParams({ repo: REPO, view: "treemap", at: "src/components", sel: "src/components/NoteView.tsx" })}`);
+  const inspector = page.locator("[data-treemap-inspector]");
+  await expect(inspector.locator("[data-inspector]")).toHaveAttribute("data-inspector", "src/components/NoteView.tsx");
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await inspector.locator("[data-inspector-open]").click();
+  await expect(page.getByRole("dialog")).toBeVisible();
+  // Escape closes the code view and keeps the selection.
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  expect(param(page, "sel")).toBe("src/components/NoteView.tsx");
+});
