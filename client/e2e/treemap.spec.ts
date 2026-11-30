@@ -63,4 +63,8 @@ test("the code view opens only from an explicit action", async ({ page }) => {
   await page.keyboard.press("Escape");
   await expect(page.getByRole("dialog")).toHaveCount(0);
   expect(param(page, "sel")).toBe("src/components/NoteView.tsx");
+  // × on the inspector clears the selection without the keyboard, like the Capabilities rail.
+  await inspector.locator("[data-rail-clear]").click();
+  await expect.poll(() => param(page, "sel")).toBeNull();
+  await expect(inspector.locator("[data-inspector]")).toHaveAttribute("data-inspector", "src/components");
 });
