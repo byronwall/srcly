@@ -21,7 +21,7 @@ import { Button } from "./components/ui/Button";
 import { extractFilePath, filterTree, findScopeForSymbol, findTreeNodeByPath } from "./utils/dataProcessing";
 import { describeResult, formatCount } from "./utils/scanProgress";
 import { MetricsStoreProvider, useMetricsStore } from "./utils/metricsStore";
-import { atFromTreePath, isDataFlow, isExternal, normalizeScopeName, splitAt, treePathFromAt } from "./navigation/location";
+import { atFromTreePath, encodeCode, isDataFlow, isExternal, normalizeScopeName, parseCode, splitAt, treePathFromAt } from "./navigation/location";
 import { resolveTreeAt } from "./navigation/resolveTree";
 import { go, history, location, replace } from "./navigation/store";
 import { scanStore } from "./state/scanStore";
@@ -177,15 +177,6 @@ function AppContent(props: { active: boolean }) {
     "success"
   );
   const [showToast, setShowToast] = createSignal(false);
-  const [selectedFilePath, setSelectedFilePath] = createSignal<string | null>(
-    null
-  );
-  const [explicitScopeNode, setExplicitScopeNode] = createSignal<any>(null);
-  const [selectedLineRange, setSelectedLineRange] = createSignal<{
-    start: number;
-    end: number;
-  } | null>(null);
-  const [isCodeModalOpen, setIsCodeModalOpen] = createSignal(false);
   const [analysisContext, setAnalysisContext] =
     createSignal<AnalysisContext | null>(null);
   const [contextLoading, setContextLoading] = createSignal(false);
@@ -315,10 +306,7 @@ function AppContent(props: { active: boolean }) {
   createEffect(() => {
     const repo = location().repo;
     if (!props.active || !repo || repo === untrack(scannedPath)) return;
-    untrack(() => {
-      setIsCodeModalOpen(false);
-      analyze(repo);
-    });
+    untrack(() => analyze(repo));
   });
 
   /** A codebase chosen in the picker or on the landing page. */
@@ -342,30 +330,21 @@ function AppContent(props: { active: boolean }) {
       model: undefined,
       depth: undefined,
       links: undefined,
-    } : { repo: target });
+      code: undefined,
+    } : { repo: target, code: undefined });
   };
 
   const handleCancelScan = () => scanStore.cancel();
 
-  const handleFileFromTreemap = (
-    path: string,
-    startLine?: number,
-    endLine?: number,
-    node?: any
-  ) => {
-    setSelectedFilePath(path);
-    if (
-      typeof startLine === "number" &&
-      typeof endLine === "number" &&
-      startLine > 0 &&
-      endLine >= startLine
-    ) {
-      setSelectedLineRange({ start: startLine, end: endLine });
-    } else {
-      setSelectedLineRange(null);
-    }
-    setExplicitScopeNode(node || null);
-    setIsCodeModalOpen(true);
+  /** The code view's place is the URL's `code`: opening it adds a Back step, and Back closes it. */
+  const openCode = (at: string, line?: number) => go({ code: encodeCode(at, line) });
+
+  /** A file or scope by its scan-tree path (the explorer, the treemap, the 2×2 view). */
+  const handleFileFromTreemap = (path: string, startLine?: number, _endLine?: number, node?: any) => {
+    const scope = node?.path && node.type !== "file" ? atFromTreePath(node.path, rootPath()) : null;
+    if (scope) return openCode(scope);
+    const at = atFromTreePath(path, rootPath());
+    if (at) openCode(at, startLine);
   };
 
   /**
@@ -388,22 +367,36 @@ function AppContent(props: { active: boolean }) {
       if (byLine && (node.type === "file" || normalizeScopeName(String(byLine.name ?? "")) === normalizeScopeName(scopes[0]))) {
         node = byLine;
       } else if (node.type === "file") {
-        const path = extractFilePath(node.path, node.type);
-        if (path) handleFileFromTreemap(path, line, line);
-        return;
+        return openCode(symbolFile, line);
       }
     }
-    if (!node) {
-      handleFileFromTreemap(treePathFromAt(splitAt(at).file, rootPath()));
-      return;
-    }
-    const file = extractFilePath(node.path, node.type);
-    if (!file) return;
+    if (!node) return openCode(symbolFile);
+    const nodeAt = atFromTreePath(node.path, rootPath());
+    if (nodeAt === null) return;
     // A file location with a line (Data flow mode's boxes) lands on that line.
-    if (node.type === "file" && scopes.length === 0 && typeof line === "number") handleFileFromTreemap(file, line, line);
-    else if (node.type === "file") handleFileFromTreemap(file, undefined, undefined, node);
-    else handleFileFromTreemap(file, node.start_line, node.end_line, node);
+    if (node.type === "file" && scopes.length === 0) openCode(nodeAt, line);
+    else openCode(nodeAt);
   };
+
+  /** What the code view shows, read from the URL's `code`: a scope on its lines, a file whole or on a line. */
+  const codeView = createMemo(() => {
+    const code = location().code;
+    if (!code || !scanOwnsLocation()) return null;
+    const { at, line } = parseCode(code);
+    const data = visualizationData();
+    const r = data ? resolveTreeAt(data, rootPath(), at) : null;
+    const node = r && r.match !== "missing" && r.match !== "external" ? r.node : null;
+    const filePath = treePathFromAt(splitAt(at).file, rootPath());
+    const range = line ? { start: line, end: line } : null;
+    if (!node) return { filePath, range, ...findNodes(data, filePath, range) };
+    const file = extractFilePath(node.path, node.type) ?? filePath;
+    if (node.type !== "file") {
+      const { fileNode } = findNodes(data, file, null);
+      return { filePath: file, range: { start: node.start_line, end: node.end_line }, fileNode, scopeNode: node };
+    }
+    if (range) return { filePath: file, range, ...findNodes(data, file, range) };
+    return { filePath: file, range, fileNode: node, scopeNode: node };
+  });
 
   const processedData = createMemo(() => {
     const data = visualizationData();
@@ -415,28 +408,6 @@ function AppContent(props: { active: boolean }) {
     if (!root) return null;
     const selectedPath = currentRoot()?.path;
     return selectedPath ? findTreeNodeByPath(root, selectedPath) ?? root : root;
-  });
-
-  const selectedNodes = createMemo(() => {
-    if (explicitScopeNode()) {
-      // If we have an explicit node, try to find the file node if possible, or just use what we have.
-      // Usually explicitScopeNode IS the scope node.
-      // We still need the file node for the modal to work well (breadcrumb root).
-      // We can try to find the file node via path.
-      const { fileNode } = findNodes(
-        visualizationData(),
-        selectedFilePath(),
-        null // We don't need line range for file lookup if we trust the path
-      );
-      return { fileNode, scopeNode: explicitScopeNode() };
-    }
-
-    const res = findNodes(
-      visualizationData(),
-      selectedFilePath(),
-      selectedLineRange()
-    );
-    return res;
   });
 
   return (
@@ -660,21 +631,23 @@ function AppContent(props: { active: boolean }) {
       <Show when={showToast()}>
         <Toast message={toastMessage()} type={toastType()} duration={4000} />
       </Show>
-      <Show when={scanOwnsLocation() && isCodeModalOpen()}>
+      <Show when={codeView()}>
+        {(view) => (
         <CodeModal
           isOpen={true}
-          filePath={selectedFilePath()}
-          startLine={selectedLineRange()?.start ?? null}
-          endLine={selectedLineRange()?.end ?? null}
-          onClose={() => setIsCodeModalOpen(false)}
-          fileNode={selectedNodes().fileNode}
-          scopeNode={selectedNodes().scopeNode}
+          filePath={view().filePath}
+          startLine={view().range?.start ?? null}
+          endLine={view().range?.end ?? null}
+          onClose={() => go({ code: undefined })}
+          fileNode={view().fileNode}
+          scopeNode={view().scopeNode}
           rootPath={rootPath()}
           onOpenSource={(absPath, line) => {
             const at = atFromTreePath(absPath, rootPath());
             if (at) openAt(at, line);
           }}
         />
+        )}
       </Show>
     </div>
   );

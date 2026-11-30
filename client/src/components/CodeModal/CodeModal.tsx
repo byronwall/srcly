@@ -210,8 +210,9 @@ export default function CodeModal(props: CodeModalProps) {
     onTrace: (candidate, direction) => {
       const at = props.rootPath && props.filePath ? atFromTreePath(props.filePath, props.rootPath) : null;
       if (at === null) return;
-      props.onClose();
+      // Go first: the graph is a new place, so the app's code view is already closed and its onClose adds no Back step.
       go(traceAnchorPatch({ file: at, span: candidate.span }, direction));
+      props.onClose();
     },
     // Show references: the symbol the index binds at the caret's position, never a search by name.
     onReferences: async ({ line, column }) => {
@@ -223,8 +224,8 @@ export default function CodeModal(props: CodeModalProps) {
       const name = word.name;
       const res = await fetchSymbolAt({ path: props.rootPath, file: at, line, column: word.column, name });
       if (!res.id) return res.candidates.length ? `"${name}" could be ${res.candidates.length} symbols here` : `No symbol is bound to "${name}" here`;
-      props.onClose();
       go(refsPatch({ symbol: res.id }));
+      props.onClose();
       return null;
     },
   });
@@ -455,7 +456,7 @@ export default function CodeModal(props: CodeModalProps) {
             setLineOffset={(n) => setLineOffset(Math.max(0, Math.floor(n)))}
           />
 
-          <main class="relative flex flex-1 overflow-hidden bg-[var(--plc-surface)]" data-code-file={props.filePath ?? undefined}>
+          <main class="relative flex flex-1 overflow-hidden bg-[var(--plc-surface)]" data-code-file={props.filePath ?? undefined} data-code-start={props.startLine ?? undefined}>
             <MetricsSidebar
               fileNode={props.fileNode}
               scopeNode={selectedScopeNode()}

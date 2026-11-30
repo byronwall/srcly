@@ -85,11 +85,14 @@ export function returnBack() {
   if (canReturn()) window.history.back();
 }
 
-/** The location after `patch`. A new place (repo, view or zoom) drops the treemap selection unless the patch sets one. */
+/** The location after `patch`. A new place (repo, view or zoom) drops the treemap selection and closes the code view unless the patch sets them. */
 function patched(patch: Partial<Location>): Location {
   const next = { ...location(), ...patch };
-  if (!("sel" in patch) && ("at" in patch || "view" in patch || "repo" in patch)) delete next.sel;
+  const newPlace = "at" in patch || "view" in patch || "repo" in patch;
+  if (!("sel" in patch) && newPlace) delete next.sel;
+  if (!("code" in patch) && newPlace) delete next.code;
   if (next.sel === undefined) delete next.sel;
+  if (next.code === undefined) delete next.code;
   return next;
 }
 

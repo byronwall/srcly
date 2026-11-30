@@ -418,13 +418,16 @@ test.describe("Data flow on solid-route", () => {
     await page.getByRole("button", { name: "Return" }).click();
     await expect(page).toHaveURL(/flow=%2Frecords/);
     await expect(page).not.toHaveURL(/anchor=/);
+    // The trace started in the code view, which is a place in the URL: Return reopens it over the graph.
+    await expect(page).toHaveURL(/code=/);
+    await expect(page.locator("[data-code-file]")).toBeVisible();
     await expect(status(page)).toContainText("7 occurrences", { timeout: 90_000 });
     await expect(camera).toHaveAttribute("transform", left);
     await expect(svg.locator("[data-selected-ring]")).toHaveCount(1);
     await expect(metricButton).toContainText(metricLabel);
     await shot(page, "returned");
-    // Forward lands on the anchor again, plain.
-    await page.keyboard.press("Alt+ArrowRight");
+    // Forward lands on the anchor again, plain. (Focus is in the code view, which keeps its arrow keys.)
+    await page.goForward();
     await expect(page).toHaveURL(/anchor=/);
     await expect(status(page)).toContainText("downstream", { timeout: 90_000 });
   });

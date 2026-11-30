@@ -1,8 +1,17 @@
 import { describe, expect, it } from "vitest";
-import { MAX_ANCHORS, ancestorsOf, atFromTreePath, baseName, crumbsFor, encodeAnchor, encodeAnchors, graphIdFor, isDataFlow, isSymbols, normalizeScopeName, parentAt, parseAnchor, parseAnchors, parseLocation, sameLocation, samePlace, symbolIdOf, toSearch, treePathFromAt } from "./location";
+import { MAX_ANCHORS, ancestorsOf, atFromTreePath, baseName, crumbsFor, encodeAnchor, encodeCode, parseCode, encodeAnchors, graphIdFor, isDataFlow, isSymbols, normalizeScopeName, parentAt, parseAnchor, parseAnchors, parseLocation, sameLocation, samePlace, symbolIdOf, toSearch, treePathFromAt } from "./location";
 import { resolveTreeAt } from "./resolveTree";
 
 describe("parseLocation / toSearch", () => {
+  it("keeps the code view's place in any view, with an optional line", () => {
+    for (const code of ["src/a.ts", "src/a.ts@42", "a.ts#Foo (class)::run", "a.ts#A@type"]) {
+      const loc = { repo: "/r", at: "src", view: "graph" as const, code };
+      expect(parseLocation(toSearch(loc))).toEqual(loc);
+    }
+    expect(parseCode(encodeCode("src/a.ts", 42))).toEqual({ at: "src/a.ts", line: 42 });
+    expect(parseCode("a.ts#A@type")).toEqual({ at: "a.ts#A@type" });
+    expect(sameLocation({ repo: "", at: "", view: "treemap", code: "a.ts" }, { repo: "", at: "", view: "treemap" })).toBe(false);
+  });
   it("round-trips folders, files and symbols", () => {
     for (const loc of [
       { repo: "", at: "client/src", view: "treemap" as const },

@@ -330,6 +330,7 @@ Graph-to-code rule: there is one `CodeModal`. Opening from the graph resolves th
 | Feature | Where |
 | --- | --- |
 | Modal composition, keyboard (`/` outline, `[` `]` step hits, Esc), display controls | `client/src/components/CodeModal/CodeModal.tsx`, `CodeModalHeader.tsx` |
+| The code view as a place: `?code=<at>[@line]` over any view, opened through `openAt` (a Back step), closed by Esc or × (`code` cleared), reopened by a reload or a pasted link | `client/src/navigation/location.ts` (`code`, `encodeCode`, `parseCode`), `client/src/App.tsx` (`openAt`, `openCode`, `codeView`), e2e in `client/e2e/treemap.spec.ts` |
 | Highlighted source (Shiki worker) | `client/src/components/CodeModal/CodePane.tsx`, `hooks/useHighlightedCode.ts`, `workers/highlight.worker.ts`, `utils/shikiHtml.ts` |
 | Markdown rendering | `client/src/components/CodeModal/MarkdownPane.tsx`, `client/src/markdown/*` |
 | Outline / go-to-symbol popover (off the breadcrumb) | `client/src/components/CodeModal/OutlinePopover.tsx`, `utils/structureTree.ts` |

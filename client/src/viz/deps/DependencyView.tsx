@@ -104,15 +104,17 @@ function ImportView(props: {
     return collapseChain(idx, id || idx.graph.root);
   });
 
+  // ---- Expand in place: the URL's `open` list, edited without a Back step ----
+  // A memo, so a change elsewhere in the URL (the code view's `code`) neither rebuilds the layout nor refits the camera.
+  const openList = createMemo(() => location().open ?? [], undefined, { equals: (a, b) => a.join(",") === b.join(",") });
+
   const viewModel = createMemo(() => {
     const idx = index();
     const f = effectiveFocus();
     if (!idx || f === null) return null;
-    return buildViewModel(idx, { focusId: f, budget: DEFAULT_BUDGET, expanded: location().open ?? [] });
+    return buildViewModel(idx, { focusId: f, budget: DEFAULT_BUDGET, expanded: openList() });
   });
 
-  // ---- Expand in place: the URL's `open` list, edited without a Back step ----
-  const openList = () => location().open ?? [];
   const setOpen = (ids: string[]) => replace({ open: [...new Set(ids)].sort() });
   /** `id` is `root` or inside it (folder paths, then `file#symbol`). */
   const within = (root: string, id: string) => id === root || id.startsWith(`${root}/`) || id.startsWith(`${root}#`);
