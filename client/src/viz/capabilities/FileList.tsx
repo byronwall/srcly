@@ -48,7 +48,8 @@ export function groupFiles(files: FileItem[], base: string): Group[] {
     g.files.push(f);
     groups.set(dir, g);
   }
-  const byStart = (a: FileItem, b: FileItem) => Number(!!b.start) - Number(!!a.start) || (b.loc ?? 0) - (a.loc ?? 0);
+  // Starting files lead; then files with a note (changed under the Changed lens), then the biggest.
+  const byStart = (a: FileItem, b: FileItem) => Number(!!b.start) - Number(!!a.start) || Number(!!b.badge) - Number(!!a.badge) || (b.loc ?? 0) - (a.loc ?? 0);
   // Files right in the base folder lead; then folders by size, and by path when sizes are unknown.
   return [...groups.values()]
     .map((g) => ({ ...g, files: [...g.files].sort(byStart) }))

@@ -7,7 +7,8 @@ result as ``srcly capabilities check --no-base --format json``.
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any, Dict, Optional
+import subprocess
+from typing import Any, Dict, Optional, Tuple
 
 from fastapi import APIRouter, HTTPException
 
@@ -23,13 +24,45 @@ def get_capabilities(path: str) -> Dict[str, Any]:
     root = Path(path)
     if not root.is_dir():
         raise HTTPException(status_code=404, detail="Path not found")
+    key = _tree_key(root)
+    if key is not None and _cache.get(str(root), (None,))[0] == key:
+        return _cache[str(root)][1]
     try:
         # A snapshot reads one tree, so the rules that compare with a base do not apply.
         result = check(root, None)
     except SystemExit as exc:  # not a Git repository root, or Git failed
         return {"status": "unavailable", "reason": str(exc.code), "ok": False, "nodes": [], "diagnostics": []}
     _add_test_outlines(root, result)
+    if key is not None:
+        _cache[str(root)] = (key, result)
     return result
+
+
+# The last result per repo, reused while the tree is the same: about 0.9 s on Visual Notes, and the
+# view asks again on every visit and rescan. One entry per root; a changed tree replaces it.
+_cache: Dict[str, Tuple[Tuple[str, ...], Dict[str, Any]]] = {}
+
+
+def _tree_key(root: Path) -> Optional[Tuple[str, ...]]:
+    """HEAD, plus every changed or untracked path with its size and mtime, so any edit misses the cache."""
+    try:
+        head = subprocess.run(["git", "-C", str(root), "rev-parse", "HEAD"], capture_output=True, text=True, timeout=10).stdout.strip()
+        status = subprocess.run(
+            ["git", "-C", str(root), "status", "--porcelain", "-z", "--untracked-files=all"], capture_output=True, text=True, timeout=30
+        ).stdout
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if not head:
+        return None
+    parts = [head]
+    for entry in filter(None, status.split("\0")):
+        path = entry[3:]
+        try:
+            st = (root / path).stat()
+            parts.append(f"{entry}:{st.st_size}:{st.st_mtime_ns}")
+        except OSError:
+            parts.append(entry)
+    return tuple(parts)
 
 
 def _add_test_outlines(root: Path, result: Dict[str, Any]) -> None:
@@ -51,7 +84,7 @@ def _add_test_outlines(root: Path, result: Dict[str, Any]) -> None:
 
 @router.get("/changed")
 def get_changed(path: str, base: str = "pr", head: Optional[str] = None) -> Dict[str, Any]:
-    """Lines changed per file since `base` (`pr`: merge base with the default branch, `week`, or a ref), for the Changed since lens."""
+    """Lines changed per file since `base` (`pr`: merge base with the default branch, `commit`: the last commit, `week`, or a ref), for the Changed since lens."""
     root = Path(path)
     if not root.is_dir():
         raise HTTPException(status_code=404, detail="Path not found")
