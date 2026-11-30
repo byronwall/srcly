@@ -339,3 +339,16 @@ def test_changed_files_reads_the_working_tree_and_names_a_bad_base(repo):
     assert out["files"] == {"src/Board.tsx": [2, 1]}
     bad = changed_files(repo, "no-such-ref")
     assert bad == {"status": "unavailable", "lens": "changed", "reason": "no-such-ref is not a commit in this repository"}
+
+
+def test_the_map_endpoint_reuses_a_result_until_the_tree_changes(repo):
+    from app.routers.capabilities import get_capabilities
+
+    first = get_capabilities(str(repo))
+    assert get_capabilities(str(repo)) is first
+    # An edit to a tracked file, then a new untracked file: each one is a new tree.
+    (repo / "src/Board.tsx").write_text("export function Board() {\n  return 1;\n}\nexport const more = 2;\n")
+    second = get_capabilities(str(repo))
+    assert second is not first and second["loc"]["eligible"] == first["loc"]["eligible"] + 1
+    (repo / "src/new.ts").write_text("export const n = 1;\n")
+    assert get_capabilities(str(repo))["loc"]["unclaimed"] == second["loc"]["unclaimed"] + 1

@@ -257,7 +257,27 @@ export const CHANGE_LEVELS: { id: ChangeLevel; label: string; hint: string }[] =
   { id: "touched", label: "Touched", hint: `Under ${REWRITTEN * 100}% of its code changed` },
 ];
 
+/**
+ * Changes are violet, a hue nothing else on the map uses: blue is selection and search, amber and red
+ * are weak tests. The fill deepens with the share changed (continuous up to 50%), so a rewrite reads
+ * stronger than a touch without reading a number; the two levels are for the legend and its filter.
+ */
+const CHANGE_HUE = "--plc-chart-6";
+export function changeFill(share: number): { bg: string; hover: string; mark: string } {
+  const pct = 9 + 31 * Math.min(1, share / 0.5);
+  return { bg: tint(CHANGE_HUE, pct), hover: tint(CHANGE_HUE, pct + 8), mark: `var(${CHANGE_HUE})` };
+}
 export const CHANGE_STYLE: Record<ChangeLevel, { bg: string; hover: string; mark: string }> = {
-  rewritten: { bg: tint("--plc-accent", 30), hover: tint("--plc-accent", 40), mark: "var(--plc-accent)" },
-  touched: { bg: tint("--plc-accent", 11), hover: tint("--plc-accent", 18), mark: "color-mix(in oklab, var(--plc-accent) 60%, var(--plc-surface))" },
+  rewritten: { ...changeFill(0.3), mark: `var(${CHANGE_HUE})` },
+  touched: { ...changeFill(0.02), mark: `color-mix(in oklab, var(${CHANGE_HUE}) 55%, var(--plc-surface))` },
 };
+
+/** The changed share of each unclaimed folder, so changes outside the map still show on it. */
+export function unclaimedChanges(map: CapMap, files: Record<string, [number, number]>): Map<string, number> {
+  const out = new Map<string, number>();
+  for (const g of unclaimedGroups(map)) {
+    const changed = g.files.reduce((s, f) => s + (files[f.path] ? fileShare(files[f.path][0], files[f.path][1], f.loc) * f.loc : 0), 0);
+    if (changed > 0) out.set(g.folder, changed / Math.max(1, g.loc));
+  }
+  return out;
+}

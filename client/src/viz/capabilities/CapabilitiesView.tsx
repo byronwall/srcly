@@ -1,4 +1,4 @@
-import { For, Show, createEffect, createMemo, createResource, createSignal, on, onCleanup, onMount, type JSX } from "solid-js";
+import { For, Show, createEffect, createMemo, createSignal, on, onCleanup, onMount, type JSX } from "solid-js";
 import { Portal } from "solid-js/web";
 import { PanelRight, Search, X, ZoomIn, ZoomOut } from "lucide-solid";
 import { ViewTools } from "../viewToolbar";
@@ -8,8 +8,10 @@ import {
   CHANGE_LEVELS,
   CHANGE_STYLE,
   LEVEL_STYLE,
+  changeFill,
   changeLevel,
   changedShares,
+  unclaimedChanges,
   fetchChanged,
   fileShare,
   UNCLAIMED,
@@ -189,14 +191,29 @@ export default function CapabilitiesView(props: {
     return out;
   };
   // --- Color by: each lens marks the few tiles that answer its question; the rest stay neutral.
-  const [changedRes] = createResource(
-    () => (lens() === "changed" && props.map?.status === "checked" && props.map.root ? { root: props.map.root, base: since() } : false),
-    ({ root, base }) => fetchChanged(root, base, head)
+  // Changed data is read once per base and kept, and read as soon as the map is: the switch shows its
+  // count before it is picked, and switching lenses or going back to a base never waits or flashes.
+  const [changedCache, setChangedCache] = createSignal<Record<string, ChangedFiles>>({});
+  createEffect(
+    on([() => (props.map?.status === "checked" ? props.map.root : undefined), since], ([rootPath, base]) => {
+      if (!rootPath || changedCache()[base]) return;
+      void fetchChanged(rootPath, base, head).then((r) => setChangedCache((c) => ({ ...c, [base]: r })));
+    })
   );
-  const changedFiles = () => {
-    const r = changedRes.state === "ready" || changedRes.state === "refreshing" ? changedRes.latest : undefined;
-    return r?.status === "ok" ? r : undefined;
-  };
+  // A new scan of the repo can change the diff: read it again.
+  createEffect(on(() => props.map, () => setChangedCache({}), { defer: true }));
+  const changedNow = () => changedCache()[since()];
+  /** The last good result, kept on screen while a new base is read, so nothing blanks out. */
+  let lastOk: Extract<ChangedFiles, { status: "ok" }> | undefined;
+  const changedFiles = createMemo(() => {
+    const r = changedNow();
+    if (r?.status === "ok") lastOk = r;
+    return r?.status === "unavailable" ? undefined : lastOk;
+  });
+  const folderChanges = createMemo(() => {
+    const c = changedFiles();
+    return c && props.map ? unclaimedChanges(props.map, c.files) : new Map<string, number>();
+  });
   const changes = createMemo(() => {
     const c = changedFiles();
     return c && props.map ? changedShares(props.map, c.files) : new Map<string, Change>();
@@ -228,6 +245,7 @@ export default function CapabilitiesView(props: {
     if (lens() !== "changed" || !c) return null;
     return { change: changes().get(id) ?? null, since: sinceText(c) };
   };
+  const weakTotal = createMemo(() => (props.map?.nodes ?? []).filter((n) => isWeak(testLevel(n))).length);
   const markWord = () => (lens() === "weak" ? "weak" : "changed");
   /** A tile is lit when it matches the search and the legend filter; others fade back. */
   const lit = (id: string): boolean => {
@@ -297,12 +315,23 @@ export default function CapabilitiesView(props: {
           <kbd class={query() ? "hidden" : ""}>/</kbd>
         </label>
         <div class="cap-seg" role="radiogroup" aria-label="Color by" data-cap-lens={lens()}>
-          <For each={[["weak", "Weak tests", "Tests"], ["changed", "Changes", "Changes"]] as const}>
-            {([id, label, short]) => (
-              <button type="button" role="radio" aria-checked={lens() === id} aria-label={label} data-cap-lens-option={id} onClick={() => setLens(id)}>
-                {narrow() ? short : label}
-              </button>
-            )}
+          <For each={[["weak", "Weak tests", "Tests"], ["changed", "Changed", "Changed"]] as const}>
+            {([id, label, short]) => {
+              const count = () => (id === "weak" ? String(weakTotal()) : changedNow()?.status === "ok" ? String(changes().size) : changedNow() ? "–" : "");
+              return (
+                <button
+                  type="button"
+                  role="radio"
+                  aria-checked={lens() === id}
+                  aria-label={`${label}: ${count() || "reading"}`}
+                  data-cap-lens-option={id}
+                  onClick={() => setLens(id)}
+                >
+                  {narrow() ? short : label}
+                  <span class="cap-seg-count">{count()}</span>
+                </button>
+              );
+            }}
           </For>
         </div>
         <Show when={lens() === "changed"}>
@@ -310,10 +339,13 @@ export default function CapabilitiesView(props: {
             <option value="pr" selected={since() === "pr"}>
               since {changedFiles()?.base.ref === "pr" ? changedFiles()!.base.label : "the main branch"}
             </option>
+            <option value="commit" selected={since() === "commit"}>
+              in the last commit
+            </option>
             <option value="week" selected={since() === "week"}>
               in the last 7 days
             </option>
-            <Show when={since() !== "pr" && since() !== "week"}>
+            <Show when={!["pr", "week", "commit"].includes(since())}>
               <option value={since()} selected>
                 since {changedFiles()?.base.sha.slice(0, 7) ?? since()}
               </option>
@@ -324,7 +356,10 @@ export default function CapabilitiesView(props: {
           when={lens() === "weak" || changedFiles()}
           fallback={
             <span class="cap-lens-note" data-cap-lens-note>
-              {changedRes.loading ? "Reading Git…" : changedRes.latest?.status === "unavailable" ? changedRes.latest.reason : ""}
+              {(() => {
+                const r = changedNow();
+                return r?.status === "unavailable" ? r.reason : "";
+              })()}
             </span>
           }
         >
@@ -363,7 +398,10 @@ export default function CapabilitiesView(props: {
 
       <div ref={canvas} class="cap-canvas relative min-w-0 flex-1 overflow-hidden" classList={{ "cap-filtering": filtering() }}>
         <Show when={props.map === undefined}>
-          <div class="p-4 text-sm text-[var(--plc-on-subtle)]">Reading the capabilities map…</div>
+          {/* Areas-shaped placeholders hold the layout while the map is read (about a second, more on a cold start). */}
+          <div class="cap-skeleton" aria-busy="true" aria-label="Reading the capabilities map">
+            <For each={[0, 1, 2, 3, 4, 5, 6, 7]}>{() => <div />}</For>
+          </div>
         </Show>
         <Show when={props.map && props.map.status !== "checked"}>
           <div class="max-w-prose p-4 text-sm text-[var(--plc-on-muted)]">
@@ -443,13 +481,15 @@ export default function CapabilitiesView(props: {
                       const d = changedFiles()?.files[file];
                       return d ? fileShare(d[0], d[1], loc()) : null;
                     }
+                    if (folder) return folderChanges().get(folder) ?? null;
                     return changes().get(t.id)?.share ?? null;
                   };
                   const paint = () => {
-                    if (folder || t.id === UNCLAIMED) return { bg: "transparent", hover: "var(--plc-surface-hover)", mark: LEVEL_STYLE.group.mark };
-                    if (lens() === "weak") return LEVEL_STYLE[level()];
                     const c = changeShare();
-                    return c === null ? LEVEL_STYLE.solid : CHANGE_STYLE[changeLevel(c)];
+                    // Unclaimed code stays hatched, unless the Changed lens finds changes in it.
+                    if (folder || t.id === UNCLAIMED) return c === null ? { bg: "transparent", hover: "var(--plc-surface-hover)", mark: LEVEL_STYLE.group.mark } : changeFill(c);
+                    if (lens() === "weak") return LEVEL_STYLE[level()];
+                    return c === null ? LEVEL_STYLE.solid : changeFill(c);
                   };
                   const flag = (): string | null => {
                     if (file && lens() === "weak") return null;
@@ -633,6 +673,7 @@ function Signals(props: { node: CapNode; compact?: boolean }) {
 /** How the base reads in a sentence: "since origin/main", "in the last 7 days". */
 function sinceText(c: Extract<ChangedFiles, { status: "ok" }>): string {
   if (c.base.ref === "week") return "in the last 7 days";
+  if (c.base.ref === "commit") return "in the last commit";
   return `since ${c.base.ref === "pr" ? c.base.label : c.base.sha.slice(0, 7)}`;
 }
 
@@ -646,7 +687,7 @@ function ChangeLine(props: { node: CapNode; change: Change | null; since: string
       >
         {(c) => (
           <>
-            <b style={{ color: CHANGE_STYLE[changeLevel(c().share)].mark }}>{pct(c().share)}</b> of its code changed {props.since}
+            <b style={{ color: "var(--plc-chart-6)" }}>{pct(c().share)}</b> of its code changed {props.since}
             <span class="text-[var(--plc-on-subtle)]">
               {" "}
               · {c().files.length} {c().files.length === 1 ? "file" : "files"}, {fmt(c().lines)} lines
@@ -675,9 +716,33 @@ function HoverCard(props: { node: CapNode; el: HTMLElement; crumb: CapNode[]; ch
       <div ref={card} class="cap-card" style={pos()} role="tooltip" data-cap-card={props.node.id}>
         <div class="cap-card-crumb">{props.crumb.slice(0, -1).map((c) => c.title).join(" › ") || "Product area"}</div>
         <div class="cap-card-title">{props.node.title}</div>
+        {/* The active lens leads: the card first says why this tile has its color. */}
+        <Show when={props.change}>
+          {(c) => (
+            <div class="cap-card-lens">
+              <ChangeLine node={props.node} change={c().change} since={c().since} />
+              <Show when={c().change?.files.length}>
+                <ul class="cap-card-files">
+                  <For each={c().change!.files.slice(0, 4)}>
+                    {(f) => (
+                      <li>
+                        <span class="min-w-0 truncate">{f.path.slice(f.path.lastIndexOf("/") + 1)}</span>
+                        <span class="cap-file-badge">
+                          +{f.added} −{f.deleted}
+                        </span>
+                      </li>
+                    )}
+                  </For>
+                  <Show when={c().change!.files.length > 4}>
+                    <li class="text-[var(--plc-on-subtle)]">+{c().change!.files.length - 4} more</li>
+                  </Show>
+                </ul>
+              </Show>
+            </div>
+          )}
+        </Show>
         <p class="cap-card-promise">{props.node.promise}</p>
         <Signals node={props.node} compact />
-        <Show when={props.change}>{(c) => <ChangeLine node={props.node} change={c().change} since={c().since} />}</Show>
         <div class="cap-card-foot">{props.node.children.length ? "Click the label to zoom in" : "Click for files and tests"}</div>
       </div>
     </Portal>
@@ -756,7 +821,7 @@ function Overview(props: {
                       <span class="flex items-baseline gap-2">
                         <span class="font-medium">{a.title}</span>
                         <Show when={props.markedUnder(a.id) > 0}>
-                          <span class="text-[11px] tabular-nums" style={{ color: props.lens === "weak" ? "var(--plc-warning)" : "var(--plc-accent)" }}>
+                          <span class="text-[11px] tabular-nums" style={{ color: props.lens === "weak" ? "var(--plc-warning)" : "var(--plc-chart-6)" }}>
                             {props.markedUnder(a.id)} {props.markWord}
                           </span>
                         </Show>
@@ -825,7 +890,7 @@ function ChangedSection(props: {
                   <span class="block truncate text-[11.5px] text-[var(--plc-on-subtle)]">{props.byId.get(n.parent ?? "")?.title ?? "Area"}</span>
                 </span>
                 <span class="flex shrink-0 flex-col items-end gap-1">
-                  <span class="text-[11.5px] tabular-nums" style={{ color: CHANGE_STYLE[changeLevel(c.share)].mark }}>
+                  <span class="text-[11.5px] tabular-nums" style={{ color: "var(--plc-chart-6)" }}>
                     {pct(c.share)} · {fmt(c.lines)} lines
                   </span>
                   <span class="cap-bar" style={{ width: "44px" }} aria-hidden="true">
@@ -1127,7 +1192,16 @@ const CSS = `
 .cap-card-title { margin-top: 1px; font-size: 14px; font-weight: 600; }
 .cap-card-promise { margin: 6px 0 10px; font-size: 13px; line-height: 1.5; }
 .cap-change-line { margin: 0; font-size: 12.5px; line-height: 1.45; }
-.cap-card .cap-change-line { margin-top: 6px; }
+.cap-card-lens { margin: 6px 0 2px; padding: 6px 8px; border-radius: 6px; background: color-mix(in oklab, var(--plc-chart-6) 7%, var(--plc-surface)); }
+.cap-card-files { display: flex; flex-direction: column; gap: 1px; margin: 4px 0 0; padding: 0; list-style: none; font-size: 12px; }
+.cap-card-files li { display: flex; justify-content: space-between; gap: 10px; }
+.cap-seg-count { margin-left: 5px; font-size: 11px; font-variant-numeric: tabular-nums; color: var(--plc-on-subtle); }
+.cap-seg button { display: inline-flex; align-items: center; }
+.cap-skeleton { position: absolute; inset: 2px; display: grid; grid-template-columns: 3fr 2fr 2fr 1fr; grid-template-rows: 2fr 1fr 1fr; gap: 2px; }
+.cap-skeleton > div { border-radius: 3px; background: color-mix(in oklab, var(--plc-on-surface) 7%, var(--plc-surface)); animation: cap-pulse 1.4s ease-in-out infinite; }
+.cap-skeleton > div:first-child { grid-row: span 2; }
+@keyframes cap-pulse { 50% { opacity: 0.55; } }
+@media (prefers-reduced-motion: reduce) { .cap-skeleton > div { animation: none; } }
 .cap-seg { display: inline-flex; flex: none; height: 26px; padding: 2px; gap: 2px; border-radius: 6px; background: color-mix(in oklab, var(--plc-on-surface) 6%, var(--plc-surface)); }
 .cap-seg button { padding: 0 8px; border-radius: 4px; font-size: 12px; color: var(--plc-on-muted); transition: background-color 120ms ease, color 120ms ease; }
 .cap-seg button[aria-checked="true"] { background: var(--plc-surface); color: var(--plc-on-surface); box-shadow: 0 0 0 1px var(--plc-border); }
@@ -1135,8 +1209,8 @@ const CSS = `
 .cap-seg button:focus-visible, .cap-since:focus-visible { outline: 2px solid var(--plc-border-focus); outline-offset: 1px; }
 .cap-since { flex: none; height: 26px; padding: 0 6px; border: 1px solid var(--plc-border); border-radius: 6px; background: var(--plc-surface); font-size: 12px; color: var(--plc-on-surface); }
 .cap-lens-note { min-width: 0; font-size: 12px; color: var(--plc-on-subtle); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.cap-area-changed { color: var(--plc-accent); }
-.cap-file-badge { font-family: var(--plc-font-mono, ui-monospace, monospace); font-size: 10.5px; color: var(--plc-accent); white-space: nowrap; }
+.cap-area-changed { color: var(--plc-chart-6); }
+.cap-file-badge { font-family: var(--plc-font-mono, ui-monospace, monospace); font-size: 10.5px; color: var(--plc-chart-6); white-space: nowrap; font-variant-numeric: tabular-nums; }
 .cap-card-foot { margin-top: 10px; font-size: 11px; color: var(--plc-on-subtle); }
 @keyframes cap-card-in { from { opacity: 0; transform: translateY(2px); } to { opacity: 1; transform: none; } }
 @media (prefers-reduced-motion: reduce) { .cap-card { animation: none; } .cap-tile, .cap-row { transition: none; } }
