@@ -1174,6 +1174,8 @@ function Unclaimed(props: {
 
 const CSS = `
 .cap-view { --cap-gap: 2px; font-size: 13px; }
+/* Tailwind 4 gives buttons the arrow cursor; everything that does something here shows the hand. */
+.cap-view button:not(:disabled) { cursor: pointer; }
 .cap-canvas { background: var(--plc-surface-muted); }
 .cap-area { position: absolute; box-sizing: border-box; background: color-mix(in oklab, var(--plc-on-surface) 9%, var(--plc-surface)); border-radius: 3px; overflow: hidden; }
 .cap-area-unclaimed { background: repeating-linear-gradient(135deg, var(--plc-surface) 0 7px, color-mix(in oklab, var(--plc-on-surface) 5%, var(--plc-surface)) 7px 8px); }
@@ -1235,30 +1237,37 @@ const CSS = `
 .cap-fgroup-files { display: flex; flex-direction: column; }
 .cap-fgroup-nested { padding-left: 10px; border-left: 1px solid var(--plc-border); margin: 2px 0 0 3px; }
 .cap-file { display: flex; flex-direction: column; min-width: 0; }
-.cap-file-row { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; min-height: 21px; }
+/* The whole file row is the hover target: a soft fill, so a link reads as clickable before the click. */
+.cap-file-row { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; min-height: 21px; margin: 0 -6px; padding: 0 6px; border-radius: 4px; transition: background-color 120ms ease; }
 .cap-file-path { display: inline-flex; align-items: baseline; gap: 6px; min-width: 0; text-align: left; font-size: 12.5px; line-height: 1.4; padding: 1px 0; }
 .cap-file-path:disabled { cursor: default; }
 .cap-file-name { color: var(--plc-accent); overflow-wrap: normal; }
 .cap-file-start { flex: none; font-size: 11px; color: var(--plc-on-subtle); }
-@media (hover: hover) { .cap-file-path:not(:disabled):hover .cap-file-name, .cap-anchor:not(:disabled):hover, .cap-test-title:hover, .cap-more:hover, .cap-suite-count:hover { color: var(--plc-accent-hover); } }
+@media (hover: hover) {
+  .cap-file-row:has(.cap-file-path:not(:disabled):hover) { background: var(--plc-surface-hover); }
+  .cap-file-path:not(:disabled):hover .cap-file-name { color: var(--plc-accent-hover); }
+  .cap-test-title:hover, .cap-suite-toggle:hover { background: var(--plc-surface-hover); color: var(--plc-on-surface); }
+  .cap-anchor:not(:disabled):hover, .cap-more:hover, .cap-suite-count:hover { color: var(--plc-accent); }
+}
+.cap-file-path:active .cap-file-name, .cap-test-title:active { color: var(--plc-accent-hover); }
 .cap-file-path:focus-visible, .cap-test-title:focus-visible, .cap-more:focus-visible, .cap-suite-toggle:focus-visible, .cap-suite-count:focus-visible, .cap-anchor:focus-visible { outline: 2px solid var(--plc-border-focus); outline-offset: 1px; border-radius: 2px; }
-.cap-file-current > .cap-file-row { margin: 0 -6px; padding: 0 6px; border-radius: 4px; background: var(--plc-surface-selected); }
+.cap-file-current > .cap-file-row { background: var(--plc-surface-selected); }
 .cap-file-bad .cap-file-name, .cap-anchor.cap-file-bad { color: var(--plc-error); }
 .cap-anchors { display: flex; flex-wrap: wrap; gap: 0 10px; padding: 0 0 2px 0; font-family: var(--plc-font-mono, ui-monospace, monospace); font-size: 11px; }
 .cap-anchor { color: var(--plc-on-muted); }
-.cap-more { display: inline-flex; align-items: center; gap: 3px; padding: 2px 0; font-size: 11.5px; color: var(--plc-on-subtle); }
+.cap-more { display: inline-flex; align-items: center; gap: 3px; padding: 2px 0; font-size: 11.5px; color: var(--plc-on-subtle); transition: color 120ms ease; }
 .cap-outline { display: flex; flex-direction: column; padding: 0 0 3px 0; }
 .cap-outline-cases { padding-left: 15px; }
 .cap-suite { display: flex; align-items: baseline; gap: 3px; min-width: 0; }
-.cap-suite-toggle { flex: none; display: grid; place-items: center; width: 12px; height: 12px; align-self: center; color: var(--plc-on-subtle); transition: transform 140ms ease; }
+.cap-suite-toggle { flex: none; display: grid; place-items: center; width: 16px; height: 16px; align-self: center; border-radius: 3px; color: var(--plc-on-subtle); transition: transform 140ms ease, background-color 120ms ease; }
 .cap-suite-toggle[aria-expanded="true"] { transform: rotate(90deg); }
 .cap-suite-count { flex: none; font-size: 11px; color: var(--plc-on-subtle); font-variant-numeric: tabular-nums; white-space: nowrap; }
-.cap-test-title { min-width: 0; text-align: left; font-size: 12px; line-height: 1.4; color: var(--plc-on-muted); padding: 1px 0; }
+.cap-test-title { min-width: 0; text-align: left; font-size: 12px; line-height: 1.4; color: var(--plc-on-muted); padding: 1px 4px; margin-left: -4px; border-radius: 3px; transition: background-color 120ms ease, color 120ms ease; }
 .cap-suite-title { color: var(--plc-on-surface); }
 .cap-outline > li > .cap-test-title { padding-left: 15px; }
 .cap-test-dynamic { font-style: italic; color: var(--plc-on-subtle); }
 .cap-source { align-self: flex-start; font-family: var(--plc-font-mono, ui-monospace, monospace); font-size: 11px; color: var(--plc-on-subtle); }
-.cap-source:hover, .cap-link-quiet:hover { color: var(--plc-accent); }
+@media (hover: hover) { .cap-source:hover, .cap-link-quiet:hover, .cap-link:hover { color: var(--plc-accent-hover); } }
 .cap-link { color: var(--plc-accent); }
 .cap-errors { border-radius: 4px; background: color-mix(in oklab, var(--plc-error) 8%, var(--plc-surface)); padding: 6px 10px; font-size: 12px; }
 .cap-errors summary { cursor: pointer; font-weight: 600; color: var(--plc-error); }
