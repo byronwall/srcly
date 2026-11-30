@@ -108,7 +108,7 @@ export function HotSpotItem(props: {
       aria-selected={ctx.selectedPath?.() === props.node.path}
       data-hotspot-path={props.node.path}
       tabIndex={props.tabbable ? 0 : -1}
-      class="plc-row plc-body-sm group relative flex cursor-pointer items-start gap-2 border-b px-2 pb-2 pt-1 outline-none aria-selected:!bg-[var(--plc-surface-selected)] focus-visible:bg-[var(--plc-surface-muted)] focus-visible:shadow-[inset_2px_0_0_var(--plc-accent)]"
+      class="plc-row plc-body-sm group relative flex cursor-pointer items-start gap-2 border-b px-2 pb-2 pt-1 outline-none focus-visible:bg-[var(--plc-surface-muted)] focus-visible:shadow-[inset_2px_0_0_var(--plc-accent)]"
       onClick={(e) => (ctx.onSelectNode && !e.metaKey && !e.ctrlKey ? ctx.onSelectNode(props.node) : open())}
       onDblClick={(e) => {
         // A double-click on the row's own buttons is not a double-click on the row.
