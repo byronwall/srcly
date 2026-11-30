@@ -1,6 +1,7 @@
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
+import { builtinLibraryModels, standardMemberModel } from "../../src/analysis/library-models";
 import { stateSignalsOp } from "../../src/srcly/ops/state-signals";
 import { createEngineSession } from "../../src/srcly/session";
 import { chooseTypescript } from "../../src/srcly/typescript-choice";
@@ -53,5 +54,15 @@ describe("stateSignals", () => {
 
   it("Rule C: draftably's file session sets status to 6 values from 7 functions", () => {
     expect(result.statuses.map((s) => [s.file, s.cell, s.values.length, s.writers])).toEqual([["src/state/file-session.ts", "status", 6, 7]]);
+  });
+
+  it("value flow never reads a mutates row: it keeps the row it had before (a wildcard, or none)", () => {
+    const models = builtinLibraryModels();
+    const rows = models.rows().filter((row) => row.model === "mutates");
+    expect(rows.length).toBeGreaterThan(0);
+    for (const row of rows) {
+      const [owner, name] = row.member!.split(".");
+      expect(standardMemberModel(models, { owner, name })?.model).not.toBe("mutates");
+    }
   });
 });
