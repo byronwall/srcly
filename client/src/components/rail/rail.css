@@ -3,8 +3,8 @@
 @media (hover: hover) { .rail-row:hover { background: var(--plc-surface-hover); } }
 .rail { display: flex; flex-direction: column; gap: 12px; width: 360px; flex: none; overflow-y: auto; padding: 14px 16px 24px; border-left: 1px solid var(--plc-border); background: var(--plc-surface); }
 .rail-over { position: absolute; right: 0; top: 0; bottom: 0; z-index: 20; width: min(360px, 92%); box-shadow: var(--plc-menu-shadow); }
-.rail-close { position: absolute; right: 8px; top: 8px; display: grid; place-items: center; width: 24px; height: 24px; border-radius: 4px; color: var(--plc-on-muted); }
-.rail-close:hover { background: var(--plc-surface-hover); }
+.rail-close { position: absolute; right: 8px; top: 8px; display: grid; place-items: center; width: 24px; height: 24px; border-radius: 4px; color: var(--plc-on-muted); transition: background-color 120ms ease; }
+@media (hover: hover) { .rail-close:hover { background: var(--plc-surface-hover); } }
 .rail-lede { margin: 0; font-size: 13px; line-height: 1.5; }
 .rail-h { margin: 0 0 4px; font-size: 10.5px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: var(--plc-on-muted); }
 .rail-row { display: flex; width: 100%; align-items: center; justify-content: space-between; gap: 10px; padding: 5px 6px; margin: 0 -6px; width: calc(100% + 12px); border-radius: 4px; text-align: left; transition: background-color 120ms ease; }
@@ -36,7 +36,7 @@
 .rail-suite { display: flex; align-items: baseline; gap: 3px; min-width: 0; }
 .rail-suite-toggle { flex: none; display: grid; place-items: center; width: 16px; height: 16px; align-self: center; border-radius: 3px; color: var(--plc-on-subtle); transition: transform 140ms ease, background-color 120ms ease; }
 .rail-suite-toggle[aria-expanded="true"] { transform: rotate(90deg); }
-.rail-suite-count { flex: none; font-size: 11px; color: var(--plc-on-subtle); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.rail-suite-count { flex: none; font-size: 11px; color: var(--plc-on-subtle); font-variant-numeric: tabular-nums; white-space: nowrap; transition: color 120ms ease; }
 .rail-test-title { min-width: 0; text-align: left; font-size: 12px; line-height: 1.4; color: var(--plc-on-muted); padding: 1px 4px; margin-left: -4px; border-radius: 3px; transition: background-color 120ms ease, color 120ms ease; }
 .rail-suite-title { color: var(--plc-on-surface); }
 .rail-outline > li > .rail-test-title { padding-left: 15px; }
@@ -54,6 +54,10 @@
   .rail-more:hover, .rail-suite-count:hover { color: var(--plc-accent); }
 }
 .rail-file-path:active .rail-file-name, .rail-test-title:active { color: var(--plc-accent-hover); }
+/* Pressed: one step past hover, and it snaps in. Compact buttons also shrink a little. */
+.rail-row:active, .rail-close:active, .rail-suite-toggle:active, .rail-action:active { background: var(--plc-surface-pressed); }
+.rail-close:active, .rail-action:active { transform: scale(0.94); }
+.rail-suite-count:active, .rail-more:active, .rail-link:active { color: var(--plc-accent-pressed); }
 /* Tailwind 4 gives buttons the arrow cursor; everything that does something in a rail shows the hand. */
 .rail button:not(:disabled), .rail-card button:not(:disabled) { cursor: pointer; }
 .rail-row:focus-visible { outline: 2px solid var(--plc-border-focus); outline-offset: -2px; }
@@ -68,7 +72,7 @@
 .rail-action:first-child { border-color: color-mix(in oklab, var(--plc-accent) 45%, var(--plc-border)); color: var(--plc-accent); }
 @media (hover: hover) { .rail-action:hover { background: var(--plc-surface-hover); } }
 .rail-action:focus-visible { outline: 2px solid var(--plc-border-focus); outline-offset: 1px; }
-.rail-link { color: var(--plc-accent); font-family: var(--plc-font-mono, ui-monospace, monospace); font-size: 12px; }
+.rail-link { color: var(--plc-accent); font-family: var(--plc-font-mono, ui-monospace, monospace); font-size: 12px; transition: color 120ms ease; }
 @media (hover: hover) { .rail-link:hover { color: var(--plc-accent-hover); text-decoration: underline; } }
 .rail-file-note { font-family: var(--plc-font-mono, ui-monospace, monospace); font-size: 10.5px; color: var(--plc-on-muted); white-space: nowrap; font-variant-numeric: tabular-nums; }
 .rail-row-current { background: var(--plc-surface-selected); }

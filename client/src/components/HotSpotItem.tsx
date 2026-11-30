@@ -172,7 +172,7 @@ export function HotSpotItem(props: {
               <button
                 type="button"
                 tabIndex={-1}
-                class="plc-data-sm block max-w-full truncate text-left text-[var(--plc-on-subtle)] hover:text-[var(--plc-accent)]"
+                class="plc-data-sm block max-w-full truncate text-left text-[var(--plc-on-subtle)] hover:text-[var(--plc-accent)] active:text-[var(--plc-accent-pressed)]"
                 title={`Open ${w().name}, which sets this ${def()?.label ?? props.metric} (Shift+Enter)`}
                 onClick={(e) => {
                   e.stopPropagation();
@@ -189,7 +189,7 @@ export function HotSpotItem(props: {
       <button
         type="button"
         tabIndex={-1}
-        class="hidden h-6 w-6 shrink-0 items-center justify-center rounded text-[var(--plc-on-subtle)] hover:bg-[var(--plc-surface-muted)] hover:text-[var(--plc-accent)] group-hover:flex"
+        class="hidden h-6 w-6 shrink-0 items-center justify-center rounded text-[var(--plc-on-subtle)] hover:bg-[var(--plc-surface-muted)] hover:text-[var(--plc-accent)] active:bg-[var(--plc-surface-pressed)] group-hover:flex group-focus-within:flex [@media(hover:none)]:flex"
         title="Zoom treemap to containing folder"
         aria-label="Zoom treemap to containing folder"
         onClick={handleZoomToParent}

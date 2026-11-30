@@ -7,7 +7,7 @@ import { capTrail } from "../viz/capabilities/trail";
 
 // Every header control is 28px tall, so the row reads as one line.
 const crumbClass =
-  "flex h-7 min-w-0 items-center rounded-md px-1.5 transition-colors duration-150 hover:bg-[var(--plc-surface-hover)] hover:text-[var(--plc-on-surface)]";
+  "flex h-7 min-w-0 items-center rounded-md px-1.5 transition-colors duration-150 hover:bg-[var(--plc-surface-hover)] hover:text-[var(--plc-on-surface)] active:bg-[var(--plc-surface-pressed)]";
 
 /**
  * Where you are, read left to right: the analyzed folder (its menu switches
@@ -50,7 +50,7 @@ export default function LocationBar(props: {
   };
 
   return (
-    <nav aria-label="Location" class="flex min-w-0 flex-1 items-center overflow-hidden text-[14px]">
+    <nav aria-label="Location" class="-m-[3px] flex min-w-0 flex-1 items-center overflow-hidden p-[3px] text-[14px]">
       {/* Up one level, with no keyboard needed (Escape does the same). */}
       <button
         type="button"

@@ -507,7 +507,7 @@ export default function Explorer(props: {
             {/* Indented to the row icons, so "Name" sits over the names. */}
             <button
               type="button"
-              class="flex h-full flex-1 items-center pl-6 transition-colors duration-150 hover:text-[var(--plc-on-surface)]"
+              class="flex h-full flex-1 items-center pl-6 transition-colors duration-150 hover:text-[var(--plc-on-surface)] active:bg-[var(--plc-surface-pressed)] focus-visible:outline-offset-[-2px]"
               onClick={() => handleHeaderClick("name")}
             >
               Name <SortIcon field="name" />
@@ -516,7 +516,7 @@ export default function Explorer(props: {
               {(column) => (
                 <button
                   type="button"
-                  class="relative flex h-full shrink-0 items-center justify-end pr-1.5 transition-colors duration-150 hover:text-[var(--plc-on-surface)]"
+                  class="relative flex h-full shrink-0 items-center justify-end pr-1.5 transition-colors duration-150 hover:text-[var(--plc-on-surface)] active:bg-[var(--plc-surface-pressed)] focus-visible:outline-offset-[-2px]"
                   style={{ width: `${column.width}px` }}
                   title={
                     column.id === colorMetric()
@@ -593,7 +593,7 @@ export default function Explorer(props: {
                     role="radio"
                     aria-checked={hotSpotCohort() === c.id}
                     title={c.title}
-                    class="plc-body-sm px-1.5 py-0.5 text-[var(--plc-on-muted)] hover:bg-[var(--plc-surface-muted)]"
+                    class="plc-body-sm px-1.5 py-0.5 text-[var(--plc-on-muted)] hover:bg-[var(--plc-surface-muted)] active:bg-[var(--plc-surface-pressed)]"
                     classList={{
                       "!bg-[var(--plc-surface-muted)] !text-[var(--plc-on-surface)] font-medium": hotSpotCohort() === c.id,
                     }}
