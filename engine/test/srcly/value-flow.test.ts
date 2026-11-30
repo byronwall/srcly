@@ -200,10 +200,12 @@ describe.skipIf(!fs.existsSync(path.join(srclyClient, "src/components/HotSpotIte
     // The kinds of stop, not their count: HotSpotItem hands `node` to more than one context callback (select, open).
     expect([...new Set(result.rows.filter((row) => row.kind === "boundary").map((row) => row.reason))].sort()).toEqual(["disconnected", "unresolved-symbol"]);
     expect(result.rows.find((row) => row.kind === "terminal" && row.label === "HotSpotItem")).toMatchObject({ note: "handed to a component" });
-    // Line 109 is the other call of row: it is not this walk's.
+    // The other call of row, in this same file, is not this walk's (HotSpotItem's own rows may share its line number).
     const lines = fs.readFileSync(path.join(srclyClient, "src/components/HotSpotList.tsx"), "utf8").split("\n");
     const other = lines.findIndex((line, index) => index !== 87 && line.includes("row(")) + 1;
     expect(other).toBeGreaterThan(0);
-    expect(result.rows.some((row) => row.line === other)).toBe(false);
+    const here = result.rows.filter((row) => row.file === "src/components/HotSpotList.tsx");
+    expect(here.length).toBeGreaterThan(0);
+    expect(here.some((row) => row.line === other)).toBe(false);
   });
 });
