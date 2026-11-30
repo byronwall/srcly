@@ -520,7 +520,7 @@ test.describe("Data flow on solid-route", () => {
 
   test("treemap menu: trace a function tile", async ({ page }) => {
     await page.goto(url({ view: "treemap", at: "src/components/ViewerCard.tsx" }));
-    const canvas = page.getByLabel("Treemap. Use arrow keys to select a tile and Enter to open it.");
+    const canvas = page.locator("[data-treemap-canvas] canvas[role=group]");
     await expect(canvas).toBeVisible({ timeout: 90_000 });
     // The file holds one function, so its tile fills the canvas: right-click its middle.
     const rect = (await canvas.boundingBox())!;

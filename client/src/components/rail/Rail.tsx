@@ -102,8 +102,7 @@ export function RailRow(props: {
   );
 }
 
-/** How a click works on a map and in its rail; the foot line of every hover card. */
-export const CLICK_HINT = "Click to select · ⌘-click or double-click to zoom in";
+export { CLICK_HINT } from "./hints";
 
 /**
  * A hover card beside an element (or at a point): a crumb line, a title, the body, and a foot line.

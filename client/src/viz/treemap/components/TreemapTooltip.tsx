@@ -1,5 +1,5 @@
 import { createEffect, For, Show, type Accessor } from "solid-js";
-import { CLICK_HINT } from "../../../components/rail/Rail";
+import { CLICK_HINT } from "../../../components/rail/hints";
 import { placeFloating, type TreemapTooltipModel } from "../hooks/useTreemapTooltip";
 
 const MAX_PATH_CHARS = 46;
