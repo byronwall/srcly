@@ -1,5 +1,32 @@
 # Changelog
 
+## [1.15.0](https://github.com/byronwall/srcly/compare/v1.14.0...v1.15.0) (2026-11-30)
+
+
+### Features
+
+* **capabilities:** capability treemap view in Srcly ([#503](https://github.com/byronwall/srcly/issues/503)) ([2432577](https://github.com/byronwall/srcly/commit/24325776b7fbabc6e6e84a2f70fa57faaad0f45e))
+* **capabilities:** check and size docs/capabilities area files ([#502](https://github.com/byronwall/srcly/issues/502)) ([0c8db8b](https://github.com/byronwall/srcly/commit/0c8db8b5033560452214be7e87423abb775ddccc))
+* **capabilities:** Color by Changes shows how much of each capability changed since main ([#508](https://github.com/byronwall/srcly/issues/508)) ([7039368](https://github.com/byronwall/srcly/commit/7039368ada1014213217b10f526f4bd6a98a60b1))
+* **capabilities:** one breadcrumb, drill into files, grouped file lists and test outlines ([#507](https://github.com/byronwall/srcly/issues/507)) ([e623b8f](https://github.com/byronwall/srcly/commit/e623b8f171a0efa23e8e9d0065739507d76a21e8))
+* **capabilities:** one color per lens, counts on the switch, and a cached map ([#510](https://github.com/byronwall/srcly/issues/510)) ([c6c620d](https://github.com/byronwall/srcly/commit/c6c620d172be849bd05110fc2cf298dcfad30570))
+* **capabilities:** weak tests first, hover cards and search in the capability view ([#504](https://github.com/byronwall/srcly/issues/504)) ([13b7520](https://github.com/byronwall/srcly/commit/13b752024b3bc3f06ac5dfd4833a2f4a8919d192))
+* **code-view:** the code view is a place in the URL ([#514](https://github.com/byronwall/srcly/issues/514)) ([11254fc](https://github.com/byronwall/srcly/commit/11254fc1968e98b2256a3949fe5f0853274947d3))
+* **scatter:** the 2×2 uses the treemap's click model and inspector ([#515](https://github.com/byronwall/srcly/issues/515)) ([46e6b19](https://github.com/byronwall/srcly/commit/46e6b1966f51bb49bd697578dc3156f120b70006))
+* **treemap:** a click selects into a right inspector shared with Capabilities; double-click or ⌘-click acts ([#512](https://github.com/byronwall/srcly/issues/512)) ([46f0859](https://github.com/byronwall/srcly/commit/46f08595d9a339eca3a4d6f909127ddda07c949b))
+
+
+### Bug Fixes
+
+* **capabilities:** one click selects, ⌘-click or double-click acts, own files get tiles, and a way back to the top ([#511](https://github.com/byronwall/srcly/issues/511)) ([aff6437](https://github.com/byronwall/srcly/commit/aff64373f59e58e8c6d22a6c3c4a4bf9ec7deb95))
+* **ui:** every control shows a hover, a pressed state, a whole focus ring, and the hand cursor ([#513](https://github.com/byronwall/srcly/issues/513)) ([80aa636](https://github.com/byronwall/srcly/commit/80aa63691004d21b88811e578fafd00845ddd4b1))
+
+
+### Documentation
+
+* retire the checker-bound symbol index plan ([#496](https://github.com/byronwall/srcly/issues/496)) ([77dc8cf](https://github.com/byronwall/srcly/commit/77dc8cfb6bb26f5190ea7204a3b663216a963306))
+* shape the Srcly capability atlas ([dd1885c](https://github.com/byronwall/srcly/commit/dd1885ce6a93974f149d4aef33d6fef867b5e99f))
+
 ## [1.14.0](https://github.com/byronwall/srcly/compare/v1.13.0...v1.14.0) (2026-11-28)
 
 
