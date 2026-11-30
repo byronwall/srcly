@@ -7,11 +7,11 @@ result as ``srcly capabilities check --no-base --format json``.
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any, Dict
+from typing import Any, Dict, Optional
 
 from fastapi import APIRouter, HTTPException
 
-from app.services.capabilities import anchors
+from app.services.capabilities import anchors, lenses
 from app.services.capabilities.check import check
 
 router = APIRouter(prefix="/api/capabilities", tags=["capabilities"])
@@ -47,3 +47,12 @@ def _add_test_outlines(root: Path, result: Dict[str, Any]) -> None:
                     seen[path] = None
             if seen[path] is not None:
                 ref["outline"] = seen[path]
+
+
+@router.get("/changed")
+def get_changed(path: str, base: str = "pr", head: Optional[str] = None) -> Dict[str, Any]:
+    """Lines changed per file since `base` (`pr`: merge base with the default branch, `week`, or a ref), for the Changed since lens."""
+    root = Path(path)
+    if not root.is_dir():
+        raise HTTPException(status_code=404, detail="Path not found")
+    return lenses.changed_files(root, base, head)

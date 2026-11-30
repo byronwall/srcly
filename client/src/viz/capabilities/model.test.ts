@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { UNCLAIMED, layout, type CapMap, type CapNode } from "./model";
+import { UNCLAIMED, changedShares, layout, type CapMap, type CapNode } from "./model";
 
 const node = (id: string, parent: string | null, children: string[], direct: number, files: [string, number][] = []): CapNode => ({
   id,
@@ -43,5 +43,24 @@ describe("layout", () => {
     const lay = layout(map, "leaf", 400, 300);
     expect(lay.groups.map((g) => g.id)).toEqual(["leaf"]);
     expect(lay.groups.some((g) => g.id === UNCLAIMED)).toBe(false);
+  });
+});
+
+describe("changedShares", () => {
+  it("weights each file by the capability's allocated part and leaves unchanged capabilities out", () => {
+    const m: CapMap = {
+      ...map,
+      nodes: [
+        node("a", null, [], 300, [["src/a.ts", 300], ["src/shared.ts", 100]]),
+        node("b", null, [], 50, [["src/shared.ts", 100]]),
+        node("c", null, [], 10, [["src/c.ts", 10]]),
+      ],
+    };
+    // shared.ts fully rewritten (100 of 100 lines); a.ts untouched.
+    const out = changedShares(m, { "src/shared.ts": [60, 40] });
+    // a: 50 of its 350 allocated LOC; b: all of its 50.
+    expect(out.get("a")!.share).toBeCloseTo(50 / 350);
+    expect(out.get("b")!.share).toBeCloseTo(1);
+    expect(out.has("c")).toBe(false);
   });
 });
