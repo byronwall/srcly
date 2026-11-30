@@ -133,14 +133,15 @@ export function matches(n: CapNode, query: string): boolean {
 
 export const UNCLAIMED = "__unclaimed";
 
-/** `file`: a tile for one code file of a leaf capability (`id` is the capability). */
+/** `file`: a tile for one code file of a capability (`id` is the capability). `own` on a group: the zoomed area's own files. */
 export type Box = { id: string; own: boolean; file?: string; x: number; y: number; w: number; h: number; value: number };
 export type Layout = { groups: Box[]; tiles: (Box & { group: string })[] };
 
 /**
  * Two levels under `focus` (null: every root area, plus Unclaimed): each child is a group box with
- * a label strip, and its children are tiles. A group's own code is one more tile ("own files"). A
- * leaf capability's tiles are its code files, so a level down never repeats the label above it.
+ * a label strip, and its children are tiles. Beside child capabilities, a group's own code is one
+ * more tile ("own files"). A leaf capability's tiles are its code files, so a level down never
+ * repeats the label above it, and the zoomed area's own files get a box of file tiles too.
  * File tiles split the capability's allocated LOC in proportion to whole-file LOC, so sizes add up.
  * Zoomed into a leaf, the leaf is the one group.
  */
@@ -165,7 +166,11 @@ export function layout(map: CapMap, focus: string | null, width: number, height:
   };
   const groups: Datum[] = top.map(group);
   if (zoomed && !leafFocus) {
-    if (zoomed.loc.direct > 0) groups.push({ id: zoomed.id, children: [{ id: zoomed.id, own: true, value: zoomed.loc.direct }] });
+    // The zoomed area's own files get a box of file tiles like its children's, not one lump.
+    if (zoomed.loc.direct > 0) {
+      const own = files(zoomed);
+      groups.push({ id: zoomed.id, own: true, children: own.length ? own : [{ id: zoomed.id, own: true, value: zoomed.loc.direct }] });
+    }
   } else if (!zoomed && map.loc && map.loc.unclaimed > 0) {
     // Unclaimed code by folder, so its box says where the unmapped code lives.
     const folders = unclaimedGroups(map).map((g) => ({ id: `${UNCLAIMED}:${g.folder}`, own: true, value: g.loc }));

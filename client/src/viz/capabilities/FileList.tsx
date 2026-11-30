@@ -1,4 +1,4 @@
-import { For, Show, createMemo, createSignal, type JSX } from "solid-js";
+import { For, Show, createEffect, createMemo, createSignal, type JSX } from "solid-js";
 import { ChevronRight } from "lucide-solid";
 
 const fmt = (n: number) => Math.round(n).toLocaleString("en-US");
@@ -74,6 +74,8 @@ export default function FileList(props: {
   /** Hide the base line (the title already names it). */
   hideBase?: boolean;
   limit?: number;
+  /** A file picked on the map: marked here, scrolled into view, and never hidden behind "N more". */
+  current?: string | null;
   onOpen: (path: string, line?: number) => void;
 }) {
   const base = createMemo(() => props.base ?? commonDir(props.files.map((f) => f.path)));
@@ -89,7 +91,11 @@ export default function FileList(props: {
       <For each={groups()}>
         {(g) => {
           const [open, setOpen] = createSignal(false);
-          const cut = () => (props.limit && !open() && g.files.length > props.limit + 1 ? props.limit : g.files.length);
+          const cut = () => {
+            if (!props.limit || open() || g.files.length <= props.limit + 1) return g.files.length;
+            const at = g.files.findIndex((f) => f.path === props.current);
+            return Math.max(props.limit, at + 1);
+          };
           return (
             <div class="cap-fgroup" data-cap-dir={g.dir}>
               <Show when={g.dir}>
@@ -103,7 +109,14 @@ export default function FileList(props: {
               <ul class="cap-fgroup-files" classList={{ "cap-fgroup-nested": !!g.dir }}>
                 <For each={g.files.slice(0, cut())}>
                   {(f) => (
-                    <li class="cap-file" classList={{ "cap-file-bad": !!f.bad }}>
+                    <li
+                      class="cap-file"
+                      classList={{ "cap-file-bad": !!f.bad, "cap-file-current": props.current === f.path }}
+                      ref={(el) => {
+                        // Bring a file picked on the map into view in the rail.
+                        createEffect(() => props.current === f.path && el.scrollIntoView({ block: "nearest", behavior: "smooth" }));
+                      }}
+                    >
                       <div class="cap-file-row">
                         <button type="button" class="cap-file-path" onClick={() => props.onOpen(f.path, f.line)} data-cap-file={f.path}>
                           <span class="cap-file-name">

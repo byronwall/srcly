@@ -80,6 +80,8 @@ export default function CapabilitiesView(props: {
   const [zoom, setZoomSignal] = createSignal<string | null>(readParam("capzoom"));
   const [selected, setSelectedSignal] = createSignal<string | null>(readParam("cap"));
   const [query, setQuery] = createSignal("");
+  /** A file tile picked on the map: ringed there and marked in the rail's file list. */
+  const [fileSel, setFileSel] = createSignal<string | null>(null);
   /** Show only tiles at this color level (a legend chip): a weak-test level or a change level. */
   const [levelOnly, setLevelOnly] = createSignal<string | null>(null);
   const [lens, setLensSignal] = createSignal<Lens>(readParam("color") === "changed" ? "changed" : "weak");
@@ -112,6 +114,7 @@ export default function CapabilitiesView(props: {
       if (id === UNCLAIMED || folderOfUnclaimed(id) !== null) setZoom(null);
       else if (byId().has(id) && !crumb(id).some((c) => c.id === z)) setZoom(byId().get(id)!.parent);
     }
+    if (id !== selected()) setFileSel(null);
     setSelectedSignal(id);
     writeParam("cap", id);
     setHover(null);
@@ -457,12 +460,8 @@ export default function CapabilitiesView(props: {
                   const here = () => g.id === focus();
                   // A leaf's own tiles carry its test color, so only an area counts its weak capabilities.
                   const weak = () => (unclaimed || leaf() ? 0 : markedUnder(g.id));
-                  const head = () => {
-                    if (unclaimed) return select(UNCLAIMED);
-                    if (here()) return setZoom(n()?.parent ?? null);
-                    setZoom(g.id);
-                    if (leaf()) select(g.id);
-                  };
+                  // One click selects (the rail shows it, the map stays). Zooming is the magnifier or a double-click.
+                  const zoomBox = () => (here() ? setZoom(n()?.parent ?? null) : setZoom(g.id));
                   return (
                     <div
                       class="cap-area"
@@ -470,32 +469,43 @@ export default function CapabilitiesView(props: {
                       style={{ left: `${g.x}px`, top: `${g.y}px`, width: `${g.w}px`, height: `${g.h}px` }}
                       data-cap-area={g.id}
                     >
-                      <button
-                        type="button"
-                        class="cap-area-head"
-                        classList={{ "cap-area-hit": !unclaimed && !!query().trim() && lit(g.id), "cap-area-zoom": !unclaimed }}
-                        aria-label={unclaimed ? "Unclaimed code" : here() ? `Zoom out of ${n()?.title}` : `Zoom into ${n()?.title}`}
-                        onClick={head}
-                        onPointerEnter={(e) => !unclaimed && hoverIn(g.id, e.currentTarget)}
-                        onPointerLeave={hoverOut}
-                      >
-                        <span class="truncate">{unclaimed ? "Unclaimed code" : n()?.title}</span>
-                        <Show when={g.w > 120}>
-                          <span class="cap-loc">{fmt(g.value)}</span>
-                        </Show>
-                        <span class="cap-area-end">
+                      <div class="cap-area-head" classList={{ "cap-area-hit": !unclaimed && !!query().trim() && lit(g.id) }}>
+                        <button
+                          type="button"
+                          class="cap-area-title"
+                          classList={{ "cap-area-title-selected": selected() === g.id }}
+                          aria-label={unclaimed ? "Unclaimed code" : `Select ${n()?.title}`}
+                          onClick={() => select(unclaimed ? UNCLAIMED : g.id)}
+                          onDblClick={() => !unclaimed && zoomBox()}
+                          onPointerEnter={(e) => !unclaimed && hoverIn(g.id, e.currentTarget)}
+                          onPointerLeave={hoverOut}
+                        >
+                          <span class="truncate">{unclaimed ? "Unclaimed code" : n()?.title}</span>
+                          <Show when={g.own}>
+                            <span class="cap-area-own">own files</span>
+                          </Show>
+                          <Show when={g.w > 120}>
+                            <span class="cap-loc">{fmt(g.value)}</span>
+                          </Show>
                           <Show when={weak() > 0 && g.w > 210}>
                             <span class="cap-area-weak" classList={{ "cap-area-changed": lens() === "changed" }}>
                               {weak()} {markWord()}
                             </span>
                           </Show>
-                          <Show when={!unclaimed && g.w > 90}>
-                            <span class="cap-area-mag" classList={{ "cap-area-mag-here": here() }} aria-hidden="true">
-                              {here() ? <ZoomOut size={13} /> : <ZoomIn size={13} />}
-                            </span>
-                          </Show>
-                        </span>
-                      </button>
+                        </button>
+                        <Show when={!unclaimed && g.w > 90}>
+                          <button
+                            type="button"
+                            class="cap-area-mag"
+                            classList={{ "cap-area-mag-here": here() }}
+                            aria-label={here() ? `Zoom out of ${n()?.title}` : `Zoom into ${n()?.title}`}
+                            data-cap-zoom={g.id}
+                            onClick={zoomBox}
+                          >
+                            {here() ? <ZoomOut size={13} /> : <ZoomIn size={13} />}
+                          </button>
+                        </Show>
+                      </div>
                     </div>
                   );
                 }}
@@ -507,7 +517,7 @@ export default function CapabilitiesView(props: {
                   const level = (): TestLevel => (n() ? testLevel(n()!) : "group");
                   const file = t.file;
                   const label = () =>
-                    file ? file.slice(file.lastIndexOf("/") + 1) : folder ?? (t.own && t.group === t.id && n()!.children.length ? "Own code" : n()?.title ?? "");
+                    file ? file.slice(file.lastIndexOf("/") + 1) : folder ?? (t.own && t.group === t.id && n()!.children.length ? `Own files · ${n()!.refs.filter((r) => r.role !== "tests").length}` : n()?.title ?? "");
                   /** A file's own LOC (its tile is sized by the capability's share of it). */
                   const loc = () => (file ? n()?.refs.find((r) => r.path === file)?.loc ?? t.value : t.value);
                   /** This tile's change share under Changes: its own file's, or its capability's. */
@@ -545,7 +555,7 @@ export default function CapabilitiesView(props: {
                       class="cap-tile"
                       classList={{
                         "cap-tile-unclaimed": !!folder || t.id === UNCLAIMED,
-                        "cap-selected": !file && selected() === t.id && t.id !== UNCLAIMED,
+                        "cap-selected": (file ? fileSel() === file : selected() === t.id) && t.id !== UNCLAIMED,
                         "cap-tile-file": !!file,
                         "cap-lit": !folder && filtering() && lit(t.id),
                         "cap-dim": filtering() && (!!folder || !lit(t.id)),
@@ -567,7 +577,12 @@ export default function CapabilitiesView(props: {
                       data-change={changeShare() === null ? undefined : changeLevel(changeShare()!)}
                       onClick={() => {
                         select(t.id);
+                        setFileSel(file ?? null);
+                      }}
+                      onDblClick={() => {
+                        // Double-click acts: a file opens; a capability or an area's own code zooms in.
                         if (file) props.onOpenAt(file);
+                        else if (!folder && t.id !== UNCLAIMED) setZoom(t.id);
                       }}
                       onPointerEnter={(e) => !folder && !file && t.id !== UNCLAIMED && hoverIn(t.id, e.currentTarget)}
                       onPointerLeave={hoverOut}
@@ -640,8 +655,8 @@ export default function CapabilitiesView(props: {
                     changed={changedFiles()}
                     markedUnder={markedUnder}
                     markWord={markWord()}
-                    onSelect={select} onZoom={setZoom} onHover={hoverIn} onHoverOut={hoverOut} />}>
-                {(n) => <Detail node={n()} byId={byId()} change={lensChange(n().id)} diff={lens() === "changed" ? changedFiles()?.files : undefined} onSelect={select} onOpenAt={props.onOpenAt} />}
+                    onSelect={select} onHover={hoverIn} onHoverOut={hoverOut} />}>
+                {(n) => <Detail node={n()} byId={byId()} current={fileSel()} change={lensChange(n().id)} diff={lens() === "changed" ? changedFiles()?.files : undefined} onSelect={select} onOpenAt={props.onOpenAt} />}
               </Show>
             }
           >
@@ -785,7 +800,7 @@ function HoverCard(props: { node: CapNode; el: HTMLElement; crumb: CapNode[]; ch
         </Show>
         <p class="cap-card-promise">{props.node.promise}</p>
         <Signals node={props.node} compact />
-        <div class="cap-card-foot">{props.node.children.length ? "Click the label to zoom in" : "Click for files and tests"}</div>
+        <div class="cap-card-foot">Click to select · double-click to zoom in</div>
       </div>
     </Portal>
   );
@@ -800,7 +815,6 @@ function Overview(props: {
   markedUnder: (id: string) => number;
   markWord: string;
   onSelect: (id: string) => void;
-  onZoom: (id: string) => void;
   onHover: (id: string, el: HTMLElement) => void;
   onHoverOut: () => void;
 }) {
@@ -858,7 +872,7 @@ function Overview(props: {
             <For each={areas()}>
               {(a) => (
                 <li>
-                  <button type="button" class="cap-row cap-row-area" onClick={() => (a.children.length ? props.onZoom(a.id) : props.onSelect(a.id))}>
+                  <button type="button" class="cap-row cap-row-area" onClick={() => props.onSelect(a.id)}>
                     <span class="min-w-0">
                       <span class="flex items-baseline gap-2">
                         <span class="font-medium">{a.title}</span>
@@ -978,6 +992,7 @@ function refItem(r: CapRef, onOpenAt: (at: string, line?: number) => void): File
 
 function Detail(props: {
   node: CapNode;
+  current: string | null;
   byId: Map<string, CapNode>;
   change: { change: Change | null; since: string } | null;
   diff: Record<string, [number, number]> | undefined;
@@ -1029,7 +1044,7 @@ function Detail(props: {
           <h3 class="cap-h">
             Files <span class="cap-h-count">{code().length}</span>
           </h3>
-          <FileList files={code()} onOpen={props.onOpenAt} />
+          <FileList files={code()} current={props.current} onOpen={props.onOpenAt} />
         </section>
       </Show>
       <Show when={tests().length}>
@@ -1037,7 +1052,7 @@ function Detail(props: {
           <h3 class="cap-h">
             Tests <span class="cap-h-count">{tests().length}</span>
           </h3>
-          <FileList files={tests()} onOpen={props.onOpenAt} />
+          <FileList files={tests()} current={props.current} onOpen={props.onOpenAt} />
         </section>
       </Show>
       <Show when={props.node.docs.length}>
@@ -1145,16 +1160,19 @@ const CSS = `
 .cap-canvas { background: var(--plc-surface-muted); }
 .cap-area { position: absolute; box-sizing: border-box; background: color-mix(in oklab, var(--plc-on-surface) 9%, var(--plc-surface)); border-radius: 3px; overflow: hidden; }
 .cap-area-unclaimed { background: repeating-linear-gradient(135deg, var(--plc-surface) 0 7px, color-mix(in oklab, var(--plc-on-surface) 5%, var(--plc-surface)) 7px 8px); }
-.cap-area-head { display: flex; align-items: baseline; gap: 6px; width: 100%; height: 22px; padding: 3px 7px 0; text-align: left; font-size: 12.5px; font-weight: 600; letter-spacing: -0.005em; color: var(--plc-on-surface); transition: color 140ms ease; }
-.cap-area-unclaimed .cap-area-head { color: var(--plc-on-muted); font-weight: 500; }
+.cap-area-head { display: flex; align-items: center; width: 100%; height: 22px; }
+.cap-area-title { display: flex; flex: 1; min-width: 0; align-items: baseline; gap: 6px; height: 100%; padding: 3px 4px 0 7px; text-align: left; font-size: 12.5px; font-weight: 600; letter-spacing: -0.005em; color: var(--plc-on-surface); transition: color 140ms ease; }
+.cap-area-title .cap-area-weak { margin-left: auto; }
+.cap-area-title-selected { color: var(--plc-accent); }
+.cap-area-own { flex: none; font-size: 11px; font-weight: 400; color: var(--plc-on-subtle); }
+.cap-area-unclaimed .cap-area-title { color: var(--plc-on-muted); font-weight: 500; }
 .cap-area-hit { box-shadow: inset 0 -2px 0 var(--plc-accent); }
-.cap-area-end { margin-left: auto; display: inline-flex; align-items: center; gap: 6px; align-self: center; flex: none; }
-.cap-area-weak { font-size: 10.5px; font-weight: 500; color: var(--plc-warning); font-variant-numeric: tabular-nums; white-space: nowrap; }
-.cap-area-mag { display: grid; place-items: center; color: var(--plc-on-subtle); opacity: 0; transition: opacity 140ms ease, color 140ms ease; }
-.cap-area-mag-here { opacity: 1; }
-.cap-area-zoom { cursor: zoom-in; }
-.cap-area-zoom:has(.cap-area-mag-here) { cursor: zoom-out; }
-.cap-area-zoom:hover .cap-area-mag, .cap-area-zoom:focus-visible .cap-area-mag { opacity: 1; color: var(--plc-accent); }
+/* The magnifier is the zoom control: always faintly there (double-click is the shortcut), clear on hover. */
+.cap-area-mag { flex: none; display: grid; place-items: center; width: 22px; height: 22px; margin-right: 1px; border-radius: 4px; color: var(--plc-on-subtle); opacity: 0.5; cursor: zoom-in; transition: opacity 140ms ease, color 140ms ease, background-color 140ms ease; }
+.cap-area-mag-here { opacity: 1; cursor: zoom-out; }
+.cap-area-head:hover .cap-area-mag { opacity: 1; }
+@media (hover: hover) { .cap-area-mag:hover { color: var(--plc-accent); background: color-mix(in oklab, var(--plc-on-surface) 7%, transparent); } }
+@media (hover: none) { .cap-area-mag { opacity: 1; } }
 .cap-ring { position: absolute; box-sizing: border-box; pointer-events: none; z-index: 3; border-radius: 3px; box-shadow: inset 0 0 0 2px var(--plc-accent); }
 .cap-loc { font-family: var(--plc-font-mono, ui-monospace, monospace); font-size: 10.5px; font-weight: 400; color: var(--plc-on-subtle); font-variant-numeric: tabular-nums; }
 .cap-tile { position: absolute; box-sizing: border-box; display: flex; flex-direction: column; justify-content: flex-start; gap: 1px; overflow: hidden; padding: 4px 6px; text-align: left; border-radius: 2px; background: var(--cap-bg); color: var(--plc-on-surface); transition: background-color 140ms ease, opacity 160ms ease, filter 160ms ease, box-shadow 140ms ease; }
@@ -1167,11 +1185,11 @@ const CSS = `
 .cap-tile-unclaimed .cap-tile-title { color: var(--plc-on-muted); }
 @media (hover: hover) {
   .cap-tile:hover { background: var(--cap-bg-hover); }
-  .cap-area-head:hover { color: var(--plc-accent); }
+  .cap-area-title:hover { color: var(--plc-accent); }
   .cap-row:hover { background: var(--plc-surface-hover); }
 }
 .cap-tile:active { transform: scale(0.99); }
-.cap-tile:focus-visible, .cap-area-head:focus-visible, .cap-row:focus-visible { outline: 2px solid var(--plc-border-focus); outline-offset: -2px; }
+.cap-tile:focus-visible, .cap-area-title:focus-visible, .cap-area-mag:focus-visible, .cap-row:focus-visible { outline: 2px solid var(--plc-border-focus); outline-offset: -2px; }
 .cap-selected { box-shadow: inset 0 0 0 2px var(--plc-accent); z-index: 2; }
 .cap-dim { opacity: 0.22; filter: saturate(0.2); }
 .cap-filtering .cap-lit { box-shadow: inset 0 0 0 1.5px var(--plc-accent); }
@@ -1207,6 +1225,7 @@ const CSS = `
 .cap-file-start { flex: none; font-size: 11px; color: var(--plc-on-subtle); }
 @media (hover: hover) { .cap-file-path:not(:disabled):hover .cap-file-name, .cap-anchor:not(:disabled):hover, .cap-test-title:hover, .cap-more:hover, .cap-suite-count:hover { color: var(--plc-accent-hover); } }
 .cap-file-path:focus-visible, .cap-test-title:focus-visible, .cap-more:focus-visible, .cap-suite-toggle:focus-visible, .cap-suite-count:focus-visible, .cap-anchor:focus-visible { outline: 2px solid var(--plc-border-focus); outline-offset: 1px; border-radius: 2px; }
+.cap-file-current > .cap-file-row { margin: 0 -6px; padding: 0 6px; border-radius: 4px; background: var(--plc-surface-selected); }
 .cap-file-bad .cap-file-name, .cap-anchor.cap-file-bad { color: var(--plc-error); }
 .cap-anchors { display: flex; flex-wrap: wrap; gap: 0 10px; padding: 0 0 2px 0; font-family: var(--plc-font-mono, ui-monospace, monospace); font-size: 11px; }
 .cap-anchor { color: var(--plc-on-muted); }
