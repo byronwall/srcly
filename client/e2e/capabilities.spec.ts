@@ -145,7 +145,7 @@ test("one breadcrumb follows the selection, and Escape over the code preview kee
   await page.locator('[data-cap-area="notes"] .cap-area-title').click();
   await expect(page.locator('[data-cap-detail="notes"]')).toBeVisible();
   await expect(page.locator('[data-cap-area="__unclaimed"]')).toBeVisible();
-  await page.locator('[data-cap-zoom="notes"]').click();
+  await page.locator('[data-cap-area="notes"] .cap-area-title').click({ modifiers: ["ControlOrMeta"] });
   await expect(crumbs).toHaveText(["Notes"]);
   // A level down shows each capability's files, not its title again.
   await expect(page.locator('[data-cap-file-tile="src/editor.ts"]')).toBeVisible();

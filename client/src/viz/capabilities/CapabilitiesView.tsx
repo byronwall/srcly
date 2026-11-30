@@ -53,6 +53,9 @@ function writeParam(name: string, value: string | null) {
   window.history.replaceState(window.history.state, "", `${window.location.pathname}?${params}${window.location.hash}`);
 }
 
+/** ⌘-click (Ctrl on Windows and Linux) zooms, like a double-click; a bare click only selects. */
+const zoomKey = (e: MouseEvent) => e.metaKey || e.ctrlKey;
+
 const folderOfUnclaimed = (id: string) => (id.startsWith(`${UNCLAIMED}:`) ? id.slice(UNCLAIMED.length + 1) : null);
 
 /** How a node's tests read in one line. */
@@ -475,7 +478,7 @@ export default function CapabilitiesView(props: {
                           class="cap-area-title"
                           classList={{ "cap-area-title-selected": selected() === g.id }}
                           aria-label={unclaimed ? "Unclaimed code" : `Select ${n()?.title}`}
-                          onClick={() => select(unclaimed ? UNCLAIMED : g.id)}
+                          onClick={(e) => (zoomKey(e) && !unclaimed ? zoomBox() : select(unclaimed ? UNCLAIMED : g.id))}
                           onDblClick={() => !unclaimed && zoomBox()}
                           onPointerEnter={(e) => !unclaimed && hoverIn(g.id, e.currentTarget)}
                           onPointerLeave={hoverOut}
@@ -543,6 +546,11 @@ export default function CapabilitiesView(props: {
                     const c = changeShare();
                     return c === null ? null : ` · ${pct(c)}`;
                   };
+                  /** ⌘/Ctrl-click or double-click acts: a capability (or an area's own code) zooms in; a file, the deepest level, opens. */
+                  const act = () => {
+                    if (file) props.onOpenAt(file);
+                    else if (!folder && t.id !== UNCLAIMED) setZoom(t.id);
+                  };
                   const fits = () => t.w > 46 && t.h > 18;
                   // A word wider than the tile would break mid-word ("Comma nd"): one line with an ellipsis instead.
                   const oneLine = () => !!file || Math.max(...label().split(/\s+/).map((w) => w.length)) * 6.6 > t.w - 12;
@@ -575,15 +583,12 @@ export default function CapabilitiesView(props: {
                       data-cap-folder={folder ?? undefined}
                       data-test-level={folder ? undefined : level()}
                       data-change={changeShare() === null ? undefined : changeLevel(changeShare()!)}
-                      onClick={() => {
+                      onClick={(e) => {
+                        if (zoomKey(e)) return act();
                         select(t.id);
                         setFileSel(file ?? null);
                       }}
-                      onDblClick={() => {
-                        // Double-click acts: a file opens; a capability or an area's own code zooms in.
-                        if (file) props.onOpenAt(file);
-                        else if (!folder && t.id !== UNCLAIMED) setZoom(t.id);
-                      }}
+                      onDblClick={act}
                       onPointerEnter={(e) => !folder && !file && t.id !== UNCLAIMED && hoverIn(t.id, e.currentTarget)}
                       onPointerLeave={hoverOut}
                       onFocus={(e) => !folder && !file && t.id !== UNCLAIMED && hoverIn(t.id, e.currentTarget, true)}
@@ -800,7 +805,7 @@ function HoverCard(props: { node: CapNode; el: HTMLElement; crumb: CapNode[]; ch
         </Show>
         <p class="cap-card-promise">{props.node.promise}</p>
         <Signals node={props.node} compact />
-        <div class="cap-card-foot">Click to select · double-click to zoom in</div>
+        <div class="cap-card-foot">Click to select · ⌘-click or double-click to zoom in</div>
       </div>
     </Portal>
   );
