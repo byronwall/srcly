@@ -1,11 +1,17 @@
-import { For, Show, createEffect, createMemo, createSignal, on, onCleanup, onMount, type JSX } from "solid-js";
+import { For, Show, createEffect, createMemo, createResource, createSignal, on, onCleanup, onMount, type JSX } from "solid-js";
 import { Portal } from "solid-js/web";
 import { PanelRight, Search, X, ZoomIn, ZoomOut } from "lucide-solid";
 import { ViewTools } from "../viewToolbar";
 import { setCapTrail } from "./trail";
 import FileList, { TestOutline, type FileItem } from "./FileList";
 import {
+  CHANGE_LEVELS,
+  CHANGE_STYLE,
   LEVEL_STYLE,
+  changeLevel,
+  changedShares,
+  fetchChanged,
+  fileShare,
   UNCLAIMED,
   WEAK_LEVELS,
   isWeak,
@@ -17,10 +23,15 @@ import {
   type CapMap,
   type CapNode,
   type CapRef,
+  type Change,
+  type ChangedFiles,
+  type Lens,
   type TestLevel,
 } from "./model";
 
 const fmt = (n: number) => Math.round(n).toLocaleString("en-US");
+/** A share as a percent people read: "<1%" for a sliver, never "0%" for a change. */
+const pct = (share: number) => (share > 0 && share < 0.01 ? "<1%" : `${Math.round(share * 100)}%`);
 const LABEL_PX = 22;
 /** Below this view width the rail leaves the layout and opens over the map. */
 const NARROW_PX = 980;
@@ -67,13 +78,27 @@ export default function CapabilitiesView(props: {
   const [zoom, setZoomSignal] = createSignal<string | null>(readParam("capzoom"));
   const [selected, setSelectedSignal] = createSignal<string | null>(readParam("cap"));
   const [query, setQuery] = createSignal("");
-  const [weakOnly, setWeakOnly] = createSignal<"thin" | "none" | null>(null);
+  /** Show only tiles at this color level (a legend chip): a weak-test level or a change level. */
+  const [levelOnly, setLevelOnly] = createSignal<string | null>(null);
+  const [lens, setLensSignal] = createSignal<Lens>(readParam("color") === "changed" ? "changed" : "weak");
+  /** Changed since: `pr` (merge base with the default branch), `week`, or a ref; `caphead` pins the head (default: the working tree). */
+  const [since, setSinceSignal] = createSignal(readParam("capbase") ?? "pr");
+  const head = readParam("caphead");
   /** The hovered element itself, not a saved rect: the card is placed from it while it is still on screen. */
   const [hover, setHover] = createSignal<{ id: string; el: HTMLElement } | null>(null);
   /** Narrow views: the rail is shown over the map on demand (always when something is selected). */
   const [railShown, setRailShown] = createSignal(false);
   let hoverTimer: number | undefined;
 
+  const setLens = (l: Lens) => {
+    setLensSignal(l);
+    setLevelOnly(null);
+    writeParam("color", l === "weak" ? null : l);
+  };
+  const setSince = (b: string) => {
+    setSinceSignal(b);
+    writeParam("capbase", b === "pr" ? null : b);
+  };
   const setZoom = (id: string | null) => {
     setZoomSignal(id);
     writeParam("capzoom", id);
@@ -107,7 +132,7 @@ export default function CapabilitiesView(props: {
         // A dialog over the view (the code preview) takes its own Escape; the rail keeps its place.
         if (e.defaultPrevented || document.querySelector('[aria-modal="true"]')) return;
         if (query()) setQuery("");
-        else if (weakOnly()) setWeakOnly(null);
+        else if (levelOnly()) setLevelOnly(null);
         else if (selected()) select(null);
         else if (focus()) setZoom(byId().get(focus()!)!.parent);
         else return;
@@ -163,28 +188,55 @@ export default function CapabilitiesView(props: {
     for (let n = id ? byId().get(id) : undefined; n; n = n.parent ? byId().get(n.parent) : undefined) out.unshift(n);
     return out;
   };
-  const weakCounts = createMemo(() => {
-    const out = { thin: 0, none: 0 };
+  // --- Color by: each lens marks the few tiles that answer its question; the rest stay neutral.
+  const [changedRes] = createResource(
+    () => (lens() === "changed" && props.map?.status === "checked" && props.map.root ? { root: props.map.root, base: since() } : false),
+    ({ root, base }) => fetchChanged(root, base, head)
+  );
+  const changedFiles = () => {
+    const r = changedRes.state === "ready" || changedRes.state === "refreshing" ? changedRes.latest : undefined;
+    return r?.status === "ok" ? r : undefined;
+  };
+  const changes = createMemo(() => {
+    const c = changedFiles();
+    return c && props.map ? changedShares(props.map, c.files) : new Map<string, Change>();
+  });
+  /** The marked level of a capability under the current lens; null is neutral. */
+  const markOf = (n: CapNode): string | null => {
+    if (lens() === "weak") return isWeak(testLevel(n)) ? testLevel(n) : null;
+    const c = changes().get(n.id);
+    return c ? changeLevel(c.share) : null;
+  };
+  const legend = () => (lens() === "weak" ? WEAK_LEVELS.map((l) => ({ ...l, mark: LEVEL_STYLE[l.id].mark })) : CHANGE_LEVELS.map((l) => ({ ...l, mark: CHANGE_STYLE[l.id].mark })));
+  const levelCounts = createMemo(() => {
+    const out: Record<string, number> = {};
     for (const n of props.map?.nodes ?? []) {
-      const l = testLevel(n);
-      if (l === "thin" || l === "none") out[l]++;
+      const m = markOf(n);
+      if (m) out[m] = (out[m] ?? 0) + 1;
     }
     return out;
   });
-  /** Weak descendants (and the node itself) under an area, for its header. */
-  const weakUnder = (id: string): number => {
+  /** Marked capabilities under an area (and the area itself), for its header. */
+  const markedUnder = (id: string): number => {
     const n = byId().get(id);
     if (!n) return 0;
-    return (isWeak(testLevel(n)) ? 1 : 0) + n.children.reduce((s, c) => s + weakUnder(c), 0);
+    return (markOf(n) ? 1 : 0) + n.children.reduce((s, c) => s + markedUnder(c), 0);
   };
-  /** A tile is lit when it matches the search and the weak-tests filter; others fade back. */
+  /** The Changes lens's line for a capability: its share and the base, or null under another lens. */
+  const lensChange = (id: string): { change: Change | null; since: string } | null => {
+    const c = changedFiles();
+    if (lens() !== "changed" || !c) return null;
+    return { change: changes().get(id) ?? null, since: sinceText(c) };
+  };
+  const markWord = () => (lens() === "weak" ? "weak" : "changed");
+  /** A tile is lit when it matches the search and the legend filter; others fade back. */
   const lit = (id: string): boolean => {
     const n = byId().get(id);
-    if (!n) return !query() && !weakOnly();
-    if (weakOnly() && testLevel(n) !== weakOnly()) return false;
+    if (!n) return !query() && !levelOnly();
+    if (levelOnly() && markOf(n) !== levelOnly()) return false;
     return matches(n, query());
   };
-  const filtering = () => !!query().trim() || !!weakOnly();
+  const filtering = () => !!query().trim() || !!levelOnly();
   /** One result set for the count, the highlights and Enter: every matching capability, areas included. */
   const results = createMemo(() => (filtering() ? (props.map?.nodes ?? []).filter((n) => lit(n.id)) : []));
   const errors = () => (props.map?.diagnostics ?? []).filter((d) => d.severity === "error");
@@ -229,7 +281,7 @@ export default function CapabilitiesView(props: {
           <input
             ref={searchInput}
             type="search"
-            placeholder="Find a capability or file"
+            placeholder="Search"
             aria-label="Find a capability or file"
             value={query()}
             onInput={(e) => setQuery(e.currentTarget.value)}
@@ -244,24 +296,60 @@ export default function CapabilitiesView(props: {
           </Show>
           <kbd class={query() ? "hidden" : ""}>/</kbd>
         </label>
-        <div class="flex shrink-0 items-center gap-1" role="group" aria-label="Show weak tests">
-          <For each={WEAK_LEVELS}>
-            {(l) => (
-              <button
-                type="button"
-                class="cap-weak"
-                disabled={weakCounts()[l.id] === 0}
-                aria-pressed={weakOnly() === l.id}
-                data-cap-weak={l.id}
-                onClick={() => setWeakOnly(weakOnly() === l.id ? null : l.id)}
-              >
-                <i style={{ background: LEVEL_STYLE[l.id].mark }} aria-hidden="true" />
-                {l.label}
-                <span class="tabular-nums opacity-70">{weakCounts()[l.id]}</span>
+        <div class="cap-seg" role="radiogroup" aria-label="Color by" data-cap-lens={lens()}>
+          <For each={[["weak", "Weak tests", "Tests"], ["changed", "Changes", "Changes"]] as const}>
+            {([id, label, short]) => (
+              <button type="button" role="radio" aria-checked={lens() === id} aria-label={label} data-cap-lens-option={id} onClick={() => setLens(id)}>
+                {narrow() ? short : label}
               </button>
             )}
           </For>
         </div>
+        <Show when={lens() === "changed"}>
+          <select class="cap-since" aria-label="Changed since" onChange={(e) => setSince(e.currentTarget.value)} data-cap-since>
+            <option value="pr" selected={since() === "pr"}>
+              since {changedFiles()?.base.ref === "pr" ? changedFiles()!.base.label : "the main branch"}
+            </option>
+            <option value="week" selected={since() === "week"}>
+              in the last 7 days
+            </option>
+            <Show when={since() !== "pr" && since() !== "week"}>
+              <option value={since()} selected>
+                since {changedFiles()?.base.sha.slice(0, 7) ?? since()}
+              </option>
+            </Show>
+          </select>
+        </Show>
+        <Show
+          when={lens() === "weak" || changedFiles()}
+          fallback={
+            <span class="cap-lens-note" data-cap-lens-note>
+              {changedRes.loading ? "Reading Git…" : changedRes.latest?.status === "unavailable" ? changedRes.latest.reason : ""}
+            </span>
+          }
+        >
+          <div class="flex shrink-0 items-center gap-1" role="group" aria-label="Show one color">
+            <For each={legend()}>
+              {(l) => (
+                <button
+                  type="button"
+                  class="cap-weak"
+                  disabled={!levelCounts()[l.id]}
+                  aria-pressed={levelOnly() === l.id}
+                  title={l.hint}
+                  aria-label={`${l.label}: ${levelCounts()[l.id] ?? 0}`}
+                  data-cap-level={l.id}
+                  onClick={() => setLevelOnly(levelOnly() === l.id ? null : l.id)}
+                >
+                  <i style={{ background: l.mark }} aria-hidden="true" />
+                  {/* A narrow view keeps the dot and the count; the name is in the hint and the label. */}
+                  <Show when={!narrow()}>{l.label}</Show>
+                  <span class="tabular-nums opacity-70">{levelCounts()[l.id] ?? 0}</span>
+                </button>
+              )}
+            </For>
+          </div>
+        </Show>
         <Show when={narrow()}>
           <button type="button" class="cap-weak" aria-pressed={railOpen()} data-cap-rail-toggle onClick={() => (railOpen() ? select(null) : setRailShown(true))}>
             <PanelRight size={13} aria-hidden="true" />
@@ -294,7 +382,7 @@ export default function CapabilitiesView(props: {
                   const leaf = () => !unclaimed && (n()?.children.length ?? 0) === 0;
                   const here = () => g.id === focus();
                   // A leaf's own tiles carry its test color, so only an area counts its weak capabilities.
-                  const weak = () => (unclaimed || leaf() ? 0 : weakUnder(g.id));
+                  const weak = () => (unclaimed || leaf() ? 0 : markedUnder(g.id));
                   const head = () => {
                     if (unclaimed) return select(UNCLAIMED);
                     if (here()) return setZoom(n()?.parent ?? null);
@@ -323,7 +411,9 @@ export default function CapabilitiesView(props: {
                         </Show>
                         <span class="cap-area-end">
                           <Show when={weak() > 0 && g.w > 210}>
-                            <span class="cap-area-weak">{weak()} weak</span>
+                            <span class="cap-area-weak" classList={{ "cap-area-changed": lens() === "changed" }}>
+                              {weak()} {markWord()}
+                            </span>
                           </Show>
                           <Show when={!unclaimed && g.w > 90}>
                             <span class="cap-area-mag" classList={{ "cap-area-mag-here": here() }} aria-hidden="true">
@@ -346,6 +436,27 @@ export default function CapabilitiesView(props: {
                     file ? file.slice(file.lastIndexOf("/") + 1) : folder ?? (t.own && t.group === t.id && n()!.children.length ? "Own code" : n()?.title ?? "");
                   /** A file's own LOC (its tile is sized by the capability's share of it). */
                   const loc = () => (file ? n()?.refs.find((r) => r.path === file)?.loc ?? t.value : t.value);
+                  /** This tile's change share under Changes: its own file's, or its capability's. */
+                  const changeShare = (): number | null => {
+                    if (lens() !== "changed") return null;
+                    if (file) {
+                      const d = changedFiles()?.files[file];
+                      return d ? fileShare(d[0], d[1], loc()) : null;
+                    }
+                    return changes().get(t.id)?.share ?? null;
+                  };
+                  const paint = () => {
+                    if (folder || t.id === UNCLAIMED) return { bg: "transparent", hover: "var(--plc-surface-hover)", mark: LEVEL_STYLE.group.mark };
+                    if (lens() === "weak") return LEVEL_STYLE[level()];
+                    const c = changeShare();
+                    return c === null ? LEVEL_STYLE.solid : CHANGE_STYLE[changeLevel(c)];
+                  };
+                  const flag = (): string | null => {
+                    if (file && lens() === "weak") return null;
+                    if (lens() === "weak") return isWeak(level()) ? (level() === "none" ? " · no test" : " · thin") : null;
+                    const c = changeShare();
+                    return c === null ? null : ` · ${pct(c)}`;
+                  };
                   const fits = () => t.w > 46 && t.h > 18;
                   // A word wider than the tile would break mid-word ("Comma nd"): one line with an ellipsis instead.
                   const oneLine = () => !!file || Math.max(...label().split(/\s+/).map((w) => w.length)) * 6.6 > t.w - 12;
@@ -368,15 +479,16 @@ export default function CapabilitiesView(props: {
                         top: `${t.y}px`,
                         width: `${t.w}px`,
                         height: `${t.h}px`,
-                        "--cap-bg": folder || t.id === UNCLAIMED ? "transparent" : LEVEL_STYLE[level()].bg,
-                        "--cap-bg-hover": folder || t.id === UNCLAIMED ? "var(--plc-surface-hover)" : LEVEL_STYLE[level()].hover,
-                        "--cap-mark": LEVEL_STYLE[level()].mark,
+                        "--cap-bg": paint().bg,
+                        "--cap-bg-hover": paint().hover,
+                        "--cap-mark": paint().mark,
                       }}
                       aria-label={file ? `Open ${file}, ${fmt(loc())} LOC` : `${label()}, ${fmt(t.value)} LOC`}
                       data-capability={folder || file ? undefined : t.id}
                       data-cap-file-tile={file}
                       data-cap-folder={folder ?? undefined}
                       data-test-level={folder ? undefined : level()}
+                      data-change={changeShare() === null ? undefined : changeLevel(changeShare()!)}
                       onClick={() => {
                         select(t.id);
                         if (file) props.onOpenAt(file);
@@ -393,9 +505,9 @@ export default function CapabilitiesView(props: {
                         <Show when={showLoc()}>
                           <span class="cap-loc">
                             {fmt(loc())}
-                            <Show when={!file && isWeak(level()) && t.w > 90}>
-                              <span class="cap-tile-flag" style={{ color: LEVEL_STYLE[level()].mark }}>
-                                {level() === "none" ? " · no test" : " · thin"}
+                            <Show when={flag() && t.w > 90}>
+                              <span class="cap-tile-flag" style={{ color: paint().mark }}>
+                                {flag()}
                               </span>
                             </Show>
                           </span>
@@ -444,8 +556,16 @@ export default function CapabilitiesView(props: {
           <Show
             when={props.map?.status === "checked" && (selected() === UNCLAIMED || folderOfUnclaimed(selected() ?? "") !== null)}
             fallback={
-              <Show when={current()} fallback={<Overview map={props.map} byId={byId()} weakUnder={weakUnder} onSelect={select} onZoom={setZoom} onHover={hoverIn} onHoverOut={hoverOut} />}>
-                {(n) => <Detail node={n()} byId={byId()} onSelect={select} onOpenAt={props.onOpenAt} />}
+              <Show when={current()} fallback={<Overview
+                    map={props.map}
+                    byId={byId()}
+                    lens={lens()}
+                    changes={changes()}
+                    changed={changedFiles()}
+                    markedUnder={markedUnder}
+                    markWord={markWord()}
+                    onSelect={select} onZoom={setZoom} onHover={hoverIn} onHoverOut={hoverOut} />}>
+                {(n) => <Detail node={n()} byId={byId()} change={lensChange(n().id)} diff={lens() === "changed" ? changedFiles()?.files : undefined} onSelect={select} onOpenAt={props.onOpenAt} />}
               </Show>
             }
           >
@@ -455,7 +575,7 @@ export default function CapabilitiesView(props: {
       </Show>
 
       <Show when={hover() && byId().get(hover()!.id)}>
-        <HoverCard node={byId().get(hover()!.id)!} el={hover()!.el} crumb={crumb(hover()!.id)} />
+        <HoverCard node={byId().get(hover()!.id)!} el={hover()!.el} crumb={crumb(hover()!.id)} change={lensChange(hover()!.id)} />
       </Show>
     </div>
   );
@@ -510,7 +630,35 @@ function Signals(props: { node: CapNode; compact?: boolean }) {
   );
 }
 
-function HoverCard(props: { node: CapNode; el: HTMLElement; crumb: CapNode[] }) {
+/** How the base reads in a sentence: "since origin/main", "in the last 7 days". */
+function sinceText(c: Extract<ChangedFiles, { status: "ok" }>): string {
+  if (c.base.ref === "week") return "in the last 7 days";
+  return `since ${c.base.ref === "pr" ? c.base.label : c.base.sha.slice(0, 7)}`;
+}
+
+/** The Changes lens in a card or the rail: how much of the capability's code changed, or that none did. */
+function ChangeLine(props: { node: CapNode; change: Change | null; since: string }) {
+  return (
+    <p class="cap-change-line" data-cap-change-line>
+      <Show
+        when={props.change}
+        fallback={<span class="text-[var(--plc-on-subtle)]">{props.node.loc.direct > 0 ? `No change to its code ${props.since}` : "No code of its own"}</span>}
+      >
+        {(c) => (
+          <>
+            <b style={{ color: CHANGE_STYLE[changeLevel(c().share)].mark }}>{pct(c().share)}</b> of its code changed {props.since}
+            <span class="text-[var(--plc-on-subtle)]">
+              {" "}
+              · {c().files.length} {c().files.length === 1 ? "file" : "files"}, {fmt(c().lines)} lines
+            </span>
+          </>
+        )}
+      </Show>
+    </p>
+  );
+}
+
+function HoverCard(props: { node: CapNode; el: HTMLElement; crumb: CapNode[]; change: { change: Change | null; since: string } | null }) {
   const W = 380;
   let card: HTMLDivElement | undefined;
   const [cardH, setCardH] = createSignal(220);
@@ -529,6 +677,7 @@ function HoverCard(props: { node: CapNode; el: HTMLElement; crumb: CapNode[] }) 
         <div class="cap-card-title">{props.node.title}</div>
         <p class="cap-card-promise">{props.node.promise}</p>
         <Signals node={props.node} compact />
+        <Show when={props.change}>{(c) => <ChangeLine node={props.node} change={c().change} since={c().since} />}</Show>
         <div class="cap-card-foot">{props.node.children.length ? "Click the label to zoom in" : "Click for files and tests"}</div>
       </div>
     </Portal>
@@ -538,7 +687,11 @@ function HoverCard(props: { node: CapNode; el: HTMLElement; crumb: CapNode[] }) 
 function Overview(props: {
   map: CapMap | undefined;
   byId: Map<string, CapNode>;
-  weakUnder: (id: string) => number;
+  lens: Lens;
+  changes: Map<string, Change>;
+  changed: Extract<ChangedFiles, { status: "ok" }> | undefined;
+  markedUnder: (id: string) => number;
+  markWord: string;
   onSelect: (id: string) => void;
   onZoom: (id: string) => void;
   onHover: (id: string, el: HTMLElement) => void;
@@ -558,7 +711,10 @@ function Overview(props: {
             </p>
           )}
         </Show>
-        <Show when={weak().length}>
+        <Show when={props.lens === "changed" && props.changed}>
+          {(c) => <ChangedSection map={props.map!} byId={props.byId} changes={props.changes} changed={c()} onSelect={props.onSelect} onHover={props.onHover} onHoverOut={props.onHoverOut} />}
+        </Show>
+        <Show when={props.lens === "weak" && weak().length}>
           <section>
             <h3 class="cap-h">Weakest tests</h3>
             <ul class="flex flex-col" data-cap-weakest>
@@ -599,8 +755,10 @@ function Overview(props: {
                     <span class="min-w-0">
                       <span class="flex items-baseline gap-2">
                         <span class="font-medium">{a.title}</span>
-                        <Show when={props.weakUnder(a.id) > 0}>
-                          <span class="text-[11px] tabular-nums text-[var(--plc-warning)]">{props.weakUnder(a.id)} weak</span>
+                        <Show when={props.markedUnder(a.id) > 0}>
+                          <span class="text-[11px] tabular-nums" style={{ color: props.lens === "weak" ? "var(--plc-warning)" : "var(--plc-accent)" }}>
+                            {props.markedUnder(a.id)} {props.markWord}
+                          </span>
                         </Show>
                       </span>
                       <span class="block text-[12px] leading-snug text-[var(--plc-on-muted)]">{a.promise}</span>
@@ -618,6 +776,71 @@ function Overview(props: {
 }
 
 /** The names an `only:` list narrows a file to; each opens the file at its line. */
+/** Changes lens, at rest: what changed since the base, most changed first, and what the map does not cover. */
+function ChangedSection(props: {
+  map: CapMap;
+  byId: Map<string, CapNode>;
+  changes: Map<string, Change>;
+  changed: Extract<ChangedFiles, { status: "ok" }>;
+  onSelect: (id: string) => void;
+  onHover: (id: string, el: HTMLElement) => void;
+  onHoverOut: () => void;
+}) {
+  const ranked = () =>
+    [...props.changes]
+      .map(([id, c]) => ({ n: props.byId.get(id)!, c }))
+      .filter((x) => x.n)
+      .sort((a, b) => b.c.share - a.c.share || b.c.lines - a.c.lines);
+  const claimed = createMemo(() => new Set(props.map.nodes.flatMap((n) => n.refs.map((r) => r.path))));
+  const files = () => Object.keys(props.changed.files);
+  const outside = () => files().filter((p) => !claimed().has(p)).length;
+  const since = () => sinceText(props.changed);
+  return (
+    <section data-cap-changed>
+      <h3 class="cap-h">Most changed</h3>
+      <p class="mb-2 text-[12px] leading-snug text-[var(--plc-on-muted)]" data-cap-changed-summary>
+        <Show
+          when={ranked().length}
+          fallback={
+            <>
+              No mapped code changed {since()}.
+              {files().length ? ` ${fmt(files().length)} other ${files().length === 1 ? "file" : "files"} changed.` : ""}
+            </>
+          }
+        >
+          {ranked().length} {ranked().length === 1 ? "capability" : "capabilities"} changed {since()}, in {fmt(files().length)} {files().length === 1 ? "file" : "files"}
+          {outside() ? `; ${fmt(outside())} ${outside() === 1 ? "file is" : "files are"} outside the map` : ""}.
+        </Show>{" "}
+        <span class="text-[11px] text-[var(--plc-on-subtle)]">
+          Base <span class="font-mono">{props.changed.base.sha.slice(0, 7)}</span> · {props.changed.base.subject}
+        </span>
+      </p>
+      <ul class="flex flex-col">
+        <For each={ranked().slice(0, 10)}>
+          {({ n, c }) => (
+            <li>
+              <button type="button" class="cap-row" onClick={() => props.onSelect(n.id)} onPointerEnter={(e) => props.onHover(n.id, e.currentTarget)} onPointerLeave={props.onHoverOut}>
+                <span class="min-w-0">
+                  <span class="block truncate">{n.title}</span>
+                  <span class="block truncate text-[11.5px] text-[var(--plc-on-subtle)]">{props.byId.get(n.parent ?? "")?.title ?? "Area"}</span>
+                </span>
+                <span class="flex shrink-0 flex-col items-end gap-1">
+                  <span class="text-[11.5px] tabular-nums" style={{ color: CHANGE_STYLE[changeLevel(c.share)].mark }}>
+                    {pct(c.share)} · {fmt(c.lines)} lines
+                  </span>
+                  <span class="cap-bar" style={{ width: "44px" }} aria-hidden="true">
+                    <span style={{ width: `${Math.max(4, c.share * 100)}%`, background: CHANGE_STYLE[changeLevel(c.share)].mark }} />
+                  </span>
+                </span>
+              </button>
+            </li>
+          )}
+        </For>
+      </ul>
+    </section>
+  );
+}
+
 function Anchors(props: { r: CapRef; onOpenAt: (at: string, line?: number) => void }) {
   return (
     <span class="cap-anchors">
@@ -649,11 +872,17 @@ function refItem(r: CapRef, onOpenAt: (at: string, line?: number) => void): File
 function Detail(props: {
   node: CapNode;
   byId: Map<string, CapNode>;
+  change: { change: Change | null; since: string } | null;
+  diff: Record<string, [number, number]> | undefined;
   onSelect: (id: string | null) => void;
   onOpenAt: (at: string, line?: number) => void;
 }) {
-  const code = () => props.node.refs.filter((r) => r.role !== "tests").map((r) => refItem(r, props.onOpenAt));
-  const tests = () => props.node.refs.filter((r) => r.role === "tests").map((r) => refItem(r, props.onOpenAt));
+  const item = (r: CapRef): FileItem => {
+    const d = props.diff?.[r.path];
+    return { ...refItem(r, props.onOpenAt), badge: d ? `+${d[0]} −${d[1]}` : undefined };
+  };
+  const code = () => props.node.refs.filter((r) => r.role !== "tests").map(item);
+  const tests = () => props.node.refs.filter((r) => r.role === "tests").map(item);
   const kids = () => props.node.children.map((c) => props.byId.get(c)!).sort((a, b) => b.loc.total - a.loc.total);
   return (
     <div class="flex flex-col gap-3" data-cap-detail={props.node.id}>
@@ -667,6 +896,7 @@ function Detail(props: {
         <p class="cap-promise">{props.node.promise}</p>
       </div>
       <Signals node={props.node} />
+      <Show when={props.change}>{(c) => <ChangeLine node={props.node} change={c().change} since={c().since} />}</Show>
       <Show when={kids().length}>
         <section>
           <h3 class="cap-h">Inside</h3>
@@ -883,7 +1113,7 @@ const CSS = `
 .cap-crumb { height: 24px; padding: 0 6px; border-radius: 4px; color: var(--plc-on-muted); }
 .cap-crumb-here { color: var(--plc-on-surface); font-weight: 600; }
 @media (hover: hover) { .cap-crumb:hover { background: var(--plc-surface-hover); } }
-.cap-search { display: flex; align-items: center; gap: 6px; height: 26px; width: 230px; flex: none; padding: 0 8px; border: 1px solid var(--plc-border); border-radius: 6px; background: var(--plc-surface); color: var(--plc-on-subtle); cursor: text; }
+.cap-search { display: flex; align-items: center; gap: 6px; height: 26px; flex: 0 1 220px; min-width: 120px; padding: 0 8px; border: 1px solid var(--plc-border); border-radius: 6px; background: var(--plc-surface); color: var(--plc-on-subtle); cursor: text; }
 .cap-search:focus-within { border-color: var(--plc-border-focus); box-shadow: 0 0 0 3px color-mix(in oklab, var(--plc-border-focus) 18%, transparent); }
 .cap-search input { flex: 1; min-width: 0; height: 100%; border: 0; outline: 0; background: transparent; font-size: 12.5px; color: var(--plc-on-surface); }
 .cap-search kbd { font-family: inherit; font-size: 10.5px; padding: 0 5px; border: 1px solid var(--plc-border); border-radius: 4px; color: var(--plc-on-subtle); }
@@ -896,6 +1126,17 @@ const CSS = `
 .cap-card-crumb { font-size: 11px; color: var(--plc-on-subtle); }
 .cap-card-title { margin-top: 1px; font-size: 14px; font-weight: 600; }
 .cap-card-promise { margin: 6px 0 10px; font-size: 13px; line-height: 1.5; }
+.cap-change-line { margin: 0; font-size: 12.5px; line-height: 1.45; }
+.cap-card .cap-change-line { margin-top: 6px; }
+.cap-seg { display: inline-flex; flex: none; height: 26px; padding: 2px; gap: 2px; border-radius: 6px; background: color-mix(in oklab, var(--plc-on-surface) 6%, var(--plc-surface)); }
+.cap-seg button { padding: 0 8px; border-radius: 4px; font-size: 12px; color: var(--plc-on-muted); transition: background-color 120ms ease, color 120ms ease; }
+.cap-seg button[aria-checked="true"] { background: var(--plc-surface); color: var(--plc-on-surface); box-shadow: 0 0 0 1px var(--plc-border); }
+@media (hover: hover) { .cap-seg button[aria-checked="false"]:hover { color: var(--plc-on-surface); } }
+.cap-seg button:focus-visible, .cap-since:focus-visible { outline: 2px solid var(--plc-border-focus); outline-offset: 1px; }
+.cap-since { flex: none; height: 26px; padding: 0 6px; border: 1px solid var(--plc-border); border-radius: 6px; background: var(--plc-surface); font-size: 12px; color: var(--plc-on-surface); }
+.cap-lens-note { min-width: 0; font-size: 12px; color: var(--plc-on-subtle); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.cap-area-changed { color: var(--plc-accent); }
+.cap-file-badge { font-family: var(--plc-font-mono, ui-monospace, monospace); font-size: 10.5px; color: var(--plc-accent); white-space: nowrap; }
 .cap-card-foot { margin-top: 10px; font-size: 11px; color: var(--plc-on-subtle); }
 @keyframes cap-card-in { from { opacity: 0; transform: translateY(2px); } to { opacity: 1; transform: none; } }
 @media (prefers-reduced-motion: reduce) { .cap-card { animation: none; } .cap-tile, .cap-row { transition: none; } }

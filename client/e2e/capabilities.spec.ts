@@ -93,10 +93,10 @@ test("a repo with a map opens on its capabilities; one without keeps the treemap
   // The rail at rest ranks the weak capability first; the weak filter and search keep it lit.
   await page.keyboard.press("Escape");
   await expect(page.locator("[data-cap-weakest]")).toContainText("Export a note");
-  await page.locator('[data-cap-weak="none"]').click();
+  await page.locator('[data-cap-level="none"]').click();
   await expect(page.locator('[data-capability="note-editor"]')).toHaveClass(/cap-dim/);
   await expect(page.locator('[data-capability="note-export"]')).not.toHaveClass(/cap-dim/);
-  await page.locator('[data-cap-weak="none"]').click();
+  await page.locator('[data-cap-level="none"]').click();
   await page.keyboard.press("/");
   await page.keyboard.type("editor.ts");
   await expect(page.locator('[data-capability="note-export"]')).toHaveClass(/cap-dim/);
@@ -170,6 +170,33 @@ test("one breadcrumb follows the selection, and Escape over the code preview kee
   await page.keyboard.press("Escape");
   await expect(page.locator('[aria-modal="true"]')).toHaveCount(0);
   await expect(page.locator('[data-cap-detail="note-export"]')).toBeVisible();
+});
+
+test("Color by Changes marks what changed since the main branch, and says so when nothing did", async ({ page }) => {
+  const mapped = makeRepo(true);
+  await page.goto(`/?${new URLSearchParams({ repo: mapped, view: "capabilities" })}`);
+  await expect(page.locator('[data-view="capabilities"]')).toHaveAttribute("data-cap-status", "checked", { timeout: 60_000 });
+
+  // Nothing changed yet: the lens says so by name; no tile is colored.
+  await page.locator('[data-cap-lens-option="changed"]').click();
+  await expect(page).toHaveURL(/color=changed/);
+  await expect(page.locator("[data-cap-changed-summary]")).toContainText("No mapped code changed");
+  await expect(page.locator("[data-change]")).toHaveCount(0);
+
+  // An uncommitted edit to the export: only its capability lights, and the rail ranks it.
+  fs.appendFileSync(path.join(mapped, "src/export.ts"), Array.from({ length: 40 }, (_, i) => `export const y${i} = ${i};`).join("\n") + "\n");
+  await page.reload();
+  await expect(page.locator('[data-capability="note-export"]')).toHaveAttribute("data-change", "rewritten", { timeout: 60_000 });
+  await expect(page.locator('[data-capability="note-editor"]')).not.toHaveAttribute("data-change", /.+/);
+  await expect(page.locator("[data-cap-changed]")).toContainText("Export a note");
+  await page.locator('[data-capability="note-export"]').click();
+  await expect(page.locator('[data-cap-detail="note-export"] [data-cap-change-line]')).toContainText("of its code changed");
+  await expect(page.locator('[data-cap-detail="note-export"] [data-cap-file-badge]')).toHaveText("+40 −0");
+
+  // Weak tests is one click back, and the default lens leaves no trace in the URL.
+  await page.locator('[data-cap-lens-option="weak"]').click();
+  await expect(page).not.toHaveURL(/color=/);
+  await expect(page.locator("[data-change]")).toHaveCount(0);
 });
 
 test("narrow views open the overview on demand, and a failed map request says so", async ({ page }) => {

@@ -328,3 +328,14 @@ def test_test_outline_keeps_nesting_and_never_guesses_a_dynamic_title():
     text = 'describe("tree", () => {\n  it("builds", () => {});\n  test.each([1])(`row ${1}`, () => {});\n  describe.skip("empty", () => { it("is empty", () => {}); });\n});\n// it("commented", () => {});\ntest("top", () => {});\n'
     rows = [(r["title"], r["suite"], r["depth"]) for r in test_outline(text)]
     assert rows == [("tree", True, 0), ("builds", False, 1), (None, False, 1), ("empty", True, 1), ("is empty", False, 2), ("top", False, 0)]
+
+
+def test_changed_files_reads_the_working_tree_and_names_a_bad_base(repo):
+    from app.services.capabilities.lenses import changed_files
+
+    (repo / "src/Board.tsx").write_text("export function Board() {\n  return 2;\n}\nexport const x = 1;\n")
+    out = changed_files(repo, "pr")
+    assert out["status"] == "ok" and out["base"]["label"] == "main"
+    assert out["files"] == {"src/Board.tsx": [2, 1]}
+    bad = changed_files(repo, "no-such-ref")
+    assert bad == {"status": "unavailable", "lens": "changed", "reason": "no-such-ref is not a commit in this repository"}
