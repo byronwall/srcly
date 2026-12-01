@@ -390,4 +390,35 @@ def history(root: Path, days: int = 90) -> Dict[str, Any]:
         "files": files,
         "authors": authors,
         "mailmap": (root / ".mailmap").is_file(),
+        "codeowners": codeowners(root, listed),
     }
+
+
+CODEOWNERS_PLACES = ("CODEOWNERS", ".github/CODEOWNERS", "docs/CODEOWNERS")
+
+
+def codeowners(root: Path, paths: Set[str]) -> Optional[Dict[str, Any]]:
+    """``{file, owners: {path: [owner]}}`` from the first CODEOWNERS file GitHub would read, or None without one.
+
+    GitHub's rules: gitignore-style patterns, and the last matching line wins. A matching line with
+    no owners leaves the path unowned.
+    """
+    import pathspec
+
+    for place in CODEOWNERS_PLACES:
+        f = root / place
+        if f.is_file():
+            break
+    else:
+        return None
+    rules = []
+    for line in f.read_text(encoding="utf-8", errors="replace").splitlines():
+        parts = line.split("#", 1)[0].split()
+        if parts:
+            rules.append((pathspec.PathSpec.from_lines("gitignore", [parts[0]]), parts[1:]))
+    owners: Dict[str, List[str]] = {}
+    for p in paths:
+        hit = next((who for spec, who in reversed(rules) if spec.match_file(p)), None)
+        if hit:
+            owners[p] = hit
+    return {"file": place, "owners": owners}
