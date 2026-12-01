@@ -18,7 +18,7 @@ A capabilities map says, in human words, what the product does, and points at th
 2. Fix each error:
    - `unclaimed-new-code`: add the new file to the `entry` or `implementation` of the capability it serves. If it serves a new behavior, add a node with a `promise` and a `tests` entry.
    - `stale-pointer`: rebind the path or the `only:` name. Take the suggestion only when it is right; the check never applies it.
-   - `missing-test`: link the test that proves the promise. If none exists, write one, or set `state: planned` when the behavior is not built.
+   - `missing-test`: link the test that proves the promise. If none exists, write one, or set `state: planned` when the behavior is not built. Real code that has no test on purpose (a dev script, a seed generator) gets `state: untested` and a one-line `reason:`. Never link a test that does not exercise the code.
 3. When the code changes what a capability does, edit its `promise` in the same PR. The promise is the capability's docs.
 4. Read each `deleted-test` review item. Say in the PR body why the remaining tests still prove the promise, or add a replacement.
 
@@ -56,6 +56,7 @@ Also read the repo's own words: `README.md`, `docs/`, the routes or pages folder
 - `only:`: use it when a file serves two capabilities. Name the declarations (`explain --at <file>` lists them) or, in a test file, the `describe` or `it` titles. A file that one capability owns needs no `only:`.
 - `docs`: only a guide with its own steps. The promise is already the docs.
 - Leave out empty fields. Do not add `state: built`; it is the default.
+- Code with no tests: claim it anyway, with `state: untested` and a one-line `reason:` ("Dev seed script; it only runs by hand"). Do not borrow an unrelated test, and do not leave the code unclaimed to dodge `missing-test`.
 
 ### 4. Loop with the check
 

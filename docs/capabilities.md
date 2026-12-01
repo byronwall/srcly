@@ -18,7 +18,8 @@ type Capability = {
   promise: string                    // 1–2 sentences of observable behavior; the capability's own docs
   how?: string                       // how it works: steps, data, interaction; a few sentences
   parent?: Id
-  state?: "planned" | "built"        // default built; a planned node may claim no code
+  state?: "planned" | "built" | "untested"  // default built; a planned node may claim no code
+  reason?: string                    // one line; required with, and only with, state: untested
   tasks?: string[]                   // planning IDs, such as TASK-0101
   entry?: Ref[]                      // where to start reading or invoking it: a route, a page, a CLI command
   implementation?: Ref[]
@@ -33,6 +34,7 @@ type AreaFile = Record<Id, Capability>
 - `promise` is the contract: what a person can do or see, short enough to test. `how` is the mechanism: the steps, the data that flows through, what calls what. Keep the mechanism out of the promise. For example, a pipeline step's promise is "Each line item gets the price its rule gives", and its `how` is "Step 2 of 4. Match each line item to its price rule, starting from the customer's region."
 - The ID is the identity. The file only groups related edits, so moving a node to another file or parent changes one or two lines.
 - Leave out empty fields. An empty list is an error.
+- `state: untested` marks built code that has no tests on purpose, such as a dev script or a fixture generator. It needs a one-line `reason`. The node passes with a `missing-test` warning, the text output lists it under "Untested on purpose", and the app shows it as untested. A node with this state may not link tests: when a test arrives, remove the state.
 - A node with children may also claim code.
 - `only:` narrows a shared file to named parts:
   - In `entry` and `implementation`, each name is a declaration's qualified name in that file, from Srcly's TS and Python symbol extractors: `groupRows` for a top-level function, `Store.bump` for a member. A TypeScript type and value with one name count as one declaration.
@@ -78,7 +80,7 @@ Head is the working tree: tracked files and untracked files that Git does not ig
 | `invalid-data` | error | A file is not valid YAML, an ID repeats (in one file or across files), a field is unknown or empty, a `parent` is missing or loops, or a path is not canonical (`./a`, `a//b`, `src/`, `\`). Brackets are legal, because `[id].tsx` is a route file. |
 | `stale-pointer` | error | A path is not a file at head, or an `only:` name matches zero or several declarations or titles. The message lists the candidates. A Git rename, a case-only match (`Group.ts` for `group.ts`), a folder or a glob that matches files gets a suggestion. The check never applies it. |
 | `unclaimed-new-code` | error | A code file added since base has no `entry` or `implementation` claim. Code that was unclaimed at base is allowed and shows as Unclaimed, so a repo can adopt the map one area at a time. A file Git sees as renamed is not new. |
-| `missing-test` | error | A built node that claims code has no test reference that resolves to a test or fixture file. A README in `tests` does not count. Use `state: planned` for a node that is not built yet. |
+| `missing-test` | error | A built node that claims code has no test reference that resolves to a test or fixture file. A README in `tests` does not count. Use `state: planned` for a node that is not built yet. For a node with `state: untested`, it is a warning that shows the reason. |
 | `map-removed` | error | Base had area files and head has none. |
 | `base-missing` | error | The base ref or its merge base with `HEAD` is not available (a shallow clone, an unfetched ref). Fetch it, or pass `--no-base`. |
 | `deleted-test` | review | A test file or case that the base map linked is gone at head. It is listed even when the node keeps other tests. It does not fail the check. |
@@ -98,7 +100,7 @@ The check asserts that the roots' totals plus Unclaimed equal the eligible LOC, 
 
 - `ok`, `status` (`checked` or `no-map`), `counts` by severity, `base` (`ref` and `sha`) or `base_note`.
 - `loc`: `eligible`, `claimed` (and `claimed_exact` as `[numerator, denominator]`), `unclaimed`, file counts, `claimed_pct` and `invariant_holds`.
-- `nodes`, depth-first from each root: `id`, `file`, `title`, `promise`, `how` (null when absent), `parent`, `children`, `state`, `tasks`, `docs`, `refs` (each with `role`, `path`, `exists`, `class`, `resolves`, and for `only:` each name's `resolved` anchor or its `candidates`), `loc` (`direct`, `total`, `total_exact`, `files`, `shared_files`) and `tests` (`linked`, `resolved`).
+- `nodes`, depth-first from each root: `id`, `file`, `title`, `promise`, `how` (null when absent), `parent`, `children`, `state`, `reason` (null unless `untested`), `tasks`, `docs`, `refs` (each with `role`, `path`, `exists`, `class`, `resolves`, and for `only:` each name's `resolved` anchor or its `candidates`), `loc` (`direct`, `total`, `total_exact`, `files`, `shared_files`) and `tests` (`linked`, `resolved`).
 - `roots`, `diagnostics` (`rule`, `severity`, `message`, and `file`, `node`, `path`, `suggestion` when known).
 - `unclaimed` (largest first, `new` marks a file added since base) and `shared` (files with several owners).
 - Each node's `tests` also carries `unit_lines` and `e2e_lines` (the lines of each resolving test reference: the named suites or cases when `only:` narrows the file, else the whole file; a path under `e2e/` or named `*.spec.*` is e2e) and `lines_per_100_loc` against the node's own allocated LOC. It measures what is linked, not coverage.
