@@ -555,6 +555,18 @@ def test_history_credits_a_merged_branch_and_follows_its_rename(repo, tmp_path):
     assert r["files"]["src/b.ts"] == [22, 0]  # Ann's 20, Cara's 1 under the old name, the branch's 1 through the merge
     # The merge's line goes to the branch author, not to Dan who merged; a tab in a name survives.
     assert r["authors"]["src/b.ts"] == {"Ann <ann@x>": 20, "Cara\tTab <cara@x>": 1, "Bob <bob@x>": 1}
+    # Merged a second time, the branch's first commit still counts once.
+    _git(repo, "switch", "-q", "feat")
+    _write(repo, {"src/b.ts": (repo / "src/b.ts").read_text() + "export const c = 2;\n"})
+    commit("Bob", "more b")
+    _git(repo, "switch", "-q", "main")
+    subprocess.run(["git", "-C", str(repo), "-c", "user.name=Dan", "-c", "user.email=dan@x", "merge", "-q", "--no-ff", "-m", "merge feat again", "feat"], check=True)
+    assert history(repo, 30)["authors"]["src/b.ts"]["Bob <bob@x>"] == 2
+    # A new untracked file at a deleted path is another file: the deletion is not its history.
+    (repo / "src/t\tab.ts").unlink()
+    commit("Ann", "drop tab")
+    _write(repo, {"src/t\tab.ts": "export const fresh = 1;\n"})
+    assert "src/t\tab.ts" not in history(repo, 30)["files"]
     # A shallow clone cannot say what its oldest commit changed.
     clone = tmp_path / "shallow"
     subprocess.run(["git", "clone", "-q", "--depth", "1", f"file://{repo}", str(clone)], check=True)

@@ -166,12 +166,19 @@ class _TodayNames:
     def now(self, path: str) -> Optional[str]:
         return self.holds.get(path, path)
 
+    def fork(self) -> "_TodayNames":
+        """A copy to walk a merged branch from the merge's names, apart from the first-parent line."""
+        other = object.__new__(_TodayNames)
+        other.holds = dict(self.holds)
+        return other
+
     def step(self, changes: List[Tuple[str, str, str]]) -> List[Optional[str]]:
         """Today's name for each ``(status, old, new)`` change of one commit, then move to its parent."""
         paths: List[Optional[str]] = []
         before: Dict[str, Optional[str]] = {}
         for status, old, new in changes:
-            paths.append(self.now(new))
+            # A deletion is never today's file, even when another file has the name now.
+            paths.append(None if status == "D" else self.now(new))
             if status == "R":
                 # Before this commit, today's file lived at `old`; whatever was at `new` is another file.
                 before[old] = self.now(new)
@@ -279,55 +286,56 @@ def history(root: Path, days: int = 90) -> Dict[str, Any]:
     """Lines changed per file and per author over the last ``days``, for the churn window and the Ownership lens.
 
     ``{status: ok, window: {days, commits}, files: {path: [added, deleted]}, authors: {path: {author: lines}},
-    mailmap}``. The first-parent history is the timeline: a merged branch counts as its net diff, as
-    ``co_changes`` reads it, so file names follow every rename on that line, merges included. A
-    merge's lines go to the authors of the branch commits it brought in (mailmap applied), in
-    proportion to the lines each changed in that file, or in the whole branch when the file moved on
-    the branch. Paths are today's names; a file deleted since is left out, and binary files are too.
-    Commits are picked by committer date (``--since-as-filter``), so a clock skew does not end the walk.
+    mailmap}``. Every non-merge commit in the window counts once, with its own lines and its author
+    (mailmap applied). Merges count no lines; they carry file names: the first-parent line is walked
+    newest first, and the commits each merge brought in are walked from the names at that merge, so
+    a rename on either side lands on today's name. A file deleted since is left out, and binary files
+    are too. Commits are picked by committer date (``--since-as-filter``).
     """
     days = max(1, min(int(days), 3650))
     since = f"--since-as-filter={days} days ago"
+    diff = ["--use-mailmap", "--raw", "--numstat", "-z", "--find-renames", since, f"--format={HEADER}"]
     try:
         if run_git(root, "rev-parse", "--is-shallow-repository").strip() == "true":
             return {"status": "unavailable", "lens": "history", "reason": "the clone is shallow, so Git cannot tell what each commit changed; fetch the full history"}
-        line = run_git(root, "log", "--first-parent", "--diff-merges=first-parent", "--use-mailmap", "--raw", "--numstat", "-z", "--find-renames", since, f"--format={HEADER}")
-        # Every commit in the window with its parents; merges print no diff here, branch commits print theirs.
-        every = run_git(root, "log", "--use-mailmap", "--numstat", "-z", "--no-renames", since, f"--format={HEADER}")
+        line = run_git(root, "log", "--first-parent", "--diff-merges=first-parent", *diff)
+        # Every commit in the window, newest first in topological order; merges off the line print no diff.
+        every = run_git(root, "log", "--topo-order", *diff)
         listed = {p for p in run_git(root, "ls-files", "-z", "--cached", "--others", "--exclude-standard").split("\0") if p and (root / p).is_file()}
     except (GitError, subprocess.SubprocessError, OSError) as exc:
         return {"status": "unavailable", "lens": "history", "reason": str(exc).strip() or "Git could not read the history"}
     chain = _log_records(line)
     on_chain = {h[0] for h, _, _ in chain}
-    graph = {h[0]: (h[1].split(), _author(h), counts) for h, _, counts in _log_records(every)}
+    records = _log_records(every)
+    order = {h[0]: i for i, (h, _, _) in enumerate(records)}
+    graph = {h[0]: (h, changes, counts) for h, changes, counts in records}
 
-    def branch(merge_parents: List[str]) -> List[str]:
-        """Commits a merge brought in: reachable from its other parents, stopping at the first-parent line."""
-        seen: Set[str] = set()
-        stack = [p for p in merge_parents[1:] if p in graph and p not in on_chain]
+    # The commits each merge brought in: reachable from its other parents, stopping at the first-parent
+    # line. A commit reachable from two merges (a branch merged twice) belongs to the older one, so it
+    # counts once. Walked oldest merge first to claim them; each list is newest first.
+    brought: Dict[str, List[str]] = {}
+    claimed: Set[str] = set()
+    for header, _, _ in reversed(chain):
+        parents = header[1].split()
+        stack = [p for p in parents[1:] if p in graph and p not in on_chain and p not in claimed]
+        mine: List[str] = []
         while stack:
             sha = stack.pop()
-            if sha in seen:
+            if sha in claimed:
                 continue
-            seen.add(sha)
-            stack.extend(p for p in graph[sha][0] if p in graph and p not in on_chain and p not in seen)
-        return sorted(seen)
+            claimed.add(sha)
+            mine.append(sha)
+            stack.extend(p for p in graph[sha][0][1].split() if p in graph and p not in on_chain and p not in claimed)
+        brought[header[0]] = sorted(mine, key=order.__getitem__)
 
-    names = _TodayNames(root, listed)
     files: Dict[str, List[int]] = {}
-    authors: Dict[str, Dict[str, float]] = {}
-    for header, changes, counts in chain:
-        parents = header[1].split()
-        credit: Optional[Dict[str, Dict[str, int]]] = None
-        whole: Dict[str, int] = {}
-        if len(parents) > 1:
-            credit = {}
-            for sha in branch(parents):
-                _, who, per = graph[sha]
-                for p, (a, d) in per.items():
-                    row = credit.setdefault(p, {})
-                    row[who] = row.get(who, 0) + a + d
-                    whole[who] = whole.get(who, 0) + a + d
+    authors: Dict[str, Dict[str, int]] = {}
+    counted = 0
+
+    def count(header: List[str], changes: List[Tuple[str, str, str]], counts: Dict[str, Tuple[int, int]], names: _TodayNames) -> None:
+        nonlocal counted
+        counted += 1
+        who = _author(header)
         for (_status, _old, new), now in zip(changes, names.step(changes)):
             if now is None or now not in listed or new not in counts:
                 continue
@@ -335,21 +343,27 @@ def history(root: Path, days: int = 90) -> Dict[str, Any]:
             row = files.setdefault(now, [0, 0])
             row[0] += added
             row[1] += deleted
-            lines = added + deleted
-            if credit is None:
-                split = {_author(header): lines}
-            else:
-                weights = credit.get(new) or whole or {_author(header): 1}
-                total = sum(weights.values()) or 1
-                split = {who: lines * w / total for who, w in weights.items()}
             per = authors.setdefault(now, {})
-            for who, n in split.items():
-                per[who] = per.get(who, 0) + n
+            per[who] = per.get(who, 0) + added + deleted
+
+    names = _TodayNames(root, listed)
+    for header, changes, counts in chain:
+        parents = header[1].split()
+        if len(parents) < 2:
+            count(header, changes, counts, names)
+            continue
+        # The branch's commits read names as they were at the merge; the merge itself counts no lines.
+        side = names.fork()
+        for sha in brought[header[0]]:
+            h, ch, co = graph[sha]
+            if len(h[1].split()) < 2:
+                count(h, ch, co, side)
+        names.step(changes)
     return {
         "status": "ok",
         "lens": "history",
-        "window": {"days": days, "commits": len(graph)},
+        "window": {"days": days, "commits": counted},
         "files": files,
-        "authors": {p: {who: round(n, 1) for who, n in per.items()} for p, per in authors.items()},
+        "authors": authors,
         "mailmap": (root / ".mailmap").is_file(),
     }
