@@ -219,6 +219,8 @@ def test_no_map_is_a_pass_and_removing_it_fails(repo):
         ("a:\n  title: 2026-02-30\n  promise: P\n", "not valid YAML"),
         ("a:\n  title: yes\n  promise: P\n", "title must be non-empty text"),
         ("a:\n  title: A\n  promise: P\n  how: ''\n", "how must be non-empty text"),
+        ("a:\n  title: A\n  promise: P\n  uses: [b]\n", "uses must map capability IDs"),
+        ("a:\n  title: A\n  promise: P\n  uses:\n    b: Reads its rows.\n", "'b' is not another capability ID"),
     ],
 )
 def test_invalid_data(text, fragment):
@@ -559,3 +561,18 @@ def test_code_in_a_checked_out_submodule_is_eligible_and_new_only_since_base(rep
     _git(repo, "-c", "protocol.file.allow=always", "submodule", "add", "-q", str(lib), "other")
     r = check(repo, "base")
     assert sorted(d["path"] for d in r["diagnostics"] if d["rule"] == "unclaimed-new-code") == ["moved/added.ts", "other/old.ts"]
+def test_edges_come_from_imports_and_a_label_needs_one(repo):
+    from app.services.capabilities.lenses import capability_edges
+
+    _write(repo, {"src/Board.tsx": 'import { groupRows } from "./group";\nexport function Board() {\n  return groupRows([]);\n}\n'})
+    area = AREA.replace("  entry: [src/Board.tsx]\n", "  entry: [src/Board.tsx]\n  uses:\n    calendar: Board rows share the date helpers.\n")
+    area = area.replace("  promise: Arrange notes on a calendar.\n", "  promise: Arrange notes on a calendar.\n  uses:\n    board: Nothing flows this way.\n")
+    _write(repo, {"docs/capabilities/collections.yaml": area})
+    result = check(repo, None)
+    edges = capability_edges(repo, result["nodes"])
+    # Board.tsx imports group.ts, which board and calendar both claim: one edge to the other claimant, none to itself.
+    assert edges["status"] == "ok" and edges["na"] == {}
+    assert [(e["from"], e["to"], e["imports"]) for e in edges["edges"]] == [("board", "calendar", 1)]
+    unbacked = [d for d in result["diagnostics"] if d["rule"] == "unbacked-use"]
+    assert [(d["node"], d["severity"]) for d in unbacked] == [("calendar", "warning")]
+    assert next(n for n in result["nodes"] if n["id"] == "board")["uses"] == {"calendar": "Board rows share the date helpers."}

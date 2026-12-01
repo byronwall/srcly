@@ -22,7 +22,7 @@ import yaml
 AREA_DIR = "docs/capabilities"
 ROLES = ("entry", "implementation", "tests")
 CODE_ROLES = ("entry", "implementation")
-FIELDS = {"title", "promise", "how", "parent", "state", "tasks", "entry", "implementation", "tests", "docs"}
+FIELDS = {"title", "promise", "how", "parent", "state", "tasks", "entry", "implementation", "tests", "docs", "uses"}
 STATES = ("planned", "built")
 ID_RE = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
 
@@ -63,6 +63,8 @@ class Capability:
     refs: List[Ref] = field(default_factory=list)  # entry, implementation and tests, in file order
     docs: List[str] = field(default_factory=list)
     children: List[str] = field(default_factory=list)
+    # Authored labels for edges the import graph derives: other capability ID → one sentence of data flow.
+    uses: Dict[str, str] = field(default_factory=dict)
 
     def role(self, role: str) -> List[Ref]:
         return [r for r in self.refs if r.role == role]
@@ -167,6 +169,11 @@ def load(texts: Dict[str, str]) -> CapabilityMap:
         elif n.parent not in nodes:
             err(f"parent {n.parent!r} is not a capability ID", n.file, cid)
             n.parent = None
+    for cid, n in nodes.items():
+        for target in list(n.uses):
+            if target == cid or target not in nodes:
+                err(f"uses: {target!r} is not another capability ID", n.file, cid)
+                del n.uses[target]
     for cid in _cycle_members(nodes):
         err("the parent chain loops back to this capability", nodes[cid].file, cid)
         nodes[cid].parent = None
@@ -224,6 +231,12 @@ def _node(cid: str, file: str, raw: Dict[Any, Any], err) -> Capability:
                 continue
             seen.add(ref.path)
             n.refs.append(ref)
+    if "uses" in raw:
+        uses = raw["uses"]
+        if isinstance(uses, dict) and uses and all(isinstance(k, str) and isinstance(v, str) and v.strip() for k, v in uses.items()):
+            n.uses = {k: " ".join(v.split()) for k, v in uses.items()}
+        else:
+            err("uses must map capability IDs to a sentence each", file, cid)
     if "docs" in raw and _non_empty_list(raw["docs"], err, file, cid, "docs"):
         for i, p in enumerate(raw["docs"]):
             if problem := path_problem(p):
