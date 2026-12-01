@@ -37,38 +37,23 @@ def _store(root: Path) -> Path:
     return cache_dir().parent / "links" / f"{hashlib.sha256(str(root).encode()).hexdigest()[:32]}.json"
 
 
-def _stat(path: str) -> Any:
-    """A config file's ``[mtime, size]``; for a folder the resolver searched, the config names in it."""
-    from app.services.deps.tsconfig import CONFIG_GLOB
-
-    p = Path(path)
-    try:
-        if p.is_dir():
-            return sorted(f.name for f in p.glob(CONFIG_GLOB))
-        st = p.stat()
-    except OSError:
-        return None
-    return [st.st_mtime_ns, st.st_size]
-
-
 def edges(root: Path) -> Tuple[Dict[str, Set[str]], Dict[str, Set[str]]]:
     """The file links, from disk while nothing they were built from changed: the scan fingerprint
     (every listed file's stat, srcly's version) and every tsconfig the resolver read, ignored or
     outside the root included. Building the import graph takes seconds on a big repo; the links are small."""
     from app.services.cache import fingerprint
+    from app.services.deps.tsconfig import config_reads, stamp
 
     root = root.resolve()
     key = fingerprint(root)
     store = _store(root)
     try:
         data = json.loads(store.read_text())
-        if data["key"] == key and all(_stat(p) == st for p, st in data["configs"].items()):
+        if data["key"] == key and all(stamp(Path(p)) == st for p, st in data["configs"].items()):
             return {f: set(ts) for f, ts in data["imports"].items()}, {f: set(ts) for f, ts in data["barrels"].items()}
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
         pass
-    from app.services.deps.tsconfig import config_reads
-
-    reads: Set[Path] = set()
+    reads: Dict[Path, Any] = {}  # stamped when read, so an edit during the build misses next time
     token = config_reads.set(reads)
     try:
         out, barrels = _build(root)
@@ -81,7 +66,7 @@ def edges(root: Path) -> Tuple[Dict[str, Set[str]], Dict[str, Set[str]]]:
             json.dumps(
                 {
                     "key": key,
-                    "configs": {str(p): _stat(str(p)) for p in sorted(reads)},
+                    "configs": {str(p): st for p, st in sorted(reads.items())},
                     "imports": {f: sorted(ts) for f, ts in out.items()},
                     "barrels": {f: sorted(ts) for f, ts in barrels.items()},
                 }

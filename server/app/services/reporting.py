@@ -1062,12 +1062,13 @@ def _display_path(path: str, root_path: Path, real: dict[str, str] | None = None
     resolves its file's folder only: the last part names nothing on disk, so ``resolve`` keeps it.
     """
     file, sep, symbol = path.partition("::")
-    if real is None or "/" in symbol or os.sep != "/":  # the fast path joins with "/"
+    folder, _, name = file.rpartition("/")
+    # The fast path joins with "/" and needs a folder ("" would be the working directory).
+    if real is None or "/" in symbol or os.sep != "/" or not folder or not name:
         try:
             return str(Path(path).resolve().relative_to(_real_root(root_path)))
         except Exception:
             return path
-    folder, _, name = file.rpartition("/")
     key = folder if sep else file
     if key not in real:
         real[key] = os.path.realpath(key)

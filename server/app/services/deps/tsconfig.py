@@ -58,15 +58,26 @@ def parse_jsonc(text: str) -> dict:
     return data if isinstance(data, dict) else {}
 
 
-# A caller that caches what the resolver produced sets a set here to learn which configs it read
-# and which folders it searched for one.
-config_reads: ContextVar[Optional[set]] = ContextVar("config_reads", default=None)
+# A caller that caches what the resolver produced sets a dict here: path → ``stamp(path)`` taken
+# just before the resolver read each config or searched each folder for one.
+config_reads: ContextVar[Optional[dict]] = ContextVar("config_reads", default=None)
 CONFIG_GLOB = "tsconfig*.json"
 
 
+def stamp(path: Path) -> object:
+    """A config file's ``[mtime, size]``; for a folder, the config names in it; None when missing."""
+    try:
+        if path.is_dir():
+            return sorted(f.name for f in path.glob(CONFIG_GLOB))
+        st = path.stat()
+    except OSError:
+        return None
+    return [st.st_mtime_ns, st.st_size]
+
+
 def _read_jsonc(path: Path) -> dict:
-    if (reads := config_reads.get()) is not None:
-        reads.add(path)
+    if (reads := config_reads.get()) is not None and path not in reads:
+        reads[path] = stamp(path)
     try:
         return parse_jsonc(path.read_text(encoding="utf-8"))
     except Exception:
@@ -154,8 +165,8 @@ class TsConfigResolver:
         self._stop_at = stop_at.resolve() if stop_at else None
 
     def _configs_in(self, directory: Path) -> List[TsConfig]:
-        if (reads := config_reads.get()) is not None:
-            reads.add(directory)
+        if (reads := config_reads.get()) is not None and directory not in reads:
+            reads[directory] = stamp(directory)
         files = sorted(directory.glob(CONFIG_GLOB))
         configs: List[TsConfig] = []
         seen: set[Path] = set()
