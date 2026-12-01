@@ -98,6 +98,8 @@ test("a repo with a map opens on its capabilities; one without keeps the treemap
   // The rail at rest ranks the weak capability first; the weak filter and search keep it lit.
   await page.keyboard.press("Escape");
   await expect(page.locator("[data-cap-weakest]")).toContainText("Export a note");
+  // Map health: the export claims code but has no entry to start reading from.
+  await expect(page.locator("[data-cap-health]")).toContainText("Export a note");
   await page.locator('[data-cap-level="none"]').click();
   await expect(page.locator('[data-capability="note-editor"]')).toHaveClass(/cap-dim/);
   await expect(page.locator('[data-capability="note-export"]')).not.toHaveClass(/cap-dim/);

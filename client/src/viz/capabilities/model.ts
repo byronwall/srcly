@@ -515,3 +515,34 @@ export function scanRisk(scan: any, root: string): Map<string, FileRisk> {
   walk(scan);
   return out;
 }
+
+// --- Map health: two questions about the map itself, asked while editing it (not lenses).
+
+/**
+ * Built capabilities that claim code but have no `entry` that resolves (nowhere to start reading),
+ * largest first; and capabilities that share files with others, by the share of their allocated
+ * code in shared files, highest first.
+ */
+export function mapHealth(map: CapMap): {
+  noFrontDoor: CapNode[];
+  shared: { n: CapNode; share: number; files: { path: string; others: string[] }[] }[];
+} {
+  const code = (n: CapNode) => new Map(n.refs.filter((r) => r.role !== "tests" && (r.loc ?? 0) > 0).map((r) => [r.path, r.loc!]));
+  const owners = new Map<string, string[]>();
+  for (const n of map.nodes) for (const p of code(n).keys()) owners.set(p, [...(owners.get(p) ?? []), n.id]);
+  const noFrontDoor = map.nodes
+    .filter((n) => n.state === "built" && n.loc.direct > 0 && !n.refs.some((r) => r.role === "entry" && r.resolves))
+    .sort((a, b) => b.loc.direct - a.loc.direct);
+  const shared = map.nodes
+    .map((n) => {
+      const own = [...code(n)];
+      const alloc = (p: string, loc: number) => loc / (owners.get(p)?.length ?? 1);
+      const total = own.reduce((s, [p, l]) => s + alloc(p, l), 0);
+      const sharedFiles = own.filter(([p]) => (owners.get(p)?.length ?? 0) > 1);
+      const share = total > 0 ? sharedFiles.reduce((s, [p, l]) => s + alloc(p, l), 0) / total : 0;
+      return { n, share, files: sharedFiles.map(([path]) => ({ path, others: owners.get(path)!.filter((id) => id !== n.id) })) };
+    })
+    .filter((x) => x.files.length)
+    .sort((a, b) => b.share - a.share);
+  return { noFrontDoor, shared };
+}
