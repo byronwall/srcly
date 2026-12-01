@@ -49,8 +49,8 @@ describe("stateSignals", () => {
     const stuck = token?.findings.filter((f) => f.stuck) ?? [];
     expect(stuck.map((f) => [f.slot, f.writer.name])).toEqual([["activityLoading", "setActivityWindow"]]);
     expect(stuck[0].missing.map((m) => m.name)).toContain("start");
-    // scanStore and upload-store, plus review/: stale-exits (2), self-bump (1), flow (4), instances (1).
-    expect(result.counts.stuck).toBe(10);
+    // scanStore and upload-store, plus review/: stale-exits (2), self-bump (1), flow (4), flow-more (5), instances (1), subclass (1).
+    expect(result.counts.stuck).toBe(16);
   });
 
   it("Rule B: a stale exit that leaves before the flag is cleared keeps it on", () => {
@@ -69,6 +69,22 @@ describe("stateSignals", () => {
       ["c", "compound", true, true],
       ["d", "setAgain", true, true],
     ]);
+  });
+
+  it("Rule B: a rejected await, a conditional clear, a second bump, a return before the cleanup callback, a switch break", () => {
+    const token = result.tokens.find((t) => t.file === "src/review/flow-more.ts");
+    expect(token?.findings.map((f) => [f.slot, f.writer.name, f.stuck])).toEqual([
+      ["f1", "rejected", true],
+      ["f2", "maybeClear", true],
+      ["f3", "rebump", true],
+      ["f4", "beforeHandoff", true],
+      ["f5", "switchBreak", true],
+    ]);
+  });
+
+  it("Rule B: a base class's bump supersedes its subclass's work on the same object", () => {
+    const token = result.tokens.find((t) => t.file === "src/review/subclass.ts");
+    expect(token?.findings.map((f) => [f.slot, f.writer.name, f.stuck, f.missing.map((m) => m.name)])).toEqual([["this.busy", "run", true, ["cancel"]]]);
   });
 
   it("Rule B: two instances of one class are two objects", () => {
