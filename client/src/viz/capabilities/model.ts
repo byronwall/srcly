@@ -386,7 +386,7 @@ export async function claimNames(root: string, id: string, file: string, names: 
 // --- Color by -------------------------------------------------------------------------------
 
 /** What the map's color answers. Weak tests is the default; Changed since needs Git. */
-export type Lens = "weak" | "changed" | "blast" | "together" | "risk" | "quality" | "layer";
+export type Lens = "weak" | "changed" | "blast" | "together" | "risk" | "quality" | "layer" | "owner";
 
 /** A count with its unit: "19 weak", "1 partner", "3 partners". */
 export const counted = (n: number, unit: string) => `${n} ${n === 1 && unit.endsWith("s") ? unit.slice(0, -1) : unit}`;
@@ -401,6 +401,7 @@ export const LENSES: { id: Lens; label: string; short: string; unit: string; say
   { id: "blast", label: "Blast radius", short: "Blast", unit: "wide", says: (n) => `${caps(n)} imported by ${WIDE} or more other capabilities` },
   { id: "risk", label: "Risk", short: "Risk", unit: "risky", says: (n) => `${caps(n)} with a function at CCN ${RISK.elevated.ccn}+ or ${RISK.elevated.perK}+ findings per 1,000 LOC` },
   { id: "together", label: "Changes with", short: "With", unit: "partners", says: (n) => `${caps(n)} often or sometimes change in the same commit as the selection` },
+  { id: "owner", label: "Ownership", short: "Owners", unit: "concentrated", says: (n) => `${caps(n)} where one author made ${OWNER.most * 100}% or more of the changed lines in the window` },
   { id: "layer", label: "Layer", short: "Layer", unit: "mixed", says: (n) => `${caps(n)} with code in more than one layer; each is colored by its largest layer` },
   { id: "quality", label: "Map quality", short: "Quality", unit: "to fix", says: (n) => `${caps(n)} with map-quality warnings: borrowed tests, oversized leaves, shared files or long promises` },
 ];
@@ -691,6 +692,86 @@ export function scanRisk(scan: any, root: string): Map<string, FileRisk> {
   };
   walk(scan);
   return out;
+}
+
+// --- History: lines changed per file and per author over a window (`GET /api/capabilities/history`).
+
+export type History =
+  | {
+      status: "ok";
+      window: { days: number; commits: number };
+      files: Record<string, [number, number]>;
+      /** Per file, lines changed by each author (`Name <email>`, mailmap applied). */
+      authors: Record<string, Record<string, number>>;
+      mailmap: boolean;
+      /** The first CODEOWNERS file GitHub would read, with each listed file's owners; null without one. */
+      codeowners: { file: string; owners: Record<string, string[]> } | null;
+    }
+  | { status: "unavailable"; reason: string };
+
+/** The windows the view offers, in days. */
+export const WINDOWS = [30, 90];
+
+export async function fetchHistory(root: string, days: number): Promise<History> {
+  try {
+    const res = await fetch(`/api/capabilities/history?${new URLSearchParams({ path: root, days: String(days) })}`, { signal: AbortSignal.timeout(120_000) });
+    if (!res.ok) return { status: "unavailable", reason: `the server answered ${res.status}` };
+    return (await res.json()) as History;
+  } catch {
+    return { status: "unavailable", reason: "the request failed" };
+  }
+}
+
+/** A capability's own code files with their claimant counts, so a shared file splits like its LOC. */
+function ownCode(map: CapMap): (n: CapNode) => [string, number][] {
+  const claimants = new Map<string, number>();
+  const code = (n: CapNode) => [...new Set(n.refs.filter((r) => r.role !== "tests" && (r.loc ?? 0) > 0).map((r) => r.path))];
+  for (const n of map.nodes) for (const p of code(n)) claimants.set(p, (claimants.get(p) ?? 0) + 1);
+  return (n) => code(n).map((p) => [p, claimants.get(p) ?? 1]);
+}
+
+// --- Ownership: who changed each capability's code over the window.
+
+export const OWNER_HUE = "--plc-chart-1";
+/** One author at this share of the changed lines is "one person"; at `most`, "mostly one". */
+export const OWNER = { one: 0.8, most: 0.6 };
+export const OWNER_LEVELS: LevelDef[] = [
+  { id: "one", label: "One person", short: "one", hint: `One author made ${OWNER.one * 100}% or more of the changed lines`, mark: `var(${OWNER_HUE})` },
+  { id: "most", label: "Mostly one", short: "mostly one", hint: `One author made ${OWNER.most * 100}% to ${OWNER.one * 100}% of the changed lines`, mark: `color-mix(in oklab, var(${OWNER_HUE}) 55%, var(--plc-surface))` },
+];
+/** "Ana <ana@example.com>" reads as "Ana". */
+export const authorName = (a: string) => a.replace(/\s*<[^>]*>$/, "") || a;
+
+export type OwnerDetail = { lines: number; authors: { name: string; lines: number }[]; owners: string[] };
+
+/**
+ * Each capability's authors by changed lines over the window, over its own code files (a shared
+ * file's lines split among its claimants). Colored by the top author's share: a one-person signal.
+ * A capability whose code did not change in the window is n/a, never 0%.
+ */
+export function ownership(map: CapMap, h: Extract<History, { status: "ok" }>): Scored & { detail: Map<string, OwnerDetail> } {
+  const code = ownCode(map);
+  const scores = new Map<string, Score>();
+  const na: Record<string, string> = {};
+  const detail = new Map<string, OwnerDetail>();
+  for (const n of map.nodes) {
+    const files = code(n);
+    if (!files.length) continue;
+    const by = new Map<string, number>();
+    for (const [p, k] of files) for (const [a, l] of Object.entries(h.authors[p] ?? {})) by.set(authorName(a), (by.get(authorName(a)) ?? 0) + l / k);
+    const owners = [...new Set(files.flatMap(([p]) => h.codeowners?.owners[p] ?? []))];
+    const authors = [...by].map(([name, lines]) => ({ name, lines })).sort((a, b) => b.lines - a.lines);
+    const lines = authors.reduce((s, a) => s + a.lines, 0);
+    detail.set(n.id, { lines, authors, owners });
+    if (lines <= 0) {
+      na[n.id] = `its code did not change in the last ${h.window.days} days`;
+      continue;
+    }
+    const share = authors[0].lines / lines;
+    if (share < OWNER.most) continue;
+    scores.set(n.id, { level: share >= OWNER.one ? "one" : "most", strength: Math.min(1, (share - 0.4) / 0.6), flag: `${authors[0].name} ${Math.round(share * 100)}%`, value: share });
+  }
+  return { scores, na, detail };
 }
 
 // --- Layer: the `[layers]` rules of `srcly.toml`, per capability (`loc.layers`, `loc.unlayered`).
