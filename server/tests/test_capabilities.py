@@ -423,6 +423,17 @@ def test_layer_rules_split_each_total_and_class_globs_reach_the_map(repo):
         assert sum(loc["layers"].values()) + loc["unlayered"] == pytest.approx(loc["total"])
     # A [classes] glob takes legacy.ts out of the eligible code.
     assert r["unclaimed"] == [] and r["loc"]["eligible_files"] == 2
+    # Exact shares add up exactly, through JSON, when a file splits three ways.
+    import json
+    from fractions import Fraction
+
+    area = repo / "docs/capabilities/collections.yaml"
+    area.write_text(area.read_text() + "".join(f"\nx{i}:\n  title: X{i}\n  promise: P.\n  implementation: [src/legacy.ts, src/Board.tsx]\n  tests: [src/group.test.ts]\n" for i in range(2)))
+    _write(repo, {"srcly.toml": '[layers]\nui = ["src/*.tsx"]\n'})
+    for n in json.loads(json.dumps(check(repo, "base")))["nodes"]:
+        loc = n["loc"]
+        parts = [Fraction(*v) for v in loc["layers_exact"].values()] + [Fraction(*loc["unlayered_exact"])]
+        assert sum(parts, Fraction(0)) == Fraction(*loc["total_exact"])
 
 
 def test_serialized_shares_add_up(repo):
@@ -509,6 +520,11 @@ def test_the_map_endpoint_reuses_a_result_until_the_tree_changes(repo):
     assert second is not first and second["loc"]["eligible"] == first["loc"]["eligible"] + 1
     (repo / "src/new.ts").write_text("export const n = 1;\n")
     assert get_capabilities(str(repo))["loc"]["unclaimed"] == second["loc"]["unclaimed"] + 1
+    # An ignored srcly.toml still changes the classes, so it is part of the key.
+    _write(repo, {".gitignore": "srcly.toml\n"})
+    third = get_capabilities(str(repo))
+    _write(repo, {"srcly.toml": '[classes]\nconfig = ["src/new.ts"]\n'})
+    assert get_capabilities(str(repo))["loc"]["unclaimed"] == third["loc"]["unclaimed"] - 1
 
 
 def _cli(capsys, *argv: str) -> str:

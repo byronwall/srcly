@@ -45,8 +45,12 @@ def classify(path: str, root: Optional[Path] = None) -> tuple[FileClass, str]:
     With ``root``, a ``[classes]`` glob in ``srcly.toml`` wins over the rules below, and the
     reason names the glob. Without it, only the built-in rules apply.
     """
-    if root is not None and (hit := srcly_config.load(root).class_override(path)):
-        return hit  # type: ignore[return-value]
+    if root is not None:
+        config = srcly_config.load(root)
+        if hit := config.class_override(path):
+            return hit  # type: ignore[return-value]
+        # The built-in rules read the Git-root path too, so a scan of a subfolder agrees with one of the repo.
+        path = config.rel(path)
     p = PurePosixPath(path.split("::", 1)[0].replace("\\", "/"))
     name, suffix = p.name, p.suffix.lower()
     dirs = [part.lower() for part in p.parts[:-1]]

@@ -94,6 +94,26 @@ def _locate(root: Path) -> Tuple[Path, str]:
     return repo, "" if prefix == "." else prefix
 
 
+def fingerprint(root: Path) -> Optional[Tuple[int, int]]:
+    """``(mtime_ns, size)`` of the file, or None without one: part of every cache key whose result reads it."""
+    repo, _ = _locate(root)
+    try:
+        st = (repo / FILE_NAME).stat()
+    except OSError:
+        return None
+    return st.st_mtime_ns, st.st_size
+
+
+def _table(data: dict, name: str, errs: List[str]) -> dict:
+    value = data.get(name)
+    if value is None:
+        return {}
+    if not isinstance(value, dict):
+        errs.append(f"{FILE_NAME} {name} must be a table ([{name}]), not a {type(value).__name__}")
+        return {}
+    return value
+
+
 def load(root: Path) -> Config:
     """The config for a scan of ``root`` (any folder inside a Git repository)."""
     from app.services.file_classes import CLASSES
@@ -107,19 +127,19 @@ def load(root: Path) -> Config:
     data, errors = _parse(path, (st.st_mtime_ns, st.st_size))
     errs = list(errors)
     classes: List[Tuple[str, str]] = []
-    for cls, value in (data.get("classes") or {}).items():
+    for cls, value in _table(data, "classes", errs).items():
         if cls not in CLASSES:
             errs.append(f"{FILE_NAME} [classes] {cls} is not a class; use one of {', '.join(CLASSES)}")
             continue
         classes.extend((cls, g) for g in _globs(value))
     layers: Dict[str, Tuple[str, ...]] = {}
-    for name, value in (data.get("layers") or {}).items():
+    for name, value in _table(data, "layers", errs).items():
         if globs := _globs(value):
             layers[str(name)] = globs
     return Config(
         repo=repo,
         prefix=prefix,
-        entries=_globs((data.get("reachability") or {}).get("entries")),
+        entries=_globs(_table(data, "reachability", errs).get("entries")),
         classes=tuple(classes),
         layers=tuple(layers.items()),
         errors=tuple(errs),

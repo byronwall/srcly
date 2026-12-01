@@ -56,3 +56,17 @@ def test_srcly_toml_classes_override_by_glob(tmp_path) -> None:
     big.write_text("x" * (4 * size_budget.BUDGET_TOKENS + 400))
     (tmp_path / "big.ts").write_text(big.read_text())
     assert list(size_budget.measure(tmp_path)) == ["big.ts"]
+
+
+def test_srcly_toml_problems_are_reported_and_subfolder_scans_agree(tmp_path) -> None:
+    from app.services import srcly_config
+
+    (tmp_path / ".git").mkdir()
+    (tmp_path / "srcly.toml").write_text('classes = ["tools/**"]\n[layers]\nui = 3\n')
+    config = srcly_config.load(tmp_path)
+    assert config.classes == () and config.layers == ()
+    assert any("classes must be a table" in e for e in config.errors)
+    # The built-in rules read the Git-root path: a file under tests/ is a test from any scan root.
+    (tmp_path / "server" / "tests").mkdir(parents=True)
+    assert classify("fake_engine.py", tmp_path / "server" / "tests")[0] == "test"
+    assert classify("server/tests/fake_engine.py", tmp_path)[0] == "test"

@@ -902,6 +902,9 @@ def _size(
             mix = mixes[cid]
             nodes_json[cid]["loc"]["layers"] = {k: float(v) for k, v in sorted(mix.items(), key=lambda kv: (-kv[1], str(kv[0]))) if k is not None and v}
             nodes_json[cid]["loc"]["unlayered"] = float(mix.get(None, Fraction(0)))
+            # Exact shares, as total_exact: floats of thirds need not add up to the float total.
+            nodes_json[cid]["loc"]["layers_exact"] = {k: [v.numerator, v.denominator] for k, v in mix.items() if k is not None and v}
+            nodes_json[cid]["loc"]["unlayered_exact"] = [mix.get(None, Fraction(0)).numerator, mix.get(None, Fraction(0)).denominator]
         tests = [r for r in nodes_json[cid]["refs"] if r["role"] == "tests"]
         ev = nodes_json[cid].pop("_evidence")
         inherited = nodes_json[cid].pop("_inherited")
