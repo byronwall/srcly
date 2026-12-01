@@ -204,6 +204,7 @@ The Capabilities view's **Size by** control picks one, and box areas and the hea
 - `roots`, `diagnostics` (`rule`, `severity`, `message`, and `file`, `node`, `path`, `suggestion` when known).
 - `guides`: each guide with its sections resolved. See [Guides](#guides).
 - `descriptions` for the whole map: claimed code files, and how many have a description.
+- With no map (`no-map`), `loc` has only `eligible` and `eligible_files`, and `measures` and `unclaimed` list all eligible code as unclaimed.
 - `unclaimed` (largest first, with `loc`, `complexity`, `functions` and `files`; `new` marks a file added since base) and `shared` (files with several owners).
 - `next_fixes`: up to 10 map-quality diagnostics in the order the text shows, each with `loc` (the LOC behind it). Each node's `quality` has `issues` (its count of map-quality warnings; a shared file counts once for each owner) and `rules`.
 - Each node's `tests` also carries `unit_lines` and `e2e_lines` (the lines of each resolving test reference: the named suites or cases when `only:` narrows the file, else the whole file; a path under `e2e/` or named `*.spec.*` is e2e) and `lines_per_100_loc` against the node's own allocated LOC. It measures what is linked, not coverage. `inherited_from` lists each ancestor's `scope: subtree` test (`node`, `path`, `resolves`), and `inherited_lines` is their size; neither is in `lines_per_100_loc`.

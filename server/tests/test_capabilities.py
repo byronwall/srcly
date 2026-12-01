@@ -292,6 +292,7 @@ def test_no_map_is_a_pass_and_removing_it_fails(repo):
     assert r["loc"] == {"eligible": mapped["eligible"], "eligible_files": mapped["eligible_files"]}
     assert {m: (t["claimed"], t["unclaimed"]) for m, t in r["measures"].items()} == {m: (0, t["eligible"]) for m, t in r["measures"].items()}
     assert r["measures"]["files"]["eligible"] == mapped["eligible_files"]
+    assert len(r["unclaimed"]) == mapped["eligible_files"]
     assert _rules(check(repo, "origin/main")) == ["base-missing"]  # cannot tell whether a map was removed
     assert check(repo, None)["ok"]
 

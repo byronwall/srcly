@@ -462,6 +462,7 @@ def check(
             nodes=[],
             loc={"eligible": sum(v["loc"] for v in measures.values()), "eligible_files": len(measures)},
             measures=_size(load({}), {}, {}, measures)[1],  # all of it unclaimed
+            unclaimed=_unclaimed(measures, {}, set()),
         )
         return result
 
@@ -634,14 +635,7 @@ def check(
     loc, by_measure = _size(cmap, nodes_json, claimants, measures)
     quality_diags, next_fixes = quality.assess(root, cmap, nodes_json, claimants, sizes)
     diags.extend(quality_diags)
-    unclaimed = sorted(
-        (
-            {"path": p, **v, "new": p in added}
-            for p, v in measures.items()
-            if p not in claimants
-        ),
-        key=lambda x: (-x["loc"], x["path"]),
-    )
+    unclaimed = _unclaimed(measures, claimants, added)
     shared = sorted(
         ({"path": p, "loc": sizes[p], "owners": owners} for p, owners in claimants.items() if p in sizes and len(owners) > 1),
         key=lambda x: (-x["loc"], x["path"]),
@@ -790,6 +784,26 @@ def _check_guides(
     return out
 
 
+def _unclaimed(measures: Sizes, claimants: Dict[str, List[str]], added: Set[str]) -> List[Dict[str, Any]]:
+    """Each eligible file no capability claims, with its measures, largest LOC first."""
+    rows = ({"path": p, **v, "new": p in added} for p, v in measures.items() if p not in claimants)
+    return sorted(rows, key=lambda x: (-x["loc"], x["path"]))
+
+
+def _measure_lines(result: Dict[str, Any]) -> List[str]:
+    """One invariant line per measure beyond LOC, with how many files the scan could not measure."""
+    lines = []
+    for m, label in (("complexity", "Complexity (summed)"), ("functions", "Functions"), ("files", "Files")):
+        t = (result.get("measures") or {}).get(m)
+        if t:
+            lines.append(
+                f"{label}: {t['eligible']:,} in all. Claimed {t['claimed']:,.0f}; unclaimed {t['unclaimed']:,}. "
+                + ("Totals + unclaimed = eligible." if t["invariant_holds"] else "TOTALS DO NOT ADD UP.")
+                + (f" {t['unmeasured_files']:,} files not measured." if t.get("unmeasured_files") else "")
+            )
+    return lines
+
+
 def _tree_order(cmap: CapabilityMap) -> List[str]:
     """IDs depth-first from each root, in file order."""
     out: List[str] = []
@@ -886,6 +900,7 @@ def render(result: Dict[str, Any], *, unclaimed_limit: int = 15) -> str:
         lines.append(f"No area files under {AREA_DIR}/; nothing to check.")
         if loc:
             lines.append(f"Code to map: {loc['eligible']:,} LOC in {loc['eligible_files']:,} files.")
+            lines.extend(_measure_lines(result))
         lines.append(f"Start a map: {SCHEMA_URL} (schema), {RECIPE_URL} (agent recipe).")
     else:
         loc = result["loc"]
@@ -899,14 +914,7 @@ def render(result: Dict[str, Any], *, unclaimed_limit: int = 15) -> str:
             f"unclaimed {loc['unclaimed']:,} LOC ({loc['unclaimed_files']:,} files). "
             + ("Totals + unclaimed = eligible." if loc["invariant_holds"] else "TOTALS DO NOT ADD UP.")
         )
-        for m, label in (("complexity", "Complexity (summed)"), ("functions", "Functions"), ("files", "Files")):
-            t = (result.get("measures") or {}).get(m)
-            if t:
-                lines.append(
-                    f"{label}: {t['eligible']:,} in all. Claimed {t['claimed']:,.0f}; unclaimed {t['unclaimed']:,}. "
-                    + ("Totals + unclaimed = eligible." if t["invariant_holds"] else "TOTALS DO NOT ADD UP.")
-                    + (f" {t['unmeasured_files']:,} files not measured." if t.get("unmeasured_files") else "")
-                )
+        lines.extend(_measure_lines(result))
     by_sev: Dict[str, List[Dict[str, Any]]] = {}
     for d in result["diagnostics"]:
         by_sev.setdefault(d["severity"], []).append(d)
