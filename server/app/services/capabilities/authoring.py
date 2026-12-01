@@ -102,20 +102,24 @@ def add_paths(text: str, cid: str, role: str, paths: List[str]) -> str:
     return "".join(lines)
 
 
-def _write(root: Path, file: str, edits: List[Tuple[str, str, List[str]]]) -> None:
-    """Apply ``(cid, role, paths)`` edits to one area file. The edited file must parse to exactly the
-    old document plus those paths, or nothing is written."""
-    path = root / file
-    old = path.read_bytes().decode("utf-8")  # no newline translation: CRLF stays CRLF
-    text = old
-    for cid, role, paths in edits:
-        text = add_paths(text, cid, role, paths)
-    expected = yaml.load(old, Loader=_StrictLoader)
-    for cid, role, paths in edits:
-        expected[cid][role] = list(expected[cid].get(role) or []) + paths
-    if yaml.load(text, Loader=_StrictLoader) != expected:
-        raise SystemExit(f"could not add the paths to {file} without changing anything else; nothing written")
-    path.write_bytes(text.encode("utf-8"))
+def _write(root: Path, plan: Dict[str, List[Tuple[str, str, List[str]]]]) -> None:
+    """Apply ``{area file: [(cid, role, paths)]}``. Every edited file must parse to exactly its old
+    document plus those paths; all are checked before any is written, so a refusal changes nothing."""
+    out: Dict[Path, str] = {}
+    for file, edits in plan.items():
+        path = root / file
+        old = path.read_bytes().decode("utf-8")  # no newline translation: CRLF stays CRLF
+        text = old
+        for cid, role, paths in edits:
+            text = add_paths(text, cid, role, paths)
+        expected = yaml.load(old, Loader=_StrictLoader)
+        for cid, role, paths in edits:
+            expected[cid][role] = list(expected[cid].get(role) or []) + paths
+        if yaml.load(text, Loader=_StrictLoader) != expected:
+            raise SystemExit(f"could not add the paths to {file} without changing anything else; nothing written")
+        out[path] = text
+    for path, text in out.items():
+        path.write_bytes(text.encode("utf-8"))
 
 
 class _Map:
@@ -189,8 +193,11 @@ def claim(root: Path, cid: str, folder: str, tests: Optional[str] = None) -> str
             raise SystemExit(f"{cid} has state: untested; remove the state and its reason before linking tests")
         test_files = [p for p in m.under(m.folder(tests)) if file_classes.classify(p)[0] in TEST_CLASSES and p not in m.tested]
     edits = [(cid, role, paths) for role, paths in (("implementation", code), ("tests", test_files)) if paths]
+    proves = any(file_classes.classify(p)[0] in TEST_CLASSES for p in test_files)
+    if code and n.state == "built" and not n.code_paths() and not m.proven(cid) and not proves:
+        raise SystemExit(f"{cid} has no test, so claiming code would fail missing-test; pass --tests <folder>, or link a test first")
     if edits:
-        _write(m.root, n.file, edits)
+        _write(m.root, {n.file: edits})
 
     out = [f"{cid} ({n.file}):"]
     out.append(f"  claimed {len(code)} code files, {sum(m.sizes[p] for p in code):,} LOC")
@@ -206,7 +213,7 @@ def claim(root: Path, cid: str, folder: str, tests: Optional[str] = None) -> str
     return "\n".join(out)
 
 
-def _suggestions(m: _Map) -> Tuple[List[Dict[str, Any]], Dict[str, List[str]], List[str]]:
+def _suggestions(m: _Map, closed: Set[str] = frozenset()) -> Tuple[List[Dict[str, Any]], Dict[str, List[str]], List[str]]:
     """One proposed owner per unclaimed code file; the files several capabilities import (plumbing,
     with those capabilities); and the files with no link to any claimed file."""
     deps = links.imports(m.root)
@@ -235,7 +242,7 @@ def _suggestions(m: _Map) -> Tuple[List[Dict[str, Any]], Dict[str, List[str]], L
         if len(ins) >= 2:
             # Imported across capabilities: the nearest capability above all of them owns it, if any.
             common = _common_ancestor(m.cmap, list(ins))
-            if common is not None:
+            if common is not None and common not in closed:
                 users_of = sorted(f for fs in ins.values() for f in fs)
                 return "pick", {
                     "path": p,
@@ -254,7 +261,7 @@ def _suggestions(m: _Map) -> Tuple[List[Dict[str, Any]], Dict[str, List[str]], L
             for f in files:
                 if f in owner:
                     co_files.setdefault(owner[f][0], set()).add(f)
-        scores = {c: 2 * len(ins.get(c, ())) + len(outs.get(c, ())) + 0.5 * min(co[c], 10) for c in {*ins, *outs, *co}}
+        scores = {c: 2 * len(ins.get(c, ())) + len(outs.get(c, ())) + 0.5 * min(co[c], 10) for c in {*ins, *outs, *co} - closed}
         if not scores:
             return None
         ranked = sorted(scores, key=lambda c: (-scores[c], c))
@@ -348,28 +355,35 @@ def _few(paths: List[str], n: int = 2) -> str:
 
 def suggest(root: Path, *, write: bool = False, fmt: str = "text") -> str:
     m = _Map(root)
-    picks, shared, lost = _suggestions(m)
-    by_node: Dict[str, List[Dict[str, Any]]] = {}
-    for s in picks:
-        by_node.setdefault(s["owner"], []).append(s)
-    # Code on a built node with no code and no test of its own or from above would fail missing-test:
-    # it stays a proposal, never a write, until the node has a test.
-    blocked = {}
-    for cid in by_node:
+
+    def needs_test(cid: str) -> bool:
+        # Code on a built node with no code and no test of its own or from above fails missing-test.
         n = m.cmap.nodes[cid]
-        if n.state == "built" and not n.code_paths() and not m.proven(cid):
-            blocked[cid] = f"{cid} claims no code and links no test; with these files it would fail missing-test"
+        return n.state == "built" and not n.code_paths() and not m.proven(cid)
+
+    picks, shared, lost = _suggestions(m)
+    blocked = {s["owner"] for s in picks if needs_test(s["owner"])}
+    if write:
+        # Plan again with those owners closed, so no written file leans on a pick that is not written.
+        for _ in range(ROUNDS):
+            picks, shared, lost = _suggestions(m, blocked)
+            more = {s["owner"] for s in picks if needs_test(s["owner"])} - blocked
+            if not more:
+                break
+            blocked |= more
+        picks = [s for s in picks if s["owner"] not in blocked]
+    blocked = {c: f"{c} claims no code and links no test; with these files it would fail missing-test" for c in sorted(blocked)}
     for s in picks:
         if s["owner"] in blocked:
             s["blocked"] = blocked[s["owner"]]
+    by_node: Dict[str, List[Dict[str, Any]]] = {}
+    for s in picks:
+        by_node.setdefault(s["owner"], []).append(s)
     if write:
-        by_file: Dict[str, List[Tuple[str, str, List[str]]]] = {}
+        plan: Dict[str, List[Tuple[str, str, List[str]]]] = {}
         for cid, items in by_node.items():
-            if cid in blocked:
-                continue
-            by_file.setdefault(m.cmap.nodes[cid].file, []).append((cid, "implementation", [s["path"] for s in items]))
-        for file, edits in by_file.items():
-            _write(m.root, file, edits)
+            plan.setdefault(m.cmap.nodes[cid].file, []).append((cid, "implementation", [s["path"] for s in items]))
+        _write(m.root, plan)
     placed_loc = sum(s["loc"] for s in picks)
     lost_loc = sum(m.sizes[p] for p in lost)
     if fmt == "json":
@@ -391,7 +405,7 @@ def suggest(root: Path, *, write: bool = False, fmt: str = "text") -> str:
         f"({placed_loc:,} of {placed_loc + shared_loc + lost_loc:,} LOC).",
         f"# {len(shared)} files ({shared_loc:,} LOC) are imported by {SHARED} or more capabilities: plumbing, listed below.",
         f"# {len(lost)} files ({lost_loc:,} LOC) have no import or co-change link to a claimed file.",
-        (f"# Written to the area files, except {len(blocked)} blocked capabilities (see below)." if blocked else "# Written to the area files.")
+        (f"# Written to the area files. Left out, because each needs a test first: {', '.join(blocked)}." if blocked else "# Written to the area files.")
         if write
         else "# Copy the lines you agree with, or accept them all with --write.",
     ]
@@ -399,7 +413,6 @@ def suggest(root: Path, *, write: bool = False, fmt: str = "text") -> str:
         out += ["", f"# {file}"]
         for cid in [c for c in m.cmap.nodes if c in by_node and m.cmap.nodes[c].file == file]:
             items = by_node[cid]
-            n = m.cmap.nodes[cid]
             if cid in blocked:
                 out.append(f"# Not written by --write: {blocked[cid]}. Link a test (a scope: subtree one covers its children too).")
             out += [f"{cid}:  # +{len(items)} files, {sum(s['loc'] for s in items):,} LOC", "  implementation:"]

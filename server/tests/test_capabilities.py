@@ -805,7 +805,7 @@ def test_add_paths_changes_only_the_list(tmp_path, cid, role, crlf, expect):
     (tmp_path / "docs/capabilities").mkdir(parents=True)
     area = tmp_path / "docs/capabilities/x.yaml"
     area.write_bytes(text.encode())
-    _write(tmp_path, "docs/capabilities/x.yaml", [(cid, role, ["src/n.ts"])])
+    _write(tmp_path, {"docs/capabilities/x.yaml": [(cid, role, ["src/n.ts"])]})
     after = area.read_bytes().decode()
     assert expect in after, after
     if crlf:
@@ -864,10 +864,38 @@ def test_suggest_settles_a_file_that_a_later_pick_also_imports(repo, capsys):
     area.write_text(area.read_text().replace("  promise: Organize notes into collections.\n", "  promise: Organize notes into collections.\n  tests: [src/README.md]\n"))
     data = json.loads(_cli(capsys, "capabilities", "suggest", str(repo), "--format", "json"))
     assert data["blocked"] and data["blocked"][0]["owner"] == "collections"
-    _cli(capsys, "capabilities", "suggest", str(repo), "--write")
+    out = _cli(capsys, "capabilities", "suggest", str(repo), "--write")
+    assert "Left out, because each needs a test first: collections." in out
     nodes = _nodes(repo)
     assert "src/y.ts" in [r["path"] for r in nodes["calendar"]["refs"]]
-    assert not [r for r in nodes["collections"]["refs"] if r["path"] == "src/x.ts"]
+    # Planned again without collections, x goes to one of the capabilities that import it.
+    assert "src/x.ts" in [r["path"] for c in ("board", "calendar") for r in nodes[c]["refs"]]
+    assert check(repo, None)["ok"]
+
+
+def test_claim_will_not_leave_a_node_without_a_test(repo, capsys):
+    area = repo / "docs/capabilities/collections.yaml"
+    area.write_text(area.read_text() + "\nagenda:\n  title: Agenda\n  promise: P.\n")
+    before = area.read_text()
+    with pytest.raises(SystemExit, match="would fail missing-test"):
+        _cli(capsys, "capabilities", "claim", "agenda", "src/legacy.ts", "--path", str(repo))
+    assert area.read_text() == before
+    (repo / "src/legacy.test.ts").write_text("import { old } from './legacy';\ntest('old', () => expect(old).toBe(1));\n")
+    _cli(capsys, "capabilities", "claim", "agenda", "src/legacy.ts", "--tests", "src/legacy.test.ts", "--path", str(repo))
+    assert check(repo, None)["ok"]
+
+
+def test_a_refused_area_edit_leaves_every_area_unchanged(tmp_path):
+    from app.services.capabilities.authoring import _write
+
+    (tmp_path / "docs/capabilities").mkdir(parents=True)
+    good = "a:\n  title: A\n  promise: P\n  entry: [src/a.ts]\n"
+    bad = "base: &p\n  - src/b.ts\nb:\n  title: B\n  promise: Q\n  entry: *p\n"
+    (tmp_path / "docs/capabilities/a.yaml").write_text(good)
+    (tmp_path / "docs/capabilities/b.yaml").write_text(bad)
+    with pytest.raises(SystemExit):
+        _write(tmp_path, {"docs/capabilities/a.yaml": [("a", "entry", ["src/n.ts"])], "docs/capabilities/b.yaml": [("b", "entry", ["src/n.ts"])]})
+    assert (tmp_path / "docs/capabilities/a.yaml").read_text() == good
 
 
 def test_claim_will_not_link_tests_to_an_untested_node(repo, capsys):
