@@ -296,4 +296,12 @@ test("the inspector lists what a capability uses and what uses it, from the impo
   // A row selects the other end, whose Uses lists the editor.
   await usedBy.locator('[data-cap-link="note-export"]').click();
   await expect(page.locator('[data-cap-detail="note-export"] [data-cap-links="uses"] [data-cap-link="note-editor"]')).toBeVisible();
+
+  // Blast radius counts importers; two is under the mark, and the inspector says how many and from where.
+  await expect(page.locator('[data-cap-lens-option="blast"] [data-cap-lens-count]')).toHaveText("0 wide");
+  await page.locator('[data-cap-lens-option="blast"]').click();
+  await expect(page).toHaveURL(/color=blast/);
+  await expect(page.locator("[data-lens-level]")).toHaveCount(0);
+  await page.locator('[data-capability="note-editor"]').click();
+  await expect(page.locator('[data-cap-detail="note-editor"] [data-cap-lead]')).toContainText("2 other capabilities import its code (marked from 10)");
 });
