@@ -311,7 +311,7 @@ def _run_headless(argv: list[str]) -> None:
     )
     report_parser.add_argument(
         "--quadrant",
-        choices=quadrants.REPORT_PRESET_IDS,
+        choices=quadrants.PRESET_IDS,
         help="Also list members per quadrant of a named 2x2 preset (report.md section + quadrants.json).",
     )
     report_parser.add_argument(

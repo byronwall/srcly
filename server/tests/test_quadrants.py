@@ -37,11 +37,11 @@ def test_assign_quadrant_counts_the_cutoff_as_high(x: float, y: float, expected:
 
 
 def test_presets_are_well_formed() -> None:
-    assert [p.label for p in quadrants.PRESETS] == ["Activity", "Blast radius", "Component weight", "Comment noise", "Findings", "Test gaps"]
+    assert [p.label for p in quadrants.PRESETS] == ["Activity", "Blast radius", "Component weight", "Comment noise", "Findings"]
     for preset in quadrants.PRESETS:
         assert tuple(q.id for q in preset.quadrants) == quadrants.QUADRANT_IDS
         assert len({q.name for q in preset.quadrants}) == 4
-        assert preset.cohorts and set(preset.cohorts) <= {"file", "function", "component", "capability"}
+        assert preset.cohorts and set(preset.cohorts) <= {"file", "function", "component"}
         for axis in (preset.x, preset.y):
             assert axis.derived or axis.id in metric_catalog.METRICS_BY_ID
             assert axis.cutoff > 0
@@ -51,7 +51,7 @@ def test_presets_are_well_formed() -> None:
 def test_catalog_serves_the_presets() -> None:
     payload = metric_catalog.catalog_payload()
     ids = [p["id"] for p in payload["quadrant_presets"]]
-    assert ids == ["activity", "blast_radius", "component_weight", "comment_noise", "findings", "test_gaps"]
+    assert ids == ["activity", "blast_radius", "component_weight", "comment_noise", "findings"]
     activity = payload["quadrant_presets"][0]
     assert activity["x"]["id"] == "complexity" and activity["x"]["cutoff"] == 10
     assert activity["y"]["id"] == "commit_count" and activity["y"]["unit"] == "commits"
