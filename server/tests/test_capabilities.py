@@ -10,7 +10,7 @@ import pytest
 from app.run import main
 from app.routers.capabilities import _tree_key
 from app.services.capabilities import model
-from app.services.capabilities.check import check
+from app.services.capabilities.check import check, render
 
 GROUP_TS = """\
 export function groupRows(rows: string[]) {
@@ -284,7 +284,8 @@ def test_one_test_file_can_hold_subtree_and_local_cases(repo):
 
 
 def test_no_map_is_a_pass_and_removing_it_fails(repo):
-    mapped = check(repo, None)["loc"]
+    with_map = check(repo, None)
+    mapped = with_map["loc"]
     (repo / "docs/capabilities/collections.yaml").unlink()
     r = check(repo, "base")
     assert r["status"] == "no-map" and _rules(r) == ["map-removed"] and not r["ok"]
@@ -293,6 +294,9 @@ def test_no_map_is_a_pass_and_removing_it_fails(repo):
     assert {m: (t["claimed"], t["unclaimed"]) for m, t in r["measures"].items()} == {m: (0, t["eligible"]) for m, t in r["measures"].items()}
     assert r["measures"]["files"]["eligible"] == mapped["eligible_files"]
     assert len(r["unclaimed"]) == mapped["eligible_files"]
+    # The text shows the same per-measure inventory with a map and without one.
+    measure_lines = lambda res: [l.split(" Claimed")[0] for l in render(res).splitlines() if l.startswith(("Complexity", "Functions:", "Files:"))]
+    assert measure_lines(r) == measure_lines(with_map) != []
     assert _rules(check(repo, "origin/main")) == ["base-missing"]  # cannot tell whether a map was removed
     assert check(repo, None)["ok"]
 
