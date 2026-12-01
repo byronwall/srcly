@@ -281,12 +281,16 @@ export function fieldProducers(slice: EvidenceSlice, seedId: string, hooks: Prod
     if (returned?.some((element) => element && effectAt(fn, false)?.merges && hooks.mayObject(element))) return null;
     return returned && returned.every((element) => element) ? (returned as ProgramElement[]) : null;
   };
-  /** Writes the slice does not hold, by the state they reach: each may change a read whose path its prefix does not rule out. */
+  /**
+   * Writes the slice does not hold, by the state they reach: each may change a read whose path its prefix does not rule out. A write
+   * the slice holds at its own path that may pass through an object another path reads (`shared`) may change any read too.
+   */
   const unresolvedWrites = () => {
     for (const [id, paths] of statePaths) {
       const state = byId.get(id)!;
       for (const effect of effectsOf(state) ?? []) {
-        if (!effect.resolved && paths.some((path) => !disjoint([...path].reverse(), effect.prefix))) seedCaveat(state.id, effect.effect === "alias" ? "mutable" : "write");
+        const changes = (path: FieldPath) => (effect.resolved ? (effect.shared === "nested" && path.length > 1) || effect.shared === "any" : !disjoint([...path].reverse(), effect.prefix));
+        if (paths.some(changes)) seedCaveat(state.id, effect.effect === "alias" ? "mutable" : "write");
       }
     }
   };

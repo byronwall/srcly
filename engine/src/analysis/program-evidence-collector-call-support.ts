@@ -6,7 +6,7 @@ import {
   constructorExpressionElementEvidence,
   type ProgramEvidenceExpressionContext,
 } from "./program-evidence-collector-expression-support";
-import { asyncCellCall, asyncCellFlow, cellCall, cellHas, cellYields, holdsState, lazyCellAnchor, pairCall, reducerArgument, reducerOf, seedArgument, writesByName } from "./cells";
+import { asyncCellCall, asyncCellFlow, cellCall, cellHas, cellYields, holdsState, lazyCellAnchor, pairCall, reducerArgument, reducerOf, seedArgument, storePath, writesByName } from "./cells";
 import { jsonValueMember, namesSeveralValues, resolveValue, throughWrappers, wrappedArgument } from "./value-origin";
 import { frameworkFlow, frameworkRow, hasNoValue, makesAccessor, makesPredicate, primaryOption, promiseChannels, rowFlow, rowPaths, standardCallback, watchedFunction, wrappedPosition, yieldsOnlyCallback, type Flow, type FrameworkFlow } from "./framework-flows";
 import { boundaryRole, builtinLibraryModels, standardMemberModel, type LibraryModelRow } from "./library-models";
@@ -1073,17 +1073,6 @@ export class ProgramEvidenceCollectorCallSupport extends ProgramEvidenceCollecto
     return this.ts.isIdentifier(fn) ? this.targetFunction(fn) : null;
   }
 
-  /** The literal keys a store path starts with (`"left", "title"` in `setStore("left", "title", value)`), up to its first computed key or predicate. */
-  private storeKeys(node: TypeScript.CallExpression): TypeScript.StringLiteralLike[] {
-    const keys: TypeScript.StringLiteralLike[] = [];
-    for (const argument of node.arguments.slice(0, -1)) {
-      const key = unwrap(this.ts, argument);
-      if (!this.ts.isStringLiteralLike(key)) break;
-      keys.push(key);
-    }
-    return keys;
-  }
-
   /**
    * Writes a value at a store path: packed field by field into the state,
    * innermost key first, so a read of a sibling field never sees it. Past a
@@ -1091,7 +1080,7 @@ export class ProgramEvidenceCollectorCallSupport extends ProgramEvidenceCollecto
    * with no literal key writes a field the walk cannot name.
    */
   private writeStorePath(node: TypeScript.CallExpression, valueId: string, stateId: string, ownerId: string | null, location: ProgramEvidenceLocation): void {
-    const keys = this.storeKeys(node);
+    const keys = storePath(this.ts, node).keys;
     let from = valueId;
     for (const key of [...keys].reverse()) {
       const at = this.location(key);
@@ -1105,7 +1094,7 @@ export class ProgramEvidenceCollectorCallSupport extends ProgramEvidenceCollecto
   /** The field at a store path, read from the state: what an updater there receives. */
   private readStorePath(node: TypeScript.CallExpression, stateId: string, ownerId: string | null): string {
     let from = stateId;
-    for (const key of this.storeKeys(node)) {
+    for (const key of storePath(this.ts, node).keys) {
       const at = this.location(key);
       const readId = this.ensureElement(key, "field-read", ownerId, { property: key.text }, null, null, null, "proven", proof("ast-node", "The store path's key reads one field of the state.", [at]), "field-read");
       this.addRelation(from, readId, "field-input", [at], frameworkState("The updater receives this field of the store.", at), "partial");
