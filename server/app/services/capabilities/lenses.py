@@ -122,16 +122,30 @@ def co_changes(root: Path, nodes: List[Dict[str, Any]], limit: int = 2000) -> Di
             if r["role"] != "tests":
                 claims.setdefault(r["path"], []).append(node["id"])
     try:
-        out = run_git(root, "log", "--first-parent", "--diff-merges=first-parent", "--name-only", "--no-renames", f"-n{limit}", "--format=%x00%H%x09%s")
+        out = run_git(root, "log", "--first-parent", "--diff-merges=first-parent", "--name-status", "--find-renames", f"-n{limit}", "--format=%x00%H%x09%s")
     except (GitError, subprocess.SubprocessError, OSError) as exc:
         return {"status": "unavailable", "lens": "together", "reason": str(exc).strip() or "Git could not read the history"}
     commits: List[Dict[str, Any]] = []
     dropped = scanned = 0
+    # Newest first: a rename maps the older path to the path it became, so an older commit to it counts for today's claim.
+    later: Dict[str, str] = {}
     for chunk in out.split("\0")[1:]:
         head, _, body = chunk.partition("\n")
         sha, _, subject = head.partition("\t")
         scanned += 1
-        caps = sorted({c for p in body.splitlines() if p.strip() for c in claims.get(p.strip(), ())})
+        paths: List[str] = []
+        renames: List[Tuple[str, str]] = []
+        for line in body.splitlines():
+            parts = line.split("\t")
+            if len(parts) == 3 and parts[0][:1] in "RC":
+                paths.append(later.get(parts[2], parts[2]))
+                if parts[0][:1] == "R":
+                    renames.append((parts[1], later.get(parts[2], parts[2])))
+            elif len(parts) == 2:
+                paths.append(later.get(parts[1], parts[1]))
+        for old, now in renames:
+            later[old] = now
+        caps = sorted({c for p in paths for c in claims.get(p, ())})
         if len(caps) > MASS_COMMIT:
             dropped += 1
         elif caps:

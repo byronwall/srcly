@@ -590,3 +590,17 @@ def test_co_changes_lists_capabilities_per_commit(repo):
     assert out["status"] == "ok" and out["scanned"] == 3
     # Newest first; group.ts is claimed by board and calendar, so both changed together.
     assert [(c["subject"], c["caps"]) for c in out["commits"][:2]] == [("shared helpers", ["board", "calendar"]), ("board only", ["board"])]
+
+
+def test_co_changes_follows_a_rename_back(repo):
+    from app.services.capabilities.lenses import co_changes
+
+    # Board.tsx starts life as Old.tsx: commits to the old name still count for the board.
+    _git(repo, "mv", "src/Board.tsx", "src/Old.tsx")
+    _git(repo, "commit", "-qm", "old name")
+    (repo / "src/Old.tsx").write_text("export function Board() {\n  return 3;\n}\n")
+    _git(repo, "commit", "-qam", "edit under the old name")
+    _git(repo, "mv", "src/Old.tsx", "src/Board.tsx")
+    _git(repo, "commit", "-qm", "back to Board")
+    out = co_changes(repo, check(repo, None)["nodes"])
+    assert [c["subject"] for c in out["commits"] if "board" in c["caps"]][:3] == ["back to Board", "edit under the old name", "old name"]
