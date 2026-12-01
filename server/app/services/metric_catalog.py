@@ -16,7 +16,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any, Literal
 
-from app.services.analysis_types import DATAFLOW_METRICS, FINDINGS_METRICS, MEASURED_FILE_METRICS, MEASURED_SCOPE_METRICS, OVERLAY_METRICS
+from app.services.analysis_types import DATAFLOW_METRICS, FINDINGS_METRICS, MEASURED_FILE_METRICS, MEASURED_SCOPE_METRICS, OVERLAY_METRICS, STATE_METRICS
 
 Direction = Literal["higher-worse", "lower-worse", "neutral"]
 Aggregation = Literal["sum", "max", "mean"]
@@ -72,7 +72,7 @@ class MetricSpec:
         if self.id in FINDINGS_METRICS:
             # Checkers exist for these: tsc and eslint, eslint for plain JS, ruff.
             return ["ts", "tsx", "js", "jsx", "python"]
-        if self.id in DATAFLOW_METRICS:
+        if self.id in DATAFLOW_METRICS | STATE_METRICS:
             return ["ts", "tsx"]
         langs = [lang for lang, measured in MEASURED_FILE_METRICS.items() if self.id in measured]
         return langs or None
@@ -274,6 +274,12 @@ METRICS: tuple[MetricSpec, ...] = (
     MetricSpec(
         "dataflow_repeated_forks", "Repeated Forks", "Forks", "forks", "fork", "Data flow", "higher-worse", "sum",
         "Components that test the same discriminant at several sibling branch sites (ternaries, `&&`, Solid `<Show>` and `<Match>`): each wants one sub-component per branch.",
+        color_domain=(0, 1, 3), color_per_file=True,
+        weights={"frontend": 0.5},
+    ),
+    MetricSpec(
+        "dataflow_implicit_state", "Implicit State", "State", "hits", "hit", "Data flow", "higher-worse", "sum",
+        "Implicit state machines that live in the file: slots several functions write together, busy flags a newer call never clears, and status fields with many values. Each wants one explicit state field.",
         color_domain=(0, 1, 3), color_per_file=True,
         weights={"frontend": 0.5},
     ),
