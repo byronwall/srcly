@@ -42,7 +42,8 @@ export type CapNode = {
   tasks: string[];
   docs: string[];
   refs: CapRef[];
-  loc: { direct: number; total: number; files: number; shared_files: number };
+  /** `layers` (rolled-up LOC per `[layers]` rule) and `unlayered` add up to `total`; absent without rules. */
+  loc: { direct: number; total: number; files: number; shared_files: number; layers?: Record<string, number>; unlayered?: number };
   /** Each measure's allocated size: `direct` (its own files) and `total` (with its children). */
   measures?: Record<Measure, { direct: number; total: number }>;
   /** Authored labels for derived edges: other capability ID → a sentence of data flow. */
@@ -99,6 +100,10 @@ export type CapMap = {
   measures?: Record<Measure, { eligible: number; claimed: number; unclaimed: number; unmeasured_files: number }>;
   /** Up to 10 map-quality warnings in the order the text check lists them, each with the LOC behind it. */
   next_fixes?: (CapDiagnostic & { loc: number })[];
+  /** The `[layers]` rules from `srcly.toml`, in file order; null without any. */
+  layers?: { name: string; globs: string[] }[] | null;
+  /** `srcly.toml` problems, such as a `[classes]` name that is not a class. */
+  config_errors?: string[];
 };
 
 /** What a box's area is: allocated LOC (default), summed cyclomatic complexity, functions, or files. */
@@ -381,7 +386,7 @@ export async function claimNames(root: string, id: string, file: string, names: 
 // --- Color by -------------------------------------------------------------------------------
 
 /** What the map's color answers. Weak tests is the default; Changed since needs Git. */
-export type Lens = "weak" | "changed" | "blast" | "together" | "risk" | "quality";
+export type Lens = "weak" | "changed" | "blast" | "together" | "risk" | "quality" | "layer";
 
 /** A count with its unit: "19 weak", "1 partner", "3 partners". */
 export const counted = (n: number, unit: string) => `${n} ${n === 1 && unit.endsWith("s") ? unit.slice(0, -1) : unit}`;
@@ -396,6 +401,7 @@ export const LENSES: { id: Lens; label: string; short: string; unit: string; say
   { id: "blast", label: "Blast radius", short: "Blast", unit: "wide", says: (n) => `${caps(n)} imported by ${WIDE} or more other capabilities` },
   { id: "risk", label: "Risk", short: "Risk", unit: "risky", says: (n) => `${caps(n)} with a function at CCN ${RISK.elevated.ccn}+ or ${RISK.elevated.perK}+ findings per 1,000 LOC` },
   { id: "together", label: "Changes with", short: "With", unit: "partners", says: (n) => `${caps(n)} often or sometimes change in the same commit as the selection` },
+  { id: "layer", label: "Layer", short: "Layer", unit: "mixed", says: (n) => `${caps(n)} with code in more than one layer; each is colored by its largest layer` },
   { id: "quality", label: "Map quality", short: "Quality", unit: "to fix", says: (n) => `${caps(n)} with map-quality warnings: borrowed tests, oversized leaves, shared files or long promises` },
 ];
 
@@ -404,7 +410,8 @@ export const LENSES: { id: Lens; label: string; short: string; unit: string; say
  * marked capability's level, a 0–1 strength that deepens its fill, and the short flag on its tile.
  * A capability not in the map stays neutral; one in `na` has no data, named by its reason.
  */
-export type Score = { level: string; strength: number; flag: string; value: number };
+/** `hue`: a lens whose levels are categories (Layer) colors each level its own hue. */
+export type Score = { level: string; strength: number; flag: string; value: number; hue?: string };
 export type Scored = { scores: Map<string, Score>; na: Record<string, string> };
 export type LevelDef = { id: string; label: string; short: string; hint: string; mark: string };
 
@@ -684,6 +691,40 @@ export function scanRisk(scan: any, root: string): Map<string, FileRisk> {
   };
   walk(scan);
   return out;
+}
+
+// --- Layer: the `[layers]` rules of `srcly.toml`, per capability (`loc.layers`, `loc.unlayered`).
+
+/** One hue per layer, in rule order; a seventh layer reuses the first. */
+const LAYER_HUES = ["--plc-chart-1", "--plc-chart-3", "--plc-chart-6", "--plc-chart-7", "--plc-chart-2", "--plc-chart-4"];
+export const layerHue = (map: CapMap, name: string) => LAYER_HUES[Math.max(0, (map.layers ?? []).findIndex((l) => l.name === name)) % LAYER_HUES.length];
+export const layerLevels = (map: CapMap): LevelDef[] =>
+  (map.layers ?? []).map((l) => ({ id: l.name, label: l.name, short: l.name, hint: `Most of its code matches ${l.globs.join(", ")}`, mark: `var(${layerHue(map, l.name)})` }));
+
+/** A capability's LOC per layer, largest first, with the unlayered rest last; empty with no code or no rules. */
+export function layerMix(map: CapMap, n: CapNode): { name: string | null; loc: number }[] {
+  if (!map.layers || n.loc.total <= 0) return [];
+  const parts: { name: string | null; loc: number }[] = Object.entries(n.loc.layers ?? {}).map(([name, loc]) => ({ name, loc })).filter((p) => p.loc > 0).sort((a, b) => b.loc - a.loc);
+  if ((n.loc.unlayered ?? 0) > 0) parts.push({ name: null, loc: n.loc.unlayered! });
+  return parts;
+}
+
+/**
+ * Each capability colored by its largest layer, deeper as that layer's share grows. Code no rule
+ * matches stays neutral when it is the largest part. `mixed`: capabilities with code in 2+ layers.
+ */
+export function layerScores(map: CapMap): Scored & { mixed: Set<string> } {
+  const scores = new Map<string, Score>();
+  const mixed = new Set<string>();
+  for (const n of map.nodes) {
+    const parts = layerMix(map, n);
+    if (parts.filter((p) => p.name).length > 1) mixed.add(n.id);
+    const top = [...parts].sort((a, b) => b.loc - a.loc)[0];
+    if (!top?.name) continue;
+    const share = top.loc / n.loc.total;
+    scores.set(n.id, { level: top.name, strength: share, flag: `${top.name} ${Math.round(share * 100)}%`, value: share, hue: layerHue(map, top.name) });
+  }
+  return { scores, na: {}, mixed };
 }
 
 // --- Map quality: the check's map-quality warnings per capability (`quality.issues`).
