@@ -287,7 +287,7 @@ export default function CapabilitiesView(props: {
     const e = edges();
     if (e?.status === "ok" && e.na[sel]) return null;
     // Capabilities on screen: tiles, and the boxes a zoomed area draws its leaves as (groups of file tiles).
-    const shown = new Set([...lay.tiles.filter((t) => !t.file).map((t) => t.id), ...lay.groups.filter((g) => !g.own && byId().has(g.id)).map((g) => g.id)]);
+    const shown = new Set([...lay.tiles.filter((t) => !t.file).map((t) => t.id), ...lay.groups.filter((g) => byId().has(g.id)).map((g) => g.id)]);
     const place = (id: string) => {
       for (let n = byId().get(id); n; n = n.parent ? byId().get(n.parent) : undefined) if (shown.has(n.id)) return n.id;
       return null;
@@ -572,8 +572,8 @@ export default function CapabilitiesView(props: {
                       class="cap-area"
                       classList={{
                         "cap-area-unclaimed": unclaimed,
-                        "cap-link-in": !g.own && !!linkMarks()?.into.has(g.id),
-                        "cap-link-out": !g.own && !!linkMarks()?.out.has(g.id),
+                        "cap-link-in": !!linkMarks()?.into.has(g.id),
+                        "cap-link-out": !!linkMarks()?.out.has(g.id),
                       }}
                       style={{ left: `${g.x}px`, top: `${g.y}px`, width: `${g.w}px`, height: `${g.h}px` }}
                       data-cap-area={g.id}
@@ -1243,6 +1243,8 @@ function Detail(props: {
   };
   const code = () => props.node.refs.filter((r) => r.role !== "tests").map(item);
   const tests = () => props.node.refs.filter((r) => r.role === "tests").map(item);
+  /** Direct edges out of this capability, when known: labels on them show in Uses; the rest (an area's) under Labeled flows. */
+  const directUses = () => (props.links.state === "ok" ? props.links.uses : []);
   const kids = () => props.node.children.map((c) => props.byId.get(c)!).sort((a, b) => b.loc.total - a.loc.total);
   return (
     <div class="flex flex-col gap-3" data-cap-detail={props.node.id}>
@@ -1280,26 +1282,6 @@ function Detail(props: {
                   Show links as a picture →
                 </button>
               </Show>
-              <Show when={Object.keys(props.node.uses ?? {}).filter((id) => !l().uses.some((e) => e.to === id)).length}>
-                {/* A label on an area is backed by its capabilities' imports, not a direct edge: list it with its sentence. */}
-                <RailSection title="Labeled flows" data-cap-labeled="">
-                  <ul class="flex flex-col">
-                    <For each={Object.entries(props.node.uses ?? {}).filter(([id]) => !l().uses.some((e) => e.to === id))}>
-                      {([id, label]) => (
-                        <li>
-                          <button type="button" class="rail-row" onClick={() => props.onSelect(id)}>
-                            <span class="min-w-0">
-                              <span class="block truncate">{props.byId.get(id)?.title ?? id}</span>
-                              <span class="block text-[11.5px] text-[var(--plc-on-subtle)]">{label}</span>
-                            </span>
-                            <span class="shrink-0 text-[11.5px] text-[var(--plc-on-subtle)]">labeled</span>
-                          </button>
-                        </li>
-                      )}
-                    </For>
-                  </ul>
-                </RailSection>
-              </Show>
               <Show when={l().usedBy.length}>
                 <LinkSection title="Used by" dir="usedBy" node={props.node} list={l().usedBy} byId={props.byId} onSelect={props.onSelect} />
               </Show>
@@ -1309,6 +1291,26 @@ function Detail(props: {
             </Show>
           )}
         </Show>
+      </Show>
+      <Show when={Object.keys(props.node.uses ?? {}).filter((id) => !directUses().some((e) => e.to === id)).length}>
+        {/* A label on an area is backed by its capabilities' imports, not a direct edge: list it with its sentence. */}
+        <RailSection title="Labeled flows" data-cap-labeled="">
+          <ul class="flex flex-col">
+            <For each={Object.entries(props.node.uses ?? {}).filter(([id]) => !directUses().some((e) => e.to === id))}>
+              {([id, label]) => (
+                <li>
+                  <button type="button" class="rail-row" onClick={() => props.onSelect(id)}>
+                    <span class="min-w-0">
+                      <span class="block truncate">{props.byId.get(id)?.title ?? id}</span>
+                      <span class="block text-[11.5px] text-[var(--plc-on-subtle)]">{label}</span>
+                    </span>
+                    <span class="shrink-0 text-[11.5px] text-[var(--plc-on-subtle)]">labeled</span>
+                  </button>
+                </li>
+              )}
+            </For>
+          </ul>
+        </RailSection>
       </Show>
       <Show when={kids().length}>
         <RailSection title="Inside">
