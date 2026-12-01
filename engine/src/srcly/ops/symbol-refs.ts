@@ -91,7 +91,7 @@ export function symbolRefsOp(session: EngineSession, params: { files?: unknown; 
 
 const slash = (file: string) => file.split(path.sep).join("/");
 
-type Routed = { program: TypeScript.Program; checker: TypeScript.TypeChecker };
+export type Routed = { program: TypeScript.Program; checker: TypeScript.TypeChecker };
 const routedByTier = new WeakMap<TsTier1, Map<string, Routed>>();
 
 /**
@@ -101,7 +101,7 @@ const routedByTier = new WeakMap<TsTier1, Map<string, Routed>>();
  * would resolve `@/x` or `pkg` against the wrong target.
  * Such a config gets its own Program, built on first use and kept with the tier.
  */
-function owners(tier1: TsTier1): (file: string) => Routed | undefined {
+export function owners(tier1: TsTier1): (file: string) => Routed | undefined {
   const { ts, resolution } = tier1;
   const primary = resolution.primary;
   // Every option that changes where an import resolves, or which JSX runtime a tag binds to.

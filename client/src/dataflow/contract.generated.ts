@@ -780,11 +780,17 @@ export type StateSignalsResult = {
     writers: {
       name: string;
       line: number;
+      file?: string;
       slots: string[];
       lines: number[];
     }[];
     resets: string[];
     score: number;
+    guards: {
+      file: string;
+      line: number;
+      slots: string[];
+    }[];
   }[];
   tokens: {
     file: string;
@@ -792,22 +798,26 @@ export type StateSignalsResult = {
     bumpers: {
       name: string;
       line: number;
+      file?: string;
     }[];
     guardUsers: {
       name: string;
       line: number;
+      file?: string;
     }[];
     findings: {
       slot: string;
       writer: {
         name: string;
         line: number;
+        file?: string;
       };
       lines: number[];
       stuck: boolean;
       missing: {
         name: string;
         line: number;
+        file?: string;
       }[];
     }[];
   }[];
@@ -819,6 +829,7 @@ export type StateSignalsResult = {
       writers: {
         name: string;
         line: number;
+        file?: string;
       }[];
       lines: number[];
     }[];
