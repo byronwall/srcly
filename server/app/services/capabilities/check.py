@@ -296,7 +296,16 @@ def check(root: Path, base: Optional[str] = DEFAULT_BASE, *, verbose: bool = Fal
     if not head_texts:
         if base_texts:
             diags.append(Diagnostic("map-removed", "error", f"base had {len(base_texts)} area files under {AREA_DIR}/ and head has none"))
-        result.update(status="no-map", ok=not any(d.severity == "error" for d in diags), diagnostics=[d.to_json() for d in diags], nodes=[])
+        # How big the mapping job is: the first number someone needs before writing any YAML.
+        sizes = eligible_loc(root, verbose=verbose) if sizes is None else sizes
+        sizes = {p: v for p, v in sizes.items() if p in head.files}
+        result.update(
+            status="no-map",
+            ok=not any(d.severity == "error" for d in diags),
+            diagnostics=[d.to_json() for d in diags],
+            nodes=[],
+            loc={"eligible": sum(sizes.values()), "eligible_files": len(sizes)},
+        )
         return result
 
     cmap = load(head_texts)
@@ -376,6 +385,7 @@ def check(root: Path, base: Optional[str] = DEFAULT_BASE, *, verbose: bool = Fal
             "file": n.file,
             "title": n.title,
             "promise": n.promise,
+            "how": n.how,
             "parent": n.parent,
             "children": list(n.children),
             "state": n.state,
@@ -522,11 +532,19 @@ def _size(cmap: CapabilityMap, nodes_json: Dict[str, Dict[str, Any]], claimants:
     }
 
 
+SCHEMA_URL = "https://github.com/byronwall/srcly/blob/main/docs/capabilities.md"
+RECIPE_URL = "https://github.com/byronwall/srcly/blob/main/skills/srcly-capabilities/SKILL.md"
+
+
 def render(result: Dict[str, Any], *, unclaimed_limit: int = 15) -> str:
     """The check as text: the verdict and diagnostics first, then each capability's size and tests."""
     lines: List[str] = []
     if result["status"] == "no-map":
+        loc = result.get("loc") or {}
         lines.append(f"No area files under {AREA_DIR}/; nothing to check.")
+        if loc:
+            lines.append(f"Code to map: {loc['eligible']:,} LOC in {loc['eligible_files']:,} files.")
+        lines.append(f"Start a map: {SCHEMA_URL} (schema), {RECIPE_URL} (agent recipe).")
     else:
         loc = result["loc"]
         lines.append(f"Capabilities: {len(result['nodes'])} in {len(result['area_files'])} area files ({AREA_DIR}/)")

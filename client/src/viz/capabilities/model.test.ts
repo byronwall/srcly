@@ -6,6 +6,7 @@ const node = (id: string, parent: string | null, children: string[], direct: num
   file: "docs/capabilities/a.yaml",
   title: id,
   promise: "",
+  how: null,
   parent,
   children,
   state: "built",

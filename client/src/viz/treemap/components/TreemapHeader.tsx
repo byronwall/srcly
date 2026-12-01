@@ -34,7 +34,7 @@ export type TreemapHeaderProps = {
 
   view: Accessor<View>;
   onViewChange: (view: View) => void;
-  /** The repo has a capabilities map, so the Capabilities view is offered. */
+  /** The capabilities map was read (a map, or none yet), so the Capabilities view is offered. */
   hasCapabilities: Accessor<boolean>;
 };
 
@@ -47,7 +47,7 @@ const VIEWS: { id: View; label: string; icon: typeof GitFork }[] = [
 ];
 
 export default function TreemapHeader(props: TreemapHeaderProps) {
-  // A repo with no capabilities map shows normal Srcly: no Capabilities switch.
+  // Offered once the map is read: with no map, the view says how to start one.
   const views = () => VIEWS.filter((v) => v.id !== "capabilities" || props.hasCapabilities());
   const viewIds = () => views().map((v) => v.id);
   return (

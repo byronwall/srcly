@@ -45,6 +45,7 @@ board:
   parent: collections
   title: Board
   promise: Group notes on a board.
+  how: Rows are grouped by the status property.
   entry: [src/Board.tsx]
   implementation:
     - path: src/group.ts
@@ -187,9 +188,12 @@ def test_built_node_without_tests_fails_and_planned_is_allowed(repo):
 
 
 def test_no_map_is_a_pass_and_removing_it_fails(repo):
+    mapped = check(repo, None)["loc"]
     (repo / "docs/capabilities/collections.yaml").unlink()
     r = check(repo, "base")
     assert r["status"] == "no-map" and _rules(r) == ["map-removed"] and not r["ok"]
+    # The size of the mapping job is the same code the map would have counted.
+    assert r["loc"] == {"eligible": mapped["eligible"], "eligible_files": mapped["eligible_files"]}
     assert _rules(check(repo, "origin/main")) == ["base-missing"]  # cannot tell whether a map was removed
     assert check(repo, None)["ok"]
 
@@ -208,6 +212,7 @@ def test_no_map_is_a_pass_and_removing_it_fails(repo):
         ("? [a, b]\n: {}\n", "a key must be plain text"),
         ("a:\n  title: 2026-02-30\n  promise: P\n", "not valid YAML"),
         ("a:\n  title: yes\n  promise: P\n", "title must be non-empty text"),
+        ("a:\n  title: A\n  promise: P\n  how: ''\n", "how must be non-empty text"),
     ],
 )
 def test_invalid_data(text, fragment):
@@ -302,6 +307,7 @@ def test_api_serves_the_snapshot_and_no_map(repo, tmp_path):
     body = client.get("/api/capabilities", params={"path": str(repo)}).json()
     assert body["status"] == "checked" and body["base"] is None and body["ok"]
     assert {n["id"] for n in body["nodes"]} == {"collections", "board", "calendar"}
+    assert {n["id"]: n["how"] for n in body["nodes"]} == {"collections": None, "board": "Rows are grouped by the status property.", "calendar": None}
     plain = tmp_path / "plain"
     plain.mkdir()
     _git(plain, "init", "-q")

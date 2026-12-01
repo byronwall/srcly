@@ -23,6 +23,8 @@ export type CapNode = {
   file: string;
   title: string;
   promise: string;
+  /** How it works: steps, data, interaction. The promise stays the contract. */
+  how: string | null;
   parent: string | null;
   children: string[];
   state: "built" | "planned";
@@ -45,6 +47,7 @@ export type CapMap = {
   nodes: CapNode[];
   roots?: string[];
   diagnostics: CapDiagnostic[];
+  /** With no map (`no-map`), the server sends only `eligible` and `eligible_files`: the size of the mapping job. */
   loc?: { eligible: number; claimed: number; unclaimed: number; eligible_files: number; claimed_files: number; unclaimed_files: number; claimed_pct: number | null };
   unclaimed?: { path: string; loc: number; new: boolean }[];
 };
