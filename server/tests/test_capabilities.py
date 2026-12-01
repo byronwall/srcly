@@ -988,3 +988,45 @@ def test_promise_sentences(promise, count):
     from app.services.capabilities.quality import sentences
 
     assert sentences(promise) == count
+
+
+
+
+@pytest.mark.parametrize(
+    "rel, text, want",
+    [
+        ("a.py", '#!/usr/bin/env python\n# coding: utf-8\n"""\nStatus endpoints for the provider. More.\n\nDetails."""\n', "Status endpoints for the provider."),
+        ("b.py", 'from __future__ import annotations\n"""Not a docstring."""\n', None),
+        ("bytes.py", 'b"""Bytes are no docstring."""\n', None),
+        ("paren.py", '("""Parenthesized is one."""\n)\n', "Parenthesized is one."),
+        ("adjacent.py", '"Two " "parts."\n', "Two parts."),
+        ("bom.py", '\ufeff"""After a BOM."""\n'.encode("utf-8"), "After a BOM."),
+        ("latin.py", '# -*- coding: latin-1 -*-\n"""Un café."""\n'.encode("latin-1"), "Un café."),
+        ("pragma.ts", "// @ts-nocheck\n// Builds the board.\nexport {};\n", "Builds the board."),
+        ("copyright.ts", "// Copyright 2024 X\n// Builds the board.\nexport {};\n", "Builds the board."),
+        ("refresh.tsx", "// @refresh reload\nimport x from 'y';\n", None),
+        ("c.ts", "/**\n * Groups rows by status, e.g. open vs done. Second.\n * @param x rows\n */\nexport const a = 1;\n", "Groups rows by status, e.g. open vs done."),
+        ("d.ts", '// @ts-nocheck\n/* eslint-disable */\n// Board view for the collection\n// page.\nimport x from "y";\n', "Board view for the collection page."),
+        ("e.tsx", "/** @jsxImportSource solid-js */\nexport const a = 1;\n", None),
+        ("f.ts", 'import x from "y";\n// A comment after code is not the description.\n', None),
+        ("g.ts", "/*!\n * Copyright 2024 X\n */\n/** @file Reads the cache. */\n", "Reads the cache."),
+    ],
+)
+def test_description_is_the_files_own_first_sentence(rel, text, want):
+    from app.services.capabilities.describe import description
+
+    assert description(text, rel) == want
+
+
+def test_check_carries_descriptions_and_their_share(repo, capsys):
+    (repo / "src/group.ts").write_text("/** Groups rows for the board. */\n" + GROUP_TS)
+    r = check(repo, None)
+    board = next(n for n in r["nodes"] if n["id"] == "board")
+    by_path = {ref["path"]: ref for ref in board["refs"]}
+    assert by_path["src/group.ts"]["description"] == "Groups rows for the board."
+    assert "description" not in by_path["src/Board.tsx"]  # none stated: nothing, never a placeholder
+    assert board["descriptions"] == {"files": 2, "described": 1}
+    assert r["descriptions"] == {"files": 2, "described": 1}
+    with pytest.raises(SystemExit):
+        main(["capabilities", "check", str(repo), "--no-base"])
+    assert "described 1/2" in capsys.readouterr().out
