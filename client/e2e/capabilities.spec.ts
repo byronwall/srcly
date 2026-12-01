@@ -304,6 +304,11 @@ test("the inspector lists what a capability uses and what uses it, from the impo
   await expect(page.locator("[data-lens-level]")).toHaveCount(0);
   await page.locator('[data-capability="note-editor"]').click();
   await expect(page.locator('[data-cap-detail="note-editor"] [data-cap-lead]')).toContainText("2 other capabilities import its code (marked from 10)");
+
+  // Risk reads the scan: small, simple fixtures are low risk, and the lead says why.
+  await page.locator('[data-cap-lens-option="risk"]').click();
+  await expect(page.locator('[data-cap-lens-option="risk"] [data-cap-lens-count]')).toHaveText("0 risky");
+  await expect(page.locator('[data-cap-detail="note-editor"] [data-cap-lead]')).toContainText("Low risk");
 });
 
 test("Changes with follows the selection and ranks what changed in the same commits", async ({ page }) => {

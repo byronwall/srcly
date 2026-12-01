@@ -39,6 +39,8 @@ const CapabilitiesView = lazy(() => import("../viz/capabilities/CapabilitiesView
 
 interface TreemapProps {
   data: any;
+  /** The whole scan, before Explorer filters: what Capabilities rolls up, so a filter never changes a capability's numbers. */
+  scan?: any;
   currentRoot?: any;
   /** Absolute path of the scan root; the graph is always fetched for it. */
   rootPath: string;
@@ -344,7 +346,7 @@ export default function Treemap(props: TreemapProps) {
             <ChangeLensView data={props.data} rootPath={props.rootPath} />
           </Show>
           <Show when={showCapabilities()}>
-            <CapabilitiesView map={capMap()} onOpenAt={props.onOpenAt} />
+            <CapabilitiesView map={capMap()} scan={props.scan ?? props.data} onOpenAt={props.onOpenAt} />
           </Show>
         </Suspense>
         <Show when={!covered() && layoutRoot()}>

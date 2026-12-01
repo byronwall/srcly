@@ -212,7 +212,7 @@ export function layout(map: CapMap, focus: string | null, width: number, height:
 // --- Color by -------------------------------------------------------------------------------
 
 /** What the map's color answers. Weak tests is the default; Changed since needs Git. */
-export type Lens = "weak" | "changed" | "blast" | "together";
+export type Lens = "weak" | "changed" | "blast" | "together" | "risk";
 
 /** A count with its unit: "19 weak", "1 partner", "3 partners". */
 export const counted = (n: number, unit: string) => `${n} ${n === 1 && unit.endsWith("s") ? unit.slice(0, -1) : unit}`;
@@ -225,6 +225,7 @@ export const LENSES: { id: Lens; label: string; short: string; unit: string; say
   { id: "weak", label: "Tests", short: "Tests", unit: "weak", says: (n) => `${caps(n)} with weak tests: no linked test, or under 5 test lines per 100 LOC` },
   { id: "changed", label: "Changes", short: "Changes", unit: "changed", says: (n) => `${caps(n)} with changed code since the base` },
   { id: "blast", label: "Blast radius", short: "Blast", unit: "wide", says: (n) => `${caps(n)} imported by ${WIDE} or more other capabilities` },
+  { id: "risk", label: "Risk", short: "Risk", unit: "risky", says: (n) => `${caps(n)} with a function at CCN ${RISK.elevated.ccn}+ or ${RISK.elevated.perK}+ findings per 1,000 LOC` },
   { id: "together", label: "Changes with", short: "With", unit: "partners", says: (n) => `${caps(n)} often or sometimes change in the same commit as the selection` },
 ];
 
@@ -418,4 +419,99 @@ export function changesWith(t: Extract<Together, { status: "ok" }>, sel: string)
     }
   }
   return { scores, na: {}, history: mine.length, detail };
+}
+
+// --- Risk: the worst function and the findings rate, rolled up from the scan to capabilities.
+
+/** One code file's risk inputs from the scan: its worst function's CCN (and which function), and its findings. */
+export type FileRisk = { ccn: number | null; fn: { name: string; line: number } | null; findings: number | null };
+
+export const RISK_HUE = "--plc-chart-7";
+/** Bands, picked on Visual Notes (138 capabilities with code): high marks about 10, elevated about 15 more. */
+export const RISK = { high: { ccn: 40, perK: 15 }, elevated: { ccn: 30, perK: 10 } };
+export const RISK_LEVELS: LevelDef[] = [
+  { id: "high", label: "High", short: "high", hint: `A function at CCN ${RISK.high.ccn}+ or ${RISK.high.perK}+ findings per 1,000 LOC`, mark: `var(${RISK_HUE})` },
+  { id: "elevated", label: "Elevated", short: "elevated", hint: `A function at CCN ${RISK.elevated.ccn}+ or ${RISK.elevated.perK}+ findings per 1,000 LOC`, mark: `color-mix(in oklab, var(${RISK_HUE}) 55%, var(--plc-surface))` },
+];
+
+/** `checkedLoc`: the allocated LOC of files a checker covered; findings per 1,000 LOC are over that LOC only. */
+export type RiskDetail = { ccn: number | null; worst: { path: string; name: string; line: number } | null; findings: number; perK: number | null; loc: number; checkedLoc: number };
+
+/**
+ * Each capability's worst function (the highest CCN over its code files, with the file and function
+ * that set it) and its findings per 1,000 allocated LOC (a shared file's findings split like its LOC).
+ * File level: an `only:` narrowing is not applied. A capability none of whose files the scan has is n/a.
+ */
+export function riskScores(map: CapMap, files: Map<string, FileRisk>): Scored & { detail: Map<string, RiskDetail> } {
+  const code = (n: CapNode) => new Map(n.refs.filter((r) => r.role !== "tests" && (r.loc ?? 0) > 0).map((r) => [r.path, r.loc!]));
+  const claimants = new Map<string, number>();
+  for (const n of map.nodes) for (const p of code(n).keys()) claimants.set(p, (claimants.get(p) ?? 0) + 1);
+  const scores = new Map<string, Score>();
+  const na: Record<string, string> = {};
+  const detail = new Map<string, RiskDetail>();
+  for (const n of map.nodes) {
+    const own = code(n);
+    if (!own.size) continue;
+    const seen = [...own].filter(([p]) => files.has(p));
+    if (!seen.length) {
+      na[n.id] = "its files are not in the scan";
+      continue;
+    }
+    let ccn: number | null = null;
+    let worst: RiskDetail["worst"] = null;
+    let findings = 0;
+    // Every claimed file counts toward `loc`, scanned or not, so coverage says what was missing.
+    const loc = [...own].reduce((sum, [p, l]) => sum + l / (claimants.get(p) ?? 1), 0);
+    let checkedLoc = 0;
+    for (const [p, l] of seen) {
+      const f = files.get(p)!;
+      const share = 1 / (claimants.get(p) ?? 1);
+      // A file no checker covered has unknown findings, not zero: it stays out of the rate.
+      if (f.findings !== null) {
+        findings += f.findings * share;
+        checkedLoc += l * share;
+      }
+      if (f.ccn !== null && (ccn === null || f.ccn > ccn)) {
+        ccn = f.ccn;
+        worst = f.fn ? { path: p, ...f.fn } : null;
+      }
+    }
+    const perK = checkedLoc > 0 ? (findings / checkedLoc) * 1000 : null;
+    detail.set(n.id, { ccn, worst, findings, perK, loc, checkedLoc });
+    if (ccn === null && perK === null) {
+      na[n.id] = "no function measured and no file checked yet";
+      continue;
+    }
+    const over = (b: { ccn: number; perK: number }) => (ccn ?? 0) >= b.ccn || (perK ?? 0) >= b.perK;
+    const level = over(RISK.high) ? "high" : over(RISK.elevated) ? "elevated" : null;
+    if (!level) continue;
+    const strength = Math.min(1, Math.max((ccn ?? 0) / 60, (perK ?? 0) / 25));
+    const flag = (ccn ?? 0) >= RISK.elevated.ccn ? `CCN ${ccn}` : `${perK!.toFixed(1)}/kLOC`;
+    scores.set(n.id, { level, strength, flag, value: strength });
+  }
+  return { scores, na, detail };
+}
+
+/** The scan tree's code files by repo-relative path, with their risk inputs. `root` is the repo root the scan's paths start with. */
+export function scanRisk(scan: any, root: string): Map<string, FileRisk> {
+  const out = new Map<string, FileRisk>();
+  // One POSIX form for both sides, so a Windows scan (C:\\repo\\src\\a.ts) matches the map's src/a.ts.
+  const posix = (p: string) => p.replace(/\\/g, "/");
+  const prefix = posix(root).replace(/\/?$/, "/");
+  const walk = (n: any) => {
+    const path = typeof n?.path === "string" ? posix(n.path) : null;
+    if (n?.type === "file" && path?.startsWith(prefix)) {
+      const m = n.metrics ?? {};
+      const w = m.complexity_witness;
+      out.set(path.slice(prefix.length), {
+        ccn: typeof m.complexity === "number" ? m.complexity : null,
+        fn: w ? { name: w.name, line: w.start_line ?? 0 } : null,
+        findings: typeof m.finding_count === "number" ? m.finding_count : null,
+      });
+      return;
+    }
+    for (const c of n?.children ?? []) walk(c);
+  };
+  walk(scan);
+  return out;
 }
