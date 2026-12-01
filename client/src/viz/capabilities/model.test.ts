@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { UNCLAIMED, blastRadius, changedShares, layout, type CapMap, type CapNode } from "./model";
+import { UNCLAIMED, blastRadius, changedShares, layout, riskScores, type CapMap, type CapNode } from "./model";
 
 const node = (id: string, parent: string | null, children: string[], direct: number, files: [string, number][] = []): CapNode => ({
   id,
@@ -92,5 +92,24 @@ describe("blastRadius", () => {
     expect(blastRadius(m, ids.slice(0, 9).map((id) => edge(id, "hub")), {}).scores.has("hub")).toBe(false);
     expect(blastRadius(m, ids.slice(0, 25).map((id) => edge(id, "hub")), {}).scores.get("hub")?.level).toBe("widest");
     expect(blastRadius(m, ids.slice(0, 12).map((id) => edge(id, "py")), { py: "no import graph for .py" }).scores.has("py")).toBe(false);
+  });
+});
+
+describe("riskScores", () => {
+  it("takes the worst function over its files, splits a shared file's findings, and names a file the scan lacks", () => {
+    const m: CapMap = {
+      ...map,
+      nodes: [node("a", null, [], 1000, [["src/x.ts", 500], ["src/y.ts", 500]]), node("b", null, [], 500, [["src/y.ts", 500]]), node("c", null, [], 100, [["src/gone.ts", 100]])],
+    };
+    const files = new Map([
+      ["src/x.ts", { ccn: 42, fn: { name: "parse", line: 7 }, findings: 0 }],
+      ["src/y.ts", { ccn: 12, fn: { name: "small", line: 1 }, findings: 12 }],
+    ]);
+    const r = riskScores(m, files);
+    // a: CCN 42 from x.ts is high. b: 6 of y.ts's 12 findings over its 250 allocated LOC = 24 per 1,000, high too.
+    expect(r.scores.get("a")?.level).toBe("high");
+    expect(r.detail.get("a")?.worst).toEqual({ path: "src/x.ts", name: "parse", line: 7 });
+    expect(r.detail.get("b")?.perK).toBeCloseTo(24);
+    expect(r.na.c).toBe("its files are not in the scan");
   });
 });

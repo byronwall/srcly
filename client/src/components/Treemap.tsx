@@ -344,7 +344,7 @@ export default function Treemap(props: TreemapProps) {
             <ChangeLensView data={props.data} rootPath={props.rootPath} />
           </Show>
           <Show when={showCapabilities()}>
-            <CapabilitiesView map={capMap()} onOpenAt={props.onOpenAt} />
+            <CapabilitiesView map={capMap()} scan={props.data} onOpenAt={props.onOpenAt} />
           </Show>
         </Suspense>
         <Show when={!covered() && layoutRoot()}>
