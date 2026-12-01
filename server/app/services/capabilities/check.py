@@ -18,6 +18,7 @@ Rules (see ``docs/capabilities.md``):
 - ``deleted-test`` (review): a test file or case the base map linked is gone at head. Listed even
   when the capability keeps other tests; it never fails the check on its own.
 - ``map-removed`` (error): base had area files and head has none.
+- ``partial-order`` (warning): some siblings have ``order:`` and some do not, or two share a value.
 - ``not-code`` / ``not-a-test`` (warning): a code role names a file that is not code, or ``tests``
   names a file that is not a test.
 
@@ -547,6 +548,7 @@ def check(
             "promise": n.promise,
             "how": n.how,
             "parent": n.parent,
+            "order": n.order,
             "children": list(n.children),
             "state": n.state,
             "reason": n.reason,
