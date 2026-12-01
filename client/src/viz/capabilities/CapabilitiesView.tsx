@@ -346,6 +346,11 @@ export default function CapabilitiesView(props: {
     const e = edges();
     return e?.status === "ok" && props.map ? blastRadius(props.map, e.edges, e.na) : null;
   });
+  /** Whether the import graph reads any capability's code (one outside `na` with code of its own). */
+  const blastMeasured = () => {
+    const e = edges();
+    return e?.status === "ok" && (props.map?.nodes ?? []).some((n) => n.loc.direct > 0 && !e.na[n.id]);
+  };
   /** The active scored lens with its hue and levels; null under Weak tests and Changes. */
   const scored = createMemo((): (Scored & { hue: string; levels: LevelDef[] }) | null => {
     if (lens() === "blast" && blast()) return { ...blast()!, hue: BLAST_HUE, levels: BLAST_LEVELS };
@@ -355,7 +360,9 @@ export default function CapabilitiesView(props: {
   const lensWait = (): string | null => {
     if (lens() === "blast") {
       const e = edges();
-      return !e ? "Reading the import graph…" : e.status === "unavailable" ? `Blast radius: n/a, ${e.reason}` : null;
+      if (!e) return "Reading the import graph…";
+      if (e.status === "unavailable") return `Blast radius: n/a, ${e.reason}`;
+      return blastMeasured() ? null : "Blast radius: n/a, no capability's code is in the import graph";
     }
     if (lens() === "changed") {
       const r = changedNow();
@@ -371,7 +378,8 @@ export default function CapabilitiesView(props: {
       return !r ? "reading" : r.status === "ok" ? changes().size : "n/a";
     }
     const e = edges();
-    return !e ? "reading" : e.status === "ok" ? (blast()?.scores.size ?? 0) : "n/a";
+    // Zero only when something was measured: a map whose code the graph does not read has no count.
+    return !e ? "reading" : e.status === "ok" && blastMeasured() ? (blast()?.scores.size ?? 0) : "n/a";
   };
   /** The marked level of a capability under the current lens; null is neutral. */
   const markOf = (n: CapNode): string | null => {
