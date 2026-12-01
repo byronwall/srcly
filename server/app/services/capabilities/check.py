@@ -237,7 +237,7 @@ def _area_texts(tree: Tree) -> Dict[str, str]:
 # What a capability box can be sized by. Each is a per-file count from Srcly's scan, allocated the
 # same way: a file gives ``value / k`` to each of its ``k`` claimants, so every measure adds up.
 MEASURES = ("loc", "complexity", "functions", "files")
-Sizes = Dict[str, Dict[str, int]]  # path → measure → value
+Sizes = Dict[str, Dict[str, Optional[int]]]  # path → measure → value; None: the scan did not measure it
 
 
 def eligible_sizes(root: Path, verbose: bool = False) -> Sizes:
@@ -254,7 +254,8 @@ def code_sizes(tree: Dict[str, Any], root: Path) -> Sizes:
     ``eligible_sizes`` from a scan tree already in hand; its paths are absolute under ``root`` or
     relative to it. ``complexity`` is the sum of the cyclomatic complexity of the file's functions
     (the scan keeps their mean and count), ``functions`` is how many functions, methods and
-    components it has, and ``files`` is 1.
+    components it has, and ``files`` is 1. Complexity and functions are None for a file the scan
+    does not count functions in (an unsupported language, or a file it skipped).
     """
     out: Sizes = {}
     stack = [tree]
@@ -265,10 +266,11 @@ def code_sizes(tree: Dict[str, Any], root: Path) -> Sizes:
             rel = (p.relative_to(root) if p.is_absolute() else p).as_posix()
             if file_classes.classify(rel)[0] == "code":
                 m = node.get("metrics") or {}
-                count = int(m.get("function_count") or 0)
+                count = m.get("function_count")
                 out[rel] = {
                     "loc": int(m.get("loc") or 0),
-                    "complexity": round((m.get("complexity_avg") or 0) * count),
+                    # The scan keeps the mean and the count; their product is the sum.
+                    "complexity": None if count is None else round((m.get("complexity_avg") or 0) * count),
                     "functions": count,
                     "files": 1,
                 }
@@ -447,8 +449,8 @@ def check(
         if base_texts:
             diags.append(Diagnostic("map-removed", "error", f"base had {len(base_texts)} area files under {AREA_DIR}/ and head has none"))
         # How big the mapping job is: the first number someone needs before writing any YAML.
-        sizes = eligible_sizes(root, verbose=verbose) if sizes is None else sizes
-        sizes = {p: v["loc"] for p, v in sizes.items() if p in head.files}
+        measures = eligible_sizes(root, verbose=verbose) if sizes is None else sizes
+        measures = {p: v for p, v in measures.items() if p in head.files}
         # A guide with no map still names code; its references are checked all the same.
         if guides:
             empty = CapabilityMap({}, [], [])
@@ -458,7 +460,8 @@ def check(
             ok=not any(d.severity == "error" for d in diags),
             diagnostics=[d.to_json() for d in diags],
             nodes=[],
-            loc={"eligible": sum(sizes.values()), "eligible_files": len(sizes)},
+            loc={"eligible": sum(v["loc"] for v in measures.values()), "eligible_files": len(measures)},
+            measures=_size(load({}), {}, {}, measures)[1],  # all of it unclaimed
         )
         return result
 
@@ -488,7 +491,7 @@ def check(
         inherited = [(a, res) for a in cmap.ancestors(cid) for res in resolved[a] if res.get("scope")]
         for res in refs:
             if res["path"] in measures:  # whole-file measures, so a reader can see where the code is
-                res.update({m: measures[res["path"]][m] for m in MEASURES if m != "files"})
+                res.update(measures[res["path"]])
             if res["exists"] and (text := desc(res["path"])):
                 res["description"] = text
         for r, res in zip(n.refs, refs):
@@ -633,7 +636,7 @@ def check(
     diags.extend(quality_diags)
     unclaimed = sorted(
         (
-            {"path": p, "loc": v["loc"], "complexity": v["complexity"], "functions": v["functions"], "new": p in added}
+            {"path": p, **v, "new": p in added}
             for p, v in measures.items()
             if p not in claimants
         ),
@@ -810,7 +813,7 @@ def _size(cmap: CapabilityMap, nodes_json: Dict[str, Dict[str, Any]], claimants:
         for p, owners in claimants.items():
             if p in measures:
                 for cid in owners:
-                    direct[cid] += Fraction(measures[p][m], len(owners))
+                    direct[cid] += Fraction(measures[p][m] or 0, len(owners))
         total: Dict[str, Fraction] = {}
 
         def roll(cid: str) -> Fraction:
@@ -819,8 +822,8 @@ def _size(cmap: CapabilityMap, nodes_json: Dict[str, Dict[str, Any]], claimants:
             return total[cid]
 
         claimed = sum((roll(r) for r in cmap.roots()), Fraction(0))
-        eligible = sum(v[m] for v in measures.values())
-        unclaimed = sum(v[m] for p, v in measures.items() if p not in claimants)
+        eligible = sum(v[m] or 0 for v in measures.values())
+        unclaimed = sum(v[m] or 0 for p, v in measures.items() if p not in claimants)
         if claimed + unclaimed != eligible:
             raise AssertionError(f"capability {m} {float(claimed)} + unclaimed {unclaimed} != eligible {eligible}")
         alloc[m] = {cid: (direct[cid], roll(cid)) for cid in cmap.nodes}
@@ -830,6 +833,8 @@ def _size(cmap: CapabilityMap, nodes_json: Dict[str, Dict[str, Any]], claimants:
             "claimed_exact": [claimed.numerator, claimed.denominator],
             "unclaimed": unclaimed,
             "invariant_holds": True,
+            # Eligible files the scan has no value for; they add 0, so the totals undercount by them.
+            "unmeasured_files": sum(v[m] is None for v in measures.values()),
         }
     for cid, n in cmap.nodes.items():
         files = [p for p in n.code_paths() if p in measures]
@@ -900,6 +905,7 @@ def render(result: Dict[str, Any], *, unclaimed_limit: int = 15) -> str:
                 lines.append(
                     f"{label}: {t['eligible']:,} in all. Claimed {t['claimed']:,.0f}; unclaimed {t['unclaimed']:,}. "
                     + ("Totals + unclaimed = eligible." if t["invariant_holds"] else "TOTALS DO NOT ADD UP.")
+                    + (f" {t['unmeasured_files']:,} files not measured." if t.get("unmeasured_files") else "")
                 )
     by_sev: Dict[str, List[Dict[str, Any]]] = {}
     for d in result["diagnostics"]:
