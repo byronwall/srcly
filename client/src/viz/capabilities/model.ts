@@ -212,17 +212,20 @@ export function layout(map: CapMap, focus: string | null, width: number, height:
 // --- Color by -------------------------------------------------------------------------------
 
 /** What the map's color answers. Weak tests is the default; Changed since needs Git. */
-export type Lens = "weak" | "changed" | "blast";
+export type Lens = "weak" | "changed" | "blast" | "together";
 
+/** A count with its unit: "19 weak", "1 partner", "3 partners". */
+export const counted = (n: number, unit: string) => `${n} ${n === 1 && unit.endsWith("s") ? unit.slice(0, -1) : unit}`;
 const caps = (n: number) => `${n} ${n === 1 ? "capability" : "capabilities"}`;
 /**
  * The lens switch. Each count names what it counts ("19 weak", never a bare "19" that reads as
  * "19 tests"), and `says` is the same count as a sentence for the tooltip and screen readers.
  */
-export const LENSES: { id: Lens; label: string; unit: string; says: (n: number) => string }[] = [
-  { id: "weak", label: "Tests", unit: "weak", says: (n) => `${caps(n)} with weak tests: no linked test, or under 5 test lines per 100 LOC` },
-  { id: "changed", label: "Changes", unit: "changed", says: (n) => `${caps(n)} with changed code since the base` },
-  { id: "blast", label: "Blast radius", unit: "wide", says: (n) => `${caps(n)} imported by ${WIDE} or more other capabilities` },
+export const LENSES: { id: Lens; label: string; short: string; unit: string; says: (n: number) => string }[] = [
+  { id: "weak", label: "Tests", short: "Tests", unit: "weak", says: (n) => `${caps(n)} with weak tests: no linked test, or under 5 test lines per 100 LOC` },
+  { id: "changed", label: "Changes", short: "Changes", unit: "changed", says: (n) => `${caps(n)} with changed code since the base` },
+  { id: "blast", label: "Blast radius", short: "Blast", unit: "wide", says: (n) => `${caps(n)} imported by ${WIDE} or more other capabilities` },
+  { id: "together", label: "Changes with", short: "With", unit: "partners", says: (n) => `${caps(n)} often or sometimes change in the same commit as the selection` },
 ];
 
 /**
@@ -370,4 +373,49 @@ export function edgeIndex(edges: CapEdge[]): { uses: Map<string, CapEdge[]>; use
     usedBy.set(e.to, [...(usedBy.get(e.to) ?? []), e]);
   }
   return { uses, usedBy };
+}
+
+// --- Changes with…: how often other capabilities change in the same commit as the selection.
+
+export type Together =
+  | { status: "ok"; commits: { sha: string; subject: string; caps: string[] }[]; dropped: number; scanned: number }
+  | { status: "unavailable"; reason: string };
+
+export async function fetchTogether(root: string): Promise<Together> {
+  try {
+    const res = await fetch(`/api/capabilities/together?${new URLSearchParams({ path: root })}`, { signal: AbortSignal.timeout(60_000) });
+    if (!res.ok) return { status: "unavailable", reason: `the server answered ${res.status}` };
+    return (await res.json()) as Together;
+  } catch {
+    return { status: "unavailable", reason: "the request failed" };
+  }
+}
+
+export const TOGETHER_HUE = "--plc-chart-3";
+/** A partner needs this many shared commits to count, and the selection this many commits to judge from. */
+export const MIN_SHARED = 3;
+export const MIN_HISTORY = 5;
+export const TOGETHER_LEVELS: LevelDef[] = [
+  { id: "often", label: "Often", short: "often", hint: `In 25% or more of the selection's commits (and ${MIN_SHARED}+)`, mark: `var(${TOGETHER_HUE})` },
+  { id: "sometimes", label: "Sometimes", short: "sometimes", hint: `In 10% to 25% of the selection's commits (and ${MIN_SHARED}+)`, mark: `color-mix(in oklab, var(${TOGETHER_HUE}) 55%, var(--plc-surface))` },
+];
+
+/**
+ * Partners of `sel`: each capability that changed in at least MIN_SHARED of the selection's commits
+ * and in 10% or more of them. `value` is the share of the selection's commits; `shared` the count;
+ * `last` the newest such commit's subject. `history` is how many commits touched the selection.
+ */
+export function changesWith(t: Extract<Together, { status: "ok" }>, sel: string): Scored & { history: number; detail: Map<string, { shared: number; last: string }> } {
+  const mine = t.commits.filter((c) => c.caps.includes(sel));
+  const detail = new Map<string, { shared: number; last: string }>();
+  for (const c of mine) for (const id of c.caps) if (id !== sel) detail.set(id, { shared: (detail.get(id)?.shared ?? 0) + 1, last: detail.get(id)?.last ?? c.subject });
+  const scores = new Map<string, Score>();
+  if (mine.length >= MIN_HISTORY) {
+    for (const [id, d] of detail) {
+      const share = d.shared / mine.length;
+      if (d.shared < MIN_SHARED || share < 0.1) continue;
+      scores.set(id, { level: share >= 0.25 ? "often" : "sometimes", strength: Math.min(1, share / 0.5), flag: `${Math.round(share * 100)}%`, value: share });
+    }
+  }
+  return { scores, na: {}, history: mine.length, detail };
 }
