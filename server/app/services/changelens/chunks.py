@@ -445,7 +445,7 @@ def _file_draft(line: Lineage, reason: str) -> Draft:
 
 
 def _drafts_for(store: BlobStore, line: Lineage, mode: str) -> list[Draft]:
-    line.file_class, class_reason = file_classes.classify(line.shown_path)
+    line.file_class, class_reason = file_classes.classify(line.shown_path, store.repo)
     if line.file_class in OUT_OF_SCOPE_CLASSES:
         return [_file_draft(line, f"Not analyzed: {line.file_class} file ({class_reason})")]
     if store.text(line.head) is None and store.text(line.base) is None and (line.head or line.base):
@@ -710,7 +710,7 @@ def build(window: Window, mode: str) -> Built:
     store.warm(
         ref
         for line in lineages
-        if language_for_path(line.path) in SYMBOL_LANGUAGES and file_classes.classify(line.path)[0] not in OUT_OF_SCOPE_CLASSES
+        if language_for_path(line.path) in SYMBOL_LANGUAGES and file_classes.classify(line.path, repo)[0] not in OUT_OF_SCOPE_CLASSES
         for ref in (line.base, line.head, *(side for change in line.changes for side in (change.old, change.new)))
         if ref
     )

@@ -14,6 +14,7 @@ from typing import Any, Dict, List, Optional, Tuple
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 
+from app.services import srcly_config
 from app.services.capabilities import anchors, lenses, summaries
 from app.services.capabilities.check import _head_links, check
 
@@ -68,7 +69,8 @@ def _tree_key(root: Path) -> Optional[Tuple[str, ...]]:
         return None
     if not head:
         return None
-    parts = [head]
+    # srcly.toml changes classes and layers even when Git ignores it or it is committed unchanged in status.
+    parts = [head, repr(srcly_config.fingerprint(root))]
     for sub in sorted(links):
         parts.extend(f"{sub}/{part}" for part in _tree_key(root / sub) or ("?",))
     for entry in filter(None, status.split("\0")):

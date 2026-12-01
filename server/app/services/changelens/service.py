@@ -23,6 +23,7 @@ from app.services.changelens.models import (
     LensSourceLocation,
     LensSummary,
 )
+from app.services import srcly_config
 from app.services.changelens.window import LensError, Params, Window, iso, local_timezone, resolve
 from app.services.compare.git_refs import GitError, ResolvedRef, list_changes, run_git
 
@@ -81,6 +82,7 @@ def build_lens(path: Path, params: Params) -> tuple[Built, int]:
             window.tip.sha,
             tuple((c.sha, c.upstream_merge) for c in window.commits),
             worktree,
+            srcly_config.fingerprint(window.repo),  # file classes read its [classes] globs
         )
         hit = _cache.get(key)
         if hit is not None:
