@@ -17,6 +17,7 @@ the new paths, or nothing is written.
 from __future__ import annotations
 
 import json
+import posixpath
 import re
 from collections import Counter
 from pathlib import Path
@@ -27,7 +28,7 @@ import yaml
 from app.services import file_classes
 from app.services.capabilities import links
 from app.services.capabilities.check import TEST_CLASSES, _area_texts, _head_tree, _git, eligible_loc
-from app.services.capabilities.model import Capability, CapabilityMap, load
+from app.services.capabilities.model import Capability, CapabilityMap, _StrictLoader, load
 
 ROUNDS = 5  # suggest: files placed in one round can place the files only they link to, in the next
 SHARED = 3  # suggest: a file that this many capabilities import is plumbing, not one capability's code
@@ -41,13 +42,18 @@ def _scalar(path: str) -> str:
 
 def add_paths(text: str, cid: str, role: str, paths: List[str]) -> str:
     """``text`` with ``paths`` appended to ``cid``'s ``role`` list, every other line kept."""
+    if re.search("\r(?!\n)|[\x85\u2028\u2029]", text):
+        raise SystemExit("the area file has unusual line breaks; edit it by hand")
+    if any(getattr(ev, "anchor", None) for ev in yaml.parse(text, Loader=yaml.SafeLoader)):
+        raise SystemExit("the area file uses YAML anchors or aliases; edit it by hand")
     doc = yaml.compose(text, Loader=yaml.SafeLoader)
     node = next((v for k, v in (doc.value if isinstance(doc, yaml.MappingNode) else []) if k.value == cid), None)
     if not isinstance(node, yaml.MappingNode) or node.flow_style or not node.value:
         raise SystemExit(f"{cid} is not a block map in its area file; edit it by hand")
-    lines = text.splitlines(keepends=True)
+    nl = "\r\n" if "\r\n" in text else "\n"
+    lines = re.findall(r"[^\n]*\n|[^\n]+$", text)
     if lines and not lines[-1].endswith("\n"):
-        lines[-1] += "\n"
+        lines[-1] += nl
     items = [_scalar(p) for p in paths]
 
     def last_content(node: yaml.Node) -> int:
@@ -57,14 +63,16 @@ def add_paths(text: str, cid: str, role: str, paths: List[str]) -> str:
             node = node.value[-1][1] if isinstance(node, yaml.MappingNode) else node.value[-1]
         mark = node.end_mark
         i = mark.line if mark.column > 0 else mark.line - 1
-        while i >= 0 and (not lines[i].strip() or lines[i].lstrip().startswith("#")):
+        # Inside a block scalar (| or >) a line starting with # is text, not a comment.
+        block_scalar = isinstance(node, yaml.ScalarNode) and node.style in ("|", ">")
+        while i >= 0 and (not lines[i].strip() or (not block_scalar and lines[i].lstrip().startswith("#"))):
             i -= 1
         return i
 
     keys = {k.value: (k, v) for k, v in node.value}
     if role not in keys:
         col = node.value[0][0].start_mark.column
-        block = [f"{' ' * col}{role}:\n", *(f"{' ' * (col + 2)}- {i}\n" for i in items)]
+        block = [f"{' ' * col}{role}:{nl}", *(f"{' ' * (col + 2)}- {i}{nl}" for i in items)]
         if role != "tests" and "tests" in keys:  # keep code roles before tests
             at = keys["tests"][0].start_mark.line
         else:
@@ -76,29 +84,38 @@ def add_paths(text: str, cid: str, role: str, paths: List[str]) -> str:
     if not isinstance(seq, yaml.SequenceNode) or not seq.value:
         raise SystemExit(f"{cid}.{role} is not a list; edit it by hand")
     if seq.flow_style:
+        span = text[seq.start_mark.index : seq.end_mark.index]
+        if "#" in span and seq.start_mark.line != seq.end_mark.line:
+            raise SystemExit(f"{cid}.{role} is a flow list with comments inside; edit it by hand")
         col = node.value[0][0].start_mark.column + 2
         old = [text[v.start_mark.index : v.end_mark.index] for v in seq.value]
-        block = "".join(f"\n{' ' * col}- {i}" for i in [*old, *items])
-        return text[: key.end_mark.index] + ":" + block + text[seq.end_mark.index :]
+        block = "".join(f"{nl}{' ' * col}- {i}" for i in [*old, *items])
+        rest = text[seq.end_mark.index :]
+        comment = re.match(r"[ \t]*#[^\r\n]*", rest)  # a comment on the list's line stays on the key's line
+        if comment:
+            rest = rest[comment.end() :]
+        return text[: key.end_mark.index] + ":" + (comment.group(0) if comment else "") + block + rest
     first = lines[seq.value[0].start_mark.line]
     dash = re.match(r"\s*", first).group(0) if first.lstrip().startswith("-") else " " * (seq.value[0].start_mark.column - 2)
     at = last_content(seq) + 1
-    lines[at:at] = [f"{dash}- {i}\n" for i in items]
+    lines[at:at] = [f"{dash}- {i}{nl}" for i in items]
     return "".join(lines)
 
 
-def _write(texts: Dict[str, str], file: str, edits: List[Tuple[str, str, List[str]]], root: Path) -> None:
-    """Apply ``(cid, role, paths)`` edits to one area file; load it back and check before writing."""
-    text = texts[file]
+def _write(root: Path, file: str, edits: List[Tuple[str, str, List[str]]]) -> None:
+    """Apply ``(cid, role, paths)`` edits to one area file. The edited file must parse to exactly the
+    old document plus those paths, or nothing is written."""
+    path = root / file
+    old = path.read_bytes().decode("utf-8")  # no newline translation: CRLF stays CRLF
+    text = old
     for cid, role, paths in edits:
         text = add_paths(text, cid, role, paths)
-    before, after = load({file: texts[file]}), load({file: text})
+    expected = yaml.load(old, Loader=_StrictLoader)
     for cid, role, paths in edits:
-        had = [r.path for r in before.nodes[cid].role(role)]
-        has = [r.path for r in after.nodes[cid].role(role)] if cid in after.nodes else []
-        if has != had + paths or len(after.diagnostics) > len(before.diagnostics):
-            raise SystemExit(f"could not add the paths to {cid}.{role} in {file} without changing other lines; nothing written")
-    (root / file).write_text(text, encoding="utf-8")
+        expected[cid][role] = list(expected[cid].get(role) or []) + paths
+    if yaml.load(text, Loader=_StrictLoader) != expected:
+        raise SystemExit(f"could not add the paths to {file} without changing anything else; nothing written")
+    path.write_bytes(text.encode("utf-8"))
 
 
 class _Map:
@@ -128,15 +145,24 @@ class _Map:
         return self.cmap.nodes[cid]
 
     def folder(self, arg: str) -> str:
-        """A folder argument as a repo-relative prefix: given from the repo root, or from the shell's folder."""
-        p = Path(arg)
-        if p.is_absolute() or (Path.cwd() / p).exists():
-            try:
-                rel = (Path.cwd() / p).resolve().relative_to(self.root).as_posix()
-            except ValueError:
-                raise SystemExit(f"{arg} is outside the repository") from None
-            return "" if rel == "." else rel
-        return arg.strip("/")
+        """A folder (or file) argument as a repo-relative prefix. It may be written from the repo root
+        or from the shell's folder; it must name files in the repo, and only one way."""
+        cands = []
+        if not Path(arg).is_absolute():
+            rel = posixpath.normpath(arg.replace("\\", "/"))
+            if rel != ".." and not rel.startswith("../"):
+                cands.append("" if rel == "." else rel)
+        try:
+            rel = (Path.cwd() / arg).resolve().relative_to(self.root).as_posix()
+            cands.append("" if rel == "." else rel)
+        except ValueError:
+            pass
+        found = list(dict.fromkeys(c for c in cands if self.under(c)))
+        if not found:
+            raise SystemExit(f"{arg} names no file or folder in the repository")
+        if len(found) > 1:
+            raise SystemExit(f"{arg} could be {found[0]} (from the repo root) or {found[1]} (from here); pass the one you mean")
+        return found[0]
 
     def under(self, prefix: str) -> List[str]:
         return sorted(p for p in self.files if not prefix or p == prefix or p.startswith(prefix + "/"))
@@ -156,7 +182,7 @@ def claim(root: Path, cid: str, folder: str, tests: Optional[str] = None) -> str
         test_files = [p for p in m.under(m.folder(tests)) if file_classes.classify(p)[0] in TEST_CLASSES and p not in m.tested]
     edits = [(cid, role, paths) for role, paths in (("implementation", code), ("tests", test_files)) if paths]
     if edits:
-        _write(m.texts, n.file, edits, m.root)
+        _write(m.root, n.file, edits)
 
     out = [f"{cid} ({n.file}):"]
     out.append(f"  claimed {len(code)} code files, {sum(m.sizes[p] for p in code):,} LOC")
@@ -187,64 +213,92 @@ def _suggestions(m: _Map) -> Tuple[List[Dict[str, Any]], Dict[str, List[str]], L
             together[p].append(files - {p})
 
     owner: Dict[str, Tuple[str, bool]] = {p: (cids[0], False) for p, cids in m.owners.items() if len(cids) == 1}
+
+    def judge(p: str) -> Optional[Tuple[str, Any]]:
+        """``("pick", suggestion)``, ``("shared", capabilities)`` or None, from the owners known now."""
+        ins: Dict[str, List[str]] = {}
+        outs: Dict[str, List[str]] = {}
+        for src in users.get(p, ()):
+            if src in owner:
+                ins.setdefault(owner[src][0], []).append(src)
+        for t in deps.get(p, ()):
+            if t in owner:
+                outs.setdefault(owner[t][0], []).append(t)
+        if len(ins) >= 2:
+            # Imported across capabilities: the nearest capability above all of them owns it, if any.
+            common = _common_ancestor(m.cmap, list(ins))
+            if common is not None:
+                users_of = sorted(f for fs in ins.values() for f in fs)
+                return "pick", {
+                    "path": p,
+                    "loc": m.sizes[p],
+                    "owner": common,
+                    "score": float(2 * len(users_of)),
+                    "reason": f"imported by files of {len(ins)} capabilities at or under it ({_few(sorted(ins), 3)})",
+                }
+            if len(ins) >= SHARED:
+                return "shared", sorted(ins)
+        co: Counter = Counter()
+        for files in together[p]:
+            co.update({owner[f][0] for f in files if f in owner})
+        scores = {c: 2 * len(ins.get(c, ())) + len(outs.get(c, ())) + 0.5 * min(co[c], 10) for c in {*ins, *outs, *co}}
+        if not scores:
+            return None
+        ranked = sorted(scores, key=lambda c: (-scores[c], c))
+        best = ranked[0]
+        if not ins.get(best) and not outs.get(best) and co[best] < 2:
+            return None  # one shared commit is not a reason
+        why = []
+        if ins.get(best):
+            why.append(f"imported by {len(ins[best])} of its files ({_few(ins[best])})")
+        if outs.get(best):
+            why.append(f"imports {len(outs[best])} of its files ({_few(outs[best])})")
+        if co[best]:
+            why.append(f"changed with its files in {co[best]} commit{'s' if co[best] > 1 else ''}")
+        if any(owner[f][1] for f in ins.get(best, []) + outs.get(best, [])):
+            why.append("through files suggested here")
+        pick = {"path": p, "loc": m.sizes[p], "owner": best, "score": scores[best], "reason": "; ".join(why)}
+        if len(ranked) > 1 and scores[ranked[1]] >= 0.75 * scores[best]:
+            pick["runner_up"] = {"owner": ranked[1], "score": scores[ranked[1]]}
+        return "pick", pick
+
     picks: Dict[str, Dict[str, Any]] = {}
     shared: Dict[str, List[str]] = {}
+
+    def apply(p: str, verdict: Tuple[str, Any]) -> bool:
+        """Record a verdict; True when it changes what was recorded for ``p``."""
+        kind, value = verdict
+        if kind == "pick":
+            if p in picks and picks[p]["owner"] == value["owner"]:
+                picks[p] = value  # the reason can name the newer evidence
+                return False
+            shared.pop(p, None)
+            picks[p] = value
+            owner[p] = (value["owner"], True)
+            return True
+        if shared.get(p) == value:
+            return False
+        picks.pop(p, None)
+        owner.pop(p, None)
+        shared[p] = value
+        return True
+
+    # Place in rounds: a file placed in one round is evidence for the files only it links to.
     for _ in range(ROUNDS):
-        placed = {}
-        for p in unclaimed:
-            if p in picks or p in shared:
-                continue
-            ins: Dict[str, List[str]] = {}
-            outs: Dict[str, List[str]] = {}
-            for src in users.get(p, ()):
-                if src in owner:
-                    ins.setdefault(owner[src][0], []).append(src)
-            for t in deps.get(p, ()):
-                if t in owner:
-                    outs.setdefault(owner[t][0], []).append(t)
-            if len(ins) >= 2:
-                # Imported across capabilities: the nearest capability above all of them owns it, if any.
-                common = _common_ancestor(m.cmap, list(ins))
-                if common is not None:
-                    users_of = sorted(f for fs in ins.values() for f in fs)
-                    placed[p] = {
-                        "path": p,
-                        "loc": m.sizes[p],
-                        "owner": common,
-                        "score": float(2 * len(users_of)),
-                        "reason": f"imported by files of {len(ins)} capabilities at or under it ({_few(sorted(ins), 3)})",
-                    }
-                    continue
-                if len(ins) >= SHARED:
-                    shared[p] = sorted(ins)
-                    continue
-            co: Counter = Counter()
-            for files in together[p]:
-                co.update({owner[f][0] for f in files if f in owner})
-            scores = {c: 2 * len(ins.get(c, ())) + len(outs.get(c, ())) + 0.5 * min(co[c], 10) for c in {*ins, *outs, *co}}
-            if not scores:
-                continue
-            ranked = sorted(scores, key=lambda c: (-scores[c], c))
-            best = ranked[0]
-            if not ins.get(best) and not outs.get(best) and co[best] < 2:
-                continue  # one shared commit is not a reason
-            why = []
-            if ins.get(best):
-                why.append(f"imported by {len(ins[best])} of its files ({_few(ins[best])})")
-            if outs.get(best):
-                why.append(f"imports {len(outs[best])} of its files ({_few(outs[best])})")
-            if co[best]:
-                why.append(f"changed with its files in {co[best]} commit{'s' if co[best] > 1 else ''}")
-            if any(owner[f][1] for f in ins.get(best, []) + outs.get(best, [])):
-                why.append("through files suggested here")
-            pick = {"path": p, "loc": m.sizes[p], "owner": best, "score": scores[best], "reason": "; ".join(why)}
-            if len(ranked) > 1 and scores[ranked[1]] >= 0.75 * scores[best]:
-                pick["runner_up"] = {"owner": ranked[1], "score": scores[ranked[1]]}
-            placed[p] = pick
-        if not placed:
+        verdicts = {p: v for p in unclaimed if p not in picks and p not in shared and (v := judge(p))}
+        if not verdicts:
             break
-        picks.update(placed)
-        owner.update({p: (s["owner"], True) for p, s in placed.items()})
+        for p, v in verdicts.items():
+            apply(p, v)
+    # Settle: a later pick can change an earlier file's evidence (a second importer makes it shared).
+    for _ in range(ROUNDS):
+        changed = False
+        for p in [*picks, *shared]:
+            v = judge(p)
+            if v is not None:
+                changed |= apply(p, v)
+        if not changed:
+            break
     return [picks[p] for p in unclaimed if p in picks], shared, [p for p in unclaimed if p not in picks and p not in shared]
 
 
@@ -266,18 +320,32 @@ def suggest(root: Path, *, write: bool = False, fmt: str = "text") -> str:
     by_node: Dict[str, List[Dict[str, Any]]] = {}
     for s in picks:
         by_node.setdefault(s["owner"], []).append(s)
+    # Code on a built node with no code and no test of its own or from above would fail missing-test:
+    # it stays a proposal, never a write, until the node has a test.
+    blocked = {}
+    for cid in by_node:
+        n = m.cmap.nodes[cid]
+        above = any(r.scope for a in m.cmap.ancestors(cid) for r in m.cmap.nodes[a].role("tests"))
+        if n.state == "built" and not n.code_paths() and not n.role("tests") and not above:
+            blocked[cid] = f"{cid} claims no code and links no test; with these files it would fail missing-test"
+    for s in picks:
+        if s["owner"] in blocked:
+            s["blocked"] = blocked[s["owner"]]
     if write:
         by_file: Dict[str, List[Tuple[str, str, List[str]]]] = {}
         for cid, items in by_node.items():
+            if cid in blocked:
+                continue
             by_file.setdefault(m.cmap.nodes[cid].file, []).append((cid, "implementation", [s["path"] for s in items]))
         for file, edits in by_file.items():
-            _write(m.texts, file, edits, m.root)
+            _write(m.root, file, edits)
     placed_loc = sum(s["loc"] for s in picks)
     lost_loc = sum(m.sizes[p] for p in lost)
     if fmt == "json":
         return json.dumps(
             {
                 "written": write,
+                "blocked": [{"owner": c, "reason": r} for c, r in blocked.items()],
                 "placed": {"files": len(picks), "loc": placed_loc},
                 "shared": [{"path": p, "loc": m.sizes[p], "imported_by": cids} for p, cids in shared.items()],
                 "unplaced": {"files": len(lost), "loc": lost_loc, "paths": lost},
@@ -292,15 +360,17 @@ def suggest(root: Path, *, write: bool = False, fmt: str = "text") -> str:
         f"({placed_loc:,} of {placed_loc + shared_loc + lost_loc:,} LOC).",
         f"# {len(shared)} files ({shared_loc:,} LOC) are imported by {SHARED} or more capabilities: plumbing, listed below.",
         f"# {len(lost)} files ({lost_loc:,} LOC) have no import or co-change link to a claimed file.",
-        "# Written to the area files." if write else "# Copy the lines you agree with, or accept them all with --write.",
+        (f"# Written to the area files, except {len(blocked)} blocked capabilities (see below)." if blocked else "# Written to the area files.")
+        if write
+        else "# Copy the lines you agree with, or accept them all with --write.",
     ]
     for file in sorted({m.cmap.nodes[c].file for c in by_node}):
         out += ["", f"# {file}"]
         for cid in [c for c in m.cmap.nodes if c in by_node and m.cmap.nodes[c].file == file]:
             items = by_node[cid]
             n = m.cmap.nodes[cid]
-            if n.state == "built" and not n.code_paths() and not n.role("tests"):
-                out.append(f"# {cid} claims no code yet: with these files it needs a test, such as a scope: subtree one")
+            if cid in blocked:
+                out.append(f"# Not written by --write: {blocked[cid]}. Link a test (a scope: subtree one covers its children too).")
             out += [f"{cid}:  # +{len(items)} files, {sum(s['loc'] for s in items):,} LOC", "  implementation:"]
             for s in items:
                 close = f"; close: {s['runner_up']['owner']}" if "runner_up" in s else ""

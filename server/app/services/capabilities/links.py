@@ -39,7 +39,8 @@ def imports(root: Path) -> Dict[str, Set[str]]:
 def commits(root: Path, limit: int = COMMITS) -> List[Set[str]]:
     """The file sets of the last ``limit`` non-merge commits, sweeps left out."""
     proc = subprocess.run(
-        ["git", "-C", str(root), "log", "--no-merges", f"-n{limit}", "--name-only", "--format=%x00"],
+        # quotepath off: a non-ASCII name comes back as the scan spells it, not as "caf\303\251.ts"
+        ["git", "-C", str(root), "-c", "core.quotepath=off", "log", "--no-merges", f"-n{limit}", "--name-only", "--format=%x00"],
         capture_output=True,
         text=True,
     )
