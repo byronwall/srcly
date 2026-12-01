@@ -374,6 +374,9 @@ export default function CapabilitiesView(props: {
   /** One result set for the count, the highlights and Enter: every matching capability, areas included. */
   const results = createMemo(() => (filtering() ? (props.map?.nodes ?? []).filter((n) => lit(n.id)) : []));
   const errors = () => (props.map?.diagnostics ?? []).filter((d) => d.severity === "error");
+  /** The `uses:` targets of a capability that the check found no import behind. */
+  const unbackedOf = (id: string) =>
+    new Set((props.map?.diagnostics ?? []).filter((d) => d.rule === "unbacked-use" && d.node === id).map((d) => /^uses: (\S+) /.exec(d.message)?.[1] ?? ""));
 
   const hoverIn = (id: string, el: HTMLElement, now = false) => {
     window.clearTimeout(hoverTimer);
@@ -799,7 +802,7 @@ export default function CapabilitiesView(props: {
                     markedUnder={markedUnder}
                     markWord={markWord()}
                     onSelect={select} onHover={hoverIn} onHoverOut={hoverOut} />}>
-                {(n) => <Detail node={n()} byId={byId()} links={linksOf(n().id)} onShowLinks={linksMode() ? undefined : () => setLinksMode(true)} current={fileSel()} change={lensChange(n().id)} diff={lens() === "changed" ? changedFiles()?.files : undefined} onSelect={select} onOpenAt={props.onOpenAt} />}
+                {(n) => <Detail node={n()} byId={byId()} links={linksOf(n().id)} unbacked={unbackedOf(n().id)} onShowLinks={linksMode() ? undefined : () => setLinksMode(true)} current={fileSel()} change={lensChange(n().id)} diff={lens() === "changed" ? changedFiles()?.files : undefined} onSelect={select} onOpenAt={props.onOpenAt} />}
               </Show>
             }
           >
@@ -1231,6 +1234,8 @@ function Detail(props: {
   links: Links;
   /** Opens Links mode for this capability; absent while it is open. */
   onShowLinks?: () => void;
+  /** Labels the check found no import behind (`unbacked-use`), by target ID. */
+  unbacked: Set<string>;
   current: string | null;
   byId: Map<string, CapNode>;
   change: { change: Change | null; since: string } | null;
@@ -1305,7 +1310,9 @@ function Detail(props: {
                       <span class="block truncate">{props.byId.get(id)?.title ?? id}</span>
                       <span class="block text-[11.5px] text-[var(--plc-on-subtle)]">{label}</span>
                     </span>
-                    <span class="shrink-0 text-[11.5px] text-[var(--plc-on-subtle)]">labeled</span>
+                    <span class="shrink-0 text-[11.5px]" style={{ color: props.unbacked.has(id) ? "var(--plc-warning)" : "var(--plc-on-subtle)" }} data-cap-label-state={props.unbacked.has(id) ? "unbacked" : "backed"}>
+                      {props.unbacked.has(id) ? "no import behind it" : "through its capabilities"}
+                    </span>
                   </button>
                 </li>
               )}

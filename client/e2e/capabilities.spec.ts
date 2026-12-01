@@ -291,6 +291,7 @@ test("the inspector lists what a capability uses and what uses it, from the impo
   // An area's label is backed by its capabilities' imports (task-tick imports the editor): it shows on the area.
   await page.locator('[data-cap-area="tasks"] .cap-area-title').click();
   await expect(page.locator('[data-cap-detail="tasks"] [data-cap-labeled]')).toContainText("Ticking a task reads the editor's state.");
+  await expect(page.locator('[data-cap-detail="tasks"] [data-cap-label-state]')).toHaveAttribute("data-cap-label-state", "backed");
   await page.goto(`/?${new URLSearchParams({ repo: mapped, view: "capabilities", cap: "note-editor" })}`);
   // A row selects the other end, whose Uses lists the editor.
   await usedBy.locator('[data-cap-link="note-export"]').click();
