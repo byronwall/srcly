@@ -221,12 +221,15 @@ export function createTypescriptHost(tier1: TsTier1): LanguageHost {
     const paths = !!site && cellHas(site.row, "writes", "ReturnValue.Member[1].Parameter[0..]");
     // Every value the store holds is its own (no getter, no object two branches share), so a literal prefix can rule a read out.
     // With no initial value the store starts as an empty object.
-    let aliasFree = paths && (site!.node.arguments.length === 0 || literalTree(site!.node.arguments[0]));
+    const ownInitial = paths && (site!.node.arguments.length === 0 || literalTree(site!.node.arguments[0]));
+    let aliasFree = ownInitial;
+    // Writes that change only the store's own field (`set("loading", false)`), never an object another path may also reach.
+    const local = new Set<StateEffect>();
     if (site && pairShaped(site.row) && ts.isArrayBindingPattern(pattern)) {
       out = [];
       const sourceFile = declaration.getSourceFile();
       const at = (node: TypeScript.Node) => spanOf(sourceFile, node);
-      const add = (effect: StateEffect["effect"], node: TypeScript.Node, resolved: boolean, value: TypeScript.Node | null = null, prefix: string[] = []) => out!.push({ effect, span: at(node), value: value ? at(inner(value)) : null, argument: value ? at(value) : null, resolved, prefix, merges: paths, shared: false });
+      const add = (effect: StateEffect["effect"], node: TypeScript.Node, resolved: boolean, value: TypeScript.Node | null = null, prefix: string[] = []) => out!.push({ effect, span: at(node), value: value ? at(inner(value)) : null, argument: value ? at(value) : null, resolved, prefix, merges: paths, shared: false as StateEffect["shared"] });
       const exported = (ts.getCombinedModifierFlags(declaration) & ts.ModifierFlags.Export) !== 0;
       const [first, second, ...rest] = pattern.elements;
       // A rest element, or a handle under a nested pattern, is a handle the model does not follow.
@@ -275,6 +278,9 @@ export function createTypescriptHost(tier1: TsTier1): LanguageHost {
           // Only at the root is an object always merged; under a path Solid merges only into an old plain object or array.
           const merged = !keys.length && ts.isObjectLiteralExpression(inner(value));
           add(fn ? "updater" : merged ? "merge" : "replace", call, true, value, keys);
+          // At the root a value or an updater's return is merged one field deep, so it replaces whole fields; `produce` may change any object its draft
+          // reaches. Under one key, only a primitive surely replaces the old value: an object or an updater may change the old object, which may be shared.
+          if (keys.length === 0 ? !modelledCall(written) : keys.length === 1 && !fn && isPrimitive(checker.getTypeAtLocation(value))) local.add(out.at(-1)!);
         }
       }
       // What the value handle reads: the getter's call (`doc()`) or the value itself (React's `doc`). A store proxy rejects direct writes.
@@ -318,11 +324,11 @@ export function createTypescriptHost(tier1: TsTier1): LanguageHost {
       if (getter && paths) unwrapped(getter, new Set());
     }
     // Where two paths may reach one object (a getter in the initial value, an object stored at two keys), a prefix rules nothing out.
-    // A write the collector packs under two or more literal keys passes through an object first, and that object may be one another path
-    // reads: the write still lands at its own path, and may change any other read too. One key writes the store's own field.
+    // A write the collector places at its literal path may also change an object another path reads (through a key, a merge or a draft):
+    // it stays a producer at its own path, and may change any other read too.
     if (out && !aliasFree) {
       for (const effect of out) {
-        if (effect.resolved && effect.prefix.length > 1) effect.shared = true;
+        if (paths && effect.resolved && !local.has(effect)) effect.shared = ownInitial ? "nested" : "any";
         effect.prefix = [];
       }
     }

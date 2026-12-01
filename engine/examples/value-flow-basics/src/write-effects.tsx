@@ -263,3 +263,18 @@ export function SharedValueOwnField() {
   set("loading", false); // @produces we-own-field write partial
   return <b>{String(s.loading)}</b>; // @trace we-own-field backward s.loading
 }
+
+// Under one key, an object is merged into the old one: when that old object is shared, another path's read changes.
+export function SharedMerge() {
+  const [s, set] = createStore({ 0: null as { k: string } | null, row: { k: "OLD" } }); // @produces we-shared-merge initialization proven @caveat we-shared-merge write
+  set(0, s.row);
+  set(0, { k: "NEW" });
+  return <b>{s.row.k}</b>; // @trace we-shared-merge backward s.row.k
+}
+
+// A getter that returns the store itself makes its own fields another path's: a write through it changes a top-level read.
+export function SelfGetter() {
+  const [s, set] = createStore({ loading: true, get self(): { loading: boolean } { return this; } }); // @produces we-self initialization proven @caveat we-self write
+  set("self", "loading", false);
+  return <b>{String(s.loading)}</b>; // @trace we-self backward s.loading
+}

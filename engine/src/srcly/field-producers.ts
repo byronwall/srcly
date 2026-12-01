@@ -289,7 +289,8 @@ export function fieldProducers(slice: EvidenceSlice, seedId: string, hooks: Prod
     for (const [id, paths] of statePaths) {
       const state = byId.get(id)!;
       for (const effect of effectsOf(state) ?? []) {
-        if ((!effect.resolved || effect.shared) && paths.some((path) => !disjoint([...path].reverse(), effect.prefix))) seedCaveat(state.id, effect.effect === "alias" ? "mutable" : "write");
+        const changes = (path: FieldPath) => (effect.resolved ? (effect.shared === "nested" && path.length > 1) || effect.shared === "any" : !disjoint([...path].reverse(), effect.prefix));
+        if (paths.some(changes)) seedCaveat(state.id, effect.effect === "alias" ? "mutable" : "write");
       }
     }
   };

@@ -42,9 +42,11 @@ export type StateEffect = {
   merges: boolean;
   /**
    * A write the slice holds at its literal path that may also change what another path reads: the store may hold one
-   * object under two paths (a getter, a branch stored again), and the write passes through an object before it lands.
+   * object under two paths (a getter, a branch stored again), and the write may change an object (through a key, a merge or
+   * a draft). `nested`: only a read under one of the store's fields can see it, since the store itself is no other path's
+   * value. `any`: the initial value may hand the store itself to another path (`get self() { return this; }`).
    */
-  shared: boolean;
+  shared: false | "nested" | "any";
 };
 
 export type BindingState = "signal" | "store" | "resource" | "memo" | "context";
