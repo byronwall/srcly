@@ -16,6 +16,12 @@ from app.services.cache import _srcly_version, cache_dir
 from app.services.dataflow import availability
 
 
+MISSING_CLIENT_WARNING = (
+    "Warning: no client build (no index.html in server/app/static or client/dist), so the page will not load. "
+    "Run `bash build-srcly.sh`, or `cd client && pnpm build` for client/dist."
+)
+
+
 def version_line() -> str:
     return f"srcly {_srcly_version()} (Python {platform.python_version()})"
 
@@ -29,7 +35,7 @@ def banner(target: Path, source: str, url: str, static_dir: str | None) -> str:
         ("Codebase", f"{target}  ({source})"),
         ("Server", url),
         ("Python", sys.executable),
-        ("Client", static_dir or "not found: the server answers /api only (run `bash build-srcly.sh` in a checkout)"),
+        ("Client", static_dir or "not found: the server answers /api only (see the warning below)"),
         ("Cache", str(cache_dir())),
         ("Data flow", _dataflow_status(target)),
     ]

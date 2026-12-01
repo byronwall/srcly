@@ -7,11 +7,13 @@ import threading
 import time
 import webbrowser
 from pathlib import Path
+from urllib.parse import quote
 
 import uvicorn
 
 from app import startup_info
 from app.services import activity, file_classes, metric_catalog, quadrants, reporting, scopes
+from app.services.output_warning import warn_if_not_ignored
 from app.services.scan_workers import ScanCancelled
 
 # Seconds uvicorn waits for open connections after Ctrl+C before closing them.
@@ -155,10 +157,15 @@ def _main(argv: list[str] | None = None) -> None:
             port = s.getsockname()[1]
 
     url = f"http://{args.host}:{port}"
+    if args.path is not None:
+        # A path given on the command line is the one to analyze: open on it, not on the landing page.
+        url += "/?repo=" + quote(target_path, safe="/")
     # Importing the app here finds the client build; uvicorn reuses the module.
     from app.main import static_dir
 
-    print(startup_info.banner(Path(target_path), source, url, static_dir))
+    print(startup_info.banner(Path(target_path), source, url, static_dir), flush=True)
+    if static_dir is None:
+        print(startup_info.MISSING_CLIENT_WARNING, file=sys.stderr)
     print("Press Ctrl+C to stop.", flush=True)
 
     _open_browser_later(url)
@@ -606,6 +613,8 @@ def _dispatch(args) -> None:
         from app.services.capabilities import check as capabilities
 
         root = _resolve_target_path(args.path)
+        if args.out:
+            warn_if_not_ignored(Path(args.out))
         raise SystemExit(capabilities.run(root, None if args.no_base else args.base, args.format, args.out))
 
     if args.command == "compare":
@@ -622,6 +631,8 @@ def _dispatch(args) -> None:
             raise SystemExit("--include-source snippets is reserved and not implemented yet.")
         target_path = _resolve_target_path(args.path)
         out_path = Path("-") if args.out == "-" else Path(args.out).resolve()
+        if str(args.out) != "-":
+            warn_if_not_ignored(out_path)
         reporting.write_scan(
             target_path, out_path, refresh=args.refresh, activity_window=args.activity_window, verbose=args.verbose
         )
@@ -660,6 +671,7 @@ def _dispatch(args) -> None:
             print(reporting._json_dumps(bundle))
         else:
             out_dir = Path(args.out).resolve()
+            warn_if_not_ignored(out_dir, is_dir=True)
             output_format = "both" if args.fail_on != "none" and args.format == "markdown" else args.format
             payload = reporting.build_report_payload(
                 target_path,
@@ -788,6 +800,7 @@ def _run_compare(args) -> None:
             print(f"srcly compare: {group} timings: {text}", file=sys.stderr, flush=True)
     if args.out:
         out_path = Path(args.out).resolve()
+        warn_if_not_ignored(out_path)
         out_path.parent.mkdir(parents=True, exist_ok=True)
         out_path.write_text(reporting._json_dumps(payload), encoding="utf-8")
         print(f"Wrote compare payload to {out_path}", file=sys.stderr)

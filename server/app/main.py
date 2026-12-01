@@ -98,7 +98,8 @@ async def root():
 
 def _find_static_dir() -> str | None:
     """
-    Locate the directory that contains the built SPA assets.
+    Locate the directory that contains the built SPA assets. A folder without
+    ``index.html`` (a source checkout before the client build) does not count.
 
     Priority:
     1. Packaged assets under the installed `app` package (for PyPI/uvx use).
@@ -108,7 +109,7 @@ def _find_static_dir() -> str | None:
     try:
         package_root = resources.files("app")
         static_dir = package_root / "static"
-        if static_dir.is_dir():
+        if (static_dir / "index.html").is_file():
             return os.fspath(static_dir)
     except Exception:
         # If anything goes wrong, fall back to dev lookup
@@ -123,7 +124,7 @@ def _find_static_dir() -> str | None:
         / "client"
         / "dist"
     ).resolve()
-    if dev_dist.is_dir():
+    if (dev_dist / "index.html").is_file():
         return str(dev_dist)
 
     return None

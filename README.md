@@ -78,6 +78,8 @@ uvx srcly report . --out .srcly --quadrant activity
 uvx srcly report . --out .srcly --verbose
 ```
 
+Add `.srcly/` to your `.gitignore`, or pass `--out` a folder outside the repo: srcly warns when it writes output that Git does not ignore.
+
 Use `uvx srcly scan . --out .srcly/tree.json` or `uvx srcly report . --include-tree` when you need the full raw tree. Use `--include-dependencies` to add the TypeScript/TSX dependency graph artifact.
 
 In a Git worktree, the tree, Imports and Symbols start from the same Git-listed files: tracked files stay visible even if they match an ignore rule; ignored untracked files do not. Imports and Symbols then limit the list to supported JavaScript, TypeScript and Python source up to 1 MB, excluding `.d.ts`, entries in hidden or pruned directories such as `node_modules`, and symlinks that leave the selected root. A file can appear in the tree without being eligible for these views. These filters do not define which files changed between revisions.

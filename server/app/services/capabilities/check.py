@@ -580,6 +580,7 @@ def run(root: Path, base: Optional[str], fmt: str, out: Optional[str] = None) ->
     result = check(root, base)
     text = json.dumps(result, indent=2) if fmt == "json" else render(result)
     if out:
+        Path(out).parent.mkdir(parents=True, exist_ok=True)
         Path(out).write_text(text + "\n", encoding="utf-8")
     else:
         print(text)
