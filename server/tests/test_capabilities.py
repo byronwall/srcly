@@ -213,7 +213,7 @@ def test_untested_with_a_reason_passes_with_a_warning_and_cannot_go_stale(repo):
     assert not r["ok"] and any("untested links tests" in d["message"] for d in r["diagnostics"])
 
 
-def test_a_subtree_test_proves_the_children_and_is_counted_apart(repo):
+def test_a_subtree_test_proves_the_children_and_is_counted_apart(repo, capsys):
     area = repo / "docs/capabilities/collections.yaml"
     text = area.read_text()
     # The children drop their own tests; the parent's end-to-end test covers them.
@@ -242,7 +242,22 @@ def test_a_subtree_test_proves_the_children_and_is_counted_apart(repo):
     # An untested child under an end-to-end test would be a stale state.
     area.write_text(text.replace("  title: Calendar\n", "  title: Calendar\n  state: untested\n  reason: Manual only.\n"))
     r = check(repo, "base")
-    assert any("inherits tests from collections" in d["message"] for d in r["diagnostics"] if d["severity"] == "error")
+    assert any("inherits src/group.test.ts from collections" in d["message"] for d in r["diagnostics"] if d["severity"] == "error")
+
+    # A subtree link that proves nothing (a README) neither covers the children nor stales their state.
+    (repo / "src/README.md").write_text("# notes\n")
+    readme = text.replace("    - path: src/group.test.ts\n      scope: subtree\n", "    - path: src/README.md\n      scope: subtree\n")
+    area.write_text(readme.replace("  title: Calendar\n", "  title: Calendar\n  state: untested\n  reason: Manual only.\n"))
+    r = check(repo, None)
+    assert [(d["rule"], d["severity"], d.get("node")) for d in r["diagnostics"] if d["rule"] in ("invalid-data", "missing-test")] == [
+        ("missing-test", "error", "board"),
+        ("missing-test", "warning", "calendar"),
+    ]
+
+    # explain names the inherited test, apart from the node's own.
+    area.write_text(text)
+    out = _cli(capsys, "explain", str(repo), "--capability", "board")
+    assert "None of its own." in out and "- `src/group.test.ts` from `collections`" in out
 
 
 def test_no_map_is_a_pass_and_removing_it_fails(repo):

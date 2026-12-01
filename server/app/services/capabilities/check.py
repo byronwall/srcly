@@ -474,12 +474,13 @@ def check(
                     Diagnostic("stale-pointer", "error", f"docs: {d} is not a file at head", file=n.file, node=cid, path=d, suggestion=_missing_hint(d, head.files, renames))
                 )
         tests = [res for res in refs if res["role"] == "tests"]
-        if n.state == "untested" and inherited:
+        proven_above = [(a, r) for a, r in inherited if r["resolves"]]  # a README or stale path proves nothing
+        if n.state == "untested" and proven_above:
             diags.append(
                 Diagnostic(
                     "invalid-data",
                     "error",
-                    f"state: untested, but it inherits tests from {inherited[0][0]} (scope: subtree); remove the state and its reason",
+                    f"state: untested, but it inherits {proven_above[0][1]['path']} from {proven_above[0][0]} (scope: subtree); remove the state and its reason",
                     file=n.file,
                     node=cid,
                 )
