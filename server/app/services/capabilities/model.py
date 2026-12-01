@@ -213,7 +213,7 @@ def _node(cid: str, file: str, raw: Dict[Any, Any], err) -> Capability:
     if "reason" in raw:
         if not isinstance(raw["reason"], str) or not raw["reason"].strip():
             err("reason must be non-empty text", file, cid)
-        elif "\n" in raw["reason"].strip():
+        elif len(raw["reason"].strip().splitlines()) > 1:  # \r, \u2028 and the like split a line too
             err("reason must be one line", file, cid)
         elif n.state != "untested":
             err("reason is only for state: untested; say why the node has no tests", file, cid)

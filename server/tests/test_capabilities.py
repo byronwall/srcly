@@ -244,6 +244,7 @@ def test_no_map_is_a_pass_and_removing_it_fails(repo):
         ("a:\n  title: A\n  promise: P\n  state: untested\n", "needs a one-line reason"),
         ("a:\n  title: A\n  promise: P\n  reason: no tests\n", "only for state: untested"),
         ("a:\n  title: A\n  promise: P\n  state: untested\n  reason: |\n    one\n    two\n", "one line"),
+        ("a:\n  title: A\n  promise: P\n  state: untested\n  reason: \"one\\rtwo\"\n", "one line"),
     ],
 )
 def test_invalid_data(text, fragment):
