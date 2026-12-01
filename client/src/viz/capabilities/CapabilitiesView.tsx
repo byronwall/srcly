@@ -7,6 +7,11 @@ import FileList, { TestOutline, type FileItem } from "../../components/rail/File
 import { CLICK_HINT, HoverCard, RailPanel, RailSection } from "../../components/rail/Rail";
 import {
   BLAST_HUE,
+  RISK,
+  RISK_HUE,
+  RISK_LEVELS,
+  riskScores,
+  scanRisk,
   MIN_HISTORY,
   MIN_SHARED,
   TOGETHER_HUE,
@@ -97,6 +102,8 @@ function testsLine(n: CapNode): string {
  */
 export default function CapabilitiesView(props: {
   map: CapMap | undefined;
+  /** The scan tree (the treemap's data), for the Risk lens; undefined until a scan is loaded. */
+  scan?: unknown;
   onOpenAt: (at: string, line?: number) => void;
 }) {
   let canvas: HTMLDivElement | undefined;
@@ -377,10 +384,15 @@ export default function CapabilitiesView(props: {
     const sel = current();
     return t?.status === "ok" && sel ? changesWith(t, sel.id) : null;
   });
+  const risk = createMemo(() => {
+    const m = props.map;
+    return m?.status === "checked" && m.root && props.scan ? riskScores(m, scanRisk(props.scan, m.root)) : null;
+  });
   /** The active scored lens with its hue and levels; null under Weak tests and Changes. */
   const scored = createMemo((): (Scored & { hue: string; levels: LevelDef[] }) | null => {
     if (lens() === "blast" && blast()) return { ...blast()!, hue: BLAST_HUE, levels: BLAST_LEVELS };
     if (lens() === "together" && partners() && partners()!.history >= MIN_HISTORY) return { ...partners()!, hue: TOGETHER_HUE, levels: TOGETHER_LEVELS };
+    if (lens() === "risk" && risk()) return { ...risk()!, hue: RISK_HUE, levels: RISK_LEVELS };
     return null;
   });
   /** Why the active lens shows no color yet: its input is still read, or there is none (the reason). Null once it has data. */
@@ -395,6 +407,8 @@ export default function CapabilitiesView(props: {
       const r = changedNow();
       return changedFiles() ? null : r?.status === "unavailable" ? r.reason : "Reading Git…";
     }
+    if (lens() === "risk" && !risk()) return "Reading the scan…";
+    if (lens() === "risk" && !risk()!.detail.size) return "Risk: n/a, the scan has none of the map's code files";
     if (lens() === "together") {
       const t = together();
       if (t?.status === "unavailable") return `Changes with: n/a, ${t.reason}`;
@@ -412,6 +426,8 @@ export default function CapabilitiesView(props: {
       const r = changedNow();
       return !r ? "reading" : r.status === "ok" ? changes().size : "n/a";
     }
+    // Zero only when something was measured: a scan with none of the map's files has no count.
+    if (id === "risk") return !risk() ? "reading" : risk()!.detail.size ? risk()!.scores.size : "n/a";
     if (id === "together") {
       const t = together();
       // It counts partners of the selection: nothing to count before one is picked.
@@ -476,6 +492,21 @@ export default function CapabilitiesView(props: {
       .filter((r) => r.n)
       .sort((a, b) => b.v.value - a.v.value || b.n.loc.direct - a.n.loc.direct);
     const na = Object.keys(sc.na).length;
+    if (lens() === "risk") {
+      const d = risk()!.detail;
+      return {
+        title: "Riskiest",
+        summary: rows.length
+          ? `${rows.length} ${rows.length === 1 ? "capability has" : "capabilities have"} a function at CCN ${RISK.elevated.ccn}+ or ${RISK.elevated.perK}+ findings per 1,000 LOC.`
+          : `No capability has a function at CCN ${RISK.elevated.ccn}+ or ${RISK.elevated.perK}+ findings per 1,000 LOC.`,
+        note: na ? `${na} with files the scan does not have.` : undefined,
+        hue: sc.hue,
+        rows: rows.slice(0, 10).map((r) => {
+          const x = d.get(r.n.id)!;
+          return { n: r.n, value: `CCN ${x.ccn ?? "–"} · ${x.perK === null ? "–" : x.perK.toFixed(1)}/k`, strength: r.v.strength };
+        }),
+      };
+    }
     if (lens() === "together") {
       const p = partners()!;
       const t = together() as Extract<Together, { status: "ok" }>;
@@ -501,6 +532,36 @@ export default function CapabilitiesView(props: {
   });
   /** The card and inspector lead for a scored lens: why this capability has its color, or that it has none. */
   const leadOf = (id: string): Lead | null => {
+    if (lens() === "risk") {
+      const r = risk();
+      const n = byId().get(id);
+      if (!r || !n) return null;
+      if (n.loc.direct <= 0) return { hue: RISK_HUE, text: "No code of its own", rows: [] };
+      if (r.na[id]) return { hue: RISK_HUE, text: `Risk: n/a, ${r.na[id]}`, rows: [] };
+      const d = r.detail.get(id)!;
+      const level = r.scores.get(id)?.level;
+      const rows: Lead["rows"] = [];
+      if (d.worst) {
+        const w = d.worst;
+        rows.push({ label: `${w.name} in ${w.path.slice(w.path.lastIndexOf("/") + 1)}`, value: `CCN ${d.ccn}`, open: () => props.onOpenAt(w.path, w.line) });
+      } else rows.push({ label: "Worst function", value: d.ccn === null ? "no functions" : `CCN ${d.ccn}` });
+      // Name a partial rate: findings are counted over the code a checker covered.
+      const partial = d.perK !== null && d.checkedLoc < d.loc * 0.999 ? `, ${pct(d.checkedLoc / d.loc)} of its code checked` : "";
+      rows.push({ label: "Findings", value: d.perK === null ? "not checked yet" : `${d.perK.toFixed(1)} per 1,000 LOC (${Math.round(d.findings)}${partial})` });
+      return {
+        hue: RISK_HUE,
+        strong: level ? (level === "high" ? "High" : "Elevated") : undefined,
+        text: level
+          ? "risk: its worst function and its findings rate"
+          : d.ccn === null || d.perK === null
+            ? `Not marked: ${d.ccn === null ? "no function measured" : "no file checked yet"}, and the other input is under the bands`
+            : partial
+              ? `Not marked on the ${pct(d.checkedLoc / d.loc)} of its code that was checked: under CCN ${RISK.elevated.ccn} and ${RISK.elevated.perK} findings per 1,000 LOC`
+              : `Low risk: under CCN ${RISK.elevated.ccn} and ${RISK.elevated.perK} findings per 1,000 LOC`,
+        rows,
+        note: "File level: the worst function in any file it claims.",
+      };
+    }
     if (lens() === "together") {
       const p = partners();
       const sel = current();
@@ -1095,7 +1156,7 @@ function ChangeLine(props: { node: CapNode; change: Change | null; since: string
 }
 
 /** A scored lens's lead in the card and the inspector: why this capability has its color, then its evidence rows. */
-type Lead = { hue: string; strong?: string; text: string; rows: { label: string; value: string }[]; more?: number; note?: string };
+type Lead = { hue: string; strong?: string; text: string; rows: { label: string; value: string; open?: () => void }[]; more?: number; note?: string };
 
 function LensLead(props: { lead: Lead }) {
   return (
@@ -1111,7 +1172,11 @@ function LensLead(props: { lead: Lead }) {
           <For each={props.lead.rows}>
             {(r) => (
               <li>
-                <span class="min-w-0 truncate">{r.label}</span>
+                <Show when={r.open} fallback={<span class="min-w-0 truncate">{r.label}</span>}>
+                  <button type="button" class="cap-lead-open min-w-0 truncate text-left" onClick={() => r.open!()} data-cap-lead-open>
+                    {r.label}
+                  </button>
+                </Show>
                 <span class="shrink-0 tabular-nums text-[11.5px] text-[var(--plc-on-subtle)]">{r.value}</span>
               </li>
             )}
@@ -1806,6 +1871,10 @@ const CSS = `
 @media (hover: hover) { .cap-link-open:hover { background: var(--plc-accent-hover); } }
 .cap-link-open:active { background: var(--plc-accent-pressed); transform: scale(0.97); }
 .cap-link-open:focus-visible { outline: 2px solid var(--plc-border-focus); outline-offset: 1px; }
+.cap-lead-open { color: var(--plc-accent); border-radius: 2px; transition: color 120ms ease; }
+@media (hover: hover) { .cap-lead-open:hover { color: var(--plc-accent-hover); text-decoration: underline; } }
+.cap-lead-open:active { color: var(--plc-accent-pressed); }
+.cap-lead-open:focus-visible { outline: 2px solid var(--plc-border-focus); outline-offset: 1px; }
 .cap-link-dot { flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--plc-chart-2); }
 .cap-link-dot-uses { background: transparent; box-shadow: inset 0 0 0 1.5px var(--plc-on-muted); }
 .cap-base-line { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; margin-top: 2px; font-size: 11px; color: var(--plc-on-subtle); overflow-wrap: anywhere; }

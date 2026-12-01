@@ -607,6 +607,7 @@ function AppContent(props: { active: boolean }) {
             <div class="flex-1 h-full overflow-hidden relative">
               <Treemap
                 data={processedData()}
+                scan={visualizationData()}
                 currentRoot={currentRoot()}
                 rootPath={rootPath()}
                 onOpenAt={openAt}
