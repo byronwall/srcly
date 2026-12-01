@@ -815,6 +815,18 @@ def test_edges_come_from_imports_and_a_label_needs_one(repo):
     assert next(n for n in result["nodes"] if n["id"] == "board")["uses"] == {"calendar": "Board rows share the date helpers."}
 
 
+
+def test_links_cache_sees_an_ignored_tsconfig_edit(repo, monkeypatch, tmp_path):
+    from app.services.capabilities import links
+
+    monkeypatch.setenv("SRCLY_CACHE_DIR", str(tmp_path / "cache"))
+    alias = '{"compilerOptions": {"baseUrl": ".", "paths": {"@x": ["src/%s.ts"]}}}'
+    _write(repo, {".gitignore": "tsconfig.json\n", "tsconfig.json": alias % "a", "src/a.ts": "export const v = 1;\n", "src/b.ts": "export const v = 2;\n", "src/main.ts": 'import { v } from "@x";\nexport const m = v;\n'})
+    assert links.imports(repo)["src/main.ts"] == {"src/a.ts"}
+    # Git ignores the config, so the scan fingerprint does not change; the saved links must not be reused.
+    _write(repo, {"tsconfig.json": alias % "b"})
+    assert links.imports(repo)["src/main.ts"] == {"src/b.ts"}
+
 def test_co_changes_lists_capabilities_per_commit(repo):
     from app.services.capabilities.lenses import co_changes
 

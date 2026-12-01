@@ -713,3 +713,14 @@ def test_explain_symbol_shows_branch_shape_and_tests_and_takes_a_start_at_value(
 
     main(["explain", str(root), "--at", "src/route.ts"])
     assert "Tests that import `route` (matching lines): `tests/route.test.ts:1` (1)." in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("root", ["/", "PROJECT"])
+@pytest.mark.parametrize("path", ["{r}/src/board.ts", "{r}/src/board.ts::Board", "{r}/board.ts::Board", "{r}", "/elsewhere/x.ts::f", "{r}/src/link/x.ts::f"])
+def test_display_path_memo_matches_resolve(tmp_path, root, path):
+    # The ranked lists show tens of thousands of paths through a realpath memo; each must equal the plain answer.
+    (tmp_path / "src/real").mkdir(parents=True)
+    (tmp_path / "src/link").symlink_to(tmp_path / "src/real")
+    base = Path("/") if root == "/" else tmp_path
+    p = path.format(r=str(base).rstrip("/"))
+    assert reporting._display_path(p, base, {}) == reporting._display_path(p, base)

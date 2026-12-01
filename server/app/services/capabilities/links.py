@@ -7,9 +7,13 @@ cut to file → file. ``commits`` lists the file sets of recent commits, for co-
 
 from __future__ import annotations
 
+import hashlib
+import json
+import os
 import subprocess
+import threading
 from pathlib import Path
-from typing import Dict, List, Set, Tuple
+from typing import Any, Dict, List, Set, Tuple
 
 COMMITS = 1000  # how far back co-change looks
 BULK = 40  # a commit that touches more files than this is a sweep (a rename, a format); skip it
@@ -18,20 +22,68 @@ BULK = 40  # a commit that touches more files than this is a sweep (a rename, a 
 def imports(root: Path) -> Dict[str, Set[str]]:
     """Repo-relative file → the repo files it imports (externals and self-imports left out). Every
     file the graph read is a key, so a missing key means its imports are unknown, not empty."""
-    return _edges(root)[0]
+    return edges(root)[0]
 
 
 def through_barrels(root: Path) -> Dict[str, Set[str]]:
     """Repo-relative file → the files it reaches through a barrel or ``__init__`` re-export. The
     graph names the defining file, not the barrel the code wrote in its import."""
-    return _edges(root)[1]
+    return edges(root)[1]
 
 
-def _edges(root: Path) -> Tuple[Dict[str, Set[str]], Dict[str, Set[str]]]:
-    from app.services.deps.graph import build_dependency_graph
+def _store(root: Path) -> Path:
+    from app.services.cache import cache_dir
+
+    return cache_dir().parent / "links" / f"{hashlib.sha256(str(root).encode()).hexdigest()[:32]}.json"
+
+
+def edges(root: Path) -> Tuple[Dict[str, Set[str]], Dict[str, Set[str]]]:
+    """The file links, from disk while nothing they were built from changed: the scan fingerprint
+    (every listed file's stat, srcly's version) and every tsconfig the resolver read, ignored or
+    outside the root included. Building the import graph takes seconds on a big repo; the links are small."""
+    from app.services.cache import fingerprint
+    from app.services.deps.tsconfig import config_reads, stamp
 
     root = root.resolve()
-    graph = build_dependency_graph(root)
+    key = fingerprint(root)
+    store = _store(root)
+    try:
+        data = json.loads(store.read_text())
+        if data["key"] == key and all(stamp(Path(p)) == st for p, st in data["configs"].items()):
+            return {f: set(ts) for f, ts in data["imports"].items()}, {f: set(ts) for f, ts in data["barrels"].items()}
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        pass
+    reads: Dict[Path, Any] = {}  # stamped when read, so an edit during the build misses next time
+    token = config_reads.set(reads)
+    try:
+        out, barrels = _build(root)
+    finally:
+        config_reads.reset(token)
+    try:
+        store.parent.mkdir(parents=True, exist_ok=True)
+        tmp = store.with_name(f"{store.name}.{os.getpid()}.{threading.get_ident()}.tmp")
+        tmp.write_text(
+            json.dumps(
+                {
+                    "key": key,
+                    "configs": {str(p): st for p, st in sorted(reads.items())},
+                    "imports": {f: sorted(ts) for f, ts in out.items()},
+                    "barrels": {f: sorted(ts) for f, ts in barrels.items()},
+                }
+            )
+        )
+        os.replace(tmp, store)
+    except OSError:
+        pass
+    return out, barrels
+
+
+def _build(root: Path) -> Tuple[Dict[str, Set[str]], Dict[str, Set[str]]]:
+    from app.services.deps.graph import build_dependency_graph
+
+    # Never the in-memory graph: its key is the source files only, so a tsconfig edit would reuse an
+    # old graph and save it under the new disk key.
+    graph = build_dependency_graph(root, use_cache=False)
     files: Dict[str, str] = {}
     for n in graph.nodes:
         if n.kind == "file" and n.abs_path:
