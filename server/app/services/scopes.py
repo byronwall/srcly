@@ -266,7 +266,7 @@ def _folder(
             "code_files": len(items),
             "loc": sum(int(i["metrics"].get("loc") or 0) for i in items),
             "queue": sum(1 for i in items if i["score"] >= QUEUE_SCORE),
-            "worst": _brief(items[0]),
+            "worst": brief(items[0]),
         }
         for path, items in groups.items()
     ]
@@ -278,7 +278,7 @@ def _folder(
         "code_files": len(code),
         "folders": folders[:limit],
         "folders_omitted": max(0, len(folders) - limit),
-        "files": [_brief(item) for item in code[:limit]],
+        "files": [brief(item) for item in code[:limit]],
         "files_omitted": max(0, len(code) - limit),
         "classes": list(classes),
         "left_out": left_out(files, keep=classes),
@@ -308,7 +308,7 @@ def left_out(files: list[dict[str, Any]], *, keep: tuple[str, ...] = ("code",)) 
     return out
 
 
-def _brief(item: dict[str, Any]) -> dict[str, Any]:
+def brief(item: dict[str, Any]) -> dict[str, Any]:
     return {"path": item["path"], "score": item["score"], "why": item["reason"], "start_at": start_at(item)}
 
 

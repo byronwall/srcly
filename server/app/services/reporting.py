@@ -10,6 +10,7 @@ from typing import Any, Iterable, Literal
 
 from app.models import AnalysisInfo, Metrics, Node
 from app.services import activity, analysis, findings as lint_findings, metric_catalog, quadrants, scopes
+from app.services.capabilities import facts as capability_facts
 from app.services.file_classes import classify
 
 ARTIFACT_VERSION = 1
@@ -193,6 +194,9 @@ def build_report_payload(
         tree, ranked, root_path=root_path, max_depth=tree_depth, top_children=tree_top, classes=include_classes
     )
     manifest = build_manifest(root_path=root_path, profile=profile)
+    capabilities_section = capability_facts.report_section(
+        root_path, build_findings(ranked, limit=len(ranked), classes=include_classes), scopes.start_at
+    )
     manifest["activity"] = tree.activity.model_dump() if tree.activity else None
     manifest["checks"] = tree.findings.model_dump() if tree.findings else None
     signals = tree._dataflow
@@ -228,6 +232,7 @@ def build_report_payload(
             profile=profile,
             focus_paths=focus_paths,
             deprioritize_paths=deprioritize_paths,
+            capabilities=capabilities_section,
         )
         + (f"\n{quadrants.render_markdown(quadrant_result)}" if quadrant_result else "")
         + (f"\n{render_dataflow_section(signals, root_path)}" if signals else "")
@@ -599,6 +604,7 @@ def render_markdown_report(
     profile: str,
     focus_paths: Iterable[str] | None = None,
     deprioritize_paths: Iterable[str] | None = DEFAULT_DEPRIORITIZED_PATHS,
+    capabilities: str = "",
 ) -> str:
     high_count = sum(1 for finding in findings if finding["priority"] == "high")
     medium_count = sum(1 for finding in findings if finding["priority"] == "medium")
@@ -661,6 +667,8 @@ def render_markdown_report(
             f"| {finding['id']} | {finding['priority']} | `{finding['path']}` | {finding['reason']}{lowered} | {start} |"
         )
     lines.extend(["", *scopes.left_out_lines(folders["left_out"])])
+    if capabilities:
+        lines.extend(["", capabilities.rstrip("\n")])
 
     lines.extend(
         [

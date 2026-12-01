@@ -48,6 +48,7 @@ uvx srcly scan . --out .srcly/tree.json
 uvx srcly hotspots . --metric complexity --limit 25
 uvx srcly explain . --at client/src
 uvx srcly explain . --at "client/src/App.tsx::App"
+uvx srcly explain . --capability <id>   # with docs/capabilities/*.yaml
 uvx srcly changes . --window 7d
 ```
 
