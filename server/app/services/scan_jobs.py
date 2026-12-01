@@ -287,10 +287,8 @@ class ScanJob(ScanObserver):
         # Data-flow metrics only from a `--dataflow` run on these very files: the engine never starts here.
         flow = dataflow_signals.cached(self.root_path)
         flow = flow if flow is not None and flow.status == "ok" and flow.fingerprint == self.fingerprint else None
-        machines = dataflow_state.cached(self.root_path)
-        if machines is None or machines.fingerprint != self.fingerprint:
-            # No result for these files: the count is N/A with how to get one, never "not measured".
-            machines = dataflow_state.StateReport(str(self.root_path), "na", dataflow_state.NOT_RUN)
+        # No result for these files: the count is N/A with how to get one, never "not measured".
+        machines = dataflow_state.snapshot(self.root_path, self.fingerprint)
         signature = (
             result.status, result.reason, result.note, result.head, result.repo_root, len(result.files),
             checks.status, id(self.findings_job), id(flow), (machines.status, machines.fingerprint, machines.started),
@@ -305,6 +303,8 @@ class ScanJob(ScanObserver):
         if flow is not None:
             dataflow_signals.apply_to_tree(tree, flow)
         dataflow_state.apply_to_tree(tree, machines)
+        # The code viewer sends this back, so its marks come from the run behind these counts.
+        tree["state_snapshot"] = machines.key()
         data = json.dumps(compact_tree(tree), separators=(",", ":")).encode()
         with self._result_json_lock:
             self._overlay_json[window] = (signature, data)

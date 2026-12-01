@@ -37,6 +37,8 @@ interface CodeModalProps {
   revisionSide?: "base" | "head";
   /** Scan root for live source; the exact Git worktree root for a historical revision. */
   rootPath?: string;
+  /** The saved implicit-state run behind the scan's tree (`state_snapshot` on its root): the viewer marks from it. */
+  stateSnapshot?: string;
   /** Open another file of the scan at a line (a ledger row elsewhere); the viewer keeps its ledger. */
   onOpenSource?: (absPath: string, line: number) => void;
 }
@@ -86,6 +88,7 @@ export default function CodeModal(props: CodeModalProps) {
     filePath: () => (props.isOpen ? props.filePath : null),
     gitRef: () => props.gitRef,
     repoRoot: () => props.rootPath,
+    stateSnapshot: () => props.stateSnapshot,
   });
 
   const {

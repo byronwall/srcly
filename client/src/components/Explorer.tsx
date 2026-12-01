@@ -48,6 +48,8 @@ type MetricValue = number | null;
 
 export interface Node {
   name: string;
+  /** On the scan's root only: the saved implicit-state run behind its counts, which the code viewer sends back for marks. */
+  state_snapshot?: string | null;
   path: string;
   type: "folder" | "file" | "function" | "function_body";
   /** Scope kind for "function" nodes: "function" is executable; class/type/object/jsx/imports/block are display scopes. */
