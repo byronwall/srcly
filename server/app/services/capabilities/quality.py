@@ -34,14 +34,18 @@ RULES = ("unrelated-test", "oversized-leaf", "shared-file", "long-promise")  # n
 # A sentence ends at . ! or ?, maybe closed by a quote or a parenthesis, before a space. The next
 # sentence may start in lower case ("iOS shows ..."); an abbreviation does not end one.
 _SENTENCE_END = re.compile(r"(?<=[.!?])[\"'\u201d\u2019)]*\s+")
-_ABBREV = re.compile(r"\b(?:e\.g|i\.e|etc|vs|approx|incl)\.$", re.IGNORECASE)
+# Never the end of a sentence: a title before a name, or an abbreviation inside a clause.
+_NEVER_ENDS = re.compile(r"\b(?:e\.g|i\.e|vs|approx|incl|Dr|Mr|Mrs|Ms|Prof|St)\.$", re.IGNORECASE)
+# Ends a sentence only when the next part starts with a capital: "PDF, CSV, etc. Open it."
+_MAY_END = re.compile(r"\b(?:etc|Inc|Ltd)\.$", re.IGNORECASE)
 
 
 def sentences(text: str) -> int:
     parts = [p for p in _SENTENCE_END.split(text.strip()) if p]
     count = 0
     for i, part in enumerate(parts):
-        if i == len(parts) - 1 or not _ABBREV.search(part):
+        last = i == len(parts) - 1
+        if last or not (_NEVER_ENDS.search(part) or (_MAY_END.search(part) and not parts[i + 1][:1].isupper())):
             count += 1
     return count
 

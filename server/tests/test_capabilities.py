@@ -979,6 +979,9 @@ def test_map_quality_warns_and_lists_the_next_fixes(repo, monkeypatch):
         ("Show \u201cDone.\u201d Drag a note. Save it.", 3),
         ("Arrange notes, e.g. by week. Drag to move.", 2),
         ("Version 1.2 is here.", 1),
+        ("Open it. Share it with Dr. Jones.", 2),
+        ("Export to PDF, CSV, etc. Open it. Save it.", 3),
+        ("Export to PDF, CSV, etc. and share it.", 1),
     ],
 )
 def test_promise_sentences(promise, count):
