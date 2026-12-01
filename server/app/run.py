@@ -853,12 +853,9 @@ def _run_changes(args) -> None:
         worktree=False if args.no_worktree else None,
     )
     try:
-        payload = service.build_payload(_resolve_target_path(args.path), params)
+        payload = service.build_payload(_resolve_target_path(args.path), params, capabilities=True)
     except LensError as exc:
         raise SystemExit(str(exc)) from exc
-    block = service.capabilities_touched(_resolve_target_path(args.path), params)
-    if block is not None:
-        payload["capabilities"] = block
     print(reporting._json_dumps(payload) if args.json else service.render_markdown(payload), end="" if args.json else "\n")
 
 

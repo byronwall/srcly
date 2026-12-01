@@ -71,6 +71,8 @@ def report_section(root: Path, findings: List[Dict[str, Any]], start_at, *, comm
         result = check(root, None)
     except (Exception, SystemExit) as exc:  # not a repository root, Git failed, or the check did
         return "\n".join([*lines, f"Not checked: {_reason(exc)}", ""])
+    if result["status"] != "checked":  # e.g. the only area file's spelling differs from Git's
+        return ""
     loc = result["loc"]
     lines.append(
         f"{len(result['nodes'])} capabilities in `{AREA_DIR}/` claim {loc['claimed_pct']}% of the eligible code "

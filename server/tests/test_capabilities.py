@@ -481,3 +481,15 @@ def test_an_ignored_map_is_no_map_and_a_failing_check_keeps_the_output(repo, tmp
     assert "## Capabilities" not in (tmp_path / "ignored" / "report.md").read_text()
     payload = json.loads(_cli(capsys, "compare", "base", "--repo", str(repo), "--json"))
     assert "capabilities" not in payload and "capabilities" not in payload["timings"]["phases"]
+
+
+def test_a_scoped_changes_run_credits_no_file_moved_out_of_the_folder(repo, capsys):
+    (repo / "lib").mkdir()
+    _git(repo, "mv", "src/Board.tsx", "lib/Board.tsx")
+    area = repo / "docs/capabilities/collections.yaml"
+    area.write_text(area.read_text().replace("src/Board.tsx", "lib/Board.tsx"))
+    _git(repo, "commit", "-qam", "move")
+    argv = ["--window", "custom", "--base", "base", "--no-worktree", "--json"]
+    whole = json.loads(_cli(capsys, "changes", str(repo), *argv))["capabilities"]
+    scoped = json.loads(_cli(capsys, "changes", str(repo / "src"), *argv))["capabilities"]
+    assert [r["id"] for r in whole["touched"]] == ["board"] and scoped["touched"] == []
