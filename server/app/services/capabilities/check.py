@@ -745,7 +745,8 @@ def render(result: Dict[str, Any], *, unclaimed_limit: int = 15) -> str:
             pad = "  " * (depth[n["id"]] + 1)
             t = n["tests"]
             planned = f" ({n['state']})" if n["state"] != "built" else ""
-            via = f" +{len(t['inherited_from'])} inherited" if t["inherited_from"] else ""
+            proven = sum(i["resolves"] for i in t["inherited_from"])
+            via = f" +{proven}/{len(t['inherited_from'])} inherited" if t["inherited_from"] else ""
             lines.append(
                 f"{pad}{n['id']}{planned}: {n['loc']['total']:,.0f} LOC, {n['loc']['files']} files, tests {t['resolved']}/{t['linked']}{via} · {n['title']}"
             )

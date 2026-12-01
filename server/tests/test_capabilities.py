@@ -260,6 +260,18 @@ def test_a_subtree_test_proves_the_children_and_is_counted_apart(repo, capsys):
     assert "None of its own." in out and "- `src/group.test.ts` from `collections`" in out
 
 
+def test_one_test_file_can_hold_subtree_and_local_cases(repo):
+    area = repo / "docs/capabilities/collections.yaml"
+    area.write_text(area.read_text().replace(
+        "  promise: Organize notes into collections.\n",
+        "  promise: Organize notes into collections.\n  tests:\n    - path: src/group.test.ts\n      only: [groupRows]\n      scope: subtree\n"
+        "    - path: src/group.test.ts\n      only: [calendar]\n",
+    ))
+    nodes = {n["id"]: n for n in check(repo, None)["nodes"]}
+    assert nodes["collections"]["tests"]["unit_lines"] == 6  # both suites: lines 3-5 and 7-9
+    assert nodes["board"]["tests"]["inherited_lines"] == 3  # only the subtree suite
+
+
 def test_no_map_is_a_pass_and_removing_it_fails(repo):
     mapped = check(repo, None)["loc"]
     (repo / "docs/capabilities/collections.yaml").unlink()

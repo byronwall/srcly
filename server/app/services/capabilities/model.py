@@ -246,15 +246,15 @@ def _node(cid: str, file: str, raw: Dict[Any, Any], err) -> Capability:
         items = raw[role]
         if not _non_empty_list(items, err, file, cid, role):
             continue
-        seen: set[str] = set()
+        seen: set[tuple] = set()  # a test file may appear once per scope: its scenario cases and its local ones
         for i, item in enumerate(items):
             ref = _ref(role, item, f"{role}[{i}]", file, cid, err)
             if ref is None:
                 continue
-            if ref.path in seen:
+            if (ref.path, ref.scope) in seen:
                 err(f"{role} lists {ref.path} twice; merge the entries", file, cid, ref.path)
                 continue
-            seen.add(ref.path)
+            seen.add((ref.path, ref.scope))
             n.refs.append(ref)
     if "uses" in raw:
         uses = raw["uses"]
