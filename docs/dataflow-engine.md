@@ -73,7 +73,7 @@ srcly's symbol index (`srcly refs`, Symbols mode, Show references) takes its Typ
 - One binder per file. Python files, and TypeScript files outside the Program (tests, configs), keep tree-sitter references and position lookup. Without Node, an engine or a tsconfig, the whole index is tree-sitter, and `binder`/`binderReason` say so.
 - Freshness: the index cache key holds the source files and every `tsconfig*.json`/`jsconfig*.json`. Any change refreshes the engine before the next `symbolRefs`. A cached checker index holds while the engine's current program hash matches; a cached fallback holds while the engine is still missing.
 - Proof at product scope: `cd server && SRCLY_ENGINE_DEV=1 uv run python scripts/compare_binders.py <root>` compares both binders on every TypeScript reference and buckets the differences. On 2026-11-28 it found 39,141 of srcly's 40,736 tree-sitter references and 47,451 of explorEDA's 49,092 in the checker index. The rest were mostly name guesses and JSX tags bound to locals. Cost: `cd engine && node --expose-gc --max-old-space-size=4096 --import tsx scripts/symbol-refs-probe.ts --root <repo>`.
-- Known limits: a non-solution root tsconfig that includes an app's files hides the app's own config; the `dist` → `src` guess applies when a built package has no declaration map; after a recorded engine crash, Symbols stays on tree-sitter until the failure clears.
+- Known limits: a non-solution root tsconfig that includes an app's files hides the app's own config; the `dist` → `src` guess applies when a built package has no declaration map. After a recorded engine crash or timeout, Symbols answers from tree-sitter for 2 minutes, then tries a fresh engine on the next request.
 
 ## Implicit state (`stateSignals`)
 

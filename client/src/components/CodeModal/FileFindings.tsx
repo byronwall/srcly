@@ -55,8 +55,12 @@ export function FileFindings(props: { path: string; onJump: (line: number) => vo
                 Checked by {res().tools.map((t) => t.label).join(", ")}
               </p>
             </Show>
+            <Show when={res().status === "na" && res().findings.length > 0}>
+              {/* A checker that failed partway: what it found stands, but the file is not fully checked. */}
+              <p class="pl-1.5 text-[11px] text-[var(--plc-on-disabled)]">{`N/A: ${res().reason}`}</p>
+            </Show>
             <Show
-              when={res().status === "ok" && res().findings.length > 0}
+              when={res().status !== "running" && res().findings.length > 0}
               fallback={
                 <p class="pl-1.5 text-[11px] text-[var(--plc-on-disabled)]">
                   {res().status === "ok"

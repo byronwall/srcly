@@ -205,6 +205,31 @@ def test_registry_remembers_a_crash_until_retry(tmp_path):
     registry.close_all()
 
 
+def test_symbols_try_the_checker_again_after_a_crash_cools_down(tmp_path, monkeypatch):
+    from app.services.symbols import checker
+
+    flags = ["--crash", "status"]
+    registry = EngineRegistry(probe=lambda root: Availability(True, node=sys.executable, launch=launch(*flags)))
+    assert checker.query(tmp_path, registry)[1] == "engine-crashed"
+    # Inside the cooldown the failure stands and no engine starts.
+    flags[:] = []
+    assert checker.query(tmp_path, registry)[1] == "engine-crashed"
+    assert registry.get(tmp_path) is None
+    # After it, the query starts a fresh engine (the fake has no symbolRefs op).
+    monkeypatch.setattr(checker, "RETRY_SECONDS", 0.0)
+    assert checker.query(tmp_path, registry)[1] == "invalid-request"
+    assert registry.failure(tmp_path) is None and registry.get(tmp_path) is not None
+    # A child that outlived a recorded timeout (a background build) is replaced, not reused.
+    survivor = registry.get(tmp_path)
+    registry._failed[registry.key(tmp_path)] = EngineTimeout("routes", 1.0)
+    assert registry.retry_failed(tmp_path, 0.0)
+    assert registry.get(tmp_path) is None and not survivor.alive
+    # Its pending requests failing as it exits do not start another cooldown.
+    registry._record_failure(registry.key(tmp_path), survivor, EngineCrashed("exited", []))
+    assert registry.failure(tmp_path) is None
+    registry.close_all()
+
+
 def test_cancel_all_releases_waiting_callers(tmp_path):
     registry = _registry(tmp_path, "--hang", "routes", "--ignore-cancel")
     errors: list[EngineError] = []

@@ -5,6 +5,8 @@ import pytest
 
 from app.services.findings import duplicate_types
 from app.services.findings.duplicate_types import check_files
+from app.services.findings import overlay, tools
+from app.services.findings.model import FindingsResult
 from app.services.findings.tools import ToolTimeout
 
 
@@ -74,3 +76,28 @@ def test_oversized_files_are_skipped_and_an_expired_deadline_times_out(tmp_path:
     assert checked == [str(Path(small).resolve())]
     with pytest.raises(ToolTimeout):
         check_files(tmp_path.resolve(), [small], "t", time.monotonic() - 1)
+
+
+def test_an_unreadable_file_makes_the_run_na_and_keeps_the_other_findings(tmp_path: Path, monkeypatch):
+    shape = "{ id: string; title: string; path: string }"
+    files = [
+        write(tmp_path, "src/api.ts", f"export type Doc = {shape};\n"),
+        write(tmp_path, "src/view.ts", f"type Doc = {shape};\n"),
+        write(tmp_path, "src/locked.ts", f"type Doc = {shape};\n"),
+    ]
+    real = Path.read_bytes
+
+    def read_bytes(self):
+        if self.name == "locked.ts":
+            raise PermissionError(13, "Permission denied")
+        return real(self)
+
+    monkeypatch.setattr(Path, "read_bytes", read_bytes)
+    tool_run, findings = tools.run(duplicate_types.DuplicateTypeTool(tmp_path.resolve(), files))
+    assert tool_run.status == "na"
+    assert "src/locked.ts (Permission denied)" in tool_run.reason
+    assert [Path(f.path).name for f in findings] == ["view.ts"]
+    # The code viewer shows what was found, under the N/A reason.
+    result = FindingsResult(root=str(tmp_path.resolve()), status="ok", tools=[tool_run], findings=findings)
+    shown = overlay.file_findings(findings[0].path, result)
+    assert shown["status"] == "na" and len(shown["findings"]) == 1

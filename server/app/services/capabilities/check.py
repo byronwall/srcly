@@ -3,7 +3,9 @@
 
 Head is the working tree (tracked files plus untracked ones Git does not ignore), so the check runs
 before a commit. Base is the merge base of HEAD with a ref (``origin/main`` by default); the rules
-that compare two sides read the base's map and files from that commit with ``git``.
+that compare two sides read the base's map and files from that commit with ``git``. Both sides take
+in the files of checked-out submodules: head from each submodule's working tree, base from the
+commit the base records for it.
 
 Rules (see ``docs/capabilities.md``):
 
@@ -67,10 +69,44 @@ class Tree:
 
     files: Set[str]
     read: Callable[[str], Optional[str]]
+    # Folders (``sub/``) whose files this side cannot list: a submodule commit missing from its clone.
+    unknown: Tuple[str, ...] = ()
+
+
+def _head_links(repo: Path) -> Set[str]:
+    """The submodule paths in ``repo``'s index that are checked out."""
+    links = set()
+    for entry in _git(repo, "ls-files", "-z", "--stage", check=False).split("\0"):
+        if entry.startswith("160000 "):  # a gitlink: "mode sha stage\tpath"
+            sub = entry.split("\t", 1)[1]
+            if (repo / sub / ".git").exists():
+                links.add(sub)
+    return links
+
+
+def _has_commit(repo: Path, sha: str) -> bool:
+    return bool(_git(repo, "rev-parse", "--verify", "--quiet", f"{sha}^{{commit}}", check=False).strip())
+
+
+def _module_paths(config: str) -> Dict[str, str]:
+    """Submodule name → path, from `git config --get-regexp` lines `submodule.<name>.path <path>`."""
+    out = {}
+    for line in config.splitlines():
+        key, _, path = line.partition(" ")
+        out[key[len("submodule.") : -len(".path")]] = path
+    return out
+
+
+def _listed(repo: Path, prefix: str = "") -> Set[str]:
+    """What Git lists in ``repo``'s working tree, and in each checked-out submodule below it."""
+    out = _git(repo, "ls-files", "-z", "--cached", "--others", "--exclude-standard", check=not prefix)
+    files = {prefix + p for p in out.split("\0") if p}
+    for sub in _head_links(repo):
+        files |= _listed(repo / sub, f"{prefix}{sub}/")
+    return files
 
 
 def _head_tree(root: Path) -> Tree:
-    out = _git(root, "ls-files", "-z", "--cached", "--others", "--exclude-standard")
     listing: Dict[Path, Set[str]] = {}
 
     def spelled(rel: str) -> bool:
@@ -88,7 +124,7 @@ def _head_tree(root: Path) -> Tree:
             d = d / part
         return True
 
-    files = {p for p in out.split("\0") if p and (root / p).is_file() and spelled(p)}
+    files = {p for p in _listed(root) if (root / p).is_file() and spelled(p)}
 
     def read(rel: str) -> Optional[str]:
         try:
@@ -100,16 +136,34 @@ def _head_tree(root: Path) -> Tree:
 
 
 def _base_tree(root: Path, sha: str) -> Tree:
-    out = _git(root, "ls-tree", "-r", "-z", "--name-only", sha)
-    files = {p for p in out.split("\0") if p}
+    where: Dict[str, Tuple[Path, str]] = {}  # path → (repo, "commit:path in that repo")
+    unknown: List[str] = []
+
+    def walk(repo: Path, commit: str, prefix: str) -> None:
+        for entry in _git(repo, "ls-tree", "-r", "-z", commit, check=not prefix).split("\0"):
+            if not entry:
+                continue
+            meta, rel = entry.split("\t", 1)
+            _, kind, obj = meta.split()
+            if kind == "blob":
+                where[prefix + rel] = (repo, f"{commit}:{rel}")
+            elif kind == "commit" and (repo / rel / ".git").exists():
+                # A submodule: its files at the commit the base records, when its clone has that commit.
+                if _has_commit(repo / rel, obj):
+                    walk(repo / rel, obj, f"{prefix}{rel}/")
+                else:
+                    unknown.append(f"{prefix}{rel}/")
+
+    walk(root, sha, "")
 
     def read(rel: str) -> Optional[str]:
-        if rel not in files:
+        if rel not in where:
             return None
-        proc = subprocess.run(["git", "-C", str(root), "cat-file", "blob", f"{sha}:{rel}"], capture_output=True)
+        repo, spec = where[rel]
+        proc = subprocess.run(["git", "-C", str(repo), "cat-file", "blob", spec], capture_output=True)
         return proc.stdout.decode("utf-8", errors="replace") if proc.returncode == 0 else None
 
-    return Tree(files, read)
+    return Tree(set(where), read, tuple(unknown))
 
 
 def _resolve_base(root: Path, base: Optional[str], exact: bool) -> Tuple[Optional[Dict[str, str]], Optional[str]]:
@@ -128,18 +182,45 @@ def _resolve_base(root: Path, base: Optional[str], exact: bool) -> Tuple[Optiona
     return {"ref": base, "sha": sha}, None
 
 
-def _renames(root: Path, sha: str) -> Dict[str, str]:
-    """Old path → new path for every rename Git sees between ``sha`` and the working tree."""
-    out = _git(root, "diff", "-z", "-M", "--name-status", "--diff-filter=R", sha, check=False)
+def _renames(repo: Path, sha: str, new: str = "", old: str = "") -> Dict[str, str]:
+    """
+    Old path → new path for every rename Git sees between ``sha`` and the working tree, inside
+    checked-out submodules too. A submodule moved since base (one gitlink gone, one new) renames
+    each of its files. ``old`` and ``new`` prefix the paths of a submodule at base and at head.
+    """
+    out = _git(repo, "diff", "-z", "-M", "--name-status", "--diff-filter=R", sha, check=False)
     parts = out.split("\0")
     renames: Dict[str, str] = {}
     i = 0
     while i + 2 < len(parts):
         if parts[i].startswith("R"):
-            renames[parts[i + 1]] = parts[i + 2]
+            renames[old + parts[i + 1]] = new + parts[i + 2]
             i += 3
         else:
             i += 1
+    base_links: Dict[str, str] = {}
+    for entry in _git(repo, "ls-tree", "-r", "-z", sha, check=False).split("\0"):
+        meta, _, rel = entry.partition("\t")
+        if meta.split()[1:2] == ["commit"]:
+            base_links[rel] = meta.split()[2]
+    head_links = _head_links(repo)
+    # A submodule at the same path, or one moved: its name in .gitmodules stays.
+    pairs = [(p, p) for p in base_links if p in head_links]
+    head_paths = _module_paths(_git(repo, "config", "-f", ".gitmodules", "--get-regexp", r"^submodule\..*\.path$", check=False))
+    base_paths = _module_paths(_git(repo, "config", "--blob", f"{sha}:.gitmodules", "--get-regexp", r"^submodule\..*\.path$", check=False))
+    for name, p in base_paths.items():
+        q = head_paths.get(name)
+        if q and q != p and p in base_links and p not in head_links and q in head_links:
+            pairs.append((p, q))
+    for p, q in pairs:
+        sub, commit = repo / q, base_links[p]
+        if not _has_commit(sub, commit):
+            continue
+        if old + p != new + q:  # moved here or in a submodule above: every file moves with it
+            for rel in _git(sub, "ls-tree", "-r", "-z", "--name-only", commit, check=False).split("\0"):
+                if rel:
+                    renames[f"{old}{p}/{rel}"] = f"{new}{q}/{rel}"
+        renames.update(_renames(sub, commit, f"{new}{q}/", f"{old}{p}/"))
     return renames
 
 
@@ -331,7 +412,8 @@ def check(
     diags.extend(cmap.diagnostics)
     base_map = load(base_texts) if base_texts else None
     sizes = eligible_loc(root, verbose=verbose) if sizes is None else sizes
-    # One inventory for every rule: a file Git does not list (inside a submodule) is not eligible.
+    # One inventory for every rule: a file Git does not list (ignored, or in a submodule that is not
+    # checked out) is not eligible.
     sizes = {p: v for p, v in sizes.items() if p in head.files}
 
     # Every path an `only:` must resolve in, on each side.
@@ -421,7 +503,9 @@ def check(
     renamed_to = set(renames.values())
     added: Set[str] = set()
     if base_tree is not None:
-        added = {p for p in head.files - base_tree.files if p in sizes and p not in renamed_to}
+        added = {
+            p for p in head.files - base_tree.files if p in sizes and p not in renamed_to and not p.startswith(base_tree.unknown)
+        }
         for p in sorted(added):
             if p not in claimants:
                 diags.append(
