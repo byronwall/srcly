@@ -49,8 +49,8 @@ describe("stateSignals", () => {
     const stuck = token?.findings.filter((f) => f.stuck) ?? [];
     expect(stuck.map((f) => [f.slot, f.writer.name])).toEqual([["activityLoading", "setActivityWindow"]]);
     expect(stuck[0].missing.map((m) => m.name)).toContain("start");
-    // scanStore and upload-store, plus three in review/: load, save (stale exits) and refresh (self-bump).
-    expect(result.counts.stuck).toBe(5);
+    // scanStore and upload-store, plus review/: stale-exits (2), self-bump (1), flow (4), instances (1).
+    expect(result.counts.stuck).toBe(10);
   });
 
   it("Rule B: a stale exit that leaves before the flag is cleared keeps it on", () => {
@@ -59,6 +59,28 @@ describe("stateSignals", () => {
       ["this.loading", "load", true, ["cancel"]],
       ["this.saving", "save", true, ["cancel"]],
     ]);
+  });
+
+  it("Rule B: every way out counts: fall-through, a return after the next await, a compound test, a later set; a finally that clears does", () => {
+    const token = result.tokens.find((t) => t.file === "src/review/flow.ts");
+    expect(token?.findings.map((f) => [f.slot, f.writer.name, f.stuck, f.missing.some((m) => m.name === "stop")])).toEqual([
+      ["a", "fallsThrough", true, true],
+      ["b", "afterAwait", true, true],
+      ["c", "compound", true, true],
+      ["d", "setAgain", true, true],
+    ]);
+  });
+
+  it("Rule B: two instances of one class are two objects", () => {
+    const token = result.tokens.find((t) => t.file === "src/review/instances.ts");
+    expect(token?.bumpers.map((b) => b.name)).toEqual(["cancelPanel"]);
+    expect(token?.findings.map((f) => [f.slot, f.writer.name, f.stuck])).toEqual([["this.busy", "work", true]]);
+  });
+
+  it("Rule A: a namespace member's alias keeps its fields apart, and an alias that names itself does not stop the run", () => {
+    const panel = result.clusters.find((c) => c.file === "src/review/ns-state.ts");
+    expect(panel?.slots).toEqual(["panel.open", "panel.pinned", "panel.width"]);
+    expect(result.files).toContain("src/review/unfinished.ts");
   });
 
   it("Rule B: a writer that bumps its own token is checked, and is not in its own missing list", () => {

@@ -42,6 +42,10 @@ class StateReport:
     started: float = 0.0
     """When the engine began reading the files: a file changed after it has lines this result does not match."""
 
+    def key(self) -> Optional[str]:
+        """Which saved run this is: the tree carries it, so the code viewer marks from this very run or not at all."""
+        return f"{self.fingerprint}@{self.started}" if self.status == "ok" and self.fingerprint else None
+
     def path(self, rel: str) -> str:
         """An engine path (``/``-separated, relative to the root) as the scan spells absolute paths."""
         return os.path.normpath(os.path.join(self.root, rel))

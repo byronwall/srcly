@@ -303,6 +303,8 @@ class ScanJob(ScanObserver):
         if flow is not None:
             dataflow_signals.apply_to_tree(tree, flow)
         dataflow_state.apply_to_tree(tree, machines)
+        # The code viewer sends this back, so its marks come from the run behind these counts.
+        tree["state_snapshot"] = machines.key()
         data = json.dumps(compact_tree(tree), separators=(",", ":")).encode()
         with self._result_json_lock:
             self._overlay_json[window] = (signature, data)
@@ -459,13 +461,6 @@ class ScanJobManager:
     def get(self, job_id: str) -> Optional[ScanJob]:
         with self._lock:
             return self._jobs.get(job_id)
-
-    def latest(self, root_path: Path) -> Optional[ScanJob]:
-        """The newest finished scan of exactly ``root_path``."""
-        resolved = root_path.resolve()
-        with self._lock:
-            done = [job for job in self._jobs.values() if job.root_path == resolved and job.finished]
-        return max(done, key=lambda job: job.created_at, default=None)
 
     def cancel(self, job_id: str) -> Optional[ScanJob]:
         job = self.get(job_id)

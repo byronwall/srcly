@@ -109,6 +109,24 @@ def test_saved_result_reads_back_only_for_its_own_root_and_files(tmp_path):
     assert state.snapshot(root, "changed").reason == state.NOT_RUN
 
 
+def test_viewer_marks_only_from_the_run_behind_the_tree(tmp_path):
+    from app.routers.files import _state_markers
+
+    (tmp_path / "src").mkdir()
+    store = tmp_path / "src" / "store.ts"
+    store.write_text("x\n")
+    report = _report()
+    report.root, report.fingerprint, report.started = str(tmp_path), "fp", store.stat().st_mtime + 1
+    state.saved.save(state.KIND, tmp_path, report.as_dict())
+    shown = report.key()
+    assert _state_markers(store, str(tmp_path), shown)[state.METRIC]
+    assert _state_markers(store, str(tmp_path), None) == {}
+    # A refresh of the same files replaces the saved run: the open tree's key no longer marks.
+    report.started += 1
+    state.saved.save(state.KIND, tmp_path, report.as_dict())
+    assert _state_markers(store, str(tmp_path), shown) == {}
+
+
 def test_report_puts_stuck_flags_first_and_stale_values_as_detail():
     text = state.render_section(_report())
     assert text.index("### Stuck busy flags") < text.index("### State clusters") < text.index("Low priority: 1 stale value")
