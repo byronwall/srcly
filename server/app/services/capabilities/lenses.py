@@ -127,25 +127,48 @@ def co_changes(root: Path, nodes: List[Dict[str, Any]], limit: int = 2000) -> Di
         return {"status": "unavailable", "lens": "together", "reason": str(exc).strip() or "Git could not read the history"}
     commits: List[Dict[str, Any]] = []
     dropped = scanned = 0
-    # Newest first: a rename maps the older path to the path it became, so an older commit to it counts for today's claim.
-    later: Dict[str, str] = {}
+    # Which of today's files each path held, walking back in time. A path absent from `holds` still holds
+    # the file of the same name; None means the path held a file that no longer exists (deleted, or
+    # replaced by another file under the same name), so its older commits count for nobody.
+    holds: Dict[str, Optional[str]] = {}
+    # Renames not committed yet (the map reads the working tree): today's path was an older path at HEAD.
+    try:
+        for line in run_git(root, "diff", "--name-status", "--find-renames", "HEAD").splitlines():
+            parts = line.split("\t")
+            if len(parts) == 3 and parts[0][:1] == "R":
+                holds[parts[1]] = parts[2]
+                holds[parts[2]] = None
+    except (GitError, subprocess.SubprocessError, OSError):
+        pass
+
+    def now(path: str) -> Optional[str]:
+        return holds.get(path, path)
+
     for chunk in out.split("\0")[1:]:
         head, _, body = chunk.partition("\n")
         sha, _, subject = head.partition("\t")
         scanned += 1
-        paths: List[str] = []
-        renames: List[Tuple[str, str]] = []
+        paths: List[Optional[str]] = []
+        before: Dict[str, Optional[str]] = {}
         for line in body.splitlines():
             parts = line.split("\t")
-            if len(parts) == 3 and parts[0][:1] in "RC":
-                paths.append(later.get(parts[2], parts[2]))
-                if parts[0][:1] == "R":
-                    renames.append((parts[1], later.get(parts[2], parts[2])))
+            status = parts[0][:1]
+            if len(parts) == 3 and status in "RC":
+                old, new = parts[1], parts[2]
+                paths.append(now(new))
+                if status == "R":
+                    # Before this commit, today's file lived at `old`; whatever was at `new` is another file.
+                    before[old] = now(new)
+                    before.setdefault(new, None)
             elif len(parts) == 2:
-                paths.append(later.get(parts[1], parts[1]))
-        for old, now in renames:
-            later[old] = now
-        caps = sorted({c for p in paths for c in claims.get(p, ())})
+                path = parts[1]
+                paths.append(now(path))
+                if status == "A":
+                    before.setdefault(path, None)  # created here: older commits to this path were another file
+                elif status == "D":
+                    before.setdefault(path, None)  # the deleted file is not today's
+        holds.update(before)
+        caps = sorted({c for p in paths if p for c in claims.get(p, ())})
         if len(caps) > MASS_COMMIT:
             dropped += 1
         elif caps:

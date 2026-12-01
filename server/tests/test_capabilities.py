@@ -604,3 +604,31 @@ def test_co_changes_follows_a_rename_back(repo):
     _git(repo, "commit", "-qm", "back to Board")
     out = co_changes(repo, check(repo, None)["nodes"])
     assert [c["subject"] for c in out["commits"] if "board" in c["caps"]][:3] == ["back to Board", "edit under the old name", "old name"]
+
+
+def test_co_changes_does_not_hand_a_reused_path_the_old_files_history(repo):
+    from app.services.capabilities.lenses import co_changes
+
+    # The old Board.tsx gets a commit, is deleted, and an unrelated file is renamed into its path.
+    (repo / "src/Board.tsx").write_text("export function Board() {\n  return 9;\n}\n")
+    _git(repo, "commit", "-qam", "old board edit")
+    _git(repo, "rm", "-q", "src/Board.tsx")
+    _git(repo, "commit", "-qm", "delete old board")
+    (repo / "src/Other.tsx").write_text("export function Board() {\n  return 'new';\n}\nexport const other = 1;\n")
+    _git(repo, "add", "src/Other.tsx")
+    _git(repo, "commit", "-qm", "add other")
+    _git(repo, "mv", "src/Other.tsx", "src/Board.tsx")
+    _git(repo, "commit", "-qm", "other becomes board")
+    subjects = [c["subject"] for c in co_changes(repo, check(repo, None)["nodes"])["commits"] if "board" in c["caps"]]
+    assert "old board edit" not in subjects and subjects[:2] == ["other becomes board", "add other"]
+
+
+def test_co_changes_follows_an_uncommitted_rename(repo):
+    from app.services.capabilities.lenses import co_changes
+
+    (repo / "src/Board.tsx").write_text("export function Board() {\n  return 2;\n}\n")
+    _git(repo, "commit", "-qam", "board edit")
+    _git(repo, "mv", "src/Board.tsx", "src/Board2.tsx")
+    _write(repo, {"docs/capabilities/collections.yaml": AREA.replace("src/Board.tsx", "src/Board2.tsx")})
+    subjects = [c["subject"] for c in co_changes(repo, check(repo, None)["nodes"])["commits"] if "board" in c["caps"]]
+    assert subjects[:1] == ["board edit"]

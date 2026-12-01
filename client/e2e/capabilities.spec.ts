@@ -324,6 +324,11 @@ test("Changes with follows the selection and ranks what changed in the same comm
   await expect(page.locator("[data-cap-lens-note]")).toContainText("Select a capability");
   await expect(page.locator('[data-cap-lens-option="together"] [data-cap-lens-count]')).toHaveText("–");
 
+  // Tick a task has 2 commits: too little history, said the same way on the switch, the note and the rail.
+  await page.locator('[data-capability="task-tick"]').click();
+  await expect(page.locator("[data-cap-lens-note]")).toContainText("too little history (2 commits)", { timeout: 30_000 });
+  await expect(page.locator('[data-cap-lens-option="together"] [data-cap-lens-count]')).toHaveText("–");
+  await expect(page.locator("[data-cap-ranked]")).toHaveCount(0);
   await page.locator('[data-capability="note-editor"]').click();
   await expect(page.locator('[data-capability="note-export"]')).toHaveAttribute("data-lens-level", "often", { timeout: 30_000 });
   await expect(page.locator('[data-capability="task-tick"]')).not.toHaveAttribute("data-lens-level", /.+/);

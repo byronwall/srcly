@@ -379,7 +379,7 @@ export default function CapabilitiesView(props: {
   /** The active scored lens with its hue and levels; null under Weak tests and Changes. */
   const scored = createMemo((): (Scored & { hue: string; levels: LevelDef[] }) | null => {
     if (lens() === "blast" && blast()) return { ...blast()!, hue: BLAST_HUE, levels: BLAST_LEVELS };
-    if (lens() === "together" && partners()) return { ...partners()!, hue: TOGETHER_HUE, levels: TOGETHER_LEVELS };
+    if (lens() === "together" && partners() && partners()!.history >= MIN_HISTORY) return { ...partners()!, hue: TOGETHER_HUE, levels: TOGETHER_LEVELS };
     return null;
   });
   /** Why the active lens shows no color yet: its input is still read, or there is none (the reason). Null once it has data. */
@@ -405,7 +405,7 @@ export default function CapabilitiesView(props: {
     return null;
   };
   /** A lens's count for the switch, or why there is none: still reading, or no data (never a 0 that means "unknown"). */
-  const lensCount = (id: Lens): number | "reading" | "n/a" | "select" => {
+  const lensCount = (id: Lens): number | "reading" | "n/a" | "select" | "few" => {
     if (id === "weak") return weakTotal();
     if (id === "changed") {
       const r = changedNow();
@@ -416,7 +416,9 @@ export default function CapabilitiesView(props: {
       // It counts partners of the selection: nothing to count before one is picked.
       if (t?.status === "unavailable") return "n/a";
       if (!current()) return "select";
-      return !t ? "reading" : (partners()?.scores.size ?? 0);
+      if (!t) return "reading";
+      // Under the history minimum there is no measurement: never "0 partners".
+      return partners()!.history < MIN_HISTORY ? "few" : partners()!.scores.size;
     }
     const e = edges();
     // Zero only when something was measured: a map whose code the graph does not read has no count.
@@ -622,7 +624,7 @@ export default function CapabilitiesView(props: {
               const count = () => lensCount(l.id);
               const says = () => {
                 const c = count();
-                return typeof c === "number" ? l.says(c) : c === "reading" ? `${l.label}: reading` : c === "select" ? `${l.label}: select a capability to count its partners` : `${l.label}: no data`;
+                return typeof c === "number" ? l.says(c) : c === "reading" ? `${l.label}: reading` : c === "select" ? `${l.label}: select a capability to count its partners` : c === "few" ? `${l.label}: too little history for the selection` : `${l.label}: no data`;
               };
               return (
                 <button type="button" role="radio" aria-checked={lens() === l.id} aria-label={says()} title={says()} data-cap-lens-option={l.id} onClick={() => setLens(l.id)}>
@@ -631,7 +633,7 @@ export default function CapabilitiesView(props: {
                     {(() => {
                       const c = count();
                       // Every width keeps the unit: a bare number reads as "0 tests" (#548). Compact rows shorten the name instead.
-                      return c === "reading" ? "…" : c === "n/a" ? "n/a" : c === "select" ? "–" : counted(c, l.unit);
+                      return c === "reading" ? "…" : c === "n/a" ? "n/a" : c === "select" || c === "few" ? "–" : counted(c, l.unit);
                     })()}
                   </span>
                 </button>
