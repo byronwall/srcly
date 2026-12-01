@@ -111,3 +111,12 @@ def get_edges(path: str) -> Dict[str, Any]:
     if result.get("status") != "checked":
         return {"status": "unavailable", "lens": "edges", "reason": result.get("reason") or "the repo has no capabilities map"}
     return lenses.capability_edges(Path(path).resolve(), result["nodes"])
+
+
+@router.get("/together")
+def get_together(path: str) -> Dict[str, Any]:
+    """Recent first-parent commits as the capabilities each touched (mass commits dropped), for Changes with…."""
+    result = get_capabilities(path)
+    if result.get("status") != "checked":
+        return {"status": "unavailable", "lens": "together", "reason": result.get("reason") or "the repo has no capabilities map"}
+    return lenses.co_changes(Path(path).resolve(), result["nodes"])

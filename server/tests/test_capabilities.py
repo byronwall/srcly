@@ -576,3 +576,67 @@ def test_edges_come_from_imports_and_a_label_needs_one(repo):
     unbacked = [d for d in result["diagnostics"] if d["rule"] == "unbacked-use"]
     assert [(d["node"], d["severity"]) for d in unbacked] == [("calendar", "warning")]
     assert next(n for n in result["nodes"] if n["id"] == "board")["uses"] == {"calendar": "Board rows share the date helpers."}
+
+
+def test_co_changes_lists_capabilities_per_commit(repo):
+    from app.services.capabilities.lenses import co_changes
+
+    result = check(repo, None)
+    (repo / "src/Board.tsx").write_text("export function Board() {\n  return 2;\n}\n")
+    _git(repo, "commit", "-qam", "board only")
+    (repo / "src/group.ts").write_text(GROUP_TS + "export const z = 1;\n")
+    _git(repo, "commit", "-qam", "shared helpers")
+    out = co_changes(repo, result["nodes"])
+    assert out["status"] == "ok" and out["scanned"] == 3
+    # Newest first; group.ts is claimed by board and calendar, so both changed together.
+    assert [(c["subject"], c["caps"]) for c in out["commits"][:2]] == [("shared helpers", ["board", "calendar"]), ("board only", ["board"])]
+
+
+def test_co_changes_follows_a_rename_back(repo):
+    from app.services.capabilities.lenses import co_changes
+
+    # Board.tsx starts life as Old.tsx: commits to the old name still count for the board.
+    _git(repo, "mv", "src/Board.tsx", "src/Old.tsx")
+    _git(repo, "commit", "-qm", "old name")
+    (repo / "src/Old.tsx").write_text("export function Board() {\n  return 3;\n}\n")
+    _git(repo, "commit", "-qam", "edit under the old name")
+    _git(repo, "mv", "src/Old.tsx", "src/Board.tsx")
+    _git(repo, "commit", "-qm", "back to Board")
+    out = co_changes(repo, check(repo, None)["nodes"])
+    assert [c["subject"] for c in out["commits"] if "board" in c["caps"]][:3] == ["back to Board", "edit under the old name", "old name"]
+
+
+def test_co_changes_does_not_hand_a_reused_path_the_old_files_history(repo):
+    from app.services.capabilities.lenses import co_changes
+
+    # The old Board.tsx gets a commit, is deleted, and an unrelated file is renamed into its path.
+    (repo / "src/Board.tsx").write_text("export function Board() {\n  return 9;\n}\n")
+    _git(repo, "commit", "-qam", "old board edit")
+    _git(repo, "rm", "-q", "src/Board.tsx")
+    _git(repo, "commit", "-qm", "delete old board")
+    (repo / "src/Other.tsx").write_text("export function Board() {\n  return 'new';\n}\nexport const other = 1;\n")
+    _git(repo, "add", "src/Other.tsx")
+    _git(repo, "commit", "-qm", "add other")
+    _git(repo, "mv", "src/Other.tsx", "src/Board.tsx")
+    _git(repo, "commit", "-qm", "other becomes board")
+    subjects = [c["subject"] for c in co_changes(repo, check(repo, None)["nodes"])["commits"] if "board" in c["caps"]]
+    assert "old board edit" not in subjects and subjects[:2] == ["other becomes board", "add other"]
+
+
+def test_co_changes_follows_an_uncommitted_rename(repo):
+    from app.services.capabilities.lenses import co_changes
+
+    (repo / "src/Board.tsx").write_text("export function Board() {\n  return 2;\n}\n")
+    _git(repo, "commit", "-qam", "board edit")
+    _git(repo, "mv", "src/Board.tsx", "src/Board2.tsx")
+    _write(repo, {"docs/capabilities/collections.yaml": AREA.replace("src/Board.tsx", "src/Board2.tsx")})
+    subjects = [c["subject"] for c in co_changes(repo, check(repo, None)["nodes"])["commits"] if "board" in c["caps"]]
+    assert subjects[:1] == ["board edit"]
+
+    # The same move done outside Git (no `git mv`): the history still follows, and the real index is untouched.
+    _git(repo, "reset", "-q", "--hard")
+    (repo / "src/Board.tsx").rename(repo / "src/Board3.tsx")
+    _write(repo, {"docs/capabilities/collections.yaml": AREA.replace("src/Board.tsx", "src/Board3.tsx")})
+    subjects = [c["subject"] for c in co_changes(repo, check(repo, None)["nodes"])["commits"] if "board" in c["caps"]]
+    assert subjects[:1] == ["board edit"]
+    assert "Board3" not in subprocess.run(["git", "-C", str(repo), "diff", "--cached", "--name-only"], capture_output=True, text=True).stdout

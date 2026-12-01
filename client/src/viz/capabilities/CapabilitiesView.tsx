@@ -7,12 +7,20 @@ import FileList, { TestOutline, type FileItem } from "../../components/rail/File
 import { CLICK_HINT, HoverCard, RailPanel, RailSection } from "../../components/rail/Rail";
 import {
   BLAST_HUE,
+  MIN_HISTORY,
+  MIN_SHARED,
+  TOGETHER_HUE,
+  TOGETHER_LEVELS,
+  changesWith,
+  fetchTogether,
+  type Together,
   BLAST_LEVELS,
   WIDE,
   blastRadius,
   hueFill,
   CHANGE_LEVELS,
   LENSES,
+  counted,
   CHANGE_STYLE,
   LEVEL_STYLE,
   changeFill,
@@ -286,6 +294,8 @@ export default function CapabilitiesView(props: {
    * counts for its parent's box): `into` imports it, `out` is imported by it. Null with no selection.
    */
   const linkMarks = createMemo(() => {
+    // Changes with has its own partners on the map; import rings there would answer a different question.
+    if (lens() === "together") return null;
     const lay = boxes();
     const sel = selected();
     const l = links();
@@ -351,9 +361,26 @@ export default function CapabilitiesView(props: {
     const e = edges();
     return e?.status === "ok" && (props.map?.nodes ?? []).some((n) => n.loc.direct > 0 && !e.na[n.id]);
   };
+  // Commits as the capabilities each touched, read once per map in the background (about 2 s on Visual Notes).
+  const [together, setTogether] = createSignal<Together | undefined>();
+  let togetherFor: CapMap | undefined;
+  createEffect(() => {
+    const m = props.map;
+    if (m?.status !== "checked" || !m.root || togetherFor === m) return;
+    togetherFor = m;
+    setTogether(undefined);
+    void fetchTogether(m.root).then((r) => props.map === m && setTogether(r));
+  });
+  /** Changes with… follows the selection: its partners, or null with no selection or no history. */
+  const partners = createMemo(() => {
+    const t = together();
+    const sel = current();
+    return t?.status === "ok" && sel ? changesWith(t, sel.id) : null;
+  });
   /** The active scored lens with its hue and levels; null under Weak tests and Changes. */
   const scored = createMemo((): (Scored & { hue: string; levels: LevelDef[] }) | null => {
     if (lens() === "blast" && blast()) return { ...blast()!, hue: BLAST_HUE, levels: BLAST_LEVELS };
+    if (lens() === "together" && partners() && partners()!.history >= MIN_HISTORY) return { ...partners()!, hue: TOGETHER_HUE, levels: TOGETHER_LEVELS };
     return null;
   });
   /** Why the active lens shows no color yet: its input is still read, or there is none (the reason). Null once it has data. */
@@ -368,14 +395,31 @@ export default function CapabilitiesView(props: {
       const r = changedNow();
       return changedFiles() ? null : r?.status === "unavailable" ? r.reason : "Reading Git…";
     }
+    if (lens() === "together") {
+      const t = together();
+      if (t?.status === "unavailable") return `Changes with: n/a, ${t.reason}`;
+      if (!current()) return "Select a capability to see what changes with it";
+      if (!t) return "Reading the history…";
+      const h = partners()!.history;
+      if (h < MIN_HISTORY) return `${current()!.title}: too little history (${h} ${h === 1 ? "commit" : "commits"})`;
+    }
     return null;
   };
   /** A lens's count for the switch, or why there is none: still reading, or no data (never a 0 that means "unknown"). */
-  const lensCount = (id: Lens): number | "reading" | "n/a" => {
+  const lensCount = (id: Lens): number | "reading" | "n/a" | "select" | "few" => {
     if (id === "weak") return weakTotal();
     if (id === "changed") {
       const r = changedNow();
       return !r ? "reading" : r.status === "ok" ? changes().size : "n/a";
+    }
+    if (id === "together") {
+      const t = together();
+      // It counts partners of the selection: nothing to count before one is picked.
+      if (t?.status === "unavailable") return "n/a";
+      if (!current()) return "select";
+      if (!t) return "reading";
+      // Under the history minimum there is no measurement: never "0 partners".
+      return partners()!.history < MIN_HISTORY ? "few" : partners()!.scores.size;
     }
     const e = edges();
     // Zero only when something was measured: a map whose code the graph does not read has no count.
@@ -416,7 +460,11 @@ export default function CapabilitiesView(props: {
     return { change: changes().get(id) ?? null, since: sinceText(c) };
   };
   const weakTotal = createMemo(() => (props.map?.nodes ?? []).filter((n) => isWeak(testLevel(n))).length);
-  const markWord = () => LENSES.find((l) => l.id === lens())!.unit;
+  /** The active lens's unit for a count ("3 weak", "1 partner"). */
+  const markWord = (n: number) => {
+    const unit = LENSES.find((l) => l.id === lens())!.unit;
+    return n === 1 && unit.endsWith("s") ? unit.slice(0, -1) : unit;
+  };
   /** The hue of the active lens, for its counts and lines. */
   const lensHue = () => (lens() === "weak" ? "var(--plc-warning)" : lens() === "changed" ? "var(--plc-chart-6)" : `var(${scored()?.hue ?? BLAST_HUE})`);
   /** The rail's ranking for a scored lens: the same signal the tiles show, strongest first. */
@@ -428,6 +476,19 @@ export default function CapabilitiesView(props: {
       .filter((r) => r.n)
       .sort((a, b) => b.v.value - a.v.value || b.n.loc.direct - a.n.loc.direct);
     const na = Object.keys(sc.na).length;
+    if (lens() === "together") {
+      const p = partners()!;
+      const t = together() as Extract<Together, { status: "ok" }>;
+      return {
+        title: `Changes with ${current()!.title}`,
+        summary: rows.length
+          ? `${rows.length} ${rows.length === 1 ? "capability changes" : "capabilities change"} with it in at least ${MIN_SHARED} and 10% of its ${p.history} commits.`
+          : `No capability changes with it in at least ${MIN_SHARED} and 10% of its ${p.history} commits.`,
+        note: `Last ${t.scanned} first-parent commits${t.dropped ? `; ${t.dropped} that touch more than 20 capabilities are left out` : ""}.`,
+        hue: sc.hue,
+        rows: rows.slice(0, 10).map((r) => ({ n: r.n, value: `${p.detail.get(r.n.id)!.shared} · ${Math.round(r.v.value * 100)}%`, strength: r.v.strength })),
+      };
+    }
     return {
       title: "Widest blast radius",
       summary: rows.length
@@ -440,6 +501,21 @@ export default function CapabilitiesView(props: {
   });
   /** The card and inspector lead for a scored lens: why this capability has its color, or that it has none. */
   const leadOf = (id: string): Lead | null => {
+    if (lens() === "together") {
+      const p = partners();
+      const sel = current();
+      if (!p || !sel || p.history < MIN_HISTORY) return null;
+      if (id === sel.id) return { hue: TOGETHER_HUE, strong: `${p.history}`, text: `commits changed it; ${p.scores.size} ${p.scores.size === 1 ? "capability changes" : "capabilities change"} with it`, rows: [] };
+      const d = p.detail.get(id);
+      if (!d) return { hue: TOGETHER_HUE, text: `Never changed in the same commit as ${sel.title}`, rows: [] };
+      return {
+        hue: TOGETHER_HUE,
+        strong: `${d.shared} of ${p.history}`,
+        text: `commits that changed ${sel.title} changed this too (${Math.round((d.shared / p.history) * 100)}%)`,
+        rows: [],
+        note: `Last: ${d.last}`,
+      };
+    }
     if (lens() !== "blast") return null;
     const e = edges();
     const n = byId().get(id);
@@ -549,16 +625,16 @@ export default function CapabilitiesView(props: {
               const count = () => lensCount(l.id);
               const says = () => {
                 const c = count();
-                return typeof c === "number" ? l.says(c) : c === "reading" ? `${l.label}: reading` : `${l.label}: no data`;
+                return typeof c === "number" ? l.says(c) : c === "reading" ? `${l.label}: reading` : c === "select" ? `${l.label}: select a capability to count its partners` : c === "few" ? `${l.label}: too little history for the selection` : `${l.label}: no data`;
               };
               return (
                 <button type="button" role="radio" aria-checked={lens() === l.id} aria-label={says()} title={says()} data-cap-lens-option={l.id} onClick={() => setLens(l.id)}>
-                  {l.label}
+                  {compact() || narrow() ? l.short : l.label}
                   <span class="cap-seg-count" data-cap-lens-count>
                     {(() => {
                       const c = count();
-                      // Compact rows keep the number; the unit is in the tooltip and the label.
-                      return c === "reading" ? "…" : c === "n/a" ? "n/a" : compact() || narrow() ? String(c) : `${c} ${l.unit}`;
+                      // Every width keeps the unit: a bare number reads as "0 tests" (#548). Compact rows shorten the name instead.
+                      return c === "reading" ? "…" : c === "n/a" ? "n/a" : c === "select" || c === "few" ? "–" : counted(c, l.unit);
                     })()}
                   </span>
                 </button>
@@ -689,7 +765,7 @@ export default function CapabilitiesView(props: {
                           </Show>
                           <Show when={weak() > 0 && g.w > 210}>
                             <span class="cap-area-weak" style={{ color: lensHue() }}>
-                              {weak()} {markWord()}
+                              {weak()} {markWord(weak())}
                             </span>
                           </Show>
                         </button>
@@ -897,11 +973,11 @@ export default function CapabilitiesView(props: {
                     changes={changes()}
                     changed={changedFiles()}
                     markedUnder={markedUnder}
-                    markWord={markWord()}
+                    markWord={markWord}
                     hue={lensHue()}
                     ranked={rankedScores()}
                     onSelect={select} onHover={hoverIn} onHoverOut={hoverOut} />}>
-                {(n) => <Detail node={n()} byId={byId()} links={linksOf(n().id)} unbacked={unbackedOf(n().id)} lead={leadOf(n().id)} onShowLinks={linksMode() ? undefined : () => setLinksMode(true)} current={fileSel()} change={lensChange(n().id)} diff={lens() === "changed" ? changedFiles()?.files : undefined} onSelect={select} onOpenAt={props.onOpenAt} />}
+                {(n) => <Detail node={n()} byId={byId()} links={linksOf(n().id)} unbacked={unbackedOf(n().id)} lead={leadOf(n().id)} ranked={lens() === "together" ? rankedScores() : null} onRankSelect={select} onShowLinks={linksMode() ? undefined : () => setLinksMode(true)} current={fileSel()} change={lensChange(n().id)} diff={lens() === "changed" ? changedFiles()?.files : undefined} onSelect={select} onOpenAt={props.onOpenAt} />}
               </Show>
             }
           >
@@ -1182,7 +1258,7 @@ function Overview(props: {
   changes: Map<string, Change>;
   changed: Extract<ChangedFiles, { status: "ok" }> | undefined;
   markedUnder: (id: string) => number;
-  markWord: string;
+  markWord: (n: number) => string;
   hue: string;
   ranked: Ranked | null;
   onSelect: (id: string) => void;
@@ -1250,7 +1326,7 @@ function Overview(props: {
                         <span class="font-medium">{a.title}</span>
                         <Show when={props.markedUnder(a.id) > 0}>
                           <span class="text-[11px] tabular-nums" style={{ color: props.hue }}>
-                            {props.markedUnder(a.id)} {props.markWord}
+                            {props.markedUnder(a.id)} {props.markWord(props.markedUnder(a.id))}
                           </span>
                         </Show>
                       </span>
@@ -1412,6 +1488,9 @@ function Detail(props: {
   /** Labels the check found no import behind (`unbacked-use`), by target ID. */
   unbacked: Set<string>;
   lead: Lead | null;
+  /** A lens that ranks around the selection (Changes with): its list, under the lead. */
+  ranked?: Ranked | null;
+  onRankSelect?: (id: string) => void;
   current: string | null;
   byId: Map<string, CapNode>;
   change: { change: Change | null; since: string } | null;
@@ -1449,6 +1528,9 @@ function Detail(props: {
       <Signals node={props.node} />
       <Show when={props.change}>{(c) => <ChangeLine node={props.node} change={c().change} since={c().since} />}</Show>
       <Show when={props.lead}>{(l) => <LensLead lead={l()} />}</Show>
+      <Show when={props.ranked}>
+        {(r) => <RankedSection ranked={r()} byId={props.byId} onSelect={(id) => props.onRankSelect?.(id)} onHover={() => {}} onHoverOut={() => {}} />}
+      </Show>
       <Show when={props.node.loc.direct > 0}>
         <Show
           when={props.links.state === "ok" && props.links}
