@@ -12,8 +12,11 @@ export type CapRef = {
   class?: string;
   resolves: boolean;
   only?: { name: string; resolved: { line: number; end_line: number; detail: string } | null; candidates: unknown[] }[];
-  /** Whole-file LOC, for code files. */
+  /** Whole-file measures, for eligible code files only (a ref with `loc` is eligible code). Null: not measured. */
   loc?: number;
+  complexity?: number | null;
+  functions?: number | null;
+  files?: number;
   /** The first sentence of the file's own docstring or leading comment; absent when it states none. */
   description?: string;
   /** An agent-written summary (`srcly describe`), only where the file states no description. `stale`: the file changed since. */
@@ -38,6 +41,8 @@ export type CapNode = {
   docs: string[];
   refs: CapRef[];
   loc: { direct: number; total: number; files: number; shared_files: number };
+  /** Each measure's allocated size: `direct` (its own files) and `total` (with its children). */
+  measures?: Record<Measure, { direct: number; total: number }>;
   /** Authored labels for derived edges: other capability ID → a sentence of data flow. */
   uses?: Record<string, string>;
   tests: { linked: number; resolved: number; unit_lines: number; e2e_lines: number; lines_per_100_loc: number | null };
@@ -75,9 +80,25 @@ export type CapMap = {
   diagnostics: CapDiagnostic[];
   /** With no map (`no-map`), the server sends only `eligible` and `eligible_files`: the size of the mapping job. */
   loc?: { eligible: number; claimed: number; unclaimed: number; eligible_files: number; claimed_files: number; unclaimed_files: number; claimed_pct: number | null };
-  unclaimed?: { path: string; loc: number; new: boolean }[];
+  unclaimed?: ({ path: string; loc: number; new: boolean } & Partial<Record<Exclude<Measure, "loc">, number | null>>)[];
   guides?: CapGuide[];
+  /** Each measure's totals: `unclaimed` + the roots' totals = `eligible`. */
+  measures?: Record<Measure, { eligible: number; claimed: number; unclaimed: number; unmeasured_files: number }>;
 };
+
+/** What a box's area is: allocated LOC (default), summed cyclomatic complexity, functions, or files. */
+export type Measure = "loc" | "complexity" | "functions" | "files";
+export const MEASURES: { id: Measure; label: string; unit: string; hint: string }[] = [
+  { id: "loc", label: "LOC", unit: "LOC", hint: "Lines of code" },
+  { id: "complexity", label: "Complexity", unit: "CCN", hint: "Summed cyclomatic complexity of the functions" },
+  { id: "functions", label: "Functions", unit: "fns", hint: "Functions, methods and components" },
+  { id: "files", label: "Files", unit: "files", hint: "Code files; a shared file counts 1/k for each of its k claimants" },
+];
+
+/** A capability's allocated size by a measure; a server without measures has LOC only. */
+export const sized = (n: CapNode, m: Measure, part: "direct" | "total"): number => n.measures?.[m]?.[part] ?? (m === "loc" ? n.loc[part] : 0);
+/** A code file's whole-file value by a measure (`files` is 1); 0 when it is not eligible code or not measured. */
+export const fileSize = (r: { loc?: number } & Partial<Record<Measure, number | null>>, m: Measure): number => (r.loc === undefined ? 0 : m === "files" ? 1 : (r[m] ?? 0));
 
 const unavailable = (reason: string): CapMap => ({ status: "unavailable", reason, ok: false, nodes: [], diagnostics: [] });
 
@@ -142,16 +163,18 @@ export function unclaimedFolder(path: string): string {
   return parts.slice(0, depth).join("/") || "(repo root)";
 }
 
-export function unclaimedGroups(map: CapMap): { folder: string; loc: number; files: { path: string; loc: number }[] }[] {
-  const groups = new Map<string, { folder: string; loc: number; files: { path: string; loc: number }[] }>();
+/** Unclaimed files by folder, largest first; `size` is the folder's total by `measure`. */
+export function unclaimedGroups(map: CapMap, measure: Measure = "loc"): { folder: string; loc: number; size: number; files: { path: string; loc: number }[] }[] {
+  const groups = new Map<string, { folder: string; loc: number; size: number; files: { path: string; loc: number }[] }>();
   for (const u of map.unclaimed ?? []) {
     const folder = unclaimedFolder(u.path);
-    const g = groups.get(folder) ?? { folder, loc: 0, files: [] };
+    const g = groups.get(folder) ?? { folder, loc: 0, size: 0, files: [] };
     g.loc += u.loc;
+    g.size += fileSize(u, measure);
     g.files.push(u);
     groups.set(folder, g);
   }
-  return [...groups.values()].sort((a, b) => b.loc - a.loc);
+  return [...groups.values()].sort((a, b) => b.size - a.size);
 }
 
 /** A capability matches a search when its title, promise, ID or any of its file paths contains the text. */
@@ -182,11 +205,12 @@ export type Layout = { groups: Box[]; tiles: (Box & { group: string })[] };
  * a label strip, and its children are tiles. Beside child capabilities, a group's own code is one
  * more tile ("own files"). A leaf capability's tiles are its code files, so a level down never
  * repeats the label above it, and the zoomed area's own files get a box of file tiles too.
- * File tiles split the capability's allocated LOC in proportion to whole-file LOC, so sizes add up.
+ * File tiles split the capability's allocated size in proportion to each file's whole-file value, so
+ * sizes add up. `measure` picks what a box's area is (allocated LOC by default).
  * Zoomed into a leaf, the leaf is the one group. Siblings that all have a distinct `order:` keep that
  * order, laid out by binary splits; the own-files tile and Unclaimed come after them.
  */
-export function layout(map: CapMap, focus: string | null, width: number, height: number, label = 18): Layout {
+export function layout(map: CapMap, focus: string | null, width: number, height: number, label = 18, measure: Measure = "loc"): Layout {
   const byId = new Map(map.nodes.map((n) => [n.id, n]));
   const zoomed = focus ? byId.get(focus) : undefined;
   const leafFocus = !!zoomed && !zoomed.children.length;
@@ -197,30 +221,34 @@ export function layout(map: CapMap, focus: string | null, width: number, height:
     const order = authoredOrder(ids, byId);
     return { kids: (order ?? ids).map((id, i) => ({ ...value(id), rank: order ? i + 1 : undefined })), ordered: !!order };
   };
+  const direct = (n: CapNode) => sized(n, measure, "direct");
   const files = (n: CapNode): Datum[] => {
-    const code = [...new Map(n.refs.filter((r) => r.role !== "tests" && (r.loc ?? 0) > 0).map((r) => [r.path, r.loc!])).entries()];
-    const sum = code.reduce((s, [, loc]) => s + loc, 0);
-    return code.map(([path, loc]) => ({ id: n.id, own: true, file: path, value: (loc / sum) * n.loc.direct }));
+    const code = [...new Map(n.refs.filter((r) => r.role !== "tests" && fileSize(r, measure) > 0).map((r) => [r.path, fileSize(r, measure)])).entries()];
+    const sum = code.reduce((s, [, v]) => s + v, 0);
+    return code.map(([path, v]) => ({ id: n.id, own: true, file: path, value: (v / sum) * direct(n) }));
   };
   const group = (id: string): Datum => {
     const n = byId.get(id)!;
-    const { kids, ordered } = caps(n.children, (c) => ({ id: c, value: byId.get(c)!.loc.total }));
+    const { kids, ordered } = caps(n.children, (c) => ({ id: c, value: sized(byId.get(c)!, measure, "total") }));
     const own = !kids.length ? files(n) : [];
     if (own.length) kids.push(...own);
-    else if (n.loc.direct > 0 || !kids.length) kids.push({ id, own: true, value: n.loc.direct });
+    else if (direct(n) > 0 || !kids.length) kids.push({ id, own: true, value: direct(n) });
     return { id, children: kids, ordered };
   };
   const { kids: groups, ordered } = leafFocus ? { kids: [group(zoomed!.id)], ordered: false } : caps(top, group);
   if (zoomed && !leafFocus) {
     // The zoomed area's own files get a box of file tiles like its children's, not one lump.
-    if (zoomed.loc.direct > 0) {
+    if (direct(zoomed) > 0) {
       const own = files(zoomed);
-      groups.push({ id: zoomed.id, own: true, children: own.length ? own : [{ id: zoomed.id, own: true, value: zoomed.loc.direct }] });
+      groups.push({ id: zoomed.id, own: true, children: own.length ? own : [{ id: zoomed.id, own: true, value: direct(zoomed) }] });
     }
-  } else if (!zoomed && map.loc && map.loc.unclaimed > 0) {
+  } else if (!zoomed) {
     // Unclaimed code by folder, so its box says where the unmapped code lives.
-    const folders = unclaimedGroups(map).map((g) => ({ id: `${UNCLAIMED}:${g.folder}`, own: true, value: g.loc }));
-    groups.push({ id: UNCLAIMED, children: folders.length ? folders : [{ id: UNCLAIMED, own: true, value: map.loc.unclaimed }] });
+    const unclaimed = map.measures?.[measure]?.unclaimed ?? (measure === "loc" ? (map.loc?.unclaimed ?? 0) : 0);
+    if (unclaimed > 0) {
+      const folders = unclaimedGroups(map, measure).map((g) => ({ id: `${UNCLAIMED}:${g.folder}`, own: true, value: g.size }));
+      groups.push({ id: UNCLAIMED, children: folders.some((f) => f.value > 0) ? folders : [{ id: UNCLAIMED, own: true, value: unclaimed }] });
+    }
   }
   const root = d3
     .hierarchy<Datum>({ id: "", children: groups, ordered })
