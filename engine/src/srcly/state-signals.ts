@@ -11,13 +11,21 @@ type Fn = TypeScript.SignatureDeclaration;
 
 /**
  * Rules A, B and C (contracts/state-signals.ts) over the Program's files.
- * TASK-0102's `statemap.cjs` probe found them by name within one file; here
- * the checker says which declaration each write reaches, so a store's setter
- * called from a view writes the store's slot, and a view's test of the
- * store's state counts as a guard of that store (docs/dataflow-engine.md,
- * Implicit state). Library rows say which calls make a cell (`cell`) and
- * which methods change their receiver (`mutates`, or `consumes` with
- * `writes: "this"`), never a list of names here.
+ * One pass builds an index of state writes and tests; the rules only read it
+ * (docs/dataflow-engine.md, Implicit state). Each access keeps three things
+ * apart:
+ *
+ * - the slot: the declaration a write reaches, through the checker (a store's
+ *   setter called from a view writes the store's slot);
+ * - the receiver: the object a field belongs to, through `const` aliases, so
+ *   `const s = state; s.a = 1` writes `state.a`, and a fresh instance's
+ *   `draft.token` is not `this.token`;
+ * - the lifetime: the function or file the receiver lives as long as. A write
+ *   is state only when it outlives the writer's call.
+ *
+ * Library rows say which calls make a cell (`cell`) and which methods change
+ * their receiver (`mutates`, or `consumes` with `writes: "this"`), never a
+ * list of names here.
  */
 export type StateSignals = { clusters: StateCluster[]; tokens: StateToken[]; statuses: StateStatus[] };
 
@@ -35,7 +43,16 @@ const RESET = /^(reset|init|clear|load|hydrate|dispose|constructor)/i;
 
 /** A slot: what outlives one call, by the declaration it is (`key`), the name shown, and the file it lives in. */
 type Slot = { key: string; name: string; home: string; line: number };
-type Write = { slot: Slot; node: Node; fn: Fn | null; file: string; own: boolean };
+/**
+ * The object a field belongs to: `this`, a variable, a cell, or a value made
+ * at one place. `local` when it dies with a call (a local, a parameter, a
+ * fresh value): it is only ever itself. Two named variables are two objects;
+ * `this` may be any object that is not local.
+ */
+type Receiver = { key: string; local?: boolean };
+/** `variable` when the slot is a variable itself (`state`, `ns.state`), not a field path. */
+type Access = { slot: Slot; life: Node; receiver: Receiver; variable?: boolean };
+type Write = { slot: Slot; receiver: Receiver; node: Node; fn: Fn | null; file: string; own: boolean; bump: boolean };
 
 /** A file to read and the checker that binds it: its own tsconfig's, when that resolves imports differently from the primary's. */
 export type BoundFile = { source: TypeScript.SourceFile; checker: TypeScript.TypeChecker };
@@ -99,10 +116,16 @@ export function stateSignals(ts: Ts, files: readonly BoundFile[], rel: (file: st
   /** A class field: a property declaration or a constructor parameter property, shared by every method and subclass and by reads through an instance. */
   const classField = (d: Node | null): d is TypeScript.PropertyDeclaration | TypeScript.ParameterDeclaration =>
     !!d && (ts.isPropertyDeclaration(d) || (ts.isParameter(d) && ts.isConstructorDeclaration(d.parent) && !!ts.getModifiers(d)?.length));
-  const variableSlot = (d: TypeScript.VariableDeclaration | TypeScript.BindingElement | TypeScript.ParameterDeclaration, fallback: string) => ({
-    slot: { key: at(d), name: ts.isIdentifier(d.name) ? d.name.text : fallback, home: rel(d.getSourceFile().fileName), line: line(d) },
-    life: lifetime(d),
-  });
+  /** A variable: its own slot, receiver and lifetime. */
+  const variable = (d: TypeScript.VariableDeclaration | TypeScript.BindingElement | TypeScript.ParameterDeclaration, fallback: string): Access => {
+    const life = lifetime(d);
+    return {
+      slot: { key: at(d), name: ts.isIdentifier(d.name) ? d.name.text : fallback, home: rel(d.getSourceFile().fileName), line: line(d) },
+      life,
+      receiver: { key: at(d), local: !ts.isSourceFile(life) },
+      variable: true,
+    };
+  };
 
   /** The half of a state pair a callee is, through the checker (`setX`, `state.setX`, `{ x } = store`). */
   const pair = (callee: TypeScript.Expression) => {
@@ -114,74 +137,115 @@ export function stateSignals(ts: Ts, files: readonly BoundFile[], rel: (file: st
     return { role: role.role, slot, maker: lifetime(ts.findAncestor(getter, ts.isVariableDeclaration) ?? getter) };
   };
 
+  // ---- Access resolution: one answer per expression, shared by every rule.
+  const accessMemo = new Map<Node, Access | null>();
   /**
-   * The slot an expression names, and the function or file it lives as long
-   * as: a variable, a class field (`this.x`, `store.x`, `ns.store.x`), a field
-   * of a variable (`a.b`; `ref.current` is the ref). Deeper paths are the
-   * first field's slot. A class field lives as long as its receiver: `this`
-   * outlives the method, a `new X()` kept in a local dies with the call.
+   * The object an expression names, as a receiver of fields: `this`; a
+   * variable; a `const` alias of either, which is the object it copies (an
+   * alias does not shorten the object's life); a field path (`this.state`),
+   * whose own fields fold into it; or a value made here (`new X()`, a call),
+   * which lives as long as the function that made it.
    */
-  const slotOf = (e: TypeScript.Expression): { slot: Slot; life: Node } | null => {
+  const resolving = new Set<Node>();
+  const object = (e: TypeScript.Expression): { receiver: Receiver; life: Node; slot: Slot | null; path: boolean } => {
     e = unwrap(e);
+    if (e.kind === ts.SyntaxKind.ThisKeyword) {
+      // One key for every class: a field declaration is shared only along one class chain, so a subclass's `this` is its base's.
+      return { receiver: { key: "this" }, life: e.getSourceFile(), slot: null, path: false };
+    }
     if (ts.isIdentifier(e)) {
       const d = declarationOf(e);
-      return d && variableLike(d) ? variableSlot(d, e.text) : null;
+      // An alias that names itself (`const panel = panel.current`, an unfinished edit) is its own variable.
+      if (d && ts.isVariableDeclaration(d) && ts.isIdentifier(d.name) && d.initializer && !resolving.has(d) && ts.isVariableDeclarationList(d.parent) && d.parent.flags & ts.NodeFlags.Const) {
+        const init = unwrap(d.initializer);
+        if (init.kind === ts.SyntaxKind.ThisKeyword || ts.isIdentifier(init) || ts.isPropertyAccessExpression(init)) {
+          resolving.add(d);
+          try {
+            return object(init);
+          } finally {
+            resolving.delete(d);
+          }
+        }
+      }
+      if (d && variableLike(d)) {
+        const v = variable(d, e.text);
+        return { ...v, path: false };
+      }
+    } else if (ts.isPropertyAccessExpression(e)) {
+      const a = access(e);
+      // A namespace member is a variable, whose fields stay apart; a field path's fields fold into it.
+      if (a) return { ...a, path: !a.variable };
     }
-    if (!ts.isPropertyAccessExpression(e)) return null;
+    const life = lifetime(e);
+    return { receiver: { key: at(e), local: true }, life, slot: null, path: false };
+  };
+
+  /**
+   * The slot an expression names, with its receiver and lifetime: a variable,
+   * a class field (`this.x`, `store.x`, `ns.store.x`), a field of a variable
+   * (`a.b`; `ref.current` is the ref). Deeper paths are the first field's slot.
+   * A class field lives as long as its receiver: `this` outlives the method, a
+   * `new X()` kept in a local dies with the call. A bare name is its own
+   * variable even when it copies another: a primitive copy is a snapshot.
+   */
+  function access(e: TypeScript.Expression): Access | null {
+    e = unwrap(e);
+    if (accessMemo.has(e)) return accessMemo.get(e)!;
+    let out: Access | null = null;
+    if (ts.isIdentifier(e)) {
+      const d = declarationOf(e);
+      out = d && variableLike(d) ? variable(d, e.text) : null;
+    } else if (ts.isPropertyAccessExpression(e)) out = field(e);
+    accessMemo.set(e, out);
+    return out;
+  }
+  const field = (e: TypeScript.PropertyAccessExpression): Access | null => {
     const chain: TypeScript.PropertyAccessExpression[] = [];
     let base: TypeScript.Expression = e;
     while (ts.isPropertyAccessExpression(base)) {
       chain.unshift(base);
       base = unwrap(base.expression);
     }
-    let root: { slot: Slot; life: Node } | null;
+    let obj: { receiver: Receiver; life: Node; slot: Slot | null; path: boolean };
     let next = 0;
-    if (base.kind === ts.SyntaxKind.ThisKeyword) root = { slot: { key: "this", name: "this", home: "", line: 0 }, life: e.getSourceFile() };
-    else if (ts.isIdentifier(base) && (symbolOf(base)?.flags ?? 0) & ts.SymbolFlags.Module) {
+    if (ts.isIdentifier(base) && (symbolOf(base)?.flags ?? 0) & ts.SymbolFlags.Module) {
       // `ns.state.x`: a namespace import's member is the variable it exports.
       const d = declarationOf(chain[0].name);
       if (!d || !variableLike(d)) return null;
-      root = variableSlot(d, chain[0].name.text);
+      const v = variable(d, chain[0].name.text);
+      if (chain.length === 1) return v;
+      obj = { ...v, path: false };
       next = 1;
-    } else root = slotOf(base);
-    if (next >= chain.length) return root;
+    } else obj = object(base);
     const at0 = chain[next];
-    const field = declarationOf(at0.name);
-    if (classField(field)) {
-      // A static field lives with its class; an instance field as long as its receiver. A receiver
-      // that is no slot (a call's result, `new X()`) or a fresh local dies with the writer's call;
-      // a `const` copy of a shared object is that object.
-      const isStatic = !!ts.getModifiers(field)?.some((m) => m.kind === ts.SyntaxKind.StaticKeyword);
-      const life = isStatic ? field.getSourceFile() : (next === 0 ? receiverLife(base, root) : root?.life) ?? lifetime(e);
-      return { slot: { key: at(field), name: `this.${at0.name.text}`, home: rel(field.getSourceFile().fileName), line: line(field) }, life };
+    const decl = declarationOf(at0.name);
+    if (classField(decl)) {
+      // A static field lives with its class; an instance field as long as its receiver.
+      const isStatic = !!ts.getModifiers(decl)?.some((m) => m.kind === ts.SyntaxKind.StaticKeyword);
+      return {
+        slot: { key: at(decl), name: `this.${at0.name.text}`, home: rel(decl.getSourceFile().fileName), line: line(decl) },
+        life: isStatic ? decl.getSourceFile() : obj.life,
+        receiver: isStatic ? { key: `static@${at(decl)}` } : obj.receiver,
+      };
     }
-    if (base.kind === ts.SyntaxKind.ThisKeyword) {
+    if (base.kind === ts.SyntaxKind.ThisKeyword && next === 0) {
       // A field the class never declares (assigned in a method): one slot per class.
       const cls = ts.findAncestor(e, ts.isClassLike);
       if (!cls) return null;
-      return { slot: { key: `${at(cls)}#this.${at0.name.text}`, name: `this.${at0.name.text}`, home: rel(cls.getSourceFile().fileName), line: line(cls) }, life: cls.getSourceFile() };
+      return { slot: { key: `${at(cls)}#this.${at0.name.text}`, name: `this.${at0.name.text}`, home: rel(cls.getSourceFile().fileName), line: line(cls) }, life: cls.getSourceFile(), receiver: obj.receiver };
     }
-    if (!root) return null;
+    if (!obj.slot) return null;
+    // A field of a field path (`this.state.x`, or an alias of one) is the path's slot.
+    if (obj.path || at0.name.text === "current") return { slot: obj.slot, life: obj.life, receiver: obj.receiver };
     const name = at0.name.text;
-    if (name === "current") return root;
-    return { slot: { key: `${root.slot.key}.${name}`, name: `${root.slot.name}.${name}`, home: root.slot.home, line: root.slot.line }, life: root.life };
+    return { slot: { key: `${obj.slot.key}.${name}`, name: `${obj.slot.name}.${name}`, home: obj.slot.home, line: obj.slot.line }, life: obj.life, receiver: obj.receiver };
   };
-  /** How long a receiver lives: `this` outlives the method; a `const` copy lives as long as what it copies; else its own slot's life. */
-  function receiverLife(base: TypeScript.Expression, root: { slot: Slot; life: Node } | null, depth = 0): Node | null {
-    if (base.kind === ts.SyntaxKind.ThisKeyword) return base.getSourceFile();
-    if (ts.isIdentifier(base) && depth < 4) {
-      const d = declarationOf(base);
-      const init = d && ts.isVariableDeclaration(d) && ts.isIdentifier(d.name) && d.initializer ? unwrap(d.initializer) : null;
-      const constant = d && ts.isVariableDeclarationList(d.parent) && (d.parent.flags & ts.NodeFlags.Const) !== 0;
-      if (constant && init && (ts.isIdentifier(init) || ts.isPropertyAccessExpression(init))) return receiverLife(init, slotOf(init), depth + 1);
-    }
-    return root?.life ?? null;
-  }
-  /** A slot a writer in `w` changes: one that outlives the writer's call. */
-  const writtenSlot = (e: TypeScript.Expression, w: Fn | null): Slot | null => {
-    const found = slotOf(e);
+  /** An access a writer in `w` changes: one that outlives the writer's call. A method that mutates its receiver changes the object it names (`const items = this.items; items.push(x)`). */
+  const written = (e: TypeScript.Expression, w: Fn | null, receiver = false): Access | null => {
+    const o = receiver ? object(e) : null;
+    const found = o ? (o.slot ? { slot: o.slot, life: o.life, receiver: o.receiver } : null) : access(e);
     if (!found) return null;
-    return ts.isSourceFile(found.life) || (w && found.life !== w && encloses(found.life, w)) ? found.slot : null;
+    return ts.isSourceFile(found.life) || (w && found.life !== w && encloses(found.life, w)) ? found : null;
   };
   /** A slot a read sees: a pair's getter called, or a slot named. */
   const readSlot = (e: TypeScript.Expression): Slot | null => {
@@ -190,7 +254,7 @@ export function stateSignals(ts: Ts, files: readonly BoundFile[], rel: (file: st
       const p = pair(e.expression);
       return p?.role === "getter" ? p.slot : null;
     }
-    return slotOf(e)?.slot ?? null;
+    return access(e)?.slot ?? null;
   };
 
   /** Whether a method call changes its receiver, by its row: a standard-library member's (`Map.delete`), else a package member's. */
@@ -199,23 +263,48 @@ export function stateSignals(ts: Ts, files: readonly BoundFile[], rel: (file: st
     return standard ? standardMutation(models, standard) : changesReceiver(libraryMemberModel(models, ts, checker, callee));
   };
 
-  // ---- Every write, every bump and every status literal, over all files.
+  // ---- The index: every write, bump, status literal, test and exit, over all files.
   const writes: Write[] = [];
+  const writesAt = new Map<Node, Write[]>();
   const literalWrites: { slot: Slot; value: string; fn: Fn | null; node: Node }[] = [];
-  type Local = { bumps: { token: string; fn: Fn }[]; calls: [Fn, string][]; byName: Map<string, Fn[]> };
+  /** Tests (for guards) with the file that binds them. */
+  const conditions: { cond: Node; bound: BoundFile }[] = [];
+  type Local = { calls: [Fn, string][]; byName: Map<string, Fn[]> };
   const perFile = new Map<TypeScript.SourceFile, Local>();
   const assignment = (k: TypeScript.SyntaxKind) => k >= ts.SyntaxKind.FirstAssignment && k <= ts.SyntaxKind.LastAssignment;
+  const testAttributes = (el: TypeScript.JsxOpeningLikeElement): TypeScript.Expression[] => {
+    const row = ts.isIdentifier(el.tagName) ? builtinTsModel(ts, checker, el.tagName) : null;
+    if (!row) return [];
+    return el.attributes.properties.flatMap((a) =>
+      ts.isJsxAttribute(a) && ts.isIdentifier(a.name) && a.initializer && ts.isJsxExpression(a.initializer) && a.initializer.expression && testsProp(row, a.name.text) ? [a.initializer.expression] : [],
+    );
+  };
+  const writesIn = new Map<string, Write[]>();
+  const record = (x: Write) => {
+    writes.push(x);
+    const inFile = writesIn.get(x.file);
+    if (inFile) inFile.push(x);
+    else writesIn.set(x.file, [x]);
+    const here = writesAt.get(x.node);
+    if (here) here.push(x);
+    else writesAt.set(x.node, [x]);
+  };
   for (const bound of files) {
     bindWith(bound);
     const sf = bound.source;
     const file = rel(sf.fileName);
-    const local: Local = { bumps: [], calls: [], byName: new Map() };
+    const local: Local = { calls: [], byName: new Map() };
     perFile.set(sf, local);
+    const push = (cond: Node) => conditions.push({ cond, bound });
     const visit = (n: Node) => {
       const w = owner(n);
       let target: TypeScript.Expression | null = null;
       let bump = false;
       if (isFn(n) && fnName(n)) local.byName.set(fnName(n)!, [...(local.byName.get(fnName(n)!) ?? []), n]);
+      if (ts.isIfStatement(n) || ts.isWhileStatement(n) || ts.isDoStatement(n)) push(n.expression);
+      else if (ts.isConditionalExpression(n)) push(n.condition);
+      else if (ts.isJsxOpeningElement(n) || ts.isJsxSelfClosingElement(n)) testAttributes(n).forEach(push);
+      if (ts.isBinaryExpression(n) && (n.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken || n.operatorToken.kind === ts.SyntaxKind.BarBarToken)) push(n.left);
       if (ts.isBinaryExpression(n) && assignment(n.operatorToken.kind)) {
         target = n.left;
         const op = n.operatorToken.kind;
@@ -229,7 +318,7 @@ export function stateSignals(ts: Ts, files: readonly BoundFile[], rel: (file: st
         const p = pair(c);
         if (p?.role === "setter") {
           // A setter called in the body that makes its cell (an effect that loads a form) is a load, not a transition.
-          writes.push({ slot: p.slot, node: n, fn: w, file, own: !!w && p.maker === w });
+          record({ slot: p.slot, receiver: { key: p.slot.key }, node: n, fn: w, file, own: !!w && p.maker === w, bump: false });
           // Rule C input: string literals a setter stores ("saving", "conflict"). One argument only: a store's setState("key", v) names a path.
           if (n.arguments.length === 1) {
             const lit = (a: TypeScript.Expression) => {
@@ -242,29 +331,27 @@ export function stateSignals(ts: Ts, files: readonly BoundFile[], rel: (file: st
             lit(n.arguments[0]);
           }
         } else if (ts.isPropertyAccessExpression(c) && mutates(c)) {
-          const s = writtenSlot(c.expression, w);
-          if (s) writes.push({ slot: s, node: n, fn: w, file, own: false });
+          const s = written(c.expression, w, true);
+          if (s) record({ slot: s.slot, receiver: s.receiver, node: n, fn: w, file, own: false, bump: false });
         }
       }
       if (target && w) {
-        const s = writtenSlot(target, w);
-        if (s) {
-          writes.push({ slot: s, node: n, fn: w, file, own: false });
-          if (bump) local.bumps.push({ token: s.key, fn: w });
-        }
+        const s = written(target, w);
+        if (s) record({ slot: s.slot, receiver: s.receiver, node: n, fn: w, file, own: false, bump });
       }
       ts.forEachChild(n, visit);
     };
     visit(sf);
   }
 
-  const fnOf = (f: Fn | null, home?: string): StateFunction => {
-    const file = f ? rel(f.getSourceFile().fileName) : null;
-    const named = f ? { name: fnName(f)!, line: line(f) } : { name: "<module>", line: 1 };
+  /** A writer as the result names it. Top-level code is `<module>` at the write's line; one in another file than `home` names its file. */
+  const fnOf = (f: Fn | null, home?: string, node?: Node): StateFunction => {
+    const file = f ? rel(f.getSourceFile().fileName) : node ? rel(node.getSourceFile().fileName) : null;
+    const named = f ? { name: fnName(f)!, line: line(f) } : { name: "<module>", line: node ? line(node) : 1 };
     return file && home && file !== home ? { ...named, file } : named;
   };
-  // Functions are keyed by file, name and line: two same-named functions on one line are one writer.
-  const keyOf = (f: Fn | null) => (f ? `${rel(f.getSourceFile().fileName)}#${fnName(f)}@${line(f)}` : "<module>");
+  // Functions are keyed by file, name and line: two same-named functions on one line are one writer. Top-level code is one writer per file.
+  const keyOf = (f: Fn | null, node?: Node) => (f ? `${rel(f.getSourceFile().fileName)}#${fnName(f)}@${line(f)}` : `${node ? rel(node.getSourceFile().fileName) : ""}#<module>`);
   const unique = (lines: number[]) => [...new Set(lines)].sort((a, b) => a - b);
   const homes = [...new Set(writes.map((x) => x.slot.home))].sort();
 
@@ -342,13 +429,6 @@ export function stateSignals(ts: Ts, files: readonly BoundFile[], rel: (file: st
       readsIn.set(cond, out);
       return out;
     };
-    const testAttributes = (el: TypeScript.JsxOpeningLikeElement): TypeScript.Expression[] => {
-      const row = ts.isIdentifier(el.tagName) ? builtinTsModel(ts, checker, el.tagName) : null;
-      if (!row) return [];
-      return el.attributes.properties.flatMap((a) =>
-        ts.isJsxAttribute(a) && ts.isIdentifier(a.name) && a.initializer && ts.isJsxExpression(a.initializer) && a.initializer.expression && testsProp(row, a.name.text) ? [a.initializer.expression] : [],
-      );
-    };
     /**
      * The tests a node runs under: branches it sits in, up to its function. A
      * function runs later, under its own tests, unless it is a JSX child that
@@ -365,18 +445,6 @@ export function stateSignals(ts: Ts, files: readonly BoundFile[], rel: (file: st
       }
       return out;
     };
-    const conditions: { cond: Node; bound: BoundFile }[] = [];
-    for (const bound of files) {
-      bindWith(bound);
-      const push = (cond: Node) => conditions.push({ cond, bound });
-      (function v(n: Node) {
-        if (ts.isIfStatement(n) || ts.isWhileStatement(n) || ts.isDoStatement(n)) push(n.expression);
-        else if (ts.isConditionalExpression(n)) push(n.condition);
-        else if (ts.isBinaryExpression(n) && (n.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken || n.operatorToken.kind === ts.SyntaxKind.BarBarToken)) push(n.left);
-        else if (ts.isJsxOpeningElement(n) || ts.isJsxSelfClosingElement(n)) testAttributes(n).forEach(push);
-        ts.forEachChild(n, v);
-      })(bound.source);
-    }
     for (const { cond, bound } of conditions) {
       bindWith(bound);
       const own = reads(cond);
@@ -397,80 +465,272 @@ export function stateSignals(ts: Ts, files: readonly BoundFile[], rel: (file: st
   }
 
   // ---- Rule B: token guards, within the file that bumps the token.
+  // A slot and a token are each one declaration on one receiver: `panel.busy` is not `preview.busy`.
   const tokens: StateToken[] = [];
   const EQ = new Set([ts.SyntaxKind.EqualsEqualsEqualsToken, ts.SyntaxKind.ExclamationEqualsEqualsToken, ts.SyntaxKind.EqualsEqualsToken, ts.SyntaxKind.ExclamationEqualsToken]);
   const NE = new Set([ts.SyntaxKind.ExclamationEqualsEqualsToken, ts.SyntaxKind.ExclamationEqualsToken]);
+  const keyOfWrite = (x: { slot: Slot; receiver: Receiver }) => `${x.slot.key}\n${x.receiver.key}`;
+  /** Whether a write puts back an empty value (`false`, `null`, `undefined`, `0`, `""`): a reset, not a new state. */
+  const resets = (n: Node) => {
+    const value = ts.isBinaryExpression(n) && n.operatorToken.kind === ts.SyntaxKind.EqualsToken ? n.right : ts.isCallExpression(n) && n.arguments.length === 1 ? n.arguments[0] : null;
+    if (!value) return false;
+    const v = unwrap(value);
+    return v.kind === ts.SyntaxKind.FalseKeyword || v.kind === ts.SyntaxKind.NullKeyword || (ts.isIdentifier(v) && v.text === "undefined") || (ts.isNumericLiteral(v) && v.text === "0") || (ts.isStringLiteral(v) && v.text === "");
+  };
+  const exitsBlock = (st: TypeScript.Statement) => ts.isReturnStatement(st) || ts.isThrowStatement(st) || (ts.isBlock(st) && st.statements.some((s) => ts.isReturnStatement(s) || ts.isThrowStatement(s)));
+  const flip = (k: "eq" | "ne" | null) => (k === "eq" ? "ne" : k === "ne" ? "eq" : null);
   for (const bound of files) {
     bindWith(bound);
     const sf = bound.source;
-    const { bumps, calls, byName } = perFile.get(sf)!;
-    if (!bumps.length) continue;
     const file = rel(sf.fileName);
-    /** How a test compares the token: `eq` (still current when true), `ne` (superseded when true), or null. */
-    const compares = (cond: Node, t: string): "eq" | "ne" | null => {
+    const inFile = writesIn.get(file) ?? [];
+    const bumps = inFile.filter((x) => x.bump && x.fn);
+    if (!bumps.length) continue;
+    const { calls, byName } = perFile.get(sf)!;
+    /** A token: one declaration on one receiver. */
+    type Token = { slot: string; receiver: Receiver };
+    /** Whether two receivers may be one object: the same key, or `this` and anything that is not local. */
+    const mayAlias = (a: Receiver, b: Receiver) => a.key === b.key || (a.key === "this" && !b.local) || (b.key === "this" && !a.local);
+    /** Whether an expression may be the token. */
+    const isToken = (e: TypeScript.Expression, token: Token) => {
+      const a = access(e);
+      return !!a && a.slot.key === token.slot && mayAlias(a.receiver, token.receiver);
+    };
+    /** An `await` or `yield` in a node, outside the functions in it. */
+    const suspends = (n: Node): boolean => {
+      let hit = false;
+      (function v(x: Node) {
+        if (hit || (x !== n && ts.isFunctionLike(x))) return;
+        if (ts.isAwaitExpression(x) || ts.isYieldExpression(x)) hit = true;
+        else ts.forEachChild(x, v);
+      })(n);
+      return hit;
+    };
+    /**
+     * How a test compares the token: `eq` (still current when true), `ne`
+     * (superseded when true), or null. A function in the test runs later, or
+     * not at all: its comparisons are not the test's.
+     */
+    const compares = (cond: Node, token: Token): "eq" | "ne" | null => {
       let hit: "eq" | "ne" | null = null;
       (function v(x: Node) {
-        if (!hit && ts.isBinaryExpression(x) && EQ.has(x.operatorToken.kind) && (slotOf(x.left)?.slot.key === t || slotOf(x.right)?.slot.key === t)) hit = NE.has(x.operatorToken.kind) ? "ne" : "eq";
+        if (hit || (x !== cond && ts.isFunctionLike(x))) return;
+        if (ts.isBinaryExpression(x) && EQ.has(x.operatorToken.kind) && (isToken(x.left, token) || isToken(x.right, token))) hit = NE.has(x.operatorToken.kind) ? "ne" : "eq";
         ts.forEachChild(x, v);
       })(cond);
       return hit;
     };
-    const exits = (st: TypeScript.Statement) => ts.isReturnStatement(st) || ts.isThrowStatement(st) || (ts.isBlock(st) && st.statements.some((s) => ts.isReturnStatement(s) || ts.isThrowStatement(s)));
-    const flip = (k: "eq" | "ne" | null) => (k === "eq" ? "ne" : k === "ne" ? "eq" : null);
-    /** Whether a write puts back an empty value (`false`, `null`, `undefined`, `0`, `""`): a reset, not a new state. */
-    const resets = (n: Node) => {
-      const value = ts.isBinaryExpression(n) && n.operatorToken.kind === ts.SyntaxKind.EqualsToken ? n.right : ts.isCallExpression(n) && n.arguments.length === 1 ? n.arguments[0] : null;
-      if (!value) return false;
-      const v = unwrap(value);
-      return v.kind === ts.SyntaxKind.FalseKeyword || v.kind === ts.SyntaxKind.NullKeyword || (ts.isIdentifier(v) && v.text === "undefined") || (ts.isNumericLiteral(v) && v.text === "0") || (ts.isStringLiteral(v) && v.text === "");
+    /**
+     * Whether a test that evaluated to `value` proves the token current:
+     * `id === token` true, `id !== token` false, through `!`, `&&` and `||`.
+     * A test that awaits may compare before the await: it proves nothing.
+     */
+    const provesCurrent = (cond: TypeScript.Expression, value: boolean, token: Token): boolean => {
+      if (suspends(cond)) return false;
+      const e = unwrap(cond);
+      if (ts.isPrefixUnaryExpression(e) && e.operator === ts.SyntaxKind.ExclamationToken) return provesCurrent(e.operand, !value, token);
+      if (!ts.isBinaryExpression(e)) return false;
+      const op = e.operatorToken.kind;
+      if (EQ.has(op) && (isToken(e.left, token) || isToken(e.right, token))) return NE.has(op) ? !value : value;
+      if (op === ts.SyntaxKind.AmpersandAmpersandToken) return value && (provesCurrent(e.left, true, token) || provesCurrent(e.right, true, token));
+      if (op === ts.SyntaxKind.BarBarToken) return !value && (provesCurrent(e.left, false, token) || provesCurrent(e.right, false, token));
+      return false;
     };
     /** Whether a write runs only while the token is current (`current`), only once it is superseded (`stale`), or either way (null). */
-    const guarded = (n: Node, t: string, w: Fn): "current" | "stale" | "reset" | null => {
+    const guarded = (n: Node, token: Token, w: Fn): "current" | "stale" | null => {
       const when = (k: "eq" | "ne" | null) => (k === "eq" ? "current" : k === "ne" ? "stale" : null);
-      /** A write that always runs once the branch is taken: only statements and blocks between it and the branch. */
-      const always = (branch: Node) => {
-        for (let x: Node = n.parent; x !== branch; x = x.parent) if (!ts.isExpressionStatement(x) && !ts.isBlock(x)) return false;
-        return true;
-      };
-      const stale = (branch: Node) => (always(branch) && resets(n) ? "reset" : "stale");
       for (let c: Node = n, p: Node | undefined = n.parent; p && c !== w; c = p, p = p.parent) {
-        if (ts.isIfStatement(p) && c === p.thenStatement && compares(p.expression, t)) return when(compares(p.expression, t)) === "stale" ? stale(c) : when(compares(p.expression, t));
-        if (ts.isIfStatement(p) && c === p.elseStatement && compares(p.expression, t)) return when(flip(compares(p.expression, t))) === "stale" ? stale(c) : when(flip(compares(p.expression, t)));
-        if (ts.isConditionalExpression(p) && c === p.whenTrue && compares(p.condition, t)) return when(compares(p.condition, t));
-        if (ts.isBinaryExpression(p) && p.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken && c === p.right && compares(p.left, t)) return when(compares(p.left, t));
+        if (ts.isIfStatement(p) && c === p.thenStatement && compares(p.expression, token)) return when(compares(p.expression, token));
+        if (ts.isIfStatement(p) && c === p.elseStatement && compares(p.expression, token)) return when(flip(compares(p.expression, token)));
+        if (ts.isConditionalExpression(p) && c === p.whenTrue && compares(p.condition, token)) return when(compares(p.condition, token));
+        if (ts.isBinaryExpression(p) && p.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken && c === p.right && compares(p.left, token)) return when(compares(p.left, token));
         if (ts.isBlock(p) || ts.isSourceFile(p)) {
           for (const st of p.statements) {
             if (st === c) break;
             // Code after `if (stale) return;` runs only while the token is current.
-            if (ts.isIfStatement(st) && exits(st.thenStatement) && compares(st.expression, t)) return when(flip(compares(st.expression, t)));
+            if (ts.isIfStatement(st) && exitsBlock(st.thenStatement) && compares(st.expression, token)) return when(flip(compares(st.expression, token)));
           }
         }
       }
       return null;
     };
+    /** Whether a node runs only on some paths through `root`: the right of `&&`, `||` or `??`, or an arm of `?:`. */
+    const conditional = (x: Node, root: Node) => {
+      for (let c = x, p = x.parent; p && c !== root; c = p, p = p.parent) {
+        if (ts.isBinaryExpression(p) && c === p.right && [ts.SyntaxKind.AmpersandAmpersandToken, ts.SyntaxKind.BarBarToken, ts.SyntaxKind.QuestionQuestionToken].includes(p.operatorToken.kind)) return true;
+        if (ts.isConditionalExpression(p) && c !== p.condition) return true;
+      }
+      return false;
+    };
+    /** A bump whose value the body keeps (`const id = ++version`, `id = ++version`): the body's own request is the current one. */
+    const captured = (n: Node) => {
+      let p = n.parent;
+      while (ts.isParenthesizedExpression(p)) p = p.parent;
+      return (ts.isVariableDeclaration(p) && p.initializer !== undefined) || (ts.isBinaryExpression(p) && p.operatorToken.kind === ts.SyntaxKind.EqualsToken && p.right !== undefined);
+    };
+
+    /**
+     * What one path through a body knows: whether the slot may be set or
+     * clear by its last write, and whether the token is proven current. A
+     * superseding call bumps the token at any `await`, so `await` drops the
+     * proof; the body's own captured bump makes it.
+     */
+    type Flow = { set: boolean; clear: boolean; current: boolean };
+    /** Ways a statement ends: on to the next one, `return`, `throw`, an unlabeled `break`/`continue`, or one to a label. */
+    type Run = { normal: Flow[]; exits: Flow[]; throws: Flow[]; breaks: Flow[]; labeled: Map<string, Flow[]> };
+    const dedupe = (flows: Flow[]) => [...new Map(flows.map((f) => [`${f.set}${f.clear}${f.current}`, f])).values()];
+    const none = (normal: Flow[] = []): Run => ({ normal, exits: [], throws: [], breaks: [], labeled: new Map() });
+    const join = (runs: Run[]): Run => {
+      const labeled = new Map<string, Flow[]>();
+      for (const r of runs) for (const [k, v] of r.labeled) labeled.set(k, dedupe([...(labeled.get(k) ?? []), ...v]));
+      return {
+        normal: dedupe(runs.flatMap((r) => r.normal)),
+        exits: dedupe(runs.flatMap((r) => r.exits)),
+        throws: dedupe(runs.flatMap((r) => r.throws)),
+        breaks: dedupe(runs.flatMap((r) => r.breaks)),
+        labeled,
+      };
+    };
+    /**
+     * Whether some way out of `body` leaves `slot` set while the token may be
+     * superseded: a `return`, a `throw` or the end of the body, after any
+     * `finally`. Writes in a nested function run later, so they are not this
+     * body's, except that reaching a callback in `handoff` hands the slot's
+     * cleanup to it (that callback is checked on its own).
+     */
+    const leaves = (body: Fn, slot: string, token: Token, entry: Flow, handoff: ReadonlySet<Node> = new Set()): boolean => {
+      // States seen inside each open `try`: a rejected await or a throwing call reaches `catch` from any of them.
+      const seen: Flow[][] = [];
+      const effects = (n: Node, f: Flow): Flow => {
+        let out = f;
+        const note = () => seen.forEach((s) => s.push(out));
+        (function v(x: Node) {
+          if (x !== n && ts.isFunctionLike(x)) {
+            if (handoff.has(x)) out = { set: false, clear: true, current: true };
+            return;
+          }
+          ts.forEachChild(x, v);
+          if (ts.isAwaitExpression(x) || ts.isYieldExpression(x)) out = { ...out, current: false };
+          for (const w of writesAt.get(x) ?? []) {
+            const maybe = conditional(x, n);
+            if (w.slot.key === token.slot && w.bump && mayAlias(w.receiver, token.receiver)) out = { ...out, current: captured(w.node) && !maybe };
+            else if (keyOfWrite(w) === slot) {
+              const cleared = resets(w.node);
+              out = maybe ? { ...out, set: out.set || !cleared, clear: out.clear || cleared } : { ...out, set: !cleared, clear: cleared };
+            }
+          }
+          note();
+        })(n);
+        return out;
+      };
+      const seq = (stmts: readonly TypeScript.Statement[], f: Flow): Run => {
+        let flows = [f];
+        const rest: Run[] = [];
+        for (const st of stmts) {
+          const r = join(flows.map((x) => run(st, x)));
+          rest.push({ ...r, normal: [] });
+          flows = r.normal;
+        }
+        return join([none(flows), ...rest]);
+      };
+      const branch = (st: TypeScript.Statement | undefined, f: Flow): Run => (st ? run(st, f) : none([f]));
+      const run = (st: TypeScript.Statement, f: Flow): Run => {
+        if (ts.isBlock(st)) return seq(st.statements, f);
+        if (ts.isIfStatement(st)) {
+          const g = effects(st.expression, f);
+          return join([branch(st.thenStatement, { ...g, current: g.current || provesCurrent(st.expression, true, token) }), branch(st.elseStatement, { ...g, current: g.current || provesCurrent(st.expression, false, token) })]);
+        }
+        if (ts.isReturnStatement(st)) return { ...none(), exits: [st.expression ? effects(st.expression, f) : f] };
+        if (ts.isThrowStatement(st)) return { ...none(), throws: [effects(st.expression, f)] };
+        if (ts.isBreakStatement(st) || ts.isContinueStatement(st)) return st.label ? { ...none(), labeled: new Map([[st.label.text, [f]]]) } : { ...none(), breaks: [f] };
+        if (ts.isTryStatement(st)) {
+          const inside: Flow[] = [f];
+          seen.push(inside);
+          const tried = run(st.tryBlock, f);
+          seen.pop();
+          const thrown = [...inside, ...tried.throws];
+          const caught = st.catchClause
+            ? join([{ ...tried, throws: [] }, run(st.catchClause.block, { set: thrown.some((x) => x.set), clear: thrown.some((x) => x.clear), current: false })])
+            : tried;
+          if (!st.finallyBlock) return caught;
+          const fin = st.finallyBlock;
+          // A finally runs on every way out, then that way out goes on, unless the finally leaves itself.
+          const after = (flows: Flow[], as: "normal" | "exits" | "throws" | "breaks"): Run => {
+            const r = join(flows.map((x) => run(fin, x)));
+            return { ...r, normal: [], [as]: dedupe([...r[as], ...r.normal]) };
+          };
+          const labels = [...caught.labeled].map(([k, v]) => {
+            const r = join(v.map((x) => run(fin, x)));
+            return { ...r, normal: [], labeled: new Map([...r.labeled, [k, dedupe([...(r.labeled.get(k) ?? []), ...r.normal])]]) };
+          });
+          return join([after(caught.normal, "normal"), after(caught.exits, "exits"), after(caught.throws, "throws"), after(caught.breaks, "breaks"), ...labels]);
+        }
+        if (ts.isIterationStatement(st, false)) {
+          const head = ts.isForStatement(st) ? [st.initializer, st.condition, st.incrementor] : ts.isForInStatement(st) || ts.isForOfStatement(st) || ts.isWhileStatement(st) || ts.isDoStatement(st) ? [st.expression] : [];
+          // `for await` suspends at each pass.
+          const waits = ts.isForOfStatement(st) && !!st.awaitModifier;
+          const g = head.reduce((x, h) => (h ? effects(h, x) : x), waits ? { ...f, current: false } : f);
+          const pass = run(st.statement, g);
+          // Zero or more passes: the loop ends from the head, after a pass, or at a `break`.
+          const ends = [g, ...pass.normal, ...pass.breaks].map((x) => (waits ? { ...x, current: false } : x));
+          return { ...pass, normal: dedupe(ends), breaks: [] };
+        }
+        if (ts.isSwitchStatement(st)) {
+          const g = effects(st.expression, f);
+          // A case falls through into the next one until a `break`.
+          let into: Flow[] = [];
+          const rest: Run[] = [];
+          for (const clause of st.caseBlock.clauses) {
+            const r = join(dedupe([g, ...into]).map((x) => seq(clause.statements, x)));
+            rest.push({ ...r, normal: [], breaks: [] });
+            into = dedupe([...r.normal]);
+            rest.push(none(r.breaks));
+          }
+          return join([none(into), ...rest, none(st.caseBlock.clauses.some(ts.isDefaultClause) ? [] : [g])]);
+        }
+        if (ts.isLabeledStatement(st)) {
+          const r = run(st.statement, f);
+          const label = st.label.text;
+          const labeled = new Map(r.labeled);
+          labeled.delete(label);
+          return { ...r, normal: dedupe([...r.normal, ...(r.labeled.get(label) ?? [])]), labeled };
+        }
+        if (ts.isFunctionDeclaration(st) || ts.isClassDeclaration(st)) return none([f]);
+        return none([effects(st, f)]);
+      };
+      const code = (body as TypeScript.FunctionLikeDeclaration).body;
+      const result = code ? (ts.isBlock(code) ? seq(code.statements, entry) : none([effects(code, entry)])) : none([entry]);
+      return [...result.normal, ...result.exits, ...result.throws, ...result.breaks].some((x) => x.set && !x.current);
+    };
+
     const reach = (f: Fn, seen = new Set<Fn>()): Set<Fn> => {
       if (seen.has(f)) return seen;
       seen.add(f);
       for (const [caller, callee] of calls) if (caller === f) for (const g of byName.get(callee) ?? []) reach(g, seen);
       return seen;
     };
-    const tokenBumpers = new Map<string, Set<Fn>>();
-    for (const { token, fn } of bumps) tokenBumpers.set(token, (tokenBumpers.get(token) ?? new Set()).add(fn));
-    const inFile = writes.filter((x) => x.file === file);
-    for (const [t, bumpers] of tokenBumpers) {
-      const users = new Map<Fn, { guarded: Map<string, { name: string; lines: number[] }>; plain: Set<string>; clears: Set<string> }>();
-      for (const { slot, node, fn } of inFile) {
-        if (!fn || slot.key === t || bumpers.has(fn)) continue;
-        let u = users.get(fn);
-        if (!u) users.set(fn, (u = { guarded: new Map(), plain: new Set(), clears: new Set() }));
-        const when = guarded(node, t, fn);
+    const byToken = new Map<string, { token: Token; bumpers: Set<Fn>; name: string }>();
+    for (const b of bumps) {
+      const k = keyOfWrite(b);
+      let entry = byToken.get(k);
+      if (!entry) byToken.set(k, (entry = { token: { slot: b.slot.key, receiver: b.receiver }, bumpers: new Set(), name: b.slot.name }));
+      entry.bumpers.add(b.fn!);
+    }
+    for (const { token, bumpers, name: tokenName } of byToken.values()) {
+      type Use = { guarded: Map<string, { name: string; nodes: Node[] }>; sets: Map<string, Node[]> };
+      const users = new Map<Fn, Use>();
+      // A bumper is a guard user too (`const id = ++version`): it is left out only of its own `missing` list.
+      for (const x of inFile) {
+        if (!x.fn || x.slot.key === token.slot) continue;
+        const k = keyOfWrite(x);
+        let u = users.get(x.fn);
+        if (!u) users.set(x.fn, (u = { guarded: new Map(), sets: new Map() }));
+        const when = guarded(x.node, token, x.fn);
         if (when === "current") {
-          const g = u.guarded.get(slot.key) ?? { name: slot.name, lines: [] };
-          g.lines.push(line(node));
-          u.guarded.set(slot.key, g);
-        } else if (when === "reset") u.clears.add(slot.key);
-        else if (when === "stale") continue;
-        else u.plain.add(slot.key);
+          const g = u.guarded.get(k) ?? { name: x.slot.name, nodes: [] };
+          g.nodes.push(x.node);
+          u.guarded.set(k, g);
+        } else if (when === null && !resets(x.node)) u.sets.set(k, [...(u.sets.get(k) ?? []), x.node]);
       }
       const guardUsers = [...users].filter(([, u]) => u.guarded.size);
       if (!guardUsers.length) continue;
@@ -478,20 +738,29 @@ export function stateSignals(ts: Ts, files: readonly BoundFile[], rel: (file: st
       const bumperWrites = new Map(
         [...bumpers].map((b) => {
           const fns = reach(b);
-          return [b, new Set(inFile.filter((x) => x.fn && fns.has(x.fn)).map((x) => x.slot.key))];
+          return [b, new Set(inFile.filter((x) => x.fn && fns.has(x.fn)).map(keyOfWrite))];
         }),
       );
       const findings: StateToken["findings"] = [];
       for (const [f, u] of guardUsers) {
-        for (const [key, { name, lines }] of u.guarded) {
-          // The superseded path always resets the slot: the newer call cannot leave it set.
-          if (u.clears.has(key)) continue;
-          const missing = [...bumpers].filter((b) => !bumperWrites.get(b)!.has(key)).map((b) => fnOf(b));
-          if (missing.length) findings.push({ slot: name, writer: fnOf(f), lines: unique(lines), stuck: u.plain.has(key), missing });
+        for (const [key, { name, nodes }] of u.guarded) {
+          // Dropped only when no way out of the work leaves the slot set while the token may be
+          // superseded. The work is the function and each callback it hands the guarded writes to;
+          // a path through the function that leaves before it reaches that callback counts too.
+          // A flag the function sets (stuck) is set from that write on; any other slot holds an
+          // earlier call's value from the start.
+          // Stuck: the function sets the flag before its first guarded write.
+          const first = Math.min(...nodes.map((n) => n.getStart()));
+          const stuck = (u.sets.get(key) ?? []).some((n) => n.getStart() < first);
+          const callbacks = new Set(nodes.map((n) => ts.findAncestor(n.parent, ts.isFunctionLike) as Node).filter((b) => b !== f));
+          const left =
+            leaves(f, key, token, { set: !stuck, clear: true, current: false }, callbacks) || [...callbacks].some((b) => leaves(b as Fn, key, token, { set: true, clear: true, current: false }));
+          if (!left) continue;
+          const missing = [...bumpers].filter((b) => b !== f && !bumperWrites.get(b)!.has(key)).map((b) => fnOf(b));
+          if (missing.length) findings.push({ slot: name, writer: fnOf(f), lines: unique(nodes.map(line)), stuck, missing });
         }
       }
-      const token = inFile.find((x) => x.slot.key === t)?.slot.name ?? t;
-      tokens.push({ file, token, bumpers: [...bumpers].map((b) => fnOf(b)), guardUsers: guardUsers.map(([f]) => fnOf(f)), findings });
+      tokens.push({ file, token: tokenName, bumpers: [...bumpers].map((b) => fnOf(b)), guardUsers: guardUsers.map(([f]) => fnOf(f)), findings });
     }
   }
 
@@ -503,7 +772,7 @@ export function stateSignals(ts: Ts, files: readonly BoundFile[], rel: (file: st
     if (!cell) byCell.set(slot.key, (cell = { slot, values: new Map() }));
     let v = cell.values.get(value);
     if (!v) cell.values.set(value, (v = { writers: new Map(), lines: [] }));
-    v.writers.set(keyOf(fn), fnOf(fn, slot.home));
+    v.writers.set(keyOf(fn, node), fnOf(fn, slot.home, node));
     // Lines are in the cell's file; a writer in another file names its own file and line.
     if (rel(node.getSourceFile().fileName) === slot.home) v.lines.push(line(node));
   }

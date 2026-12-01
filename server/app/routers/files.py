@@ -103,6 +103,8 @@ def get_file_markers(
     path: str = Query(..., description="Absolute path to the file"),
     ref: str | None = Query(None, description="Git commit to read the file from instead of the disk"),
     pinned_root: str | None = Query(None, alias="repoRoot", description="Worktree root for an exact historical object"),
+    scan_root: str | None = Query(None, alias="root", description="The scan root the viewer was opened from"),
+    state_snapshot: str | None = Query(None, alias="stateSnapshot", description="The saved implicit-state run behind the scan's tree (its `state_snapshot`)"),
 ):
     """
     Where each metric fires in a file: ``{metric_id: [{line, end_line, note}]}``.
@@ -120,7 +122,7 @@ def get_file_markers(
             markers = collect_markers(str(file_path))
             markers.update(_findings_markers(file_path))
             markers.update(_dataflow_markers(file_path))
-            markers.update(_state_markers(file_path))
+            markers.update(_state_markers(file_path, scan_root, state_snapshot))
     except HTTPException:
         raise
     except Exception as e:
@@ -149,11 +151,25 @@ def _dataflow_markers(file_path: Path) -> dict:
     return signals.markers_for(str(file_path.resolve()), signals.latest_for_file(file_path))
 
 
-def _state_markers(file_path: Path) -> dict:
-    """Lines behind the implicit-state count, from the last saved ``stateSignals`` result, while the file is unchanged."""
+def _state_markers(file_path: Path, scan_root: str | None, snapshot: str | None) -> dict:
+    """
+    Lines behind the implicit-state count: the saved ``stateSignals`` run the
+    scan's tree was drawn from, while the file is unchanged. A newer run for
+    the root (a rescan, ``srcly state --refresh``) marks nothing until the
+    tree reloads, so the count and its marks never come from different runs.
+    """
     from app.services.dataflow import state
 
-    return state.markers_for(str(file_path.resolve()), state.latest_for_file(file_path))
+    report = state.cached(Path(scan_root)) if scan_root and snapshot else None
+    if report is None or report.key() != snapshot:
+        return {}
+    try:
+        # A file changed after the engine read it: its lines may have moved.
+        if file_path.stat().st_mtime > report.started:
+            return {}
+    except OSError:
+        return {}
+    return state.markers_for(str(file_path.resolve()), report)
 
 
 @router.get("/findings")
