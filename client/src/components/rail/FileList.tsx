@@ -18,6 +18,8 @@ export type FileItem = {
   note?: string;
   /** One line on what the file does: its own docstring or header comment. */
   description?: string;
+  /** The description is an agent's summary, not the file's own words; `stale` when the file changed since. */
+  generated?: "current" | "stale";
   /** Rows under the file: its `only:` names or its tests. */
   below?: JSX.Element;
 };
@@ -144,6 +146,11 @@ export default function FileList(props: {
                       </div>
                       <Show when={f.description}>
                         <p class="rail-file-desc" data-file-desc={f.path}>
+                          <Show when={f.generated}>
+                            <span class="rail-file-gen" classList={{ "rail-file-gen-stale": f.generated === "stale" }} data-file-gen={f.generated}>
+                              {f.generated === "stale" ? "generated · may be stale" : "generated"}
+                            </span>{" "}
+                          </Show>
                           {f.description}
                         </p>
                       </Show>

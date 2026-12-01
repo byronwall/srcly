@@ -19,7 +19,10 @@ const [API_PORT, CLIENT_PORT] = process.env.CI
       .split(" ")
       .map((port) => Number(port) + 800);
 // A cold analysis cache every run: the smoke must scan and trace from nothing, as CI does.
-const cacheDir = fs.mkdtempSync(path.join(os.tmpdir(), "srcly-e2e-cache-"));
+// Each worker loads this file again and inherits the runner's env, so it reuses the runner's folder:
+// a spec that runs the CLI against the same server (`srcly describe --apply`) writes to that cache.
+const cacheDir = process.env.SRCLY_E2E_CACHE_DIR ?? fs.mkdtempSync(path.join(os.tmpdir(), "srcly-e2e-cache-"));
+process.env.SRCLY_E2E_CACHE_DIR = cacheDir;
 
 export default defineConfig({
   testDir: "./e2e",

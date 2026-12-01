@@ -85,6 +85,16 @@ uvx srcly capabilities check . --no-base --format json --out tmp/capabilities.js
 - Work through **Next fixes**: replace a borrowed test (`unrelated-test`) with the test that exercises the code, or `state: untested`; split an `oversized-leaf`; narrow a `shared-file`; cut a `long-promise` to 1 or 2 sentences.
 - Stop when the main areas are mapped and the check passes. Report the claimed and unclaimed LOC (`loc.claimed`, `loc.unclaimed`, `loc.claimed_pct`) and the largest unclaimed files, so the reviewer sees what is left.
 
-### 6. Hand it to a person
+### 6. Fill in file descriptions (optional)
+
+`descriptions` in the JSON says how many of each capability's claimed code files state what they do (a module docstring, or a leading header comment in TS/JS). When few do and the user wants the view to explain each file:
+
+```bash
+uvx srcly describe . --out tmp/describe-pack.md     # add --capability <id> for one area
+```
+
+Read the pack and write `tmp/describe-answers.json`: one `{path, hash, summary}` per file, `path` and `hash` copied from the pack, `summary` one or two plain sentences on what the file does. Then store it with `uvx srcly describe . --apply tmp/describe-answers.json`. The summaries live in Srcly's cache, not the repo, and show as generated. Do not write summaries into the area files.
+
+### 7. Hand it to a person
 
 Ask the reviewer to read two areas: the one the product is known for, and the largest one. The question is "do these promises describe the product?", not "is every file claimed?".

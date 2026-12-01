@@ -174,7 +174,12 @@ def _ref_line(ref: Dict[str, Any]) -> str:
     if not ref["resolves"]:
         parts.append("does not resolve")
     line = f"- `{ref['path']}`: {'; '.join(parts)}"
-    return f"{line}. {ref['description']}" if ref.get("description") else line
+    if ref.get("description"):
+        return f"{line}. {ref['description']}"
+    if ref.get("summary"):
+        s = ref["summary"]
+        return f"{line}. Generated{', may be stale' if s['stale'] else ''}: {s['text']}"
+    return line
 
 
 def render_explain(payload: Dict[str, Any], *, command: str = "srcly explain .") -> str:
