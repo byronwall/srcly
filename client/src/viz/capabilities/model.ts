@@ -460,12 +460,12 @@ export function riskScores(map: CapMap, files: Map<string, FileRisk>): Scored & 
     let ccn: number | null = null;
     let worst: RiskDetail["worst"] = null;
     let findings = 0;
-    let loc = 0;
+    // Every claimed file counts toward `loc`, scanned or not, so coverage says what was missing.
+    const loc = [...own].reduce((sum, [p, l]) => sum + l / (claimants.get(p) ?? 1), 0);
     let checkedLoc = 0;
     for (const [p, l] of seen) {
       const f = files.get(p)!;
       const share = 1 / (claimants.get(p) ?? 1);
-      loc += l * share;
       // A file no checker covered has unknown findings, not zero: it stays out of the rate.
       if (f.findings !== null) {
         findings += f.findings * share;

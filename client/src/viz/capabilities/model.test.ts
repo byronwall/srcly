@@ -128,5 +128,8 @@ describe("riskScores", () => {
     // 2 findings over the 100 checked LOC, not the 200 claimed; CCN 45 from the Windows path still counts.
     expect(r.detail.get("a")).toMatchObject({ ccn: 45, perK: 20, checkedLoc: 100 });
     expect(r.na.u).toBe("no function measured and no file checked yet");
+    // A claimed file the scan lacks counts as unchecked code, so the inspector can say the rate is partial.
+    const missing = riskScores({ ...map, nodes: [node("m", null, [], 200, [["src/x.ts", 100], ["src/gone.ts", 100]])] }, new Map([["src/x.ts", { ccn: 12, fn: null, findings: 0 }]]));
+    expect(missing.detail.get("m")).toMatchObject({ perK: 0, checkedLoc: 100, loc: 200 });
   });
 });

@@ -553,7 +553,9 @@ export default function CapabilitiesView(props: {
           ? "risk: its worst function and its findings rate"
           : d.ccn === null || d.perK === null
             ? `Not marked: ${d.ccn === null ? "no function measured" : "no file checked yet"}, and the other input is under the bands`
-            : `Low risk: under CCN ${RISK.elevated.ccn} and ${RISK.elevated.perK} findings per 1,000 LOC`,
+            : partial
+              ? `Not marked on the ${pct(d.checkedLoc / d.loc)} of its code that was checked: under CCN ${RISK.elevated.ccn} and ${RISK.elevated.perK} findings per 1,000 LOC`
+              : `Low risk: under CCN ${RISK.elevated.ccn} and ${RISK.elevated.perK} findings per 1,000 LOC`,
         rows,
         note: "File level: the worst function in any file it claims.",
       };
