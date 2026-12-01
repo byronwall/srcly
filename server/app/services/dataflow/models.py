@@ -579,6 +579,13 @@ class SymbolRefsResult(BaseModel):
 class StateFunction(BaseModel):
     name: str
     line: int
+    file: str | None = None
+
+
+class StateGuard(BaseModel):
+    file: str
+    line: int
+    slots: list[str]
 
 
 class StateWriter(StateFunction):
@@ -592,6 +599,7 @@ class StateCluster(BaseModel):
     writers: list[StateWriter]
     resets: list[str]
     score: int
+    guards: list[StateGuard]
 
 
 class TokenFinding(BaseModel):

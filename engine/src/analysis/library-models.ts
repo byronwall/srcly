@@ -20,10 +20,12 @@ const IS_BUNDLE = typeof __SRCLY_ENGINE_BUNDLE__ !== "undefined" && __SRCLY_ENGI
  * given, `cell`: a call that makes one state each time it runs
  * (`createSignal`, zustand's `create`), and `slot`: a JSX component that
  * calls a function it is given with values (`<For each>{(row) => …}</For>`),
- * and `keyed`: a call that writes, reads or clears an entry of a store under
- * a key (a context, the query cache, `localStorage`).
+ * `keyed`: a call that writes, reads or clears an entry of a store under
+ * a key (a context, the query cache, `localStorage`), and `mutates`: a method
+ * that changes its receiver and keeps none of its arguments (`Map.delete`,
+ * `Set.clear`, `Array.pop`).
  */
-export const LIBRARY_MODEL_TYPES = ["origin", "terminal", "passes-through", "consumes", "calls-back", "wraps", "cell", "slot", "keyed"] as const;
+export const LIBRARY_MODEL_TYPES = ["origin", "terminal", "passes-through", "consumes", "calls-back", "wraps", "cell", "slot", "keyed", "mutates"] as const;
 
 /** The models that say what they do only with `flows` access paths. */
 const FLOW_MODELS = new Set<(typeof LIBRARY_MODEL_TYPES)[number]>(["calls-back", "wraps", "passes-through", "slot"]);
@@ -132,9 +134,12 @@ export class LibraryModels {
     return this.exact.size + this.prefixes.length;
   }
 
-  lookup(language: LibraryModelRow["language"], module: string, nameOrMember: string): LibraryModelRow | null {
+  /** The row for a member; `skip` passes over rows of a kind the caller does not read, so a prefix row still matches. */
+  lookup(language: LibraryModelRow["language"], module: string, nameOrMember: string, skip?: (row: LibraryModelRow) => boolean): LibraryModelRow | null {
     const key = libraryModelKey(language, module, nameOrMember);
-    return this.exact.get(key)?.row ?? this.prefixes.find((item) => key.startsWith(item.key))?.loaded.row ?? null;
+    const exact = this.exact.get(key)?.row;
+    if (exact && !skip?.(exact)) return exact;
+    return this.prefixes.find((item) => key.startsWith(item.key) && !skip?.(item.loaded.row))?.loaded.row ?? null;
   }
 
   /** Every row, exact ones first. */
@@ -210,9 +215,22 @@ function declaringPackage(ts: typeof TypeScript, node: TypeScript.Node): string 
   return parts[0].startsWith("@") ? `${parts[0]}/${parts[1]}` : parts[0];
 }
 
-/** The row for a method the standard library declares (`rows.push`), found by its interface (`Array.push`, a `lib` row). */
+/**
+ * The row for a method the standard library declares (`rows.push`), found by its interface (`Array.push`, a `lib` row).
+ * A `mutates` row is for the implicit-state rules only (`standardMutation`): value flow keeps the fallback it had without one.
+ */
 export function standardMemberModel(models: LibraryModels, member: { owner: string; name: string } | null): LibraryModelRow | null {
-  return member ? models.lookup("ts", "lib", `${member.owner}.${member.name}`) : null;
+  return member ? models.lookup("ts", "lib", `${member.owner}.${member.name}`, (row) => row.model === "mutates") : null;
+}
+
+/** Whether a row says the call changes its receiver: `mutates` (`Map.delete`), or `consumes` with `writes: "this"` (`Map.set`). */
+export function changesReceiver(row: LibraryModelRow | null): boolean {
+  return !!row && (row.model === "mutates" || (row.model === "consumes" && row.writes === "this"));
+}
+
+/** Whether a standard-library method changes its receiver, by its `lib` row. */
+export function standardMutation(models: LibraryModels, member: { owner: string; name: string } | null): boolean {
+  return changesReceiver(member ? models.lookup("ts", "lib", `${member.owner}.${member.name}`) : null);
 }
 
 /** An origin's or terminal's role, the element kind it marks, else null. */

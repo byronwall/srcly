@@ -45,7 +45,8 @@
               "wraps",
               "cell",
               "slot",
-              "keyed"
+              "keyed",
+              "mutates"
             ],
             "description": "What the member does."
           },

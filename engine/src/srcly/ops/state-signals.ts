@@ -3,12 +3,13 @@ import type { AnalysisCancellationToken } from "../../analysis/cancellation";
 import { stateSignalsResultSchema, type StateSignalsResult } from "../contracts/state-signals";
 import { EngineError } from "../protocol";
 import { checkGeneration, requireTypescript, type EngineSession } from "../session";
-import { fileStateSignals, stateSignalsRead } from "../state-signals";
+import { stateSignals, stateSignalsRead } from "../state-signals";
+import { owners } from "./symbol-refs";
 
 /**
  * Implicit state machines in the Program's own files (rules A, B and C,
- * `state-signals.ts`). Tier 1: it reads the Program's syntax trees, so it
- * costs a walk, not the legacy report. `params.files` narrows it to some
+ * `state-signals.ts`). Tier 1: it reads the Program and its checker, never
+ * the legacy report. `params.files` narrows it to some
  * files (relative to the root).
  */
 export function stateSignalsOp(session: EngineSession, params: { files?: unknown; expectedGeneration?: unknown }, cancellation?: AnalysisCancellationToken): StateSignalsResult {
@@ -18,8 +19,6 @@ export function stateSignalsOp(session: EngineSession, params: { files?: unknown
     throw new EngineError("invalid-request", "stateSignals params.files must be a list of paths");
   }
   const { ts, program } = tier1;
-  // Binding sets every node's parent, which the rules walk.
-  program.getTypeChecker();
   const root = slash(path.resolve(tier1.root));
   const rel = (file: string) => path.posix.relative(root, slash(file));
   const wanted = params.files ? new Set((params.files as string[]).map((f) => path.posix.normalize(slash(f)))) : null;
@@ -29,16 +28,16 @@ export function stateSignalsOp(session: EngineSession, params: { files?: unknown
     .filter((source) => stateSignalsRead(rel(source.fileName)) && (!wanted || wanted.has(rel(source.fileName))))
     .sort((a, b) => (a.fileName < b.fileName ? -1 : a.fileName > b.fileName ? 1 : 0));
 
-  const out: Pick<StateSignalsResult, "files" | "clusters" | "tokens" | "statuses"> = { files: [], clusters: [], tokens: [], statuses: [] };
-  for (const source of sources) {
-    cancellation?.throwIfCancelled();
-    const file = rel(source.fileName);
-    const found = fileStateSignals(ts, source, file);
-    out.files.push(file);
-    out.clusters.push(...found.clusters);
-    out.tokens.push(...found.tokens);
-    out.statuses.push(...found.statuses);
-  }
+  cancellation?.throwIfCancelled();
+  // A file whose own tsconfig resolves imports differently binds in that config's Program, as `symbolRefs` does.
+  const primary = program.getTypeChecker();
+  const routedOf = owners(tier1);
+  const bound = sources.map((source) => {
+    const routed = routedOf(source.fileName);
+    return { source: routed?.program.getSourceFile(source.fileName) ?? source, checker: routed?.checker ?? primary };
+  });
+  const found = stateSignals(ts, bound, (file) => rel(file));
+  const out: Pick<StateSignalsResult, "files" | "clusters" | "tokens" | "statuses"> = { files: sources.map((s) => rel(s.fileName)), ...found };
   out.clusters.sort((a, b) => b.score - a.score || (a.file < b.file ? -1 : 1));
   const findings = out.tokens.flatMap((t) => t.findings);
   return stateSignalsResultSchema.parse({
