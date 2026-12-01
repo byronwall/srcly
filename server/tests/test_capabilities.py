@@ -632,3 +632,11 @@ def test_co_changes_follows_an_uncommitted_rename(repo):
     _write(repo, {"docs/capabilities/collections.yaml": AREA.replace("src/Board.tsx", "src/Board2.tsx")})
     subjects = [c["subject"] for c in co_changes(repo, check(repo, None)["nodes"])["commits"] if "board" in c["caps"]]
     assert subjects[:1] == ["board edit"]
+
+    # The same move done outside Git (no `git mv`): the history still follows, and the real index is untouched.
+    _git(repo, "reset", "-q", "--hard")
+    (repo / "src/Board.tsx").rename(repo / "src/Board3.tsx")
+    _write(repo, {"docs/capabilities/collections.yaml": AREA.replace("src/Board.tsx", "src/Board3.tsx")})
+    subjects = [c["subject"] for c in co_changes(repo, check(repo, None)["nodes"])["commits"] if "board" in c["caps"]]
+    assert subjects[:1] == ["board edit"]
+    assert "Board3" not in subprocess.run(["git", "-C", str(repo), "diff", "--cached", "--name-only"], capture_output=True, text=True).stdout

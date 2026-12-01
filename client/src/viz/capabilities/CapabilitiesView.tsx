@@ -8,6 +8,7 @@ import { CLICK_HINT, HoverCard, RailPanel, RailSection } from "../../components/
 import {
   BLAST_HUE,
   MIN_HISTORY,
+  MIN_SHARED,
   TOGETHER_HUE,
   TOGETHER_LEVELS,
   changesWith,
@@ -481,8 +482,8 @@ export default function CapabilitiesView(props: {
       return {
         title: `Changes with ${current()!.title}`,
         summary: rows.length
-          ? `${rows.length} ${rows.length === 1 ? "capability changes" : "capabilities change"} with it in 10% or more of its ${p.history} commits.`
-          : `No capability changes with it in 10% or more of its ${p.history} commits.`,
+          ? `${rows.length} ${rows.length === 1 ? "capability changes" : "capabilities change"} with it in at least ${MIN_SHARED} and 10% of its ${p.history} commits.`
+          : `No capability changes with it in at least ${MIN_SHARED} and 10% of its ${p.history} commits.`,
         note: `Last ${t.scanned} first-parent commits${t.dropped ? `; ${t.dropped} that touch more than 20 capabilities are left out` : ""}.`,
         hue: sc.hue,
         rows: rows.slice(0, 10).map((r) => ({ n: r.n, value: `${p.detail.get(r.n.id)!.shared} · ${Math.round(r.v.value * 100)}%`, strength: r.v.strength })),

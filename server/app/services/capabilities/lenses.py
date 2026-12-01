@@ -105,6 +105,43 @@ def capability_edges(root: Path, nodes: List[Dict[str, Any]]) -> Dict[str, Any]:
     return {"status": "ok", "lens": "edges", "edges": edges, "na": na}
 
 
+def _working_tree_renames(root: Path, claimed: Set[str]) -> List[Tuple[str, str]]:
+    """Moves not committed yet, ``(path at HEAD, path now)``: the map reads the working tree, the log ends at HEAD.
+
+    A staged move shows in ``git diff HEAD``; an unstaged one is a deletion plus an untracked file, so the
+    untracked claimed paths go into a scratch copy of the index as intent-to-add, where rename detection
+    pairs them. The real index is never touched.
+    """
+    import os
+    import shutil
+    import tempfile
+
+    try:
+        git_dir = Path(run_git(root, "rev-parse", "--absolute-git-dir").strip())
+        untracked = [p for p in run_git(root, "ls-files", "--others", "--exclude-standard", "-z").split("\0") if p in claimed]
+        env = None
+        if untracked:
+            tmp = tempfile.mkdtemp(prefix="srcly-index-")
+            index = Path(tmp) / "index"
+            if (git_dir / "index").exists():
+                shutil.copyfile(git_dir / "index", index)
+            env = {**os.environ, "GIT_INDEX_FILE": str(index)}
+            subprocess.run(["git", "-C", str(root), "add", "-N", "--", *untracked], env=env, capture_output=True, timeout=30, check=False)
+        try:
+            out = subprocess.run(["git", "-C", str(root), "diff", "--name-status", "--find-renames", "HEAD"], env=env, capture_output=True, text=True, timeout=60).stdout
+        finally:
+            if env:
+                shutil.rmtree(Path(env["GIT_INDEX_FILE"]).parent, ignore_errors=True)
+    except (GitError, subprocess.SubprocessError, OSError):
+        return []
+    pairs = []
+    for line in out.splitlines():
+        parts = line.split("\t")
+        if len(parts) == 3 and parts[0][:1] == "R":
+            pairs.append((parts[1], parts[2]))
+    return pairs
+
+
 # Commits that touch more than this many capabilities are mass edits (a format, a rename) and say nothing about coupling.
 MASS_COMMIT = 20
 
@@ -119,7 +156,8 @@ def co_changes(root: Path, nodes: List[Dict[str, Any]], limit: int = 2000) -> Di
     claims: Dict[str, List[str]] = {}
     for node in nodes:
         for r in node["refs"]:
-            if r["role"] != "tests":
+            # A stale pointer (the file is gone) claims nothing: its history is not today's code.
+            if r["role"] != "tests" and r.get("exists"):
                 claims.setdefault(r["path"], []).append(node["id"])
     try:
         out = run_git(root, "log", "--first-parent", "--diff-merges=first-parent", "--name-status", "--find-renames", f"-n{limit}", "--format=%x00%H%x09%s")
@@ -131,15 +169,9 @@ def co_changes(root: Path, nodes: List[Dict[str, Any]], limit: int = 2000) -> Di
     # the file of the same name; None means the path held a file that no longer exists (deleted, or
     # replaced by another file under the same name), so its older commits count for nobody.
     holds: Dict[str, Optional[str]] = {}
-    # Renames not committed yet (the map reads the working tree): today's path was an older path at HEAD.
-    try:
-        for line in run_git(root, "diff", "--name-status", "--find-renames", "HEAD").splitlines():
-            parts = line.split("\t")
-            if len(parts) == 3 and parts[0][:1] == "R":
-                holds[parts[1]] = parts[2]
-                holds[parts[2]] = None
-    except (GitError, subprocess.SubprocessError, OSError):
-        pass
+    for old, new in _working_tree_renames(root, set(claims)):
+        holds[old] = new
+        holds.setdefault(new, None)
 
     def now(path: str) -> Optional[str]:
         return holds.get(path, path)
