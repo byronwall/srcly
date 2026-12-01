@@ -408,6 +408,7 @@ export default function CapabilitiesView(props: {
       return changedFiles() ? null : r?.status === "unavailable" ? r.reason : "Reading Git…";
     }
     if (lens() === "risk" && !risk()) return "Reading the scan…";
+    if (lens() === "risk" && !risk()!.detail.size) return "Risk: n/a, the scan has none of the map's code files";
     if (lens() === "together") {
       const t = together();
       if (t?.status === "unavailable") return `Changes with: n/a, ${t.reason}`;
@@ -425,7 +426,8 @@ export default function CapabilitiesView(props: {
       const r = changedNow();
       return !r ? "reading" : r.status === "ok" ? changes().size : "n/a";
     }
-    if (id === "risk") return risk() ? risk()!.scores.size : "reading";
+    // Zero only when something was measured: a scan with none of the map's files has no count.
+    if (id === "risk") return !risk() ? "reading" : risk()!.detail.size ? risk()!.scores.size : "n/a";
     if (id === "together") {
       const t = together();
       // It counts partners of the selection: nothing to count before one is picked.
