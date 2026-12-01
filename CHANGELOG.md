@@ -1,5 +1,53 @@
 # Changelog
 
+## [1.16.0](https://github.com/byronwall/srcly/compare/v1.15.0...v1.16.0) (2026-12-01)
+
+
+### Features
+
+* **capabilities:** a Layer lens from srcly.toml [layers] ([#603](https://github.com/byronwall/srcly/issues/603)) ([33d1271](https://github.com/byronwall/srcly/commit/33d1271038877a33531f063b3b002114faf9117a))
+* **capabilities:** a parent tile shows its children before you drill in ([#526](https://github.com/byronwall/srcly/issues/526)) ([#581](https://github.com/byronwall/srcly/issues/581)) ([0e32e1d](https://github.com/byronwall/srcly/commit/0e32e1d19d67f4263f51e348710a7999e4ccfe5d))
+* **capabilities:** a Test gaps 2x2 and a time window on Changes ([#605](https://github.com/byronwall/srcly/issues/605)) ([d3ae0b7](https://github.com/byronwall/srcly/commit/d3ae0b7ab43623a535332040f0cafe847fe69e0d))
+* **capabilities:** an Ownership lens over a history window ([#604](https://github.com/byronwall/srcly/issues/604)) ([719839e](https://github.com/byronwall/srcly/commit/719839ee96de38abe744c3d24ccd091ef7e52e07))
+* **capabilities:** capability edges from the import graph, link rings and a Links view ([#563](https://github.com/byronwall/srcly/issues/563)) ([edcf7b8](https://github.com/byronwall/srcly/commit/edcf7b8de1ede94fa0dfa843492aa846e82c9838))
+* **capabilities:** claim and suggest commands that write explicit paths ([#571](https://github.com/byronwall/srcly/issues/571)) ([0fcb091](https://github.com/byronwall/srcly/commit/0fcb0915f87d9cdec6b343282cdbc9aa0c19b7cc))
+* **capabilities:** CODEOWNERS entries in the history input ([#586](https://github.com/byronwall/srcly/issues/586)) ([79ebe0f](https://github.com/byronwall/srcly/commit/79ebe0f41c0b39e1c30f02b0fdc46fb672e7567e))
+* **capabilities:** Color by Blast radius ([#564](https://github.com/byronwall/srcly/issues/564)) ([532f62e](https://github.com/byronwall/srcly/commit/532f62e4cc8a97a3c3cc11dbe6d28b0bafa07439))
+* **capabilities:** Color by Changes with, partners of the selection from first-parent history ([#565](https://github.com/byronwall/srcly/issues/565)) ([bef4cff](https://github.com/byronwall/srcly/commit/bef4cfffaf29f6a35f7ef29b7231d8666d04cde6))
+* **capabilities:** Color by Risk, the worst function and findings per 1,000 LOC ([#566](https://github.com/byronwall/srcly/issues/566)) ([ea8bcfc](https://github.com/byronwall/srcly/commit/ea8bcfce3db90f58d3bfaeeedeaae0b8e9cf4f64))
+* **capabilities:** each count on the lens switch says what it counts ([#562](https://github.com/byronwall/srcly/issues/562)) ([e6bfe61](https://github.com/byronwall/srcly/commit/e6bfe61810b7c2236faa4e530829e994dd2ebabd))
+* **capabilities:** each file's own description in the map, the rail and a file card ([#531](https://github.com/byronwall/srcly/issues/531)) ([#575](https://github.com/byronwall/srcly/issues/575)) ([f3c6da8](https://github.com/byronwall/srcly/commit/f3c6da83b5202d4ef4490a30f644f832dc15c0d6))
+* **capabilities:** guides that walk one subsystem, checked against the map, with a picker ([#527](https://github.com/byronwall/srcly/issues/527)) ([#577](https://github.com/byronwall/srcly/issues/577)) ([5232565](https://github.com/byronwall/srcly/commit/52325655fb531423f1a5bdcf7a12c68496d075ed))
+* **capabilities:** history input per file and author over a window ([#585](https://github.com/byronwall/srcly/issues/585)) ([eb8972d](https://github.com/byronwall/srcly/commit/eb8972df119b96e8f0d4259a441c8a41a816bffd))
+* **capabilities:** honest code totals, a named loading state, a start without a map, and how it works ([#557](https://github.com/byronwall/srcly/issues/557)) ([5ddf9b3](https://github.com/byronwall/srcly/commit/5ddf9b366386f3595e71082092b7c7e8e5037ced))
+* **capabilities:** identifier claims: declaration tiles, Assign in the inspector, claim file::name ([#529](https://github.com/byronwall/srcly/issues/529)) ([#582](https://github.com/byronwall/srcly/issues/582)) ([5284347](https://github.com/byronwall/srcly/commit/52843477d293be1bb6b29c2786fa60a3419aa34d))
+* **capabilities:** Map health in the rail lists capabilities with no front door and shared code ([#567](https://github.com/byronwall/srcly/issues/567)) ([759dec2](https://github.com/byronwall/srcly/commit/759dec20b43b03735da94531d1a63550f5fbbc07))
+* **capabilities:** map-quality warnings and a Next fixes list ([#572](https://github.com/byronwall/srcly/issues/572)) ([06a2089](https://github.com/byronwall/srcly/commit/06a2089aca7ff33ab764b390947dadc677452a9d))
+* **capabilities:** order: keeps an authored order on the map ([#528](https://github.com/byronwall/srcly/issues/528)) ([#579](https://github.com/byronwall/srcly/issues/579)) ([e87a596](https://github.com/byronwall/srcly/commit/e87a59686575f703e63a103ebf0054e29abca56f))
+* **capabilities:** scope: subtree tests that children inherit ([#570](https://github.com/byronwall/srcly/issues/570)) ([119841f](https://github.com/byronwall/srcly/commit/119841fd41d83e16bea49ee8d276a70ca5eff061))
+* **capabilities:** Size by LOC, complexity, functions or files ([#530](https://github.com/byronwall/srcly/issues/530)) ([#580](https://github.com/byronwall/srcly/issues/580)) ([f04556f](https://github.com/byronwall/srcly/commit/f04556f4cce080c9336e7ec8c2c631ccba9424ad))
+* **capabilities:** srcly describe and generated file summaries, marked stale when the file changes ([#533](https://github.com/byronwall/srcly/issues/533)) ([#576](https://github.com/byronwall/srcly/issues/576)) ([6431f15](https://github.com/byronwall/srcly/commit/6431f15822f0d91861c4ade2d6262bfca1541baf))
+* **capabilities:** state untested with a required reason ([#569](https://github.com/byronwall/srcly/issues/569)) ([09aaad2](https://github.com/byronwall/srcly/commit/09aaad278f5bb39f61e65c02e9312b3189e75810))
+* capability facts in report, explain, compare and changes ([#559](https://github.com/byronwall/srcly/issues/559)) ([9891167](https://github.com/byronwall/srcly/commit/9891167b75d8e103dfe5c48c9a40e6c8ae844119))
+* **config:** srcly.toml [classes] overrides and [layers] LOC ([#584](https://github.com/byronwall/srcly/issues/584)) ([22287de](https://github.com/byronwall/srcly/commit/22287deee0861206f4192d5571b301c50146b1d4))
+* **engine:** stateSignals binds through the checker; guards in other files count ([#517](https://github.com/byronwall/srcly/issues/517)) ([fa91072](https://github.com/byronwall/srcly/commit/fa91072b6c6ca5076983ceeda7a2e99cda2ab27c))
+* **engine:** stateSignals finds implicit state machines (rules A, B, C) ([#516](https://github.com/byronwall/srcly/issues/516)) ([92cb637](https://github.com/byronwall/srcly/commit/92cb637dcd93da97bd8caa964f9ff25af202a76b))
+* **state:** srcly state, report.md work packet, and code-viewer marks for implicit state machines ([#518](https://github.com/byronwall/srcly/issues/518)) ([e8d44b5](https://github.com/byronwall/srcly/commit/e8d44b56006f1a2042db9dea8dc2158072451088))
+
+
+### Bug Fixes
+
+* **capabilities:** untested and inherited tests read apart from No test, and a Map quality lens ([#602](https://github.com/byronwall/srcly/issues/602)) ([1d88013](https://github.com/byronwall/srcly/commit/1d88013be92fbebe9cbdf8611f5795a8f551ed60))
+* **engine:** place store path writes by one key reader and caveat writes through shared objects ([#560](https://github.com/byronwall/srcly/issues/560)) ([5c8eb2a](https://github.com/byronwall/srcly/commit/5c8eb2a952dc1a237b63b5b1f945a161d078fe3b))
+* four checkers report N/A or the written name instead of a wrong answer ([#521](https://github.com/byronwall/srcly/issues/521), [#522](https://github.com/byronwall/srcly/issues/522), [#523](https://github.com/byronwall/srcly/issues/523), [#525](https://github.com/byronwall/srcly/issues/525)) ([#558](https://github.com/byronwall/srcly/issues/558)) ([3a20772](https://github.com/byronwall/srcly/commit/3a2077241b67b338b0c4876cae8e24b9c701d74b))
+* srcly &lt;path&gt; opens on that path; warn about a missing client and unignored output ([#552](https://github.com/byronwall/srcly/issues/552)) ([10f2774](https://github.com/byronwall/srcly/commit/10f2774a7144ac5dbb60339926bccaf9f2f0df0b))
+* **state:** one index of state accesses; Rule B checks every way out; marks come from the tree's own run ([#561](https://github.com/byronwall/srcly/issues/561)) ([c78f747](https://github.com/byronwall/srcly/commit/c78f747fbc35f2f945dacf240897c7324e70dc36))
+
+
+### Performance Improvements
+
+* undo the capabilities slowdown from the Nov 30 sweep ([#607](https://github.com/byronwall/srcly/issues/607)) ([f6a23f6](https://github.com/byronwall/srcly/commit/f6a23f6664414f3bacbac40a79ee9f79d78a4743))
+
 ## [1.15.0](https://github.com/byronwall/srcly/compare/v1.14.0...v1.15.0) (2026-11-30)
 
 
