@@ -509,6 +509,29 @@ def test_changed_files_reads_the_working_tree_and_names_a_bad_base(repo):
     assert bad == {"status": "unavailable", "lens": "changed", "reason": "no-such-ref is not a commit in this repository"}
 
 
+def test_history_follows_renames_applies_the_mailmap_and_drops_deleted_files(repo):
+    from app.services.capabilities.lenses import history
+
+    def commit(who: str, msg: str) -> None:
+        _git(repo, "add", "-A")
+        subprocess.run(["git", "-C", str(repo), "-c", f"user.name={who}", "-c", f"user.email={who.lower()}@old.example", "commit", "-q", "-m", msg], check=True)
+
+    _write(repo, {"src/a.ts": "".join(f"export const a{i} = {i};\n" for i in range(20)), "src/gone.ts": "x\n"})
+    commit("Ann", "add a")
+    _git(repo, "mv", "src/a.ts", "src/b.ts")
+    _write(repo, {"src/b.ts": (repo / "src/b.ts").read_text() + "export const b = 1;\n"})
+    (repo / "src/gone.ts").unlink()
+    commit("Bob", "move a to b")
+    # An uncommitted move is followed too: the history lands on today's name.
+    (repo / "src/b.ts").rename(repo / "src/c.ts")
+    _write(repo, {".mailmap": "Ann Lee <ann@new.example> <ann@old.example>\n"})
+    r = history(repo, 30)
+    assert r["status"] == "ok" and r["mailmap"]
+    assert "src/a.ts" not in r["files"] and "src/gone.ts" not in r["files"] and "src/b.ts" not in r["files"]
+    assert r["files"]["src/c.ts"] == [21, 0]  # 20 added by Ann, then 1 by Bob through the rename
+    assert r["authors"]["src/c.ts"] == {"Ann Lee <ann@new.example>": 20, "Bob <bob@old.example>": 1}
+
+
 def test_the_map_endpoint_reuses_a_result_until_the_tree_changes(repo):
     from app.routers.capabilities import get_capabilities
 

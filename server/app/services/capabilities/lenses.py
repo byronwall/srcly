@@ -142,6 +142,40 @@ def _working_tree_renames(root: Path, claimed: Set[str]) -> List[Tuple[str, str]
     return pairs
 
 
+class _TodayNames:
+    """Which of today's files each path held, walking the log back in time (newest commit first).
+
+    A path absent from ``holds`` still holds the file of the same name; None means the path held a
+    file that no longer exists (deleted, or replaced by another file under the same name), so its
+    older commits count for nobody. Moves not committed yet are read from the working tree first.
+    """
+
+    def __init__(self, root: Path, paths: Set[str]) -> None:
+        self.holds: Dict[str, Optional[str]] = {}
+        for old, new in _working_tree_renames(root, paths):
+            self.holds[old] = new
+            self.holds.setdefault(new, None)
+
+    def now(self, path: str) -> Optional[str]:
+        return self.holds.get(path, path)
+
+    def step(self, changes: List[Tuple[str, str, str]]) -> List[Optional[str]]:
+        """Today's name for each ``(status, old, new)`` change of one commit, then move to its parent."""
+        paths: List[Optional[str]] = []
+        before: Dict[str, Optional[str]] = {}
+        for status, old, new in changes:
+            paths.append(self.now(new))
+            if status == "R":
+                # Before this commit, today's file lived at `old`; whatever was at `new` is another file.
+                before[old] = self.now(new)
+                before.setdefault(new, None)
+            elif status in "AD":
+                # Created here, or deleted (the deleted file is not today's): older commits to this path were another file.
+                before.setdefault(new, None)
+        self.holds.update(before)
+        return paths
+
+
 # Commits that touch more than this many capabilities are mass edits (a format, a rename) and say nothing about coupling.
 MASS_COMMIT = 20
 
@@ -165,44 +199,96 @@ def co_changes(root: Path, nodes: List[Dict[str, Any]], limit: int = 2000) -> Di
         return {"status": "unavailable", "lens": "together", "reason": str(exc).strip() or "Git could not read the history"}
     commits: List[Dict[str, Any]] = []
     dropped = scanned = 0
-    # Which of today's files each path held, walking back in time. A path absent from `holds` still holds
-    # the file of the same name; None means the path held a file that no longer exists (deleted, or
-    # replaced by another file under the same name), so its older commits count for nobody.
-    holds: Dict[str, Optional[str]] = {}
-    for old, new in _working_tree_renames(root, set(claims)):
-        holds[old] = new
-        holds.setdefault(new, None)
-
-    def now(path: str) -> Optional[str]:
-        return holds.get(path, path)
-
+    names = _TodayNames(root, set(claims))
     for chunk in out.split("\0")[1:]:
         head, _, body = chunk.partition("\n")
         sha, _, subject = head.partition("\t")
         scanned += 1
-        paths: List[Optional[str]] = []
-        before: Dict[str, Optional[str]] = {}
+        changes: List[Tuple[str, str, str]] = []
         for line in body.splitlines():
             parts = line.split("\t")
-            status = parts[0][:1]
-            if len(parts) == 3 and status in "RC":
-                old, new = parts[1], parts[2]
-                paths.append(now(new))
-                if status == "R":
-                    # Before this commit, today's file lived at `old`; whatever was at `new` is another file.
-                    before[old] = now(new)
-                    before.setdefault(new, None)
+            if len(parts) == 3 and parts[0][:1] in "RC":
+                changes.append((parts[0][:1], parts[1], parts[2]))
             elif len(parts) == 2:
-                path = parts[1]
-                paths.append(now(path))
-                if status == "A":
-                    before.setdefault(path, None)  # created here: older commits to this path were another file
-                elif status == "D":
-                    before.setdefault(path, None)  # the deleted file is not today's
-        holds.update(before)
+                changes.append((parts[0][:1], parts[1], parts[1]))
+        paths = names.step(changes)
         caps = sorted({c for p in paths if p for c in claims.get(p, ())})
         if len(caps) > MASS_COMMIT:
             dropped += 1
         elif caps:
             commits.append({"sha": sha, "subject": subject, "caps": caps})
     return {"status": "ok", "lens": "together", "commits": commits, "dropped": dropped, "scanned": scanned}
+
+
+def history(root: Path, days: int = 90) -> Dict[str, Any]:
+    """Lines changed per file and per author over the last ``days``, for the churn window and the Ownership lens.
+
+    ``{status: ok, window: {days, since, commits}, files: {path: [added, deleted]}, authors: {path: {author: lines}},
+    mailmap}``. Every non-merge commit counts, credited to its author after ``.mailmap``; an author is
+    ``Name <email>``. Paths are today's names: a rename in the window is followed, and a file deleted
+    since is left out. Binary files are left out. One read serves both lenses, so they never disagree
+    on what changed.
+    """
+    days = max(1, min(int(days), 3650))
+    try:
+        out = run_git(
+            root,
+            "log", "--no-merges", "--use-mailmap", "--raw", "--numstat", "-z", "--find-renames",
+            f"--since={days} days ago", "--format=%x01%H%x09%aN%x09%aE",
+        )
+        # Today's files: tracked or untracked-but-not-ignored, and still on disk (an uncommitted move lands here).
+        listed = {p for p in run_git(root, "ls-files", "-z", "--cached", "--others", "--exclude-standard").split("\0") if p and (root / p).is_file()}
+    except (GitError, subprocess.SubprocessError, OSError) as exc:
+        return {"status": "unavailable", "lens": "history", "reason": str(exc).strip() or "Git could not read the history"}
+    names = _TodayNames(root, listed)
+    files: Dict[str, List[int]] = {}
+    authors: Dict[str, Dict[str, int]] = {}
+    commits = 0
+    for chunk in out.split("\x01")[1:]:
+        tokens = chunk.split("\0")
+        _, name, email = (tokens[0].split("\t") + ["", "", ""])[:3]
+        author = f"{name} <{email}>" if email else name
+        commits += 1
+        changes: List[Tuple[str, str, str]] = []
+        counts: Dict[str, Tuple[int, int]] = {}
+        i = 1
+        while i < len(tokens):
+            tok = tokens[i].lstrip("\n")
+            if tok.startswith(":"):
+                status = tok.rsplit(" ", 1)[-1][:1]
+                if status in "RC":
+                    changes.append((status, tokens[i + 1], tokens[i + 2]))
+                    i += 3
+                else:
+                    changes.append((status, tokens[i + 1], tokens[i + 1]))
+                    i += 2
+            elif tok.count("\t") == 2:
+                added, deleted, path = tok.split("\t")
+                if not path:  # a rename or copy: the old and new paths follow
+                    path = tokens[i + 2]
+                    i += 3
+                else:
+                    i += 1
+                if added != "-":
+                    counts[path] = (int(added), int(deleted))
+            else:
+                i += 1
+        # Name each change before stepping back past this commit: its paths are this commit's names.
+        for (_status, _old, new), now in zip(changes, names.step(changes)):
+            if now is None or now not in listed or new not in counts:
+                continue
+            added, deleted = counts[new]
+            row = files.setdefault(now, [0, 0])
+            row[0] += added
+            row[1] += deleted
+            per = authors.setdefault(now, {})
+            per[author] = per.get(author, 0) + added + deleted
+    return {
+        "status": "ok",
+        "lens": "history",
+        "window": {"days": days, "commits": commits},
+        "files": files,
+        "authors": authors,
+        "mailmap": (root / ".mailmap").is_file(),
+    }
+

@@ -6,6 +6,8 @@ and names. Most axes are catalog metrics; two are derived per node:
 
 - ``fan_in``: distinct files that import the file, from the dependency graph
   (TS/TSX and Python). Files only.
+- ``churn_per_100_loc`` and ``test_lines_per_100_loc``: capability points,
+  built by the client from the capabilities map (``client/src/viz/capabilities``).
 - ``comment_ratio``: comment lines as a share of the node's lines
   (``comment_lines / loc``; LOC counts comment lines). At 0.5 comments match
   code, the line comment noise flags.
@@ -24,7 +26,7 @@ from typing import Any, Callable, Literal, Mapping
 from app.models import Node
 from app.services import metric_catalog
 
-Cohort = Literal["file", "function", "component"]
+Cohort = Literal["file", "function", "component", "capability"]
 Scale = Literal["log", "linear"]
 QuadrantId = Literal["high_both", "high_x", "high_y", "low_both"]
 QUADRANT_IDS: tuple[QuadrantId, ...] = ("high_both", "high_x", "high_y", "low_both")
@@ -35,6 +37,19 @@ DERIVED_AXES: dict[str, dict[str, str]] = {
         "unit": "importers",
         "unit_one": "importer",
         "description": "Distinct files that import this file (any of its symbols), from the dependency graph.",
+    },
+    # Capability axes: the Capabilities view computes them from its map and the history endpoint.
+    "churn_per_100_loc": {
+        "label": "Churn",
+        "unit": "lines/100 LOC",
+        "unit_one": "line/100 LOC",
+        "description": "Lines added and deleted over the Changes window (30 or 90 days) per 100 LOC of the capability's own code, from Git history.",
+    },
+    "test_lines_per_100_loc": {
+        "label": "Test lines",
+        "unit": "lines/100 LOC",
+        "unit_one": "line/100 LOC",
+        "description": "Linked test lines per 100 LOC of the capability's own code: what is linked, not coverage.",
     },
     "comment_ratio": {
         "label": "Comment ratio",
@@ -180,7 +195,25 @@ PRESETS: tuple[Preset, ...] = (
         ),
         cohort_note="Findings are counted per file",
     ),
+    Preset(
+        "test_gaps",
+        "Test gaps",
+        "Capabilities that change often with few linked test lines are where tests pay off first.",
+        Axis("churn_per_100_loc", 50),
+        Axis("test_lines_per_100_loc", 5),
+        ("capability",),
+        (
+            Quadrant("high_both", "Busy, guarded", "Changes often and links tests: keep them current."),
+            Quadrant("high_x", "Add tests here", "Changes often with thin tests: write tests first."),
+            Quadrant("high_y", "Settled, tested", "Stable and tested."),
+            Quadrant("low_both", "Quiet, thin", "Stable with thin tests: add tests when it next changes."),
+        ),
+        cohort_note="Each point is one capability from docs/capabilities/",
+    ),
 )
+
+# Presets the CLI report can list: capability points come from the app's Capabilities data.
+REPORT_PRESET_IDS: tuple[str, ...] = tuple(p.id for p in PRESETS if "capability" not in p.cohorts)
 
 PRESETS_BY_ID: dict[str, Preset] = {p.id: p for p in PRESETS}
 PRESET_IDS: tuple[str, ...] = tuple(PRESETS_BY_ID)
@@ -299,6 +332,8 @@ def build_quadrants(
     cohort = cohort or preset.cohorts[0]
     if cohort not in preset.cohorts:
         raise ValueError(f"{preset.label} plots {', '.join(preset.cohorts)}, not {cohort}")
+    if cohort == "capability":
+        raise ValueError(f"{preset.label} plots capabilities; open the 2x2 view in the app")
     if fan_in is None and "fan_in" in (preset.x.id, preset.y.id) and root_path is not None:
         fan_in = fan_in_by_path(root_path)
     cut_x, cut_y = cutoffs or (preset.x.cutoff, preset.y.cutoff)
