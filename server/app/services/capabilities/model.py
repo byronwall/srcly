@@ -22,8 +22,8 @@ import yaml
 AREA_DIR = "docs/capabilities"
 ROLES = ("entry", "implementation", "tests")
 CODE_ROLES = ("entry", "implementation")
-FIELDS = {"title", "promise", "how", "parent", "state", "tasks", "entry", "implementation", "tests", "docs", "uses"}
-STATES = ("planned", "built")
+FIELDS = {"title", "promise", "how", "parent", "state", "reason", "tasks", "entry", "implementation", "tests", "docs", "uses"}
+STATES = ("planned", "built", "untested")
 ID_RE = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
 
 Severity = Literal["error", "review", "warning"]
@@ -59,6 +59,7 @@ class Capability:
     how: Optional[str] = None  # how it works: steps, data, interaction; the promise stays the contract
     parent: Optional[str] = None
     state: str = "built"
+    reason: Optional[str] = None  # why a node is untested: required with, and only with, state: untested
     tasks: List[str] = field(default_factory=list)
     refs: List[Ref] = field(default_factory=list)  # entry, implementation and tests, in file order
     docs: List[str] = field(default_factory=list)
@@ -209,6 +210,17 @@ def _node(cid: str, file: str, raw: Dict[Any, Any], err) -> Capability:
             n.state = raw["state"]
         else:
             err(f"state must be one of {', '.join(STATES)}", file, cid)
+    if "reason" in raw:
+        if not isinstance(raw["reason"], str) or not raw["reason"].strip():
+            err("reason must be non-empty text", file, cid)
+        elif len(raw["reason"].strip().splitlines()) > 1:  # \r, \u2028 and the like split a line too
+            err("reason must be one line", file, cid)
+        elif n.state != "untested":
+            err("reason is only for state: untested; say why the node has no tests", file, cid)
+        else:
+            n.reason = raw["reason"].strip()
+    elif n.state == "untested":
+        err("state: untested needs a one-line reason: why the code has no tests", file, cid)
     if "tasks" in raw:
         tasks = raw["tasks"]
         if _non_empty_list(tasks, err, file, cid, "tasks") and all(isinstance(t, str) and t.strip() for t in tasks):
@@ -237,6 +249,8 @@ def _node(cid: str, file: str, raw: Dict[Any, Any], err) -> Capability:
             n.uses = {k: " ".join(v.split()) for k, v in uses.items()}
         else:
             err("uses must map capability IDs to a sentence each", file, cid)
+    if n.state == "untested" and n.role("tests"):
+        err("state: untested links tests; remove the state and its reason, or the tests", file, cid)
     if "docs" in raw and _non_empty_list(raw["docs"], err, file, cid, "docs"):
         for i, p in enumerate(raw["docs"]):
             if problem := path_problem(p):

@@ -80,7 +80,7 @@ def report_section(root: Path, findings: List[Dict[str, Any]], start_at, *, comm
         + (f" The map has {result['counts']['error']} check errors: run `srcly capabilities check`." if result["counts"]["error"] else "")
         + f" Drill in with `{command} --capability <id>`."
     )
-    sized = [n for n in result["nodes"] if n["state"] == "built" and n["tests"]["lines_per_100_loc"] is not None]
+    sized = [n for n in result["nodes"] if n["state"] != "planned" and n["tests"]["lines_per_100_loc"] is not None]
     weakest = sorted(sized, key=lambda n: (n["tests"]["lines_per_100_loc"], -n["loc"]["direct"], n["id"]))[:WEAKEST_SHOWN]
     lines += [
         "",
@@ -91,7 +91,7 @@ def report_section(root: Path, findings: List[Dict[str, Any]], start_at, *, comm
         "| Capability | Test lines / 100 LOC | Own LOC | Tests resolved |",
         "| --- | ---: | ---: | ---: |",
         *(
-            f"| `{n['id']}` {_cell(n['title'])} | {_density(n['tests']['lines_per_100_loc'])} | {n['loc']['direct']:,.0f} "
+            f"| `{n['id']}` {_cell(n['title'])} | {'untested' if n['state'] == 'untested' else _density(n['tests']['lines_per_100_loc'])} | {n['loc']['direct']:,.0f} "
             f"| {n['tests']['resolved']}/{n['tests']['linked']} |"
             for n in weakest
         ),

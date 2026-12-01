@@ -469,7 +469,10 @@ def check(
                     Diagnostic("stale-pointer", "error", f"docs: {d} is not a file at head", file=n.file, node=cid, path=d, suggestion=_missing_hint(d, head.files, renames))
                 )
         tests = [res for res in refs if res["role"] == "tests"]
-        if n.state == "built" and n.code_paths() and not any(t["resolves"] for t in tests):
+        if n.state == "untested" and n.code_paths():
+            # Declared on purpose: a warning, so the map can be complete without borrowing a test.
+            diags.append(Diagnostic("missing-test", "warning", f"untested: {n.reason}", file=n.file, node=cid))
+        elif n.state == "built" and n.code_paths() and not any(t["resolves"] for t in tests):
             diags.append(
                 Diagnostic(
                     "missing-test",
@@ -477,7 +480,7 @@ def check(
                     "claims code but has no test reference that resolves" if tests else "claims code but links no test",
                     file=n.file,
                     node=cid,
-                    suggestion="add a tests entry, or state: planned if it is not built yet",
+                    suggestion="add a tests entry; state: planned if it is not built yet; or state: untested with a reason",
                 )
             )
         nodes_json[cid] = {
@@ -490,6 +493,7 @@ def check(
             "parent": n.parent,
             "children": list(n.children),
             "state": n.state,
+            "reason": n.reason,
             "tasks": list(n.tasks),
             "refs": refs,
             "docs": list(n.docs),
@@ -717,10 +721,16 @@ def render(result: Dict[str, Any], *, unclaimed_limit: int = 15) -> str:
             depth[n["id"]] = depth[n["parent"]] + 1 if n["parent"] in depth else 0
             pad = "  " * (depth[n["id"]] + 1)
             t = n["tests"]
-            planned = " (planned)" if n["state"] == "planned" else ""
+            planned = f" ({n['state']})" if n["state"] != "built" else ""
             lines.append(
                 f"{pad}{n['id']}{planned}: {n['loc']['total']:,.0f} LOC, {n['loc']['files']} files, tests {t['resolved']}/{t['linked']} · {n['title']}"
             )
+        untested = [n for n in result["nodes"] if n["state"] == "untested"]
+        if untested:
+            lines.append("")
+            lines.append(f"Untested on purpose ({len(untested)}, {sum(n['loc']['direct'] for n in untested):,.0f} LOC):")
+            for n in untested:
+                lines.append(f"  {n['id']}: {n['reason']}")
         if result["unclaimed"]:
             lines.append("")
             lines.append(f"Largest unclaimed files ({len(result['unclaimed'])} in all):")

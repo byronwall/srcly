@@ -193,6 +193,26 @@ def test_built_node_without_tests_fails_and_planned_is_allowed(repo):
     assert check(repo, "base")["ok"]
 
 
+def test_untested_with_a_reason_passes_with_a_warning_and_cannot_go_stale(repo):
+    from app.services.capabilities.check import render
+
+    area = repo / "docs/capabilities/collections.yaml"
+    agenda = "\nagenda:\n  title: Agenda\n  promise: List today's notes.\n  entry: [src/legacy.ts]\n  state: untested\n"
+    area.write_text(area.read_text() + agenda + "  reason: Dev seed script; it only runs by hand.\n")
+    r = check(repo, "base")
+    assert r["ok"] and _rules(r, "warning") == ["missing-test"], r["diagnostics"]
+    node = next(n for n in r["nodes"] if n["id"] == "agenda")
+    assert (node["state"], node["reason"]) == ("untested", "Dev seed script; it only runs by hand.")
+    text = render(r)
+    assert "agenda (untested)" in text
+    assert "Untested on purpose (1, 2 LOC):\n  agenda: Dev seed script; it only runs by hand." in text
+
+    # Linking a test makes the state a lie, so it fails until the state goes.
+    area.write_text(area.read_text() + "  tests: [src/group.test.ts]\n")
+    r = check(repo, "base")
+    assert not r["ok"] and any("untested links tests" in d["message"] for d in r["diagnostics"])
+
+
 def test_no_map_is_a_pass_and_removing_it_fails(repo):
     mapped = check(repo, None)["loc"]
     (repo / "docs/capabilities/collections.yaml").unlink()
@@ -221,6 +241,10 @@ def test_no_map_is_a_pass_and_removing_it_fails(repo):
         ("a:\n  title: A\n  promise: P\n  how: ''\n", "how must be non-empty text"),
         ("a:\n  title: A\n  promise: P\n  uses: [b]\n", "uses must map capability IDs"),
         ("a:\n  title: A\n  promise: P\n  uses:\n    b: Reads its rows.\n", "'b' is not another capability ID"),
+        ("a:\n  title: A\n  promise: P\n  state: untested\n", "needs a one-line reason"),
+        ("a:\n  title: A\n  promise: P\n  reason: no tests\n", "only for state: untested"),
+        ("a:\n  title: A\n  promise: P\n  state: untested\n  reason: |\n    one\n    two\n", "one line"),
+        ("a:\n  title: A\n  promise: P\n  state: untested\n  reason: \"one\\rtwo\"\n", "one line"),
     ],
 )
 def test_invalid_data(text, fragment):
