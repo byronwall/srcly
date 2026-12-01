@@ -225,3 +225,72 @@ export function DestructuredRead() {
   const { width, height } = size();
   return <b title={String(width + height)}>{size().width}</b>; // @trace we-destructure backward size().width
 }
+
+// A literal path through a getter in the initial value writes the object the getter returns: another path reads it.
+export function StoreGetterLiteral() {
+  const [s, set] = createStore({ doc: { k: "OLD" }, get copy() { return this.doc; } }); // @produces we-getter-literal initialization proven @caveat we-getter-literal write
+  set("copy", "k", "NEW");
+  return <b>{s.doc.k}</b>; // @trace we-getter-literal backward s.doc.k
+}
+
+// A numeric key is a literal key too: the write lands at that field, and a named sibling's read is not changed.
+export function NumericPath() {
+  const [s, set] = createStore({ doc: { 0: "ZERO", k: "OLD" } }); // @produces we-numeric initialization proven @no-caveat we-numeric
+  set("doc", 0, "NEW");
+  return <b>{s.doc.k}</b>; // @trace we-numeric backward s.doc.k
+}
+
+// An object stored at a second key is one object under two paths: a literal write under one changes the other's read.
+export function SharedBranch() {
+  const [s, set] = createStore({ a: { k: "OLD" }, b: { k: "B" } }); // @produces we-shared initialization proven @caveat we-shared write
+  set("b", s.a);
+  set("b", "k", "NEW");
+  return <b>{s.a.k}</b>; // @trace we-shared backward s.a.k
+}
+
+// An updater that returns a branch the store holds joins two paths: a later write through one changes the other's read.
+export function SharedUpdater() {
+  const [s, set] = createStore({ docs: { a: { k: "OLD" }, 0: null as { k: string } | null } }); // @produces we-shared-updater initialization proven @caveat we-shared-updater write
+  set("docs", 0, () => s.docs.a);
+  set("docs", 0, "k", "NEW");
+  return <b>{s.docs.a.k}</b>; // @trace we-shared-updater backward s.docs.a.k
+}
+
+// A value that may be shared changes nothing about a write to the store's own field: that write is still a producer.
+export function SharedValueOwnField() {
+  const [s, set] = createStore({ loading: true, doc: { title: "OLD" } }); // @produces we-own-field initialization proven @no-caveat we-own-field
+  set("doc", JSON.parse("{}") as { title: string });
+  set("loading", false); // @produces we-own-field write partial
+  return <b>{String(s.loading)}</b>; // @trace we-own-field backward s.loading
+}
+
+// Under one key, an object is merged into the old one: when that old object is shared, another path's read changes.
+export function SharedMerge() {
+  const [s, set] = createStore({ 0: null as { k: string } | null, row: { k: "OLD" } }); // @produces we-shared-merge initialization proven @caveat we-shared-merge write
+  set(0, s.row);
+  set(0, { k: "NEW" });
+  return <b>{s.row.k}</b>; // @trace we-shared-merge backward s.row.k
+}
+
+// A getter that returns the store itself makes its own fields another path's: a write through it changes a top-level read.
+export function SelfGetter() {
+  const [s, set] = createStore({ loading: true, get self(): { loading: boolean } { return this; } }); // @produces we-self initialization proven @caveat we-self write
+  set("self", "loading", false);
+  return <b>{String(s.loading)}</b>; // @trace we-self backward s.loading
+}
+
+// A setter that stores the store itself under a key makes its own fields another path's.
+type Rooted = { loading: boolean; 0?: Rooted };
+export function RootStored() {
+  const [s, set] = createStore<Rooted>({ loading: true }); // @produces we-root-stored initialization proven @caveat we-root-stored write
+  set(0, s);
+  set(0, "loading", false);
+  return <b>{String(s.loading)}</b>; // @trace we-root-stored backward s.loading
+}
+
+// A key with a setter accessor runs it: a primitive written there can change another field.
+export function AccessorKey() {
+  const [s, set] = createStore({ loading: true, set 0(v: boolean) { Reflect.set(this, "loading", v); } }); // @produces we-accessor initialization proven @caveat we-accessor write
+  set(0, false);
+  return <b>{String(s.loading)}</b>; // @trace we-accessor backward s.loading
+}
