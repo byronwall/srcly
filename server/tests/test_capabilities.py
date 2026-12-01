@@ -726,3 +726,47 @@ def test_co_changes_follows_an_uncommitted_rename(repo):
     subjects = [c["subject"] for c in co_changes(repo, check(repo, None)["nodes"])["commits"] if "board" in c["caps"]]
     assert subjects[:1] == ["board edit"]
     assert "Board3" not in subprocess.run(["git", "-C", str(repo), "diff", "--cached", "--name-only"], capture_output=True, text=True).stdout
+
+
+
+
+def test_claim_appends_unclaimed_files_and_keeps_the_rest_of_the_file(repo, capsys):
+    area = repo / "docs/capabilities/collections.yaml"
+    area.write_text("# Collections area: keep this comment.\n" + area.read_text())
+    _write(
+        repo,
+        {
+            "src/lib/rank.ts": "export const rank = 1;\nexport const more = 2;\n",
+            "src/lib/rank.test.ts": "import { rank } from './rank';\ntest('rank', () => expect(rank).toBe(1));\n",
+            "src/lib/[id].tsx": "export const page = 1;\n",
+        },
+    )
+    before = area.read_text()
+    out = _cli(capsys, "capabilities", "claim", "board", "src/lib", "--tests", "src/lib", "--path", str(repo))
+    assert "claimed 2 code files" in out and "linked 1 test files" in out
+    after = area.read_text()
+    # Only new lines: every old line is still there, in order.
+    assert [l for l in after.splitlines() if l in before.splitlines()] == before.splitlines()
+    assert "      only: [groupRows, Board.rank]\n    - src/lib/[id].tsx\n    - src/lib/rank.ts\n  tests:\n" in after
+    board = _nodes(repo)["board"]
+    assert [r["path"] for r in board["refs"] if r["role"] == "tests"] == ["src/group.test.ts", "src/lib/rank.test.ts"]
+    assert check(repo, "base")["ok"]
+
+    # Claimed files are skipped: a second claim, or one from another capability, adds nothing.
+    out = _cli(capsys, "capabilities", "claim", "calendar", "src/lib", "--path", str(repo))
+    assert "claimed 0 code files" in out and "skipped 2 files claimed elsewhere" in out and "nothing to add" in out
+    assert area.read_text() == after
+
+
+def test_suggest_places_a_file_by_its_imports_and_writes_on_request(repo, capsys):
+    _write(repo, {"src/helper.ts": "export const h = 1;\n", "src/Board.tsx": "import { h } from './helper';\nexport function Board() {\n  return h;\n}\n"})
+    out = _cli(capsys, "capabilities", "suggest", str(repo))
+    assert "placed 1 of 2 unclaimed code files" in out
+    assert "board:  # +1 files" in out and "- src/helper.ts  # 1 LOC; imported by 1 of its files (src/Board.tsx)" in out
+    assert "src/legacy.ts" in out.split("No owner found")[1]
+    data = json.loads(_cli(capsys, "capabilities", "suggest", str(repo), "--format", "json"))
+    assert [(s["path"], s["owner"]) for s in data["suggestions"]] == [("src/helper.ts", "board")]
+
+    _cli(capsys, "capabilities", "suggest", str(repo), "--write")
+    assert "src/helper.ts" in [r["path"] for r in _nodes(repo)["board"]["refs"]]
+    assert check(repo, "base")["ok"]

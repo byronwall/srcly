@@ -90,6 +90,22 @@ Head is the working tree: tracked files and untracked files that Git does not ig
 
 "Code" is a file in Srcly's scan whose file class is `code` (`server/app/services/file_classes.py`), the same files the treemap shows.
 
+## Claim and suggest
+
+The schema has no folders or globs, so a new file is always flagged. Two commands write the explicit paths for you:
+
+```bash
+uvx srcly capabilities claim board-columns app/src/lib/board --tests app/src/lib/board
+uvx srcly capabilities suggest            # YAML to review, with a reason per file
+uvx srcly capabilities suggest --write    # accept every suggestion
+uvx srcly capabilities suggest --format json
+```
+
+- `claim <id> <folder>` appends each code file in the folder (and its subfolders) that no capability claims to the node's `implementation`. `--tests <folder>` appends each test or fixture file there that no capability links to its `tests`. Files another capability claims are skipped and listed. It prints the files and the LOC it adds.
+- `suggest` proposes one owner for each unclaimed code file. A capability scores for each of its files that imports the file (twice), each of its files the file imports, and the commits the file changed in with its files (the last 1,000 commits, without sweeps of more than 40 files). A file that the files of several capabilities import goes to their nearest common ancestor. With no common ancestor and 3 or more of them, it is plumbing: listed, not placed. A file placed in one round can place the files only it links to in the next. Each line says why, and `close:` names a runner-up within 25%. A file with no link stays unplaced.
+- Both edit the area file as text: new lines go after the list's last item, a flow list (`[a, b]`) becomes a block list, and every other line, comment and key order stays. The edit is loaded back and must add exactly those paths, or nothing is written.
+- A node that claims no code needs no test. When `suggest` gives it code, the output notes that it now needs one, such as a `scope: subtree` test.
+
 ## Sizing
 
 Each eligible code file gives `LOC / k` to each of its `k` direct claimants. This is "allocated LOC": a shared file adds one file's worth of area in all, and makes no claim that half of its lines serve each owner. `entry` and `implementation` of one node count once. Tests and docs add no area. A parent's total is its own allocation plus its children's totals. Unclaimed code is its own box.
