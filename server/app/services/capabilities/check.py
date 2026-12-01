@@ -396,10 +396,13 @@ def check(
     verbose: bool = False,
     sizes: Optional[Sizes] = None,
     exact_base: bool = False,
+    graph_rules: bool = True,
 ) -> Dict[str, Any]:
     """
     The full check of ``root`` against ``base`` as one JSON-ready result. The base rules read the
     merge base of HEAD with ``base``; ``exact_base`` reads ``base`` itself, for a caller that diffs it.
+    ``graph_rules=False`` skips the warnings that read the import graph (``unbacked-use`` and map
+    quality), which take seconds on a big repo with no cache: ``report.md`` shows neither.
     """
     root = root.resolve()
     top = Path(_git(root, "rev-parse", "--show-toplevel").strip()).resolve()
@@ -637,13 +640,16 @@ def check(
                         )
                     )
 
-    diags.extend(_unbacked_uses(root, cmap, nodes_json))
+    if graph_rules:
+        diags.extend(_unbacked_uses(root, cmap, nodes_json))
     guides_json = _check_guides(root, guides, cmap, head, head_idx, renames, desc, outside, diags)
     config = srcly_config.load(root)
     layer_of = {p: config.layer(p) for p in sizes} if config.layers else None
     loc, by_measure = _size(cmap, nodes_json, claimants, measures, layer_of)
-    quality_diags, next_fixes = quality.assess(root, cmap, nodes_json, claimants, sizes)
-    diags.extend(quality_diags)
+    next_fixes: List[Dict[str, Any]] = []
+    if graph_rules:
+        quality_diags, next_fixes = quality.assess(root, cmap, nodes_json, claimants, sizes)
+        diags.extend(quality_diags)
     unclaimed = _unclaimed(measures, claimants, added)
     shared = sorted(
         ({"path": p, "loc": sizes[p], "owners": owners} for p, owners in claimants.items() if p in sizes and len(owners) > 1),
