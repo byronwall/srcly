@@ -823,6 +823,9 @@ def test_add_paths_refuses_what_it_cannot_edit_exactly(tmp_path):
     commented = "a:\n  title: A\n  promise: P\n  entry: [src/a.ts,  # first\n    src/b.ts]\n"
     with pytest.raises(SystemExit, match="comments inside"):
         add_paths(commented, "a", "entry", ["src/n.ts"])
+    before_bracket = "a:\n  title: A\n  promise: P\n  entry:  # why\n    [src/a.ts]\n"
+    with pytest.raises(SystemExit, match="comments inside"):
+        add_paths(before_bracket, "a", "entry", ["src/n.ts"])
 
 
 def test_claim_reads_a_folder_from_the_root_or_from_here(repo, capsys, monkeypatch):
@@ -856,8 +859,46 @@ def test_suggest_settles_a_file_that_a_later_pick_also_imports(repo, capsys):
     # Round 1 gives x to board and y to calendar; then y (calendar) imports x too, so x moves up.
     assert owners == {"src/x.ts": "collections", "src/y.ts": "calendar"}
     # collections has no code and no test: proposed, but --write leaves it out rather than fail the check.
+    # A README in its tests proves nothing, so it still blocks.
+    (repo / "src/README.md").write_text("# notes\n")
+    area.write_text(area.read_text().replace("  promise: Organize notes into collections.\n", "  promise: Organize notes into collections.\n  tests: [src/README.md]\n"))
+    data = json.loads(_cli(capsys, "capabilities", "suggest", str(repo), "--format", "json"))
     assert data["blocked"] and data["blocked"][0]["owner"] == "collections"
     _cli(capsys, "capabilities", "suggest", str(repo), "--write")
     nodes = _nodes(repo)
     assert "src/y.ts" in [r["path"] for r in nodes["calendar"]["refs"]]
     assert not [r for r in nodes["collections"]["refs"] if r["path"] == "src/x.ts"]
+
+
+def test_claim_will_not_link_tests_to_an_untested_node(repo, capsys):
+    area = repo / "docs/capabilities/collections.yaml"
+    area.write_text(area.read_text() + "\nagenda:\n  title: Agenda\n  promise: P.\n  entry: [src/legacy.ts]\n  state: untested\n  reason: Manual.\n")
+    before = area.read_text()
+    with pytest.raises(SystemExit, match="remove the state"):
+        _cli(capsys, "capabilities", "claim", "agenda", "src", "--tests", "src", "--path", str(repo))
+    assert area.read_text() == before
+
+
+def test_suggest_drops_a_pick_whose_only_evidence_became_plumbing(repo, capsys):
+    (repo / "docs/capabilities/other.yaml").write_text(
+        "r1:\n  title: R1\n  promise: P.\n  entry: [src/a1.ts]\n  tests: [src/group.test.ts]\n"
+        "r2:\n  title: R2\n  promise: Q.\n  entry: [src/a2.ts]\n  tests: [src/group.test.ts]\n"
+    )
+    _write(
+        repo,
+        {
+            "src/a1.ts": "export const a1 = 1;\n",
+            "src/a2.ts": "export const a2 = 1;\n",
+            "src/h.ts": "import { o } from './o';\nexport const h = o;\n",
+            "src/o.ts": "export const o = 1;\n",
+            "src/u1.ts": "import { a1 } from './a1';\nimport { h } from './h';\nexport const u1 = a1 + h;\n",
+            "src/u2.ts": "import { a2 } from './a2';\nimport { h } from './h';\nexport const u2 = a2 + h;\n",
+            "src/Board.tsx": "import { h } from './h';\nexport function Board() {\n  return h;\n}\n",
+        },
+    )
+    data = json.loads(_cli(capsys, "capabilities", "suggest", str(repo), "--format", "json"))
+    # Round 1 gives h to board, so round 2 gives o (which only h imports) to board too. Then u1 (r1)
+    # and u2 (r2) import h as well: h is plumbing, and o has nothing left to stand on.
+    assert {s["path"]: s["owner"] for s in data["suggestions"]} == {"src/u1.ts": "r1", "src/u2.ts": "r2"}
+    assert [x["path"] for x in data["shared"]] == ["src/h.ts"]
+    assert "src/o.ts" in data["unplaced"]["paths"]

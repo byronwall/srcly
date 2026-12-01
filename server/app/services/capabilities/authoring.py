@@ -85,7 +85,7 @@ def add_paths(text: str, cid: str, role: str, paths: List[str]) -> str:
         raise SystemExit(f"{cid}.{role} is not a list; edit it by hand")
     if seq.flow_style:
         span = text[seq.start_mark.index : seq.end_mark.index]
-        if "#" in span and seq.start_mark.line != seq.end_mark.line:
+        if "#" in text[key.end_mark.index : seq.start_mark.index] or ("#" in span and seq.start_mark.line != seq.end_mark.line):
             raise SystemExit(f"{cid}.{role} is a flow list with comments inside; edit it by hand")
         col = node.value[0][0].start_mark.column + 2
         old = [text[v.start_mark.index : v.end_mark.index] for v in seq.value]
@@ -139,6 +139,12 @@ class _Map:
                 self.owners.setdefault(p, []).append(cid)
         self.tested = {r.path for n in self.cmap.nodes.values() for r in n.role("tests")}
 
+    def proven(self, cid: str) -> bool:
+        """Whether a test file proves ``cid``: one of its own, or an ancestor's ``scope: subtree`` one.
+        A README or a missing path proves nothing, as in the check's ``missing-test``."""
+        refs = [*self.cmap.nodes[cid].role("tests"), *(r for a in self.cmap.ancestors(cid) for r in self.cmap.nodes[a].role("tests") if r.scope)]
+        return any(r.path in self.files and file_classes.classify(r.path)[0] in TEST_CLASSES for r in refs)
+
     def node(self, cid: str) -> Capability:
         if cid not in self.cmap.nodes:
             raise SystemExit(f"{cid} is not a capability ID in docs/capabilities/")
@@ -179,6 +185,8 @@ def claim(root: Path, cid: str, folder: str, tests: Optional[str] = None) -> str
     elsewhere = [p for p in inside if p in m.owners and cid not in m.owners[p]]
     test_files: List[str] = []
     if tests is not None:
+        if n.state == "untested":
+            raise SystemExit(f"{cid} has state: untested; remove the state and its reason before linking tests")
         test_files = [p for p in m.under(m.folder(tests)) if file_classes.classify(p)[0] in TEST_CLASSES and p not in m.tested]
     edits = [(cid, role, paths) for role, paths in (("implementation", code), ("tests", test_files)) if paths]
     if edits:
@@ -235,12 +243,17 @@ def _suggestions(m: _Map) -> Tuple[List[Dict[str, Any]], Dict[str, List[str]], L
                     "owner": common,
                     "score": float(2 * len(users_of)),
                     "reason": f"imported by files of {len(ins)} capabilities at or under it ({_few(sorted(ins), 3)})",
+                    "_evidence": set(users_of),
                 }
             if len(ins) >= SHARED:
                 return "shared", sorted(ins)
         co: Counter = Counter()
+        co_files: Dict[str, Set[str]] = {}
         for files in together[p]:
             co.update({owner[f][0] for f in files if f in owner})
+            for f in files:
+                if f in owner:
+                    co_files.setdefault(owner[f][0], set()).add(f)
         scores = {c: 2 * len(ins.get(c, ())) + len(outs.get(c, ())) + 0.5 * min(co[c], 10) for c in {*ins, *outs, *co}}
         if not scores:
             return None
@@ -258,6 +271,7 @@ def _suggestions(m: _Map) -> Tuple[List[Dict[str, Any]], Dict[str, List[str]], L
         if any(owner[f][1] for f in ins.get(best, []) + outs.get(best, [])):
             why.append("through files suggested here")
         pick = {"path": p, "loc": m.sizes[p], "owner": best, "score": scores[best], "reason": "; ".join(why)}
+        pick["_evidence"] = {*ins.get(best, ()), *outs.get(best, ()), *co_files.get(best, ())}
         if len(ranked) > 1 and scores[ranked[1]] >= 0.75 * scores[best]:
             pick["runner_up"] = {"owner": ranked[1], "score": scores[ranked[1]]}
         return "pick", pick
@@ -297,8 +311,26 @@ def _suggestions(m: _Map) -> Tuple[List[Dict[str, Any]], Dict[str, List[str]], L
             v = judge(p)
             if v is not None:
                 changed |= apply(p, v)
+            elif p in picks:  # its evidence became plumbing or moved away
+                del picks[p]
+                owner.pop(p, None)
+                changed = True
         if not changed:
             break
+    # Keep only picks whose chain of evidence reaches a file the map claims today; two suggested
+    # files that only cite each other prove nothing.
+    grounded: Set[str] = set()
+    grew = True
+    while grew:
+        grew = False
+        for p, s in picks.items():
+            if p not in grounded and any((f in owner and not owner[f][1]) or f in grounded for f in s["_evidence"]):
+                grounded.add(p)
+                grew = True
+    for p in [p for p in picks if p not in grounded]:
+        del picks[p]
+    for s in picks.values():
+        del s["_evidence"]
     return [picks[p] for p in unclaimed if p in picks], shared, [p for p in unclaimed if p not in picks and p not in shared]
 
 
@@ -325,8 +357,7 @@ def suggest(root: Path, *, write: bool = False, fmt: str = "text") -> str:
     blocked = {}
     for cid in by_node:
         n = m.cmap.nodes[cid]
-        above = any(r.scope for a in m.cmap.ancestors(cid) for r in m.cmap.nodes[a].role("tests"))
-        if n.state == "built" and not n.code_paths() and not n.role("tests") and not above:
+        if n.state == "built" and not n.code_paths() and not m.proven(cid):
             blocked[cid] = f"{cid} claims no code and links no test; with these files it would fail missing-test"
     for s in picks:
         if s["owner"] in blocked:
