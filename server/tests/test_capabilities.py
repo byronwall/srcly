@@ -726,3 +726,207 @@ def test_co_changes_follows_an_uncommitted_rename(repo):
     subjects = [c["subject"] for c in co_changes(repo, check(repo, None)["nodes"])["commits"] if "board" in c["caps"]]
     assert subjects[:1] == ["board edit"]
     assert "Board3" not in subprocess.run(["git", "-C", str(repo), "diff", "--cached", "--name-only"], capture_output=True, text=True).stdout
+
+
+
+
+def test_claim_appends_unclaimed_files_and_keeps_the_rest_of_the_file(repo, capsys):
+    area = repo / "docs/capabilities/collections.yaml"
+    area.write_text("# Collections area: keep this comment.\n" + area.read_text())
+    _write(
+        repo,
+        {
+            "src/lib/rank.ts": "export const rank = 1;\nexport const more = 2;\n",
+            "src/lib/rank.test.ts": "import { rank } from './rank';\ntest('rank', () => expect(rank).toBe(1));\n",
+            "src/lib/[id].tsx": "export const page = 1;\n",
+        },
+    )
+    before = area.read_text()
+    out = _cli(capsys, "capabilities", "claim", "board", "src/lib", "--tests", "src/lib", "--path", str(repo))
+    assert "claimed 2 code files" in out and "linked 1 test files" in out
+    after = area.read_text()
+    # Only new lines: every old line is still there, in order.
+    assert [l for l in after.splitlines() if l in before.splitlines()] == before.splitlines()
+    assert "      only: [groupRows, Board.rank]\n    - src/lib/[id].tsx\n    - src/lib/rank.ts\n  tests:\n" in after
+    board = _nodes(repo)["board"]
+    assert [r["path"] for r in board["refs"] if r["role"] == "tests"] == ["src/group.test.ts", "src/lib/rank.test.ts"]
+    assert check(repo, "base")["ok"]
+
+    # Claimed files are skipped: a second claim, or one from another capability, adds nothing.
+    out = _cli(capsys, "capabilities", "claim", "calendar", "src/lib", "--path", str(repo))
+    assert "claimed 0 code files" in out and "skipped 2 files claimed elsewhere" in out and "nothing to add" in out
+    assert area.read_text() == after
+
+
+def test_suggest_places_a_file_by_its_imports_and_writes_on_request(repo, capsys):
+    _write(repo, {"src/helper.ts": "export const h = 1;\n", "src/Board.tsx": "import { h } from './helper';\nexport function Board() {\n  return h;\n}\n"})
+    out = _cli(capsys, "capabilities", "suggest", str(repo))
+    assert "placed 1 of 2 unclaimed code files" in out
+    assert "board:  # +1 files" in out and "- src/helper.ts  # 1 LOC; imported by 1 of its files (src/Board.tsx)" in out
+    assert "src/legacy.ts" in out.split("No owner found")[1]
+    data = json.loads(_cli(capsys, "capabilities", "suggest", str(repo), "--format", "json"))
+    assert [(s["path"], s["owner"]) for s in data["suggestions"]] == [("src/helper.ts", "board")]
+
+    _cli(capsys, "capabilities", "suggest", str(repo), "--write")
+    assert "src/helper.ts" in [r["path"] for r in _nodes(repo)["board"]["refs"]]
+    assert check(repo, "base")["ok"]
+
+
+AUTHORING_AREA = """\
+a:
+  title: A
+  promise: P
+  entry: [src/a.ts]  # the route
+  how: |-
+    Steps:
+    # a Markdown heading, not a comment
+b:
+  title: B
+  promise: Q
+  implementation:
+    - src/b.ts
+    # trailing comment of b
+"""
+
+
+@pytest.mark.parametrize(
+    "cid, role, crlf, expect",
+    [
+        ("a", "implementation", False, "    # a Markdown heading, not a comment\n  implementation:\n    - src/n.ts\nb:"),
+        ("a", "entry", False, "  entry:  # the route\n    - src/a.ts\n    - src/n.ts\n  how:"),
+        ("b", "implementation", False, "    - src/b.ts\n    - src/n.ts\n    # trailing comment of b\n"),
+        ("b", "tests", True, "    - src/b.ts\r\n  tests:\r\n    - src/n.ts\r\n    # trailing comment of b\r\n"),
+    ],
+)
+def test_add_paths_changes_only_the_list(tmp_path, cid, role, crlf, expect):
+    from app.services.capabilities.authoring import _write
+
+    text = AUTHORING_AREA.replace("\n", "\r\n") if crlf else AUTHORING_AREA
+    (tmp_path / "docs/capabilities").mkdir(parents=True)
+    area = tmp_path / "docs/capabilities/x.yaml"
+    area.write_bytes(text.encode())
+    _write(tmp_path, {"docs/capabilities/x.yaml": [(cid, role, ["src/n.ts"])]})
+    after = area.read_bytes().decode()
+    assert expect in after, after
+    if crlf:
+        assert "\n" not in after.replace("\r\n", "")
+    doc = model.load({"docs/capabilities/x.yaml": after})
+    assert not doc.diagnostics and doc.nodes["a"].how == "Steps:\n# a Markdown heading, not a comment"
+
+
+def test_add_paths_refuses_what_it_cannot_edit_exactly(tmp_path):
+    from app.services.capabilities.authoring import add_paths
+
+    shared = "base: &paths\n  - src/a.ts\na:\n  title: A\n  promise: P\n  implementation: *paths\n"
+    with pytest.raises(SystemExit, match="anchors"):
+        add_paths(shared, "a", "implementation", ["src/n.ts"])
+    commented = "a:\n  title: A\n  promise: P\n  entry: [src/a.ts,  # first\n    src/b.ts]\n"
+    with pytest.raises(SystemExit, match="comments inside"):
+        add_paths(commented, "a", "entry", ["src/n.ts"])
+    before_bracket = "a:\n  title: A\n  promise: P\n  entry:  # why\n    [src/a.ts]\n"
+    with pytest.raises(SystemExit, match="comments inside"):
+        add_paths(before_bracket, "a", "entry", ["src/n.ts"])
+
+
+def test_claim_reads_a_folder_from_the_root_or_from_here(repo, capsys, monkeypatch):
+    from app.services.capabilities.authoring import _Map
+
+    _write(repo, {"src/lib/rank.ts": "export const rank = 1;\n", "tools/src/x.ts": "export const x = 1;\n"})
+    m = _Map(repo)
+    monkeypatch.chdir(repo / "src")
+    assert m.folder("lib") == "src/lib" and m.folder("./lib/") == "src/lib" and m.folder("src/lib") == "src/lib"
+    monkeypatch.chdir(repo / "tools")
+    with pytest.raises(SystemExit, match="could be src"):
+        m.folder("src")  # src/ from the root, tools/src/ from here
+    with pytest.raises(SystemExit, match="names no file"):
+        m.folder("nowhere")
+
+
+def test_suggest_settles_a_file_that_a_later_pick_also_imports(repo, capsys):
+    area = repo / "docs/capabilities/collections.yaml"
+    area.write_text(area.read_text().replace("  promise: Arrange notes on a calendar.\n", "  promise: Arrange notes on a calendar.\n  entry: [src/Cal.tsx]\n"))
+    _write(
+        repo,
+        {
+            "src/x.ts": "export const x = 1;\n",
+            "src/y.ts": "import { x } from './x';\nexport const y = x;\n",
+            "src/Board.tsx": "import { x } from './x';\nexport function Board() {\n  return x;\n}\n",
+            "src/Cal.tsx": "import { y } from './y';\nexport const Cal = y;\n",
+        },
+    )
+    data = json.loads(_cli(capsys, "capabilities", "suggest", str(repo), "--format", "json"))
+    owners = {s["path"]: s["owner"] for s in data["suggestions"]}
+    # Round 1 gives x to board and y to calendar; then y (calendar) imports x too, so x moves up.
+    assert owners == {"src/x.ts": "collections", "src/y.ts": "calendar"}
+    # collections has no code and no test: proposed, but --write leaves it out rather than fail the check.
+    # A README in its tests proves nothing, so it still blocks.
+    (repo / "src/README.md").write_text("# notes\n")
+    area.write_text(area.read_text().replace("  promise: Organize notes into collections.\n", "  promise: Organize notes into collections.\n  tests: [src/README.md]\n"))
+    data = json.loads(_cli(capsys, "capabilities", "suggest", str(repo), "--format", "json"))
+    assert data["blocked"] and data["blocked"][0]["owner"] == "collections"
+    out = _cli(capsys, "capabilities", "suggest", str(repo), "--write")
+    assert "Left out, because each needs a test first: collections." in out
+    nodes = _nodes(repo)
+    assert "src/y.ts" in [r["path"] for r in nodes["calendar"]["refs"]]
+    # Planned again without collections, x goes to one of the capabilities that import it.
+    assert "src/x.ts" in [r["path"] for c in ("board", "calendar") for r in nodes[c]["refs"]]
+    assert check(repo, None)["ok"]
+
+
+def test_claim_will_not_leave_a_node_without_a_test(repo, capsys):
+    area = repo / "docs/capabilities/collections.yaml"
+    area.write_text(area.read_text() + "\nagenda:\n  title: Agenda\n  promise: P.\n")
+    before = area.read_text()
+    with pytest.raises(SystemExit, match="would fail missing-test"):
+        _cli(capsys, "capabilities", "claim", "agenda", "src/legacy.ts", "--path", str(repo))
+    assert area.read_text() == before
+    (repo / "src/legacy.test.ts").write_text("import { old } from './legacy';\ntest('old', () => expect(old).toBe(1));\n")
+    _cli(capsys, "capabilities", "claim", "agenda", "src/legacy.ts", "--tests", "src/legacy.test.ts", "--path", str(repo))
+    assert check(repo, None)["ok"]
+
+
+def test_a_refused_area_edit_leaves_every_area_unchanged(tmp_path):
+    from app.services.capabilities.authoring import _write
+
+    (tmp_path / "docs/capabilities").mkdir(parents=True)
+    good = "a:\n  title: A\n  promise: P\n  entry: [src/a.ts]\n"
+    bad = "base: &p\n  - src/b.ts\nb:\n  title: B\n  promise: Q\n  entry: *p\n"
+    (tmp_path / "docs/capabilities/a.yaml").write_text(good)
+    (tmp_path / "docs/capabilities/b.yaml").write_text(bad)
+    with pytest.raises(SystemExit):
+        _write(tmp_path, {"docs/capabilities/a.yaml": [("a", "entry", ["src/n.ts"])], "docs/capabilities/b.yaml": [("b", "entry", ["src/n.ts"])]})
+    assert (tmp_path / "docs/capabilities/a.yaml").read_text() == good
+
+
+def test_claim_will_not_link_tests_to_an_untested_node(repo, capsys):
+    area = repo / "docs/capabilities/collections.yaml"
+    area.write_text(area.read_text() + "\nagenda:\n  title: Agenda\n  promise: P.\n  entry: [src/legacy.ts]\n  state: untested\n  reason: Manual.\n")
+    before = area.read_text()
+    with pytest.raises(SystemExit, match="remove the state"):
+        _cli(capsys, "capabilities", "claim", "agenda", "src", "--tests", "src", "--path", str(repo))
+    assert area.read_text() == before
+
+
+def test_suggest_drops_a_pick_whose_only_evidence_became_plumbing(repo, capsys):
+    (repo / "docs/capabilities/other.yaml").write_text(
+        "r1:\n  title: R1\n  promise: P.\n  entry: [src/a1.ts]\n  tests: [src/group.test.ts]\n"
+        "r2:\n  title: R2\n  promise: Q.\n  entry: [src/a2.ts]\n  tests: [src/group.test.ts]\n"
+    )
+    _write(
+        repo,
+        {
+            "src/a1.ts": "export const a1 = 1;\n",
+            "src/a2.ts": "export const a2 = 1;\n",
+            "src/h.ts": "import { o } from './o';\nexport const h = o;\n",
+            "src/o.ts": "export const o = 1;\n",
+            "src/u1.ts": "import { a1 } from './a1';\nimport { h } from './h';\nexport const u1 = a1 + h;\n",
+            "src/u2.ts": "import { a2 } from './a2';\nimport { h } from './h';\nexport const u2 = a2 + h;\n",
+            "src/Board.tsx": "import { h } from './h';\nexport function Board() {\n  return h;\n}\n",
+        },
+    )
+    data = json.loads(_cli(capsys, "capabilities", "suggest", str(repo), "--format", "json"))
+    # Round 1 gives h to board, so round 2 gives o (which only h imports) to board too. Then u1 (r1)
+    # and u2 (r2) import h as well: h is plumbing, and o has nothing left to stand on.
+    assert {s["path"]: s["owner"] for s in data["suggestions"]} == {"src/u1.ts": "r1", "src/u2.ts": "r2"}
+    assert [x["path"] for x in data["shared"]] == ["src/h.ts"]
+    assert "src/o.ts" in data["unplaced"]["paths"]
