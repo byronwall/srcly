@@ -25,6 +25,7 @@ import {
   hueFill,
   CHANGE_LEVELS,
   LENSES,
+  mapHealth,
   counted,
   CHANGE_STYLE,
   LEVEL_STYLE,
@@ -1380,6 +1381,7 @@ function Overview(props: {
             </ul>
           </RailSection>
         </Show>
+        <MapHealth map={props.map!} byId={props.byId} onSelect={props.onSelect} onHover={props.onHover} onHoverOut={props.onHoverOut} />
         <RailSection title="Areas">
           <ul class="flex flex-col">
             <For each={areas()}>
@@ -1405,6 +1407,60 @@ function Overview(props: {
           </ul>
         </RailSection>
       </div>
+    </Show>
+  );
+}
+
+/**
+ * Map health: where the map itself is unclear. Not lenses: they answer questions about the map
+ * while you edit it, so they sit in the rail and leave the switch to questions about the code.
+ */
+function MapHealth(props: { map: CapMap; byId: Map<string, CapNode>; onSelect: (id: string) => void; onHover: (id: string, el: HTMLElement) => void; onHoverOut: () => void }) {
+  const health = createMemo(() => mapHealth(props.map));
+  const [allDoors, setAllDoors] = createSignal(false);
+  const [allShared, setAllShared] = createSignal(false);
+  const row = (n: CapNode, value: string, sub?: string) => (
+    <li>
+      <button type="button" class="rail-row" onClick={() => props.onSelect(n.id)} onPointerEnter={(e) => props.onHover(n.id, e.currentTarget)} onPointerLeave={props.onHoverOut}>
+        <span class="min-w-0">
+          <span class="block truncate">{n.title}</span>
+          <span class="block truncate text-[11.5px] text-[var(--plc-on-subtle)]">{sub ?? props.byId.get(n.parent ?? "")?.title ?? "Area"}</span>
+        </span>
+        <span class="shrink-0 text-[11.5px] tabular-nums text-[var(--plc-on-subtle)]">{value}</span>
+      </button>
+    </li>
+  );
+  const more = (count: number, all: boolean, set: (v: boolean) => void) => (
+    <Show when={count > 5}>
+      <button type="button" class="cap-link mt-1 text-[12px]" onClick={() => set(!all)}>
+        {all ? "Show fewer" : `Show all ${count}`}
+      </button>
+    </Show>
+  );
+  return (
+    <Show when={health().noFrontDoor.length || health().shared.length}>
+      <RailSection title="Map health" data-cap-health="">
+        <Show when={health().noFrontDoor.length}>
+          <p class="mb-1 text-[12px] leading-snug text-[var(--plc-on-muted)]" data-cap-no-entry>
+            <b class="font-medium text-[var(--plc-on-surface)]">{health().noFrontDoor.length} with no front door:</b> they claim code but no <code class="font-mono text-[11.5px]">entry</code> resolves, so there is nowhere to start reading. Largest first.
+          </p>
+          <ul class="flex flex-col">
+            <For each={allDoors() ? health().noFrontDoor : health().noFrontDoor.slice(0, 5)}>{(n) => row(n, `${fmt(n.loc.direct)} LOC`)}</For>
+          </ul>
+          {more(health().noFrontDoor.length, allDoors(), setAllDoors)}
+        </Show>
+        <Show when={health().shared.length}>
+          <p class="mb-1 mt-3 text-[12px] leading-snug text-[var(--plc-on-muted)]" data-cap-shared>
+            <b class="font-medium text-[var(--plc-on-surface)]">{health().shared.length} share code</b> with another capability: the boundary between them is unclear. Highest share first.
+          </p>
+          <ul class="flex flex-col">
+            <For each={allShared() ? health().shared : health().shared.slice(0, 5)}>
+              {(x) => row(x.n, `${pct(x.share)} · ${x.files.length} ${x.files.length === 1 ? "file" : "files"}`, `with ${[...new Set(x.files.flatMap((f) => f.others))].map((id) => props.byId.get(id)?.title ?? id).join(", ")}`)}
+            </For>
+          </ul>
+          {more(health().shared.length, allShared(), setAllShared)}
+        </Show>
+      </RailSection>
     </Show>
   );
 }
