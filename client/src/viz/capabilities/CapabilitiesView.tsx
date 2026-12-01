@@ -3,12 +3,17 @@ import { PanelRight, Search, ZoomIn, ZoomOut } from "lucide-solid";
 import { ViewTools } from "../viewToolbar";
 import { setCapTrail } from "./trail";
 import Neighborhood, { NEIGHBORHOOD_CSS } from "./Neighborhood";
+import ScatterPlot from "../scatter/ScatterPlot";
+import { QUADRANT_GRID, QUADRANT_COLORS } from "../scatter/scatterStyle";
+import { assignQuadrant, type QuadrantId } from "../scatter/quadrants";
 import FileList, { TestOutline, type FileItem } from "../../components/rail/FileList";
 import { CLICK_HINT, HoverCard, RailPanel, RailSection } from "../../components/rail/Rail";
 import {
   BLAST_HUE,
   QUALITY_HUE,
   QUALITY_LEVELS,
+  TEST_GAPS,
+  testGapPoints,
   OWNER,
   OWNER_HUE,
   OWNER_LEVELS,
@@ -158,6 +163,14 @@ export default function CapabilitiesView(props: {
   /** Changed since: `pr` (merge base with the default branch), `week`, or a ref; `caphead` pins the head (default: the working tree). */
   const [since, setSinceSignal] = createSignal(readParam("capbase") ?? "pr");
   const head = readParam("caphead");
+  /** Test gaps (`plot=gaps`): the map gives way to a 2x2 of churn against test lines. */
+  const [gaps, setGapsSignal] = createSignal(readParam("plot") === "gaps");
+  const setGaps = (on: boolean) => {
+    setGapsSignal(on);
+    writeParam("plot", on ? "gaps" : null);
+  };
+  const [cut, setCut] = createSignal({ x: TEST_GAPS.x.cutoff, y: TEST_GAPS.y.cutoff });
+  const [quadrant, setQuadrant] = createSignal<QuadrantId>("high_x");
   /** The history window in days (`capwin`), for Ownership and Test gaps. */
   const [win, setWinSignal] = createSignal(WINDOWS.includes(Number(readParam("capwin"))) ? Number(readParam("capwin")) : 90);
   const setWin = (d: number) => {
@@ -238,6 +251,7 @@ export default function CapabilitiesView(props: {
         else if (query()) setQuery("");
         else if (levelOnly()) setLevelOnly(null);
         else if (selected()) select(null);
+        else if (gaps()) setGaps(false);
         else if (focus()) setZoom(byId().get(focus()!)!.parent);
         else return;
         if (typing) (e.target as HTMLElement).blur();
@@ -248,6 +262,7 @@ export default function CapabilitiesView(props: {
       setSelectedSignal(readParam("cap"));
       setZoomSignal(readParam("capzoom"));
       setLinksModeSignal(readParam("links") === "1");
+      setGapsSignal(readParam("plot") === "gaps");
     };
     window.addEventListener("keydown", onKey);
     window.addEventListener("popstate", onPop);
@@ -317,7 +332,14 @@ export default function CapabilitiesView(props: {
   createEffect(
     on([() => (props.map?.status === "checked" ? props.map.root : undefined), since], ([rootPath, base]) => {
       if (!rootPath || changedCache()[base]) return;
-      void fetchChanged(rootPath, base, head).then((r) => setChangedCache((c) => ({ ...c, [base]: r })));
+      const days = /^d(\d+)$/.exec(base)?.[1];
+      // A window (last 30 or 90 days) reads the history input: every commit in it, not a diff against one base.
+      const read: Promise<ChangedFiles> = days
+        ? fetchHistory(rootPath, Number(days)).then((h) =>
+            h.status === "ok" ? { status: "ok", base: { ref: base, label: `last ${days} days`, sha: "", subject: `${h.window.commits} ${h.window.commits === 1 ? "commit" : "commits"}` }, head: null, files: h.files } : h
+          )
+        : fetchChanged(rootPath, base, head);
+      void read.then((r) => setChangedCache((c) => ({ ...c, [base]: r })));
     })
   );
   // A new scan of the repo can change the diff: read it again.
@@ -456,6 +478,25 @@ export default function CapabilitiesView(props: {
     })
   );
   const history = () => histCache()[win()];
+  const gapPoints = createMemo(() => {
+    const h = history();
+    if (h?.status !== "ok" || props.map?.status !== "checked") return [];
+    return testGapPoints(props.map, h.files).map((p) => ({ node: { name: byId().get(p.id)!.title, type: "capability", path: p.id }, x: p.x, y: p.y }));
+  });
+  const gapGroups = createMemo(() => {
+    const out: Record<QuadrantId, { id: string; x: number; y: number }[]> = { high_both: [], high_x: [], high_y: [], low_both: [] };
+    for (const p of gapPoints()) out[assignQuadrant(p.x, p.y, cut().x, cut().y)].push({ id: p.node.path, x: p.x, y: p.y });
+    // Furthest from the "settled, tested" corner first: most churn, then fewest test lines.
+    for (const k of Object.keys(out) as QuadrantId[]) out[k].sort((a, b) => b.x - a.x || a.y - b.y);
+    return out;
+  });
+  const gapsNote = () => {
+    const h = history();
+    // The centered panel, not the corner note, which would sit on a quadrant's name.
+    if (!h) return { loading: "", unavailable: `Reading the last ${win()} days of history…` };
+    if (h.status === "unavailable") return { loading: "", unavailable: `No Git history: ${h.reason}` };
+    return { loading: "", unavailable: gapPoints().length ? "" : "No built capability with code of its own to plot" };
+  };
   const owners = createMemo(() => {
     const h = history();
     return h?.status === "ok" && props.map?.status === "checked" ? ownership(props.map, h) : null;
@@ -900,7 +941,10 @@ export default function CapabilitiesView(props: {
             }}
           </For>
         </div>
-        <Show when={lens() === "owner"}>
+        <button type="button" class="cap-weak" aria-pressed={gaps()} title={TEST_GAPS.description} onClick={() => setGaps(!gaps())} data-cap-gaps-toggle>
+          Test gaps 2x2
+        </button>
+        <Show when={lens() === "owner" || gaps()}>
           <select class="cap-since" aria-label="History window" onChange={(e) => setWin(Number(e.currentTarget.value))} data-cap-window>
             <For each={WINDOWS}>
               {(d) => (
@@ -922,7 +966,14 @@ export default function CapabilitiesView(props: {
             <option value="week" selected={since() === "week"}>
               last 7 days
             </option>
-            <Show when={!["pr", "week", "commit"].includes(since())}>
+            <For each={WINDOWS}>
+              {(d) => (
+                <option value={`d${d}`} selected={since() === `d${d}`}>
+                  last {d} days
+                </option>
+              )}
+            </For>
+            <Show when={!["pr", "week", "commit", ...WINDOWS.map((d) => `d${d}`)].includes(since())}>
               <option value={since()} selected>
                 since {changedFiles()?.base.sha.slice(0, 7) ?? since()}
               </option>
@@ -1298,7 +1349,7 @@ export default function CapabilitiesView(props: {
           <Show
             when={props.map?.status === "checked" && (selected() === UNCLAIMED || folderOfUnclaimed(selected() ?? "") !== null)}
             fallback={
-              <Show when={current()} fallback={guide() ? <GuidePanel guide={guide()!} byId={byId()} at={sectionAt()} onAt={setSectionAt} onSelect={select} onOpenAt={props.onOpenAt} onClose={() => setGuide(null)} /> : <Overview
+              <Show when={current()} fallback={gaps() ? <GapsPanel groups={gapGroups()} selected={quadrant()} onQuadrant={setQuadrant} byId={byId()} days={win()} onSelect={select} onHover={hoverIn} onHoverOut={hoverOut} /> : guide() ? <GuidePanel guide={guide()!} byId={byId()} at={sectionAt()} onAt={setSectionAt} onSelect={select} onOpenAt={props.onOpenAt} onClose={() => setGuide(null)} /> : <Overview
                     map={props.map}
                     byId={byId()}
                     lens={lens()}
@@ -1338,6 +1389,28 @@ export default function CapabilitiesView(props: {
             onExit={() => setLinksMode(false)}
             onHover={hoverIn}
             onHoverOut={hoverOut}
+          />
+        </div>
+      </Show>
+      <Show when={gaps() && props.map?.status === "checked" && size().w > 10}>
+        <div class="absolute inset-y-0 left-0 flex bg-[var(--plc-surface)]" style={{ width: `${size().w}px` }} data-cap-gaps>
+          <ScatterPlot
+            preset={TEST_GAPS}
+            points={gapPoints() as never}
+            counts={{ high_both: gapGroups().high_both.length, high_x: gapGroups().high_x.length, high_y: gapGroups().high_y.length, low_both: gapGroups().low_both.length }}
+            cut={cut()}
+            onCutChange={setCut}
+            selected={quadrant()}
+            onSelect={setQuadrant}
+            picked={selected()}
+            onPick={(p) => select(p.node.path)}
+            onAct={(p) => {
+              setGaps(false);
+              goTo(p.node.path);
+            }}
+            unavailable={gapsNote().unavailable}
+            loading={gapsNote().loading}
+            rootPath=""
           />
         </div>
       </Show>
@@ -1533,6 +1606,7 @@ function Signals(props: { node: CapNode; compact?: boolean; titleOf?: (id: strin
 function sinceText(c: Extract<ChangedFiles, { status: "ok" }>): string {
   if (c.base.ref === "week") return "in the last 7 days";
   if (c.base.ref === "commit") return "in the last commit";
+  if (/^d\d+$/.test(c.base.ref)) return `in the ${c.base.label}`;
   return `since ${c.base.ref === "pr" ? c.base.label : c.base.sha.slice(0, 7)}`;
 }
 
@@ -1700,6 +1774,61 @@ function GuidePanel(props: {
         </For>
       </ol>
       <p class="cap-desc-share">Defined in {props.guide.file}</p>
+    </div>
+  );
+}
+
+/** Test gaps in the rail: the four quadrants as on the plot, then the picked quadrant's capabilities. */
+function GapsPanel(props: {
+  groups: Record<QuadrantId, { id: string; x: number; y: number }[]>;
+  selected: QuadrantId;
+  onQuadrant: (id: QuadrantId) => void;
+  byId: Map<string, CapNode>;
+  days: number;
+  onSelect: (id: string) => void;
+  onHover: (id: string, el: HTMLElement) => void;
+  onHoverOut: () => void;
+}) {
+  const info = (id: QuadrantId) => TEST_GAPS.quadrants.find((q) => q.id === id)!;
+  const n1 = (v: number) => (v >= 10 ? Math.round(v).toLocaleString("en-US") : v.toFixed(1));
+  return (
+    <div class="flex flex-col gap-3" data-cap-gaps-panel>
+      <div>
+        <h2 class="rail-title">Test gaps</h2>
+        <p class="rail-prose">
+          {TEST_GAPS.description} Churn is lines changed in the last {props.days} days per 100 LOC; test lines are linked lines per 100 LOC. Drag a dashed line to move a cut-off.
+        </p>
+      </div>
+      <div class="grid grid-cols-2 gap-1">
+        <For each={QUADRANT_GRID}>
+          {(id) => (
+            <button type="button" class="cap-weak justify-between" aria-pressed={props.selected === id} onClick={() => props.onQuadrant(id)} data-cap-quadrant={id}>
+              <span style={{ color: QUADRANT_COLORS[id] }}>{info(id).name}</span>
+              <span class="tabular-nums">{props.groups[id].length}</span>
+            </button>
+          )}
+        </For>
+      </div>
+      <RailSection title={info(props.selected).name} count={props.groups[props.selected].length}>
+        <p class="mb-2 text-[12px] leading-snug text-[var(--plc-on-muted)]">{info(props.selected).description}</p>
+        <ul class="flex flex-col" data-cap-gaps-list>
+          <For each={props.groups[props.selected].slice(0, 25)}>
+            {(p) => (
+              <li>
+                <button type="button" class="rail-row" onClick={() => props.onSelect(p.id)} onPointerEnter={(e) => props.onHover(p.id, e.currentTarget)} onPointerLeave={props.onHoverOut} data-cap-gaps-row={p.id}>
+                  <span class="min-w-0">
+                    <span class="block truncate">{props.byId.get(p.id)?.title ?? p.id}</span>
+                    <span class="block truncate text-[11.5px] text-[var(--plc-on-subtle)]">{props.byId.get(props.byId.get(p.id)?.parent ?? "")?.title ?? "Area"}</span>
+                  </span>
+                  <span class="shrink-0 text-right text-[11.5px] tabular-nums text-[var(--plc-on-subtle)]">
+                    churn {n1(p.x)} · tests {n1(p.y)}
+                  </span>
+                </button>
+              </li>
+            )}
+          </For>
+        </ul>
+      </RailSection>
     </div>
   );
 }

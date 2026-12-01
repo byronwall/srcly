@@ -490,7 +490,7 @@ function makeLensRepo(): string {
   return dir;
 }
 
-test("lens round 2: untested and inherited tests read apart from No test, and Map quality ranks the next fixes", async ({ page }) => {
+test("lens round 2: untested and inherited tests, Map quality, Layer, Ownership, a Changes window and Test gaps", async ({ page }) => {
   const errors: string[] = [];
   page.on("pageerror", (error) => errors.push(error.message));
   const repo = makeLensRepo();
@@ -539,5 +539,23 @@ test("lens round 2: untested and inherited tests read apart from No test, and Ma
   await page.locator("[data-cap-window]").selectOption("30");
   await expect(page).toHaveURL(/capwin=30/);
   await expect(page.locator('[data-capability="app-ui"]')).toHaveAttribute("data-lens-level", "one");
+
+  // Changes over a window (#537): every commit in the last 90 days, not a diff against one base.
+  await page.locator('[data-cap-lens-option="changed"]').click();
+  await page.locator("[data-cap-since]").selectOption("d90");
+  await expect(page.locator('[data-cap-lens-option="changed"] [data-cap-lens-count]')).toHaveText("3 changed");
+  await expect(page.locator("[data-cap-changed-summary]")).toContainText("in the last 90 days");
+
+  // Test gaps (#537): both coded capabilities churn and link few test lines; the untested script stays off the plot.
+  await page.locator("[data-cap-gaps-toggle]").click();
+  await expect(page).toHaveURL(/plot=gaps/);
+  await expect(page.locator('[data-cap-gaps] [data-point="app-ui"]')).toHaveCount(1);
+  await expect(page.locator('[data-cap-gaps] [data-point="seed-script"]')).toHaveCount(0);
+  await expect(page.locator('[data-cap-quadrant="high_x"]')).toContainText("2");
+  await page.locator('[data-cap-gaps-row="app-api"]').click();
+  await expect(page.locator('[data-cap-detail="app-api"]')).toBeVisible();
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("Escape");
+  await expect(page.locator("[data-cap-gaps]")).toHaveCount(0);
   expect(errors).toEqual([]);
 });
