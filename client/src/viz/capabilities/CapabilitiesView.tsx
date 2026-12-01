@@ -9,6 +9,13 @@ import {
   BLAST_HUE,
   QUALITY_HUE,
   QUALITY_LEVELS,
+  OWNER,
+  OWNER_HUE,
+  OWNER_LEVELS,
+  WINDOWS,
+  fetchHistory,
+  ownership,
+  type History,
   layerLevels,
   layerHue,
   layerMix,
@@ -151,6 +158,12 @@ export default function CapabilitiesView(props: {
   /** Changed since: `pr` (merge base with the default branch), `week`, or a ref; `caphead` pins the head (default: the working tree). */
   const [since, setSinceSignal] = createSignal(readParam("capbase") ?? "pr");
   const head = readParam("caphead");
+  /** The history window in days (`capwin`), for Ownership and Test gaps. */
+  const [win, setWinSignal] = createSignal(WINDOWS.includes(Number(readParam("capwin"))) ? Number(readParam("capwin")) : 90);
+  const setWin = (d: number) => {
+    setWinSignal(d);
+    writeParam("capwin", d === 90 ? null : String(d));
+  };
   /** The hovered element itself, not a saved rect: the card is placed from it while it is still on screen. */
   /** `file`: a file tile, whose card names the file and what it says it does. */
   const [hover, setHover] = createSignal<{ id: string; el: HTMLElement; file?: string } | null>(null);
@@ -433,12 +446,27 @@ export default function CapabilitiesView(props: {
     return m?.status === "checked" && m.root && props.scan ? riskScores(m, scanRisk(props.scan, m.root)) : null;
   });
   const quality = createMemo(() => (props.map?.status === "checked" ? qualityScores(props.map) : null));
+  // History per window, read once per map and window in the background, like the other inputs.
+  const [histCache, setHistCache] = createSignal<Record<number, History>>({});
+  createEffect(on(() => props.map, () => setHistCache({}), { defer: true }));
+  createEffect(
+    on([() => (props.map?.status === "checked" ? props.map : undefined), win], ([m, d]) => {
+      if (!m?.root || histCache()[d]) return;
+      void fetchHistory(m.root, d).then((r) => props.map === m && setHistCache((c) => ({ ...c, [d]: r })));
+    })
+  );
+  const history = () => histCache()[win()];
+  const owners = createMemo(() => {
+    const h = history();
+    return h?.status === "ok" && props.map?.status === "checked" ? ownership(props.map, h) : null;
+  });
   const layers = createMemo(() => (props.map?.status === "checked" && props.map.layers ? layerScores(props.map) : null));
   /** The lenses this map can answer: Layer only with `[layers]` rules in srcly.toml. */
   const lenses = () => LENSES.filter((l) => l.id !== "layer" || layers());
   /** The active scored lens with its hue and levels; null under Weak tests and Changes. */
   const scored = createMemo((): (Scored & { hue: string; levels: LevelDef[] }) | null => {
     if (lens() === "quality" && quality()) return { ...quality()!, hue: QUALITY_HUE, levels: QUALITY_LEVELS };
+    if (lens() === "owner" && owners()) return { ...owners()!, hue: OWNER_HUE, levels: OWNER_LEVELS };
     if (lens() === "layer" && layers()) return { ...layers()!, hue: layerHue(props.map!, props.map!.layers![0]?.name ?? ""), levels: layerLevels(props.map!) };
     if (lens() === "blast" && blast()) return { ...blast()!, hue: BLAST_HUE, levels: BLAST_LEVELS };
     if (lens() === "together" && partners() && partners()!.history >= MIN_HISTORY) return { ...partners()!, hue: TOGETHER_HUE, levels: TOGETHER_LEVELS };
@@ -458,6 +486,12 @@ export default function CapabilitiesView(props: {
       return changedFiles() ? null : r?.status === "unavailable" ? r.reason : "Reading Git…";
     }
     if (lens() === "layer" && !layers()) return props.map ? "Layer: n/a, srcly.toml has no [layers] rules" : "Reading the map…";
+    if (lens() === "owner") {
+      const h = history();
+      if (!h) return "Reading the history…";
+      if (h.status === "unavailable") return `Ownership: n/a, ${h.reason}`;
+      if (!h.window.commits) return `Ownership: n/a, no commit in the last ${h.window.days} days`;
+    }
     if (lens() === "risk" && !risk()) return "Reading the scan…";
     if (lens() === "risk" && !risk()!.detail.size) return "Risk: n/a, the scan has none of the map's code files";
     if (lens() === "together") {
@@ -480,6 +514,10 @@ export default function CapabilitiesView(props: {
     // Zero only when something was measured: a scan with none of the map's files has no count.
     if (id === "risk") return !risk() ? "reading" : risk()!.detail.size ? risk()!.scores.size : "n/a";
     if (id === "quality") return quality()?.scores.size ?? "reading";
+    if (id === "owner") {
+      const h = history();
+      return !h ? "reading" : h.status === "ok" && h.window.commits ? (owners()?.scores.size ?? 0) : "n/a";
+    }
     if (id === "layer") return layers()?.mixed.size ?? "n/a";
     if (id === "together") {
       const t = together();
@@ -547,6 +585,18 @@ export default function CapabilitiesView(props: {
       .filter((r) => r.n)
       .sort((a, b) => b.v.value - a.v.value || b.n.loc.direct - a.n.loc.direct);
     const na = Object.keys(sc.na).length;
+    if (lens() === "owner") {
+      const h = history() as Extract<History, { status: "ok" }>;
+      return {
+        title: "Most concentrated",
+        summary: rows.length
+          ? `${rows.length} ${rows.length === 1 ? "capability has" : "capabilities have"} one author behind ${OWNER.most * 100}% or more of the lines changed in the last ${h.window.days} days.`
+          : `No capability has one author behind ${OWNER.most * 100}% or more of the lines changed in the last ${h.window.days} days.`,
+        note: `${h.window.commits} ${h.window.commits === 1 ? "commit" : "commits"}${h.mailmap ? ", .mailmap applied" : ""}${na ? `; ${na} with no change in the window` : ""}.`,
+        hue: sc.hue,
+        rows: rows.slice(0, 10).map((r) => ({ n: r.n, value: r.v.flag, strength: r.v.strength })),
+      };
+    }
     if (lens() === "layer") {
       // Mixed capabilities first: the ones whose code spans layers, by how evenly it spans them.
       const mixed = rows.filter((r) => layers()!.mixed.has(r.n.id)).sort((a, b) => a.v.value - b.v.value || b.n.loc.total - a.n.loc.total);
@@ -612,6 +662,25 @@ export default function CapabilitiesView(props: {
   });
   /** The card and inspector lead for a scored lens: why this capability has its color, or that it has none. */
   const leadOf = (id: string): Lead | null => {
+    if (lens() === "owner" && owners()) {
+      const o = owners()!;
+      const n = byId().get(id);
+      if (!n) return null;
+      const d = o.detail.get(id);
+      const h = history() as Extract<History, { status: "ok" }>;
+      const co = h.codeowners ? (d?.owners.length ? `CODEOWNERS: ${d.owners.join(", ")}` : `CODEOWNERS (${h.codeowners.file}) names no owner for its files`) : undefined;
+      if (!d) return { hue: OWNER_HUE, text: "No code of its own", rows: [] };
+      if (o.na[id]) return { hue: OWNER_HUE, text: `Ownership: n/a, ${o.na[id]}`, rows: [], note: co };
+      const top = d.authors[0];
+      return {
+        hue: OWNER_HUE,
+        strong: top.name,
+        text: `made ${pct(top.lines / d.lines)} of the ${fmt(Math.round(d.lines))} lines changed in the last ${h.window.days} days`,
+        rows: d.authors.slice(0, 3).map((a) => ({ label: a.name, value: `${fmt(Math.round(a.lines))} lines · ${pct(a.lines / d.lines)}` })),
+        more: d.authors.length > 3 ? d.authors.length - 3 : 0,
+        note: co,
+      };
+    }
     if (lens() === "layer" && layers()) {
       const n = byId().get(id);
       if (!n) return null;
@@ -745,7 +814,7 @@ export default function CapabilitiesView(props: {
   // A lens or a base changes the toolbar's controls: check the fit after they render.
   // Measure the full row again first: both steps run before the next paint, so nothing flickers.
   createEffect(
-    on([lens, since, () => changedNow()], () =>
+    on([lens, since, win, () => changedNow()], () =>
       requestAnimationFrame(() => {
         setCompact(false);
         fitToolbar();
@@ -831,6 +900,17 @@ export default function CapabilitiesView(props: {
             }}
           </For>
         </div>
+        <Show when={lens() === "owner"}>
+          <select class="cap-since" aria-label="History window" onChange={(e) => setWin(Number(e.currentTarget.value))} data-cap-window>
+            <For each={WINDOWS}>
+              {(d) => (
+                <option value={d} selected={win() === d}>
+                  last {d} days
+                </option>
+              )}
+            </For>
+          </select>
+        </Show>
         <Show when={lens() === "changed"}>
           <select class="cap-since" aria-label="Changed since" onChange={(e) => setSince(e.currentTarget.value)} data-cap-since>
             <option value="pr" selected={since() === "pr"}>
