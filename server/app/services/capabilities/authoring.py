@@ -27,7 +27,7 @@ import yaml
 
 from app.services import file_classes
 from app.services.capabilities import links
-from app.services.capabilities.check import TEST_CLASSES, _area_texts, _head_tree, _git, eligible_loc
+from app.services.capabilities.check import TEST_CLASSES, _area_texts, _head_tree, _git, eligible_sizes
 from app.services.capabilities.model import Capability, CapabilityMap, _StrictLoader, load
 
 ROUNDS = 5  # suggest: files placed in one round can place the files only they link to, in the next
@@ -136,7 +136,7 @@ class _Map:
         if not self.texts:
             raise SystemExit("no area files under docs/capabilities/; write one node first (see docs/capabilities.md)")
         self.cmap: CapabilityMap = load(self.texts)
-        self.sizes = {p: v for p, v in eligible_loc(self.root).items() if p in self.files}
+        self.sizes = {p: v["loc"] for p, v in eligible_sizes(self.root).items() if p in self.files}
         self.owners: Dict[str, List[str]] = {}
         for cid, n in self.cmap.nodes.items():
             for p in n.code_paths():

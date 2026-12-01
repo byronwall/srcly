@@ -180,17 +180,29 @@ Each eligible code file gives `LOC / k` to each of its `k` direct claimants. Thi
 
 The check asserts that the roots' totals plus Unclaimed equal the eligible LOC, and the result says so (`loc.invariant_holds`).
 
+LOC is the default measure. Three more per-file counts from Srcly's scan are allocated the same way (`value / k` per claimant), so each adds up on its own, and the check prints the invariant line for each:
+
+| Measure | Per file |
+|---|---|
+| `loc` | Non-blank, non-comment lines. |
+| `complexity` | The sum of the cyclomatic complexity of the file's functions. |
+| `functions` | Functions, methods and components (the scan's `function_count`). |
+| `files` | 1. |
+
+The Capabilities view's **Size by** control picks one, and box areas and the header totals follow it.
+
 ## JSON output
 
 `--format json` gives agents and the UI the same facts the text shows:
 
 - `ok`, `status` (`checked` or `no-map`), `counts` by severity, `base` (`ref` and `sha`) or `base_note`.
 - `loc`: `eligible`, `claimed` (and `claimed_exact` as `[numerator, denominator]`), `unclaimed`, file counts, `claimed_pct` and `invariant_holds`.
-- `nodes`, depth-first from each root: `id`, `file`, `title`, `promise`, `how` (null when absent), `parent`, `order` (null when absent), `children`, `state`, `reason` (null unless `untested`), `tasks`, `docs`, `refs` (each with `role`, `path`, `exists`, `class`, `resolves`, for `only:` each name's `resolved` anchor or its `candidates`, and `description` when the file states one), `descriptions` (`files` and `described`: the node's own claimed code files, and how many state what they do), `loc` (`direct`, `total`, `total_exact`, `files`, `shared_files`) and `tests` (`linked`, `resolved`).
+- `measures`: the same `eligible`, `claimed`, `claimed_exact`, `unclaimed` and `invariant_holds` for each measure (`loc`, `complexity`, `functions`, `files`).
+- `nodes`, depth-first from each root: `id`, `file`, `title`, `promise`, `how` (null when absent), `parent`, `order` (null when absent), `children`, `state`, `reason` (null unless `untested`), `tasks`, `docs`, `refs` (each with `role`, `path`, `exists`, `class`, `resolves`, whole-file `loc`, `complexity` and `functions` for a code file, for `only:` each name's `resolved` anchor or its `candidates`, and `description` when the file states one), `descriptions` (`files` and `described`: the node's own claimed code files, and how many state what they do), `loc` (`direct`, `total`, `total_exact`, `files`, `shared_files`), `measures` (`direct` and `total` for each measure) and `tests` (`linked`, `resolved`).
 - `roots`, `diagnostics` (`rule`, `severity`, `message`, and `file`, `node`, `path`, `suggestion` when known).
 - `guides`: each guide with its sections resolved. See [Guides](#guides).
 - `descriptions` for the whole map: claimed code files, and how many have a description.
-- `unclaimed` (largest first, `new` marks a file added since base) and `shared` (files with several owners).
+- `unclaimed` (largest first, with `loc`, `complexity` and `functions`; `new` marks a file added since base) and `shared` (files with several owners).
 - `next_fixes`: up to 10 map-quality diagnostics in the order the text shows, each with `loc` (the LOC behind it). Each node's `quality` has `issues` (its count of map-quality warnings; a shared file counts once for each owner) and `rules`.
 - Each node's `tests` also carries `unit_lines` and `e2e_lines` (the lines of each resolving test reference: the named suites or cases when `only:` narrows the file, else the whole file; a path under `e2e/` or named `*.spec.*` is e2e) and `lines_per_100_loc` against the node's own allocated LOC. It measures what is linked, not coverage. `inherited_from` lists each ancestor's `scope: subtree` test (`node`, `path`, `resolves`), and `inherited_lines` is their size; neither is in `lines_per_100_loc`.
 

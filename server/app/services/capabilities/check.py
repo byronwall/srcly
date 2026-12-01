@@ -25,7 +25,7 @@ Rules (see ``docs/capabilities.md``):
 Sizing: each eligible code file (in Srcly's scan, file class ``code``) gives ``LOC / k`` to each of
 its ``k`` direct claimants ("allocated LOC"); tests and docs add no area. A parent's total is its own
 allocation plus its children's. The roots' totals plus Unclaimed equal the eligible LOC, and the
-check asserts it.
+check asserts it. Summed complexity, functions and files are allocated the same way (``MEASURES``).
 """
 
 from __future__ import annotations
@@ -234,18 +234,29 @@ def _area_texts(tree: Tree) -> Dict[str, str]:
     return {p: tree.read(p) or "" for p in sorted(tree.files) if is_area_file(p)}
 
 
-def eligible_loc(root: Path, verbose: bool = False) -> Dict[str, int]:
-    """Repo-relative path → LOC for every file in Srcly's scan whose file class is ``code``."""
+# What a capability box can be sized by. Each is a per-file count from Srcly's scan, allocated the
+# same way: a file gives ``value / k`` to each of its ``k`` claimants, so every measure adds up.
+MEASURES = ("loc", "complexity", "functions", "files")
+Sizes = Dict[str, Dict[str, int]]  # path → measure → value
+
+
+def eligible_sizes(root: Path, verbose: bool = False) -> Sizes:
+    """Repo-relative path → its measures, for every file in Srcly's scan whose file class is ``code``."""
     from app.services import cache
     from app.services.reporting import load_or_scan
 
     data, *_ = load_or_scan(root, cache.fingerprint(root), verbose=verbose)
-    return code_loc(data, root)
+    return code_sizes(data, root)
 
 
-def code_loc(tree: Dict[str, Any], root: Path) -> Dict[str, int]:
-    """``eligible_loc`` from a scan tree already in hand; its paths are absolute under ``root`` or relative to it."""
-    out: Dict[str, int] = {}
+def code_sizes(tree: Dict[str, Any], root: Path) -> Sizes:
+    """
+    ``eligible_sizes`` from a scan tree already in hand; its paths are absolute under ``root`` or
+    relative to it. ``complexity`` is the sum of the cyclomatic complexity of the file's functions
+    (the scan keeps their mean and count), ``functions`` is how many functions, methods and
+    components it has, and ``files`` is 1.
+    """
+    out: Sizes = {}
     stack = [tree]
     while stack:
         node = stack.pop()
@@ -253,7 +264,14 @@ def code_loc(tree: Dict[str, Any], root: Path) -> Dict[str, int]:
             p = Path(node["path"])
             rel = (p.relative_to(root) if p.is_absolute() else p).as_posix()
             if file_classes.classify(rel)[0] == "code":
-                out[rel] = int((node.get("metrics") or {}).get("loc") or 0)
+                m = node.get("metrics") or {}
+                count = int(m.get("function_count") or 0)
+                out[rel] = {
+                    "loc": int(m.get("loc") or 0),
+                    "complexity": round((m.get("complexity_avg") or 0) * count),
+                    "functions": count,
+                    "files": 1,
+                }
             continue
         stack.extend(node.get("children") or [])
     return out
@@ -367,7 +385,7 @@ def check(
     base: Optional[str] = DEFAULT_BASE,
     *,
     verbose: bool = False,
-    sizes: Optional[Dict[str, int]] = None,
+    sizes: Optional[Sizes] = None,
     exact_base: bool = False,
 ) -> Dict[str, Any]:
     """
@@ -429,8 +447,8 @@ def check(
         if base_texts:
             diags.append(Diagnostic("map-removed", "error", f"base had {len(base_texts)} area files under {AREA_DIR}/ and head has none"))
         # How big the mapping job is: the first number someone needs before writing any YAML.
-        sizes = eligible_loc(root, verbose=verbose) if sizes is None else sizes
-        sizes = {p: v for p, v in sizes.items() if p in head.files}
+        sizes = eligible_sizes(root, verbose=verbose) if sizes is None else sizes
+        sizes = {p: v["loc"] for p, v in sizes.items() if p in head.files}
         # A guide with no map still names code; its references are checked all the same.
         if guides:
             empty = CapabilityMap({}, [], [])
@@ -447,10 +465,11 @@ def check(
     cmap = load(head_texts)
     diags.extend(cmap.diagnostics)
     base_map = load(base_texts) if base_texts else None
-    sizes = eligible_loc(root, verbose=verbose) if sizes is None else sizes
+    measures = eligible_sizes(root, verbose=verbose) if sizes is None else sizes
     # One inventory for every rule: a file Git does not list (ignored, or in a submodule that is not
-    # checked out) is not eligible.
-    sizes = {p: v for p, v in sizes.items() if p in head.files}
+    # checked out) is not eligible. ``sizes`` is LOC, which the rules and messages use.
+    measures = {p: v for p, v in measures.items() if p in head.files}
+    sizes = {p: v["loc"] for p, v in measures.items()}
 
     # Every path an `only:` must resolve in, on each side.
     head_rels = {r.path for n in cmap.nodes.values() for r in n.refs if r.only is not None}
@@ -468,8 +487,8 @@ def check(
         # End-to-end tests an ancestor marks scope: subtree; they count for missing-test, apart from own lines.
         inherited = [(a, res) for a in cmap.ancestors(cid) for res in resolved[a] if res.get("scope")]
         for res in refs:
-            if res["path"] in sizes:  # whole-file LOC, so a reader can see where the code is
-                res["loc"] = sizes[res["path"]]
+            if res["path"] in measures:  # whole-file measures, so a reader can see where the code is
+                res.update({m: measures[res["path"]][m] for m in MEASURES if m != "files"})
             if res["exists"] and (text := desc(res["path"])):
                 res["description"] = text
         for r, res in zip(n.refs, refs):
@@ -609,11 +628,15 @@ def check(
 
     diags.extend(_unbacked_uses(root, cmap, nodes_json))
     guides_json = _check_guides(guides, cmap, head, head_idx, renames, desc, outside, diags)
-    loc = _size(cmap, nodes_json, claimants, sizes)
+    loc, by_measure = _size(cmap, nodes_json, claimants, measures)
     quality_diags, next_fixes = quality.assess(root, cmap, nodes_json, claimants, sizes)
     diags.extend(quality_diags)
     unclaimed = sorted(
-        ({"path": p, "loc": v, "new": p in added} for p, v in sizes.items() if p not in claimants),
+        (
+            {"path": p, "loc": v["loc"], "complexity": v["complexity"], "functions": v["functions"], "new": p in added}
+            for p, v in measures.items()
+            if p not in claimants
+        ),
         key=lambda x: (-x["loc"], x["path"]),
     )
     shared = sorted(
@@ -626,6 +649,7 @@ def check(
         ok=not any(d.severity == "error" for d in diags),
         counts={sev: sum(d.severity == sev for d in diags) for sev in ("error", "review", "warning")},
         loc=loc,
+        measures=by_measure,
         nodes=[nodes_json[i] for i in order],
         roots=[i for i in order if i in cmap.roots()],
         diagnostics=[d.to_json() for d in diags],
@@ -777,36 +801,48 @@ def _tree_order(cmap: CapabilityMap) -> List[str]:
     return out
 
 
-def _size(cmap: CapabilityMap, nodes_json: Dict[str, Dict[str, Any]], claimants: Dict[str, List[str]], sizes: Dict[str, int]) -> Dict[str, Any]:
-    direct: Dict[str, Fraction] = {cid: Fraction(0) for cid in cmap.nodes}
-    for p, owners in claimants.items():
-        if p in sizes:
-            for cid in owners:
-                direct[cid] += Fraction(sizes[p], len(owners))
-    total: Dict[str, Fraction] = {}
+def _size(cmap: CapabilityMap, nodes_json: Dict[str, Dict[str, Any]], claimants: Dict[str, List[str]], measures: Sizes) -> Tuple[Dict[str, Any], Dict[str, Any]]:
+    """Allocate every measure to the nodes. Returns the LOC totals and each measure's totals."""
+    by_measure: Dict[str, Any] = {}
+    alloc: Dict[str, Dict[str, Tuple[Fraction, Fraction]]] = {}  # measure → node → (direct, total)
+    for m in MEASURES:
+        direct: Dict[str, Fraction] = {cid: Fraction(0) for cid in cmap.nodes}
+        for p, owners in claimants.items():
+            if p in measures:
+                for cid in owners:
+                    direct[cid] += Fraction(measures[p][m], len(owners))
+        total: Dict[str, Fraction] = {}
 
-    def roll(cid: str) -> Fraction:
-        if cid not in total:
-            total[cid] = direct[cid] + sum((roll(c) for c in cmap.nodes[cid].children), Fraction(0))
-        return total[cid]
+        def roll(cid: str) -> Fraction:
+            if cid not in total:
+                total[cid] = direct[cid] + sum((roll(c) for c in cmap.nodes[cid].children), Fraction(0))
+            return total[cid]
 
-    roots = cmap.roots()
-    claimed = sum((roll(r) for r in roots), Fraction(0))
-    eligible = sum(sizes.values())
-    unclaimed = sum(v for p, v in sizes.items() if p not in claimants)
-    holds = claimed + unclaimed == eligible
-    if not holds:
-        raise AssertionError(f"capability LOC {float(claimed)} + unclaimed {unclaimed} != eligible {eligible}")
+        claimed = sum((roll(r) for r in cmap.roots()), Fraction(0))
+        eligible = sum(v[m] for v in measures.values())
+        unclaimed = sum(v[m] for p, v in measures.items() if p not in claimants)
+        if claimed + unclaimed != eligible:
+            raise AssertionError(f"capability {m} {float(claimed)} + unclaimed {unclaimed} != eligible {eligible}")
+        alloc[m] = {cid: (direct[cid], roll(cid)) for cid in cmap.nodes}
+        by_measure[m] = {
+            "eligible": eligible,
+            "claimed": float(claimed),
+            "claimed_exact": [claimed.numerator, claimed.denominator],
+            "unclaimed": unclaimed,
+            "invariant_holds": True,
+        }
     for cid, n in cmap.nodes.items():
-        files = [p for p in n.code_paths() if p in sizes]
+        files = [p for p in n.code_paths() if p in measures]
+        direct, total = alloc["loc"][cid]
         nodes_json[cid]["loc"] = {
-            "direct": float(direct[cid]),
-            "total": float(roll(cid)),
+            "direct": float(direct),
+            "total": float(total),
             # Exact shares for a consumer that checks conservation: [numerator, denominator].
-            "total_exact": [roll(cid).numerator, roll(cid).denominator],
+            "total_exact": [total.numerator, total.denominator],
             "files": len(files),
             "shared_files": sum(len(claimants[p]) > 1 for p in files),
         }
+        nodes_json[cid]["measures"] = {m: {"direct": float(alloc[m][cid][0]), "total": float(alloc[m][cid][1])} for m in MEASURES}
         tests = [r for r in nodes_json[cid]["refs"] if r["role"] == "tests"]
         ev = nodes_json[cid].pop("_evidence")
         inherited = nodes_json[cid].pop("_inherited")
@@ -816,23 +852,21 @@ def _size(cmap: CapabilityMap, nodes_json: Dict[str, Dict[str, Any]], claimants:
             "resolved": sum(r["resolves"] for r in tests),
             **ev,
             # Linked test lines per 100 allocated LOC of the node's own code; None when it claims no code.
-            "lines_per_100_loc": round(100 * lines / float(direct[cid]), 1) if direct[cid] else None,
+            "lines_per_100_loc": round(100 * lines / float(direct), 1) if direct else None,
             # Lines of an ancestor's scope: subtree tests: "covered end to end", never in the density above.
             **inherited,
         }
-    claimed_files = sum(p in claimants for p in sizes)
+    loc = by_measure["loc"]
+    claimed_files = sum(p in claimants for p in measures)
     return {
-        "eligible": eligible,
-        "claimed": float(claimed),
-        "claimed_exact": [claimed.numerator, claimed.denominator],
-        "unclaimed": unclaimed,
-        "eligible_files": len(sizes),
+        **{k: loc[k] for k in ("eligible", "claimed", "claimed_exact", "unclaimed")},
+        "eligible_files": len(measures),
         "claimed_files": claimed_files,
-        "unclaimed_files": len(sizes) - claimed_files,
-        "claimed_pct": round(100 * float(claimed) / eligible, 1) if eligible else None,
+        "unclaimed_files": len(measures) - claimed_files,
+        "claimed_pct": round(100 * loc["claimed"] / loc["eligible"], 1) if loc["eligible"] else None,
         "invariant": "capability totals + unclaimed = eligible",
-        "invariant_holds": holds,
-    }
+        "invariant_holds": True,
+    }, by_measure
 
 
 SCHEMA_URL = "https://github.com/byronwall/srcly/blob/main/docs/capabilities.md"
@@ -860,6 +894,13 @@ def render(result: Dict[str, Any], *, unclaimed_limit: int = 15) -> str:
             f"unclaimed {loc['unclaimed']:,} LOC ({loc['unclaimed_files']:,} files). "
             + ("Totals + unclaimed = eligible." if loc["invariant_holds"] else "TOTALS DO NOT ADD UP.")
         )
+        for m, label in (("complexity", "Complexity (summed)"), ("functions", "Functions"), ("files", "Files")):
+            t = (result.get("measures") or {}).get(m)
+            if t:
+                lines.append(
+                    f"{label}: {t['eligible']:,} in all. Claimed {t['claimed']:,.0f}; unclaimed {t['unclaimed']:,}. "
+                    + ("Totals + unclaimed = eligible." if t["invariant_holds"] else "TOTALS DO NOT ADD UP.")
+                )
     by_sev: Dict[str, List[Dict[str, Any]]] = {}
     for d in result["diagnostics"]:
         by_sev.setdefault(d["severity"], []).append(d)

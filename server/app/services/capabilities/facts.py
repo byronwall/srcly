@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import Any, Callable, Dict, Iterable, List, Optional, Set, Tuple
 
 from app.services import analysis
-from app.services.capabilities.check import check, code_loc
+from app.services.capabilities.check import check, code_sizes
 from app.services.capabilities.model import AREA_DIR, CODE_ROLES, is_area_file
 from app.services.compare.git_refs import run_git
 
@@ -331,7 +331,7 @@ def _rows(result: Dict[str, Any], changes: List[Tuple[str, Optional[str], int, i
 
 
 def _check_head(root: Path, base: str, tree: Optional[Dict[str, Any]]) -> Dict[str, Any]:
-    sizes = None if tree is None else code_loc(tree, root.resolve())
+    sizes = None if tree is None else code_sizes(tree, root.resolve())
     return check(root, base, sizes=sizes, exact_base=True)
 
 

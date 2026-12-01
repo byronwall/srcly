@@ -131,6 +131,13 @@ def test_clean_map_passes_and_loc_adds_up(repo):
     # Only the `calendar` suite's lines count for the calendar node, not the whole test file.
     assert nodes["calendar"]["tests"]["unit_lines"] == 3 and nodes["calendar"]["tests"]["e2e_lines"] == 0
     assert nodes["collections"]["tests"]["lines_per_100_loc"] is None
+    # Other measures split the same way: group.ts has 4 functions (groupRows, its arrow, moveDate,
+    # Board.rank), Board.tsx has 1, so board gets 1 + 4 / 2. legacy.ts is the one unclaimed file.
+    assert nodes["board"]["measures"]["functions"]["total"] == 3 and nodes["board"]["measures"]["files"]["total"] == 1.5
+    for m, t in r["measures"].items():
+        roots = sum(nodes[i]["measures"][m]["total"] for i in r["roots"])
+        assert roots + t["unclaimed"] == pytest.approx(t["eligible"]), m
+    assert r["measures"]["files"] == {**r["measures"]["files"], "eligible": 3, "unclaimed": 1}
 
 
 def test_new_unclaimed_file_fails_until_claimed(repo):
