@@ -543,11 +543,17 @@ export default function CapabilitiesView(props: {
         const w = d.worst;
         rows.push({ label: `${w.name} in ${w.path.slice(w.path.lastIndexOf("/") + 1)}`, value: `CCN ${d.ccn}`, open: () => props.onOpenAt(w.path, w.line) });
       } else rows.push({ label: "Worst function", value: d.ccn === null ? "no functions" : `CCN ${d.ccn}` });
-      rows.push({ label: "Findings", value: d.perK === null ? "–" : `${d.perK.toFixed(1)} per 1,000 LOC (${Math.round(d.findings)})` });
+      // Name a partial rate: findings are counted over the code a checker covered.
+      const partial = d.perK !== null && d.checkedLoc < d.loc * 0.999 ? `, ${pct(d.checkedLoc / d.loc)} of its code checked` : "";
+      rows.push({ label: "Findings", value: d.perK === null ? "not checked yet" : `${d.perK.toFixed(1)} per 1,000 LOC (${Math.round(d.findings)}${partial})` });
       return {
         hue: RISK_HUE,
         strong: level ? (level === "high" ? "High" : "Elevated") : undefined,
-        text: level ? "risk: its worst function and its findings rate" : `Low risk: under CCN ${RISK.elevated.ccn} and ${RISK.elevated.perK} findings per 1,000 LOC`,
+        text: level
+          ? "risk: its worst function and its findings rate"
+          : d.ccn === null || d.perK === null
+            ? `Not marked: ${d.ccn === null ? "no function measured" : "no file checked yet"}, and the other input is under the bands`
+            : `Low risk: under CCN ${RISK.elevated.ccn} and ${RISK.elevated.perK} findings per 1,000 LOC`,
         rows,
         note: "File level: the worst function in any file it claims.",
       };

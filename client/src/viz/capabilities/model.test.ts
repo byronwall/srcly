@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { UNCLAIMED, blastRadius, changedShares, layout, riskScores, type CapMap, type CapNode } from "./model";
+import { UNCLAIMED, blastRadius, changedShares, layout, riskScores, scanRisk, type CapMap, type CapNode } from "./model";
 
 const node = (id: string, parent: string | null, children: string[], direct: number, files: [string, number][] = []): CapNode => ({
   id,
@@ -111,5 +111,22 @@ describe("riskScores", () => {
     expect(r.detail.get("a")?.worst).toEqual({ path: "src/x.ts", name: "parse", line: 7 });
     expect(r.detail.get("b")?.perK).toBeCloseTo(24);
     expect(r.na.c).toBe("its files are not in the scan");
+  });
+
+  it("keeps unchecked files out of the findings rate, names an unmeasured capability, and reads a Windows scan", () => {
+    const m: CapMap = { ...map, nodes: [node("a", null, [], 200, [["src/x.ts", 100], ["src/y.ts", 100]]), node("u", null, [], 100, [["src/u.ts", 100]])] };
+    const scan = {
+      type: "folder",
+      path: "C:\\repo",
+      children: [
+        { type: "file", path: "C:\\repo\\src\\x.ts", metrics: { complexity: 3, finding_count: 2 } },
+        { type: "file", path: "C:\\repo\\src\\y.ts", metrics: { complexity: 45, finding_count: null } },
+        { type: "file", path: "C:\\repo\\src\\u.ts", metrics: { complexity: null, finding_count: null } },
+      ],
+    };
+    const r = riskScores(m, scanRisk(scan, "C:\\repo"));
+    // 2 findings over the 100 checked LOC, not the 200 claimed; CCN 45 from the Windows path still counts.
+    expect(r.detail.get("a")).toMatchObject({ ccn: 45, perK: 20, checkedLoc: 100 });
+    expect(r.na.u).toBe("no function measured and no file checked yet");
   });
 });

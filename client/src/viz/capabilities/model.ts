@@ -434,7 +434,8 @@ export const RISK_LEVELS: LevelDef[] = [
   { id: "elevated", label: "Elevated", short: "elevated", hint: `A function at CCN ${RISK.elevated.ccn}+ or ${RISK.elevated.perK}+ findings per 1,000 LOC`, mark: `color-mix(in oklab, var(${RISK_HUE}) 55%, var(--plc-surface))` },
 ];
 
-export type RiskDetail = { ccn: number | null; worst: { path: string; name: string; line: number } | null; findings: number; perK: number | null; loc: number };
+/** `checkedLoc`: the allocated LOC of files a checker covered; findings per 1,000 LOC are over that LOC only. */
+export type RiskDetail = { ccn: number | null; worst: { path: string; name: string; line: number } | null; findings: number; perK: number | null; loc: number; checkedLoc: number };
 
 /**
  * Each capability's worst function (the highest CCN over its code files, with the file and function
@@ -460,18 +461,27 @@ export function riskScores(map: CapMap, files: Map<string, FileRisk>): Scored & 
     let worst: RiskDetail["worst"] = null;
     let findings = 0;
     let loc = 0;
+    let checkedLoc = 0;
     for (const [p, l] of seen) {
       const f = files.get(p)!;
       const share = 1 / (claimants.get(p) ?? 1);
       loc += l * share;
-      findings += (f.findings ?? 0) * share;
+      // A file no checker covered has unknown findings, not zero: it stays out of the rate.
+      if (f.findings !== null) {
+        findings += f.findings * share;
+        checkedLoc += l * share;
+      }
       if (f.ccn !== null && (ccn === null || f.ccn > ccn)) {
         ccn = f.ccn;
         worst = f.fn ? { path: p, ...f.fn } : null;
       }
     }
-    const perK = loc > 0 ? (findings / loc) * 1000 : null;
-    detail.set(n.id, { ccn, worst, findings, perK, loc });
+    const perK = checkedLoc > 0 ? (findings / checkedLoc) * 1000 : null;
+    detail.set(n.id, { ccn, worst, findings, perK, loc, checkedLoc });
+    if (ccn === null && perK === null) {
+      na[n.id] = "no function measured and no file checked yet";
+      continue;
+    }
     const over = (b: { ccn: number; perK: number }) => (ccn ?? 0) >= b.ccn || (perK ?? 0) >= b.perK;
     const level = over(RISK.high) ? "high" : over(RISK.elevated) ? "elevated" : null;
     if (!level) continue;
@@ -485,12 +495,15 @@ export function riskScores(map: CapMap, files: Map<string, FileRisk>): Scored & 
 /** The scan tree's code files by repo-relative path, with their risk inputs. `root` is the repo root the scan's paths start with. */
 export function scanRisk(scan: any, root: string): Map<string, FileRisk> {
   const out = new Map<string, FileRisk>();
-  const prefix = root.endsWith("/") ? root : `${root}/`;
+  // One POSIX form for both sides, so a Windows scan (C:\\repo\\src\\a.ts) matches the map's src/a.ts.
+  const posix = (p: string) => p.replace(/\\/g, "/");
+  const prefix = posix(root).replace(/\/?$/, "/");
   const walk = (n: any) => {
-    if (n?.type === "file" && typeof n.path === "string" && n.path.startsWith(prefix)) {
+    const path = typeof n?.path === "string" ? posix(n.path) : null;
+    if (n?.type === "file" && path?.startsWith(prefix)) {
       const m = n.metrics ?? {};
       const w = m.complexity_witness;
-      out.set(n.path.slice(prefix.length), {
+      out.set(path.slice(prefix.length), {
         ccn: typeof m.complexity === "number" ? m.complexity : null,
         fn: w ? { name: w.name, line: w.start_line ?? 0 } : null,
         findings: typeof m.finding_count === "number" ? m.finding_count : null,
