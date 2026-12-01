@@ -9,9 +9,10 @@ from __future__ import annotations
 import copy
 from pathlib import Path
 import subprocess
-from typing import Any, Dict, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 from fastapi import APIRouter, HTTPException
+from pydantic import BaseModel
 
 from app.services.capabilities import anchors, lenses, summaries
 from app.services.capabilities.check import _head_links, check
@@ -125,3 +126,40 @@ def get_together(path: str) -> Dict[str, Any]:
     if result.get("status") != "checked":
         return {"status": "unavailable", "lens": "together", "reason": result.get("reason") or "the repo has no capabilities map"}
     return lenses.co_changes(Path(path).resolve(), result["nodes"])
+
+
+@router.get("/declarations")
+def get_declarations(path: str, file: str) -> Dict[str, Any]:
+    """A code file's declarations that an `only:` can name, each with the capabilities that claim it, for the inspector."""
+    from app.services.capabilities import authoring
+
+    root = Path(path)
+    if not root.is_dir():
+        raise HTTPException(status_code=404, detail="Path not found")
+    try:
+        return authoring.file_declarations(root, file)
+    except SystemExit as exc:
+        raise HTTPException(status_code=400, detail=str(exc.code))
+
+
+class ClaimNames(BaseModel):
+    path: str
+    id: str
+    file: str
+    names: List[str]
+
+
+@router.post("/claim")
+def post_claim(body: ClaimNames) -> Dict[str, Any]:
+    """Assign declarations of a file to a capability: writes them into its `only:` list in the area file."""
+    from app.services.capabilities import authoring
+
+    root = Path(body.path)
+    if not root.is_dir():
+        raise HTTPException(status_code=404, detail="Path not found")
+    if not body.names:
+        raise HTTPException(status_code=400, detail="name at least one declaration")
+    try:
+        return {"ok": True, "message": authoring.claim_names(root, body.id, body.file, body.names)}
+    except SystemExit as exc:
+        raise HTTPException(status_code=400, detail=str(exc.code))

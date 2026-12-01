@@ -190,7 +190,21 @@ export const UNCLAIMED = "__unclaimed";
  * `file`: a tile for one code file of a capability (`id` is the capability). `own` on a group: the zoomed area's own files.
  * `rank`: 1-based place in an authored order (`order:` on every sibling), absent when the siblings are sorted by size.
  */
-export type Box = { id: string; own: boolean; file?: string; rank?: number; x: number; y: number; w: number; h: number; value: number };
+export type Box = { id: string; own: boolean; file?: string; decl?: Decl; rank?: number; x: number; y: number; w: number; h: number; value: number };
+/** One declaration an `only:` claim names: a tile of its own, sized by its lines. `rest`: the file's share its named declarations leave over. */
+export type Decl = { name: string; line: number; lines: number; rest?: boolean };
+
+/**
+ * The declarations a capability claims in a file through `only:`, merged over its entry and
+ * implementation refs; null when any ref claims the whole file (or none of the names resolves).
+ */
+export function claimedDecls(n: CapNode, path: string): Decl[] | null {
+  const refs = n.refs.filter((r) => r.role !== "tests" && r.path === path);
+  if (!refs.length || refs.some((r) => !r.only)) return null;
+  const out = new Map<string, Decl>();
+  for (const r of refs) for (const a of r.only ?? []) if (a.resolved) out.set(a.name, { name: a.name, line: a.resolved.line, lines: a.resolved.end_line - a.resolved.line + 1 });
+  return out.size ? [...out.values()] : null;
+}
 
 /** The siblings in their authored order when every one has a distinct `order:`, else null (sort by size). */
 export function authoredOrder(ids: string[], byId: Map<string, CapNode>): string[] | null {
@@ -219,7 +233,7 @@ export function layout(map: CapMap, focus: string | null, width: number, height:
   const zoomed = focus ? byId.get(focus) : undefined;
   const leafFocus = !!zoomed && !zoomed.children.length;
   const top = zoomed ? (leafFocus ? [zoomed.id] : zoomed.children) : (map.roots ?? []);
-  type Datum = { id: string; own?: boolean; file?: string; value?: number; rank?: number; ordered?: boolean; children?: Datum[] };
+  type Datum = { id: string; own?: boolean; file?: string; decl?: Decl; value?: number; rank?: number; ordered?: boolean; children?: Datum[] };
   /** Capability data for `ids`, ranked when the siblings carry an authored order. */
   const caps = (ids: string[], value: (id: string) => Datum): { kids: Datum[]; ordered: boolean } => {
     const order = authoredOrder(ids, byId);
@@ -229,7 +243,20 @@ export function layout(map: CapMap, focus: string | null, width: number, height:
   const files = (n: CapNode): Datum[] => {
     const code = [...new Map(n.refs.filter((r) => r.role !== "tests" && fileSize(r, measure) > 0).map((r) => [r.path, fileSize(r, measure)])).entries()];
     const sum = code.reduce((s, [, v]) => s + v, 0);
-    return code.map(([path, v]) => ({ id: n.id, own: true, file: path, value: (v / sum) * direct(n) }));
+    // A file claimed through `only:` splits into its declarations, each its own lines' worth of the file
+    // by the measure; what they leave of the capability's share of the file is one "rest" tile, so sizes add up.
+    return code.flatMap(([path, v]): Datum[] => {
+      const share = (v / sum) * direct(n);
+      const decls = claimedDecls(n, path);
+      const loc = n.refs.find((r) => r.path === path)?.loc ?? 0;
+      if (!decls || !loc) return [{ id: n.id, own: true, file: path, value: share }];
+      const named = decls.reduce((s, d) => s + d.lines, 0);
+      const scale = Math.min(v / loc, share / named); // never more than the share
+      const tiles: Datum[] = decls.map((d) => ({ id: n.id, own: true, file: path, decl: d, value: d.lines * scale }));
+      const rest = share - named * scale;
+      if (rest > 1e-9) tiles.push({ id: n.id, own: true, file: path, decl: { name: "", line: 1, lines: 0, rest: true }, value: rest });
+      return tiles;
+    });
   };
   const group = (id: string): Datum => {
     const n = byId.get(id)!;
@@ -271,6 +298,7 @@ export function layout(map: CapMap, focus: string | null, width: number, height:
     id: d.data.id,
     own: !!d.data.own,
     file: d.data.file,
+    decl: d.data.decl,
     rank: d.data.rank,
     x: d.x0,
     y: d.y0,
@@ -301,6 +329,33 @@ export function layout(map: CapMap, focus: string | null, width: number, height:
       .map((c) => ({ ...box(c), x: t.x + 4 + c.x0, y: t.y + INNER_TOP + c.y0, group: t.id }));
   });
   return { groups: (rect.children ?? []).filter((g) => (g.value ?? 0) > 0).map(box), tiles, inner };
+}
+
+// --- Identifier claims ----------------------------------------------------------------------
+
+/** A file's declarations an `only:` can name, with the capabilities that claim each one (`GET /api/capabilities/declarations`). */
+export type FileDecls = {
+  path: string;
+  loc: number;
+  /** Capabilities that claim the whole file. */
+  whole_file: string[];
+  declarations: { name: string; line: number; end_line: number; detail: string; claimed_by: string[] }[];
+};
+
+async function answer<T>(res: Response): Promise<T> {
+  if (res.ok) return (await res.json()) as T;
+  const body = (await res.json().catch(() => null)) as { detail?: string } | null;
+  throw new Error(body?.detail ?? `the server answered ${res.status}`);
+}
+
+export async function fetchDecls(root: string, file: string): Promise<FileDecls> {
+  return answer(await fetch(`/api/capabilities/declarations?${new URLSearchParams({ path: root, file })}`));
+}
+
+/** Writes `names` into the capability's `only:` list for `file`; resolves to the CLI's summary. */
+export async function claimNames(root: string, id: string, file: string, names: string[]): Promise<string> {
+  const res = await fetch("/api/capabilities/claim", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ path: root, id, file, names }) });
+  return (await answer<{ message: string }>(res)).message;
 }
 
 // --- Color by -------------------------------------------------------------------------------

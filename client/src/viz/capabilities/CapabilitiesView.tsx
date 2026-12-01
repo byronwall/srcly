@@ -45,6 +45,8 @@ import {
   layout,
   matches,
   sized,
+  claimNames,
+  fetchDecls,
   testLevel,
   unclaimedGroups,
   weakest,
@@ -59,6 +61,7 @@ import {
   type Lens,
   type LevelDef,
   type Measure,
+  type FileDecls,
   type Scored,
   type TestLevel,
 } from "./model";
@@ -119,6 +122,8 @@ export default function CapabilitiesView(props: {
   /** The scan tree (the treemap's data), for the Risk lens; undefined until a scan is loaded. */
   scan?: unknown;
   onOpenAt: (at: string, line?: number) => void;
+  /** Read the map again, after the view edited an area file. */
+  onMapChanged?: () => void;
 }) {
   let canvas: HTMLDivElement | undefined;
   let root: HTMLDivElement | undefined;
@@ -905,12 +910,18 @@ export default function CapabilitiesView(props: {
                   const n = () => byId().get(t.id);
                   const level = (): TestLevel => (n() ? testLevel(n()!) : "group");
                   const file = t.file;
+                  /** A declaration claimed through `only:`: its tile is named for it and opens at it. */
+                  const decl = t.decl?.rest ? undefined : t.decl;
+                  /** The part of a shared file's share that its named declarations do not cover. */
+                  const rest = !!t.decl?.rest;
                   const label = () =>
-                    file ? file.slice(file.lastIndexOf("/") + 1) : folder ?? (t.own && t.group === t.id && n()!.children.length ? `Own files · ${n()!.refs.filter((r) => r.role !== "tests").length}` : n()?.title ?? "");
+                    rest ? `rest of ${file!.slice(file!.lastIndexOf("/") + 1)}` : decl ? decl.name : file ? file.slice(file.lastIndexOf("/") + 1) : folder ?? (t.own && t.group === t.id && n()!.children.length ? `Own files · ${n()!.refs.filter((r) => r.role !== "tests").length}` : n()?.title ?? "");
                   /** A file's own LOC, for its change share (its tile is sized by the capability's share of it). */
                   const loc = () => (file ? n()?.refs.find((r) => r.path === file)?.loc ?? t.value : t.value);
                   /** The number a tile shows: a file's whole-file value by the measure, else the tile's size. */
                   const shown = () => {
+                    if (decl) return decl.lines;
+                    if (rest) return t.value;
                     const r = file ? n()?.refs.find((x) => x.path === file) : undefined;
                     return r ? fileSize(r, measure()) : t.value;
                   };
@@ -948,7 +959,7 @@ export default function CapabilitiesView(props: {
                   };
                   /** ⌘/Ctrl-click or double-click acts: a capability (or an area's own code) zooms in; a file, the deepest level, opens. */
                   const act = () => {
-                    if (file) props.onOpenAt(file);
+                    if (file) props.onOpenAt(file, decl?.line);
                     else if (!folder && t.id !== UNCLAIMED) setZoom(t.id);
                   };
                   const fits = () => t.w > 46 && t.h > 18;
@@ -968,6 +979,7 @@ export default function CapabilitiesView(props: {
                         "cap-tile-unclaimed": !!folder || t.id === UNCLAIMED,
                         "cap-selected": (file ? fileSel() === file : selected() === t.id) && t.id !== UNCLAIMED,
                         "cap-tile-file": !!file,
+                        "cap-tile-rest": rest,
                         "cap-lit": !folder && filtering() && lit(t.id),
                         "cap-dim": (filtering() && (!!folder || !lit(t.id))) || (!!guide() && (!!folder || t.id === UNCLAIMED || !inGuide(t.id))),
                         "cap-guide-lit": !!guide() && !folder && t.id !== UNCLAIMED && inGuide(t.id),
@@ -984,9 +996,11 @@ export default function CapabilitiesView(props: {
                         "--cap-bg-hover": paint().hover,
                         "--cap-mark": paint().mark,
                       }}
-                      aria-label={file ? `Open ${file}, ${fmt(shown())} ${unit()}` : `${label()}, ${fmt(t.value)} ${unit()}`}
+                      aria-label={decl ? `Open ${decl.name} in ${file}, ${fmt(decl.lines)} lines` : file ? `Open ${file}, ${fmt(shown())} ${unit()}` : `${label()}, ${fmt(t.value)} ${unit()}`}
                       data-capability={folder || file ? undefined : t.id}
                       data-cap-file-tile={file}
+                      data-cap-decl={decl?.name}
+                      title={decl ? `${decl.name} in ${file}` : undefined}
                       data-cap-folder={folder ?? undefined}
                       data-test-level={folder ? undefined : level()}
                       data-change={changeShare() === null ? undefined : changeLevel(changeShare()!)}
@@ -1126,7 +1140,7 @@ export default function CapabilitiesView(props: {
                     hue={lensHue()}
                     ranked={rankedScores()}
                     onSelect={select} onHover={hoverIn} onHoverOut={hoverOut} />}>
-                {(n) => <Detail node={n()} byId={byId()} links={linksOf(n().id)} unbacked={unbackedOf(n().id)} lead={leadOf(n().id)} ranked={lens() === "together" ? rankedScores() : null} onRankSelect={select} onShowLinks={linksMode() ? undefined : () => setLinksMode(true)} current={fileSel()} change={lensChange(n().id)} diff={lens() === "changed" ? changedFiles()?.files : undefined} onSelect={select} onOpenAt={props.onOpenAt} />}
+                {(n) => <Detail node={n()} root={props.map?.root ?? ""} onMapChanged={props.onMapChanged} byId={byId()} links={linksOf(n().id)} unbacked={unbackedOf(n().id)} lead={leadOf(n().id)} ranked={lens() === "together" ? rankedScores() : null} onRankSelect={select} onShowLinks={linksMode() ? undefined : () => setLinksMode(true)} current={fileSel()} change={lensChange(n().id)} diff={lens() === "changed" ? changedFiles()?.files : undefined} onSelect={select} onOpenAt={props.onOpenAt} />}
               </Show>
             }
           >
@@ -1165,6 +1179,126 @@ export default function CapabilitiesView(props: {
         <CapCard node={byId().get(hover()!.id)!} el={hover()!.el} crumb={crumb(hover()!.id)} change={lensChange(hover()!.id)} lead={leadOf(hover()!.id)} />
       </Show>
     </div>
+  );
+}
+
+/**
+ * The selected file's declarations, each with who claims it, and an action that assigns the checked
+ * ones to a capability: it writes them into that capability's `only:` list in its area file.
+ */
+function Declarations(props: { root: string; file: string; node: CapNode; byId: Map<string, CapNode>; onSelect: (id: string | null) => void; onChanged?: () => void }) {
+  // A signal, not a resource: reading a resource would suspend the boundary around the whole view.
+  const [version, setVersion] = createSignal(0);
+  const [decls, setDecls] = createSignal<{ ok: true; d: FileDecls } | { ok: false; reason: string } | undefined>();
+  createEffect(
+    on([() => props.root, () => props.file, version], ([root, file], prev) => {
+      let live = true;
+      // Another file starts blank; a re-read after an assign keeps the list until the new one arrives.
+      if (!prev || prev[1] !== file) setDecls(undefined);
+      fetchDecls(root, file).then(
+        (d) => live && setDecls({ ok: true, d }),
+        (e: Error) => live && setDecls({ ok: false, reason: e.message }),
+      );
+      onCleanup(() => (live = false));
+    }),
+  );
+  const count = () => {
+    const r = decls();
+    return r?.ok ? r.d.declarations.length : undefined;
+  };
+  const [picked, setPicked] = createSignal<string[]>([]);
+  const [target, setTarget] = createSignal(props.node.id);
+  const [note, setNote] = createSignal<{ ok: boolean; text: string } | null>(null);
+  const [busy, setBusy] = createSignal(false);
+  // Reset when another file or capability is shown, not when a re-read map hands in the same one again.
+  const shown = createMemo(() => `${props.file}\n${props.node.id}`);
+  createEffect(
+    on(shown, () => {
+      setPicked([]);
+      setTarget(props.node.id);
+      setNote(null);
+    }, { defer: true }),
+  );
+  const title = (id: string) => props.byId.get(id)?.title ?? id;
+  const choices = () => [...props.byId.values()].sort((a, b) => a.title.localeCompare(b.title));
+  const toggle = (name: string) => setPicked((p) => (p.includes(name) ? p.filter((x) => x !== name) : [...p, name]));
+  const assign = async () => {
+    setBusy(true);
+    try {
+      await claimNames(props.root, target(), props.file, picked());
+      setNote({ ok: true, text: `Added ${picked().length === 1 ? picked()[0] : `${picked().length} declarations`} to ${title(target())}'s only: list.` });
+      setPicked([]);
+      setVersion((v) => v + 1);
+      props.onChanged?.();
+    } catch (e) {
+      setNote({ ok: false, text: (e as Error).message });
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <RailSection title={`Declarations in ${props.file.slice(props.file.lastIndexOf("/") + 1)}`} count={count()} data-cap-decls={props.file}>
+      <Show when={decls()} fallback={<p class="text-[12px] text-[var(--plc-on-subtle)]">Reading the file…</p>}>
+        {(r) => (
+          <Show when={r().ok ? (r() as { d: FileDecls }).d : null} fallback={<p class="text-[12px] text-[var(--plc-on-subtle)]">{(r() as { reason: string }).reason}</p>}>
+            {(d) => (
+              <div class="flex flex-col gap-2">
+                <Show when={d().whole_file.length}>
+                  <p class="text-[12px] text-[var(--plc-on-muted)]">Claimed whole by {d().whole_file.map(title).join(", ")}.</p>
+                </Show>
+                <ul class="cap-decls">
+                  <For each={d().declarations}>
+                    {(x) => (
+                      <li>
+                        <label class="cap-decl" data-cap-decl-row={x.name}>
+                          <input type="checkbox" checked={picked().includes(x.name)} onChange={() => toggle(x.name)} />
+                          <span class="min-w-0 truncate font-mono text-[12px]" title={`${x.detail}, lines ${x.line}–${x.end_line}`}>
+                            {x.name}
+                          </span>
+                          <span class="rail-loc shrink-0">{x.end_line - x.line + 1}</span>
+                        </label>
+                        <Show when={x.claimed_by.length}>
+                          <span class="cap-decl-owners">
+                            <For each={x.claimed_by}>
+                              {(id) => (
+                                <button type="button" class="cap-decl-owner" onClick={() => props.onSelect(id)}>
+                                  {title(id)}
+                                </button>
+                              )}
+                            </For>
+                          </span>
+                        </Show>
+                      </li>
+                    )}
+                  </For>
+                </ul>
+                <div class="flex items-center gap-2">
+                  <select class="cap-since min-w-0 flex-1" aria-label="Assign to capability" onChange={(e) => setTarget(e.currentTarget.value)} data-cap-assign-to>
+                    <For each={choices()}>
+                      {(c) => (
+                        <option value={c.id} selected={target() === c.id}>
+                          {c.title}
+                        </option>
+                      )}
+                    </For>
+                  </select>
+                  <button type="button" class="cap-assign" disabled={!picked().length || busy()} onClick={assign} data-cap-assign>
+                    {busy() ? "Writing…" : picked().length > 1 ? `Assign ${picked().length}` : "Assign"}
+                  </button>
+                </div>
+                <Show when={note()}>
+                  {(n) => (
+                    <p class="text-[12px]" style={{ color: n().ok ? "var(--plc-on-muted)" : "var(--plc-error)" }} role="status" data-cap-assign-note>
+                      {n().text}
+                    </p>
+                  )}
+                </Show>
+              </div>
+            )}
+          </Show>
+        )}
+      </Show>
+    </RailSection>
   );
 }
 
@@ -1805,6 +1939,8 @@ function LinkSection(props: { title: string; dir: "uses" | "usedBy"; node: CapNo
 
 function Detail(props: {
   node: CapNode;
+  root: string;
+  onMapChanged?: () => void;
   links: Links;
   /** Opens Links mode for this capability; absent while it is open. */
   onShowLinks?: () => void;
@@ -1934,6 +2070,9 @@ function Detail(props: {
             </p>
           </Show>
         </RailSection>
+      </Show>
+      <Show when={props.current && props.root && props.node.refs.some((r) => r.path === props.current && r.role !== "tests" && r.loc !== undefined) ? props.current : null}>
+        {(file) => <Declarations root={props.root} file={file()} node={props.node} byId={props.byId} onSelect={props.onSelect} onChanged={props.onMapChanged} />}
       </Show>
       <Show when={tests().length}>
         <RailSection title="Tests" count={tests().length}>
@@ -2141,10 +2280,21 @@ const CSS = `
 @media (hover: hover) { .cap-seg button[aria-checked="false"]:hover { color: var(--plc-on-surface); } }
 .cap-seg button:focus-visible, .cap-since:focus-visible { outline: 2px solid var(--plc-border-focus); outline-offset: 1px; }
 .cap-since { flex: none; height: 26px; padding: 0 6px; border: 1px solid var(--plc-border); border-radius: 6px; background: var(--plc-surface); font-size: 12px; color: var(--plc-on-surface); }
+/* The inspector's declaration list: a checkbox row per declaration, its owners under it. */
+.cap-decls { display: flex; flex-direction: column; max-height: 280px; overflow-y: auto; }
+.cap-decl { display: flex; align-items: center; gap: 8px; padding: 3px 2px; border-radius: 4px; cursor: pointer; }
+@media (hover: hover) { .cap-decl:hover { background: var(--plc-surface-hover); } }
+.cap-decl-owners { display: flex; flex-wrap: wrap; gap: 4px; padding: 0 0 4px 24px; }
+.cap-decl-owner { font-size: 11px; color: var(--plc-on-muted); text-decoration: underline; text-decoration-color: var(--plc-border); text-underline-offset: 2px; }
+.cap-assign { flex: none; height: 26px; padding: 0 10px; border-radius: 6px; font-size: 12px; font-weight: 500; color: var(--plc-on-accent, white); background: var(--plc-accent); }
+.cap-assign:disabled { opacity: 0.45; cursor: default; }
 /* A parent tile's children: quiet outlines under the tile's own text, never a click target. */
 .cap-inner { position: absolute; box-sizing: border-box; pointer-events: none; border: 1px solid color-mix(in oklab, var(--plc-on-surface) 18%, transparent); border-radius: 2px; overflow: hidden; }
 .cap-inner-own { border-style: dashed; }
 .cap-inner-label { display: block; padding: 1px 4px; font-size: 10.5px; line-height: 14px; color: var(--plc-on-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* What a shared file's named declarations leave of a capability's share: quiet, so the declarations read first. */
+.cap-tile-rest { --cap-bg: transparent !important; background-image: repeating-linear-gradient(135deg, transparent 0 5px, color-mix(in oklab, var(--plc-on-surface) 6%, transparent) 5px 6px); }
+.cap-tile-rest .cap-tile-title { color: var(--plc-on-subtle); }
 .cap-kids { color: var(--plc-on-subtle); font-family: var(--plc-font-sans, inherit); }
 /* The place of a capability in its parent's authored order (order:), before its title. */
 .cap-rank { display: inline-block; min-width: 15px; margin-right: 4px; padding: 0 3px; border-radius: 3px; font-size: 10.5px; line-height: 15px; text-align: center; font-variant-numeric: tabular-nums; color: var(--plc-on-muted); background: color-mix(in oklab, var(--plc-on-surface) 8%, transparent); vertical-align: 1px; }
