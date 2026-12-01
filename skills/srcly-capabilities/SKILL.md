@@ -59,7 +59,20 @@ Also read the repo's own words: `README.md`, `docs/`, the routes or pages folder
 - Leave out empty fields. Do not add `state: built`; it is the default.
 - Code with no tests: claim it anyway, with `state: untested` and a one-line `reason:` ("Dev seed script; it only runs by hand"). Do not borrow an unrelated test, and do not leave the code unclaimed to dodge `missing-test`.
 
-### 4. Loop with the check
+### 4. Claim folders and review suggestions
+
+Do not hand-type file lists or write a generator script. Once each area has its nodes:
+
+```bash
+uvx srcly capabilities claim <id> <folder> --tests <test folder>   # one folder that one capability owns
+uvx srcly capabilities suggest > tmp/suggest.yaml                  # an owner and a reason for each unclaimed file
+```
+
+- Use `claim` for a folder that serves one capability. It skips files that another capability already claims.
+- Read each `suggest` line. Accept a reason that is true ("imported by 4 of its files"), and move or drop a line where a weak reason or a `close:` runner-up picked wrong. Accept them all with `suggest --write` only after that read, then fix the lines you disagree with in the YAML.
+- The "Shared plumbing" list is code that many unrelated capabilities import. Put it in a shared area with a real promise, or leave it unclaimed.
+
+### 5. Loop with the check
 
 ```bash
 uvx srcly capabilities check . --no-base
@@ -71,6 +84,6 @@ uvx srcly capabilities check . --no-base --format json --out tmp/capabilities.js
 - Read `shared`: a file with many owners usually needs `only:` names, or it belongs to the parent.
 - Stop when the main areas are mapped and the check passes. Report the claimed and unclaimed LOC (`loc.claimed`, `loc.unclaimed`, `loc.claimed_pct`) and the largest unclaimed files, so the reviewer sees what is left.
 
-### 5. Hand it to a person
+### 6. Hand it to a person
 
 Ask the reviewer to read two areas: the one the product is known for, and the largest one. The question is "do these promises describe the product?", not "is every file claimed?".

@@ -106,6 +106,8 @@ def _main(argv: list[str] | None = None) -> None:
             "  fix       show, then apply (--write), safe fixes for srcly's own findings\n"
             "  check     --ratchet: fail when a file over the size budget grows\n"
             "  capabilities check  lint docs/capabilities/*.yaml against the code; sizes each capability\n"
+            "  capabilities claim  append a folder's unclaimed files to a capability as explicit paths\n"
+            "  capabilities suggest  propose an owner for each unclaimed file, as YAML to accept\n"
             "  trace     where a value comes from and goes (data flow), or --effects\n"
             "  impact    what a change to a function, field or prop affects\n"
             "  scan      write the raw analysis tree as JSON"
@@ -568,6 +570,21 @@ def _run_headless(argv: list[str]) -> None:
     cap_check.add_argument("--no-base", action="store_true", help="Skip the rules that compare with a base.")
     cap_check.add_argument("--format", choices=("text", "json"), default="text", help="text (default) or json.")
     cap_check.add_argument("--out", default=None, help="Write the output to this file instead of stdout.")
+    cap_claim = cap_sub.add_parser(
+        "claim",
+        help="Append a folder's unclaimed code files (and a test folder's unlinked tests) to a capability as explicit paths.",
+    )
+    cap_claim.add_argument("id", help="The capability ID.")
+    cap_claim.add_argument("folder", help="A folder (or file), from the repo root or the current folder.")
+    cap_claim.add_argument("--tests", default=None, help="Also link this folder's test files that no capability links.")
+    cap_claim.add_argument("--path", default=None, help="Repository root. Defaults to the enclosing Git repo root.")
+    cap_suggest = cap_sub.add_parser(
+        "suggest",
+        help="Propose an owner for each unclaimed code file from imports and co-change, as YAML to accept.",
+    )
+    cap_suggest.add_argument("path", nargs="?", help="Repository root. Defaults to the enclosing Git repo root.")
+    cap_suggest.add_argument("--write", action="store_true", help="Accept every suggestion: append the paths to the area files.")
+    cap_suggest.add_argument("--format", choices=("text", "json"), default="text", help="text (YAML to accept, default) or json.")
 
     _add_trace_parsers(subparsers)
 
@@ -618,6 +635,14 @@ def _dispatch(args) -> None:
         from app.services.capabilities import check as capabilities
 
         root = _resolve_target_path(args.path)
+        if args.capabilities_command in ("claim", "suggest"):
+            from app.services.capabilities import authoring
+
+            if args.capabilities_command == "claim":
+                print(authoring.claim(root, args.id, args.folder, args.tests))
+            else:
+                print(authoring.suggest(root, write=args.write, fmt=args.format))
+            return
         if args.out:
             warn_if_not_ignored(Path(args.out))
         raise SystemExit(capabilities.run(root, None if args.no_base else args.base, args.format, args.out))
