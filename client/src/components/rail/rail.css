@@ -28,6 +28,8 @@
 .rail-file-path { display: inline-flex; align-items: baseline; gap: 6px; min-width: 0; text-align: left; font-size: 12.5px; line-height: 1.4; padding: 1px 0; }
 .rail-file-path:disabled { cursor: default; }
 .rail-file-name { color: var(--plc-accent); overflow-wrap: normal; }
+/* What the file says it does: one quiet line under its name, cut at two lines. */
+.rail-file-desc { margin: -1px 0 2px; font-size: 11.5px; line-height: 1.35; color: var(--plc-on-muted); display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
 .rail-file-start { flex: none; font-size: 11px; color: var(--plc-on-subtle); }
 .rail-file-current > .rail-file-row { background: var(--plc-surface-selected); }
 .rail-more { display: inline-flex; align-items: center; gap: 3px; padding: 2px 0; font-size: 11.5px; color: var(--plc-on-subtle); transition: color 120ms ease; }

@@ -16,6 +16,8 @@ export type FileItem = {
   badge?: string;
   /** A neutral value beside the size, such as the map's color metric. */
   note?: string;
+  /** One line on what the file does: its own docstring or header comment. */
+  description?: string;
   /** Rows under the file: its `only:` names or its tests. */
   below?: JSX.Element;
 };
@@ -140,6 +142,11 @@ export default function FileList(props: {
                           </Show>
                         </span>
                       </div>
+                      <Show when={f.description}>
+                        <p class="rail-file-desc" data-file-desc={f.path}>
+                          {f.description}
+                        </p>
+                      </Show>
                       {f.below}
                     </li>
                   )}
