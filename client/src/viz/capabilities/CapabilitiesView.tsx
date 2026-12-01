@@ -45,6 +45,7 @@ import {
   testLevel,
   unclaimedGroups,
   weakest,
+  type CapGuide,
   type CapMap,
   type CapNode,
   type CapRef,
@@ -129,6 +130,10 @@ export default function CapabilitiesView(props: {
   /** Narrow views: the rail is shown over the map on demand (always when something is selected). */
   const [railShown, setRailShown] = createSignal(false);
   let hoverTimer: number | undefined;
+  /** A guide picked beside the breadcrumb (`guide=`): the rail walks its sections, the map dims the rest. */
+  const [guideId, setGuideSignal] = createSignal<string | null>(readParam("guide"));
+  /** The guide section under the pointer in the rail: the map lights only its capabilities. */
+  const [sectionAt, setSectionAt] = createSignal<number | null>(null);
 
   const setLens = (l: Lens) => {
     setLensSignal(l);
@@ -138,6 +143,16 @@ export default function CapabilitiesView(props: {
   const setSince = (b: string) => {
     setSinceSignal(b);
     writeParam("capbase", b === "pr" ? null : b);
+  };
+  const setGuide = (id: string | null) => {
+    setGuideSignal(id);
+    setSectionAt(null);
+    writeParam("guide", id);
+    // A guide reads from the whole map: start it with nothing zoomed or selected.
+    if (id) {
+      setZoom(null);
+      select(null);
+    }
   };
   const setZoom = (id: string | null) => {
     setZoomSignal(id);
@@ -604,6 +619,16 @@ export default function CapabilitiesView(props: {
     return matches(n, query());
   };
   const filtering = () => !!query().trim() || !!levelOnly();
+  const guide = createMemo((): CapGuide | null => props.map?.guides?.find((g) => g.id === guideId()) ?? null);
+  /** The capabilities the guide (or the section under the pointer) shows. */
+  const guideShown = createMemo(() => {
+    const g = guide();
+    if (!g) return null;
+    const at = sectionAt();
+    return new Set((at === null ? g.sections : [g.sections[at]]).flatMap((sec) => sec?.nodes ?? []));
+  });
+  /** A tile is in the guide when it, or an area above it, is named by a section. */
+  const inGuide = (id: string) => !!guideShown() && crumb(id).some((c) => guideShown()!.has(c.id));
   /** One result set for the count, the highlights and Enter: every matching capability, areas included. */
   const results = createMemo(() => (filtering() ? (props.map?.nodes ?? []).filter((n) => lit(n.id)) : []));
   const errors = () => (props.map?.diagnostics ?? []).filter((d) => d.severity === "error");
@@ -648,7 +673,8 @@ export default function CapabilitiesView(props: {
         ? [{ id: UNCLAIMED, title: "Unclaimed code" }, ...(folder ? [{ id: sel!, title: folder }] : [])]
         : crumb(sel && byId().has(sel) ? sel : focus()).map((n) => ({ id: n.id, title: n.title }));
     // "All areas" always leads: one click from anywhere back to the whole map, nothing zoomed or selected.
-    setCapTrail({ crumbs: [{ id: ALL, title: "All areas" }, ...crumbs], go: goTo });
+    const guides = (props.map?.guides ?? []).map((g) => ({ id: g.id, title: g.title }));
+    setCapTrail({ crumbs: [{ id: ALL, title: "All areas" }, ...crumbs], go: goTo, guides, guide: guide()?.id ?? null, pickGuide: setGuide });
   });
   onCleanup(() => setCapTrail(null));
 
@@ -657,7 +683,7 @@ export default function CapabilitiesView(props: {
   const railOpen = () => !noMap() && (!narrow() || selected() !== null || railShown());
 
   return (
-    <div ref={root} class="cap-view relative flex h-full min-h-0 w-full" data-view="capabilities" data-cap-status={props.map?.status ?? "loading"}>
+    <div ref={root} class="cap-view relative flex h-full min-h-0 w-full" data-view="capabilities" data-cap-status={props.map?.status ?? "loading"} data-cap-guide={guide()?.id}>
       <style>{CSS + NEIGHBORHOOD_CSS}</style>
       <Show when={!noMap()}>
         <ViewTools>
@@ -911,7 +937,8 @@ export default function CapabilitiesView(props: {
                         "cap-selected": (file ? fileSel() === file : selected() === t.id) && t.id !== UNCLAIMED,
                         "cap-tile-file": !!file,
                         "cap-lit": !folder && filtering() && lit(t.id),
-                        "cap-dim": filtering() && (!!folder || !lit(t.id)),
+                        "cap-dim": (filtering() && (!!folder || !lit(t.id))) || (!!guide() && (!!folder || t.id === UNCLAIMED || !inGuide(t.id))),
+                        "cap-guide-lit": !!guide() && !folder && t.id !== UNCLAIMED && inGuide(t.id),
                         "cap-link-in": !file && !!linkMarks()?.into.has(t.id),
                         "cap-link-out": !file && !!linkMarks()?.out.has(t.id),
                         "cap-link-fade": !!linkMarks() && !inSelection(t.id) && !linkMarks()!.into.has(t.id) && !linkMarks()!.out.has(t.id),
@@ -1029,7 +1056,7 @@ export default function CapabilitiesView(props: {
           <Show
             when={props.map?.status === "checked" && (selected() === UNCLAIMED || folderOfUnclaimed(selected() ?? "") !== null)}
             fallback={
-              <Show when={current()} fallback={<Overview
+              <Show when={current()} fallback={guide() ? <GuidePanel guide={guide()!} byId={byId()} at={sectionAt()} onAt={setSectionAt} onSelect={select} onOpenAt={props.onOpenAt} onClose={() => setGuide(null)} /> : <Overview
                     map={props.map}
                     byId={byId()}
                     lens={lens()}
@@ -1231,6 +1258,78 @@ function RankedSection(props: { ranked: Ranked; byId: Map<string, CapNode>; onSe
         </For>
       </ul>
     </RailSection>
+  );
+}
+
+/**
+ * A guide in the rail: its question, intro and sections in the authored order. Each section names the
+ * capabilities and code it walks through; pointing at one lights only its capabilities on the map.
+ */
+function GuidePanel(props: {
+  guide: CapGuide;
+  byId: Map<string, CapNode>;
+  at: number | null;
+  onAt: (i: number | null) => void;
+  onSelect: (id: string) => void;
+  onOpenAt: (at: string, line?: number) => void;
+  onClose: () => void;
+}) {
+  return (
+    <div class="flex flex-col gap-3" data-guide-panel={props.guide.id}>
+      <div class="flex items-start justify-between gap-3">
+        <div class="min-w-0">
+          <div class="rail-h">Guide</div>
+          <h2 class="cap-guide-title">{props.guide.title}</h2>
+        </div>
+        <button type="button" class="cap-link shrink-0 text-[12px]" onClick={props.onClose} data-guide-close>
+          Whole map
+        </button>
+      </div>
+      <Show when={props.guide.intro}>
+        <p class="cap-guide-intro">{props.guide.intro}</p>
+      </Show>
+      <ol class="cap-guide-sections">
+        <For each={props.guide.sections}>
+          {(sec, i) => (
+            <li class="cap-guide-section" classList={{ "cap-guide-section-at": props.at === i() }} onPointerEnter={() => props.onAt(i())} onPointerLeave={() => props.onAt(null)} data-guide-section={i()}>
+              <div class="cap-guide-step">{i() + 1}</div>
+              <div class="min-w-0">
+                <h3 class="cap-guide-section-title">{sec.title}</h3>
+                <p class="cap-guide-text">{sec.text}</p>
+                <div class="cap-guide-refs">
+                  <For each={sec.capabilities}>
+                    {(c) => (
+                      <button type="button" class="cap-guide-chip" classList={{ "rail-file-bad": !c.resolves }} disabled={!c.resolves} onClick={() => props.onSelect(c.id)} data-guide-cap={c.id}>
+                        {props.byId.get(c.id)?.title ?? c.id}
+                      </button>
+                    )}
+                  </For>
+                  <For each={sec.code}>
+                    {(r) => (
+                      <button
+                        type="button"
+                        class="cap-guide-code"
+                        classList={{ "rail-file-bad": !r.resolves }}
+                        disabled={!r.resolves}
+                        onClick={() => props.onOpenAt(r.path, r.only?.[0]?.resolved?.line)}
+                        title={r.path}
+                        data-guide-code={r.path}
+                      >
+                        {r.only?.length ? r.only.map((a) => a.name).join(", ") : r.path.slice(r.path.lastIndexOf("/") + 1)}
+                        <Show when={r.only?.length}>
+                          <span class="cap-guide-code-file"> · {r.path.slice(r.path.lastIndexOf("/") + 1)}</span>
+                        </Show>
+                      </button>
+                    )}
+                  </For>
+                </div>
+              </div>
+            </li>
+          )}
+        </For>
+      </ol>
+      <p class="cap-desc-share">Defined in {props.guide.file}</p>
+    </div>
   );
 }
 
@@ -1903,6 +2002,20 @@ const CSS = `
 .cap-tile:focus-visible, .cap-area-title:focus-visible, .cap-area-mag:focus-visible { outline: 2px solid var(--plc-border-focus); outline-offset: -2px; }
 .cap-selected { box-shadow: inset 0 0 0 2px var(--plc-accent); z-index: 2; }
 .cap-dim { opacity: 0.22; filter: saturate(0.2); }
+.cap-guide-lit { box-shadow: inset 0 0 0 2px var(--plc-accent); }
+.cap-guide-title { margin-top: 2px; font-size: 17px; font-weight: 600; line-height: 1.3; color: var(--plc-on-surface); }
+.cap-guide-intro { font-size: 13px; line-height: 1.5; color: var(--plc-on-muted); white-space: pre-line; }
+.cap-guide-sections { display: flex; flex-direction: column; gap: 2px; }
+.cap-guide-section { display: grid; grid-template-columns: 22px minmax(0, 1fr); gap: 8px; margin: 0 -8px; padding: 8px; border-radius: 6px; transition: background-color 120ms ease; }
+.cap-guide-section-at { background: var(--plc-surface-hover); }
+.cap-guide-step { display: flex; align-items: center; justify-content: center; width: 20px; height: 20px; border-radius: 999px; background: var(--plc-surface-selected); color: var(--plc-accent); font-size: 11.5px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.cap-guide-section-title { font-size: 13.5px; font-weight: 600; line-height: 20px; color: var(--plc-on-surface); }
+.cap-guide-text { margin-top: 2px; font-size: 12.5px; line-height: 1.5; color: var(--plc-on-muted); white-space: pre-line; }
+.cap-guide-refs { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px; }
+.cap-guide-chip, .cap-guide-code { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 1px 7px; border-radius: 999px; border: 1px solid var(--plc-border); font-size: 11.5px; line-height: 18px; color: var(--plc-accent); transition: background-color 120ms ease; }
+.cap-guide-code { font-family: var(--plc-font-mono, ui-monospace, monospace); font-size: 11px; border-radius: 4px; }
+.cap-guide-code-file { color: var(--plc-on-subtle); }
+.cap-guide-chip:not(:disabled):hover, .cap-guide-code:not(:disabled):hover { background: var(--plc-surface-hover); }
 .cap-filtering .cap-lit { box-shadow: inset 0 0 0 1.5px var(--plc-accent); }
 .cap-row-area { align-items: flex-start; padding-block: 6px; }
 .cap-bar { position: relative; display: inline-block; height: 4px; border-radius: 2px; background: color-mix(in oklab, var(--plc-on-surface) 9%, var(--plc-surface)); overflow: hidden; flex: none; }

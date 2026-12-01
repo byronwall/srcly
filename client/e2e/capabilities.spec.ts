@@ -377,3 +377,48 @@ test("an agent's summary shows as generated, and as may be stale once the file c
   await expect(detail.locator("[data-cap-desc-share]")).toHaveText("Descriptions: 0 of 1 files · 1 generated (1 may be stale)");
   await detail.screenshot({ path: path.join(SHOTS, "capabilities-summary-stale.png") });
 });
+
+test("a guide from the picker walks its sections in order and dims the rest of the map", async ({ page }) => {
+  const repo = makeRepo(true);
+  const guide = `title: How a tick reaches the editor
+intro: Read the steps in order.
+sections:
+  - title: Ticking
+    text: A tick marks a task done.
+    capabilities: [task-tick]
+  - title: Reading the editor
+    text: The tick reads the editor's values.
+    code:
+      - path: src/editor.ts
+        only: [e2]
+`;
+  fs.mkdirSync(path.join(repo, "docs/capabilities/guides"), { recursive: true });
+  fs.writeFileSync(path.join(repo, "docs/capabilities/guides/ticks.yaml"), guide);
+
+  await page.goto(`/?${new URLSearchParams({ repo })}`);
+  await expect(page.locator('[data-view="capabilities"]')).toHaveAttribute("data-cap-status", "checked", { timeout: 60_000 });
+  await page.locator("[data-guide-picker]").click();
+  await page.locator('[data-guide-option="ticks"]').click();
+  await expect(page).toHaveURL(/guide=ticks/);
+
+  const panel = page.locator('[data-guide-panel="ticks"]');
+  await expect(panel.locator(".cap-guide-section-title")).toHaveText(["Ticking", "Reading the editor"]);
+  // The guide's capabilities stay lit; the rest of the map dims.
+  await expect(page.locator('[data-capability="task-tick"]')).not.toHaveClass(/cap-dim/);
+  await expect(page.locator('[data-capability="note-editor"]')).not.toHaveClass(/cap-dim/);
+  await expect(page.locator('[data-capability="note-export"]')).toHaveClass(/cap-dim/);
+  // Pointing at one section lights only what it walks through.
+  await panel.locator('[data-guide-section="0"]').hover();
+  await expect(page.locator('[data-capability="note-editor"]')).toHaveClass(/cap-dim/);
+  await expect(page.locator('[data-capability="task-tick"]')).not.toHaveClass(/cap-dim/);
+  await page.screenshot({ path: path.join(SHOTS, "capabilities-guide.png") });
+
+  // A capability picked from the guide opens in the rail; closing it returns to the guide.
+  await panel.locator('[data-guide-cap="task-tick"]').click();
+  await expect(page.locator('[data-cap-detail="task-tick"]')).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(panel).toBeVisible();
+  await panel.locator("[data-guide-close]").click();
+  await expect(page.locator('[data-capability="note-export"]')).not.toHaveClass(/cap-dim/);
+  await expect(page).not.toHaveURL(/guide=/);
+});

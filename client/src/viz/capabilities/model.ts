@@ -43,6 +43,22 @@ export type CapNode = {
   descriptions?: { files: number; described: number; summarized?: number; stale?: number };
 };
 
+/** A guide (`docs/capabilities/guides/<id>.yaml`): one subsystem walked in order. It owns no coverage. */
+export type CapGuide = {
+  id: string;
+  file: string;
+  title: string;
+  intro: string;
+  sections: {
+    title: string;
+    text: string;
+    capabilities: { id: string; resolves: boolean }[];
+    code: (Pick<CapRef, "path" | "exists" | "resolves" | "only" | "description"> & { claimants: string[]; outside?: boolean })[];
+    /** The capabilities the section shows, in order: its IDs, then those that claim its code. */
+    nodes: string[];
+  }[];
+};
+
 export type CapDiagnostic = { rule: string; severity: "error" | "review" | "warning"; message: string; file?: string; node?: string; path?: string; suggestion?: string };
 
 export type CapMap = {
@@ -58,6 +74,7 @@ export type CapMap = {
   /** With no map (`no-map`), the server sends only `eligible` and `eligible_files`: the size of the mapping job. */
   loc?: { eligible: number; claimed: number; unclaimed: number; eligible_files: number; claimed_files: number; unclaimed_files: number; claimed_pct: number | null };
   unclaimed?: { path: string; loc: number; new: boolean }[];
+  guides?: CapGuide[];
 };
 
 const unavailable = (reason: string): CapMap => ({ status: "unavailable", reason, ok: false, nodes: [], diagnostics: [] });

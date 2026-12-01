@@ -149,7 +149,7 @@ sections:
 
 A `code` item is a path, or `{path, only}` with declaration names (in a test file, test titles), as in an area file. The check resolves every reference at head. A capability ID that is not in the map, a path that is not a file, or an `only:` name that matches zero or several anchors is a `stale-guide-ref` error, with a suggestion when one is close. A guide with bad fields is `invalid-data`.
 
-The JSON lists each guide under `guides` (`id`, `file`, `title`, `intro`, `sections`). Each section carries its resolved `capabilities` and `code` and `nodes`: the capabilities it shows, in order. A section's IDs come first, then the capabilities that claim its code. For an `only:` anchor, those are the capabilities that claim the whole file or share a name with it.
+The JSON lists each guide under `guides` (`id`, `file`, `title`, `intro`, `sections`). Each section carries its resolved `capabilities` and `code` and `nodes`: the capabilities it shows, in order. A section's IDs come first, then the capabilities that claim its code. For an `only:` anchor, those are the capabilities that claim the whole file or share a name with it. In the app, the guide picker beside the area breadcrumb lists the guides. Picking one (`guide=` in the URL) shows its sections in order in the rail and dims the rest of the map; pointing at a section lights only its capabilities.
 
 ## File descriptions
 
