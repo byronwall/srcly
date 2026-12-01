@@ -28,7 +28,7 @@ def measure(root: Path) -> dict[str, int]:
     out: dict[str, int] = {}
     for path in discover_files(root).files:
         rel = Path(path).relative_to(root).as_posix()
-        if file_classes.classify(rel)[0] != "code":
+        if file_classes.classify(rel, root)[0] != "code":
             continue
         try:
             size = Path(path).stat().st_size

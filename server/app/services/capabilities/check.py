@@ -41,7 +41,7 @@ from fractions import Fraction
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Set, Tuple
 
-from app.services import file_classes
+from app.services import file_classes, srcly_config
 from app.services.capabilities import anchors, describe, quality, summaries
 from app.services.capabilities.model import (
     AREA_DIR,
@@ -264,7 +264,7 @@ def code_sizes(tree: Dict[str, Any], root: Path) -> Sizes:
         if node.get("type") == "file":
             p = Path(node["path"])
             rel = (p.relative_to(root) if p.is_absolute() else p).as_posix()
-            if file_classes.classify(rel)[0] == "code":
+            if file_classes.classify(rel, root)[0] == "code":
                 m = node.get("metrics") or {}
                 count = m.get("function_count")
                 out[rel] = {
@@ -328,13 +328,13 @@ def _missing_hint(path: str, files: Set[str], renames: Dict[str, str]) -> Option
     return None
 
 
-def _resolve_ref(ref: Ref, head: Tree, idx: _Anchors) -> Dict[str, Any]:
+def _resolve_ref(root: Path, ref: Ref, head: Tree, idx: _Anchors) -> Dict[str, Any]:
     """The resolved form of one reference at head, for the JSON and the rules."""
     out: Dict[str, Any] = {"role": ref.role, "path": ref.path, "exists": ref.path in head.files}
     if ref.scope:
         out["scope"] = ref.scope
     if out["exists"]:
-        out["class"] = file_classes.classify(ref.path)[0]
+        out["class"] = file_classes.classify(ref.path, root)[0]
     if ref.only is not None:
         out["only"] = []
         for name in ref.only:
@@ -454,7 +454,7 @@ def check(
         # A guide with no map still names code; its references are checked all the same.
         if guides:
             empty = CapabilityMap({}, [], [])
-            result["guides"] = _check_guides(guides, empty, head, _anchor_index(root, head, guide_rels, materialize=False), renames, desc, outside, diags)
+            result["guides"] = _check_guides(root, guides, empty, head, _anchor_index(root, head, guide_rels, materialize=False), renames, desc, outside, diags)
         result.update(
             status="no-map",
             ok=not any(d.severity == "error" for d in diags),
@@ -484,7 +484,7 @@ def check(
         head_rels |= {renames.get(r.path, r.path) for _, r in base_tests if r.only is not None}
     head_idx = _anchor_index(root, head, head_rels, materialize=False)
 
-    resolved = {cid: [_resolve_ref(r, head, head_idx) for r in n.refs] for cid, n in cmap.nodes.items()}
+    resolved = {cid: [_resolve_ref(root, r, head, head_idx) for r in n.refs] for cid, n in cmap.nodes.items()}
     nodes_json: Dict[str, Dict[str, Any]] = {}
     for cid, n in cmap.nodes.items():
         refs = resolved[cid]
@@ -631,8 +631,10 @@ def check(
                     )
 
     diags.extend(_unbacked_uses(root, cmap, nodes_json))
-    guides_json = _check_guides(guides, cmap, head, head_idx, renames, desc, outside, diags)
-    loc, by_measure = _size(cmap, nodes_json, claimants, measures)
+    guides_json = _check_guides(root, guides, cmap, head, head_idx, renames, desc, outside, diags)
+    config = srcly_config.load(root)
+    layer_of = {p: config.layer(p) for p in sizes} if config.layers else None
+    loc, by_measure = _size(cmap, nodes_json, claimants, measures, layer_of)
     quality_diags, next_fixes = quality.assess(root, cmap, nodes_json, claimants, sizes)
     diags.extend(quality_diags)
     unclaimed = _unclaimed(measures, claimants, added)
@@ -655,6 +657,9 @@ def check(
         next_fixes=next_fixes,
         descriptions=_described([p for p in sizes if p in claimants], desc),
         guides=guides_json,
+        # The `[layers]` rules from srcly.toml, in file order; None when it has none (the view hides the Layer lens).
+        layers=[{"name": name, "globs": list(globs)} for name, globs in config.layers] or None,
+        config_errors=list(config.errors),
     )
     summaries.annotate(root, result)
     return result
@@ -698,6 +703,7 @@ def _described(paths: List[str], desc: Callable[[str], Optional[str]]) -> Dict[s
 
 
 def _check_guides(
+    root: Path,
     guides: List[Guide],
     cmap: CapabilityMap,
     head: Tree,
@@ -746,8 +752,8 @@ def _check_guides(
                     )
                     continue
                 # Test titles only in a TS/JS test file; elsewhere an `only:` name must be a declaration.
-                is_test = r.path in head.files and file_classes.classify(r.path)[0] in TEST_CLASSES and anchors.supported(r.path) and not r.path.endswith(".py")
-                res = _resolve_ref(Ref("tests" if is_test else "code", r.path, r.only), head, idx)
+                is_test = r.path in head.files and file_classes.classify(r.path, root)[0] in TEST_CLASSES and anchors.supported(r.path) and not r.path.endswith(".py")
+                res = _resolve_ref(root, Ref("tests" if is_test else "code", r.path, r.only), head, idx)
                 res["role"] = "code"
                 res["resolves"] = res["exists"] and all(a["resolved"] for a in res.get("only", []))
                 if res["exists"] and (text := desc(r.path)):
@@ -818,8 +824,18 @@ def _tree_order(cmap: CapabilityMap) -> List[str]:
     return out
 
 
-def _size(cmap: CapabilityMap, nodes_json: Dict[str, Dict[str, Any]], claimants: Dict[str, List[str]], measures: Sizes) -> Tuple[Dict[str, Any], Dict[str, Any]]:
-    """Allocate every measure to the nodes. Returns the LOC totals and each measure's totals."""
+def _size(
+    cmap: CapabilityMap,
+    nodes_json: Dict[str, Dict[str, Any]],
+    claimants: Dict[str, List[str]],
+    measures: Sizes,
+    layer_of: Optional[Dict[str, Optional[str]]] = None,
+) -> Tuple[Dict[str, Any], Dict[str, Any]]:
+    """Allocate every measure to the nodes. Returns the LOC totals and each measure's totals.
+
+    With ``layer_of`` (path → ``[layers]`` name, None when no rule matches), each node's ``loc`` also
+    splits its rolled-up total by layer: ``layers`` + ``unlayered`` = ``total``.
+    """
     by_measure: Dict[str, Any] = {}
     alloc: Dict[str, Dict[str, Tuple[Fraction, Fraction]]] = {}  # measure → node → (direct, total)
     for m in MEASURES:
@@ -850,6 +866,27 @@ def _size(cmap: CapabilityMap, nodes_json: Dict[str, Dict[str, Any]], claimants:
             # Eligible files the scan has no value for; they add 0, so the totals undercount by them.
             "unmeasured_files": sum(v[m] is None for v in measures.values()),
         }
+    # LOC per layer, rolled up the tree the same way as the totals.
+    mixes: Dict[str, Dict[Optional[str], Fraction]] = {}
+    if layer_of is not None:
+        own: Dict[str, Dict[Optional[str], Fraction]] = {cid: {} for cid in cmap.nodes}
+        for p, owners in claimants.items():
+            if p in measures:
+                key = layer_of.get(p)
+                for cid in owners:
+                    own[cid][key] = own[cid].get(key, Fraction(0)) + Fraction(measures[p]["loc"] or 0, len(owners))
+
+        def roll_mix(cid: str) -> Dict[Optional[str], Fraction]:
+            if cid not in mixes:
+                mix = dict(own[cid])
+                for c in cmap.nodes[cid].children:
+                    for k, v in roll_mix(c).items():
+                        mix[k] = mix.get(k, Fraction(0)) + v
+                mixes[cid] = mix
+            return mixes[cid]
+
+        for cid in cmap.nodes:
+            roll_mix(cid)
     for cid, n in cmap.nodes.items():
         files = [p for p in n.code_paths() if p in measures]
         direct, total = alloc["loc"][cid]
@@ -862,6 +899,13 @@ def _size(cmap: CapabilityMap, nodes_json: Dict[str, Dict[str, Any]], claimants:
             "shared_files": sum(len(claimants[p]) > 1 for p in files),
         }
         nodes_json[cid]["measures"] = {m: {"direct": float(alloc[m][cid][0]), "total": float(alloc[m][cid][1])} for m in MEASURES}
+        if layer_of is not None:
+            mix = mixes[cid]
+            nodes_json[cid]["loc"]["layers"] = {k: float(v) for k, v in sorted(mix.items(), key=lambda kv: (-kv[1], str(kv[0]))) if k is not None and v}
+            nodes_json[cid]["loc"]["unlayered"] = float(mix.get(None, Fraction(0)))
+            # Exact shares, as total_exact: floats of thirds need not add up to the float total.
+            nodes_json[cid]["loc"]["layers_exact"] = {k: [v.numerator, v.denominator] for k, v in mix.items() if k is not None and v}
+            nodes_json[cid]["loc"]["unlayered_exact"] = [mix.get(None, Fraction(0)).numerator, mix.get(None, Fraction(0)).denominator]
         tests = [r for r in nodes_json[cid]["refs"] if r["role"] == "tests"]
         ev = nodes_json[cid].pop("_evidence")
         inherited = nodes_json[cid].pop("_inherited")

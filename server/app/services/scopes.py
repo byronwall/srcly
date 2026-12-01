@@ -146,7 +146,7 @@ def explain(
     if node.type == "folder":
         payload = _folder(node, root, scores, limit, classes)
     else:
-        tests = [rel(f.path, root) for f in _walk(tree) if f.type == "file" and classify(rel(f.path, root))[0] == "test"]
+        tests = [rel(f.path, root) for f in _walk(tree) if f.type == "file" and classify(rel(f.path, root), root)[0] == "test"]
         if node.type == "file":
             payload = _file(node, root, scores, limit, classes, tests)
         else:
@@ -161,7 +161,7 @@ def provenance(tree: Node, root: Path) -> dict[str, Any]:
     info = tree._analysis
     act = tree.activity
     checks = tree.findings
-    code = [f for f in _walk(tree) if f.type == "file" and classify(rel(f.path, root))[0] == "code"]
+    code = [f for f in _walk(tree) if f.type == "file" and classify(rel(f.path, root), root)[0] == "code"]
     return {
         "reused": info.reused if info else None,
         "scanned_at": info.scanned_at if info else None,
@@ -335,7 +335,7 @@ def _file(
     node: Node, root: Path, scores: dict[str, dict[str, Any]], limit: int, classes: tuple[str, ...], tests: list[str]
 ) -> dict[str, Any]:
     path = rel(node.path, root)
-    cls, reason = classify(path)
+    cls, reason = classify(path, root)
     # A file outside the ranked classes has no score to show: it is not in the queue.
     item = scores.get(path) if cls in classes else None
     symbols = sorted(_all_symbols(node), key=lambda n: (-(n.metrics.complexity or 0), -(n.metrics.loc or 0), n.start_line))
@@ -398,7 +398,7 @@ def _symbol(node: Node, root: Path, limit: int, tests: list[str]) -> dict[str, A
         "branches": _branches(node, len(inner)),
         "tests": (
             scope_evidence.tests_naming(root, tests, module=file, symbol=name)
-            if _named(name) and classify(file)[0] == "code"
+            if _named(name) and classify(file, root)[0] == "code"
             else None
         ),
     }

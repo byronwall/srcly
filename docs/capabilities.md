@@ -98,7 +98,7 @@ Head is the working tree: tracked files and untracked files that Git does not ig
 
 The last four are map-quality rules: the map is valid, but not yet good. The text output counts them per rule and lists up to 10 **Next fixes**, taking the worst of each rule in turn (borrowed tests, oversized leaves, shared files, long promises; largest LOC first).
 
-"Code" is a file in Srcly's scan whose file class is `code` (`server/app/services/file_classes.py`), the same files the treemap shows.
+"Code" is a file in Srcly's scan whose file class is `code` (`server/app/services/file_classes.py`), the same files the treemap shows; a `[classes]` glob in `srcly.toml` overrides the built-in rules.
 
 ## Claim and suggest
 
@@ -208,6 +208,7 @@ The Capabilities view's **Size by** control picks one, and box areas and the hea
 - `descriptions` for the whole map: claimed code files, and how many have a description.
 - With no map (`no-map`), `loc` has only `eligible` and `eligible_files`, and `measures` and `unclaimed` list all eligible code as unclaimed.
 - `unclaimed` (largest first, with `loc`, `complexity`, `functions` and `files`; `new` marks a file added since base) and `shared` (files with several owners).
+- `layers`: the `[layers]` rules from `srcly.toml` at the Git root (`name`, `globs`, in file order), or null without any. With rules, each node's `loc` adds `layers` (its rolled-up LOC per layer, largest first; a file goes to the first layer with a matching glob) and `unlayered`; the two add up to `total`. `config_errors` lists `srcly.toml` problems, such as a `[classes]` name that is not a class.
 - `next_fixes`: up to 10 map-quality diagnostics in the order the text shows, each with `loc` (the LOC behind it). Each node's `quality` has `issues` (its count of map-quality warnings; a shared file counts once for each owner) and `rules`.
 - Each node's `tests` also carries `unit_lines` and `e2e_lines` (the lines of each resolving test reference: the named suites or cases when `only:` narrows the file, else the whole file; a path under `e2e/` or named `*.spec.*` is e2e) and `lines_per_100_loc` against the node's own allocated LOC. It measures what is linked, not coverage. `inherited_from` lists each ancestor's `scope: subtree` test (`node`, `path`, `resolves`), and `inherited_lines` is their size; neither is in `lines_per_100_loc`.
 

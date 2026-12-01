@@ -101,7 +101,7 @@ export function Reference(props: { doc: (slug: string) => string }) {
     <section class="ref-block" aria-labelledby="ref-config">
       <h3 id="ref-config">Configuration</h3>
       <p>Most projects need none. Two files at the Git root change what Srcly checks. <a href={props.doc('configuration')}>Configuration guide</a></p>
-      <pre><code>{'# srcly.toml: extra entry points for reachability\n[reachability]\nentries = ["app/scripts/**/*.ts"]\n\n# .srcly/rules/*.yml: ast-grep rules reported beside tsc, eslint and ruff'}</code></pre>
+      <pre><code>{'# srcly.toml: extra entry points for reachability\n[reachability]\nentries = ["app/scripts/**/*.ts"]\n\n# srcly.toml: file classes by glob (they win over the built-in rules)\n[classes]\nconfig = ["tools/**"]\n\n# .srcly/rules/*.yml: ast-grep rules reported beside tsc, eslint and ruff'}</code></pre>
       <table class="table env">
         <tbody><For each={env}>{([name, text]) => <tr><td><code>{name}</code></td><td>{text}</td></tr>}</For></tbody>
       </table>

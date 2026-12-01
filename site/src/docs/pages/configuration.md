@@ -30,6 +30,18 @@ Reachability follows the TypeScript and JavaScript import graph from entries. An
 uvx srcly report . --refresh --out .srcly
 ```
 
+## Override file classes
+
+Srcly gives each file a class from its path: `code`, `test`, `docs`, `style`, `fixture`, `generated`, `vendored`, `config` or `data`. Only `code` files are ranked as findings, sized in the capability map and held to the size budget. When the built-in rules miss your layout, for example a `tools/` folder of scripts that are not product code, set the class by glob in `srcly.toml`:
+
+```toml
+[classes]
+config = ["tools/**", "infra/*.ts"]
+fixture = ["demo/**"]
+```
+
+Globs are relative to the Git root. `*` matches inside one folder and `**` matches across folders. A matching glob wins over the built-in rules, and the first match in file order wins. The reason Srcly shows for the file names the glob, for example `srcly.toml [classes] config = "tools/**"`. The override applies in reports, findings, the size budget, the Change lens and the capabilities check.
+
 ## Add ast-grep rules
 
 Put ast-grep YAML rules under `.srcly/rules/` in the project. Srcly discovers `.yml` and `.yaml` files there. Install ast-grep in the project or on `PATH`, or select it with `SRCLY_AST_GREP`. If the binary is unavailable, Srcly reports the check as unavailable rather than reporting zero matches.
@@ -54,6 +66,7 @@ Cache data is stored in your user cache directory, not in the analyzed repositor
 | --- | --- | --- |
 | Data flow says not analyzed | Node version and `SRCLY_NODE`; project type detection and supported language | Install or select Node 18+, then rerun. If the code pattern is unsupported, treat it as an evidence limit. |
 | Checker coverage is N/A | Report's `Analysis:` line and checker reason | Install/configure the project tool or accept the gap; use `--refresh` after setup changes. |
+| A script or demo folder is ranked as code | The file's class and its reason in the report | Add a `[classes]` glob in `srcly.toml`. |
 | Reachability marks an entry file unused | Detected entries and dynamic imports | Add an entry glob in `srcly.toml`, then refresh. Confirm any finding against the runtime. |
 | ast-grep has no results or is unavailable | Rule file location, YAML extension, binary discovery | Put files in `.srcly/rules/` and install or select ast-grep. |
 | Metrics appear as N/A | Node type, language support, analyzer status, or missing history | Read the reason; N/A means unavailable or not applicable, not zero. |
