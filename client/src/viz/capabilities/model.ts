@@ -30,6 +30,8 @@ export type CapNode = {
   /** How it works: steps, data, interaction. The promise stays the contract. */
   how: string | null;
   parent: string | null;
+  /** Authored place among its siblings; the layout follows it only when every sibling has a distinct one. */
+  order?: number | null;
   children: string[];
   state: "built" | "planned";
   tasks: string[];
@@ -161,8 +163,18 @@ export function matches(n: CapNode, query: string): boolean {
 
 export const UNCLAIMED = "__unclaimed";
 
-/** `file`: a tile for one code file of a capability (`id` is the capability). `own` on a group: the zoomed area's own files. */
-export type Box = { id: string; own: boolean; file?: string; x: number; y: number; w: number; h: number; value: number };
+/**
+ * `file`: a tile for one code file of a capability (`id` is the capability). `own` on a group: the zoomed area's own files.
+ * `rank`: 1-based place in an authored order (`order:` on every sibling), absent when the siblings are sorted by size.
+ */
+export type Box = { id: string; own: boolean; file?: string; rank?: number; x: number; y: number; w: number; h: number; value: number };
+
+/** The siblings in their authored order when every one has a distinct `order:`, else null (sort by size). */
+export function authoredOrder(ids: string[], byId: Map<string, CapNode>): string[] | null {
+  const orders = ids.map((id) => byId.get(id)?.order);
+  if (ids.length < 2 || orders.some((o) => typeof o !== "number") || new Set(orders).size !== ids.length) return null;
+  return [...ids].sort((a, b) => byId.get(a)!.order! - byId.get(b)!.order!);
+}
 export type Layout = { groups: Box[]; tiles: (Box & { group: string })[] };
 
 /**
@@ -171,14 +183,20 @@ export type Layout = { groups: Box[]; tiles: (Box & { group: string })[] };
  * more tile ("own files"). A leaf capability's tiles are its code files, so a level down never
  * repeats the label above it, and the zoomed area's own files get a box of file tiles too.
  * File tiles split the capability's allocated LOC in proportion to whole-file LOC, so sizes add up.
- * Zoomed into a leaf, the leaf is the one group.
+ * Zoomed into a leaf, the leaf is the one group. Siblings that all have a distinct `order:` keep that
+ * order, laid out by binary splits; the own-files tile and Unclaimed come after them.
  */
 export function layout(map: CapMap, focus: string | null, width: number, height: number, label = 18): Layout {
   const byId = new Map(map.nodes.map((n) => [n.id, n]));
   const zoomed = focus ? byId.get(focus) : undefined;
   const leafFocus = !!zoomed && !zoomed.children.length;
   const top = zoomed ? (leafFocus ? [zoomed.id] : zoomed.children) : (map.roots ?? []);
-  type Datum = { id: string; own?: boolean; file?: string; value?: number; children?: Datum[] };
+  type Datum = { id: string; own?: boolean; file?: string; value?: number; rank?: number; ordered?: boolean; children?: Datum[] };
+  /** Capability data for `ids`, ranked when the siblings carry an authored order. */
+  const caps = (ids: string[], value: (id: string) => Datum): { kids: Datum[]; ordered: boolean } => {
+    const order = authoredOrder(ids, byId);
+    return { kids: (order ?? ids).map((id, i) => ({ ...value(id), rank: order ? i + 1 : undefined })), ordered: !!order };
+  };
   const files = (n: CapNode): Datum[] => {
     const code = [...new Map(n.refs.filter((r) => r.role !== "tests" && (r.loc ?? 0) > 0).map((r) => [r.path, r.loc!])).entries()];
     const sum = code.reduce((s, [, loc]) => s + loc, 0);
@@ -186,13 +204,13 @@ export function layout(map: CapMap, focus: string | null, width: number, height:
   };
   const group = (id: string): Datum => {
     const n = byId.get(id)!;
-    const kids: Datum[] = n.children.map((c) => ({ id: c, value: byId.get(c)!.loc.total }));
+    const { kids, ordered } = caps(n.children, (c) => ({ id: c, value: byId.get(c)!.loc.total }));
     const own = !kids.length ? files(n) : [];
     if (own.length) kids.push(...own);
     else if (n.loc.direct > 0 || !kids.length) kids.push({ id, own: true, value: n.loc.direct });
-    return { id, children: kids };
+    return { id, children: kids, ordered };
   };
-  const groups: Datum[] = top.map(group);
+  const { kids: groups, ordered } = leafFocus ? { kids: [group(zoomed!.id)], ordered: false } : caps(top, group);
   if (zoomed && !leafFocus) {
     // The zoomed area's own files get a box of file tiles like its children's, not one lump.
     if (zoomed.loc.direct > 0) {
@@ -205,13 +223,15 @@ export function layout(map: CapMap, focus: string | null, width: number, height:
     groups.push({ id: UNCLAIMED, children: folders.length ? folders : [{ id: UNCLAIMED, own: true, value: map.loc.unclaimed }] });
   }
   const root = d3
-    .hierarchy<Datum>({ id: "", children: groups })
+    .hierarchy<Datum>({ id: "", children: groups, ordered })
     .sum((d) => (d.children ? 0 : Math.max(0, d.value ?? 0)))
-    .sort((a, b) => (b.value ?? 0) - (a.value ?? 0));
+    // Authored order first, then whatever has none (own files, Unclaimed) by size.
+    .sort((a, b) => (a.parent?.data.ordered ? (a.data.rank ?? Infinity) - (b.data.rank ?? Infinity) || 0 : 0) || (b.value ?? 0) - (a.value ?? 0));
   d3
     .treemap<Datum>()
     .size([width, height])
-    .tile(d3.treemapSquarify)
+    // An ordered set uses binary splits, which keep input order with fewer slivers than in-order squarify.
+    .tile((node, x0, y0, x1, y1) => (node.data.ordered ? d3.treemapBinary : d3.treemapSquarify)(node, x0, y0, x1, y1))
     .paddingOuter((d) => (d.depth === 1 ? 1 : 0))
     .paddingTop((d) => (d.depth === 1 ? label : 0))
     .paddingInner((d) => (d.depth === 0 ? 2 : 1))(root);
@@ -219,6 +239,7 @@ export function layout(map: CapMap, focus: string | null, width: number, height:
     id: d.data.id,
     own: !!d.data.own,
     file: d.data.file,
+    rank: d.data.rank,
     x: d.x0,
     y: d.y0,
     w: Math.max(0, d.x1 - d.x0),

@@ -40,6 +40,27 @@ describe("layout", () => {
     expect(lay.tiles.reduce((s, t) => s + t.value, 0)).toBeCloseTo(300);
   });
 
+  it("keeps the authored order when every sibling has one, and sorts by size otherwise", () => {
+    const stage = (id: string, loc: number, order?: number) => ({ ...node(id, "flow", [], loc, [[`src/${id}.ts`, loc]]), order });
+    const flow = (orders: (number | undefined)[]): CapMap => ({
+      ...map,
+      roots: ["flow"],
+      nodes: [
+        { ...node("flow", null, ["read", "parse", "write"], 0), loc: { direct: 0, total: 600, files: 3, shared_files: 0 } },
+        stage("read", 100, orders[0]),
+        stage("parse", 300, orders[1]),
+        stage("write", 200, orders[2]),
+      ],
+      loc: { ...map.loc!, unclaimed: 0 },
+    });
+    const ordered = layout(flow([1, 2, 3]), null, 600, 400).tiles;
+    expect(ordered.map((t) => [t.id, t.rank])).toEqual([["read", 1], ["parse", 2], ["write", 3]]);
+    // One missing or a repeated value: by size, with no ranks.
+    for (const orders of [[1, 2, undefined], [1, 1, 2]]) {
+      expect(layout(flow(orders), null, 600, 400).tiles.map((t) => [t.id, t.rank])).toEqual([["parse", undefined], ["write", undefined], ["read", undefined]]);
+    }
+  });
+
   it("zoomed into one capability shows only it, not the unclaimed code", () => {
     const lay = layout(map, "leaf", 400, 300);
     expect(lay.groups.map((g) => g.id)).toEqual(["leaf"]);
