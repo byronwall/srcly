@@ -20,6 +20,9 @@ from typing import Any, Dict, List, Literal, Optional
 import yaml
 
 AREA_DIR = "docs/capabilities"
+GUIDE_DIR = AREA_DIR + "/guides"
+GUIDE_FIELDS = {"title", "intro", "sections"}
+SECTION_FIELDS = {"title", "text", "capabilities", "code"}
 ROLES = ("entry", "implementation", "tests")
 CODE_ROLES = ("entry", "implementation")
 FIELDS = {"title", "promise", "how", "parent", "state", "reason", "tasks", "entry", "implementation", "tests", "docs", "uses"}
@@ -95,6 +98,29 @@ class CapabilityMap:
         return out
 
 
+@dataclass
+class GuideSection:
+    title: str = ""
+    text: str = ""
+    capabilities: List[str] = field(default_factory=list)  # canonical capability IDs
+    code: List[Ref] = field(default_factory=list)  # role "code": a whole file, or `only:` names in it
+
+
+@dataclass
+class Guide:
+    """
+    A walkthrough of one subsystem in its own order (#527). It points into the map (capability IDs)
+    or straight at code (``{path, only}``), and owns no coverage: the check sizes and lints the map
+    alone, and only asks that each guide reference still resolves.
+    """
+
+    id: str
+    file: str
+    title: str = ""
+    intro: str = ""
+    sections: List[GuideSection] = field(default_factory=list)
+
+
 class _StrictLoader(yaml.SafeLoader):
     """SafeLoader that fails on a duplicate key instead of keeping the last one."""
 
@@ -119,6 +145,84 @@ _StrictLoader.add_constructor(yaml.resolver.BaseResolver.DEFAULT_MAPPING_TAG, _c
 def is_area_file(rel: str) -> bool:
     head, _, name = rel.rpartition("/")
     return head == AREA_DIR and name.endswith(".yaml") and not name.startswith(".")
+
+
+def is_guide_file(rel: str) -> bool:
+    head, _, name = rel.rpartition("/")
+    return head == GUIDE_DIR and name.endswith(".yaml") and not name.startswith(".")
+
+
+def load_guides(texts: Dict[str, str]) -> tuple[List[Guide], List[Diagnostic]]:
+    """Parse the guide files ``{repo-relative path: text}``. References are resolved by the check, not here."""
+    diags: List[Diagnostic] = []
+    guides: List[Guide] = []
+
+    def err(message: str, file: str, node: Optional[str] = None, path: Optional[str] = None) -> None:
+        # `node` names a capability; a guide's name can equal one, so a guide diagnostic is known by its file.
+        diags.append(Diagnostic("invalid-data", "error", message, file=file, path=path))
+
+    for file in sorted(texts):
+        gid = file.rpartition("/")[2].removesuffix(".yaml")
+        if not ID_RE.match(gid):
+            err(f"guide file name {gid!r} must be lower-kebab-case", file)
+            continue
+        try:
+            data = yaml.load(texts[file], Loader=_StrictLoader)
+        except (yaml.YAMLError, ValueError, TypeError) as exc:
+            err(f"not valid YAML: {exc}".replace("\n", " "), file)
+            continue
+        if not isinstance(data, dict):
+            err("a guide must be a map with title, intro and sections", file)
+            continue
+        g = Guide(gid, file)
+        for key in data:
+            if key not in GUIDE_FIELDS:
+                err(f"unknown field {key!r}", file)
+        if isinstance(data.get("title"), str) and data["title"].strip():
+            g.title = " ".join(data["title"].split())
+        else:
+            err("title must be non-empty text", file)
+        if "intro" in data:
+            if isinstance(data["intro"], str) and data["intro"].strip():
+                g.intro = data["intro"].strip()
+            else:
+                err("intro must be non-empty text", file)
+        sections = data.get("sections")
+        if not isinstance(sections, list) or not sections:
+            err("sections must be a non-empty list", file)
+            sections = []
+        for i, raw in enumerate(sections):
+            where = f"sections[{i}]"
+            if not isinstance(raw, dict):
+                err(f"{where}: a section must be a map", file)
+                continue
+            sec = GuideSection()
+            for key in raw:
+                if key not in SECTION_FIELDS:
+                    err(f"{where}: unknown field {key!r}", file)
+            for key in ("title", "text"):
+                value = raw.get(key)
+                if isinstance(value, str) and value.strip():
+                    setattr(sec, key, " ".join(value.split()) if key == "title" else value.strip())
+                else:
+                    err(f"{where}: {key} must be non-empty text", file)
+            if "capabilities" in raw:
+                ids = raw["capabilities"]
+                if isinstance(ids, list) and ids and all(isinstance(x, str) and x for x in ids):
+                    sec.capabilities = list(dict.fromkeys(ids))
+                else:
+                    err(f"{where}: capabilities must be a non-empty list of capability IDs", file)
+            if "code" in raw:
+                if _non_empty_list(raw["code"], err, file, gid, f"{where}: code"):
+                    for j, item in enumerate(raw["code"]):
+                        ref = _ref("code", item, f"{where}: code[{j}]", file, gid, err)
+                        if ref is not None:
+                            sec.code.append(ref)
+            if "capabilities" not in raw and "code" not in raw:
+                err(f"{where}: name capabilities, code, or both", file)
+            g.sections.append(sec)
+        guides.append(g)
+    return guides, diags
 
 
 def path_problem(p: Any) -> Optional[str]:
