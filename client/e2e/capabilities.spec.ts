@@ -285,6 +285,7 @@ test("the inspector lists what a capability uses and what uses it, from the impo
   // Zoomed into Notes, the leaves are boxes of file tiles: the partner's box keeps its ring.
   await page.locator('[data-cap-zoom="notes"]').click();
   await expect(page.locator('[data-cap-area="note-export"]')).toHaveClass(/cap-link-in/);
+  await page.goto(`/?${new URLSearchParams({ repo: mapped, view: "capabilities", cap: "note-editor" })}`);
   // A row selects the other end, whose Uses lists the editor.
   await usedBy.locator('[data-cap-link="note-export"]').click();
   await expect(page.locator('[data-cap-detail="note-export"] [data-cap-links="uses"] [data-cap-link="note-editor"]')).toBeVisible();
