@@ -509,6 +509,82 @@ def test_changed_files_reads_the_working_tree_and_names_a_bad_base(repo):
     assert bad == {"status": "unavailable", "lens": "changed", "reason": "no-such-ref is not a commit in this repository"}
 
 
+def test_history_follows_renames_applies_the_mailmap_and_drops_deleted_files(repo):
+    from app.services.capabilities.lenses import history
+
+    def commit(who: str, msg: str) -> None:
+        _git(repo, "add", "-A")
+        subprocess.run(["git", "-C", str(repo), "-c", f"user.name={who}", "-c", f"user.email={who.lower()}@old.example", "commit", "-q", "-m", msg], check=True)
+
+    _write(repo, {"src/a.ts": "".join(f"export const a{i} = {i};\n" for i in range(20)), "src/gone.ts": "x\n"})
+    commit("Ann", "add a")
+    _git(repo, "mv", "src/a.ts", "src/b.ts")
+    _write(repo, {"src/b.ts": (repo / "src/b.ts").read_text() + "export const b = 1;\n"})
+    (repo / "src/gone.ts").unlink()
+    commit("Bob", "move a to b")
+    # An uncommitted move is followed too: the history lands on today's name.
+    (repo / "src/b.ts").rename(repo / "src/c.ts")
+    _write(repo, {".mailmap": "Ann Lee <ann@new.example> <ann@old.example>\n"})
+    r = history(repo, 30)
+    assert r["status"] == "ok" and r["mailmap"]
+    assert "src/a.ts" not in r["files"] and "src/gone.ts" not in r["files"] and "src/b.ts" not in r["files"]
+    assert r["files"]["src/c.ts"] == [21, 0]  # 20 added by Ann, then 1 by Bob through the rename
+    assert r["authors"]["src/c.ts"] == {"Ann Lee <ann@new.example>": 20, "Bob <bob@old.example>": 1}
+
+
+def test_history_credits_a_merged_branch_and_follows_its_rename(repo, tmp_path):
+    from app.services.capabilities.lenses import history
+
+    def commit(who: str, msg: str, *extra: str) -> None:
+        _git(repo, "add", "-A")
+        subprocess.run(["git", "-C", str(repo), "-c", f"user.name={who}", "-c", f"user.email={who.split()[0].lower()}@x", "commit", "-q", "-m", msg, *extra], check=True)
+
+    body = "".join(f"export const a{i} = {i};\n" for i in range(20))
+    _write(repo, {"src/a.ts": body, "src/t\tab.ts": "export const t = 1;\n"})
+    commit("Ann", "add a")
+    _git(repo, "switch", "-q", "-c", "feat")
+    _git(repo, "mv", "src/a.ts", "src/b.ts")
+    _write(repo, {"src/b.ts": body + "export const b = 1;\n"})
+    commit("Bob", "move a to b")
+    _git(repo, "switch", "-q", "main")
+    _write(repo, {"src/a.ts": "export const first = 0;\n" + body})  # main edits the file under its old name
+    commit("Cara\tTab", "edit a")
+    subprocess.run(["git", "-C", str(repo), "-c", "user.name=Dan", "-c", "user.email=dan@x", "merge", "-q", "--no-ff", "-m", "merge feat", "feat"], check=True)
+    r = history(repo, 30)
+    assert set(r["files"]) >= {"src/b.ts", "src/t\tab.ts"} and "src/a.ts" not in r["files"]
+    assert r["files"]["src/b.ts"] == [22, 0]  # Ann's 20, Cara's 1 under the old name, the branch's 1 through the merge
+    # The merge's line goes to the branch author, not to Dan who merged; a tab in a name survives.
+    assert r["authors"]["src/b.ts"] == {"Ann <ann@x>": 20, "Cara\tTab <cara@x>": 1, "Bob <bob@x>": 1}
+    # Merged a second time, the branch's first commit still counts once.
+    _git(repo, "switch", "-q", "feat")
+    _write(repo, {"src/b.ts": (repo / "src/b.ts").read_text() + "export const c = 2;\n"})
+    commit("Bob", "more b")
+    _git(repo, "switch", "-q", "main")
+    subprocess.run(["git", "-C", str(repo), "-c", "user.name=Dan", "-c", "user.email=dan@x", "merge", "-q", "--no-ff", "-m", "merge feat again", "feat"], check=True)
+    assert history(repo, 30)["authors"]["src/b.ts"]["Bob <bob@x>"] == 2
+    # A new untracked file at a deleted path is another file: the deletion is not its history.
+    (repo / "src/t\tab.ts").unlink()
+    commit("Ann", "drop tab")
+    _write(repo, {"src/t\tab.ts": "export const fresh = 1;\n"})
+    assert "src/t\tab.ts" not in history(repo, 30)["files"]
+    # Main renames a file while a branch edits it under the old name: the branch's edit lands on today's name.
+    _write(repo, {"src/old.ts": body})
+    commit("Ann", "add old")
+    _git(repo, "switch", "-q", "-c", "side")
+    _write(repo, {"src/old.ts": body + "export const side = 1;\n"})
+    commit("Eve", "edit old")
+    _git(repo, "switch", "-q", "main")
+    _git(repo, "mv", "src/old.ts", "src/new.ts")
+    commit("Ann", "rename old")
+    subprocess.run(["git", "-C", str(repo), "-c", "user.name=Dan", "-c", "user.email=dan@x", "merge", "-q", "--no-ff", "-m", "merge side", "side"], check=True)
+    r = history(repo, 30)
+    assert r["files"]["src/new.ts"] == [21, 0] and r["authors"]["src/new.ts"] == {"Ann <ann@x>": 20, "Eve <eve@x>": 1}
+    # A shallow clone cannot say what its oldest commit changed.
+    clone = tmp_path / "shallow"
+    subprocess.run(["git", "clone", "-q", "--depth", "1", f"file://{repo}", str(clone)], check=True)
+    assert history(clone, 30)["status"] == "unavailable"
+
+
 def test_the_map_endpoint_reuses_a_result_until_the_tree_changes(repo):
     from app.routers.capabilities import get_capabilities
 
