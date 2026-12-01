@@ -82,7 +82,7 @@ def _main(argv: list[str] | None = None) -> None:
     - Opens the default browser to the app URL.
     """
     argv = list(argv) if argv is not None else sys.argv[1:]
-    if argv and argv[0] in {"scan", "report", "hotspots", "explain", "compare", "changes", "findings", "fix", "check", "refs", "state", "trace", "impact", "capabilities"}:
+    if argv and argv[0] in {"scan", "report", "hotspots", "explain", "compare", "changes", "findings", "fix", "check", "refs", "state", "trace", "impact", "capabilities", "describe"}:
         # stderr, so JSON on stdout stays clean.
         print(startup_info.version_line(), file=sys.stderr, flush=True)
         _run_headless(argv)
@@ -108,6 +108,7 @@ def _main(argv: list[str] | None = None) -> None:
             "  capabilities check  lint docs/capabilities/*.yaml against the code; sizes each capability\n"
             "  capabilities claim  append a folder's unclaimed files to a capability as explicit paths\n"
             "  capabilities suggest  propose an owner for each unclaimed file, as YAML to accept\n"
+            "  describe  a prompt pack of claimed files with no description; --apply stores the answers\n"
             "  trace     where a value comes from and goes (data flow), or --effects\n"
             "  impact    what a change to a function, field or prop affects\n"
             "  scan      write the raw analysis tree as JSON"
@@ -586,6 +587,15 @@ def _run_headless(argv: list[str]) -> None:
     cap_suggest.add_argument("--write", action="store_true", help="Accept every suggestion: append the paths to the area files.")
     cap_suggest.add_argument("--format", choices=("text", "json"), default="text", help="text (YAML to accept, default) or json.")
 
+    describe_parser = subparsers.add_parser(
+        "describe",
+        help="Print a prompt pack of the claimed files that state no description, or store an agent's answers (--apply).",
+    )
+    describe_parser.add_argument("path", nargs="?", help="Repository root. Defaults to the enclosing Git repo root.")
+    describe_parser.add_argument("--capability", default=None, help="Only this capability's and its children's files.")
+    describe_parser.add_argument("--apply", default=None, metavar="ANSWERS_JSON", help="Store the summaries in this JSON file: [{path, hash, summary}].")
+    describe_parser.add_argument("--out", default=None, help="Write the prompt pack to this file instead of stdout.")
+
     _add_trace_parsers(subparsers)
 
     args = parser.parse_args(argv)
@@ -646,6 +656,11 @@ def _dispatch(args) -> None:
         if args.out:
             warn_if_not_ignored(Path(args.out))
         raise SystemExit(capabilities.run(root, None if args.no_base else args.base, args.format, args.out))
+
+    if args.command == "describe":
+        from app.services.capabilities import summaries
+
+        raise SystemExit(summaries.run(_resolve_target_path(args.path), args.capability, args.apply, args.out))
 
     if args.command == "compare":
         _run_compare(args)

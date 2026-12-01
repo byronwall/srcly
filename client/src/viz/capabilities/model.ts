@@ -16,6 +16,8 @@ export type CapRef = {
   loc?: number;
   /** The first sentence of the file's own docstring or leading comment; absent when it states none. */
   description?: string;
+  /** An agent-written summary (`srcly describe`), only where the file states no description. `stale`: the file changed since. */
+  summary?: { text: string; generated: true; stale: boolean };
   /** A TS/JS test file's suites and cases in source order (`title` null: built with `${...}`). */
   outline?: { title: string | null; line: number; suite: boolean; depth: number }[];
 };
@@ -38,7 +40,7 @@ export type CapNode = {
   uses?: Record<string, string>;
   tests: { linked: number; resolved: number; unit_lines: number; e2e_lines: number; lines_per_100_loc: number | null };
   /** The node's own claimed code files, and how many state what they do. */
-  descriptions?: { files: number; described: number };
+  descriptions?: { files: number; described: number; summarized?: number; stale?: number };
 };
 
 export type CapDiagnostic = { rule: string; severity: "error" | "review" | "warning"; message: string; file?: string; node?: string; path?: string; suggestion?: string };

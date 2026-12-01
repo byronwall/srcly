@@ -1243,6 +1243,16 @@ function FileCard(props: { node: CapNode; file: string; el: HTMLElement }) {
       <Show when={ref()?.description}>
         {(d) => <p class="cap-card-promise">{d()}</p>}
       </Show>
+      <Show when={!ref()?.description && ref()?.summary}>
+        {(s) => (
+          <p class="cap-card-promise" data-cap-file-card-summary>
+            <span class="rail-file-gen" classList={{ "rail-file-gen-stale": s().stale }}>
+              {s().stale ? "generated · may be stale" : "generated"}
+            </span>{" "}
+            {s().text}
+          </p>
+        )}
+      </Show>
       <Show when={ref()?.loc !== undefined}>
         <div class="rail-loc">{fmt(ref()!.loc!)} LOC</div>
       </Show>
@@ -1574,7 +1584,8 @@ function refItem(r: CapRef, onOpenAt: (at: string, line?: number) => void): File
     start: r.role === "entry",
     bad: !r.resolves,
     line: only?.[0]?.resolved?.line,
-    description: r.role === "tests" ? undefined : r.description,
+    description: r.role === "tests" ? undefined : (r.description ?? r.summary?.text),
+    generated: r.role === "tests" || r.description || !r.summary ? undefined : r.summary.stale ? "stale" : "current",
     below: only ? <Anchors r={r} onOpenAt={onOpenAt} /> : outline?.length ? <TestOutline rows={outline} onOpen={(line) => onOpenAt(r.path, line)} /> : undefined,
   };
 }
@@ -1746,6 +1757,10 @@ function Detail(props: {
           <Show when={props.node.descriptions?.files}>
             <p class="cap-desc-share" data-cap-desc-share>
               Descriptions: {props.node.descriptions!.described} of {props.node.descriptions!.files} files
+              <Show when={props.node.descriptions!.summarized}>
+                {" "}· {props.node.descriptions!.summarized} generated
+                <Show when={props.node.descriptions!.stale}> ({props.node.descriptions!.stale} may be stale)</Show>
+              </Show>
             </p>
           </Show>
         </RailSection>

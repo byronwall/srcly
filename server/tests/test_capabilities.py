@@ -445,7 +445,7 @@ def test_the_map_endpoint_reuses_a_result_until_the_tree_changes(repo):
     from app.routers.capabilities import get_capabilities
 
     first = get_capabilities(str(repo))
-    assert get_capabilities(str(repo)) is first
+    assert get_capabilities(str(repo)) == first
     # An edit to a tracked file, then a new untracked file: each one is a new tree.
     (repo / "src/Board.tsx").write_text("export function Board() {\n  return 1;\n}\nexport const more = 2;\n")
     second = get_capabilities(str(repo))
@@ -1025,8 +1025,153 @@ def test_check_carries_descriptions_and_their_share(repo, capsys):
     by_path = {ref["path"]: ref for ref in board["refs"]}
     assert by_path["src/group.ts"]["description"] == "Groups rows for the board."
     assert "description" not in by_path["src/Board.tsx"]  # none stated: nothing, never a placeholder
-    assert board["descriptions"] == {"files": 2, "described": 1}
-    assert r["descriptions"] == {"files": 2, "described": 1}
+    assert board["descriptions"] == {"files": 2, "described": 1, "summarized": 0, "stale": 0}
+    assert r["descriptions"]["described"] == 1
     with pytest.raises(SystemExit):
         main(["capabilities", "check", str(repo), "--no-base"])
     assert "described 1/2" in capsys.readouterr().out
+
+
+def test_describe_packs_files_without_a_description_and_marks_edited_summaries_stale(repo, tmp_path, capsys, monkeypatch):
+    monkeypatch.setenv("SRCLY_CACHE_DIR", str(tmp_path / "cache"))
+    (repo / "src/group.ts").write_text("/** Groups rows for the board. */\n" + GROUP_TS)
+    with pytest.raises(SystemExit) as done:
+        main(["describe", str(repo), "--capability", "board"])
+    pack = capsys.readouterr().out
+    assert done.value.code == 0
+    assert "## src/Board.tsx" in pack and "## src/group.ts" not in pack  # a file's own description needs no summary
+    assert f"`srcly describe {repo.resolve()} --apply <answers.json>`" in pack  # this repo, not the current folder
+    board_hash = pack.split("## src/Board.tsx", 1)[1].split("`")[1]
+
+    answers = tmp_path / "answers.json"
+    answers.write_text(json.dumps([{"path": "src/Board.tsx", "hash": board_hash, "summary": "  The board\nview. "}]))
+    with pytest.raises(SystemExit) as done:
+        main(["describe", str(repo), "--apply", str(answers)])
+    assert done.value.code == 0
+    assert not (repo / ".srcly").exists() and not any("summar" in p for p in os.listdir(repo))  # nothing in the repo
+
+    def board_ref():
+        node = next(n for n in check(repo, None)["nodes"] if n["id"] == "board")
+        return next(r for r in node["refs"] if r["path"] == "src/Board.tsx"), node["descriptions"]
+
+    ref, share = board_ref()
+    assert ref["summary"] == {"text": "The board view.", "generated": True, "stale": False}
+    assert share == {"files": 2, "described": 1, "summarized": 1, "stale": 0}
+    with pytest.raises(SystemExit):
+        main(["describe", str(repo), "--capability", "board"])
+    assert "## src/Board.tsx" not in capsys.readouterr().out  # a current summary is not asked for again
+
+    (repo / "src/Board.tsx").write_text("export function Board() {\n  return 2;\n}\n")
+    ref, share = board_ref()
+    assert ref["summary"]["stale"] is True and share["stale"] == 1
+    with pytest.raises(SystemExit):
+        main(["describe", str(repo), "--capability", "board"])
+    assert "## src/Board.tsx" in capsys.readouterr().out  # a stale one is asked for again
+
+    # A file that states its own description wins over a stored summary.
+    (repo / "src/Board.tsx").write_text("// The board.\nexport function Board() {}\n")
+    ref, _ = board_ref()
+    assert ref["description"] == "The board." and "summary" not in ref
+
+
+def test_describe_apply_names_bad_answers(repo, tmp_path, capsys, monkeypatch):
+    monkeypatch.setenv("SRCLY_CACHE_DIR", str(tmp_path / "cache"))
+    answers = tmp_path / "answers.json"
+    (tmp_path / "secret.ts").write_text("// private\n")
+    (repo / "src/link.ts").symlink_to(tmp_path / "secret.ts")
+    answers.write_text(
+        json.dumps(
+            [
+                {"path": "../outside.ts", "summary": "x", "hash": "0" * 64},
+                {"path": "src/link.ts", "summary": "x", "hash": "0" * 64},  # resolves outside the repo
+                {"path": "src/Board.tsx", "summary": "", "hash": "0" * 64},
+                {"path": "src/group.ts", "summary": "No hash: it could vouch for text the agent never read."},
+                {"path": str(repo / "src/legacy.ts"), "summary": "Absolute.", "hash": "0" * 64},
+                {"path": "src/./legacy.ts", "summary": "Redundant.", "hash": "0" * 64},
+                {"path": "src/LEGACY.ts", "summary": "Wrong case.", "hash": "0" * 64},
+                {"path": "src/legacy.ts", "summary": "Old values.", "hash": "0" * 64},
+            ]
+        )
+    )
+    with pytest.raises(SystemExit) as done:
+        main(["describe", str(repo), "--apply", str(answers)])
+    out = capsys.readouterr().out
+    assert done.value.code == 1
+    assert "Stored 1 summaries" in out and "1 already stale" in out
+    assert "../outside.ts: not a file" in out and "src/link.ts: not a file" in out
+    assert "src/Board.tsx: the summary is empty" in out and "src/group.ts: copy the file's hash" in out
+
+
+def test_a_pack_never_carries_text_from_outside_the_repo(repo, tmp_path, capsys, monkeypatch):
+    monkeypatch.setenv("SRCLY_CACHE_DIR", str(tmp_path / "cache"))
+    (tmp_path / "secret.ts").write_text("export const token = 'PRIVATE';\n")
+    (repo / "src/Board.tsx").unlink()
+    (repo / "src/Board.tsx").symlink_to(tmp_path / "secret.ts")
+    with pytest.raises(SystemExit):
+        main(["describe", str(repo)])
+    assert "PRIVATE" not in capsys.readouterr().out
+
+
+def test_the_hash_is_of_the_bytes(repo, tmp_path, capsys, monkeypatch):
+    monkeypatch.setenv("SRCLY_CACHE_DIR", str(tmp_path / "cache"))
+    board = repo / "src/Board.tsx"
+    board.write_bytes(b"export const s = 'caf\xe9';\n")  # Latin-1: not UTF-8
+    with pytest.raises(SystemExit):
+        main(["describe", str(repo), "--capability", "board"])
+    digest = capsys.readouterr().out.split("## src/Board.tsx", 1)[1].split("`")[1]
+    answers = tmp_path / "a.json"
+    answers.write_text(json.dumps([{"path": "src/Board.tsx", "hash": digest, "summary": "A string."}]))
+    with pytest.raises(SystemExit):
+        main(["describe", str(repo), "--apply", str(answers)])
+    stale = lambda: next(r for n in check(repo, None)["nodes"] if n["id"] == "board" for r in n["refs"] if r["path"] == "src/Board.tsx")["summary"]["stale"]
+    assert stale() is False
+    board.write_bytes(b"export const s = 'caf\xe8';\n")  # decodes to the same replacement text
+    assert stale() is True
+
+
+def test_the_map_endpoint_reads_summary_freshness_on_every_request(repo, tmp_path, monkeypatch):
+    from app.routers.capabilities import get_capabilities
+    from app.services.capabilities import summaries
+
+    monkeypatch.setenv("SRCLY_CACHE_DIR", str(tmp_path / "cache"))
+    board = lambda r: next(x for n in r["nodes"] if n["id"] == "board" for x in n["refs"] if x["path"] == "src/Board.tsx")
+    assert "summary" not in board(get_capabilities(str(repo)))
+    digest = summaries.content_hash((repo / "src/Board.tsx").read_bytes())
+    summaries.apply(repo, [{"path": "src/Board.tsx", "hash": digest, "summary": "The board."}])
+    assert board(get_capabilities(str(repo)))["summary"]["stale"] is False  # an apply shows without a tree change
+    # An edit Git does not report (here: assume-unchanged; in use, a line-ending change) still makes it stale.
+    _git(repo, "update-index", "--assume-unchanged", "src/Board.tsx")
+    (repo / "src/Board.tsx").write_bytes((repo / "src/Board.tsx").read_bytes().replace(b"\n", b"\r\n"))
+    r = get_capabilities(str(repo))
+    assert board(r)["summary"]["stale"] is True
+    assert next(n for n in r["nodes"] if n["id"] == "board")["descriptions"]["stale"] == 1
+
+
+def test_two_applies_at_once_keep_both_answers(repo, tmp_path, monkeypatch):
+    import threading
+
+    from app.services.capabilities import summaries
+
+    monkeypatch.setenv("SRCLY_CACHE_DIR", str(tmp_path / "cache"))
+    real_load = summaries.load
+    both_loaded = threading.Barrier(2, timeout=2)
+
+    def slow_load(root):
+        out = real_load(root)
+        try:
+            both_loaded.wait()  # without the lock, both writers read the empty store before either saves
+        except threading.BrokenBarrierError:
+            pass
+        return out
+
+    monkeypatch.setattr(summaries, "load", slow_load)
+    runs = [
+        threading.Thread(target=summaries.apply, args=(repo, [{"path": p, "hash": "0" * 64, "summary": p}]))
+        for p in ("src/Board.tsx", "src/legacy.ts")
+    ]
+    for t in runs:
+        t.start()
+    for t in runs:
+        t.join()
+    monkeypatch.setattr(summaries, "load", real_load)
+    assert set(summaries.load(repo)) == {"src/Board.tsx", "src/legacy.ts"}

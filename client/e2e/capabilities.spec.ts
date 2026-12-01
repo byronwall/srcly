@@ -3,6 +3,7 @@
 // files, and a repo with no map keeps normal Srcly (no Capabilities switch).
 import { expect, test } from "@playwright/test";
 import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -349,4 +350,30 @@ test("Changes with follows the selection and ranks what changed in the same comm
   await expect(page.locator('[data-capability="task-tick"]')).not.toHaveAttribute("data-lens-level", /.+/);
   await expect(page.locator('[data-cap-lens-option="together"] [data-cap-lens-count]')).toHaveText("1 partner");
   await expect(page.locator('[data-cap-detail="note-editor"] [data-cap-ranked]')).toContainText("Export a note");
+});
+
+test("an agent's summary shows as generated, and as may be stale once the file changes", async ({ page }) => {
+  const repo = makeRepo(true);
+  const editor = path.join(repo, "src/editor.ts");
+  const hash = createHash("sha256").update(fs.readFileSync(editor)).digest("hex");
+  const answers = path.join(repo, "..", "answers.json");
+  fs.writeFileSync(answers, JSON.stringify([{ path: "src/editor.ts", hash, summary: "Holds the editor's numbered values." }]));
+  // The same CLI an agent runs, into the cache the e2e server reads.
+  execFileSync("uv", ["run", "--directory", path.resolve(here, "../../server"), "srcly", "describe", repo, "--apply", answers], {
+    env: { ...process.env, SRCLY_CACHE_DIR: process.env.SRCLY_E2E_CACHE_DIR },
+    stdio: "ignore",
+  });
+
+  await page.goto(`/?${new URLSearchParams({ repo, cap: "note-editor" })}`);
+  const detail = page.locator('[data-cap-detail="note-editor"]');
+  await expect(detail.locator('[data-file-desc="src/editor.ts"]')).toContainText("Holds the editor's numbered values.", { timeout: 60_000 });
+  await expect(detail.locator('[data-file-desc="src/editor.ts"] [data-file-gen]')).toHaveAttribute("data-file-gen", "current");
+  await expect(detail.locator("[data-cap-desc-share]")).toHaveText("Descriptions: 0 of 1 files · 1 generated");
+
+  fs.appendFileSync(editor, "export const added = 1;\n");
+  await page.reload();
+  await expect(detail.locator('[data-file-desc="src/editor.ts"] [data-file-gen]')).toHaveAttribute("data-file-gen", "stale", { timeout: 60_000 });
+  await expect(detail.locator('[data-file-desc="src/editor.ts"]')).toContainText("generated · may be stale");
+  await expect(detail.locator("[data-cap-desc-share]")).toHaveText("Descriptions: 0 of 1 files · 1 generated (1 may be stale)");
+  await detail.screenshot({ path: path.join(SHOTS, "capabilities-summary-stale.png") });
 });

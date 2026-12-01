@@ -6,13 +6,14 @@ result as ``srcly capabilities check --no-base --format json``.
 
 from __future__ import annotations
 
+import copy
 from pathlib import Path
 import subprocess
 from typing import Any, Dict, Optional, Tuple
 
 from fastapi import APIRouter, HTTPException
 
-from app.services.capabilities import anchors, lenses
+from app.services.capabilities import anchors, lenses, summaries
 from app.services.capabilities.check import _head_links, check
 
 router = APIRouter(prefix="/api/capabilities", tags=["capabilities"])
@@ -26,7 +27,11 @@ def get_capabilities(path: str) -> Dict[str, Any]:
         raise HTTPException(status_code=404, detail="Path not found")
     key = _tree_key(root)
     if key is not None and _cache.get(str(root), (None,))[0] == key:
-        return _cache[str(root)][1]
+        # The map is reused; summary freshness is not: it depends on bytes and a store Git does not see.
+        # Each response gets its own copy, so a slower request never rewrites a newer one's answer.
+        out = copy.deepcopy(_cache[str(root)][1])
+        summaries.annotate(root, out)
+        return out
     try:
         # A snapshot reads one tree, so the rules that compare with a base do not apply.
         result = check(root, None)
