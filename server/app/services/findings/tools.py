@@ -14,7 +14,15 @@ from app.services.findings.model import Finding, Source, ToolRun
 
 
 class ToolFailed(Exception):
-    """The tool ran but gave no usable result (crash, config error, bad output)."""
+    """The tool ran but gave no usable result (crash, config error, bad output).
+
+    ``findings`` holds what it found before it failed (from the files it could
+    read); the run is still N/A, so no file reads as clean.
+    """
+
+    def __init__(self, message: str = "", findings: Sequence[Finding] = ()) -> None:
+        super().__init__(message)
+        self.findings = list(findings)
 
 
 class ToolTimeout(ToolFailed):
@@ -104,7 +112,7 @@ def run(tool: Tool) -> tuple[ToolRun, list[Finding]]:
         findings = []
     except ToolFailed as exc:
         result.status, result.reason = "na", f"{tool.label} failed: {exc}"
-        findings = []
+        findings = exc.findings
     except Exception as exc:  # noqa: BLE001 - a broken tool must not break the scan
         result.status, result.reason = "na", f"{tool.label} crashed: {type(exc).__name__}: {exc}"
         findings = []

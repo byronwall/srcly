@@ -34,7 +34,7 @@ from typing import Optional
 from app.config import MAX_ANALYZED_FILE_BYTES
 from app.services.deps.common import is_test_path
 from app.services.findings.model import Finding
-from app.services.findings.tools import Tool, ToolTimeout, timeout_for
+from app.services.findings.tools import Tool, ToolFailed, ToolTimeout, timeout_for
 
 EXTENSIONS = (".ts", ".tsx", ".mts", ".cts")
 MIN_SHARED = 3
@@ -194,6 +194,7 @@ def check_files(root: Path, files: list[str], tool_id: str, deadline: float) -> 
     types: list[ObjectType] = []
     checked: list[str] = []
     abs_of: dict[str, str] = {}
+    unread: list[str] = []
     for path in files:
         if time.monotonic() > deadline:
             raise ToolTimeout("while reading files")
@@ -208,7 +209,9 @@ def check_files(root: Path, files: list[str], tool_id: str, deadline: float) -> 
             if full.stat().st_size > MAX_ANALYZED_FILE_BYTES:
                 continue
             source = full.read_bytes()
-        except OSError:
+        except OSError as exc:
+            # Not an exclusion: a copy in this file would go unreported.
+            unread.append(f"{rel} ({exc.strerror or type(exc).__name__})")
             continue
         checked.append(str(full))
         abs_of[rel] = str(full)
@@ -231,6 +234,9 @@ def check_files(root: Path, files: list[str], tool_id: str, deadline: float) -> 
                 tool_id,
             )
         )
+    if unread:
+        more = f" and {len(unread) - 3} more" if len(unread) > 3 else ""
+        raise ToolFailed(f"could not read {', '.join(unread[:3])}{more}", findings)
     return findings, checked
 
 

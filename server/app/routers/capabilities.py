@@ -13,7 +13,7 @@ from typing import Any, Dict, Optional, Tuple
 from fastapi import APIRouter, HTTPException
 
 from app.services.capabilities import anchors, lenses
-from app.services.capabilities.check import check
+from app.services.capabilities.check import _head_links, check
 
 router = APIRouter(prefix="/api/capabilities", tags=["capabilities"])
 
@@ -44,17 +44,27 @@ _cache: Dict[str, Tuple[Tuple[str, ...], Dict[str, Any]]] = {}
 
 
 def _tree_key(root: Path) -> Optional[Tuple[str, ...]]:
-    """HEAD, plus every changed or untracked path with its size and mtime, so any edit misses the cache."""
+    """
+    HEAD, plus every changed or untracked path with its size and mtime, so any edit misses the cache.
+    Each checked-out submodule adds its own key, whatever the parent's status shows (a status
+    `ignore` setting, a submodule checked out or removed), so an edit inside one misses too.
+    """
     try:
         head = subprocess.run(["git", "-C", str(root), "rev-parse", "HEAD"], capture_output=True, text=True, timeout=10).stdout.strip()
         status = subprocess.run(
-            ["git", "-C", str(root), "status", "--porcelain", "-z", "--untracked-files=all"], capture_output=True, text=True, timeout=30
+            ["git", "-C", str(root), "status", "--porcelain", "-z", "--untracked-files=all", "--ignore-submodules=all"],
+            capture_output=True,
+            text=True,
+            timeout=30,
         ).stdout
+        links = _head_links(root)
     except (OSError, subprocess.SubprocessError):
         return None
     if not head:
         return None
     parts = [head]
+    for sub in sorted(links):
+        parts.extend(f"{sub}/{part}" for part in _tree_key(root / sub) or ("?",))
     for entry in filter(None, status.split("\0")):
         path = entry[3:]
         try:

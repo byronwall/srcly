@@ -76,14 +76,49 @@ function named(type) {
   return declared(type.aliasSymbol ?? type.getSymbol());
 }
 
-// The cast's target as written: `as Other` names `Other` even when
-// `type Other = Doc` folds to `Doc` in the checker. Imports resolve to what they bind.
+// A type as written: `as Other` names `Other` even when `type Other = Doc`
+// folds to `Doc` in the checker, and so does `as import("./view").Other`.
+// Imports resolve to what they bind.
 function written(typeNode) {
   while (ts.isParenthesizedTypeNode(typeNode)) typeNode = typeNode.type;
-  if (!ts.isTypeReferenceNode(typeNode)) return null;
-  let sym = checker.getSymbolAtLocation(typeNode.typeName);
+  let name;
+  if (ts.isTypeReferenceNode(typeNode)) name = typeNode.typeName;
+  else if (ts.isImportTypeNode(typeNode) && !typeNode.isTypeOf && typeNode.qualifier) name = typeNode.qualifier;
+  else return null;
+  if (ts.isQualifiedName(name)) name = name.right;
+  let sym = checker.getSymbolAtLocation(name);
   if (sym && sym.flags & ts.SymbolFlags.Alias) sym = checker.getAliasedSymbol(sym);
   return declared(sym);
+}
+
+// The operand's type as its producer wrote it: the annotation of the variable,
+// parameter or property it reads, or the return type of the function it calls.
+// `type Id = number` folds to a nameless `number`; the annotation still says `Id`.
+// A receiver that names one value: `a`, `this`, `a.b`. `(flag ? a : b).id` may collapse two receivers into one.
+const plain = (e) =>
+  ts.isIdentifier(e) || e.kind === ts.SyntaxKind.ThisKeyword || (ts.isPropertyAccessExpression(e) && plain(e.expression));
+
+function produced(expr) {
+  while (ts.isParenthesizedExpression(expr) || ts.isNonNullExpression(expr)) expr = expr.expression;
+  let decl;
+  if (ts.isCallExpression(expr) || ts.isNewExpression(expr)) {
+    // Only a callee that names one function: `(flag ? f : g)()` has two producers.
+    decl = checker.getResolvedSignature(expr)?.declaration;
+    if (ts.isPropertyAccessExpression(expr.expression) && !plain(expr.expression.expression)) return null;
+    const callee = ts.isPropertyAccessExpression(expr.expression) ? expr.expression.name : expr.expression;
+    let sym = ts.isIdentifier(callee) ? checker.getSymbolAtLocation(callee) : undefined;
+    if (sym && sym.flags & ts.SymbolFlags.Alias) sym = checker.getAliasedSymbol(sym);
+    if (!decl || !sym?.declarations?.includes(decl)) return null;
+  } else {
+    const at = ts.isPropertyAccessExpression(expr) && plain(expr.expression) ? expr.name : ts.isIdentifier(expr) ? expr : null;
+    let sym = at && checker.getSymbolAtLocation(at);
+    if (sym && sym.flags & ts.SymbolFlags.Alias) sym = checker.getAliasedSymbol(sym);
+    decl = sym?.valueDeclaration;
+  }
+  if (!decl?.type) return null;
+  // An optional read (`row?.id`, `id?: Id`) or a narrowing gives the operand another type than the annotation's.
+  if (checker.getTypeFromTypeNode(decl.type) !== checker.getTypeAtLocation(expr)) return null;
+  return written(decl.type);
 }
 
 function declared(sym) {
@@ -132,7 +167,9 @@ function check(sf, node) {
     const args = ts.isTypeReferenceNode(tgtNode) ? tgtNode.typeArguments : undefined;
     tgtNode = isPromise && args?.length === 1 ? args[0] : null;
   }
-  const a = named(src), b = (tgtNode && written(tgtNode)) ?? named(tgt);
+  // Only a bare operand (no promise unwrapped) has a producer annotation that is the operand's type.
+  const a = named(src) ?? (src === checker.getTypeAtLocation(node.expression) ? produced(node.expression) : null);
+  const b = (tgtNode && written(tgtNode)) ?? named(tgt);
   if (!a || !b || a.name !== b.name || a.sym === b.sym) return;
   // One declaration reached as a merged and an unmerged symbol (a global augmentation) is not a copy.
   if (a.sym.declarations.some((d) => b.sym.declarations.includes(d))) return;

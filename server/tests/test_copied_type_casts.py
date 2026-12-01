@@ -98,6 +98,55 @@ def test_a_cast_onto_a_same_name_copy_is_reported_and_other_casts_are_not(tmp_pa
     assert one == {}
 
 
+def test_written_names_decide_an_import_type_target_and_a_folded_primitive_operand(tmp_path: Path):
+    root = project(tmp_path)
+    write(
+        root,
+        "src/api.ts",
+        "export type Doc = { id: string; title: string };\n"
+        "export declare const doc: Doc;\n"
+        "export type Id = number;\n"
+        "export declare const id: Id;\n"
+        "export declare function nextId(): Id;\n"
+        "export interface Row { id: Id }\n"
+        "export declare const row: Row;\n"
+        "export declare function findRow(): Row | undefined;\n"
+        "export type Num = number;\n"
+        "export declare function count(): Num;\n"
+        "export declare const flag: boolean;\n"
+        "export declare const ra: { get(): Id; id: Id };\n"
+        "export declare const rb: { get(): Num; id: Num };\n",
+    )
+    # A second `Doc`, which `Other` names under another name.
+    write(root, "src/local.ts", "export type Doc = { id: string; title: string; local: true };\n")
+    write(
+        root,
+        "src/view.ts",
+        'import * as Local from "./local";\n'
+        'import { doc, id, nextId, row, findRow, count, flag, ra, rb } from "./api";\n'
+        "export type Other = Local.Doc;\n"
+        "type Id = number;\n"
+        # False: an alias with another name, written plainly or through an inline import.
+        "export const a = doc as Other;\n"
+        'export const b = doc as import("./view").Other;\n'
+        # True: the operand's producer wrote the exported `Id`; the cast names a local copy.
+        "export const c = id as Id;\n"
+        "export const d = nextId() as Id;\n"
+        "export const e = row.id as Id;\n"
+        # False: a literal has no producer that names a type; an optional read is `Id | undefined`, not `Id`.
+        "export const f = 1 as Id;\n"
+        "export const g = findRow()?.id as Id;\n"
+        # False: two producers, only one of which names `Id`.
+        "export const h = (flag ? nextId : count)() as Id;\n"
+        "export const i = (flag ? ra : rb).get() as Id;\n"
+        "export const j = (flag ? ra : rb).id as Id;\n",
+    )
+    result, got = findings_of(root)
+    assert result.status == "ok", result.reason
+    assert list(got) == [("src/view.ts", 7), ("src/view.ts", 8), ("src/view.ts", 9)]
+    assert "`Id` from src/api.ts:3 to a different `Id`, declared in src/view.ts:4" in got[("src/view.ts", 7)]
+
+
 def test_two_configs_that_check_one_cast_report_it_once(tmp_path: Path):
     root = project(tmp_path, '{ "include": ["pkg"] }\n')
     write(root, "pkg/tsconfig.json", "{}\n")
