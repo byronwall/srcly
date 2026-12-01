@@ -99,3 +99,15 @@ def get_changed(path: str, base: str = "pr", head: Optional[str] = None) -> Dict
     if not root.is_dir():
         raise HTTPException(status_code=404, detail="Path not found")
     return lenses.changed_files(root, base, head)
+
+
+@router.get("/edges")
+def get_edges(path: str) -> Dict[str, Any]:
+    """Capability edges derived from the import graph (`from` imports `to`), for Uses / Used by and Blast radius.
+
+    The graph takes seconds on a big repo the first time; it is cached by file signature after that.
+    """
+    result = get_capabilities(path)
+    if result.get("status") != "checked":
+        return {"status": "unavailable", "lens": "edges", "reason": result.get("reason") or "the repo has no capabilities map"}
+    return lenses.capability_edges(Path(path).resolve(), result["nodes"])

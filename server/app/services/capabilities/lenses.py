@@ -1,4 +1,9 @@
 """
+Inputs for the Capabilities view's server-side lenses, each from the map ``check()`` already made.
+
+Changed since: the lines changed per file between a base and a head (the working tree by default).
+Edges: the file import graph collapsed to capabilities, which Blast radius and the inspector read.
+
 Git input for the Capabilities view's "Changed since" lens: the lines changed per file between a
 base and a head (the working tree by default). The view turns it into a share of each capability's
 allocated code, from the map it already has, so a lens never runs the map check again.
@@ -8,7 +13,7 @@ from __future__ import annotations
 
 import subprocess
 from pathlib import Path
-from typing import Any, Dict, Optional, Tuple
+from typing import Any, Dict, List, Optional, Set, Tuple
 
 from app.services.compare.git_refs import GitError, default_branch, run_git
 
@@ -58,3 +63,43 @@ def changed_files(root: Path, base: str = "pr", head: Optional[str] = None) -> D
         "head": head,
         "files": files,
     }
+
+
+def capability_edges(root: Path, nodes: List[Dict[str, Any]]) -> Dict[str, Any]:
+    """Capability → capability edges from imports between their claimed code files.
+
+    ``{status: ok, edges: [{from, to, imports, files}], na: {id: reason}}``: ``from`` imports ``to``;
+    ``imports`` counts distinct importing-file → imported-file pairs, and ``files`` keeps the first
+    few as evidence. File level: an ``only:`` narrowing is not applied, so a shared file links every
+    claimant. A capability none of whose code files the graph reads is in ``na``, never an edge count of 0.
+    """
+    from app.services.deps.graph import build_dependency_graph
+
+    try:
+        graph = build_dependency_graph(root)
+    except Exception as exc:  # the graph reads every source file; any failure makes the lens unavailable, not empty
+        return {"status": "unavailable", "lens": "edges", "reason": f"the import graph could not be built: {exc}"}
+    read = {n.id for n in graph.nodes if n.kind == "file"}
+    claims: Dict[str, List[str]] = {}
+    na: Dict[str, str] = {}
+    for node in nodes:
+        code = [r["path"] for r in node["refs"] if r["role"] != "tests" and r.get("exists")]
+        for p in dict.fromkeys(code):
+            claims.setdefault(p, []).append(node["id"])
+        if code and not any(p in read for p in code):
+            exts = sorted({Path(p).suffix or Path(p).name for p in code})
+            na[node["id"]] = f"no import graph for {', '.join(exts)}"
+    pairs: Dict[Tuple[str, str], Set[Tuple[str, str]]] = {}
+    for e in graph.edges:
+        src, tgt = e.source.split("#", 1)[0], e.target.split("#", 1)[0]
+        if src == tgt or src not in claims or tgt not in claims:
+            continue
+        for a in claims[src]:
+            for b in claims[tgt]:
+                if a != b:
+                    pairs.setdefault((a, b), set()).add((src, tgt))
+    edges = [
+        {"from": a, "to": b, "imports": len(files), "files": [list(f) for f in sorted(files)[:5]]}
+        for (a, b), files in sorted(pairs.items(), key=lambda kv: (-len(kv[1]), kv[0]))
+    ]
+    return {"status": "ok", "lens": "edges", "edges": edges, "na": na}

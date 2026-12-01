@@ -48,9 +48,10 @@ function makeRepo(withMap: boolean): string {
   const files: Record<string, string> = {
     "src/editor.ts": Array.from({ length: 40 }, (_, i) => `export const e${i} = ${i};`).join("\n") + "\n",
     "src/editor.test.ts": `import { e1 } from "./editor";\ntest("saves", () => expect(e1).toBe(1));\n`,
-    "src/export.ts": Array.from({ length: 200 }, (_, i) => `export const x${i} = ${i};`).join("\n") + "\n",
+    // Export and tasks import the editor: two edges into Edit a note.
+    "src/export.ts": `import { e1 } from "./editor";\n` + Array.from({ length: 200 }, (_, i) => `export const x${i} = ${i};`).join("\n") + "\n",
     "src/legacy.ts": "export const old = 1;\n",
-    "src/tasks.ts": Array.from({ length: 30 }, (_, i) => `export const t${i} = ${i};`).join("\n") + "\n",
+    "src/tasks.ts": `import { e2 } from "./editor";\n` + Array.from({ length: 30 }, (_, i) => `export const t${i} = ${i};`).join("\n") + "\n",
     "src/tasks.test.ts": `import { t1 } from "./tasks";\ndescribe("ticking", () => {\n  test("marks done", () => expect(t1).toBe(1));\n});\n`,
   };
   if (withMap) {
@@ -260,4 +261,19 @@ test("narrow views open the overview on demand, and a failed map request says so
   await page.goto(`/?${new URLSearchParams({ repo: mapped })}`);
   await expect(page.locator('[data-view-option="treemap"]')).toHaveAttribute("aria-checked", "true", { timeout: 60_000 });
   await expect(page.locator('[data-view-option="capabilities"]')).toHaveCount(0);
+});
+
+test("the inspector lists what a capability uses and what uses it, from the imports", async ({ page }) => {
+  const mapped = makeRepo(true);
+  await page.goto(`/?${new URLSearchParams({ repo: mapped, view: "capabilities", cap: "note-editor" })}`);
+  await expect(page.locator('[data-view="capabilities"]')).toHaveAttribute("data-cap-status", "checked", { timeout: 60_000 });
+  const usedBy = page.locator('[data-cap-detail="note-editor"] [data-cap-links="usedBy"]');
+  await expect(usedBy).toBeVisible({ timeout: 60_000 });
+  await expect(usedBy.locator("[data-cap-link]")).toHaveCount(2);
+  await expect(usedBy.locator('[data-cap-link="task-tick"]')).toContainText("1 import");
+  // The selection's edges are drawn on the map, one per box.
+  await expect(page.locator("[data-cap-edges]")).toHaveAttribute("data-cap-edges", "2");
+  // A row selects the other end, whose Uses lists the editor.
+  await usedBy.locator('[data-cap-link="note-export"]').click();
+  await expect(page.locator('[data-cap-detail="note-export"] [data-cap-links="uses"] [data-cap-link="note-editor"]')).toBeVisible();
 });

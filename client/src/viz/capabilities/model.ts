@@ -32,6 +32,8 @@ export type CapNode = {
   docs: string[];
   refs: CapRef[];
   loc: { direct: number; total: number; files: number; shared_files: number };
+  /** Authored labels for derived edges: other capability ID → a sentence of data flow. */
+  uses?: Record<string, string>;
   tests: { linked: number; resolved: number; unit_lines: number; e2e_lines: number; lines_per_100_loc: number | null };
 };
 
@@ -298,4 +300,34 @@ export function unclaimedChanges(map: CapMap, files: Record<string, [number, num
     if (changed > 0) out.set(g.folder, changed / Math.max(1, g.loc));
   }
   return out;
+}
+
+// --- Edges --------------------------------------------------------------------------------------
+
+/** `from` imports `to`: `imports` distinct file → file imports, `files` the first few as evidence. */
+export type CapEdge = { from: string; to: string; imports: number; files: [string, string][] };
+export type CapEdges =
+  | { status: "ok"; edges: CapEdge[]; na: Record<string, string> }
+  | { status: "unavailable"; reason: string };
+
+/** Capability edges from the import graph. The first read builds the graph (seconds on a big repo); the server caches it. */
+export async function fetchEdges(root: string): Promise<CapEdges> {
+  try {
+    const res = await fetch(`/api/capabilities/edges?${new URLSearchParams({ path: root })}`, { signal: AbortSignal.timeout(120_000) });
+    if (!res.ok) return { status: "unavailable", reason: `the server answered ${res.status}` };
+    return (await res.json()) as CapEdges;
+  } catch {
+    return { status: "unavailable", reason: "the request failed" };
+  }
+}
+
+/** Each capability's edges both ways, strongest first. */
+export function edgeIndex(edges: CapEdge[]): { uses: Map<string, CapEdge[]>; usedBy: Map<string, CapEdge[]> } {
+  const uses = new Map<string, CapEdge[]>();
+  const usedBy = new Map<string, CapEdge[]>();
+  for (const e of edges) {
+    uses.set(e.from, [...(uses.get(e.from) ?? []), e]);
+    usedBy.set(e.to, [...(usedBy.get(e.to) ?? []), e]);
+  }
+  return { uses, usedBy };
 }

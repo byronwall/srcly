@@ -493,6 +493,7 @@ def check(
             "tasks": list(n.tasks),
             "refs": refs,
             "docs": list(n.docs),
+            "uses": dict(n.uses),
         }
 
     # Unclaimed new code: added since base, eligible, and no code claim at head.
@@ -542,6 +543,7 @@ def check(
                         )
                     )
 
+    diags.extend(_unbacked_uses(root, cmap, nodes_json))
     loc = _size(cmap, nodes_json, claimants, sizes)
     unclaimed = sorted(
         ({"path": p, "loc": v, "new": p in added} for p, v in sizes.items() if p not in claimants),
@@ -564,6 +566,39 @@ def check(
         shared=shared,
     )
     return result
+
+
+def _unbacked_uses(root: Path, cmap: CapabilityMap, nodes_json: Dict[str, Dict[str, Any]]) -> List[Diagnostic]:
+    """A ``uses:`` label with no import behind it. The import graph is built only when a map has a label."""
+    labeled = [n for n in cmap.nodes.values() if n.uses]
+    if not labeled:
+        return []
+    from app.services.capabilities.lenses import capability_edges
+
+    edges = capability_edges(root, list(nodes_json.values()))
+    if edges["status"] != "ok":
+        return [Diagnostic("unbacked-use", "warning", f"uses: labels are not checked: {edges['reason']}", file=n.file, node=n.id) for n in labeled]
+    pairs = {(e["from"], e["to"]) for e in edges["edges"]}
+
+    def under(cid: str) -> List[str]:
+        return [cid, *(d for c in cmap.nodes[cid].children for d in under(c))]
+
+    out = []
+    for n in labeled:
+        for target in n.uses:
+            # An area's label is backed by any import between the two subtrees.
+            if not any((a, b) in pairs for a in under(n.id) for b in under(target)):
+                out.append(
+                    Diagnostic(
+                        "unbacked-use",
+                        "warning",
+                        f"uses: {target} has no import behind it: no file of {n.id} imports a file of {target}",
+                        file=n.file,
+                        node=n.id,
+                        suggestion="remove the label, or claim the importing file",
+                    )
+                )
+    return out
 
 
 def _tree_order(cmap: CapabilityMap) -> List[str]:

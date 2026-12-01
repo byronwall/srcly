@@ -12,6 +12,8 @@ import {
   changeFill,
   changeLevel,
   changedShares,
+  edgeIndex,
+  fetchEdges,
   unclaimedChanges,
   fetchChanged,
   fileShare,
@@ -26,6 +28,8 @@ import {
   type CapMap,
   type CapNode,
   type CapRef,
+  type CapEdge,
+  type CapEdges,
   type Change,
   type ChangedFiles,
   type Lens,
@@ -234,6 +238,61 @@ export default function CapabilitiesView(props: {
   // A new scan of the repo can change the diff: read it again.
   createEffect(on(() => props.map, () => setChangedCache({}), { defer: true }));
   const changedNow = () => changedCache()[since()];
+  // Edges from the import graph, read once per map in the background: the first read builds the
+  // graph (seconds on a big repo), so nothing waits for it.
+  const [edges, setEdges] = createSignal<CapEdges | undefined>();
+  createEffect(
+    on(
+      () => (props.map?.status === "checked" ? props.map : undefined),
+      (m) => {
+        setEdges(undefined);
+        if (m?.root) void fetchEdges(m.root).then((r) => props.map === m && setEdges(r));
+      }
+    )
+  );
+  const links = createMemo(() => {
+    const e = edges();
+    return e?.status === "ok" ? edgeIndex(e.edges) : null;
+  });
+  /** A capability's links for the inspector: its edges both ways, or why there are none to show. */
+  const linksOf = (id: string): Links => {
+    const e = edges();
+    if (!e) return { state: "reading" };
+    if (e.status === "unavailable") return { state: "none", reason: e.reason };
+    if (e.na[id]) return { state: "none", reason: e.na[id] };
+    return { state: "ok", uses: links()?.uses.get(id) ?? [], usedBy: links()?.usedBy.get(id) ?? [] };
+  };
+  /**
+   * The selection's edges drawn on the map: a line to each capability it uses or is used by, ending
+   * at the nearest box on screen that holds it (a deeper capability ends at its parent's box).
+   */
+  const edgeLines = createMemo(() => {
+    const lay = boxes();
+    const sel = selected();
+    const l = links();
+    if (!lay || !sel || !l || !byId().has(sel)) return [];
+    const at = new Map<string, { x: number; y: number }>();
+    for (const g of lay.groups) if (!g.own || !at.has(g.id)) at.set(g.id, { x: g.x + g.w / 2, y: g.y + 11 });
+    for (const t of lay.tiles) if (!t.file && !t.id.startsWith(UNCLAIMED)) at.set(t.id, { x: t.x + t.w / 2, y: t.y + t.h / 2 });
+    const place = (id: string) => {
+      for (let n = byId().get(id); n; n = n.parent ? byId().get(n.parent) : undefined) if (at.has(n.id)) return { id: n.id, ...at.get(n.id)! };
+      return null;
+    };
+    const from = place(sel);
+    if (!from) return [];
+    // One line per box on screen and direction, summing the imports of the capabilities it holds.
+    const out = new Map<string, { id: string; x: number; y: number; dir: "uses" | "usedBy"; imports: number }>();
+    for (const [dir, list] of [["uses", l.uses.get(sel) ?? []], ["usedBy", l.usedBy.get(sel) ?? []]] as const) {
+      for (const e of list) {
+        const to = place(dir === "uses" ? e.to : e.from);
+        if (!to || to.id === from.id) continue;
+        const k = `${dir}:${to.id}`;
+        const cur = out.get(k);
+        out.set(k, { ...to, dir, imports: (cur?.imports ?? 0) + e.imports });
+      }
+    }
+    return [...out.values()].map((t) => ({ ...t, x0: from.x, y0: from.y }));
+  });
   /** The main branch by its short name ("main"), once Git has named it. */
   const mainLabel = () => {
     const r = changedCache().pr;
@@ -636,6 +695,23 @@ export default function CapabilitiesView(props: {
                   );
                 }}
               </For>
+              <Show when={edgeLines().length}>
+                <svg class="cap-edges" width={size().w} height={size().h} aria-hidden="true" data-cap-edges={edgeLines().length}>
+                  <For each={edgeLines()}>
+                    {(e) => {
+                      // A gentle arc, so lines to boxes in one row do not lie on top of each other.
+                      const mx = (e.x0 + e.x) / 2 - (e.y - e.y0) * 0.15;
+                      const my = (e.y0 + e.y) / 2 + (e.x - e.x0) * 0.15;
+                      return (
+                        <g class={e.dir === "uses" ? "cap-edge-uses" : "cap-edge-used"}>
+                          <path d={`M${e.x0},${e.y0} Q${mx},${my} ${e.x},${e.y}`} stroke-width={Math.min(3, 1 + Math.log2(e.imports) / 2)} />
+                          <circle cx={e.x} cy={e.y} r={3.5} />
+                        </g>
+                      );
+                    }}
+                  </For>
+                </svg>
+              </Show>
               {/* A selected leaf is a group of file tiles: ring the whole group, above its tiles. */}
               <Show when={lay().groups.find((g) => g.id === selected() && !byId().get(g.id)?.children.length)}>
                 {(g) => <div class="cap-ring" style={{ left: `${g().x}px`, top: `${g().y}px`, width: `${g().w}px`, height: `${g().h}px` }} data-cap-ring={g().id} />}
@@ -684,7 +760,7 @@ export default function CapabilitiesView(props: {
                     markedUnder={markedUnder}
                     markWord={markWord()}
                     onSelect={select} onHover={hoverIn} onHoverOut={hoverOut} />}>
-                {(n) => <Detail node={n()} byId={byId()} current={fileSel()} change={lensChange(n().id)} diff={lens() === "changed" ? changedFiles()?.files : undefined} onSelect={select} onOpenAt={props.onOpenAt} />}
+                {(n) => <Detail node={n()} byId={byId()} links={linksOf(n().id)} current={fileSel()} change={lensChange(n().id)} diff={lens() === "changed" ? changedFiles()?.files : undefined} onSelect={select} onOpenAt={props.onOpenAt} />}
               </Show>
             }
           >
@@ -1051,8 +1127,52 @@ function refItem(r: CapRef, onOpenAt: (at: string, line?: number) => void): File
   };
 }
 
+/** A capability's edges for the inspector, or why there are none to show (never an empty list that reads as "uses nothing"). */
+type Links = { state: "reading" } | { state: "none"; reason: string } | { state: "ok"; uses: CapEdge[]; usedBy: CapEdge[] };
+
+/** Uses or Used by: the other capabilities, most imports first, each with its `uses:` label when the map has one. */
+function LinkSection(props: { title: string; dir: "uses" | "usedBy"; node: CapNode; list: CapEdge[]; byId: Map<string, CapNode>; onSelect: (id: string) => void }) {
+  const [all, setAll] = createSignal(false);
+  const rows = () => props.list.map((e) => {
+    const other = props.byId.get(props.dir === "uses" ? e.to : e.from);
+    const label = props.dir === "uses" ? props.node.uses?.[e.to] : other?.uses?.[props.node.id];
+    return { e, other, label };
+  }).filter((r) => r.other);
+  const shown = () => (all() ? rows() : rows().slice(0, 6));
+  return (
+    <RailSection title={props.title} count={rows().length} data-cap-links={props.dir}>
+      <ul class="flex flex-col">
+        <For each={shown()}>
+          {(r) => (
+            <li>
+              <button type="button" class="rail-row" onClick={() => props.onSelect(r.other!.id)} data-cap-link={r.other!.id} title={r.e.files.map(([a, b]) => `${a} → ${b}`).join("\n")}>
+                <span class="min-w-0">
+                  <span class="flex items-center gap-2">
+                    <i class="cap-link-dot" classList={{ "cap-link-dot-uses": props.dir === "uses" }} aria-hidden="true" />
+                    <span class="truncate">{r.other!.title}</span>
+                  </span>
+                  <span class="block truncate pl-[14px] text-[11.5px] text-[var(--plc-on-subtle)]">{r.label ?? props.byId.get(r.other!.parent ?? "")?.title ?? "Area"}</span>
+                </span>
+                <span class="shrink-0 text-[11.5px] tabular-nums text-[var(--plc-on-subtle)]">
+                  {r.e.imports} {r.e.imports === 1 ? "import" : "imports"}
+                </span>
+              </button>
+            </li>
+          )}
+        </For>
+      </ul>
+      <Show when={rows().length > 6}>
+        <button type="button" class="cap-link mt-1 text-[12px]" onClick={() => setAll(!all())}>
+          {all() ? "Show fewer" : `Show all ${rows().length}`}
+        </button>
+      </Show>
+    </RailSection>
+  );
+}
+
 function Detail(props: {
   node: CapNode;
+  links: Links;
   current: string | null;
   byId: Map<string, CapNode>;
   change: { change: Change | null; since: string } | null;
@@ -1087,6 +1207,27 @@ function Detail(props: {
       </div>
       <Signals node={props.node} />
       <Show when={props.change}>{(c) => <ChangeLine node={props.node} change={c().change} since={c().since} />}</Show>
+      <Show when={props.node.loc.direct > 0}>
+        <Show
+          when={props.links.state === "ok" && props.links}
+          fallback={
+            <p class="text-[12px] text-[var(--plc-on-subtle)]" data-cap-links-note>
+              {props.links.state === "reading" ? "Reading the import graph…" : props.links.state === "none" ? `Uses and Used by: n/a, ${props.links.reason}` : ""}
+            </p>
+          }
+        >
+          {(l) => (
+            <Show when={l().uses.length || l().usedBy.length} fallback={<p class="text-[12px] text-[var(--plc-on-subtle)]" data-cap-links-note>No import to or from another capability.</p>}>
+              <Show when={l().usedBy.length}>
+                <LinkSection title="Used by" dir="usedBy" node={props.node} list={l().usedBy} byId={props.byId} onSelect={props.onSelect} />
+              </Show>
+              <Show when={l().uses.length}>
+                <LinkSection title="Uses" dir="uses" node={props.node} list={l().uses} byId={props.byId} onSelect={props.onSelect} />
+              </Show>
+            </Show>
+          )}
+        </Show>
+      </Show>
       <Show when={kids().length}>
         <RailSection title="Inside">
           <ul class="flex flex-col">
@@ -1303,6 +1444,15 @@ const CSS = `
 .cap-since { flex: none; height: 26px; padding: 0 6px; border: 1px solid var(--plc-border); border-radius: 6px; background: var(--plc-surface); font-size: 12px; color: var(--plc-on-surface); }
 .cap-lens-note { min-width: 0; font-size: 12px; color: var(--plc-on-subtle); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .cap-area-changed { color: var(--plc-chart-6); }
+/* Edges of the selection: cyan into it (Used by), slate dashed out of it (Uses). Above the tiles, never in the way of a click. */
+.cap-edges { position: absolute; inset: 0; z-index: 4; pointer-events: none; overflow: visible; }
+.cap-edges path { fill: none; stroke-linecap: round; opacity: 0.6; }
+.cap-edge-used path { stroke: var(--plc-chart-2); }
+.cap-edge-used circle { fill: var(--plc-chart-2); }
+.cap-edge-uses path { stroke: var(--plc-on-muted); stroke-dasharray: 4 3; }
+.cap-edge-uses circle { fill: var(--plc-on-muted); }
+.cap-link-dot { flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--plc-chart-2); }
+.cap-link-dot-uses { background: transparent; box-shadow: inset 0 0 0 1.5px var(--plc-on-muted); }
 .cap-base-line { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; margin-top: 2px; font-size: 11px; color: var(--plc-on-subtle); overflow-wrap: anywhere; }
 @media (prefers-reduced-motion: reduce) { .cap-tile { transition: none; } }
 `;

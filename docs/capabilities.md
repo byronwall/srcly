@@ -24,6 +24,7 @@ type Capability = {
   implementation?: Ref[]
   tests?: Ref[]
   docs?: Path[]                      // extra guides only
+  uses?: Record<Id, string>          // a sentence of data flow for an edge the imports already make
 }
 
 type AreaFile = Record<Id, Capability>
@@ -37,6 +38,7 @@ type AreaFile = Record<Id, Capability>
   - In `entry` and `implementation`, each name is a declaration's qualified name in that file, from Srcly's TS and Python symbol extractors: `groupRows` for a top-level function, `Store.bump` for a member. A TypeScript type and value with one name count as one declaration.
   - In `tests`, a name can also be a static test title: the literal first argument of `describe`, `it`, `test`, `suite` or `context`, with modifiers that still register a test (`.only`, `.skip`, Playwright's `test.describe.serial`) or a factory (`test.each(rows)("title")`, `it.skipIf(x)("title")`). Helpers such as `test.step` are not tests. A template literal with `${...}` is not static, and a commented-out test never counts. Python test functions and classes are declarations.
   - A name must match exactly one declaration or title in the file.
+- Edges between capabilities come from the code, not the map: capability A uses B when a file A claims imports a file B claims (the TS and Python import graph, file level, so `only:` does not narrow it). `uses:` only labels an edge: `uses: {note-content-model: "Saves blocks through the content model."}`. A label with no import behind it is an `unbacked-use` warning; an area's label is backed by any import between the two subtrees. The import graph is built only when the map has a label.
 
 Example (`docs/capabilities/collections.yaml` in Visual Notes):
 
@@ -111,4 +113,4 @@ Each of these reads the check's result, and appears only when the repo has area 
 
 ## In the app
 
-When a repo has area files, Srcly opens on the **Capabilities** view: each product area is a box of its capabilities, sized by allocated LOC, with Unclaimed as its own hatched box. A capability's color is its linked test lines per 100 LOC: none, under 5, 5 to 25, or 25 and more. Select one to read its promise, files and tests, and open any file at its anchor. `GET /api/capabilities?path=<repo>` serves the same result as `--no-base --format json`. A repo with no area files opens on the treemap; its Capabilities view shows how much code there is to map and links to this page and the drafting recipe.
+When a repo has area files, Srcly opens on the **Capabilities** view: each product area is a box of its capabilities, sized by allocated LOC, with Unclaimed as its own hatched box. A capability's color is its linked test lines per 100 LOC: none, under 5, 5 to 25, or 25 and more. Select one to read its promise, files and tests, and open any file at its anchor. `GET /api/capabilities?path=<repo>` serves the same result as `--no-base --format json`. The inspector lists what a capability uses and what uses it, with import counts and any `uses:` label, from `GET /api/capabilities/edges?path=<repo>` (`from` imports `to`; a capability whose files the import graph does not read is in `na` with the reason). A repo with no area files opens on the treemap; its Capabilities view shows how much code there is to map and links to this page and the drafting recipe.
