@@ -4,6 +4,7 @@
  * treemap layout. Sizes are allocated LOC: a shared file splits equally among its claimants.
  */
 import * as d3 from "d3";
+import type { QuadrantPreset } from "../scatter/quadrants";
 
 export type CapRef = {
   role: "entry" | "implementation" | "tests";
@@ -728,6 +729,49 @@ function ownCode(map: CapMap): (n: CapNode) => [string, number][] {
   const code = (n: CapNode) => [...new Set(n.refs.filter((r) => r.role !== "tests" && (r.loc ?? 0) > 0).map((r) => r.path))];
   for (const n of map.nodes) for (const p of code(n)) claimants.set(p, (claimants.get(p) ?? 0) + 1);
   return (n) => code(n).map((p) => [p, claimants.get(p) ?? 1]);
+}
+
+// --- Test gaps: churn over the window against linked test lines, as a 2x2.
+
+/** Lines changed per 100 LOC of each capability's own code over the window (a shared file split among its claimants). */
+export function churnPer100(map: CapMap, files: Record<string, [number, number]>): Map<string, number> {
+  const code = ownCode(map);
+  const out = new Map<string, number>();
+  for (const n of map.nodes) {
+    if (n.loc.direct <= 0) continue;
+    const lines = code(n).reduce((s, [p, k]) => s + (files[p] ? (files[p][0] + files[p][1]) / k : 0), 0);
+    out.set(n.id, (lines / n.loc.direct) * 100);
+  }
+  return out;
+}
+
+const per100 = { unit: "lines/100 LOC", unit_one: "line/100 LOC", derived: true, scale: "log" as const };
+/** Capabilities that change often with few linked test lines are where tests pay off first. */
+export const TEST_GAPS: QuadrantPreset = {
+  id: "test_gaps",
+  label: "Test gaps",
+  description: "Capabilities that change often with few linked test lines are where tests pay off first.",
+  x: { id: "churn_per_100_loc", label: "Churn", description: "Lines added and deleted over the window per 100 LOC of the capability's own code.", cutoff: 50, ...per100 },
+  y: { id: "test_lines_per_100_loc", label: "Test lines", description: "Linked test lines per 100 LOC of its own code: what is linked, not coverage.", cutoff: 5, ...per100 },
+  cohorts: [],
+  cohort_note: "Each point is one capability with code of its own",
+  quadrants: [
+    { id: "high_both", name: "Busy, guarded", description: "Changes often and links tests: keep them current." },
+    { id: "high_x", name: "Add tests here", description: "Changes often with thin tests: write tests first." },
+    { id: "high_y", name: "Settled, tested", description: "Stable and tested." },
+    { id: "low_both", name: "Quiet, thin", description: "Stable with thin tests: add tests when it next changes." },
+  ],
+};
+
+/**
+ * One point per built capability with code of its own: x its churn, y its own test lines per 100 LOC.
+ * Untested on purpose stays off the plot (its author said why).
+ */
+export function testGapPoints(map: CapMap, files: Record<string, [number, number]>): { id: string; x: number; y: number }[] {
+  const churn = churnPer100(map, files);
+  return map.nodes
+    .filter((n) => n.state === "built" && churn.has(n.id) && n.tests.lines_per_100_loc !== null)
+    .map((n) => ({ id: n.id, x: churn.get(n.id)!, y: n.tests.lines_per_100_loc! }));
 }
 
 // --- Ownership: who changed each capability's code over the window.
