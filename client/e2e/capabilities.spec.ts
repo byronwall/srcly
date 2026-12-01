@@ -271,8 +271,17 @@ test("the inspector lists what a capability uses and what uses it, from the impo
   await expect(usedBy).toBeVisible({ timeout: 60_000 });
   await expect(usedBy.locator("[data-cap-link]")).toHaveCount(2);
   await expect(usedBy.locator('[data-cap-link="task-tick"]')).toContainText("1 import");
-  // The selection's edges are drawn on the map, one per box.
-  await expect(page.locator("[data-cap-edges]")).toHaveAttribute("data-cap-edges", "2");
+  // On the map, the users get a ring and the selection says how many; Show links opens the neighborhood.
+  await expect(page.locator('[data-capability="task-tick"]')).toHaveClass(/cap-link-in/);
+  await expect(page.locator("[data-cap-link-chip]")).toContainText("2 use it");
+  await page.locator("[data-cap-show-links]").click();
+  await expect(page).toHaveURL(/links=1/);
+  await expect(page.locator('[data-nb-side="in"] [data-nb-tile]')).toHaveCount(2);
+  await expect(page.locator("[data-nb-none]")).toContainText("Its code imports no other capability.");
+  // Escape goes back to the map and keeps the selection.
+  await page.keyboard.press("Escape");
+  await expect(page.locator("[data-neighborhood]")).toHaveCount(0);
+  await expect(page).not.toHaveURL(/links=1/);
   // A row selects the other end, whose Uses lists the editor.
   await usedBy.locator('[data-cap-link="note-export"]').click();
   await expect(page.locator('[data-cap-detail="note-export"] [data-cap-links="uses"] [data-cap-link="note-editor"]')).toBeVisible();

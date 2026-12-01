@@ -2,6 +2,7 @@ import { For, Show, createEffect, createMemo, createSignal, on, onCleanup, onMou
 import { PanelRight, Search, ZoomIn, ZoomOut } from "lucide-solid";
 import { ViewTools } from "../viewToolbar";
 import { setCapTrail } from "./trail";
+import Neighborhood, { NEIGHBORHOOD_CSS } from "./Neighborhood";
 import FileList, { TestOutline, type FileItem } from "../../components/rail/FileList";
 import { CLICK_HINT, HoverCard, RailPanel, RailSection } from "../../components/rail/Rail";
 import {
@@ -129,7 +130,10 @@ export default function CapabilitiesView(props: {
     setSelectedSignal(id);
     writeParam("cap", id);
     setHover(null);
-    if (id === null) setRailShown(false);
+    if (id === null) {
+      setRailShown(false);
+      setLinksMode(false);
+    }
   };
 
   onMount(() => {
@@ -151,7 +155,8 @@ export default function CapabilitiesView(props: {
       } else if (e.key === "Escape") {
         // A dialog over the view (the code preview) takes its own Escape; the rail keeps its place.
         if (e.defaultPrevented || document.querySelector('[aria-modal="true"]')) return;
-        if (query()) setQuery("");
+        if (linksMode()) setLinksMode(false);
+        else if (query()) setQuery("");
         else if (levelOnly()) setLevelOnly(null);
         else if (selected()) select(null);
         else if (focus()) setZoom(byId().get(focus()!)!.parent);
@@ -163,6 +168,7 @@ export default function CapabilitiesView(props: {
     const onPop = () => {
       setSelectedSignal(readParam("cap"));
       setZoomSignal(readParam("capzoom"));
+      setLinksModeSignal(readParam("links") === "1");
     };
     window.addEventListener("keydown", onKey);
     window.addEventListener("popstate", onPop);
@@ -262,37 +268,47 @@ export default function CapabilitiesView(props: {
     if (e.na[id]) return { state: "none", reason: e.na[id] };
     return { state: "ok", uses: links()?.uses.get(id) ?? [], usedBy: links()?.usedBy.get(id) ?? [] };
   };
+  /** Links mode (`links=1`): the selection's neighborhood replaces the map until Esc or ← Map. */
+  const [linksMode, setLinksModeSignal] = createSignal(readParam("links") === "1");
+  const setLinksMode = (on: boolean) => {
+    setLinksModeSignal(on);
+    writeParam("links", on ? "1" : null);
+  };
   /**
-   * The selection's edges drawn on the map: a line to each capability it uses or is used by, ending
-   * at the nearest box on screen that holds it (a deeper capability ends at its parent's box).
+   * The selection's partners on the map, by the box on screen that holds each one (a deeper capability
+   * counts for its parent's box): `into` imports it, `out` is imported by it. Null with no selection.
    */
-  const edgeLines = createMemo(() => {
+  const linkMarks = createMemo(() => {
     const lay = boxes();
     const sel = selected();
     const l = links();
-    if (!lay || !sel || !l || !byId().has(sel)) return [];
-    const at = new Map<string, { x: number; y: number }>();
-    for (const g of lay.groups) if (!g.own || !at.has(g.id)) at.set(g.id, { x: g.x + g.w / 2, y: g.y + 11 });
-    for (const t of lay.tiles) if (!t.file && !t.id.startsWith(UNCLAIMED)) at.set(t.id, { x: t.x + t.w / 2, y: t.y + t.h / 2 });
+    if (!lay || !sel || !l || !byId().has(sel)) return null;
+    const shown = new Set(lay.tiles.filter((t) => !t.file).map((t) => t.id));
     const place = (id: string) => {
-      for (let n = byId().get(id); n; n = n.parent ? byId().get(n.parent) : undefined) if (at.has(n.id)) return { id: n.id, ...at.get(n.id)! };
+      for (let n = byId().get(id); n; n = n.parent ? byId().get(n.parent) : undefined) if (shown.has(n.id)) return n.id;
       return null;
     };
-    const from = place(sel);
-    if (!from) return [];
-    // One line per box on screen and direction, summing the imports of the capabilities it holds.
-    const out = new Map<string, { id: string; x: number; y: number; dir: "uses" | "usedBy"; imports: number }>();
-    for (const [dir, list] of [["uses", l.uses.get(sel) ?? []], ["usedBy", l.usedBy.get(sel) ?? []]] as const) {
-      for (const e of list) {
-        const to = place(dir === "uses" ? e.to : e.from);
-        if (!to || to.id === from.id) continue;
-        const k = `${dir}:${to.id}`;
-        const cur = out.get(k);
-        out.set(k, { ...to, dir, imports: (cur?.imports ?? 0) + e.imports });
-      }
+    const into = new Map<string, number>();
+    const out = new Map<string, number>();
+    for (const e of l.usedBy.get(sel) ?? []) {
+      const t = place(e.from);
+      if (t && t !== sel) into.set(t, (into.get(t) ?? 0) + e.imports);
     }
-    return [...out.values()].map((t) => ({ ...t, x0: from.x, y0: from.y }));
+    for (const e of l.uses.get(sel) ?? []) {
+      const t = place(e.to);
+      if (t && t !== sel) out.set(t, (out.get(t) ?? 0) + e.imports);
+    }
+    return { into, out, users: (l.usedBy.get(sel) ?? []).length, used: (l.uses.get(sel) ?? []).length };
   });
+  /** The selection's box on screen (its tile, or its group of file tiles), for the link chip. */
+  const placeOfSelection = createMemo(() => {
+    const lay = boxes();
+    const sel = selected();
+    if (!lay || !sel) return null;
+    return lay.tiles.find((t) => !t.file && t.id === sel) ?? lay.groups.find((g) => g.id === sel) ?? null;
+  });
+  /** A tile inside the selection (itself, or a capability or file under it): never faded by its links. */
+  const inSelection = (id: string) => !!selected() && crumb(id).some((c) => c.id === selected());
   /** The main branch by its short name ("main"), once Git has named it. */
   const mainLabel = () => {
     const r = changedCache().pr;
@@ -401,7 +417,7 @@ export default function CapabilitiesView(props: {
 
   return (
     <div ref={root} class="cap-view relative flex h-full min-h-0 w-full" data-view="capabilities" data-cap-status={props.map?.status ?? "loading"}>
-      <style>{CSS}</style>
+      <style>{CSS + NEIGHBORHOOD_CSS}</style>
       <Show when={!noMap()}>
         <ViewTools>
         <label class="cap-search" data-cap-search>
@@ -649,6 +665,9 @@ export default function CapabilitiesView(props: {
                         "cap-tile-file": !!file,
                         "cap-lit": !folder && filtering() && lit(t.id),
                         "cap-dim": filtering() && (!!folder || !lit(t.id)),
+                        "cap-link-in": !file && !!linkMarks()?.into.has(t.id),
+                        "cap-link-out": !file && !!linkMarks()?.out.has(t.id),
+                        "cap-link-fade": !!linkMarks() && !inSelection(t.id) && !linkMarks()!.into.has(t.id) && !linkMarks()!.out.has(t.id),
                       }}
                       style={{
                         left: `${t.x}px`,
@@ -690,27 +709,31 @@ export default function CapabilitiesView(props: {
                             </Show>
                           </span>
                         </Show>
+                        <Show when={!file && t.h >= 54 && t.w > 90 && (linkMarks()?.into.get(t.id) || linkMarks()?.out.get(t.id))}>
+                          <span class="cap-link-flag" data-cap-link-flag>
+                            <Show when={linkMarks()!.into.get(t.id)}>
+                              {(v) => <span style={{ color: "var(--plc-chart-2)" }}>uses it · {v()} </span>}
+                            </Show>
+                            <Show when={linkMarks()!.out.get(t.id)}>{(v) => <span class="text-[var(--plc-on-muted)]">used · {v()}</span>}</Show>
+                          </span>
+                        </Show>
                       </Show>
                     </button>
                   );
                 }}
               </For>
-              <Show when={edgeLines().length}>
-                <svg class="cap-edges" width={size().w} height={size().h} aria-hidden="true" data-cap-edges={edgeLines().length}>
-                  <For each={edgeLines()}>
-                    {(e) => {
-                      // A gentle arc, so lines to boxes in one row do not lie on top of each other.
-                      const mx = (e.x0 + e.x) / 2 - (e.y - e.y0) * 0.15;
-                      const my = (e.y0 + e.y) / 2 + (e.x - e.x0) * 0.15;
-                      return (
-                        <g class={e.dir === "uses" ? "cap-edge-uses" : "cap-edge-used"}>
-                          <path d={`M${e.x0},${e.y0} Q${mx},${my} ${e.x},${e.y}`} stroke-width={Math.min(3, 1 + Math.log2(e.imports) / 2)} />
-                          <circle cx={e.x} cy={e.y} r={3.5} />
-                        </g>
-                      );
-                    }}
-                  </For>
-                </svg>
+              {/* The selection's link counts and the way into Links mode, just under its box. */}
+              <Show when={!linksMode() && linkMarks() && placeOfSelection()}>
+                {(b) => (
+                  <div class="cap-link-chip" style={{ left: `${Math.max(2, Math.min(b().x + 2, size().w - 260))}px`, top: `${Math.min(b().y + b().h + 3, size().h - 32)}px` }} data-cap-link-chip>
+                    <span style={{ color: "var(--plc-chart-2)" }}>{linkMarks()!.users} use it</span>
+                    <span class="text-[var(--plc-on-subtle)]">·</span>
+                    <span>{linkMarks()!.used} it uses</span>
+                    <button type="button" class="cap-link-open" onClick={() => setLinksMode(true)} data-cap-show-links>
+                      Show links →
+                    </button>
+                  </div>
+                )}
               </Show>
               {/* A selected leaf is a group of file tiles: ring the whole group, above its tiles. */}
               <Show when={lay().groups.find((g) => g.id === selected() && !byId().get(g.id)?.children.length)}>
@@ -760,7 +783,7 @@ export default function CapabilitiesView(props: {
                     markedUnder={markedUnder}
                     markWord={markWord()}
                     onSelect={select} onHover={hoverIn} onHoverOut={hoverOut} />}>
-                {(n) => <Detail node={n()} byId={byId()} links={linksOf(n().id)} current={fileSel()} change={lensChange(n().id)} diff={lens() === "changed" ? changedFiles()?.files : undefined} onSelect={select} onOpenAt={props.onOpenAt} />}
+                {(n) => <Detail node={n()} byId={byId()} links={linksOf(n().id)} onShowLinks={linksMode() ? undefined : () => setLinksMode(true)} current={fileSel()} change={lensChange(n().id)} diff={lens() === "changed" ? changedFiles()?.files : undefined} onSelect={select} onOpenAt={props.onOpenAt} />}
               </Show>
             }
           >
@@ -775,6 +798,23 @@ export default function CapabilitiesView(props: {
         </RailPanel>
       </Show>
 
+      <Show when={linksMode() && current() && links() && size().w > 10}>
+        <div class="absolute inset-y-0 left-0" style={{ width: `${size().w}px` }}>
+          <Neighborhood
+            map={props.map!}
+            byId={byId()}
+            sel={current()!.id}
+            usedBy={links()!.usedBy.get(current()!.id) ?? []}
+            uses={links()!.uses.get(current()!.id) ?? []}
+            w={size().w}
+            h={size().h}
+            onSelect={select}
+            onExit={() => setLinksMode(false)}
+            onHover={hoverIn}
+            onHoverOut={hoverOut}
+          />
+        </div>
+      </Show>
       <Show when={hover() && byId().get(hover()!.id)}>
         <CapCard node={byId().get(hover()!.id)!} el={hover()!.el} crumb={crumb(hover()!.id)} change={lensChange(hover()!.id)} />
       </Show>
@@ -1173,6 +1213,8 @@ function LinkSection(props: { title: string; dir: "uses" | "usedBy"; node: CapNo
 function Detail(props: {
   node: CapNode;
   links: Links;
+  /** Opens Links mode for this capability; absent while it is open. */
+  onShowLinks?: () => void;
   current: string | null;
   byId: Map<string, CapNode>;
   change: { change: Change | null; since: string } | null;
@@ -1218,6 +1260,11 @@ function Detail(props: {
         >
           {(l) => (
             <Show when={l().uses.length || l().usedBy.length} fallback={<p class="text-[12px] text-[var(--plc-on-subtle)]" data-cap-links-note>No import to or from another capability.</p>}>
+              <Show when={props.onShowLinks}>
+                <button type="button" class="cap-link self-start text-[12px]" onClick={() => props.onShowLinks!()} data-cap-show-links-rail>
+                  Show links as a picture →
+                </button>
+              </Show>
               <Show when={l().usedBy.length}>
                 <LinkSection title="Used by" dir="usedBy" node={props.node} list={l().usedBy} byId={props.byId} onSelect={props.onSelect} />
               </Show>
@@ -1444,13 +1491,17 @@ const CSS = `
 .cap-since { flex: none; height: 26px; padding: 0 6px; border: 1px solid var(--plc-border); border-radius: 6px; background: var(--plc-surface); font-size: 12px; color: var(--plc-on-surface); }
 .cap-lens-note { min-width: 0; font-size: 12px; color: var(--plc-on-subtle); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .cap-area-changed { color: var(--plc-chart-6); }
-/* Edges of the selection: cyan into it (Used by), slate dashed out of it (Uses). Above the tiles, never in the way of a click. */
-.cap-edges { position: absolute; inset: 0; z-index: 4; pointer-events: none; overflow: visible; }
-.cap-edges path { fill: none; stroke-linecap: round; opacity: 0.6; }
-.cap-edge-used path { stroke: var(--plc-chart-2); }
-.cap-edge-used circle { fill: var(--plc-chart-2); }
-.cap-edge-uses path { stroke: var(--plc-on-muted); stroke-dasharray: 4 3; }
-.cap-edge-uses circle { fill: var(--plc-on-muted); }
+/* The selection's partners on the map: a cyan ring imports it, a dashed ring is imported by it; the rest fades. The lens fill stays. */
+.cap-link-in { box-shadow: inset 0 0 0 2px var(--plc-chart-2); }
+.cap-link-out { box-shadow: inset 0 0 0 1.5px var(--plc-on-muted); }
+.cap-link-in.cap-link-out { box-shadow: inset 0 0 0 2px var(--plc-chart-2), inset 0 0 0 3.5px var(--plc-on-muted); }
+.cap-link-fade { opacity: 0.38; }
+.cap-link-flag { display: block; font-size: 11px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.cap-link-chip { position: absolute; z-index: 5; display: flex; align-items: center; gap: 6px; height: 28px; padding: 0 3px 0 9px; font-size: 12px; white-space: nowrap; border-radius: 6px; background: var(--plc-surface); box-shadow: var(--plc-menu-shadow); }
+.cap-link-open { height: 22px; padding: 0 8px; border-radius: 4px; background: var(--plc-accent); color: var(--plc-on-accent, white); font-weight: 500; transition: background-color 120ms ease; }
+@media (hover: hover) { .cap-link-open:hover { background: var(--plc-accent-hover); } }
+.cap-link-open:active { background: var(--plc-accent-pressed); transform: scale(0.97); }
+.cap-link-open:focus-visible { outline: 2px solid var(--plc-border-focus); outline-offset: 1px; }
 .cap-link-dot { flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--plc-chart-2); }
 .cap-link-dot-uses { background: transparent; box-shadow: inset 0 0 0 1.5px var(--plc-on-muted); }
 .cap-base-line { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; margin-top: 2px; font-size: 11px; color: var(--plc-on-subtle); overflow-wrap: anywhere; }
