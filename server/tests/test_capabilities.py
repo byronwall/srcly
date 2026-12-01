@@ -524,12 +524,14 @@ def test_history_follows_renames_applies_the_mailmap_and_drops_deleted_files(rep
     commit("Bob", "move a to b")
     # An uncommitted move is followed too: the history lands on today's name.
     (repo / "src/b.ts").rename(repo / "src/c.ts")
-    _write(repo, {".mailmap": "Ann Lee <ann@new.example> <ann@old.example>\n"})
+    _write(repo, {".mailmap": "Ann Lee <ann@new.example> <ann@old.example>\n", "CODEOWNERS": "*.ts @team\nsrc/c.ts @ann\n"})
     r = history(repo, 30)
     assert r["status"] == "ok" and r["mailmap"]
     assert "src/a.ts" not in r["files"] and "src/gone.ts" not in r["files"] and "src/b.ts" not in r["files"]
     assert r["files"]["src/c.ts"] == [21, 0]  # 20 added by Ann, then 1 by Bob through the rename
     assert r["authors"]["src/c.ts"] == {"Ann Lee <ann@new.example>": 20, "Bob <bob@old.example>": 1}
+    # CODEOWNERS: the last matching line wins.
+    assert r["codeowners"]["owners"]["src/c.ts"] == ["@ann"] and r["codeowners"]["owners"]["src/group.ts"] == ["@team"]
 
 
 def test_history_credits_a_merged_branch_and_follows_its_rename(repo, tmp_path):
