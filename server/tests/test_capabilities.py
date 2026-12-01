@@ -930,3 +930,61 @@ def test_suggest_drops_a_pick_whose_only_evidence_became_plumbing(repo, capsys):
     assert {s["path"]: s["owner"] for s in data["suggestions"]} == {"src/u1.ts": "r1", "src/u2.ts": "r2"}
     assert [x["path"] for x in data["shared"]] == ["src/h.ts"]
     assert "src/o.ts" in data["unplaced"]["paths"]
+def test_map_quality_warns_and_lists_the_next_fixes(repo, monkeypatch):
+    from app.services.capabilities import quality
+    from app.services.capabilities.check import render
+
+    monkeypatch.setattr(quality, "LEAF_LOC", 9)  # board allocates 10.5 LOC, calendar 7.5
+    _write(
+        repo,
+        {
+            "src/misc.ts": "export const misc = 1;\n",
+            "src/misc.test.ts": "import { misc } from './misc';\ntest('misc', () => expect(misc).toBe(1));\n",
+            "e2e/board.spec.ts": "test('board', () => {});\n",
+            # A test that imports the claimed entry, which re-exports from a file nobody claims.
+            "src/api.ts": "export { run } from './impl';\n",
+            "src/impl.ts": "export function run() {\n  return 1;\n}\n",
+            "src/api.test.ts": "import { run } from './api';\ntest('run', () => expect(run()).toBe(1));\n",
+            "src/bare.test.ts": "test('nothing imported', () => {});\n",
+        },
+    )
+    area = repo / "docs/capabilities/collections.yaml"
+    text = area.read_text()
+    text = text.replace("      only: [groupRows]\n", "      only: [groupRows]\n    - src/misc.test.ts\n    - e2e/board.spec.ts\n")
+    text = text.replace("  entry: [src/Board.tsx]\n", "  entry: [src/Board.tsx, src/legacy.ts]\n")
+    text = text.replace("  promise: Arrange notes on a calendar.\n", "  promise: Arrange notes on a calendar, e.g. by week. Drag to move. Undo puts it back.\n  entry: [src/legacy.ts]\n")
+    text += "\napi:\n  title: API\n  promise: Run it.\n  entry: [src/api.ts]\n  tests: [src/api.test.ts, src/bare.test.ts]\n"
+    area.write_text(text)
+    r = check(repo, None)  # src/misc.ts stays unclaimed: the test borrows it
+    assert r["ok"], r["diagnostics"]
+    found = sorted((d["rule"], d.get("node"), d.get("path")) for d in r["diagnostics"] if d["rule"] in quality.RULES)
+    assert found == [
+        ("long-promise", "calendar", None),
+        ("oversized-leaf", "board", None),
+        ("shared-file", "board", "src/legacy.ts"),  # group.ts is shared too, but each claim names its parts
+        ("unrelated-test", "board", "src/misc.test.ts"),  # group.test.ts imports its code; e2e is left out
+    ]
+    assert "3 sentences" in next(d["message"] for d in r["diagnostics"] if d["rule"] == "long-promise")
+    nodes = {n["id"]: n for n in r["nodes"]}
+    assert nodes["board"]["quality"] == {"issues": 3, "rules": ["oversized-leaf", "shared-file", "unrelated-test"]}
+    assert nodes["collections"]["quality"] == {"issues": 0, "rules": []}
+    assert [f["rule"] for f in r["next_fixes"]] == list(quality.RULES)
+    assert "Next fixes for the map (4 of 4 warnings):\n  1. [unrelated-test] board: tests: src/misc.test.ts" in render(r)
+
+
+@pytest.mark.parametrize(
+    "promise, count",
+    [
+        ("Open it. iOS shows the count. Close it.", 3),
+        ("Show \u201cDone.\u201d Drag a note. Save it.", 3),
+        ("Arrange notes, e.g. by week. Drag to move.", 2),
+        ("Version 1.2 is here.", 1),
+        ("Open it. Share it with Dr. Jones.", 2),
+        ("Export to PDF, CSV, etc. Open it. Save it.", 3),
+        ("Export to PDF, CSV, etc. and share it.", 1),
+    ],
+)
+def test_promise_sentences(promise, count):
+    from app.services.capabilities.quality import sentences
+
+    assert sentences(promise) == count
