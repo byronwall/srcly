@@ -576,3 +576,17 @@ def test_edges_come_from_imports_and_a_label_needs_one(repo):
     unbacked = [d for d in result["diagnostics"] if d["rule"] == "unbacked-use"]
     assert [(d["node"], d["severity"]) for d in unbacked] == [("calendar", "warning")]
     assert next(n for n in result["nodes"] if n["id"] == "board")["uses"] == {"calendar": "Board rows share the date helpers."}
+
+
+def test_co_changes_lists_capabilities_per_commit(repo):
+    from app.services.capabilities.lenses import co_changes
+
+    result = check(repo, None)
+    (repo / "src/Board.tsx").write_text("export function Board() {\n  return 2;\n}\n")
+    _git(repo, "commit", "-qam", "board only")
+    (repo / "src/group.ts").write_text(GROUP_TS + "export const z = 1;\n")
+    _git(repo, "commit", "-qam", "shared helpers")
+    out = co_changes(repo, result["nodes"])
+    assert out["status"] == "ok" and out["scanned"] == 3
+    # Newest first; group.ts is claimed by board and calendar, so both changed together.
+    assert [(c["subject"], c["caps"]) for c in out["commits"][:2]] == [("shared helpers", ["board", "calendar"]), ("board only", ["board"])]

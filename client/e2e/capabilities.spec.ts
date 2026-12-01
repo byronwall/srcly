@@ -305,3 +305,28 @@ test("the inspector lists what a capability uses and what uses it, from the impo
   await page.locator('[data-capability="note-editor"]').click();
   await expect(page.locator('[data-cap-detail="note-editor"] [data-cap-lead]')).toContainText("2 other capabilities import its code (marked from 10)");
 });
+
+test("Changes with follows the selection and ranks what changed in the same commits", async ({ page }) => {
+  const mapped = makeRepo(true);
+  const git = (...args: string[]) => execFileSync("git", ["-C", mapped, "-c", "user.email=e2e@example.com", "-c", "user.name=e2e", ...args], { stdio: "ignore" });
+  // Five commits change the editor and the export together; one changes tasks alone.
+  for (let i = 0; i < 5; i++) {
+    fs.appendFileSync(path.join(mapped, "src/editor.ts"), `export const k${i} = ${i};\n`);
+    fs.appendFileSync(path.join(mapped, "src/export.ts"), `export const k${i} = ${i};\n`);
+    git("commit", "-qam", `editor and export ${i}`);
+  }
+  fs.appendFileSync(path.join(mapped, "src/tasks.ts"), "export const lone = 1;\n");
+  git("commit", "-qam", "tasks alone");
+
+  await page.goto(`/?${new URLSearchParams({ repo: mapped, view: "capabilities", color: "together" })}`);
+  await expect(page.locator('[data-view="capabilities"]')).toHaveAttribute("data-cap-status", "checked", { timeout: 60_000 });
+  // Nothing selected: the lens asks for a pick by name, and the switch counts nothing.
+  await expect(page.locator("[data-cap-lens-note]")).toContainText("Select a capability");
+  await expect(page.locator('[data-cap-lens-option="together"] [data-cap-lens-count]')).toHaveText("–");
+
+  await page.locator('[data-capability="note-editor"]').click();
+  await expect(page.locator('[data-capability="note-export"]')).toHaveAttribute("data-lens-level", "often", { timeout: 30_000 });
+  await expect(page.locator('[data-capability="task-tick"]')).not.toHaveAttribute("data-lens-level", /.+/);
+  await expect(page.locator('[data-cap-lens-option="together"] [data-cap-lens-count]')).toHaveText("1 partner");
+  await expect(page.locator('[data-cap-detail="note-editor"] [data-cap-ranked]')).toContainText("Export a note");
+});

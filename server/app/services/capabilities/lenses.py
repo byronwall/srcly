@@ -103,3 +103,37 @@ def capability_edges(root: Path, nodes: List[Dict[str, Any]]) -> Dict[str, Any]:
         for (a, b), files in sorted(pairs.items(), key=lambda kv: (-len(kv[1]), kv[0]))
     ]
     return {"status": "ok", "lens": "edges", "edges": edges, "na": na}
+
+
+# Commits that touch more than this many capabilities are mass edits (a format, a rename) and say nothing about coupling.
+MASS_COMMIT = 20
+
+
+def co_changes(root: Path, nodes: List[Dict[str, Any]], limit: int = 2000) -> Dict[str, Any]:
+    """The last ``limit`` first-parent commits as the capabilities each one touched, for "Changes with…".
+
+    ``{status: ok, commits: [{sha, subject, caps}], dropped, scanned}``. A merged PR counts as one
+    commit (its diff against the first parent), so a branch's many small commits do not inflate a pair.
+    Only code claims count (``entry`` and ``implementation``), the same files the map sizes.
+    """
+    claims: Dict[str, List[str]] = {}
+    for node in nodes:
+        for r in node["refs"]:
+            if r["role"] != "tests":
+                claims.setdefault(r["path"], []).append(node["id"])
+    try:
+        out = run_git(root, "log", "--first-parent", "--diff-merges=first-parent", "--name-only", "--no-renames", f"-n{limit}", "--format=%x00%H%x09%s")
+    except (GitError, subprocess.SubprocessError, OSError) as exc:
+        return {"status": "unavailable", "lens": "together", "reason": str(exc).strip() or "Git could not read the history"}
+    commits: List[Dict[str, Any]] = []
+    dropped = scanned = 0
+    for chunk in out.split("\0")[1:]:
+        head, _, body = chunk.partition("\n")
+        sha, _, subject = head.partition("\t")
+        scanned += 1
+        caps = sorted({c for p in body.splitlines() if p.strip() for c in claims.get(p.strip(), ())})
+        if len(caps) > MASS_COMMIT:
+            dropped += 1
+        elif caps:
+            commits.append({"sha": sha, "subject": subject, "caps": caps})
+    return {"status": "ok", "lens": "together", "commits": commits, "dropped": dropped, "scanned": scanned}
