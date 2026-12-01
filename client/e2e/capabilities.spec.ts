@@ -422,3 +422,94 @@ sections:
   await expect(page.locator('[data-capability="note-export"]')).not.toHaveClass(/cap-dim/);
   await expect(page).not.toHaveURL(/guide=/);
 });
+
+const APP = `app:
+  title: App
+  promise: Run the app end to end.
+  tests:
+    - path: e2e/app.spec.ts
+      scope: subtree
+
+app-ui:
+  parent: app
+  title: Show the UI
+  promise: The pages render the notes.
+  implementation: [client/ui.ts]
+
+app-api:
+  parent: app
+  title: Serve the API
+  promise: Answers each request. It reads the store first. It writes a log line last.
+  implementation: [server/api.ts]
+  tests: [server/api.test.ts]
+
+tools:
+  title: Tools
+  promise: Scripts for developers.
+
+seed-script:
+  parent: tools
+  title: Seed the database
+  promise: Fills a local database with sample notes.
+  state: untested
+  reason: A dev script run by hand.
+  implementation: [scripts/seed.ts]
+`;
+
+/** A repo for the second lens round: an untested node, a subtree test, a long promise, and commits by two authors. */
+function makeLensRepo(): string {
+  const dir = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "srcly-e2e-lens2-")), "repo");
+  const lines = (n: number, p: string, v = 0) => Array.from({ length: n }, (_, i) => `export const ${p}${i} = ${i + v};`).join("\n") + "\n";
+  const write = (rel: string, text: string) => {
+    fs.mkdirSync(path.dirname(path.join(dir, rel)), { recursive: true });
+    fs.writeFileSync(path.join(dir, rel), text);
+  };
+  const files: Record<string, string> = {
+    "client/ui.ts": lines(120, "u"),
+    "server/api.ts": lines(140, "h"),
+    "server/api.test.ts": `import { h1 } from "./api";\ntest("answers", () => expect(h1).toBe(1));\n`,
+    "scripts/seed.ts": lines(40, "s"),
+    "e2e/app.spec.ts": `test("app loads", async () => {});\n`,
+    "docs/capabilities/app.yaml": APP,
+  };
+  for (const [rel, text] of Object.entries(files)) write(rel, text);
+  const git = (...args: string[]) => execFileSync("git", ["-C", dir, ...args], { stdio: "ignore" });
+  const commit = (who: string, msg: string) => git("-c", `user.email=${who.toLowerCase()}@example.com`, "-c", `user.name=${who}`, "commit", "-qam", msg);
+  git("init", "-q", "-b", "main");
+  git("add", ".");
+  commit("Ana", "init");
+  write("client/ui.ts", lines(130, "u", 1));
+  commit("Ana", "ui");
+  write("server/api.ts", lines(140, "h", 1));
+  commit("Ben", "api");
+  return dir;
+}
+
+test("lens round 2: untested and inherited tests read apart from No test, and Map quality ranks the next fixes", async ({ page }) => {
+  const errors: string[] = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  const repo = makeLensRepo();
+  await page.goto(`/?${new URLSearchParams({ repo, view: "capabilities" })}`);
+  await expect(page.locator('[data-view="capabilities"]')).toHaveAttribute("data-cap-status", "checked", { timeout: 60_000 });
+
+  // #590: untested on purpose and covered by a parent's subtree test are not "No test".
+  await expect(page.locator('[data-capability="seed-script"]')).toHaveAttribute("data-test-level", "untested");
+  await expect(page.locator('[data-capability="app-ui"]')).toHaveAttribute("data-test-level", "inherited");
+  await page.locator('[data-capability="seed-script"]').click();
+  await expect(page.locator('[data-cap-detail="seed-script"] [data-cap-tests-line]')).toHaveText("Untested on purpose: A dev script run by hand.");
+  await page.locator('[data-capability="app-ui"]').click();
+  const ui = page.locator('[data-cap-detail="app-ui"]');
+  await expect(ui.locator("[data-cap-tests-line]")).toHaveText("No test of its own; covered end to end by App");
+  await expect(ui.locator("[data-cap-test-split]")).toContainText("inherited: 1 end-to-end lines");
+  await expect(ui.locator('[data-cap-inherited-test="e2e/app.spec.ts"]')).toContainText("from App");
+
+  // Map quality: the long promise is the one warning, and the rail lists it as the next fix.
+  await page.keyboard.press("Escape");
+  await page.locator('[data-cap-lens-option="quality"]').click();
+  await expect(page.locator('[data-cap-lens-option="quality"] [data-cap-lens-count]')).toHaveText("1 to fix");
+  await expect(page.locator('[data-capability="app-api"]')).toHaveAttribute("data-lens-level", "some");
+  await expect(page.locator("[data-cap-ranked]")).toContainText("long-promise");
+  await page.locator('[data-capability="app-api"]').click();
+  await expect(page.locator('[data-cap-detail="app-api"] [data-cap-lead]')).toContainText("long-promise");
+  expect(errors).toEqual([]);
+});
