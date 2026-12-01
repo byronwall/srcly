@@ -952,8 +952,11 @@ export default function CapabilitiesView(props: {
                     else if (!folder && t.id !== UNCLAIMED) setZoom(t.id);
                   };
                   const fits = () => t.w > 46 && t.h > 18;
+                  /** A capability tile that is itself a parent: its children show as outlines below its title, and a badge counts them. */
+                  const kids = () => (!file && !folder && !t.own ? (n()?.children.length ?? 0) : 0);
+                  const nested = () => kids() > 0 && lay().inner.some((b) => b.group === t.id);
                   // A word wider than the tile would break mid-word ("Comma nd"): one line with an ellipsis instead.
-                  const oneLine = () => !!file || Math.max(...label().split(/\s+/).map((w) => w.length)) * 6.6 > t.w - 12;
+                  const oneLine = () => !!file || nested() || Math.max(...label().split(/\s+/).map((w) => w.length)) * 6.6 > t.w - 12;
                   // Title lines that fit above the LOC line (14px each), so nothing is cut through.
                   const showLoc = () => t.h >= 38;
                   const lines = () => Math.max(1, Math.min(4, Math.floor((t.h - 8 - (showLoc() ? 14 : 0)) / 14.5)));
@@ -1009,6 +1012,11 @@ export default function CapabilitiesView(props: {
                         <Show when={showLoc()}>
                           <span class="rail-loc">
                             {fmt(shown())}
+                            <Show when={kids() > 0 && t.w > 100}>
+                              <span class="cap-kids" data-cap-kids={kids()}>
+                                {" "}+{kids()} {kids() === 1 ? "child" : "children"}
+                              </span>
+                            </Show>
                             <Show when={flag() && t.w > 90}>
                               <span class="cap-tile-flag" style={{ color: paint().mark }}>
                                 {flag()}
@@ -1028,6 +1036,25 @@ export default function CapabilitiesView(props: {
                     </button>
                   );
                 }}
+              </For>
+              {/* A parent tile's children, outlined inside it; its own files are one more box. Clicks pass through to the tile. */}
+              <For each={lay().inner}>
+                {(b) => (
+                  <div
+                    class="cap-inner"
+                    classList={{ "cap-inner-own": b.own }}
+                    style={{ left: `${b.x}px`, top: `${b.y}px`, width: `${b.w}px`, height: `${b.h}px` }}
+                    data-cap-inner={b.own ? `${b.group}:own` : b.id}
+                    aria-hidden="true"
+                  >
+                    <Show when={b.w > 64 && b.h > 18}>
+                      <span class="cap-inner-label">
+                        {b.rank ? `${b.rank}. ` : ""}
+                        {b.own ? "Own files" : byId().get(b.id)?.title}
+                      </span>
+                    </Show>
+                  </div>
+                )}
               </For>
               {/* The selection's link counts and the way into Links mode, just under its box. */}
               <Show when={!linksMode() && placeOfSelection() && edges()?.status === "ok" && current() && (edges() as { na: Record<string, string> }).na[current()!.id]}>
@@ -2114,6 +2141,11 @@ const CSS = `
 @media (hover: hover) { .cap-seg button[aria-checked="false"]:hover { color: var(--plc-on-surface); } }
 .cap-seg button:focus-visible, .cap-since:focus-visible { outline: 2px solid var(--plc-border-focus); outline-offset: 1px; }
 .cap-since { flex: none; height: 26px; padding: 0 6px; border: 1px solid var(--plc-border); border-radius: 6px; background: var(--plc-surface); font-size: 12px; color: var(--plc-on-surface); }
+/* A parent tile's children: quiet outlines under the tile's own text, never a click target. */
+.cap-inner { position: absolute; box-sizing: border-box; pointer-events: none; border: 1px solid color-mix(in oklab, var(--plc-on-surface) 18%, transparent); border-radius: 2px; overflow: hidden; }
+.cap-inner-own { border-style: dashed; }
+.cap-inner-label { display: block; padding: 1px 4px; font-size: 10.5px; line-height: 14px; color: var(--plc-on-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.cap-kids { color: var(--plc-on-subtle); font-family: var(--plc-font-sans, inherit); }
 /* The place of a capability in its parent's authored order (order:), before its title. */
 .cap-rank { display: inline-block; min-width: 15px; margin-right: 4px; padding: 0 3px; border-radius: 3px; font-size: 10.5px; line-height: 15px; text-align: center; font-variant-numeric: tabular-nums; color: var(--plc-on-muted); background: color-mix(in oklab, var(--plc-on-surface) 8%, transparent); vertical-align: 1px; }
 .cap-lens-note { min-width: 0; font-size: 12px; color: var(--plc-on-subtle); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
