@@ -567,6 +567,18 @@ def test_history_credits_a_merged_branch_and_follows_its_rename(repo, tmp_path):
     commit("Ann", "drop tab")
     _write(repo, {"src/t\tab.ts": "export const fresh = 1;\n"})
     assert "src/t\tab.ts" not in history(repo, 30)["files"]
+    # Main renames a file while a branch edits it under the old name: the branch's edit lands on today's name.
+    _write(repo, {"src/old.ts": body})
+    commit("Ann", "add old")
+    _git(repo, "switch", "-q", "-c", "side")
+    _write(repo, {"src/old.ts": body + "export const side = 1;\n"})
+    commit("Eve", "edit old")
+    _git(repo, "switch", "-q", "main")
+    _git(repo, "mv", "src/old.ts", "src/new.ts")
+    commit("Ann", "rename old")
+    subprocess.run(["git", "-C", str(repo), "-c", "user.name=Dan", "-c", "user.email=dan@x", "merge", "-q", "--no-ff", "-m", "merge side", "side"], check=True)
+    r = history(repo, 30)
+    assert r["files"]["src/new.ts"] == [21, 0] and r["authors"]["src/new.ts"] == {"Ann <ann@x>": 20, "Eve <eve@x>": 1}
     # A shallow clone cannot say what its oldest commit changed.
     clone = tmp_path / "shallow"
     subprocess.run(["git", "clone", "-q", "--depth", "1", f"file://{repo}", str(clone)], check=True)

@@ -177,8 +177,7 @@ class _TodayNames:
         paths: List[Optional[str]] = []
         before: Dict[str, Optional[str]] = {}
         for status, old, new in changes:
-            # A deletion is never today's file, even when another file has the name now.
-            paths.append(None if status == "D" else self.now(new))
+            paths.append(self.now(new))
             if status == "R":
                 # Before this commit, today's file lived at `old`; whatever was at `new` is another file.
                 before[old] = self.now(new)
@@ -282,6 +281,25 @@ def _author(header: List[str]) -> str:
     return f"{name} <{email}>" if email else name
 
 
+def _renames_between(root: Path, a: str, b: str) -> List[Tuple[str, str]]:
+    """``(path at a, path at b)`` for each file Git sees moved between two commits."""
+    try:
+        tokens = run_git(root, "diff", "--raw", "-z", "--find-renames", a, b).split("\0")
+    except GitError:
+        return []
+    pairs = []
+    i = 0
+    while i < len(tokens) and tokens[i].startswith(":"):
+        status = tokens[i].rsplit(" ", 1)[-1][:1]
+        if status in "RC":
+            if status == "R":
+                pairs.append((tokens[i + 1], tokens[i + 2]))
+            i += 3
+        else:
+            i += 2
+    return pairs
+
+
 def history(root: Path, days: int = 90) -> Dict[str, Any]:
     """Lines changed per file and per author over the last ``days``, for the churn window and the Ownership lens.
 
@@ -336,8 +354,9 @@ def history(root: Path, days: int = 90) -> Dict[str, Any]:
         nonlocal counted
         counted += 1
         who = _author(header)
-        for (_status, _old, new), now in zip(changes, names.step(changes)):
-            if now is None or now not in listed or new not in counts:
+        for (status, _old, new), now in zip(changes, names.step(changes)):
+            # A deletion is never today's file, even when another file has the name now.
+            if now is None or status == "D" or now not in listed or new not in counts:
                 continue
             added, deleted = counts[new]
             row = files.setdefault(now, [0, 0])
@@ -353,7 +372,12 @@ def history(root: Path, days: int = 90) -> Dict[str, Any]:
             count(header, changes, counts, names)
             continue
         # The branch's commits read names as they were at the merge; the merge itself counts no lines.
+        if not brought[header[0]]:
+            names.step(changes)
+            continue
         side = names.fork()
+        # A rename on the first-parent side since the fork: the branch's commits still use the old name.
+        side.step([("R", old, new) for old, new in _renames_between(root, parents[1], header[0])])
         for sha in brought[header[0]]:
             h, ch, co = graph[sha]
             if len(h[1].split()) < 2:
