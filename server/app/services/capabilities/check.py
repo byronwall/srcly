@@ -305,6 +305,8 @@ def _missing_hint(path: str, files: Set[str], renames: Dict[str, str]) -> Option
 def _resolve_ref(ref: Ref, head: Tree, idx: _Anchors) -> Dict[str, Any]:
     """The resolved form of one reference at head, for the JSON and the rules."""
     out: Dict[str, Any] = {"role": ref.role, "path": ref.path, "exists": ref.path in head.files}
+    if ref.scope:
+        out["scope"] = ref.scope
     if out["exists"]:
         out["class"] = file_classes.classify(ref.path)[0]
     if ref.only is not None:
@@ -424,9 +426,12 @@ def check(
         head_rels |= {renames.get(r.path, r.path) for _, r in base_tests if r.only is not None}
     head_idx = _anchor_index(root, head, head_rels, materialize=False)
 
+    resolved = {cid: [_resolve_ref(r, head, head_idx) for r in n.refs] for cid, n in cmap.nodes.items()}
     nodes_json: Dict[str, Dict[str, Any]] = {}
     for cid, n in cmap.nodes.items():
-        refs = [_resolve_ref(r, head, head_idx) for r in n.refs]
+        refs = resolved[cid]
+        # End-to-end tests an ancestor marks scope: subtree; they count for missing-test, apart from own lines.
+        inherited = [(a, res) for a in cmap.ancestors(cid) for res in resolved[a] if res.get("scope")]
         for res in refs:
             if res["path"] in sizes:  # whole-file LOC, so a reader can see where the code is
                 res["loc"] = sizes[res["path"]]
@@ -469,10 +474,20 @@ def check(
                     Diagnostic("stale-pointer", "error", f"docs: {d} is not a file at head", file=n.file, node=cid, path=d, suggestion=_missing_hint(d, head.files, renames))
                 )
         tests = [res for res in refs if res["role"] == "tests"]
-        if n.state == "untested" and n.code_paths():
+        if n.state == "untested" and inherited:
+            diags.append(
+                Diagnostic(
+                    "invalid-data",
+                    "error",
+                    f"state: untested, but it inherits tests from {inherited[0][0]} (scope: subtree); remove the state and its reason",
+                    file=n.file,
+                    node=cid,
+                )
+            )
+        elif n.state == "untested" and n.code_paths():
             # Declared on purpose: a warning, so the map can be complete without borrowing a test.
             diags.append(Diagnostic("missing-test", "warning", f"untested: {n.reason}", file=n.file, node=cid))
-        elif n.state == "built" and n.code_paths() and not any(t["resolves"] for t in tests):
+        elif n.state == "built" and n.code_paths() and not any(t["resolves"] for t in tests + [r for _, r in inherited]):
             diags.append(
                 Diagnostic(
                     "missing-test",
@@ -485,6 +500,10 @@ def check(
             )
         nodes_json[cid] = {
             "_evidence": _test_evidence(refs, head),
+            "_inherited": {
+                "inherited_lines": sum(_test_evidence([r for _, r in inherited], head).values()),
+                "inherited_from": [{"node": a, "path": r["path"], "resolves": r["resolves"]} for a, r in inherited],
+            },
             "id": cid,
             "file": n.file,
             "title": n.title,
@@ -651,6 +670,7 @@ def _size(cmap: CapabilityMap, nodes_json: Dict[str, Dict[str, Any]], claimants:
         }
         tests = [r for r in nodes_json[cid]["refs"] if r["role"] == "tests"]
         ev = nodes_json[cid].pop("_evidence")
+        inherited = nodes_json[cid].pop("_inherited")
         lines = ev["unit_lines"] + ev["e2e_lines"]
         nodes_json[cid]["tests"] = {
             "linked": len(tests),
@@ -658,6 +678,8 @@ def _size(cmap: CapabilityMap, nodes_json: Dict[str, Dict[str, Any]], claimants:
             **ev,
             # Linked test lines per 100 allocated LOC of the node's own code; None when it claims no code.
             "lines_per_100_loc": round(100 * lines / float(direct[cid]), 1) if direct[cid] else None,
+            # Lines of an ancestor's scope: subtree tests: "covered end to end", never in the density above.
+            **inherited,
         }
     claimed_files = sum(p in claimants for p in sizes)
     return {
@@ -722,8 +744,9 @@ def render(result: Dict[str, Any], *, unclaimed_limit: int = 15) -> str:
             pad = "  " * (depth[n["id"]] + 1)
             t = n["tests"]
             planned = f" ({n['state']})" if n["state"] != "built" else ""
+            via = f" +{len(t['inherited_from'])} inherited" if t["inherited_from"] else ""
             lines.append(
-                f"{pad}{n['id']}{planned}: {n['loc']['total']:,.0f} LOC, {n['loc']['files']} files, tests {t['resolved']}/{t['linked']} · {n['title']}"
+                f"{pad}{n['id']}{planned}: {n['loc']['total']:,.0f} LOC, {n['loc']['files']} files, tests {t['resolved']}/{t['linked']}{via} · {n['title']}"
             )
         untested = [n for n in result["nodes"] if n["state"] == "untested"]
         if untested:

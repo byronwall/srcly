@@ -48,6 +48,7 @@ class Ref:
     role: str
     path: str
     only: Optional[List[str]] = None  # None: the whole file
+    scope: Optional[str] = None  # "subtree": a test that also proves every descendant (tests only)
 
 
 @dataclass
@@ -83,6 +84,15 @@ class CapabilityMap:
 
     def roots(self) -> List[str]:
         return [i for i, n in self.nodes.items() if n.parent is None or n.parent not in self.nodes]
+
+    def ancestors(self, cid: str) -> List[str]:
+        """The parent chain of ``cid``, nearest first."""
+        out: List[str] = []
+        cur = self.nodes[cid].parent
+        while cur is not None and cur in self.nodes:
+            out.append(cur)
+            cur = self.nodes[cur].parent
+        return out
 
 
 class _StrictLoader(yaml.SafeLoader):
@@ -181,6 +191,9 @@ def load(texts: Dict[str, str]) -> CapabilityMap:
     for cid, n in nodes.items():
         if n.parent is not None:
             nodes[n.parent].children.append(cid)
+    for cid, n in nodes.items():
+        if any(r.scope for r in n.refs) and not n.children:
+            err("a scope: subtree test needs children to pass to; write a plain test entry", n.file, cid)
     return CapabilityMap(nodes, files, diags)
 
 
@@ -279,9 +292,9 @@ def _ref(role: str, item: Any, where: str, file: str, cid: str, err) -> Optional
             return None
         return Ref(role, item)
     if not isinstance(item, dict):
-        err(f"{where}: write a path, or a map with path and only", file, cid)
+        err(f"{where}: write a path, or a map with path and only or scope", file, cid)
         return None
-    extra = set(item) - {"path", "only"}
+    extra = set(item) - {"path", "only", "scope"}
     if extra:
         err(f"{where}: unknown keys {sorted(map(str, extra))}", file, cid)
         return None
@@ -289,8 +302,18 @@ def _ref(role: str, item: Any, where: str, file: str, cid: str, err) -> Optional
     if problem := path_problem(path):
         err(f"{where}: {problem}", file, cid, path if isinstance(path, str) else None)
         return None
+    scope = item.get("scope")
+    if "scope" in item:
+        if role != "tests":
+            err(f"{where}: scope is only for tests", file, cid, path)
+            return None
+        if scope != "subtree":
+            err(f"{where}: scope must be subtree", file, cid, path)
+            return None
     if "only" not in item:
-        err(f"{where}: a map needs only:; write a plain path to claim the whole file", file, cid, path)
+        if scope:
+            return Ref(role, path, None, scope)
+        err(f"{where}: a map needs only: or scope:; write a plain path to claim the whole file", file, cid, path)
         return None
     if not isinstance(only, list) or not only:
         err(f"{where}: only must be a non-empty list of names", file, cid, path)
@@ -301,7 +324,7 @@ def _ref(role: str, item: Any, where: str, file: str, cid: str, err) -> Optional
     if len(set(only)) != len(only):
         err(f"{where}: only lists a name twice", file, cid, path)
         return None
-    return Ref(role, path, list(only))
+    return Ref(role, path, list(only), scope)
 
 
 def _cycle_members(nodes: Dict[str, Capability]) -> List[str]:
