@@ -41,15 +41,20 @@ class CheckerRefs:
 
 
 # Reasons the checker will still be missing on the next request: the index may cache its fallback.
+# A crash or timeout on record is tried again after this many seconds: often enough that
+# Symbols leaves tree-sitter once the cause passes, rarely enough that an engine that
+# crashes on this program is not restarted on every search.
+RETRY_SECONDS = 120.0
+
 LASTING = frozenset({"python-root", "node-not-found", "engine-missing", "no-tsconfig", "no-ts-files", "typescript-not-found", "engine-protocol-mismatch"})
 
 
 def still_missing(root: Path, registry=None) -> bool:
-    """Whether the engine still cannot run for the root: no Node or engine, or a failure on record."""
+    """Whether the engine still cannot run for the root: no Node or engine, or a failure on record that is not due a retry."""
     from app.services.dataflow.engine import registry as shared
 
     reg = registry if registry is not None else shared
-    return not reg.probe(root).available or reg.failure(root) is not None
+    return not reg.probe(root).available or not reg.can_retry(root, RETRY_SECONDS)
 
 
 def query(root: Path, registry=None, refresh: bool = False) -> Tuple[Optional[SymbolRefsResult], Optional[str]]:
@@ -68,7 +73,7 @@ def query(root: Path, registry=None, refresh: bool = False) -> Tuple[Optional[Sy
     if found.language != "typescript":
         return None, "python-root"
     known = reg.failure(root)
-    if known is not None:
+    if known is not None and not reg.retry_failed(root, RETRY_SECONDS):
         return None, known.code
     try:
         status = reg.query(root, "status", {})

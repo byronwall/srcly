@@ -1,12 +1,14 @@
 """`srcly capabilities check` on a small Git repo: each lint rule, and the LOC invariant."""
 
 import json
+import os
 import subprocess
 from pathlib import Path
 
 import pytest
 
 from app.run import main
+from app.routers.capabilities import _tree_key
 from app.services.capabilities import model
 from app.services.capabilities.check import check
 
@@ -70,7 +72,9 @@ calendar:
 
 
 def _git(root: Path, *args: str) -> None:
-    subprocess.run(["git", "-C", str(root), *args], check=True, capture_output=True)
+    # An identity on every call: a submodule's clone has no config, and CI has no global one.
+    ident = ["-c", "user.email=t@example.com", "-c", "user.name=T"]
+    subprocess.run(["git", "-C", str(root), *ident, *args], check=True, capture_output=True)
 
 
 def _write(root: Path, files: dict) -> None:
@@ -511,3 +515,47 @@ def test_a_scoped_changes_run_credits_no_file_moved_out_of_the_folder(repo, caps
     whole = json.loads(_cli(capsys, "changes", str(repo), *argv))["capabilities"]
     scoped = json.loads(_cli(capsys, "changes", str(repo / "src"), *argv))["capabilities"]
     assert [r["id"] for r in whole["touched"]] == ["board"] and scoped["touched"] == []
+
+
+def test_code_in_a_checked_out_submodule_is_eligible_and_new_only_since_base(repo, tmp_path):
+    lib = tmp_path / "lib"
+    lib.mkdir()
+    _git(lib, "init", "-q", "-b", "main")
+    _git(lib, "config", "user.email", "t@example.com")
+    _git(lib, "config", "user.name", "T")
+    _write(lib, {"old.ts": "export const old = 1;\nexport const older = 2;\n"})
+    _git(lib, "add", ".")
+    _git(lib, "commit", "-q", "-m", "lib")
+    _git(repo, "-c", "protocol.file.allow=always", "submodule", "add", "-q", str(lib), "nested")
+    _git(repo, "commit", "-q", "-m", "submodule")
+    _git(repo, "branch", "-f", "base")
+    # A new file in the submodule's working tree; the parent lists only the gitlink.
+    _write(repo, {"nested/new.ts": "export const a = 1;\nexport const b = 2;\nexport const c = 3;\nexport const d = 4;\nexport const e = 5;\n"})
+    # A rename inside the submodule is not new code.
+    _git(repo / "nested", "mv", "old.ts", "renamed.ts")
+    r = check(repo, "base")
+    assert [d["path"] for d in r["diagnostics"] if d["rule"] == "unclaimed-new-code"] == ["nested/new.ts"]
+    assert {u["path"] for u in r["unclaimed"]} == {"src/legacy.ts", "nested/renamed.ts", "nested/new.ts"}
+    # The map endpoint's cache key sees an edit inside a submodule that is already dirty,
+    # also when the parent's status is told to ignore it.
+    _git(repo, "config", "submodule.nested.ignore", "all")
+    key = _tree_key(repo)
+    (repo / "nested/new.ts").write_text("export const a = 2;\nexport const b = 2;\nexport const c = 3;\nexport const d = 4;\nexport const e = 5;\n")
+    os.utime(repo / "nested/new.ts", ns=(1, 1))
+    assert _tree_key(repo) != key
+    _git(repo, "config", "--unset", "submodule.nested.ignore")
+    area = repo / "docs/capabilities/collections.yaml"
+    area.write_text(area.read_text().replace("  entry: [src/Board.tsx]", "  entry: [src/Board.tsx, nested/new.ts]"))
+    r = check(repo, "base")
+    assert r["ok"], r["diagnostics"]
+    # Moved to a newer commit, beside a second checkout of the same repo: only files added
+    # in that commit or in the new checkout are new.
+    _git(repo, "mv", "nested", "moved")
+    area.write_text(area.read_text().replace("nested/new.ts", "moved/new.ts"))
+    _write(repo, {"moved/added.ts": "export const added = 1;\n"})
+    _git(repo / "moved", "add", "added.ts")
+    _git(repo / "moved", "commit", "-q", "-m", "added")
+    _git(repo, "add", "moved")
+    _git(repo, "-c", "protocol.file.allow=always", "submodule", "add", "-q", str(lib), "other")
+    r = check(repo, "base")
+    assert sorted(d["path"] for d in r["diagnostics"] if d["rule"] == "unclaimed-new-code") == ["moved/added.ts", "other/old.ts"]

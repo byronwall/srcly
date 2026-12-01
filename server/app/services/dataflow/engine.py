@@ -109,6 +109,8 @@ class EngineProcess:
         self.crashed: EngineCrashed | None = None
         self.last_used = time.monotonic()
         self.queries = 0
+        # Set when the registry closes it on purpose; its failures are then not recorded.
+        self.retired = False
 
     # ---- lifecycle -------------------------------------------------------
 
@@ -383,8 +385,9 @@ class EngineRegistry:
         self._env = {"SRCLY_DATAFLOW_CACHE_DIR": str(cache_dir().parent / "dataflow"), **(env or {})}
         self._lock = threading.RLock()
         self._engines: dict[Path, EngineProcess] = {}
-        # A root whose engine crashed stays N/A until an explicit start.
+        # A root whose engine crashed stays N/A until an explicit start or ``retry_failed``.
         self._failed: dict[Path, EngineError] = {}
+        self._failed_at: dict[Path, float] = {}  # monotonic time of each recorded failure
         # Roots whose background start (tier 1) is still running.
         self._warming: dict[Path, threading.Thread] = {}
         # Closes idle children while any are alive (``_start_reaper``).
@@ -406,6 +409,34 @@ class EngineRegistry:
     def failure(self, root: Path) -> EngineError | None:
         with self._lock:
             return self._failed.get(self.key(root))
+
+    def can_retry(self, root: Path, after: float) -> bool:
+        """Whether no failure is on record, or only a crash or timeout at least ``after`` seconds old."""
+        key = self.key(root)
+        with self._lock:
+            failed = self._failed.get(key)
+            if failed is None:
+                return True
+            return failed.code != "engine-protocol-mismatch" and time.monotonic() - self._failed_at.get(key, 0.0) >= after
+
+    def retry_failed(self, root: Path, after: float) -> bool:
+        """
+        Clear a crash or timeout recorded at least ``after`` seconds ago, so the next
+        call starts a fresh engine. A child that survived a timeout is closed. True when
+        no failure stays on record.
+        """
+        key = self.key(root)
+        with self._lock:
+            if key not in self._failed:
+                return True
+            if not self.can_retry(key, after):
+                return False
+            self._failed.pop(key, None)
+            engine = self._engines.pop(key, None)
+        if engine is not None:
+            engine.retired = True
+            engine.close()
+        return True
 
     def warming(self, root: Path) -> bool:
         with self._lock:
@@ -479,7 +510,8 @@ class EngineRegistry:
                 except EngineError as exc:
                     if exc.code not in ("cancelled",):
                         with self._lock:
-                            self._failed.setdefault(key, exc)
+                            if key not in self._failed:
+                                self._failed[key], self._failed_at[key] = exc, time.monotonic()
 
             thread = threading.Thread(target=warm, name=f"dataflow-start-{key.name}", daemon=True)
             self._warming[key] = thread
@@ -515,8 +547,10 @@ class EngineRegistry:
 
     def _record_failure(self, key: Path, engine: EngineProcess, exc: EngineError) -> None:
         with self._lock:
+            if engine.retired:  # closed on purpose: its requests failing says nothing about the next engine
+                return
             if exc.code in ("engine-crashed", "timed-out", "engine-protocol-mismatch"):
-                self._failed[key] = exc
+                self._failed[key], self._failed_at[key] = exc, time.monotonic()
                 if self._engines.get(key) is engine:
                     self._engines.pop(key, None)
 

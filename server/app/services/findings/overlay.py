@@ -108,18 +108,17 @@ def file_findings(path: str, result: Optional[FindingsResult]) -> dict[str, Any]
     path = os.path.realpath(path)
     count, _errors, reason = file_counts(path, result, {})
     tools = [t.summary() for t in result.covering(path)] if result.status == "ok" else []
+    # A tool that failed partway keeps what it found in the files it read: shown, but the count stays N/A.
+    findings = [f.as_dict() for f in result.findings if f.path == path]
     if count is None:
         status = "running" if result.status == "running" else "na"
-        return {"status": status, "reason": reason, "tools": tools, "findings": []}
-    findings = [f.as_dict() for f in result.findings if f.path == path]
+        return {"status": status, "reason": reason, "tools": tools, "findings": findings}
     return {"status": "ok", "reason": "", "tools": tools, "findings": findings}
 
 
 def markers_for(path: str, result: Optional[FindingsResult]) -> dict[str, list[dict]]:
     """Code viewer line marks: every finding under ``finding_count``, errors also under ``error_count``."""
     data = file_findings(path, result)
-    if data["status"] != "ok":
-        return {}
     labels = {t["id"]: t["tool"] for t in data["tools"]}
     out: dict[str, list[dict]] = {}
     for f in data["findings"]:
