@@ -9,6 +9,7 @@ cheap, deterministic and easy to explain; the reason names the rule that fired.
 
 from __future__ import annotations
 
+import re
 from pathlib import PurePosixPath
 from typing import Literal
 
@@ -24,6 +25,13 @@ _DOC_SUFFIXES = {".md", ".mdx", ".mdc", ".markdown", ".rst", ".txt", ".adoc"}
 _STYLE_SUFFIXES = {".css", ".scss", ".sass", ".less", ".styl"}
 _DATA_SUFFIXES = {".csv", ".tsv", ".jsonl", ".ndjson", ".parquet", ".sql"}
 _CONFIG_SUFFIXES = {".json", ".jsonc", ".yml", ".yaml", ".toml", ".ini", ".cfg", ".lock", ".env"}
+# Legal text and diagram sources: read by people, not run.
+_DOC_NAMES = re.compile(r"(LICEN[CS]E|COPYING|NOTICE)([-_.][\w.-]*)?")
+_DIAGRAM_SUFFIXES = {".dot", ".gv"}
+# Build and tool setup that is code by syntax but not product code.
+_CONFIG_NAMES = {"Makefile", "GNUmakefile", "makefile"}
+_CONFIG_DIRS = {".storybook"}
+_SCRIPT_SUFFIXES = {".js", ".cjs", ".mjs", ".ts", ".cts", ".mts"}
 _LOCKFILES = {"package-lock.json", "pnpm-lock.yaml", "yarn.lock", "uv.lock", "poetry.lock", "Cargo.lock", "Gemfile.lock"}
 
 
@@ -47,8 +55,14 @@ def classify(path: str) -> tuple[FileClass, str]:
         return "fixture", "test snapshot (.snap)"
     if hit := next((d for d in dirs if d in _FIXTURE_DIRS), None):
         return "fixture", f"under {hit}/"
+    if ".stories." in name:
+        return "fixture", "Storybook story (.stories.)"
     if suffix in _DOC_SUFFIXES:
         return "docs", f"{suffix} document"
+    if _DOC_NAMES.fullmatch(name):
+        return "docs", "license or notice"
+    if suffix in _DIAGRAM_SUFFIXES:
+        return "docs", f"{suffix} diagram source"
     if suffix in _STYLE_SUFFIXES:
         return "style", f"{suffix} stylesheet"
     if hit := next((d for d in dirs if d in _TEST_DIRS), None):
@@ -57,6 +71,12 @@ def classify(path: str) -> tuple[FileClass, str]:
         return "test", "test file name"
     if name == "conftest.py":
         return "test", "pytest conftest"
+    if hit := next((d for d in dirs if d in _CONFIG_DIRS), None):
+        return "config", f"under {hit}/"
+    if name in _CONFIG_NAMES:
+        return "config", "Makefile"
+    if suffix in _SCRIPT_SUFFIXES and (".config." in name or name.startswith(".")):
+        return "config", "tool config file"
     if suffix in _DATA_SUFFIXES:
         return "data", f"{suffix} data"
     if suffix in _CONFIG_SUFFIXES or (name.startswith(".") and not suffix) or name.startswith(".env"):

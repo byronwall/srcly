@@ -16,6 +16,7 @@ type Ref = Path | { path: Path; only: string[] }
 type Capability = {
   title: string
   promise: string                    // 1–2 sentences of observable behavior; the capability's own docs
+  how?: string                       // how it works: steps, data, interaction; a few sentences
   parent?: Id
   state?: "planned" | "built"        // default built; a planned node may claim no code
   tasks?: string[]                   // planning IDs, such as TASK-0101
@@ -28,6 +29,7 @@ type Capability = {
 type AreaFile = Record<Id, Capability>
 ```
 
+- `promise` is the contract: what a person can do or see, short enough to test. `how` is the mechanism: the steps, the data that flows through, what calls what. Keep the mechanism out of the promise. For example, a pipeline step's promise is "Each line item gets the price its rule gives", and its `how` is "Step 2 of 4. Match each line item to its price rule, starting from the customer's region."
 - The ID is the identity. The file only groups related edits, so moving a node to another file or parent changes one or two lines.
 - Leave out empty fields. An empty list is an error.
 - A node with children may also claim code.
@@ -94,11 +96,11 @@ The check asserts that the roots' totals plus Unclaimed equal the eligible LOC, 
 
 - `ok`, `status` (`checked` or `no-map`), `counts` by severity, `base` (`ref` and `sha`) or `base_note`.
 - `loc`: `eligible`, `claimed` (and `claimed_exact` as `[numerator, denominator]`), `unclaimed`, file counts, `claimed_pct` and `invariant_holds`.
-- `nodes`, depth-first from each root: `id`, `file`, `title`, `promise`, `parent`, `children`, `state`, `tasks`, `docs`, `refs` (each with `role`, `path`, `exists`, `class`, `resolves`, and for `only:` each name's `resolved` anchor or its `candidates`), `loc` (`direct`, `total`, `total_exact`, `files`, `shared_files`) and `tests` (`linked`, `resolved`).
+- `nodes`, depth-first from each root: `id`, `file`, `title`, `promise`, `how` (null when absent), `parent`, `children`, `state`, `tasks`, `docs`, `refs` (each with `role`, `path`, `exists`, `class`, `resolves`, and for `only:` each name's `resolved` anchor or its `candidates`), `loc` (`direct`, `total`, `total_exact`, `files`, `shared_files`) and `tests` (`linked`, `resolved`).
 - `roots`, `diagnostics` (`rule`, `severity`, `message`, and `file`, `node`, `path`, `suggestion` when known).
 - `unclaimed` (largest first, `new` marks a file added since base) and `shared` (files with several owners).
 - Each node's `tests` also carries `unit_lines` and `e2e_lines` (the lines of each resolving test reference: the named suites or cases when `only:` narrows the file, else the whole file; a path under `e2e/` or named `*.spec.*` is e2e) and `lines_per_100_loc` against the node's own allocated LOC. It measures what is linked, not coverage.
 
 ## In the app
 
-When a repo has area files, Srcly opens on the **Capabilities** view: each product area is a box of its capabilities, sized by allocated LOC, with Unclaimed as its own hatched box. A capability's color is its linked test lines per 100 LOC: none, under 5, 5 to 25, or 25 and more. Select one to read its promise, files and tests, and open any file at its anchor. `GET /api/capabilities?path=<repo>` serves the same result as `--no-base --format json`. A repo with no area files shows normal Srcly.
+When a repo has area files, Srcly opens on the **Capabilities** view: each product area is a box of its capabilities, sized by allocated LOC, with Unclaimed as its own hatched box. A capability's color is its linked test lines per 100 LOC: none, under 5, 5 to 25, or 25 and more. Select one to read its promise, files and tests, and open any file at its anchor. `GET /api/capabilities?path=<repo>` serves the same result as `--no-base --format json`. A repo with no area files opens on the treemap; its Capabilities view shows how much code there is to map and links to this page and the drafting recipe.
