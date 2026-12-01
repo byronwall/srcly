@@ -173,7 +173,8 @@ def _ref_line(ref: Dict[str, Any]) -> str:
         parts.append("only " + ", ".join(a["name"] for a in ref["only"]))
     if not ref["resolves"]:
         parts.append("does not resolve")
-    return f"- `{ref['path']}`: {'; '.join(parts)}"
+    line = f"- `{ref['path']}`: {'; '.join(parts)}"
+    return f"{line}. {ref['description']}" if ref.get("description") else line
 
 
 def render_explain(payload: Dict[str, Any], *, command: str = "srcly explain .") -> str:

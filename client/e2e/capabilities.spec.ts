@@ -57,6 +57,8 @@ function makeRepo(withMap: boolean): string {
     "src/tasks.test.ts": `import { t1 } from "./tasks";\ndescribe("ticking", () => {\n  test("marks done", () => expect(t1).toBe(1));\n});\n`,
   };
   if (withMap) {
+    // The export states what it does; the editor does not (#531).
+    files["src/export.ts"] = "/** Writes a note out as Markdown, one line per block. */\n" + files["src/export.ts"];
     files["docs/capabilities/notes.yaml"] = AREA;
     files["docs/capabilities/tasks.yaml"] = TASKS;
   }
@@ -92,6 +94,8 @@ test("a repo with a map opens on its capabilities; one without keeps the treemap
   await expect(detail).toContainText("Download a note as Markdown.");
   await expect(detail.locator("[data-cap-how]")).toHaveText("The note's blocks are written out in order, one Markdown line per block.");
   await expect(detail.locator('[data-file="src/export.ts"]')).toBeVisible();
+  await expect(detail.locator('[data-file-desc="src/export.ts"]')).toHaveText("Writes a note out as Markdown, one line per block.");
+  await expect(detail.locator("[data-cap-desc-share]")).toHaveText("Descriptions: 1 of 1 files");
   await expect(page).toHaveURL(/cap=note-export/);
   await page.screenshot({ path: path.join(SHOTS, "capabilities.png") });
 
@@ -172,6 +176,10 @@ test("one breadcrumb follows the selection, and Escape over the code preview kee
   await expect(page.locator('[aria-modal="true"]')).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(page.locator('[data-cap-detail="note-editor"]')).toBeVisible();
+  // A file tile's card says what the file says it does.
+  await page.locator('[data-cap-file-tile="src/export.ts"]').hover();
+  await expect(page.locator('[data-cap-file-card="src/export.ts"]')).toContainText("Writes a note out as Markdown, one line per block.");
+  await page.mouse.move(0, 0);
   // Zoomed into Notes, a pick from another area moves the map there, so the selected tile is on screen.
   await page.locator("[data-cap-search] input").fill("Tick a task");
   await page.keyboard.press("Enter");

@@ -124,7 +124,8 @@ export default function CapabilitiesView(props: {
   const [since, setSinceSignal] = createSignal(readParam("capbase") ?? "pr");
   const head = readParam("caphead");
   /** The hovered element itself, not a saved rect: the card is placed from it while it is still on screen. */
-  const [hover, setHover] = createSignal<{ id: string; el: HTMLElement } | null>(null);
+  /** `file`: a file tile, whose card names the file and what it says it does. */
+  const [hover, setHover] = createSignal<{ id: string; el: HTMLElement; file?: string } | null>(null);
   /** Narrow views: the rail is shown over the map on demand (always when something is selected). */
   const [railShown, setRailShown] = createSignal(false);
   let hoverTimer: number | undefined;
@@ -610,12 +611,12 @@ export default function CapabilitiesView(props: {
   const unbackedOf = (id: string) =>
     new Set((props.map?.diagnostics ?? []).filter((d) => d.rule === "unbacked-use" && d.node === id).map((d) => /^uses: (\S+) /.exec(d.message)?.[1] ?? ""));
 
-  const hoverIn = (id: string, el: HTMLElement, now = false) => {
+  const hoverIn = (id: string, el: HTMLElement, now = false, file?: string) => {
     window.clearTimeout(hoverTimer);
     const open = () => {
       // The element can be gone by the time the delay ends (a click re-rendered the rail): no card then.
       const r = el.getBoundingClientRect();
-      if (el.isConnected && r.width > 0 && r.height > 0) setHover({ id, el });
+      if (el.isConnected && r.width > 0 && r.height > 0) setHover({ id, el, file });
     };
     if (now || hover()) open();
     else hoverTimer = window.setTimeout(open, HOVER_OPEN_MS);
@@ -937,9 +938,9 @@ export default function CapabilitiesView(props: {
                         setFileSel(file ?? null);
                       }}
                       onDblClick={act}
-                      onPointerEnter={(e) => !folder && !file && t.id !== UNCLAIMED && hoverIn(t.id, e.currentTarget)}
+                      onPointerEnter={(e) => !folder && t.id !== UNCLAIMED && hoverIn(t.id, e.currentTarget, false, file)}
                       onPointerLeave={hoverOut}
-                      onFocus={(e) => !folder && !file && t.id !== UNCLAIMED && hoverIn(t.id, e.currentTarget, true)}
+                      onFocus={(e) => !folder && t.id !== UNCLAIMED && hoverIn(t.id, e.currentTarget, true, file)}
                       onBlur={hoverOut}
                     >
                       <Show when={fits()}>
@@ -1071,7 +1072,10 @@ export default function CapabilitiesView(props: {
           />
         </div>
       </Show>
-      <Show when={hover() && byId().get(hover()!.id)}>
+      <Show when={hover()?.file && byId().get(hover()!.id)}>
+        <FileCard node={byId().get(hover()!.id)!} file={hover()!.file!} el={hover()!.el} />
+      </Show>
+      <Show when={hover() && !hover()!.file && byId().get(hover()!.id)}>
         <CapCard node={byId().get(hover()!.id)!} el={hover()!.el} crumb={crumb(hover()!.id)} change={lensChange(hover()!.id)} lead={leadOf(hover()!.id)} />
       </Show>
     </div>
@@ -1227,6 +1231,22 @@ function RankedSection(props: { ranked: Ranked; byId: Map<string, CapNode>; onSe
         </For>
       </ul>
     </RailSection>
+  );
+}
+
+/** A file tile: the file, what it says it does, and the capability it serves. */
+function FileCard(props: { node: CapNode; file: string; el: HTMLElement }) {
+  const ref = () => props.node.refs.find((r) => r.path === props.file && r.role !== "tests");
+  return (
+    <HoverCard anchor={props.el} crumb={props.node.title} title={props.file.slice(props.file.lastIndexOf("/") + 1)} foot="Click to select · double-click to open" width={340} data-cap-file-card={props.file}>
+      <div class="cap-card-path">{props.file}</div>
+      <Show when={ref()?.description}>
+        {(d) => <p class="cap-card-promise">{d()}</p>}
+      </Show>
+      <Show when={ref()?.loc !== undefined}>
+        <div class="rail-loc">{fmt(ref()!.loc!)} LOC</div>
+      </Show>
+    </HoverCard>
   );
 }
 
@@ -1554,6 +1574,7 @@ function refItem(r: CapRef, onOpenAt: (at: string, line?: number) => void): File
     start: r.role === "entry",
     bad: !r.resolves,
     line: only?.[0]?.resolved?.line,
+    description: r.role === "tests" ? undefined : r.description,
     below: only ? <Anchors r={r} onOpenAt={onOpenAt} /> : outline?.length ? <TestOutline rows={outline} onOpen={(line) => onOpenAt(r.path, line)} /> : undefined,
   };
 }
@@ -1722,6 +1743,11 @@ function Detail(props: {
       <Show when={code().length}>
         <RailSection title="Files" count={code().length}>
           <FileList files={code()} current={props.current} onOpen={props.onOpenAt} />
+          <Show when={props.node.descriptions?.files}>
+            <p class="cap-desc-share" data-cap-desc-share>
+              Descriptions: {props.node.descriptions!.described} of {props.node.descriptions!.files} files
+            </p>
+          </Show>
         </RailSection>
       </Show>
       <Show when={tests().length}>
@@ -1894,6 +1920,8 @@ const CSS = `
 .cap-area-mag:active, .cap-weak:active, .cap-seg button[aria-checked="false"]:active { background: var(--plc-surface-pressed); }
 .cap-area-mag:active, .cap-weak:active { transform: scale(0.94); }
 .cap-card-promise { margin: 6px 0 10px; font-size: 13px; line-height: 1.5; }
+.cap-card-path { margin-top: 2px; font-family: var(--plc-font-mono, ui-monospace, monospace); font-size: 11px; color: var(--plc-on-subtle); overflow-wrap: anywhere; }
+.cap-desc-share { margin-top: 6px; font-size: 11.5px; color: var(--plc-on-subtle); }
 .cap-card-promise + .cap-how { margin: -4px 0 10px; font-size: 12px; line-height: 1.5; color: var(--plc-on-muted); white-space: pre-line; }
 .rail-prose.cap-how { font-size: 13px; color: var(--plc-on-muted); white-space: pre-line; }
 .cap-loading-note { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); max-width: 44ch; margin: 0; padding: 10px 14px; border-radius: 6px; background: var(--plc-surface); border: 1px solid var(--plc-border); font-size: 13px; line-height: 1.5; color: var(--plc-on-muted); text-align: center; }

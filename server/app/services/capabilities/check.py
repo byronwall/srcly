@@ -40,7 +40,7 @@ from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Set, Tuple
 
 from app.services import file_classes
-from app.services.capabilities import anchors, quality
+from app.services.capabilities import anchors, describe, quality
 from app.services.capabilities.model import (
     AREA_DIR,
     CODE_ROLES,
@@ -427,6 +427,13 @@ def check(
     head_idx = _anchor_index(root, head, head_rels, materialize=False)
 
     resolved = {cid: [_resolve_ref(r, head, head_idx) for r in n.refs] for cid, n in cmap.nodes.items()}
+    descs: Dict[str, Optional[str]] = {}
+
+    def desc(rel: str) -> Optional[str]:
+        if rel not in descs:
+            descs[rel] = describe.description(head.read(rel), rel) if describe.supported(rel) else None
+        return descs[rel]
+
     nodes_json: Dict[str, Dict[str, Any]] = {}
     for cid, n in cmap.nodes.items():
         refs = resolved[cid]
@@ -435,6 +442,8 @@ def check(
         for res in refs:
             if res["path"] in sizes:  # whole-file LOC, so a reader can see where the code is
                 res["loc"] = sizes[res["path"]]
+            if res["exists"] and (text := desc(res["path"])):
+                res["description"] = text
         for r, res in zip(n.refs, refs):
             if not res["exists"]:
                 diags.append(
@@ -518,6 +527,8 @@ def check(
             "refs": refs,
             "docs": list(n.docs),
             "uses": dict(n.uses),
+            # The node's own claimed code files that state what they do (#531).
+            "descriptions": _described([p for p in n.code_paths() if p in sizes], desc),
         }
 
     # Unclaimed new code: added since base, eligible, and no code claim at head.
@@ -591,6 +602,7 @@ def check(
         unclaimed=unclaimed,
         shared=shared,
         next_fixes=next_fixes,
+        descriptions=_described([p for p in sizes if p in claimants], desc),
     )
     return result
 
@@ -626,6 +638,10 @@ def _unbacked_uses(root: Path, cmap: CapabilityMap, nodes_json: Dict[str, Dict[s
                     )
                 )
     return out
+
+
+def _described(paths: List[str], desc: Callable[[str], Optional[str]]) -> Dict[str, int]:
+    return {"files": len(paths), "described": sum(desc(p) is not None for p in paths)}
 
 
 def _tree_order(cmap: CapabilityMap) -> List[str]:
@@ -749,7 +765,11 @@ def render(result: Dict[str, Any], *, unclaimed_limit: int = 15) -> str:
                 lines.append(f"  [{rule}] {tally[rule]} map-quality warnings (the worst are under Next fixes; all are in --format json)")
     if result["status"] == "checked":
         lines.append("")
-        lines.append("Capabilities (allocated LOC, own files, tests resolved/linked):")
+        d = result["descriptions"]
+        share = f" ({round(100 * d['described'] / d['files'])}%)" if d["files"] else ""
+        lines.append(f"Descriptions: {d['described']:,} of {d['files']:,} claimed code files state what they do{share}.")
+        lines.append("")
+        lines.append("Capabilities (allocated LOC, own files, tests resolved/linked, files with a description):")
         depth: Dict[str, int] = {}
         for n in result["nodes"]:
             depth[n["id"]] = depth[n["parent"]] + 1 if n["parent"] in depth else 0
@@ -759,7 +779,7 @@ def render(result: Dict[str, Any], *, unclaimed_limit: int = 15) -> str:
             proven = sum(i["resolves"] for i in t["inherited_from"])
             via = f" +{proven}/{len(t['inherited_from'])} inherited" if t["inherited_from"] else ""
             lines.append(
-                f"{pad}{n['id']}{planned}: {n['loc']['total']:,.0f} LOC, {n['loc']['files']} files, tests {t['resolved']}/{t['linked']}{via} · {n['title']}"
+                f"{pad}{n['id']}{planned}: {n['loc']['total']:,.0f} LOC, {n['loc']['files']} files, tests {t['resolved']}/{t['linked']}{via}, described {n['descriptions']['described']}/{n['descriptions']['files']} · {n['title']}"
             )
         untested = [n for n in result["nodes"] if n["state"] == "untested"]
         if untested:

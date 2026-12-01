@@ -14,6 +14,8 @@ export type CapRef = {
   only?: { name: string; resolved: { line: number; end_line: number; detail: string } | null; candidates: unknown[] }[];
   /** Whole-file LOC, for code files. */
   loc?: number;
+  /** The first sentence of the file's own docstring or leading comment; absent when it states none. */
+  description?: string;
   /** A TS/JS test file's suites and cases in source order (`title` null: built with `${...}`). */
   outline?: { title: string | null; line: number; suite: boolean; depth: number }[];
 };
@@ -35,6 +37,8 @@ export type CapNode = {
   /** Authored labels for derived edges: other capability ID → a sentence of data flow. */
   uses?: Record<string, string>;
   tests: { linked: number; resolved: number; unit_lines: number; e2e_lines: number; lines_per_100_loc: number | null };
+  /** The node's own claimed code files, and how many state what they do. */
+  descriptions?: { files: number; described: number };
 };
 
 export type CapDiagnostic = { rule: string; severity: "error" | "review" | "warning"; message: string; file?: string; node?: string; path?: string; suggestion?: string };
