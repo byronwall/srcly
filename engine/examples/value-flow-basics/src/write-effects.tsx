@@ -278,3 +278,19 @@ export function SelfGetter() {
   set("self", "loading", false);
   return <b>{String(s.loading)}</b>; // @trace we-self backward s.loading
 }
+
+// A setter that stores the store itself under a key makes its own fields another path's.
+type Rooted = { loading: boolean; 0?: Rooted };
+export function RootStored() {
+  const [s, set] = createStore<Rooted>({ loading: true }); // @produces we-root-stored initialization proven @caveat we-root-stored write
+  set(0, s);
+  set(0, "loading", false);
+  return <b>{String(s.loading)}</b>; // @trace we-root-stored backward s.loading
+}
+
+// A key with a setter accessor runs it: a primitive written there can change another field.
+export function AccessorKey() {
+  const [s, set] = createStore({ loading: true, set 0(v: boolean) { Reflect.set(this, "loading", v); } }); // @produces we-accessor initialization proven @caveat we-accessor write
+  set(0, false);
+  return <b>{String(s.loading)}</b>; // @trace we-accessor backward s.loading
+}

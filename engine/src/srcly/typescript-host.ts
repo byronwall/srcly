@@ -191,17 +191,17 @@ export function createTypescriptHost(tier1: TsTier1): LanguageHost {
     if (ts.isArrayLiteralExpression(value)) return value.elements.every((element) => !ts.isSpreadElement(element) && literalTree(element));
     return isPrimitive(checker.getTypeAtLocation(value));
   };
-  /** An updater written in place whose every return is a literal tree: none of them can be a branch the store already holds (`() => s.a`). */
-  const freshReturns = (fn: TypeScript.ArrowFunction | TypeScript.FunctionExpression) => {
-    if (!ts.isBlock(fn.body)) return literalTree(fn.body);
-    let fresh = true;
+  /** What an updater written in place returns: its expression body, or the value of each of its own `return`s. */
+  const returnsOf = (fn: TypeScript.ArrowFunction | TypeScript.FunctionExpression): TypeScript.Expression[] => {
+    if (!ts.isBlock(fn.body)) return [fn.body];
+    const out: TypeScript.Expression[] = [];
     const visit = (node: TypeScript.Node) => {
       if (ts.isFunctionLike(node) || ts.isClassLike(node)) return;
-      if (ts.isReturnStatement(node) && node.expression && !literalTree(node.expression)) fresh = false;
+      if (ts.isReturnStatement(node) && node.expression) out.push(node.expression);
       ts.forEachChild(node, visit);
     };
     ts.forEachChild(fn.body, visit);
-    return fresh;
+    return out;
   };
   const effects = new WeakMap<TypeScript.VariableDeclaration, StateEffect[] | null>();
   /**
@@ -223,6 +223,10 @@ export function createTypescriptHost(tier1: TsTier1): LanguageHost {
     // With no initial value the store starts as an empty object.
     const ownInitial = paths && (site!.node.arguments.length === 0 || literalTree(site!.node.arguments[0]));
     let aliasFree = ownInitial;
+    // Whether a stored value may be the store itself.
+    let rootAlias = false;
+    const handle = ts.isArrayBindingPattern(pattern) ? pattern.elements[0] : undefined;
+    const storeType = handle && ts.isBindingElement(handle) && ts.isIdentifier(handle.name) ? checker.getTypeAtLocation(handle.name) : null;
     // Writes that change only the store's own field (`set("loading", false)`), never an object another path may also reach.
     const local = new Set<StateEffect>();
     if (site && pairShaped(site.row) && ts.isArrayBindingPattern(pattern)) {
@@ -256,8 +260,13 @@ export function createTypescriptHost(tier1: TsTier1): LanguageHost {
           const value = args[args.length - 1];
           const written = inner(value);
           const fn = ts.isArrowFunction(written) || ts.isFunctionExpression(written);
-          // A store value, or an updater's return, that may be an object another branch also holds (`set("copy", store.doc)`) can join two branches.
-          if (paths && !(fn ? freshReturns(written as TypeScript.ArrowFunction | TypeScript.FunctionExpression) : literalTree(value))) aliasFree = false;
+          // A store value, or an updater's return, that may be an object another branch also holds (`set("copy", store.doc)`) can join two branches;
+          // one whose type admits the store itself (`set(0, store)`) may make the store's own fields another path's.
+          for (const stored of paths ? (fn ? returnsOf(written as TypeScript.ArrowFunction | TypeScript.FunctionExpression) : [value]) : []) {
+            if (literalTree(stored)) continue;
+            aliasFree = false;
+            if (!storeType || checker.isTypeAssignableTo(storeType, checker.getTypeAtLocation(stored))) rootAlias = true;
+          }
           // A function made elsewhere (`setDoc(rename("NEW"))`), or a value that may be one: what it returns is stored, and the
           // slice may not hold that return. A library updater the models name (`produce(…)`) is the collector's to place.
           if (!fn && mayBeCallable(value) && !modelledCall(inner(value))) {
@@ -279,8 +288,9 @@ export function createTypescriptHost(tier1: TsTier1): LanguageHost {
           const merged = !keys.length && ts.isObjectLiteralExpression(inner(value));
           add(fn ? "updater" : merged ? "merge" : "replace", call, true, value, keys);
           // At the root a value or an updater's return is merged one field deep, so it replaces whole fields; `produce` may change any object its draft
-          // reaches. Under one key, only a primitive surely replaces the old value: an object or an updater may change the old object, which may be shared.
-          if (keys.length === 0 ? !modelledCall(written) : keys.length === 1 && !fn && isPrimitive(checker.getTypeAtLocation(value))) local.add(out.at(-1)!);
+          // reaches. Under one key, only a primitive surely replaces the old value, and only into an initial value of plain data fields (no setter
+          // accessor to run): an object or an updater may change the old object, which may be shared.
+          if (keys.length === 0 ? !modelledCall(written) : keys.length === 1 && ownInitial && !fn && isPrimitive(checker.getTypeAtLocation(value))) local.add(out.at(-1)!);
         }
       }
       // What the value handle reads: the getter's call (`doc()`) or the value itself (React's `doc`). A store proxy rejects direct writes.
@@ -328,7 +338,7 @@ export function createTypescriptHost(tier1: TsTier1): LanguageHost {
     // it stays a producer at its own path, and may change any other read too.
     if (out && !aliasFree) {
       for (const effect of out) {
-        if (paths && effect.resolved && !local.has(effect)) effect.shared = ownInitial ? "nested" : "any";
+        if (paths && effect.resolved && !local.has(effect)) effect.shared = ownInitial && !rootAlias ? "nested" : "any";
         effect.prefix = [];
       }
     }
