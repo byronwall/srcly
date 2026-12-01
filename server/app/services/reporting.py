@@ -1073,8 +1073,9 @@ def _display_path(path: str, root_path: Path, real: dict[str, str] | None = None
         real[key] = os.path.realpath(key)
     full = f"{real[key]}/{name}{sep}{symbol}" if sep else real[key]
     root = str(_real_root(root_path))
-    if full.startswith(root + "/"):
-        return full[len(root) + 1 :]
+    prefix = root if root.endswith("/") else root + "/"  # the filesystem root is "/" already
+    if full.startswith(prefix):
+        return full[len(prefix) :]
     return "." if full == root else path
 
 

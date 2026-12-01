@@ -91,9 +91,9 @@ def _locate(root: Path) -> Tuple[Path, str]:
     between it and itself. Any other root is looked up each time."""
     from app.services.analysis import find_repo_root
 
-    if (hit := _found.get(root)) and (hit[0] / ".git").exists():
+    real = root.resolve()  # the key: a symlinked root can be pointed at another worktree
+    if (hit := _found.get(real)) and (hit[0] / ".git").exists():
         return hit
-    real = root.resolve()
     repo = find_repo_root(real)
     try:
         prefix = real.relative_to(repo).as_posix()
@@ -101,7 +101,7 @@ def _locate(root: Path) -> Tuple[Path, str]:
         prefix = ""
     out = repo, "" if prefix == "." else prefix
     if out[1] == "" and real == repo and (repo / ".git").exists():
-        _found[root] = out
+        _found[real] = out
     return out
 
 

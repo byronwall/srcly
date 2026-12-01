@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import re
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Dict, List, Optional
@@ -57,7 +58,15 @@ def parse_jsonc(text: str) -> dict:
     return data if isinstance(data, dict) else {}
 
 
+# A caller that caches what the resolver produced sets a set here to learn which configs it read
+# and which folders it searched for one.
+config_reads: ContextVar[Optional[set]] = ContextVar("config_reads", default=None)
+CONFIG_GLOB = "tsconfig*.json"
+
+
 def _read_jsonc(path: Path) -> dict:
+    if (reads := config_reads.get()) is not None:
+        reads.add(path)
     try:
         return parse_jsonc(path.read_text(encoding="utf-8"))
     except Exception:
@@ -145,7 +154,9 @@ class TsConfigResolver:
         self._stop_at = stop_at.resolve() if stop_at else None
 
     def _configs_in(self, directory: Path) -> List[TsConfig]:
-        files = sorted(directory.glob("tsconfig*.json"))
+        if (reads := config_reads.get()) is not None:
+            reads.add(directory)
+        files = sorted(directory.glob(CONFIG_GLOB))
         configs: List[TsConfig] = []
         seen: set[Path] = set()
         for f in files:
