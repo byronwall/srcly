@@ -19,6 +19,7 @@
     "memory-probe": "node --expose-gc --max-old-space-size=4096 --import tsx scripts/memory-probe.ts",
     "survey-gate": "node --import tsx scripts/survey-gate.ts",
     "parity-probe": "node --import tsx scripts/parity-probe.ts",
+    "state-probe": "node --max-old-space-size=4096 --import tsx scripts/state-probe.ts",
     "bundle":"node scripts/bundle.mjs"
   },
   "dependencies": {

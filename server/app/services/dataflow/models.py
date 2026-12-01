@@ -573,6 +573,80 @@ class SymbolRefsResult(BaseModel):
     counts: SymbolRefsCounts
 
 
+# ---- implicit state (contracts/stateSignals.schema.json) ---------------------
+
+
+class StateFunction(BaseModel):
+    name: str
+    line: int
+
+
+class StateWriter(StateFunction):
+    slots: list[str]
+    lines: list[int]
+
+
+class StateCluster(BaseModel):
+    file: str
+    slots: list[str]
+    writers: list[StateWriter]
+    resets: list[str]
+    score: int
+
+
+class TokenFinding(BaseModel):
+    slot: str
+    writer: StateFunction
+    lines: list[int]
+    stuck: bool
+    missing: list[StateFunction]
+
+
+class StateToken(BaseModel):
+    file: str
+    token: str
+    bumpers: list[StateFunction]
+    guardUsers: list[StateFunction]
+    findings: list[TokenFinding]
+
+
+class StatusValue(BaseModel):
+    value: str
+    writers: list[StateFunction]
+    lines: list[int]
+
+
+class StateStatus(BaseModel):
+    file: str
+    cell: str
+    values: list[StatusValue]
+    writers: int
+
+
+class StateSignalsCounts(BaseModel):
+    files: int
+    clusters: int
+    tokens: int
+    stuck: int
+    stale: int
+    statuses: int
+
+
+class StateSignalsResult(BaseModel):
+    outcome: Outcome
+    generation: int
+    programHash: str
+    tsconfig: str
+    typescript: str
+    nullProof: bool
+    reason: str | None
+    files: list[str]
+    clusters: list[StateCluster]
+    tokens: list[StateToken]
+    statuses: list[StateStatus]
+    counts: StateSignalsCounts
+
+
 # ---- function effects (contracts/functionEffects.schema.json) ----------------
 
 

@@ -75,6 +75,16 @@ srcly's symbol index (`srcly refs`, Symbols mode, Show references) takes its Typ
 - Proof at product scope: `cd server && SRCLY_ENGINE_DEV=1 uv run python scripts/compare_binders.py <root>` compares both binders on every TypeScript reference and buckets the differences. On 2026-11-28 it found 39,141 of srcly's 40,736 tree-sitter references and 47,451 of explorEDA's 49,092 in the checker index. The rest were mostly name guesses and JSX tags bound to locals. Cost: `cd engine && node --expose-gc --max-old-space-size=4096 --import tsx scripts/symbol-refs-probe.ts --root <repo>`.
 - Known limits: a non-solution root tsconfig that includes an app's files hides the app's own config; the `dist` → `src` guess applies when a built package has no declaration map; after a recorded engine crash, Symbols stays on tree-sitter until the failure clears.
 
+## Implicit state (`stateSignals`)
+
+An implicit state machine is a set of slots that outlive one call (class fields, module `let`s, cells, refs, mutated `Map`s and `Set`s) that several functions write together, with no code that names the states. TASK-0102 modelled three such files as explicit machines and found 11 wrong cells, 9 of them new bugs. `stateSignals` is the detector that found them, as a tier-1 op: it reads the Program's syntax trees and never builds the legacy report.
+
+- Rule A, `clusters`: 3+ slots that 2+ functions each write 2+ of. Writers named `reset`, `init`, `clear`, `load`, `hydrate` or `dispose`, and a setter called in the body that declares its cell (a form that loads its fields), are left out.
+- Rule B, `tokens`: a counter that some functions bump (`++activeRequest`) and others compare before they write. A slot written behind the comparison that no bumper writes, directly or through the file's functions it calls, keeps a stale value when the bumper supersedes the work. `stuck` means the same function also set the slot before the guard: a busy flag that stays on. Report `stuck` first; the rest are low-priority detail (most are `dispose`, which only tests and HMR call).
+- Rule C, `statuses`: one cell set to 4+ short string values by 4+ functions. Several concerns usually share the field, and one concern's write erases another's.
+- Every file the rules read is in `files`, so a file with no hit reads as analyzed, never as missing. Tests, stories, fixtures (`examples/`, `e2e/`) and generated folders are skipped.
+- Proof: `cd engine && pnpm state-probe --root <repo>` prints the counts per rule and every hit. The golden fixtures in `engine/examples/state-signals/` are trimmed copies of the three files where the explicit models found bugs (`test/srcly/state-signals.test.ts`).
+
 ## Library models
 
 What a library does is data: rows in `engine/models/*.json`, checked against `engine/models/library-models.schema.json`. The engine names no framework in code. The research behind this is in `docs/research/dataflow-library-models-2026-11/README.md`.

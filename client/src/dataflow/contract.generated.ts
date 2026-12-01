@@ -763,3 +763,73 @@ export type SymbolRefsResult = {
     external: number;
   };
 };
+
+/** Result of the `stateSignals` op. */
+export type StateSignalsResult = {
+  outcome: "ok" | "assumed" | "partial" | "not-analyzed" | "unsupported" | "stale" | "cancelled" | "budget";
+  generation: number;
+  programHash: string;
+  tsconfig: string;
+  typescript: string;
+  nullProof: boolean;
+  reason: string | null;
+  files: string[];
+  clusters: {
+    file: string;
+    slots: string[];
+    writers: {
+      name: string;
+      line: number;
+      slots: string[];
+      lines: number[];
+    }[];
+    resets: string[];
+    score: number;
+  }[];
+  tokens: {
+    file: string;
+    token: string;
+    bumpers: {
+      name: string;
+      line: number;
+    }[];
+    guardUsers: {
+      name: string;
+      line: number;
+    }[];
+    findings: {
+      slot: string;
+      writer: {
+        name: string;
+        line: number;
+      };
+      lines: number[];
+      stuck: boolean;
+      missing: {
+        name: string;
+        line: number;
+      }[];
+    }[];
+  }[];
+  statuses: {
+    file: string;
+    cell: string;
+    values: {
+      value: string;
+      writers: {
+        name: string;
+        line: number;
+      }[];
+      lines: number[];
+    }[];
+    writers: number;
+  }[];
+  counts: {
+    files: number;
+    clusters: number;
+    tokens: number;
+    stuck: number;
+    stale: number;
+    statuses: number;
+  };
+};
