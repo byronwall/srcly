@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { UNCLAIMED, changedShares, layout, type CapMap, type CapNode } from "./model";
+import { UNCLAIMED, blastRadius, changedShares, layout, type CapMap, type CapNode } from "./model";
 
 const node = (id: string, parent: string | null, children: string[], direct: number, files: [string, number][] = []): CapNode => ({
   id,
@@ -79,5 +79,18 @@ describe("layout, own files", () => {
     const own = lay.groups.find((g) => g.id === "area")!;
     expect(own.own).toBe(true);
     expect(lay.tiles.filter((t) => t.group === "area").map((t) => t.file).sort()).toEqual(["src/area-a.ts", "src/area-b.ts"]);
+  });
+});
+
+describe("blastRadius", () => {
+  it("marks from 10 distinct importers, counts a capability once however many imports, and leaves n/a ones out", () => {
+    const ids = Array.from({ length: 26 }, (_, i) => `c${i}`);
+    const m: CapMap = { ...map, nodes: [node("hub", null, [], 10), node("py", null, [], 10), ...ids.map((id) => node(id, null, [], 10))] };
+    const edge = (from: string, to: string) => ({ from, to, imports: 3, files: [] });
+    const wide = blastRadius(m, ids.slice(0, 10).flatMap((id) => [edge(id, "hub"), edge(id, "hub")]), {});
+    expect(wide.scores.get("hub")).toMatchObject({ level: "wide", value: 10 });
+    expect(blastRadius(m, ids.slice(0, 9).map((id) => edge(id, "hub")), {}).scores.has("hub")).toBe(false);
+    expect(blastRadius(m, ids.slice(0, 25).map((id) => edge(id, "hub")), {}).scores.get("hub")?.level).toBe("widest");
+    expect(blastRadius(m, ids.slice(0, 12).map((id) => edge(id, "py")), { py: "no import graph for .py" }).scores.has("py")).toBe(false);
   });
 });
