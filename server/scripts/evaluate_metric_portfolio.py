@@ -279,7 +279,7 @@ def evaluate_repo(name: str, root: Path) -> dict[str, Any]:
     metrics = evaluated_metrics()
     strata = build_strata(tree, root, metrics, fan_in)
     lenses = {m.id: lens_cases(tree, root, m.id) for m in metric_catalog.METRICS if m.rankable}
-    presets = {p.id: preset_cases(tree, root, p.id, fan_in) for p in quadrants.PRESETS}
+    presets = {p.id: preset_cases(tree, root, p.id, fan_in) for p in quadrants.PRESETS if p.id in quadrants.REPORT_PRESET_IDS}
     return {
         "repo": name,
         "root": str(root),

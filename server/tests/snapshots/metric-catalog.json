@@ -1396,6 +1396,57 @@
         "unit": "findings",
         "unit_one": "finding"
       }
+    },
+    {
+      "cohort_note": "Each point is one capability from docs/capabilities/",
+      "cohorts": [
+        "capability"
+      ],
+      "description": "Capabilities that change often with few linked test lines are where tests pay off first.",
+      "id": "test_gaps",
+      "label": "Test gaps",
+      "quadrants": [
+        {
+          "description": "Changes often and links tests: keep them current.",
+          "id": "high_both",
+          "name": "Busy, guarded"
+        },
+        {
+          "description": "Changes often with thin tests: write tests first.",
+          "id": "high_x",
+          "name": "Add tests here"
+        },
+        {
+          "description": "Stable and tested.",
+          "id": "high_y",
+          "name": "Settled, tested"
+        },
+        {
+          "description": "Stable with thin tests: add tests when it next changes.",
+          "id": "low_both",
+          "name": "Quiet, thin"
+        }
+      ],
+      "x": {
+        "cutoff": 50,
+        "derived": true,
+        "description": "Lines added and deleted over the Changes window (30 or 90 days) per 100 LOC of the capability's own code, from Git history.",
+        "id": "churn_per_100_loc",
+        "label": "Churn",
+        "scale": "log",
+        "unit": "lines/100 LOC",
+        "unit_one": "line/100 LOC"
+      },
+      "y": {
+        "cutoff": 5,
+        "derived": true,
+        "description": "Linked test lines per 100 LOC of the capability's own code: what is linked, not coverage.",
+        "id": "test_lines_per_100_loc",
+        "label": "Test lines",
+        "scale": "log",
+        "unit": "lines/100 LOC",
+        "unit_one": "line/100 LOC"
+      }
     }
   ]
 }
