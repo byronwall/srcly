@@ -6,6 +6,7 @@ import FileList, { TestOutline, type FileItem } from "../../components/rail/File
 import { CLICK_HINT, HoverCard, RailPanel, RailSection } from "../../components/rail/Rail";
 import {
   CHANGE_LEVELS,
+  LENSES,
   CHANGE_STYLE,
   LEVEL_STYLE,
   changeFill,
@@ -365,20 +366,28 @@ export default function CapabilitiesView(props: {
           <kbd class={query() ? "hidden" : ""}>/</kbd>
         </label>
         <div ref={lensBar} class="cap-seg" role="radiogroup" aria-label="Color by" data-cap-lens={lens()}>
-          <For each={[["weak", "Weak tests", "Tests"], ["changed", "Changed", "Changed"]] as const}>
-            {([id, label, short]) => {
-              const count = () => (id === "weak" ? String(weakTotal()) : changedNow()?.status === "ok" ? String(changes().size) : changedNow() ? "–" : "");
+          <For each={LENSES}>
+            {(l) => {
+              /** The count, or why there is none: still reading, or the lens has no data (never a 0 that means "unknown"). */
+              const count = (): number | "reading" | "n/a" => {
+                if (l.id === "weak") return weakTotal();
+                const r = changedNow();
+                return !r ? "reading" : r.status === "ok" ? changes().size : "n/a";
+              };
+              const says = () => {
+                const c = count();
+                return typeof c === "number" ? l.says(c) : c === "reading" ? `${l.label}: reading` : `${l.label}: no data`;
+              };
               return (
-                <button
-                  type="button"
-                  role="radio"
-                  aria-checked={lens() === id}
-                  aria-label={`${label}: ${count() || "reading"}`}
-                  data-cap-lens-option={id}
-                  onClick={() => setLens(id)}
-                >
-                  {compact() || narrow() ? short : label}
-                  <span class="cap-seg-count">{count()}</span>
+                <button type="button" role="radio" aria-checked={lens() === l.id} aria-label={says()} title={says()} data-cap-lens-option={l.id} onClick={() => setLens(l.id)}>
+                  {l.label}
+                  <span class="cap-seg-count" data-cap-lens-count>
+                    {(() => {
+                      const c = count();
+                      // Compact rows keep the number; the unit is in the tooltip and the label.
+                      return c === "reading" ? "…" : c === "n/a" ? "n/a" : compact() || narrow() ? String(c) : `${c} ${l.unit}`;
+                    })()}
+                  </span>
                 </button>
               );
             }}
@@ -427,9 +436,9 @@ export default function CapabilitiesView(props: {
                   onClick={() => setLevelOnly(levelOnly() === l.id ? null : l.id)}
                 >
                   <i style={{ background: l.mark }} aria-hidden="true" />
-                  {/* A narrow view keeps the dot and the count; the name is in the hint and the label. */}
-                  <Show when={!compact() && !narrow()}>{l.label}</Show>
-                  <span class="tabular-nums opacity-70">{levelCounts()[l.id] ?? 0}</span>
+                  {/* The count first, then what it counts, in every width: a dot and a bare number read as "0 tests". */}
+                  <span class="tabular-nums">{levelCounts()[l.id] ?? 0}</span>
+                  <span class="opacity-80">{compact() || narrow() ? l.short : l.label.toLowerCase()}</span>
                 </button>
               )}
             </For>
@@ -440,7 +449,9 @@ export default function CapabilitiesView(props: {
             <PanelRight size={13} aria-hidden="true" />
             Overview
             <Show when={errors().length}>
-              <span class="tabular-nums text-[var(--plc-error)]">{errors().length}</span>
+              <span class="tabular-nums text-[var(--plc-error)]">
+                {errors().length} {errors().length === 1 ? "error" : "errors"}
+              </span>
             </Show>
           </button>
         </Show>
