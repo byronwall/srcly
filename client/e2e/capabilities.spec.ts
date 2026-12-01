@@ -34,6 +34,8 @@ note-export:
 const TASKS = `tasks:
   title: Tasks
   promise: Track what to do.
+  uses:
+    notes: Ticking a task reads the editor's state.
 
 task-tick:
   parent: tasks
@@ -48,9 +50,10 @@ function makeRepo(withMap: boolean): string {
   const files: Record<string, string> = {
     "src/editor.ts": Array.from({ length: 40 }, (_, i) => `export const e${i} = ${i};`).join("\n") + "\n",
     "src/editor.test.ts": `import { e1 } from "./editor";\ntest("saves", () => expect(e1).toBe(1));\n`,
-    "src/export.ts": Array.from({ length: 200 }, (_, i) => `export const x${i} = ${i};`).join("\n") + "\n",
+    // Export and tasks import the editor: two edges into Edit a note.
+    "src/export.ts": `import { e1 } from "./editor";\n` + Array.from({ length: 200 }, (_, i) => `export const x${i} = ${i};`).join("\n") + "\n",
     "src/legacy.ts": "export const old = 1;\n",
-    "src/tasks.ts": Array.from({ length: 30 }, (_, i) => `export const t${i} = ${i};`).join("\n") + "\n",
+    "src/tasks.ts": `import { e2 } from "./editor";\n` + Array.from({ length: 30 }, (_, i) => `export const t${i} = ${i};`).join("\n") + "\n",
     "src/tasks.test.ts": `import { t1 } from "./tasks";\ndescribe("ticking", () => {\n  test("marks done", () => expect(t1).toBe(1));\n});\n`,
   };
   if (withMap) {
@@ -136,7 +139,7 @@ test("a repo with a map opens on its capabilities; one without keeps the treemap
   // No map: the switch still offers Capabilities, which sizes the job (the fixture's 4 code files, 271 LOC) and links the docs.
   await page.locator('[data-view-option="capabilities"]').click();
   await expect(page.locator('[data-view="capabilities"]')).toHaveAttribute("data-cap-status", "no-map");
-  await expect(page.locator("[data-cap-nomap-loc]")).toContainText("271 LOC in 4 files");
+  await expect(page.locator("[data-cap-nomap-loc]")).toContainText("273 LOC in 4 files");
   await expect(page.locator("[data-cap-nomap] a")).toHaveCount(2);
   await expect(page.locator('[data-view-option="capabilities"]')).toHaveAttribute("aria-checked", "true");
   await expect(page.locator("[data-cap-search], [data-cap-rail]")).toHaveCount(0);
@@ -260,4 +263,37 @@ test("narrow views open the overview on demand, and a failed map request says so
   await page.goto(`/?${new URLSearchParams({ repo: mapped })}`);
   await expect(page.locator('[data-view-option="treemap"]')).toHaveAttribute("aria-checked", "true", { timeout: 60_000 });
   await expect(page.locator('[data-view-option="capabilities"]')).toHaveCount(0);
+});
+
+test("the inspector lists what a capability uses and what uses it, from the imports", async ({ page }) => {
+  const mapped = makeRepo(true);
+  await page.goto(`/?${new URLSearchParams({ repo: mapped, view: "capabilities", cap: "note-editor" })}`);
+  await expect(page.locator('[data-view="capabilities"]')).toHaveAttribute("data-cap-status", "checked", { timeout: 60_000 });
+  const usedBy = page.locator('[data-cap-detail="note-editor"] [data-cap-links="usedBy"]');
+  await expect(usedBy).toBeVisible({ timeout: 60_000 });
+  await expect(usedBy.locator("[data-cap-link]")).toHaveCount(2);
+  await expect(usedBy.locator('[data-cap-link="task-tick"]')).toContainText("1 import");
+  // On the map, the users get a ring and the selection says how many; Show links opens the neighborhood.
+  await expect(page.locator('[data-capability="task-tick"]')).toHaveClass(/cap-link-in/);
+  await expect(page.locator("[data-cap-link-chip]")).toContainText("2 use it");
+  await page.locator("[data-cap-show-links]").click();
+  await expect(page).toHaveURL(/links=1/);
+  await expect(page.locator('[data-nb-side="in"] [data-nb-tile]')).toHaveCount(2);
+  await expect(page.locator("[data-nb-none]")).toContainText("Its code imports no other capability.");
+  // Escape goes back to the map and keeps the selection.
+  await page.keyboard.press("Escape");
+  await expect(page.locator("[data-neighborhood]")).toHaveCount(0);
+  await expect(page).not.toHaveURL(/links=1/);
+  // Zoomed into Notes, the leaves are boxes of file tiles: the partner's box keeps its ring.
+  await page.locator('[data-cap-zoom="notes"]').click();
+  await expect(page.locator('[data-cap-area="note-export"]')).toHaveClass(/cap-link-in/);
+  await page.goto(`/?${new URLSearchParams({ repo: mapped, view: "capabilities", cap: "note-editor" })}`);
+  // An area's label is backed by its capabilities' imports (task-tick imports the editor): it shows on the area.
+  await page.locator('[data-cap-area="tasks"] .cap-area-title').click();
+  await expect(page.locator('[data-cap-detail="tasks"] [data-cap-labeled]')).toContainText("Ticking a task reads the editor's state.");
+  await expect(page.locator('[data-cap-detail="tasks"] [data-cap-label-state]')).toHaveAttribute("data-cap-label-state", "backed");
+  await page.goto(`/?${new URLSearchParams({ repo: mapped, view: "capabilities", cap: "note-editor" })}`);
+  // A row selects the other end, whose Uses lists the editor.
+  await usedBy.locator('[data-cap-link="note-export"]').click();
+  await expect(page.locator('[data-cap-detail="note-export"] [data-cap-links="uses"] [data-cap-link="note-editor"]')).toBeVisible();
 });
