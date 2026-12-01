@@ -85,6 +85,7 @@ Head is the working tree: tracked files and untracked files that Git does not ig
 | `missing-test` | error | A built node that claims code has no test reference that resolves to a test or fixture file. A README in `tests` does not count. Use `state: planned` for a node that is not built yet. A `scope: subtree` test on an ancestor counts. For a node with `state: untested`, it is a warning that shows the reason. |
 | `map-removed` | error | Base had area files and head has none. |
 | `base-missing` | error | The base ref or its merge base with `HEAD` is not available (a shallow clone, an unfetched ref). Fetch it, or pass `--no-base`. |
+| `stale-guide-ref` | error | A guide names a capability ID that is not in the map, a path that is not a file at head, or an `only:` name that matches zero or several anchors. See [Guides](#guides). |
 | `deleted-test` | review | A test file or case that the base map linked is gone at head. It is listed even when the node keeps other tests. It does not fail the check. |
 | `unrelated-test` | warning | A linked unit test imports none of the code the node or its descendants claim, directly or through one file (the static import graph). An import through a barrel or `__init__` counts for the barrel too. End-to-end tests (`e2e/`, `playwright/`, `cypress/`), tests that import no repo file, and tests whose imports Srcly cannot read are left out. A borrowed test makes the test numbers lie. |
 | `oversized-leaf` | warning | A node with no children allocates more than 3,000 LOC or claims more than 30 files. Split it. |
@@ -112,6 +113,43 @@ uvx srcly capabilities suggest --format json
 - Both edit the area file as text: new lines go after the list's last item, a flow list (`[a, b]`) becomes a block list, and every other line, comment, key order and line ending stays. The edited file must parse to the old document plus those paths, or nothing is written. A file with YAML anchors, or a flow list with comments inside, is refused: edit it by hand.
 - The folder is read from the repository root or from the current folder. When both name different folders that hold files, the command asks which one.
 - A built node that claims no code needs no test. When `suggest` gives such a node code and it has no test (its own, or an ancestor's `scope: subtree` one), `--write` leaves that node out, plans the batch again without it (so no written file leans on a pick that is not written), and names it. Link a test, then run it again. All area files are checked before any is written.
+
+## Guides
+
+The map is the inventory: it covers the code, and the check keeps it honest. A guide is the explanation: a walkthrough of one subsystem ("how a note is saved"), in its own order, with its own prose. It points into the map and owns no coverage, so adding a guide changes no size, share or rule.
+
+Write each guide as `docs/capabilities/guides/<name>.yaml`. The file name (lower-kebab-case) is the guide's ID.
+
+```yaml
+title: How a note is saved
+intro: >
+  What happens between a keystroke and a row in the database. Read the sections in order.
+sections:
+  - title: Autosave from the editor
+    text: >
+      Typing schedules a save. A failed save retries and keeps the draft.
+    capabilities: [note-save-safety]        # canonical capability IDs
+    code:                                   # or anchors straight into the code
+      - path: app/src/services/docs.actions.ts
+        only: [saveDocContent]
+  - title: One write, under a row lock
+    text: >
+      writeNoteContent merges a stale write block by block.
+    code:
+      - path: app/src/server/notes/note-write.ts
+        only: [writeNoteContent]
+      - app/src/lib/note-content/merge.ts   # a plain path names the whole file
+```
+
+| Field | Required | Meaning |
+|---|---|---|
+| `title` | yes | The question the guide answers. |
+| `intro` | no | One paragraph: what the reader learns and how to read it. |
+| `sections` | yes | The steps, in reading order. Each has a `title`, its `text`, and `capabilities`, `code` or both. |
+
+A `code` item is a path, or `{path, only}` with declaration names (in a test file, test titles), as in an area file. The check resolves every reference at head. A capability ID that is not in the map, a path that is not a file, or an `only:` name that matches zero or several anchors is a `stale-guide-ref` error, with a suggestion when one is close. A guide with bad fields is `invalid-data`.
+
+The JSON lists each guide under `guides` (`id`, `file`, `title`, `intro`, `sections`). Each section carries its resolved `capabilities` and `code` and `nodes`: the capabilities it shows, in order. A section's IDs come first, then the capabilities that claim its code. For an `only:` anchor, those are the capabilities that claim the whole file or share a name with it. In the app, the guide picker beside the area breadcrumb lists the guides. Picking one (`guide=` in the URL) shows its sections in order in the rail and dims the rest of the map; pointing at a section lights only its capabilities.
 
 ## File descriptions
 
@@ -147,6 +185,7 @@ The check asserts that the roots' totals plus Unclaimed equal the eligible LOC, 
 - `loc`: `eligible`, `claimed` (and `claimed_exact` as `[numerator, denominator]`), `unclaimed`, file counts, `claimed_pct` and `invariant_holds`.
 - `nodes`, depth-first from each root: `id`, `file`, `title`, `promise`, `how` (null when absent), `parent`, `children`, `state`, `reason` (null unless `untested`), `tasks`, `docs`, `refs` (each with `role`, `path`, `exists`, `class`, `resolves`, for `only:` each name's `resolved` anchor or its `candidates`, and `description` when the file states one), `descriptions` (`files` and `described`: the node's own claimed code files, and how many state what they do), `loc` (`direct`, `total`, `total_exact`, `files`, `shared_files`) and `tests` (`linked`, `resolved`).
 - `roots`, `diagnostics` (`rule`, `severity`, `message`, and `file`, `node`, `path`, `suggestion` when known).
+- `guides`: each guide with its sections resolved. See [Guides](#guides).
 - `descriptions` for the whole map: claimed code files, and how many have a description.
 - `unclaimed` (largest first, `new` marks a file added since base) and `shared` (files with several owners).
 - `next_fixes`: up to 10 map-quality diagnostics in the order the text shows, each with `loc` (the LOC behind it). Each node's `quality` has `issues` (its count of map-quality warnings; a shared file counts once for each owner) and `rules`.
