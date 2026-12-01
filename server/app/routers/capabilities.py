@@ -109,6 +109,16 @@ def get_changed(path: str, base: str = "pr", head: Optional[str] = None) -> Dict
     return lenses.changed_files(root, base, head)
 
 
+@router.get("/history")
+def get_history(path: str, days: int = 90) -> Dict[str, Any]:
+    """Lines changed per file and per author over the last `days` (non-merge commits, mailmap applied), for the
+    Changes window (30 or 90 days) and the Ownership lens. The view caches it per root and window."""
+    root = Path(path)
+    if not root.is_dir():
+        raise HTTPException(status_code=404, detail="Path not found")
+    return lenses.history(root, days)
+
+
 @router.get("/edges")
 def get_edges(path: str) -> Dict[str, Any]:
     """Capability edges derived from the import graph (`from` imports `to`), for Uses / Used by and Blast radius.
