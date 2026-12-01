@@ -454,7 +454,7 @@ def check(
         # A guide with no map still names code; its references are checked all the same.
         if guides:
             empty = CapabilityMap({}, [], [])
-            result["guides"] = _check_guides(guides, empty, head, _anchor_index(root, head, guide_rels, materialize=False), renames, desc, outside, diags)
+            result["guides"] = _check_guides(root, guides, empty, head, _anchor_index(root, head, guide_rels, materialize=False), renames, desc, outside, diags)
         result.update(
             status="no-map",
             ok=not any(d.severity == "error" for d in diags),
@@ -631,7 +631,7 @@ def check(
                     )
 
     diags.extend(_unbacked_uses(root, cmap, nodes_json))
-    guides_json = _check_guides(guides, cmap, head, head_idx, renames, desc, outside, diags)
+    guides_json = _check_guides(root, guides, cmap, head, head_idx, renames, desc, outside, diags)
     config = srcly_config.load(root)
     layer_of = {p: config.layer(p) for p in sizes} if config.layers else None
     loc, by_measure = _size(cmap, nodes_json, claimants, measures, layer_of)
@@ -703,6 +703,7 @@ def _described(paths: List[str], desc: Callable[[str], Optional[str]]) -> Dict[s
 
 
 def _check_guides(
+    root: Path,
     guides: List[Guide],
     cmap: CapabilityMap,
     head: Tree,
@@ -751,8 +752,8 @@ def _check_guides(
                     )
                     continue
                 # Test titles only in a TS/JS test file; elsewhere an `only:` name must be a declaration.
-                is_test = r.path in head.files and file_classes.classify(r.path)[0] in TEST_CLASSES and anchors.supported(r.path) and not r.path.endswith(".py")
-                res = _resolve_ref(Ref("tests" if is_test else "code", r.path, r.only), head, idx)
+                is_test = r.path in head.files and file_classes.classify(r.path, root)[0] in TEST_CLASSES and anchors.supported(r.path) and not r.path.endswith(".py")
+                res = _resolve_ref(root, Ref("tests" if is_test else "code", r.path, r.only), head, idx)
                 res["role"] = "code"
                 res["resolves"] = res["exists"] and all(a["resolved"] for a in res.get("only", []))
                 if res["exists"] and (text := desc(r.path)):
