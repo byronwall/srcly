@@ -40,7 +40,7 @@ from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Set, Tuple
 
 from app.services import file_classes
-from app.services.capabilities import anchors, describe, quality
+from app.services.capabilities import anchors, describe, quality, summaries
 from app.services.capabilities.model import (
     AREA_DIR,
     CODE_ROLES,
@@ -431,8 +431,10 @@ def check(
 
     def desc(rel: str) -> Optional[str]:
         if rel not in descs:
-            descs[rel] = describe.description(head.read(rel), rel) if describe.supported(rel) else None
+            data = summaries.read_bytes(root, rel) if describe.supported(rel) else None
+            descs[rel] = describe.description(data, rel) if data is not None else None
         return descs[rel]
+
 
     nodes_json: Dict[str, Dict[str, Any]] = {}
     for cid, n in cmap.nodes.items():
@@ -604,6 +606,7 @@ def check(
         next_fixes=next_fixes,
         descriptions=_described([p for p in sizes if p in claimants], desc),
     )
+    summaries.annotate(root, result)
     return result
 
 
@@ -767,7 +770,8 @@ def render(result: Dict[str, Any], *, unclaimed_limit: int = 15) -> str:
         lines.append("")
         d = result["descriptions"]
         share = f" ({round(100 * d['described'] / d['files'])}%)" if d["files"] else ""
-        lines.append(f"Descriptions: {d['described']:,} of {d['files']:,} claimed code files state what they do{share}.")
+        gen = f" {d['summarized']:,} more have a generated summary ({d['stale']:,} may be stale)." if d["summarized"] else ""
+        lines.append(f"Descriptions: {d['described']:,} of {d['files']:,} claimed code files state what they do{share}.{gen}")
         lines.append("")
         lines.append("Capabilities (allocated LOC, own files, tests resolved/linked, files with a description):")
         depth: Dict[str, int] = {}

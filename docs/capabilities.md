@@ -117,7 +117,21 @@ uvx srcly capabilities suggest --format json
 
 A file that already says what it does carries that text into the map. The description is the first sentence of a Python module docstring, or of the leading `/** ... */`, `/* ... */` or `//` comment block of a TS or JS file. "Leading" means before any code. A shebang, blank lines, tool pragmas (`// @ts-nocheck`, `/* eslint-disable */`, `/** @jsxImportSource ... */`) and a license banner are skipped. A JSDoc `@file` tag's text counts; the block ends at any other tag. A file with no description shows nothing, never a placeholder.
 
-The rail, the file hover card, `explain --capability` and `--format json` show it. Each node reports the share of its own claimed code files that have one (`descriptions`), and the text check prints it per capability as `described k/n`.
+`explain --capability` and `--format json` show it. Each node reports the share of its own claimed code files that have one (`descriptions`), and the text check prints it per capability as `described k/n`.
+
+### Generated summaries
+
+For a claimed code file with no description, an agent can write a one- or two-sentence summary. Srcly holds no model keys, so it never writes one itself:
+
+```bash
+uvx srcly describe . --out tmp/pack.md                  # a prompt pack: every claimed code file with no description
+uvx srcly describe . --capability notes --out tmp/pack.md   # only this capability and its children
+uvx srcly describe . --apply tmp/answers.json           # store an agent's answers: [{path, hash, summary}]
+```
+
+The pack lists each file with its path, its content hash, the capabilities that claim it, and its text (the first 400 lines). It leaves out a file that has a current summary, and asks again for one whose summary may be stale. The answers go to Srcly's cache (`<cache>/summaries/`, next to the analysis cache; `SRCLY_CACHE_DIR` moves it), never into the repo. Each summary is stored with the hash of the text it describes. Each answer must carry the `hash` from the pack: when the file changed after the pack, its summary is stored as stale. A path that resolves outside the repo (a symlink) is never packed or stored.
+
+`explain --capability` and the JSON show a summary only where the file states no description, as `summary` (`text`, `generated: true`, `stale`). The hash is SHA-256 of the file's bytes. `stale` is true when it no longer matches: the file changed after the summary was written, so the summary may be stale until it is written again. Each node's `descriptions` also counts `summarized` (files with a generated summary) and `stale`.
 
 ## Sizing
 
