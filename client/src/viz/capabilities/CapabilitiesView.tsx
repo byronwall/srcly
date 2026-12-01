@@ -6,6 +6,11 @@ import Neighborhood, { NEIGHBORHOOD_CSS } from "./Neighborhood";
 import FileList, { TestOutline, type FileItem } from "../../components/rail/FileList";
 import { CLICK_HINT, HoverCard, RailPanel, RailSection } from "../../components/rail/Rail";
 import {
+  BLAST_HUE,
+  BLAST_LEVELS,
+  WIDE,
+  blastRadius,
+  hueFill,
   CHANGE_LEVELS,
   LENSES,
   CHANGE_STYLE,
@@ -34,6 +39,8 @@ import {
   type Change,
   type ChangedFiles,
   type Lens,
+  type LevelDef,
+  type Scored,
   type TestLevel,
 } from "./model";
 
@@ -96,7 +103,7 @@ export default function CapabilitiesView(props: {
   const [fileSel, setFileSel] = createSignal<string | null>(null);
   /** Show only tiles at this color level (a legend chip): a weak-test level or a change level. */
   const [levelOnly, setLevelOnly] = createSignal<string | null>(null);
-  const [lens, setLensSignal] = createSignal<Lens>(readParam("color") === "changed" ? "changed" : "weak");
+  const [lens, setLensSignal] = createSignal<Lens>(LENSES.find((l) => l.id === readParam("color"))?.id ?? "weak");
   /** Changed since: `pr` (merge base with the default branch), `week`, or a ref; `caphead` pins the head (default: the working tree). */
   const [since, setSinceSignal] = createSignal(readParam("capbase") ?? "pr");
   const head = readParam("caphead");
@@ -334,13 +341,52 @@ export default function CapabilitiesView(props: {
     const c = changedFiles();
     return c && props.map ? changedShares(props.map, c.files) : new Map<string, Change>();
   });
+  // --- Scored lenses (Blast radius and later): one score map each, read from its server input.
+  const blast = createMemo(() => {
+    const e = edges();
+    return e?.status === "ok" && props.map ? blastRadius(props.map, e.edges, e.na) : null;
+  });
+  /** The active scored lens with its hue and levels; null under Weak tests and Changes. */
+  const scored = createMemo((): (Scored & { hue: string; levels: LevelDef[] }) | null => {
+    if (lens() === "blast" && blast()) return { ...blast()!, hue: BLAST_HUE, levels: BLAST_LEVELS };
+    return null;
+  });
+  /** Why the active lens shows no color yet: its input is still read, or there is none (the reason). Null once it has data. */
+  const lensWait = (): string | null => {
+    if (lens() === "blast") {
+      const e = edges();
+      return !e ? "Reading the import graph…" : e.status === "unavailable" ? `Blast radius: n/a, ${e.reason}` : null;
+    }
+    if (lens() === "changed") {
+      const r = changedNow();
+      return changedFiles() ? null : r?.status === "unavailable" ? r.reason : "Reading Git…";
+    }
+    return null;
+  };
+  /** A lens's count for the switch, or why there is none: still reading, or no data (never a 0 that means "unknown"). */
+  const lensCount = (id: Lens): number | "reading" | "n/a" => {
+    if (id === "weak") return weakTotal();
+    if (id === "changed") {
+      const r = changedNow();
+      return !r ? "reading" : r.status === "ok" ? changes().size : "n/a";
+    }
+    const e = edges();
+    return !e ? "reading" : e.status === "ok" ? (blast()?.scores.size ?? 0) : "n/a";
+  };
   /** The marked level of a capability under the current lens; null is neutral. */
   const markOf = (n: CapNode): string | null => {
     if (lens() === "weak") return isWeak(testLevel(n)) ? testLevel(n) : null;
+    const sc = scored();
+    if (sc || lens() !== "changed") return sc?.scores.get(n.id)?.level ?? null;
     const c = changes().get(n.id);
     return c ? changeLevel(c.share) : null;
   };
-  const legend = () => (lens() === "weak" ? WEAK_LEVELS.map((l) => ({ ...l, mark: LEVEL_STYLE[l.id].mark })) : CHANGE_LEVELS.map((l) => ({ ...l, mark: CHANGE_STYLE[l.id].mark })));
+  const legend = (): LevelDef[] =>
+    lens() === "weak"
+      ? WEAK_LEVELS.map((l) => ({ ...l, mark: LEVEL_STYLE[l.id].mark }))
+      : lens() === "changed"
+        ? CHANGE_LEVELS.map((l) => ({ ...l, mark: CHANGE_STYLE[l.id].mark }))
+        : (scored()?.levels ?? []);
   const levelCounts = createMemo(() => {
     const out: Record<string, number> = {};
     for (const n of props.map?.nodes ?? []) {
@@ -362,7 +408,47 @@ export default function CapabilitiesView(props: {
     return { change: changes().get(id) ?? null, since: sinceText(c) };
   };
   const weakTotal = createMemo(() => (props.map?.nodes ?? []).filter((n) => isWeak(testLevel(n))).length);
-  const markWord = () => (lens() === "weak" ? "weak" : "changed");
+  const markWord = () => LENSES.find((l) => l.id === lens())!.unit;
+  /** The hue of the active lens, for its counts and lines. */
+  const lensHue = () => (lens() === "weak" ? "var(--plc-warning)" : lens() === "changed" ? "var(--plc-chart-6)" : `var(${scored()?.hue ?? BLAST_HUE})`);
+  /** The rail's ranking for a scored lens: the same signal the tiles show, strongest first. */
+  const rankedScores = createMemo((): Ranked | null => {
+    const sc = scored();
+    if (!sc) return null;
+    const rows = [...sc.scores]
+      .map(([id, v]) => ({ n: byId().get(id)!, v }))
+      .filter((r) => r.n)
+      .sort((a, b) => b.v.value - a.v.value || b.n.loc.direct - a.n.loc.direct);
+    const na = Object.keys(sc.na).length;
+    return {
+      title: "Widest blast radius",
+      summary: rows.length
+        ? `${rows.length} ${rows.length === 1 ? "capability is" : "capabilities are"} imported by ${WIDE} or more others.`
+        : `No capability is imported by ${WIDE} or more others.`,
+      note: na ? `${na} with no import graph for their files.` : undefined,
+      hue: sc.hue,
+      rows: rows.slice(0, 10).map((r) => ({ n: r.n, value: `${r.v.value} use it`, strength: r.v.strength })),
+    };
+  });
+  /** The card and inspector lead for a scored lens: why this capability has its color, or that it has none. */
+  const leadOf = (id: string): Lead | null => {
+    if (lens() !== "blast") return null;
+    const e = edges();
+    const n = byId().get(id);
+    if (!n || !e || e.status !== "ok") return null;
+    if (n.loc.direct <= 0) return { hue: BLAST_HUE, text: "No code of its own", rows: [] };
+    if (e.na[id]) return { hue: BLAST_HUE, text: `Blast radius: n/a, ${e.na[id]}`, rows: [] };
+    const into = links()?.usedBy.get(id) ?? [];
+    const count = new Set(into.map((x) => x.from)).size;
+    return {
+      hue: BLAST_HUE,
+      strong: count >= WIDE ? `${count}` : undefined,
+      text: count === 0 ? "No other capability imports its code" : `${count >= WIDE ? "" : count + " "}other ${count === 1 ? "capability imports" : "capabilities import"} its code${count < WIDE ? ` (marked from ${WIDE})` : ""}`,
+      rows: into.slice(0, 5).map((x) => ({ label: byId().get(x.from)?.title ?? x.from, value: `${x.imports} ${x.imports === 1 ? "import" : "imports"}` })),
+      more: into.length > 5 ? into.length - 5 : 0,
+      note: "File level: a file's importers count for every capability that claims it.",
+    };
+  };
   /** A tile is lit when it matches the search and the legend filter; others fade back. */
   const lit = (id: string): boolean => {
     const n = byId().get(id);
@@ -452,11 +538,7 @@ export default function CapabilitiesView(props: {
           <For each={LENSES}>
             {(l) => {
               /** The count, or why there is none: still reading, or the lens has no data (never a 0 that means "unknown"). */
-              const count = (): number | "reading" | "n/a" => {
-                if (l.id === "weak") return weakTotal();
-                const r = changedNow();
-                return !r ? "reading" : r.status === "ok" ? changes().size : "n/a";
-              };
+              const count = () => lensCount(l.id);
               const says = () => {
                 const c = count();
                 return typeof c === "number" ? l.says(c) : c === "reading" ? `${l.label}: reading` : `${l.label}: no data`;
@@ -495,13 +577,10 @@ export default function CapabilitiesView(props: {
           </select>
         </Show>
         <Show
-          when={lens() === "weak" || changedFiles()}
+          when={!lensWait()}
           fallback={
             <span class="cap-lens-note" data-cap-lens-note>
-              {(() => {
-                const r = changedNow();
-                return r?.status === "unavailable" ? r.reason : "";
-              })()}
+              {lensWait()}
             </span>
           }
         >
@@ -601,7 +680,7 @@ export default function CapabilitiesView(props: {
                             <span class="rail-loc">{fmt(g.value)}</span>
                           </Show>
                           <Show when={weak() > 0 && g.w > 210}>
-                            <span class="cap-area-weak" classList={{ "cap-area-changed": lens() === "changed" }}>
+                            <span class="cap-area-weak" style={{ color: lensHue() }}>
                               {weak()} {markWord()}
                             </span>
                           </Show>
@@ -648,11 +727,20 @@ export default function CapabilitiesView(props: {
                     // Unclaimed code stays hatched, unless the Changed lens finds changes in it.
                     if (folder || t.id === UNCLAIMED) return c === null ? { bg: "transparent", hover: "var(--plc-surface-hover)", mark: LEVEL_STYLE.group.mark } : changeFill(c);
                     if (lens() === "weak") return LEVEL_STYLE[level()];
+                    const sc = scored();
+                    if (sc) {
+                      const v = sc.scores.get(t.id);
+                      return v ? hueFill(sc.hue, v.strength) : LEVEL_STYLE.solid;
+                    }
                     return c === null ? LEVEL_STYLE.solid : changeFill(c);
                   };
                   const flag = (): string | null => {
                     if (file && lens() === "weak") return null;
                     if (lens() === "weak") return isWeak(level()) ? (level() === "none" ? " · no test" : " · thin") : null;
+                    if (scored()) {
+                      const v = file ? undefined : scored()!.scores.get(t.id);
+                      return v ? ` · ${v.flag}` : null;
+                    }
                     const c = changeShare();
                     return c === null ? null : ` · ${pct(c)}`;
                   };
@@ -696,6 +784,7 @@ export default function CapabilitiesView(props: {
                       data-cap-folder={folder ?? undefined}
                       data-test-level={folder ? undefined : level()}
                       data-change={changeShare() === null ? undefined : changeLevel(changeShare()!)}
+                      data-lens-level={file || folder ? undefined : (scored()?.scores.get(t.id)?.level ?? undefined)}
                       onClick={(e) => {
                         if (zoomKey(e)) return act();
                         select(t.id);
@@ -801,8 +890,10 @@ export default function CapabilitiesView(props: {
                     changed={changedFiles()}
                     markedUnder={markedUnder}
                     markWord={markWord()}
+                    hue={lensHue()}
+                    ranked={rankedScores()}
                     onSelect={select} onHover={hoverIn} onHoverOut={hoverOut} />}>
-                {(n) => <Detail node={n()} byId={byId()} links={linksOf(n().id)} unbacked={unbackedOf(n().id)} onShowLinks={linksMode() ? undefined : () => setLinksMode(true)} current={fileSel()} change={lensChange(n().id)} diff={lens() === "changed" ? changedFiles()?.files : undefined} onSelect={select} onOpenAt={props.onOpenAt} />}
+                {(n) => <Detail node={n()} byId={byId()} links={linksOf(n().id)} unbacked={unbackedOf(n().id)} lead={leadOf(n().id)} onShowLinks={linksMode() ? undefined : () => setLinksMode(true)} current={fileSel()} change={lensChange(n().id)} diff={lens() === "changed" ? changedFiles()?.files : undefined} onSelect={select} onOpenAt={props.onOpenAt} />}
               </Show>
             }
           >
@@ -835,7 +926,7 @@ export default function CapabilitiesView(props: {
         </div>
       </Show>
       <Show when={hover() && byId().get(hover()!.id)}>
-        <CapCard node={byId().get(hover()!.id)!} el={hover()!.el} crumb={crumb(hover()!.id)} change={lensChange(hover()!.id)} />
+        <CapCard node={byId().get(hover()!.id)!} el={hover()!.el} crumb={crumb(hover()!.id)} change={lensChange(hover()!.id)} lead={leadOf(hover()!.id)} />
       </Show>
     </div>
   );
@@ -919,7 +1010,77 @@ function ChangeLine(props: { node: CapNode; change: Change | null; since: string
   );
 }
 
-function CapCard(props: { node: CapNode; el: HTMLElement; crumb: CapNode[]; change: { change: Change | null; since: string } | null }) {
+/** A scored lens's lead in the card and the inspector: why this capability has its color, then its evidence rows. */
+type Lead = { hue: string; strong?: string; text: string; rows: { label: string; value: string }[]; more?: number; note?: string };
+
+function LensLead(props: { lead: Lead }) {
+  return (
+    <div class="cap-card-lens" style={{ background: `color-mix(in oklab, var(${props.lead.hue}) 7%, var(--plc-surface))` }} data-cap-lead>
+      <p class="cap-change-line">
+        <Show when={props.lead.strong}>
+          <b style={{ color: `var(${props.lead.hue})` }}>{props.lead.strong}</b>{" "}
+        </Show>
+        {props.lead.text}
+      </p>
+      <Show when={props.lead.rows.length}>
+        <ul class="cap-card-files">
+          <For each={props.lead.rows}>
+            {(r) => (
+              <li>
+                <span class="min-w-0 truncate">{r.label}</span>
+                <span class="shrink-0 tabular-nums text-[11.5px] text-[var(--plc-on-subtle)]">{r.value}</span>
+              </li>
+            )}
+          </For>
+          <Show when={props.lead.more}>
+            <li class="text-[var(--plc-on-subtle)]">+{props.lead.more} more</li>
+          </Show>
+        </ul>
+      </Show>
+      <Show when={props.lead.note}>
+        <p class="mt-1 text-[11px] leading-snug text-[var(--plc-on-subtle)]">{props.lead.note}</p>
+      </Show>
+    </div>
+  );
+}
+
+/** A scored lens's ranking in the rail at rest. */
+type Ranked = { title: string; summary: string; note?: string; hue: string; rows: { n: CapNode; value: string; strength: number }[] };
+
+function RankedSection(props: { ranked: Ranked; byId: Map<string, CapNode>; onSelect: (id: string) => void; onHover: (id: string, el: HTMLElement) => void; onHoverOut: () => void }) {
+  return (
+    <RailSection title={props.ranked.title} data-cap-ranked="">
+      <p class="mb-2 text-[12px] leading-snug text-[var(--plc-on-muted)]">
+        {props.ranked.summary}
+        <Show when={props.ranked.note}> <span class="text-[var(--plc-on-subtle)]">{props.ranked.note}</span></Show>
+      </p>
+      <ul class="flex flex-col">
+        <For each={props.ranked.rows}>
+          {(r) => (
+            <li>
+              <button type="button" class="rail-row" onClick={() => props.onSelect(r.n.id)} onPointerEnter={(e) => props.onHover(r.n.id, e.currentTarget)} onPointerLeave={props.onHoverOut}>
+                <span class="min-w-0">
+                  <span class="block truncate">{r.n.title}</span>
+                  <span class="block truncate text-[11.5px] text-[var(--plc-on-subtle)]">{props.byId.get(r.n.parent ?? "")?.title ?? "Area"}</span>
+                </span>
+                <span class="flex shrink-0 flex-col items-end gap-1">
+                  <span class="text-[11.5px] tabular-nums" style={{ color: `var(${props.ranked.hue})` }}>
+                    {r.value}
+                  </span>
+                  <span class="cap-bar" style={{ width: "44px" }} aria-hidden="true">
+                    <span style={{ width: `${Math.max(4, r.strength * 100)}%`, background: `var(${props.ranked.hue})` }} />
+                  </span>
+                </span>
+              </button>
+            </li>
+          )}
+        </For>
+      </ul>
+    </RailSection>
+  );
+}
+
+function CapCard(props: { node: CapNode; el: HTMLElement; crumb: CapNode[]; change: { change: Change | null; since: string } | null; lead: Lead | null }) {
   return (
     <HoverCard
       anchor={props.el}
@@ -953,6 +1114,7 @@ function CapCard(props: { node: CapNode; el: HTMLElement; crumb: CapNode[]; chan
             </div>
           )}
         </Show>
+        <Show when={props.lead}>{(l) => <LensLead lead={l()} />}</Show>
         <p class="cap-card-promise">{props.node.promise}</p>
         <Show when={props.node.how}>{(how) => <p class="cap-how">{how()}</p>}</Show>
         <Signals node={props.node} compact />
@@ -1013,6 +1175,8 @@ function Overview(props: {
   changed: Extract<ChangedFiles, { status: "ok" }> | undefined;
   markedUnder: (id: string) => number;
   markWord: string;
+  hue: string;
+  ranked: Ranked | null;
   onSelect: (id: string) => void;
   onHover: (id: string, el: HTMLElement) => void;
   onHoverOut: () => void;
@@ -1033,6 +1197,9 @@ function Overview(props: {
         </Show>
         <Show when={props.lens === "changed" && props.changed}>
           {(c) => <ChangedSection map={props.map!} byId={props.byId} changes={props.changes} changed={c()} onSelect={props.onSelect} onHover={props.onHover} onHoverOut={props.onHoverOut} />}
+        </Show>
+        <Show when={props.ranked}>
+          {(r) => <RankedSection ranked={r()} byId={props.byId} onSelect={props.onSelect} onHover={props.onHover} onHoverOut={props.onHoverOut} />}
         </Show>
         <Show when={props.lens === "weak" && weak().length}>
           <RailSection title="Weakest tests">
@@ -1074,7 +1241,7 @@ function Overview(props: {
                       <span class="flex items-baseline gap-2">
                         <span class="font-medium">{a.title}</span>
                         <Show when={props.markedUnder(a.id) > 0}>
-                          <span class="text-[11px] tabular-nums" style={{ color: props.lens === "weak" ? "var(--plc-warning)" : "var(--plc-chart-6)" }}>
+                          <span class="text-[11px] tabular-nums" style={{ color: props.hue }}>
                             {props.markedUnder(a.id)} {props.markWord}
                           </span>
                         </Show>
@@ -1236,6 +1403,7 @@ function Detail(props: {
   onShowLinks?: () => void;
   /** Labels the check found no import behind (`unbacked-use`), by target ID. */
   unbacked: Set<string>;
+  lead: Lead | null;
   current: string | null;
   byId: Map<string, CapNode>;
   change: { change: Change | null; since: string } | null;
@@ -1272,6 +1440,7 @@ function Detail(props: {
       </div>
       <Signals node={props.node} />
       <Show when={props.change}>{(c) => <ChangeLine node={props.node} change={c().change} since={c().since} />}</Show>
+      <Show when={props.lead}>{(l) => <LensLead lead={l()} />}</Show>
       <Show when={props.node.loc.direct > 0}>
         <Show
           when={props.links.state === "ok" && props.links}

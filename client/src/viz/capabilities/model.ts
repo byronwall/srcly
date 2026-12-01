@@ -212,7 +212,7 @@ export function layout(map: CapMap, focus: string | null, width: number, height:
 // --- Color by -------------------------------------------------------------------------------
 
 /** What the map's color answers. Weak tests is the default; Changed since needs Git. */
-export type Lens = "weak" | "changed";
+export type Lens = "weak" | "changed" | "blast";
 
 const caps = (n: number) => `${n} ${n === 1 ? "capability" : "capabilities"}`;
 /**
@@ -222,7 +222,47 @@ const caps = (n: number) => `${n} ${n === 1 ? "capability" : "capabilities"}`;
 export const LENSES: { id: Lens; label: string; unit: string; says: (n: number) => string }[] = [
   { id: "weak", label: "Tests", unit: "weak", says: (n) => `${caps(n)} with weak tests: no linked test, or under 5 test lines per 100 LOC` },
   { id: "changed", label: "Changes", unit: "changed", says: (n) => `${caps(n)} with changed code since the base` },
+  { id: "blast", label: "Blast radius", unit: "wide", says: (n) => `${caps(n)} imported by ${WIDE} or more other capabilities` },
 ];
+
+/**
+ * A lens that scores capabilities from a server input (Blast radius and the ones after it): each
+ * marked capability's level, a 0–1 strength that deepens its fill, and the short flag on its tile.
+ * A capability not in the map stays neutral; one in `na` has no data, named by its reason.
+ */
+export type Score = { level: string; strength: number; flag: string; value: number };
+export type Scored = { scores: Map<string, Score>; na: Record<string, string> };
+export type LevelDef = { id: string; label: string; short: string; hint: string; mark: string };
+
+/** One hue per lens: a fill that deepens with the strength, and the saturated mark for dots and bars. */
+export function hueFill(token: string, strength: number): { bg: string; hover: string; mark: string } {
+  const pct = 9 + 31 * Math.min(1, Math.max(0, strength));
+  return { bg: tint(token, pct), hover: tint(token, pct + 8), mark: `var(${token})` };
+}
+
+// --- Blast radius: how many other capabilities import this one's code.
+
+export const BLAST_HUE = "--plc-chart-2";
+/** From this many importers a capability is wide; from WIDEST, widest. Under WIDE stays neutral. */
+export const WIDE = 10;
+export const WIDEST = 25;
+export const BLAST_LEVELS: LevelDef[] = [
+  { id: "widest", label: "Widest", short: "widest", hint: `Imported by ${WIDEST} or more other capabilities`, mark: `var(${BLAST_HUE})` },
+  { id: "wide", label: "Wide", short: "wide", hint: `Imported by ${WIDE} to ${WIDEST - 1} other capabilities`, mark: `color-mix(in oklab, var(${BLAST_HUE}) 55%, var(--plc-surface))` },
+];
+
+/** Distinct importing capabilities per capability. Every capability the graph reads gets a count (0 included); `na` ones none. */
+export function blastRadius(map: CapMap, edges: CapEdge[], na: Record<string, string>): Scored {
+  const importers = new Map<string, Set<string>>();
+  for (const e of edges) importers.set(e.to, (importers.get(e.to) ?? new Set()).add(e.from));
+  const scores = new Map<string, Score>();
+  for (const n of map.nodes) {
+    const count = importers.get(n.id)?.size ?? 0;
+    if (count < WIDE || na[n.id]) continue;
+    scores.set(n.id, { level: count >= WIDEST ? "widest" : "wide", strength: Math.min(1, count / 40), flag: `${count} use it`, value: count });
+  }
+  return { scores, na };
+}
 
 export type ChangedFiles =
   | { status: "ok"; base: { ref: string; label: string; sha: string; subject: string }; head: string | null; files: Record<string, [number, number]> }
