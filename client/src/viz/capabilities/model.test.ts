@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { UNCLAIMED, blastRadius, changedShares, layout, riskScores, scanRisk, type CapMap, type CapNode } from "./model";
+import { UNCLAIMED, blastRadius, changedShares, layout, riskScores, scanRisk, testLevel, type CapMap, type CapNode } from "./model";
 
 const node = (id: string, parent: string | null, children: string[], direct: number, files: [string, number][] = []): CapNode => ({
   id,
@@ -212,5 +212,23 @@ describe("riskScores", () => {
     // A claimed file the scan lacks counts as unchecked code, so the inspector can say the rate is partial.
     const missing = riskScores({ ...map, nodes: [node("m", null, [], 200, [["src/x.ts", 100], ["src/gone.ts", 100]])] }, new Map([["src/x.ts", { ccn: 12, fn: null, findings: 0 }]]));
     expect(missing.detail.get("m")).toMatchObject({ perK: 0, checkedLoc: 100, loc: 200 });
+  });
+});
+
+describe("testLevel", () => {
+  // #590: a node untested on purpose, or proved only by a parent's subtree test, is not "No test".
+  const coded = (tests: Partial<CapNode["tests"]>, extra: Partial<CapNode> = {}): CapNode => ({
+    ...node("x", null, [], 100, [["src/x.ts", 100]]),
+    tests: { linked: 0, resolved: 0, unit_lines: 0, e2e_lines: 0, lines_per_100_loc: 0, ...tests },
+    ...extra,
+  });
+  it("reads state untested and inherited-only tests apart from no test", () => {
+    expect(testLevel(coded({}))).toBe("none");
+    expect(testLevel(coded({}, { state: "untested", reason: "dev script" }))).toBe("untested");
+    expect(testLevel(coded({ inherited_from: [{ node: "p", path: "e2e/p.spec.ts", resolves: true }], inherited_lines: 40 }))).toBe("inherited");
+    // An inherited test that does not resolve proves nothing.
+    expect(testLevel(coded({ inherited_from: [{ node: "p", path: "e2e/gone.spec.ts", resolves: false }] }))).toBe("none");
+    // Own tests decide the level; inherited lines stay out of the ratio.
+    expect(testLevel(coded({ resolved: 1, lines_per_100_loc: 3, inherited_from: [{ node: "p", path: "e2e/p.spec.ts", resolves: true }] }))).toBe("thin");
   });
 });

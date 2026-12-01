@@ -36,7 +36,9 @@ export type CapNode = {
   /** Authored place among its siblings; the layout follows it only when every sibling has a distinct one. */
   order?: number | null;
   children: string[];
-  state: "built" | "planned";
+  state: "built" | "planned" | "untested";
+  /** Why a `state: untested` node has no tests; null otherwise. */
+  reason?: string | null;
   tasks: string[];
   docs: string[];
   refs: CapRef[];
@@ -45,7 +47,18 @@ export type CapNode = {
   measures?: Record<Measure, { direct: number; total: number }>;
   /** Authored labels for derived edges: other capability ID → a sentence of data flow. */
   uses?: Record<string, string>;
-  tests: { linked: number; resolved: number; unit_lines: number; e2e_lines: number; lines_per_100_loc: number | null };
+  tests: {
+    linked: number;
+    resolved: number;
+    unit_lines: number;
+    e2e_lines: number;
+    lines_per_100_loc: number | null;
+    /** Each ancestor's `scope: subtree` test that proves this node too; not in `lines_per_100_loc`. */
+    inherited_from?: { node: string; path: string; resolves: boolean }[];
+    inherited_lines?: number;
+  };
+  /** Map-quality warnings on this node (a shared file counts once for each owner), and their rules. */
+  quality?: { issues: number; rules: string[] };
   /** The node's own claimed code files, and how many state what they do. */
   descriptions?: { files: number; described: number; summarized?: number; stale?: number };
 };
@@ -84,6 +97,8 @@ export type CapMap = {
   guides?: CapGuide[];
   /** Each measure's totals: `unclaimed` + the roots' totals = `eligible`. */
   measures?: Record<Measure, { eligible: number; claimed: number; unclaimed: number; unmeasured_files: number }>;
+  /** Up to 10 map-quality warnings in the order the text check lists them, each with the LOC behind it. */
+  next_fixes?: (CapDiagnostic & { loc: number })[];
 };
 
 /** What a box's area is: allocated LOC (default), summed cyclomatic complexity, functions, or files. */
@@ -115,9 +130,10 @@ export async function fetchCapabilities(root: string, timeoutMs = 60_000): Promi
 
 /**
  * How much test code a capability links, per 100 allocated LOC of its own code. A size of what is
- * linked, not coverage. `group`: the node claims no code of its own.
+ * linked, not coverage. `group`: the node claims no code of its own. `untested`: `state: untested`,
+ * no tests on purpose. `inherited`: no test of its own, but an ancestor's `scope: subtree` test proves it.
  */
-export type TestLevel = "none" | "thin" | "some" | "solid" | "group";
+export type TestLevel = "none" | "thin" | "some" | "solid" | "group" | "untested" | "inherited";
 
 /** The two levels the map colors: everything else stays neutral, so weak tests stand out. */
 export const WEAK_LEVELS: { id: "thin" | "none"; label: string; short: string; hint: string }[] = [
@@ -129,7 +145,8 @@ export const isWeak = (level: TestLevel) => level === "thin" || level === "none"
 export function testLevel(n: CapNode): TestLevel {
   const ratio = n.tests.lines_per_100_loc;
   if (ratio === null || n.loc.direct <= 0) return "group";
-  if (n.tests.resolved === 0) return "none";
+  if (n.state === "untested") return "untested";
+  if (n.tests.resolved === 0) return n.tests.inherited_from?.some((t) => t.resolves) ? "inherited" : "none";
   return ratio < 5 ? "thin" : ratio < 25 ? "some" : "solid";
 }
 
@@ -143,6 +160,9 @@ export const LEVEL_STYLE: Record<TestLevel, { bg: string; hover: string; mark: s
   thin: { bg: tint("--plc-warning", 22), hover: tint("--plc-warning", 32), mark: "var(--plc-warning)" },
   none: { bg: tint("--plc-error", 20), hover: tint("--plc-error", 30), mark: "var(--plc-error)" },
   group: { bg: "var(--plc-surface)", hover: tint("--plc-on-surface", 5), mark: "var(--plc-on-subtle)" },
+  // Stated on purpose: a quiet grey, never the weak colors.
+  untested: { bg: tint("--plc-on-surface", 7), hover: tint("--plc-on-surface", 12), mark: "var(--plc-on-muted)" },
+  inherited: { bg: "var(--plc-surface)", hover: tint("--plc-on-surface", 5), mark: "var(--plc-accent)" },
 };
 
 /** Weak capabilities worth a look, worst first: no test, then the fewest test lines per LOC. Tiny ones (under `minLoc`) are left out. */
@@ -361,7 +381,7 @@ export async function claimNames(root: string, id: string, file: string, names: 
 // --- Color by -------------------------------------------------------------------------------
 
 /** What the map's color answers. Weak tests is the default; Changed since needs Git. */
-export type Lens = "weak" | "changed" | "blast" | "together" | "risk";
+export type Lens = "weak" | "changed" | "blast" | "together" | "risk" | "quality";
 
 /** A count with its unit: "19 weak", "1 partner", "3 partners". */
 export const counted = (n: number, unit: string) => `${n} ${n === 1 && unit.endsWith("s") ? unit.slice(0, -1) : unit}`;
@@ -376,6 +396,7 @@ export const LENSES: { id: Lens; label: string; short: string; unit: string; say
   { id: "blast", label: "Blast radius", short: "Blast", unit: "wide", says: (n) => `${caps(n)} imported by ${WIDE} or more other capabilities` },
   { id: "risk", label: "Risk", short: "Risk", unit: "risky", says: (n) => `${caps(n)} with a function at CCN ${RISK.elevated.ccn}+ or ${RISK.elevated.perK}+ findings per 1,000 LOC` },
   { id: "together", label: "Changes with", short: "With", unit: "partners", says: (n) => `${caps(n)} often or sometimes change in the same commit as the selection` },
+  { id: "quality", label: "Map quality", short: "Quality", unit: "to fix", says: (n) => `${caps(n)} with map-quality warnings: borrowed tests, oversized leaves, shared files or long promises` },
 ];
 
 /**
@@ -663,6 +684,26 @@ export function scanRisk(scan: any, root: string): Map<string, FileRisk> {
   };
   walk(scan);
   return out;
+}
+
+// --- Map quality: the check's map-quality warnings per capability (`quality.issues`).
+
+export const QUALITY_HUE = "--plc-chart-4";
+/** The check's map-quality rules: the map is valid, but not yet good. */
+export const QUALITY_RULES = ["unrelated-test", "oversized-leaf", "shared-file", "long-promise"];
+export const QUALITY_LEVELS: LevelDef[] = [
+  { id: "many", label: "3+ warnings", short: "3+", hint: "Three or more map-quality warnings", mark: `var(${QUALITY_HUE})` },
+  { id: "some", label: "1–2 warnings", short: "1–2", hint: "One or two map-quality warnings", mark: `color-mix(in oklab, var(${QUALITY_HUE}) 55%, var(--plc-surface))` },
+];
+
+/** Capabilities with map-quality warnings; a map read without quality facts gives none. */
+export function qualityScores(map: CapMap): Scored {
+  const scores = new Map<string, Score>();
+  for (const n of map.nodes) {
+    const k = n.quality?.issues ?? 0;
+    if (k > 0) scores.set(n.id, { level: k >= 3 ? "many" : "some", strength: Math.min(1, k / 4), flag: `${k} ${k === 1 ? "warning" : "warnings"}`, value: k });
+  }
+  return { scores, na: {} };
 }
 
 // --- Map health: two questions about the map itself, asked while editing it (not lenses).
