@@ -86,11 +86,12 @@ _found: Dict[Path, Tuple[Path, str]] = {}
 
 
 def _locate(root: Path) -> Tuple[Path, str]:
-    """``(Git root, root relative to it)``. Only a found repository is remembered, so one created
-    after a scan is still found; ``classify`` calls this once per file."""
+    """``(Git root, root relative to it)``. ``classify`` calls this once per file, so a root that is
+    itself a Git root is remembered while its ``.git`` is there: no repository created later can sit
+    between it and itself. Any other root is looked up each time."""
     from app.services.analysis import find_repo_root
 
-    if hit := _found.get(root):
+    if (hit := _found.get(root)) and (hit[0] / ".git").exists():
         return hit
     real = root.resolve()
     repo = find_repo_root(real)
@@ -99,7 +100,7 @@ def _locate(root: Path) -> Tuple[Path, str]:
     except ValueError:
         prefix = ""
     out = repo, "" if prefix == "." else prefix
-    if (repo / ".git").exists():
+    if out[1] == "" and real == repo and (repo / ".git").exists():
         _found[root] = out
     return out
 

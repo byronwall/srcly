@@ -288,8 +288,10 @@ def _renames_between(root: Path, spans: List[Tuple[str, str]]) -> List[List[Tupl
     if not spans:
         return []
     try:
+        # `git log` above, like `git diff`, honors diff.relative; the plumbing diff-tree needs it asked for.
+        relative = ["--relative"] if run_git(root, "config", "--type=bool", "--default=false", "diff.relative").strip() == "true" else []
         # A line "b a" diffs a → b; --always prints each b's header even when nothing changed.
-        out = run_git(root, "diff-tree", "--stdin", "--always", "-r", "--raw", "-z", "--find-renames", input="".join(f"{b} {a}\n" for a, b in spans))
+        out = run_git(root, "diff-tree", "--stdin", "--always", "-r", "--raw", "-z", "--find-renames", *relative, input="".join(f"{b} {a}\n" for a, b in spans))
     except GitError:
         return [[] for _ in spans]
     tokens = out.split("\0")

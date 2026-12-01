@@ -65,7 +65,9 @@ def edges(root: Path) -> Tuple[Dict[str, Set[str]], Dict[str, Set[str]]]:
 def _build(root: Path) -> Tuple[Dict[str, Set[str]], Dict[str, Set[str]]]:
     from app.services.deps.graph import build_dependency_graph
 
-    graph = build_dependency_graph(root)
+    # Never the in-memory graph: its key is the source files only, so a tsconfig edit would reuse an
+    # old graph and save it under the new disk key.
+    graph = build_dependency_graph(root, use_cache=False)
     files: Dict[str, str] = {}
     for n in graph.nodes:
         if n.kind == "file" and n.abs_path:

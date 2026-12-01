@@ -112,6 +112,14 @@ def _listed(repo: Path, prefix: str = "") -> Set[str]:
     return files
 
 
+def _is_file(entry: os.DirEntry) -> bool:
+    """Like ``Path.is_file``: an entry the OS cannot stat (a symlink loop) is not a file, and hides nothing else."""
+    try:
+        return entry.is_file()
+    except OSError:
+        return False
+
+
 def _head_tree(root: Path) -> Tree:
     # The index can keep an old spelling after a case-only rename; on a case-insensitive disk it
     # would still open. Accept a path only when each part matches its directory entry, and it is a file.
@@ -122,7 +130,7 @@ def _head_tree(root: Path) -> Tree:
         if rel_dir not in entries:
             try:
                 with os.scandir(root / rel_dir if rel_dir else root) as it:
-                    entries[rel_dir] = {e.name: e.is_file() for e in it}
+                    entries[rel_dir] = {e.name: _is_file(e) for e in it}
             except OSError:
                 entries[rel_dir] = {}
         return entries[rel_dir]

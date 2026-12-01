@@ -1062,7 +1062,7 @@ def _display_path(path: str, root_path: Path, real: dict[str, str] | None = None
     resolves its file's folder only: the last part names nothing on disk, so ``resolve`` keeps it.
     """
     file, sep, symbol = path.partition("::")
-    if real is None or "/" in symbol:
+    if real is None or "/" in symbol or os.sep != "/":  # the fast path joins with "/"
         try:
             return str(Path(path).resolve().relative_to(_real_root(root_path)))
         except Exception:
