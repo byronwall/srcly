@@ -905,12 +905,18 @@ export default function CapabilitiesView(props: {
                   const n = () => byId().get(t.id);
                   const level = (): TestLevel => (n() ? testLevel(n()!) : "group");
                   const file = t.file;
+                  /** A declaration claimed through `only:`: its tile is named for it and opens at it. */
+                  const decl = t.decl?.rest ? undefined : t.decl;
+                  /** The part of a shared file's share that its named declarations do not cover. */
+                  const rest = !!t.decl?.rest;
                   const label = () =>
-                    file ? file.slice(file.lastIndexOf("/") + 1) : folder ?? (t.own && t.group === t.id && n()!.children.length ? `Own files · ${n()!.refs.filter((r) => r.role !== "tests").length}` : n()?.title ?? "");
+                    rest ? `rest of ${file!.slice(file!.lastIndexOf("/") + 1)}` : decl ? decl.name : file ? file.slice(file.lastIndexOf("/") + 1) : folder ?? (t.own && t.group === t.id && n()!.children.length ? `Own files · ${n()!.refs.filter((r) => r.role !== "tests").length}` : n()?.title ?? "");
                   /** A file's own LOC, for its change share (its tile is sized by the capability's share of it). */
                   const loc = () => (file ? n()?.refs.find((r) => r.path === file)?.loc ?? t.value : t.value);
                   /** The number a tile shows: a file's whole-file value by the measure, else the tile's size. */
                   const shown = () => {
+                    if (decl) return decl.lines;
+                    if (rest) return t.value;
                     const r = file ? n()?.refs.find((x) => x.path === file) : undefined;
                     return r ? fileSize(r, measure()) : t.value;
                   };
@@ -948,7 +954,7 @@ export default function CapabilitiesView(props: {
                   };
                   /** ⌘/Ctrl-click or double-click acts: a capability (or an area's own code) zooms in; a file, the deepest level, opens. */
                   const act = () => {
-                    if (file) props.onOpenAt(file);
+                    if (file) props.onOpenAt(file, decl?.line);
                     else if (!folder && t.id !== UNCLAIMED) setZoom(t.id);
                   };
                   const fits = () => t.w > 46 && t.h > 18;
@@ -968,6 +974,7 @@ export default function CapabilitiesView(props: {
                         "cap-tile-unclaimed": !!folder || t.id === UNCLAIMED,
                         "cap-selected": (file ? fileSel() === file : selected() === t.id) && t.id !== UNCLAIMED,
                         "cap-tile-file": !!file,
+                        "cap-tile-rest": rest,
                         "cap-lit": !folder && filtering() && lit(t.id),
                         "cap-dim": (filtering() && (!!folder || !lit(t.id))) || (!!guide() && (!!folder || t.id === UNCLAIMED || !inGuide(t.id))),
                         "cap-guide-lit": !!guide() && !folder && t.id !== UNCLAIMED && inGuide(t.id),
@@ -984,9 +991,11 @@ export default function CapabilitiesView(props: {
                         "--cap-bg-hover": paint().hover,
                         "--cap-mark": paint().mark,
                       }}
-                      aria-label={file ? `Open ${file}, ${fmt(shown())} ${unit()}` : `${label()}, ${fmt(t.value)} ${unit()}`}
+                      aria-label={decl ? `Open ${decl.name} in ${file}, ${fmt(decl.lines)} lines` : file ? `Open ${file}, ${fmt(shown())} ${unit()}` : `${label()}, ${fmt(t.value)} ${unit()}`}
                       data-capability={folder || file ? undefined : t.id}
                       data-cap-file-tile={file}
+                      data-cap-decl={decl?.name}
+                      title={decl ? `${decl.name} in ${file}` : undefined}
                       data-cap-folder={folder ?? undefined}
                       data-test-level={folder ? undefined : level()}
                       data-change={changeShare() === null ? undefined : changeLevel(changeShare()!)}
@@ -2145,6 +2154,9 @@ const CSS = `
 .cap-inner { position: absolute; box-sizing: border-box; pointer-events: none; border: 1px solid color-mix(in oklab, var(--plc-on-surface) 18%, transparent); border-radius: 2px; overflow: hidden; }
 .cap-inner-own { border-style: dashed; }
 .cap-inner-label { display: block; padding: 1px 4px; font-size: 10.5px; line-height: 14px; color: var(--plc-on-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* What a shared file's named declarations leave of a capability's share: quiet, so the declarations read first. */
+.cap-tile-rest { --cap-bg: transparent !important; background-image: repeating-linear-gradient(135deg, transparent 0 5px, color-mix(in oklab, var(--plc-on-surface) 6%, transparent) 5px 6px); }
+.cap-tile-rest .cap-tile-title { color: var(--plc-on-subtle); }
 .cap-kids { color: var(--plc-on-subtle); font-family: var(--plc-font-sans, inherit); }
 /* The place of a capability in its parent's authored order (order:), before its title. */
 .cap-rank { display: inline-block; min-width: 15px; margin-right: 4px; padding: 0 3px; border-radius: 3px; font-size: 10.5px; line-height: 15px; text-align: center; font-variant-numeric: tabular-nums; color: var(--plc-on-muted); background: color-mix(in oklab, var(--plc-on-surface) 8%, transparent); vertical-align: 1px; }

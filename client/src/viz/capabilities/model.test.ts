@@ -110,6 +110,17 @@ describe("layout", () => {
     for (const b of lay.inner) expect(b.x >= mid.x && b.y >= mid.y && b.x + b.w <= mid.x + mid.w + 0.01 && b.y + b.h <= mid.y + mid.h + 0.01).toBe(true);
   });
 
+  it("draws a file claimed through only: as declaration tiles by their lines, plus the rest of its share", () => {
+    const decl = (name: string, line: number, end_line: number) => ({ name, resolved: { line, end_line, detail: name }, candidates: [] });
+    // actions.ts (100 LOC) has two claimants, so the leaf's share is 50; it names 2 declarations of 10 and 5 lines.
+    const leaf: CapNode = {
+      ...node("leaf", null, [], 50),
+      refs: [{ role: "implementation", path: "src/actions.ts", loc: 100, exists: true, resolves: true, only: [decl("keep", 1, 10), decl("snooze", 12, 16)] }],
+    };
+    const tiles = layout({ ...map, roots: ["leaf"], nodes: [leaf] }, "leaf", 400, 300).tiles;
+    expect(tiles.map((t) => [t.decl?.rest ? "(rest)" : t.decl?.name, Math.round(t.value)])).toEqual([["(rest)", 35], ["keep", 10], ["snooze", 5]]);
+  });
+
   it("zoomed into one capability shows only it, not the unclaimed code", () => {
     const lay = layout(map, "leaf", 400, 300);
     expect(lay.groups.map((g) => g.id)).toEqual(["leaf"]);
