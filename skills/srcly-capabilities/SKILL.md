@@ -53,6 +53,7 @@ Also read the repo's own words: `README.md`, `docs/`, the routes or pages folder
 - `entry`: where a reader starts: the route, page or top component, the API router, the CLI command, the MCP tool file.
 - `implementation`: the files that do the work. List each file. No folders, no globs.
 - `tests`: the unit and end-to-end tests that prove the promise. A node that claims code needs at least one.
+- A scenario test that drives a whole pipeline through its public entry goes once on the pipeline's node, as `{path: ..., scope: subtree}`. Its steps then need no copy of it. Link a step's own unit tests when they exist.
 - `only:`: use it when a file serves two capabilities. Name the declarations (`explain --at <file>` lists them) or, in a test file, the `describe` or `it` titles. A file that one capability owns needs no `only:`.
 - `docs`: only a guide with its own steps. The promise is already the docs.
 - Leave out empty fields. Do not add `state: built`; it is the default.

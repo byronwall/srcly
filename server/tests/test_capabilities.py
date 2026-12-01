@@ -213,6 +213,65 @@ def test_untested_with_a_reason_passes_with_a_warning_and_cannot_go_stale(repo):
     assert not r["ok"] and any("untested links tests" in d["message"] for d in r["diagnostics"])
 
 
+def test_a_subtree_test_proves_the_children_and_is_counted_apart(repo, capsys):
+    area = repo / "docs/capabilities/collections.yaml"
+    text = area.read_text()
+    # The children drop their own tests; the parent's end-to-end test covers them.
+    for own in ("    - path: src/group.test.ts\n      only: [groupRows]\n", "    - path: src/group.test.ts\n      only: [calendar]\n"):
+        text = text.replace("  tests:\n" + own, "")
+    text = text.replace(
+        "  promise: Organize notes into collections.\n",
+        "  promise: Organize notes into collections.\n  tests:\n    - path: src/group.test.ts\n      scope: subtree\n",
+    )
+    area.write_text(text)
+    r = check(repo, "base")
+    assert r["ok"], r["diagnostics"]
+    nodes = {n["id"]: n for n in r["nodes"]}
+    whole = len(GROUP_TEST.splitlines())
+    board = nodes["board"]["tests"]
+    assert (board["linked"], board["unit_lines"], board["lines_per_100_loc"]) == (0, 0, 0.0)
+    assert board["inherited_lines"] == whole
+    assert board["inherited_from"] == [{"node": "collections", "path": "src/group.test.ts", "resolves": True}]
+    assert nodes["collections"]["tests"]["unit_lines"] == whole and nodes["collections"]["tests"]["inherited_lines"] == 0
+    assert nodes["collections"]["refs"][0]["scope"] == "subtree"
+
+    # Without the scope, the children fail again: a parent's plain test proves only the parent.
+    area.write_text(text.replace("    - path: src/group.test.ts\n      scope: subtree\n", "    - src/group.test.ts\n"))
+    assert _rules(check(repo, "base"), "error") == ["missing-test", "missing-test"]
+
+    # An untested child under an end-to-end test would be a stale state.
+    area.write_text(text.replace("  title: Calendar\n", "  title: Calendar\n  state: untested\n  reason: Manual only.\n"))
+    r = check(repo, "base")
+    assert any("inherits src/group.test.ts from collections" in d["message"] for d in r["diagnostics"] if d["severity"] == "error")
+
+    # A subtree link that proves nothing (a README) neither covers the children nor stales their state.
+    (repo / "src/README.md").write_text("# notes\n")
+    readme = text.replace("    - path: src/group.test.ts\n      scope: subtree\n", "    - path: src/README.md\n      scope: subtree\n")
+    area.write_text(readme.replace("  title: Calendar\n", "  title: Calendar\n  state: untested\n  reason: Manual only.\n"))
+    r = check(repo, None)
+    assert [(d["rule"], d["severity"], d.get("node")) for d in r["diagnostics"] if d["rule"] in ("invalid-data", "missing-test")] == [
+        ("missing-test", "error", "board"),
+        ("missing-test", "warning", "calendar"),
+    ]
+
+    # explain names the inherited test, apart from the node's own.
+    area.write_text(text)
+    out = _cli(capsys, "explain", str(repo), "--capability", "board")
+    assert "None of its own." in out and "- `src/group.test.ts` from `collections`" in out
+
+
+def test_one_test_file_can_hold_subtree_and_local_cases(repo):
+    area = repo / "docs/capabilities/collections.yaml"
+    area.write_text(area.read_text().replace(
+        "  promise: Organize notes into collections.\n",
+        "  promise: Organize notes into collections.\n  tests:\n    - path: src/group.test.ts\n      only: [groupRows]\n      scope: subtree\n"
+        "    - path: src/group.test.ts\n      only: [calendar]\n",
+    ))
+    nodes = {n["id"]: n for n in check(repo, None)["nodes"]}
+    assert nodes["collections"]["tests"]["unit_lines"] == 6  # both suites: lines 3-5 and 7-9
+    assert nodes["board"]["tests"]["inherited_lines"] == 3  # only the subtree suite
+
+
 def test_no_map_is_a_pass_and_removing_it_fails(repo):
     mapped = check(repo, None)["loc"]
     (repo / "docs/capabilities/collections.yaml").unlink()
@@ -242,6 +301,9 @@ def test_no_map_is_a_pass_and_removing_it_fails(repo):
         ("a:\n  title: A\n  promise: P\n  uses: [b]\n", "uses must map capability IDs"),
         ("a:\n  title: A\n  promise: P\n  uses:\n    b: Reads its rows.\n", "'b' is not another capability ID"),
         ("a:\n  title: A\n  promise: P\n  state: untested\n", "needs a one-line reason"),
+        ("a:\n  title: A\n  promise: P\n  tests:\n    - path: t.test.ts\n      scope: subtree\n", "needs children"),
+        ("a:\n  title: A\n  promise: P\n  entry:\n    - path: a.ts\n      scope: subtree\n", "scope is only for tests"),
+        ("a:\n  title: A\n  promise: P\n  tests:\n    - path: t.test.ts\n      scope: all\n", "scope must be subtree"),
         ("a:\n  title: A\n  promise: P\n  reason: no tests\n", "only for state: untested"),
         ("a:\n  title: A\n  promise: P\n  state: untested\n  reason: |\n    one\n    two\n", "one line"),
         ("a:\n  title: A\n  promise: P\n  state: untested\n  reason: \"one\\rtwo\"\n", "one line"),
