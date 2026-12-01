@@ -112,10 +112,14 @@ def _base_tree(root: Path, sha: str) -> Tree:
     return Tree(files, read)
 
 
-def _resolve_base(root: Path, base: Optional[str]) -> Tuple[Optional[Dict[str, str]], Optional[str]]:
-    """``({ref, sha}, None)`` for the merge base of HEAD with ``base``, or ``(None, why not)``."""
+def _resolve_base(root: Path, base: Optional[str], exact: bool) -> Tuple[Optional[Dict[str, str]], Optional[str]]:
+    """``({ref, sha}, None)`` for the merge base of HEAD with ``base`` (``exact``: ``base`` itself,
+    a commit or a tree), or ``(None, why not)``."""
     if base is None:
         return None, "no base asked for"
+    if exact:
+        sha = _git(root, "rev-parse", "--verify", "--quiet", f"{base}^{{tree}}", check=False).strip()
+        return ({"ref": base, "sha": sha}, None) if sha else (None, f"{base} is not a commit or tree here")
     if not _git(root, "rev-parse", "--verify", "--quiet", f"{base}^{{commit}}", check=False).strip():
         return None, f"{base} is not a commit here"
     sha = _git(root, "merge-base", "HEAD", base, check=False).strip()
@@ -269,15 +273,25 @@ def _test_evidence(refs: List[Dict[str, Any]], head: Tree) -> Dict[str, Any]:
     return {"unit_lines": unit, "e2e_lines": e2e}
 
 
-def check(root: Path, base: Optional[str] = DEFAULT_BASE, *, verbose: bool = False, sizes: Optional[Dict[str, int]] = None) -> Dict[str, Any]:
-    """The full check of ``root`` against ``base`` as one JSON-ready result."""
+def check(
+    root: Path,
+    base: Optional[str] = DEFAULT_BASE,
+    *,
+    verbose: bool = False,
+    sizes: Optional[Dict[str, int]] = None,
+    exact_base: bool = False,
+) -> Dict[str, Any]:
+    """
+    The full check of ``root`` against ``base`` as one JSON-ready result. The base rules read the
+    merge base of HEAD with ``base``; ``exact_base`` reads ``base`` itself, for a caller that diffs it.
+    """
     root = root.resolve()
     top = Path(_git(root, "rev-parse", "--show-toplevel").strip()).resolve()
     if top != root:
         raise SystemExit(f"run it on the repository root ({top}), not a folder inside it")
 
     head = _head_tree(root)
-    base_info, base_note = _resolve_base(root, base)
+    base_info, base_note = _resolve_base(root, base, exact_base)
     base_tree = _base_tree(root, base_info["sha"]) if base_info else None
     renames = _renames(root, base_info["sha"]) if base_info else {}
 

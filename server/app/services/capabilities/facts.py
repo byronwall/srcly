@@ -11,12 +11,12 @@ from __future__ import annotations
 import difflib
 import shlex
 from pathlib import Path
-from typing import Any, Dict, Iterable, List, Optional, Set, Tuple
+from typing import Any, Callable, Dict, Iterable, List, Optional, Set, Tuple
 
 from app.services import analysis
 from app.services.capabilities.check import check, code_loc
 from app.services.capabilities.model import AREA_DIR, CODE_ROLES, is_area_file
-from app.services.compare.git_refs import GitError, run_git
+from app.services.compare.git_refs import run_git
 
 WEAKEST_SHOWN = 10
 TOPS_SHOWN = 25
@@ -24,12 +24,21 @@ TARGETS_SHOWN = 3
 
 
 def has_map(root: Path, sha: Optional[str] = None) -> bool:
-    """Area files on disk under ``root``, or in commit ``sha`` of its repo."""
+    """
+    Area files the check would read: in commit ``sha``, or in ``root``'s working tree (tracked, or
+    untracked and not ignored). A folder with no ``.yaml`` on disk asks Git nothing.
+    """
     if sha is None:
-        names = (f"{AREA_DIR}/{p.name}" for p in (root / AREA_DIR).glob("*.yaml"))
-    else:
-        names = iter(run_git(root, "ls-tree", "-z", "--name-only", sha, f"{AREA_DIR}/").split("\0"))
-    return any(is_area_file(n) for n in names)
+        if not any((root / AREA_DIR).glob("*.yaml")):
+            return False
+        out = run_git(root, "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", AREA_DIR)
+        return any(is_area_file(n) and (root / n).is_file() for n in out.split("\0"))
+    out = run_git(root, "ls-tree", "-z", "--name-only", sha, f"{AREA_DIR}/")
+    return any(is_area_file(n) for n in out.split("\0"))
+
+
+def _reason(exc: BaseException) -> str:
+    return str(exc) or type(exc).__name__
 
 
 def _code_files(node: Dict[str, Any]) -> Dict[str, int]:
@@ -54,13 +63,14 @@ def report_section(root: Path, findings: List[Dict[str, Any]], start_at, *, comm
     file (``build_findings`` with no limit), so a capability's top finding is the report's own.
     """
     root = root.resolve()
-    if not has_map(root):
-        return ""
     lines = ["## Capabilities", ""]
+    # An optional section: whatever stops the check, the report is still written.
     try:
+        if not has_map(root):
+            return ""
         result = check(root, None)
-    except SystemExit as exc:  # not a repository root, or Git failed
-        return "\n".join([*lines, f"Not checked: {exc.code}", ""])
+    except (Exception, SystemExit) as exc:  # not a repository root, Git failed, or the check did
+        return "\n".join([*lines, f"Not checked: {_reason(exc)}", ""])
     loc = result["loc"]
     lines.append(
         f"{len(result['nodes'])} capabilities in `{AREA_DIR}/` claim {loc['claimed_pct']}% of the eligible code "
@@ -117,9 +127,9 @@ def explain(root: Path, cid: str, ranked: List[Dict[str, Any]], brief) -> Dict[s
     Refactor targets come from the capability's own code and its descendants'.
     """
     root = root.resolve()
-    if not has_map(root):
+    result = check(root, None) if has_map(root) else None
+    if result is None or result["status"] != "checked":
         raise LookupError(f"No area files under {AREA_DIR}/ in {root}; --capability needs a capabilities map.")
-    result = check(root, None)
     nodes = {n["id"]: n for n in result["nodes"]}
     node = nodes.get(cid)
     if node is None:
@@ -236,37 +246,47 @@ def changed_shares(nodes: Iterable[Dict[str, Any]], lines: Dict[str, Tuple[int, 
 
 def touched(
     repo: Path,
-    base_sha: Optional[str],
+    base: str,
     head_sha: Optional[str],
-    changes: Iterable[Tuple[str, Optional[str], int, int]],
+    changes: Callable[[], Iterable[Tuple[str, Optional[str], int, int]]],
     *,
     head_tree: Optional[Dict[str, Any]] = None,
+    on_start: Callable[[], None] = lambda: None,
 ) -> Optional[Dict[str, Any]]:
     """
-    The capabilities a change touches, or None when the head has no map. ``changes`` are the
-    command's own changed files as ``(path, old path, added, deleted)``. The map and sizes are the
-    head's: ``head_sha`` is checked out for the check, None means ``repo``'s working tree.
-    ``head_tree`` is the head's scan tree when the caller already has it.
+    The capabilities a change touches, or None when the head has no map. ``base`` is the commit or
+    tree the command diffs from, and ``changes`` that diff as ``(path, old path, added, deleted)``,
+    read only for a mapped head. The map and sizes are the head's: ``head_sha`` is checked out for
+    the check, None means ``repo``'s working tree. ``head_tree`` is the head's scan tree when the
+    caller already has it.
 
     A capability is listed when code it claims changed, or when a linked test was deleted
-    in a file the change touches (``deleted-test``; needs a base commit).
+    in a file the change touches (``deleted-test``). A failure gives an ``unavailable`` block,
+    never a failed command.
     """
     from app.services.compare.snapshots import snapshot_checkout
 
-    changes = list(changes)
     try:
         if not has_map(repo, head_sha):
             return None
-        if head_sha is None or (head_tree is None and _checked_out(repo, head_sha)):
-            result = _check_head(repo, base_sha, head_tree)
+        on_start()
+        diff = list(changes())
+        if head_sha is None:
+            result = _check_head(repo, base, head_tree)
         else:
+            # Always a checkout: the live folder can differ from the commit in ways Git status hides.
             with snapshot_checkout(repo, head_sha) as checkout:
                 # Scanned here, not through ``check``, so a temporary folder gets no analysis cache entry.
                 tree = head_tree or analysis.scan_codebase(checkout, verbose=False).model_dump(mode="json", by_alias=True)
-                result = _check_head(checkout, base_sha, tree)
-    except (SystemExit, GitError) as exc:
-        return {"status": "unavailable", "reason": str(exc), "touched": []}
+                result = _check_head(checkout, base, tree)
+        if result["status"] != "checked":
+            return None
+        return {"status": "ok", "touched": _rows(result, diff)}
+    except (Exception, SystemExit) as exc:
+        return {"status": "unavailable", "reason": _reason(exc), "touched": []}
 
+
+def _rows(result: Dict[str, Any], changes: List[Tuple[str, Optional[str], int, int]]) -> List[Dict[str, Any]]:
     lines = {path: (added, deleted) for path, _old, added, deleted in changes}
     paths: Set[str] = {p for path, old, *_ in changes for p in (path, old) if p}
     deleted: Dict[str, List[Dict[str, str]]] = {}
@@ -292,19 +312,12 @@ def touched(
             }
         )
     rows.sort(key=lambda r: (-(r["changedShare"] or 0), r["id"]))
-    return {"status": "ok", "touched": rows}
+    return rows
 
 
-def _checked_out(repo: Path, sha: str) -> bool:
-    """``repo`` holds exactly commit ``sha``: it is HEAD and nothing is edited or untracked."""
-    return run_git(repo, "rev-parse", "HEAD").strip() == sha and not run_git(repo, "status", "--porcelain").strip()
-
-
-def _check_head(root: Path, base_sha: Optional[str], tree: Optional[Dict[str, Any]]) -> Dict[str, Any]:
-    sizes = None
-    if tree is not None:
-        sizes = code_loc(tree, root.resolve())
-    return check(root, base_sha, sizes=sizes)
+def _check_head(root: Path, base: str, tree: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+    sizes = None if tree is None else code_loc(tree, root.resolve())
+    return check(root, base, sizes=sizes, exact_base=True)
 
 
 def _percent(share: float) -> str:

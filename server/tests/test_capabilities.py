@@ -438,3 +438,46 @@ def test_compare_and_changes_list_the_touched_capabilities(repo, capsys, command
     expected = min(1, 2 / board["src/Board.tsx"]) * board["src/Board.tsx"] / nodes["board"]["loc"]["direct"]
     assert rows["board"]["changedShare"] == pytest.approx(expected, abs=1e-4)
     assert "## Capabilities touched" in text and "Review (`deleted-test`)" in text
+
+
+def test_changes_and_compare_agree_on_a_reverse_range(repo, capsys):
+    _write(repo, {"src/Board.tsx": "export function Board() {\n  return 2;\n}\n"})
+    _git(repo, "commit", "-qam", "change")
+    _git(repo, "branch", "-f", "base")
+    _git(repo, "checkout", "-q", "HEAD~1")
+    compared = json.loads(_cli(capsys, "compare", "base", "HEAD", "--repo", str(repo), "--json"))["capabilities"]
+    assert [r["id"] for r in compared["touched"]] == ["board"]
+    for mode in ("touched", "net"):
+        argv = ["changes", str(repo), "--window", "custom", "--base", "base", "--mode", mode, "--no-worktree", "--json"]
+        assert json.loads(_cli(capsys, *argv))["capabilities"] == compared
+
+
+def test_a_committed_head_reads_no_untracked_file(repo, capsys):
+    _write(repo, {"src/Board.tsx": "export function Board() {\n  return 2;\n}\n"})
+    _git(repo, "commit", "-qam", "change")
+    _git(repo, "config", "status.showUntrackedFiles", "no")
+    argv = ["changes", str(repo), "--window", "custom", "--base", "base", "--no-worktree", "--json"]
+    before = json.loads(_cli(capsys, *argv))["capabilities"]
+    _write(repo, {"docs/capabilities/draft.yaml": "draft:\n  title: Draft\n  promise: P\n  entry: [src/Board.tsx]\n"})
+    assert json.loads(_cli(capsys, *argv))["capabilities"] == before
+
+
+def test_an_ignored_map_is_no_map_and_a_failing_check_keeps_the_output(repo, tmp_path, capsys, monkeypatch):
+    from app.services.capabilities import facts
+
+    def boom(*args, **kwargs):
+        raise AssertionError("totals do not add up")
+
+    monkeypatch.setattr(facts, "check", boom)
+    block = json.loads(_cli(capsys, "compare", "base", "--repo", str(repo), "--json"))["capabilities"]
+    assert block == {"status": "unavailable", "reason": "totals do not add up", "touched": []}
+    _cli(capsys, "report", str(repo), "--out", str(tmp_path / "out"))
+    assert "Not checked: totals do not add up" in (tmp_path / "out" / "report.md").read_text()
+
+    monkeypatch.undo()
+    _git(repo, "rm", "-q", "--cached", "docs/capabilities/collections.yaml")
+    _write(repo, {".gitignore": "docs/capabilities/\n"})
+    _cli(capsys, "report", str(repo), "--out", str(tmp_path / "ignored"))
+    assert "## Capabilities" not in (tmp_path / "ignored" / "report.md").read_text()
+    payload = json.loads(_cli(capsys, "compare", "base", "--repo", str(repo), "--json"))
+    assert "capabilities" not in payload and "capabilities" not in payload["timings"]["phases"]

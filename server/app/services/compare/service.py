@@ -178,13 +178,13 @@ def build_compare(
     if dataflow:
         payload["dataflowChanges"] = dataflow_changes.build(repo, base_ref, head_ref, changes, flow)
     if capabilities:
-        phase("capabilities")
         block = capability_facts.touched(
             head_ref.root(repo) if head_ref.sha is None else repo,
             base_ref.sha,
             head_ref.sha,
-            [(c.path, c.old_path, c.additions, c.deletions) for c in changes],
+            lambda: [(c.path, c.old_path, c.additions, c.deletions) for c in changes],
             head_tree=head_side.tree,
+            on_start=lambda: phase("capabilities"),
         )
         if block is not None:
             payload["capabilities"] = block

@@ -105,7 +105,7 @@ Each of these reads the check's result, and appears only when the repo has area 
 
 - `srcly report`: `report.md` gets a **Capabilities** section: the claimed share, the 10 weakest-tested capabilities (linked test lines per 100 LOC of own code), and the highest-scoring file of up to 25 capabilities.
 - `srcly explain . --capability <id>` (text or `--format json`): the promise, files, tests and test lines per 100 LOC, children, check findings, and the top three refactor targets among its files and its children's.
-- `srcly compare` and `srcly changes` (text and the `capabilities` key of `--json`): **Capabilities touched**. The map and sizes are the head's. A capability is listed when code it claims changed, or when the change touches a file whose linked test was deleted. The share uses the rule of the app's "Changed since" lens over the net base → head lines (also in a `touched` window, whose chunk totals count churn). Unlike the lens, these commands follow a rename, so a moved file counts only its edited lines, and a working-tree head counts untracked files.
+- `srcly compare` and `srcly changes` (text and the `capabilities` key of `--json`): **Capabilities touched**. The map and sizes are the head's. A capability is listed when code it claims changed, or when the change touches a file whose linked test was deleted. The share uses the rule of the app's "Changed since" lens over the net base → head lines (`changes` reads that diff in both modes, not the chunk list, whose `touched` totals count churn; like the rest of `changes`, it leaves out upstream merges). Unlike the lens, these commands follow a rename, so a moved file counts only its edited lines, and a working-tree head counts untracked files.
 
 ## In the app
 

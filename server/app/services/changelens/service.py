@@ -161,27 +161,26 @@ def path_diff(path: Path, params: Params, row_id: str, commit: Optional[str] = N
     return inventory.path_diff(built, row_id, commit).wire()
 
 
-def capabilities_touched(path: Path, params: Params, payload: dict) -> Optional[dict]:
+def capabilities_touched(path: Path, params: Params) -> Optional[dict]:
     """
-    ``srcly changes``'s "Capabilities touched" block, or None with no map. Shares count the net
-    lines from the window's base to its head (not the churn a ``touched`` window sums), the same
-    diff ``srcly compare`` reads, over the files this window edited.
+    ``srcly changes``'s "Capabilities touched" block, or None with no map: the net diff from the
+    window's base to its head below the scan folder, as ``srcly compare`` reads it, in either mode.
+    Not the chunk list, whose ``touched`` mode sums churn and lists only what a commit edited.
     """
     built, _ = build_lens(path, params)
     window = built.window
-    sel = payload["selection"]
     # ``base_tree`` leaves out upstream merges, so their lines are not this window's.
-    base = ResolvedRef(sel["base"]["ref"], window.base_tree, sel["base"]["label"])
+    base = ResolvedRef(window.base.ref, window.base_tree, window.base.label)
     tip = ResolvedRef(window.tip.ref, None if built.has_worktree else window.tip.sha, window.tip.label)
-    edited = {p for f in payload["files"] for p in (f["path"], f.get("oldPath")) if p}
+    below = f"{window.scope}/" if window.scope else ""
     return facts.touched(
         window.repo,
-        window.base.sha,
+        window.base_tree,
         tip.sha,
-        [
+        lambda: [
             (c.path, c.old_path, c.additions, c.deletions)
             for c in list_changes(window.repo, base, tip)
-            if c.path in edited or c.old_path in edited
+            if c.path.startswith(below) or (c.old_path or "").startswith(below)
         ],
     )
 
