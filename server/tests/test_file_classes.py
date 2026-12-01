@@ -21,6 +21,17 @@ from app.services.file_classes import classify
         ("public/lib.min.js", "vendored"),
         (".github/workflows/ci.yml", "config"),
         ("docs/research/cases.tsv", "data"),
+        ("LICENSE", "docs"),
+        ("packages/ui/COPYING", "docs"),
+        ("LICENSE-MIT", "docs"),
+        ("docs/flows/pipeline.dot", "docs"),
+        ("Makefile", "config"),
+        ("client/vite.config.ts", "config"),
+        ("client/.storybook/main.ts", "config"),
+        ("client/.eslintrc.cjs", "config"),
+        ("client/src/Button.stories.tsx", "fixture"),
+        ("client/e2e/playwright.config.ts", "test"),
+        ("client/src/licenseCheck.ts", "code"),
     ],
 )
 def test_classify_by_path(path: str, expected: str) -> None:

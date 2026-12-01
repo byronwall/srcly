@@ -27,6 +27,7 @@ note-export:
   parent: notes
   title: Export a note
   promise: Download a note as Markdown.
+  how: The note's blocks are written out in order, one Markdown line per block.
   implementation: [src/export.ts]
 `;
 
@@ -67,7 +68,7 @@ function makeRepo(withMap: boolean): string {
   return dir;
 }
 
-test("a repo with a map opens on its capabilities; one without keeps the treemap", async ({ page }) => {
+test("a repo with a map opens on its capabilities; one without keeps the treemap and offers a start", async ({ page }) => {
   const errors: string[] = [];
   page.on("pageerror", (error) => errors.push(error.message));
   const mapped = makeRepo(true);
@@ -86,6 +87,7 @@ test("a repo with a map opens on its capabilities; one without keeps the treemap
   await page.locator('[data-capability="note-export"]').click();
   const detail = page.locator('[data-cap-detail="note-export"]');
   await expect(detail).toContainText("Download a note as Markdown.");
+  await expect(detail.locator("[data-cap-how]")).toHaveText("The note's blocks are written out in order, one Markdown line per block.");
   await expect(detail.locator('[data-file="src/export.ts"]')).toBeVisible();
   await expect(page).toHaveURL(/cap=note-export/);
   await page.screenshot({ path: path.join(SHOTS, "capabilities.png") });
@@ -131,7 +133,14 @@ test("a repo with a map opens on its capabilities; one without keeps the treemap
   const plain = makeRepo(false);
   await page.goto(`/?${new URLSearchParams({ repo: plain })}`);
   await expect(page.locator('[data-view-option="treemap"]')).toHaveAttribute("aria-checked", "true", { timeout: 60_000 });
-  await expect(page.locator('[data-view-option="capabilities"]')).toHaveCount(0);
+  // No map: the switch still offers Capabilities, which sizes the job (the fixture's 4 code files, 271 LOC) and links the docs.
+  await page.locator('[data-view-option="capabilities"]').click();
+  await expect(page.locator('[data-view="capabilities"]')).toHaveAttribute("data-cap-status", "no-map");
+  await expect(page.locator("[data-cap-nomap-loc]")).toContainText("271 LOC in 4 files");
+  await expect(page.locator("[data-cap-nomap] a")).toHaveCount(2);
+  await expect(page.locator('[data-view-option="capabilities"]')).toHaveAttribute("aria-checked", "true");
+  await expect(page.locator("[data-cap-search], [data-cap-rail]")).toHaveCount(0);
+  await page.screenshot({ path: path.join(SHOTS, "capabilities-no-map.png") });
   expect(errors).toEqual([]);
 });
 
@@ -227,6 +236,21 @@ test("narrow views open the overview on demand, and a failed map request says so
   await page.locator("[data-cap-rail-toggle]").click();
   await expect(page.locator("[data-cap-weakest]")).toContainText("Export a note");
   await expect(page.locator("[data-cap-errors]")).toContainText("note-export");
+
+  // A slow map request: the placeholders say what is loading, never blank boxes.
+  let release = () => {};
+  const held = new Promise<void>((resolve) => (release = resolve));
+  await page.route("**/api/capabilities?**", async (route) => {
+    await held;
+    await route.continue();
+  });
+  await page.goto(`/?${new URLSearchParams({ repo: mapped, view: "capabilities" })}`);
+  await expect(page.locator("[data-cap-loading]")).toContainText("Reading the capabilities map", { timeout: 60_000 });
+  await page.screenshot({ path: path.join(SHOTS, "capabilities-loading.png") });
+  release();
+  await expect(page.locator('[data-view="capabilities"]')).toHaveAttribute("data-cap-status", "checked", { timeout: 60_000 });
+  await expect(page.locator("[data-cap-loading]")).toHaveCount(0);
+  await page.unrouteAll({ behavior: "wait" });
 
   // A request that fails: an explicit Capabilities URL stays and names the failure; a plain URL shows the treemap.
   await page.route("**/api/capabilities**", (route) => route.abort());

@@ -100,7 +100,8 @@ export default function Treemap(props: TreemapProps) {
   );
   // Read the value only once it exists: a first read of a resource suspends the boundary above it.
   const capMap = () => (capabilities.state === "ready" || capabilities.state === "refreshing" ? capabilities.latest : undefined);
-  const hasCapabilities = () => capMap()?.status === "checked";
+  // A repo with no map still gets the switch: the view then says how to start one.
+  const hasCapabilities = () => capMap()?.status === "checked" || capMap()?.status === "no-map";
   // A repo with a map opens on it, unless the URL already names a view; one without stays on the treemap.
   let landedFor = "";
   createEffect(() => {
@@ -108,8 +109,6 @@ export default function Treemap(props: TreemapProps) {
     if (!map || landedFor === props.rootPath) return;
     landedFor = props.rootPath;
     if (map.status === "checked" && !location().pinned && location().view === "treemap") replace({ view: "capabilities" });
-    // Only a confirmed missing map leaves an explicit Capabilities URL; a failed request stays and says why.
-    else if (map.status === "no-map" && location().view === "capabilities") replace({ view: "treemap" });
   });
   const [menu, setMenu] = createSignal<NodeMenuTarget | null>(null);
 

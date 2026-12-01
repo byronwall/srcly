@@ -22,7 +22,7 @@ import yaml
 AREA_DIR = "docs/capabilities"
 ROLES = ("entry", "implementation", "tests")
 CODE_ROLES = ("entry", "implementation")
-FIELDS = {"title", "promise", "parent", "state", "tasks", "entry", "implementation", "tests", "docs"}
+FIELDS = {"title", "promise", "how", "parent", "state", "tasks", "entry", "implementation", "tests", "docs"}
 STATES = ("planned", "built")
 ID_RE = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
 
@@ -56,6 +56,7 @@ class Capability:
     file: str
     title: str = ""
     promise: str = ""
+    how: Optional[str] = None  # how it works: steps, data, interaction; the promise stays the contract
     parent: Optional[str] = None
     state: str = "built"
     tasks: List[str] = field(default_factory=list)
@@ -186,6 +187,11 @@ def _node(cid: str, file: str, raw: Dict[Any, Any], err) -> Capability:
             err(f"{key} must be non-empty text", file, cid)
         else:
             setattr(n, key, " ".join(value.split()))
+    if "how" in raw:
+        if isinstance(raw["how"], str) and raw["how"].strip():
+            n.how = raw["how"].strip()
+        else:
+            err("how must be non-empty text", file, cid)
     if "parent" in raw:
         if isinstance(raw["parent"], str) and raw["parent"]:
             n.parent = raw["parent"]

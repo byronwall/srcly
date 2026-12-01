@@ -335,12 +335,15 @@ export default function CapabilitiesView(props: {
   });
   onCleanup(() => setCapTrail(null));
 
-  const railOpen = () => !narrow() || selected() !== null || railShown();
+  // With no map there is nothing to search, color or inspect: the canvas holds the start panel alone.
+  const noMap = () => props.map?.status === "no-map";
+  const railOpen = () => !noMap() && (!narrow() || selected() !== null || railShown());
 
   return (
     <div ref={root} class="cap-view relative flex h-full min-h-0 w-full" data-view="capabilities" data-cap-status={props.map?.status ?? "loading"}>
       <style>{CSS}</style>
-      <ViewTools>
+      <Show when={!noMap()}>
+        <ViewTools>
         <label class="cap-search" data-cap-search>
           <Search size={13} aria-hidden="true" />
           <input
@@ -441,21 +444,25 @@ export default function CapabilitiesView(props: {
             </Show>
           </button>
         </Show>
-      </ViewTools>
+        </ViewTools>
+      </Show>
 
       <div ref={canvas} class="cap-canvas relative min-w-0 flex-1 overflow-hidden" classList={{ "cap-filtering": filtering() }}>
         <Show when={props.map === undefined}>
           {/* Areas-shaped placeholders hold the layout while the map is read (about a second, more on a cold start). */}
-          <div class="cap-skeleton" aria-busy="true" aria-label="Reading the capabilities map">
+          <div class="cap-skeleton" aria-busy="true" aria-label="Reading the capabilities map" data-cap-loading>
             <For each={[0, 1, 2, 3, 4, 5, 6, 7]}>{() => <div />}</For>
+            {/* Named, so the placeholders never read as a map that failed to draw. */}
+            <p class="cap-loading-note" role="status">
+              Reading the capabilities map. The first visit after a change re-checks every claim, which can take several seconds on a large repo.
+            </p>
           </div>
         </Show>
-        <Show when={props.map && props.map.status !== "checked"}>
-          <div class="max-w-prose p-4 text-sm text-[var(--plc-on-muted)]">
-            {props.map?.status === "no-map"
-              ? "This repo has no docs/capabilities/*.yaml files, so there is no capabilities map to show."
-              : `The capabilities map could not be read: ${props.map?.reason ?? "unknown reason"}.`}
-          </div>
+        <Show when={props.map?.status === "no-map"}>
+          <NoMap map={props.map!} />
+        </Show>
+        <Show when={props.map?.status === "unavailable"}>
+          <div class="max-w-prose p-4 text-sm text-[var(--plc-on-muted)]">The capabilities map could not be read: {props.map?.reason ?? "unknown reason"}.</div>
         </Show>
         <Show when={boxes()}>
           {(lay) => (
@@ -801,8 +808,54 @@ function CapCard(props: { node: CapNode; el: HTMLElement; crumb: CapNode[]; chan
           )}
         </Show>
         <p class="cap-card-promise">{props.node.promise}</p>
+        <Show when={props.node.how}>{(how) => <p class="cap-how">{how()}</p>}</Show>
         <Signals node={props.node} compact />
     </HoverCard>
+  );
+}
+
+const SCHEMA_URL = "https://github.com/byronwall/srcly/blob/main/docs/capabilities.md";
+const RECIPE_URL = "https://github.com/byronwall/srcly/blob/main/skills/srcly-capabilities/SKILL.md";
+
+/** A repo with no area files: how big the mapping job is, and where to start. */
+function NoMap(props: { map: CapMap }) {
+  const link = "font-semibold text-[var(--plc-accent)] transition-colors duration-150 hover:text-[var(--plc-accent-hover)]";
+  return (
+    <div class="max-w-prose p-6" data-cap-nomap>
+      <h2 class="rail-title">No capability map yet</h2>
+      <p class="rail-prose">
+        A capability map names what this product does and points each promise at its code and tests. It lives in{" "}
+        <code>docs/capabilities/*.yaml</code>.
+      </p>
+      <Show when={props.map.loc}>
+        {(loc) => (
+          <p class="rail-prose" data-cap-nomap-loc>
+            Code to map: <span class="font-semibold tabular-nums">{loc().eligible.toLocaleString()} LOC</span> in{" "}
+            <span class="tabular-nums">
+              {loc().eligible_files.toLocaleString()} {loc().eligible_files === 1 ? "file" : "files"}
+            </span>
+            .
+          </p>
+        )}
+      </Show>
+      <ul class="rail-prose list-disc pl-5">
+        <li>
+          <a class={link} href={SCHEMA_URL} target="_blank" rel="noreferrer">
+            Schema and rules
+          </a>{" "}
+          for area files.
+        </li>
+        <li>
+          <a class={link} href={RECIPE_URL} target="_blank" rel="noreferrer">
+            Drafting recipe
+          </a>{" "}
+          for an agent to write the first map from Srcly's facts.
+        </li>
+        <li>
+          Check a draft with <code>uvx srcly capabilities check .</code>
+        </li>
+      </ul>
+    </div>
   );
 }
 
@@ -1013,6 +1066,13 @@ function Detail(props: {
           </Show>
         </h2>
         <p class="rail-prose">{props.node.promise}</p>
+        <Show when={props.node.how}>
+          {(how) => (
+            <p class="rail-prose cap-how" data-cap-how>
+              {how()}
+            </p>
+          )}
+        </Show>
       </div>
       <Signals node={props.node} />
       <Show when={props.change}>{(c) => <ChangeLine node={props.node} change={c().change} since={c().since} />}</Show>
@@ -1210,6 +1270,9 @@ const CSS = `
 .cap-area-mag:active, .cap-weak:active, .cap-seg button[aria-checked="false"]:active { background: var(--plc-surface-pressed); }
 .cap-area-mag:active, .cap-weak:active { transform: scale(0.94); }
 .cap-card-promise { margin: 6px 0 10px; font-size: 13px; line-height: 1.5; }
+.cap-card-promise + .cap-how { margin: -4px 0 10px; font-size: 12px; line-height: 1.5; color: var(--plc-on-muted); white-space: pre-line; }
+.rail-prose.cap-how { font-size: 13px; color: var(--plc-on-muted); white-space: pre-line; }
+.cap-loading-note { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); max-width: 44ch; margin: 0; padding: 10px 14px; border-radius: 6px; background: var(--plc-surface); border: 1px solid var(--plc-border); font-size: 13px; line-height: 1.5; color: var(--plc-on-muted); text-align: center; }
 .cap-change-line { margin: 0; font-size: 12.5px; line-height: 1.45; }
 .cap-card-lens { margin: 6px 0 2px; padding: 6px 8px; border-radius: 6px; background: color-mix(in oklab, var(--plc-chart-6) 7%, var(--plc-surface)); }
 .cap-card-files { display: flex; flex-direction: column; gap: 1px; margin: 4px 0 0; padding: 0; list-style: none; font-size: 12px; }
