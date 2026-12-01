@@ -10,7 +10,7 @@ import pytest
 from app.run import main
 from app.routers.capabilities import _tree_key
 from app.services.capabilities import model
-from app.services.capabilities.check import check
+from app.services.capabilities.check import check, render
 
 GROUP_TS = """\
 export function groupRows(rows: string[]) {
@@ -131,6 +131,17 @@ def test_clean_map_passes_and_loc_adds_up(repo):
     # Only the `calendar` suite's lines count for the calendar node, not the whole test file.
     assert nodes["calendar"]["tests"]["unit_lines"] == 3 and nodes["calendar"]["tests"]["e2e_lines"] == 0
     assert nodes["collections"]["tests"]["lines_per_100_loc"] is None
+    # Other measures split the same way: group.ts has 4 functions (groupRows, its arrow, moveDate,
+    # Board.rank), Board.tsx has 1, so board gets 1 + 4 / 2. legacy.ts is the one unclaimed file.
+    assert nodes["board"]["measures"]["functions"]["total"] == 3 and nodes["board"]["measures"]["files"]["total"] == 1.5
+    for m, t in r["measures"].items():
+        roots = sum(nodes[i]["measures"][m]["total"] for i in r["roots"])
+        assert roots + t["unclaimed"] == pytest.approx(t["eligible"]), m
+    assert r["measures"]["files"] == {**r["measures"]["files"], "eligible": 3, "unclaimed": 1}
+    # Every code row carries every measure; files with no function are a measured 0, not missing.
+    rows = [x for n in r["nodes"] for x in n["refs"] if "loc" in x] + r["unclaimed"]
+    assert all({"loc", "complexity", "functions", "files"} <= set(x) for x in rows)
+    assert r["unclaimed"][0]["functions"] == 0 and r["measures"]["functions"]["unmeasured_files"] == 0
 
 
 def test_new_unclaimed_file_fails_until_claimed(repo):
@@ -273,12 +284,19 @@ def test_one_test_file_can_hold_subtree_and_local_cases(repo):
 
 
 def test_no_map_is_a_pass_and_removing_it_fails(repo):
-    mapped = check(repo, None)["loc"]
+    with_map = check(repo, None)
+    mapped = with_map["loc"]
     (repo / "docs/capabilities/collections.yaml").unlink()
     r = check(repo, "base")
     assert r["status"] == "no-map" and _rules(r) == ["map-removed"] and not r["ok"]
     # The size of the mapping job is the same code the map would have counted.
     assert r["loc"] == {"eligible": mapped["eligible"], "eligible_files": mapped["eligible_files"]}
+    assert {m: (t["claimed"], t["unclaimed"]) for m, t in r["measures"].items()} == {m: (0, t["eligible"]) for m, t in r["measures"].items()}
+    assert r["measures"]["files"]["eligible"] == mapped["eligible_files"]
+    assert len(r["unclaimed"]) == mapped["eligible_files"]
+    # The text shows the same per-measure inventory with a map and without one.
+    measure_lines = lambda res: [l.split(" Claimed")[0] for l in render(res).splitlines() if l.startswith(("Complexity", "Functions:", "Files:"))]
+    assert measure_lines(r) == measure_lines(with_map) != []
     assert _rules(check(repo, "origin/main")) == ["base-missing"]  # cannot tell whether a map was removed
     assert check(repo, None)["ok"]
 
@@ -323,6 +341,20 @@ def test_a_partial_or_repeated_order_warns():
     assert not full.diagnostics and [full.nodes[c].order for c in "abc"] == [2, 1, 3]
     twice = model.load({"docs/capabilities/a.yaml": kids + "  order: 2\n"}).diagnostics
     assert [d.message for d in twice] == ["a and c both have order: 2, so the view sorts the children of p by size"]
+
+
+def test_a_file_the_scan_did_not_count_functions_in_is_unmeasured_not_zero():
+    from app.services.capabilities.check import code_sizes
+
+    tree = {"type": "folder", "children": [
+        {"type": "file", "path": "a.ts", "metrics": {"loc": 9, "function_count": 2, "complexity_avg": 3.5}},
+        {"type": "file", "path": "b.ts", "metrics": {"loc": 4, "function_count": 0, "complexity_avg": None}},
+        {"type": "file", "path": "c.mts", "metrics": {"loc": 5}},
+    ]}
+    sizes = code_sizes(tree, Path("/repo"))
+    assert sizes["a.ts"] == {"loc": 9, "complexity": 7, "functions": 2, "files": 1}
+    assert sizes["b.ts"]["complexity"] == 0 and sizes["b.ts"]["functions"] == 0
+    assert sizes["c.mts"]["complexity"] is None and sizes["c.mts"]["functions"] is None
 
 
 def test_ids_are_unique_across_area_files():

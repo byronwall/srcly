@@ -61,6 +61,35 @@ describe("layout", () => {
     }
   });
 
+  it("sizes boxes by the chosen measure and splits a capability's share across its files by that measure", () => {
+    const m: CapMap = {
+      ...map,
+      nodes: [
+        { ...map.nodes[0], measures: { loc: { direct: 0, total: 300 }, complexity: { direct: 0, total: 30 }, functions: { direct: 0, total: 6 }, files: { direct: 0, total: 2 } } },
+        {
+          ...map.nodes[1],
+          // a.ts: 300 LOC, CCN 10; b.ts: 100 LOC, CCN 30. By complexity, a.ts gets 10/40 of the leaf's 30.
+          refs: [
+            { role: "implementation", path: "src/a.ts", loc: 300, complexity: 10, functions: 2, files: 1, exists: true, resolves: true },
+            { role: "implementation", path: "src/b.ts", loc: 100, complexity: 30, functions: 4, files: 1, exists: true, resolves: true },
+          ],
+          measures: { loc: { direct: 300, total: 300 }, complexity: { direct: 30, total: 30 }, functions: { direct: 6, total: 6 }, files: { direct: 2, total: 2 } },
+        },
+      ],
+      unclaimed: [{ path: "src/old.ts", loc: 100, complexity: 5, functions: 1, files: 1, new: false }],
+      measures: {
+        loc: { eligible: 400, claimed: 300, unclaimed: 100, unmeasured_files: 0 },
+        complexity: { eligible: 35, claimed: 30, unclaimed: 5, unmeasured_files: 0 },
+        functions: { eligible: 7, claimed: 6, unclaimed: 1, unmeasured_files: 0 },
+        files: { eligible: 3, claimed: 2, unclaimed: 1, unmeasured_files: 0 },
+      },
+    };
+    const lay = layout(m, null, 400, 300, 18, "complexity");
+    expect(lay.groups.map((g) => [g.id, g.value])).toEqual([["area", 30], [UNCLAIMED, 5]]);
+    const tiles = layout(m, "area", 400, 300, 18, "complexity").tiles;
+    expect(Object.fromEntries(tiles.map((t) => [t.file, t.value]))).toEqual({ "src/a.ts": 7.5, "src/b.ts": 22.5 });
+  });
+
   it("zoomed into one capability shows only it, not the unclaimed code", () => {
     const lay = layout(map, "leaf", 400, 300);
     expect(lay.groups.map((g) => g.id)).toEqual(["leaf"]);

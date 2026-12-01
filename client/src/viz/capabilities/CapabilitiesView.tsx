@@ -40,8 +40,11 @@ import {
   UNCLAIMED,
   WEAK_LEVELS,
   isWeak,
+  MEASURES,
+  fileSize,
   layout,
   matches,
+  sized,
   testLevel,
   unclaimedGroups,
   weakest,
@@ -55,6 +58,7 @@ import {
   type ChangedFiles,
   type Lens,
   type LevelDef,
+  type Measure,
   type Scored,
   type TestLevel,
 } from "./model";
@@ -80,6 +84,14 @@ function writeParam(name: string, value: string | null) {
   else params.delete(name);
   window.history.replaceState(window.history.state, "", `${window.location.pathname}?${params}${window.location.hash}`);
 }
+
+/** What box areas and their numbers measure (`size` in the URL; LOC by default). One view, so one signal for it and its rail. */
+const [measure, setMeasureSignal] = createSignal<Measure>(MEASURES.find((m) => m.id === readParam("size"))?.id ?? "loc");
+const setMeasure = (m: Measure) => {
+  setMeasureSignal(m);
+  writeParam("size", m === "loc" ? null : m);
+};
+const unit = () => MEASURES.find((m) => m.id === measure())!.unit;
 
 /** The breadcrumb's "All areas": the whole map, nothing zoomed or selected. */
 const ALL = "__all";
@@ -229,7 +241,7 @@ export default function CapabilitiesView(props: {
     const m = props.map;
     const { w, h } = size();
     if (!m || m.status !== "checked" || w < 10 || h < 10) return null;
-    return layout(m, focus(), w, h, LABEL_PX);
+    return layout(m, focus(), w, h, LABEL_PX, measure());
   });
   const narrow = () => viewWidth() < NARROW_PX;
   /**
@@ -707,6 +719,15 @@ export default function CapabilitiesView(props: {
           </Show>
           <kbd class={query() ? "hidden" : ""}>/</kbd>
         </label>
+        <select class="cap-since" aria-label="Size by" title={MEASURES.find((m) => m.id === measure())!.hint} onChange={(e) => setMeasure(e.currentTarget.value as Measure)} data-cap-size>
+          <For each={MEASURES}>
+            {(m) => (
+              <option value={m.id} selected={measure() === m.id}>
+                Size: {m.label}
+              </option>
+            )}
+          </For>
+        </select>
         <div ref={lensBar} class="cap-seg" role="radiogroup" aria-label="Color by" data-cap-lens={lens()}>
           <For each={LENSES}>
             {(l) => {
@@ -886,8 +907,13 @@ export default function CapabilitiesView(props: {
                   const file = t.file;
                   const label = () =>
                     file ? file.slice(file.lastIndexOf("/") + 1) : folder ?? (t.own && t.group === t.id && n()!.children.length ? `Own files · ${n()!.refs.filter((r) => r.role !== "tests").length}` : n()?.title ?? "");
-                  /** A file's own LOC (its tile is sized by the capability's share of it). */
+                  /** A file's own LOC, for its change share (its tile is sized by the capability's share of it). */
                   const loc = () => (file ? n()?.refs.find((r) => r.path === file)?.loc ?? t.value : t.value);
+                  /** The number a tile shows: a file's whole-file value by the measure, else the tile's size. */
+                  const shown = () => {
+                    const r = file ? n()?.refs.find((x) => x.path === file) : undefined;
+                    return r ? fileSize(r, measure()) : t.value;
+                  };
                   /** This tile's change share under Changes: its own file's, or its capability's. */
                   const changeShare = (): number | null => {
                     if (lens() !== "changed") return null;
@@ -955,7 +981,7 @@ export default function CapabilitiesView(props: {
                         "--cap-bg-hover": paint().hover,
                         "--cap-mark": paint().mark,
                       }}
-                      aria-label={file ? `Open ${file}, ${fmt(loc())} LOC` : `${label()}, ${fmt(t.value)} LOC`}
+                      aria-label={file ? `Open ${file}, ${fmt(shown())} ${unit()}` : `${label()}, ${fmt(t.value)} ${unit()}`}
                       data-capability={folder || file ? undefined : t.id}
                       data-cap-file-tile={file}
                       data-cap-folder={folder ?? undefined}
@@ -982,7 +1008,7 @@ export default function CapabilitiesView(props: {
                         </span>
                         <Show when={showLoc()}>
                           <span class="rail-loc">
-                            {fmt(loc())}
+                            {fmt(shown())}
                             <Show when={flag() && t.w > 90}>
                               <span class="cap-tile-flag" style={{ color: paint().mark }}>
                                 {flag()}
@@ -1135,6 +1161,10 @@ function Signals(props: { node: CapNode; compact?: boolean }) {
       <dt>Code</dt>
       <dd class="tabular-nums">
         {fmt(n().loc.total)} LOC
+        <Show when={measure() !== "loc"}>
+          {" "}
+          · {fmt(sized(n(), measure(), "total"))} {unit()}
+        </Show>
         <span class="text-[var(--plc-on-subtle)]">
           {" "}
           · {n().loc.files} {n().loc.files === 1 ? "file" : "files"}
@@ -1466,7 +1496,12 @@ function Overview(props: {
   onHover: (id: string, el: HTMLElement) => void;
   onHoverOut: () => void;
 }) {
-  const areas = () => (props.map?.roots ?? []).map((id) => props.byId.get(id)!).sort((a, b) => b.loc.total - a.loc.total);
+  const areas = () => (props.map?.roots ?? []).map((id) => props.byId.get(id)!).sort((a, b) => sized(b, measure(), "total") - sized(a, measure(), "total"));
+  /** The claimed share by the measure in use: a map can claim most of the lines and less of the complexity. */
+  const share = () => {
+    const t = props.map?.measures?.[measure()];
+    return measure() === "loc" || !t ? null : t.eligible ? Math.round((1000 * t.claimed) / t.eligible) / 10 : null;
+  };
   const weak = () => (props.map ? weakest(props.map).slice(0, 7) : []);
   const loc = () => props.map?.loc;
   return (
@@ -1475,8 +1510,11 @@ function Overview(props: {
         <Show when={loc()}>
           {(l) => (
             <p class="rail-lede">
-              <b>{props.map!.nodes.length} capabilities</b> in {areas().length} areas claim <b>{l().claimed_pct}%</b> of the code.{" "}
-              <span class="text-[var(--plc-on-muted)]">{fmt(l().unclaimed)} LOC is unclaimed.</span>
+              <b>{props.map!.nodes.length} capabilities</b> in {areas().length} areas claim <b>{l().claimed_pct}%</b> of the code
+              {share() !== null ? <> and <b>{share()}%</b> of its {MEASURES.find((m) => m.id === measure())!.label.toLowerCase()}</> : ""}.{" "}
+              <span class="text-[var(--plc-on-muted)]">
+                {fmt(measure() === "loc" ? l().unclaimed : (props.map!.measures?.[measure()]?.unclaimed ?? 0))} {unit()} is unclaimed.
+              </span>
             </p>
           )}
         </Show>
@@ -1534,7 +1572,7 @@ function Overview(props: {
                       </span>
                       <span class="block text-[12px] leading-snug text-[var(--plc-on-muted)]">{a.promise}</span>
                     </span>
-                    <span class="rail-loc shrink-0">{fmt(a.loc.total)}</span>
+                    <span class="rail-loc shrink-0">{fmt(sized(a, measure(), "total"))}</span>
                   </button>
                 </li>
               )}
@@ -1764,7 +1802,7 @@ function Detail(props: {
   const tests = () => props.node.refs.filter((r) => r.role === "tests").map(item);
   /** Direct edges out of this capability, when known: labels on them show in Uses; the rest (an area's) under Labeled flows. */
   const directUses = () => (props.links.state === "ok" ? props.links.uses : []);
-  const kids = () => props.node.children.map((c) => props.byId.get(c)!).sort((a, b) => b.loc.total - a.loc.total);
+  const kids = () => props.node.children.map((c) => props.byId.get(c)!).sort((a, b) => sized(b, measure(), "total") - sized(a, measure(), "total"));
   return (
     <div class="flex flex-col gap-3" data-cap-detail={props.node.id}>
       <div>
@@ -1848,7 +1886,7 @@ function Detail(props: {
                       <i class="rail-dot" style={{ background: isWeak(testLevel(k)) ? LEVEL_STYLE[testLevel(k)].mark : "transparent" }} aria-hidden="true" />
                       <span class="truncate">{k.title}</span>
                     </span>
-                    <span class="rail-loc shrink-0">{fmt(k.loc.total)}</span>
+                    <span class="rail-loc shrink-0">{fmt(sized(k, measure(), "total"))}</span>
                   </button>
                 </li>
               )}
