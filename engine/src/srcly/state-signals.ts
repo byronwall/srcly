@@ -576,16 +576,21 @@ export function stateSignals(ts: Ts, files: readonly BoundFile[], rel: (file: st
      * proof; the body's own captured bump makes it.
      */
     type Flow = { set: boolean; clear: boolean; current: boolean };
-    /** Ways a statement ends: on to the next one, `return`, `throw`, or `break`/`continue`. */
-    type Run = { normal: Flow[]; exits: Flow[]; throws: Flow[]; breaks: Flow[] };
+    /** Ways a statement ends: on to the next one, `return`, `throw`, an unlabeled `break`/`continue`, or one to a label. */
+    type Run = { normal: Flow[]; exits: Flow[]; throws: Flow[]; breaks: Flow[]; labeled: Map<string, Flow[]> };
     const dedupe = (flows: Flow[]) => [...new Map(flows.map((f) => [`${f.set}${f.clear}${f.current}`, f])).values()];
-    const none = (normal: Flow[] = []): Run => ({ normal, exits: [], throws: [], breaks: [] });
-    const join = (runs: Run[]): Run => ({
-      normal: dedupe(runs.flatMap((r) => r.normal)),
-      exits: dedupe(runs.flatMap((r) => r.exits)),
-      throws: dedupe(runs.flatMap((r) => r.throws)),
-      breaks: dedupe(runs.flatMap((r) => r.breaks)),
-    });
+    const none = (normal: Flow[] = []): Run => ({ normal, exits: [], throws: [], breaks: [], labeled: new Map() });
+    const join = (runs: Run[]): Run => {
+      const labeled = new Map<string, Flow[]>();
+      for (const r of runs) for (const [k, v] of r.labeled) labeled.set(k, dedupe([...(labeled.get(k) ?? []), ...v]));
+      return {
+        normal: dedupe(runs.flatMap((r) => r.normal)),
+        exits: dedupe(runs.flatMap((r) => r.exits)),
+        throws: dedupe(runs.flatMap((r) => r.throws)),
+        breaks: dedupe(runs.flatMap((r) => r.breaks)),
+        labeled,
+      };
+    };
     /**
      * Whether some way out of `body` leaves `slot` set while the token may be
      * superseded: a `return`, a `throw` or the end of the body, after any
@@ -637,7 +642,7 @@ export function stateSignals(ts: Ts, files: readonly BoundFile[], rel: (file: st
         }
         if (ts.isReturnStatement(st)) return { ...none(), exits: [st.expression ? effects(st.expression, f) : f] };
         if (ts.isThrowStatement(st)) return { ...none(), throws: [effects(st.expression, f)] };
-        if (ts.isBreakStatement(st) || ts.isContinueStatement(st)) return { ...none(), breaks: [f] };
+        if (ts.isBreakStatement(st) || ts.isContinueStatement(st)) return st.label ? { ...none(), labeled: new Map([[st.label.text, [f]]]) } : { ...none(), breaks: [f] };
         if (ts.isTryStatement(st)) {
           const inside: Flow[] = [f];
           seen.push(inside);
@@ -650,18 +655,25 @@ export function stateSignals(ts: Ts, files: readonly BoundFile[], rel: (file: st
           if (!st.finallyBlock) return caught;
           const fin = st.finallyBlock;
           // A finally runs on every way out, then that way out goes on, unless the finally leaves itself.
-          const after = (flows: Flow[], as: keyof Run): Run => {
+          const after = (flows: Flow[], as: "normal" | "exits" | "throws" | "breaks"): Run => {
             const r = join(flows.map((x) => run(fin, x)));
             return { ...r, normal: [], [as]: dedupe([...r[as], ...r.normal]) };
           };
-          return join([after(caught.normal, "normal"), after(caught.exits, "exits"), after(caught.throws, "throws"), after(caught.breaks, "breaks")]);
+          const labels = [...caught.labeled].map(([k, v]) => {
+            const r = join(v.map((x) => run(fin, x)));
+            return { ...r, normal: [], labeled: new Map([...r.labeled, [k, dedupe([...(r.labeled.get(k) ?? []), ...r.normal])]]) };
+          });
+          return join([after(caught.normal, "normal"), after(caught.exits, "exits"), after(caught.throws, "throws"), after(caught.breaks, "breaks"), ...labels]);
         }
         if (ts.isIterationStatement(st, false)) {
           const head = ts.isForStatement(st) ? [st.initializer, st.condition, st.incrementor] : ts.isForInStatement(st) || ts.isForOfStatement(st) || ts.isWhileStatement(st) || ts.isDoStatement(st) ? [st.expression] : [];
-          const g = head.reduce((x, h) => (h ? effects(h, x) : x), f);
+          // `for await` suspends at each pass.
+          const waits = ts.isForOfStatement(st) && !!st.awaitModifier;
+          const g = head.reduce((x, h) => (h ? effects(h, x) : x), waits ? { ...f, current: false } : f);
           const pass = run(st.statement, g);
           // Zero or more passes: the loop ends from the head, after a pass, or at a `break`.
-          return { ...pass, normal: dedupe([g, ...pass.normal, ...pass.breaks]), breaks: [] };
+          const ends = [g, ...pass.normal, ...pass.breaks].map((x) => (waits ? { ...x, current: false } : x));
+          return { ...pass, normal: dedupe(ends), breaks: [] };
         }
         if (ts.isSwitchStatement(st)) {
           const g = effects(st.expression, f);
@@ -678,7 +690,10 @@ export function stateSignals(ts: Ts, files: readonly BoundFile[], rel: (file: st
         }
         if (ts.isLabeledStatement(st)) {
           const r = run(st.statement, f);
-          return { ...r, normal: dedupe([...r.normal, ...r.breaks]), breaks: [] };
+          const label = st.label.text;
+          const labeled = new Map(r.labeled);
+          labeled.delete(label);
+          return { ...r, normal: dedupe([...r.normal, ...(r.labeled.get(label) ?? [])]), labeled };
         }
         if (ts.isFunctionDeclaration(st) || ts.isClassDeclaration(st)) return none([f]);
         return none([effects(st, f)]);
@@ -702,20 +717,20 @@ export function stateSignals(ts: Ts, files: readonly BoundFile[], rel: (file: st
       entry.bumpers.add(b.fn!);
     }
     for (const { token, bumpers, name: tokenName } of byToken.values()) {
-      type Use = { guarded: Map<string, { name: string; nodes: Node[] }>; sets: Set<string> };
+      type Use = { guarded: Map<string, { name: string; nodes: Node[] }>; sets: Map<string, Node[]> };
       const users = new Map<Fn, Use>();
       // A bumper is a guard user too (`const id = ++version`): it is left out only of its own `missing` list.
       for (const x of inFile) {
         if (!x.fn || x.slot.key === token.slot) continue;
         const k = keyOfWrite(x);
         let u = users.get(x.fn);
-        if (!u) users.set(x.fn, (u = { guarded: new Map(), sets: new Set() }));
+        if (!u) users.set(x.fn, (u = { guarded: new Map(), sets: new Map() }));
         const when = guarded(x.node, token, x.fn);
         if (when === "current") {
           const g = u.guarded.get(k) ?? { name: x.slot.name, nodes: [] };
           g.nodes.push(x.node);
           u.guarded.set(k, g);
-        } else if (when === null && !resets(x.node)) u.sets.add(k);
+        } else if (when === null && !resets(x.node)) u.sets.set(k, [...(u.sets.get(k) ?? []), x.node]);
       }
       const guardUsers = [...users].filter(([, u]) => u.guarded.size);
       if (!guardUsers.length) continue;
@@ -734,7 +749,9 @@ export function stateSignals(ts: Ts, files: readonly BoundFile[], rel: (file: st
           // a path through the function that leaves before it reaches that callback counts too.
           // A flag the function sets (stuck) is set from that write on; any other slot holds an
           // earlier call's value from the start.
-          const stuck = u.sets.has(key);
+          // Stuck: the function sets the flag before its first guarded write.
+          const first = Math.min(...nodes.map((n) => n.getStart()));
+          const stuck = (u.sets.get(key) ?? []).some((n) => n.getStart() < first);
           const callbacks = new Set(nodes.map((n) => ts.findAncestor(n.parent, ts.isFunctionLike) as Node).filter((b) => b !== f));
           const left =
             leaves(f, key, token, { set: !stuck, clear: true, current: false }, callbacks) || [...callbacks].some((b) => leaves(b as Fn, key, token, { set: true, clear: true, current: false }));

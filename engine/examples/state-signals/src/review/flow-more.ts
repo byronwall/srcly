@@ -30,6 +30,7 @@ export async function maybeClear(get: () => Promise<void>, canClear: boolean) {
   f2 = true;
   await get();
   if (id !== gen) {
+    // eslint-disable-next-line @typescript-eslint/no-unused-expressions -- the case under test
     canClear && (f2 = false);
     return;
   }
@@ -91,3 +92,33 @@ export function halt() {
 }
 
 export const moreFlags = () => [f1, f2, f3, f4, f5, f6];
+
+// A labeled break past the clear (`cleanup` wraps the switch and the clear), and a flag set only after its guard.
+let f7 = false;
+let f8 = false;
+
+export async function outerBreak(get: () => Promise<void>, mode: string) {
+  const id = ++gen;
+  f7 = true;
+  await get();
+  if (id !== gen) {
+    cleanup: {
+      switch (mode) {
+        case "keep":
+          break cleanup;
+      }
+      f7 = false;
+    }
+    return;
+  }
+  f7 = false;
+}
+
+export async function setAfter(get: () => Promise<void>, ready: boolean) {
+  const id = ++gen;
+  await get();
+  if (id === gen) f8 = false;
+  if (ready) f8 = true;
+}
+
+export const lastFlags = () => [f7, f8];

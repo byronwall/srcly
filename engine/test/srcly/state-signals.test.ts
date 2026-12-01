@@ -49,8 +49,8 @@ describe("stateSignals", () => {
     const stuck = token?.findings.filter((f) => f.stuck) ?? [];
     expect(stuck.map((f) => [f.slot, f.writer.name])).toEqual([["activityLoading", "setActivityWindow"]]);
     expect(stuck[0].missing.map((m) => m.name)).toContain("start");
-    // scanStore and upload-store, plus review/: stale-exits (2), self-bump (1), flow (4), flow-more (5), instances (1), subclass (1).
-    expect(result.counts.stuck).toBe(16);
+    // scanStore and upload-store, plus review/: stale-exits (2), self-bump (1), flow (4), flow-more (6), instances (1), subclass (1).
+    expect(result.counts.stuck).toBe(17);
   });
 
   it("Rule B: a stale exit that leaves before the flag is cleared keeps it on", () => {
@@ -71,7 +71,7 @@ describe("stateSignals", () => {
     ]);
   });
 
-  it("Rule B: a rejected await, a conditional clear, a second bump, a return before the cleanup callback, a switch break", () => {
+  it("Rule B: a rejected await, a conditional clear, a second bump, a return before the cleanup callback, a switch or labeled break; a flag set after its guard is not stuck", () => {
     const token = result.tokens.find((t) => t.file === "src/review/flow-more.ts");
     expect(token?.findings.map((f) => [f.slot, f.writer.name, f.stuck])).toEqual([
       ["f1", "rejected", true],
@@ -79,6 +79,8 @@ describe("stateSignals", () => {
       ["f3", "rebump", true],
       ["f4", "beforeHandoff", true],
       ["f5", "switchBreak", true],
+      ["f7", "outerBreak", true],
+      ["f8", "setAfter", false],
     ]);
   });
 
