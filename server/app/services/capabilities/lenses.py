@@ -128,17 +128,24 @@ def _working_tree_renames(root: Path, claimed: Set[str]) -> List[Tuple[str, str]
             env = {**os.environ, "GIT_INDEX_FILE": str(index)}
             subprocess.run(["git", "-C", str(root), "add", "-N", "--", *untracked], env=env, capture_output=True, timeout=30, check=False)
         try:
-            out = subprocess.run(["git", "-C", str(root), "diff", "--name-status", "--find-renames", "HEAD"], env=env, capture_output=True, text=True, timeout=60).stdout
+            out = subprocess.run(["git", "-C", str(root), "diff", "--name-status", "-z", "--find-renames", "HEAD"], env=env, capture_output=True, text=True, timeout=60).stdout
         finally:
             if env:
                 shutil.rmtree(Path(env["GIT_INDEX_FILE"]).parent, ignore_errors=True)
     except (GitError, subprocess.SubprocessError, OSError):
         return []
+    # NUL-separated: a status, then one path (two for a rename or copy), so quoted names never appear.
     pairs = []
-    for line in out.splitlines():
-        parts = line.split("\t")
-        if len(parts) == 3 and parts[0][:1] == "R":
-            pairs.append((parts[1], parts[2]))
+    tokens = out.split("\0")
+    i = 0
+    while i < len(tokens) and tokens[i]:
+        status = tokens[i][:1]
+        if status in "RC":
+            if status == "R":
+                pairs.append((tokens[i + 1], tokens[i + 2]))
+            i += 3
+        else:
+            i += 2
     return pairs
 
 
@@ -220,52 +227,33 @@ def co_changes(root: Path, nodes: List[Dict[str, Any]], limit: int = 2000) -> Di
     return {"status": "ok", "lens": "together", "commits": commits, "dropped": dropped, "scanned": scanned}
 
 
-def history(root: Path, days: int = 90) -> Dict[str, Any]:
-    """Lines changed per file and per author over the last ``days``, for the churn window and the Ownership lens.
+def _log_records(out: str) -> List[Tuple[List[str], List[Tuple[str, str, str]], Dict[str, Tuple[int, int]]]]:
+    """Parse ``git log -z --raw --numstat --format=%x01<NUL-separated header>%x00``.
 
-    ``{status: ok, window: {days, since, commits}, files: {path: [added, deleted]}, authors: {path: {author: lines}},
-    mailmap}``. Every non-merge commit counts, credited to its author after ``.mailmap``; an author is
-    ``Name <email>``. Paths are today's names: a rename in the window is followed, and a file deleted
-    since is left out. Binary files are left out. One read serves both lenses, so they never disagree
-    on what changed.
+    Each record is ``(header fields, [(status, old, new)], {path: (added, deleted)})``; a binary file
+    has no counts. Paths are split on NUL only, so tabs and newlines in names survive.
     """
-    days = max(1, min(int(days), 3650))
-    try:
-        out = run_git(
-            root,
-            "log", "--no-merges", "--use-mailmap", "--raw", "--numstat", "-z", "--find-renames",
-            f"--since={days} days ago", "--format=%x01%H%x09%aN%x09%aE",
-        )
-        # Today's files: tracked or untracked-but-not-ignored, and still on disk (an uncommitted move lands here).
-        listed = {p for p in run_git(root, "ls-files", "-z", "--cached", "--others", "--exclude-standard").split("\0") if p and (root / p).is_file()}
-    except (GitError, subprocess.SubprocessError, OSError) as exc:
-        return {"status": "unavailable", "lens": "history", "reason": str(exc).strip() or "Git could not read the history"}
-    names = _TodayNames(root, listed)
-    files: Dict[str, List[int]] = {}
-    authors: Dict[str, Dict[str, int]] = {}
-    commits = 0
+    records = []
     for chunk in out.split("\x01")[1:]:
         tokens = chunk.split("\0")
-        _, name, email = (tokens[0].split("\t") + ["", "", ""])[:3]
-        author = f"{name} <{email}>" if email else name
-        commits += 1
+        header, rest = tokens[:HEADER_FIELDS], tokens[HEADER_FIELDS:]
         changes: List[Tuple[str, str, str]] = []
         counts: Dict[str, Tuple[int, int]] = {}
-        i = 1
-        while i < len(tokens):
-            tok = tokens[i].lstrip("\n")
+        i = 0
+        while i < len(rest):
+            tok = rest[i].lstrip("\n")
             if tok.startswith(":"):
                 status = tok.rsplit(" ", 1)[-1][:1]
                 if status in "RC":
-                    changes.append((status, tokens[i + 1], tokens[i + 2]))
+                    changes.append((status, rest[i + 1], rest[i + 2]))
                     i += 3
                 else:
-                    changes.append((status, tokens[i + 1], tokens[i + 1]))
+                    changes.append((status, rest[i + 1], rest[i + 1]))
                     i += 2
-            elif tok.count("\t") == 2:
-                added, deleted, path = tok.split("\t")
+            elif tok.count("\t") >= 2:
+                added, deleted, path = tok.split("\t", 2)
                 if not path:  # a rename or copy: the old and new paths follow
-                    path = tokens[i + 2]
+                    path = rest[i + 2]
                     i += 3
                 else:
                     i += 1
@@ -273,7 +261,73 @@ def history(root: Path, days: int = 90) -> Dict[str, Any]:
                     counts[path] = (int(added), int(deleted))
             else:
                 i += 1
-        # Name each change before stepping back past this commit: its paths are this commit's names.
+        records.append((header, changes, counts))
+    return records
+
+
+# %H, %P, %aN, %aE: one field each, NUL-separated, so a tab in a name is kept.
+HEADER = "%x01%H%x00%P%x00%aN%x00%aE%x00"
+HEADER_FIELDS = 4
+
+
+def _author(header: List[str]) -> str:
+    name, email = header[2], header[3]
+    return f"{name} <{email}>" if email else name
+
+
+def history(root: Path, days: int = 90) -> Dict[str, Any]:
+    """Lines changed per file and per author over the last ``days``, for the churn window and the Ownership lens.
+
+    ``{status: ok, window: {days, commits}, files: {path: [added, deleted]}, authors: {path: {author: lines}},
+    mailmap}``. The first-parent history is the timeline: a merged branch counts as its net diff, as
+    ``co_changes`` reads it, so file names follow every rename on that line, merges included. A
+    merge's lines go to the authors of the branch commits it brought in (mailmap applied), in
+    proportion to the lines each changed in that file, or in the whole branch when the file moved on
+    the branch. Paths are today's names; a file deleted since is left out, and binary files are too.
+    Commits are picked by committer date (``--since-as-filter``), so a clock skew does not end the walk.
+    """
+    days = max(1, min(int(days), 3650))
+    since = f"--since-as-filter={days} days ago"
+    try:
+        if run_git(root, "rev-parse", "--is-shallow-repository").strip() == "true":
+            return {"status": "unavailable", "lens": "history", "reason": "the clone is shallow, so Git cannot tell what each commit changed; fetch the full history"}
+        line = run_git(root, "log", "--first-parent", "--diff-merges=first-parent", "--use-mailmap", "--raw", "--numstat", "-z", "--find-renames", since, f"--format={HEADER}")
+        # Every commit in the window with its parents; merges print no diff here, branch commits print theirs.
+        every = run_git(root, "log", "--use-mailmap", "--numstat", "-z", "--no-renames", since, f"--format={HEADER}")
+        listed = {p for p in run_git(root, "ls-files", "-z", "--cached", "--others", "--exclude-standard").split("\0") if p and (root / p).is_file()}
+    except (GitError, subprocess.SubprocessError, OSError) as exc:
+        return {"status": "unavailable", "lens": "history", "reason": str(exc).strip() or "Git could not read the history"}
+    chain = _log_records(line)
+    on_chain = {h[0] for h, _, _ in chain}
+    graph = {h[0]: (h[1].split(), _author(h), counts) for h, _, counts in _log_records(every)}
+
+    def branch(merge_parents: List[str]) -> List[str]:
+        """Commits a merge brought in: reachable from its other parents, stopping at the first-parent line."""
+        seen: Set[str] = set()
+        stack = [p for p in merge_parents[1:] if p in graph and p not in on_chain]
+        while stack:
+            sha = stack.pop()
+            if sha in seen:
+                continue
+            seen.add(sha)
+            stack.extend(p for p in graph[sha][0] if p in graph and p not in on_chain and p not in seen)
+        return sorted(seen)
+
+    names = _TodayNames(root, listed)
+    files: Dict[str, List[int]] = {}
+    authors: Dict[str, Dict[str, float]] = {}
+    for header, changes, counts in chain:
+        parents = header[1].split()
+        credit: Optional[Dict[str, Dict[str, int]]] = None
+        whole: Dict[str, int] = {}
+        if len(parents) > 1:
+            credit = {}
+            for sha in branch(parents):
+                _, who, per = graph[sha]
+                for p, (a, d) in per.items():
+                    row = credit.setdefault(p, {})
+                    row[who] = row.get(who, 0) + a + d
+                    whole[who] = whole.get(who, 0) + a + d
         for (_status, _old, new), now in zip(changes, names.step(changes)):
             if now is None or now not in listed or new not in counts:
                 continue
@@ -281,14 +335,21 @@ def history(root: Path, days: int = 90) -> Dict[str, Any]:
             row = files.setdefault(now, [0, 0])
             row[0] += added
             row[1] += deleted
+            lines = added + deleted
+            if credit is None:
+                split = {_author(header): lines}
+            else:
+                weights = credit.get(new) or whole or {_author(header): 1}
+                total = sum(weights.values()) or 1
+                split = {who: lines * w / total for who, w in weights.items()}
             per = authors.setdefault(now, {})
-            per[author] = per.get(author, 0) + added + deleted
+            for who, n in split.items():
+                per[who] = per.get(who, 0) + n
     return {
         "status": "ok",
         "lens": "history",
-        "window": {"days": days, "commits": commits},
+        "window": {"days": days, "commits": len(graph)},
         "files": files,
-        "authors": authors,
+        "authors": {p: {who: round(n, 1) for who, n in per.items()} for p, per in authors.items()},
         "mailmap": (root / ".mailmap").is_file(),
     }
-

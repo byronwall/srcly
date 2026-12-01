@@ -532,6 +532,35 @@ def test_history_follows_renames_applies_the_mailmap_and_drops_deleted_files(rep
     assert r["authors"]["src/c.ts"] == {"Ann Lee <ann@new.example>": 20, "Bob <bob@old.example>": 1}
 
 
+def test_history_credits_a_merged_branch_and_follows_its_rename(repo, tmp_path):
+    from app.services.capabilities.lenses import history
+
+    def commit(who: str, msg: str, *extra: str) -> None:
+        _git(repo, "add", "-A")
+        subprocess.run(["git", "-C", str(repo), "-c", f"user.name={who}", "-c", f"user.email={who.split()[0].lower()}@x", "commit", "-q", "-m", msg, *extra], check=True)
+
+    body = "".join(f"export const a{i} = {i};\n" for i in range(20))
+    _write(repo, {"src/a.ts": body, "src/t\tab.ts": "export const t = 1;\n"})
+    commit("Ann", "add a")
+    _git(repo, "switch", "-q", "-c", "feat")
+    _git(repo, "mv", "src/a.ts", "src/b.ts")
+    _write(repo, {"src/b.ts": body + "export const b = 1;\n"})
+    commit("Bob", "move a to b")
+    _git(repo, "switch", "-q", "main")
+    _write(repo, {"src/a.ts": "export const first = 0;\n" + body})  # main edits the file under its old name
+    commit("Cara\tTab", "edit a")
+    subprocess.run(["git", "-C", str(repo), "-c", "user.name=Dan", "-c", "user.email=dan@x", "merge", "-q", "--no-ff", "-m", "merge feat", "feat"], check=True)
+    r = history(repo, 30)
+    assert set(r["files"]) >= {"src/b.ts", "src/t\tab.ts"} and "src/a.ts" not in r["files"]
+    assert r["files"]["src/b.ts"] == [22, 0]  # Ann's 20, Cara's 1 under the old name, the branch's 1 through the merge
+    # The merge's line goes to the branch author, not to Dan who merged; a tab in a name survives.
+    assert r["authors"]["src/b.ts"] == {"Ann <ann@x>": 20, "Cara\tTab <cara@x>": 1, "Bob <bob@x>": 1}
+    # A shallow clone cannot say what its oldest commit changed.
+    clone = tmp_path / "shallow"
+    subprocess.run(["git", "clone", "-q", "--depth", "1", f"file://{repo}", str(clone)], check=True)
+    assert history(clone, 30)["status"] == "unavailable"
+
+
 def test_the_map_endpoint_reuses_a_result_until_the_tree_changes(repo):
     from app.routers.capabilities import get_capabilities
 
