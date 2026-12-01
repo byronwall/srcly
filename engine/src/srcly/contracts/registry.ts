@@ -9,6 +9,7 @@ import { routeGraphResultSchema } from "./route-graph";
 import { routePathResultSchema } from "./route-path";
 import { routesResultSchema } from "./routes";
 import { selectExpressionResultSchema, valueFlowResultSchema } from "./value-flow";
+import { stateSignalsResultSchema } from "./state-signals";
 import { statusResultSchema } from "./status";
 import { symbolRefsResultSchema } from "./symbol-refs";
 
@@ -31,4 +32,5 @@ export const CONTRACTS: { op: string; typeName: string; schema: z.ZodType }[] = 
   { op: "fileSignals", typeName: "FileSignalsResult", schema: fileSignalsResultSchema },
   { op: "flowSignature", typeName: "FlowSignatureResult", schema: flowSignatureResultSchema },
   { op: "symbolRefs", typeName: "SymbolRefsResult", schema: symbolRefsResultSchema },
+  { op: "stateSignals", typeName: "StateSignalsResult", schema: stateSignalsResultSchema },
 ];

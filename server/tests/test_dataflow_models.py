@@ -24,6 +24,7 @@ CONTRACTS = Path(models.__file__).with_name("contracts")
         ("routePath", models.RoutePathResult),
         ("fileExports", models.FileExportsResult),
         ("symbolRefs", models.SymbolRefsResult),
+        ("stateSignals", models.StateSignalsResult),
         ("fileSignals", models.FileSignalsResult),
         ("flowSignature", models.FlowSignatureResult),
     ],

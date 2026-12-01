@@ -81,6 +81,8 @@ export type AnalysisOperation =
   | { kind: "file-exports"; params: Record<string, unknown> }
   /** Every identifier bound by the checker, for srcly's symbol index. */
   | { kind: "symbol-refs"; params: Record<string, unknown> }
+  /** Implicit state machines: rules A, B and C per file. */
+  | { kind: "state-signals"; params: Record<string, unknown> }
   /** Tier 2: the legacy report as per-file metrics, findings and `dataflow.md`. */
   | { kind: "file-signals"; params: Record<string, unknown> }
   /** A file's functions as flow signatures, for the compare report's data-flow changes. */
