@@ -113,24 +113,31 @@ def _listed(repo: Path, prefix: str = "") -> Set[str]:
 
 
 def _head_tree(root: Path) -> Tree:
-    listing: Dict[Path, Set[str]] = {}
+    # The index can keep an old spelling after a case-only rename; on a case-insensitive disk it
+    # would still open. Accept a path only when each part matches its directory entry, and it is a file.
+    entries: Dict[str, Dict[str, bool]] = {}  # folder ("" is the root) → {name: is a file}
+    spelled_dirs: Dict[str, bool] = {"": True}
+
+    def listing(rel_dir: str) -> Dict[str, bool]:
+        if rel_dir not in entries:
+            try:
+                with os.scandir(root / rel_dir if rel_dir else root) as it:
+                    entries[rel_dir] = {e.name: e.is_file() for e in it}
+            except OSError:
+                entries[rel_dir] = {}
+        return entries[rel_dir]
+
+    def dir_spelled(rel_dir: str) -> bool:
+        if rel_dir not in spelled_dirs:
+            parent, _, name = rel_dir.rpartition("/")
+            spelled_dirs[rel_dir] = dir_spelled(parent) and name in listing(parent)
+        return spelled_dirs[rel_dir]
 
     def spelled(rel: str) -> bool:
-        # The index can keep an old spelling after a case-only rename; on a case-insensitive disk
-        # it would still open. Accept a path only when each part matches its directory entry.
-        d = root
-        for part in rel.split("/"):
-            if d not in listing:
-                try:
-                    listing[d] = set(os.listdir(d))
-                except OSError:
-                    listing[d] = set()
-            if part not in listing[d]:
-                return False
-            d = d / part
-        return True
+        parent, _, name = rel.rpartition("/")
+        return dir_spelled(parent) and listing(parent).get(name, False)
 
-    files = {p for p in _listed(root) if (root / p).is_file() and spelled(p)}
+    files = {p for p in _listed(root) if spelled(p)}
 
     def read(rel: str) -> Optional[str]:
         try:

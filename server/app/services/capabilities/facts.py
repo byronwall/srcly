@@ -57,10 +57,13 @@ def _density(value: Optional[float]) -> str:
 # -- report.md ------------------------------------------------------------------
 
 
-def report_section(root: Path, findings: List[Dict[str, Any]], start_at, *, command: str = "srcly explain .") -> str:
+def report_section(
+    root: Path, findings: List[Dict[str, Any]], start_at, *, command: str = "srcly explain .", scan: Optional[Dict[str, Any]] = None
+) -> str:
     """
     ``report.md``'s section, or "" with no map. ``findings`` is the report's queue over every ranked
     file (``build_findings`` with no limit), so a capability's top finding is the report's own.
+    ``scan`` is the report's own scan tree, so the check does not load it again.
     """
     root = root.resolve()
     lines = ["## Capabilities", ""]
@@ -68,7 +71,7 @@ def report_section(root: Path, findings: List[Dict[str, Any]], start_at, *, comm
     try:
         if not has_map(root):
             return ""
-        result = check(root, None)
+        result = check(root, None, sizes=code_sizes(scan, root) if scan is not None else None)
     except (Exception, SystemExit) as exc:  # not a repository root, Git failed, or the check did
         return "\n".join([*lines, f"Not checked: {_reason(exc)}", ""])
     if result["status"] != "checked":  # e.g. the only area file's spelling differs from Git's

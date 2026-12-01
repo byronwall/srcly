@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+import functools
 import json
 import math
+import os
 import sys
 import time
 from datetime import datetime, timezone
@@ -81,6 +83,7 @@ def scan_tree(
     tree = Node.model_validate(data)
     tree._dataflow = signals
     tree._state = state_report
+    tree._scan = data
     tree._analysis = AnalysisInfo(
         reused=entry is not None,
         scanned_at=datetime.fromtimestamp(scanned_at, timezone.utc).isoformat(timespec="seconds"),
@@ -195,7 +198,7 @@ def build_report_payload(
     )
     manifest = build_manifest(root_path=root_path, profile=profile)
     capabilities_section = capability_facts.report_section(
-        root_path, build_findings(ranked, limit=len(ranked), classes=include_classes), scopes.start_at
+        root_path, build_findings(ranked, limit=len(ranked), classes=include_classes), scopes.start_at, scan=tree._scan
     )
     manifest["activity"] = tree.activity.model_dump() if tree.activity else None
     manifest["checks"] = tree.findings.model_dump() if tree.findings else None
@@ -387,13 +390,14 @@ def rank_by_metric(
     measured.sort(key=lambda item: (sign * item[0], item[1].path, item[1].start_line))
     top = max((value for value, _ in measured), default=0.0)
 
+    real: dict[str, str] = {}  # realpath memo: a big repo ranks tens of thousands of functions
     ranked = []
     for index, (value, node) in enumerate(measured, start=1):
         share = value / top if top > 0 else 0.0
         ranked.append(
             {
                 "rank": index,
-                "path": _display_path(node.path, root_path) if root_path is not None else node.path,
+                "path": _display_path(node.path, root_path, real) if root_path is not None else node.path,
                 "name": node.name,
                 "node_type": node.type,
                 "start_line": node.start_line,
@@ -438,6 +442,7 @@ def rank_nodes(
     focus_prefixes = tuple(_normalize_path_filter(path) for path in (focus_paths or ()) if path)
     deprioritize_prefixes = tuple(_normalize_path_filter(path) for path in (deprioritize_paths or ()) if path)
     ranked: list[dict[str, Any]] = []
+    real: dict[str, str] = {}  # realpath memo for _display_path
 
     for node in nodes:
         drivers: list[dict[str, Any]] = []
@@ -466,7 +471,7 @@ def rank_nodes(
             continue
 
         score = weighted_sum / weight_sum
-        display_path = _display_path(node.path, root_path) if root_path is not None else node.path
+        display_path = _display_path(node.path, root_path, real) if root_path is not None else node.path
         path_priority = _path_priority(display_path, focus_prefixes=focus_prefixes, deprioritize_prefixes=deprioritize_prefixes)
         adjusted_score = max(0.0, min(1.0, score * path_priority["multiplier"]))
         witness = node.metrics.complexity_witness
@@ -1050,11 +1055,33 @@ def _format_location(finding: dict[str, Any]) -> str:
     return finding["path"]
 
 
-def _display_path(path: str, root_path: Path) -> str:
-    try:
-        return str(Path(path).resolve().relative_to(root_path.resolve()))
-    except Exception:
-        return path
+def _display_path(path: str, root_path: Path, real: dict[str, str] | None = None) -> str:
+    """``path`` resolved, relative to the root.
+
+    ``real`` memoizes ``realpath`` for a caller that shows thousands of nodes. A ``file::symbol`` path
+    resolves its file's folder only: the last part names nothing on disk, so ``resolve`` keeps it.
+    """
+    file, sep, symbol = path.partition("::")
+    if real is None or "/" in symbol:
+        try:
+            return str(Path(path).resolve().relative_to(_real_root(root_path)))
+        except Exception:
+            return path
+    folder, _, name = file.rpartition("/")
+    key = folder if sep else file
+    if key not in real:
+        real[key] = os.path.realpath(key)
+    full = f"{real[key]}/{name}{sep}{symbol}" if sep else real[key]
+    root = str(_real_root(root_path))
+    if full.startswith(root + "/"):
+        return full[len(root) + 1 :]
+    return "." if full == root else path
+
+
+@functools.lru_cache(maxsize=8)
+def _real_root(root_path: Path) -> Path:
+    """The resolved root: ``_display_path`` runs once per ranked node, and the root does not move mid-report."""
+    return root_path.resolve()
 
 
 def _lexical_path(path: str, root_path: Path) -> str:

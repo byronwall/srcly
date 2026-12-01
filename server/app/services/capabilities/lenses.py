@@ -73,13 +73,13 @@ def capability_edges(root: Path, nodes: List[Dict[str, Any]]) -> Dict[str, Any]:
     few as evidence. File level: an ``only:`` narrowing is not applied, so a shared file links every
     claimant. A capability none of whose code files the graph reads is in ``na``, never an edge count of 0.
     """
-    from app.services.deps.graph import build_dependency_graph
+    from app.services.capabilities import links
 
     try:
-        graph = build_dependency_graph(root)
+        imports = links.imports(root)
     except Exception as exc:  # the graph reads every source file; any failure makes the lens unavailable, not empty
         return {"status": "unavailable", "lens": "edges", "reason": f"the import graph could not be built: {exc}"}
-    read = {n.id for n in graph.nodes if n.kind == "file"}
+    read = set(imports)  # every file the graph read is a key
     claims: Dict[str, List[str]] = {}
     na: Dict[str, str] = {}
     for node in nodes:
@@ -90,14 +90,14 @@ def capability_edges(root: Path, nodes: List[Dict[str, Any]]) -> Dict[str, Any]:
             exts = sorted({Path(p).suffix or Path(p).name for p in code})
             na[node["id"]] = f"no import graph for {', '.join(exts)}"
     pairs: Dict[Tuple[str, str], Set[Tuple[str, str]]] = {}
-    for e in graph.edges:
-        src, tgt = e.source.split("#", 1)[0], e.target.split("#", 1)[0]
-        if src == tgt or src not in claims or tgt not in claims:
+    for src, targets in imports.items():
+        if src not in claims:
             continue
-        for a in claims[src]:
-            for b in claims[tgt]:
-                if a != b:
-                    pairs.setdefault((a, b), set()).add((src, tgt))
+        for tgt in targets & claims.keys():
+            for a in claims[src]:
+                for b in claims[tgt]:
+                    if a != b:
+                        pairs.setdefault((a, b), set()).add((src, tgt))
     edges = [
         {"from": a, "to": b, "imports": len(files), "files": [list(f) for f in sorted(files)[:5]]}
         for (a, b), files in sorted(pairs.items(), key=lambda kv: (-len(kv[1]), kv[0]))
@@ -281,23 +281,37 @@ def _author(header: List[str]) -> str:
     return f"{name} <{email}>" if email else name
 
 
-def _renames_between(root: Path, a: str, b: str) -> List[Tuple[str, str]]:
-    """``(path at a, path at b)`` for each file Git sees moved between two commits."""
-    try:
-        tokens = run_git(root, "diff", "--raw", "-z", "--find-renames", a, b).split("\0")
-    except GitError:
+def _renames_between(root: Path, spans: List[Tuple[str, str]]) -> List[List[Tuple[str, str]]]:
+    """For each ``(a, b)``, ``(path at a, path at b)`` for each file Git sees moved between the two
+    commits. One ``git diff-tree --stdin`` for all of them: a repo with a hundred merges in the window
+    spent seconds starting a ``git diff`` per merge."""
+    if not spans:
         return []
-    pairs = []
+    try:
+        # A line "b a" diffs a → b; --always prints each b's header even when nothing changed.
+        out = run_git(root, "diff-tree", "--stdin", "--always", "-r", "--raw", "-z", "--find-renames", input="".join(f"{b} {a}\n" for a, b in spans))
+    except GitError:
+        return [[] for _ in spans]
+    tokens = out.split("\0")
+    found: List[List[Tuple[str, str]]] = []
     i = 0
-    while i < len(tokens) and tokens[i].startswith(":"):
-        status = tokens[i].rsplit(" ", 1)[-1][:1]
+    while i < len(tokens):
+        tok = tokens[i].lstrip("\n")
+        if not tok.startswith(":"):
+            if tok:  # the next pair's header: b's sha
+                found.append([])
+            i += 1
+            continue
+        status = tok.rsplit(" ", 1)[-1][:1]
         if status in "RC":
             if status == "R":
-                pairs.append((tokens[i + 1], tokens[i + 2]))
+                found[-1].append((tokens[i + 1], tokens[i + 2]))
             i += 3
         else:
             i += 2
-    return pairs
+    if len(found) != len(spans):  # never expected; reading it wrong would misname files, so read none
+        return [[] for _ in spans]
+    return found
 
 
 def history(root: Path, days: int = 90) -> Dict[str, Any]:
@@ -365,6 +379,9 @@ def history(root: Path, days: int = 90) -> Dict[str, Any]:
             per = authors.setdefault(now, {})
             per[who] = per.get(who, 0) + added + deleted
 
+    # A rename on the first-parent side since the fork: the branch's commits still use the old name.
+    merges = [h for h, _, _ in chain if len(h[1].split()) > 1 and brought[h[0]]]
+    moved = dict(zip((h[0] for h in merges), _renames_between(root, [(h[1].split()[1], h[0]) for h in merges])))
     names = _TodayNames(root, listed)
     for header, changes, counts in chain:
         parents = header[1].split()
@@ -376,8 +393,7 @@ def history(root: Path, days: int = 90) -> Dict[str, Any]:
             names.step(changes)
             continue
         side = names.fork()
-        # A rename on the first-parent side since the fork: the branch's commits still use the old name.
-        side.step([("R", old, new) for old, new in _renames_between(root, parents[1], header[0])])
+        side.step([("R", old, new) for old, new in moved[header[0]]])
         for sha in brought[header[0]]:
             h, ch, co = graph[sha]
             if len(h[1].split()) < 2:
