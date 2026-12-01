@@ -72,9 +72,9 @@ export async function fetchCapabilities(root: string, timeoutMs = 60_000): Promi
 export type TestLevel = "none" | "thin" | "some" | "solid" | "group";
 
 /** The two levels the map colors: everything else stays neutral, so weak tests stand out. */
-export const WEAK_LEVELS: { id: "thin" | "none"; label: string; hint: string }[] = [
-  { id: "none", label: "No test", hint: "Claims code but links no test that resolves" },
-  { id: "thin", label: "Thin tests", hint: "Fewer than 5 linked test lines per 100 LOC" },
+export const WEAK_LEVELS: { id: "thin" | "none"; label: string; short: string; hint: string }[] = [
+  { id: "none", label: "No test", short: "none", hint: "Claims code but links no test that resolves" },
+  { id: "thin", label: "Thin tests", short: "thin", hint: "Fewer than 5 linked test lines per 100 LOC" },
 ];
 export const isWeak = (level: TestLevel) => level === "thin" || level === "none";
 
@@ -212,6 +212,16 @@ export function layout(map: CapMap, focus: string | null, width: number, height:
 /** What the map's color answers. Weak tests is the default; Changed since needs Git. */
 export type Lens = "weak" | "changed";
 
+const caps = (n: number) => `${n} ${n === 1 ? "capability" : "capabilities"}`;
+/**
+ * The lens switch. Each count names what it counts ("19 weak", never a bare "19" that reads as
+ * "19 tests"), and `says` is the same count as a sentence for the tooltip and screen readers.
+ */
+export const LENSES: { id: Lens; label: string; unit: string; says: (n: number) => string }[] = [
+  { id: "weak", label: "Tests", unit: "weak", says: (n) => `${caps(n)} with weak tests: no linked test, or under 5 test lines per 100 LOC` },
+  { id: "changed", label: "Changes", unit: "changed", says: (n) => `${caps(n)} with changed code since the base` },
+];
+
 export type ChangedFiles =
   | { status: "ok"; base: { ref: string; label: string; sha: string; subject: string }; head: string | null; files: Record<string, [number, number]> }
   | { status: "unavailable"; reason: string };
@@ -260,9 +270,9 @@ export function changedShares(map: CapMap, files: Record<string, [number, number
   return out;
 }
 
-export const CHANGE_LEVELS: { id: ChangeLevel; label: string; hint: string }[] = [
-  { id: "rewritten", label: "Rewritten", hint: `${REWRITTEN * 100}% or more of its code changed` },
-  { id: "touched", label: "Touched", hint: `Under ${REWRITTEN * 100}% of its code changed` },
+export const CHANGE_LEVELS: { id: ChangeLevel; label: string; short: string; hint: string }[] = [
+  { id: "rewritten", label: "Rewritten", short: "rewritten", hint: `${REWRITTEN * 100}% or more of its code changed` },
+  { id: "touched", label: "Touched", short: "touched", hint: `Under ${REWRITTEN * 100}% of its code changed` },
 ];
 
 /**
