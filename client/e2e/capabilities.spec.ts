@@ -474,6 +474,7 @@ function makeLensRepo(): string {
     "e2e/app.spec.ts": `test("app loads", async () => {});\n`,
     "docs/capabilities/app.yaml": APP,
     // Two layers, and a [classes] name that is not a class: a config error the view shows.
+    ".github/CODEOWNERS": "server/ @ben\n",
     "srcly.toml": `[layers]\nclient = ["client/**"]\nserver = ["server/**"]\n\n[classes]\nthirdparty = ["scripts/old/**"]\n`,
   };
   for (const [rel, text] of Object.entries(files)) write(rel, text);
@@ -525,5 +526,18 @@ test("lens round 2: untested and inherited tests read apart from No test, and Ma
   await expect(page.locator('[data-capability="app-api"]')).toHaveAttribute("data-lens-level", "server");
   await expect(page.locator('[data-capability="seed-script"]')).not.toHaveAttribute("data-lens-level", /./);
   await expect(page.locator("[data-cap-ranked]")).toContainText("App");
+
+  // Ownership (#539): Ana wrote all of the UI; Ben made 280 of the API's 420 changed lines, and CODEOWNERS names him.
+  await page.locator('[data-cap-lens-option="owner"]').click();
+  await expect(page.locator('[data-capability="app-ui"]')).toHaveAttribute("data-lens-level", "one");
+  await expect(page.locator('[data-capability="app-api"]')).toHaveAttribute("data-lens-level", "most");
+  await page.locator('[data-capability="app-api"]').hover();
+  const card = page.locator('[data-cap-card="app-api"] [data-cap-lead]');
+  await expect(card).toContainText("Ben made 67%");
+  await expect(card).toContainText("Ana");
+  await expect(card).toContainText("CODEOWNERS: @ben");
+  await page.locator("[data-cap-window]").selectOption("30");
+  await expect(page).toHaveURL(/capwin=30/);
+  await expect(page.locator('[data-capability="app-ui"]')).toHaveAttribute("data-lens-level", "one");
   expect(errors).toEqual([]);
 });
