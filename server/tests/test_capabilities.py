@@ -451,6 +451,15 @@ def test_changes_and_compare_agree_on_a_reverse_range(repo, capsys):
         argv = ["changes", str(repo), "--window", "custom", "--base", "base", "--mode", mode, "--no-worktree", "--json"]
         assert json.loads(_cli(capsys, *argv))["capabilities"] == compared
 
+    # Diverged: the head gains its own commit, so neither side holds the other.
+    _write(repo, {"src/legacy.ts": "export const old = 2;\n"})
+    _git(repo, "commit", "-qam", "side")
+    compared = json.loads(_cli(capsys, "compare", "base", "HEAD", "--repo", str(repo), "--json"))["capabilities"]
+    assert [r["id"] for r in compared["touched"]] == ["board"]
+    for mode in ("touched", "net"):
+        argv = ["changes", str(repo), "--window", "custom", "--base", "base", "--mode", mode, "--no-worktree", "--json"]
+        assert json.loads(_cli(capsys, *argv))["capabilities"] == compared
+
 
 def test_a_committed_head_reads_no_untracked_file(repo, capsys):
     _write(repo, {"src/Board.tsx": "export function Board() {\n  return 2;\n}\n"})
@@ -481,6 +490,9 @@ def test_an_ignored_map_is_no_map_and_a_failing_check_keeps_the_output(repo, tmp
     assert "## Capabilities" not in (tmp_path / "ignored" / "report.md").read_text()
     payload = json.loads(_cli(capsys, "compare", "base", "--repo", str(repo), "--json"))
     assert "capabilities" not in payload and "capabilities" not in payload["timings"]["phases"]
+    monkeypatch.setattr(facts, "check", boom)  # no map: the check is never reached
+    changes = json.loads(_cli(capsys, "changes", str(repo), "--window", "custom", "--base", "base", "--json"))
+    assert "capabilities" not in changes
 
 
 def test_a_scoped_changes_run_credits_no_file_moved_out_of_the_folder(repo, capsys):
