@@ -98,21 +98,19 @@ def cached(root: Path) -> Optional[StateReport]:
     return hit if hit is not None and hit.started else None
 
 
-def latest_for_file(path: Path) -> Optional[StateReport]:
-    """The saved result for the nearest folder above ``path``, while the file is unchanged since the engine read it."""
-    path = path.resolve()
-    for folder in path.parents:
-        hit = cached(folder)
-        if hit is None:
-            continue
-        try:
-            return None if path.stat().st_mtime > hit.started else hit
-        except OSError:
-            return None
-    return None
-
-
 NOT_RUN = "Not checked yet: run `srcly state` (or `srcly report --state`) on this folder"
+
+
+def snapshot(root: Path, fingerprint: Optional[str]) -> StateReport:
+    """
+    The saved result for exactly this scan root and these files, or N/A with
+    how to get one. The tree and the code viewer both read it, so a result
+    saved for a nested folder never stands in for the scan's own.
+    """
+    hit = cached(root)
+    if hit is None or fingerprint is None or hit.fingerprint != fingerprint:
+        return StateReport(str(root.resolve()), "na", NOT_RUN)
+    return hit
 
 
 def collect(
@@ -198,7 +196,10 @@ def apply_to_tree(tree: dict[str, Any], report: StateReport, path_of: Callable[[
 
 
 def markers_for(path: str, report: Optional[StateReport]) -> dict[str, list[dict]]:
-    """Code-viewer lines behind the implicit-state hits: each cluster write and guard, each stuck flag, each status value."""
+    """
+    Code-viewer lines behind the implicit-state hits: each cluster write and
+    guard, each stuck flag, each status value.
+    """
     if report is None or report.status != "ok" or report.result is None:
         return {}
     path = os.path.normpath(path)

@@ -96,9 +96,17 @@ def test_marks_follow_writers_and_guards_into_the_view():
     assert store == [11, 12, 13, 25, 61]
 
 
-def test_saved_result_reads_back():
+def test_saved_result_reads_back_only_for_its_own_root_and_files(tmp_path):
     report = _report()
     assert state.StateReport.from_dict(report.as_dict()).result == report.result
+    # The scan's own result, saved with the files' fingerprint, then a nested folder's N/A run.
+    root, nested = tmp_path, tmp_path / "src"
+    nested.mkdir()
+    report.root, report.fingerprint, report.started = str(root), "fp", 1.0
+    state.saved.save(state.KIND, root, report.as_dict())
+    state.saved.save(state.KIND, nested, state.StateReport(str(nested), "na", "no TypeScript", fingerprint="fp2", started=1.0).as_dict())
+    assert state.snapshot(root, "fp").status == "ok"  # the nested N/A never stands in for the scan's result
+    assert state.snapshot(root, "changed").reason == state.NOT_RUN
 
 
 def test_report_puts_stuck_flags_first_and_stale_values_as_detail():

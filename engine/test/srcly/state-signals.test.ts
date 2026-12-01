@@ -49,11 +49,42 @@ describe("stateSignals", () => {
     const stuck = token?.findings.filter((f) => f.stuck) ?? [];
     expect(stuck.map((f) => [f.slot, f.writer.name])).toEqual([["activityLoading", "setActivityWindow"]]);
     expect(stuck[0].missing.map((m) => m.name)).toContain("start");
-    expect(result.counts.stuck).toBe(2);
+    // scanStore and upload-store, plus three in review/: load, save (stale exits) and refresh (self-bump).
+    expect(result.counts.stuck).toBe(5);
+  });
+
+  it("Rule B: a stale exit that leaves before the flag is cleared keeps it on", () => {
+    const findings = result.tokens.filter((t) => t.file === "src/review/stale-exits.ts").flatMap((t) => t.findings);
+    expect(findings.map((f) => [f.slot, f.writer.name, f.stuck, f.missing.map((m) => m.name)])).toEqual([
+      ["this.loading", "load", true, ["cancel"]],
+      ["this.saving", "save", true, ["cancel"]],
+    ]);
+  });
+
+  it("Rule B: a writer that bumps its own token is checked, and is not in its own missing list", () => {
+    const token = result.tokens.find((t) => t.file === "src/review/self-bump.ts");
+    const stuck = token?.findings.filter((f) => f.stuck) ?? [];
+    expect(stuck.map((f) => [f.slot, f.writer.name, f.missing.map((m) => m.name)])).toEqual([["fetching", "refresh", ["abort"]]]);
+  });
+
+  it("Rule B: a fresh instance's token and a comparison inside a callback are not guards", () => {
+    expect(result.tokens.filter((t) => t.file === "src/review/receivers.ts")).toEqual([]);
+  });
+
+  it("Rule A: a local const alias writes the object it copies", () => {
+    const panel = result.clusters.find((c) => c.file === "src/review/alias-panel.ts");
+    expect(panel?.slots).toEqual(["panel.open", "panel.pinned", "panel.width"]);
+    expect(panel?.writers.map((w) => w.name).sort()).toEqual(["hide", "pin", "show"]);
   });
 
   it("Rule C: draftably's file session sets status to 6 values from 7 functions", () => {
-    expect(result.statuses.map((s) => [s.file, s.cell, s.values.length, s.writers])).toEqual([["src/state/file-session.ts", "status", 6, 7]]);
+    const session = result.statuses.find((s) => s.file === "src/state/file-session.ts");
+    expect([session?.cell, session?.values.length, session?.writers]).toEqual(["status", 6, 7]);
+  });
+
+  it("Rule C: top-level code in another file is a writer at its own file and line", () => {
+    const phase = result.statuses.find((s) => s.file === "src/review/connection.ts");
+    expect(phase?.values.find((v) => v.value === "booting")?.writers).toEqual([{ name: "<module>", line: 3, file: "src/review/boot.ts" }]);
   });
 
   it("value flow never reads a mutates row: it keeps the row it had before (a wildcard, or none)", () => {

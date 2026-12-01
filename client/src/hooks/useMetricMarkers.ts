@@ -13,7 +13,7 @@ export function useMetricMarkers(args: {
   createEffect(() => {
     const path = args.filePath();
     const ref = args.gitRef?.() ?? null;
-    const repoRoot = ref ? args.repoRoot?.() : undefined;
+    const repoRoot = args.repoRoot?.();
     setMarkers(null);
     if (!path) return;
     const controller = new AbortController();

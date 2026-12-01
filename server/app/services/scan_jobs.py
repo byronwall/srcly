@@ -287,10 +287,8 @@ class ScanJob(ScanObserver):
         # Data-flow metrics only from a `--dataflow` run on these very files: the engine never starts here.
         flow = dataflow_signals.cached(self.root_path)
         flow = flow if flow is not None and flow.status == "ok" and flow.fingerprint == self.fingerprint else None
-        machines = dataflow_state.cached(self.root_path)
-        if machines is None or machines.fingerprint != self.fingerprint:
-            # No result for these files: the count is N/A with how to get one, never "not measured".
-            machines = dataflow_state.StateReport(str(self.root_path), "na", dataflow_state.NOT_RUN)
+        # No result for these files: the count is N/A with how to get one, never "not measured".
+        machines = dataflow_state.snapshot(self.root_path, self.fingerprint)
         signature = (
             result.status, result.reason, result.note, result.head, result.repo_root, len(result.files),
             checks.status, id(self.findings_job), id(flow), (machines.status, machines.fingerprint, machines.started),
@@ -461,6 +459,13 @@ class ScanJobManager:
     def get(self, job_id: str) -> Optional[ScanJob]:
         with self._lock:
             return self._jobs.get(job_id)
+
+    def latest(self, root_path: Path) -> Optional[ScanJob]:
+        """The newest finished scan of exactly ``root_path``."""
+        resolved = root_path.resolve()
+        with self._lock:
+            done = [job for job in self._jobs.values() if job.root_path == resolved and job.finished]
+        return max(done, key=lambda job: job.created_at, default=None)
 
     def cancel(self, job_id: str) -> Optional[ScanJob]:
         job = self.get(job_id)

@@ -103,6 +103,7 @@ def get_file_markers(
     path: str = Query(..., description="Absolute path to the file"),
     ref: str | None = Query(None, description="Git commit to read the file from instead of the disk"),
     pinned_root: str | None = Query(None, alias="repoRoot", description="Worktree root for an exact historical object"),
+    scan_root: str | None = Query(None, alias="root", description="The scan the viewer was opened from: its saved results mark the file"),
 ):
     """
     Where each metric fires in a file: ``{metric_id: [{line, end_line, note}]}``.
@@ -120,7 +121,7 @@ def get_file_markers(
             markers = collect_markers(str(file_path))
             markers.update(_findings_markers(file_path))
             markers.update(_dataflow_markers(file_path))
-            markers.update(_state_markers(file_path))
+            markers.update(_state_markers(file_path, scan_root))
     except HTTPException:
         raise
     except Exception as e:
@@ -149,11 +150,22 @@ def _dataflow_markers(file_path: Path) -> dict:
     return signals.markers_for(str(file_path.resolve()), signals.latest_for_file(file_path))
 
 
-def _state_markers(file_path: Path) -> dict:
-    """Lines behind the implicit-state count, from the last saved ``stateSignals`` result, while the file is unchanged."""
+def _state_markers(file_path: Path, scan_root: str | None) -> dict:
+    """Lines behind the implicit-state count: the same saved ``stateSignals`` result the scan's tree shows, while the file is unchanged."""
+    from app.services import scan_jobs
     from app.services.dataflow import state
 
-    return state.markers_for(str(file_path.resolve()), state.latest_for_file(file_path))
+    job = scan_jobs.manager.latest(Path(scan_root)) if scan_root else None
+    if job is None:
+        return {}
+    report = state.snapshot(job.root_path, job.fingerprint)
+    try:
+        # A file changed after the engine read it: its lines may have moved.
+        if file_path.stat().st_mtime > report.started:
+            return {}
+    except OSError:
+        return {}
+    return state.markers_for(str(file_path.resolve()), report)
 
 
 @router.get("/findings")

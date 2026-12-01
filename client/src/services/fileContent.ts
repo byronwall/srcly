@@ -27,6 +27,7 @@ export async function fetchFileContent(args: {
 export async function fetchFileMarkers(args: {
   path: string;
   ref?: string | null;
+  /** The scan root: read from the disk, the file is marked from that scan's saved results. At a `ref`, the worktree root. */
   repoRoot?: string;
   signal?: AbortSignal;
 }): Promise<Record<string, { line: number; end_line: number; note: string }[]>> {
@@ -34,7 +35,7 @@ export async function fetchFileMarkers(args: {
   if (args.ref) {
     query.set("ref", args.ref);
     if (args.repoRoot) query.set("repoRoot", args.repoRoot);
-  }
+  } else if (args.repoRoot) query.set("root", args.repoRoot);
   const res = await fetch(`/api/files/markers?${query}`, { signal: args.signal });
   if (!res.ok) throw new Error(`Failed to locate metrics: ${res.status} ${res.statusText}`);
   const body = await res.json();
