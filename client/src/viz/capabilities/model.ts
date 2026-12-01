@@ -331,6 +331,33 @@ export function layout(map: CapMap, focus: string | null, width: number, height:
   return { groups: (rect.children ?? []).filter((g) => (g.value ?? 0) > 0).map(box), tiles, inner };
 }
 
+// --- Identifier claims ----------------------------------------------------------------------
+
+/** A file's declarations an `only:` can name, with the capabilities that claim each one (`GET /api/capabilities/declarations`). */
+export type FileDecls = {
+  path: string;
+  loc: number;
+  /** Capabilities that claim the whole file. */
+  whole_file: string[];
+  declarations: { name: string; line: number; end_line: number; detail: string; claimed_by: string[] }[];
+};
+
+async function answer<T>(res: Response): Promise<T> {
+  if (res.ok) return (await res.json()) as T;
+  const body = (await res.json().catch(() => null)) as { detail?: string } | null;
+  throw new Error(body?.detail ?? `the server answered ${res.status}`);
+}
+
+export async function fetchDecls(root: string, file: string): Promise<FileDecls> {
+  return answer(await fetch(`/api/capabilities/declarations?${new URLSearchParams({ path: root, file })}`));
+}
+
+/** Writes `names` into the capability's `only:` list for `file`; resolves to the CLI's summary. */
+export async function claimNames(root: string, id: string, file: string, names: string[]): Promise<string> {
+  const res = await fetch("/api/capabilities/claim", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ path: root, id, file, names }) });
+  return (await answer<{ message: string }>(res)).message;
+}
+
 // --- Color by -------------------------------------------------------------------------------
 
 /** What the map's color answers. Weak tests is the default; Changed since needs Git. */
