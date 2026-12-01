@@ -113,6 +113,12 @@ uvx srcly capabilities suggest --format json
 - The folder is read from the repository root or from the current folder. When both name different folders that hold files, the command asks which one.
 - A built node that claims no code needs no test. When `suggest` gives such a node code and it has no test (its own, or an ancestor's `scope: subtree` one), `--write` leaves that node out, plans the batch again without it (so no written file leans on a pick that is not written), and names it. Link a test, then run it again. All area files are checked before any is written.
 
+## File descriptions
+
+A file that already says what it does carries that text into the map. The description is the first sentence of a Python module docstring, or of the leading `/** ... */`, `/* ... */` or `//` comment block of a TS or JS file. "Leading" means before any code. A shebang, blank lines, tool pragmas (`// @ts-nocheck`, `/* eslint-disable */`, `/** @jsxImportSource ... */`) and a license banner are skipped. A JSDoc `@file` tag's text counts; the block ends at any other tag. A file with no description shows nothing, never a placeholder.
+
+The rail, the file hover card, `explain --capability` and `--format json` show it. Each node reports the share of its own claimed code files that have one (`descriptions`), and the text check prints it per capability as `described k/n`.
+
 ## Sizing
 
 Each eligible code file gives `LOC / k` to each of its `k` direct claimants. This is "allocated LOC": a shared file adds one file's worth of area in all, and makes no claim that half of its lines serve each owner. `entry` and `implementation` of one node count once. Tests and docs add no area. A parent's total is its own allocation plus its children's totals. Unclaimed code is its own box.
@@ -125,8 +131,9 @@ The check asserts that the roots' totals plus Unclaimed equal the eligible LOC, 
 
 - `ok`, `status` (`checked` or `no-map`), `counts` by severity, `base` (`ref` and `sha`) or `base_note`.
 - `loc`: `eligible`, `claimed` (and `claimed_exact` as `[numerator, denominator]`), `unclaimed`, file counts, `claimed_pct` and `invariant_holds`.
-- `nodes`, depth-first from each root: `id`, `file`, `title`, `promise`, `how` (null when absent), `parent`, `children`, `state`, `reason` (null unless `untested`), `tasks`, `docs`, `refs` (each with `role`, `path`, `exists`, `class`, `resolves`, and for `only:` each name's `resolved` anchor or its `candidates`), `loc` (`direct`, `total`, `total_exact`, `files`, `shared_files`) and `tests` (`linked`, `resolved`).
+- `nodes`, depth-first from each root: `id`, `file`, `title`, `promise`, `how` (null when absent), `parent`, `children`, `state`, `reason` (null unless `untested`), `tasks`, `docs`, `refs` (each with `role`, `path`, `exists`, `class`, `resolves`, for `only:` each name's `resolved` anchor or its `candidates`, and `description` when the file states one), `descriptions` (`files` and `described`: the node's own claimed code files, and how many state what they do), `loc` (`direct`, `total`, `total_exact`, `files`, `shared_files`) and `tests` (`linked`, `resolved`).
 - `roots`, `diagnostics` (`rule`, `severity`, `message`, and `file`, `node`, `path`, `suggestion` when known).
+- `descriptions` for the whole map: claimed code files, and how many have a description.
 - `unclaimed` (largest first, `new` marks a file added since base) and `shared` (files with several owners).
 - `next_fixes`: up to 10 map-quality diagnostics in the order the text shows, each with `loc` (the LOC behind it). Each node's `quality` has `issues` (its count of map-quality warnings; a shared file counts once for each owner) and `rules`.
 - Each node's `tests` also carries `unit_lines` and `e2e_lines` (the lines of each resolving test reference: the named suites or cases when `only:` narrows the file, else the whole file; a path under `e2e/` or named `*.spec.*` is e2e) and `lines_per_100_loc` against the node's own allocated LOC. It measures what is linked, not coverage. `inherited_from` lists each ancestor's `scope: subtree` test (`node`, `path`, `resolves`), and `inherited_lines` is their size; neither is in `lines_per_100_loc`.
