@@ -7,7 +7,8 @@ Map quality: warnings that say a valid map is not yet a good one, and the next f
   claim, directly or through one file (the static import graph; the hop lets an integration test
   reach the code through the server or module it drives). A borrowed test makes the coverage numbers lie. End-to-end tests
   (``e2e/``, ``playwright/``, ``cypress/``) drive the app, not its files, so they are left out, and
-  so is a test whose imports Srcly cannot read.
+  so is a test that imports no repo file or whose imports Srcly cannot read. An import through a
+  barrel counts for the barrel as well as the file that defines the name.
 - ``shared-file``: a code file claimed whole by several nodes. Narrow it with ``only:``, or give it
   to the parent. A file every owner narrows with ``only:`` is shared on purpose.
 - ``long-promise``: a promise outside 1 to 2 sentences.
@@ -20,7 +21,7 @@ from __future__ import annotations
 
 import re
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Set
+from typing import Any, Dict, List, Optional, Set, Tuple
 
 from app.services.capabilities.model import CODE_ROLES, CapabilityMap, Diagnostic
 
@@ -30,13 +31,14 @@ NEXT_FIXES = 10
 E2E_DIRS = {"e2e", "playwright", "cypress"}
 RULES = ("unrelated-test", "oversized-leaf", "shared-file", "long-promise")  # next-fix order
 
-# A sentence ends at . ! or ? before a space and a capital, a digit, a quote or a backtick.
-_SENTENCE_END = re.compile(r"(?<=[.!?])\s+(?=[A-Z0-9\"'`(])")
+# A sentence ends at . ! or ?, maybe closed by a quote or a parenthesis, before a space. The next
+# sentence may start in lower case ("iOS shows ..."); an abbreviation does not end one.
+_SENTENCE_END = re.compile(r"(?<=[.!?])[\"'\u201d\u2019)]*\s+")
 _ABBREV = re.compile(r"\b(?:e\.g|i\.e|etc|vs|approx|incl)\.$", re.IGNORECASE)
 
 
 def sentences(text: str) -> int:
-    parts = _SENTENCE_END.split(text.strip())
+    parts = [p for p in _SENTENCE_END.split(text.strip()) if p]
     count = 0
     for i, part in enumerate(parts):
         if i == len(parts) - 1 or not _ABBREV.search(part):
@@ -44,13 +46,13 @@ def sentences(text: str) -> int:
     return count
 
 
-def _imports(root: Path) -> Optional[Dict[str, Set[str]]]:
+def _graph(root: Path) -> Tuple[Dict[str, Set[str]], Dict[str, Set[str]]]:
     from app.services.capabilities import links
 
     try:
-        return links.imports(root)
+        return links.imports(root), links.through_barrels(root)
     except Exception:  # the graph is a hint here; a parser failure must not fail the check
-        return None
+        return {}, {}
 
 
 def assess(
@@ -69,6 +71,8 @@ def assess(
         impact[id(d)] = loc
 
     deps: Optional[Dict[str, Set[str]]] = None
+    barrels: Dict[str, Set[str]] = {}
+    users: Dict[str, Set[str]] = {}
     subtree: Dict[str, Set[str]] = {}
 
     def code_below(cid: str) -> Set[str]:
@@ -110,11 +114,17 @@ def assess(
         unit = [r for r in tests if not E2E_DIRS & set(r["path"].split("/")[:-1])]
         if own and unit:
             if deps is None:
-                deps = _imports(root) or {}
+                deps, barrels = _graph(root)
+                for src, targets in deps.items():
+                    for t in targets:
+                        users.setdefault(t, set()).add(src)
             for r in unit:
-                if r["path"] not in deps:
-                    continue
-                reach = deps[r["path"]].union(*(deps.get(x, set()) for x in deps[r["path"]]))
+                direct = deps.get(r["path"])
+                if not direct:
+                    continue  # unread, or imports no repo file: nothing to judge
+                reach = direct.union(*(deps.get(x, set()) for x in direct))
+                # An import through a barrel names its defining file; the barrel the test wrote may be the claimed entry.
+                reach |= {b for t in barrels.get(r["path"], ()) for b in users.get(t, ())}
                 if not reach & own:
                     add(
                         Diagnostic(

@@ -941,6 +941,11 @@ def test_map_quality_warns_and_lists_the_next_fixes(repo, monkeypatch):
             "src/misc.ts": "export const misc = 1;\n",
             "src/misc.test.ts": "import { misc } from './misc';\ntest('misc', () => expect(misc).toBe(1));\n",
             "e2e/board.spec.ts": "test('board', () => {});\n",
+            # A test that imports the claimed entry, which re-exports from a file nobody claims.
+            "src/api.ts": "export { run } from './impl';\n",
+            "src/impl.ts": "export function run() {\n  return 1;\n}\n",
+            "src/api.test.ts": "import { run } from './api';\ntest('run', () => expect(run()).toBe(1));\n",
+            "src/bare.test.ts": "test('nothing imported', () => {});\n",
         },
     )
     area = repo / "docs/capabilities/collections.yaml"
@@ -948,6 +953,7 @@ def test_map_quality_warns_and_lists_the_next_fixes(repo, monkeypatch):
     text = text.replace("      only: [groupRows]\n", "      only: [groupRows]\n    - src/misc.test.ts\n    - e2e/board.spec.ts\n")
     text = text.replace("  entry: [src/Board.tsx]\n", "  entry: [src/Board.tsx, src/legacy.ts]\n")
     text = text.replace("  promise: Arrange notes on a calendar.\n", "  promise: Arrange notes on a calendar, e.g. by week. Drag to move. Undo puts it back.\n  entry: [src/legacy.ts]\n")
+    text += "\napi:\n  title: API\n  promise: Run it.\n  entry: [src/api.ts]\n  tests: [src/api.test.ts, src/bare.test.ts]\n"
     area.write_text(text)
     r = check(repo, None)  # src/misc.ts stays unclaimed: the test borrows it
     assert r["ok"], r["diagnostics"]
@@ -964,3 +970,18 @@ def test_map_quality_warns_and_lists_the_next_fixes(repo, monkeypatch):
     assert nodes["collections"]["quality"] == {"issues": 0, "rules": []}
     assert [f["rule"] for f in r["next_fixes"]] == list(quality.RULES)
     assert "Next fixes for the map (4 of 4 warnings):\n  1. [unrelated-test] board: tests: src/misc.test.ts" in render(r)
+
+
+@pytest.mark.parametrize(
+    "promise, count",
+    [
+        ("Open it. iOS shows the count. Close it.", 3),
+        ("Show \u201cDone.\u201d Drag a note. Save it.", 3),
+        ("Arrange notes, e.g. by week. Drag to move.", 2),
+        ("Version 1.2 is here.", 1),
+    ],
+)
+def test_promise_sentences(promise, count):
+    from app.services.capabilities.quality import sentences
+
+    assert sentences(promise) == count

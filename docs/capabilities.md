@@ -86,7 +86,7 @@ Head is the working tree: tracked files and untracked files that Git does not ig
 | `map-removed` | error | Base had area files and head has none. |
 | `base-missing` | error | The base ref or its merge base with `HEAD` is not available (a shallow clone, an unfetched ref). Fetch it, or pass `--no-base`. |
 | `deleted-test` | review | A test file or case that the base map linked is gone at head. It is listed even when the node keeps other tests. It does not fail the check. |
-| `unrelated-test` | warning | A linked unit test imports none of the code the node or its descendants claim, directly or through one file (the static import graph). End-to-end tests (`e2e/`, `playwright/`, `cypress/`) and tests whose imports Srcly cannot read are left out. A borrowed test makes the test numbers lie. |
+| `unrelated-test` | warning | A linked unit test imports none of the code the node or its descendants claim, directly or through one file (the static import graph). An import through a barrel or `__init__` counts for the barrel too. End-to-end tests (`e2e/`, `playwright/`, `cypress/`), tests that import no repo file, and tests whose imports Srcly cannot read are left out. A borrowed test makes the test numbers lie. |
 | `oversized-leaf` | warning | A node with no children allocates more than 3,000 LOC or claims more than 30 files. Split it. |
 | `shared-file` | warning | Several nodes claim one code file, and at least one claims it whole. Narrow each claim with `only:`, or claim it once on the parent. |
 | `long-promise` | warning | A promise has more than 2 sentences. Move the mechanism to `how`. |
