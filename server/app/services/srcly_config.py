@@ -1,0 +1,126 @@
+"""
+``srcly.toml`` at the Git root: the one reader for every table in it.
+
+    [reachability]
+    entries = ["app/scripts/**/*.ts"]   # extra production entry points
+
+    [classes]
+    config = ["tools/**", "infra/*.ts"] # a glob here wins over the built-in file class rules
+    fixture = ["demo/**"]
+
+    [layers]
+    client = ["client/**"]              # which layer a file belongs to, for the Capabilities view
+    server = ["server/**"]
+
+Globs are relative to the file (the Git root) and use ``pathlib`` rules: ``*`` stays inside one
+folder, ``**`` spans folders. Callers pass paths relative to the folder they scan; ``Config.rel``
+turns those into Git-root paths, so a scan of a subfolder matches the same globs.
+"""
+
+from __future__ import annotations
+
+import tomllib
+from dataclasses import dataclass, field
+from functools import lru_cache
+from pathlib import Path, PurePosixPath
+from typing import Dict, List, Optional, Tuple
+
+FILE_NAME = "srcly.toml"
+
+
+@dataclass(frozen=True)
+class Config:
+    repo: Path
+    prefix: str  # the scanned folder relative to ``repo`` ("" at the Git root)
+    entries: Tuple[str, ...] = ()
+    classes: Tuple[Tuple[str, str], ...] = ()  # (class, glob) in file order
+    layers: Tuple[Tuple[str, Tuple[str, ...]], ...] = ()  # (layer, globs) in file order
+    errors: Tuple[str, ...] = field(default=())
+
+    def rel(self, path: str) -> str:
+        """A scan-relative path as a Git-root-relative one."""
+        p = path.split("::", 1)[0].replace("\\", "/").removeprefix("./")
+        return f"{self.prefix}/{p}" if self.prefix else p
+
+    def class_override(self, path: str) -> Optional[Tuple[str, str]]:
+        """``(class, reason)`` from the first ``[classes]`` glob that matches, or None."""
+        if not self.classes:
+            return None
+        p = PurePosixPath(self.rel(path))
+        for cls, glob in self.classes:
+            if p.full_match(glob):
+                return cls, f'srcly.toml [classes] {cls} = "{glob}"'
+        return None
+
+    def layer(self, path: str) -> Optional[str]:
+        """The first ``[layers]`` entry with a glob that matches, or None."""
+        p = PurePosixPath(self.rel(path))
+        for name, globs in self.layers:
+            if any(p.full_match(g) for g in globs):
+                return name
+        return None
+
+
+def _globs(value: object) -> Tuple[str, ...]:
+    if isinstance(value, str):
+        return (value,)
+    if isinstance(value, list):
+        return tuple(str(g) for g in value if isinstance(g, str) and g)
+    return ()
+
+
+@lru_cache(maxsize=32)
+def _parse(path: Path, stamp: Tuple[int, int]) -> Tuple[dict, Tuple[str, ...]]:
+    del stamp  # part of the cache key only: an edited file is read again
+    try:
+        return tomllib.loads(path.read_text(encoding="utf-8")), ()
+    except OSError:
+        return {}, ()
+    except tomllib.TOMLDecodeError as exc:
+        return {}, (f"{FILE_NAME} is not valid TOML: {exc}",)
+
+
+@lru_cache(maxsize=64)
+def _locate(root: Path) -> Tuple[Path, str]:
+    """``(Git root, root relative to it)``; cached, since ``classify`` asks once per file."""
+    from app.services.analysis import find_repo_root
+
+    root = root.resolve()
+    repo = find_repo_root(root)
+    try:
+        prefix = root.relative_to(repo).as_posix()
+    except ValueError:
+        prefix = ""
+    return repo, "" if prefix == "." else prefix
+
+
+def load(root: Path) -> Config:
+    """The config for a scan of ``root`` (any folder inside a Git repository)."""
+    from app.services.file_classes import CLASSES
+
+    repo, prefix = _locate(root)
+    path = repo / FILE_NAME
+    try:
+        st = path.stat()
+    except OSError:
+        return Config(repo=repo, prefix=prefix)
+    data, errors = _parse(path, (st.st_mtime_ns, st.st_size))
+    errs = list(errors)
+    classes: List[Tuple[str, str]] = []
+    for cls, value in (data.get("classes") or {}).items():
+        if cls not in CLASSES:
+            errs.append(f"{FILE_NAME} [classes] {cls} is not a class; use one of {', '.join(CLASSES)}")
+            continue
+        classes.extend((cls, g) for g in _globs(value))
+    layers: Dict[str, Tuple[str, ...]] = {}
+    for name, value in (data.get("layers") or {}).items():
+        if globs := _globs(value):
+            layers[str(name)] = globs
+    return Config(
+        repo=repo,
+        prefix=prefix,
+        entries=_globs((data.get("reachability") or {}).get("entries")),
+        classes=tuple(classes),
+        layers=tuple(layers.items()),
+        errors=tuple(errs),
+    )

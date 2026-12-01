@@ -1,17 +1,21 @@
 """
-What kind of file a path is, from its repo-relative path alone, with the reason.
+What kind of file a path is, from its repo-relative path, with the reason.
 
 The findings queue ranks ``code``. Every other class stays visible in reports,
 counted with its reason, so a snapshot or a long doc is never silently dropped
 and never mistaken for a refactor target. The rules are path-only on purpose:
 cheap, deterministic and easy to explain; the reason names the rule that fired.
+A project whose layout the rules miss overrides them by glob in ``srcly.toml``
+(``[classes]``, see ``srcly_config``).
 """
 
 from __future__ import annotations
 
 import re
-from pathlib import PurePosixPath
-from typing import Literal
+from pathlib import Path, PurePosixPath
+from typing import Literal, Optional
+
+from app.services import srcly_config
 
 FileClass = Literal["code", "test", "docs", "style", "fixture", "generated", "vendored", "config", "data"]
 CLASSES: tuple[FileClass, ...] = ("code", "test", "docs", "style", "fixture", "generated", "vendored", "config", "data")
@@ -35,8 +39,14 @@ _SCRIPT_SUFFIXES = {".js", ".cjs", ".mjs", ".ts", ".cts", ".mts"}
 _LOCKFILES = {"package-lock.json", "pnpm-lock.yaml", "yarn.lock", "uv.lock", "poetry.lock", "Cargo.lock", "Gemfile.lock"}
 
 
-def classify(path: str) -> tuple[FileClass, str]:
-    """``(class, reason)`` for a repo-relative path (``::symbol`` suffixes are ignored)."""
+def classify(path: str, root: Optional[Path] = None) -> tuple[FileClass, str]:
+    """``(class, reason)`` for a path relative to ``root`` (``::symbol`` suffixes are ignored).
+
+    With ``root``, a ``[classes]`` glob in ``srcly.toml`` wins over the rules below, and the
+    reason names the glob. Without it, only the built-in rules apply.
+    """
+    if root is not None and (hit := srcly_config.load(root).class_override(path)):
+        return hit  # type: ignore[return-value]
     p = PurePosixPath(path.split("::", 1)[0].replace("\\", "/"))
     name, suffix = p.name, p.suffix.lower()
     dirs = [part.lower() for part in p.parts[:-1]]

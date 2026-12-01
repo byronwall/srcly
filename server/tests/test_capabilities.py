@@ -411,6 +411,20 @@ def test_case_only_rename_on_disk_makes_the_old_spelling_stale(repo):
     assert [d["path"] for d in stale] == ["src/Board.tsx"]
 
 
+def test_layer_rules_split_each_total_and_class_globs_reach_the_map(repo):
+    assert check(repo, "base")["layers"] is None
+    _write(repo, {"srcly.toml": '[layers]\nui = ["src/*.tsx"]\ncore = ["src/group.ts"]\n\n[classes]\nconfig = ["src/legacy.ts"]\n'})
+    r = check(repo, "base")
+    assert [x["name"] for x in r["layers"]] == ["ui", "core"]
+    nodes = {n["id"]: n["loc"] for n in r["nodes"]}
+    assert nodes["board"]["layers"] == {"core": 5.5, "ui": 3.0}
+    assert nodes["calendar"]["layers"] == {"core": 5.5}
+    for loc in nodes.values():  # the rolled-up mix adds up to the total
+        assert sum(loc["layers"].values()) + loc["unlayered"] == pytest.approx(loc["total"])
+    # A [classes] glob takes legacy.ts out of the eligible code.
+    assert r["unclaimed"] == [] and r["loc"]["eligible_files"] == 2
+
+
 def test_serialized_shares_add_up(repo):
     _write(repo, {"src/three.ts": "".join(f"export const v{i} = {i};\n" for i in range(10))})
     area = repo / "docs/capabilities/collections.yaml"

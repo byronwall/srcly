@@ -39,10 +39,10 @@ from __future__ import annotations
 import json
 import re
 import time
-import tomllib
 from pathlib import Path
 from typing import Iterable, Optional
 
+from app.services import srcly_config
 from app.services.deps.common import is_test_path, walk_source_files
 from app.services.deps.typescript_deps import TS_EXTENSIONS, TsFileInfo, TsImport, TsModuleResolver, parse_ts_file
 from app.services.findings.model import Finding
@@ -249,17 +249,8 @@ def _package_json_entries(pkg: Path, graph: Graph) -> set[Path]:
 
 
 def config_entries(root: Path) -> list[str]:
-    """Entry globs from ``srcly.toml`` at the Git root, made relative to ``root``."""
-    from app.services.analysis import find_repo_root
-
-    repo = find_repo_root(root)
-    path = repo / "srcly.toml"
-    try:
-        data = tomllib.loads(path.read_text(encoding="utf-8"))
-    except (OSError, tomllib.TOMLDecodeError):
-        return []
-    globs = (data.get("reachability") or {}).get("entries") or []
-    return [str(g) for g in globs if isinstance(g, str)]
+    """Entry globs from ``srcly.toml`` at the Git root (relative to that file)."""
+    return list(srcly_config.load(root).entries)
 
 
 def find_entries(graph: Graph, extra_globs: Iterable[str] = ()) -> tuple[set[Path], set[Path]]:

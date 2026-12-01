@@ -183,7 +183,7 @@ class _Map:
         """Whether a test file proves ``cid``: one of its own, or an ancestor's ``scope: subtree`` one.
         A README or a missing path proves nothing, as in the check's ``missing-test``."""
         refs = [*self.cmap.nodes[cid].role("tests"), *(r for a in self.cmap.ancestors(cid) for r in self.cmap.nodes[a].role("tests") if r.scope)]
-        return any(r.path in self.files and file_classes.classify(r.path)[0] in TEST_CLASSES for r in refs)
+        return any(r.path in self.files and file_classes.classify(r.path, self.root)[0] in TEST_CLASSES for r in refs)
 
     def node(self, cid: str) -> Capability:
         if cid not in self.cmap.nodes:
@@ -227,9 +227,9 @@ def claim(root: Path, cid: str, folder: str, tests: Optional[str] = None) -> str
     if tests is not None:
         if n.state == "untested":
             raise SystemExit(f"{cid} has state: untested; remove the state and its reason before linking tests")
-        test_files = [p for p in m.under(m.folder(tests)) if file_classes.classify(p)[0] in TEST_CLASSES and p not in m.tested]
+        test_files = [p for p in m.under(m.folder(tests)) if file_classes.classify(p, m.root)[0] in TEST_CLASSES and p not in m.tested]
     edits = [(cid, role, paths) for role, paths in (("implementation", code), ("tests", test_files)) if paths]
-    proves = any(file_classes.classify(p)[0] in TEST_CLASSES for p in test_files)
+    proves = any(file_classes.classify(p, m.root)[0] in TEST_CLASSES for p in test_files)
     if code and n.state == "built" and not n.code_paths() and not m.proven(cid) and not proves:
         raise SystemExit(f"{cid} has no test, so claiming code would fail missing-test; pass --tests <folder>, or link a test first")
     if edits:

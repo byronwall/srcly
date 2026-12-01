@@ -431,7 +431,7 @@ def rank_nodes(
     nodes = cohort_nodes(root, cohort)
     if classes is not None and root_path is not None:
         keep = set(classes)
-        peers = [n for n in nodes if classify(_display_path(n.path, root_path))[0] in keep]
+        peers = [n for n in nodes if classify(_display_path(n.path, root_path), root_path)[0] in keep]
     else:
         peers = nodes
     maxima = _metric_maxima(peers, weights.keys())
@@ -470,7 +470,7 @@ def rank_nodes(
         path_priority = _path_priority(display_path, focus_prefixes=focus_prefixes, deprioritize_prefixes=deprioritize_prefixes)
         adjusted_score = max(0.0, min(1.0, score * path_priority["multiplier"]))
         witness = node.metrics.complexity_witness
-        file_class, class_reason = classify(display_path)
+        file_class, class_reason = classify(display_path, root_path)
         ranked.append(
             {
                 "path": display_path,
