@@ -306,7 +306,7 @@ def load(texts: Dict[str, str]) -> CapabilityMap:
 
 def _check_order(cmap: CapabilityMap) -> None:
     """Warn when some siblings have ``order:`` and some do not, or two share a value: the view then sorts by size."""
-    sets = [("the root capabilities", cmap.roots())] + [(f"the children of {cid}", n.children) for cid, n in cmap.nodes.items()]
+    sets = [("root capabilities", cmap.roots())] + [(f"children of {cid}", n.children) for cid, n in cmap.nodes.items()]
     for where, ids in sets:
         given = [i for i in ids if cmap.nodes[i].order is not None]
         if not given:
@@ -314,14 +314,14 @@ def _check_order(cmap: CapabilityMap) -> None:
         first = cmap.nodes[given[0]]
         if len(given) < len(ids):
             missing = [i for i in ids if cmap.nodes[i].order is None]
-            msg = f"{len(given)} of {len(ids)} of {where} have order:, so the view sorts them by size; missing: {', '.join(missing)}"
+            msg = f"{len(given)} of the {len(ids)} {where} have order:, so the view sorts them by size; missing: {', '.join(missing)}"
             cmap.diagnostics.append(Diagnostic("partial-order", "warning", msg, file=first.file, node=given[0], suggestion="give every sibling an order:, or remove it from all"))
             continue
         seen: Dict[int, str] = {}
         for i in given:
             o = cmap.nodes[i].order
             if o in seen:
-                msg = f"{seen[o]} and {i} both have order: {o}, so the view sorts {where} by size"
+                msg = f"{seen[o]} and {i} both have order: {o}, so the view sorts the {where} by size"
                 cmap.diagnostics.append(Diagnostic("partial-order", "warning", msg, file=cmap.nodes[i].file, node=i, suggestion="give each sibling its own order: value"))
             seen.setdefault(o, i)
 
