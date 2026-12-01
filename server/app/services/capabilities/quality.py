@@ -54,7 +54,7 @@ def _graph(root: Path) -> Tuple[Dict[str, Set[str]], Dict[str, Set[str]]]:
     from app.services.capabilities import links
 
     try:
-        return links.imports(root), links.through_barrels(root)
+        return links.edges(root)
     except Exception:  # the graph is a hint here; a parser failure must not fail the check
         return {}, {}
 

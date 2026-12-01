@@ -82,17 +82,27 @@ def _parse(path: Path, stamp: Tuple[int, int]) -> Tuple[dict, Tuple[str, ...]]:
         return {}, (f"{FILE_NAME} is not valid TOML: {exc}",)
 
 
+_found: Dict[Path, Tuple[Path, str]] = {}
+
+
 def _locate(root: Path) -> Tuple[Path, str]:
-    """``(Git root, root relative to it)``; not cached, so a repository created after a scan is found."""
+    """``(Git root, root relative to it)``. ``classify`` calls this once per file, so a root that is
+    itself a Git root is remembered while its ``.git`` is there: no repository created later can sit
+    between it and itself. Any other root is looked up each time."""
     from app.services.analysis import find_repo_root
 
-    root = root.resolve()
-    repo = find_repo_root(root)
+    real = root.resolve()  # the key: a symlinked root can be pointed at another worktree
+    if (hit := _found.get(real)) and (hit[0] / ".git").exists():
+        return hit
+    repo = find_repo_root(real)
     try:
-        prefix = root.relative_to(repo).as_posix()
+        prefix = real.relative_to(repo).as_posix()
     except ValueError:
         prefix = ""
-    return repo, "" if prefix == "." else prefix
+    out = repo, "" if prefix == "." else prefix
+    if out[1] == "" and real == repo and (repo / ".git").exists():
+        _found[real] = out
+    return out
 
 
 def fingerprint(root: Path) -> Optional[Tuple[int, int]]:

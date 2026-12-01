@@ -112,25 +112,40 @@ def _listed(repo: Path, prefix: str = "") -> Set[str]:
     return files
 
 
+def _is_file(entry: os.DirEntry) -> bool:
+    """Like ``Path.is_file``: an entry the OS cannot stat (a symlink loop) is not a file, and hides nothing else."""
+    try:
+        return entry.is_file()
+    except OSError:
+        return False
+
+
 def _head_tree(root: Path) -> Tree:
-    listing: Dict[Path, Set[str]] = {}
+    # The index can keep an old spelling after a case-only rename; on a case-insensitive disk it
+    # would still open. Accept a path only when each part matches its directory entry, and it is a file.
+    entries: Dict[str, Dict[str, bool]] = {}  # folder ("" is the root) → {name: is a file}
+    spelled_dirs: Dict[str, bool] = {"": True}
+
+    def listing(rel_dir: str) -> Dict[str, bool]:
+        if rel_dir not in entries:
+            try:
+                with os.scandir(root / rel_dir if rel_dir else root) as it:
+                    entries[rel_dir] = {e.name: _is_file(e) for e in it}
+            except OSError:
+                entries[rel_dir] = {}
+        return entries[rel_dir]
+
+    def dir_spelled(rel_dir: str) -> bool:
+        if rel_dir not in spelled_dirs:
+            parent, _, name = rel_dir.rpartition("/")
+            spelled_dirs[rel_dir] = dir_spelled(parent) and name in listing(parent)
+        return spelled_dirs[rel_dir]
 
     def spelled(rel: str) -> bool:
-        # The index can keep an old spelling after a case-only rename; on a case-insensitive disk
-        # it would still open. Accept a path only when each part matches its directory entry.
-        d = root
-        for part in rel.split("/"):
-            if d not in listing:
-                try:
-                    listing[d] = set(os.listdir(d))
-                except OSError:
-                    listing[d] = set()
-            if part not in listing[d]:
-                return False
-            d = d / part
-        return True
+        parent, _, name = rel.rpartition("/")
+        return dir_spelled(parent) and listing(parent).get(name, False)
 
-    files = {p for p in _listed(root) if (root / p).is_file() and spelled(p)}
+    files = {p for p in _listed(root) if spelled(p)}
 
     def read(rel: str) -> Optional[str]:
         try:
@@ -389,10 +404,13 @@ def check(
     verbose: bool = False,
     sizes: Optional[Sizes] = None,
     exact_base: bool = False,
+    graph_rules: bool = True,
 ) -> Dict[str, Any]:
     """
     The full check of ``root`` against ``base`` as one JSON-ready result. The base rules read the
     merge base of HEAD with ``base``; ``exact_base`` reads ``base`` itself, for a caller that diffs it.
+    ``graph_rules=False`` skips the warnings that read the import graph (``unbacked-use`` and map
+    quality), which take seconds on a big repo with no cache: ``report.md`` shows neither.
     """
     root = root.resolve()
     top = Path(_git(root, "rev-parse", "--show-toplevel").strip()).resolve()
@@ -630,13 +648,16 @@ def check(
                         )
                     )
 
-    diags.extend(_unbacked_uses(root, cmap, nodes_json))
+    if graph_rules:
+        diags.extend(_unbacked_uses(root, cmap, nodes_json))
     guides_json = _check_guides(root, guides, cmap, head, head_idx, renames, desc, outside, diags)
     config = srcly_config.load(root)
     layer_of = {p: config.layer(p) for p in sizes} if config.layers else None
     loc, by_measure = _size(cmap, nodes_json, claimants, measures, layer_of)
-    quality_diags, next_fixes = quality.assess(root, cmap, nodes_json, claimants, sizes)
-    diags.extend(quality_diags)
+    next_fixes: List[Dict[str, Any]] = []
+    if graph_rules:
+        quality_diags, next_fixes = quality.assess(root, cmap, nodes_json, claimants, sizes)
+        diags.extend(quality_diags)
     unclaimed = _unclaimed(measures, claimants, added)
     shared = sorted(
         ({"path": p, "loc": sizes[p], "owners": owners} for p, owners in claimants.items() if p in sizes and len(owners) > 1),
