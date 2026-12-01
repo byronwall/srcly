@@ -89,6 +89,8 @@ test("a repo with a map opens on its capabilities; one without keeps the treemap
   await expect(page.locator('[data-capability="note-export"]')).toHaveAttribute("data-test-level", "none");
   await expect(page.locator('[data-cap-area="__unclaimed"]')).toBeVisible();
   await expect(page.locator("[data-cap-errors]")).toContainText("note-export");
+  // No [layers] rules in srcly.toml: no Layer lens.
+  await expect(page.locator('[data-cap-lens-option="layer"]')).toHaveCount(0);
 
   await page.locator('[data-capability="note-export"]').click();
   const detail = page.locator('[data-cap-detail="note-export"]');
@@ -471,6 +473,8 @@ function makeLensRepo(): string {
     "scripts/seed.ts": lines(40, "s"),
     "e2e/app.spec.ts": `test("app loads", async () => {});\n`,
     "docs/capabilities/app.yaml": APP,
+    // Two layers, and a [classes] name that is not a class: a config error the view shows.
+    "srcly.toml": `[layers]\nclient = ["client/**"]\nserver = ["server/**"]\n\n[classes]\nthirdparty = ["scripts/old/**"]\n`,
   };
   for (const [rel, text] of Object.entries(files)) write(rel, text);
   const git = (...args: string[]) => execFileSync("git", ["-C", dir, ...args], { stdio: "ignore" });
@@ -511,5 +515,15 @@ test("lens round 2: untested and inherited tests read apart from No test, and Ma
   await expect(page.locator("[data-cap-ranked]")).toContainText("long-promise");
   await page.locator('[data-capability="app-api"]').click();
   await expect(page.locator('[data-cap-detail="app-api"] [data-cap-lead]')).toContainText("long-promise");
+
+  // Layer (#538): each capability takes its largest layer's color, and App spans both layers.
+  await page.keyboard.press("Escape");
+  await expect(page.locator("[data-cap-config-errors]")).toContainText("thirdparty is not a class");
+  await page.locator('[data-cap-lens-option="layer"]').click();
+  await expect(page.locator('[data-cap-lens-option="layer"] [data-cap-lens-count]')).toHaveText("1 mixed");
+  await expect(page.locator('[data-capability="app-ui"]')).toHaveAttribute("data-lens-level", "client");
+  await expect(page.locator('[data-capability="app-api"]')).toHaveAttribute("data-lens-level", "server");
+  await expect(page.locator('[data-capability="seed-script"]')).not.toHaveAttribute("data-lens-level", /./);
+  await expect(page.locator("[data-cap-ranked]")).toContainText("App");
   expect(errors).toEqual([]);
 });

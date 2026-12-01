@@ -9,6 +9,10 @@ import {
   BLAST_HUE,
   QUALITY_HUE,
   QUALITY_LEVELS,
+  layerLevels,
+  layerHue,
+  layerMix,
+  layerScores,
   QUALITY_RULES,
   qualityScores,
   RISK,
@@ -429,9 +433,13 @@ export default function CapabilitiesView(props: {
     return m?.status === "checked" && m.root && props.scan ? riskScores(m, scanRisk(props.scan, m.root)) : null;
   });
   const quality = createMemo(() => (props.map?.status === "checked" ? qualityScores(props.map) : null));
+  const layers = createMemo(() => (props.map?.status === "checked" && props.map.layers ? layerScores(props.map) : null));
+  /** The lenses this map can answer: Layer only with `[layers]` rules in srcly.toml. */
+  const lenses = () => LENSES.filter((l) => l.id !== "layer" || layers());
   /** The active scored lens with its hue and levels; null under Weak tests and Changes. */
   const scored = createMemo((): (Scored & { hue: string; levels: LevelDef[] }) | null => {
     if (lens() === "quality" && quality()) return { ...quality()!, hue: QUALITY_HUE, levels: QUALITY_LEVELS };
+    if (lens() === "layer" && layers()) return { ...layers()!, hue: layerHue(props.map!, props.map!.layers![0]?.name ?? ""), levels: layerLevels(props.map!) };
     if (lens() === "blast" && blast()) return { ...blast()!, hue: BLAST_HUE, levels: BLAST_LEVELS };
     if (lens() === "together" && partners() && partners()!.history >= MIN_HISTORY) return { ...partners()!, hue: TOGETHER_HUE, levels: TOGETHER_LEVELS };
     if (lens() === "risk" && risk()) return { ...risk()!, hue: RISK_HUE, levels: RISK_LEVELS };
@@ -449,6 +457,7 @@ export default function CapabilitiesView(props: {
       const r = changedNow();
       return changedFiles() ? null : r?.status === "unavailable" ? r.reason : "Reading Git…";
     }
+    if (lens() === "layer" && !layers()) return props.map ? "Layer: n/a, srcly.toml has no [layers] rules" : "Reading the map…";
     if (lens() === "risk" && !risk()) return "Reading the scan…";
     if (lens() === "risk" && !risk()!.detail.size) return "Risk: n/a, the scan has none of the map's code files";
     if (lens() === "together") {
@@ -471,6 +480,7 @@ export default function CapabilitiesView(props: {
     // Zero only when something was measured: a scan with none of the map's files has no count.
     if (id === "risk") return !risk() ? "reading" : risk()!.detail.size ? risk()!.scores.size : "n/a";
     if (id === "quality") return quality()?.scores.size ?? "reading";
+    if (id === "layer") return layers()?.mixed.size ?? "n/a";
     if (id === "together") {
       const t = together();
       // It counts partners of the selection: nothing to count before one is picked.
@@ -510,7 +520,9 @@ export default function CapabilitiesView(props: {
   const markedUnder = (id: string): number => {
     const n = byId().get(id);
     if (!n) return 0;
-    return (markOf(n) ? 1 : 0) + n.children.reduce((s, c) => s + markedUnder(c), 0);
+    // Layer colors every capability; its count is the mixed ones, as the switch says.
+    const hit = lens() === "layer" ? !!layers()?.mixed.has(id) : !!markOf(n);
+    return (hit ? 1 : 0) + n.children.reduce((s, c) => s + markedUnder(c), 0);
   };
   /** The Changes lens's line for a capability: its share and the base, or null under another lens. */
   const lensChange = (id: string): { change: Change | null; since: string } | null => {
@@ -535,6 +547,18 @@ export default function CapabilitiesView(props: {
       .filter((r) => r.n)
       .sort((a, b) => b.v.value - a.v.value || b.n.loc.direct - a.n.loc.direct);
     const na = Object.keys(sc.na).length;
+    if (lens() === "layer") {
+      // Mixed capabilities first: the ones whose code spans layers, by how evenly it spans them.
+      const mixed = rows.filter((r) => layers()!.mixed.has(r.n.id)).sort((a, b) => a.v.value - b.v.value || b.n.loc.total - a.n.loc.total);
+      return {
+        title: "Most mixed",
+        summary: mixed.length
+          ? `${mixed.length} ${mixed.length === 1 ? "capability has" : "capabilities have"} code in more than one layer, the most even split first.`
+          : "Every capability's code sits in one layer.",
+        hue: sc.hue,
+        rows: mixed.slice(0, 10).map((r) => ({ n: r.n, value: r.v.flag, strength: r.v.strength })),
+      };
+    }
     if (lens() === "quality") {
       // The check's own Next fixes, in its order: the worst of each rule in turn.
       const fixes = (props.map?.next_fixes ?? []).filter((d) => d.node && byId().has(d.node));
@@ -588,6 +612,20 @@ export default function CapabilitiesView(props: {
   });
   /** The card and inspector lead for a scored lens: why this capability has its color, or that it has none. */
   const leadOf = (id: string): Lead | null => {
+    if (lens() === "layer" && layers()) {
+      const n = byId().get(id);
+      if (!n) return null;
+      const parts = layerMix(props.map!, n);
+      if (!parts.length) return { hue: "--plc-on-subtle", text: "No code", rows: [] };
+      const v = layers()!.scores.get(id);
+      return {
+        hue: v?.hue ?? "--plc-on-subtle",
+        strong: v ? v.level : undefined,
+        text: v ? `is its largest layer (${pct(v.value)} of its code)` : "Most of its code matches no layer rule",
+        rows: parts.map((p) => ({ label: p.name ?? "no layer", value: `${fmt(p.loc)} LOC · ${pct(p.loc / n.loc.total)}` })),
+        note: "Rolled up over its children. A file goes to the first layer whose glob matches.",
+      };
+    }
     if (lens() === "quality") {
       const n = byId().get(id);
       if (!n) return null;
@@ -770,7 +808,7 @@ export default function CapabilitiesView(props: {
           </For>
         </select>
         <div ref={lensBar} class="cap-seg" role="radiogroup" aria-label="Color by" data-cap-lens={lens()}>
-          <For each={LENSES}>
+          <For each={lenses()}>
             {(l) => {
               /** The count, or why there is none: still reading, or the lens has no data (never a 0 that means "unknown"). */
               const count = () => lensCount(l.id);
@@ -979,7 +1017,7 @@ export default function CapabilitiesView(props: {
                     const sc = scored();
                     if (sc) {
                       const v = sc.scores.get(t.id);
-                      return v ? hueFill(sc.hue, v.strength) : LEVEL_STYLE.solid;
+                      return v ? hueFill(v.hue ?? sc.hue, v.strength) : LEVEL_STYLE.solid;
                     }
                     return c === null ? LEVEL_STYLE.solid : changeFill(c);
                   };
@@ -1074,6 +1112,13 @@ export default function CapabilitiesView(props: {
                             </Show>
                           </span>
                         </Show>
+                        <Show when={lens() === "layer" && !file && !folder && n() && layerMix(props.map!, n()!)}>
+                          {(parts) => (
+                            <span class="cap-layer-bar" aria-hidden="true" data-cap-layer-bar>
+                              <For each={parts()}>{(p) => <span style={{ flex: `${p.loc} 0 0`, background: p.name ? `var(${layerHue(props.map!, p.name)})` : "var(--plc-divider)" }} />}</For>
+                            </span>
+                          )}
+                        </Show>
                         <Show when={!file && t.h >= 54 && t.w > 90 && (linkMarks()?.into.get(t.id) || linkMarks()?.out.get(t.id))}>
                           <span class="cap-link-flag" data-cap-link-flag>
                             <Show when={linkMarks()!.into.get(t.id)}>
@@ -1142,6 +1187,14 @@ export default function CapabilitiesView(props: {
           close={narrow() || selected() ? { label: selected() ? "Clear the selection" : "Close the panel", onClick: () => (selected() ? select(null) : setRailShown(false)) } : undefined}
           data-cap-rail=""
         >
+          <Show when={props.map?.config_errors?.length}>
+            <details class="cap-errors" open data-cap-config-errors>
+              <summary>
+                srcly.toml: {props.map!.config_errors!.length} {props.map!.config_errors!.length === 1 ? "problem" : "problems"}
+              </summary>
+              <For each={props.map!.config_errors}>{(e) => <p>{e}</p>}</For>
+            </details>
+          </Show>
           <Show when={errors().length}>
             <details class="cap-errors" data-cap-errors>
               <summary>
@@ -2367,6 +2420,7 @@ const CSS = `
 .cap-link-out { box-shadow: inset 0 0 0 1.5px var(--plc-on-muted); }
 .cap-link-in.cap-link-out { box-shadow: inset 0 0 0 2px var(--plc-chart-2), inset 0 0 0 3.5px var(--plc-on-muted); }
 .cap-link-fade { opacity: 0.38; }
+.cap-layer-bar { position: absolute; left: 3px; right: 3px; bottom: 3px; height: 4px; display: flex; gap: 1px; border-radius: 2px; overflow: hidden; pointer-events: none; }
 .cap-link-flag { display: block; font-size: 11px; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .cap-link-chip { position: absolute; z-index: 5; display: flex; align-items: center; gap: 6px; height: 28px; padding: 0 3px 0 9px; font-size: 12px; white-space: nowrap; border-radius: 6px; background: var(--plc-surface); box-shadow: var(--plc-menu-shadow); }
 .cap-link-open { height: 22px; padding: 0 8px; border-radius: 4px; background: var(--plc-accent); color: var(--plc-on-accent, white); font-weight: 500; transition: background-color 120ms ease; }
