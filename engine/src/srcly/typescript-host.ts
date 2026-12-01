@@ -191,6 +191,18 @@ export function createTypescriptHost(tier1: TsTier1): LanguageHost {
     if (ts.isArrayLiteralExpression(value)) return value.elements.every((element) => !ts.isSpreadElement(element) && literalTree(element));
     return isPrimitive(checker.getTypeAtLocation(value));
   };
+  /** An updater written in place whose every return is a literal tree: none of them can be a branch the store already holds (`() => s.a`). */
+  const freshReturns = (fn: TypeScript.ArrowFunction | TypeScript.FunctionExpression) => {
+    if (!ts.isBlock(fn.body)) return literalTree(fn.body);
+    let fresh = true;
+    const visit = (node: TypeScript.Node) => {
+      if (ts.isFunctionLike(node) || ts.isClassLike(node)) return;
+      if (ts.isReturnStatement(node) && node.expression && !literalTree(node.expression)) fresh = false;
+      ts.forEachChild(node, visit);
+    };
+    ts.forEachChild(fn.body, visit);
+    return fresh;
+  };
   const effects = new WeakMap<TypeScript.VariableDeclaration, StateEffect[] | null>();
   /**
    * The write-effect model of one state pair: every use of its setter and of
@@ -214,7 +226,7 @@ export function createTypescriptHost(tier1: TsTier1): LanguageHost {
       out = [];
       const sourceFile = declaration.getSourceFile();
       const at = (node: TypeScript.Node) => spanOf(sourceFile, node);
-      const add = (effect: StateEffect["effect"], node: TypeScript.Node, resolved: boolean, value: TypeScript.Node | null = null, prefix: string[] = []) => out!.push({ effect, span: at(node), value: value ? at(inner(value)) : null, argument: value ? at(value) : null, resolved, prefix, merges: paths });
+      const add = (effect: StateEffect["effect"], node: TypeScript.Node, resolved: boolean, value: TypeScript.Node | null = null, prefix: string[] = []) => out!.push({ effect, span: at(node), value: value ? at(inner(value)) : null, argument: value ? at(value) : null, resolved, prefix, merges: paths, shared: false });
       const exported = (ts.getCombinedModifierFlags(declaration) & ts.ModifierFlags.Export) !== 0;
       const [first, second, ...rest] = pattern.elements;
       // A rest element, or a handle under a nested pattern, is a handle the model does not follow.
@@ -239,9 +251,10 @@ export function createTypescriptHost(tier1: TsTier1): LanguageHost {
             continue;
           }
           const value = args[args.length - 1];
-          const fn = ts.isArrowFunction(inner(value)) || ts.isFunctionExpression(inner(value));
-          // A store value that may be an object another branch also holds (`set("copy", store.doc)`) can join two branches.
-          if (paths && !fn && !literalTree(value)) aliasFree = false;
+          const written = inner(value);
+          const fn = ts.isArrowFunction(written) || ts.isFunctionExpression(written);
+          // A store value, or an updater's return, that may be an object another branch also holds (`set("copy", store.doc)`) can join two branches.
+          if (paths && !(fn ? freshReturns(written as TypeScript.ArrowFunction | TypeScript.FunctionExpression) : literalTree(value))) aliasFree = false;
           // A function made elsewhere (`setDoc(rename("NEW"))`), or a value that may be one: what it returns is stored, and the
           // slice may not hold that return. A library updater the models name (`produce(…)`) is the collector's to place.
           if (!fn && mayBeCallable(value) && !modelledCall(inner(value))) {
@@ -304,11 +317,12 @@ export function createTypescriptHost(tier1: TsTier1): LanguageHost {
       };
       if (getter && paths) unwrapped(getter, new Set());
     }
-    // Where two paths may reach one object (a getter in the initial value, an object stored at two keys), a write the collector packs
-    // under its literal keys may change what another path reads: the slice cannot place it, and its prefix rules nothing out.
+    // Where two paths may reach one object (a getter in the initial value, an object stored at two keys), a prefix rules nothing out.
+    // A write the collector packs under two or more literal keys passes through an object first, and that object may be one another path
+    // reads: the write still lands at its own path, and may change any other read too. One key writes the store's own field.
     if (out && !aliasFree) {
       for (const effect of out) {
-        if (effect.resolved && effect.prefix.length) Object.assign(effect, { effect: "path", resolved: false });
+        if (effect.resolved && effect.prefix.length > 1) effect.shared = true;
         effect.prefix = [];
       }
     }

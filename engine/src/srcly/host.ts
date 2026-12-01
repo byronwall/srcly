@@ -40,6 +40,11 @@ export type StateEffect = {
   prefix: string[];
   /** Whether the setter may merge an object it stores into the old one (Solid's store setter), so the object is not the value stored. */
   merges: boolean;
+  /**
+   * A write the slice holds at its literal path that may also change what another path reads: the store may hold one
+   * object under two paths (a getter, a branch stored again), and the write passes through an object before it lands.
+   */
+  shared: boolean;
 };
 
 export type BindingState = "signal" | "store" | "resource" | "memo" | "context";

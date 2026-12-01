@@ -247,3 +247,19 @@ export function SharedBranch() {
   set("b", "k", "NEW");
   return <b>{s.a.k}</b>; // @trace we-shared backward s.a.k
 }
+
+// An updater that returns a branch the store holds joins two paths: a later write through one changes the other's read.
+export function SharedUpdater() {
+  const [s, set] = createStore({ docs: { a: { k: "OLD" }, 0: null as { k: string } | null } }); // @produces we-shared-updater initialization proven @caveat we-shared-updater write
+  set("docs", 0, () => s.docs.a);
+  set("docs", 0, "k", "NEW");
+  return <b>{s.docs.a.k}</b>; // @trace we-shared-updater backward s.docs.a.k
+}
+
+// A value that may be shared changes nothing about a write to the store's own field: that write is still a producer.
+export function SharedValueOwnField() {
+  const [s, set] = createStore({ loading: true, doc: { title: "OLD" } }); // @produces we-own-field initialization proven @no-caveat we-own-field
+  set("doc", JSON.parse("{}") as { title: string });
+  set("loading", false); // @produces we-own-field write partial
+  return <b>{String(s.loading)}</b>; // @trace we-own-field backward s.loading
+}
