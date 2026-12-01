@@ -1202,6 +1202,10 @@ function Declarations(props: { root: string; file: string; node: CapNode; byId: 
       onCleanup(() => (live = false));
     }),
   );
+  const count = () => {
+    const r = decls();
+    return r?.ok ? r.d.declarations.length : undefined;
+  };
   const [picked, setPicked] = createSignal<string[]>([]);
   const [target, setTarget] = createSignal(props.node.id);
   const [note, setNote] = createSignal<{ ok: boolean; text: string } | null>(null);
@@ -1233,7 +1237,7 @@ function Declarations(props: { root: string; file: string; node: CapNode; byId: 
     }
   };
   return (
-    <RailSection title={`Declarations in ${props.file.slice(props.file.lastIndexOf("/") + 1)}`} count={decls()?.ok ? decls()!.d.declarations.length : undefined} data-cap-decls={props.file}>
+    <RailSection title={`Declarations in ${props.file.slice(props.file.lastIndexOf("/") + 1)}`} count={count()} data-cap-decls={props.file}>
       <Show when={decls()} fallback={<p class="text-[12px] text-[var(--plc-on-subtle)]">Reading the file…</p>}>
         {(r) => (
           <Show when={r().ok ? (r() as { d: FileDecls }).d : null} fallback={<p class="text-[12px] text-[var(--plc-on-subtle)]">{(r() as { reason: string }).reason}</p>}>
