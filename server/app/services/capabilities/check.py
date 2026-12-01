@@ -149,8 +149,13 @@ def eligible_loc(root: Path, verbose: bool = False) -> Dict[str, int]:
     from app.services.reporting import load_or_scan
 
     data, *_ = load_or_scan(root, cache.fingerprint(root), verbose=verbose)
+    return code_loc(data, root)
+
+
+def code_loc(tree: Dict[str, Any], root: Path) -> Dict[str, int]:
+    """``eligible_loc`` from a scan tree already in hand; its paths are absolute under ``root`` or relative to it."""
     out: Dict[str, int] = {}
-    stack = [data]
+    stack = [tree]
     while stack:
         node = stack.pop()
         if node.get("type") == "file":

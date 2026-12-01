@@ -7,6 +7,7 @@ from collections import OrderedDict, defaultdict
 from pathlib import Path
 from typing import Optional
 
+from app.services.capabilities import facts
 from app.services.changelens import chunks as engine
 from app.services.changelens import inventory, textdiff
 from app.services.changelens.blobs import BlobRef, Scope
@@ -23,7 +24,7 @@ from app.services.changelens.models import (
     LensSummary,
 )
 from app.services.changelens.window import LensError, Params, Window, iso, local_timezone, resolve
-from app.services.compare.git_refs import GitError, run_git
+from app.services.compare.git_refs import GitError, ResolvedRef, list_changes, run_git
 
 MAX_DIFF_LINES = 2000
 CACHE_SIZE = 8
@@ -158,6 +159,31 @@ def build_payload(path: Path, params: Params) -> dict:
 def path_diff(path: Path, params: Params, row_id: str, commit: Optional[str] = None) -> dict:
     built, _ = build_lens(path, params)
     return inventory.path_diff(built, row_id, commit).wire()
+
+
+def capabilities_touched(path: Path, params: Params, payload: dict) -> Optional[dict]:
+    """
+    ``srcly changes``'s "Capabilities touched" block, or None with no map. Shares count the net
+    lines from the window's base to its head (not the churn a ``touched`` window sums), the same
+    diff ``srcly compare`` reads, over the files this window edited.
+    """
+    built, _ = build_lens(path, params)
+    window = built.window
+    sel = payload["selection"]
+    # ``base_tree`` leaves out upstream merges, so their lines are not this window's.
+    base = ResolvedRef(sel["base"]["ref"], window.base_tree, sel["base"]["label"])
+    tip = ResolvedRef(window.tip.ref, None if built.has_worktree else window.tip.sha, window.tip.label)
+    edited = {p for f in payload["files"] for p in (f["path"], f.get("oldPath")) if p}
+    return facts.touched(
+        window.repo,
+        window.base.sha,
+        tip.sha,
+        [
+            (c.path, c.old_path, c.additions, c.deletions)
+            for c in list_changes(window.repo, base, tip)
+            if c.path in edited or c.old_path in edited
+        ],
+    )
 
 
 # -- hunk diff -----------------------------------------------------------------
@@ -361,6 +387,9 @@ def render_markdown(payload: dict) -> str:
         f"{summary['chunks']} chunks · {summary['churnLines']} lines churned · {summary['netLines']} net · {summary['reverted']} reverted"
     )
     out.extend(f"- Note: {note}" for note in sel["notes"])
+
+    if payload.get("capabilities"):
+        out.extend(["", facts.render_touched(payload["capabilities"]).rstrip("\n")])
 
     out.extend(["", "## Review first", ""])
     any_bucket = False

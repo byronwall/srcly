@@ -402,6 +402,11 @@ def _run_headless(argv: list[str]) -> None:
         default=None,
         help="Folder, file, or file::symbol, relative to the analyzed path (default: the folder you are in).",
     )
+    explain_parser.add_argument(
+        "--capability",
+        default=None,
+        help="A capability ID from docs/capabilities/*.yaml: its promise, files, tests and top refactor targets.",
+    )
     explain_parser.add_argument("--limit", type=_positive_int, default=10, help="Rows per table.")
     explain_parser.add_argument(
         "--profile",
@@ -720,6 +725,11 @@ def _dispatch(args) -> None:
 
     if args.command == "explain":
         target_path = _resolve_target_path(args.path).resolve()
+        if args.capability:
+            if args.at:
+                raise SystemExit("srcly explain: --capability and --at name two scopes; pass one.")
+            _explain_capability(args, target_path)
+            return
         at = _resolve_scope(target_path, args.at or _cwd_scope(target_path, args.path))
         tree = reporting.scan_tree(
             target_path, activity_window=args.activity_window, verbose=args.verbose, refresh=args.refresh
@@ -740,6 +750,28 @@ def _dispatch(args) -> None:
             command = "srcly explain" + (f" {shlex.quote(args.path)}" if args.path else "")
             print(scopes.render_markdown(payload, command=command), end="")
         return
+
+
+def _explain_capability(args, target_path: Path) -> None:
+    from app.services.capabilities import facts
+
+    tree = reporting.scan_tree(
+        target_path, activity_window=args.activity_window, verbose=args.verbose, refresh=args.refresh
+    )
+    ranked = reporting.rank_nodes(
+        tree, profile=args.profile, cohort="file", root_path=target_path, classes=("code", *args.include_class)
+    )
+    try:
+        payload = facts.explain(target_path, args.capability, ranked, scopes.brief)
+    except LookupError as exc:
+        raise SystemExit(str(exc)) from None
+    payload["analysis"] = scopes.provenance(tree, target_path)
+    if args.format == "json":
+        print(reporting._json_dumps(payload))
+    else:
+        command = "srcly explain" + (f" {shlex.quote(args.path)}" if args.path else "")
+        payload["analysis_line"] = scopes.provenance_line(payload["analysis"])
+        print(facts.render_explain(payload, command=command), end="")
 
 
 def _add_trace_parsers(subparsers) -> None:
@@ -776,6 +808,7 @@ def _run_compare(args) -> None:
             include_sides=args.include_sides,
             force=args.refresh,
             dataflow=args.dataflow,
+            capabilities=True,
             on_phase=lambda phase: print(f"srcly compare: {phase}", file=sys.stderr, flush=True),
         )
     except GitError as exc:
@@ -823,6 +856,9 @@ def _run_changes(args) -> None:
         payload = service.build_payload(_resolve_target_path(args.path), params)
     except LensError as exc:
         raise SystemExit(str(exc)) from exc
+    block = service.capabilities_touched(_resolve_target_path(args.path), params, payload)
+    if block is not None:
+        payload["capabilities"] = block
     print(reporting._json_dumps(payload) if args.json else service.render_markdown(payload), end="" if args.json else "\n")
 
 

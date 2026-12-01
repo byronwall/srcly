@@ -1,10 +1,12 @@
 """`srcly capabilities check` on a small Git repo: each lint rule, and the LOC invariant."""
 
+import json
 import subprocess
 from pathlib import Path
 
 import pytest
 
+from app.run import main
 from app.services.capabilities import model
 from app.services.capabilities.check import check
 
@@ -352,3 +354,87 @@ def test_the_map_endpoint_reuses_a_result_until_the_tree_changes(repo):
     assert second is not first and second["loc"]["eligible"] == first["loc"]["eligible"] + 1
     (repo / "src/new.ts").write_text("export const n = 1;\n")
     assert get_capabilities(str(repo))["loc"]["unclaimed"] == second["loc"]["unclaimed"] + 1
+
+
+def _cli(capsys, *argv: str) -> str:
+    capsys.readouterr()
+    main(list(argv))
+    return capsys.readouterr().out
+
+
+def _nodes(root: Path, base=None) -> dict:
+    return {n["id"]: n for n in check(root, base)["nodes"]}
+
+
+def test_report_has_a_capabilities_section_only_with_a_map(repo, tmp_path, capsys):
+    _cli(capsys, "report", str(repo), "--out", str(tmp_path / "out"))
+    report = (tmp_path / "out" / "report.md").read_text()
+    result = check(repo, None)
+    section = report.split("## Capabilities\n")[1].split("## Folders")[0]
+    assert f"{result['loc']['claimed_pct']}% of the eligible code" in section
+    sized = [n for n in result["nodes"] if n["tests"]["lines_per_100_loc"] is not None]
+    weakest, tops = section.split("### Top finding per capability")
+    rows = [line.split("`")[1] for line in weakest.splitlines() if line.startswith("| `")]
+    assert rows == [n["id"] for n in sorted(sized, key=lambda n: n["tests"]["lines_per_100_loc"])]
+    for n in sized:
+        [row] = [line for line in tops.splitlines() if line.startswith(f"| `{n['id']}` |")]
+        assert any(f"`{r['path']}`" in row for r in n["refs"] if r["role"] != "tests")
+
+    (repo / "docs/capabilities/collections.yaml").unlink()
+    _cli(capsys, "report", str(repo), "--out", str(tmp_path / "plain"))
+    assert "## Capabilities" not in (tmp_path / "plain" / "report.md").read_text()
+
+
+def test_explain_capability_matches_the_check(repo, capsys):
+    node = _nodes(repo)["board"]
+    out = json.loads(_cli(capsys, "explain", str(repo), "--capability", "board", "--format", "json"))
+    assert (out["promise"], out["loc"], out["tests"]) == (node["promise"], node["loc"], node["tests"])
+    assert out["files"] + out["test_files"] == node["refs"]
+    claimed = {r["path"] for r in out["files"]}
+    assert out["refactor_targets"] and {t["path"] for t in out["refactor_targets"]} <= claimed
+
+    text = _cli(capsys, "explain", str(repo), "--capability", "board")
+    assert f"{node['tests']['lines_per_100_loc']:g} test lines per 100 LOC" in text and node["promise"] in text
+    with pytest.raises(SystemExit, match="Closest: board"):
+        main(["explain", str(repo), "--capability", "bord"])
+
+
+@pytest.mark.parametrize("command", ["compare", "changes"])
+@pytest.mark.parametrize("committed", [False, True])
+def test_compare_and_changes_list_the_touched_capabilities(repo, capsys, command, committed):
+    _write(repo, {"src/Board.tsx": "export function Board() {\n  return 2;\n}\n"})
+    test = repo / "src/group.test.ts"
+    test.write_text(test.read_text().split('describe("calendar"')[0])
+    area = repo / "docs/capabilities/collections.yaml"
+    area.write_text(area.read_text().replace("  tests:\n    - path: src/group.test.ts\n      only: [calendar]\n", ""))
+    if committed:
+        _git(repo, "commit", "-qam", "change")
+        # An edit after the head commit: the block must read the head's map, not this one.
+        area.write_text(area.read_text().replace("title: Board", "title: Not yet committed"))
+    if command == "compare":
+        argv = ["compare", "base", *(["HEAD"] if committed else []), "--repo", str(repo)]
+    else:
+        argv = ["changes", str(repo), "--window", "custom", "--base", "base", *(["--no-worktree"] if committed else [])]
+    block = json.loads(_cli(capsys, *argv, "--json"))["capabilities"]
+    text = _cli(capsys, *argv)
+
+    if committed:
+        _git(repo, "checkout", "-q", "--", ".")
+    result = check(repo, "base")
+    nodes = {n["id"]: n for n in result["nodes"]}
+    rows = {r["id"]: r for r in block["touched"]}
+    # Board's file changed; calendar changed no code but lost a linked test.
+    assert set(rows) == {"board", "calendar"}
+    for cid, row in rows.items():
+        assert (row["title"], row["promise"]) == (nodes[cid]["title"], nodes[cid]["promise"])
+        assert row["testLinesPer100Loc"] == nodes[cid]["tests"]["lines_per_100_loc"]
+        assert [d["message"] for d in row["deletedTests"]] == [
+            d["message"] for d in result["diagnostics"] if d["rule"] == "deleted-test" and d["node"] == cid
+        ]
+        assert nodes[cid]["promise"] in text
+    assert rows["calendar"]["deletedTests"] and rows["calendar"]["changedShare"] == 0
+    # One changed line (one added, one deleted) of Board.tsx, weighted by its part of board's allocation.
+    board = {r["path"]: r["loc"] for r in nodes["board"]["refs"] if r["role"] != "tests"}
+    expected = min(1, 2 / board["src/Board.tsx"]) * board["src/Board.tsx"] / nodes["board"]["loc"]["direct"]
+    assert rows["board"]["changedShare"] == pytest.approx(expected, abs=1e-4)
+    assert "## Capabilities touched" in text and "Review (`deleted-test`)" in text
