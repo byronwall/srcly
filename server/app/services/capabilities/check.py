@@ -29,6 +29,7 @@ check asserts it.
 
 from __future__ import annotations
 
+import difflib
 import fnmatch
 import json
 import os
@@ -44,12 +45,16 @@ from app.services.capabilities import anchors, describe, quality, summaries
 from app.services.capabilities.model import (
     AREA_DIR,
     CODE_ROLES,
+    GUIDE_DIR,
     Capability,
     CapabilityMap,
     Diagnostic,
+    Guide,
     Ref,
     is_area_file,
+    is_guide_file,
     load,
+    load_guides,
 )
 
 DEFAULT_BASE = "origin/main"
@@ -388,6 +393,8 @@ def check(
     for p in sorted(head.files):
         if p.startswith(AREA_DIR + "/") and p.count("/") == AREA_DIR.count("/") + 1 and not is_area_file(p):
             diags.append(Diagnostic("invalid-data", "warning", "not read: area files end in .yaml", file=p))
+        elif p.startswith(GUIDE_DIR + "/") and p.count("/") == GUIDE_DIR.count("/") + 1 and not is_guide_file(p):
+            diags.append(Diagnostic("invalid-data", "warning", "not read: guide files end in .yaml", file=p))
 
     result: Dict[str, Any] = {
         "root": str(root),
@@ -395,12 +402,38 @@ def check(
         "base_note": base_note,
         "area_files": sorted(head_texts),
     }
+    descs: Dict[str, Optional[str]] = {}
+
+    def desc(rel: str) -> Optional[str]:
+        if rel not in descs:
+            data = summaries.read_bytes(root, rel) if describe.supported(rel) else None
+            descs[rel] = describe.description(data, rel) if data is not None else None
+        return descs[rel]
+
+    # Through the reader that stays in the repo: a guide symlinked to a file outside it is not read.
+    guide_texts = {p: summaries.decode(data) for p in sorted(head.files) if is_guide_file(p) and (data := summaries.read_bytes(root, p)) is not None}
+    for p in sorted(head.files):
+        if is_guide_file(p) and p not in guide_texts:
+            diags.append(Diagnostic("invalid-data", "error", "the guide file resolves outside the repository; it is not read", file=p))
+    guides, guide_diags = load_guides(guide_texts)
+    # A guide anchor is read only through the same reader: a path that resolves outside the repo is
+    # never handed to a parser, so neither its text nor its declarations reach the result.
+    outside = {
+        r.path for g in guides for sec in g.sections for r in sec.code if r.path in head.files and summaries.read_bytes(root, r.path) is None
+    }
+    guide_rels = {r.path for g in guides for sec in g.sections for r in sec.code if r.only is not None and r.path not in outside}
+    diags.extend(guide_diags)
+
     if not head_texts:
         if base_texts:
             diags.append(Diagnostic("map-removed", "error", f"base had {len(base_texts)} area files under {AREA_DIR}/ and head has none"))
         # How big the mapping job is: the first number someone needs before writing any YAML.
         sizes = eligible_loc(root, verbose=verbose) if sizes is None else sizes
         sizes = {p: v for p, v in sizes.items() if p in head.files}
+        # A guide with no map still names code; its references are checked all the same.
+        if guides:
+            empty = CapabilityMap({}, [], [])
+            result["guides"] = _check_guides(guides, empty, head, _anchor_index(root, head, guide_rels, materialize=False), renames, desc, outside, diags)
         result.update(
             status="no-map",
             ok=not any(d.severity == "error" for d in diags),
@@ -420,6 +453,7 @@ def check(
 
     # Every path an `only:` must resolve in, on each side.
     head_rels = {r.path for n in cmap.nodes.values() for r in n.refs if r.only is not None}
+    head_rels |= guide_rels
     base_tests: List[Tuple[Capability, Ref]] = []
     if base_map is not None:
         base_tests = [(n, r) for n in base_map.nodes.values() for r in n.role("tests") if r.path in base_tree.files]
@@ -427,15 +461,6 @@ def check(
     head_idx = _anchor_index(root, head, head_rels, materialize=False)
 
     resolved = {cid: [_resolve_ref(r, head, head_idx) for r in n.refs] for cid, n in cmap.nodes.items()}
-    descs: Dict[str, Optional[str]] = {}
-
-    def desc(rel: str) -> Optional[str]:
-        if rel not in descs:
-            data = summaries.read_bytes(root, rel) if describe.supported(rel) else None
-            descs[rel] = describe.description(data, rel) if data is not None else None
-        return descs[rel]
-
-
     nodes_json: Dict[str, Dict[str, Any]] = {}
     for cid, n in cmap.nodes.items():
         refs = resolved[cid]
@@ -581,6 +606,7 @@ def check(
                     )
 
     diags.extend(_unbacked_uses(root, cmap, nodes_json))
+    guides_json = _check_guides(guides, cmap, head, head_idx, renames, desc, outside, diags)
     loc = _size(cmap, nodes_json, claimants, sizes)
     quality_diags, next_fixes = quality.assess(root, cmap, nodes_json, claimants, sizes)
     diags.extend(quality_diags)
@@ -605,6 +631,7 @@ def check(
         shared=shared,
         next_fixes=next_fixes,
         descriptions=_described([p for p in sizes if p in claimants], desc),
+        guides=guides_json,
     )
     summaries.annotate(root, result)
     return result
@@ -645,6 +672,93 @@ def _unbacked_uses(root: Path, cmap: CapabilityMap, nodes_json: Dict[str, Dict[s
 
 def _described(paths: List[str], desc: Callable[[str], Optional[str]]) -> Dict[str, int]:
     return {"files": len(paths), "described": sum(desc(p) is not None for p in paths)}
+
+
+def _check_guides(
+    guides: List[Guide],
+    cmap: CapabilityMap,
+    head: Tree,
+    idx: _Anchors,
+    renames: Dict[str, str],
+    desc: Callable[[str], Optional[str]],
+    outside: Set[str],
+    diags: List[Diagnostic],
+) -> List[Dict[str, Any]]:
+    """
+    Each guide with its references resolved at head (#527). A capability ID must be in the map; a code
+    path must be a file, and each ``only:`` name one declaration (or, in a test file, one test title).
+    A reference that does not resolve is a ``stale-guide-ref`` error. Each section's ``nodes`` lists the
+    capabilities it shows, in order: its IDs, then the capabilities that claim its code (for an
+    ``only:`` anchor, those that claim the whole file or share a name with it).
+    """
+    out: List[Dict[str, Any]] = []
+    for g in guides:
+        sections = []
+        for sec in g.sections:
+            where = f"guide {g.id}, section {sec.title!r}"
+            shows: List[str] = []
+            caps = []
+            for cid in sec.capabilities:
+                ok = cid in cmap.nodes
+                caps.append({"id": cid, "resolves": ok})
+                if ok:
+                    shows.append(cid)
+                    continue
+                close = difflib.get_close_matches(cid, list(cmap.nodes), n=1)
+                diags.append(
+                    Diagnostic(
+                        "stale-guide-ref",
+                        "error",
+                        f"{where}: capability {cid!r} is not in the map",
+                        file=g.file,
+                        suggestion=f"did you mean {close[0]!r}?" if close else None,
+                    )
+                )
+            code = []
+            for r in sec.code:
+                if r.path in outside:
+                    code.append({"role": "code", "path": r.path, "exists": True, "resolves": False, "outside": True, "claimants": []})
+                    diags.append(
+                        Diagnostic("stale-guide-ref", "error", f"{where}: {r.path} resolves outside the repository; it is not read", file=g.file, path=r.path)
+                    )
+                    continue
+                # Test titles only in a TS/JS test file; elsewhere an `only:` name must be a declaration.
+                is_test = r.path in head.files and file_classes.classify(r.path)[0] in TEST_CLASSES and anchors.supported(r.path) and not r.path.endswith(".py")
+                res = _resolve_ref(Ref("tests" if is_test else "code", r.path, r.only), head, idx)
+                res["role"] = "code"
+                res["resolves"] = res["exists"] and all(a["resolved"] for a in res.get("only", []))
+                if res["exists"] and (text := desc(r.path)):
+                    res["description"] = text
+                res["claimants"] = [
+                    n.id
+                    for n in cmap.nodes.values()
+                    if any(x.role in CODE_ROLES and x.path == r.path and (x.only is None or r.only is None or set(x.only) & set(r.only)) for x in n.refs)
+                ]
+                code.append(res)
+                if not res["exists"]:
+                    diags.append(
+                        Diagnostic(
+                            "stale-guide-ref",
+                            "error",
+                            f"{where}: {r.path} is not a file at head",
+                            file=g.file,
+                            path=r.path,
+                            suggestion=_missing_hint(r.path, head.files, renames),
+                        )
+                    )
+                    continue
+                for a in res.get("only", []):
+                    if not a["resolved"]:
+                        n_c = len(a["candidates"])
+                        what = f"matches {n_c} of them" if n_c else "matches nothing"
+                        diags.append(
+                            Diagnostic("stale-guide-ref", "error", f"{where}: only {a['name']!r} {what} in {r.path}", file=g.file, path=r.path)
+                        )
+                if res["resolves"]:
+                    shows.extend(res["claimants"])
+            sections.append({"title": sec.title, "text": sec.text, "capabilities": caps, "code": code, "nodes": list(dict.fromkeys(shows))})
+        out.append({"id": g.id, "file": g.file, "title": g.title, "intro": g.intro, "sections": sections})
+    return out
 
 
 def _tree_order(cmap: CapabilityMap) -> List[str]:
@@ -791,6 +905,11 @@ def render(result: Dict[str, Any], *, unclaimed_limit: int = 15) -> str:
             lines.append(f"Untested on purpose ({len(untested)}, {sum(n['loc']['direct'] for n in untested):,.0f} LOC):")
             for n in untested:
                 lines.append(f"  {n['id']}: {n['reason']}")
+        if result.get("guides"):
+            lines.append("")
+            lines.append(f"Guides ({len(result['guides'])}):")
+            for g in result["guides"]:
+                lines.append(f"  {g['id']}: {len(g['sections'])} sections · {g['title']}")
         if result["unclaimed"]:
             lines.append("")
             lines.append(f"Largest unclaimed files ({len(result['unclaimed'])} in all):")

@@ -4,6 +4,7 @@ import FolderMenu from "./FolderMenu";
 import { baseName, crumbsFor, hasInspector, parentAt } from "./location";
 import { go, location } from "./store";
 import { capTrail } from "../viz/capabilities/trail";
+import GuideMenu from "../viz/capabilities/GuideMenu";
 
 // Every header control is 28px tall, so the row reads as one line.
 const crumbClass =
@@ -109,6 +110,11 @@ export default function LocationBar(props: {
           </>
         )}
       </For>
+      <Show when={caps()?.guides?.length && caps()!.pickGuide}>
+        <span class="flex shrink-0">
+          <GuideMenu guides={caps()!.guides!} current={caps()!.guide ?? null} pick={caps()!.pickGuide!} />
+        </span>
+      </Show>
     </nav>
   );
 }

@@ -1175,3 +1175,99 @@ def test_two_applies_at_once_keep_both_answers(repo, tmp_path, monkeypatch):
         t.join()
     monkeypatch.setattr(summaries, "load", real_load)
     assert set(summaries.load(repo)) == {"src/Board.tsx", "src/legacy.ts"}
+
+
+GUIDE = """\
+title: How grouping works
+intro: Rows become groups, then the board ranks them.
+sections:
+  - title: Grouping rows
+    text: groupRows trims each row.
+    capabilities: [board]
+  - title: Moving dates
+    text: The calendar moves a date by a day.
+    code:
+      - path: src/group.ts
+        only: [moveDate]
+      - src/group.test.ts
+"""
+
+
+def test_a_guide_resolves_into_the_map_in_its_own_order(repo, capsys):
+    before = check(repo, None)
+    _write(repo, {"docs/capabilities/guides/grouping.yaml": GUIDE})
+    r = check(repo, None)
+    assert r["ok"], r["diagnostics"]
+    (g,) = r["guides"]
+    assert [s["title"] for s in g["sections"]] == ["Grouping rows", "Moving dates"]
+    assert g["sections"][0]["nodes"] == ["board"]
+    # `only: [moveDate]` lights the capability that claims moveDate, not every claimant of the file.
+    assert g["sections"][1]["nodes"] == ["calendar"]
+    # A guide owns no coverage: the sizes are the same with it as without it.
+    assert r["loc"] == before["loc"] and [n["loc"] for n in r["nodes"]] == [n["loc"] for n in before["nodes"]]
+
+
+def test_check_reports_a_guide_reference_that_no_longer_resolves(repo):
+    _write(repo, {"docs/capabilities/guides/grouping.yaml": GUIDE.replace("[board]", "[bord]").replace("[moveDate]", "[shiftDate]")})
+    (repo / "src/group.test.ts").unlink()
+    r = check(repo, None)
+    stale = [d for d in r["diagnostics"] if d["rule"] == "stale-guide-ref"]
+    assert not r["ok"] and all(d["severity"] == "error" and d["file"] == "docs/capabilities/guides/grouping.yaml" for d in stale)
+    msgs = " | ".join(d["message"] for d in stale)
+    assert "capability 'bord' is not in the map" in msgs and "'shiftDate' matches nothing" in msgs and "src/group.test.ts is not a file" in msgs
+    assert any(d.get("suggestion") == "did you mean 'board'?" for d in stale)
+
+
+@pytest.mark.parametrize(
+    "text, fragment",
+    [
+        ("title: T\nsections: []\n", "sections must be a non-empty list"),
+        ("title: T\nsections:\n  - title: S\n    text: x\n", "name capabilities, code, or both"),
+        ("title: T\nsections:\n  - title: S\n    text: x\n    code: [{path: a.ts}]\n", "a map needs only:"),
+        ("title: T\nextra: 1\nsections:\n  - title: S\n    text: x\n    capabilities: [a]\n", "unknown field 'extra'"),
+    ],
+)
+def test_invalid_guides(text, fragment):
+    _, diags = model.load_guides({"docs/capabilities/guides/g.yaml": text})
+    assert any(fragment in d.message for d in diags), [d.message for d in diags]
+
+
+def test_guides_are_checked_without_a_map(repo):
+    (repo / "docs/capabilities/collections.yaml").unlink()
+    _write(repo, {"docs/capabilities/guides/grouping.yaml": GUIDE})
+    r = check(repo, None)
+    assert r["status"] == "no-map" and not r["ok"]
+    assert [s["title"] for s in r["guides"][0]["sections"]] == ["Grouping rows", "Moving dates"]
+    assert [d["message"].split(": ", 1)[1] for d in r["diagnostics"] if d["rule"] == "stale-guide-ref"] == ["capability 'board' is not in the map"]
+
+
+def test_guide_files_and_title_anchors_stay_in_bounds(repo, tmp_path):
+    (tmp_path / "secret.yaml").write_text("title: PRIVATE\nsections: [PRIVATE]\n")
+    (repo / "docs/capabilities/guides").mkdir(parents=True)
+    (repo / "docs/capabilities/guides/leak.yaml").symlink_to(tmp_path / "secret.yaml")
+    # A text fixture holding a test call is not a test file: its "title" is no anchor.
+    _write(repo, {"src/example.test.txt": 'it("trims", () => 1);\n', "docs/capabilities/guides/g.yaml": "title: T\nsections:\n  - title: S\n    text: x\n    code:\n      - path: src/example.test.txt\n        only: [trims]\n"})
+    r = check(repo, None)
+    assert "PRIVATE" not in json.dumps(r)
+    assert any(d["file"].endswith("leak.yaml") and "outside the repository" in d["message"] for d in r["diagnostics"])
+    assert any(d["rule"] == "stale-guide-ref" and "'trims' matches nothing" in d["message"] for d in r["diagnostics"])
+
+
+def test_a_guide_anchor_outside_the_repo_is_never_parsed(repo, tmp_path, monkeypatch):
+    from app.services.capabilities import anchors as anchor_mod
+
+    (tmp_path / "ext.ts").write_text('export function secretName() {}\nit("secret title", () => 1);\n')
+    (repo / "src/ext.test.ts").symlink_to(tmp_path / "ext.ts")
+    guide = "title: T\nsections:\n  - title: S\n    text: x\n    code:\n      - path: src/ext.test.ts\n        only: [secretName, secret title]\n"
+    _write(repo, {"docs/capabilities/guides/g.yaml": guide})
+    parsed = []
+    real_decls, real_titles = anchor_mod.declarations, anchor_mod.test_titles
+    monkeypatch.setattr(anchor_mod, "declarations", lambda root, rels: parsed.extend(rels) or real_decls(root, rels))
+    monkeypatch.setattr(anchor_mod, "test_titles", lambda text, rel="x.ts": parsed.append(rel) or real_titles(text, rel))
+    for _ in ("map", "no map"):
+        r = check(repo, None)
+        (ref,) = r["guides"][0]["sections"][0]["code"]
+        assert ref["outside"] and not ref["resolves"] and "only" not in ref
+        assert any("src/ext.test.ts resolves outside the repository" in d["message"] for d in r["diagnostics"])
+        assert "src/ext.test.ts" not in parsed
+        (repo / "docs/capabilities/collections.yaml").unlink(missing_ok=True)
