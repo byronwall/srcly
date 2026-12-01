@@ -106,7 +106,7 @@ def _main(argv: list[str] | None = None) -> None:
             "  fix       show, then apply (--write), safe fixes for srcly's own findings\n"
             "  check     --ratchet: fail when a file over the size budget grows\n"
             "  capabilities check  lint docs/capabilities/*.yaml against the code; sizes each capability\n"
-            "  capabilities claim  append a folder's unclaimed files to a capability as explicit paths\n"
+            "  capabilities claim  append a folder's unclaimed files (or <file>::<name>) to a capability as explicit paths\n"
             "  capabilities suggest  propose an owner for each unclaimed file, as YAML to accept\n"
             "  describe  a prompt pack of claimed files with no description; --apply stores the answers\n"
             "  trace     where a value comes from and goes (data flow), or --effects\n"
@@ -573,10 +573,10 @@ def _run_headless(argv: list[str]) -> None:
     cap_check.add_argument("--out", default=None, help="Write the output to this file instead of stdout.")
     cap_claim = cap_sub.add_parser(
         "claim",
-        help="Append a folder's unclaimed code files (and a test folder's unlinked tests) to a capability as explicit paths.",
+        help="Append a folder's unclaimed code files (and a test folder's unlinked tests) to a capability as explicit paths, or one declaration (<file>::<name>) to its only: list.",
     )
     cap_claim.add_argument("id", help="The capability ID.")
-    cap_claim.add_argument("folder", help="A folder (or file), from the repo root or the current folder.")
+    cap_claim.add_argument("folder", help="A folder (or file), from the repo root or the current folder; <file>::<name> claims one declaration through only:.")
     cap_claim.add_argument("--tests", default=None, help="Also link this folder's test files that no capability links.")
     cap_claim.add_argument("--path", default=None, help="Repository root. Defaults to the enclosing Git repo root.")
     cap_suggest = cap_sub.add_parser(
@@ -648,7 +648,12 @@ def _dispatch(args) -> None:
         if args.capabilities_command in ("claim", "suggest"):
             from app.services.capabilities import authoring
 
-            if args.capabilities_command == "claim":
+            if args.capabilities_command == "claim" and "::" in args.folder:
+                if args.tests is not None:
+                    raise SystemExit("--tests does not apply to <file>::<name>")
+                file, name = args.folder.split("::", 1)
+                print(authoring.claim_names(root, args.id, file, [name]))
+            elif args.capabilities_command == "claim":
                 print(authoring.claim(root, args.id, args.folder, args.tests))
             else:
                 print(authoring.suggest(root, write=args.write, fmt=args.format))

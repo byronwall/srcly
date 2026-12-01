@@ -96,7 +96,7 @@ export default function Treemap(props: TreemapProps) {
   const covered = () => showDependencyGraph() || showScatter() || showChanges() || showCapabilities() || deciding();
   // The capabilities map (docs/capabilities/*.yaml), read again with each new scan of the root.
   // Keyed on the root, not the filtered tree: an Explorer filter that matches nothing must not stall it.
-  const [capabilities] = createResource(
+  const [capabilities, { refetch: refetchCapabilities }] = createResource(
     () => props.rootPath || null,
     (root) => fetchCapabilities(root),
   );
@@ -346,7 +346,7 @@ export default function Treemap(props: TreemapProps) {
             <ChangeLensView data={props.data} rootPath={props.rootPath} />
           </Show>
           <Show when={showCapabilities()}>
-            <CapabilitiesView map={capMap()} scan={props.scan ?? props.data} onOpenAt={props.onOpenAt} />
+            <CapabilitiesView map={capMap()} scan={props.scan ?? props.data} onOpenAt={props.onOpenAt} onMapChanged={() => void refetchCapabilities()} />
           </Show>
         </Suspense>
         <Show when={!covered() && layoutRoot()}>
