@@ -845,6 +845,9 @@ export default function CapabilitiesView(props: {
                           onPointerEnter={(e) => !unclaimed && hoverIn(g.id, e.currentTarget)}
                           onPointerLeave={hoverOut}
                         >
+                          <Show when={g.rank}>
+                            <span class="cap-rank" data-cap-rank>{g.rank}</span>
+                          </Show>
                           <span class="truncate">{unclaimed ? "Unclaimed code" : n()?.title}</span>
                           <Show when={g.own}>
                             <span class="cap-area-own">own files</span>
@@ -972,6 +975,9 @@ export default function CapabilitiesView(props: {
                     >
                       <Show when={fits()}>
                         <span class="cap-tile-title" classList={{ "cap-tile-folder": !!folder, "cap-tile-one": oneLine() && !folder }} style={{ "-webkit-line-clamp": oneLine() && !folder ? 1 : lines() }}>
+                          <Show when={t.rank}>
+                            <span class="cap-rank" data-cap-rank>{t.rank}</span>
+                          </Show>
                           {folder ? <For each={label().split("/")}>{(seg, i) => <>{i() ? "/" : ""}<wbr />{seg}</>}</For> : label()}
                         </span>
                         <Show when={showLoc()}>
@@ -2070,6 +2076,8 @@ const CSS = `
 @media (hover: hover) { .cap-seg button[aria-checked="false"]:hover { color: var(--plc-on-surface); } }
 .cap-seg button:focus-visible, .cap-since:focus-visible { outline: 2px solid var(--plc-border-focus); outline-offset: 1px; }
 .cap-since { flex: none; height: 26px; padding: 0 6px; border: 1px solid var(--plc-border); border-radius: 6px; background: var(--plc-surface); font-size: 12px; color: var(--plc-on-surface); }
+/* The place of a capability in its parent's authored order (order:), before its title. */
+.cap-rank { display: inline-block; min-width: 15px; margin-right: 4px; padding: 0 3px; border-radius: 3px; font-size: 10.5px; line-height: 15px; text-align: center; font-variant-numeric: tabular-nums; color: var(--plc-on-muted); background: color-mix(in oklab, var(--plc-on-surface) 8%, transparent); vertical-align: 1px; }
 .cap-lens-note { min-width: 0; font-size: 12px; color: var(--plc-on-subtle); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .cap-area-changed { color: var(--plc-chart-6); }
 /* The selection's partners on the map: a cyan ring imports it, a dashed ring is imported by it; the rest fades. The lens fill stays. */

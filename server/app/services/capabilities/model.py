@@ -25,7 +25,7 @@ GUIDE_FIELDS = {"title", "intro", "sections"}
 SECTION_FIELDS = {"title", "text", "capabilities", "code"}
 ROLES = ("entry", "implementation", "tests")
 CODE_ROLES = ("entry", "implementation")
-FIELDS = {"title", "promise", "how", "parent", "state", "reason", "tasks", "entry", "implementation", "tests", "docs", "uses"}
+FIELDS = {"title", "promise", "how", "parent", "order", "state", "reason", "tasks", "entry", "implementation", "tests", "docs", "uses"}
 STATES = ("planned", "built", "untested")
 ID_RE = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
 
@@ -62,6 +62,7 @@ class Capability:
     promise: str = ""
     how: Optional[str] = None  # how it works: steps, data, interaction; the promise stays the contract
     parent: Optional[str] = None
+    order: Optional[int] = None  # place among its siblings; used only when every sibling has one
     state: str = "built"
     reason: Optional[str] = None  # why a node is untested: required with, and only with, state: untested
     tasks: List[str] = field(default_factory=list)
@@ -298,7 +299,31 @@ def load(texts: Dict[str, str]) -> CapabilityMap:
     for cid, n in nodes.items():
         if any(r.scope for r in n.refs) and not n.children:
             err("a scope: subtree test needs children to pass to; write a plain test entry", n.file, cid)
-    return CapabilityMap(nodes, files, diags)
+    cmap = CapabilityMap(nodes, files, diags)
+    _check_order(cmap)
+    return cmap
+
+
+def _check_order(cmap: CapabilityMap) -> None:
+    """Warn when some siblings have ``order:`` and some do not, or two share a value: the view then sorts by size."""
+    sets = [("root capabilities", cmap.roots())] + [(f"children of {cid}", n.children) for cid, n in cmap.nodes.items()]
+    for where, ids in sets:
+        given = [i for i in ids if cmap.nodes[i].order is not None]
+        if not given:
+            continue
+        first = cmap.nodes[given[0]]
+        if len(given) < len(ids):
+            missing = [i for i in ids if cmap.nodes[i].order is None]
+            msg = f"{len(given)} of the {len(ids)} {where} have order:, so the view sorts them by size; missing: {', '.join(missing)}"
+            cmap.diagnostics.append(Diagnostic("partial-order", "warning", msg, file=first.file, node=given[0], suggestion="give every sibling an order:, or remove it from all"))
+            continue
+        seen: Dict[int, str] = {}
+        for i in given:
+            o = cmap.nodes[i].order
+            if o in seen:
+                msg = f"{seen[o]} and {i} both have order: {o}, so the view sorts the {where} by size"
+                cmap.diagnostics.append(Diagnostic("partial-order", "warning", msg, file=cmap.nodes[i].file, node=i, suggestion="give each sibling its own order: value"))
+            seen.setdefault(o, i)
 
 
 def _node(cid: str, file: str, raw: Dict[Any, Any], err) -> Capability:
@@ -322,6 +347,11 @@ def _node(cid: str, file: str, raw: Dict[Any, Any], err) -> Capability:
             n.parent = raw["parent"]
         else:
             err("parent must be a capability ID", file, cid)
+    if "order" in raw:
+        if isinstance(raw["order"], int) and not isinstance(raw["order"], bool):
+            n.order = raw["order"]
+        else:
+            err("order must be an integer", file, cid)
     if "state" in raw:
         if raw["state"] in STATES:
             n.state = raw["state"]

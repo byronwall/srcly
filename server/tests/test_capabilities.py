@@ -307,11 +307,22 @@ def test_no_map_is_a_pass_and_removing_it_fails(repo):
         ("a:\n  title: A\n  promise: P\n  reason: no tests\n", "only for state: untested"),
         ("a:\n  title: A\n  promise: P\n  state: untested\n  reason: |\n    one\n    two\n", "one line"),
         ("a:\n  title: A\n  promise: P\n  state: untested\n  reason: \"one\\rtwo\"\n", "one line"),
+        ("a:\n  title: A\n  promise: P\n  order: first\n", "order must be an integer"),
     ],
 )
 def test_invalid_data(text, fragment):
     diags = model.load({"docs/capabilities/a.yaml": text}).diagnostics
     assert any(fragment in d.message for d in diags), [d.message for d in diags]
+
+
+def test_a_partial_or_repeated_order_warns():
+    kids = "p:\n  title: P\n  promise: P\n" + "".join(f"{c}:\n  parent: p\n  title: {c}\n  promise: P\n{o}" for c, o in (("a", "  order: 2\n"), ("b", "  order: 1\n"), ("c", "")))
+    diags = model.load({"docs/capabilities/a.yaml": kids}).diagnostics
+    assert [(d.rule, d.severity) for d in diags] == [("partial-order", "warning")] and "missing: c" in diags[0].message
+    full = model.load({"docs/capabilities/a.yaml": kids + "  order: 3\n"})
+    assert not full.diagnostics and [full.nodes[c].order for c in "abc"] == [2, 1, 3]
+    twice = model.load({"docs/capabilities/a.yaml": kids + "  order: 2\n"}).diagnostics
+    assert [d.message for d in twice] == ["a and c both have order: 2, so the view sorts the children of p by size"]
 
 
 def test_ids_are_unique_across_area_files():
