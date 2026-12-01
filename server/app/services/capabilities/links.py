@@ -16,7 +16,8 @@ BULK = 40  # a commit that touches more files than this is a sweep (a rename, a 
 
 
 def imports(root: Path) -> Dict[str, Set[str]]:
-    """Repo-relative file → the repo files it imports (externals and self-imports left out)."""
+    """Repo-relative file → the repo files it imports (externals and self-imports left out). Every
+    file the graph read is a key, so a missing key means its imports are unknown, not empty."""
     from app.services.deps.graph import build_dependency_graph
 
     root = root.resolve()
@@ -28,7 +29,7 @@ def imports(root: Path) -> Dict[str, Set[str]]:
                 files[n.id] = Path(n.abs_path).resolve().relative_to(root).as_posix()
             except ValueError:
                 continue
-    out: Dict[str, Set[str]] = {}
+    out: Dict[str, Set[str]] = {rel: set() for rel in files.values()}  # every file the graph read
     for e in graph.edges:
         s, t = e.source.split("#", 1)[0], e.target.split("#", 1)[0]
         if s in files and t in files and s != t:

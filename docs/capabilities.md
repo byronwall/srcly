@@ -86,7 +86,13 @@ Head is the working tree: tracked files and untracked files that Git does not ig
 | `map-removed` | error | Base had area files and head has none. |
 | `base-missing` | error | The base ref or its merge base with `HEAD` is not available (a shallow clone, an unfetched ref). Fetch it, or pass `--no-base`. |
 | `deleted-test` | review | A test file or case that the base map linked is gone at head. It is listed even when the node keeps other tests. It does not fail the check. |
+| `unrelated-test` | warning | A linked unit test imports none of the code the node or its descendants claim, directly or through one file (the static import graph). End-to-end tests (`e2e/`, `playwright/`, `cypress/`) and tests whose imports Srcly cannot read are left out. A borrowed test makes the test numbers lie. |
+| `oversized-leaf` | warning | A node with no children allocates more than 3,000 LOC or claims more than 30 files. Split it. |
+| `shared-file` | warning | Several nodes claim one code file, and at least one claims it whole. Narrow each claim with `only:`, or claim it once on the parent. |
+| `long-promise` | warning | A promise has more than 2 sentences. Move the mechanism to `how`. |
 | `not-code`, `not-a-test` | warning | A code role names a file that is not eligible code (it adds no LOC), or `tests` names a file that is not a test or fixture. |
+
+The last four are map-quality rules: the map is valid, but not yet good. The text output counts them per rule and lists up to 10 **Next fixes**, taking the worst of each rule in turn (borrowed tests, oversized leaves, shared files, long promises; largest LOC first).
 
 "Code" is a file in Srcly's scan whose file class is `code` (`server/app/services/file_classes.py`), the same files the treemap shows.
 
@@ -122,6 +128,7 @@ The check asserts that the roots' totals plus Unclaimed equal the eligible LOC, 
 - `nodes`, depth-first from each root: `id`, `file`, `title`, `promise`, `how` (null when absent), `parent`, `children`, `state`, `reason` (null unless `untested`), `tasks`, `docs`, `refs` (each with `role`, `path`, `exists`, `class`, `resolves`, and for `only:` each name's `resolved` anchor or its `candidates`), `loc` (`direct`, `total`, `total_exact`, `files`, `shared_files`) and `tests` (`linked`, `resolved`).
 - `roots`, `diagnostics` (`rule`, `severity`, `message`, and `file`, `node`, `path`, `suggestion` when known).
 - `unclaimed` (largest first, `new` marks a file added since base) and `shared` (files with several owners).
+- `next_fixes`: up to 10 map-quality diagnostics in the order the text shows, each with `loc` (the LOC behind it). Each node's `quality` has `issues` (its count of map-quality warnings; a shared file counts once for each owner) and `rules`.
 - Each node's `tests` also carries `unit_lines` and `e2e_lines` (the lines of each resolving test reference: the named suites or cases when `only:` narrows the file, else the whole file; a path under `e2e/` or named `*.spec.*` is e2e) and `lines_per_100_loc` against the node's own allocated LOC. It measures what is linked, not coverage. `inherited_from` lists each ancestor's `scope: subtree` test (`node`, `path`, `resolves`), and `inherited_lines` is their size; neither is in `lines_per_100_loc`.
 
 ## In agent output
