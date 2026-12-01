@@ -198,7 +198,14 @@ def render_explain(payload: Dict[str, Any], *, command: str = "srcly explain .")
             for c in payload["children"]
         ]
     lines += ["", "## Files", "", *([_ref_line(r) for r in payload["files"]] or ["None of its own."])]
-    lines += ["", "## Tests", "", *([_ref_line(r) for r in payload["test_files"]] or ["None linked."])]
+    inherited = [i for i in tests.get("inherited_from", []) if i["resolves"]]
+    lines += ["", "## Tests", "", *([_ref_line(r) for r in payload["test_files"]] or ["None of its own."])]
+    if inherited:
+        lines += [
+            "",
+            f"Covered end to end by {tests['inherited_lines']:,} inherited lines (an ancestor's `scope: subtree` tests; not in the density):",
+            *(f"- `{i['path']}` from `{i['node']}`" for i in inherited),
+        ]
     if payload["docs"]:
         lines += ["", "## Docs", "", *(f"- `{d}`" for d in payload["docs"])]
     scope = "its own and its children's files" if payload["children"] else "its files"
