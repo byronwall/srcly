@@ -60,6 +60,12 @@ uvx srcly refs "src/services/docs.queries.ts::fetchDoc" . --format json
 
 You can also pass a `path:line name` Start at location printed by the report. `explain` reports scan provenance and checker coverage so you can see whether it reused a scan and what remains unmeasured.
 
+In a repo with a [capabilities map](https://github.com/byronwall/srcly/blob/main/docs/capabilities.md) (`docs/capabilities/*.yaml`), `report.md` has a **Capabilities** section, and `explain --capability` reads one capability: its promise, files, tests, test lines per 100 LOC, and top three refactor targets (`--format json` for the same facts):
+
+```bash
+uvx srcly explain . --capability <id>
+```
+
 ## Compare refs
 
 `compare` compares Git refs. By default it compares the merge base with the current working tree, including uncommitted edits. Give two refs to compare explicit revisions, or request JSON:
@@ -72,6 +78,8 @@ uvx srcly compare --dataflow
 ```
 
 Unavailable measurements stay null. If a file is measured on one side only, Srcly records a coverage change and does not count the missing value as a zero delta. A file absent from one dependency graph has unknown fan-in and fan-out.
+
+With a capabilities map, the output starts with **Capabilities touched** (`capabilities` in JSON): each one's promise, the share of its code the change edited, test lines per 100 LOC, and linked tests the change deleted. `changes` prints the same block.
 
 ## Review recent changes
 

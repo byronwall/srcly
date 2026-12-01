@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any, Callable, Optional
 
 from app.services import activity
+from app.services.capabilities import facts as capability_facts
 from app.services.compare import dataflow_changes
 from app.services.compare.diff import diff_sides
 from app.services.compare.git_refs import (
@@ -100,6 +101,7 @@ def build_compare(
     timer: Optional[StepTimer] = None,
     activity_window: Optional[str] = None,
     dataflow: bool = False,
+    capabilities: bool = False,
 ) -> dict[str, Any]:
     """
     Compare ``base`` → ``head`` for the git repo containing ``path``.
@@ -107,6 +109,8 @@ def build_compare(
     ``include_sides`` adds both full trees and graphs (what the UI draws);
     the CLI omits them by default to keep the JSON small. ``dataflow`` also
     runs the data-flow engine on both sides, so its metrics are diffed.
+    ``capabilities`` lists the capabilities the change touches, when the head
+    has a map (the CLI asks; it runs the map check).
     """
     timer = timer or StepTimer()
 
@@ -173,6 +177,17 @@ def build_compare(
     }
     if dataflow:
         payload["dataflowChanges"] = dataflow_changes.build(repo, base_ref, head_ref, changes, flow)
+    if capabilities:
+        block = capability_facts.touched(
+            head_ref.root(repo) if head_ref.sha is None else repo,
+            base_ref.sha,
+            head_ref.sha,
+            lambda: [(c.path, c.old_path, c.additions, c.deletions) for c in changes],
+            head_tree=head_side.tree,
+            on_start=lambda: phase("capabilities"),
+        )
+        if block is not None:
+            payload["capabilities"] = block
     timer.close_all()
     payload["timings"] = timer.snapshot()
     if include_sides:
@@ -200,6 +215,7 @@ def render_markdown(payload: dict[str, Any], *, limit: int = 40) -> str:
         f"Coverage: {summary['coverage']['filesLost']} files lost a measured metric, "
         f"{summary['coverage']['filesGained']} gained one (not counted in totals)",
         "",
+        *([capability_facts.render_touched(payload["capabilities"])] if payload.get("capabilities") else []),
         "## Metrics over changed files",
         "",
         "| Metric | Before | After | Δ | Verdict | Files better / worse | Coverage lost / gained |",

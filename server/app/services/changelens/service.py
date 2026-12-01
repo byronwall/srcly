@@ -7,6 +7,7 @@ from collections import OrderedDict, defaultdict
 from pathlib import Path
 from typing import Optional
 
+from app.services.capabilities import facts
 from app.services.changelens import chunks as engine
 from app.services.changelens import inventory, textdiff
 from app.services.changelens.blobs import BlobRef, Scope
@@ -23,7 +24,7 @@ from app.services.changelens.models import (
     LensSummary,
 )
 from app.services.changelens.window import LensError, Params, Window, iso, local_timezone, resolve
-from app.services.compare.git_refs import GitError, run_git
+from app.services.compare.git_refs import GitError, ResolvedRef, list_changes, run_git
 
 MAX_DIFF_LINES = 2000
 CACHE_SIZE = 8
@@ -104,7 +105,31 @@ def _head_endpoint(built: Built) -> LensEndpoint:
     return LensEndpoint(ref=tip.ref, sha=tip.sha, label=tip.label, date=iso(tip.ts))
 
 
-def build_payload(path: Path, params: Params) -> dict:
+def _capabilities_touched(built: Built) -> Optional[dict]:
+    """
+    ``srcly changes``'s "Capabilities touched" block, or None with no map: the net diff from the
+    window's base to its head below the scan folder, as ``srcly compare`` reads it, in either mode.
+    Not the chunk list, whose ``touched`` mode sums churn and lists only what a commit edited.
+    """
+    window = built.window
+    # ``base_tree`` leaves out upstream merges, so their lines are not this window's.
+    base = ResolvedRef(window.base.ref, window.base_tree, window.base.label)
+    tip = ResolvedRef(window.tip.ref, None if built.has_worktree else window.tip.sha, window.tip.label)
+    below = f"{window.scope}/" if window.scope else ""
+
+    def diff():
+        for c in list_changes(window.repo, base, tip):
+            if c.path.startswith(below):
+                yield c.path, c.old_path, c.additions, c.deletions
+            elif c.old_path and c.old_path.startswith(below):
+                # Moved out of the folder: its lines are not this scope's, a deleted test still is.
+                yield c.old_path, c.path, 0, 0
+
+    return facts.touched(window.repo, window.base_tree, tip.sha, diff)
+
+
+def build_payload(path: Path, params: Params, *, capabilities: bool = False) -> dict:
+    """``capabilities`` adds the "Capabilities touched" block when the head has a map (the CLI asks)."""
     if params.mode not in ("touched", "net"):
         raise LensError(f"Unknown mode: {params.mode}")
     built, files_total = build_lens(path, params)
@@ -152,7 +177,12 @@ def build_payload(path: Path, params: Params) -> dict:
         metric_ids=engine.metric_ids(chunks),
         changed_paths=changed_paths,
     )
-    return payload.wire()
+    wire = payload.wire()
+    if capabilities:
+        block = _capabilities_touched(built)
+        if block is not None:
+            wire["capabilities"] = block
+    return wire
 
 
 def path_diff(path: Path, params: Params, row_id: str, commit: Optional[str] = None) -> dict:
@@ -361,6 +391,9 @@ def render_markdown(payload: dict) -> str:
         f"{summary['chunks']} chunks · {summary['churnLines']} lines churned · {summary['netLines']} net · {summary['reverted']} reverted"
     )
     out.extend(f"- Note: {note}" for note in sel["notes"])
+
+    if payload.get("capabilities"):
+        out.extend(["", facts.render_touched(payload["capabilities"]).rstrip("\n")])
 
     out.extend(["", "## Review first", ""])
     any_bucket = False

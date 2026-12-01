@@ -101,6 +101,14 @@ The check asserts that the roots' totals plus Unclaimed equal the eligible LOC, 
 - `unclaimed` (largest first, `new` marks a file added since base) and `shared` (files with several owners).
 - Each node's `tests` also carries `unit_lines` and `e2e_lines` (the lines of each resolving test reference: the named suites or cases when `only:` narrows the file, else the whole file; a path under `e2e/` or named `*.spec.*` is e2e) and `lines_per_100_loc` against the node's own allocated LOC. It measures what is linked, not coverage.
 
+## In agent output
+
+Each of these reads the check's result, and appears only when the repo has area files.
+
+- `srcly report`: `report.md` gets a **Capabilities** section: the claimed share, the 10 weakest-tested capabilities (linked test lines per 100 LOC of own code), and the highest-scoring file of up to 25 capabilities.
+- `srcly explain . --capability <id>` (text or `--format json`): the promise, files, tests and test lines per 100 LOC, children, check findings, and the top three refactor targets among its files and its children's.
+- `srcly compare` and `srcly changes` (text and the `capabilities` key of `--json`): **Capabilities touched**. The map and sizes are the head's. A capability is listed when code it claims changed, or when the change touches a file whose linked test was deleted. The share uses the rule of the app's "Changed since" lens over the net base → head lines (`changes` reads that diff in both modes, not the chunk list, whose `touched` totals count churn; like the rest of `changes`, it leaves out upstream merges). Unlike the lens, these commands follow a rename, so a moved file counts only its edited lines, and a working-tree head counts untracked files.
+
 ## In the app
 
 When a repo has area files, Srcly opens on the **Capabilities** view: each product area is a box of its capabilities, sized by allocated LOC, with Unclaimed as its own hatched box. A capability's color is its linked test lines per 100 LOC: none, under 5, 5 to 25, or 25 and more. Select one to read its promise, files and tests, and open any file at its anchor. `GET /api/capabilities?path=<repo>` serves the same result as `--no-base --format json`. A repo with no area files opens on the treemap; its Capabilities view shows how much code there is to map and links to this page and the drafting recipe.
