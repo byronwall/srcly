@@ -7,6 +7,10 @@ import FileList, { TestOutline, type FileItem } from "../../components/rail/File
 import { CLICK_HINT, HoverCard, RailPanel, RailSection } from "../../components/rail/Rail";
 import {
   BLAST_HUE,
+  QUALITY_HUE,
+  QUALITY_LEVELS,
+  QUALITY_RULES,
+  qualityScores,
   RISK,
   RISK_HUE,
   RISK_LEVELS,
@@ -104,10 +108,12 @@ const zoomKey = (e: MouseEvent) => e.metaKey || e.ctrlKey;
 
 const folderOfUnclaimed = (id: string) => (id.startsWith(`${UNCLAIMED}:`) ? id.slice(UNCLAIMED.length + 1) : null);
 
-/** How a node's tests read in one line. */
-function testsLine(n: CapNode): string {
+/** How a node's tests read in one line. `titleOf` names the ancestor an inherited test comes from. */
+function testsLine(n: CapNode, titleOf: (id: string) => string = (id) => id): string {
   const level = testLevel(n);
   if (level === "group") return "No code of its own";
+  if (level === "untested") return `Untested on purpose: ${n.reason ?? "no reason given"}`;
+  if (level === "inherited") return `No test of its own; covered end to end by ${[...new Set(n.tests.inherited_from!.filter((t) => t.resolves).map((t) => titleOf(t.node)))].join(", ")}`;
   if (level === "none") return n.tests.linked ? "Its linked tests do not resolve" : "No linked test";
   return `${n.tests.lines_per_100_loc} test lines per 100 LOC`;
 }
@@ -422,8 +428,10 @@ export default function CapabilitiesView(props: {
     const m = props.map;
     return m?.status === "checked" && m.root && props.scan ? riskScores(m, scanRisk(props.scan, m.root)) : null;
   });
+  const quality = createMemo(() => (props.map?.status === "checked" ? qualityScores(props.map) : null));
   /** The active scored lens with its hue and levels; null under Weak tests and Changes. */
   const scored = createMemo((): (Scored & { hue: string; levels: LevelDef[] }) | null => {
+    if (lens() === "quality" && quality()) return { ...quality()!, hue: QUALITY_HUE, levels: QUALITY_LEVELS };
     if (lens() === "blast" && blast()) return { ...blast()!, hue: BLAST_HUE, levels: BLAST_LEVELS };
     if (lens() === "together" && partners() && partners()!.history >= MIN_HISTORY) return { ...partners()!, hue: TOGETHER_HUE, levels: TOGETHER_LEVELS };
     if (lens() === "risk" && risk()) return { ...risk()!, hue: RISK_HUE, levels: RISK_LEVELS };
@@ -462,6 +470,7 @@ export default function CapabilitiesView(props: {
     }
     // Zero only when something was measured: a scan with none of the map's files has no count.
     if (id === "risk") return !risk() ? "reading" : risk()!.detail.size ? risk()!.scores.size : "n/a";
+    if (id === "quality") return quality()?.scores.size ?? "reading";
     if (id === "together") {
       const t = together();
       // It counts partners of the selection: nothing to count before one is picked.
@@ -526,6 +535,19 @@ export default function CapabilitiesView(props: {
       .filter((r) => r.n)
       .sort((a, b) => b.v.value - a.v.value || b.n.loc.direct - a.n.loc.direct);
     const na = Object.keys(sc.na).length;
+    if (lens() === "quality") {
+      // The check's own Next fixes, in its order: the worst of each rule in turn.
+      const fixes = (props.map?.next_fixes ?? []).filter((d) => d.node && byId().has(d.node));
+      const most = Math.max(1, ...fixes.map((d) => d.loc));
+      return {
+        title: "Next fixes",
+        summary: rows.length
+          ? `${rows.length} ${rows.length === 1 ? "capability has" : "capabilities have"} map-quality warnings. The check's next fixes, the worst of each rule in turn:`
+          : "No map-quality warning: no borrowed test, oversized leaf, shared file or long promise.",
+        hue: sc.hue,
+        rows: fixes.map((d) => ({ n: byId().get(d.node!)!, value: d.loc ? `${d.rule} · ${fmt(d.loc)} LOC` : d.rule, strength: d.loc / most })),
+      };
+    }
     if (lens() === "risk") {
       const d = risk()!.detail;
       return {
@@ -566,6 +588,20 @@ export default function CapabilitiesView(props: {
   });
   /** The card and inspector lead for a scored lens: why this capability has its color, or that it has none. */
   const leadOf = (id: string): Lead | null => {
+    if (lens() === "quality") {
+      const n = byId().get(id);
+      if (!n) return null;
+      const k = n.quality?.issues ?? 0;
+      const found = (props.map?.diagnostics ?? []).filter((d) => d.node === id && QUALITY_RULES.includes(d.rule));
+      return {
+        hue: QUALITY_HUE,
+        strong: k ? `${k}` : undefined,
+        text: k ? `map-quality ${k === 1 ? "warning" : "warnings"}: the map is valid, but not yet clear here` : "No map-quality warning",
+        rows: found.slice(0, 5).map((d) => ({ label: d.message, value: d.rule })),
+        more: found.length > 5 ? found.length - 5 : 0,
+        note: found[0]?.suggestion ? `Fix: ${found[0].suggestion}` : undefined,
+      };
+    }
     if (lens() === "risk") {
       const r = risk();
       const n = byId().get(id);
@@ -949,7 +985,7 @@ export default function CapabilitiesView(props: {
                   };
                   const flag = (): string | null => {
                     if (file && lens() === "weak") return null;
-                    if (lens() === "weak") return isWeak(level()) ? (level() === "none" ? " · no test" : " · thin") : null;
+                    if (lens() === "weak") return isWeak(level()) ? (level() === "none" ? " · no test" : " · thin") : level() === "untested" ? " · untested" : level() === "inherited" ? " · end to end" : null;
                     if (scored()) {
                       const v = file ? undefined : scored()!.scores.get(t.id);
                       return v ? ` · ${v.flag}` : null;
@@ -1314,8 +1350,9 @@ function TestBar(props: { node: CapNode; width?: number }) {
 }
 
 /** The signal rows of a capability: code size and how much test code it links. */
-function Signals(props: { node: CapNode; compact?: boolean }) {
+function Signals(props: { node: CapNode; compact?: boolean; titleOf?: (id: string) => string }) {
   const n = () => props.node;
+  const level = () => testLevel(n());
   const t = () => n().tests;
   return (
     <dl class="rail-signals">
@@ -1338,11 +1375,15 @@ function Signals(props: { node: CapNode; compact?: boolean }) {
         <Show when={testLevel(n()) !== "group"} fallback={<span class="text-[var(--plc-on-subtle)]">No code of its own</span>}>
           <span class="flex items-center gap-2">
             <TestBar node={n()} />
-            <span style={{ color: isWeak(testLevel(n())) ? LEVEL_STYLE[testLevel(n())].mark : undefined }}>{testsLine(n())}</span>
+            <span style={{ color: isWeak(level()) || level() === "untested" ? LEVEL_STYLE[level()].mark : undefined }} data-cap-tests-line={level()}>
+              {testsLine(n(), props.titleOf)}
+            </span>
           </span>
-          <Show when={!props.compact && t().unit_lines + t().e2e_lines > 0}>
-            <span class="block text-[11.5px] tabular-nums text-[var(--plc-on-subtle)]">
-              {fmt(t().unit_lines)} unit · {fmt(t().e2e_lines)} end-to-end lines
+          {/* Own lines first; lines a parent's end-to-end test lends are apart, and not in the per-100 ratio. */}
+          <Show when={!props.compact && t().unit_lines + t().e2e_lines + (t().inherited_lines ?? 0) > 0}>
+            <span class="block text-[11.5px] tabular-nums text-[var(--plc-on-subtle)]" data-cap-test-split>
+              Own: {fmt(t().unit_lines)} unit · {fmt(t().e2e_lines)} end-to-end lines
+              <Show when={t().inherited_lines}> · inherited: {fmt(t().inherited_lines!)} end-to-end lines</Show>
             </span>
           </Show>
         </Show>
@@ -1593,7 +1634,7 @@ function CapCard(props: { node: CapNode; el: HTMLElement; crumb: CapNode[]; chan
         <Show when={props.lead}>{(l) => <LensLead lead={l()} />}</Show>
         <p class="cap-card-promise">{props.node.promise}</p>
         <Show when={props.node.how}>{(how) => <p class="cap-how">{how()}</p>}</Show>
-        <Signals node={props.node} compact />
+        <Signals node={props.node} compact titleOf={(id) => props.crumb.find((c) => c.id === id)?.title ?? id} />
     </HoverCard>
   );
 }
@@ -1971,8 +2012,10 @@ function Detail(props: {
       <div>
         <h2 class="rail-title">
           {props.node.title}
-          <Show when={props.node.state === "planned"}>
-            <span class="ml-2 text-xs font-normal text-[var(--plc-on-muted)]">planned</span>
+          <Show when={props.node.state !== "built"}>
+            <span class="ml-2 text-xs font-normal text-[var(--plc-on-muted)]" data-cap-state={props.node.state}>
+              {props.node.state}
+            </span>
           </Show>
         </h2>
         <p class="rail-prose">{props.node.promise}</p>
@@ -1984,7 +2027,7 @@ function Detail(props: {
           )}
         </Show>
       </div>
-      <Signals node={props.node} />
+      <Signals node={props.node} titleOf={(id) => props.byId.get(id)?.title ?? id} />
       <Show when={props.change}>{(c) => <ChangeLine node={props.node} change={c().change} since={c().since} />}</Show>
       <Show when={props.lead}>{(l) => <LensLead lead={l()} />}</Show>
       <Show when={props.ranked}>
@@ -2077,6 +2120,25 @@ function Detail(props: {
       <Show when={tests().length}>
         <RailSection title="Tests" count={tests().length}>
           <FileList files={tests()} current={props.current} onOpen={props.onOpenAt} />
+        </RailSection>
+      </Show>
+      <Show when={props.node.tests.inherited_from?.length}>
+        <RailSection title="Tests from a parent" count={props.node.tests.inherited_from!.length} data-cap-inherited="">
+          <p class="mb-1 text-[12px] leading-snug text-[var(--plc-on-muted)]">End-to-end tests a parent links with <code class="font-mono text-[11.5px]">scope: subtree</code>. They prove this capability too.</p>
+          <ul class="flex flex-col">
+            <For each={props.node.tests.inherited_from}>
+              {(t) => (
+                <li>
+                  <button type="button" class="rail-row" classList={{ "rail-file-bad": !t.resolves }} disabled={!t.resolves} onClick={() => props.onOpenAt(t.path)} data-cap-inherited-test={t.path}>
+                    <span class="min-w-0">
+                      <span class="block truncate">{t.path.slice(t.path.lastIndexOf("/") + 1)}</span>
+                      <span class="block truncate text-[11.5px] text-[var(--plc-on-subtle)]">from {props.byId.get(t.node)?.title ?? t.node}</span>
+                    </span>
+                  </button>
+                </li>
+              )}
+            </For>
+          </ul>
         </RailSection>
       </Show>
       <Show when={props.node.docs.length}>
