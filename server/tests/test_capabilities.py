@@ -1314,3 +1314,29 @@ def test_a_guide_anchor_outside_the_repo_is_never_parsed(repo, tmp_path, monkeyp
         assert any("src/ext.test.ts resolves outside the repository" in d["message"] for d in r["diagnostics"])
         assert "src/ext.test.ts" not in parsed
         (repo / "docs/capabilities/collections.yaml").unlink(missing_ok=True)
+def test_claim_a_declaration_writes_only_and_keeps_every_other_line(repo, capsys):
+    from app.services.capabilities.authoring import add_names, file_declarations
+
+    area = repo / "docs/capabilities/collections.yaml"
+    before = area.read_text()
+    out = _cli(capsys, "capabilities", "claim", "calendar", "src/group.ts::Board.rank", "--path", str(repo))
+    assert "+ Board.rank" in out and "also claimed by: board" in out
+    after = area.read_text()
+    # One line changed: the flow list grew by the name.
+    assert [l for l in after.splitlines() if l not in before.splitlines()] == ["      only: [moveDate, Board.rank]"]
+    assert check(repo, None)["ok"]
+    decls = {d["name"]: d["claimed_by"] for d in file_declarations(repo, "src/group.ts")["declarations"]}
+    assert decls["Board.rank"] == ["board", "calendar"] and decls["moveDate"] == ["calendar"]
+    # A file the node does not claim yet gets a new {path, only} item.
+    _write(repo, {"src/extra.ts": "export function a() {\n  return 1;\n}\n\nexport function b() {\n  return 2;\n}\n"})
+    _cli(capsys, "capabilities", "claim", "calendar", "src/extra.ts::b", "--path", str(repo))
+    node = {n["id"]: n for n in check(repo, None)["nodes"]}["calendar"]
+    assert [(r["path"], [a["name"] for a in r.get("only", [])]) for r in node["refs"] if r["role"] == "implementation"] == [("src/group.ts", ["moveDate", "Board.rank"]), ("src/extra.ts", ["b"])]
+    # A name that is no declaration, or one the node claims whole, writes nothing.
+    snapshot = area.read_text()
+    with pytest.raises(SystemExit, match="matches 0 declarations"):
+        main(["capabilities", "claim", "calendar", "src/extra.ts::c", "--path", str(repo)])
+    assert area.read_text() == snapshot
+    # A block only: list grows by a line at its own indent.
+    text = "x:\n  title: X\n  promise: P\n  implementation:\n    - path: a.ts\n      only:\n        - a  # first\n"
+    assert add_names(text, "x", "implementation", "a.ts", ["b"]) == text + "        - b\n"

@@ -26,9 +26,9 @@ from typing import Any, Dict, List, Optional, Set, Tuple
 import yaml
 
 from app.services import file_classes
-from app.services.capabilities import links
+from app.services.capabilities import anchors, links
 from app.services.capabilities.check import TEST_CLASSES, _area_texts, _head_tree, _git, eligible_sizes
-from app.services.capabilities.model import Capability, CapabilityMap, _StrictLoader, load
+from app.services.capabilities.model import CODE_ROLES, Capability, CapabilityMap, _StrictLoader, load
 
 ROUNDS = 5  # suggest: files placed in one round can place the files only they link to, in the next
 SHARED = 3  # suggest: a file that this many capabilities import is plumbing, not one capability's code
@@ -40,8 +40,9 @@ def _scalar(path: str) -> str:
     return out[: -len("\n...\n")] if out.endswith("\n...\n") else out.rstrip("\n")
 
 
-def add_paths(text: str, cid: str, role: str, paths: List[str]) -> str:
-    """``text`` with ``paths`` appended to ``cid``'s ``role`` list, every other line kept."""
+def add_paths(text: str, cid: str, role: str, paths: List[str], only: Optional[List[str]] = None) -> str:
+    """``text`` with ``paths`` appended to ``cid``'s ``role`` list, every other line kept. With ``only``,
+    each path is a ``{path, only}`` item instead of a plain path."""
     if re.search("\r(?!\n)|[\x85\u2028\u2029]", text):
         raise SystemExit("the area file has unusual line breaks; edit it by hand")
     if any(getattr(ev, "anchor", None) for ev in yaml.parse(text, Loader=yaml.SafeLoader)):
@@ -54,7 +55,12 @@ def add_paths(text: str, cid: str, role: str, paths: List[str]) -> str:
     lines = re.findall(r"[^\n]*\n|[^\n]+$", text)
     if lines and not lines[-1].endswith("\n"):
         lines[-1] += nl
-    items = [_scalar(p) for p in paths]
+
+    def item(p: str, dash: str) -> str:
+        """One list item's text after ``- ``; ``dash`` is the whitespace before the dash."""
+        if only is None:
+            return _scalar(p)
+        return f"path: {_scalar(p)}{nl}{dash}  only: [{', '.join(_scalar(x) for x in only)}]"
 
     def last_content(node: yaml.Node) -> int:
         """The last line of ``node`` that holds YAML, not a blank or a comment."""
@@ -72,7 +78,7 @@ def add_paths(text: str, cid: str, role: str, paths: List[str]) -> str:
     keys = {k.value: (k, v) for k, v in node.value}
     if role not in keys:
         col = node.value[0][0].start_mark.column
-        block = [f"{' ' * col}{role}:{nl}", *(f"{' ' * (col + 2)}- {i}{nl}" for i in items)]
+        block = [f"{' ' * col}{role}:{nl}", *(f"{' ' * (col + 2)}- {item(p, ' ' * (col + 2))}{nl}" for p in paths)]
         if role != "tests" and "tests" in keys:  # keep code roles before tests
             at = keys["tests"][0].start_mark.line
         else:
@@ -89,7 +95,7 @@ def add_paths(text: str, cid: str, role: str, paths: List[str]) -> str:
             raise SystemExit(f"{cid}.{role} is a flow list with comments inside; edit it by hand")
         col = node.value[0][0].start_mark.column + 2
         old = [text[v.start_mark.index : v.end_mark.index] for v in seq.value]
-        block = "".join(f"{nl}{' ' * col}- {i}" for i in [*old, *items])
+        block = "".join(f"{nl}{' ' * col}- {i}" for i in [*old, *(item(p, ' ' * col) for p in paths)])
         rest = text[seq.end_mark.index :]
         comment = re.match(r"[ \t]*#[^\r\n]*", rest)  # a comment on the list's line stays on the key's line
         if comment:
@@ -98,7 +104,37 @@ def add_paths(text: str, cid: str, role: str, paths: List[str]) -> str:
     first = lines[seq.value[0].start_mark.line]
     dash = re.match(r"\s*", first).group(0) if first.lstrip().startswith("-") else " " * (seq.value[0].start_mark.column - 2)
     at = last_content(seq) + 1
-    lines[at:at] = [f"{dash}- {i}{nl}" for i in items]
+    lines[at:at] = [f"{dash}- {item(p, dash)}{nl}" for p in paths]
+    return "".join(lines)
+
+
+def add_names(text: str, cid: str, role: str, path: str, names: List[str]) -> str:
+    """``text`` with ``names`` appended to the ``only:`` list of ``cid``'s ``{path, only}`` item in ``role``."""
+    doc = yaml.compose(text, Loader=yaml.SafeLoader)
+    node = next((v for k, v in (doc.value if isinstance(doc, yaml.MappingNode) else []) if k.value == cid), None)
+    seq = next((v for k, v in (node.value if isinstance(node, yaml.MappingNode) else []) if k.value == role), None)
+    entry = next(
+        (i for i in (seq.value if isinstance(seq, yaml.SequenceNode) else []) if isinstance(i, yaml.MappingNode) and any(k.value == "path" and v.value == path for k, v in i.value)),
+        None,
+    )
+    only = next((v for k, v in (entry.value if entry is not None else []) if k.value == "only"), None)
+    if not isinstance(only, yaml.SequenceNode) or not only.value:
+        raise SystemExit(f"{cid}.{role} has no only: list for {path}; edit it by hand")
+    nl = "\r\n" if "\r\n" in text else "\n"
+    if only.flow_style:
+        span = text[only.start_mark.index : only.end_mark.index]
+        if "#" in span:
+            raise SystemExit(f"the only: list for {path} has comments inside; edit it by hand")
+        old = [text[v.start_mark.index : v.end_mark.index] for v in only.value]
+        return text[: only.start_mark.index] + f"[{', '.join([*old, *(_scalar(x) for x in names)])}]" + text[only.end_mark.index :]
+    last = only.value[-1]
+    lines = re.findall(r"[^\n]*\n|[^\n]+$", text)
+    if lines and not lines[-1].endswith("\n"):
+        lines[-1] += nl
+    first = lines[only.value[0].start_mark.line]
+    dash = re.match(r"\s*", first).group(0)
+    at = last.end_mark.line if last.end_mark.column > 0 else last.end_mark.line - 1
+    lines[at + 1 : at + 1] = [f"{dash}- {_scalar(x)}{nl}" for x in names]
     return "".join(lines)
 
 
@@ -210,6 +246,79 @@ def claim(root: Path, cid: str, folder: str, tests: Optional[str] = None) -> str
         out += [f"    = {p} ({', '.join(m.owners[p])})" for p in elsewhere]
     if not edits:
         out.append("  nothing to add; the area file is unchanged")
+    return "\n".join(out)
+
+
+def file_declarations(root: Path, path: str) -> Dict[str, Any]:
+    """The declarations of ``path`` an ``only:`` can name, each with the capabilities that claim it:
+    by name through ``only:``, or the whole file. For the inspector's assign action."""
+    m = _Map(root)
+    if path not in m.sizes:
+        raise SystemExit(f"{path} is not a code file that Srcly counts")
+    if not anchors.supported(path):
+        raise SystemExit("only: works in TS, JS and Python files")
+    found = anchors.declarations(m.root, [path]).get(path, {})
+    whole = [cid for cid, n in m.cmap.nodes.items() if any(r.path == path and r.only is None for r in n.refs if r.role in CODE_ROLES)]
+    named: Dict[str, List[str]] = {}
+    for cid, n in m.cmap.nodes.items():
+        for r in n.refs:
+            if r.role in CODE_ROLES and r.path == path and r.only:
+                for x in r.only:
+                    named.setdefault(x, []).append(cid)
+    decls = []
+    for name, cands in sorted(found.items(), key=lambda kv: (kv[1][0].line, kv[0])):
+        if len(cands) != 1:  # a name an only: cannot pick out
+            continue
+        a = cands[0]
+        decls.append({"name": name, "line": a.line, "end_line": a.end_line, "detail": a.detail, "claimed_by": list(dict.fromkeys(named.get(name, [])))})
+    return {"path": path, "loc": m.sizes[path], "whole_file": whole, "declarations": decls}
+
+
+def claim_names(root: Path, cid: str, path: str, names: List[str]) -> str:
+    """Add ``names`` to ``cid``'s ``only:`` claim on ``path``: into its existing ``{path, only}`` item, or as
+    a new ``implementation`` item. Each name must be exactly one declaration in the file."""
+    m = _Map(root)
+    n = m.node(cid)
+    path = m.folder(path)
+    if path not in m.sizes:
+        raise SystemExit(f"{path} is not a code file that Srcly counts")
+    if not anchors.supported(path):
+        raise SystemExit("only: works in TS, JS and Python files")
+    refs = [r for r in n.refs if r.role in CODE_ROLES and r.path == path]
+    if any(r.only is None for r in refs):
+        raise SystemExit(f"{cid} already claims all of {path}; nothing to add")
+    found = anchors.declarations(m.root, [path]).get(path, {})
+    for x in names:
+        cands = found.get(x, [])
+        if len(cands) != 1:
+            near = ", ".join(sorted(k for k in found if k.split(".")[-1] == x.split(".")[-1])[:5])
+            raise SystemExit(f"{x!r} matches {len(cands)} declarations in {path}" + (f"; did you mean {near}?" if near and not cands else ""))
+    have = [x for r in refs for x in r.only or []]
+    new = [x for x in dict.fromkeys(names) if x not in have]
+    if new and n.state == "built" and not n.code_paths() and not m.proven(cid):
+        raise SystemExit(f"{cid} has no test, so claiming code would fail missing-test; link a test first")
+    if new:
+        file = root.resolve() / n.file
+        old = file.read_bytes().decode("utf-8")
+        role = refs[0].role if refs else "implementation"
+        text = add_names(old, cid, role, path, new) if refs else add_paths(old, cid, role, [path], only=new)
+        expected = yaml.load(old, Loader=_StrictLoader)
+        items = list(expected[cid].get(role) or [])
+        hit = next((i for i in items if isinstance(i, dict) and i.get("path") == path), None)
+        if hit is not None:
+            hit["only"] = list(hit["only"]) + new
+        else:
+            items.append({"path": path, "only": new})
+        expected[cid][role] = items
+        if yaml.load(text, Loader=_StrictLoader) != expected:
+            raise SystemExit(f"could not add the names to {n.file} without changing anything else; nothing written")
+        file.write_bytes(text.encode("utf-8"))
+    others = sorted({c for c in m.owners.get(path, []) if c != cid})
+    out = [f"{cid} ({n.file}):", f"  {path}: added {len(new)} of {len(names)} names to only:"]
+    out += [f"    + {x} (lines {found[x][0].line}-{found[x][0].end_line})" for x in new]
+    out += [f"    = {x} (already claimed)" for x in names if x not in new]
+    if others:
+        out.append(f"  also claimed by: {', '.join(others)}")
     return "\n".join(out)
 
 
