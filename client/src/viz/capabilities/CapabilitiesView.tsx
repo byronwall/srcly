@@ -283,7 +283,11 @@ export default function CapabilitiesView(props: {
     const sel = selected();
     const l = links();
     if (!lay || !sel || !l || !byId().has(sel)) return null;
-    const shown = new Set(lay.tiles.filter((t) => !t.file).map((t) => t.id));
+    // Outside the import graph there is nothing to mark: the chip and the inspector name the reason instead.
+    const e = edges();
+    if (e?.status === "ok" && e.na[sel]) return null;
+    // Capabilities on screen: tiles, and the boxes a zoomed area draws its leaves as (groups of file tiles).
+    const shown = new Set([...lay.tiles.filter((t) => !t.file).map((t) => t.id), ...lay.groups.filter((g) => !g.own && byId().has(g.id)).map((g) => g.id)]);
     const place = (id: string) => {
       for (let n = byId().get(id); n; n = n.parent ? byId().get(n.parent) : undefined) if (shown.has(n.id)) return n.id;
       return null;
@@ -566,7 +570,11 @@ export default function CapabilitiesView(props: {
                   return (
                     <div
                       class="cap-area"
-                      classList={{ "cap-area-unclaimed": unclaimed }}
+                      classList={{
+                        "cap-area-unclaimed": unclaimed,
+                        "cap-link-in": !g.own && !!linkMarks()?.into.has(g.id),
+                        "cap-link-out": !g.own && !!linkMarks()?.out.has(g.id),
+                      }}
                       style={{ left: `${g.x}px`, top: `${g.y}px`, width: `${g.w}px`, height: `${g.h}px` }}
                       data-cap-area={g.id}
                     >
@@ -723,6 +731,13 @@ export default function CapabilitiesView(props: {
                 }}
               </For>
               {/* The selection's link counts and the way into Links mode, just under its box. */}
+              <Show when={!linksMode() && placeOfSelection() && edges()?.status === "ok" && current() && (edges() as { na: Record<string, string> }).na[current()!.id]}>
+                {(reason) => (
+                  <div class="cap-link-chip" style={{ left: `${Math.max(2, Math.min(placeOfSelection()!.x + 2, size().w - 260))}px`, top: `${Math.min(placeOfSelection()!.y + placeOfSelection()!.h + 3, size().h - 32)}px` }} data-cap-link-chip>
+                    <span class="pr-2 text-[var(--plc-on-subtle)]">Links: n/a, {reason()}</span>
+                  </div>
+                )}
+              </Show>
               <Show when={!linksMode() && linkMarks() && placeOfSelection()}>
                 {(b) => (
                   <div class="cap-link-chip" style={{ left: `${Math.max(2, Math.min(b().x + 2, size().w - 260))}px`, top: `${Math.min(b().y + b().h + 3, size().h - 32)}px` }} data-cap-link-chip>
@@ -798,7 +813,7 @@ export default function CapabilitiesView(props: {
         </RailPanel>
       </Show>
 
-      <Show when={linksMode() && current() && links() && size().w > 10}>
+      <Show when={linksMode() && current() && links() && linksOf(current()!.id).state === "ok" && size().w > 10}>
         <div class="absolute inset-y-0 left-0" style={{ width: `${size().w}px` }}>
           <Neighborhood
             map={props.map!}
@@ -1264,6 +1279,26 @@ function Detail(props: {
                 <button type="button" class="cap-link self-start text-[12px]" onClick={() => props.onShowLinks!()} data-cap-show-links-rail>
                   Show links as a picture →
                 </button>
+              </Show>
+              <Show when={Object.keys(props.node.uses ?? {}).filter((id) => !l().uses.some((e) => e.to === id)).length}>
+                {/* A label on an area is backed by its capabilities' imports, not a direct edge: list it with its sentence. */}
+                <RailSection title="Labeled flows" data-cap-labeled="">
+                  <ul class="flex flex-col">
+                    <For each={Object.entries(props.node.uses ?? {}).filter(([id]) => !l().uses.some((e) => e.to === id))}>
+                      {([id, label]) => (
+                        <li>
+                          <button type="button" class="rail-row" onClick={() => props.onSelect(id)}>
+                            <span class="min-w-0">
+                              <span class="block truncate">{props.byId.get(id)?.title ?? id}</span>
+                              <span class="block text-[11.5px] text-[var(--plc-on-subtle)]">{label}</span>
+                            </span>
+                            <span class="shrink-0 text-[11.5px] text-[var(--plc-on-subtle)]">labeled</span>
+                          </button>
+                        </li>
+                      )}
+                    </For>
+                  </ul>
+                </RailSection>
               </Show>
               <Show when={l().usedBy.length}>
                 <LinkSection title="Used by" dir="usedBy" node={props.node} list={l().usedBy} byId={props.byId} onSelect={props.onSelect} />

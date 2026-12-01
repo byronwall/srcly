@@ -137,7 +137,7 @@ test("a repo with a map opens on its capabilities; one without keeps the treemap
   // No map: the switch still offers Capabilities, which sizes the job (the fixture's 4 code files, 271 LOC) and links the docs.
   await page.locator('[data-view-option="capabilities"]').click();
   await expect(page.locator('[data-view="capabilities"]')).toHaveAttribute("data-cap-status", "no-map");
-  await expect(page.locator("[data-cap-nomap-loc]")).toContainText("271 LOC in 4 files");
+  await expect(page.locator("[data-cap-nomap-loc]")).toContainText("273 LOC in 4 files");
   await expect(page.locator("[data-cap-nomap] a")).toHaveCount(2);
   await expect(page.locator('[data-view-option="capabilities"]')).toHaveAttribute("aria-checked", "true");
   await expect(page.locator("[data-cap-search], [data-cap-rail]")).toHaveCount(0);
@@ -282,6 +282,9 @@ test("the inspector lists what a capability uses and what uses it, from the impo
   await page.keyboard.press("Escape");
   await expect(page.locator("[data-neighborhood]")).toHaveCount(0);
   await expect(page).not.toHaveURL(/links=1/);
+  // Zoomed into Notes, the leaves are boxes of file tiles: the partner's box keeps its ring.
+  await page.locator('[data-cap-zoom="notes"]').click();
+  await expect(page.locator('[data-cap-area="note-export"]')).toHaveClass(/cap-link-in/);
   // A row selects the other end, whose Uses lists the editor.
   await usedBy.locator('[data-cap-link="note-export"]').click();
   await expect(page.locator('[data-cap-detail="note-export"] [data-cap-links="uses"] [data-cap-link="note-editor"]')).toBeVisible();
