@@ -40,7 +40,7 @@ from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Set, Tuple
 
 from app.services import file_classes
-from app.services.capabilities import anchors
+from app.services.capabilities import anchors, quality
 from app.services.capabilities.model import (
     AREA_DIR,
     CODE_ROLES,
@@ -569,6 +569,8 @@ def check(
 
     diags.extend(_unbacked_uses(root, cmap, nodes_json))
     loc = _size(cmap, nodes_json, claimants, sizes)
+    quality_diags, next_fixes = quality.assess(root, cmap, nodes_json, claimants, sizes)
+    diags.extend(quality_diags)
     unclaimed = sorted(
         ({"path": p, "loc": v, "new": p in added} for p, v in sizes.items() if p not in claimants),
         key=lambda x: (-x["loc"], x["path"]),
@@ -588,6 +590,7 @@ def check(
         diagnostics=[d.to_json() for d in diags],
         unclaimed=unclaimed,
         shared=shared,
+        next_fixes=next_fixes,
     )
     return result
 
@@ -731,11 +734,19 @@ def render(result: Dict[str, Any], *, unclaimed_limit: int = 15) -> str:
             continue
         lines.append("")
         lines.append(f"{label} ({len(items)}):")
+        # Map-quality warnings can be many: one line per rule here, the worst under "Next fixes".
+        tally: Dict[str, int] = {}
         for d in items:
+            if d["rule"] in quality.RULES:
+                tally[d["rule"]] = tally.get(d["rule"], 0) + 1
+                continue
             where = ":".join(x for x in (d.get("file"), d.get("node")) if x)
             lines.append(f"  [{d['rule']}] {where + ': ' if where else ''}{d['message']}")
             if d.get("suggestion"):
                 lines.append(f"      → {d['suggestion']}")
+        for rule in quality.RULES:
+            if rule in tally:
+                lines.append(f"  [{rule}] {tally[rule]} map-quality warnings (the worst are under Next fixes; all are in --format json)")
     if result["status"] == "checked":
         lines.append("")
         lines.append("Capabilities (allocated LOC, own files, tests resolved/linked):")
@@ -761,6 +772,12 @@ def render(result: Dict[str, Any], *, unclaimed_limit: int = 15) -> str:
             lines.append(f"Largest unclaimed files ({len(result['unclaimed'])} in all):")
             for u in result["unclaimed"][:unclaimed_limit]:
                 lines.append(f"  {u['loc']:>6,} {u['path']}{' (new)' if u['new'] else ''}")
+    if result.get("next_fixes"):
+        lines.append("")
+        lines.append(f"Next fixes for the map ({len(result['next_fixes'])} of {result['counts']['warning']} warnings):")
+        for i, f in enumerate(result["next_fixes"], 1):
+            lines.append(f"  {i}. [{f['rule']}] {f['node']}: {f['message']}")
+            lines.append(f"      → {f['suggestion']}")
     lines.append("")
     c = result.get("counts") or {"error": sum(d["severity"] == "error" for d in result["diagnostics"])}
     lines.append("PASS" if result["ok"] else f"FAIL: {c['error']} errors")

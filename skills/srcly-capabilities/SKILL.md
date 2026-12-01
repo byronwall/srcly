@@ -82,6 +82,7 @@ uvx srcly capabilities check . --no-base --format json --out tmp/capabilities.js
 - Fix every error. Each message names the file, the node and the fix.
 - Read `unclaimed` in the JSON, largest first. For each large file, claim it under the capability it serves, or decide that it is plumbing and leave it.
 - Read `shared`: a file with many owners usually needs `only:` names, or it belongs to the parent.
+- Work through **Next fixes**: replace a borrowed test (`unrelated-test`) with the test that exercises the code, or `state: untested`; split an `oversized-leaf`; narrow a `shared-file`; cut a `long-promise` to 1 or 2 sentences.
 - Stop when the main areas are mapped and the check passes. Report the claimed and unclaimed LOC (`loc.claimed`, `loc.unclaimed`, `loc.claimed_pct`) and the largest unclaimed files, so the reviewer sees what is left.
 
 ### 6. Hand it to a person
