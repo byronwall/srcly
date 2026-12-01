@@ -66,6 +66,8 @@ def test_srcly_toml_problems_are_reported_and_subfolder_scans_agree(tmp_path) ->
     config = srcly_config.load(tmp_path)
     assert config.classes == () and config.layers == ()
     assert any("classes must be a table" in e for e in config.errors)
+    (tmp_path / "srcly.toml").write_bytes("[classes]\nconfig = ['x/**']\n".encode("utf-16"))
+    assert classify("x/a.ts", tmp_path)[0] == "code" and srcly_config.load(tmp_path).errors == ("srcly.toml must be UTF-8",)
     # The built-in rules read the Git-root path: a file under tests/ is a test from any scan root.
     (tmp_path / "server" / "tests").mkdir(parents=True)
     assert classify("fake_engine.py", tmp_path / "server" / "tests")[0] == "test"

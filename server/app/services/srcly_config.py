@@ -76,13 +76,14 @@ def _parse(path: Path, stamp: Tuple[int, int]) -> Tuple[dict, Tuple[str, ...]]:
         return tomllib.loads(path.read_text(encoding="utf-8")), ()
     except OSError:
         return {}, ()
+    except UnicodeDecodeError:
+        return {}, (f"{FILE_NAME} must be UTF-8",)
     except tomllib.TOMLDecodeError as exc:
         return {}, (f"{FILE_NAME} is not valid TOML: {exc}",)
 
 
-@lru_cache(maxsize=64)
 def _locate(root: Path) -> Tuple[Path, str]:
-    """``(Git root, root relative to it)``; cached, since ``classify`` asks once per file."""
+    """``(Git root, root relative to it)``; not cached, so a repository created after a scan is found."""
     from app.services.analysis import find_repo_root
 
     root = root.resolve()
