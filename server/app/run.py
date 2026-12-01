@@ -80,7 +80,7 @@ def _main(argv: list[str] | None = None) -> None:
     - Opens the default browser to the app URL.
     """
     argv = list(argv) if argv is not None else sys.argv[1:]
-    if argv and argv[0] in {"scan", "report", "hotspots", "explain", "compare", "changes", "findings", "fix", "check", "refs", "trace", "impact", "capabilities"}:
+    if argv and argv[0] in {"scan", "report", "hotspots", "explain", "compare", "changes", "findings", "fix", "check", "refs", "state", "trace", "impact", "capabilities"}:
         # stderr, so JSON on stdout stays clean.
         print(startup_info.version_line(), file=sys.stderr, flush=True)
         _run_headless(argv)
@@ -342,6 +342,14 @@ def _run_headless(argv: list[str]) -> None:
             "and dataflow.md with ranked work packets. Takes minutes on a big app."
         ),
     )
+    report_parser.add_argument(
+        "--state",
+        action="store_true",
+        help=(
+            "Also run the implicit-state checks (needs Node 18+, seconds): state clusters, stuck busy flags and "
+            "overloaded status fields, with a work packet in report.md. --dataflow includes them."
+        ),
+    )
     report_parser.add_argument("--tree-depth", type=_positive_int, default=3, help="Maximum depth in tree.summary.json.")
     report_parser.add_argument("--tree-top", type=_positive_int, default=6, help="Maximum children per tree level.")
     report_parser.add_argument("--include-tree", action="store_true", help="Also write/include the full raw tree.json artifact.")
@@ -510,6 +518,13 @@ def _run_headless(argv: list[str]) -> None:
         "--refresh", action="store_true", help="Rerun lint and type checks instead of reusing cached results."
     )
 
+    state_parser = subparsers.add_parser(
+        "state",
+        help="Find implicit state machines in TypeScript (needs Node 18+): clusters, stuck busy flags, status fields.",
+    )
+    state_parser.add_argument("path", nargs="?", help="Folder to check. Defaults to the enclosing Git repo root.")
+    state_parser.add_argument("--format", choices=("md", "json"), default="md", help="md (default) or json (the engine result).")
+    state_parser.add_argument("--refresh", action="store_true", help="Run the checks again instead of reusing the saved result.")
     check_parser = subparsers.add_parser("check", help="Fail when a code file over the size budget grows.")
     check_parser.add_argument("path", nargs="?", help="Path to check. Defaults to the enclosing Git repo root.")
     check_parser.add_argument(
@@ -568,6 +583,11 @@ def _dispatch(args) -> None:
         from app.services.findings import listing
 
         print(listing.run(_resolve_target_path(args.path), args.rule or (), args.format, refresh=args.refresh))
+        return
+    if args.command == "state":
+        from app.services.dataflow import state
+
+        print(state.run(_resolve_target_path(args.path), args.format, refresh=args.refresh))
         return
     if args.command == "refs":
         from app.services.symbols import refs
@@ -632,6 +652,7 @@ def _dispatch(args) -> None:
                 quadrant_cohort=args.quadrant_cohort,
                 include_classes=("code", *args.include_class),
                 dataflow=args.dataflow,
+                state=args.state,
             )
             # Static reference (metric schema, agent guide) and the findings_top prefix are artifacts,
             # not per-run evidence; `report --out` still writes them.
@@ -660,6 +681,7 @@ def _dispatch(args) -> None:
                 quadrant_cohort=args.quadrant_cohort,
                 include_classes=("code", *args.include_class),
                 dataflow=args.dataflow,
+                state=args.state,
             )
             written = reporting.write_artifacts(payload, out_dir, output_format=output_format)
             if args.verbose:

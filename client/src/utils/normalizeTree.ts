@@ -62,6 +62,7 @@ export const DEFAULT_METRICS = {
   dataflow_fan_out: null,
   dataflow_representation_changes: null,
   dataflow_path_depth: null,
+  dataflow_implicit_state: null,
   na_reason: "",
   na_reasons: null,
   analysis_status: "ok",

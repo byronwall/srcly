@@ -697,6 +697,31 @@
       "witness": false
     },
     {
+      "aggregation": "sum",
+      "color_domain": [
+        0,
+        1,
+        3
+      ],
+      "color_per_file": true,
+      "description": "Implicit state machines that live in the file: slots several functions write together, busy flags a newer call never clears, and status fields with many values. Each wants one explicit state field.",
+      "direction": "higher-worse",
+      "group": "Data flow",
+      "id": "dataflow_implicit_state",
+      "label": "Implicit State",
+      "languages": [
+        "ts",
+        "tsx"
+      ],
+      "picker": true,
+      "scope": "file",
+      "short_label": "State",
+      "unit": "hits",
+      "unit_one": "hit",
+      "viewer_label": null,
+      "witness": false
+    },
+    {
       "aggregation": "max",
       "color_domain": [
         0,

@@ -120,6 +120,7 @@ def get_file_markers(
             markers = collect_markers(str(file_path))
             markers.update(_findings_markers(file_path))
             markers.update(_dataflow_markers(file_path))
+            markers.update(_state_markers(file_path))
     except HTTPException:
         raise
     except Exception as e:
@@ -146,6 +147,13 @@ def _dataflow_markers(file_path: Path) -> dict:
     from app.services.dataflow import signals
 
     return signals.markers_for(str(file_path.resolve()), signals.latest_for_file(file_path))
+
+
+def _state_markers(file_path: Path) -> dict:
+    """Lines behind the implicit-state count, from the last saved ``stateSignals`` result, while the file is unchanged."""
+    from app.services.dataflow import state
+
+    return state.markers_for(str(file_path.resolve()), state.latest_for_file(file_path))
 
 
 @router.get("/findings")

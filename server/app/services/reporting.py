@@ -32,6 +32,7 @@ def scan_tree(
     activity_window: str | None = None,
     refresh: bool = False,
     dataflow: bool = False,
+    state: bool = False,
 ) -> Node:
     """
     Scan ``root_path`` and lay Git activity for ``activity_window`` (default
@@ -42,6 +43,8 @@ def scan_tree(
     rescanning. ``refresh`` rescans and reruns the checks. ``dataflow`` also
     runs the data-flow engine's render-path report (minutes on a big app)
     and lays its metrics over the tree; ``tree._dataflow`` keeps the result.
+    ``state`` runs the engine's implicit-state checks (tier 1, seconds) and
+    lays their count over the tree; ``tree._state`` keeps the result.
     """
     from concurrent.futures import ThreadPoolExecutor
 
@@ -50,13 +53,18 @@ def scan_tree(
     root = root_path.resolve()
     fingerprint = cache.fingerprint(root)
     from app.services.dataflow import signals as dataflow_signals
+    from app.services.dataflow import state as dataflow_state
 
-    with ThreadPoolExecutor(max_workers=2) as pool:
+    with ThreadPoolExecutor(max_workers=3) as pool:
         checks = pool.submit(
             lambda: lint_findings.collect(root, fingerprint=fingerprint, use_cache=not refresh)
         )
+        machines = (
+            pool.submit(lambda: dataflow_state.collect(root, fingerprint=fingerprint, use_cache=not refresh)) if state else None
+        )
+        # The engine answers one request at a time: the seconds-long state checks go before the minutes-long legacy report.
         flow = (
-            pool.submit(lambda: dataflow_signals.collect(root, fingerprint=fingerprint, use_cache=not refresh))
+            pool.submit(lambda: (machines.result() if machines else None, dataflow_signals.collect(root, fingerprint=fingerprint, use_cache=not refresh))[1])
             if dataflow
             else None
         )
@@ -66,8 +74,12 @@ def scan_tree(
         signals = flow.result() if flow else None
         if signals is not None:
             dataflow_signals.apply_to_tree(data, signals)
+        state_report = machines.result() if machines else None
+        if state_report is not None:
+            dataflow_state.apply_to_tree(data, state_report)
     tree = Node.model_validate(data)
     tree._dataflow = signals
+    tree._state = state_report
     tree._analysis = AnalysisInfo(
         reused=entry is not None,
         scanned_at=datetime.fromtimestamp(scanned_at, timezone.utc).isoformat(timespec="seconds"),
@@ -142,12 +154,15 @@ def build_report_payload(
     quadrant_cohort: str | None = None,
     include_classes: Iterable[str] = ("code",),
     dataflow: bool = False,
+    state: bool = False,
 ) -> dict[str, Any]:
     if profile not in PROFILE_WEIGHTS:
         raise ValueError(f"Unknown profile: {profile}")
     metric = metric or metric_catalog.profile_lead(profile)
 
-    tree = scan_tree(root_path, verbose=verbose, activity_window=activity_window, refresh=refresh, dataflow=dataflow)
+    tree = scan_tree(
+        root_path, verbose=verbose, activity_window=activity_window, refresh=refresh, dataflow=dataflow, state=state or dataflow
+    )
     rank_options = dict(
         profile=profile,
         root_path=root_path,
@@ -215,7 +230,8 @@ def build_report_payload(
             deprioritize_paths=deprioritize_paths,
         )
         + (f"\n{quadrants.render_markdown(quadrant_result)}" if quadrant_result else "")
-        + (f"\n{render_dataflow_section(signals, root_path)}" if signals else ""),
+        + (f"\n{render_dataflow_section(signals, root_path)}" if signals else "")
+        + (f"\n{_render_state_section(tree._state, root_path)}" if tree._state else ""),
         "action_plan_markdown": action_plan_markdown,
         "agent_skill_markdown": render_agent_skill(),
     }
@@ -223,6 +239,8 @@ def build_report_payload(
         payload["quadrants"] = quadrant_result
     if signals is not None and signals.result is not None:
         payload["dataflow_markdown"] = signals.result.markdown
+    if tree._state is not None:
+        payload["implicit_state"] = tree._state.as_dict()
     if include_tree:
         payload["tree"] = _node_to_json(tree)
     if include_dependencies:
@@ -669,6 +687,13 @@ def render_markdown_report(
     )
 
     return "\n".join(lines) + "\n"
+
+
+def _render_state_section(report: Any, root_path: Path) -> str:
+    from app.services.dataflow import state as dataflow_state
+
+    prefix = _display_path(report.root, root_path)
+    return dataflow_state.render_section(report, lambda f: f if prefix in (".", "") else f"{prefix}/{f}")
 
 
 def render_dataflow_section(signals: Any, root_path: Path, limit: int = 15) -> str:

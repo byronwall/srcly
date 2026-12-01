@@ -100,6 +100,7 @@ class Metrics(BaseModel):
     dataflow_fan_out: int | None = None
     dataflow_representation_changes: int | None = None
     dataflow_path_depth: int | None = None
+    dataflow_implicit_state: int | None = None
 
     na_reason: str = ""
     # Per-metric reasons that override ``na_reason`` (activity has its own:
@@ -199,6 +200,7 @@ class Node(BaseModel):
     _analysis: AnalysisInfo | None = PrivateAttr(default=None)
     # Root only, CLI only: the data-flow signals ``scan_tree(dataflow=True)`` laid over the tree.
     _dataflow: Any = PrivateAttr(default=None)
+    _state: Any = PrivateAttr(default=None)
 
     model_config = {
         "populate_by_name": True
