@@ -19,6 +19,7 @@ type Capability = {
   promise: string                    // 1–2 sentences of observable behavior; the capability's own docs
   how?: string                       // how it works: steps, data, interaction; a few sentences
   parent?: Id
+  order?: number                     // integer place among its siblings; see below
   state?: "planned" | "built" | "untested"  // default built; a planned node may claim no code
   reason?: string                    // one line; required with, and only with, state: untested
   tasks?: string[]                   // planning IDs, such as TASK-0101
@@ -38,6 +39,7 @@ type AreaFile = Record<Id, Capability>
 - `scope: subtree` on a test marks an end-to-end test that proves the node and every node below it, such as a scenario test that drives a pipeline through its public entry. A descendant with no tests of its own passes `missing-test` through it. Its lines are counted apart, as "covered end to end", so the map still shows which steps have no test of their own. Only a node with children may use it.
 - `state: untested` marks built code that has no tests on purpose, such as a dev script or a fixture generator. It needs a one-line `reason`. The node passes with a `missing-test` warning, the text output lists it under "Untested on purpose", and the app shows it as untested. A node with this state may not link tests: when a test arrives, remove the state.
 - A node with children may also claim code.
+- `order:` keeps an authored order, such as pipeline stages or the steps of a user journey. When every sibling (every child of one parent, or every root) has one, the Capabilities view lays them out in that order, smallest first, instead of by size. When only some have it, or two share a value, the view sorts by size and the check warns (`partial-order`).
 - `only:` narrows a shared file to named parts:
   - In `entry` and `implementation`, each name is a declaration's qualified name in that file, from Srcly's TS and Python symbol extractors: `groupRows` for a top-level function, `Store.bump` for a member. A TypeScript type and value with one name count as one declaration.
   - In `tests`, a name can also be a static test title: the literal first argument of `describe`, `it`, `test`, `suite` or `context`, with modifiers that still register a test (`.only`, `.skip`, Playwright's `test.describe.serial`) or a factory (`test.each(rows)("title")`, `it.skipIf(x)("title")`). Helpers such as `test.step` are not tests. A template literal with `${...}` is not static, and a commented-out test never counts. Python test functions and classes are declarations.
@@ -91,6 +93,7 @@ Head is the working tree: tracked files and untracked files that Git does not ig
 | `oversized-leaf` | warning | A node with no children allocates more than 3,000 LOC or claims more than 30 files. Split it. |
 | `shared-file` | warning | Several nodes claim one code file, and at least one claims it whole. Narrow each claim with `only:`, or claim it once on the parent. |
 | `long-promise` | warning | A promise has more than 2 sentences. Move the mechanism to `how`. |
+| `partial-order` | warning | Some siblings have `order:` and some do not, or two siblings share a value. The view then sorts them by size. |
 | `not-code`, `not-a-test` | warning | A code role names a file that is not eligible code (it adds no LOC), or `tests` names a file that is not a test or fixture. |
 
 The last four are map-quality rules: the map is valid, but not yet good. The text output counts them per rule and lists up to 10 **Next fixes**, taking the worst of each rule in turn (borrowed tests, oversized leaves, shared files, long promises; largest LOC first).
@@ -183,7 +186,7 @@ The check asserts that the roots' totals plus Unclaimed equal the eligible LOC, 
 
 - `ok`, `status` (`checked` or `no-map`), `counts` by severity, `base` (`ref` and `sha`) or `base_note`.
 - `loc`: `eligible`, `claimed` (and `claimed_exact` as `[numerator, denominator]`), `unclaimed`, file counts, `claimed_pct` and `invariant_holds`.
-- `nodes`, depth-first from each root: `id`, `file`, `title`, `promise`, `how` (null when absent), `parent`, `children`, `state`, `reason` (null unless `untested`), `tasks`, `docs`, `refs` (each with `role`, `path`, `exists`, `class`, `resolves`, for `only:` each name's `resolved` anchor or its `candidates`, and `description` when the file states one), `descriptions` (`files` and `described`: the node's own claimed code files, and how many state what they do), `loc` (`direct`, `total`, `total_exact`, `files`, `shared_files`) and `tests` (`linked`, `resolved`).
+- `nodes`, depth-first from each root: `id`, `file`, `title`, `promise`, `how` (null when absent), `parent`, `order` (null when absent), `children`, `state`, `reason` (null unless `untested`), `tasks`, `docs`, `refs` (each with `role`, `path`, `exists`, `class`, `resolves`, for `only:` each name's `resolved` anchor or its `candidates`, and `description` when the file states one), `descriptions` (`files` and `described`: the node's own claimed code files, and how many state what they do), `loc` (`direct`, `total`, `total_exact`, `files`, `shared_files`) and `tests` (`linked`, `resolved`).
 - `roots`, `diagnostics` (`rule`, `severity`, `message`, and `file`, `node`, `path`, `suggestion` when known).
 - `guides`: each guide with its sections resolved. See [Guides](#guides).
 - `descriptions` for the whole map: claimed code files, and how many have a description.
