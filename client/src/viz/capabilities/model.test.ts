@@ -90,6 +90,26 @@ describe("layout", () => {
     expect(Object.fromEntries(tiles.map((t) => [t.file, t.value]))).toEqual({ "src/a.ts": 7.5, "src/b.ts": 22.5 });
   });
 
+  it("outlines a parent tile's children and its own files inside it, and none inside a leaf", () => {
+    const m: CapMap = {
+      ...map,
+      roots: ["area"],
+      nodes: [
+        { ...node("area", null, ["mid", "leaf"], 0), loc: { direct: 0, total: 700, files: 4, shared_files: 0 } },
+        { ...node("mid", "area", ["a", "b"], 100, [["src/mid.ts", 100]]), loc: { direct: 100, total: 600, files: 1, shared_files: 0 } },
+        node("a", "mid", [], 300, [["src/a.ts", 300]]),
+        node("b", "mid", [], 200, [["src/b.ts", 200]]),
+        node("leaf", "area", [], 100, [["src/leaf.ts", 100]]),
+      ],
+      loc: { ...map.loc!, unclaimed: 0 },
+    };
+    const lay = layout(m, null, 800, 600);
+    expect(lay.tiles.map((t) => t.id)).toEqual(["mid", "leaf"]);
+    expect(lay.inner.map((b) => [b.group, b.id, b.own, b.value])).toEqual([["mid", "a", false, 300], ["mid", "b", false, 200], ["mid", "mid", true, 100]]);
+    const mid = lay.tiles[0];
+    for (const b of lay.inner) expect(b.x >= mid.x && b.y >= mid.y && b.x + b.w <= mid.x + mid.w + 0.01 && b.y + b.h <= mid.y + mid.h + 0.01).toBe(true);
+  });
+
   it("zoomed into one capability shows only it, not the unclaimed code", () => {
     const lay = layout(map, "leaf", 400, 300);
     expect(lay.groups.map((g) => g.id)).toEqual(["leaf"]);

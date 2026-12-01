@@ -198,7 +198,11 @@ export function authoredOrder(ids: string[], byId: Map<string, CapNode>): string
   if (ids.length < 2 || orders.some((o) => typeof o !== "number") || new Set(orders).size !== ids.length) return null;
   return [...ids].sort((a, b) => byId.get(a)!.order! - byId.get(b)!.order!);
 }
-export type Layout = { groups: Box[]; tiles: (Box & { group: string })[] };
+/** `inner`: outlines of a tile's own children (a third level, unlabeled), keyed to the tile by `group`. */
+export type Layout = { groups: Box[]; tiles: (Box & { group: string })[]; inner: (Box & { group: string })[] };
+/** Room a tile keeps for its title and number above its children's outlines, and the least room they need. */
+export const INNER_TOP = 36;
+const INNER_MIN = { w: 60, h: 34 };
 
 /**
  * Two levels under `focus` (null: every root area, plus Unclaimed): each child is a group box with
@@ -275,10 +279,28 @@ export function layout(map: CapMap, focus: string | null, width: number, height:
     value: d.value ?? 0,
   });
   const rect = root as d3.HierarchyRectangularNode<Datum>;
-  return {
-    groups: (rect.children ?? []).filter((g) => (g.value ?? 0) > 0).map(box),
-    tiles: (rect.children ?? []).flatMap((g) => (g.children ?? []).filter((t) => (t.value ?? 0) > 0).map((t) => ({ ...box(t), group: g.data.id }))),
-  };
+  const tiles = (rect.children ?? []).flatMap((g) => (g.children ?? []).filter((t) => (t.value ?? 0) > 0).map((t) => ({ ...box(t), group: g.data.id })));
+  // A tile that is a parent shows what it is made of: its children, and its own files as one more box,
+  // sized by the same measure, below its title. Too small to hold them, it keeps only the badge the view draws.
+  const inner = tiles.flatMap((t) => {
+    const n = byId.get(t.id);
+    if (t.file || t.own || !n?.children.length || t.w < INNER_MIN.w || t.h - INNER_TOP < INNER_MIN.h) return [];
+    const { kids, ordered } = caps(n.children, (c) => ({ id: c, value: sized(byId.get(c)!, measure, "total") }));
+    if (direct(n) > 0) kids.push({ id: n.id, own: true, value: direct(n) });
+    const sub = d3
+      .hierarchy<Datum>({ id: n.id, children: kids, ordered })
+      .sum((d) => (d.children ? 0 : Math.max(0, d.value ?? 0)))
+      .sort((a, b) => (ordered ? (a.data.rank ?? Infinity) - (b.data.rank ?? Infinity) || 0 : 0) || (b.value ?? 0) - (a.value ?? 0));
+    d3
+      .treemap<Datum>()
+      .size([t.w - 8, t.h - INNER_TOP - 4])
+      .tile(ordered ? d3.treemapBinary : d3.treemapSquarify)
+      .paddingInner(2)(sub);
+    return ((sub as d3.HierarchyRectangularNode<Datum>).children ?? [])
+      .filter((c) => (c.value ?? 0) > 0)
+      .map((c) => ({ ...box(c), x: t.x + 4 + c.x0, y: t.y + INNER_TOP + c.y0, group: t.id }));
+  });
+  return { groups: (rect.children ?? []).filter((g) => (g.value ?? 0) > 0).map(box), tiles, inner };
 }
 
 // --- Color by -------------------------------------------------------------------------------
