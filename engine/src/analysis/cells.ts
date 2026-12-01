@@ -123,6 +123,25 @@ export function cellCall(ts: typeof TypeScript, checker: TypeScript.TypeChecker,
   return passed ? cellCall(ts, checker, passed) : null;
 }
 
+/**
+ * The literal keys a store path setter call starts with (`"todos", 0` in
+ * `set("todos", 0, "title", v)`: a string or number written in place, under
+ * parentheses and assertions), up to its first computed key or predicate, and
+ * whether every key before the value is one. A key known only from its type is
+ * not one: a narrowed `let` can hold another value by the time the setter runs. The collector packs a write by
+ * these keys and the host's write-effect model rules reads out by them, so the
+ * two place a write at one path.
+ */
+export function storePath(ts: typeof TypeScript, call: TypeScript.CallExpression): { keys: (TypeScript.StringLiteralLike | TypeScript.NumericLiteral)[]; literal: boolean } {
+  const keys: (TypeScript.StringLiteralLike | TypeScript.NumericLiteral)[] = [];
+  for (const argument of call.arguments.slice(0, -1)) {
+    const key = unwrap(ts, argument);
+    if (!ts.isStringLiteralLike(key) && !ts.isNumericLiteral(key)) return { keys, literal: false };
+    keys.push(key);
+  }
+  return { keys, literal: true };
+}
+
 /** Whether the call makes a `[value, setter]` cell (a state pair). */
 export function pairCall(ts: typeof TypeScript, checker: TypeScript.TypeChecker, expression: TypeScript.Expression): boolean {
   const cell = cellCall(ts, checker, expression);

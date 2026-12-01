@@ -225,3 +225,25 @@ export function DestructuredRead() {
   const { width, height } = size();
   return <b title={String(width + height)}>{size().width}</b>; // @trace we-destructure backward size().width
 }
+
+// A literal path through a getter in the initial value writes the object the getter returns: another path reads it.
+export function StoreGetterLiteral() {
+  const [s, set] = createStore({ doc: { k: "OLD" }, get copy() { return this.doc; } }); // @produces we-getter-literal initialization proven @caveat we-getter-literal write
+  set("copy", "k", "NEW");
+  return <b>{s.doc.k}</b>; // @trace we-getter-literal backward s.doc.k
+}
+
+// A numeric key is a literal key too: the write lands at that field, and a named sibling's read is not changed.
+export function NumericPath() {
+  const [s, set] = createStore({ doc: { 0: "ZERO", k: "OLD" } }); // @produces we-numeric initialization proven @no-caveat we-numeric
+  set("doc", 0, "NEW");
+  return <b>{s.doc.k}</b>; // @trace we-numeric backward s.doc.k
+}
+
+// An object stored at a second key is one object under two paths: a literal write under one changes the other's read.
+export function SharedBranch() {
+  const [s, set] = createStore({ a: { k: "OLD" }, b: { k: "B" } }); // @produces we-shared initialization proven @caveat we-shared write
+  set("b", s.a);
+  set("b", "k", "NEW");
+  return <b>{s.a.k}</b>; // @trace we-shared backward s.a.k
+}

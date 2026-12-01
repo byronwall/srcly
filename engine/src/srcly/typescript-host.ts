@@ -6,7 +6,7 @@ import { createCallSiteIndex, type CallSiteIndex } from "./call-sites";
 import { compilerSymbolId, importedCallee } from "../analysis/program-evidence-support";
 import { frameworkRow } from "../analysis/framework-flows";
 import { builtinTsModel } from "../analysis/library-models";
-import { cellCall, cellHas, cellSite, pairShaped } from "../analysis/cells";
+import { cellCall, cellHas, cellSite, pairShaped, storePath } from "../analysis/cells";
 import { scopeRole } from "./scope-roles";
 import { callSitesOfElement, enclosingFunction, functionName, nodeAtSpan } from "./facts";
 import type { BindingState, HostCandidate, LanguageHost, StateEffect } from "./host";
@@ -169,14 +169,6 @@ export function createTypescriptHost(tier1: TsTier1): LanguageHost {
     while (ts.isParenthesizedExpression(at) || ts.isAsExpression(at) || ts.isTypeAssertionExpression(at) || ts.isSatisfiesExpression(at) || ts.isNonNullExpression(at)) at = at.expression;
     return at;
   };
-  /**
-   * A store path key written as a literal (`"doc"`, `0`, `"doc" as const`), or null. A key known only from its type
-   * is not one: a narrowed `let` can hold another value by the time the setter runs.
-   */
-  const literalKey = (node: TypeScript.Expression): string | null => {
-    const key = inner(node);
-    return ts.isStringLiteralLike(key) || ts.isNumericLiteral(key) ? key.text : null;
-  };
   /** A value whose type may hold a function (a call signature, or a type that does not say: `any`, `unknown`, `Function`, `object`). */
   const mayBeCallable = (node: TypeScript.Node) => {
     const type = checker.getTypeAtLocation(node);
@@ -216,7 +208,8 @@ export function createTypescriptHost(tier1: TsTier1): LanguageHost {
     // A setter that takes a path first (Solid's `setStore("doc", "title", v)`) merges a plain object into the old one, and its store is a read-only proxy.
     const paths = !!site && cellHas(site.row, "writes", "ReturnValue.Member[1].Parameter[0..]");
     // Every value the store holds is its own (no getter, no object two branches share), so a literal prefix can rule a read out.
-    let aliasFree = paths && site!.node.arguments.length > 0 && literalTree(site!.node.arguments[0]);
+    // With no initial value the store starts as an empty object.
+    let aliasFree = paths && (site!.node.arguments.length === 0 || literalTree(site!.node.arguments[0]));
     if (site && pairShaped(site.row) && ts.isArrayBindingPattern(pattern)) {
       out = [];
       const sourceFile = declaration.getSourceFile();
@@ -259,15 +252,16 @@ export function createTypescriptHost(tier1: TsTier1): LanguageHost {
             add(fn ? "updater" : "replace", call, true, value);
             continue;
           }
-          const keys = args.slice(0, -1).map(literalKey);
-          const computed = keys.indexOf(null);
-          if (computed >= 0) {
-            add("path", call, false, value, keys.slice(0, computed) as string[]);
+          // The keys the collector packs the write by: past a computed key or a predicate it cannot place the write.
+          const { keys: literal, literal: placed } = storePath(ts, call);
+          const keys = literal.map((key) => key.text);
+          if (!placed) {
+            add("path", call, false, value, keys);
             continue;
           }
           // Only at the root is an object always merged; under a path Solid merges only into an old plain object or array.
           const merged = !keys.length && ts.isObjectLiteralExpression(inner(value));
-          add(fn ? "updater" : merged ? "merge" : "replace", call, true, value, keys as string[]);
+          add(fn ? "updater" : merged ? "merge" : "replace", call, true, value, keys);
         }
       }
       // What the value handle reads: the getter's call (`doc()`) or the value itself (React's `doc`). A store proxy rejects direct writes.
@@ -310,7 +304,14 @@ export function createTypescriptHost(tier1: TsTier1): LanguageHost {
       };
       if (getter && paths) unwrapped(getter, new Set());
     }
-    if (out && !aliasFree) for (const effect of out) effect.prefix = [];
+    // Where two paths may reach one object (a getter in the initial value, an object stored at two keys), a write the collector packs
+    // under its literal keys may change what another path reads: the slice cannot place it, and its prefix rules nothing out.
+    if (out && !aliasFree) {
+      for (const effect of out) {
+        if (effect.resolved && effect.prefix.length) Object.assign(effect, { effect: "path", resolved: false });
+        effect.prefix = [];
+      }
+    }
     effects.set(declaration, out);
     return out;
   };
