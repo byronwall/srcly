@@ -856,8 +856,10 @@ export default function CapabilitiesView(props: {
   });
   /** A tile is in the guide when it, or an area above it, is named by a section. */
   const inGuide = (id: string) => !!guideShown() && crumb(id).some((c) => guideShown()!.has(c.id));
-  /** One result set for the count, the highlights and Enter: every matching capability, areas included. */
-  const results = createMemo(() => (filtering() ? (props.map?.nodes ?? []).filter((n) => lit(n.id)) : []));
+  /** One result set for the count, the highlights and Enter: every matching capability, areas included, and the lit unclaimed folders. */
+  const results = createMemo((): string[] =>
+    filtering() ? [...(props.map?.nodes ?? []).map((n) => n.id).filter(lit), ...[...looseFolders().keys()].filter(litFolder).map((f) => `${UNCLAIMED}:${f}`)] : []
+  );
   const errors = () => (props.map?.diagnostics ?? []).filter((d) => d.severity === "error");
   /** The `uses:` targets of a capability that the check found no import behind. */
   const unbackedOf = (id: string) =>
@@ -926,7 +928,7 @@ export default function CapabilitiesView(props: {
             onKeyDown={(e) => {
               if (e.key !== "Enter") return;
               const first = results()[0];
-              if (first) select(first.id);
+              if (first) select(first);
             }}
           />
           <Show when={query()}>
@@ -1444,7 +1446,8 @@ export default function CapabilitiesView(props: {
         </div>
       </Show>
       <Show when={gaps() && props.map?.status === "checked" && size().w > 10}>
-        <div class="absolute inset-y-0 left-0 flex bg-[var(--plc-surface)]" style={{ width: `${size().w}px` }} data-cap-gaps>
+        {/* Above the map's selected tile and rings, which stay in place underneath. */}
+        <div class="absolute inset-y-0 left-0 z-[6] flex bg-[var(--plc-surface)]" style={{ width: `${size().w}px` }} data-cap-gaps>
           <ScatterPlot
             preset={TEST_GAPS}
             points={gapPoints() as never}
@@ -1890,6 +1893,8 @@ function GapsPanel(props: {
     const g = props.loose.get(folder);
     return { name: `${folder}/`, sub: `Unclaimed · ${fmt(g?.loc ?? 0)} LOC in ${g?.files.length ?? 0} ${filesWord(g?.files.length ?? 0)}` };
   };
+  /** The folders the plot draws: churn is per line, so a folder with no code lines has no point. */
+  const rings = () => [...props.loose.values()].filter((g) => g.loc > 0).length;
   const looseTotal = () => [...props.loose.values()].reduce((s, g) => ({ files: s.files + g.files.length, loc: s.loc + g.loc }), { files: 0, loc: 0 });
   return (
     <div class="flex flex-col gap-3" data-cap-gaps-panel>
@@ -1900,7 +1905,8 @@ function GapsPanel(props: {
         </p>
         <Show when={props.loose.size}>
           <p class="rail-prose" data-cap-gaps-loose>
-            Rings are unclaimed code: {fmt(looseTotal().loc)} LOC in {fmt(looseTotal().files)} {filesWord(looseTotal().files)}, one per folder ({props.loose.size}), at 0 test lines because no capability links a test to it.
+            Rings are unclaimed code: {fmt(looseTotal().loc)} LOC in {fmt(looseTotal().files)} {filesWord(looseTotal().files)}, one per folder ({rings()}), at 0 test lines because no capability links a test to it.
+            {props.loose.size > rings() ? ` ${props.loose.size - rings()} ${props.loose.size - rings() === 1 ? "folder has" : "folders have"} no code lines, so ${props.loose.size - rings() === 1 ? "it is" : "they are"} not plotted.` : ""}
           </p>
         </Show>
       </div>

@@ -337,6 +337,13 @@ test("Changes with follows the selection and ranks what changed in the same comm
   }
   fs.appendFileSync(path.join(mapped, "src/tasks.ts"), "export const lone = 1;\n");
   git("commit", "-qam", "tasks alone");
+  // Two unclaimed folders with the same lines and churn: their rings fall on one spot.
+  for (const dir of ["spare-a", "spare-b"]) {
+    fs.mkdirSync(path.join(mapped, dir));
+    fs.writeFileSync(path.join(mapped, dir, "same.ts"), "export const same = 1;\n");
+  }
+  git("add", "spare-a", "spare-b");
+  git("commit", "-qm", "two spare files");
 
   await page.goto(`/?${new URLSearchParams({ repo: mapped, view: "capabilities", color: "together" })}`);
   await expect(page.locator('[data-view="capabilities"]')).toHaveAttribute("data-cap-status", "checked", { timeout: 60_000 });
@@ -364,11 +371,37 @@ test("Changes with follows the selection and ranks what changed in the same comm
   await page.locator('[data-cap-level="unclaimed"]').click();
   await expect(page.locator('[data-cap-folder="src"]')).toHaveClass(/cap-lit/);
   await expect(page.locator('[data-capability="note-editor"]')).toHaveClass(/cap-dim/);
+  // Search under the unclaimed filter counts the folder it lights, and Enter selects it.
+  await page.locator('[data-cap-search] input').fill("legacy");
+  await expect(page.locator("[data-cap-matches]")).toHaveText("1");
+  await page.locator('[data-cap-search] input').press("Enter");
+  await expect(page.locator('[data-cap-detail="unclaimed:src"]')).toBeVisible();
+  await page.locator('[data-cap-search] input').fill("");
+  await page.locator('[data-cap-search] input').blur();
+  // The folder, then the Unclaimed group above it.
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("Escape");
+  await expect(page.locator('[data-cap-detail^="unclaimed"]')).toHaveCount(0);
 
   // Test gaps: each unclaimed folder is a point at 0 test lines.
   await page.locator("[data-cap-gaps-toggle]").click();
   await expect(page.locator('[data-cap-gaps] [data-point="__unclaimed:src"]')).toHaveCount(1);
-  await expect(page.locator("[data-cap-gaps-loose]")).toContainText("1 file");
+  await expect(page.locator("[data-cap-gaps-loose]")).toContainText("3 files, one per folder (3)");
+  // Points on one spot: each further click steps to the next, so every folder can be reached.
+  const ring = page.locator('[data-cap-gaps] [data-point="__unclaimed:spare-b"]');
+  const picked = page.locator("[data-point-selected]");
+  const seen = new Set<string>();
+  let last = "";
+  for (let i = 0; i < 6; i++) {
+    await ring.click({ force: true });
+    if (last) await expect(picked).not.toHaveAttribute("data-point-selected", last);
+    else await expect(picked).toHaveCount(1);
+    last = (await picked.getAttribute("data-point-selected"))!;
+    seen.add(last);
+    await page.waitForTimeout(600); // past the double-click window
+  }
+  await expect(page.locator("[data-point-stack]")).toContainText("on this spot");
+  expect([...seen]).toEqual(expect.arrayContaining(["__unclaimed:spare-a", "__unclaimed:spare-b"]));
 });
 
 test("an agent's summary shows as generated, and as may be stale once the file changes", async ({ page }) => {

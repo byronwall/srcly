@@ -154,8 +154,14 @@ export default function ScatterPlot(props: {
     swallowClick = true;
   };
 
-  /** The point under the pointer. A click tests it too: a tap has no hover before it. */
-  const pointAt = (at: { x: number; y: number }) => quadtree().find(at.x, at.y, 10) ?? null;
+  /** Every point drawn on the same spot as `p`: only the top one can be seen. */
+  const stackOf = (p: Point) => props.points.filter((q) => Math.abs(px(q.x) - px(p.x)) < 1 && Math.abs(py(q.y) - py(p.y)) < 1);
+  /** The point under the pointer; on a stack, the selected one. A click tests it too: a tap has no hover before it. */
+  const pointAt = (at: { x: number; y: number }) => {
+    const found = quadtree().find(at.x, at.y, 10) ?? null;
+    const picked = pickedPoint();
+    return found && picked && stackOf(found).includes(picked) ? picked : found;
+  };
 
   const onPointerMove = (e: PointerEvent) => {
     if (!svgRef) return;
@@ -181,7 +187,12 @@ export default function ScatterPlot(props: {
     const found = pointAt(at);
     if (found) {
       svgRef?.focus({ preventScroll: true });
-      return e.metaKey || e.ctrlKey ? props.onAct(found) : props.onPick(found);
+      if (e.metaKey || e.ctrlKey) return props.onAct(found);
+      // Another click on a selected stack steps to its next point. The second click of a double-click stays.
+      const stack = found === pickedPoint() && e.detail <= 1 ? stackOf(found) : [found];
+      const next = stack[(stack.indexOf(found) + 1) % stack.length];
+      if (stack.length > 1) setHover(next);
+      return props.onPick(next);
     }
     if (at.x < 0 || at.y < 0 || at.x > inner().width || at.y > inner().height) return;
     const { x, y } = cutPx();
@@ -386,6 +397,11 @@ export default function ScatterPlot(props: {
                 <span class="text-[var(--plc-on-subtle)]">{props.preset.y.label}</span>
                 <span class="text-right text-[var(--plc-on-surface)]">{withUnit(props.preset.y, h().y)}</span>
               </div>
+              <Show when={stackOf(h()).length > 1}>
+                <div class="plc-data-sm text-[var(--plc-on-subtle)]" data-point-stack>
+                  {stackOf(h()).indexOf(h()) + 1} of {stackOf(h()).length} on this spot. {h() === pickedPoint() ? "Click for the next." : "Click to select, again for the next."}
+                </div>
+              </Show>
               <div class="mt-1 flex items-center gap-1.5 font-semibold" style={{ color: QUADRANT_COLORS[quadrantOf(h())] }}>
                 <span class="inline-block h-2 w-2 rounded-full" style={{ background: QUADRANT_COLORS[quadrantOf(h())] }} />
                 {nameOf(quadrantOf(h()))}
