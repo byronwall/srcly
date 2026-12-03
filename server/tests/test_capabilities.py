@@ -1460,3 +1460,58 @@ def test_claim_a_declaration_writes_only_and_keeps_every_other_line(repo, capsys
     # A block only: list grows by a line at its own indent.
     text = "x:\n  title: X\n  promise: P\n  implementation:\n    - path: a.ts\n      only:\n        - a  # first\n"
     assert add_names(text, "x", "implementation", "a.ts", ["b"]) == text + "        - b\n"
+
+
+def test_affected_joins_files_to_capabilities_and_tests(tmp_path):
+    """``affected.join``: what ``refs``, ``impact`` and ``explain`` say a set of files touches."""
+    from app.services import affected
+
+    root = tmp_path / "repo"
+    root.mkdir()
+    _git(root, "init", "-q", "-b", "main")
+    _write(
+        root,
+        {
+            "tsconfig.json": '{"compilerOptions": {"baseUrl": ".", "paths": {"@/*": ["src/*"]}}}',
+            "src/save.ts": "export function save() {\n  return 1;\n}\n",
+            "src/caller.ts": "import { save } from './save';\nexport const go = () => save();\n",
+            "src/orphan.ts": "import { save } from './save';\nexport const x = save();\n",
+            "src/save.test.ts": "import { save } from './save';\nsave();\n",
+            # A test that mocks the module through an alias: no import of it at all.
+            "src/other.test.ts": 'import { vi } from "vitest";\nvi.mock(\n  "@/save",\n  () => ({ save: () => 2 }),\n);\n',
+            "src/unrelated.test.ts": "export const y = 1;\n",
+            "e2e/flow.spec.ts": "export const z = 1;\n",
+            "docs/capabilities/notes.yaml": (
+                "notes:\n  title: Notes\n  promise: Notes.\n  implementation: [src/save.ts]\n"
+                "  tests:\n    - path: e2e/flow.spec.ts\n      scope: subtree\n"
+                "editor:\n  parent: notes\n  title: Editor\n  promise: Edit.\n  implementation: [src/caller.ts]\n  tests: [src/save.test.ts]\n"
+            ),
+        },
+    )
+    _git(root, "add", ".")
+    _git(root, "commit", "-q", "-m", "base")
+
+    out = affected.join(root, ["src/save.ts", "src/caller.ts", "src/orphan.ts"])
+    caps = out["capabilities"]
+    assert [(r["id"], r["files"]) for r in caps["touched"]] == [("editor", ["src/caller.ts"]), ("notes", ["src/save.ts"])]
+    assert caps["unclaimed"] == ["src/orphan.ts"]
+    assert {t["path"]: t["reasons"] for t in out["tests"]} == {
+        "e2e/flow.spec.ts": [
+            {"by": "linked", "capability": "editor", "from": "notes"},
+            {"by": "linked", "capability": "notes"},
+        ],
+        "src/save.test.ts": [{"by": "linked", "capability": "editor"}, {"by": "imports", "file": "src/save.ts"}],
+        "src/other.test.ts": [{"by": "mocks", "file": "src/save.ts"}],
+    }
+    # A caller rooted inside the repo (`impact` roots at the tsconfig's folder) gets the same answer.
+    assert affected.join(root / "src", ["save.ts", "caller.ts", "orphan.ts"]) == out
+    text = affected.render(out)
+    assert "- unclaimed: `src/orphan.ts`" in text
+    assert "- `src/other.test.ts`: mocks `src/save.ts`" in text
+
+    # No map: the test list only, found by imports and mocks.
+    (root / "docs/capabilities/notes.yaml").unlink()
+    out = affected.join(root, ["src/save.ts"])
+    assert out["capabilities"] is None
+    assert [t["path"] for t in out["tests"]] == ["src/other.test.ts", "src/save.test.ts"]
+    assert "Capabilities touched" not in affected.render(out)

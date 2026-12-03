@@ -123,4 +123,14 @@ def run(root: Path, query: str, fmt: str = "md", limit: int = 20, tests: bool = 
     finally:
         registry.close_all()
     payload = build(idx, query, tests=tests)
-    return json.dumps(payload, indent=2) if fmt == "json" else render(payload, limit)
+    if not payload["declarations"]:
+        return json.dumps(payload, indent=2) if fmt == "json" else render(payload, limit)
+    from app.services import affected
+
+    # The declaring files and every file that references them: what a change to the symbol touches.
+    files = {d["file"] for d in payload["declarations"]} | {r["file"] for d in payload["declarations"] for r in d["references"]}
+    joined = affected.join(idx.root, files)
+    payload.update(joined)
+    if fmt == "json":
+        return json.dumps(payload, indent=2)
+    return render(payload, limit) + "\n\n" + affected.render(joined, listed="references it")

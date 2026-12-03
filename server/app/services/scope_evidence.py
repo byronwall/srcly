@@ -5,8 +5,9 @@ Evidence ``explain`` reads from source on demand, for one file or symbol.
   ternary operators) and where it nests deepest, from the analyzer's markers.
   A route table of ``a || b`` checks and a tangle of nested ``if``s can share a
   CCN; this tells them apart without a new ranked metric.
-- ``tests_naming``: test files that import a module or name a symbol. A name
-  match is a lead, not proof that the test exercises the code.
+- ``tests_naming``: test files that import or mock a module (``affected.importers``),
+  and the lines that name a symbol. A name match is a lead, not proof that the test
+  exercises the code.
 """
 
 from __future__ import annotations
@@ -69,26 +70,34 @@ def branches_line(b: dict[str, Any]) -> str:
     return line
 
 
-def tests_naming(root: Path, test_files: Iterable[str], *, module: str, symbol: str | None = None) -> dict[str, Any]:
-    """Test files (root-relative) that import ``module`` by name, or name ``symbol`` as a word."""
+def tests_naming(
+    root: Path, test_files: Iterable[str], *, module: str, importers: dict[str, list[dict[str, Any]]], symbol: str | None = None
+) -> dict[str, Any]:
+    """
+    Test files (root-relative) that import or mock ``module``, and the lines in them that name
+    ``symbol``. ``importers`` is ``affected.importers`` for the module: the same list ``refs`` gives.
+    """
     stem = PurePosixPath(module).stem
     if stem in ("index", "__init__"):
         stem = PurePosixPath(module).parent.name
-    imports = re.compile(rf"(?:\bimport\b|\bfrom\b|\brequire\().*\b{re.escape(stem)}\b")
+    # The import or mock line of the module, where a file has no symbol to look for.
+    mention = re.compile(rf"(?:\bimport\b|\bfrom\b|\brequire\(|\.(?:do)?[mM]ock\().*\b{re.escape(stem)}\b")
     word = re.compile(rf"\b{re.escape(symbol)}\b") if symbol else None
-    hits, importers, name_only = [], 0, 0
+    hits, name_only = [], 0
     for rel in sorted(test_files):
+        imported = rel in importers
+        if not imported and not word:
+            continue
         try:
             lines = (root / rel).read_text(encoding="utf-8", errors="ignore").splitlines()
         except OSError:
             continue
-        imported = [i for i, line in enumerate(lines, 1) if imports.search(line)]
-        importers += bool(imported)
         # A symbol counts only in a test that imports its module: a short name such as ``rel``
         # is also every other module's local variable.
-        found = [i for i, line in enumerate(lines, 1) if word.search(line)] if word else imported
-        if found and (imported or not word):
-            hits.append({"path": rel, "line": found[0], "lines": len(found)})
+        found = [i for i, line in enumerate(lines, 1) if (word or mention).search(line)]
+        if imported:
+            if found or not word:
+                hits.append({"path": rel, "line": found[0] if found else 1, "lines": len(found)})
         elif found:
             name_only += 1
     # Most mentions first: the likeliest test for it.
@@ -98,22 +107,27 @@ def tests_naming(root: Path, test_files: Iterable[str], *, module: str, symbol: 
         "module": stem,
         "name": symbol or stem,
         "files": hits,
-        "importers": importers,
+        "importers": len(importers),
+        "importer_files": [{"path": p, "reasons": rs} for p, rs in sorted(importers.items())],
         "name_only": name_only,
     }
 
 
 def tests_line(t: dict[str, Any]) -> str:
     module = f"`{t['module']}`"
+    mocks = any(r["by"] == "mocks" for f in t.get("importer_files", []) for r in f["reasons"])
+    verb = "import or mock" if mocks else "import"
     if t["by"] == "symbol":
-        what = f"import {module}" + (f" and name `{t['name']}`" if t["name"] != t["module"] else "")
+        what = f"{verb} {module}" + (f" and name `{t['name']}`" if t["name"] != t["module"] else "")
     else:
-        what = f"import {module}"
+        what = f"{verb} {module}"
     if not t["files"]:
         if t["by"] == "import" or not t["importers"]:
             others = f"; {_tests(t['name_only'], 'names')} `{t['name']}` without importing it" if t["name_only"] else ""
-            return f"Tests: no test file imports {module}{others}."
-        return f"Tests: {_tests(t['importers'], 'imports')} {module}; none names `{t['name']}`."
+            return f"Tests: no test file imports or mocks {module}{others}."
+        names = ", ".join(f"`{f['path']}`" for f in t["importer_files"][:TESTS_LISTED])
+        more = f" and {len(t['importer_files']) - TESTS_LISTED} more" if len(t["importer_files"]) > TESTS_LISTED else ""
+        return f"Tests: {_tests(t['importers'], verb + 's')} {module}, none names `{t['name']}`: {names}{more}."
     listed = ", ".join(f"`{h['path']}:{h['line']}` ({h['lines']})" for h in t["files"][:TESTS_LISTED])
     more = f" and {len(t['files']) - TESTS_LISTED} more" if len(t["files"]) > TESTS_LISTED else ""
     return f"Tests that {what} (matching lines): {listed}{more}. A name match, not proof the test runs it."

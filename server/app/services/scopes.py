@@ -21,7 +21,7 @@ from pathlib import Path, PurePosixPath
 from typing import Any
 
 from app.models import Node
-from app.services import metric_catalog, scope_evidence
+from app.services import affected, metric_catalog, scope_evidence
 from app.services.file_classes import CLASSES, classify
 
 # A file at or above this profile score is a medium or high finding.
@@ -349,7 +349,7 @@ def _file(
         "metrics": measured(node, path),
         "symbols": [_symbol_row(s, root, path, symbols) for s in symbols[:limit]],
         "symbols_omitted": max(0, len(symbols) - limit),
-        "tests": scope_evidence.tests_naming(root, tests, module=path) if cls == "code" else None,
+        "tests": scope_evidence.tests_naming(root, tests, module=path, importers=affected.importers(root, [path])) if cls == "code" else None,
     }
 
 
@@ -397,7 +397,7 @@ def _symbol(node: Node, root: Path, limit: int, tests: list[str]) -> dict[str, A
         "symbols_omitted": max(0, len(inner) - limit),
         "branches": _branches(node, len(inner)),
         "tests": (
-            scope_evidence.tests_naming(root, tests, module=file, symbol=name)
+            scope_evidence.tests_naming(root, tests, module=file, importers=affected.importers(root, [file]), symbol=name)
             if _named(name) and classify(file, root)[0] == "code"
             else None
         ),

@@ -727,6 +727,21 @@ def render_impact_value(graphs: list[tuple[str, Graph]], title: str, limit: int)
     return "\n".join(lines + _verdict({"outcome": worst}, check, [], unproven, limit)) + "\n"
 
 
+def impact_files(root: Path, rel: str, data: Any) -> set[str]:
+    """
+    The anchor's file and the files ``impact`` lists: a function's call sites, or a value's writers and
+    readers. Only files inside ``root``.
+    """
+    files = {rel}
+    for result in data if isinstance(data, list) else [data]:
+        graph = Graph(result)
+        calls = [graph.nodes[e["target"]] for e in graph.out.get(graph.anchor or "", []) if e["kind"] == "used-by"]
+        for n in calls or [*graph.origins(), *graph.ends()]:
+            if n.get("file") and (root / n["file"]).is_file():
+                files.add(n["file"])
+    return files
+
+
 def run_impact(session: Session, file: Path, rel: str, anchor: Anchor, limit: int) -> tuple[str, Any]:
     progress(f"impact of {anchor.title}")
     result = session.query("anchorGraph", {**anchor.params, "direction": "both"})
@@ -775,6 +790,12 @@ def run(args) -> int:
                 anchor = resolve(session, file, rel, line, col, args.symbol, command)
                 if impact:
                     text, data = run_impact(session, file, rel, anchor, args.limit)
+                    from app.services import affected
+
+                    progress("capabilities and tests")
+                    joined = affected.join(root, impact_files(root, rel, data))
+                    text += "\n" + affected.render(joined)
+                    data = {**data, **joined} if isinstance(data, dict) else {"traces": data, **joined}
                 else:
                     direction = "backward" if args.direction == "back" else args.direction
                     progress(f"tracing {anchor.title} {direction}")
