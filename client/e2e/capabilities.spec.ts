@@ -322,6 +322,17 @@ test("the inspector lists what a capability uses and what uses it, from the impo
   await page.locator('[data-cap-lens-option="risk"]').click();
   await expect(page.locator('[data-cap-lens-option="risk"] [data-cap-lens-count]')).toHaveText("0 risky");
   await expect(page.locator('[data-cap-detail="note-editor"] [data-cap-lead]')).toContainText("Low risk");
+
+  // Blast on a selected file counts that file's importers only: Export a note and Tick a task import the editor.
+  await page.goto(`/?${new URLSearchParams({ repo: mapped, view: "capabilities", color: "blast", cap: "note-editor" })}`);
+  const detail = page.locator('[data-cap-detail="note-editor"]');
+  await expect(detail.locator("[data-cap-lead]")).toContainText("2 other capabilities import its code", { timeout: 60_000 });
+  await detail.locator('[data-file="src/editor.ts"]').click();
+  await expect(detail.locator("[data-cap-lead]")).toContainText("editor.ts: 2 capabilities import it");
+  await expect(page.locator("[data-cap-reach-file]")).toContainText("editor.ts");
+  await expect(page.locator('[data-capability="note-export"]')).toHaveClass(/cap-link-in/);
+  await page.keyboard.press("Escape");
+  await expect(detail.locator("[data-cap-lead]")).toContainText("2 other capabilities import its code");
 });
 
 test("Changes with follows the selection and ranks what changed in the same commits", async ({ page }) => {

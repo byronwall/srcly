@@ -810,6 +810,8 @@ def test_edges_come_from_imports_and_a_label_needs_one(repo):
     # Board.tsx imports group.ts, which board and calendar both claim: one edge to the other claimant, none to itself.
     assert edges["status"] == "ok" and edges["na"] == {}
     assert [(e["from"], e["to"], e["imports"]) for e in edges["edges"]] == [("board", "calendar", 1)]
+    # File level, for a selected file: who imports it, and an empty list (read, none) for a file nobody imports.
+    assert edges["importers"]["src/group.ts"] == ["src/Board.tsx", "src/group.test.ts"] and edges["importers"]["src/Board.tsx"] == []
     unbacked = [d for d in result["diagnostics"] if d["rule"] == "unbacked-use"]
     assert [(d["node"], d["severity"]) for d in unbacked] == [("calendar", "warning")]
     assert next(n for n in result["nodes"] if n["id"] == "board")["uses"] == {"calendar": "Board rows share the date helpers."}

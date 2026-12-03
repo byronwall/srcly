@@ -83,6 +83,8 @@ export default function FileList(props: {
   /** A file picked on the map: marked here, scrolled into view, and never hidden behind "N more". */
   current?: string | null;
   onOpen: (path: string, line?: number) => void;
+  /** Rows select: a click picks the file (`current`), a double-click or ⌘/Ctrl-click opens it, and so does the picked row's "open". */
+  onSelect?: (path: string) => void;
 }) {
   const base = createMemo(() => props.base ?? commonDir(props.files.map((f) => f.path)));
   const groups = createMemo(() => groupFiles(props.files, base()));
@@ -124,7 +126,14 @@ export default function FileList(props: {
                       }}
                     >
                       <div class="rail-file-row">
-                        <button type="button" class="rail-file-path" onClick={() => props.onOpen(f.path, f.line)} data-file={f.path}>
+                        <button
+                          type="button"
+                          class="rail-file-path"
+                          aria-pressed={props.onSelect ? props.current === f.path : undefined}
+                          onClick={(e) => (!props.onSelect || e.metaKey || e.ctrlKey ? props.onOpen(f.path, f.line) : e.detail < 2 && props.onSelect(f.path))}
+                          onDblClick={() => props.onSelect && props.onOpen(f.path, f.line)}
+                          data-file={f.path}
+                        >
                           <span class="rail-file-name">
                             <Name name={nameOf(f.path)} />
                           </span>
@@ -133,6 +142,11 @@ export default function FileList(props: {
                           </Show>
                         </button>
                         <span class="flex shrink-0 items-baseline gap-2">
+                          <Show when={props.onSelect && props.current === f.path}>
+                            <button type="button" class="rail-file-open" onClick={() => props.onOpen(f.path, f.line)} data-file-open={f.path}>
+                              open
+                            </button>
+                          </Show>
                           <Show when={f.note}>
                             <span class="rail-file-note">{f.note}</span>
                           </Show>
