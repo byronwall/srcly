@@ -387,21 +387,20 @@ test("Changes with follows the selection and ranks what changed in the same comm
   await page.locator("[data-cap-gaps-toggle]").click();
   await expect(page.locator('[data-cap-gaps] [data-point="__unclaimed:src"]')).toHaveCount(1);
   await expect(page.locator("[data-cap-gaps-loose]")).toContainText("3 files, one per folder (3)");
-  // Points on one spot: each further click steps to the next, so every folder can be reached.
+  // Points on one spot: a click lists them, so each folder can be picked.
   const ring = page.locator('[data-cap-gaps] [data-point="__unclaimed:spare-b"]');
-  const picked = page.locator("[data-point-selected]");
-  const seen = new Set<string>();
-  let last = "";
-  for (let i = 0; i < 6; i++) {
+  const list = page.locator("[data-point-stack-list]");
+  for (const folder of ["spare-a", "spare-b"]) {
     await ring.click({ force: true });
-    if (last) await expect(picked).not.toHaveAttribute("data-point-selected", last);
-    else await expect(picked).toHaveCount(1);
-    last = (await picked.getAttribute("data-point-selected"))!;
-    seen.add(last);
+    await list.locator(`[data-point-pick="__unclaimed:${folder}"]`).click();
+    await expect(list).toHaveCount(0);
+    await expect(page.locator("[data-point-selected]")).toHaveAttribute("data-point-selected", `__unclaimed:${folder}`);
     await page.waitForTimeout(600); // past the double-click window
   }
-  await expect(page.locator("[data-point-stack]")).toContainText("on this spot");
-  expect([...seen]).toEqual(expect.arrayContaining(["__unclaimed:spare-a", "__unclaimed:spare-b"]));
+  // A double-click on the spot opens the selected folder, not another one on it.
+  await ring.dblclick({ force: true });
+  await expect(page.locator("[data-cap-gaps]")).toHaveCount(0);
+  await expect(page.locator('[data-cap-detail="unclaimed:spare-b"]')).toBeVisible();
 });
 
 test("an agent's summary shows as generated, and as may be stale once the file changes", async ({ page }) => {

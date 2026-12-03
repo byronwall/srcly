@@ -1,4 +1,4 @@
-import { For, Show, createMemo, createSignal, onCleanup, onMount } from "solid-js";
+import { For, Show, createEffect, createMemo, createSignal, on, onCleanup, onMount } from "solid-js";
 import * as d3 from "d3";
 import { isSameOrAncestor, linkedPathFor, setHoverFrom } from "../../utils/hoverLink";
 import type { Node } from "../../components/Explorer";
@@ -54,6 +54,8 @@ export default function ScatterPlot(props: {
   hollow?: (point: Point) => boolean;
   /** The line under a point's name in its hover card; the node's path under `rootPath` by default. */
   detail?: (point: Point) => string;
+  /** A click on points that share one spot lists them, so each can be picked. */
+  stacks?: boolean;
 }) {
   let boxRef: HTMLDivElement | undefined;
   let svgRef: SVGSVGElement | undefined;
@@ -155,7 +157,10 @@ export default function ScatterPlot(props: {
   };
 
   /** Every point drawn on the same spot as `p`: only the top one can be seen. */
-  const stackOf = (p: Point) => props.points.filter((q) => Math.abs(px(q.x) - px(p.x)) < 1 && Math.abs(py(q.y) - py(p.y)) < 1);
+  const stackOf = (p: Point) => (props.stacks ? props.points.filter((q) => Math.abs(px(q.x) - px(p.x)) < 1 && Math.abs(py(q.y) - py(p.y)) < 1) : [p]);
+  /** The open list of a shared spot's points. */
+  const [spot, setSpot] = createSignal<Point[] | null>(null);
+  createEffect(on(() => props.points, () => setSpot(null), { defer: true }));
   /** The point under the pointer; on a stack, the selected one. A click tests it too: a tap has no hover before it. */
   const pointAt = (at: { x: number; y: number }) => {
     const found = quadtree().find(at.x, at.y, 10) ?? null;
@@ -185,15 +190,17 @@ export default function ScatterPlot(props: {
     }
     const at = local(e);
     const found = pointAt(at);
+    const listed = spot();
+    setSpot(null);
     if (found) {
       svgRef?.focus({ preventScroll: true });
-      if (e.metaKey || e.ctrlKey) return props.onAct(found);
-      // Another click on a selected stack steps to its next point. The second click of a double-click stays.
-      const stack = found === pickedPoint() && e.detail <= 1 ? stackOf(found) : [found];
-      const next = stack[(stack.indexOf(found) + 1) % stack.length];
-      if (stack.length > 1) setHover(next);
-      return props.onPick(next);
+      const stack = stackOf(found);
+      // ⌘/Ctrl-click acts only on a point the user can name: alone on its spot, or the selected one.
+      if (e.metaKey || e.ctrlKey) return stack.length > 1 && found !== pickedPoint() ? setSpot(stack) : props.onAct(found);
+      return stack.length > 1 ? setSpot(stack) : props.onPick(found);
     }
+    // A click beside an open list only closes it.
+    if (listed) return;
     if (at.x < 0 || at.y < 0 || at.x > inner().width || at.y > inner().height) return;
     const { x, y } = cutPx();
     props.onSelect(at.x >= x ? (at.y <= y ? "high_both" : "high_x") : at.y <= y ? "high_y" : "low_both");
@@ -202,9 +209,16 @@ export default function ScatterPlot(props: {
   // The first click of a double-click selected the point; the second one acts on it.
   const onDblClick = (e: MouseEvent) => {
     const found = pointAt(local(e));
-    if (found && !e.metaKey && !e.ctrlKey) props.onAct(found);
+    if (!found || e.metaKey || e.ctrlKey || (stackOf(found).length > 1 && found !== pickedPoint())) return;
+    setSpot(null);
+    props.onAct(found);
   };
   const onKeyDown = (e: KeyboardEvent) => {
+    if (e.key === "Escape" && spot()) {
+      e.preventDefault();
+      e.stopPropagation();
+      return setSpot(null);
+    }
     const picked = pickedPoint();
     if (e.key !== "Enter" || !picked) return;
     e.preventDefault();
@@ -379,7 +393,45 @@ export default function ScatterPlot(props: {
         <div class="plc-data-sm pointer-events-none absolute left-14 top-3 text-[var(--plc-on-subtle)]">{props.loading}</div>
       </Show>
 
-      <Show when={hover()}>
+      <Show when={spot()}>
+        {(list) => {
+          const left = () => px(list()[0].x) + MARGIN.left;
+          const top = () => py(list()[0].y) + MARGIN.top;
+          return (
+            <div
+              class="plc-floating absolute z-40 flex w-60 flex-col overflow-y-auto rounded-md border py-1 text-xs"
+              style={{
+                left: `${Math.max(0, left() > size().width - 260 ? left() - 252 : left() + 12)}px`,
+                ...(top() > size().height / 2 ? { bottom: `${size().height - top() + 8}px` } : { top: `${top() + 8}px` }),
+                "max-height": `${Math.max(80, Math.min(260, (top() > size().height / 2 ? top() : size().height - top()) - 16))}px`,
+              }}
+              onKeyDown={onKeyDown}
+              data-point-stack-list
+            >
+              <div class="px-2.5 pb-1 text-[var(--plc-on-subtle)]">{list().length} on this spot</div>
+              <For each={list()}>
+                {(p) => (
+                  <button
+                    type="button"
+                    class="shrink-0 px-2.5 py-1 text-left hover:bg-[var(--plc-surface-hover)]"
+                    aria-pressed={p === pickedPoint()}
+                    onClick={() => {
+                      setSpot(null);
+                      props.onPick(p);
+                    }}
+                    data-point-pick={p.node.path}
+                  >
+                    <span class="block truncate font-semibold text-[var(--plc-on-surface)]">{p.node.name}</span>
+                    <span class="plc-data-sm block truncate text-[var(--plc-on-subtle)]">{props.detail?.(p) ?? p.node.path.replace(`${props.rootPath}/`, "")}</span>
+                  </button>
+                )}
+              </For>
+            </div>
+          );
+        }}
+      </Show>
+
+      <Show when={!spot() && hover()}>
         {(h) => {
           const left = () => px(h().x) + MARGIN.left;
           const top = () => py(h().y) + MARGIN.top;
@@ -399,7 +451,7 @@ export default function ScatterPlot(props: {
               </div>
               <Show when={stackOf(h()).length > 1}>
                 <div class="plc-data-sm text-[var(--plc-on-subtle)]" data-point-stack>
-                  {stackOf(h()).indexOf(h()) + 1} of {stackOf(h()).length} on this spot. {h() === pickedPoint() ? "Click for the next." : "Click to select, again for the next."}
+                  {stackOf(h()).length} on this spot. Click to list them.
                 </div>
               </Show>
               <div class="mt-1 flex items-center gap-1.5 font-semibold" style={{ color: QUADRANT_COLORS[quadrantOf(h())] }}>

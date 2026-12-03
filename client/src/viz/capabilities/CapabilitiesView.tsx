@@ -1465,6 +1465,7 @@ export default function CapabilitiesView(props: {
             unavailable={gapsNote().unavailable}
             loading={gapsNote().loading}
             rootPath=""
+            stacks
             hollow={(p) => folderOfUnclaimed(p.node.path) !== null}
             detail={(p) => {
               const folder = folderOfUnclaimed(p.node.path);
@@ -1893,8 +1894,9 @@ function GapsPanel(props: {
     const g = props.loose.get(folder);
     return { name: `${folder}/`, sub: `Unclaimed · ${fmt(g?.loc ?? 0)} LOC in ${g?.files.length ?? 0} ${filesWord(g?.files.length ?? 0)}` };
   };
-  /** The folders the plot draws: churn is per line, so a folder with no code lines has no point. */
-  const rings = () => [...props.loose.values()].filter((g) => g.loc > 0).length;
+  /** The folders the plot draws: none while history is loading or unavailable, and none for a folder with no code lines. */
+  const rings = () => Object.values(props.groups).flat().filter((p) => folderOfUnclaimed(p.id) !== null).length;
+  const bare = () => [...props.loose.values()].filter((g) => g.loc <= 0).length;
   const looseTotal = () => [...props.loose.values()].reduce((s, g) => ({ files: s.files + g.files.length, loc: s.loc + g.loc }), { files: 0, loc: 0 });
   return (
     <div class="flex flex-col gap-3" data-cap-gaps-panel>
@@ -1905,8 +1907,9 @@ function GapsPanel(props: {
         </p>
         <Show when={props.loose.size}>
           <p class="rail-prose" data-cap-gaps-loose>
-            Rings are unclaimed code: {fmt(looseTotal().loc)} LOC in {fmt(looseTotal().files)} {filesWord(looseTotal().files)}, one per folder ({rings()}), at 0 test lines because no capability links a test to it.
-            {props.loose.size > rings() ? ` ${props.loose.size - rings()} ${props.loose.size - rings() === 1 ? "folder has" : "folders have"} no code lines, so ${props.loose.size - rings() === 1 ? "it is" : "they are"} not plotted.` : ""}
+            {rings() ? "Rings are unclaimed code" : "Unclaimed code, not plotted now"}: {fmt(looseTotal().loc)} LOC in {fmt(looseTotal().files)} {filesWord(looseTotal().files)}
+            {rings() ? `, one per folder (${rings()}), at 0 test lines because no capability links a test to it.` : ". No capability links a test to it."}
+            {rings() && bare() ? ` ${bare()} ${bare() === 1 ? "folder has" : "folders have"} no code lines, so ${bare() === 1 ? "it is" : "they are"} not plotted.` : ""}
           </p>
         </Show>
       </div>
