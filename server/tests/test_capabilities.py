@@ -817,6 +817,10 @@ def test_edges_come_from_imports_and_a_label_needs_one(repo):
     _write(repo, {"docs/capabilities/collections.yaml": area.replace("    - path: src/group.ts\n      only: [groupRows, Board.rank]", "    - src/index.ts\n    - path: src/group.ts\n      only: [groupRows, Board.rank]")})
     barrel = capability_edges(repo, check(repo, None)["nodes"])
     assert barrel["importers"]["src/index.ts"] == ["src/Board.tsx"] and "src/Board.tsx" in barrel["importers"]["src/group.ts"]
+    # A test file listed as implementation is still a test: its imports add no use.
+    _write(repo, {"docs/capabilities/collections.yaml": area.replace("      only: [groupRows, Board.rank]", "      only: [groupRows, Board.rank]\n    - src/group.test.ts", 1)})
+    tested = capability_edges(repo, check(repo, None)["nodes"])
+    assert [(e["from"], e["to"], e["imports"]) for e in tested["edges"]] == [("board", "calendar", 1)]
     # So does a Python package: for a name it re-exports, and for one of its submodules.
     _write(repo, {"pkg/__init__.py": "from pkg.impl import answer\n", "pkg/impl.py": "answer = 1\n", "uses_name.py": "from pkg import answer\n", "uses_sub.py": "from pkg import impl\n", "pkg/deep/__init__.py": "", "pkg/deep/nested.py": "value = 1\n", "uses_deep.py": "from pkg import deep\nvalue = deep.nested.value\n"})
     _write(repo, {"docs/capabilities/collections.yaml": area.replace("    - path: src/group.ts\n      only: [groupRows, Board.rank]", "    - pkg/__init__.py\n    - path: src/group.ts\n      only: [groupRows, Board.rank]")})
