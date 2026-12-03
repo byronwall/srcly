@@ -333,6 +333,12 @@ test("the inspector lists what a capability uses and what uses it, from the impo
   await expect(page.locator('[data-capability="note-export"]')).toHaveClass(/cap-link-in/);
   await page.keyboard.press("Escape");
   await expect(detail.locator("[data-cap-lead]")).toContainText("2 other capabilities import its code");
+  // The links picture is of the whole capability: picking a file in it returns to the map and counts the file.
+  await page.locator("[data-cap-show-links]").click();
+  await expect(page).toHaveURL(/links=1/);
+  await detail.locator('[data-file="src/editor.ts"]').click();
+  await expect(page).not.toHaveURL(/links=1/);
+  await expect(detail.locator("[data-cap-lead]")).toContainText("editor.ts: 2 capabilities import it");
 });
 
 test("Changes with follows the selection and ranks what changed in the same commits", async ({ page }) => {

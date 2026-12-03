@@ -388,6 +388,11 @@ export default function CapabilitiesView(props: {
     setLinksModeSignal(on);
     writeParam("links", on ? "1" : null);
   };
+  /** A Files row under Blast counts that file; the links picture is of the whole capability, so it closes. */
+  const pickFile = (f: string) => {
+    if (linksMode()) setLinksMode(false);
+    setFileSel(fileSel() === f ? null : f);
+  };
   /** The links picture is of the whole capability, so opening it drops a one-file count. */
   const openLinks = () => {
     if (reachFile()) setFileSel(null);
@@ -1500,7 +1505,7 @@ export default function CapabilitiesView(props: {
                     hue={lensHue()}
                     ranked={rankedScores()}
                     onSelect={select} onHover={hoverIn} onHoverOut={hoverOut} />}>
-                {(n) => <Detail node={n()} root={props.map?.root ?? ""} onMapChanged={props.onMapChanged} byId={byId()} links={linksOf(n().id)} unbacked={unbackedOf(n().id)} lead={fileLead() ?? leadOf(n().id)} fileReach={lens() === "blast" ? fileCounts() : undefined} onPickFile={lens() === "blast" ? (f) => setFileSel(fileSel() === f ? null : f) : undefined} ranked={lens() === "together" ? rankedScores() : null} onRankSelect={select} onShowLinks={linksMode() ? undefined : openLinks} current={fileSel()} change={lensChange(n().id)} diff={lens() === "changed" ? changedFiles()?.files : undefined} onSelect={select} onOpenAt={props.onOpenAt} />}
+                {(n) => <Detail node={n()} root={props.map?.root ?? ""} onMapChanged={props.onMapChanged} byId={byId()} links={linksOf(n().id)} unbacked={unbackedOf(n().id)} lead={fileLead() ?? leadOf(n().id)} fileReach={lens() === "blast" ? fileCounts() : undefined} onPickFile={lens() === "blast" ? pickFile : undefined} ranked={lens() === "together" ? rankedScores() : null} onRankSelect={select} onShowLinks={linksMode() ? undefined : openLinks} current={fileSel()} change={lensChange(n().id)} diff={lens() === "changed" ? changedFiles()?.files : undefined} onSelect={select} onOpenAt={props.onOpenAt} />}
               </Show>
             }
           >

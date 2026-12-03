@@ -309,12 +309,12 @@ def build_py_edges(root: Path, files: List[Path]) -> Tuple[List[DepEdge], Dict[s
                     bindings[local] = ImportBinding(
                         target_file=t, target_symbol=t_sym or None, display=name,
                         type_only=imp.type_only, via_barrel=barrel_flag, namespace=is_ns,
-                        through=base if barrel_flag else None,
+                        through=base if t != base else None,
                     )
                     if is_ns:
                         ns_module[local] = ns_module_name
                 else:
-                    edges.append(DepEdge(source=f, target=t, symbols=[name], type_only=imp.type_only, via_barrel=barrel_flag, through=[base] if barrel_flag else []))
+                    edges.append(DepEdge(source=f, target=t, symbols=[name], type_only=imp.type_only, via_barrel=barrel_flag, through=[base] if t != base else []))
 
         if bindings:
             raw = collect_py_usages(info, set(bindings))

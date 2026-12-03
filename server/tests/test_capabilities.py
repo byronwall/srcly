@@ -817,6 +817,10 @@ def test_edges_come_from_imports_and_a_label_needs_one(repo):
     _write(repo, {"docs/capabilities/collections.yaml": area.replace("    - path: src/group.ts\n      only: [groupRows, Board.rank]", "    - src/index.ts\n    - path: src/group.ts\n      only: [groupRows, Board.rank]")})
     barrel = capability_edges(repo, check(repo, None)["nodes"])
     assert barrel["importers"]["src/index.ts"] == ["src/Board.tsx"] and "src/Board.tsx" in barrel["importers"]["src/group.ts"]
+    # So does a Python package: for a name it re-exports, and for one of its submodules.
+    _write(repo, {"pkg/__init__.py": "from pkg.impl import answer\n", "pkg/impl.py": "answer = 1\n", "uses_name.py": "from pkg import answer\n", "uses_sub.py": "from pkg import impl\n"})
+    _write(repo, {"docs/capabilities/collections.yaml": area.replace("    - path: src/group.ts\n      only: [groupRows, Board.rank]", "    - pkg/__init__.py\n    - path: src/group.ts\n      only: [groupRows, Board.rank]")})
+    assert capability_edges(repo, check(repo, None)["nodes"])["importers"]["pkg/__init__.py"] == ["uses_name.py", "uses_sub.py"]
     unbacked = [d for d in result["diagnostics"] if d["rule"] == "unbacked-use"]
     assert [(d["node"], d["severity"]) for d in unbacked] == [("calendar", "warning")]
     assert next(n for n in result["nodes"] if n["id"] == "board")["uses"] == {"calendar": "Board rows share the date helpers."}
