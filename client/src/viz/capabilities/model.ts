@@ -465,7 +465,7 @@ export function fileReach(map: CapMap, importers: Record<string, string[]>, file
   if (!from) return null;
   const set = new Set(from);
   const caps = map.nodes
-    .map((n) => ({ id: n.id, files: [...new Set(n.refs.filter((r) => r.role !== "tests" && r.exists && set.has(r.path)).map((r) => r.path))] }))
+    .map((n) => ({ id: n.id, files: [...new Set(n.refs.filter((r) => r.role !== "tests" && r.class !== "test" && r.exists && set.has(r.path)).map((r) => r.path))] }))
     .filter((c) => c.files.length)
     .sort((a, b) => b.files.length - a.files.length);
   const unclaimed = new Set((map.unclaimed ?? []).map((u) => u.path));

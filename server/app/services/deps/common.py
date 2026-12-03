@@ -143,6 +143,8 @@ class DepEdge:
     symbols: List[str] = field(default_factory=list)
     type_only: bool = False
     via_barrel: bool = False
+    # The modules the imports name when they pass through them to `target` (barrels, `__init__`).
+    through: List[Path] = field(default_factory=list)
     # Symbol-level refinement: (using symbol in source or None, symbol in target or None).
     source_symbol: Optional[str] = None
     target_symbol: Optional[str] = None
@@ -168,6 +170,8 @@ class ImportBinding:
     display: str
     type_only: bool = False
     via_barrel: bool = False
+    # The module the import names, when the binding passes through it to `target_file`.
+    through: Optional[Path] = None
     # Namespace / module binding: `ns.attr` picks a symbol in target_file.
     namespace: bool = False
 
@@ -201,6 +205,7 @@ def emit_symbol_edges(
                 symbols=[name],
                 type_only=b.type_only,
                 via_barrel=b.via_barrel,
+                through=[b.through] if b.through else [],
                 source_symbol=user,
                 target_symbol=target_symbol,
             )
@@ -209,6 +214,8 @@ def emit_symbol_edges(
                 e.symbols.append(name)
             e.type_only = e.type_only and b.type_only
             e.via_barrel = e.via_barrel or b.via_barrel
+            if b.through and b.through not in e.through:
+                e.through.append(b.through)
 
     for user, refs in usages.items():
         for local, attr in refs:

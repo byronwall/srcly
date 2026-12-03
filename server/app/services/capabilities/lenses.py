@@ -79,6 +79,7 @@ def capability_edges(root: Path, nodes: List[Dict[str, Any]]) -> Dict[str, Any]:
 
     try:
         imports = links.imports(root)
+        named = links.barrels_named(root)
     except Exception as exc:  # the graph reads every source file; any failure makes the lens unavailable, not empty
         return {"status": "unavailable", "lens": "edges", "reason": f"the import graph could not be built: {exc}"}
     read = set(imports)  # every file the graph read is a key
@@ -91,9 +92,11 @@ def capability_edges(root: Path, nodes: List[Dict[str, Any]]) -> Dict[str, Any]:
         if code and not any(p in read for p in code):
             exts = sorted({Path(p).suffix or Path(p).name for p in code})
             na[node["id"]] = f"no import graph for {', '.join(exts)}"
+    # A test file listed as implementation is still a test: what it imports uses nothing.
+    tests = {r["path"] for node in nodes for r in node["refs"] if r.get("class") == "test"}
     pairs: Dict[Tuple[str, str], Set[Tuple[str, str]]] = {}
     for src, targets in imports.items():
-        if src not in claims:
+        if src not in claims or src in tests:
             continue
         for tgt in targets & claims.keys():
             for a in claims[src]:
@@ -105,8 +108,9 @@ def capability_edges(root: Path, nodes: List[Dict[str, Any]]) -> Dict[str, Any]:
         for (a, b), files in sorted(pairs.items(), key=lambda kv: (-len(kv[1]), kv[0]))
     ]
     importers: Dict[str, List[str]] = {p: [] for p in claims.keys() & read}
+    # A file's importers include the code that names it as a barrel, though the graph's edge goes to the definer.
     for src, targets in sorted(imports.items()):
-        for tgt in targets & importers.keys():
+        for tgt in (targets | named.get(src, set())) & importers.keys():
             importers[tgt].append(src)
     return {"status": "ok", "lens": "edges", "edges": edges, "importers": dict(sorted(importers.items())), "na": na}
 

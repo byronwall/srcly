@@ -237,6 +237,8 @@ class DepGraphEdge(BaseModel):
     type_only: bool | None = Field(default=None, alias="typeOnly")
     via_barrel: bool | None = Field(default=None, alias="viaBarrel")
     symbols: List[str] | None = None
+    # Ids of the modules the imports name on the way to `target`. For server readers, not the API.
+    through: List[str] | None = Field(default=None, exclude=True)
 
 
 class DepGraph(BaseModel):

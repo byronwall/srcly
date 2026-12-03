@@ -388,6 +388,11 @@ export default function CapabilitiesView(props: {
     setLinksModeSignal(on);
     writeParam("links", on ? "1" : null);
   };
+  /** The links picture is of the whole capability, so opening it drops a one-file count. */
+  const openLinks = () => {
+    if (reachFile()) setFileSel(null);
+    setLinksMode(true);
+  };
   /**
    * The selection's partners on the map, by the box on screen that holds each one (a deeper capability
    * counts for its parent's box): `into` imports it, `out` is imported by it. Null with no selection.
@@ -415,10 +420,13 @@ export default function CapabilitiesView(props: {
     if (reachFile()) {
       const r = reach();
       if (!r) return null;
+      // A box that holds several claimants counts each importing file once.
+      const files = new Map<string, Set<string>>();
       for (const c of r.caps) {
         const t = place(c.id);
-        if (t && t !== sel) into.set(t, (into.get(t) ?? 0) + c.files.length);
+        if (t && t !== sel) files.set(t, new Set([...(files.get(t) ?? []), ...c.files]));
       }
+      for (const [t, f] of files) into.set(t, f.size);
       return { into, out, users: r.caps.length, used: null };
     }
     for (const e of l.usedBy.get(sel) ?? []) {
@@ -1428,8 +1436,8 @@ export default function CapabilitiesView(props: {
                       <span class="text-[var(--plc-on-subtle)]">·</span>
                       <span>{linkMarks()!.used} it uses</span>
                     </Show>
-                    <button type="button" class="cap-link-open" onClick={() => setLinksMode(true)} data-cap-show-links>
-                      Show links →
+                    <button type="button" class="cap-link-open" onClick={openLinks} data-cap-show-links>
+                      {reachFile() ? "Capability links →" : "Show links →"}
                     </button>
                   </div>
                 )}
@@ -1492,7 +1500,7 @@ export default function CapabilitiesView(props: {
                     hue={lensHue()}
                     ranked={rankedScores()}
                     onSelect={select} onHover={hoverIn} onHoverOut={hoverOut} />}>
-                {(n) => <Detail node={n()} root={props.map?.root ?? ""} onMapChanged={props.onMapChanged} byId={byId()} links={linksOf(n().id)} unbacked={unbackedOf(n().id)} lead={fileLead() ?? leadOf(n().id)} fileReach={lens() === "blast" ? fileCounts() : undefined} onPickFile={lens() === "blast" ? (f) => setFileSel(fileSel() === f ? null : f) : undefined} ranked={lens() === "together" ? rankedScores() : null} onRankSelect={select} onShowLinks={linksMode() ? undefined : () => setLinksMode(true)} current={fileSel()} change={lensChange(n().id)} diff={lens() === "changed" ? changedFiles()?.files : undefined} onSelect={select} onOpenAt={props.onOpenAt} />}
+                {(n) => <Detail node={n()} root={props.map?.root ?? ""} onMapChanged={props.onMapChanged} byId={byId()} links={linksOf(n().id)} unbacked={unbackedOf(n().id)} lead={fileLead() ?? leadOf(n().id)} fileReach={lens() === "blast" ? fileCounts() : undefined} onPickFile={lens() === "blast" ? (f) => setFileSel(fileSel() === f ? null : f) : undefined} ranked={lens() === "together" ? rankedScores() : null} onRankSelect={select} onShowLinks={linksMode() ? undefined : openLinks} current={fileSel()} change={lensChange(n().id)} diff={lens() === "changed" ? changedFiles()?.files : undefined} onSelect={select} onOpenAt={props.onOpenAt} />}
               </Show>
             }
           >

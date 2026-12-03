@@ -31,6 +31,12 @@ def through_barrels(root: Path) -> Dict[str, Set[str]]:
     return edges(root)[1]
 
 
+def barrels_named(root: Path) -> Dict[str, Set[str]]:
+    """Repo-relative file → the barrels and ``__init__`` modules its imports name on the way to
+    another file. ``imports`` holds the defining files; these are the modules the code wrote."""
+    return _links(root)[2]
+
+
 def _store(root: Path) -> Path:
     from app.services.cache import cache_dir
 
@@ -38,6 +44,11 @@ def _store(root: Path) -> Path:
 
 
 def edges(root: Path) -> Tuple[Dict[str, Set[str]], Dict[str, Set[str]]]:
+    """``imports`` and ``through_barrels`` from one read."""
+    return _links(root)[:2]
+
+
+def _links(root: Path) -> Tuple[Dict[str, Set[str]], Dict[str, Set[str]], Dict[str, Set[str]]]:
     """The file links, from disk while nothing they were built from changed: the scan fingerprint
     (every listed file's stat, srcly's version) and every tsconfig the resolver read, ignored or
     outside the root included. Building the import graph takes seconds on a big repo; the links are small."""
@@ -50,13 +61,13 @@ def edges(root: Path) -> Tuple[Dict[str, Set[str]], Dict[str, Set[str]]]:
     try:
         data = json.loads(store.read_text())
         if data["key"] == key and all(stamp(Path(p)) == st for p, st in data["configs"].items()):
-            return {f: set(ts) for f, ts in data["imports"].items()}, {f: set(ts) for f, ts in data["barrels"].items()}
+            return tuple({f: set(ts) for f, ts in data[k].items()} for k in ("imports", "barrels", "named"))
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
         pass
     reads: Dict[Path, Any] = {}  # stamped when read, so an edit during the build misses next time
     token = config_reads.set(reads)
     try:
-        out, barrels = _build(root)
+        out, barrels, named = _build(root)
     finally:
         config_reads.reset(token)
     try:
@@ -69,16 +80,17 @@ def edges(root: Path) -> Tuple[Dict[str, Set[str]], Dict[str, Set[str]]]:
                     "configs": {str(p): st for p, st in sorted(reads.items())},
                     "imports": {f: sorted(ts) for f, ts in out.items()},
                     "barrels": {f: sorted(ts) for f, ts in barrels.items()},
+                    "named": {f: sorted(ts) for f, ts in named.items()},
                 }
             )
         )
         os.replace(tmp, store)
     except OSError:
         pass
-    return out, barrels
+    return out, barrels, named
 
 
-def _build(root: Path) -> Tuple[Dict[str, Set[str]], Dict[str, Set[str]]]:
+def _build(root: Path) -> Tuple[Dict[str, Set[str]], Dict[str, Set[str]], Dict[str, Set[str]]]:
     from app.services.deps.graph import build_dependency_graph
 
     # Never the in-memory graph: its key is the source files only, so a tsconfig edit would reuse an
@@ -93,13 +105,17 @@ def _build(root: Path) -> Tuple[Dict[str, Set[str]], Dict[str, Set[str]]]:
                 continue
     out: Dict[str, Set[str]] = {rel: set() for rel in files.values()}  # every file the graph read
     barrels: Dict[str, Set[str]] = {}
+    named: Dict[str, Set[str]] = {}
     for e in graph.edges:
         s, t = e.source.split("#", 1)[0], e.target.split("#", 1)[0]
         if s in files and t in files and s != t:
             out.setdefault(files[s], set()).add(files[t])
             if e.via_barrel:
                 barrels.setdefault(files[s], set()).add(files[t])
-    return out, barrels
+        for m in e.through or ():
+            if s in files and m in files and s != m:
+                named.setdefault(files[s], set()).add(files[m])
+    return out, barrels, named
 
 
 def commits(root: Path, limit: int = COMMITS) -> List[Set[str]]:

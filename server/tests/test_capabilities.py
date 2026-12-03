@@ -812,6 +812,11 @@ def test_edges_come_from_imports_and_a_label_needs_one(repo):
     assert [(e["from"], e["to"], e["imports"]) for e in edges["edges"]] == [("board", "calendar", 1)]
     # File level, for a selected file: who imports it, and an empty list (read, none) for a file nobody imports.
     assert edges["importers"]["src/group.ts"] == ["src/Board.tsx", "src/group.test.ts"] and edges["importers"]["src/Board.tsx"] == []
+    # An import through a barrel reaches the barrel too, though the capability edge goes to the defining file.
+    _write(repo, {"src/index.ts": 'export { groupRows } from "./group";\n', "src/Board.tsx": 'import { groupRows } from "./index";\nexport function Board() {\n  return groupRows([]);\n}\n'})
+    _write(repo, {"docs/capabilities/collections.yaml": area.replace("    - path: src/group.ts\n      only: [groupRows, Board.rank]", "    - src/index.ts\n    - path: src/group.ts\n      only: [groupRows, Board.rank]")})
+    barrel = capability_edges(repo, check(repo, None)["nodes"])
+    assert barrel["importers"]["src/index.ts"] == ["src/Board.tsx"] and "src/Board.tsx" in barrel["importers"]["src/group.ts"]
     unbacked = [d for d in result["diagnostics"] if d["rule"] == "unbacked-use"]
     assert [(d["node"], d["severity"]) for d in unbacked] == [("calendar", "warning")]
     assert next(n for n in result["nodes"] if n["id"] == "board")["uses"] == {"calendar": "Board rows share the date helpers."}
