@@ -397,6 +397,13 @@ test("Changes with follows the selection and ranks what changed in the same comm
     await expect(page.locator("[data-point-selected]")).toHaveAttribute("data-point-selected", `__unclaimed:${folder}`);
     await page.waitForTimeout(600); // past the double-click window
   }
+  // Enter on a row picks that row, not the point selected before.
+  await ring.click({ force: true });
+  await list.locator('[data-point-pick="__unclaimed:spare-a"]').press("Enter");
+  await expect(page.locator("[data-point-selected]")).toHaveAttribute("data-point-selected", "__unclaimed:spare-a");
+  await ring.click({ force: true });
+  await list.locator('[data-point-pick="__unclaimed:spare-b"]').click();
+  await page.waitForTimeout(600);
   // A double-click on the spot opens the selected folder, not another one on it.
   await ring.dblclick({ force: true });
   await expect(page.locator("[data-cap-gaps]")).toHaveCount(0);

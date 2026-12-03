@@ -405,7 +405,7 @@ export default function ScatterPlot(props: {
                 ...(top() > size().height / 2 ? { bottom: `${size().height - top() + 8}px` } : { top: `${top() + 8}px` }),
                 "max-height": `${Math.max(80, Math.min(260, (top() > size().height / 2 ? top() : size().height - top()) - 16))}px`,
               }}
-              onKeyDown={onKeyDown}
+              onKeyDown={(e) => e.key === "Escape" && onKeyDown(e)}
               data-point-stack-list
             >
               <div class="px-2.5 pb-1 text-[var(--plc-on-subtle)]">{list().length} on this spot</div>
