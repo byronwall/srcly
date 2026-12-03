@@ -20,8 +20,8 @@ from typing import Any, Dict, Iterable, List, Optional, Set
 
 from app.services.file_classes import classify
 
-# `vi.mock("x")`, `jest.mock('x', …)`, `vi.doMock(…)`: the module a test replaces.
-_MOCK = re.compile(r"""\b(?:vi|jest)\s*\.\s*(?:do)?[mM]ock\s*\(\s*(['"`])([^'"`\n]+)\1""")
+# `vi.mock`, `jest.mock`, `vi.doMock`, `jest.doMock`: the call that replaces a module in a test.
+_MOCK_CALL = re.compile(r"(?:vi|jest)\.(?:do)?[mM]ock")
 _TS_SUFFIXES = (".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".mts", ".cts")
 
 
@@ -32,7 +32,7 @@ def join(root: Path, files: Iterable[str]) -> Dict[str, Any]:
     repo has no ``docs/capabilities/*.yaml``; a map that cannot be read gives ``status: unavailable``
     and its reason, and the tests are still listed.
     """
-    root, files = _git_root(root.resolve(), files)
+    root, files = git_root(root.resolve(), files)
     tests: Dict[str, List[Dict[str, Any]]] = {}
 
     def add(path: str, reason: Dict[str, Any]) -> None:
@@ -57,7 +57,7 @@ def join(root: Path, files: Iterable[str]) -> Dict[str, Any]:
     return {"capabilities": block, "tests": rows}
 
 
-def _git_root(root: Path, files: Iterable[str]) -> tuple[Path, List[str]]:
+def git_root(root: Path, files: Iterable[str]) -> tuple[Path, List[str]]:
     """
     The repository root and ``files`` relative to it. Area files name paths from the Git root, and a
     caller may root at a folder inside it (``impact`` roots at the tsconfig's folder). Outside Git, ``root``.
@@ -101,13 +101,23 @@ def capabilities(root: Path, files: List[str]) -> Optional[Dict[str, Any]]:
         seen: Set[str] = set()
         linked = [t for t in linked if not (t["path"] in seen or seen.add(t["path"]))]
         touched.append({"id": cid, "title": node.title, "files": hit, "tests": linked})
-    unclaimed = [f for f in files if f not in claimed and classify(f, root)[0] == "code"]
-    errors = sum(d.severity == "error" for d in cmap.diagnostics)
-    return {"status": "ok", "touched": touched, "unclaimed": unclaimed, "map_errors": errors}
+    errors = [d for d in cmap.diagnostics if d.severity == "error"]
+    if errors and not cmap.nodes:
+        return {"status": "unavailable", "reason": f"{errors[0].file}: {errors[0].message}", "touched": [], "unclaimed": []}
+    # A map with errors may have lost a claim, so no file is called unclaimed from it.
+    unclaimed = [] if errors else [f for f in files if f not in claimed and classify(f, root)[0] == "code"]
+    return {"status": "ok", "touched": touched, "unclaimed": unclaimed, "map_errors": len(errors)}
 
 
 def importers(root: Path, files: Iterable[str]) -> Dict[str, List[Dict[str, Any]]]:
-    """Test file → why: it imports (``imports``) or mocks (``mocks``) a file of ``files``."""
+    """
+    Test file → why: it imports (``imports``) or mocks (``mocks``) a file of ``files``. ``root`` is
+    the Git root (``git_root``), so a test in a sibling folder of a nested scan is still found.
+
+    Python tests come from the import graph. A TypeScript test's own import and mock specifiers
+    are resolved too: the graph names the file that defines a name, not the barrel the test
+    imported, and it does not see ``vi.mock``/``jest.mock``.
+    """
     from app.services.capabilities.links import imports
     from app.services.deps.typescript_deps import TsModuleResolver
 
@@ -115,34 +125,66 @@ def importers(root: Path, files: Iterable[str]) -> Dict[str, List[Dict[str, Any]
     wanted = set(files)
     graph = imports(root)
     out: Dict[str, List[Dict[str, Any]]] = {}
-    test_files = [f for f in graph if _is_test(f, root)]
+
+    def add(test: str, reason: Dict[str, Any]) -> None:
+        reasons = out.setdefault(test, [])
+        if reason not in reasons:
+            reasons.append(reason)
+
+    test_files = sorted(f for f in graph if _is_test(f, root))
     for t in test_files:
         for f in sorted(graph[t] & wanted):
-            out.setdefault(t, []).append({"by": "imports", "file": f})
+            add(t, {"by": "imports", "file": f})
     ts_tests = [t for t in test_files if t.endswith(_TS_SUFFIXES)]
     if not ts_tests:
         return out
-    resolver: Optional[TsModuleResolver] = None
+    resolver = TsModuleResolver(root, {(root / f).resolve() for f in graph if f.endswith(_TS_SUFFIXES)})
     for t in ts_tests:
-        try:
-            text = (root / t).read_text(encoding="utf-8", errors="ignore")
-        except OSError:
-            continue
-        specs = {m.group(2) for m in _MOCK.finditer(text)}
-        if not specs:
-            continue
-        if resolver is None:
-            resolver = TsModuleResolver(root, {(root / f).resolve() for f in graph if f.endswith(_TS_SUFFIXES)})
-        for spec in sorted(specs):
-            hit = resolver.resolve(spec, (root / t).resolve())
+        path = (root / t).resolve()
+        for by, spec in _specifiers(path):
+            hit = resolver.resolve(spec, path)
             if hit is None:
                 continue
-            rel = hit.relative_to(root).as_posix()
+            try:
+                rel = hit.relative_to(root).as_posix()
+            except ValueError:
+                continue
             if rel in wanted and rel != t:
-                reason = {"by": "mocks", "file": rel}
-                if reason not in out.setdefault(t, []):
-                    out[t].append(reason)
+                add(t, {"by": by, "file": rel})
+    for reasons in out.values():
+        reasons.sort(key=lambda r: (r["by"], r["file"]))
     return out
+
+
+def _specifiers(path: Path) -> List[tuple[str, str]]:
+    """``("imports" | "mocks", specifier)`` for a TypeScript file: its imports, re-exports,
+    ``import()`` and ``require()``, and the module of each ``vi.mock``/``jest.mock`` call (a string,
+    or ``import("x")`` for a typed mock). Calls in comments are not calls."""
+    from app.services.deps.typescript_deps import _string_value, _text, parse_ts_file
+
+    try:
+        info = parse_ts_file(path)
+    except (OSError, ValueError):
+        return []
+    found = [("imports", i.source) for i in info.imports]
+    stack = [info.tree_root]
+    while stack:
+        n = stack.pop()
+        stack.extend(n.children)
+        if n.type != "call_expression":
+            continue
+        fn = n.child_by_field_name("function")
+        if fn is None or fn.type != "member_expression" or _MOCK_CALL.fullmatch(_text(fn).replace(" ", "")) is None:
+            continue
+        args = n.child_by_field_name("arguments")
+        first = next(iter(args.named_children), None) if args is not None else None
+        if first is not None and first.type == "call_expression" and (f := first.child_by_field_name("function")) is not None and f.type == "import":
+            inner = first.child_by_field_name("arguments")
+            first = next(iter(inner.named_children), None) if inner is not None else None
+        spec = _string_value(first)
+        if spec:
+            found.append(("mocks", spec))
+    return found
 
 
 # -- Markdown ----------------------------------------------------------------------
@@ -172,7 +214,7 @@ def render(block: Dict[str, Any], *, listed: str = "in the set") -> str:
             if not caps["touched"] and not caps["unclaimed"]:
                 lines.append("No capability claims these files.")
             if caps.get("map_errors"):
-                lines.append(f"The map has {caps['map_errors']} check errors: run `srcly capabilities check`.")
+                lines.append(f"The map has {caps['map_errors']} errors, so unclaimed files are not listed: run `srcly capabilities check`.")
         lines.append("")
     tests = block["tests"]
     lines += [f"## Tests to run ({len(tests)})", ""]

@@ -19,7 +19,9 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Iterable, Optional
 
+from app.services import affected
 from app.services.dataflow.engine import EngineError, EngineRegistry
+from app.services.symbols import refs
 
 TS_SUFFIXES = (".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs")
 TS_ROOT_FILES = ("tsconfig.json", "jsconfig.json", "package.json")
@@ -742,6 +744,21 @@ def impact_files(root: Path, rel: str, data: Any) -> set[str]:
     return files
 
 
+def _join(root: Path, rel: str, anchor: Anchor, data: Any) -> dict:
+    """
+    Capabilities touched and tests to run. A named declaration joins the files ``srcly refs`` gives
+    for it (the symbol index from the Git root, after the trace's engine has closed); a position,
+    or a name the index does not have, joins the files the impact lists.
+    """
+    progress("capabilities and tests")
+    top, [at] = affected.git_root(root, [rel])
+    name, line = anchor.params.get("name"), anchor.params.get("line")
+    found = refs.files_of(top, at, name, line) if name and line else None
+    if found is None:
+        return affected.join(root, impact_files(root, rel, data))
+    return affected.join(top, found)
+
+
 def run_impact(session: Session, file: Path, rel: str, anchor: Anchor, limit: int) -> tuple[str, Any]:
     progress(f"impact of {anchor.title}")
     result = session.query("anchorGraph", {**anchor.params, "direction": "both"})
@@ -772,6 +789,7 @@ def run_impact(session: Session, file: Path, rel: str, anchor: Anchor, limit: in
 def run(args) -> int:
     """``srcly trace`` / ``srcly impact``. Prints the result and returns the exit status."""
     impact = args.command == "impact" or getattr(args, "impact", False)
+    joined = None
     effects = getattr(args, "effects", False)
     file, line, col = parse_target(args.target)
     try:
@@ -790,12 +808,6 @@ def run(args) -> int:
                 anchor = resolve(session, file, rel, line, col, args.symbol, command)
                 if impact:
                     text, data = run_impact(session, file, rel, anchor, args.limit)
-                    from app.services import affected
-
-                    progress("capabilities and tests")
-                    joined = affected.join(root, impact_files(root, rel, data))
-                    text += "\n" + affected.render(joined)
-                    data = {**data, **joined} if isinstance(data, dict) else {"traces": data, **joined}
                 else:
                     direction = "backward" if args.direction == "back" else args.direction
                     progress(f"tracing {anchor.title} {direction}")
@@ -803,14 +815,19 @@ def run(args) -> int:
                     text = render_trace(data, anchor.title, args.limit, args.depth)
         finally:
             session.close()
+        if impact and not effects:
+            joined = _join(root, rel, anchor, data)
+            text += "\n" + affected.render(joined)
     except TraceError as exc:
         print(exc.message, file=sys.stderr)
         return exc.status
+    outcomes = [d.get("outcome") for d in (data if isinstance(data, list) else [data])]
+    if joined is not None:
+        data = {**data, **joined} if isinstance(data, dict) else {"traces": data, **joined}
     if args.format == "json":
         print(json.dumps(data, indent=1))
     else:
         print(text, end="")
-    outcomes = [d.get("outcome") for d in (data if isinstance(data, list) else [data])]
     if all(o in ("unsupported", "not-analyzed", "budget", "stale", "cancelled") for o in outcomes):
         return 1
     return 0

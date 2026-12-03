@@ -113,23 +113,44 @@ def render(payload: dict, limit: int) -> str:
     return "\n".join(out)
 
 
-def run(root: Path, query: str, fmt: str = "md", limit: int = 20, tests: bool = True) -> str:
+def _index(root: Path) -> SymbolIndex:
     from app.services.dataflow.engine import EngineRegistry
 
     # The checker binds TypeScript names when Node and the engine are there; this run's engine closes with it.
     registry = EngineRegistry()
     try:
-        idx = build_symbol_index(root, use_cache=False, binder="checker", registry=registry)
+        return build_symbol_index(root, use_cache=False, binder="checker", registry=registry)
     finally:
         registry.close_all()
+
+
+def files(payload: dict) -> set[str]:
+    """The declaring files and every file that references them: what a change to the symbols touches."""
+    decls = payload["declarations"]
+    return {d["file"] for d in decls} | {r["file"] for d in decls for r in d["references"]}
+
+
+def files_of(root: Path, file: str, name: str, line: int) -> set[str] | None:
+    """
+    ``files`` for the declaration of ``name`` at ``file:line`` (``root``-relative), so ``impact``
+    joins the same files ``refs`` does. None when the index has no such declaration.
+    """
+    idx = _index(root)
+    found = [s for s in idx.symbols.values() if s.file == file and s.name == name and s.kind != "module"]
+    found = [s for s in found if s.line == line] or found
+    if len(found) != 1:
+        return None
+    return files(build(idx, f"{found[0].id}"))
+
+
+def run(root: Path, query: str, fmt: str = "md", limit: int = 20, tests: bool = True) -> str:
+    idx = _index(root)
     payload = build(idx, query, tests=tests)
     if not payload["declarations"]:
         return json.dumps(payload, indent=2) if fmt == "json" else render(payload, limit)
     from app.services import affected
 
-    # The declaring files and every file that references them: what a change to the symbol touches.
-    files = {d["file"] for d in payload["declarations"]} | {r["file"] for d in payload["declarations"] for r in d["references"]}
-    joined = affected.join(idx.root, files)
+    joined = affected.join(idx.root, files(payload))
     payload.update(joined)
     if fmt == "json":
         return json.dumps(payload, indent=2)

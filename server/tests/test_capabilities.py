@@ -1479,7 +1479,10 @@ def test_affected_joins_files_to_capabilities_and_tests(tmp_path):
             "src/save.test.ts": "import { save } from './save';\nsave();\n",
             # A test that mocks the module through an alias: no import of it at all.
             "src/other.test.ts": 'import { vi } from "vitest";\nvi.mock(\n  "@/save",\n  () => ({ save: () => 2 }),\n);\n',
-            "src/unrelated.test.ts": "export const y = 1;\n",
+            "src/unrelated.test.ts": "// vi.mock('./save')\nexport const y = 1;\n",
+            "src/index.ts": "export * from './save';\n",
+            "src/barrel.test.ts": "import { save } from './index';\nsave();\n",
+            "src/typed.test.ts": "vi.mock(import('./caller'), () => ({}));\n",
             "e2e/flow.spec.ts": "export const z = 1;\n",
             "docs/capabilities/notes.yaml": (
                 "notes:\n  title: Notes\n  promise: Notes.\n  implementation: [src/save.ts]\n"
@@ -1502,16 +1505,26 @@ def test_affected_joins_files_to_capabilities_and_tests(tmp_path):
         ],
         "src/save.test.ts": [{"by": "linked", "capability": "editor"}, {"by": "imports", "file": "src/save.ts"}],
         "src/other.test.ts": [{"by": "mocks", "file": "src/save.ts"}],
+        # The graph follows the barrel to the defining file.
+        "src/barrel.test.ts": [{"by": "imports", "file": "src/save.ts"}],
+        "src/typed.test.ts": [{"by": "imports", "file": "src/caller.ts"}, {"by": "mocks", "file": "src/caller.ts"}],
     }
+    # A test that imports the barrel itself is found for the barrel too.
+    assert [t["path"] for t in affected.join(root, ["src/index.ts"])["tests"]] == ["src/barrel.test.ts"]
     # A caller rooted inside the repo (`impact` roots at the tsconfig's folder) gets the same answer.
     assert affected.join(root / "src", ["save.ts", "caller.ts", "orphan.ts"]) == out
     text = affected.render(out)
     assert "- unclaimed: `src/orphan.ts`" in text
     assert "- `src/other.test.ts`: mocks `src/save.ts`" in text
 
+    # A map that cannot be read names why, and calls nothing unclaimed.
+    (root / "docs/capabilities/notes.yaml").write_text("notes: [\n")
+    broken = affected.join(root, ["src/orphan.ts"])["capabilities"]
+    assert broken["status"] == "unavailable" and "not valid YAML" in broken["reason"]
+
     # No map: the test list only, found by imports and mocks.
     (root / "docs/capabilities/notes.yaml").unlink()
     out = affected.join(root, ["src/save.ts"])
     assert out["capabilities"] is None
-    assert [t["path"] for t in out["tests"]] == ["src/other.test.ts", "src/save.test.ts"]
+    assert [t["path"] for t in out["tests"]] == ["src/barrel.test.ts", "src/other.test.ts", "src/save.test.ts"]
     assert "Capabilities touched" not in affected.render(out)
