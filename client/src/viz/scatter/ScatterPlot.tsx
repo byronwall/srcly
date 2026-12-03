@@ -50,6 +50,10 @@ export default function ScatterPlot(props: {
   /** Shown top-left while a data source loads. */
   loading?: string;
   rootPath: string;
+  /** Points drawn as rings: a second kind of thing on the same axes. */
+  hollow?: (point: Point) => boolean;
+  /** The line under a point's name in its hover card; the node's path under `rootPath` by default. */
+  detail?: (point: Point) => string;
 }) {
   let boxRef: HTMLDivElement | undefined;
   let svgRef: SVGSVGElement | undefined;
@@ -297,10 +301,11 @@ export default function ScatterPlot(props: {
                     cx={px(p.x)}
                     cy={py(p.y)}
                     r={POINT_R}
-                    fill={QUADRANT_COLORS[quadrantOf(p)]}
-                    fill-opacity={quadrantOf(p) === props.selected ? 0.75 : 0.3}
-                    stroke="var(--plc-surface)"
-                    stroke-width={0.75}
+                    fill={props.hollow?.(p) ? "var(--plc-surface)" : QUADRANT_COLORS[quadrantOf(p)]}
+                    fill-opacity={props.hollow?.(p) ? 0.5 : quadrantOf(p) === props.selected ? 0.75 : 0.3}
+                    stroke={props.hollow?.(p) ? QUADRANT_COLORS[quadrantOf(p)] : "var(--plc-surface)"}
+                    stroke-opacity={props.hollow?.(p) && quadrantOf(p) !== props.selected ? 0.45 : 1}
+                    stroke-width={props.hollow?.(p) ? 1.5 : 0.75}
                     data-point={p.node.path}
                   />
                 )}
@@ -374,7 +379,7 @@ export default function ScatterPlot(props: {
               style={{ left: `${flip() ? left() - 252 : left() + 12}px`, top: `${Math.min(top() + 12, size().height - 96)}px` }}
             >
               <div class="truncate font-semibold text-[var(--plc-on-surface)]">{h().node.name}</div>
-              <div class="plc-data-sm truncate text-[var(--plc-on-subtle)]">{h().node.path.replace(`${props.rootPath}/`, "")}</div>
+              <div class="plc-data-sm truncate text-[var(--plc-on-subtle)]">{props.detail?.(h()) ?? h().node.path.replace(`${props.rootPath}/`, "")}</div>
               <div class="mt-1 grid grid-cols-[auto_1fr] gap-x-3 tabular-nums">
                 <span class="text-[var(--plc-on-subtle)]">{props.preset.x.label}</span>
                 <span class="text-right text-[var(--plc-on-surface)]">{withUnit(props.preset.x, h().x)}</span>
