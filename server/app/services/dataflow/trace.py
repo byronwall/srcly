@@ -749,12 +749,14 @@ def _join(root: Path, rel: str, anchor: Anchor, data: Any, scoped: bool) -> dict
     Capabilities touched and tests to run. A declaration joins the files ``srcly refs`` gives for it,
     from the same index root: the Git root, or ``root`` when ``--root`` names it (``refs <query> <folder>``).
     The index is built after the trace's engine has closed. A position, or a name the index does not
-    declare on that line, joins the files the impact lists.
+    declare on that line, joins the files the impact lists, without building the index.
     """
     progress("capabilities and tests")
     index_root, [at] = (root, [rel]) if scoped else affected.git_root(root, [rel])
     name, line = anchor.params.get("name"), anchor.params.get("line")
-    found = refs.files_of(index_root, at, name, line) if name and line else None
+    # Only a declaration has callers to look up: a named use (`x.prisma`) skips the repo-wide index.
+    declared = bool(name and line) and any(d.line == line for d in declarations(root / rel, name))
+    found = refs.files_of(index_root, at, name, line) if declared else None
     if found is None:
         return affected.join(root, impact_files(root, rel, data))
     return affected.join(index_root, found)

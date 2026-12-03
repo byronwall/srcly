@@ -130,17 +130,19 @@ def files(payload: dict) -> set[str]:
     return {d["file"] for d in decls} | {r["file"] for d in decls for r in d["references"]}
 
 
-def files_of(root: Path, file: str, name: str, line: int) -> set[str] | None:
+def files_of(root: Path, file: str, name: str, line: int, idx: SymbolIndex | None = None) -> set[str] | None:
     """
-    ``files`` for the declaration of ``name`` at ``file:line`` (``root``-relative), so ``impact``
-    joins the same files ``refs`` does. None when the index has no such declaration.
+    ``files`` for the declaration of ``name`` whose name is on ``file:line`` (``root``-relative), so
+    ``impact`` joins the same files ``refs`` does. The index starts a declaration at its decorators,
+    so the match is the innermost same-named declaration whose span holds the line. None when the
+    index has none.
     """
-    idx = _index(root)
-    # The declaration on that line only: a same-named one elsewhere in the file is another binding.
-    found = [s for s in idx.symbols.values() if s.file == file and s.name == name and s.line == line and s.kind != "module"]
-    if len(found) != 1:
+    idx = idx or _index(root)
+    spans = [s for s in idx.symbols.values() if s.file == file and s.name == name and s.kind != "module" and s.line <= line <= s.end_line]
+    if not spans:
         return None
-    return files(build(idx, f"{found[0].id}"))
+    found = max(spans, key=lambda s: s.line)
+    return files(build(idx, found.id))
 
 
 def run(root: Path, query: str, fmt: str = "md", limit: int = 20, tests: bool = True) -> str:
