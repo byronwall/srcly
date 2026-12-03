@@ -113,14 +113,47 @@ def render(payload: dict, limit: int) -> str:
     return "\n".join(out)
 
 
-def run(root: Path, query: str, fmt: str = "md", limit: int = 20, tests: bool = True) -> str:
+def _index(root: Path) -> SymbolIndex:
     from app.services.dataflow.engine import EngineRegistry
 
     # The checker binds TypeScript names when Node and the engine are there; this run's engine closes with it.
     registry = EngineRegistry()
     try:
-        idx = build_symbol_index(root, use_cache=False, binder="checker", registry=registry)
+        return build_symbol_index(root, use_cache=False, binder="checker", registry=registry)
     finally:
         registry.close_all()
+
+
+def files(payload: dict) -> set[str]:
+    """The declaring files and every file that references them: what a change to the symbols touches."""
+    decls = payload["declarations"]
+    return {d["file"] for d in decls} | {r["file"] for d in decls for r in d["references"]}
+
+
+def files_of(root: Path, file: str, name: str, line: int, idx: SymbolIndex | None = None) -> set[str] | None:
+    """
+    ``files`` for the declaration of ``name`` whose name is on ``file:line`` (``root``-relative), so
+    ``impact`` joins the same files ``refs`` does. The index starts a declaration at its decorators,
+    so the match is the innermost same-named declaration whose span holds the line. None when the
+    index has none.
+    """
+    idx = idx or _index(root)
+    spans = [s for s in idx.symbols.values() if s.file == file and s.name == name and s.kind != "module" and s.line <= line <= s.end_line]
+    if not spans:
+        return None
+    found = max(spans, key=lambda s: s.line)
+    return files(build(idx, found.id))
+
+
+def run(root: Path, query: str, fmt: str = "md", limit: int = 20, tests: bool = True) -> str:
+    idx = _index(root)
     payload = build(idx, query, tests=tests)
-    return json.dumps(payload, indent=2) if fmt == "json" else render(payload, limit)
+    if not payload["declarations"]:
+        return json.dumps(payload, indent=2) if fmt == "json" else render(payload, limit)
+    from app.services import affected
+
+    joined = affected.join(idx.root, files(payload))
+    payload.update(joined)
+    if fmt == "json":
+        return json.dumps(payload, indent=2)
+    return render(payload, limit) + "\n\n" + affected.render(joined, listed="references it")

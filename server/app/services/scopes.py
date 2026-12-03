@@ -349,7 +349,7 @@ def _file(
         "metrics": measured(node, path),
         "symbols": [_symbol_row(s, root, path, symbols) for s in symbols[:limit]],
         "symbols_omitted": max(0, len(symbols) - limit),
-        "tests": scope_evidence.tests_naming(root, tests, module=path) if cls == "code" else None,
+        "tests": scope_evidence.tests(root, tests, module=path) if cls == "code" else None,
     }
 
 
@@ -397,7 +397,7 @@ def _symbol(node: Node, root: Path, limit: int, tests: list[str]) -> dict[str, A
         "symbols_omitted": max(0, len(inner) - limit),
         "branches": _branches(node, len(inner)),
         "tests": (
-            scope_evidence.tests_naming(root, tests, module=file, symbol=name)
+            scope_evidence.tests(root, tests, module=file, symbol=name)
             if _named(name) and classify(file, root)[0] == "code"
             else None
         ),

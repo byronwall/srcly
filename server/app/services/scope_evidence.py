@@ -5,8 +5,9 @@ Evidence ``explain`` reads from source on demand, for one file or symbol.
   ternary operators) and where it nests deepest, from the analyzer's markers.
   A route table of ``a || b`` checks and a tangle of nested ``if``s can share a
   CCN; this tells them apart without a new ranked metric.
-- ``tests_naming``: test files that import a module or name a symbol. A name
-  match is a lead, not proof that the test exercises the code.
+- ``tests``: test files that import or mock a module (``affected.importers``),
+  and the lines that name a symbol. A name match is a lead, not proof that the test
+  exercises the code.
 """
 
 from __future__ import annotations
@@ -20,7 +21,6 @@ from app.services import markers
 
 # Decision points that are expressions, not control flow statements.
 OPERATORS = frozenset({"&&", "||", "??", "and", "or", "?:"})
-TESTS_LISTED = 5
 
 
 def branches(file_path: str, start: int, end: int) -> dict[str, Any] | None:
@@ -69,54 +69,68 @@ def branches_line(b: dict[str, Any]) -> str:
     return line
 
 
-def tests_naming(root: Path, test_files: Iterable[str], *, module: str, symbol: str | None = None) -> dict[str, Any]:
-    """Test files (root-relative) that import ``module`` by name, or name ``symbol`` as a word."""
+def tests(root: Path, test_files: Iterable[str], *, module: str, symbol: str | None = None) -> dict[str, Any]:
+    """
+    Every test file that imports or mocks ``module`` (``affected.importers``, from the Git root: the
+    list ``refs`` gives), ranked by the lines that name ``symbol``. ``test_files`` are the scan's
+    tests (``root``-relative), read only to count those that name ``symbol`` without importing it.
+    """
+    from app.services import affected
+
+    top, [at] = affected.git_root(root, [module])
+    found = affected.importers(top, [at])
     stem = PurePosixPath(module).stem
     if stem in ("index", "__init__"):
         stem = PurePosixPath(module).parent.name
-    imports = re.compile(rf"(?:\bimport\b|\bfrom\b|\brequire\().*\b{re.escape(stem)}\b")
+    # The import or mock line of the module, where a file has no symbol to look for.
+    mention = re.compile(rf"(?:\bimport\b|\bfrom\b|\brequire\(|\.(?:do)?[mM]ock\().*\b{re.escape(stem)}\b")
     word = re.compile(rf"\b{re.escape(symbol)}\b") if symbol else None
-    hits, importers, name_only = [], 0, 0
-    for rel in sorted(test_files):
-        try:
-            lines = (root / rel).read_text(encoding="utf-8", errors="ignore").splitlines()
-        except OSError:
-            continue
-        imported = [i for i, line in enumerate(lines, 1) if imports.search(line)]
-        importers += bool(imported)
-        # A symbol counts only in a test that imports its module: a short name such as ``rel``
-        # is also every other module's local variable.
-        found = [i for i, line in enumerate(lines, 1) if word.search(line)] if word else imported
-        if found and (imported or not word):
-            hits.append({"path": rel, "line": found[0], "lines": len(found)})
-        elif found:
-            name_only += 1
+    hits = []
+    for rel, reasons in found.items():
+        lines = _lines(top / rel)
+        named = [i for i, line in enumerate(lines, 1) if (word or mention).search(line)]
+        hits.append({"path": rel, "line": named[0] if named else None, "lines": len(named), "reasons": reasons})
     # Most mentions first: the likeliest test for it.
     hits.sort(key=lambda h: (-h["lines"], h["path"]))
+    importing = {(top / h["path"]).resolve() for h in hits}
+    name_only = 0
+    if word:
+        for rel in test_files:
+            if (root / rel).resolve() not in importing and any(word.search(line) for line in _lines(root / rel)):
+                name_only += 1
     return {
         "by": "symbol" if symbol else "import",
         "module": stem,
         "name": symbol or stem,
         "files": hits,
-        "importers": importers,
         "name_only": name_only,
     }
 
 
+def _lines(path: Path) -> list[str]:
+    try:
+        return path.read_text(encoding="utf-8", errors="ignore").splitlines()
+    except OSError:
+        return []
+
+
 def tests_line(t: dict[str, Any]) -> str:
     module = f"`{t['module']}`"
-    if t["by"] == "symbol":
-        what = f"import {module}" + (f" and name `{t['name']}`" if t["name"] != t["module"] else "")
-    else:
-        what = f"import {module}"
-    if not t["files"]:
-        if t["by"] == "import" or not t["importers"]:
-            others = f"; {_tests(t['name_only'], 'names')} `{t['name']}` without importing it" if t["name_only"] else ""
-            return f"Tests: no test file imports {module}{others}."
-        return f"Tests: {_tests(t['importers'], 'imports')} {module}; none names `{t['name']}`."
-    listed = ", ".join(f"`{h['path']}:{h['line']}` ({h['lines']})" for h in t["files"][:TESTS_LISTED])
-    more = f" and {len(t['files']) - TESTS_LISTED} more" if len(t["files"]) > TESTS_LISTED else ""
-    return f"Tests that {what} (matching lines): {listed}{more}. A name match, not proof the test runs it."
+    files = t["files"]
+    mocks = any(r["by"] == "mocks" for f in files for r in f["reasons"])
+    verb = "import or mock" if mocks else "import"
+    if not files:
+        others = f"; {_tests(t['name_only'], 'names')} `{t['name']}` without importing it" if t["name_only"] else ""
+        return f"Tests: no test file imports or mocks {module}{others}."
+
+    def row(h: dict[str, Any]) -> str:
+        at = f"`{h['path']}:{h['line']}`" if h["line"] else f"`{h['path']}`"
+        if t["by"] != "symbol":
+            return at
+        return f"{at} ({h['lines']} {'line names' if h['lines'] == 1 else 'lines name'} `{t['name']}`)" if h["lines"] else f"{at} (does not name `{t['name']}`)"
+
+    line = f"Tests that {verb} {module} ({len(files)}): {', '.join(row(h) for h in files)}."
+    return line + (" A name match, not proof the test runs it." if t["by"] == "symbol" else "")
 
 
 def _tests(n: int, verb: str) -> str:

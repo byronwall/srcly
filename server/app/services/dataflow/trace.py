@@ -19,7 +19,9 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Iterable, Optional
 
+from app.services import affected
 from app.services.dataflow.engine import EngineError, EngineRegistry
+from app.services.symbols import refs
 
 TS_SUFFIXES = (".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs")
 TS_ROOT_FILES = ("tsconfig.json", "jsconfig.json", "package.json")
@@ -727,6 +729,39 @@ def render_impact_value(graphs: list[tuple[str, Graph]], title: str, limit: int)
     return "\n".join(lines + _verdict({"outcome": worst}, check, [], unproven, limit)) + "\n"
 
 
+def impact_files(root: Path, rel: str, data: Any) -> set[str]:
+    """
+    The anchor's file and the files ``impact`` lists: a function's call sites, or a value's writers and
+    readers. Only files inside ``root``.
+    """
+    files = {rel}
+    for result in data if isinstance(data, list) else [data]:
+        graph = Graph(result)
+        calls = [graph.nodes[e["target"]] for e in graph.out.get(graph.anchor or "", []) if e["kind"] == "used-by"]
+        for n in calls or [*graph.origins(), *graph.ends()]:
+            if n.get("file") and (root / n["file"]).is_file():
+                files.add(n["file"])
+    return files
+
+
+def _join(root: Path, rel: str, anchor: Anchor, data: Any, scoped: bool) -> dict:
+    """
+    Capabilities touched and tests to run. A declaration joins the files ``srcly refs`` gives for it,
+    from the same index root: the Git root, or ``root`` when ``--root`` names it (``refs <query> <folder>``).
+    The index is built after the trace's engine has closed. A position, or a name the index does not
+    declare on that line, joins the files the impact lists, without building the index.
+    """
+    progress("capabilities and tests")
+    index_root, [at] = (root, [rel]) if scoped else affected.git_root(root, [rel])
+    name, line = anchor.params.get("name"), anchor.params.get("line")
+    # Only a declaration has callers to look up: a named use (`x.prisma`) skips the repo-wide index.
+    declared = bool(name and line) and any(d.line == line for d in declarations(root / rel, name))
+    found = refs.files_of(index_root, at, name, line) if declared else None
+    if found is None:
+        return affected.join(root, impact_files(root, rel, data))
+    return affected.join(index_root, found)
+
+
 def run_impact(session: Session, file: Path, rel: str, anchor: Anchor, limit: int) -> tuple[str, Any]:
     progress(f"impact of {anchor.title}")
     result = session.query("anchorGraph", {**anchor.params, "direction": "both"})
@@ -757,6 +792,7 @@ def run_impact(session: Session, file: Path, rel: str, anchor: Anchor, limit: in
 def run(args) -> int:
     """``srcly trace`` / ``srcly impact``. Prints the result and returns the exit status."""
     impact = args.command == "impact" or getattr(args, "impact", False)
+    joined = None
     effects = getattr(args, "effects", False)
     file, line, col = parse_target(args.target)
     try:
@@ -782,14 +818,19 @@ def run(args) -> int:
                     text = render_trace(data, anchor.title, args.limit, args.depth)
         finally:
             session.close()
+        if impact and not effects:
+            joined = _join(root, rel, anchor, data, scoped=args.root is not None)
+            text += "\n" + affected.render(joined)
     except TraceError as exc:
         print(exc.message, file=sys.stderr)
         return exc.status
+    outcomes = [d.get("outcome") for d in (data if isinstance(data, list) else [data])]
+    if joined is not None:
+        data = {**data, **joined} if isinstance(data, dict) else {"traces": data, **joined}
     if args.format == "json":
         print(json.dumps(data, indent=1))
     else:
         print(text, end="")
-    outcomes = [d.get("outcome") for d in (data if isinstance(data, list) else [data])]
     if all(o in ("unsupported", "not-analyzed", "budget", "stale", "cancelled") for o in outcomes):
         return 1
     return 0
