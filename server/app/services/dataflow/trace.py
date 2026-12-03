@@ -744,19 +744,20 @@ def impact_files(root: Path, rel: str, data: Any) -> set[str]:
     return files
 
 
-def _join(root: Path, rel: str, anchor: Anchor, data: Any) -> dict:
+def _join(root: Path, rel: str, anchor: Anchor, data: Any, scoped: bool) -> dict:
     """
-    Capabilities touched and tests to run. A named declaration joins the files ``srcly refs`` gives
-    for it (the symbol index from the Git root, after the trace's engine has closed); a position,
-    or a name the index does not have, joins the files the impact lists.
+    Capabilities touched and tests to run. A declaration joins the files ``srcly refs`` gives for it,
+    from the same index root: the Git root, or ``root`` when ``--root`` names it (``refs <query> <folder>``).
+    The index is built after the trace's engine has closed. A position, or a name the index does not
+    declare on that line, joins the files the impact lists.
     """
     progress("capabilities and tests")
-    top, [at] = affected.git_root(root, [rel])
+    index_root, [at] = (root, [rel]) if scoped else affected.git_root(root, [rel])
     name, line = anchor.params.get("name"), anchor.params.get("line")
-    found = refs.files_of(top, at, name, line) if name and line else None
+    found = refs.files_of(index_root, at, name, line) if name and line else None
     if found is None:
         return affected.join(root, impact_files(root, rel, data))
-    return affected.join(top, found)
+    return affected.join(index_root, found)
 
 
 def run_impact(session: Session, file: Path, rel: str, anchor: Anchor, limit: int) -> tuple[str, Any]:
@@ -816,7 +817,7 @@ def run(args) -> int:
         finally:
             session.close()
         if impact and not effects:
-            joined = _join(root, rel, anchor, data)
+            joined = _join(root, rel, anchor, data, scoped=args.root is not None)
             text += "\n" + affected.render(joined)
     except TraceError as exc:
         print(exc.message, file=sys.stderr)

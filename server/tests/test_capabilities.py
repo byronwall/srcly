@@ -1482,7 +1482,10 @@ def test_affected_joins_files_to_capabilities_and_tests(tmp_path):
             "src/unrelated.test.ts": "// vi.mock('./save')\nexport const y = 1;\n",
             "src/index.ts": "export * from './save';\n",
             "src/barrel.test.ts": "import { save } from './index';\nsave();\n",
-            "src/typed.test.ts": "vi.mock(import('./caller'), () => ({}));\n",
+            "src/typed.test.ts": "vi.mock(import(/* typed */ './caller'), () => ({}));\n",
+            "pkg/__init__.py": "from .base import Plugin\n",
+            "pkg/base.py": "class Plugin:\n    pass\n",
+            "tests/test_plug.py": "from pkg import Plugin\n",
             "e2e/flow.spec.ts": "export const z = 1;\n",
             "docs/capabilities/notes.yaml": (
                 "notes:\n  title: Notes\n  promise: Notes.\n  implementation: [src/save.ts]\n"
@@ -1507,15 +1510,24 @@ def test_affected_joins_files_to_capabilities_and_tests(tmp_path):
         "src/other.test.ts": [{"by": "mocks", "file": "src/save.ts"}],
         # The graph follows the barrel to the defining file.
         "src/barrel.test.ts": [{"by": "imports", "file": "src/save.ts"}],
-        "src/typed.test.ts": [{"by": "imports", "file": "src/caller.ts"}, {"by": "mocks", "file": "src/caller.ts"}],
+        "src/typed.test.ts": [{"by": "mocks", "file": "src/caller.ts"}],
     }
-    # A test that imports the barrel itself is found for the barrel too.
+    # A test that imports a barrel or package itself is found for it too.
     assert [t["path"] for t in affected.join(root, ["src/index.ts"])["tests"]] == ["src/barrel.test.ts"]
+    assert [t["path"] for t in affected.join(root, ["pkg/__init__.py"])["tests"]] == ["tests/test_plug.py"]
+    assert [t["path"] for t in affected.join(root, ["pkg/base.py"])["tests"]] == ["tests/test_plug.py"]
     # A caller rooted inside the repo (`impact` roots at the tsconfig's folder) gets the same answer.
     assert affected.join(root / "src", ["save.ts", "caller.ts", "orphan.ts"]) == out
     text = affected.render(out)
     assert "- unclaimed: `src/orphan.ts`" in text
     assert "- `src/other.test.ts`: mocks `src/save.ts`" in text
+
+    # A map with an unreadable area file may have lost a claim: nothing is called unclaimed.
+    (root / "docs/capabilities/other.yaml").write_text("other: [\n")
+    partial = affected.join(root, ["src/orphan.ts"])
+    assert partial["capabilities"]["incomplete"] and partial["capabilities"]["unclaimed"] == []
+    assert "No claims found in the readable area files" in affected.render(partial)
+    (root / "docs/capabilities/other.yaml").unlink()
 
     # A map that cannot be read names why, and calls nothing unclaimed.
     (root / "docs/capabilities/notes.yaml").write_text("notes: [\n")

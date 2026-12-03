@@ -136,8 +136,8 @@ def files_of(root: Path, file: str, name: str, line: int) -> set[str] | None:
     joins the same files ``refs`` does. None when the index has no such declaration.
     """
     idx = _index(root)
-    found = [s for s in idx.symbols.values() if s.file == file and s.name == name and s.kind != "module"]
-    found = [s for s in found if s.line == line] or found
+    # The declaration on that line only: a same-named one elsewhere in the file is another binding.
+    found = [s for s in idx.symbols.values() if s.file == file and s.name == name and s.line == line and s.kind != "module"]
     if len(found) != 1:
         return None
     return files(build(idx, f"{found[0].id}"))

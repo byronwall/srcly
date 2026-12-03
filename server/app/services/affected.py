@@ -106,7 +106,7 @@ def capabilities(root: Path, files: List[str]) -> Optional[Dict[str, Any]]:
         return {"status": "unavailable", "reason": f"{errors[0].file}: {errors[0].message}", "touched": [], "unclaimed": []}
     # A map with errors may have lost a claim, so no file is called unclaimed from it.
     unclaimed = [] if errors else [f for f in files if f not in claimed and classify(f, root)[0] == "code"]
-    return {"status": "ok", "touched": touched, "unclaimed": unclaimed, "map_errors": len(errors)}
+    return {"status": "ok", "touched": touched, "unclaimed": unclaimed, "map_errors": len(errors), "incomplete": bool(errors)}
 
 
 def importers(root: Path, files: Iterable[str]) -> Dict[str, List[Dict[str, Any]]]:
@@ -135,22 +135,38 @@ def importers(root: Path, files: Iterable[str]) -> Dict[str, List[Dict[str, Any]
     for t in test_files:
         for f in sorted(graph[t] & wanted):
             add(t, {"by": "imports", "file": f})
+    def named(t: str, by: str, hit: Optional[Path]) -> None:
+        try:
+            rel = hit.relative_to(root).as_posix() if hit is not None else None
+        except ValueError:
+            return
+        if rel in wanted and rel != t:
+            add(t, {"by": by, "file": rel})
+
     ts_tests = [t for t in test_files if t.endswith(_TS_SUFFIXES)]
-    if not ts_tests:
-        return out
-    resolver = TsModuleResolver(root, {(root / f).resolve() for f in graph if f.endswith(_TS_SUFFIXES)})
-    for t in ts_tests:
-        path = (root / t).resolve()
-        for by, spec in _specifiers(path):
-            hit = resolver.resolve(spec, path)
-            if hit is None:
-                continue
+    if ts_tests:
+        resolver = TsModuleResolver(root, {(root / f).resolve() for f in graph if f.endswith(_TS_SUFFIXES)})
+        for t in ts_tests:
+            path = (root / t).resolve()
+            for by, spec in _specifiers(path):
+                named(t, by, resolver.resolve(spec, path))
+    py_tests = [t for t in test_files if t.endswith(".py")]
+    if py_tests:
+        from app.services.deps.python_deps import PyModuleIndex, parse_py_file
+
+        index = PyModuleIndex(root, [(root / f).resolve() for f in graph if f.endswith(".py")])
+        for t in py_tests:
+            path = (root / t).resolve()
+            module = index.name_of.get(path)
             try:
-                rel = hit.relative_to(root).as_posix()
-            except ValueError:
-                continue
-            if rel in wanted and rel != t:
-                add(t, {"by": by, "file": rel})
+                info = parse_py_file(path, module) if module is not None else None
+            except (OSError, ValueError):
+                info = None
+            for imp in info.imports if info else []:
+                # The module the test named (a package's `__init__` too), and `from pkg import mod` submodules.
+                named(t, "imports", index.resolve_prefix(imp.module) if imp.module else None)
+                for name, _local in imp.names:
+                    named(t, "imports", index.resolve(f"{imp.module}.{name}"))
     for reasons in out.values():
         reasons.sort(key=lambda r: (r["by"], r["file"]))
     return out
@@ -176,15 +192,18 @@ def _specifiers(path: Path) -> List[tuple[str, str]]:
         fn = n.child_by_field_name("function")
         if fn is None or fn.type != "member_expression" or _MOCK_CALL.fullmatch(_text(fn).replace(" ", "")) is None:
             continue
-        args = n.child_by_field_name("arguments")
-        first = next(iter(args.named_children), None) if args is not None else None
+        first = _first_arg(n)
         if first is not None and first.type == "call_expression" and (f := first.child_by_field_name("function")) is not None and f.type == "import":
-            inner = first.child_by_field_name("arguments")
-            first = next(iter(inner.named_children), None) if inner is not None else None
+            first = _first_arg(first)
         spec = _string_value(first)
         if spec:
             found.append(("mocks", spec))
     return found
+
+
+def _first_arg(call: Any) -> Any:
+    args = call.child_by_field_name("arguments")
+    return next((c for c in args.named_children if c.type != "comment"), None) if args is not None else None
 
 
 # -- Markdown ----------------------------------------------------------------------
@@ -211,10 +230,11 @@ def render(block: Dict[str, Any], *, listed: str = "in the set") -> str:
             for row in caps["touched"]:
                 lines.append(f"- `{row['id']}` {row['title']}: claims {', '.join(f'`{f}`' for f in row['files'])}")
             lines += [f"- unclaimed: `{f}`" for f in caps["unclaimed"]]
-            if not caps["touched"] and not caps["unclaimed"]:
+            if caps.get("incomplete"):
+                found = "Claims above are from the readable area files only" if caps["touched"] else "No claims found in the readable area files"
+                lines.append(f"{found}: the map has {caps['map_errors']} errors, so unclaimed files are not listed. Run `srcly capabilities check`.")
+            elif not caps["touched"] and not caps["unclaimed"]:
                 lines.append("No capability claims these files.")
-            if caps.get("map_errors"):
-                lines.append(f"The map has {caps['map_errors']} errors, so unclaimed files are not listed: run `srcly capabilities check`.")
         lines.append("")
     tests = block["tests"]
     lines += [f"## Tests to run ({len(tests)})", ""]

@@ -21,7 +21,6 @@ from app.services import markers
 
 # Decision points that are expressions, not control flow statements.
 OPERATORS = frozenset({"&&", "||", "??", "and", "or", "?:"})
-TESTS_LISTED = 5
 
 
 def branches(file_path: str, start: int, end: int) -> dict[str, Any] | None:
@@ -130,9 +129,7 @@ def tests_line(t: dict[str, Any]) -> str:
             return at
         return f"{at} ({h['lines']} {'line names' if h['lines'] == 1 else 'lines name'} `{t['name']}`)" if h["lines"] else f"{at} (does not name `{t['name']}`)"
 
-    listed = ", ".join(row(h) for h in files[:TESTS_LISTED])
-    more = f" and {len(files) - TESTS_LISTED} more" if len(files) > TESTS_LISTED else ""
-    line = f"Tests that {verb} {module} ({len(files)}): {listed}{more}."
+    line = f"Tests that {verb} {module} ({len(files)}): {', '.join(row(h) for h in files)}."
     return line + (" A name match, not proof the test runs it." if t["by"] == "symbol" else "")
 
 
