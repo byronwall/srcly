@@ -337,7 +337,7 @@ def build_py_edges(root: Path, files: List[Path]) -> Tuple[List[DepEdge], Dict[s
                             break
                     key = local if k == 0 else f"{local}.{'.'.join(parts[:k])}"
                     if key not in bindings:
-                        bindings[key] = ImportBinding(target_file=file_k, target_symbol=None, display=key, type_only=b.type_only, namespace=True)
+                        bindings[key] = ImportBinding(target_file=file_k, target_symbol=None, display=key, type_only=b.type_only, namespace=True, through=b.through)
                     usages.setdefault(user, set()).add((key, parts[k] if k < len(parts) else None))
             # A module binding reached only through deeper chains (`a.b.f`) is
             # represented by the deeper key; drop the bare one so it does not

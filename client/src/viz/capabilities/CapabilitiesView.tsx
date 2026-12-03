@@ -900,7 +900,7 @@ export default function CapabilitiesView(props: {
       text: count === 0 ? "No other capability imports its code" : `${count >= WIDE ? "" : count + " "}other ${count === 1 ? "capability imports" : "capabilities import"} its code${count < WIDE ? ` (marked from ${WIDE})` : ""}`,
       rows: into.slice(0, 5).map((x) => ({ label: byId().get(x.from)?.title ?? x.from, value: `${x.imports} ${x.imports === 1 ? "import" : "imports"}` })),
       more: into.length > 5 ? into.length - 5 : 0,
-      note: `${split}File level: a file's importers count for every capability that claims it. Select a file to count its importers only.`,
+      note: `${split}File level: a file's importers count for every capability that claims it, and an import through a re-export counts for the file that defines the name. Select a file to count its importers only, with imports that name it as a re-export.`,
     };
   };
   /** A tile is lit when it matches the search and the legend filter; others fade back. */
