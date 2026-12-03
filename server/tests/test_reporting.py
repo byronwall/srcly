@@ -699,20 +699,20 @@ def test_explain_symbol_shows_branch_shape_and_tests_and_takes_a_start_at_value(
     symbol = json.loads(capsys.readouterr().out)
     assert symbol["scope"] == "src/route.ts::route"
     assert symbol["branches"]["kinds"] == {"||": 4, "&&": 3, "if": 3}
-    assert symbol["tests"]["files"] == [{"path": "tests/route.test.ts", "line": 1, "lines": 2}]
+    assert [(f["path"], f["line"], f["lines"]) for f in symbol["tests"]["files"]] == [("tests/route.test.ts", 1, 2)]
     assert symbol["tests"]["name_only"] == 1
 
     main(["explain", str(root), "--at", "src/route.ts:3 route"])
     out = capsys.readouterr().out
     assert "Most of the CCN is short-circuit and ternary operators, not nested control flow." in out
-    assert "Tests that import `route` (matching lines): `tests/route.test.ts:1` (2)." in out
+    assert "Tests that import `route` (1): `tests/route.test.ts:1` (2 lines name `route`)." in out
     assert "`route` starts at line 1, not 3." not in out  # line 3 is inside it
 
     with pytest.raises(SystemExit, match=r"Line 99 is past the end of src/route.ts \(6 lines\)"):
         main(["explain", str(root), "--at", "src/route.ts:99"])
 
     main(["explain", str(root), "--at", "src/route.ts"])
-    assert "Tests that import `route` (matching lines): `tests/route.test.ts:1` (1)." in capsys.readouterr().out
+    assert "Tests that import `route` (1): `tests/route.test.ts:1`." in capsys.readouterr().out
 
 
 @pytest.mark.parametrize("root", ["/", "PROJECT"])

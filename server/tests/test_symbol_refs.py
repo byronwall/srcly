@@ -30,3 +30,13 @@ def test_a_name_lists_every_copy_with_its_references(tmp_path: Path):
     assert [d["id"] for d in refs.build(idx, "src/api.ts::load")["declarations"]] == ["src/api.ts#load"]
     assert "No references." in refs.render(refs.build(idx, "Lonely"), limit=5)
     assert refs.build(idx, "Missing")["declarations"] == []
+
+
+def test_files_of_finds_a_decorated_declaration_by_its_name_line(tmp_path: Path):
+    """``impact`` anchors a declaration at its name; the index starts it at the decorator."""
+    write(tmp_path, "pkg/__init__.py", "")
+    write(tmp_path, "pkg/m.py", "import functools\n\n\n@functools.cache\ndef load():\n    return 1\n")
+    write(tmp_path, "pkg/use.py", "from pkg.m import load\n\nx = load()\n")
+    idx = build_symbol_index(tmp_path, use_cache=False)
+    assert refs.files_of(tmp_path, "pkg/m.py", "load", 5, idx) == {"pkg/m.py", "pkg/use.py"}
+    assert refs.files_of(tmp_path, "pkg/m.py", "load", 1, idx) is None  # not inside the declaration
