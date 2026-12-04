@@ -75,7 +75,7 @@ class CallGraph:
         for r in index.references:
             if r.kind not in ("call", "instantiate"):
                 continue
-            a, b = self.unit_of(r.source), self.unit_of(r.target)
+            a, b = self.unit_of(r.source), self.unit_of(self._callee(r.target))
             if not a or not b or a == b:
                 continue
             if index.is_test(S[a]) or index.is_test(S[b]):
@@ -89,6 +89,15 @@ class CallGraph:
                 site[key] = min(site[key], r.line)
         for a, targets in self.calls.items():
             targets.sort(key=lambda t: (site[(a, t)], t))
+
+    def _callee(self, sid: str) -> str:
+        """``new X()`` runs X's own constructor: a class with one stands for it."""
+        s = self.index.symbols.get(sid)
+        if s and s.kind == "class":
+            for member in ("constructor", "__init__"):
+                if f"{sid}.{member}" in self.index.symbols:
+                    return f"{sid}.{member}"
+        return sid
 
     def unit_of(self, sid: str) -> Optional[str]:
         """The function or method that holds ``sid``: itself, or the outermost function it is nested in."""
@@ -158,9 +167,10 @@ def groups(graph: CallGraph, config: Tuple[Tuple[str, object], ...], rel: Callab
     for name, spec in config:
         if isinstance(spec, dict):
             globs = _globs(spec.get("called_by"))
-            hosts = {i for i in S if match(i, globs)}
+            # Matched symbols as call units: a nested match stands for the function holding it.
+            hosts = {u for i in S if match(i, globs) if (u := graph.unit_of(i))}
             # A host that calls another host (one registrar calling the next) is no entry.
-            entries = list(dict.fromkeys(c for h in sorted(hosts) for c in graph.calls.get(graph.unit_of(h) or "", ()) if c not in hosts))
+            entries = list(dict.fromkeys(c for h in sorted(hosts) for c in graph.calls.get(h, ()) if c not in hosts))
         else:
             globs = _globs(spec)
             entries = sorted({i for i in S if match(i, globs) and graph.unit_of(i) == i})

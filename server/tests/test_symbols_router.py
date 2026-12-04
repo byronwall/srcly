@@ -116,3 +116,22 @@ def test_flows_follow_calls_from_roots_and_configured_groups(client, tmp_path: P
     # h.ts and k.ts are read by exactly the same two flows.
     assert roots["together"] == [{"files": ["lib/h.ts", "lib/k.ts"], "flows": 2}]
     assert client.get("/api/symbols/flows", params={"path": str(tmp_path), "group": "Nope"}).status_code == 404
+
+
+def test_flows_follow_constructors_and_nested_registrars(client, tmp_path: Path):
+    (tmp_path / ".git").mkdir()
+    (tmp_path / "w.ts").write_text('import { init } from "./i";\nexport class W { constructor() { init(); } }\n', encoding="utf-8")
+    (tmp_path / "i.ts").write_text("export function init() {}\n", encoding="utf-8")
+    (tmp_path / "f.ts").write_text('import { W } from "./w";\nexport function make() { return new W(); }\n', encoding="utf-8")
+    (tmp_path / "r.ts").write_text(
+        'import { make } from "./f";\nexport function register() { outer(); }\nexport function outer() { const registerTools = () => make(); registerTools(); }\n',
+        encoding="utf-8",
+    )
+    (tmp_path / "srcly.toml").write_text('[flows]\n"Tools" = { called_by = ["r.ts#register", "r.ts#outer.registerTools"] }\n', encoding="utf-8")
+    body = client.get("/api/symbols/flows", params={"path": str(tmp_path)}).json()
+    # outer is a registrar (its nested registerTools matched), so only make() is an entry.
+    assert [f["id"] for f in body["flows"]] == ["f.ts#make"]
+    # new W() runs W's constructor, which reaches i.ts.
+    assert body["flows"][0]["files"] == [["f.ts", 0], ["w.ts", 1], ["i.ts", 2]]
+    roots = client.get("/api/symbols/flows", params={"path": str(tmp_path), "group": "Entry points"}).json()
+    assert "w.ts#W.constructor" not in {f["id"] for f in roots["flows"]}

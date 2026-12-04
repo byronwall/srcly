@@ -2,13 +2,14 @@
 // A row is an entry function; a square is a file its static call tree reaches, darker when
 // reached sooner. A full column is shared code; a lone square is a file one flow needs.
 // Selection (`fsel`) and group (`fgroup`) live in the URL, like Capabilities' `cap`.
-import { For, Match, Show, Switch, createMemo, createResource, createSignal } from "solid-js";
+import { For, Match, Show, Switch, createEffect, createMemo, createResource, createSignal, on } from "solid-js";
 import { Code2, GitFork } from "lucide-solid";
 import { Button } from "../../components/ui/Button";
 import { RailPanel, RailSection, Signals } from "../../components/rail/Rail";
-import { fetchFlows } from "../../symbols/api";
+import { SymbolApiError, fetchFlows } from "../../symbols/api";
 import type { FlowItem } from "../../symbols/contract";
 import { go } from "../../navigation/store";
+import { refsPatch } from "../../navigation/nodeActions";
 import { PAGE, base, facts, layout, stem } from "./model";
 
 const CELL = 15;
@@ -31,16 +32,36 @@ export default function FlowsView(props: { rootPath: string; onOpenAt: (at: stri
   const [group, setGroupSignal] = createSignal<string | null>(readParam("fgroup"));
   const [selected, setSelectedSignal] = createSignal<string | null>(readParam("fsel"));
   const [shown, setShown] = createSignal(PAGE);
+  // Another repo's group and selection mean nothing here.
+  createEffect(
+    on(
+      () => props.rootPath,
+      () => {
+        setGroup(null);
+        setShown(PAGE);
+      },
+      { defer: true },
+    ),
+  );
   const [map] = createResource(
     () => ({ path: props.rootPath, group: group() ?? undefined }),
-    (req) => fetchFlows(req),
+    async (req) => {
+      try {
+        return await fetchFlows(req);
+      } catch (error) {
+        // A saved link can name a group this repo no longer has: open the default one instead.
+        if (!(error instanceof SymbolApiError && error.status === 404 && req.group)) throw error;
+        setGroup(null);
+        return fetchFlows({ path: req.path });
+      }
+    },
   );
   const data = () => (map.state === "ready" || map.state === "refreshing" ? map.latest : undefined);
   const l = createMemo(() => {
     const m = data();
     return m ? layout(m, shown()) : undefined;
   });
-  const setGroup = (name: string) => {
+  const setGroup = (name: string | null) => {
     setGroupSignal(name);
     writeParam("fgroup", name);
     setSelected(null);
@@ -50,6 +71,15 @@ export default function FlowsView(props: { rootPath: string; onOpenAt: (at: stri
     setSelectedSignal(id);
     writeParam("fsel", id);
   };
+  // A saved selection past the first page opens the grid far enough to show its row.
+  createEffect(() => {
+    const m = data();
+    const id = selected();
+    if (!m || !id) return;
+    const at = m.flows.findIndex((f) => f.id === id);
+    if (at < 0) setSelected(null);
+    else if (at >= shown()) setShown(Math.ceil((at + 1) / PAGE) * PAGE);
+  });
   // The rail always has a flow: the chosen one, else the largest.
   const current = createMemo<FlowItem | undefined>(() => {
     const m = data();
@@ -80,7 +110,7 @@ export default function FlowsView(props: { rootPath: string; onOpenAt: (at: stri
                       Flows × files <span class="font-normal text-[var(--plc-on-subtle)]">{repoName()}</span>
                     </div>
                     <div class="text-[12px] tabular-nums text-[var(--plc-on-muted)]" data-flows-summary="">
-                      {nf.format(m().flows.length)} flows read {nf.format(l()!.total)} files in all. A full column is shared code; a lone square is a file only one flow needs.
+                      {nf.format(m().flows.length)} flows read {nf.format(l()!.readers.size)} files, {nf.format(l()!.total)} file reads in all. A full column is shared code; a lone square is a file only one flow needs.
                     </div>
                   </div>
                   <div role="radiogroup" aria-label="Entry group" class="flex shrink-0 rounded-md border border-[var(--plc-border)] bg-[var(--plc-surface-muted)] p-0.5">
@@ -154,7 +184,7 @@ function Grid(props: { l: NonNullable<ReturnType<typeof layout>>; sharedAt: numb
   return (
     <div
       class="mt-3 grid w-max"
-      style={{ "grid-template-columns": `210px 74px repeat(${props.l.cols.length}, ${CELL}px)` }}
+      style={{ "grid-template-columns": `210px 74px${props.l.cols.length ? ` repeat(${props.l.cols.length}, ${CELL}px)` : ""}` }}
       data-flows-grid=""
       onMouseLeave={() => setHoverCol(null)}
     >
@@ -258,7 +288,7 @@ function FlowRail(props: {
         <button type="button" class="rail-action" onClick={() => props.onOpenAt(props.flow.file, props.flow.line)}>
           <Code2 size={13} /> Open code
         </button>
-        <button type="button" class="rail-action" onClick={() => go({ view: "graph", symbols: props.flow.id })}>
+        <button type="button" class="rail-action" onClick={() => go(refsPatch({ symbol: props.flow.id }))}>
           <GitFork size={13} /> Symbol graph
         </button>
       </div>
@@ -273,6 +303,7 @@ function FlowRail(props: {
           ]}
         />
       </RailSection>
+      <FileList flow={props.flow} readers={l().readers} sharedAt={props.map.sharedAt} onOpenAt={props.onOpenAt} />
       <RailSection title="Groups it crosses" count={fx().crossed.length}>
         <Show when={fx().crossed.length} fallback={<div class="text-[12px] text-[var(--plc-on-subtle)]">None: no files here always travel together.</div>}>
           <div class="flex flex-col gap-1">
@@ -288,5 +319,37 @@ function FlowRail(props: {
         </Show>
       </RailSection>
     </RailPanel>
+  );
+}
+
+/** Every file the flow reads, nearest first, each one a click from its code. Eight, then the rest on request. */
+function FileList(props: { flow: FlowItem; readers: Map<string, number>; sharedAt: number; onOpenAt: (at: string, line?: number) => void }) {
+  const [all, setAll] = createSignal(false);
+  createEffect(on(() => props.flow.id, () => setAll(false), { defer: true }));
+  const files = () => [...props.flow.files].sort((a, b) => a[1] - b[1] || a[0].localeCompare(b[0]));
+  const shown = () => (all() ? files() : files().slice(0, 8));
+  return (
+    <RailSection title="Files" count={props.flow.files.length} data-flows-rail-list="">
+      <div class="flex flex-col">
+        <For each={shown()}>
+          {([file, hops]) => {
+            const n = () => props.readers.get(file) ?? 0;
+            return (
+              <button type="button" class="rail-row !py-[3px] text-left" onClick={() => props.onOpenAt(file)} title={file} data-flows-rail-file={file}>
+                <span class="min-w-0 truncate font-mono text-[11.5px]">{file}</span>
+                <span class="shrink-0 font-mono text-[11px] tabular-nums text-[var(--plc-on-subtle)]">
+                  {hops === 0 ? "entry" : `${hops} hop${hops === 1 ? "" : "s"}`} · {n() >= props.sharedAt ? `shared, ${n()}` : n() === 1 ? "only here" : `${n()} flows`}
+                </span>
+              </button>
+            );
+          }}
+        </For>
+        <Show when={files().length > 8 && !all()}>
+          <button type="button" class="rail-more" onClick={() => setAll(true)}>
+            Show {files().length - 8} more
+          </button>
+        </Show>
+      </div>
+    </RailSection>
   );
 }

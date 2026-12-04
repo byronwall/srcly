@@ -28,6 +28,9 @@ test("Flows: rows, a selection in the rail and the URL, kept on reload", async (
   await expect(second).toHaveAttribute("aria-pressed", "true");
   await expect(page.locator("[data-flows-rail-title]")).toHaveText(name);
   await expect(page).toHaveURL(new RegExp(`fsel=${encodeURIComponent(id).replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`));
+  // The rail names every file the flow reads, including ones the grid leaves out.
+  const count = Number((await page.locator("[data-flows-rail-files]").innerText()).split(" ")[0]);
+  await expect(page.locator("[data-flows-rail-file]")).toHaveCount(Math.min(count, 8));
   await page.screenshot({ path: path.join(SHOTS, "flows-selected.png") });
 
   await page.reload();
