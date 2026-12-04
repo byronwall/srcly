@@ -79,3 +79,37 @@ def test_stats(client, repo):
     assert {h["id"] for h in body["hubs"]} == {"src/a.ts#a", "src/a.ts#b"} and "unreferencedPrivate" in body
     node = next(n for n in client.get("/api/symbols/graph", params={"path": str(repo), "at": "src/a.ts#a"}).json()["nodes"] if n["id"] == "src/a.ts#a")
     assert node["refs"] == "tests"
+
+
+def test_flows_follow_calls_from_roots_and_configured_groups(client, tmp_path: Path):
+    (tmp_path / ".git").mkdir()
+    (tmp_path / "lib").mkdir()
+    (tmp_path / "lib" / "h.ts").write_text("export function h() {}\n", encoding="utf-8")
+    (tmp_path / "lib" / "k.ts").write_text("export function k() {}\n", encoding="utf-8")
+    (tmp_path / "ops.ts").write_text(
+        'import { h } from "./lib/h";\nimport { k } from "./lib/k";\n'
+        "export function opA() { h(); const cb = () => k(); cb(); }\n"
+        "export function opB() { local(); }\nfunction local() {}\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "tools.ts").write_text('import { opA, opB } from "./ops";\nexport function registerTools() { opA(); opB(); }\n', encoding="utf-8")
+    (tmp_path / "lonely.ts").write_text('import { h } from "./lib/h";\nimport { k } from "./lib/k";\nexport function lonely() { h(); k(); }\n', encoding="utf-8")
+    (tmp_path / "lonely.test.ts").write_text('import { lonely } from "./lonely";\nlonely();\n', encoding="utf-8")
+    (tmp_path / "srcly.toml").write_text('[flows]\n"Tools" = { called_by = ["tools.ts#register*"] }\n"Broken" = 3\n', encoding="utf-8")
+
+    body = client.get("/api/symbols/flows", params={"path": str(tmp_path)}).json()
+    # The configured group comes first and is the default; opB never leaves its file, so it is no flow.
+    assert [(g["name"], g["source"], g["flows"], g["dropped"]) for g in body["groups"]] == [("Tools", "config", 1, 1), ("Entry points", "roots", 2, 0)]
+    assert body["group"] == "Tools" and body["depth"] == 4
+    [op] = body["flows"]
+    # The callback's call to k() counts as opA's own.
+    assert op["id"] == "ops.ts#opA" and op["files"] == [["ops.ts", 0], ["lib/h.ts", 1], ["lib/k.ts", 1]] and op["functions"] == 3
+    assert any("Broken" in e for e in body["configErrors"])
+
+    roots = client.get("/api/symbols/flows", params={"path": str(tmp_path), "group": "Entry points"}).json()
+    # A caller in a test file doesn't stop lonely() from being an entry.
+    assert {f["id"] for f in roots["flows"]} == {"tools.ts#registerTools", "lonely.ts#lonely"}
+    assert roots["flows"][0]["id"] == "tools.ts#registerTools"
+    # h.ts and k.ts are read by exactly the same two flows.
+    assert roots["together"] == [{"files": ["lib/h.ts", "lib/k.ts"], "flows": 2}]
+    assert client.get("/api/symbols/flows", params={"path": str(tmp_path), "group": "Nope"}).status_code == 404

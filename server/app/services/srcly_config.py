@@ -12,6 +12,10 @@
     client = ["client/**"]              # which layer a file belongs to, for the Capabilities view
     server = ["server/**"]
 
+    [flows]                             # named groups of entry functions, for the Flows view
+    "Jobs" = ["app/jobs/*.ts#run*"]     # globs over symbol ids: the entries themselves
+    "MCP tools" = { called_by = ["app/mcp/*.ts#register*Tools"] }  # what the matched symbols call
+
 Globs are relative to the file (the Git root) and use ``pathlib`` rules: ``*`` stays inside one
 folder, ``**`` spans folders. Callers pass paths relative to the folder they scan; ``Config.rel``
 turns those into Git-root paths, so a scan of a subfolder matches the same globs.
@@ -35,6 +39,7 @@ class Config:
     entries: Tuple[str, ...] = ()
     classes: Tuple[Tuple[str, str], ...] = ()  # (class, glob) in file order
     layers: Tuple[Tuple[str, Tuple[str, ...]], ...] = ()  # (layer, globs) in file order
+    flows: Tuple[Tuple[str, object], ...] = ()  # (group, globs or {"called_by": globs}) in file order
     errors: Tuple[str, ...] = field(default=())
 
     def rel(self, path: str) -> str:
@@ -147,11 +152,24 @@ def load(root: Path) -> Config:
     for name, value in _table(data, "layers", errs).items():
         if globs := _globs(value):
             layers[str(name)] = globs
+    flows: List[Tuple[str, object]] = []
+    for name, value in _table(data, "flows", errs).items():
+        if isinstance(value, dict):
+            unknown = sorted(set(value) - {"called_by"})
+            if unknown or not _globs(value.get("called_by")):
+                errs.append(f'{FILE_NAME} [flows] "{name}" must be a list of globs or {{ called_by = [globs] }}')
+                continue
+            flows.append((str(name), {"called_by": list(_globs(value["called_by"]))}))
+        elif globs := _globs(value):
+            flows.append((str(name), list(globs)))
+        else:
+            errs.append(f'{FILE_NAME} [flows] "{name}" must be a list of globs or {{ called_by = [globs] }}')
     return Config(
         repo=repo,
         prefix=prefix,
         entries=_globs(_table(data, "reachability", errs).get("entries")),
         classes=tuple(classes),
         layers=tuple(layers.items()),
+        flows=tuple(flows),
         errors=tuple(errs),
     )
