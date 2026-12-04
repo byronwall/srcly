@@ -1,26 +1,37 @@
 // The Flows view: every flow of an entry group against every file it reads, as one grid.
 // A row is an entry function; a square is a file its static call tree reaches, darker when
 // reached sooner. A full column is shared code; a lone square is a file one flow needs.
-// Selection (`fsel`) and group (`fgroup`) live in the URL, like Capabilities' `cap`.
-import { For, Match, Show, Switch, createEffect, createMemo, createResource, createSignal, on } from "solid-js";
-import { Code2, GitFork } from "lucide-solid";
+// Group (`fgroup`), flow (`fsel`) and file (`ffile`) live in the URL, like Capabilities' `cap`.
+import { For, Match, Show, Switch, createEffect, createMemo, createResource, createSignal, on, onCleanup, onMount } from "solid-js";
+import { Search } from "lucide-solid";
+import "../../components/ui/toolbar.css";
 import { Button } from "../../components/ui/Button";
-import { RailPanel, RailSection, Signals } from "../../components/rail/Rail";
 import { SymbolApiError, fetchFlows } from "../../symbols/api";
 import type { FlowItem } from "../../symbols/contract";
-import { go, location, replace } from "../../navigation/store";
-import { refsPatch } from "../../navigation/nodeActions";
-import { PAGE, base, facts, layout, stem } from "./model";
+import { location, replace } from "../../navigation/store";
+import { PAGE, base, layout, type Sort } from "./model";
+import { FlowGrid, type Hover } from "./FlowGrid";
+import { FileRail, FlowRail } from "./FlowRail";
 
-const CELL = 15;
-const ROW = 17;
 const nf = new Intl.NumberFormat("en-US");
+/** Under this width the rail lays over the grid, like Capabilities' inspector. */
+const NARROW_PX = 980;
+const SORTS: { id: Sort; label: string; hint: string }[] = [
+  { id: "files", label: "Files", hint: "Most files first" },
+  { id: "own", label: "Own", hint: "Most files no other flow reads first" },
+  { id: "name", label: "Name", hint: "A to Z" },
+];
 
 export default function FlowsView(props: { rootPath: string; onOpenAt: (at: string, line?: number) => void }) {
   // Group and selection live in the location, so a repo switch, Back and a reload all agree.
   const group = createMemo(() => location().fgroup ?? null);
   const selected = createMemo(() => location().fsel ?? null);
+  const file = createMemo(() => location().ffile ?? null);
   const [shown, setShown] = createSignal(PAGE);
+  const [query, setQuery] = createSignal("");
+  const [sort, setSort] = createSignal<Sort>("files");
+  const [hideShared, setHideShared] = createSignal(false);
+  const [hover, setHover] = createSignal<Hover>({ row: null, col: null });
   createEffect(on(() => props.rootPath, () => setShown(PAGE), { defer: true }));
   const [map] = createResource(
     () => ({ path: props.rootPath, group: group() ?? undefined }),
@@ -32,7 +43,7 @@ export default function FlowsView(props: { rootPath: string; onOpenAt: (at: stri
         // Only the request for the current place may correct the URL.
         // Clearing the group starts the one default request; a superseded 404 changes nothing.
         if (error instanceof SymbolApiError && error.status === 404 && req.group && location().fgroup === req.group && props.rootPath === req.path) {
-          replace({ fgroup: undefined, fsel: undefined });
+          replace({ fgroup: undefined, fsel: undefined, ffile: undefined });
           return undefined;
         }
         throw error;
@@ -42,35 +53,115 @@ export default function FlowsView(props: { rootPath: string; onOpenAt: (at: stri
   const data = () => (map.state === "ready" || map.state === "refreshing" ? map.latest : undefined);
   const l = createMemo(() => {
     const m = data();
-    return m ? layout(m, shown()) : undefined;
+    return m ? layout(m, shown(), { query: query(), sort: sort(), hideShared: hideShared() }) : undefined;
+  });
+  // The rail's counts are against the whole group, whatever the search keeps.
+  const whole = createMemo(() => {
+    const m = data();
+    return m ? layout(m, 0) : undefined;
   });
   const setGroup = (name: string) => {
-    replace({ fgroup: name, fsel: undefined });
+    replace({ fgroup: name, fsel: undefined, ffile: undefined });
     setShown(PAGE);
   };
-  const setSelected = (id: string | null) => replace({ fsel: id ?? undefined });
-  // A saved selection past the first page opens the grid far enough to show its row.
-  createEffect(() => {
+  const setSelected = (id: string | null) => replace({ fsel: id ?? undefined, ffile: undefined });
+  const setFile = (f: string | null) => replace({ ffile: f ?? undefined });
+  // Check a saved row or file only against the answer for the group now in the URL (Back can restore one mid-load).
+  const settled = () => {
     const m = data();
+    return m && !map.loading && (group() === null || m.group === group()) ? m : undefined;
+  };
+  createEffect(() => {
+    const m = settled();
     const id = selected();
-    // Check a saved row only against the answer for the group now in the URL (Back can restore one mid-load).
-    if (!m || !id || map.loading || (group() !== null && m.group !== group())) return;
-    const at = m.flows.findIndex((f) => f.id === id);
-    if (at < 0) setSelected(null);
-    else if (at >= shown()) setShown(Math.ceil((at + 1) / PAGE) * PAGE);
+    if (!m || !id) return;
+    if (!m.flows.some((f) => f.id === id)) return setSelected(null);
+    // A saved selection past the first page opens the grid far enough to show its row.
+    const at = l()?.matched.findIndex((f) => f.id === id) ?? -1;
+    if (at >= shown()) setShown(Math.ceil((at + 1) / PAGE) * PAGE);
   });
-  // The rail always has a flow: the chosen one, else the largest.
+  createEffect(() => {
+    const m = settled();
+    const f = file();
+    if (m && f && !whole()?.readers.has(f)) setFile(null);
+  });
+  // The rail always has a flow: the chosen one, else the first the search keeps.
   const current = createMemo<FlowItem | undefined>(() => {
     const m = data();
     if (!m) return undefined;
-    return m.flows.find((f) => f.id === selected()) ?? m.flows[0];
+    return m.flows.find((f) => f.id === selected()) ?? l()?.matched[0] ?? m.flows[0];
   });
-  const maxFiles = () => data()?.flows[0]?.files.length ?? 1;
+  const maxFiles = () => Math.max(1, ...(data()?.flows.slice(0, 1).map((f) => f.files.length) ?? [1]));
   const repoName = () => base(props.rootPath.replace(/\/+$/, ""));
 
+  // Narrow views put the rail over the grid, and only for something picked.
+  let root!: HTMLDivElement;
+  let scroller!: HTMLDivElement;
+  let search!: HTMLInputElement;
+  const [width, setWidth] = createSignal(1200);
+  // The heads above the grid stay put while it scrolls sideways: they take the visible width.
+  const [visible, setVisible] = createSignal(800);
+  onMount(() => {
+    const ro = new ResizeObserver(() => {
+      setWidth(root.clientWidth);
+      setVisible(scroller.clientWidth - 40);
+    });
+    ro.observe(root);
+    ro.observe(scroller);
+    onCleanup(() => ro.disconnect());
+  });
+  const narrow = () => width() < NARROW_PX;
+  const railOpen = () => !!data() && !!current() && (!narrow() || !!selected() || !!file());
+
+  const scrollToRow = (id: string) =>
+    requestAnimationFrame(() => root.querySelector<HTMLElement>(`[data-flow-row="${CSS.escape(id)}"]`)?.scrollIntoView({ block: "nearest" }));
+  const step = (by: number) => {
+    const rows = l()?.matched ?? [];
+    if (!rows.length) return;
+    const at = rows.findIndex((f) => f.id === selected());
+    const next = Math.max(0, Math.min(rows.length - 1, at < 0 ? 0 : at + by));
+    if (next >= shown()) setShown(Math.ceil((next + 1) / PAGE) * PAGE);
+    setSelected(rows[next].id);
+    scrollToRow(rows[next].id);
+  };
+  // Keys: / finds, ↑ ↓ move between flows, Enter opens the code, Esc steps back out.
+  const onKey = (e: KeyboardEvent) => {
+    // A dialog over the view (the code view) owns the keys while it is open.
+    if (e.metaKey || e.ctrlKey || e.altKey || e.defaultPrevented || document.querySelector('[aria-modal="true"]')) return;
+    const t = e.target as HTMLElement | null;
+    if (t?.closest("input, textarea, select, [contenteditable=true], [role=dialog]")) return;
+    if (e.key === "/") {
+      e.preventDefault();
+      search.focus();
+      search.select();
+    } else if (e.key === "ArrowDown" || e.key === "j") {
+      e.preventDefault();
+      step(1);
+    } else if (e.key === "ArrowUp" || e.key === "k") {
+      e.preventDefault();
+      step(-1);
+    } else if (e.key === "Enter" && (selected() || file()) && !t?.closest("button, a")) {
+      e.preventDefault();
+      const f = file();
+      if (f) props.onOpenAt(f);
+      else if (current()) props.onOpenAt(current()!.file, current()!.line);
+    } else if (e.key === "Escape") {
+      if (file()) setFile(null);
+      else if (selected()) setSelected(null);
+      else return;
+      e.preventDefault();
+    }
+  };
+  onMount(() => {
+    window.addEventListener("keydown", onKey);
+    onCleanup(() => window.removeEventListener("keydown", onKey));
+  });
+
+  const close = () => (file() ? { label: "Back to the flow", onClick: () => setFile(null) } : selected() || narrow() ? { label: "Clear the selection", onClick: () => setSelected(null) } : undefined);
+
   return (
-    <div class="flex h-full min-h-0" data-flows-view="" data-flows-state={map.loading ? "loading" : map.error ? "error" : "ready"}>
-      <div class="min-w-0 flex-1 overflow-auto px-5 py-3" style={{ "scrollbar-gutter": "stable" }}>
+    <div ref={root} class="relative flex h-full min-h-0" data-flows-view="" data-flows-state={map.loading ? "loading" : map.error ? "error" : "ready"}>
+      <div ref={scroller} class="min-w-0 flex-1 overflow-auto px-5 pb-4 pt-3" style={{ "scrollbar-gutter": "stable" }} data-flows-scroll="">
         <Switch>
           <Match when={map.error}>
             <div class="py-6 text-[13px] text-[var(--plc-on-muted)]" data-flows-error="">
@@ -83,13 +174,13 @@ export default function FlowsView(props: { rootPath: string; onOpenAt: (at: stri
           <Match when={data()}>
             {(m) => (
               <>
-                <div class="flex items-baseline justify-between gap-4">
-                  <div class="min-w-0">
+                <div class="sticky left-0 flex flex-wrap items-start justify-between gap-x-4 gap-y-2" style={{ width: `${Math.max(0, visible())}px` }}>
+                  <div class="min-w-0 flex-[1_1_420px]">
                     <div class="text-[15px] font-semibold">
                       Flows × files <span class="font-normal text-[var(--plc-on-subtle)]">{repoName()}</span>
                     </div>
                     <div class="text-[12px] tabular-nums text-[var(--plc-on-muted)]" data-flows-summary="">
-                      {nf.format(m().flows.length)} flows read {nf.format(l()!.readers.size)} files, {nf.format(l()!.total)} file reads in all. Gray columns are shared code; a lone square is a file only one flow needs.
+                      {nf.format(m().flows.length)} flows read {nf.format(whole()!.readers.size)} files, {nf.format(whole()!.total)} file reads in all.
                     </div>
                   </div>
                   <div role="radiogroup" aria-label="Entry group" class="flex shrink-0 rounded-md border border-[var(--plc-border)] bg-[var(--plc-surface-muted)] p-0.5">
@@ -109,226 +200,164 @@ export default function FlowsView(props: { rootPath: string; onOpenAt: (at: stri
                       )}
                     </For>
                   </div>
+
+                  <Show when={m().flows.length}>
+                    <div class="flex w-full flex-wrap items-center gap-x-3 gap-y-2" data-flows-toolbar="">
+                      <label class="cap-search !flex-[0_1_240px]">
+                        <Search size={13} aria-hidden="true" />
+                        <input
+                          ref={search}
+                          type="search"
+                          placeholder="Find a flow or entry file"
+                          aria-label="Find a flow or entry file"
+                          value={query()}
+                          data-flows-search=""
+                          onInput={(e) => {
+                            setQuery(e.currentTarget.value);
+                            setShown(PAGE);
+                          }}
+                          onKeyDown={(e) => {
+                            if (e.key === "Escape") {
+                              e.preventDefault();
+                              if (query()) setQuery("");
+                              else e.currentTarget.blur();
+                            } else if (e.key === "Enter" || e.key === "ArrowDown") {
+                              const first = l()?.matched[0];
+                              if (!first) return;
+                              e.preventDefault();
+                              setSelected(first.id);
+                              e.currentTarget.blur();
+                              scrollToRow(first.id);
+                            }
+                          }}
+                        />
+                        <kbd class={query() ? "invisible" : ""}>/</kbd>
+                      </label>
+                      <span class="min-w-[96px] text-[11.5px] tabular-nums text-[var(--plc-on-subtle)]" data-flows-count="">
+                        {query() ? `${nf.format(l()!.matched.length)} of ${nf.format(m().flows.length)} flows` : `${nf.format(m().flows.length)} flows`}
+                      </span>
+                      <div class="cap-seg" role="radiogroup" aria-label="Order rows by">
+                        <For each={SORTS}>
+                          {(s) => (
+                            <button type="button" role="radio" aria-checked={sort() === s.id} title={s.hint} data-flows-sort={s.id} onClick={() => setSort(s.id)}>
+                              {s.label}
+                            </button>
+                          )}
+                        </For>
+                      </div>
+                      <button type="button" class="cap-weak" aria-pressed={hideShared()} data-flows-hide-shared="" onClick={() => setHideShared((v) => !v)}>
+                        <i style={{ background: "var(--plc-on-disabled)" }} />
+                        Hide shared
+                      </button>
+                      <div class="ml-auto flex items-center gap-3 text-[11px] text-[var(--plc-on-subtle)]" data-flows-legend="">
+                        <Swatch color="var(--plc-on-disabled)" label={`shared (${m().sharedAt}+ flows)`} />
+                        <Swatch color="var(--plc-chart-6)" label="read together" />
+                        <Swatch color="var(--plc-chart-1)" label="other" />
+                        <span class="inline-flex items-center gap-1">
+                          <span class="inline-flex gap-[2px]">
+                            <For each={[0, 1, 2, 3]}>{(d) => <i class="h-[7px] w-[7px] rounded-[2px] bg-[var(--plc-chart-1)]" style={{ opacity: String(1 - d * 0.17) }} />}</For>
+                          </span>
+                          fewer hops → more
+                        </span>
+                      </div>
+                    </div>
+                  </Show>
                 </div>
 
-                <Show
-                  when={m().flows.length}
-                  fallback={
+                <Switch>
+                  <Match when={!m().flows.length}>
                     <div class="py-6 text-[13px] text-[var(--plc-on-muted)]">
-                      No entry in this group calls into another file. Name entry groups in <span class="font-mono text-[12px]">srcly.toml</span> under <span class="font-mono text-[12px]">[flows]</span>.
+                      No entry in this group calls into another file. Name entry groups in <span class="font-mono text-[12px]">srcly.toml</span> under{" "}
+                      <span class="font-mono text-[12px]">[flows]</span>.
                     </div>
-                  }
-                >
-                  <Grid
-                    l={l()!}
-                    sharedAt={m().sharedAt}
-                    maxFiles={maxFiles()}
-                    current={current()?.id}
-                    onSelect={setSelected}
-                  />
-                  <Show when={shown() < m().flows.length}>
-                    <button type="button" class="rail-more mt-1" data-flows-more="" onClick={() => setShown((n) => n + PAGE)}>
-                      Show {Math.min(PAGE, m().flows.length - shown())} more of {nf.format(m().flows.length - shown())}
-                    </button>
-                  </Show>
-                  <div class="mt-2 max-w-[860px] text-[11.5px] tabular-nums text-[var(--plc-on-subtle)]">
-                    Darker squares are reached sooner. Purple files always travel together; gray ones are shared by {m().sharedAt} or more flows.{" "}
-                    {nf.format(l()!.hidden)} files that only one of these rows reads are left out. Calls are followed {m().depth} deep, statically: calls through a registry or a handler map are not.
-                  </div>
-                </Show>
+                  </Match>
+                  <Match when={!l()!.matched.length}>
+                    <div class="py-6 text-[13px] text-[var(--plc-on-muted)]" data-flows-none="">
+                      No flow or entry file matches “{query()}”.{" "}
+                      <button type="button" class="rail-link !font-sans !text-[13px]" onClick={() => setQuery("")}>
+                        Clear the search
+                      </button>
+                    </div>
+                  </Match>
+                  <Match when={true}>
+                    <FlowGrid
+                      l={l()!}
+                      total={m().flows.length}
+                      together={m().together}
+                      sharedAt={m().sharedAt}
+                      maxFiles={maxFiles()}
+                      flow={selected() ?? undefined}
+                      file={file() ?? undefined}
+                      hover={hover()}
+                      compact={narrow()}
+                      onHover={setHover}
+                      onSelect={setSelected}
+                      onFile={setFile}
+                    />
+                    <div class="sticky left-0 mt-1 flex flex-col items-start gap-1" style={{ width: `${Math.max(0, visible())}px` }}>
+                      <Show when={shown() < l()!.matched.length}>
+                        <button type="button" class="rail-more" data-flows-more="" onClick={() => setShown((n) => n + PAGE)}>
+                          Show {Math.min(PAGE, l()!.matched.length - shown())} more of {nf.format(l()!.matched.length - shown())}
+                        </button>
+                      </Show>
+                      <p class="m-0 max-w-[760px] text-[11.5px] tabular-nums text-[var(--plc-on-subtle)]" data-flows-foot="">
+                        {nf.format(l()!.hidden)} files only one of these rows reads are left out
+                        {l()!.sharedHidden ? `, and ${nf.format(l()!.sharedHidden)} shared ones` : ""}. Calls are followed {m().depth} hops, statically: calls through a registry or a handler map are not.
+                      </p>
+                    </div>
+                  </Match>
+                </Switch>
               </>
             )}
           </Match>
         </Switch>
       </div>
 
-      <Show when={data() && current()}>
-        <FlowRail
-          flow={current()!}
-          map={data()!}
-          group={data()!.group}
-          rootPath={props.rootPath}
-          onOpenAt={props.onOpenAt}
-          clear={selected() ? () => setSelected(null) : undefined}
-        />
+      <Show when={railOpen()}>
+        <Show
+          when={file()}
+          fallback={
+            <FlowRail
+              flow={current()!}
+              map={data()!}
+              l={whole()!}
+              over={narrow()}
+              close={close()}
+              onOpenAt={props.onOpenAt}
+              onFile={setFile}
+              onHoverFile={(c) => setHover({ row: null, col: c })}
+              onHoverFlow={(id) => setHover({ row: id, col: null })}
+            />
+          }
+        >
+          {(f) => (
+            <FileRail
+              file={f()}
+              map={data()!}
+              l={whole()!}
+              over={narrow()}
+              close={close()}
+              onOpenAt={props.onOpenAt}
+              onFlow={(id) => {
+                setSelected(id);
+                scrollToRow(id);
+              }}
+              onFile={setFile}
+              onHoverFile={(c) => setHover({ row: null, col: c })}
+              onHoverFlow={(id) => setHover({ row: id, col: null })}
+            />
+          )}
+        </Show>
       </Show>
     </div>
   );
 }
 
-function Grid(props: { l: NonNullable<ReturnType<typeof layout>>; sharedAt: number; maxFiles: number; current?: string; onSelect: (id: string) => void }) {
-  const [hoverCol, setHoverCol] = createSignal<string | null>(null);
-  const shared = (f: string) => (props.l.readers.get(f) ?? 0) >= props.sharedAt;
-  const tone = (f: string) => (shared(f) ? "var(--plc-on-disabled)" : props.l.groupOf.has(f) ? "var(--plc-chart-6)" : "var(--plc-chart-1)");
+function Swatch(props: { color: string; label: string }) {
   return (
-    <div
-      class="mt-3 grid w-max"
-      style={{ "grid-template-columns": `210px 74px${props.l.cols.length ? ` repeat(${props.l.cols.length}, ${CELL}px)` : ""}` }}
-      data-flows-grid=""
-      onMouseLeave={() => setHoverCol(null)}
-    >
-      <div />
-      <div />
-      <For each={props.l.bands}>
-        {(b) => (
-          <div class="truncate border-l border-[var(--plc-border)] px-1 text-[10px] text-[var(--plc-on-subtle)]" style={{ "grid-column": `span ${b.span}` }} title={b.label}>
-            {b.span >= 3 ? b.label : ""}
-          </div>
-        )}
-      </For>
-      <div class="self-end pb-1 text-[10.5px] font-semibold uppercase tracking-[0.06em] text-[var(--plc-on-muted)]">Flow</div>
-      <div class="self-end pb-1 pr-2 text-right text-[10.5px] font-semibold uppercase tracking-[0.06em] text-[var(--plc-on-muted)]">Files</div>
-      <For each={props.l.cols}>
-        {(c) => (
-          <div class="relative h-[118px]" classList={{ "bg-[var(--plc-surface-hover)]": hoverCol() === c }} onMouseEnter={() => setHoverCol(c)} data-flow-col={c}>
-            <div
-              class="absolute bottom-1 left-1/2 w-[114px] origin-bottom-left truncate whitespace-nowrap font-mono text-[10px] leading-[12px]"
-              style={{ transform: "translateX(6px) rotate(-90deg)", color: shared(c) ? "var(--plc-on-disabled)" : props.l.groupOf.has(c) ? "var(--plc-chart-6)" : "var(--plc-on-muted)" }}
-              classList={{ "font-semibold": hoverCol() === c }}
-              title={`${c} · ${props.l.readers.get(c)} flows`}
-            >
-              {stem(c)}
-            </div>
-          </div>
-        )}
-      </For>
-      <For each={props.l.rows}>
-        {(f) => {
-          const d = () => props.l.depth.get(f.id)!;
-          const on = () => f.id === props.current;
-          return (
-            <>
-              <button
-                type="button"
-                class="truncate pr-2 text-left text-[12px]"
-                style={{ "line-height": `${ROW}px` }}
-                classList={{ "bg-[var(--plc-surface-selected)] font-semibold": on(), "hover:bg-[var(--plc-surface-hover)]": !on() }}
-                title={`${f.id}`}
-                data-flow-row={f.id}
-                aria-pressed={on()}
-                onClick={() => props.onSelect(f.id)}
-              >
-                {f.name}
-              </button>
-              <div class="flex items-center justify-end gap-1.5 pr-2 font-mono text-[10.5px] tabular-nums text-[var(--plc-on-muted)]" classList={{ "bg-[var(--plc-surface-selected)]": on() }}>
-                <span class="relative inline-block h-[5px] w-[30px] shrink-0 rounded-full bg-[var(--plc-surface-muted)]">
-                  <span class="absolute inset-y-0 left-0 rounded-full bg-[var(--plc-chart-1)]" style={{ width: `${Math.min(1, f.files.length / props.maxFiles) * 100}%` }} />
-                </span>
-                <span class="w-5 text-right">{f.files.length}</span>
-              </div>
-              <For each={props.l.cols}>
-                {(c) => {
-                  const dep = () => d().get(c);
-                  return (
-                    <div
-                      class="relative border-l border-[var(--plc-divider)]"
-                      style={{ height: `${ROW}px` }}
-                      classList={{ "bg-[var(--plc-surface-selected)]": on(), "bg-[var(--plc-surface-hover)]": !on() && hoverCol() === c }}
-                      onMouseEnter={() => setHoverCol(c)}
-                    >
-                      <Show when={dep() !== undefined}>
-                        <span
-                          class="absolute left-1/2 top-1/2 h-[9px] w-[9px] -translate-x-1/2 -translate-y-1/2 rounded-[2px]"
-                          style={{ background: tone(c), opacity: String(Math.max(0.3, 1 - dep()! * 0.17)) }}
-                        />
-                      </Show>
-                    </div>
-                  );
-                }}
-              </For>
-            </>
-          );
-        }}
-      </For>
-    </div>
-  );
-}
-
-function FlowRail(props: {
-  flow: FlowItem;
-  map: NonNullable<Parameters<typeof facts>[0]>;
-  group: string;
-  rootPath: string;
-  onOpenAt: (at: string, line?: number) => void;
-  clear?: () => void;
-}) {
-  const l = createMemo(() => layout(props.map, 0));
-  const fx = createMemo(() => facts(props.map, l(), props.flow));
-  return (
-    <RailPanel close={props.clear ? { label: "Clear the selection", onClick: props.clear } : undefined} data-flows-rail="">
-      <div>
-        <div class="rail-kicker">Flow · {props.group}</div>
-        <div class="rail-title font-mono !text-[15px]" data-flows-rail-title="">{props.flow.name}</div>
-        <p class="rail-path">
-          {props.flow.file}:{props.flow.line}
-        </p>
-      </div>
-      <div class="rail-actions">
-        <button type="button" class="rail-action" onClick={() => props.onOpenAt(props.flow.file, props.flow.line)}>
-          <Code2 size={13} /> Open code
-        </button>
-        <button type="button" class="rail-action" onClick={() => go(refsPatch({ symbol: props.flow.id }))}>
-          <GitFork size={13} /> Symbol graph
-        </button>
-      </div>
-      <RailSection title="Reads">
-        <Signals
-          rows={[
-            { label: "Files", value: <span class="tabular-nums" data-flows-rail-files="">{fx().files.length} · {nf.format(props.flow.functions)} functions</span> },
-            { label: "Shared", value: <span class="tabular-nums">{fx().shared.length} files read by {props.map.sharedAt}+ flows</span> },
-            { label: "Only this", value: <span class="tabular-nums">{fx().only.length} files no other flow reads</span> },
-            { label: "Deepest", value: <span class="tabular-nums">{fx().deepest} hops below the entry</span> },
-            ...(props.flow.cut ? [{ label: "Not followed", value: <span class="tabular-nums">{nf.format(props.flow.cut)} calls past {props.map.depth} hops</span> }] : []),
-          ]}
-        />
-      </RailSection>
-      <FileList flow={props.flow} readers={l().readers} sharedAt={props.map.sharedAt} onOpenAt={props.onOpenAt} />
-      <RailSection title="Groups it crosses" count={fx().crossed.length}>
-        <Show when={fx().crossed.length} fallback={<div class="text-[12px] text-[var(--plc-on-subtle)]">None: no files here always travel together.</div>}>
-          <div class="flex flex-col gap-1">
-            <For each={fx().crossed}>
-              {(g) => (
-                <div class="text-[12px]">
-                  <span class="font-mono text-[11.5px]">{g.files.map(base).join(" + ")}</span>{" "}
-                  <span class="tabular-nums text-[var(--plc-on-subtle)]">together in {g.flows} flows</span>
-                </div>
-              )}
-            </For>
-          </div>
-        </Show>
-      </RailSection>
-    </RailPanel>
-  );
-}
-
-/** Every file the flow reads, nearest first, each one a click from its code. Eight, then the rest on request. */
-function FileList(props: { flow: FlowItem; readers: Map<string, number>; sharedAt: number; onOpenAt: (at: string, line?: number) => void }) {
-  const [all, setAll] = createSignal(false);
-  createEffect(on(() => props.flow.id, () => setAll(false), { defer: true }));
-  const files = () => [...props.flow.files].sort((a, b) => a[1] - b[1] || a[0].localeCompare(b[0]));
-  const shown = () => (all() ? files() : files().slice(0, 8));
-  return (
-    <RailSection title="Files" count={props.flow.files.length} data-flows-rail-list="">
-      <div class="flex flex-col">
-        <For each={shown()}>
-          {([file, hops]) => {
-            const n = () => props.readers.get(file) ?? 0;
-            return (
-              <button type="button" class="rail-row !py-[3px] text-left" onClick={() => props.onOpenAt(file)} title={file} data-flows-rail-file={file}>
-                <span class="min-w-0 truncate font-mono text-[11.5px]">{file}</span>
-                <span class="shrink-0 font-mono text-[11px] tabular-nums text-[var(--plc-on-subtle)]">
-                  {hops === 0 ? "entry" : `${hops} hop${hops === 1 ? "" : "s"}`} · {n() >= props.sharedAt ? `shared, ${n()}` : n() === 1 ? "only here" : `${n()} flows`}
-                </span>
-              </button>
-            );
-          }}
-        </For>
-        <Show when={files().length > 8 && !all()}>
-          <button type="button" class="rail-more" onClick={() => setAll(true)}>
-            Show {files().length - 8} more
-          </button>
-        </Show>
-      </div>
-    </RailSection>
+    <span class="inline-flex items-center gap-1 whitespace-nowrap">
+      <i class="h-[7px] w-[7px] rounded-[2px]" style={{ background: props.color }} />
+      {props.label}
+    </span>
   );
 }

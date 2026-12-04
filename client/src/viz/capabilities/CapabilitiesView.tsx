@@ -1,4 +1,5 @@
 import { For, Show, createEffect, createMemo, createSignal, on, onCleanup, onMount } from "solid-js";
+import "../../components/ui/toolbar.css";
 import { PanelRight, Search, ZoomIn, ZoomOut } from "lucide-solid";
 import { ViewTools } from "../viewToolbar";
 import { setCapTrail } from "./trail";
@@ -2816,19 +2817,10 @@ const CSS = `
 .cap-crumb { height: 24px; padding: 0 6px; border-radius: 4px; color: var(--plc-on-muted); }
 .cap-crumb-here { color: var(--plc-on-surface); font-weight: 600; }
 @media (hover: hover) { .cap-crumb:hover { background: var(--plc-surface-hover); } }
-.cap-search { display: flex; align-items: center; gap: 6px; height: 26px; flex: 0 1 220px; min-width: 120px; padding: 0 8px; border: 1px solid var(--plc-border); border-radius: 6px; background: var(--plc-surface); color: var(--plc-on-subtle); cursor: text; }
-.cap-search:focus-within { border-color: var(--plc-border-focus); box-shadow: 0 0 0 3px color-mix(in oklab, var(--plc-border-focus) 18%, transparent); }
-.cap-search input { flex: 1; min-width: 0; height: 100%; border: 0; outline: 0; background: transparent; font-size: 12.5px; color: var(--plc-on-surface); }
-.cap-search kbd { font-family: inherit; font-size: 10.5px; padding: 0 5px; border: 1px solid var(--plc-border); border-radius: 4px; color: var(--plc-on-subtle); }
-.cap-weak { display: inline-flex; flex-shrink: 0; white-space: nowrap; align-items: center; gap: 5px; height: 26px; padding: 0 8px; border-radius: 6px; font-size: 12px; color: var(--plc-on-muted); transition: background-color 120ms ease; }
-.cap-weak i { width: 7px; height: 7px; border-radius: 2px; }
-.cap-weak:disabled { opacity: 0.45; cursor: not-allowed; }
-.cap-weak[aria-pressed="true"] { background: var(--plc-surface-selected); color: var(--plc-on-surface); }
-@media (hover: hover) { .cap-weak:hover { background: var(--plc-surface-hover); } }
 /* Pressed: one step past hover, and it snaps in. Compact buttons also shrink a little. */
 .cap-area-title:active, .cap-source:active { color: var(--plc-accent-pressed); }
-.cap-area-mag:active, .cap-weak:active, .cap-seg button[aria-checked="false"]:active { background: var(--plc-surface-pressed); }
-.cap-area-mag:active, .cap-weak:active { transform: scale(0.94); }
+.cap-area-mag:active { background: var(--plc-surface-pressed); }
+.cap-area-mag:active { transform: scale(0.94); }
 .cap-card-promise { margin: 6px 0 10px; font-size: 13px; line-height: 1.5; }
 .cap-card-path { margin-top: 2px; font-family: var(--plc-font-mono, ui-monospace, monospace); font-size: 11px; color: var(--plc-on-subtle); overflow-wrap: anywhere; }
 .cap-desc-share { margin-top: 6px; font-size: 11.5px; color: var(--plc-on-subtle); }
@@ -2839,18 +2831,12 @@ const CSS = `
 .cap-card-lens { margin: 6px 0 2px; padding: 6px 8px; border-radius: 6px; background: color-mix(in oklab, var(--plc-chart-6) 7%, var(--plc-surface)); }
 .cap-card-files { display: flex; flex-direction: column; gap: 1px; margin: 4px 0 0; padding: 0; list-style: none; font-size: 12px; }
 .cap-card-files li { display: flex; justify-content: space-between; gap: 10px; }
-.cap-seg-count { margin-left: 5px; font-size: 11px; font-variant-numeric: tabular-nums; color: var(--plc-on-subtle); }
-.cap-seg button { display: inline-flex; align-items: center; }
 .cap-skeleton { position: absolute; inset: 2px; display: grid; grid-template-columns: 3fr 2fr 2fr 1fr; grid-template-rows: 2fr 1fr 1fr; gap: 2px; }
 .cap-skeleton > div { border-radius: 3px; background: color-mix(in oklab, var(--plc-on-surface) 7%, var(--plc-surface)); animation: cap-pulse 1.4s ease-in-out infinite; }
 .cap-skeleton > div:first-child { grid-row: span 2; }
 @keyframes cap-pulse { 50% { opacity: 0.55; } }
 @media (prefers-reduced-motion: reduce) { .cap-skeleton > div { animation: none; } }
-.cap-seg { display: inline-flex; flex: none; height: 26px; padding: 2px; gap: 2px; border-radius: 6px; background: color-mix(in oklab, var(--plc-on-surface) 6%, var(--plc-surface)); }
-.cap-seg button { padding: 0 8px; border-radius: 4px; font-size: 12px; color: var(--plc-on-muted); transition: background-color 120ms ease, color 120ms ease; }
-.cap-seg button[aria-checked="true"] { background: var(--plc-surface); color: var(--plc-on-surface); box-shadow: 0 0 0 1px var(--plc-border); }
-@media (hover: hover) { .cap-seg button[aria-checked="false"]:hover { color: var(--plc-on-surface); } }
-.cap-seg button:focus-visible, .cap-since:focus-visible { outline: 2px solid var(--plc-border-focus); outline-offset: 1px; }
+.cap-since:focus-visible { outline: 2px solid var(--plc-border-focus); outline-offset: 1px; }
 .cap-since { flex: none; height: 26px; padding: 0 6px; border: 1px solid var(--plc-border); border-radius: 6px; background: var(--plc-surface); font-size: 12px; color: var(--plc-on-surface); }
 /* The inspector's declaration list: a checkbox row per declaration, its owners under it. */
 .cap-decls { display: flex; flex-direction: column; max-height: 280px; overflow-y: auto; }

@@ -28,12 +28,32 @@ test("Flows: rows, a selection in the rail and the URL, kept on reload", async (
   await expect(second).toHaveAttribute("aria-pressed", "true");
   await expect(page.locator("[data-flows-rail-title]")).toHaveText(name);
   await expect(page).toHaveURL(new RegExp(`fsel=${encodeURIComponent(id).replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`));
-  // The rail names every file the flow reads, including ones the grid leaves out.
-  const count = Number((await page.locator("[data-flows-rail-files]").innerText()).split(" ")[0]);
-  await expect(page.locator("[data-flows-rail-file]")).toHaveCount(Math.min(count, 8));
+  // The rail lists the files the flow reads, including ones the grid leaves out.
+  await expect(page.locator("[data-flows-rail-list] [data-file]").first()).toBeVisible();
   await page.screenshot({ path: path.join(SHOTS, "flows-selected.png") });
 
   await page.reload();
   await expect(page.locator("[data-flows-rail-title]")).toHaveText(name, { timeout: 90_000 });
+
+  // A column head picks its file: the rail lists the flows that read it, and one of them picks that flow.
+  const col = page.locator("[data-flow-col]").first();
+  const file = (await col.getAttribute("data-flow-col"))!;
+  await col.click();
+  await expect(page.locator("[data-flows-rail-kind=file]")).toBeVisible();
+  await expect(page).toHaveURL(/ffile=/);
+  const readers = page.locator("[data-flows-rail-flow]");
+  expect(await readers.count()).toBeGreaterThan(0);
+  expect(file.length).toBeGreaterThan(0);
+  await readers.first().click();
+  await expect(page.locator("[data-flows-rail-kind=flow]")).toBeVisible();
+  await expect(page).not.toHaveURL(/ffile=/);
+
+  // Keys: Esc clears the flow, / finds.
+  await page.locator("body").press("Escape");
+  await expect(page).not.toHaveURL(/fsel=/);
+  await page.keyboard.press("/");
+  await page.keyboard.type(name);
+  await expect(page.locator(`[data-flow-row="${id}"]`)).toBeVisible();
+  await expect(page.locator("[data-flows-count]")).toContainText(" of ");
   expect(errors).toEqual([]);
 });
