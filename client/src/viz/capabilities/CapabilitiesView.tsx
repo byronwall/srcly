@@ -124,6 +124,16 @@ const zoomKey = (e: MouseEvent) => e.metaKey || e.ctrlKey;
 
 const folderOfUnclaimed = (id: string) => (id.startsWith(`${UNCLAIMED}:`) ? id.slice(UNCLAIMED.length + 1) : null);
 
+/** The Tests legend's filter for code no capability claims: not a test level, but it has no linked tests. */
+const LOOSE = "unclaimed";
+const filesWord = (n: number) => (n === 1 ? "file" : "files");
+
+/** "5 capabilities and 4 unclaimed files change": the partners by kind, with the verb that agrees. */
+function partnersLine(caps: number, files: number): string {
+  const parts = [caps || !files ? `${caps} ${caps === 1 ? "capability" : "capabilities"}` : "", files ? `${files} unclaimed ${filesWord(files)}` : ""].filter(Boolean);
+  return `${parts.join(" and ")} ${caps + files === 1 ? "changes" : "change"}`;
+}
+
 /** How a node's tests read in one line. `titleOf` names the ancestor an inherited test comes from. */
 function testsLine(n: CapNode, titleOf: (id: string) => string = (id) => id): string {
   const level = testLevel(n);
@@ -481,7 +491,10 @@ export default function CapabilitiesView(props: {
   const gapPoints = createMemo(() => {
     const h = history();
     if (h?.status !== "ok" || props.map?.status !== "checked") return [];
-    return testGapPoints(props.map, h.files).map((p) => ({ node: { name: byId().get(p.id)!.title, type: "capability", path: p.id }, x: p.x, y: p.y }));
+    return testGapPoints(props.map, h.files).map((p) => {
+      const folder = folderOfUnclaimed(p.id);
+      return { node: { name: folder !== null ? `Unclaimed: ${folder}/` : byId().get(p.id)!.title, type: "capability", path: p.id }, x: p.x, y: p.y };
+    });
   });
   const gapGroups = createMemo(() => {
     const out: Record<QuadrantId, { id: string; x: number; y: number }[]> = { high_both: [], high_x: [], high_y: [], low_both: [] };
@@ -490,6 +503,12 @@ export default function CapabilitiesView(props: {
     for (const k of Object.keys(out) as QuadrantId[]) out[k].sort((a, b) => b.x - a.x || a.y - b.y);
     return out;
   });
+  const looseFolders = createMemo(() => new Map((props.map ? unclaimedGroups(props.map) : []).map((g) => [g.folder, g])));
+  /** The code no capability claims: its files and LOC; null when everything is claimed. */
+  const loose = () => {
+    const l = props.map?.loc;
+    return l && l.unclaimed_files > 0 ? { files: l.unclaimed_files, loc: l.unclaimed } : null;
+  };
   const gapsNote = () => {
     const h = history();
     // The centered panel, not the corner note, which would sit on a quadrant's name.
@@ -683,9 +702,10 @@ export default function CapabilitiesView(props: {
       const t = together() as Extract<Together, { status: "ok" }>;
       return {
         title: `Changes with ${current()!.title}`,
-        summary: rows.length
-          ? `${rows.length} ${rows.length === 1 ? "capability changes" : "capabilities change"} with it in at least ${MIN_SHARED} and 10% of its ${p.history} commits.`
-          : `No capability changes with it in at least ${MIN_SHARED} and 10% of its ${p.history} commits.`,
+        summary: rows.length || p.loose.length
+          ? `${partnersLine(rows.length, p.loose.length)} with it in at least ${MIN_SHARED} and 10% of its ${p.history} commits.`
+          : `No capability or unclaimed file changes with it in at least ${MIN_SHARED} and 10% of its ${p.history} commits.`,
+        files: p.loose.map((f) => ({ path: f.path, value: `${f.shared} · ${Math.round(f.share * 100)}%`, strength: Math.min(1, f.share / 0.5), title: `Last: ${f.last}` })),
         note: `Last ${t.scanned} first-parent commits${t.dropped ? `; ${t.dropped} that touch more than 20 capabilities are left out` : ""}.`,
         hue: sc.hue,
         rows: rows.slice(0, 10).map((r) => ({ n: r.n, value: `${p.detail.get(r.n.id)!.shared} · ${Math.round(r.v.value * 100)}%`, strength: r.v.strength })),
@@ -784,7 +804,7 @@ export default function CapabilitiesView(props: {
       const p = partners();
       const sel = current();
       if (!p || !sel || p.history < MIN_HISTORY) return null;
-      if (id === sel.id) return { hue: TOGETHER_HUE, strong: `${p.history}`, text: `commits changed it; ${p.scores.size} ${p.scores.size === 1 ? "capability changes" : "capabilities change"} with it`, rows: [] };
+      if (id === sel.id) return { hue: TOGETHER_HUE, strong: `${p.history}`, text: `commits changed it; ${partnersLine(p.scores.size, p.loose.length)} with it`, rows: [] };
       const d = p.detail.get(id);
       if (!d) return { hue: TOGETHER_HUE, text: `Never changed in the same commit as ${sel.title}`, rows: [] };
       return {
@@ -819,6 +839,12 @@ export default function CapabilitiesView(props: {
     if (levelOnly() && markOf(n) !== levelOnly()) return false;
     return matches(n, query());
   };
+  /** An unclaimed folder is lit by the unclaimed filter, when its path or a file matches the search. */
+  const litFolder = (folder: string): boolean => {
+    const q = query().trim().toLowerCase();
+    if (levelOnly() !== LOOSE) return false;
+    return !q || (looseFolders().get(folder)?.files.some((f) => f.path.toLowerCase().includes(q)) ?? false);
+  };
   const filtering = () => !!query().trim() || !!levelOnly();
   const guide = createMemo((): CapGuide | null => props.map?.guides?.find((g) => g.id === guideId()) ?? null);
   /** The capabilities the guide (or the section under the pointer) shows. */
@@ -830,8 +856,10 @@ export default function CapabilitiesView(props: {
   });
   /** A tile is in the guide when it, or an area above it, is named by a section. */
   const inGuide = (id: string) => !!guideShown() && crumb(id).some((c) => guideShown()!.has(c.id));
-  /** One result set for the count, the highlights and Enter: every matching capability, areas included. */
-  const results = createMemo(() => (filtering() ? (props.map?.nodes ?? []).filter((n) => lit(n.id)) : []));
+  /** One result set for the count, the highlights and Enter: every matching capability, areas included, and the lit unclaimed folders. */
+  const results = createMemo((): string[] =>
+    filtering() ? [...(props.map?.nodes ?? []).map((n) => n.id).filter(lit), ...[...looseFolders().keys()].filter(litFolder).map((f) => `${UNCLAIMED}:${f}`)] : []
+  );
   const errors = () => (props.map?.diagnostics ?? []).filter((d) => d.severity === "error");
   /** The `uses:` targets of a capability that the check found no import behind. */
   const unbackedOf = (id: string) =>
@@ -900,7 +928,7 @@ export default function CapabilitiesView(props: {
             onKeyDown={(e) => {
               if (e.key !== "Enter") return;
               const first = results()[0];
-              if (first) select(first.id);
+              if (first) select(first);
             }}
           />
           <Show when={query()}>
@@ -924,6 +952,7 @@ export default function CapabilitiesView(props: {
               const count = () => lensCount(l.id);
               const says = () => {
                 const c = count();
+                if (l.id === "weak" && typeof c === "number" && loose()) return `${l.says(c)}. ${fmt(loose()!.files)} unclaimed ${filesWord(loose()!.files)} (${fmt(loose()!.loc)} LOC) have no linked tests`;
                 return typeof c === "number" ? l.says(c) : c === "reading" ? `${l.label}: reading` : c === "select" ? `${l.label}: select a capability to count its partners` : c === "few" ? `${l.label}: too little history for the selection` : `${l.label}: no data`;
               };
               return (
@@ -933,7 +962,11 @@ export default function CapabilitiesView(props: {
                     {(() => {
                       const c = count();
                       // Every width keeps the unit: a bare number reads as "0 tests" (#548). Compact rows shorten the name instead.
-                      return c === "reading" ? "…" : c === "n/a" ? "n/a" : c === "select" || c === "few" ? "–" : counted(c, l.unit);
+                      if (c === "reading") return "…";
+                      if (c === "n/a") return "n/a";
+                      if (c === "select" || c === "few") return "–";
+                      const files = l.id === "together" ? (partners()?.loose.length ?? 0) : 0;
+                      return files ? `${counted(c, l.unit)} · ${files} unclaimed` : counted(c, l.unit);
                     })()}
                   </span>
                 </button>
@@ -1008,6 +1041,23 @@ export default function CapabilitiesView(props: {
                 </button>
               )}
             </For>
+            <Show when={lens() === "weak" && loose()}>
+              {(l) => (
+                <button
+                  type="button"
+                  class="cap-weak"
+                  aria-pressed={levelOnly() === LOOSE}
+                  title={`No linked tests: ${fmt(l().loc)} LOC in ${fmt(l().files)} ${filesWord(l().files)} that no capability claims`}
+                  aria-label={`Unclaimed code with no linked tests: ${fmt(l().loc)} LOC in ${fmt(l().files)} ${filesWord(l().files)}`}
+                  data-cap-level={LOOSE}
+                  onClick={() => setLevelOnly(levelOnly() === LOOSE ? null : LOOSE)}
+                >
+                  <i class="cap-loose-mark" aria-hidden="true" />
+                  <span class="tabular-nums">{fmt(l().files)}</span>
+                  <span class="opacity-80">unclaimed · {fmt(l().loc)} LOC</span>
+                </button>
+              )}
+            </Show>
           </div>
         </Show>
         <Show when={narrow()}>
@@ -1085,6 +1135,9 @@ export default function CapabilitiesView(props: {
                           </Show>
                           <Show when={g.w > 120}>
                             <span class="rail-loc">{fmt(g.value)}</span>
+                          </Show>
+                          <Show when={unclaimed && lens() === "weak" && g.w > 260}>
+                            <span class="cap-area-loose-note">no linked tests</span>
                           </Show>
                           <Show when={weak() > 0 && g.w > 210}>
                             <span class="cap-area-weak" style={{ color: lensHue() }}>
@@ -1185,8 +1238,8 @@ export default function CapabilitiesView(props: {
                         "cap-selected": (file ? fileSel() === file : selected() === t.id) && t.id !== UNCLAIMED,
                         "cap-tile-file": !!file,
                         "cap-tile-rest": rest,
-                        "cap-lit": !folder && filtering() && lit(t.id),
-                        "cap-dim": (filtering() && (!!folder || !lit(t.id))) || (!!guide() && (!!folder || t.id === UNCLAIMED || !inGuide(t.id))),
+                        "cap-lit": filtering() && (folder ? litFolder(folder) : lit(t.id)),
+                        "cap-dim": (filtering() && (folder ? !litFolder(folder) : !lit(t.id))) || (!!guide() && (!!folder || t.id === UNCLAIMED || !inGuide(t.id))),
                         "cap-guide-lit": !!guide() && !folder && t.id !== UNCLAIMED && inGuide(t.id),
                         "cap-link-in": !file && !!linkMarks()?.into.has(t.id),
                         "cap-link-out": !file && !!linkMarks()?.out.has(t.id),
@@ -1349,7 +1402,7 @@ export default function CapabilitiesView(props: {
           <Show
             when={props.map?.status === "checked" && (selected() === UNCLAIMED || folderOfUnclaimed(selected() ?? "") !== null)}
             fallback={
-              <Show when={current()} fallback={gaps() ? <GapsPanel groups={gapGroups()} selected={quadrant()} onQuadrant={setQuadrant} byId={byId()} days={win()} onSelect={select} onHover={hoverIn} onHoverOut={hoverOut} /> : guide() ? <GuidePanel guide={guide()!} byId={byId()} at={sectionAt()} onAt={setSectionAt} onSelect={select} onOpenAt={props.onOpenAt} onClose={() => setGuide(null)} /> : <Overview
+              <Show when={current()} fallback={gaps() ? <GapsPanel groups={gapGroups()} selected={quadrant()} onQuadrant={setQuadrant} byId={byId()} loose={looseFolders()} days={win()} onSelect={select} onHover={hoverIn} onHoverOut={hoverOut} /> : guide() ? <GuidePanel guide={guide()!} byId={byId()} at={sectionAt()} onAt={setSectionAt} onSelect={select} onOpenAt={props.onOpenAt} onClose={() => setGuide(null)} /> : <Overview
                     map={props.map}
                     byId={byId()}
                     lens={lens()}
@@ -1393,7 +1446,8 @@ export default function CapabilitiesView(props: {
         </div>
       </Show>
       <Show when={gaps() && props.map?.status === "checked" && size().w > 10}>
-        <div class="absolute inset-y-0 left-0 flex bg-[var(--plc-surface)]" style={{ width: `${size().w}px` }} data-cap-gaps>
+        {/* Above the map's selected tile and rings, which stay in place underneath. */}
+        <div class="absolute inset-y-0 left-0 z-[6] flex bg-[var(--plc-surface)]" style={{ width: `${size().w}px` }} data-cap-gaps>
           <ScatterPlot
             preset={TEST_GAPS}
             points={gapPoints() as never}
@@ -1411,6 +1465,14 @@ export default function CapabilitiesView(props: {
             unavailable={gapsNote().unavailable}
             loading={gapsNote().loading}
             rootPath=""
+            stacks
+            hollow={(p) => folderOfUnclaimed(p.node.path) !== null}
+            detail={(p) => {
+              const folder = folderOfUnclaimed(p.node.path);
+              if (folder === null) return byId().get(byId().get(p.node.path)?.parent ?? "")?.title ?? "Area";
+              const g = looseFolders().get(folder);
+              return `${fmt(g?.loc ?? 0)} LOC that no capability claims`;
+            }}
           />
         </div>
       </Show>
@@ -1671,9 +1733,30 @@ function LensLead(props: { lead: Lead }) {
 }
 
 /** A scored lens's ranking in the rail at rest. */
-type Ranked = { title: string; summary: string; note?: string; hue: string; rows: { n: CapNode; value: string; strength: number }[] };
+type Ranked = {
+  title: string;
+  summary: string;
+  note?: string;
+  hue: string;
+  rows: { n: CapNode; value: string; strength: number }[];
+  /** Unclaimed files in the same ranking, under the capabilities: no capability to select, so a row opens the file. */
+  files?: { path: string; value: string; strength: number; title: string }[];
+};
 
-function RankedSection(props: { ranked: Ranked; byId: Map<string, CapNode>; onSelect: (id: string) => void; onHover: (id: string, el: HTMLElement) => void; onHoverOut: () => void }) {
+function RankedValue(props: { hue: string; value: string; strength: number }) {
+  return (
+    <span class="flex shrink-0 flex-col items-end gap-1">
+      <span class="text-[11.5px] tabular-nums" style={{ color: `var(${props.hue})` }}>
+        {props.value}
+      </span>
+      <span class="cap-bar" style={{ width: "44px" }} aria-hidden="true">
+        <span style={{ width: `${Math.max(4, props.strength * 100)}%`, background: `var(${props.hue})` }} />
+      </span>
+    </span>
+  );
+}
+
+function RankedSection(props: { ranked: Ranked; byId: Map<string, CapNode>; onSelect: (id: string) => void; onHover: (id: string, el: HTMLElement) => void; onHoverOut: () => void; onOpenAt?: (at: string) => void }) {
   return (
     <RailSection title={props.ranked.title} data-cap-ranked="">
       <p class="mb-2 text-[12px] leading-snug text-[var(--plc-on-muted)]">
@@ -1689,14 +1772,23 @@ function RankedSection(props: { ranked: Ranked; byId: Map<string, CapNode>; onSe
                   <span class="block truncate">{r.n.title}</span>
                   <span class="block truncate text-[11.5px] text-[var(--plc-on-subtle)]">{props.byId.get(r.n.parent ?? "")?.title ?? "Area"}</span>
                 </span>
-                <span class="flex shrink-0 flex-col items-end gap-1">
-                  <span class="text-[11.5px] tabular-nums" style={{ color: `var(${props.ranked.hue})` }}>
-                    {r.value}
+                <RankedValue hue={props.ranked.hue} value={r.value} strength={r.strength} />
+              </button>
+            </li>
+          )}
+        </For>
+        <For each={props.ranked.files}>
+          {(f) => (
+            <li>
+              <button type="button" class="rail-row" title={`${f.path}\n${f.title}`} onClick={() => props.onOpenAt?.(f.path)} data-cap-ranked-file={f.path}>
+                <span class="min-w-0">
+                  <span class="block truncate">
+                    <span class="text-[var(--plc-on-subtle)]">unclaimed: </span>
+                    {f.path.slice(f.path.lastIndexOf("/") + 1)}
                   </span>
-                  <span class="cap-bar" style={{ width: "44px" }} aria-hidden="true">
-                    <span style={{ width: `${Math.max(4, r.strength * 100)}%`, background: `var(${props.ranked.hue})` }} />
-                  </span>
+                  <span class="block truncate text-[11.5px] text-[var(--plc-on-subtle)]">{f.path.slice(0, f.path.lastIndexOf("/") + 1)}</span>
                 </span>
+                <RankedValue hue={props.ranked.hue} value={f.value} strength={f.strength} />
               </button>
             </li>
           )}
@@ -1784,6 +1876,8 @@ function GapsPanel(props: {
   selected: QuadrantId;
   onQuadrant: (id: QuadrantId) => void;
   byId: Map<string, CapNode>;
+  /** Unclaimed code by folder: each folder is a point. */
+  loose: Map<string, { loc: number; files: unknown[] }>;
   days: number;
   onSelect: (id: string) => void;
   onHover: (id: string, el: HTMLElement) => void;
@@ -1791,6 +1885,19 @@ function GapsPanel(props: {
 }) {
   const info = (id: QuadrantId) => TEST_GAPS.quadrants.find((q) => q.id === id)!;
   const n1 = (v: number) => (v >= 10 ? Math.round(v).toLocaleString("en-US") : v.toFixed(1));
+  const [all, setAll] = createSignal(false);
+  createEffect(on(() => props.selected, () => setAll(false), { defer: true }));
+  /** A row's name and where it sits: a capability and its area, or an unclaimed folder and its size. */
+  const named = (id: string) => {
+    const folder = folderOfUnclaimed(id);
+    if (folder === null) return { name: props.byId.get(id)?.title ?? id, sub: props.byId.get(props.byId.get(id)?.parent ?? "")?.title ?? "Area" };
+    const g = props.loose.get(folder);
+    return { name: `${folder}/`, sub: `Unclaimed · ${fmt(g?.loc ?? 0)} LOC in ${g?.files.length ?? 0} ${filesWord(g?.files.length ?? 0)}` };
+  };
+  /** The folders the plot draws: none while history is loading or unavailable, and none for a folder with no code lines. */
+  const rings = () => Object.values(props.groups).flat().filter((p) => folderOfUnclaimed(p.id) !== null).length;
+  const bare = () => [...props.loose.values()].filter((g) => g.loc <= 0).length;
+  const looseTotal = () => [...props.loose.values()].reduce((s, g) => ({ files: s.files + g.files.length, loc: s.loc + g.loc }), { files: 0, loc: 0 });
   return (
     <div class="flex flex-col gap-3" data-cap-gaps-panel>
       <div>
@@ -1798,6 +1905,13 @@ function GapsPanel(props: {
         <p class="rail-prose">
           {TEST_GAPS.description} Churn is lines changed in the last {props.days} days per 100 LOC; test lines are linked lines per 100 LOC. Drag a dashed line to move a cut-off.
         </p>
+        <Show when={props.loose.size}>
+          <p class="rail-prose" data-cap-gaps-loose>
+            {rings() ? "Rings are unclaimed code" : "Unclaimed code, not plotted now"}: {fmt(looseTotal().loc)} LOC in {fmt(looseTotal().files)} {filesWord(looseTotal().files)}
+            {rings() ? `, one per folder (${rings()}), at 0 test lines because no capability links a test to it.` : ". No capability links a test to it."}
+            {rings() && bare() ? ` ${bare()} ${bare() === 1 ? "folder has" : "folders have"} no code lines, so ${bare() === 1 ? "it is" : "they are"} not plotted.` : ""}
+          </p>
+        </Show>
       </div>
       <div class="grid grid-cols-2 gap-1">
         <For each={QUADRANT_GRID}>
@@ -1812,13 +1926,13 @@ function GapsPanel(props: {
       <RailSection title={info(props.selected).name} count={props.groups[props.selected].length}>
         <p class="mb-2 text-[12px] leading-snug text-[var(--plc-on-muted)]">{info(props.selected).description}</p>
         <ul class="flex flex-col" data-cap-gaps-list>
-          <For each={props.groups[props.selected].slice(0, 25)}>
+          <For each={props.groups[props.selected].slice(0, all() ? undefined : 25)}>
             {(p) => (
               <li>
                 <button type="button" class="rail-row" onClick={() => props.onSelect(p.id)} onPointerEnter={(e) => props.onHover(p.id, e.currentTarget)} onPointerLeave={props.onHoverOut} data-cap-gaps-row={p.id}>
                   <span class="min-w-0">
-                    <span class="block truncate">{props.byId.get(p.id)?.title ?? p.id}</span>
-                    <span class="block truncate text-[11.5px] text-[var(--plc-on-subtle)]">{props.byId.get(props.byId.get(p.id)?.parent ?? "")?.title ?? "Area"}</span>
+                    <span class="block truncate">{named(p.id).name}</span>
+                    <span class="block truncate text-[11.5px] text-[var(--plc-on-subtle)]">{named(p.id).sub}</span>
                   </span>
                   <span class="shrink-0 text-right text-[11.5px] tabular-nums text-[var(--plc-on-subtle)]">
                     churn {n1(p.x)} · tests {n1(p.y)}
@@ -1828,6 +1942,11 @@ function GapsPanel(props: {
             )}
           </For>
         </ul>
+        <Show when={!all() && props.groups[props.selected].length > 25}>
+          <button type="button" class="cap-link mt-1 text-[12px]" onClick={() => setAll(true)}>
+            Show all {props.groups[props.selected].length}
+          </button>
+        </Show>
       </RailSection>
     </div>
   );
@@ -1966,8 +2085,17 @@ function Overview(props: {
     const t = props.map?.measures?.[measure()];
     return measure() === "loc" || !t ? null : t.eligible ? Math.round((1000 * t.claimed) / t.eligible) / 10 : null;
   };
-  const weak = () => (props.map ? weakest(props.map).slice(0, 7) : []);
   const loc = () => props.map?.loc;
+  /** The weakest capabilities, with unclaimed code ranked among the ones with no test by its size (null stands for it). */
+  const weak = (): (CapNode | null)[] => {
+    if (!props.map) return [];
+    const rows: (CapNode | null)[] = weakest(props.map).slice(0, 7);
+    const l = loc();
+    if (!l?.unclaimed_files) return rows;
+    const at = rows.findIndex((n) => testLevel(n!) !== "none" || n!.loc.direct <= l.unclaimed);
+    rows.splice(at < 0 ? rows.length : at, 0, null);
+    return rows;
+  };
   return (
     <Show when={props.map?.status === "checked"}>
       <div class="flex flex-col gap-4" data-cap-overview>
@@ -1992,7 +2120,21 @@ function Overview(props: {
           <RailSection title="Weakest tests">
             <ul class="flex flex-col" data-cap-weakest>
               <For each={weak()}>
-                {(n) => (
+                {(n) => !n ? (
+                  <li>
+                    <button type="button" class="rail-row" onClick={() => props.onSelect(UNCLAIMED)} data-cap-weakest-unclaimed>
+                      <span class="min-w-0">
+                        <span class="block truncate">Unclaimed code</span>
+                        <span class="block truncate text-[11.5px] text-[var(--plc-on-subtle)]">
+                          {fmt(loc()!.unclaimed)} LOC in {fmt(loc()!.unclaimed_files)} {filesWord(loc()!.unclaimed_files)}
+                        </span>
+                      </span>
+                      <span class="shrink-0 text-[11.5px]" style={{ color: LEVEL_STYLE.none.mark }}>
+                        no linked tests
+                      </span>
+                    </button>
+                  </li>
+                ) : (
                   <li>
                     <button
                       type="button"
@@ -2293,7 +2435,7 @@ function Detail(props: {
       <Show when={props.change}>{(c) => <ChangeLine node={props.node} change={c().change} since={c().since} />}</Show>
       <Show when={props.lead}>{(l) => <LensLead lead={l()} />}</Show>
       <Show when={props.ranked}>
-        {(r) => <RankedSection ranked={r()} byId={props.byId} onSelect={(id) => props.onRankSelect?.(id)} onHover={() => {}} onHoverOut={() => {}} />}
+        {(r) => <RankedSection ranked={r()} byId={props.byId} onSelect={(id) => props.onRankSelect?.(id)} onHover={() => {}} onHoverOut={() => {}} onOpenAt={props.onOpenAt} />}
       </Show>
       <Show when={props.node.loc.direct > 0}>
         <Show
@@ -2443,14 +2585,14 @@ function Unclaimed(props: {
             when={group()}
             fallback={
               <>
-                {fmt(props.map?.loc?.unclaimed ?? 0)} LOC in {fmt(props.map?.loc?.unclaimed_files ?? 0)} files that no capability claims. Existing
+                {fmt(props.map?.loc?.unclaimed ?? 0)} LOC in {fmt(props.map?.loc?.unclaimed_files ?? 0)} files that no capability claims, so none links tests to them. Existing
                 unclaimed code is allowed; a new file here fails <code class="font-mono text-[12px]">srcly capabilities check</code>.
               </>
             }
           >
             {(g) => (
               <>
-                {fmt(g().loc)} LOC in {g().files.length} {g().files.length === 1 ? "file" : "files"} that no capability claims.
+                {fmt(g().loc)} LOC in {g().files.length} {g().files.length === 1 ? "file" : "files"} that no capability claims, so none links tests to them.
               </>
             )}
           </Show>
@@ -2512,6 +2654,8 @@ const CSS = `
 .cap-area-title-selected { color: var(--plc-accent); }
 .cap-area-own { flex: none; font-size: 11px; font-weight: 400; color: var(--plc-on-subtle); }
 .cap-area-unclaimed .cap-area-title { color: var(--plc-on-muted); font-weight: 500; }
+.cap-weak i.cap-loose-mark { background: repeating-linear-gradient(135deg, var(--plc-surface) 0 2px, var(--plc-on-subtle) 2px 3px); }
+.cap-area-loose-note { font-size: 11px; color: var(--plc-error); white-space: nowrap; }
 .cap-area-hit { box-shadow: inset 0 -2px 0 var(--plc-accent); }
 /* The magnifier is the zoom control: always faintly there (double-click is the shortcut), clear on hover. */
 .cap-area-mag { flex: none; display: grid; place-items: center; width: 22px; height: 22px; margin-right: 1px; border-radius: 4px; color: var(--plc-on-subtle); opacity: 0.5; cursor: zoom-in; transition: opacity 140ms ease, color 140ms ease, background-color 140ms ease; }
@@ -2572,7 +2716,7 @@ const CSS = `
 .cap-search:focus-within { border-color: var(--plc-border-focus); box-shadow: 0 0 0 3px color-mix(in oklab, var(--plc-border-focus) 18%, transparent); }
 .cap-search input { flex: 1; min-width: 0; height: 100%; border: 0; outline: 0; background: transparent; font-size: 12.5px; color: var(--plc-on-surface); }
 .cap-search kbd { font-family: inherit; font-size: 10.5px; padding: 0 5px; border: 1px solid var(--plc-border); border-radius: 4px; color: var(--plc-on-subtle); }
-.cap-weak { display: inline-flex; align-items: center; gap: 5px; height: 26px; padding: 0 8px; border-radius: 6px; font-size: 12px; color: var(--plc-on-muted); transition: background-color 120ms ease; }
+.cap-weak { display: inline-flex; flex-shrink: 0; white-space: nowrap; align-items: center; gap: 5px; height: 26px; padding: 0 8px; border-radius: 6px; font-size: 12px; color: var(--plc-on-muted); transition: background-color 120ms ease; }
 .cap-weak i { width: 7px; height: 7px; border-radius: 2px; }
 .cap-weak:disabled { opacity: 0.45; cursor: not-allowed; }
 .cap-weak[aria-pressed="true"] { background: var(--plc-surface-selected); color: var(--plc-on-surface); }

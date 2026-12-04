@@ -331,10 +331,19 @@ test("Changes with follows the selection and ranks what changed in the same comm
   for (let i = 0; i < 5; i++) {
     fs.appendFileSync(path.join(mapped, "src/editor.ts"), `export const k${i} = ${i};\n`);
     fs.appendFileSync(path.join(mapped, "src/export.ts"), `export const k${i} = ${i};\n`);
+    // legacy.ts is claimed by no capability: it changes with the editor too.
+    fs.appendFileSync(path.join(mapped, "src/legacy.ts"), `export const k${i} = ${i};\n`);
     git("commit", "-qam", `editor and export ${i}`);
   }
   fs.appendFileSync(path.join(mapped, "src/tasks.ts"), "export const lone = 1;\n");
   git("commit", "-qam", "tasks alone");
+  // Two unclaimed folders with the same lines and churn: their rings fall on one spot.
+  for (const dir of ["spare-a", "spare-b"]) {
+    fs.mkdirSync(path.join(mapped, dir));
+    fs.writeFileSync(path.join(mapped, dir, "same.ts"), "export const same = 1;\n");
+  }
+  git("add", "spare-a", "spare-b");
+  git("commit", "-qm", "two spare files");
 
   await page.goto(`/?${new URLSearchParams({ repo: mapped, view: "capabilities", color: "together" })}`);
   await expect(page.locator('[data-view="capabilities"]')).toHaveAttribute("data-cap-status", "checked", { timeout: 60_000 });
@@ -350,8 +359,55 @@ test("Changes with follows the selection and ranks what changed in the same comm
   await page.locator('[data-capability="note-editor"]').click();
   await expect(page.locator('[data-capability="note-export"]')).toHaveAttribute("data-lens-level", "often", { timeout: 30_000 });
   await expect(page.locator('[data-capability="task-tick"]')).not.toHaveAttribute("data-lens-level", /.+/);
-  await expect(page.locator('[data-cap-lens-option="together"] [data-cap-lens-count]')).toHaveText("1 partner");
+  await expect(page.locator('[data-cap-lens-option="together"] [data-cap-lens-count]')).toHaveText("1 partner · 1 unclaimed");
   await expect(page.locator('[data-cap-detail="note-editor"] [data-cap-ranked]')).toContainText("Export a note");
+  await expect(page.locator('[data-cap-ranked-file="src/legacy.ts"]')).toContainText("unclaimed: legacy.ts");
+
+  // Tests: unclaimed code is counted beside the weak levels and ranked as having no linked tests.
+  await page.locator('[data-cap-lens-option="weak"]').click();
+  await expect(page.locator('[data-cap-level="unclaimed"]')).toContainText("unclaimed ·");
+  await page.keyboard.press("Escape");
+  await expect(page.locator("[data-cap-weakest-unclaimed]")).toContainText("no linked tests");
+  await page.locator('[data-cap-level="unclaimed"]').click();
+  await expect(page.locator('[data-cap-folder="src"]')).toHaveClass(/cap-lit/);
+  await expect(page.locator('[data-capability="note-editor"]')).toHaveClass(/cap-dim/);
+  // Search under the unclaimed filter counts the folder it lights, and Enter selects it.
+  await page.locator('[data-cap-search] input').fill("legacy");
+  await expect(page.locator("[data-cap-matches]")).toHaveText("1");
+  await page.locator('[data-cap-search] input').press("Enter");
+  await expect(page.locator('[data-cap-detail="unclaimed:src"]')).toBeVisible();
+  await page.locator('[data-cap-search] input').fill("");
+  await page.locator('[data-cap-search] input').blur();
+  // The folder, then the Unclaimed group above it.
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("Escape");
+  await expect(page.locator('[data-cap-detail^="unclaimed"]')).toHaveCount(0);
+
+  // Test gaps: each unclaimed folder is a point at 0 test lines.
+  await page.locator("[data-cap-gaps-toggle]").click();
+  await expect(page.locator('[data-cap-gaps] [data-point="__unclaimed:src"]')).toHaveCount(1);
+  await expect(page.locator("[data-cap-gaps-loose]")).toContainText("3 files, one per folder (3)");
+  // Points on one spot: a click lists them, so each folder can be picked.
+  const ring = page.locator('[data-cap-gaps] [data-point="__unclaimed:spare-b"]');
+  const list = page.locator("[data-point-stack-list]");
+  for (const folder of ["spare-a", "spare-b"]) {
+    await ring.click({ force: true });
+    await list.locator(`[data-point-pick="__unclaimed:${folder}"]`).click();
+    await expect(list).toHaveCount(0);
+    await expect(page.locator("[data-point-selected]")).toHaveAttribute("data-point-selected", `__unclaimed:${folder}`);
+    await page.waitForTimeout(600); // past the double-click window
+  }
+  // Enter on a row picks that row, not the point selected before.
+  await ring.click({ force: true });
+  await list.locator('[data-point-pick="__unclaimed:spare-a"]').press("Enter");
+  await expect(page.locator("[data-point-selected]")).toHaveAttribute("data-point-selected", "__unclaimed:spare-a");
+  await ring.click({ force: true });
+  await list.locator('[data-point-pick="__unclaimed:spare-b"]').click();
+  await page.waitForTimeout(600);
+  // A double-click on the spot opens the selected folder, not another one on it.
+  await ring.dblclick({ force: true });
+  await expect(page.locator("[data-cap-gaps]")).toHaveCount(0);
+  await expect(page.locator('[data-cap-detail="unclaimed:spare-b"]')).toBeVisible();
 });
 
 test("an agent's summary shows as generated, and as may be stale once the file changes", async ({ page }) => {
@@ -551,7 +607,9 @@ test("lens round 2: untested and inherited tests, Map quality, Layer, Ownership,
   await expect(page).toHaveURL(/plot=gaps/);
   await expect(page.locator('[data-cap-gaps] [data-point="app-ui"]')).toHaveCount(1);
   await expect(page.locator('[data-cap-gaps] [data-point="seed-script"]')).toHaveCount(0);
-  await expect(page.locator('[data-cap-quadrant="high_x"]')).toContainText("2");
+  // The one unclaimed folder (.github, its CODEOWNERS file) is a third point beside them.
+  await expect(page.locator('[data-cap-gaps] [data-point="__unclaimed:.github"]')).toHaveCount(1);
+  await expect(page.locator('[data-cap-quadrant="high_x"]')).toContainText("3");
   await page.locator('[data-cap-gaps-row="app-api"]').click();
   await expect(page.locator('[data-cap-detail="app-api"]')).toBeVisible();
   await page.keyboard.press("Escape");

@@ -558,7 +558,7 @@ export function edgeIndex(edges: CapEdge[]): { uses: Map<string, CapEdge[]>; use
 // --- Changes with…: how often other capabilities change in the same commit as the selection.
 
 export type Together =
-  | { status: "ok"; commits: { sha: string; subject: string; caps: string[] }[]; dropped: number; scanned: number }
+  | { status: "ok"; commits: { sha: string; subject: string; caps: string[]; unclaimed: string[] }[]; dropped: number; scanned: number }
   | { status: "unavailable"; reason: string };
 
 export async function fetchTogether(root: string): Promise<Together> {
@@ -580,24 +580,35 @@ export const TOGETHER_LEVELS: LevelDef[] = [
   { id: "sometimes", label: "Sometimes", short: "sometimes", hint: `In 10% to 25% of the selection's commits (and ${MIN_SHARED}+)`, mark: `color-mix(in oklab, var(${TOGETHER_HUE}) 55%, var(--plc-surface))` },
 ];
 
+/** An unclaimed file that changes with the selection: `shared` of its commits, `share` of them, the newest such subject. */
+export type LooseFile = { path: string; shared: number; share: number; last: string };
+
 /**
  * Partners of `sel`: each capability that changed in at least MIN_SHARED of the selection's commits
  * and in 10% or more of them. `value` is the share of the selection's commits; `shared` the count;
  * `last` the newest such commit's subject. `history` is how many commits touched the selection.
+ * `loose`: unclaimed files that pass the same two thresholds, most shared first.
  */
-export function changesWith(t: Extract<Together, { status: "ok" }>, sel: string): Scored & { history: number; detail: Map<string, { shared: number; last: string }> } {
+export function changesWith(t: Extract<Together, { status: "ok" }>, sel: string): Scored & { history: number; detail: Map<string, { shared: number; last: string }>; loose: LooseFile[] } {
   const mine = t.commits.filter((c) => c.caps.includes(sel));
-  const detail = new Map<string, { shared: number; last: string }>();
-  for (const c of mine) for (const id of c.caps) if (id !== sel) detail.set(id, { shared: (detail.get(id)?.shared ?? 0) + 1, last: detail.get(id)?.last ?? c.subject });
+  const tally = (of: (c: (typeof mine)[number]) => string[]) => {
+    const out = new Map<string, { shared: number; last: string }>();
+    for (const c of mine) for (const k of of(c)) out.set(k, { shared: (out.get(k)?.shared ?? 0) + 1, last: out.get(k)?.last ?? c.subject });
+    return out;
+  };
+  const passes = (shared: number) => mine.length >= MIN_HISTORY && shared >= MIN_SHARED && shared / mine.length >= 0.1;
+  const detail = tally((c) => c.caps.filter((id) => id !== sel));
   const scores = new Map<string, Score>();
-  if (mine.length >= MIN_HISTORY) {
-    for (const [id, d] of detail) {
-      const share = d.shared / mine.length;
-      if (d.shared < MIN_SHARED || share < 0.1) continue;
-      scores.set(id, { level: share >= 0.25 ? "often" : "sometimes", strength: Math.min(1, share / 0.5), flag: `${Math.round(share * 100)}%`, value: share });
-    }
+  for (const [id, d] of detail) {
+    if (!passes(d.shared)) continue;
+    const share = d.shared / mine.length;
+    scores.set(id, { level: share >= 0.25 ? "often" : "sometimes", strength: Math.min(1, share / 0.5), flag: `${Math.round(share * 100)}%`, value: share });
   }
-  return { scores, na: {}, history: mine.length, detail };
+  const loose = [...tally((c) => c.unclaimed)]
+    .filter(([, d]) => passes(d.shared))
+    .map(([path, d]) => ({ path, ...d, share: d.shared / mine.length }))
+    .sort((a, b) => b.shared - a.shared || a.path.localeCompare(b.path));
+  return { scores, na: {}, history: mine.length, detail, loose };
 }
 
 // --- Risk: the worst function and the findings rate, rolled up from the scan to capabilities.
@@ -754,7 +765,7 @@ export const TEST_GAPS: QuadrantPreset = {
   x: { id: "churn_per_100_loc", label: "Churn", description: "Lines added and deleted over the window per 100 LOC of the capability's own code.", cutoff: 50, ...per100 },
   y: { id: "test_lines_per_100_loc", label: "Test lines", description: "Linked test lines per 100 LOC of its own code: what is linked, not coverage.", cutoff: 5, ...per100 },
   cohorts: [],
-  cohort_note: "Each point is one capability with code of its own",
+  cohort_note: "Each point is one capability with code of its own, or one folder of unclaimed code",
   quadrants: [
     { id: "high_both", name: "Busy, guarded", description: "Changes often and links tests: keep them current." },
     { id: "high_x", name: "Add tests here", description: "Changes often with thin tests: write tests first." },
@@ -765,13 +776,18 @@ export const TEST_GAPS: QuadrantPreset = {
 
 /**
  * One point per built capability with code of its own: x its churn, y its own test lines per 100 LOC.
- * Untested on purpose stays off the plot (its author said why).
+ * Untested on purpose stays off the plot (its author said why). Unclaimed code is one point per
+ * folder, as the treemap splits it, at 0 test lines: no capability links a test to it.
  */
 export function testGapPoints(map: CapMap, files: Record<string, [number, number]>): { id: string; x: number; y: number }[] {
   const churn = churnPer100(map, files);
-  return map.nodes
+  const claimed = map.nodes
     .filter((n) => n.state === "built" && churn.has(n.id) && n.tests.lines_per_100_loc !== null)
     .map((n) => ({ id: n.id, x: churn.get(n.id)!, y: n.tests.lines_per_100_loc! }));
+  const loose = unclaimedGroups(map)
+    .filter((g) => g.loc > 0)
+    .map((g) => ({ id: `${UNCLAIMED}:${g.folder}`, x: (g.files.reduce((s, f) => s + (files[f.path] ? files[f.path][0] + files[f.path][1] : 0), 0) / g.loc) * 100, y: 0 }));
+  return [...claimed, ...loose];
 }
 
 // --- Ownership: who changed each capability's code over the window.
