@@ -1,0 +1,9 @@
+/* Flows grid controls: the column heads (pick a file), the flow names and strips (pick a flow).
+   Rows take their resting tint from --tint, so hover and pressed can still win over it. */
+.flows-row, .flows-strip { background: var(--tint, transparent); transition: background-color 120ms ease; }
+.flows-col { border-radius: 2px; transition: background-color 120ms ease; }
+@media (hover: hover) { .flows-col:hover { background: var(--plc-surface-hover); } }
+.flows-col:active, .flows-row:active, .flows-strip:active { background: var(--plc-surface-pressed); }
+.flows-col:focus-visible, .flows-row:focus-visible, .flows-strip:focus-visible { outline: 2px solid var(--plc-border-focus); outline-offset: -2px; }
+.flows-col, .flows-row, .flows-strip { cursor: pointer; }
+@media (prefers-reduced-motion: reduce) { .flows-row, .flows-strip, .flows-col { transition: none; } }

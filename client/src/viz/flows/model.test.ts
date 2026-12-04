@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { FlowItem, FlowMap } from "../../symbols/contract";
-import { facts, layout } from "./model";
+import { facts, fileFacts, layout } from "./model";
 
 const flow = (id: string, files: string[]): FlowItem => ({ id, name: id, file: files[0], line: 1, functions: files.length, files: files.map((f, i) => [f, i]) });
 const map = (flows: FlowItem[], sharedAt = 3): FlowMap =>
@@ -24,5 +24,18 @@ describe("Flows layout", () => {
     const fx = facts(m, layout(m, 1), m.flows[0]);
     expect(fx.shared).toEqual(["s.ts"]);
     expect(fx.only).toEqual(["x.ts"]);
+  });
+
+  it("searches and hides shared columns without changing the group's counts", () => {
+    const m = map([flow("run", ["x.ts", "s.ts", "t.ts"]), flow("b", ["s.ts", "t.ts", "y.ts"]), flow("c", ["s.ts", "z.ts"])]);
+    const l = layout(m, 28, { query: "RU" });
+    expect(l.matched.map((f) => f.id)).toEqual(["run"]);
+    expect(l.readers.get("s.ts")).toBe(3);
+    const h = layout(m, 28, { hideShared: true });
+    expect(h.cols).toEqual(["t.ts"]);
+    expect(h.sharedHidden).toBe(1);
+    const ff = fileFacts(m, h, "t.ts");
+    expect(ff.flows.map((r) => [r.flow.id, r.hops])).toEqual([["b", 1], ["run", 2]]);
+    expect(ff.shared).toBe(false);
   });
 });

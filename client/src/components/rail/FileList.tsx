@@ -85,6 +85,8 @@ export default function FileList(props: {
   onOpen: (path: string, line?: number) => void;
   /** Rows select: a click picks the file (`current`), a double-click or ⌘/Ctrl-click opens it, and so does the picked row's "open". */
   onSelect?: (path: string) => void;
+  /** The pointer is over a file's row (`null` when it leaves): views link it to their own marks. */
+  onHover?: (path: string | null) => void;
 }) {
   const base = createMemo(() => props.base ?? commonDir(props.files.map((f) => f.path)));
   const groups = createMemo(() => groupFiles(props.files, base()));
@@ -125,7 +127,7 @@ export default function FileList(props: {
                         createEffect(() => props.current === f.path && el.scrollIntoView({ block: "nearest", behavior: "smooth" }));
                       }}
                     >
-                      <div class="rail-file-row">
+                      <div class="rail-file-row" onPointerEnter={() => props.onHover?.(f.path)} onPointerLeave={() => props.onHover?.(null)}>
                         <button
                           type="button"
                           class="rail-file-path"

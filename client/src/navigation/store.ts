@@ -97,9 +97,11 @@ function patched(patch: Partial<Location>): Location {
   if ("repo" in patch && patch.repo !== location().repo) {
     if (!("fgroup" in patch)) delete next.fgroup;
     if (!("fsel" in patch)) delete next.fsel;
+    if (!("ffile" in patch)) delete next.ffile;
   }
   if (next.fgroup === undefined) delete next.fgroup;
   if (next.fsel === undefined) delete next.fsel;
+  if (next.ffile === undefined) delete next.ffile;
   return next;
 }
 
