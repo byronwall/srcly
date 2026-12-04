@@ -180,10 +180,10 @@ def groups(graph: CallGraph, config: Tuple[Tuple[str, object], ...], rel: Callab
             # Matched symbols as call units: a nested match stands for the function holding it.
             hosts = {u for i in S if match(i, globs) if (u := graph.unit_of(i))}
             # A host that calls another host (one registrar calling the next) is no entry.
-            entries = list(dict.fromkeys(c for h in sorted(hosts) for c in graph.calls.get(h, ()) if c not in hosts))
+            entries = list(dict.fromkeys(c for h in sorted(hosts) for c in graph.calls.get(h, ()) if c not in hosts and S[c].kind in UNITS))
         else:
             globs = _globs(spec)
-            entries = sorted({i for i in S if match(i, globs) and graph.unit_of(i) == i})
+            entries = sorted({i for i in S if S[i].kind in UNITS and match(i, globs) and graph.unit_of(i) == i})
         out.append(FlowGroup(name=str(name), source="config", entries=entries))
     out.append(FlowGroup(name=ROOTS, source="roots", entries=graph.roots()))
     return out

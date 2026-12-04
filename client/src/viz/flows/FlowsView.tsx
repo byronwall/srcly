@@ -30,9 +30,12 @@ export default function FlowsView(props: { rootPath: string; onOpenAt: (at: stri
       } catch (error) {
         // A saved link can name a group this repo doesn't have: open the default one instead.
         // Only the request for the current place may correct the URL.
-        if (!(error instanceof SymbolApiError && error.status === 404 && req.group)) throw error;
-        if (location().fgroup === req.group && props.rootPath === req.path) replace({ fgroup: undefined, fsel: undefined });
-        return fetchFlows({ path: req.path });
+        // Clearing the group starts the one default request; a superseded 404 changes nothing.
+        if (error instanceof SymbolApiError && error.status === 404 && req.group && location().fgroup === req.group && props.rootPath === req.path) {
+          replace({ fgroup: undefined, fsel: undefined });
+          return undefined;
+        }
+        throw error;
       }
     },
   );
@@ -50,7 +53,8 @@ export default function FlowsView(props: { rootPath: string; onOpenAt: (at: stri
   createEffect(() => {
     const m = data();
     const id = selected();
-    if (!m || !id) return;
+    // Check a saved row only against the answer for the group now in the URL (Back can restore one mid-load).
+    if (!m || !id || map.loading || (group() !== null && m.group !== group())) return;
     const at = m.flows.findIndex((f) => f.id === id);
     if (at < 0) setSelected(null);
     else if (at >= shown()) setShown(Math.ceil((at + 1) / PAGE) * PAGE);
