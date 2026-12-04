@@ -810,6 +810,21 @@ def test_edges_come_from_imports_and_a_label_needs_one(repo):
     # Board.tsx imports group.ts, which board and calendar both claim: one edge to the other claimant, none to itself.
     assert edges["status"] == "ok" and edges["na"] == {}
     assert [(e["from"], e["to"], e["imports"]) for e in edges["edges"]] == [("board", "calendar", 1)]
+    # File level, for a selected file: who imports it, and an empty list (read, none) for a file nobody imports.
+    assert edges["importers"]["src/group.ts"] == ["src/Board.tsx", "src/group.test.ts"] and edges["importers"]["src/Board.tsx"] == []
+    # An import through a barrel reaches the barrel too, though the capability edge goes to the defining file.
+    _write(repo, {"src/index.ts": 'export { groupRows } from "./group";\n', "src/Board.tsx": 'import { groupRows } from "./index";\nexport function Board() {\n  return groupRows([]);\n}\n'})
+    _write(repo, {"docs/capabilities/collections.yaml": area.replace("    - path: src/group.ts\n      only: [groupRows, Board.rank]", "    - src/index.ts\n    - path: src/group.ts\n      only: [groupRows, Board.rank]")})
+    barrel = capability_edges(repo, check(repo, None)["nodes"])
+    assert barrel["importers"]["src/index.ts"] == ["src/Board.tsx"] and "src/Board.tsx" in barrel["importers"]["src/group.ts"]
+    # A test file listed as implementation is still a test: its imports add no use.
+    _write(repo, {"docs/capabilities/collections.yaml": area.replace("      only: [groupRows, Board.rank]", "      only: [groupRows, Board.rank]\n    - src/group.test.ts", 1)})
+    tested = capability_edges(repo, check(repo, None)["nodes"])
+    assert [(e["from"], e["to"], e["imports"]) for e in tested["edges"]] == [("board", "calendar", 1)]
+    # So does a Python package: for a name it re-exports, and for one of its submodules.
+    _write(repo, {"pkg/__init__.py": "from pkg.impl import answer\n", "pkg/impl.py": "answer = 1\n", "uses_name.py": "from pkg import answer\n", "uses_sub.py": "from pkg import impl\n", "pkg/deep/__init__.py": "", "pkg/deep/nested.py": "value = 1\n", "uses_deep.py": "from pkg import deep\nvalue = deep.nested.value\n"})
+    _write(repo, {"docs/capabilities/collections.yaml": area.replace("    - path: src/group.ts\n      only: [groupRows, Board.rank]", "    - pkg/__init__.py\n    - path: src/group.ts\n      only: [groupRows, Board.rank]")})
+    assert capability_edges(repo, check(repo, None)["nodes"])["importers"]["pkg/__init__.py"] == ["uses_deep.py", "uses_name.py", "uses_sub.py"]
     unbacked = [d for d in result["diagnostics"] if d["rule"] == "unbacked-use"]
     assert [(d["node"], d["severity"]) for d in unbacked] == [("calendar", "warning")]
     assert next(n for n in result["nodes"] if n["id"] == "board")["uses"] == {"calendar": "Board rows share the date helpers."}

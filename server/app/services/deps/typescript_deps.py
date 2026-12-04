@@ -449,6 +449,7 @@ class TsProgram:
                         display=n.imported,
                         type_only=imp.type_only or n.type_only,
                         via_barrel=d_file != target,
+                        through=target if d_file != target else None,
                     )
             elif imp.kind == "namespace" and imp.names:
                 bindings[imp.names[0].local] = ImportBinding(
@@ -499,6 +500,7 @@ def build_ts_edges(root: Path, files: List[Path]) -> Tuple[List[DepEdge], Dict[P
                                 symbols=[n.imported for n in names],
                                 type_only=imp.type_only or all(n.type_only for n in names),
                                 via_barrel=d_file != target,
+                                through=[target] if d_file != target else [],
                             )
                         )
             else:

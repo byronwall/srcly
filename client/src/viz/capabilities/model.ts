@@ -434,17 +434,42 @@ export const BLAST_LEVELS: LevelDef[] = [
   { id: "wide", label: "Wide", short: "wide", hint: `Imported by ${WIDE} to ${WIDEST - 1} other capabilities`, mark: `color-mix(in oklab, var(${BLAST_HUE}) 55%, var(--plc-surface))` },
 ];
 
-/** Distinct importing capabilities per capability. Every capability the graph reads gets a count (0 included); `na` ones none. */
-export function blastRadius(map: CapMap, edges: CapEdge[], na: Record<string, string>): Scored {
+/**
+ * Distinct importing capabilities per capability: `counts` for every one (0 included, the one count the
+ * rail and the panel both read), `scores` for the wide ones. `na` ones get no score.
+ */
+export function blastRadius(map: CapMap, edges: CapEdge[], na: Record<string, string>): Scored & { counts: Map<string, number> } {
   const importers = new Map<string, Set<string>>();
   for (const e of edges) importers.set(e.to, (importers.get(e.to) ?? new Set()).add(e.from));
   const scores = new Map<string, Score>();
+  const counts = new Map<string, number>();
   for (const n of map.nodes) {
     const count = importers.get(n.id)?.size ?? 0;
+    counts.set(n.id, count);
     if (count < WIDE || na[n.id]) continue;
     scores.set(n.id, { level: count >= WIDEST ? "widest" : "wide", strength: Math.min(1, count / 40), flag: `${count} use it`, value: count });
   }
-  return { scores, na };
+  return { scores, counts, na };
+}
+
+/** One file's reach: the capabilities that claim an importer of it (each with those files), and the unclaimed code that imports it. */
+export type FileReach = { caps: { id: string; files: string[] }[]; loose: string[] };
+
+/**
+ * Who imports `file`, by capability, for the Blast lens on a selected file. A capability that imports
+ * it through another of its own files counts too. Importers that are neither claimed code nor
+ * unclaimed code (tests) are left out. Null when the import graph does not read the file.
+ */
+export function fileReach(map: CapMap, importers: Record<string, string[]>, file: string): FileReach | null {
+  const from = importers[file];
+  if (!from) return null;
+  const set = new Set(from);
+  const caps = map.nodes
+    .map((n) => ({ id: n.id, files: [...new Set(n.refs.filter((r) => r.role !== "tests" && r.class !== "test" && r.exists && set.has(r.path)).map((r) => r.path))] }))
+    .filter((c) => c.files.length)
+    .sort((a, b) => b.files.length - a.files.length);
+  const unclaimed = new Set((map.unclaimed ?? []).map((u) => u.path));
+  return { caps, loose: from.filter((p) => unclaimed.has(p)) };
 }
 
 export type ChangedFiles =
@@ -530,7 +555,7 @@ export function unclaimedChanges(map: CapMap, files: Record<string, [number, num
 /** `from` imports `to`: `imports` distinct file → file imports, `files` the first few as evidence. */
 export type CapEdge = { from: string; to: string; imports: number; files: [string, string][] };
 export type CapEdges =
-  | { status: "ok"; edges: CapEdge[]; na: Record<string, string> }
+  | { status: "ok"; edges: CapEdge[]; /** Each claimed code file the graph reads → the files that import it. */ importers: Record<string, string[]>; na: Record<string, string> }
   | { status: "unavailable"; reason: string };
 
 /** Capability edges from the import graph. The first read builds the graph (seconds on a big repo); the server caches it. */

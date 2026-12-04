@@ -309,11 +309,12 @@ def build_py_edges(root: Path, files: List[Path]) -> Tuple[List[DepEdge], Dict[s
                     bindings[local] = ImportBinding(
                         target_file=t, target_symbol=t_sym or None, display=name,
                         type_only=imp.type_only, via_barrel=barrel_flag, namespace=is_ns,
+                        through=base if t != base else None,
                     )
                     if is_ns:
                         ns_module[local] = ns_module_name
                 else:
-                    edges.append(DepEdge(source=f, target=t, symbols=[name], type_only=imp.type_only, via_barrel=barrel_flag))
+                    edges.append(DepEdge(source=f, target=t, symbols=[name], type_only=imp.type_only, via_barrel=barrel_flag, through=[base] if t != base else []))
 
         if bindings:
             raw = collect_py_usages(info, set(bindings))
@@ -336,7 +337,7 @@ def build_py_edges(root: Path, files: List[Path]) -> Tuple[List[DepEdge], Dict[s
                             break
                     key = local if k == 0 else f"{local}.{'.'.join(parts[:k])}"
                     if key not in bindings:
-                        bindings[key] = ImportBinding(target_file=file_k, target_symbol=None, display=key, type_only=b.type_only, namespace=True)
+                        bindings[key] = ImportBinding(target_file=file_k, target_symbol=None, display=key, type_only=b.type_only, namespace=True, through=b.through)
                     usages.setdefault(user, set()).add((key, parts[k] if k < len(parts) else None))
             # A module binding reached only through deeper chains (`a.b.f`) is
             # represented by the deeper key; drop the bare one so it does not

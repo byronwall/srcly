@@ -141,6 +141,7 @@ def _assemble(root: Path, files: List[Path], edges: List[DepEdge], symbols: Opti
                 nodes[t] = DepGraphNode(id=t, kind="external", name=e.target, parent=EXTERNAL_ROOT_ID)
         if s == t:
             continue
+        through = [x for x in (rel(p) for p in e.through) if x is not None and x in nodes]
         key = (s, t)
         cur = merged.get(key)
         if cur is None:
@@ -150,8 +151,10 @@ def _assemble(root: Path, files: List[Path], edges: List[DepEdge], symbols: Opti
                 symbols=unique(e.symbols) or None,
                 type_only=e.type_only or None,
                 via_barrel=e.via_barrel or None,
+                through=unique(through) or None,
             )
         else:
+            cur.through = unique([*(cur.through or []), *through]) or None
             cur.symbols = unique([*(cur.symbols or []), *e.symbols]) or None
             # An edge is type-only only if every import behind it is.
             cur.type_only = (cur.type_only and e.type_only) or None
