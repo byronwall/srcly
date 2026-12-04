@@ -834,9 +834,13 @@ def test_co_changes_lists_capabilities_per_commit(repo):
     (repo / "src/Board.tsx").write_text("export function Board() {\n  return 2;\n}\n")
     _git(repo, "commit", "-qam", "board only")
     (repo / "src/group.ts").write_text(GROUP_TS + "export const z = 1;\n")
+    (repo / "src/loose.ts").write_text("export const loose = 1;\n")
+    _git(repo, "add", "src/loose.ts")
     _git(repo, "commit", "-qam", "shared helpers")
-    out = co_changes(repo, result["nodes"])
+    # An unclaimed file in the same commit is listed with it, so it can show as a partner.
+    out = co_changes(repo, result["nodes"], ["src/loose.ts"])
     assert out["status"] == "ok" and out["scanned"] == 3
+    assert [c["unclaimed"] for c in out["commits"][:2]] == [["src/loose.ts"], []]
     # Newest first; group.ts is claimed by board and calendar, so both changed together.
     assert [(c["subject"], c["caps"]) for c in out["commits"][:2]] == [("shared helpers", ["board", "calendar"]), ("board only", ["board"])]
 

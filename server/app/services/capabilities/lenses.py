@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import subprocess
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Set, Tuple
+from typing import Any, Dict, Iterable, List, Optional, Set, Tuple
 
 from app.services.compare.git_refs import GitError, default_branch, run_git
 
@@ -193,10 +193,12 @@ class _TodayNames:
 MASS_COMMIT = 20
 
 
-def co_changes(root: Path, nodes: List[Dict[str, Any]], limit: int = 2000) -> Dict[str, Any]:
+def co_changes(root: Path, nodes: List[Dict[str, Any]], unclaimed: Iterable[str] = (), limit: int = 2000) -> Dict[str, Any]:
     """The last ``limit`` first-parent commits as the capabilities each one touched, for "Changes with…".
 
-    ``{status: ok, commits: [{sha, subject, caps}], dropped, scanned}``. A merged PR counts as one
+    ``{status: ok, commits: [{sha, subject, caps, unclaimed}], dropped, scanned}``. ``unclaimed``: the
+    commit's files among ``unclaimed`` (the map's unclaimed code), so code no capability claims can
+    show as a partner too. A merged PR counts as one
     commit (its diff against the first parent), so a branch's many small commits do not inflate a pair.
     Only code claims count (``entry`` and ``implementation``), the same files the map sizes.
     """
@@ -212,7 +214,8 @@ def co_changes(root: Path, nodes: List[Dict[str, Any]], limit: int = 2000) -> Di
         return {"status": "unavailable", "lens": "together", "reason": str(exc).strip() or "Git could not read the history"}
     commits: List[Dict[str, Any]] = []
     dropped = scanned = 0
-    names = _TodayNames(root, set(claims))
+    loose = set(unclaimed)
+    names = _TodayNames(root, set(claims) | loose)
     for chunk in out.split("\0")[1:]:
         head, _, body = chunk.partition("\n")
         sha, _, subject = head.partition("\t")
@@ -229,7 +232,7 @@ def co_changes(root: Path, nodes: List[Dict[str, Any]], limit: int = 2000) -> Di
         if len(caps) > MASS_COMMIT:
             dropped += 1
         elif caps:
-            commits.append({"sha": sha, "subject": subject, "caps": caps})
+            commits.append({"sha": sha, "subject": subject, "caps": caps, "unclaimed": sorted({p for p in paths if p in loose})})
     return {"status": "ok", "lens": "together", "commits": commits, "dropped": dropped, "scanned": scanned}
 
 

@@ -137,7 +137,7 @@ def get_together(path: str) -> Dict[str, Any]:
     result = get_capabilities(path)
     if result.get("status") != "checked":
         return {"status": "unavailable", "lens": "together", "reason": result.get("reason") or "the repo has no capabilities map"}
-    return lenses.co_changes(Path(path).resolve(), result["nodes"])
+    return lenses.co_changes(Path(path).resolve(), result["nodes"], [u["path"] for u in result.get("unclaimed") or []])
 
 
 @router.get("/declarations")
