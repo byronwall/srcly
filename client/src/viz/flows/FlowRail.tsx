@@ -12,6 +12,7 @@ import { base, dirOf, facts, fileFacts, type Layout } from "./model";
 const nf = new Intl.NumberFormat("en-US");
 const hopText = (h: number) => (h === 0 ? "entry" : `${h} hop${h === 1 ? "" : "s"}`);
 const LIST = 8;
+const plural = (n: number, word: string) => `${nf.format(n)} ${word}${n === 1 ? "" : "s"}`;
 
 type Common = {
   map: FlowMap;
@@ -31,7 +32,12 @@ function readersText(n: number, sharedAt: number) {
 export function FlowRail(props: Common & { flow: FlowItem; onFile: (file: string) => void }) {
   const fx = createMemo(() => facts(props.map, props.l, props.flow));
   const items = createMemo(() =>
-    props.flow.files.map(([path, hops]) => ({ path, start: hops === 0, note: `${hopText(hops)} · ${readersText(props.l.readers.get(path) ?? 0, props.map.sharedAt)}` })),
+    props.flow.files.map(([path, hops]) => ({
+      path,
+      start: hops === 0,
+      // FileList marks the entry file "start"; the note keeps to hops and readers.
+      note: hops === 0 ? readersText(props.l.readers.get(path) ?? 0, props.map.sharedAt) : `${hopText(hops)} · ${readersText(props.l.readers.get(path) ?? 0, props.map.sharedAt)}`,
+    })),
   );
   return (
     <RailPanel over={props.over} close={props.close} data-flows-rail="" data-flows-rail-kind="flow">
@@ -54,8 +60,8 @@ export function FlowRail(props: Common & { flow: FlowItem; onFile: (file: string
         <Signals
           rows={[
             { label: "Files", value: <span class="tabular-nums" data-flows-rail-files="">{fx().files.length} · {nf.format(props.flow.functions)} functions</span> },
-            { label: "Shared", value: <span class="tabular-nums">{fx().shared.length} read by {props.map.sharedAt}+ flows</span> },
-            { label: "Only this", value: <span class="tabular-nums">{fx().only.length} no other flow reads</span> },
+            { label: "Shared", value: <span class="tabular-nums">{plural(fx().shared.length, "file")} shared by {props.map.sharedAt}+ flows</span> },
+            { label: "Only this", value: <span class="tabular-nums">{plural(fx().only.length, "file")} only this flow reads</span> },
             { label: "Deepest", value: <span class="tabular-nums">{fx().deepest} hops below the entry</span> },
             ...(props.flow.cut ? [{ label: "Not followed", value: <span class="tabular-nums">{nf.format(props.flow.cut)} calls past {props.map.depth} hops</span> }] : []),
           ]}
