@@ -58,8 +58,8 @@ class FlowGroup:
 
 
 def shared_at(flows: int) -> int:
-    """A file read by this many flows or more is shared code: 5% of the flows, at least 3."""
-    return max(3, math.ceil(flows / 20))
+    """A file read by this many flows or more is shared code: 1 flow in 10, at least 3."""
+    return max(3, math.ceil(flows / 10))
 
 
 class CallGraph:
@@ -158,8 +158,9 @@ def groups(graph: CallGraph, config: Tuple[Tuple[str, object], ...], rel: Callab
     for name, spec in config:
         if isinstance(spec, dict):
             globs = _globs(spec.get("called_by"))
-            hosts = [i for i in S if match(i, globs)]
-            entries = list(dict.fromkeys(c for h in sorted(hosts) for c in graph.calls.get(graph.unit_of(h) or "", ())))
+            hosts = {i for i in S if match(i, globs)}
+            # A host that calls another host (one registrar calling the next) is no entry.
+            entries = list(dict.fromkeys(c for h in sorted(hosts) for c in graph.calls.get(graph.unit_of(h) or "", ()) if c not in hosts))
         else:
             globs = _globs(spec)
             entries = sorted({i for i in S if match(i, globs) and graph.unit_of(i) == i})

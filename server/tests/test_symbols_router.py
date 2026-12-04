@@ -92,7 +92,10 @@ def test_flows_follow_calls_from_roots_and_configured_groups(client, tmp_path: P
         "export function opB() { local(); }\nfunction local() {}\n",
         encoding="utf-8",
     )
-    (tmp_path / "tools.ts").write_text('import { opA, opB } from "./ops";\nexport function registerTools() { opA(); opB(); }\n', encoding="utf-8")
+    (tmp_path / "tools.ts").write_text(
+        'import { opA, opB } from "./ops";\nexport function registerTools() { opA(); opB(); registerMore(); }\nexport function registerMore() { opA(); }\n',
+        encoding="utf-8",
+    )
     (tmp_path / "lonely.ts").write_text('import { h } from "./lib/h";\nimport { k } from "./lib/k";\nexport function lonely() { h(); k(); }\n', encoding="utf-8")
     (tmp_path / "lonely.test.ts").write_text('import { lonely } from "./lonely";\nlonely();\n', encoding="utf-8")
     (tmp_path / "srcly.toml").write_text('[flows]\n"Tools" = { called_by = ["tools.ts#register*"] }\n"Broken" = 3\n', encoding="utf-8")

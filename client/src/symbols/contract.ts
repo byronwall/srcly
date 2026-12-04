@@ -167,3 +167,38 @@ export function atOf(id: string): string {
   if (!qualified) return fileOf(id);
   return `${fileOf(id)}#${qualified.split(".")[0]}`;
 }
+
+/** One way to pick entry functions: call-graph roots, or a group named in srcly.toml `[flows]`. */
+export interface FlowGroupInfo {
+  name: string;
+  source: "roots" | "config";
+  flows: number;
+  /** Entries whose whole call tree stays in their own file. */
+  dropped?: number;
+}
+
+/** An entry function and the files its static call tree reaches: (file, fewest hops), first visit first. */
+export interface FlowItem {
+  id: string;
+  name: string;
+  file: string;
+  line: number;
+  functions: number;
+  files: [string, number][];
+  /** Calls past the depth limit, not followed. */
+  cut?: number;
+}
+
+export interface FlowMap {
+  root: string;
+  group: string;
+  groups: FlowGroupInfo[];
+  flows: FlowItem[];
+  depth: number;
+  /** A file read by this many flows or more is shared code. */
+  sharedAt: number;
+  /** Files the same flows always read together. */
+  together: { files: string[]; flows: number }[];
+  configErrors?: string[];
+  index: SymbolIndexInfo;
+}
