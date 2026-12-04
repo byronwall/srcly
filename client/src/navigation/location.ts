@@ -75,6 +75,9 @@ export interface Location {
    * A click selects and the map stays put; absent, the inspector shows the zoomed node.
    */
   sel?: string;
+  /** Flows view only: the entry group (`fgroup`) and the selected flow's entry id (`fsel`). */
+  fgroup?: string;
+  fsel?: string;
   /**
    * Any view: the code view is open on this `at` (a file or a scope), over the view.
    * `encodeCode` adds an optional line (`src/a.ts@42`). Absent, the code view is closed.
@@ -168,6 +171,8 @@ const SYMBOLS_PARAM = "symbols";
 const TO_PARAM = "to";
 const SEL_PARAM = "sel";
 const CODE_PARAM = "code";
+const FGROUP_PARAM = "fgroup";
+const FSEL_PARAM = "fsel";
 /** The Changes view's parameters, in the order `changes` keeps them. */
 export const CHANGES_PARAMS = ["cw", "cm", "cl", "cc", "cs", "cbase", "chead", "csince", "cuntil", "clens", "chist", "cpanel", "cpath", "cpside", "cpline", "cworktree"] as const;
 /** Pre-location graph focus parameter. Read as an alias of `at` + graph view. */
@@ -207,6 +212,8 @@ export function parseLocation(search: string): Location {
   const lens = flow !== null && params.get(LENS_PARAM) === "components" ? "components" : null;
   const sel = hasInspector(view) ? params.get(SEL_PARAM) : null;
   const code = params.get(CODE_PARAM);
+  const fgroup = view === "flows" ? params.get(FGROUP_PARAM) : null;
+  const fsel = view === "flows" ? params.get(FSEL_PARAM) : null;
   const changes = new URLSearchParams();
   if (view === "changes") for (const key of CHANGES_PARAMS) if (params.get(key)) changes.set(key, params.get(key)!);
   return {
@@ -229,6 +236,8 @@ export function parseLocation(search: string): Location {
     ...(changes.size ? { changes: changes.toString() } : {}),
     ...(sel !== null ? { sel: normalizeAt(sel) } : {}),
     ...(code ? { code: normalizeAt(code) } : {}),
+    ...(fgroup ? { fgroup } : {}),
+    ...(fsel ? { fsel } : {}),
   };
 }
 
@@ -257,6 +266,8 @@ export function toSearch(loc: Location, currentSearch = ""): string {
   params.delete(TO_PARAM);
   params.delete(SEL_PARAM);
   params.delete(CODE_PARAM);
+  params.delete(FGROUP_PARAM);
+  params.delete(FSEL_PARAM);
   for (const key of CHANGES_PARAMS) params.delete(key);
   if (loc.view === "changes" && loc.changes) for (const [key, value] of new URLSearchParams(loc.changes)) params.set(key, value);
   if (loc.repo) params.set(REPO_PARAM, loc.repo);
@@ -265,6 +276,8 @@ export function toSearch(loc: Location, currentSearch = ""): string {
   if (loc.open?.length) params.set(OPEN_PARAM, loc.open.join(","));
   if (hasInspector(loc.view) && loc.sel !== undefined) params.set(SEL_PARAM, loc.sel);
   if (loc.code) params.set(CODE_PARAM, loc.code);
+  if (loc.view === "flows" && loc.fgroup) params.set(FGROUP_PARAM, loc.fgroup);
+  if (loc.view === "flows" && loc.fsel) params.set(FSEL_PARAM, loc.fsel);
   if (loc.view === "graph" && loc.anchor) {
     params.set(ANCHOR_PARAM, loc.anchor);
     if (loc.dir && loc.dir !== "both") params.set(DIR_PARAM, loc.dir);
@@ -290,7 +303,7 @@ export function toSearch(loc: Location, currentSearch = ""): string {
 
 export function sameLocation(a: Location, b: Location): boolean {
   return (
-    samePlace(a, b) && (a.open ?? []).join(",") === (b.open ?? []).join(",") && a.field === b.field && a.dest === b.dest && (a.dir ?? "both") === (b.dir ?? "both") && a.model === b.model && a.depth === b.depth && a.links === b.links && a.sel === b.sel && a.code === b.code &&
+    samePlace(a, b) && (a.open ?? []).join(",") === (b.open ?? []).join(",") && a.field === b.field && a.dest === b.dest && (a.dir ?? "both") === (b.dir ?? "both") && a.model === b.model && a.depth === b.depth && a.links === b.links && a.sel === b.sel && a.code === b.code && a.fgroup === b.fgroup && a.fsel === b.fsel &&
     (a.view !== "changes" || (a.changes ?? "") === (b.changes ?? ""))
   );
 }

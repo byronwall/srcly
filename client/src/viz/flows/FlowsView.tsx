@@ -8,7 +8,7 @@ import { Button } from "../../components/ui/Button";
 import { RailPanel, RailSection, Signals } from "../../components/rail/Rail";
 import { SymbolApiError, fetchFlows } from "../../symbols/api";
 import type { FlowItem } from "../../symbols/contract";
-import { go } from "../../navigation/store";
+import { go, location, replace } from "../../navigation/store";
 import { refsPatch } from "../../navigation/nodeActions";
 import { PAGE, base, facts, layout, stem } from "./model";
 
@@ -16,42 +16,22 @@ const CELL = 15;
 const ROW = 17;
 const nf = new Intl.NumberFormat("en-US");
 
-function readParam(name: string): string | null {
-  return new URLSearchParams(window.location.search).get(name);
-}
-
-/** A view setting, not a place: replace the URL entry. */
-function writeParam(name: string, value: string | null) {
-  const params = new URLSearchParams(window.location.search);
-  if (value) params.set(name, value);
-  else params.delete(name);
-  window.history.replaceState(window.history.state, "", `${window.location.pathname}?${params}${window.location.hash}`);
-}
-
 export default function FlowsView(props: { rootPath: string; onOpenAt: (at: string, line?: number) => void }) {
-  const [group, setGroupSignal] = createSignal<string | null>(readParam("fgroup"));
-  const [selected, setSelectedSignal] = createSignal<string | null>(readParam("fsel"));
+  // Group and selection live in the location, so a repo switch, Back and a reload all agree.
+  const group = createMemo(() => location().fgroup ?? null);
+  const selected = createMemo(() => location().fsel ?? null);
   const [shown, setShown] = createSignal(PAGE);
-  // Another repo's group and selection mean nothing here.
-  createEffect(
-    on(
-      () => props.rootPath,
-      () => {
-        setGroup(null);
-        setShown(PAGE);
-      },
-      { defer: true },
-    ),
-  );
+  createEffect(on(() => props.rootPath, () => setShown(PAGE), { defer: true }));
   const [map] = createResource(
     () => ({ path: props.rootPath, group: group() ?? undefined }),
     async (req) => {
       try {
         return await fetchFlows(req);
       } catch (error) {
-        // A saved link can name a group this repo no longer has: open the default one instead.
+        // A saved link can name a group this repo doesn't have: open the default one instead.
+        // Only the request for the current place may correct the URL.
         if (!(error instanceof SymbolApiError && error.status === 404 && req.group)) throw error;
-        setGroup(null);
+        if (location().fgroup === req.group && props.rootPath === req.path) replace({ fgroup: undefined, fsel: undefined });
         return fetchFlows({ path: req.path });
       }
     },
@@ -61,16 +41,11 @@ export default function FlowsView(props: { rootPath: string; onOpenAt: (at: stri
     const m = data();
     return m ? layout(m, shown()) : undefined;
   });
-  const setGroup = (name: string | null) => {
-    setGroupSignal(name);
-    writeParam("fgroup", name);
-    setSelected(null);
+  const setGroup = (name: string) => {
+    replace({ fgroup: name, fsel: undefined });
     setShown(PAGE);
   };
-  const setSelected = (id: string | null) => {
-    setSelectedSignal(id);
-    writeParam("fsel", id);
-  };
+  const setSelected = (id: string | null) => replace({ fsel: id ?? undefined });
   // A saved selection past the first page opens the grid far enough to show its row.
   createEffect(() => {
     const m = data();
@@ -110,7 +85,7 @@ export default function FlowsView(props: { rootPath: string; onOpenAt: (at: stri
                       Flows × files <span class="font-normal text-[var(--plc-on-subtle)]">{repoName()}</span>
                     </div>
                     <div class="text-[12px] tabular-nums text-[var(--plc-on-muted)]" data-flows-summary="">
-                      {nf.format(m().flows.length)} flows read {nf.format(l()!.readers.size)} files, {nf.format(l()!.total)} file reads in all. A full column is shared code; a lone square is a file only one flow needs.
+                      {nf.format(m().flows.length)} flows read {nf.format(l()!.readers.size)} files, {nf.format(l()!.total)} file reads in all. Gray columns are shared code; a lone square is a file only one flow needs.
                     </div>
                   </div>
                   <div role="radiogroup" aria-label="Entry group" class="flex shrink-0 rounded-md border border-[var(--plc-border)] bg-[var(--plc-surface-muted)] p-0.5">

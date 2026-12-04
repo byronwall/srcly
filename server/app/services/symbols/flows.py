@@ -29,6 +29,7 @@ import math
 from collections import defaultdict
 from dataclasses import dataclass, field
 from fnmatch import fnmatchcase
+from pathlib import PurePosixPath
 from typing import Callable, Dict, List, Optional, Set, Tuple
 
 from app.services.symbols.index import SymbolIndex
@@ -91,12 +92,13 @@ class CallGraph:
             targets.sort(key=lambda t: (site[(a, t)], t))
 
     def _callee(self, sid: str) -> str:
-        """``new X()`` runs X's own constructor: a class with one stands for it."""
+        """``new X()`` runs X's own constructor (``__init__`` in Python), so a class with one stands
+        for it. A class without one stays the callee: its file is still read."""
         s = self.index.symbols.get(sid)
         if s and s.kind == "class":
-            for member in ("constructor", "__init__"):
-                if f"{sid}.{member}" in self.index.symbols:
-                    return f"{sid}.{member}"
+            ctor = f"{sid}.__init__" if s.file.endswith((".py", ".pyi")) else f"{sid}.constructor"
+            if ctor in self.index.symbols:
+                return ctor
         return sid
 
     def unit_of(self, sid: str) -> Optional[str]:
@@ -105,7 +107,8 @@ class CallGraph:
             return self.unit[sid]
         S = self.index.symbols
         s = S.get(sid)
-        found = s.id if s and s.kind in UNITS else None
+        # A class is a unit only as the target of ``new``: it has no constructor of its own.
+        found = s.id if s and (s.kind in UNITS or (s.kind == "class" and s.id == sid)) else None
         seen = 0
         while s and s.container and s.container in S and seen < 50:
             parent = S[s.container]
@@ -160,8 +163,15 @@ def groups(graph: CallGraph, config: Tuple[Tuple[str, object], ...], rel: Callab
     S = graph.index.symbols
 
     def match(sid: str, globs: List[str]) -> bool:
-        full = rel(sid.split("#", 1)[0]) + sid[len(sid.split("#", 1)[0]):]
-        return any(fnmatchcase(full, g) for g in globs)
+        # The path part follows the config's pathlib rules (``*`` stays in one folder, ``**`` spans
+        # folders); the symbol part after ``#`` is a plain glob.
+        file, _, name = sid.partition("#")
+        path = PurePosixPath(rel(file))
+        for g in globs:
+            gfile, _, gname = g.partition("#")
+            if path.full_match(gfile) and fnmatchcase(name, gname or "*"):
+                return True
+        return False
 
     out: List[FlowGroup] = []
     for name, spec in config:
