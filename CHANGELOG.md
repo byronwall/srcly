@@ -1,5 +1,21 @@
 # Changelog
 
+## [1.17.0](https://github.com/byronwall/srcly/compare/v1.16.0...v1.17.0) (2026-12-04)
+
+
+### Features
+
+* **capabilities:** count the Blast lens for a selected file ([#627](https://github.com/byronwall/srcly/issues/627)) ([84dcb9f](https://github.com/byronwall/srcly/commit/84dcb9f5cbcb18d311bd92829e11be0a5a2e6b85))
+* **capabilities:** show unclaimed code in the Tests, Test gaps and With lenses ([#626](https://github.com/byronwall/srcly/issues/626)) ([8222fda](https://github.com/byronwall/srcly/commit/8222fda4bce010881b36685d37c45e5b9c2cc479))
+* **flows:** Flows view, every entry's call tree as a flows × files grid ([#631](https://github.com/byronwall/srcly/issues/631)) ([5116487](https://github.com/byronwall/srcly/commit/5116487924c83c3b58407227dfcbd15aa6741688))
+* **flows:** pick a file, hover cards, search, order and keys in the Flows view ([#632](https://github.com/byronwall/srcly/issues/632)) ([bae9d9f](https://github.com/byronwall/srcly/commit/bae9d9fd5ec99536eb3171aa974a191da823bf37))
+* **refs:** list the capabilities touched and the tests to run ([#624](https://github.com/byronwall/srcly/issues/624)) ([9498f81](https://github.com/byronwall/srcly/commit/9498f81bdd0aac953f6396b6a3ee9f99df955bf0))
+
+
+### Bug Fixes
+
+* **flows:** craft pass on the Flows view ([#634](https://github.com/byronwall/srcly/issues/634)) ([1535ff9](https://github.com/byronwall/srcly/commit/1535ff9389681273a21f1507c90e965a92be9ada))
+
 ## [1.16.0](https://github.com/byronwall/srcly/compare/v1.15.0...v1.16.0) (2026-12-01)
 
 
