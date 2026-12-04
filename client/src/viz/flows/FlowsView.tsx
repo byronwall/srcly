@@ -14,6 +14,7 @@ import { FlowGrid, type Hover } from "./FlowGrid";
 import { FileRail, FlowRail } from "./FlowRail";
 
 const nf = new Intl.NumberFormat("en-US");
+const files = (n: number) => `${nf.format(n)} file${n === 1 ? "" : "s"}`;
 /** Under this width the rail lays over the grid, like Capabilities' inspector. */
 const NARROW_PX = 980;
 const SORTS: { id: Sort; label: string; hint: string }[] = [
@@ -33,7 +34,7 @@ export default function FlowsView(props: { rootPath: string; onOpenAt: (at: stri
   const [hideShared, setHideShared] = createSignal(false);
   const [hover, setHover] = createSignal<Hover>({ row: null, col: null });
   createEffect(on(() => props.rootPath, () => setShown(PAGE), { defer: true }));
-  const [map] = createResource(
+  const [map, { refetch }] = createResource(
     () => ({ path: props.rootPath, group: group() ?? undefined }),
     async (req) => {
       try {
@@ -164,23 +165,46 @@ export default function FlowsView(props: { rootPath: string; onOpenAt: (at: stri
       <div ref={scroller} class="min-w-0 flex-1 overflow-auto px-5 pb-4 pt-3" style={{ "scrollbar-gutter": "stable" }} data-flows-scroll="">
         <Switch>
           <Match when={map.error}>
-            <div class="py-6 text-[13px] text-[var(--plc-on-muted)]" data-flows-error="">
-              Flows could not be read: {String((map.error as Error)?.message ?? map.error)}
+            <div class="flex max-w-[640px] flex-col items-start gap-2 py-6 text-[13px]" data-flows-error="">
+              <div class="font-semibold">Flows could not be read</div>
+              <p class="m-0 font-mono text-[12px] text-[var(--plc-on-muted)] [overflow-wrap:anywhere]">{String((map.error as Error)?.message ?? map.error)}</p>
+              <p class="m-0 text-[12px] text-[var(--plc-on-subtle)]">Flows come from the symbol index, the same one the graph's Symbols mode reads. If it fails there too, the index is the cause.</p>
+              <button type="button" class="rail-action cursor-pointer" onClick={() => refetch()} data-flows-retry="">
+                Try again
+              </button>
             </div>
           </Match>
           <Match when={!data()}>
-            <div class="py-6 text-[13px] text-[var(--plc-on-subtle)]">Reading every entry's call tree…</div>
+            <div class="flex flex-col gap-1 py-6 text-[13px] text-[var(--plc-on-subtle)]" data-flows-loading="">
+              <span>Reading every entry's call tree…</span>
+              <span class="text-[12px]">The first read builds the symbol index; a large repo takes about 15 seconds.</span>
+            </div>
           </Match>
           <Match when={data()}>
             {(m) => (
               <>
-                <div class="sticky left-0 flex flex-wrap items-start justify-between gap-x-4 gap-y-2" style={{ width: `${Math.max(0, visible())}px` }}>
+                <div class="sticky left-0 z-[5] flex flex-wrap items-start justify-between gap-x-4 gap-y-2 bg-[var(--plc-surface)]" style={{ width: `${Math.max(0, visible())}px` }}>
                   <div class="min-w-0 flex-[1_1_420px]">
                     <div class="text-[15px] font-semibold">
                       Flows × files <span class="font-normal text-[var(--plc-on-subtle)]">{repoName()}</span>
                     </div>
-                    <div class="text-[12px] tabular-nums text-[var(--plc-on-muted)]" data-flows-summary="">
-                      {nf.format(m().flows.length)} flows read {nf.format(whole()!.readers.size)} files, {nf.format(whole()!.total)} file reads in all.
+                    <div class="flex flex-wrap items-baseline gap-x-4 gap-y-0.5 text-[12px] tabular-nums text-[var(--plc-on-muted)]">
+                      <span data-flows-summary="">
+                        {nf.format(m().flows.length)} flows read {nf.format(whole()!.readers.size)} files, {nf.format(whole()!.total)} file reads in all.
+                      </span>
+                      <Show when={m().flows.length}>
+                        <span class="flex flex-wrap items-center gap-x-3 text-[11px] text-[var(--plc-on-subtle)]" data-flows-legend="">
+                          <Swatch color="var(--plc-on-disabled)" label={`shared (${m().sharedAt}+ flows)`} />
+                          <Swatch color="var(--plc-chart-6)" label="read together" />
+                          <Swatch color="var(--plc-chart-1)" label="other" />
+                          <span class="inline-flex items-center gap-1 whitespace-nowrap">
+                            <span class="inline-flex gap-[2px]">
+                              <For each={[0, 1, 2, 3]}>{(d) => <i class="h-[7px] w-[7px] rounded-[2px] bg-[var(--plc-chart-1)]" style={{ opacity: String(1 - d * 0.17) }} />}</For>
+                            </span>
+                            darker = fewer hops
+                          </span>
+                        </span>
+                      </Show>
                     </div>
                   </div>
                   <div role="radiogroup" aria-label="Entry group" class="flex shrink-0 rounded-md border border-[var(--plc-border)] bg-[var(--plc-surface-muted)] p-0.5">
@@ -203,7 +227,7 @@ export default function FlowsView(props: { rootPath: string; onOpenAt: (at: stri
 
                   <Show when={m().flows.length}>
                     <div class="flex w-full flex-wrap items-center gap-x-3 gap-y-2" data-flows-toolbar="">
-                      <label class="cap-search !flex-[0_1_240px]">
+                      <label class="cap-search !flex-[0_1_260px]">
                         <Search size={13} aria-hidden="true" />
                         <input
                           ref={search}
@@ -231,11 +255,16 @@ export default function FlowsView(props: { rootPath: string; onOpenAt: (at: stri
                             }
                           }}
                         />
-                        <kbd class={query() ? "invisible" : ""}>/</kbd>
+                        {/* Like Capabilities: the match count sits in the box while searching, the "/" hint otherwise. */}
+                        {/* The slot keeps the widest count's room, so the field never resizes as you type. */}
+                        <span class="flex shrink-0 justify-end" style={{ "min-width": `${String(m().flows.length).length * 2 * 7 + 22}px` }}>
+                          <Show when={query()} fallback={<kbd>/</kbd>}>
+                            <span class="whitespace-nowrap text-[11px] tabular-nums text-[var(--plc-on-subtle)]" data-flows-count="">
+                              {nf.format(l()!.matched.length)} of {nf.format(m().flows.length)}
+                            </span>
+                          </Show>
+                        </span>
                       </label>
-                      <span class="min-w-[96px] text-[11.5px] tabular-nums text-[var(--plc-on-subtle)]" data-flows-count="">
-                        {query() ? `${nf.format(l()!.matched.length)} of ${nf.format(m().flows.length)} flows` : `${nf.format(m().flows.length)} flows`}
-                      </span>
                       <div class="cap-seg" role="radiogroup" aria-label="Order rows by">
                         <For each={SORTS}>
                           {(s) => (
@@ -249,17 +278,6 @@ export default function FlowsView(props: { rootPath: string; onOpenAt: (at: stri
                         <i style={{ background: "var(--plc-on-disabled)" }} />
                         Hide shared
                       </button>
-                      <div class="ml-auto flex items-center gap-3 text-[11px] text-[var(--plc-on-subtle)]" data-flows-legend="">
-                        <Swatch color="var(--plc-on-disabled)" label={`shared (${m().sharedAt}+ flows)`} />
-                        <Swatch color="var(--plc-chart-6)" label="read together" />
-                        <Swatch color="var(--plc-chart-1)" label="other" />
-                        <span class="inline-flex items-center gap-1">
-                          <span class="inline-flex gap-[2px]">
-                            <For each={[0, 1, 2, 3]}>{(d) => <i class="h-[7px] w-[7px] rounded-[2px] bg-[var(--plc-chart-1)]" style={{ opacity: String(1 - d * 0.17) }} />}</For>
-                          </span>
-                          fewer hops → more
-                        </span>
-                      </div>
                     </div>
                   </Show>
                 </div>
@@ -301,8 +319,9 @@ export default function FlowsView(props: { rootPath: string; onOpenAt: (at: stri
                         </button>
                       </Show>
                       <p class="m-0 max-w-[760px] text-[11.5px] tabular-nums text-[var(--plc-on-subtle)]" data-flows-foot="">
-                        {nf.format(l()!.hidden)} files only one of these rows reads are left out
-                        {l()!.sharedHidden ? `, and ${nf.format(l()!.sharedHidden)} shared ones` : ""}. Calls are followed {m().depth} hops, statically: calls through a registry or a handler map are not.
+                        <Show when={!l()!.cols.length && l()!.sharedHidden}>Every column here is shared code: turn off Hide shared to see them. </Show>
+                        {files(l()!.hidden)} only one of these rows reads {l()!.hidden === 1 ? "is" : "are"} left out
+                        {l()!.sharedHidden ? `, and ${files(l()!.sharedHidden)} of shared code` : ""}. Calls are followed {m().depth} hops; calls through a registry or a handler map are not.
                       </p>
                     </div>
                   </Match>

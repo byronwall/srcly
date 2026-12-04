@@ -11,9 +11,13 @@ import { base, dirOf, stem, type Layout } from "./model";
 export const CELL = 15;
 export const ROW = 18;
 const BAR_W = 74;
-const BAND_H = 18;
-const LABEL_H = 118;
-const HEAD_H = BAND_H + LABEL_H;
+// The scroller's padding: sticky cells paint over it, so nothing scrolled shows through beside them.
+const PAD_X = 20;
+const PAD_Y = 12;
+const SURFACE = "var(--plc-surface)";
+const COVER_LEFT = `-${PAD_X}px 0 0 ${SURFACE}`;
+const COVER_TOP = `0 -${PAD_Y}px 0 ${SURFACE}`;
+const COVER_BOTH = `${COVER_LEFT}, ${COVER_TOP}, -${PAD_X}px -${PAD_Y}px 0 ${SURFACE}`;
 const nf = new Intl.NumberFormat("en-US");
 
 export type Hover = { row: string | null; col: string | null };
@@ -37,6 +41,20 @@ export function FlowGrid(props: {
 }) {
   const NAME_W = () => (props.compact ? 150 : 210);
   const LEFT = () => NAME_W() + BAR_W;
+  // Folder bands: a label that doesn't fit gives way to its last folder; a band row with no label at all is left out.
+  const bands = createMemo(() =>
+    props.l.bands.map((b) => {
+      const room = b.span * CELL - 8;
+      const fit = (t: string) => t.length * 6 <= room;
+      const last = b.label.slice(b.label.lastIndexOf("/") + 1);
+      return { ...b, text: b.span < 2 ? "" : fit(b.label) ? b.label : fit(last) ? last : "", full: b.label };
+    }),
+  );
+  const BAND_H = () => (bands().some((b) => b.text) ? 18 : 0);
+  // File names stand up in the head row: it is as tall as the group's longest name needs, at most 118px.
+  // The whole group sets it, not the shown columns, so search and Hide shared never move the rows.
+  const LABEL_H = createMemo(() => Math.round(Math.min(118, Math.max(48, Math.max(0, ...[...props.l.readers.keys()].map((c) => stem(c).length)) * 6.1 + 12))));
+  const HEAD_H = () => BAND_H() + LABEL_H();
   const index = createMemo(() => new Map(props.l.cols.map((c, i) => [c, i])));
   const shared = (f: string) => (props.l.readers.get(f) ?? 0) >= props.sharedAt;
   const tone = (f: string) => (shared(f) ? "var(--plc-on-disabled)" : props.l.groupOf.has(f) ? "var(--plc-chart-6)" : "var(--plc-chart-1)");
@@ -65,7 +83,8 @@ export function FlowGrid(props: {
   const colAt = (e: MouseEvent, strip: HTMLElement) => {
     const r = strip.getBoundingClientRect();
     const i = Math.floor((e.clientX - r.left) / CELL);
-    return i >= 0 && i < props.l.cols.length ? { col: props.l.cols[i], x: r.left + (i + 1) * CELL, y: r.top } : null;
+    // The card opens under the row and right of the column, so neither line of the crosshair is covered.
+    return i >= 0 && i < props.l.cols.length ? { col: props.l.cols[i], x: r.left + (i + 1) * CELL - 12, y: r.bottom - 6 } : null;
   };
 
   return (
@@ -77,7 +96,7 @@ export function FlowGrid(props: {
             <div
               class="pointer-events-none absolute bottom-0 z-[1]"
               style={{
-                top: `${BAND_H}px`,
+                top: `${BAND_H()}px`,
                 left: `${LEFT() + index().get(c)! * CELL}px`,
                 width: `${CELL}px`,
                 background: c === props.file ? "color-mix(in oklab, var(--plc-accent) 13%, transparent)" : "color-mix(in oklab, var(--plc-on-surface) 6%, transparent)",
@@ -87,28 +106,31 @@ export function FlowGrid(props: {
         </For>
 
         {/* Heads: folder bands over rotated file names. They stick to the top; the corner sticks both ways. */}
-        <div class="sticky left-0 top-0 z-[4] bg-[var(--plc-surface)]" style={{ "grid-column": "span 2", height: `${BAND_H}px` }} />
-        <div class="sticky top-0 z-[3] flex bg-[var(--plc-surface)]" style={{ height: `${BAND_H}px` }}>
-          <For each={props.l.bands}>
-            {(b) => (
-              <div
-                class="truncate border-l border-[var(--plc-border)] px-1 text-[10px] leading-[16px]"
-                classList={{ "text-[var(--plc-on-disabled)]": b.label === "shared", "text-[var(--plc-on-subtle)]": b.label !== "shared" }}
-                style={{ width: `${b.span * CELL}px` }}
-              >
-                {b.span >= 3 ? b.label : ""}
-              </div>
-            )}
-          </For>
-        </div>
+        <Show when={BAND_H()}>
+          <div class="sticky left-0 top-0 z-[4] bg-[var(--plc-surface)]" style={{ "grid-column": "span 2", height: `${BAND_H()}px`, "box-shadow": COVER_BOTH }} />
+          <div class="sticky top-0 z-[3] flex bg-[var(--plc-surface)]" style={{ height: `${BAND_H()}px`, "box-shadow": COVER_TOP }}>
+            <For each={bands()}>
+              {(b) => (
+                <div
+                  class="truncate border-l border-[var(--plc-border)] px-1 text-[10px] leading-[16px]"
+                  classList={{ "text-[var(--plc-on-disabled)]": b.full === "shared", "text-[var(--plc-on-subtle)]": b.full !== "shared" }}
+                  style={{ width: `${b.span * CELL}px` }}
+                  aria-label={b.full}
+                >
+                  {b.text}
+                </div>
+              )}
+            </For>
+          </div>
+        </Show>
         <div
           class="sticky left-0 z-[4] flex items-end bg-[var(--plc-surface)] pb-1 text-[10.5px] font-semibold uppercase tracking-[0.06em] text-[var(--plc-on-muted)]"
-          style={{ top: `${BAND_H}px`, "grid-column": "span 2", height: `${LABEL_H}px` }}
+          style={{ top: `${BAND_H()}px`, "grid-column": "span 2", height: `${LABEL_H()}px`, "box-shadow": BAND_H() ? COVER_LEFT : COVER_BOTH }}
         >
           <span style={{ width: `${NAME_W()}px` }}>Flow</span>
           <span class="pr-2 text-right" style={{ width: `${BAR_W}px` }}>Files</span>
         </div>
-        <div class="sticky z-[3] flex bg-[var(--plc-surface)]" style={{ top: `${BAND_H}px`, height: `${LABEL_H}px` }}>
+        <div class="sticky z-[3] flex bg-[var(--plc-surface)]" style={{ top: `${BAND_H()}px`, height: `${LABEL_H()}px`, "box-shadow": BAND_H() ? undefined : COVER_TOP }}>
           <For each={props.l.cols}>
             {(c) => {
               const on = () => c === props.file || c === props.hover.col;
@@ -124,20 +146,21 @@ export function FlowGrid(props: {
                   onMouseEnter={(e) => {
                     props.onHover({ row: null, col: c });
                     const r = e.currentTarget.getBoundingClientRect();
-                    setCard({ x: r.right, y: r.bottom - 40, row: null, col: c });
+                    setCard({ x: r.right - 12, y: r.bottom - 6, row: null, col: c });
                   }}
                   onFocus={(e) => {
                     const r = e.currentTarget.getBoundingClientRect();
                     setArmed(true);
-                    setCard({ x: r.right, y: r.bottom - 40, row: null, col: c });
+                    setCard({ x: r.right - 12, y: r.bottom - 6, row: null, col: c });
                     props.onHover({ row: null, col: c });
                   }}
                   onBlur={() => setCard(null)}
                   onClick={() => props.onFile(c)}
                 >
                   <span
-                    class="absolute bottom-1 left-1/2 w-[114px] origin-bottom-left truncate whitespace-nowrap text-left font-mono text-[10px] leading-[12px]"
+                    class="absolute bottom-1 left-1/2 origin-bottom-left truncate whitespace-nowrap text-left font-mono text-[10px] leading-[12px]"
                     style={{
+                      width: `${LABEL_H() - 4}px`,
                       transform: "translateX(6px) rotate(-90deg)",
                       color: c === props.file ? "var(--plc-accent)" : shared(c) ? "var(--plc-on-disabled)" : props.l.groupOf.has(c) ? "var(--plc-chart-6)" : "var(--plc-on-muted)",
                       opacity: faded() ? 0.45 : 1,
@@ -164,7 +187,7 @@ export function FlowGrid(props: {
                 <button
                   type="button"
                   class="flows-row sticky left-0 z-[2] truncate pr-2 text-left text-[12px]"
-                  style={{ "line-height": `${ROW}px`, "--tint": tint(), "scroll-margin-top": `${HEAD_H + 4}px`, opacity: out() ? 0.45 : 1 }}
+                  style={{ "line-height": `${ROW}px`, "--tint": tint(), "box-shadow": COVER_LEFT, "scroll-margin-top": `${HEAD_H() + 4}px`, opacity: out() ? 0.45 : 1 }}
                   classList={{ "font-semibold": on() }}
                   data-flow-row={f.id}
                   aria-pressed={on()}
@@ -251,7 +274,7 @@ function CellCard(props: { x: number; y: number; row: FlowItem | null; col: stri
       width={300}
       crumb={<span class="font-mono">{dirOf(props.col) || "(top)"}/</span>}
       title={<span class="font-mono text-[13px]">{base(props.col)}</span>}
-      foot={props.row ? "Click to pick the flow; click a file name above to pick the file." : "Click to list every flow that reads it."}
+      foot={props.row ? "Click: pick this flow" : "Click: list the flows that read it"}
       data-flows-card=""
     >
       <div class="mt-1.5 flex flex-col gap-0.5 text-[12px] tabular-nums">
