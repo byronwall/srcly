@@ -12,7 +12,9 @@ from pathlib import Path
 
 from fastapi import APIRouter, HTTPException, Query
 
-from app.models import SymbolAt, SymbolGraph, SymbolPath, SymbolSearch, SymbolStats
+from app.models import FlowGroupInfo, FlowItem, FlowMap, FlowTogether, SymbolAt, SymbolGraph, SymbolPath, SymbolSearch, SymbolStats
+from app.services import srcly_config
+from app.services.symbols import flows as flowsvc
 from app.services.symbols.index import build_symbol_index
 from app.services.symbols.model import REF_KINDS
 
@@ -98,3 +100,32 @@ def get_symbol_path(
 def get_symbol_stats(path: str | None = None, limit: int = Query(50, ge=1, le=500), hubs: int = Query(30, ge=1, le=200)):
     """Symbols nothing references (private first, then largest), the ones only test files reference, and the top hubs."""
     return build_symbol_index(_root(path), binder="checker").stats(limit=limit, hubs=hubs)
+
+
+@router.get("/flows", response_model=FlowMap, response_model_exclude_none=True, response_model_by_alias=True)
+def get_flows(path: str | None = None, group: str | None = Query(None, description="A group name from `groups`; default the first")):
+    """Every flow of one entry group: each entry function and the files its static call tree reaches."""
+    root = _root(path)
+    index = build_symbol_index(root, binder="checker")
+    config = srcly_config.load(root)
+    graph = flowsvc.CallGraph(index)
+    all_groups = flowsvc.groups(graph, config.flows, rel=config.rel)
+    chosen = next((g for g in all_groups if g.name == group), None) if group else None
+    if group and chosen is None:
+        raise HTTPException(status_code=404, detail=f"No flow group {group!r}")
+    # The first group that has a flow, so a configured group with no match doesn't hide the roots.
+    counted = [(g, flowsvc.flows_of(graph, g)) for g in all_groups]
+    pick = chosen or next((g for g, f in counted if f), all_groups[-1])
+    flows = next(f for g, f in counted if g is pick)
+    shared = flowsvc.shared_at(len(flows))
+    return FlowMap(
+        root=str(root),
+        group=pick.name,
+        groups=[FlowGroupInfo(name=g.name, source=g.source, flows=len(f), dropped=g.dropped) for g, f in counted],
+        flows=[FlowItem(id=f.id, name=f.name, file=f.file, line=f.line, functions=f.functions, files=f.files, cut=f.cut) for f in flows],
+        depth=flowsvc.DEPTH,
+        shared_at=shared,
+        together=[FlowTogether(files=files, flows=n) for files, n in flowsvc.together(flows, shared)],
+        config_errors=list(config.errors),
+        index=index.info(),
+    )

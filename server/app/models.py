@@ -1,4 +1,4 @@
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Tuple
 from pydantic import BaseModel, Field, PrivateAttr
 
 class Witness(BaseModel):
@@ -376,4 +376,51 @@ class SymbolStats(BaseModel):
     test_only_count: int = Field(alias="testOnlyCount")
     # Most distinct referencing symbols first.
     hubs: List[SymbolSearchHit]
+    index: SymbolIndexInfo
+
+
+class FlowGroupInfo(BaseModel):
+    """One way to pick entry functions: the call-graph roots, or a group named in srcly.toml."""
+
+    name: str
+    source: str  # "roots" or "config"
+    flows: int
+    # Entries whose whole call tree stays in their own file: no flow to draw.
+    dropped: int = 0
+
+
+class FlowItem(BaseModel):
+    """One entry function and the files its static call tree reaches."""
+
+    id: str
+    name: str
+    file: str
+    line: int
+    functions: int
+    # (file, fewest hops from the entry), in the order the walk first reaches each.
+    files: List[Tuple[str, int]]
+    # Calls past the depth limit, not followed.
+    cut: int = 0
+
+
+class FlowTogether(BaseModel):
+    """Files that the same flows always read together."""
+
+    files: List[str]
+    flows: int
+
+
+class FlowMap(BaseModel):
+    model_config = {"populate_by_name": True}
+
+    root: str
+    group: str
+    groups: List[FlowGroupInfo]
+    # Most files first.
+    flows: List[FlowItem]
+    depth: int
+    # A file read by this many flows or more is shared code.
+    shared_at: int = Field(alias="sharedAt")
+    together: List[FlowTogether]
+    config_errors: List[str] = Field(default_factory=list, alias="configErrors")
     index: SymbolIndexInfo

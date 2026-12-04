@@ -1,5 +1,5 @@
 import { For, Show, type Accessor } from "solid-js";
-import { Blocks, ChartScatter, GitCommitHorizontal, GitFork, LayoutGrid } from "lucide-solid";
+import { Blocks, ChartScatter, GitCommitHorizontal, GitFork, LayoutGrid, Waypoints } from "lucide-solid";
 import {
   metricLabel,
   type MetricId,
@@ -44,6 +44,7 @@ const VIEWS: { id: View; label: string; icon: typeof GitFork }[] = [
   { id: "graph", label: "Graph", icon: GitFork },
   { id: "scatter", label: "2x2", icon: ChartScatter },
   { id: "changes", label: "Changes", icon: GitCommitHorizontal },
+  { id: "flows", label: "Flows", icon: Waypoints },
 ];
 
 export default function TreemapHeader(props: TreemapHeaderProps) {
@@ -84,8 +85,8 @@ export default function TreemapHeader(props: TreemapHeaderProps) {
       <ViewToolSlot />
       <div class="min-w-0 flex-1" />
 
-      {/* The Changes view colors by its own lenses and shows every edit, so it has no use for these two. */}
-      <Show when={props.view() !== "changes" && props.view() !== "capabilities"}>
+      {/* Changes and Flows color by their own rules, and Capabilities by its lenses: none use these two. */}
+      <Show when={props.view() !== "changes" && props.view() !== "capabilities" && props.view() !== "flows"}>
       {/* Filters */}
       <div class="shrink-0">
         <FileTypeFilter
