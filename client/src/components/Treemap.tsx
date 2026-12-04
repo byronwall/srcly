@@ -36,6 +36,7 @@ const DependencyView = lazy(() => import("../viz/deps/DependencyView"));
 const ScatterView = lazy(() => import("../viz/scatter/ScatterView"));
 const ChangeLensView = lazy(() => import("../changelens/ChangeLensView"));
 const CapabilitiesView = lazy(() => import("../viz/capabilities/CapabilitiesView"));
+const FlowsView = lazy(() => import("../viz/flows/FlowsView"));
 
 interface TreemapProps {
   data: any;
@@ -90,10 +91,11 @@ export default function Treemap(props: TreemapProps) {
   /** The treemap canvas is covered by another view. */
   const showChanges = () => location().view === "changes";
   const showCapabilities = () => location().view === "capabilities";
+  const showFlows = () => location().view === "flows";
   // Until the map's status is known, a URL with no view could still land on Capabilities:
   // hold the treemap canvas (under a second) instead of flashing it and switching away.
   const deciding = () => !location().pinned && !capMap() && capabilities.state !== "errored" && location().view === "treemap";
-  const covered = () => showDependencyGraph() || showScatter() || showChanges() || showCapabilities() || deciding();
+  const covered = () => showDependencyGraph() || showScatter() || showChanges() || showCapabilities() || showFlows() || deciding();
   // The capabilities map (docs/capabilities/*.yaml), read again with each new scan of the root.
   // Keyed on the root, not the filtered tree: an Explorer filter that matches nothing must not stall it.
   const [capabilities, { refetch: refetchCapabilities }] = createResource(
@@ -347,6 +349,9 @@ export default function Treemap(props: TreemapProps) {
           </Show>
           <Show when={showCapabilities()}>
             <CapabilitiesView map={capMap()} scan={props.scan ?? props.data} onOpenAt={props.onOpenAt} onMapChanged={() => void refetchCapabilities()} />
+          </Show>
+          <Show when={showFlows()}>
+            <FlowsView rootPath={props.rootPath} onOpenAt={props.onOpenAt} />
           </Show>
         </Suspense>
         <Show when={!covered() && layoutRoot()}>

@@ -52,6 +52,13 @@ describe("parseLocation / toSearch", () => {
     expect(sameLocation(loc, { ...loc, dest: undefined })).toBe(false);
   });
 
+  it("keeps the Flows group and selection in the Flows view only", () => {
+    const loc = { repo: "/r", at: "", view: "flows" as const, fgroup: "MCP tools", fsel: "a.ts#run" };
+    expect(parseLocation(toSearch(loc))).toEqual(loc);
+    expect(parseLocation("?view=treemap&fgroup=MCP+tools&fsel=a.ts%23run")).toEqual({ repo: "", at: "", view: "treemap", pinned: true });
+    expect(toSearch({ ...loc, view: "graph" })).not.toContain("fgroup");
+  });
+
   it("treats the empty root treemap as a bare URL", () => {
     expect(toSearch({ repo: "", at: "", view: "treemap" })).toBe("");
     expect(parseLocation("")).toEqual({ repo: "", at: "", view: "treemap" });

@@ -79,3 +79,75 @@ def test_stats(client, repo):
     assert {h["id"] for h in body["hubs"]} == {"src/a.ts#a", "src/a.ts#b"} and "unreferencedPrivate" in body
     node = next(n for n in client.get("/api/symbols/graph", params={"path": str(repo), "at": "src/a.ts#a"}).json()["nodes"] if n["id"] == "src/a.ts#a")
     assert node["refs"] == "tests"
+
+
+def test_flows_follow_calls_from_roots_and_configured_groups(client, tmp_path: Path):
+    (tmp_path / ".git").mkdir()
+    (tmp_path / "lib").mkdir()
+    (tmp_path / "lib" / "h.ts").write_text("export function h() {}\n", encoding="utf-8")
+    (tmp_path / "lib" / "k.ts").write_text("export function k() {}\n", encoding="utf-8")
+    (tmp_path / "ops.ts").write_text(
+        'import { h } from "./lib/h";\nimport { k } from "./lib/k";\n'
+        "export function opA() { h(); const cb = () => k(); cb(); }\n"
+        "export function opB() { local(); }\nfunction local() {}\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "tools.ts").write_text(
+        'import { opA, opB } from "./ops";\nexport function registerTools() { opA(); opB(); registerMore(); }\nexport function registerMore() { opA(); }\n',
+        encoding="utf-8",
+    )
+    (tmp_path / "lonely.ts").write_text('import { h } from "./lib/h";\nimport { k } from "./lib/k";\nexport function lonely() { h(); k(); }\n', encoding="utf-8")
+    (tmp_path / "lonely.test.ts").write_text('import { lonely } from "./lonely";\nlonely();\n', encoding="utf-8")
+    (tmp_path / "srcly.toml").write_text('[flows]\n"Tools" = { called_by = ["tools.ts#register*"] }\n"Broken" = 3\n', encoding="utf-8")
+
+    body = client.get("/api/symbols/flows", params={"path": str(tmp_path)}).json()
+    # The configured group comes first and is the default; opB never leaves its file, so it is no flow.
+    assert [(g["name"], g["source"], g["flows"], g["dropped"]) for g in body["groups"]] == [("Tools", "config", 1, 1), ("Entry points", "roots", 2, 0)]
+    assert body["group"] == "Tools" and body["depth"] == 4
+    [op] = body["flows"]
+    # The callback's call to k() counts as opA's own.
+    assert op["id"] == "ops.ts#opA" and op["files"] == [["ops.ts", 0], ["lib/h.ts", 1], ["lib/k.ts", 1]] and op["functions"] == 3
+    assert any("Broken" in e for e in body["configErrors"])
+
+    roots = client.get("/api/symbols/flows", params={"path": str(tmp_path), "group": "Entry points"}).json()
+    # A caller in a test file doesn't stop lonely() from being an entry.
+    assert {f["id"] for f in roots["flows"]} == {"tools.ts#registerTools", "lonely.ts#lonely"}
+    assert roots["flows"][0]["id"] == "tools.ts#registerTools"
+    # h.ts and k.ts are read by exactly the same two flows.
+    assert roots["together"] == [{"files": ["lib/h.ts", "lib/k.ts"], "flows": 2}]
+    assert client.get("/api/symbols/flows", params={"path": str(tmp_path), "group": "Nope"}).status_code == 404
+
+
+def test_flows_follow_constructors_and_nested_registrars(client, tmp_path: Path):
+    (tmp_path / ".git").mkdir()
+    (tmp_path / "w.ts").write_text('import { init } from "./i";\nexport class W { constructor() { init(); } }\n', encoding="utf-8")
+    (tmp_path / "i.ts").write_text("export function init() {}\n", encoding="utf-8")
+    (tmp_path / "f.ts").write_text('import { W } from "./w";\nexport function make() { return new W(); }\n', encoding="utf-8")
+    (tmp_path / "r.ts").write_text(
+        'import { make } from "./f";\nexport function register() { outer(); }\nexport function outer() { const registerTools = () => make(); registerTools(); }\n',
+        encoding="utf-8",
+    )
+    (tmp_path / "srcly.toml").write_text('[flows]\n"Tools" = { called_by = ["r.ts#register", "r.ts#outer.registerTools"] }\n', encoding="utf-8")
+    body = client.get("/api/symbols/flows", params={"path": str(tmp_path)}).json()
+    # outer is a registrar (its nested registerTools matched), so only make() is an entry.
+    assert [f["id"] for f in body["flows"]] == ["f.ts#make"]
+    # new W() runs W's constructor, which reaches i.ts.
+    assert body["flows"][0]["files"] == [["f.ts", 0], ["w.ts", 1], ["i.ts", 2]]
+    roots = client.get("/api/symbols/flows", params={"path": str(tmp_path), "group": "Entry points"}).json()
+    assert "w.ts#W.constructor" not in {f["id"] for f in roots["flows"]}
+
+
+def test_flows_keep_constructed_classes_and_folder_globs(client, tmp_path: Path):
+    (tmp_path / ".git").mkdir()
+    (tmp_path / "jobs" / "nested").mkdir(parents=True)
+    (tmp_path / "plain.ts").write_text("export class Plain { size = 1; }\n", encoding="utf-8")
+    (tmp_path / "py.py").write_text("class P:\n    def __init__(self):\n        pass\n    def constructor(self):\n        pass\n", encoding="utf-8")
+    (tmp_path / "jobs" / "run.ts").write_text('import { Plain } from "../plain";\nexport function run() { return new Plain(); }\n', encoding="utf-8")
+    (tmp_path / "jobs" / "nested" / "run.ts").write_text('import { Plain } from "../../plain";\nexport function run() { return new Plain(); }\n', encoding="utf-8")
+    (tmp_path / "mk.py").write_text("from py import P\n\ndef mk():\n    return P()\n", encoding="utf-8")
+    (tmp_path / "srcly.toml").write_text('[flows]\n"Jobs" = ["jobs/*.ts#run"]\n"Py" = ["mk.py#mk"]\n', encoding="utf-8")
+    jobs = client.get("/api/symbols/flows", params={"path": str(tmp_path)}).json()
+    # `*` stays in one folder; a class with no constructor still puts its file in the flow.
+    assert [(f["id"], f["files"]) for f in jobs["flows"]] == [("jobs/run.ts#run", [["jobs/run.ts", 0], ["plain.ts", 1]])]
+    py = client.get("/api/symbols/flows", params={"path": str(tmp_path), "group": "Py"}).json()
+    assert py["flows"][0]["files"] == [["mk.py", 0], ["py.py", 1]] and py["flows"][0]["functions"] == 2

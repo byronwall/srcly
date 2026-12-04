@@ -93,6 +93,13 @@ function patched(patch: Partial<Location>): Location {
   if (!("code" in patch) && newPlace) delete next.code;
   if (next.sel === undefined) delete next.sel;
   if (next.code === undefined) delete next.code;
+  // A flow group and selection belong to one repo: another repo starts on its own default.
+  if ("repo" in patch && patch.repo !== location().repo) {
+    if (!("fgroup" in patch)) delete next.fgroup;
+    if (!("fsel" in patch)) delete next.fsel;
+  }
+  if (next.fgroup === undefined) delete next.fgroup;
+  if (next.fsel === undefined) delete next.fsel;
   return next;
 }
 
