@@ -61,6 +61,7 @@ import {
   WEAK_LEVELS,
   isWeak,
   MEASURES,
+  fileReach,
   fileSize,
   layout,
   matches,
@@ -127,6 +128,7 @@ const folderOfUnclaimed = (id: string) => (id.startsWith(`${UNCLAIMED}:`) ? id.s
 /** The Tests legend's filter for code no capability claims: not a test level, but it has no linked tests. */
 const LOOSE = "unclaimed";
 const filesWord = (n: number) => (n === 1 ? "file" : "files");
+const baseName = (path: string) => path.slice(path.lastIndexOf("/") + 1);
 
 /** "5 capabilities and 4 unclaimed files change": the partners by kind, with the verb that agrees. */
 function partnersLine(caps: number, files: number): string {
@@ -260,6 +262,7 @@ export default function CapabilitiesView(props: {
         if (linksMode()) setLinksMode(false);
         else if (query()) setQuery("");
         else if (levelOnly()) setLevelOnly(null);
+        else if (reachFile()) setFileSel(null);
         else if (selected()) select(null);
         else if (gaps()) setGaps(false);
         else if (focus()) setZoom(byId().get(focus()!)!.parent);
@@ -385,6 +388,16 @@ export default function CapabilitiesView(props: {
     setLinksModeSignal(on);
     writeParam("links", on ? "1" : null);
   };
+  /** A Files row under Blast counts that file; the links picture is of the whole capability, so it closes. */
+  const pickFile = (f: string) => {
+    if (linksMode()) setLinksMode(false);
+    setFileSel(fileSel() === f ? null : f);
+  };
+  /** The links picture is of the whole capability, so opening it drops a one-file count. */
+  const openLinks = () => {
+    if (reachFile()) setFileSel(null);
+    setLinksMode(true);
+  };
   /**
    * The selection's partners on the map, by the box on screen that holds each one (a deeper capability
    * counts for its parent's box): `into` imports it, `out` is imported by it. Null with no selection.
@@ -408,6 +421,19 @@ export default function CapabilitiesView(props: {
     };
     const into = new Map<string, number>();
     const out = new Map<string, number>();
+    // A picked file under Blast: ring only what imports that file.
+    if (reachFile()) {
+      const r = reach();
+      if (!r) return null;
+      // A box that holds several claimants counts each importing file once.
+      const files = new Map<string, Set<string>>();
+      for (const c of r.caps) {
+        const t = place(c.id);
+        if (t && t !== sel) files.set(t, new Set([...(files.get(t) ?? []), ...c.files]));
+      }
+      for (const [t, f] of files) into.set(t, f.size);
+      return { into, out, users: r.caps.length, used: null };
+    }
     for (const e of l.usedBy.get(sel) ?? []) {
       const t = place(e.from);
       if (t && t !== sel) into.set(t, (into.get(t) ?? 0) + e.imports);
@@ -452,6 +478,49 @@ export default function CapabilitiesView(props: {
     const e = edges();
     return e?.status === "ok" && props.map ? blastRadius(props.map, e.edges, e.na) : null;
   });
+  /** The file the Blast lens counts instead of its capability: one picked on the map or in the Files list. */
+  const reachFile = () => {
+    const f = fileSel();
+    return lens() === "blast" && f && current()?.refs.some((r) => r.path === f && r.role !== "tests") ? f : null;
+  };
+  const reach = createMemo(() => {
+    const e = edges();
+    const f = reachFile();
+    return f && e?.status === "ok" && props.map ? fileReach(props.map, e.importers, f) : null;
+  });
+  /** Each of the selection's code files with the number of capabilities that import it; null where the graph does not read it. */
+  const fileCounts = createMemo(() => {
+    const e = edges();
+    const sel = current();
+    if (lens() !== "blast" || !sel || e?.status !== "ok" || !props.map) return new Map<string, number | null>();
+    return new Map(sel.refs.filter((r) => r.role !== "tests").map((r) => [r.path, fileReach(props.map!, e.importers, r.path)?.caps.length ?? null]));
+  });
+  /** The capabilities that import the picked file, its own capability marked; the lead of a file's blast radius. */
+  const fileLead = (): Lead | null => {
+    const f = reachFile();
+    const sel = current();
+    const e = edges();
+    if (!f || !sel || !e || e.status !== "ok") return null;
+    const name = baseName(f);
+    const back = { label: "Count the whole capability", run: () => setFileSel(null) };
+    const r = reach();
+    if (!r) return { hue: BLAST_HUE, text: `${name}: n/a, the import graph does not read it`, rows: [], clear: back };
+    const k = r.caps.length;
+    const whole = blast()?.counts.get(sel.id) ?? 0;
+    return {
+      hue: BLAST_HUE,
+      strong: `${name}: ${k} ${k === 1 ? "capability" : "capabilities"}`,
+      text: k === 1 ? "imports it" : "import it",
+      rows: r.caps.map((c) => ({
+        label: c.id === sel.id ? "This capability" : (byId().get(c.id)?.title ?? c.id),
+        value: `${baseName(c.files[0])}${c.files.length > 1 ? ` +${c.files.length - 1}` : ""}`,
+        open: c.id === sel.id ? undefined : () => select(c.id),
+        title: c.files.join("\n"),
+      })),
+      note: `This file only. ${r.loose.length ? `Unclaimed code imports it too: ${r.loose.map(baseName).join(", ")}. ` : ""}The whole capability: ${whole} other ${whole === 1 ? "capability imports" : "capabilities import"} its files.`,
+      clear: back,
+    };
+  };
   /** Whether the import graph reads any capability's code (one outside `na` with code of its own). */
   const blastMeasured = () => {
     const e = edges();
@@ -714,7 +783,7 @@ export default function CapabilitiesView(props: {
     return {
       title: "Widest blast radius",
       summary: rows.length
-        ? `${rows.length} ${rows.length === 1 ? "capability is" : "capabilities are"} imported by ${WIDE} or more others.`
+        ? `${rows.length} ${rows.length === 1 ? "capability is" : "capabilities are"} imported by ${WIDE} or more others, parent capabilities that claim files included.`
         : `No capability is imported by ${WIDE} or more others.`,
       note: na ? `${na} with no import graph for their files.` : undefined,
       hue: sc.hue,
@@ -822,14 +891,16 @@ export default function CapabilitiesView(props: {
     if (n.loc.direct <= 0) return { hue: BLAST_HUE, text: "No code of its own", rows: [] };
     if (e.na[id]) return { hue: BLAST_HUE, text: `Blast radius: n/a, ${e.na[id]}`, rows: [] };
     const into = links()?.usedBy.get(id) ?? [];
-    const count = new Set(into.map((x) => x.from)).size;
+    const count = blast()?.counts.get(id) ?? 0;
+    const parents = into.map((x) => byId().get(x.from)).filter((n) => n?.children.length).map((n) => n!.title);
+    const split = parents.length ? `Of these ${count}, ${count - parents.length} are leaf capabilities and ${parents.length} ${parents.length === 1 ? "has" : "have"} capabilities inside (${parents.join(", ")}), counted for their own files. ` : "";
     return {
       hue: BLAST_HUE,
       strong: count >= WIDE ? `${count}` : undefined,
       text: count === 0 ? "No other capability imports its code" : `${count >= WIDE ? "" : count + " "}other ${count === 1 ? "capability imports" : "capabilities import"} its code${count < WIDE ? ` (marked from ${WIDE})` : ""}`,
       rows: into.slice(0, 5).map((x) => ({ label: byId().get(x.from)?.title ?? x.from, value: `${x.imports} ${x.imports === 1 ? "import" : "imports"}` })),
       more: into.length > 5 ? into.length - 5 : 0,
-      note: "File level: a file's importers count for every capability that claims it.",
+      note: `${split}File level: a file's importers count for every capability that claims it, and an import through a re-export counts for the file that defines the name. Select a file to count its importers only, with imports that name it as a re-export.`,
     };
   };
   /** A tile is lit when it matches the search and the legend filter; others fade back. */
@@ -1014,11 +1085,20 @@ export default function CapabilitiesView(props: {
           </select>
         </Show>
         <Show
-          when={!lensWait()}
+          when={!lensWait() && !reachFile()}
           fallback={
-            <span class="cap-lens-note" data-cap-lens-note>
-              {lensWait()}
-            </span>
+            <Show
+              when={!lensWait()}
+              fallback={
+                <span class="cap-lens-note" data-cap-lens-note>
+                  {lensWait()}
+                </span>
+              }
+            >
+              <button type="button" class="cap-weak" aria-pressed="true" title="Count the whole capability" onClick={() => setFileSel(null)} data-cap-reach-file>
+                Importers of {baseName(reachFile()!)} only ×
+              </button>
+            </Show>
           }
         >
           <div class="flex shrink-0 items-center gap-1" role="group" aria-label="Show one color">
@@ -1198,6 +1278,8 @@ export default function CapabilitiesView(props: {
                     // Unclaimed code stays hatched, unless the Changed lens finds changes in it.
                     if (folder || t.id === UNCLAIMED) return c === null ? { bg: "transparent", hover: "var(--plc-surface-hover)", mark: LEVEL_STYLE.group.mark } : changeFill(c);
                     if (lens() === "weak") return LEVEL_STYLE[level()];
+                    // Counting one file: capability counts step back, and only the rings speak.
+                    if (reachFile()) return LEVEL_STYLE.solid;
                     const sc = scored();
                     if (sc) {
                       const v = sc.scores.get(t.id);
@@ -1208,6 +1290,7 @@ export default function CapabilitiesView(props: {
                   const flag = (): string | null => {
                     if (file && lens() === "weak") return null;
                     if (lens() === "weak") return isWeak(level()) ? (level() === "none" ? " · no test" : " · thin") : level() === "untested" ? " · untested" : level() === "inherited" ? " · end to end" : null;
+                    if (reachFile()) return null;
                     if (scored()) {
                       const v = file ? undefined : scored()!.scores.get(t.id);
                       return v ? ` · ${v.flag}` : null;
@@ -1346,11 +1429,20 @@ export default function CapabilitiesView(props: {
               <Show when={!linksMode() && linkMarks() && placeOfSelection()}>
                 {(b) => (
                   <div class="cap-link-chip" style={{ left: `${Math.max(2, Math.min(b().x + 2, size().w - 260))}px`, top: `${Math.min(b().y + b().h + 3, size().h - 32)}px` }} data-cap-link-chip>
-                    <span style={{ color: "var(--plc-chart-2)" }}>{linkMarks()!.users} use it</span>
-                    <span class="text-[var(--plc-on-subtle)]">·</span>
-                    <span>{linkMarks()!.used} it uses</span>
-                    <button type="button" class="cap-link-open" onClick={() => setLinksMode(true)} data-cap-show-links>
-                      Show links →
+                    <Show
+                      when={linkMarks()!.used !== null}
+                      fallback={
+                        <span style={{ color: "var(--plc-chart-2)" }}>
+                          {linkMarks()!.users} {linkMarks()!.users === 1 ? "capability imports" : "capabilities import"} {baseName(reachFile()!)}
+                        </span>
+                      }
+                    >
+                      <span style={{ color: "var(--plc-chart-2)" }}>{linkMarks()!.users} use it</span>
+                      <span class="text-[var(--plc-on-subtle)]">·</span>
+                      <span>{linkMarks()!.used} it uses</span>
+                    </Show>
+                    <button type="button" class="cap-link-open" onClick={openLinks} data-cap-show-links>
+                      {reachFile() ? "Capability links →" : "Show links →"}
                     </button>
                   </div>
                 )}
@@ -1413,7 +1505,7 @@ export default function CapabilitiesView(props: {
                     hue={lensHue()}
                     ranked={rankedScores()}
                     onSelect={select} onHover={hoverIn} onHoverOut={hoverOut} />}>
-                {(n) => <Detail node={n()} root={props.map?.root ?? ""} onMapChanged={props.onMapChanged} byId={byId()} links={linksOf(n().id)} unbacked={unbackedOf(n().id)} lead={leadOf(n().id)} ranked={lens() === "together" ? rankedScores() : null} onRankSelect={select} onShowLinks={linksMode() ? undefined : () => setLinksMode(true)} current={fileSel()} change={lensChange(n().id)} diff={lens() === "changed" ? changedFiles()?.files : undefined} onSelect={select} onOpenAt={props.onOpenAt} />}
+                {(n) => <Detail node={n()} root={props.map?.root ?? ""} onMapChanged={props.onMapChanged} byId={byId()} links={linksOf(n().id)} unbacked={unbackedOf(n().id)} lead={fileLead() ?? leadOf(n().id)} fileReach={lens() === "blast" ? fileCounts() : undefined} onPickFile={lens() === "blast" ? pickFile : undefined} ranked={lens() === "together" ? rankedScores() : null} onRankSelect={select} onShowLinks={linksMode() ? undefined : openLinks} current={fileSel()} change={lensChange(n().id)} diff={lens() === "changed" ? changedFiles()?.files : undefined} onSelect={select} onOpenAt={props.onOpenAt} />}
               </Show>
             }
           >
@@ -1695,7 +1787,7 @@ function ChangeLine(props: { node: CapNode; change: Change | null; since: string
 }
 
 /** A scored lens's lead in the card and the inspector: why this capability has its color, then its evidence rows. */
-type Lead = { hue: string; strong?: string; text: string; rows: { label: string; value: string; open?: () => void }[]; more?: number; note?: string };
+type Lead = { hue: string; strong?: string; text: string; rows: { label: string; value: string; open?: () => void; title?: string }[]; more?: number; note?: string; clear?: { label: string; run: () => void } };
 
 function LensLead(props: { lead: Lead }) {
   return (
@@ -1710,7 +1802,7 @@ function LensLead(props: { lead: Lead }) {
         <ul class="cap-card-files">
           <For each={props.lead.rows}>
             {(r) => (
-              <li>
+              <li title={r.title}>
                 <Show when={r.open} fallback={<span class="min-w-0 truncate">{r.label}</span>}>
                   <button type="button" class="cap-lead-open min-w-0 truncate text-left" onClick={() => r.open!()} data-cap-lead-open>
                     {r.label}
@@ -1727,6 +1819,13 @@ function LensLead(props: { lead: Lead }) {
       </Show>
       <Show when={props.lead.note}>
         <p class="mt-1 text-[11px] leading-snug text-[var(--plc-on-subtle)]">{props.lead.note}</p>
+      </Show>
+      <Show when={props.lead.clear}>
+        {(c) => (
+          <button type="button" class="cap-link mt-1 text-[12px]" onClick={() => c().run()} data-cap-lead-clear>
+            {c().label}
+          </button>
+        )}
       </Show>
     </div>
   );
@@ -2392,6 +2491,9 @@ function Detail(props: {
   /** Labels the check found no import behind (`unbacked-use`), by target ID. */
   unbacked: Set<string>;
   lead: Lead | null;
+  /** Under Blast: each code file's importing capabilities, and the pick that counts one file. */
+  fileReach?: Map<string, number | null>;
+  onPickFile?: (file: string) => void;
   /** A lens that ranks around the selection (Changes with): its list, under the lead. */
   ranked?: Ranked | null;
   onRankSelect?: (id: string) => void;
@@ -2404,7 +2506,8 @@ function Detail(props: {
 }) {
   const item = (r: CapRef): FileItem => {
     const d = props.diff?.[r.path];
-    return { ...refItem(r, props.onOpenAt), badge: d ? `+${d[0]} −${d[1]}` : undefined };
+    const k = r.role === "tests" ? undefined : props.fileReach?.get(r.path);
+    return { ...refItem(r, props.onOpenAt), badge: d ? `+${d[0]} −${d[1]}` : undefined, note: k === undefined ? undefined : k === null ? "importers n/a" : `used by ${k}` };
   };
   const code = () => props.node.refs.filter((r) => r.role !== "tests").map(item);
   const tests = () => props.node.refs.filter((r) => r.role === "tests").map(item);
@@ -2453,7 +2556,8 @@ function Detail(props: {
                   Show links as a picture →
                 </button>
               </Show>
-              <Show when={l().usedBy.length}>
+              {/* A picked file's importers lead the panel: the whole capability's list would count something else. */}
+              <Show when={l().usedBy.length && !props.lead?.clear}>
                 <LinkSection title="Used by" dir="usedBy" node={props.node} list={l().usedBy} byId={props.byId} onSelect={props.onSelect} />
               </Show>
               <Show when={l().uses.length}>
@@ -2506,7 +2610,7 @@ function Detail(props: {
       </Show>
       <Show when={code().length}>
         <RailSection title="Files" count={code().length}>
-          <FileList files={code()} current={props.current} onOpen={props.onOpenAt} />
+          <FileList files={code()} current={props.current} onOpen={props.onOpenAt} onSelect={props.onPickFile} />
           <Show when={props.node.descriptions?.files}>
             <p class="cap-desc-share" data-cap-desc-share>
               Descriptions: {props.node.descriptions!.described} of {props.node.descriptions!.files} files
