@@ -98,10 +98,12 @@ function patched(patch: Partial<Location>): Location {
     if (!("fgroup" in patch)) delete next.fgroup;
     if (!("fsel" in patch)) delete next.fsel;
     if (!("ffile" in patch)) delete next.ffile;
+    if (!("fread" in patch)) delete next.fread;
   }
   if (next.fgroup === undefined) delete next.fgroup;
   if (next.fsel === undefined) delete next.fsel;
   if (next.ffile === undefined) delete next.ffile;
+  if (!next.fread) delete next.fread;
   return next;
 }
 
