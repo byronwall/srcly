@@ -16,6 +16,7 @@ from typing import Iterable, Optional
 
 from app.services.findings.model import Finding
 
+MANUAL_SHOWN = 20
 DELETE_RULES = frozenset({"unreachable-file"})
 """Rules whose fix deletes a file: only applied when named with ``--rule``."""
 
@@ -130,6 +131,14 @@ def run(root: Path, rules: Optional[set[str]] = None, apply: bool = False) -> st
     lines.append(f"{verb} {len(fix_plan.applied)} fixes in {files} files.")
     for f, why in fix_plan.skipped:
         lines.append(f"Skipped {f.rule} at {Path(f.path).relative_to(root).as_posix()}:{f.line}: {why}")
+    # A finding of a rule that has fixes, with no fix of its own: say so, or the count reads as complete.
+    fixable = {f.rule for f in result.findings if f.fix is not None and not f.fix.get("delete")}
+    manual = [f for f in result.findings if f.fix is None and f.rule in fixable and (not rules or f.rule in rules)]
+    if manual:
+        lines.append(f"{len(manual)} findings of these rules have no safe automatic fix; edit them by hand:")
+        lines += [f"  {Path(f.path).relative_to(root).as_posix()}:{f.line} {f.rule} {f.message}" for f in manual[:MANUAL_SHOWN]]
+        if len(manual) > MANUAL_SHOWN:
+            lines.append(f"  … {len(manual) - MANUAL_SHOWN} more: `srcly findings --rule <rule>` lists them all")
     if fix_plan.held:
         lines.append(
             f"{len(fix_plan.held)} unreachable files can be deleted: check them, then run "
@@ -138,4 +147,9 @@ def run(root: Path, rules: Optional[set[str]] = None, apply: bool = False) -> st
     lines.extend(f"Not checked: {reason}" for reason in failed)
     if not apply and fix_plan.applied:
         lines.append("Run again with --write to apply.")
+    if apply and fix_plan.applied:
+        lines.append(
+            "Run `srcly findings --refresh` again: a removed export or file can leave more dead code behind it. "
+            "srcly does not reformat; run the project's formatter on the changed files."
+        )
     return "\n".join(line for line in lines if line)

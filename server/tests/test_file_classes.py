@@ -22,6 +22,8 @@ from app.services.file_classes import classify
         (".github/workflows/ci.yml", "config"),
         ("docs/research/cases.tsv", "data"),
         ("app/prisma/schema.prisma", "data"),
+        ("app/src/routes/admin/archive/snapshots/[id].tsx", "code"),
+        ("app/tests/snapshots/home.png", "fixture"),
         ("LICENSE", "docs"),
         ("packages/ui/COPYING", "docs"),
         ("LICENSE-MIT", "docs"),

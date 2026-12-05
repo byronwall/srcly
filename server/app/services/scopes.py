@@ -217,7 +217,7 @@ def provenance_line(p: dict[str, Any]) -> str:
         if not parts:
             checks += " (finding_count N/A)"
         elif p["code_files_unchecked"]:
-            checks += f"; {p['code_files_unchecked']} of {p['code_files']} code files have none (finding_count N/A)"
+            checks += f"; {p['code_files_unchecked']} of {p['code_files']} code files are checked by no tool (finding_count N/A)"
     failed = f"; {_files(p['files_failed'])} failed analysis (LOC only)" if p["files_failed"] else ""
     return f"Analysis: {scan}; {history}; {checks}{failed}."
 

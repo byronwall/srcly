@@ -451,6 +451,19 @@ def _used_in_own_file(info: TsFileInfo, local: str) -> bool:
     return False
 
 
+def _export_specifier(info: TsFileInfo, name: str):
+    """The ``x`` of an ``export { x }`` (or ``export { y as x }``) clause that exports ``name``."""
+    stack = [info.tree_root] if info.tree_root is not None else []
+    while stack:
+        node = stack.pop()
+        if node.type == "export_specifier":
+            shown = node.child_by_field_name("alias") or node.child_by_field_name("name")
+            if shown is not None and shown.text == name.encode():
+                return node
+        stack.extend(node.children)
+    return None
+
+
 def _export_line(info: TsFileInfo, name: str, local: str) -> tuple[int, int, int]:
     decl = info.decl_nodes.get(local)
     if decl is not None:
@@ -514,7 +527,15 @@ def analyze(root: Path, files: Optional[list[Path]] = None, tool_id: str = "srcl
             if users:
                 # Exports of test helpers (reached only from tests) are for tests.
                 if all(u in tests for u in users) and f in from_prod:
-                    add(f, line, end, col, "test-only-export", f"`{name}` is imported only by tests")
+                    # Two cases with different actions: the file needs the code, or nothing in production does.
+                    own = "its own file uses it too" if _used_in_own_file(info, local) else "no production code uses it"
+                    add(f, line, end, col, "test-only-export", f"`{name}` is imported only by tests; {own}")
+                continue
+            clause = _export_specifier(info, name) if local not in info.decl_nodes else None
+            if clause is not None and not passers:
+                # `import { x } from "./a"; export { x }`: the file does not declare `x`, so there is no `export` to drop.
+                row = clause.start_point.row + 1
+                add(f, row, row, clause.start_point.column + 1, "unused-export", f"`{name}` is in an `export {{ }}` clause here but is never imported from this file: delete it from the clause")
                 continue
             if passers:
                 via = ", ".join(sorted(_rel(p, root) for p in passers))

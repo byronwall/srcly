@@ -62,3 +62,22 @@ def test_fixes_keep_tsc_passing(tmp_path: Path) -> None:
     assert a.startswith('import { createEffect, onMount, onCleanup } from "solid-js";\nfunction inner()')
     assert "    onCleanup(() => clearTimeout(t));\n" in a
     assert "    onCleanup(function stop() {});\n" in a
+
+
+def test_fix_names_the_findings_it_cannot_fix(tmp_path: Path) -> None:
+    """A destructured export has no safe edit: the summary lists it, so the fix count does not read as complete."""
+    root = tmp_path.resolve()
+    files = {
+        "package.json": '{"name": "x"}',
+        "src/index.ts": 'import { a } from "./state";\na();\n',
+        "src/state.ts": "export const [a, setA] = [() => setA, () => 1];\nexport function local() { return 1; }\nlocal();\n",
+    }
+    for rel, text in files.items():
+        (root / rel).parent.mkdir(parents=True, exist_ok=True)
+        (root / rel).write_text(text, encoding="utf-8")
+
+    dry = fixes.run(root)
+    assert "Would apply 1 fixes in 1 files." in dry
+    assert "1 findings of these rules have no safe automatic fix; edit them by hand:\n  src/state.ts:1 export-used-in-file-only `setA`" in dry
+
+    assert "Run `srcly findings --refresh` again" in fixes.run(root, apply=True)

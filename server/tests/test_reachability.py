@@ -102,3 +102,20 @@ def test_browser_extension_files_and_documented_scripts_are_entries(tmp_path: Pa
         "packages/web/scripts/db/seed.ts",
         "web/loose.js",
     ]
+
+
+def test_messages_name_the_right_action(tmp_path: Path) -> None:
+    """A re-export clause has no `export` to drop, and a test-only export says whether its file still needs the code."""
+    app = tmp_path.resolve() / "app"
+    _write(app / "package.json", '{"name": "app"}')
+    _write(app / "src" / "index.ts", 'import "./group";\nimport { used } from "./lib";\nused();\n')
+    _write(app / "src" / "rank.ts", "export const rankBetween = 1;\n")
+    _write(app / "src" / "group.ts", 'import { rankBetween } from "./rank";\nexport { rankBetween };\nexport const g = rankBetween;\n')
+    _write(app / "src" / "lib.ts", "export function used() { return inner(); }\nexport function inner() { return 1; }\nexport function lone() { return 2; }\n")
+    _write(app / "src" / "lib.test.ts", 'import { inner, lone } from "./lib";\ninner(); lone();\n')
+
+    got = {(Path(f.path).name, f.line, f.rule): f.message for f in analyze(tmp_path)}
+
+    assert got[("group.ts", 2, "unused-export")].endswith("is never imported from this file: delete it from the clause")
+    assert got[("lib.ts", 2, "test-only-export")] == "`inner` is imported only by tests; its own file uses it too"
+    assert got[("lib.ts", 3, "test-only-export")] == "`lone` is imported only by tests; no production code uses it"
