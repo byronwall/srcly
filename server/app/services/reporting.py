@@ -178,7 +178,7 @@ def build_report_payload(
     by_metric = {
         cohort: rank_by_metric(tree, metric, cohort=cohort, root_path=root_path) for cohort in ("file", "function")
     }
-    findings = build_findings(ranked, limit=limit, classes=include_classes)
+    findings = build_findings(ranked, limit=limit, classes=include_classes, root_path=root_path)
     folders = scopes.explain(
         tree, root_path, ".", {item["path"]: item for item in ranked}, limit=8, classes=tuple(include_classes)
     )
@@ -198,7 +198,7 @@ def build_report_payload(
     )
     manifest = build_manifest(root_path=root_path, profile=profile)
     capabilities_section = capability_facts.report_section(
-        root_path, build_findings(ranked, limit=len(ranked), classes=include_classes), scopes.start_at, scan=tree._scan
+        root_path, build_findings(ranked, limit=len(ranked), classes=include_classes, root_path=root_path), scopes.start_at, scan=tree._scan
     )
     manifest["activity"] = tree.activity.model_dump() if tree.activity else None
     manifest["checks"] = tree.findings.model_dump() if tree.findings else None
@@ -504,12 +504,17 @@ def rank_nodes(
 
 
 def build_findings(
-    ranked: list[dict[str, Any]], *, limit: int = 50, classes: Iterable[str] = ("code",)
+    ranked: list[dict[str, Any]], *, limit: int = 50, classes: Iterable[str] = ("code",), root_path: Path | None = None
 ) -> list[dict[str, Any]]:
-    """The triage queue: ranked items of the given file classes (``code`` by default)."""
+    """The triage queue: ranked items of the given file classes (``code`` by default).
+
+    With ``root_path``, byte-identical files are one finding: the first path keeps the row and
+    names the others in ``copies``, so a copied file never takes two slots.
+    """
     findings: list[dict[str, Any]] = []
     seen: set[tuple[str, str]] = set()
     classes = set(classes)
+    twins: dict[tuple, list[tuple[dict[str, Any], bytes | None]]] = {}
 
     for item in ranked:
         if len(findings) >= limit:
@@ -517,6 +522,16 @@ def build_findings(
         if item.get("file_class", "code") not in classes:
             continue
         metrics = item.get("metrics", {})
+        if root_path is not None and item.get("cohort", "file") == "file":
+            # Equal metrics are the cheap test; only then are the bytes read.
+            same = twins.setdefault((item["score"], json.dumps(metrics, sort_keys=True, default=str)), [])
+            content = _file_bytes(root_path, item["path"]) if same else None
+            original = next((f for f, _ in same if content is not None and _file_bytes(root_path, f["path"]) == content), None)
+            if original is not None:
+                original["copies"].append(item["path"])
+                continue
+        else:
+            same = None
         category = _category_for_metrics(metrics)
         key = (item["path"], category)
         if key in seen:
@@ -545,10 +560,25 @@ def build_findings(
                 "witnesses": item.get("witnesses") or {},
                 "suggested_action": _suggested_action(category, item),
                 "agent_prompt": _agent_prompt(category),
+                "copies": [],
             }
         )
+        if same is not None:
+            same.append((findings[-1], None))
 
+    for finding in findings:
+        if copies := finding["copies"]:
+            shown = ", ".join(f"`{c}`" for c in copies[:3]) + (f" and {len(copies) - 3} more" if len(copies) > 3 else "")
+            finding["reason"] += f"; {len(copies) + 1} byte-identical copies (also {shown})"
+            finding["suggested_action"] = f"Keep one copy and import it from the other paths ({shown}), then: " + finding["suggested_action"]
     return findings
+
+
+def _file_bytes(root_path: Path, path: str) -> bytes | None:
+    try:
+        return (root_path / path).read_bytes()
+    except OSError:
+        return None
 
 
 def summarize_tree(
