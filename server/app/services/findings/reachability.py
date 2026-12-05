@@ -64,7 +64,9 @@ _SRC_ENTRY = re.compile(r"^(app|main|index|middleware|entry-[\w-]+)\.[cm]?[jt]sx
 _CONFIG = re.compile(r"\.config\.[cm]?[jt]s$")
 _SCRIPT_SRC = re.compile(r"""<script[^>]*\ssrc=["']([^"']+)["']""")
 _STRING = re.compile(r"""["'`]([^"'`\s]+\.[cm]?[jt]sx?)["'`]|["'`](\.{1,2}/[^"'`\s]+)["'`]""")
-_INJECTED = re.compile(r"""\bfiles\s*:\s*\[([^\]]*)\]""")
+# The `files` of a script-injection call (`chrome.scripting.executeScript({ files: [...] })`), not of any object.
+_INJECTED = re.compile(r"""\b(?:executeScript|insertCSS|registerContentScripts)\s*\([^;]{0,400}?["']?\bfiles["']?\s*:\s*\[([^\]]*)\]""", re.S)
+_PATH_TOKEN = re.compile(r"[\w@.-]+(?:/[\w@.\[\]-]+)+")
 _QUOTED = re.compile(r"""["'`]([^"'`]+)["'`]""")
 _IDENT = frozenset({"identifier", "type_identifier", "shorthand_property_identifier"})
 
@@ -277,41 +279,63 @@ def _extension_entries(folder: Path, graph: Graph) -> set[Path]:
                 collect(x)
 
     collect(data)
-    for page in [n for n in names if n.endswith((".html", ".htm"))]:
-        try:
-            names += _SCRIPT_SRC.findall((folder / page.lstrip("/")).read_text(encoding="utf-8", errors="replace"))
-        except OSError:
-            continue
+    out: set[Path] = set()
+
+    def add(base: Path, name: str) -> None:
+        """A manifest path is relative to the extension root; a leading ``/`` is that root too."""
+        target = folder / name.lstrip("/") if name.startswith("/") else base / name
+        if "*" in name:  # `web_accessible_resources` takes globs
+            try:
+                out.update(hit.resolve() for hit in folder.glob(name.lstrip("/")) if hit.resolve() in graph.infos)
+            except (OSError, ValueError):
+                pass
+            return
+        hit = graph.resolver._try_module(target)
+        if hit is not None:
+            out.add(hit)
+
+    for name in names:
+        add(folder, name)
+        if name.endswith((".html", ".htm")):
+            # A page's own script URLs resolve from the page, as the browser does.
+            page = folder / name.lstrip("/")
+            try:
+                sources = _SCRIPT_SRC.findall(page.read_text(encoding="utf-8", errors="replace"))
+            except OSError:
+                continue
+            for src in sources:
+                add(page.parent, src)
     for f, info in graph.infos.items():
         if folder in f.parents and info.tree_root is not None:
             for group in _INJECTED.findall(info.tree_root.text.decode("utf-8", "replace")):
-                names += _QUOTED.findall(group)
-    out: set[Path] = set()
-    for name in names:
-        hit = graph.resolver._try_module(folder / name.lstrip("/"))
-        if hit is not None:
-            out.add(hit)
+                for name in _QUOTED.findall(group):
+                    add(folder, name)
     return out
 
 
 def _documented_scripts(graph: Graph, skip: set[Path]) -> set[Path]:
-    """Files below a ``scripts`` or ``bin`` folder that a Markdown doc under the root names by path."""
-    wanted: dict[str, Path] = {}
+    """
+    Files below a ``scripts`` or ``bin`` folder that a Markdown doc under the root names by path.
+    The doc must hold the path as a whole token, from the ``scripts``/``bin`` folder or from any
+    folder above it (``scripts/db/seed.ts``, ``packages/api/scripts/db/seed.ts``). A doc that
+    names only the short path keeps every file with that path: keeping one too many is the safe side.
+    """
+    wanted: dict[Path, set[str]] = {}
     for f in graph.infos:
         parts = _rel(f, graph.root).split("/")
         start = next((i for i, part in enumerate(parts[:-1]) if part in _RUN_DIRS), None)
         if f not in skip and start is not None:
-            wanted["/".join(parts[start:])] = f
+            wanted[f] = {"/".join(parts[i:]) for i in range(start + 1)}
     if not wanted:
         return set()
-    out: set[Path] = set()
+    named: set[str] = set()
     for doc in walk_source_files(graph.root, {".md", ".mdx"}):
         try:
             text = doc.read_text(encoding="utf-8", errors="replace")
         except OSError:
             continue
-        out.update(f for path, f in wanted.items() if path in text)
-    return out
+        named.update(token.lstrip("./") for token in _PATH_TOKEN.findall(text))
+    return {f for f, paths in wanted.items() if paths & named}
 
 
 def config_entries(root: Path) -> list[str]:
@@ -352,7 +376,9 @@ def find_entries(graph: Graph, extra_globs: Iterable[str] = ()) -> tuple[set[Pat
                 hit = graph.resolver._try_module(pkg / src.lstrip("/"))
                 if hit is not None:
                     prod.add(hit)
-    for folder in {f.parent for f in graph.infos}:
+    # A manifest can sit above every source file (`extension/manifest.json` over `extension/src/`).
+    folders = {d for f in graph.infos for d in f.parents if d == root or root in d.parents}
+    for folder in folders:
         if (folder / "manifest.json").is_file():
             prod |= _extension_entries(folder, graph)
     prod |= _documented_scripts(graph, prod | tests)
