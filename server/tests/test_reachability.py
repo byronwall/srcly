@@ -49,3 +49,28 @@ def test_reachability_follows_imports_and_config_strings(tmp_path: Path) -> None
 def test_no_entries_means_not_analyzed(tmp_path: Path) -> None:
     _write(tmp_path / "lib" / "a.ts", "export const a = 1;\n")
     assert analyze(tmp_path) is None
+
+
+def test_browser_extension_files_and_documented_scripts_are_entries(tmp_path: Path) -> None:
+    """A manifest's scripts, its pages' scripts and injected files are reached; so is a script a doc names."""
+    root = tmp_path.resolve()
+    _write(root / "app" / "package.json", '{"name": "app"}')
+    _write(root / "app" / "src" / "index.ts", "export {};\n")
+    _write(root / "app" / "scripts" / "browser" / "example-check.mjs", "export {};\n")
+    _write(root / "app" / "scripts" / "browser" / "forgotten.mjs", "export {};\n")
+    _write(root / "app" / "docs" / "checks.md", "Copy it: `cp scripts/browser/example-check.mjs tmp/`\n")
+    ext = root / "extension"
+    _write(ext / "manifest.json", '{"manifest_version": 3, "background": {"service_worker": "background.js"}, "action": {"default_popup": "popup.html"}}')
+    _write(ext / "popup.html", '<script type="module" src="popup.js"></script>\n')
+    _write(ext / "background.js", 'import { post } from "./api-client.js";\nchrome.scripting.executeScript({ target: {}, files: ["content.js"] });\npost();\n')
+    _write(ext / "api-client.js", "export function post() {}\n")
+    _write(ext / "popup.js", "document.title = 'x';\n")
+    _write(ext / "content.js", "document.title = 'y';\n")
+    _write(ext / "old.js", "document.title = 'z';\n")
+    # A manifest.json that is not an extension manifest adds no entry.
+    _write(root / "web" / "manifest.json", '{"name": "pwa", "start_url": "loose.js"}')
+    _write(root / "web" / "loose.js", "export {};\n")
+
+    got = sorted(Path(f.path).relative_to(root).as_posix() for f in analyze(root) if f.rule == "unreachable-file")
+
+    assert got == ["app/scripts/browser/forgotten.mjs", "extension/old.js", "web/loose.js"]
