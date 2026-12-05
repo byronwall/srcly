@@ -37,9 +37,10 @@ _DIAGRAM_SUFFIXES = {".dot", ".gv"}
 _CONFIG_NAMES = {"Makefile", "GNUmakefile", "makefile"}
 _CONFIG_DIRS = {".storybook"}
 _SCRIPT_SUFFIXES = {".js", ".cjs", ".mjs", ".ts", ".cts", ".mts"}
-# What a `snapshots/` folder of recorded output holds. Any other file there is source: `snapshots` is also a product word.
-_SNAPSHOT_SUFFIXES = _DOC_SUFFIXES | _DATA_SUFFIXES | _CONFIG_SUFFIXES | _STYLE_SUFFIXES | {
-    "", ".snap", ".html", ".htm", ".xml", ".svg", ".png", ".jpg", ".jpeg", ".gif", ".webp", ".pdf", ".bin",
+# Source types: a file of one of these under `snapshots/` is code (`snapshots` is also a product word).
+_SOURCE_SUFFIXES = _SCRIPT_SUFFIXES | {
+    ".tsx", ".jsx", ".py", ".go", ".rs", ".java", ".rb", ".php", ".c", ".h", ".cc", ".cpp", ".cxx", ".hpp", ".cs",
+    ".kt", ".kts", ".swift", ".scala", ".m", ".mm", ".lua", ".vue", ".svelte", ".astro", ".sh",
 }
 _LOCKFILES = {"package-lock.json", "pnpm-lock.yaml", "yarn.lock", "uv.lock", "poetry.lock", "Cargo.lock", "Gemfile.lock"}
 
@@ -72,8 +73,8 @@ def classify(path: str, root: Optional[Path] = None) -> tuple[FileClass, str]:
         return "generated", f"under {hit}/"
     if suffix == ".snap":
         return "fixture", "test snapshot (.snap)"
-    # `snapshots` is also a product word (a route `routes/admin/snapshots/[id].tsx`): there, only recorded-output file types.
-    if hit := next((d for d in dirs if d in _FIXTURE_DIRS and (d != "snapshots" or suffix in _SNAPSHOT_SUFFIXES)), None):
+    # `snapshots` is also a product word (a route `routes/admin/snapshots/[id].tsx`): there, only files that are not source.
+    if hit := next((d for d in dirs if d in _FIXTURE_DIRS and (d != "snapshots" or suffix not in _SOURCE_SUFFIXES)), None):
         return "fixture", f"under {hit}/"
     if ".stories." in name:
         return "fixture", "Storybook story (.stories.)"
