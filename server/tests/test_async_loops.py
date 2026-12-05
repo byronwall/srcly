@@ -58,3 +58,36 @@ def test_await_in_loop_leaves_loops_that_are_serial_on_purpose() -> None:
     found = check_source("x.ts", SERIAL, "srcly-async")
     assert [f.line for f in found] == [4, 11, 16]
     assert "mark the loop `// srcly: serial`" in found[0].message
+
+
+EDGES = b"""
+const save = async tx => { for (const row of rows) await saveRow(tx, row); };
+withClient(async (client: TransactionClient) => { for (const row of rows) await saveRow(client, row); });
+async function shadow(rows: Row[], tx: Tx) {
+  if (rows.length) { const tx = globalDb; for (const row of rows) await saveRow(tx, row); }   // 5: flagged, a local `tx`
+}
+const one = 1;
+async function steps(rows: Row[]) {
+  for (let i = 0; i < rows.length; i += one) await db.load(rows[i]);   // 9: flagged, the step is one
+  for (let i = 1; i < rows.length; i *= 2) await db.load(rows[i]);     // 10: flagged, not a chunk
+  for (const group of groups) {                                        // returns from an inner loop
+    const list = await load(group);
+    for (const item of list) if (item.ok) return item;
+  }
+  search: for (const row of rows) {                                    // a labeled break out of a switch
+    switch (await kind(row)) { case "hit": break search; }
+  }
+  for (const row of rows) {                                            // 18: flagged, the break leaves the block only
+    skip: { if (row.skip) break skip; await plain(row); }
+  }
+  console.log("// srcly: serial");
+  for (const row of rows) await plain(row);                            // 22: flagged, a string is no mark
+  /* the API allows one request at a time
+     srcly: serial */
+  for (const row of rows) await rateLimited(row);
+}
+"""
+
+
+def test_await_in_loop_reads_bindings_exits_and_marks_exactly() -> None:
+    assert [f.line for f in check_source("x.ts", EDGES, "srcly-async")] == [5, 9, 10, 18, 22]

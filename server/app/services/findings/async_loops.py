@@ -51,7 +51,7 @@ _FUNCTIONS = frozenset({
 })
 _TX_TYPE = re.compile(rb"Transaction|\bTx\b")
 _TX_NAME = re.compile(rb"tx|trx")
-_SERIAL_MARK = re.compile(rb"(//|/\*|\*).*\bsrcly:\s*serial\b")
+_SERIAL_MARK = re.compile(rb"\bsrcly:\s*serial\b")
 _DB_CALL = re.compile(rb"\b(prisma|db|tx)\s*\.|\.(findMany|findFirst|findUnique|groupBy|\$queryRaw)\b")
 
 
@@ -132,27 +132,54 @@ def _guarded_exit(body, tainted: set[bytes]) -> bool:
     return False
 
 
-def _stops_early(body) -> bool:
-    """A ``return``, or a ``break`` that leaves this loop (not a ``switch`` case's own)."""
-    for n in _walk(body, _FUNCTIONS | _LOOPS | {"switch_statement"}):
-        if n.type in ("break_statement", "return_statement"):
+def _stops_early(loop, body) -> bool:
+    """A ``return``, or a ``break`` that leaves this loop: not a nested loop's or a ``switch`` case's own."""
+    labels = set()
+    cur = loop.parent
+    while cur is not None and cur.type == "labeled_statement":
+        labels.add(cur.child_by_field_name("label").text)
+        cur = cur.parent
+    stack = [(body, False)]
+    while stack:
+        node, nested = stack.pop()
+        if node.type == "return_statement":
             return True
-    # A `return` inside a `switch` still leaves the loop; its `break` does not.
-    return any(n.type == "return_statement" for n in _walk(body, _FUNCTIONS | _LOOPS))
+        if node.type == "break_statement":
+            label = node.child_by_field_name("label")
+            if label.text in labels if label is not None else not nested:
+                return True
+        if node.type in _FUNCTIONS:
+            continue
+        nested = nested or (node.id != body.id and node.type in _LOOPS | {"switch_statement"})
+        stack.extend((c, nested) for c in node.children)
+    return False
 
 
-def _chunked(loop) -> bool:
-    """``for (...; ...; i += size)``: any step other than one."""
+def _chunked(loop, root) -> bool:
+    """``for (...; ...; i += size)``: a step that is not one."""
     step = loop.child_by_field_name("increment") if loop.type == "for_statement" else None
     if step is None or step.type != "augmented_assignment_expression":
         return False
-    right = step.child_by_field_name("right")
-    return right is not None and right.text != b"1"
+    op, right = step.child_by_field_name("operator"), step.child_by_field_name("right")
+    if op is None or op.text != b"+=" or right is None or right.text == b"1":
+        return False
+    if right.type == "identifier":  # `const step = 1`
+        for n in _walk(root, frozenset()):
+            if n.type == "variable_declarator" and n.child_by_field_name("name").text == right.text:
+                value = n.child_by_field_name("value")
+                if value is not None and value.text == b"1":
+                    return False
+    return True
 
 
-def _marked_serial(loop, lines: list[bytes]) -> bool:
-    row = loop.start_point.row
-    return any(_SERIAL_MARK.search(lines[r]) for r in (row - 1, row) if 0 <= r < len(lines))
+def _serial_rows(root) -> set[int]:
+    """Rows where a comment says ``srcly: serial``."""
+    rows = set()
+    for n in _walk(root, frozenset()):
+        if n.type == "comment":
+            for m in _SERIAL_MARK.finditer(n.text):
+                rows.add(n.start_point.row + n.text.count(b"\n", 0, m.start()))
+    return rows
 
 
 def _callee(await_node) -> Optional[object]:
@@ -172,25 +199,33 @@ def _in_transaction(await_node) -> bool:
 
 
 def _is_tx(await_node, head) -> bool:
-    """``head`` is a ``$transaction`` callback's parameter, a parameter typed as a transaction client, or an untyped ``tx``."""
+    """``head`` is bound to a transaction client: the parameter of a ``$transaction`` callback,
+    a parameter typed as one, or an untyped parameter named ``tx``. A local of the same name is not."""
+    name = head.text
     cur = await_node.parent
     while cur is not None:
-        if cur.type in ("arrow_function", "function_expression", "function"):
-            params = cur.child_by_field_name("parameters") or cur.child_by_field_name("parameter")
-            call = cur.parent.parent if cur.parent is not None and cur.parent.type == "arguments" else None
-            if params is not None and head.text in _names(params) and call is not None:
-                fn = call.child_by_field_name("function")
-                return fn is not None and fn.text.endswith(b"$transaction")
         if cur.type in _FUNCTIONS:
+            body = cur.child_by_field_name("body")
+            if body is not None and any(
+                n.type == "variable_declarator" and name in _bound_names(n.child_by_field_name("name")) for n in _walk(body)
+            ):
+                return False
+            bare = cur.child_by_field_name("parameter")  # `async tx => ...`
             params = cur.child_by_field_name("parameters")
+            bound = [(bare, None)] if bare is not None else []
             for p in params.named_children if params is not None else []:
-                pattern, typ = p.child_by_field_name("pattern"), p.child_by_field_name("type")
-                if pattern is not None and pattern.text == head.text:
-                    if typ is None:
-                        return _TX_NAME.fullmatch(head.text) is not None
-                    return _TX_TYPE.search(typ.text) is not None
-                if p.type == "identifier" and p.text == head.text:  # plain JS parameter
-                    return _TX_NAME.fullmatch(head.text) is not None
+                bound.append((p.child_by_field_name("pattern") or p, p.child_by_field_name("type")))
+            for pattern, typ in bound:
+                if pattern.text == name:
+                    call = cur.parent.parent if cur.parent is not None and cur.parent.type == "arguments" else None
+                    fn = call.child_by_field_name("function") if call is not None else None
+                    if fn is not None and fn.text.endswith(b"$transaction"):
+                        return True
+                    if typ is not None:
+                        return _TX_TYPE.search(typ.text) is not None
+                    return _TX_NAME.fullmatch(name) is not None
+                if name in _bound_names(pattern):  # destructured: not a client
+                    return False
         cur = cur.parent
     return False
 
@@ -252,7 +287,7 @@ def check_source(path: str, source: bytes, tool_id: str) -> list[Finding]:
     if b"await" not in source:
         return []
     root = _parser(path).parse(source).root_node
-    lines = source.split(b"\n")
+    serial = _serial_rows(root) if b"srcly:" in source else set()
     findings: list[Finding] = []
     for loop in (n for n in _walk(root, frozenset()) if n.type in _LOOPS):
         body = loop.child_by_field_name("body")
@@ -261,7 +296,7 @@ def check_source(path: str, source: bytes, tool_id: str) -> list[Finding]:
         awaits = _awaits(body)
         if not awaits or all(_in_transaction(a) or _batch(a) for a in awaits) or _paced(body, awaits):
             continue
-        if _stops_early(body) or _chunked(loop) or _marked_serial(loop, lines):
+        if _stops_early(loop, body) or _chunked(loop, root) or {loop.start_point.row - 1, loop.start_point.row} & serial:
             continue
         tainted = _derived(body, awaits)
         if any(_names(h) & tainted for h in _header(loop)) or _guarded_exit(body, tainted):
