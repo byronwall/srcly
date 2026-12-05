@@ -1,7 +1,7 @@
 // The Flows rail: one flow (what it reads) or one file (which flows read it). Each list in it
 // drills one step: a file in a flow's list picks the file, a flow in a file's list picks the flow.
 import { For, Show, createEffect, createMemo, createSignal, on } from "solid-js";
-import { Code2, GitFork } from "lucide-solid";
+import { BookOpen, Code2, GitFork } from "lucide-solid";
 import { RailPanel, RailSection, Signals } from "../../components/rail/Rail";
 import FileList from "../../components/rail/FileList";
 import type { FlowItem, FlowMap } from "../../symbols/contract";
@@ -29,7 +29,7 @@ function readersText(n: number, sharedAt: number) {
   return n >= sharedAt ? `shared · ${nf.format(n)}` : n === 1 ? "only here" : `${nf.format(n)} flows`;
 }
 
-export function FlowRail(props: Common & { flow: FlowItem; onFile: (file: string) => void }) {
+export function FlowRail(props: Common & { flow: FlowItem; onFile: (file: string) => void; onRead: () => void }) {
   const fx = createMemo(() => facts(props.map, props.l, props.flow));
   const items = createMemo(() =>
     props.flow.files.map(([path, hops]) => ({
@@ -49,6 +49,9 @@ export function FlowRail(props: Common & { flow: FlowItem; onFile: (file: string
         </p>
       </div>
       <div class="rail-actions">
+        <button type="button" class="rail-action" title="Read the whole call tree in call order (Enter)" onClick={() => props.onRead()} data-flow-read="">
+          <BookOpen size={13} /> Read this flow
+        </button>
         <button type="button" class="rail-action" onClick={() => props.onOpenAt(props.flow.file, props.flow.line)}>
           <Code2 size={13} /> Open code
         </button>

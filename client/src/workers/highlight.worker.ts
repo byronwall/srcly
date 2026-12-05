@@ -16,6 +16,8 @@ type HighlightMessage = {
   offset: number;
   target: { start: number; end: number } | null;
   reduceIndentation: boolean;
+  /** Keep earlier queued requests: a batch of whole files (the flow reader) needs every answer. */
+  keep?: boolean;
 };
 
 type LanguageModule = { default: unknown };
@@ -129,7 +131,7 @@ async function processQueue() {
 
 self.onmessage = (event: MessageEvent<HighlightMessage>) => {
   // Keep only the newest pending selection while an earlier highlight finishes.
-  queued.length = 0;
+  if (!event.data.keep) queued.length = 0;
   queued.push(event.data);
   void processQueue();
 };
