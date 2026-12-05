@@ -1,0 +1,46 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1080 550" role="img" aria-labelledby="title desc">
+<title id="title">Srcly test overview</title>
+<desc id="desc">Start by behavior. Follow a test to its real and substituted seams.</desc>
+<rect width="1080" height="550" rx="14" fill="#f4f6f4"/>
+<text x="32" y="45" font-family="system-ui,sans-serif" font-size="14" font-weight="700" fill="#376d68">TEST ATLAS   /   MANUAL PILOT</text>
+<text x="32" y="93" font-family="system-ui,sans-serif" font-size="39" font-weight="700" fill="#1c2d36">Srcly</text>
+<text x="32" y="126" font-family="system-ui,sans-serif" font-size="19" font-weight="400" fill="#1c2d36">Start by behavior. Follow a test to its real and substituted seams.</text>
+<text x="214" y="174" font-family="system-ui,sans-serif" font-size="14" font-weight="650" fill="#52616a">A WITNESS</text>
+<text x="497" y="174" font-family="system-ui,sans-serif" font-size="14" font-weight="650" fill="#52616a">ANOTHER BOUNDARY</text>
+<text x="780" y="174" font-family="system-ui,sans-serif" font-size="14" font-weight="650" fill="#52616a">SEPARATE EVIDENCE</text>
+<rect x="30" y="194" width="1020" height="66" rx="6" fill="#fff"/>
+<text x="46" y="222" font-family="system-ui,sans-serif" font-size="18" font-weight="650" fill="#1c2d36">Historical source</text>
+<path d="M202 206v42" stroke="#d2dbd5"/>
+<text x="214" y="221" font-family="system-ui,sans-serif" font-size="16" font-weight="400" fill="#1c2d36">Exact revision via local Git</text>
+<text x="214" y="244" font-family="system-ui,sans-serif" font-size="15" font-weight="650" fill="#26665f">S1 • S2</text>
+<path d="M485 206v42" stroke="#d2dbd5"/>
+<text x="497" y="221" font-family="system-ui,sans-serif" font-size="16" font-weight="400" fill="#1c2d36">Browser: real first, then 404 stub</text>
+<text x="497" y="244" font-family="system-ui,sans-serif" font-size="15" font-weight="650" fill="#26665f">S3</text>
+<path d="M768 206v42" stroke="#d2dbd5"/>
+<text x="780" y="221" font-family="system-ui,sans-serif" font-size="16" font-weight="400" fill="#1c2d36">Line numbering, not revision</text>
+<text x="780" y="244" font-family="system-ui,sans-serif" font-size="15" font-weight="650" fill="#26665f">S6</text>
+<rect x="30" y="275" width="1020" height="66" rx="6" fill="#fff"/>
+<text x="46" y="303" font-family="system-ui,sans-serif" font-size="18" font-weight="650" fill="#1c2d36">Data Flow</text>
+<path d="M202 287v42" stroke="#d2dbd5"/>
+<text x="214" y="302" font-family="system-ui,sans-serif" font-size="16" font-weight="400" fill="#1c2d36">Named stale reply via fake child</text>
+<text x="214" y="325" font-family="system-ui,sans-serif" font-size="15" font-weight="650" fill="#26665f">S7 • S8</text>
+<path d="M485 287v42" stroke="#d2dbd5"/>
+<text x="497" y="302" font-family="system-ui,sans-serif" font-size="16" font-weight="400" fill="#1c2d36">Real engine dev smoke / browser</text>
+<text x="497" y="325" font-family="system-ui,sans-serif" font-size="15" font-weight="650" fill="#26665f">S9 • S10 • S16</text>
+<path d="M768 287v42" stroke="#d2dbd5"/>
+<text x="780" y="302" font-family="system-ui,sans-serif" font-size="16" font-weight="400" fill="#1c2d36">Engine inside installed wheel</text>
+<text x="780" y="325" font-family="system-ui,sans-serif" font-size="15" font-weight="650" fill="#26665f">S14</text>
+<rect x="30" y="356" width="1020" height="66" rx="6" fill="#fff"/>
+<text x="46" y="384" font-family="system-ui,sans-serif" font-size="18" font-weight="650" fill="#1c2d36">Guardrails</text>
+<path d="M202 368v42" stroke="#d2dbd5"/>
+<text x="214" y="383" font-family="system-ui,sans-serif" font-size="16" font-weight="400" fill="#1c2d36">Committed schema and client types</text>
+<text x="214" y="406" font-family="system-ui,sans-serif" font-size="15" font-weight="650" fill="#26665f">S11</text>
+<path d="M485 368v42" stroke="#d2dbd5"/>
+<text x="497" y="383" font-family="system-ui,sans-serif" font-size="16" font-weight="400" fill="#1c2d36">Client reads server reply fixtures</text>
+<text x="497" y="406" font-family="system-ui,sans-serif" font-size="15" font-weight="650" fill="#26665f">S12 • S13</text>
+<path d="M768 368v42" stroke="#d2dbd5"/>
+<text x="780" y="383" font-family="system-ui,sans-serif" font-size="16" font-weight="400" fill="#1c2d36">Base vs head analysis outcomes</text>
+<text x="780" y="406" font-family="system-ui,sans-serif" font-size="15" font-weight="650" fill="#26665f">S15</text>
+<text x="32" y="466" font-family="system-ui,sans-serif" font-size="16" font-weight="650" fill="#184a46">PR: build incl. wheel · Playwright browser · survey   |   Main: survey variant</text>
+<text x="32" y="510" font-family="system-ui,sans-serif" font-size="18" font-weight="400" fill="#1c2d36">Opening the right revision and refusing a fallback are different assertions.</text>
+</svg>
