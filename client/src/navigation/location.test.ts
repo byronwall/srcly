@@ -62,6 +62,8 @@ describe("parseLocation / toSearch", () => {
     expect(parseLocation(toSearch(read))).toEqual({ repo: "/r", at: "", view: "flows", fgroup: "MCP tools", fsel: "a.ts#run", fread: true });
     expect(parseLocation("?view=graph&fread=1")).toEqual({ repo: "", at: "", view: "graph" });
     expect(sameLocation(read, { ...read, fread: undefined })).toBe(false);
+    // Leaving read mode drops the parameter from the current URL.
+    expect(toSearch(loc, toSearch(read))).not.toContain("fread");
   });
 
   it("treats the empty root treemap as a bare URL", () => {

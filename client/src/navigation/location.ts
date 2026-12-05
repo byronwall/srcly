@@ -278,6 +278,7 @@ export function toSearch(loc: Location, currentSearch = ""): string {
   params.delete(FGROUP_PARAM);
   params.delete(FSEL_PARAM);
   params.delete(FFILE_PARAM);
+  params.delete(FREAD_PARAM);
   for (const key of CHANGES_PARAMS) params.delete(key);
   if (loc.view === "changes" && loc.changes) for (const [key, value] of new URLSearchParams(loc.changes)) params.set(key, value);
   if (loc.repo) params.set(REPO_PARAM, loc.repo);
