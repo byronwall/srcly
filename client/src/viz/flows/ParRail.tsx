@@ -1,9 +1,9 @@
 // "Get to par": what merging files that always travel together would save this flow, and a prompt
 // an agent can run in the target repo to do it. No button here edits code.
 import { For, Show, createSignal, onCleanup } from "solid-js";
-import { Check, ClipboardCopy, GitMerge } from "lucide-solid";
-import { RailPanel, RailSection } from "../../components/rail/Rail";
-import type { FlowItem, FlowMap } from "../../symbols/contract";
+import { Check, ClipboardCopy, X } from "lucide-solid";
+import { RailPanel } from "../../components/rail/Rail";
+import type { FlowMap } from "../../symbols/contract";
 import { base, type Merge } from "./model";
 
 const nf = new Intl.NumberFormat("en-US");
@@ -39,69 +39,99 @@ export function mergePrompt(map: FlowMap, root: string, merges: Merge[], lines: 
   ].join("\n");
 }
 
+/**
+ * The par panel. Each merge is a switch: ticked, the staircase draws its files as one column and the
+ * header counts the files left. Beside the reader on a wide view, else a popover under the header.
+ */
 export function ParRail(props: {
   map: FlowMap;
   root: string;
-  flow: FlowItem;
-  read: number;
-  shared: number;
   par: number;
   merges: Merge[];
+  chosen: ReadonlySet<number>;
   lines: (file: string) => number | undefined;
-  over?: boolean;
-  close?: { label: string; onClick: () => void };
-  onHoverFile?: (file: string | null) => void;
+  /** "pop": a popover the reader places; else a rail beside the code. */
+  pop?: boolean;
+  close?: () => void;
+  onToggle: (k: number) => void;
+  onAll: () => void;
+  onClear: () => void;
+  onHover: (k: number | null) => void;
 }) {
   const [copied, setCopied] = createSignal(false);
   let timer: number | undefined;
   onCleanup(() => clearTimeout(timer));
+  const picked = () => (props.chosen.size ? props.merges.filter((_, k) => props.chosen.has(k)) : props.merges);
   const copy = async () => {
-    await navigator.clipboard.writeText(mergePrompt(props.map, props.root, props.merges, props.lines));
+    await navigator.clipboard.writeText(mergePrompt(props.map, props.root, picked(), props.lines));
     setCopied(true);
     clearTimeout(timer);
     timer = window.setTimeout(() => setCopied(false), 1600);
   };
-  return (
-    <RailPanel over={props.over} close={props.close} data-flow-par="">
-      <div>
-        <div class="rail-kicker">Get to par {props.par}</div>
-        <p class="rail-lede mt-1" data-flow-par-lede="">
-          This flow reads {plural(props.read, "file")} of its own, plus {plural(props.shared, "shared file")} that {props.map.sharedAt} or more flows read.{" "}
-          <Show when={props.merges.length} fallback={<>None of its files always travel together, so par is {props.par}.</>}>
-            Merging files that always travel together gets it to {props.par}.
-          </Show>
-        </p>
+  const body = () => (
+    <>
+      <div class="flex items-baseline justify-between gap-2 pr-6">
+        <div class="rail-h !m-0">
+          Get to par <span class="rail-h-count tabular-nums">{props.par}</span>
+        </div>
+        <Show when={props.merges.length > 1}>
+          <span class="flex shrink-0 gap-1">
+            <button type="button" class="flow-par-op" disabled={props.chosen.size === props.merges.length} onClick={() => props.onAll()} data-flow-merge-all="">
+              Preview all
+            </button>
+            <button type="button" class="flow-par-op" disabled={!props.chosen.size} onClick={() => props.onClear()} data-flow-merge-clear="">
+              Clear
+            </button>
+          </span>
+        </Show>
       </div>
-      <Show when={props.merges.length}>
-        <RailSection title="Merge files" count={props.merges.length} data-flow-merges="">
-          <div class="flex flex-col gap-2.5">
-            <For each={props.merges}>
-              {(m) => (
-                <div class="text-[12px] leading-[1.45]" data-flow-merge="">
-                  <div class="flex items-baseline gap-2">
-                    <GitMerge size={12} class="shrink-0 translate-y-[1px] text-[var(--plc-chart-6)]" aria-hidden="true" />
-                    <span class="min-w-0 flex-1 truncate font-mono text-[11.5px]" title={m.files.join("\n")}>
-                      {m.files.map(base).join(" + ")}
-                    </span>
-                    <span class="shrink-0 font-mono text-[11.5px] tabular-nums text-[var(--plc-success)]">−{m.save}</span>
-                  </div>
-                  <div class="pl-5 text-[var(--plc-on-subtle)]">
-                    together in all {nf.format(m.flows)} flows that read them; saves {nf.format(m.save * m.flows)} reads across the group
-                  </div>
-                </div>
-              )}
-            </For>
-          </div>
-        </RailSection>
-        <div class="rail-actions">
-          <button type="button" class="rail-action min-w-[118px] justify-center" onClick={() => void copy()} data-flow-copy-prompt="" data-copied={copied() ? "true" : undefined}>
-            <Show when={copied()} fallback={<><ClipboardCopy size={13} /> Copy prompt</>}>
+      <Show
+        when={props.merges.length}
+        fallback={<p class="m-0 text-[12px] text-[var(--plc-on-subtle)]">None of its files always travel together, so it is at par.</p>}
+      >
+        <p class="m-0 text-[12px] leading-[1.45] text-[var(--plc-on-subtle)]">Files that every flow reading one of them reads together. Tick a merge to preview it in the staircase.</p>
+        <div class="-mx-2 flex flex-col" data-flow-merges="">
+          <For each={props.merges}>
+            {(m, k) => (
+              <label class="flow-merge" onPointerEnter={() => props.onHover(k())} onPointerLeave={() => props.onHover(null)} data-flow-merge={String(k())}>
+                <input type="checkbox" checked={props.chosen.has(k())} onChange={() => props.onToggle(k())} data-flow-merge-toggle={String(k())} />
+                <span class="min-w-0">
+                  <span class="block truncate font-mono text-[11.5px]">{m.files.map(base).join(" + ")}</span>
+                  <span class="block truncate text-[11.5px] text-[var(--plc-on-subtle)]">
+                    in all {nf.format(m.flows)} flows · {nf.format(m.save * m.flows)} fewer reads in the group
+                  </span>
+                </span>
+                <span class="font-mono text-[11.5px] tabular-nums text-[var(--plc-success)]">−{m.save}</span>
+              </label>
+            )}
+          </For>
+        </div>
+        <div class="flex items-center gap-2">
+          <button type="button" class="rail-action min-w-[176px] justify-center" onClick={() => void copy()} data-flow-copy-prompt="" data-copied={copied() ? "true" : undefined}>
+            <Show when={copied()} fallback={<><ClipboardCopy size={13} /> Copy prompt · {props.chosen.size ? plural(props.chosen.size, "merge") : `all ${props.merges.length}`}</>}>
               <Check size={13} /> Copied
             </Show>
           </button>
+          <span class="min-w-0 text-[11px] leading-[1.35] text-[var(--plc-on-subtle)]">for an agent to run in the repo</span>
         </div>
-        <p class="m-0 text-[11.5px] leading-[1.45] text-[var(--plc-on-subtle)]">The prompt names each file, the one to merge into when line counts tell, and the flows it shortens. Run it in the repo with an agent.</p>
       </Show>
-    </RailPanel>
+    </>
+  );
+  return (
+    <Show
+      when={props.pop}
+      fallback={
+        <RailPanel data-flow-par="">
+          {body()}
+        </RailPanel>
+      }
+    >
+      <div class="flow-par-pop" role="dialog" aria-label="Get to par" data-flow-par="" data-flow-par-pop="">
+        <button type="button" class="rail-close" aria-label="Close Get to par" onClick={() => props.close?.()} data-rail-clear="">
+          <X size={14} />
+        </button>
+        {body()}
+      </div>
+    </Show>
   );
 }
