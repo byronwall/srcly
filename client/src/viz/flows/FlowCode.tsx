@@ -3,7 +3,7 @@
 // ends in a link to the callee's block.
 import { For, Match, Show, Switch, createMemo } from "solid-js";
 import type { FlowRow } from "../../symbols/contract";
-import { base, excerpt, type Call } from "./model";
+import { base, excerpt, label, type Call } from "./model";
 import { escapeHtml } from "./source";
 
 export type FileState = { status: "loading" } | { status: "ready"; text: string[]; html?: string[] } | { status: "error"; error: string };
@@ -52,7 +52,7 @@ export function CodeBlock(props: {
   const indent = () => `${Math.min(MAX_INDENT, r().depth) * INDENT}px`;
   const head = () => (
     <div class="flex min-w-0 items-baseline gap-2 text-[12px]">
-      <span class="shrink-0 text-[13px] font-semibold text-[var(--plc-on-surface)]">{r().name}</span>
+      <span class="shrink-0 text-[13px] font-semibold text-[var(--plc-on-surface)]">{label(r())}</span>
       <span class="shrink-0 font-mono text-[11px] text-[var(--plc-on-subtle)]" title={`${r().file}:${r().line}`}>
         {base(r().file)}:{r().line}
       </span>
@@ -108,10 +108,10 @@ export function CodeBlock(props: {
                                 {(c) => (
                                   <Show
                                     when={c.row.state !== "cut"}
-                                    fallback={<span class="flow-code-callee text-[var(--plc-on-disabled)]">↳ {c.row.name} · not followed</span>}
+                                    fallback={<span class="flow-code-callee text-[var(--plc-on-disabled)]">↳ {label(c.row)} · not followed</span>}
                                   >
                                     <button type="button" class="flow-code-callee flow-code-link" title={`${c.row.file}:${c.row.line}`} data-code-call={c.row.id} onClick={() => props.onCall(c.i)}>
-                                      ↳ {c.row.name}
+                                      ↳ {label(c.row)}
                                     </button>
                                   </Show>
                                 )}

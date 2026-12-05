@@ -129,6 +129,13 @@ export function fileFacts(map: FlowMap, l: Layout, file: string) {
 // ---- The flow reader: one flow's call tree read top to bottom ----
 
 /** A merge that shortens a flow: files that the same flows always read together, `save` fewer files here. */
+/** A row's name to show: a constructor reads as `new Class`, since every class's is named the same. */
+export function label(row: { id: string; name: string }): string {
+  if (row.name !== "constructor" && row.name !== "__init__") return row.name;
+  const owner = row.id.slice(row.id.indexOf("#") + 1).split(".").at(-2);
+  return owner ? `new ${owner}` : row.name;
+}
+
 export type Merge = { files: string[]; flows: number; save: number };
 
 /**

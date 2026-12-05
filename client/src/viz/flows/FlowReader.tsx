@@ -7,7 +7,7 @@ import "../../components/ui/toolbar.css";
 import "./flows.css";
 import { fetchFlowTree } from "../../symbols/api";
 import type { FlowItem, FlowMap } from "../../symbols/contract";
-import { PAGE, base, callsOf, own, score, stairs, type Layout } from "./model";
+import { PAGE, base, callsOf, score, stairs, type Layout } from "./model";
 import { FlowStairs, STAIR_ROW } from "./FlowStairs";
 import { CodeBlock, type FileState } from "./FlowCode";
 import { ParRail } from "./ParRail";
@@ -243,8 +243,8 @@ export default function FlowReader(props: {
           <span>
             Flows <span class="font-normal tabular-nums text-[var(--plc-on-subtle)]">{nf.format(props.ranked.length)}</span>
           </span>
-          <span class="font-normal normal-case tracking-normal text-[var(--plc-on-subtle)]" title="All files the flow reads · files no other flow reads">
-            all · own
+          <span class="font-normal normal-case tracking-normal text-[var(--plc-on-subtle)]" title="All files the flow reads · the ones that are not shared code">
+            all · to read
           </span>
         </div>
         <For each={props.ranked.slice(0, shown())}>
@@ -257,7 +257,7 @@ export default function FlowReader(props: {
                 <span class="absolute inset-y-0 left-0 rounded-full bg-[var(--plc-chart-1)]" style={{ width: `${Math.min(1, f.files.length / maxFiles()) * 100}%` }} />
               </span>
               <span class="text-right font-mono text-[11px] tabular-nums">{f.files.length}</span>
-              <span class="text-right font-mono text-[11px] tabular-nums text-[var(--plc-on-subtle)]">{own(f, props.whole.readers)}</span>
+              <span class="text-right font-mono text-[11px] tabular-nums text-[var(--plc-on-subtle)]">{f.files.filter(([x]) => !shared(x)).length}</span>
             </button>
           )}
         </For>

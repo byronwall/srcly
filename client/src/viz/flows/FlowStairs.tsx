@@ -3,7 +3,7 @@
 // Rows for functions read elsewhere ("again", "later", "recursion") and calls not followed are muted.
 import { For, Show, createMemo } from "solid-js";
 import type { FlowRow } from "../../symbols/contract";
-import { stem, type Stair } from "./model";
+import { label, stem, type Stair } from "./model";
 
 export const STAIR_ROW = 18;
 const CELL = 9;
@@ -72,7 +72,7 @@ export function FlowStairs(props: {
                 type="button"
                 class="flow-stair block w-full truncate text-left text-[11.5px] text-[var(--plc-on-subtle)]"
                 style={{ height: `${STAIR_ROW}px`, "line-height": `${STAIR_ROW}px`, "padding-left": `${s.depth * INDENT + 4}px`, "max-width": `${props.nameW + props.cols.length * CELL}px` }}
-                title={s.rows.map((r) => `${r.name} (${STATE_WORD[r.state] || "read"})`).join("\n")}
+                title={s.rows.map((r) => `${label(r)} (${STATE_WORD[r.state] || "read"})`).join("\n")}
                 data-stair-fold={String(s.i)}
                 onClick={() => props.onFold(s.i)}
               >
@@ -90,7 +90,7 @@ export function FlowStairs(props: {
               class="flow-stair relative block w-full text-left"
               classList={{ "flow-stair-picked": picked() }}
               style={{ height: `${STAIR_ROW}px` }}
-              title={`${r.name} · ${r.file}:${r.line} · ${STATE_HINT[r.state]}`}
+              title={`${label(r)} · ${r.file}:${r.line} · ${STATE_HINT[r.state]}`}
               data-stair-row={r.id}
               data-stair-index={String(s.i)}
               data-stair-state={r.state}
@@ -110,10 +110,10 @@ export function FlowStairs(props: {
                   class="min-w-[24px] truncate"
                   classList={{ "text-[var(--plc-on-subtle)]": !open, "text-[var(--plc-accent)]": open && spy(), "font-medium": open && spy() }}
                 >
-                  {r.name}
+                  {label(r)}
                 </span>
                 <Show when={!open}>
-                  <span class="min-w-0 shrink-[4] truncate text-[10.5px] text-[var(--plc-on-disabled)]">{STATE_WORD[r.state]}</span>
+                  <span class="min-w-0 shrink-[999] truncate text-[10.5px] text-[var(--plc-on-disabled)]">{STATE_WORD[r.state]}</span>
                 </Show>
               </span>
               <Show when={s.col >= 0 && prevCol() >= 0 && prevCol() !== s.col}>
