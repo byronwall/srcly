@@ -1,9 +1,13 @@
+import shutil
 from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
 
 from app.main import app
+from app.services.dataflow import engine as dataflow_engine
+from app.services.dataflow.availability import ENGINE_DIR
+from app.services.dataflow.engine import EngineRegistry
 
 
 @pytest.fixture
@@ -166,3 +170,49 @@ def test_flows_keep_constructed_classes_and_folder_globs(client, tmp_path: Path)
     assert [(f["id"], f["files"]) for f in jobs["flows"]] == [("jobs/run.ts#run", [["jobs/run.ts", 0], ["plain.ts", 1]])]
     py = client.get("/api/symbols/flows", params={"path": str(tmp_path), "group": "Py"}).json()
     assert py["flows"][0]["files"] == [["mk.py", 0], ["py.py", 1]] and py["flows"][0]["functions"] == 2
+
+
+@pytest.fixture(params=["tree-sitter", "checker"])
+def flow_repo(request, tmp_path: Path, monkeypatch):
+    """A root whose flows are read once per binder: both must give the same call tree."""
+    (tmp_path / ".git").mkdir()
+    if request.param == "tree-sitter":
+        yield tmp_path, "tree-sitter"  # no tsconfig: the checker cannot run
+        return
+    if shutil.which("node") is None or not (ENGINE_DIR / "node_modules" / "tsx").is_dir():
+        pytest.skip("needs node and `cd engine && pnpm install`")
+    (tmp_path / "tsconfig.json").write_text(
+        '{ "compilerOptions": { "strict": true, "jsx": "preserve", "module": "esnext", "moduleResolution": "bundler", "target": "es2022", "experimentalDecorators": true, "noEmit": true }, "include": ["."] }',
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("SRCLY_ENGINE_DEV", "1")
+    registry = EngineRegistry()
+    monkeypatch.setattr(dataflow_engine, "registry", registry)
+    try:
+        yield tmp_path, "checker"
+    finally:
+        registry.close_all()
+
+
+def _flows(client, flow_repo, **params):
+    root, binder = flow_repo
+    body = client.get("/api/symbols/flows", params={"path": str(root), **params}).json()
+    assert body["index"]["binder"] == binder
+    return {f["id"]: f for f in body["flows"]}
+
+
+def _rows(client, flow_repo, entry):
+    root, _ = flow_repo
+    return client.get("/api/symbols/flow", params={"path": str(root), "id": entry}).json()["rows"]
+
+
+def test_flow_of_a_default_exported_arrow_component(client, flow_repo):
+    # 644
+    root, _ = flow_repo
+    (root / "lib.ts").write_text("export function load() {}\n", encoding="utf-8")
+    (root / "child.tsx").write_text('import { load } from "./lib";\nexport const Child = () => { load(); return null; };\n', encoding="utf-8")
+    (root / "page.tsx").write_text('import { Child } from "./child";\nexport default () => <Child />;\n', encoding="utf-8")
+    flows = _flows(client, flow_repo)
+    # The page is the entry, not Child, and its flow reads all three files.
+    assert list(flows) == ["page.tsx#default"]
+    assert flows["page.tsx#default"]["files"] == [["page.tsx", 0], ["child.tsx", 1], ["lib.ts", 2]]
