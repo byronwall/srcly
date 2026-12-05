@@ -87,6 +87,13 @@ describe("symbolRefs names the default export a reference sits in", () => {
     expect(sourceOf("src/page.tsx", 2, "Store")).toMatchObject({ file: "src/page.tsx", name: "default", line: 2, column: 16, scope: "module" });
   });
 
+  it("anchors a constructor at its keyword, after a modifier, and binds `super()` to the base class", () => {
+    expect(sourceOf("src/page.tsx", 7, "Store")).toMatchObject({ file: "src/page.tsx", name: "constructor", line: 5, column: 11, scope: "member" });
+    const ref = result.files.find((f) => f.file === "src/page.tsx")?.refs.find((r) => r.line === 6 && r.column === 5);
+    expect(ref).toMatchObject({ kind: "instantiate", endColumn: 10 });
+    expect(result.targets[ref!.target!]).toMatchObject({ file: "src/m.ts", name: "Store", line: 4 });
+  });
+
   it("does the same for an anonymous default function", () => {
     expect(sourceOf("src/anon.ts", 2, "one")).toMatchObject({ file: "src/anon.ts", name: "default", line: 1, column: 16 });
   });

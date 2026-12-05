@@ -213,6 +213,8 @@ class PyFileExtractor:
     # ---- references ----
 
     def _ref(self, target: Optional[str], kind: RefKind, node: Node) -> None:
+        if target is not None and target == self.scope.symbol and kind in ("call", "instantiate"):
+            self.out.self_calls.append((target, node.start_point[0] + 1))
         if target is None or target == self.scope.symbol:
             return
         self.out.references.append(Reference(source=self.scope.symbol or self.rel, target=target, kind=kind, line=node.start_point[0] + 1))

@@ -142,7 +142,7 @@ def get_flow(path: str | None = None, id: str = Query(..., description="The entr
     f = graph.walk(id)
     S = index.symbols
     rows = [
-        FlowRow(id=r.id, name=S[r.id].name, file=S[r.id].file, line=S[r.id].line, end_line=S[r.id].end_line, depth=r.depth, state=r.state, at=r.at)
+        FlowRow(id=r.id, name=S[r.id].name, file=S[r.id].file, line=graph.span(r.id)[0], end_line=graph.span(r.id)[1], depth=r.depth, state=r.state, at=r.at)
         for r in graph.tree(id)
     ]
     return FlowTree(

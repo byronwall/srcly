@@ -57,6 +57,8 @@ class SymbolIndex:
     # (every other file, Python included, keeps tree-sitter's references and lookup).
     positions: Dict[Tuple[str, int], List[Tuple[int, int, str]]] = field(default_factory=dict)
     checked_files: Set[str] = field(default_factory=set)
+    # symbol id → the lines where it calls itself. Not in `references`: a self-call is no edge and no use by another symbol.
+    self_calls: Dict[str, List[int]] = field(default_factory=dict)
     _by_line: Optional[Dict[Tuple[str, int], List[int]]] = None
 
     def __post_init__(self) -> None:
@@ -448,6 +450,10 @@ def assemble(root: Path, parts: List[FileSymbols], checker: Optional[CheckerResu
     parts = [p for p in parts if p.file not in checked]
 
     references: List[Reference] = []
+    self_calls: Dict[str, Set[int]] = defaultdict(set)
+    for sid, line in [c for p in parts for c in p.self_calls] + (bound.self_calls if bound is not None else []):
+        if sid in symbols:
+            self_calls[sid].add(line)
     unresolved = 0
     if bound is not None:
         for r in bound.references:
@@ -477,6 +483,8 @@ def assemble(root: Path, parts: List[FileSymbols], checker: Optional[CheckerResu
                     unresolved += 1
             elif settled.source in symbols and settled.source != settled.target:
                 references.append(settled)
+            elif settled.source in symbols and settled.kind in ("call", "instantiate"):
+                self_calls[settled.source].add(settled.line)  # `this.visit()` in visit
 
     http_links, http_unmatched = _link_http(parts + bound_parts, symbols, references)
     index = SymbolIndex(root=root, symbols=symbols, references=references, files=len(parts) + len(bound_parts), unresolved_members=unresolved)
@@ -489,6 +497,7 @@ def assemble(root: Path, parts: List[FileSymbols], checker: Optional[CheckerResu
         index.checked_files = set(bound.files)
         index.outside_program = sum(1 for p in parts if Path(p.file).suffix in TS_EXTENSIONS)
     index.members_by_name = members_by_name
+    index.self_calls = {sid: sorted(lines) for sid, lines in self_calls.items()}
     index.http_links, index.http_unmatched = http_links, http_unmatched
     index.built_ms = int((time.monotonic() - started) * 1000)
     return index
