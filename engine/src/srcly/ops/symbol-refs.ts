@@ -365,6 +365,10 @@ function enclosing(ts: Ts, node: TypeScript.Node, home: TypeScript.SourceFile, i
     // `node` itself may be the declaration's name (`{ action }`); the name is in its declaration.
     if (named && (at as TypeScript.NamedDeclaration).name) return intern(at as TypeScript.Declaration, home);
     if (ts.isConstructorDeclaration(at)) return intern(at, home);
+    // `export default () => …`, `export default function () {}` and `export default class {}`
+    // have no name: each is the declaration `default`, where srcly's index puts `file#default`.
+    if (ts.isExportAssignment(at) && !at.isExportEquals && (ts.isArrowFunction(at.expression) || ts.isFunctionExpression(at.expression))) return intern(at, home);
+    if (((ts.isFunctionDeclaration(at) && at.body !== undefined) || ts.isClassDeclaration(at)) && !at.name) return intern(at, home);
   }
   return null;
 }

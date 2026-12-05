@@ -74,6 +74,24 @@ describe("symbolRefs binds every identifier with the checker", () => {
   });
 });
 
+describe("symbolRefs names the default export a reference sits in", () => {
+  const result = symbolRefsOp(createEngineSession({ root, source: ".", tsconfig: null, typescriptFrom: root }), { files: ["src/page.tsx", "src/anon.ts"] });
+  const sourceOf = (file: string, line: number, text: string) => {
+    const column = fs.readFileSync(path.join(root, file), "utf8").split("\n")[line - 1].indexOf(text) + 1;
+    const ref = result.files.find((f) => f.file === file)?.refs.find((r) => r.line === line && r.column === column);
+    if (!ref) throw new Error(`no ref at ${file}:${line}:${column} (${text})`);
+    return ref.source === null ? null : result.targets[ref.source];
+  };
+
+  it("puts a call inside `export default () => …` in the declaration `default`, not in the module", () => {
+    expect(sourceOf("src/page.tsx", 2, "Store")).toMatchObject({ file: "src/page.tsx", name: "default", line: 2, column: 16, scope: "module" });
+  });
+
+  it("does the same for an anonymous default function", () => {
+    expect(sourceOf("src/anon.ts", 2, "one")).toMatchObject({ file: "src/anon.ts", name: "default", line: 1, column: 16 });
+  });
+});
+
 describe("symbolRefs follows a workspace package's built .d.ts to its source", () => {
   const workspace = path.join(__dirname, "__fixtures__", "symbol-refs-workspace");
   const result = symbolRefsOp(createEngineSession({ root: workspace, source: ".", tsconfig: null, typescriptFrom: workspace }), { files: ["app/src/use.ts"] });
