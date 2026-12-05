@@ -53,7 +53,7 @@ export function CodeBlock(props: {
   const head = () => (
     <div class="flex min-w-0 items-baseline gap-2 text-[12px]">
       <span class="shrink-0 text-[13px] font-semibold text-[var(--plc-on-surface)]">{r().name}</span>
-      <span class="min-w-0 truncate font-mono text-[11px] text-[var(--plc-on-subtle)]" title={`${r().file}:${r().line}`}>
+      <span class="shrink-0 font-mono text-[11px] text-[var(--plc-on-subtle)]" title={`${r().file}:${r().line}`}>
         {base(r().file)}:{r().line}
       </span>
       <span class="shrink-0 font-mono text-[11px] tabular-nums text-[var(--plc-on-subtle)]">{nf.format(len())}L</span>

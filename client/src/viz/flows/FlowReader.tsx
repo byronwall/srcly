@@ -15,7 +15,7 @@ import { readHtml, readText } from "./source";
 
 const nf = new Intl.NumberFormat("en-US");
 /** Under this width (of the reader) the staircase sits above the code. */
-const STACK_PX = 860;
+const STACK_PX = 700;
 /** Under this width the "Get to par" rail opens over the code from the header. */
 const RAIL_PX = 1180;
 const LIST_W = 208;
@@ -283,15 +283,15 @@ export default function FlowReader(props: {
             {props.flow.name}
           </div>
           <div class="mt-1.5 flex flex-wrap items-center gap-x-5 gap-y-1.5 text-[13px] tabular-nums">
-            <span data-flow-files="">
+            <span class="min-w-[21ch]" data-flow-files="">
               Files to read <b class="font-semibold">{nf.format(sc().read.length)}</b> <span class="text-[var(--plc-on-subtle)]">+ {nf.format(sc().shared.length)} shared</span>
             </span>
-            <Show when={!railBeside()} fallback={<span data-flow-par-count="">par {nf.format(sc().par)}</span>}>
-              <button type="button" class="rail-link !font-sans !text-[13px]" aria-expanded={railOpen()} onClick={() => setRailOpen((v) => !v)} data-flow-par-count="">
+            <Show when={!railBeside()} fallback={<span class="min-w-[6ch]" data-flow-par-count="">par {nf.format(sc().par)}</span>}>
+              <button type="button" class="rail-link min-w-[6ch] text-left !font-sans !text-[13px]" aria-expanded={railOpen()} onClick={() => setRailOpen((v) => !v)} data-flow-par-count="">
                 par {nf.format(sc().par)}
               </button>
             </Show>
-            <span data-flow-functions="">{nf.format(functions())} functions</span>
+            <span class="min-w-[13ch]" data-flow-functions="">{nf.format(functions())} functions</span>
             <span class="flex items-center gap-2">
               <button type="button" class="cap-weak" aria-pressed={hideShared()} title="Fold functions in shared files and leave them out of the staircase" onClick={() => setHideShared((v) => !v)} data-flow-hide-shared="">
                 <EyeOff size={13} /> Hide shared · {nf.format(sc().shared.length)}
