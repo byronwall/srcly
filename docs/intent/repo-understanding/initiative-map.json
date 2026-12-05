@@ -1,0 +1,934 @@
+{
+  "schema_version": "0.4.0",
+  "initiative": {
+    "title": "Understand a repo and what changed in it",
+    "slug": "repo-understanding",
+    "scale": "capability",
+    "current_phase": "shape",
+    "last_updated": "2026-11-28",
+    "summary": "One Srcly product built on a repo-held, lint-enforced, hierarchical capability map. Two time-based modes: snapshot (a treemap of capabilities on main) and diff (a PR view with capability changes, affected tests, gaps and purpose-labeled change groups). Any author. Byron reads the visuals; agents read the same facts as data."
+  },
+  "artifacts": {
+    "intent_brief": {
+      "path": "intent-brief.md",
+      "status": "current",
+      "updated_at": "2026-11-28"
+    },
+    "brainstorm": {
+      "path": "brainstorm.md",
+      "status": "not-requested",
+      "updated_at": null
+    },
+    "shape_brief": {
+      "path": "shape-brief.md",
+      "status": "not-created",
+      "updated_at": null
+    },
+    "implementation_plan": {
+      "path": "implementation-plan.md",
+      "status": "not-created",
+      "updated_at": null
+    }
+  },
+  "child_packages": [
+    {
+      "slug": "capability-atlas",
+      "path": "../capability-atlas/",
+      "ref": "byronwall/srcly#499",
+      "state": "merged",
+      "role": "Names what the repo does and leads from a capability to code and a test."
+    },
+    {
+      "slug": "test-atlas",
+      "path": "../test-atlas/",
+      "ref": "byronwall/srcly#500",
+      "state": "open PR",
+      "role": "Shows what a check asserts, what really runs, and what a pass does not prove."
+    },
+    {
+      "slug": "agent-footprint",
+      "path": "../agent-footprint/",
+      "ref": "byronwall/srcly#498",
+      "state": "open PR",
+      "role": "Marks recorded agent edits on the treemap; adds a Last committed fill and Since last review."
+    }
+  ],
+  "sources": [
+    {
+      "id": "SRC-001",
+      "type": "direct-user-input",
+      "location": "planning TASK-0100 intent interview, round 1 (2026-11-28)",
+      "anchor": "answers to questions 1-5: the moment, the reader, one product, real prototype, repos",
+      "authority": "direct current intent",
+      "supports": [
+        "INT-001",
+        "INT-002",
+        "INT-003",
+        "INT-004",
+        "INT-005",
+        "INT-006",
+        "INT-007",
+        "INT-008",
+        "INT-009",
+        "INT-010",
+        "INT-011",
+        "INT-012"
+      ]
+    },
+    {
+      "id": "SRC-002",
+      "type": "direct-user-input",
+      "location": "planning TASK-0100 intent interview, mid-round message (2026-11-28)",
+      "anchor": "follow the software-design-sleuth process; a single branch or a master intent, whichever works best",
+      "authority": "direct current instruction",
+      "supports": [
+        "INT-016"
+      ]
+    },
+    {
+      "id": "SRC-003",
+      "type": "prior-intent-package",
+      "location": "docs/intent/capability-atlas/",
+      "anchor": "intent-brief.md, shape-brief.md, experiment/README.md (11/12 vs 7/12)",
+      "authority": "agent-authored analysis confirmed by merge",
+      "supports": [
+        "INT-013"
+      ]
+    },
+    {
+      "id": "SRC-004",
+      "type": "prior-intent-package",
+      "location": "branch docs/test-atlas-manual-pilot: docs/intent/test-atlas/",
+      "anchor": "intent-brief.md, shape-brief.md, pilot/README.md (29 checks)",
+      "authority": "agent-authored analysis, open PR",
+      "supports": [
+        "INT-013"
+      ]
+    },
+    {
+      "id": "SRC-005",
+      "type": "prior-intent-package",
+      "location": "branch docs/agent-footprint-treemap-intent: docs/intent/agent-footprint/",
+      "anchor": "shape-brief.md behavior table: 'Git records a change but there is no matching agent evidence -> no agent mark'",
+      "authority": "agent-authored analysis, open PR",
+      "supports": [
+        "INT-013",
+        "INT-014"
+      ]
+    },
+    {
+      "id": "SRC-006",
+      "type": "agent-summary",
+      "location": "planning TASK-0100 summary of ChatGPT thread 'Analyze Note Followups'",
+      "anchor": "granular code views matter less as agents improve; test one evidence-backed semantic map of a real app",
+      "authority": "external analysis",
+      "supports": [
+        "INT-015"
+      ]
+    },
+    {
+      "id": "SRC-007",
+      "type": "repository-fact",
+      "location": "git log --since='30 days ago' across ~/Projects",
+      "anchor": "plan-viewer 222, srcly 175, diagram-studio 156, explorEDA 145, wall-portfolio 119, flower-power 105",
+      "authority": "measured",
+      "supports": [
+        "INT-012"
+      ]
+    },
+    {
+      "id": "SRC-008",
+      "type": "direct-user-input",
+      "location": "planning TASK-0100 intent interview, round 2 (2026-11-28)",
+      "anchor": "answers on the morning review, time window, map command, annotations file, success",
+      "authority": "direct current intent",
+      "supports": [
+        "INT-017",
+        "INT-018",
+        "INT-019",
+        "INT-020",
+        "INT-021",
+        "INT-022",
+        "INT-004"
+      ]
+    },
+    {
+      "id": "SRC-009",
+      "type": "repository-fact",
+      "location": "server/app/services/compare/git_refs.py, server/app/services/changelens/window.py",
+      "anchor": "PR_REF 'pr:<n>' / '#<n>'; AUTO base follows open PR; WINDOW_SPANS 24h, 7d",
+      "authority": "repository fact",
+      "supports": [
+        "INT-023"
+      ]
+    },
+    {
+      "id": "SRC-010",
+      "type": "direct-user-input",
+      "location": "planning TASK-0100 intent interview, between rounds 2 and 3 (2026-11-28)",
+      "anchor": "'2 critical modes: time based snapshot ... time based diff'",
+      "authority": "direct current intent",
+      "supports": [
+        "INT-024",
+        "INT-025"
+      ]
+    },
+    {
+      "id": "SRC-011",
+      "type": "direct-user-input",
+      "location": "planning TASK-0100 intent interview, round 3 (2026-11-28)",
+      "anchor": "answers to round 3 questions 1-7",
+      "authority": "direct current intent",
+      "supports": [
+        "INT-026",
+        "INT-027",
+        "INT-028",
+        "INT-029",
+        "INT-030",
+        "INT-031",
+        "INT-032",
+        "INT-033"
+      ]
+    },
+    {
+      "id": "SRC-012",
+      "type": "repository-fact",
+      "location": "github.com/byronwall/boxtown README",
+      "anchor": "'Map your product as a town of boxes ... that you and your coding agents edit'; data in app/data/projects.json",
+      "authority": "repository fact",
+      "supports": [
+        "INT-032"
+      ]
+    },
+    {
+      "id": "SRC-013",
+      "type": "direct-user-input",
+      "location": "planning TASK-0100 intent interview, mid-round message after round 3 (2026-11-28)",
+      "anchor": "Boxtown 'frontier': the spec for a planned feature transitions to a description of how it works",
+      "authority": "direct current intent",
+      "supports": [
+        "INT-034",
+        "INT-035"
+      ]
+    },
+    {
+      "id": "SRC-014",
+      "type": "direct-user-input",
+      "location": "planning TASK-0100 intent interview, acceptance (2026-11-28)",
+      "anchor": "'good to accept this stuff and start building'; Visual Notes as first repo; no Boxtown data model; revisit the validator ban",
+      "authority": "direct current decision",
+      "supports": [
+        "INT-036",
+        "INT-037",
+        "INT-038"
+      ]
+    },
+    {
+      "id": "SRC-015",
+      "type": "agent-analysis",
+      "location": "research/codex-schema-brainstorm.md",
+      "anchor": "Codex Astra (gpt-6.2-astra) five storage designs; recommends area YAML files with anchors",
+      "authority": "external analysis",
+      "supports": [
+        "INT-039"
+      ]
+    },
+    {
+      "id": "SRC-016",
+      "type": "direct-user-input",
+      "location": "planning TASK-0100 (2026-11-28)",
+      "anchor": "'Use /consider-contrast and at least one brainstorming session with Codex Astra ... CRITICAL to get RIGHT'",
+      "authority": "direct current instruction",
+      "supports": [
+        "INT-039"
+      ]
+    },
+    {
+      "id": "SRC-017",
+      "type": "direct-user-input",
+      "location": "planning TASK-0100 (2026-11-28)",
+      "anchor": "'Yes, defaults' to the three schema choices",
+      "authority": "direct current decision",
+      "supports": [
+        "INT-040"
+      ]
+    }
+  ],
+  "intent": {
+    "claims": [
+      {
+        "id": "INT-001",
+        "type": "outcome",
+        "statement": "After an agent works overnight, Byron can get 'a feel for what all it has changed': the changed code and the added or changed tests.",
+        "commitment": "explicit",
+        "importance": "core",
+        "status": "active",
+        "time_horizon": "proof",
+        "sources": [
+          "SRC-001"
+        ]
+      },
+      {
+        "id": "INT-002",
+        "type": "audience",
+        "statement": "A coworker's PR is the same job as an agent's run: 'Coworker made change = same as my agent made change.' Byron does not know what is in it until he researches it.",
+        "commitment": "explicit",
+        "importance": "core",
+        "status": "active",
+        "time_horizon": "proof",
+        "sources": [
+          "SRC-001"
+        ]
+      },
+      {
+        "id": "INT-003",
+        "type": "problem",
+        "statement": "Byron has not reviewed most of his repos' code lately. He wants to judge code quality and see how tests relate to critical flows.",
+        "commitment": "explicit",
+        "importance": "core",
+        "status": "active",
+        "time_horizon": "first-release",
+        "sources": [
+          "SRC-001"
+        ],
+        "notes": "Served by the snapshot mode (INT-025)."
+      },
+      {
+        "id": "INT-004",
+        "type": "desired experience",
+        "statement": "On request, an agent runs 'an initial mapping' and returns 'a richer set of diagnostics about problems or dead/dumb code'.",
+        "commitment": "tentative",
+        "importance": "supporting",
+        "status": "active",
+        "time_horizon": "later",
+        "sources": [
+          "SRC-001",
+          "SRC-008"
+        ],
+        "notes": "Round 2: Byron is 'not sure yet' and asked what a map command would do. Kept tentative."
+      },
+      {
+        "id": "INT-005",
+        "type": "audience",
+        "statement": "Byron consumes the visuals. Agents consume the same information in a structured form.",
+        "commitment": "explicit",
+        "importance": "core",
+        "status": "active",
+        "time_horizon": "first-release",
+        "sources": [
+          "SRC-001"
+        ]
+      },
+      {
+        "id": "INT-006",
+        "type": "decision",
+        "statement": "One product inside Srcly. The mapping and human-readable summary are 'a thin additional layer on top of the rich static analysis and data flows'.",
+        "commitment": "explicit",
+        "importance": "core",
+        "status": "active",
+        "time_horizon": "first-release",
+        "sources": [
+          "SRC-001"
+        ]
+      },
+      {
+        "id": "INT-007",
+        "type": "implementation hypothesis",
+        "statement": "A separate capability map file in the repo bridges static analysis and agentic analysis. It is hierarchical with uneven detail, likely larger than 10 flows. A pre-commit check or lint keeps it current.",
+        "commitment": "explicit",
+        "importance": "supporting",
+        "status": "active",
+        "time_horizon": "first-release",
+        "sources": [
+          "SRC-001",
+          "SRC-008"
+        ]
+      },
+      {
+        "id": "INT-008",
+        "type": "implementation hypothesis",
+        "statement": "Test discovery combines static analysis with the test definitions to show which kinds of tests run and give 'an initial feel for possible coverage'.",
+        "commitment": "tentative",
+        "importance": "supporting",
+        "status": "active",
+        "time_horizon": "first-release",
+        "sources": [
+          "SRC-001"
+        ]
+      },
+      {
+        "id": "INT-009",
+        "type": "decision",
+        "statement": "'Where has the agent been' is the same question as 'where have other people been in the repo'. Code is changing, and Byron wants to see where and when, whatever the source.",
+        "commitment": "explicit",
+        "importance": "core",
+        "status": "active",
+        "time_horizon": "proof",
+        "sources": [
+          "SRC-001"
+        ]
+      },
+      {
+        "id": "INT-010",
+        "type": "constraint",
+        "statement": "'The UI is king.' A real visual in the Srcly UI is the bar for usefulness, and the work must land there 'eventually (quickly)'.",
+        "commitment": "explicit",
+        "importance": "core",
+        "status": "active",
+        "time_horizon": "first-release",
+        "sources": [
+          "SRC-001"
+        ]
+      },
+      {
+        "id": "INT-011",
+        "type": "sequence",
+        "statement": "A CLI report is an acceptable first step if it has 'enough meat that I can test it for real'.",
+        "commitment": "explicit",
+        "importance": "supporting",
+        "status": "active",
+        "time_horizon": "proof",
+        "sources": [
+          "SRC-001"
+        ]
+      },
+      {
+        "id": "INT-012",
+        "type": "constraint",
+        "statement": "Start with the repos Byron works in most; all of them would benefit.",
+        "commitment": "explicit",
+        "importance": "supporting",
+        "status": "active",
+        "time_horizon": "proof",
+        "sources": [
+          "SRC-001",
+          "SRC-007"
+        ]
+      },
+      {
+        "id": "INT-013",
+        "type": "current repository reality",
+        "statement": "Capability Atlas pilot: 11/12 vs CODE_MAP 7/12, builder-authored key. Test Atlas pilot: 29 checks tagged, boundary mistakes found, no speed result. Agent footprint: mockups only.",
+        "commitment": "derived",
+        "importance": "supporting",
+        "status": "active",
+        "time_horizon": "proof",
+        "sources": [
+          "SRC-003",
+          "SRC-004",
+          "SRC-005"
+        ]
+      },
+      {
+        "id": "INT-014",
+        "type": "current repository reality",
+        "statement": "Srcly already has the treemap, the Changes view (time-windowed Git hunks), Commits and Churn fills, the import graph and Data Flow. Git history covers every change; session logs cover only some.",
+        "commitment": "derived",
+        "importance": "supporting",
+        "status": "active",
+        "time_horizon": "proof",
+        "sources": [
+          "SRC-005"
+        ]
+      },
+      {
+        "id": "INT-015",
+        "type": "derived implication",
+        "statement": "The three child packages become lenses on one question set: what changed, what does this code do, and what proves it. The capability can be the shared name across them.",
+        "commitment": "derived",
+        "importance": "supporting",
+        "status": "active",
+        "time_horizon": "first-release",
+        "sources": [
+          "SRC-001",
+          "SRC-006"
+        ]
+      },
+      {
+        "id": "INT-016",
+        "type": "decision",
+        "statement": "Capture intent durably with the software-design-sleuth process, as one master intent package that links the three child packages.",
+        "commitment": "explicit",
+        "importance": "supporting",
+        "status": "active",
+        "time_horizon": "proof",
+        "sources": [
+          "SRC-002"
+        ]
+      },
+      {
+        "id": "INT-017",
+        "type": "decision",
+        "statement": "Open Srcly and get 'a singularly useful view of a PR in the srcly UI': scope to a PR, see the code touched, the capabilities added, removed or changed, and the tests impacted.",
+        "commitment": "explicit",
+        "importance": "core",
+        "status": "active",
+        "time_horizon": "proof",
+        "sources": [
+          "SRC-008"
+        ],
+        "notes": "Refined by INT-024: the PR view is the main use of the diff mode, not the whole product."
+      },
+      {
+        "id": "INT-018",
+        "type": "desired experience",
+        "statement": "From the PR view Byron can say 'that looks right' or 'why did that file get changed' based on the PR description.",
+        "commitment": "explicit",
+        "importance": "core",
+        "status": "active",
+        "time_horizon": "proof",
+        "sources": [
+          "SRC-008"
+        ]
+      },
+      {
+        "id": "INT-019",
+        "type": "required behavior",
+        "statement": "The view exposes gaps: a change not well covered by a test or a capability note, or a new capability or file without a matching docs update.",
+        "commitment": "explicit",
+        "importance": "core",
+        "status": "active",
+        "time_horizon": "first-release",
+        "sources": [
+          "SRC-008"
+        ]
+      },
+      {
+        "id": "INT-020",
+        "type": "decision",
+        "statement": "Time windows start as 'since a date'. Other timestamps can set the date later; dates are what users make sense of most reliably.",
+        "commitment": "explicit",
+        "importance": "supporting",
+        "status": "active",
+        "time_horizon": "proof",
+        "sources": [
+          "SRC-008"
+        ]
+      },
+      {
+        "id": "INT-021",
+        "type": "outcome",
+        "statement": "Success: Byron opens Srcly to check PRs before asking an agent to review them, or reviews alongside the agent.",
+        "commitment": "explicit",
+        "importance": "core",
+        "status": "active",
+        "time_horizon": "first-release",
+        "sources": [
+          "SRC-008"
+        ]
+      },
+      {
+        "id": "INT-022",
+        "type": "problem",
+        "statement": "Today Byron 'can't make sense of all the changes', so he relies too much on agentic review with no good visuals, or reads line by line.",
+        "commitment": "explicit",
+        "importance": "core",
+        "status": "active",
+        "time_horizon": "proof",
+        "sources": [
+          "SRC-008"
+        ]
+      },
+      {
+        "id": "INT-023",
+        "type": "current repository reality",
+        "statement": "Compare resolves a GitHub PR as pr:<n> (head vs merge-base), auto base follows the open PR, and Change Lens has 24h and 7d windows. The PR view and date windows build on these.",
+        "commitment": "derived",
+        "importance": "supporting",
+        "status": "active",
+        "time_horizon": "proof",
+        "sources": [
+          "SRC-009"
+        ]
+      },
+      {
+        "id": "INT-024",
+        "type": "decision",
+        "statement": "Two critical modes: a time-based snapshot ('just explore the state of things') and a time-based diff ('compare before and after'). A PR is an easy way to get the before and after marks.",
+        "commitment": "explicit",
+        "importance": "core",
+        "status": "active",
+        "time_horizon": "first-release",
+        "sources": [
+          "SRC-010"
+        ]
+      },
+      {
+        "id": "INT-025",
+        "type": "required behavior",
+        "statement": "'We still need a really good exploration mode for point in time that is not a comparison.' The snapshot mode serves repo re-entry, code quality, and how tests relate to critical flows.",
+        "commitment": "explicit",
+        "importance": "core",
+        "status": "active",
+        "time_horizon": "first-release",
+        "sources": [
+          "SRC-010"
+        ]
+      },
+      {
+        "id": "INT-026",
+        "type": "decision",
+        "statement": "Include capabilities in the PR view. Capabilities live in the repo and are part of PR review; when Byron works alone, his agent generates them from the change.",
+        "commitment": "explicit",
+        "importance": "core",
+        "status": "active",
+        "time_horizon": "proof",
+        "sources": [
+          "SRC-011"
+        ]
+      },
+      {
+        "id": "INT-027",
+        "type": "desired experience",
+        "statement": "A semantic interpretation of diffs: 'These lines here related to plumbing the new feature. This set is about writing to the DB.'",
+        "commitment": "explicit",
+        "importance": "core",
+        "status": "active",
+        "time_horizon": "first-release",
+        "sources": [
+          "SRC-011"
+        ]
+      },
+      {
+        "id": "INT-028",
+        "type": "decision",
+        "statement": "A lint fails when the capability map is not updated, so the coding agent must update it. Humans review that file quickly and see additions not 'in lock step with what we want the product to be doing'.",
+        "commitment": "explicit",
+        "importance": "core",
+        "status": "active",
+        "time_horizon": "proof",
+        "sources": [
+          "SRC-011"
+        ]
+      },
+      {
+        "id": "INT-029",
+        "type": "outcome",
+        "statement": "'Most interested in the human readable capabilities and tracking how the product changes over time without reading the code.' All listed gaps are real problems.",
+        "commitment": "explicit",
+        "importance": "core",
+        "status": "active",
+        "time_horizon": "first-release",
+        "sources": [
+          "SRC-011"
+        ]
+      },
+      {
+        "id": "INT-030",
+        "type": "current repository reality",
+        "statement": "No repo has capabilities written: they are 'basically just code, or some markdown that is not structured'. The capability map is the key missing piece, and no PR makes a good test until one exists.",
+        "commitment": "explicit",
+        "importance": "core",
+        "status": "active",
+        "time_horizon": "proof",
+        "sources": [
+          "SRC-011"
+        ]
+      },
+      {
+        "id": "INT-031",
+        "type": "desired experience",
+        "statement": "The snapshot's first screen is a treemap of capabilities.",
+        "commitment": "explicit",
+        "importance": "core",
+        "status": "active",
+        "time_horizon": "proof",
+        "sources": [
+          "SRC-011"
+        ]
+      },
+      {
+        "id": "INT-032",
+        "type": "derived implication",
+        "statement": "Boxtown aimed at the same idea, a product map of nested boxes edited by humans and agents, but Byron 'could never nail the agent integration and data structures in a useful way'. Its map lived outside the code; this map lives in the repo and a lint ties it to the code.",
+        "commitment": "derived",
+        "importance": "supporting",
+        "status": "active",
+        "time_horizon": "proof",
+        "sources": [
+          "SRC-011",
+          "SRC-012"
+        ]
+      },
+      {
+        "id": "INT-033",
+        "type": "required behavior",
+        "statement": "Snapshot mode works when Byron is 'just exploring a repo without any PR for context': 'browse main and have it still work'.",
+        "commitment": "explicit",
+        "importance": "core",
+        "status": "active",
+        "time_horizon": "proof",
+        "sources": [
+          "SRC-011"
+        ]
+      },
+      {
+        "id": "INT-034",
+        "type": "future possibility",
+        "statement": "Boxtown's 'frontier': the spec for a planned feature transitions into a description of how the feature works. It 'never worked well', but it is 'very similar to the core idea within capabilities'.",
+        "commitment": "explicit",
+        "importance": "supporting",
+        "status": "active",
+        "time_horizon": "later",
+        "sources": [
+          "SRC-013"
+        ]
+      },
+      {
+        "id": "INT-035",
+        "type": "implementation hypothesis",
+        "statement": "Capability entries carry a state (planned, built). Diff mode shows a PR moving a planned capability to built, and planned entries link to planning tasks.",
+        "commitment": "derived",
+        "importance": "supporting",
+        "status": "active",
+        "time_horizon": "later",
+        "sources": [
+          "SRC-013"
+        ]
+      },
+      {
+        "id": "INT-036",
+        "type": "decision",
+        "statement": "Byron accepts the intent and the two-prototype order, and wants to start building prototype 1.",
+        "commitment": "explicit",
+        "importance": "core",
+        "status": "active",
+        "time_horizon": "proof",
+        "sources": [
+          "SRC-014"
+        ]
+      },
+      {
+        "id": "INT-037",
+        "type": "decision",
+        "statement": "Visual Notes gets the first capabilities file: it 'has a very simple-to-explain set of features'.",
+        "commitment": "explicit",
+        "importance": "core",
+        "status": "active",
+        "time_horizon": "proof",
+        "sources": [
+          "SRC-014"
+        ]
+      },
+      {
+        "id": "INT-038",
+        "type": "anti-goal",
+        "statement": "Do not adopt Boxtown's data model. It was mentioned only as prior art for a related idea.",
+        "commitment": "explicit",
+        "importance": "supporting",
+        "status": "active",
+        "time_horizon": "proof",
+        "sources": [
+          "SRC-014"
+        ]
+      },
+      {
+        "id": "INT-039",
+        "type": "implementation hypothesis",
+        "statement": "Store capabilities as one YAML file per product area under docs/capabilities/: flat stable IDs, parent, promise, role-grouped exact paths with optional only: anchors; facts computed at read time.",
+        "commitment": "explicit",
+        "importance": "core",
+        "status": "active",
+        "time_horizon": "proof",
+        "sources": [
+          "SRC-015",
+          "SRC-016",
+          "SRC-017"
+        ],
+        "notes": "Accepted with defaults (INT-040)."
+      },
+      {
+        "id": "INT-040",
+        "type": "decision",
+        "statement": "Schema defaults accepted: no folder claims (exact file paths only), the promise counts as the docs update, shared-file LOC split equally as allocated LOC.",
+        "commitment": "explicit",
+        "importance": "core",
+        "status": "active",
+        "time_horizon": "proof",
+        "sources": [
+          "SRC-017"
+        ]
+      }
+    ],
+    "themes": [
+      "capability map as the missing foundation",
+      "two modes: point-in-time snapshot and before/after diff",
+      "lint keeps the map in lock step with code",
+      "diffs explained by purpose",
+      "change review regardless of author",
+      "UI is the bar"
+    ],
+    "conflicts": [
+      {
+        "id": "CF-001",
+        "claims": [
+          "INT-009"
+        ],
+        "against": "SRC-005 agent-footprint shape-brief: a Git-only change never gets an agent mark",
+        "resolution": "Leaning, firmer after round 2: the PR view shows all Git changes; the agent mark is optional detail and keeps its own evidence rule.",
+        "status": "open"
+      }
+    ],
+    "human_questions": [
+      {
+        "id": "HQ-001",
+        "question": "On a review morning, what sets the window: a saved 'reviewed up to here' point, a time like 'last 24h', or a PR or branch?",
+        "reason": "Decides the core interaction and whether review state is stored.",
+        "status": "resolved",
+        "answer": "Since a date (INT-020)."
+      },
+      {
+        "id": "HQ-002",
+        "question": "What does the first screen show: the treemap with changes lit up, a list of changed capabilities, or one card per PR?",
+        "reason": "Decides which child package leads the first slice.",
+        "status": "resolved",
+        "answer": "A PR-scoped view in the Srcly UI that combines all three (INT-017)."
+      },
+      {
+        "id": "HQ-003",
+        "question": "What result in two weeks tells you this works, and what tells you to stop?",
+        "reason": "Sets the acceptance test.",
+        "status": "resolved",
+        "answer": "Opening Srcly to check PRs before or alongside agent review (INT-021)."
+      },
+      {
+        "id": "HQ-004",
+        "question": "Where does a PR come from: a GitHub PR number, or any branch against its base?",
+        "reason": "Sets the input seam and whether coworker PRs need GitHub access.",
+        "status": "resolved",
+        "answer": "Answered by the repository: Compare already reads pr:<n> and branches against their base (INT-023)."
+      },
+      {
+        "id": "HQ-005",
+        "question": "Should the view only show the description beside the changes, or should Srcly or an agent mark files the description does not explain?",
+        "reason": "Decides whether the first slice needs an LLM.",
+        "status": "resolved",
+        "answer": "A semantic interpretation of the diffs, grouped by purpose (INT-027)."
+      },
+      {
+        "id": "HQ-006",
+        "question": "Who writes and maintains the capability map: an agent on request, the agent in each code PR, or Byron?",
+        "reason": "Decides whether the map stays current or turns into a chore.",
+        "status": "resolved",
+        "answer": "The coding agent, forced by a failing lint; humans review the map change (INT-028)."
+      },
+      {
+        "id": "HQ-007",
+        "question": "First slice: a PR view of code and tests only (no map file), or one that also shows changed capabilities (needs a first map file)?",
+        "reason": "Decides the order of W2.1 and whether the Capability Atlas map comes first.",
+        "status": "resolved",
+        "answer": "Include capabilities; the map must exist first (INT-026, INT-030)."
+      },
+      {
+        "id": "HQ-008",
+        "question": "Which repo gets the first capability map: srcly (pilot seed) or plan-viewer (busiest)?",
+        "reason": "Sets the first proof's fixture and who reviews the map.",
+        "status": "resolved",
+        "answer": "Visual Notes (INT-037)."
+      },
+      {
+        "id": "HQ-009",
+        "question": "Reuse anything from Boxtown (data model, CLI, canvas), or start fresh in Srcly?",
+        "reason": "Direction choice between two of Byron's products.",
+        "status": "resolved",
+        "answer": "Start fresh; Boxtown is prior art only (INT-038)."
+      },
+      {
+        "id": "HQ-010",
+        "question": "Should planned capabilities live in the capabilities file (and link to planning tasks), or stay out until built?",
+        "reason": "Decides whether Srcly and the planning workspace share one list of what the product does and will do.",
+        "status": "open"
+      }
+    ]
+  },
+  "brainstorm": {
+    "status": "not-requested",
+    "requested_count": 7,
+    "options": [],
+    "selected_option": null
+  },
+  "shape": {
+    "status": "draft",
+    "appetite": "Two prototypes, each with a UI result Byron can test for real.",
+    "problem": "No repo has a human-readable list of what the product does, so every PR is read as raw code.",
+    "recommended_shape": {
+      "prototype_1": "Hierarchical capabilities file in Visual Notes, an agent recipe that drafts it from Srcly facts, a lint (unclaimed file, stale pointer, capability without test), and a capability treemap in Srcly snapshot mode. No file = normal Srcly.",
+      "prototype_2": "PR view for pr:<n>: capabilities added/removed/changed from the file at base and head, files grouped by capability, tests touched, lint gaps, purpose-labeled change groups (LLM)."
+    },
+    "success_moves": [],
+    "first_proof": "An agent drafts the Visual Notes capabilities file; Byron reads it and judges in about 10 minutes whether it describes the product.",
+    "rabbit_holes": [],
+    "open_decisions": [],
+    "acceptance": {
+      "prototype_1": "On Visual Notes main, Byron opens the capability treemap and in under a minute names the main capabilities and points at one with weak tests, without opening code. A PR adding an unclaimed file fails the lint and passes after the agent updates the file.",
+      "prototype_2": "On three real Visual Notes PRs made after the file exists, Byron says 'looks right' or names a file that does not fit, before asking an agent, without line-by-line reading."
+    },
+    "data_contract": {
+      "path": "capabilities-schema.md",
+      "status": "current",
+      "decided": [
+        "no folder claims",
+        "promise counts as docs",
+        "equal split, allocated LOC"
+      ]
+    }
+  },
+  "implementation": {
+    "status": "not-started",
+    "repository_snapshot": {
+      "root": null,
+      "revision": null,
+      "worktree_status": null,
+      "subsystems": [],
+      "test_commands": [],
+      "deployment_surfaces": []
+    },
+    "dependencies": [],
+    "fast_local_loop": null,
+    "milestones": [],
+    "cut_line": [],
+    "open_decisions": []
+  },
+  "history": [
+    {
+      "date": "2026-11-28",
+      "phase": "intent",
+      "change": "Created the master intent from interview round 1. Reframed the agent footprint as 'who changed what' for any author. Linked the three child packages."
+    },
+    {
+      "date": "2026-11-28",
+      "phase": "intent",
+      "change": "Round 2: centered the product on a PR-scoped view checked against the PR description, with visible gaps. Date-based windows. Separate hierarchical map file. Success is opening Srcly before or alongside agent review."
+    },
+    {
+      "date": "2026-11-28",
+      "phase": "intent",
+      "change": "Split the product into two time-based modes: snapshot (explore, not a comparison) and diff (before/after, PR as the main source of marks)."
+    },
+    {
+      "date": "2026-11-28",
+      "phase": "intent",
+      "change": "Round 3: the capability map is the foundation, enforced by a lint and reviewed by humans; snapshot first screen is a capability treemap; diff mode adds purpose-labeled change groups. Brief rewritten and trimmed. Intent is near shape-ready."
+    },
+    {
+      "date": "2026-11-28",
+      "phase": "intent",
+      "change": "Recorded Boxtown's frontier idea: a capability's spec becomes its description; possible planned/built states."
+    },
+    {
+      "date": "2026-11-28",
+      "phase": "intent",
+      "change": "Byron confirmed the intent and the prototype order. Visual Notes is the first repo. Boxtown is prior art only. Phase moved to shape; shape-brief.md not written yet (the build session may write it)."
+    },
+    {
+      "date": "2026-11-28",
+      "phase": "shape",
+      "change": "Drafted the capabilities storage schema from a Codex Astra brainstorm plus a consider-contrast pass; area YAML files chosen; three choices await Byron."
+    },
+    {
+      "date": "2026-11-28",
+      "phase": "shape",
+      "change": "Byron accepted the three schema defaults; schema is settled."
+    }
+  ]
+}
