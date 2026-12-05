@@ -130,19 +130,45 @@ def files(payload: dict) -> set[str]:
     return {d["file"] for d in decls} | {r["file"] for d in decls for r in d["references"]}
 
 
-def files_of(root: Path, file: str, name: str, line: int, idx: SymbolIndex | None = None) -> set[str] | None:
+def payload_of(root: Path, file: str, name: str, line: int, idx: SymbolIndex | None = None) -> dict | None:
     """
-    ``files`` for the declaration of ``name`` whose name is on ``file:line`` (``root``-relative), so
-    ``impact`` joins the same files ``refs`` does. The index starts a declaration at its decorators,
-    so the match is the innermost same-named declaration whose span holds the line. None when the
-    index has none.
+    The ``build`` payload for the declaration of ``name`` whose name is on ``file:line``
+    (``root``-relative), so ``impact`` lists and joins what ``refs`` does. The index starts a
+    declaration at its decorators, so the match is the innermost same-named declaration whose span
+    holds the line. None when the index has none.
     """
     idx = idx or _index(root)
     spans = [s for s in idx.symbols.values() if s.file == file and s.name == name and s.kind != "module" and s.line <= line <= s.end_line]
     if not spans:
         return None
     found = max(spans, key=lambda s: s.line)
-    return files(build(idx, found.id))
+    return build(idx, found.id)
+
+
+def files_of(root: Path, file: str, name: str, line: int, idx: SymbolIndex | None = None) -> set[str] | None:
+    """``files`` of ``payload_of``: the declaring file and every file that references the declaration."""
+    payload = payload_of(root, file, name, line, idx)
+    return None if payload is None else files(payload)
+
+
+def render_references(payload: dict, limit: int) -> str:
+    """The references of ``payload``'s one declaration as an ``impact`` section: production first, tests counted."""
+    rows = [r for d in payload["declarations"] for r in d["references"]]
+    prod = [r for r in rows if not r["test"]]
+    binder = "the TypeScript checker" if payload.get("binder") == "checker" else "name (tree-sitter)"
+    lines = ["", f"## References ({len(prod)} outside tests, {len(rows) - len(prod)} in tests; bound by {binder}, paths from {payload['root']})"]
+    by_source: Dict[str, List[dict]] = defaultdict(list)
+    for r in prod:
+        by_source[r["source"]].append(r)
+    for shown, (source, group) in enumerate(by_source.items()):
+        if shown == limit:
+            lines.append(f"- … {len(by_source) - limit} more symbols (`srcly refs` lists them all)")
+            break
+        kinds = ", ".join(sorted({r["kind"] for r in group}))
+        lines.append(f"- {group[0]['file']}:{', '.join(str(r['line']) for r in group)} {source.partition('#')[2] or '(module)'} · {kinds}")
+    if not prod:
+        lines.append("- none outside tests")
+    return "\n".join(lines) + "\n"
 
 
 def run(root: Path, query: str, fmt: str = "md", limit: int = 20, tests: bool = True) -> str:

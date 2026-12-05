@@ -82,12 +82,18 @@ def test_python_handler_parameter(capsys):
     assert {("app/routers/items.py", 14), ("app/routers/items.py", 15)} <= ends
 
 
-def test_partial_trace_names_its_stop_and_impact_claims_nothing_safe(capsys):
+def test_partial_trace_names_its_stop_and_impact_claims_nothing_safe(capsys, monkeypatch):
     result = _json(capsys, "symbol-graph/src/lib/notes.ts", symbol="toDetail")
     assert result["outcome"] == "partial"
     assert {n["reason"] for n in trace.Graph(result).stops()} == {"unproven-handoff", "framework-runtime"}
+    asked = []
+    query = trace.Session.query
+    monkeypatch.setattr(trace.Session, "query", lambda self, op, params: asked.append(params.get("direction")) or query(self, op, params))
     status, text, _ = _run(capsys, "symbol-graph/src/lib/notes.ts", command="impact", symbol="toDetail")
     assert status == 0
+    # A declared function costs one engine query, and the uses `srcly refs` binds by name are listed too.
+    assert asked == ["forward"]
+    assert "## References (1 outside tests, 0 in tests;" in text and "src/server/notes.ts:8 fetchNote · call" in text
     assert "fields read: `id`, `sourceId`, `tagsJson`, `title`" in text
     assert "- src/server/notes.ts: fetchNote:8" in text
     assert "- Safe to change (0):\n  - nothing proven safe" in text
