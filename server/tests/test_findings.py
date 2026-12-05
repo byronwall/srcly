@@ -231,15 +231,27 @@ def test_project_tsc_and_eslint_run_and_srcly_rules_cover_the_rest(tools_repo: P
     # tsc: 1 error; eslint: 1 warning + 1 error.
     assert (main["finding_count"], main["error_count"]) == (3, 2)
     assert _file(tree, "clean.ts")["metrics"]["finding_count"] == 0
-    # Inside the tsc project but in no tsconfig: N/A, not a clean zero.
-    loose = _file(tree, "loose.ts")["metrics"]
-    assert loose["finding_count"] is None
-    assert loose["na_reasons"]["finding_count"] == "Not part of any checked tsconfig project"
-    # Outside every project: srcly's TS rules check it.
-    gen = _file(tree, "gen.ts")["metrics"]
-    assert gen["finding_count"] == 1
+    # A project tsc or eslint never switches srcly's TS rules off: tsc reports no `any`,
+    # and this eslint's config has no rule for it. Inside the project and outside it.
+    assert _file(tree, "loose.ts")["metrics"]["finding_count"] == 1
+    assert _file(tree, "gen.ts")["metrics"]["finding_count"] == 1
     srcly_ts = next(t for t in result.tools if t.id == "srcly-ts")
-    assert srcly_ts.files == [str(tools_repo / "tools" / "gen.ts")]
+    assert len(srcly_ts.files) == 4
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="shell-script stand-ins for node tools")
+def test_srcly_ts_rule_is_left_to_eslint_only_where_eslint_has_it_on(tools_repo: Path) -> None:
+    """eslint with `no-explicit-any` on owns that rule in its folder; other rules and other folders stay srcly's."""
+    _write(tools_repo / "web" / "scripts" / "loose.ts", "export const loose: any = 1;\nexport const n = a!.b!.c;\n")
+    _executable(
+        tools_repo / "web" / "node_modules" / ".bin" / "eslint",
+        """#!/bin/sh
+echo '{"rules": {"@typescript-eslint/no-explicit-any": ["warn"], "@typescript-eslint/no-non-null-assertion": [0]}}'
+""",
+    )
+    tool = next(t for t in plan_tools(tools_repo) if t.id == "srcly-ts")
+    found, _ = tool.check()
+    assert sorted((Path(f.path).name, f.rule) for f in found) == [("gen.ts", "explicit-any"), ("loose.ts", "non-null-chain")]
 
 
 def test_portable_mode_skips_project_tools(tools_repo: Path) -> None:

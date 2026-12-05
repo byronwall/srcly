@@ -11,7 +11,7 @@ Srcly selects checks based on the files and tools it finds. Checks run independe
 | TypeScript compiler (`tsc --noEmit`) | TypeScript project configuration and compiler are available | The project configuration or compiler was not available, or the run failed or timed out. |
 | ESLint | The project has ESLint and its configuration | ESLint was not detected, or its run failed or timed out. |
 | Ruff | Python files are present; Srcly ships Ruff | The run failed or timed out. Srcly uses project Ruff settings when present, otherwise labeled Srcly defaults. |
-| Srcly TypeScript rules | TS files are outside project checker coverage | A selected built-in pattern matched, or that rule set did not cover the file. |
+| Srcly TypeScript rules | Always, on every TS file; a project ESLint keeps a rule its own config has on | A selected built-in pattern matched, or that rule set did not cover the file. |
 | Reachability and Solid rules | Supported TypeScript graph and patterns are available | Entry-point detection or language coverage may not match the project. Configure entries when needed. |
 | ast-grep rules | `.srcly/rules/` files exist and ast-grep is available | The optional binary or rule run is unavailable. |
 | Data-flow rules (`impossible-defense`, `repeated-fork`, `context-relay`, `broad-prop-bundle`) | You pass `--dataflow` to `report` or `compare`, and Node 18+ is available | The engine is missing, the root is not TypeScript, or the run failed. The reason is in `report.md`. |
