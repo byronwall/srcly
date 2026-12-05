@@ -523,7 +523,7 @@ export default function FlowReader(props: {
             </button>
           </div>
           <div class="flex min-w-0 items-baseline gap-2.5">
-            <span class="min-w-0 shrink-[0.05] truncate font-mono text-[17px] font-semibold leading-[1.35]" data-flow-reader-title="">
+            <span class="min-w-0 max-w-full shrink-0 truncate font-mono text-[17px] font-semibold leading-[1.35]" data-flow-reader-title="">
               {label({ id: props.id, name: fl()?.name ?? props.id.slice(props.id.indexOf("#") + 1) })}
             </span>
             <span class="min-w-0 truncate font-mono text-[11.5px] text-[var(--plc-on-subtle)]">
