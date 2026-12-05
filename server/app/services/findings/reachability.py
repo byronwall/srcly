@@ -43,6 +43,7 @@ Entries, with no configuration:
 from __future__ import annotations
 
 import json
+from html.parser import HTMLParser
 import re
 import time
 from pathlib import Path
@@ -62,12 +63,10 @@ _DATA_DIRS = {"examples", "fixtures", "__fixtures__"}
 _NEW_URL = re.compile(r"""new\s+URL\(\s*["'`]([^"'`]+)["'`]\s*,\s*import\.meta\.url""")
 _SRC_ENTRY = re.compile(r"^(app|main|index|middleware|entry-[\w-]+)\.[cm]?[jt]sx?$")
 _CONFIG = re.compile(r"\.config\.[cm]?[jt]s$")
-_SCRIPT_SRC = re.compile(r"""<script[^>]*\ssrc=["']([^"']+)["']""")
 _STRING = re.compile(r"""["'`]([^"'`\s]+\.[cm]?[jt]sx?)["'`]|["'`](\.{1,2}/[^"'`\s]+)["'`]""")
 # The `files` of a script-injection call (`chrome.scripting.executeScript({ files: [...] })`), not of any object.
-_INJECTED = re.compile(r"""\b(?:executeScript|insertCSS|registerContentScripts)\s*\([^;]{0,400}?["']?\bfiles["']?\s*:\s*\[([^\]]*)\]""", re.S)
+_INJECTORS = {"executeScript", "insertCSS", "registerContentScripts"}
 _PATH_TOKEN = re.compile(r"[\w@.-]+(?:/[\w@.\[\]-]+)+")
-_QUOTED = re.compile(r"""["'`]([^"'`]+)["'`]""")
 _IDENT = frozenset({"identifier", "type_identifier", "shorthand_property_identifier"})
 
 
@@ -269,8 +268,10 @@ def _extension_entries(folder: Path, graph: Graph) -> set[Path]:
     names: list[str] = []
 
     def collect(v) -> None:
+        # Only a value that looks like a file: a permission (`storage`) names no file.
         if isinstance(v, str):
-            names.append(v)
+            if "." in v.rsplit("/", 1)[-1] or "*" in v:
+                names.append(v)
         elif isinstance(v, dict):
             for x in v.values():
                 collect(x)
@@ -280,17 +281,15 @@ def _extension_entries(folder: Path, graph: Graph) -> set[Path]:
 
     collect(data)
     out: set[Path] = set()
+    inside = {f.relative_to(folder).as_posix(): f for f in graph.infos if folder in f.parents}
 
     def add(base: Path, name: str) -> None:
         """A manifest path is relative to the extension root; a leading ``/`` is that root too."""
-        target = folder / name.lstrip("/") if name.startswith("/") else base / name
-        if "*" in name:  # `web_accessible_resources` takes globs
-            try:
-                out.update(hit.resolve() for hit in folder.glob(name.lstrip("/")) if hit.resolve() in graph.infos)
-            except (OSError, ValueError):
-                pass
+        if "*" in name:  # `web_accessible_resources`: `*` spans folders, as in Chrome
+            pattern = re.compile(".*".join(re.escape(part) for part in name.lstrip("/").split("*")))
+            out.update(f for rel, f in inside.items() if pattern.fullmatch(rel))
             return
-        hit = graph.resolver._try_module(target)
+        hit = graph.resolver._try_module(folder / name.lstrip("/") if name.startswith("/") else base / name)
         if hit is not None:
             out.add(hit)
 
@@ -300,16 +299,47 @@ def _extension_entries(folder: Path, graph: Graph) -> set[Path]:
             # A page's own script URLs resolve from the page, as the browser does.
             page = folder / name.lstrip("/")
             try:
-                sources = _SCRIPT_SRC.findall(page.read_text(encoding="utf-8", errors="replace"))
+                sources = _script_sources(page.read_text(encoding="utf-8", errors="replace"))
             except OSError:
                 continue
             for src in sources:
                 add(page.parent, src)
-    for f, info in graph.infos.items():
-        if folder in f.parents and info.tree_root is not None:
-            for group in _INJECTED.findall(info.tree_root.text.decode("utf-8", "replace")):
-                for name in _QUOTED.findall(group):
-                    add(folder, name)
+    for f in inside.values():
+        root = graph.infos[f].tree_root
+        for name in _injected_files(root) if root is not None and b"files" in root.text else []:
+            add(folder, name)
+    return out
+
+
+def _script_sources(html: str) -> list[str]:
+    """The local ``src`` paths of a page's ``<script>`` tags, with no query or fragment."""
+    found: list[str] = []
+
+    class Page(HTMLParser):
+        def handle_starttag(self, tag, attrs):
+            src = dict(attrs).get("src") if tag == "script" else None
+            if src and "://" not in src and not src.startswith("//"):
+                found.append(re.split(r"[?#]", src, maxsplit=1)[0])
+
+    Page().feed(html)
+    return found
+
+
+def _injected_files(root) -> list[str]:
+    """The string literals of a ``files: [...]`` in the arguments of an injection call (``_INJECTORS``)."""
+    out: list[str] = []
+    stack = [(root, False)]
+    while stack:
+        node, injected = stack.pop()
+        if node.type == "call_expression":
+            fn = node.child_by_field_name("function")
+            last = fn.child_by_field_name("property") if fn is not None and fn.type == "member_expression" else fn
+            injected = injected or (last is not None and last.text.decode() in _INJECTORS)
+        if injected and node.type == "pair":
+            key, value = node.child_by_field_name("key"), node.child_by_field_name("value")
+            if key is not None and value is not None and key.text.strip(b"\"'") == b"files" and value.type == "array":
+                out += [c.text[1:-1].decode("utf-8", "replace") for c in value.named_children if c.type == "string"]
+        stack.extend((c, injected) for c in node.children)
     return out
 
 
@@ -334,7 +364,8 @@ def _documented_scripts(graph: Graph, skip: set[Path]) -> set[Path]:
             text = doc.read_text(encoding="utf-8", errors="replace")
         except OSError:
             continue
-        named.update(token.lstrip("./") for token in _PATH_TOKEN.findall(text))
+        # A sentence can end on the path: `Run scripts/db/seed.ts.`
+        named.update(token.lstrip("./").rstrip(".") for token in _PATH_TOKEN.findall(text))
     return {f for f, paths in wanted.items() if paths & named}
 
 
@@ -372,7 +403,7 @@ def find_entries(graph: Graph, extra_globs: Iterable[str] = ()) -> tuple[set[Pat
                 prod |= _strings_to_files(rc.read_text(encoding="utf-8", errors="replace"), pkg, graph)
         html = pkg / "index.html"
         if html.is_file():
-            for src in _SCRIPT_SRC.findall(html.read_text(encoding="utf-8", errors="replace")):
+            for src in _script_sources(html.read_text(encoding="utf-8", errors="replace")):
                 hit = graph.resolver._try_module(pkg / src.lstrip("/"))
                 if hit is not None:
                     prod.add(hit)

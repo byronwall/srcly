@@ -64,22 +64,25 @@ def test_browser_extension_files_and_documented_scripts_are_entries(tmp_path: Pa
     # Two packages with the same script path: naming one in full keeps only that one.
     _write(root / "packages" / "api" / "scripts" / "db" / "seed.ts", "export {};\n")
     _write(root / "packages" / "web" / "scripts" / "db" / "seed.ts", "export {};\n")
-    _write(root / "README.md", "Run `packages/api/scripts/db/seed.ts`.\n")
+    _write(root / "README.md", "Run packages/api/scripts/db/seed.ts.\n")
     ext = root / "extension"
     _write(
         ext / "manifest.json",
         '{"manifest_version": 3, "background": {"service_worker": "src/background.js"}, "action": {"default_popup": "ui/popup.html"},'
-        ' "web_accessible_resources": [{"resources": ["src/shared/*.js"]}]}',
+        ' "web_accessible_resources": [{"resources": ["src/shared/*.js"]}],'
+        ' "permissions": ["storage"]}',
     )
     # The page's script resolves from the page: `ui/popup.js`, not the unused `popup.js` at the root.
-    _write(ext / "ui" / "popup.html", '<script type="module" src="./popup.js"></script>\n')
+    _write(ext / "ui" / "popup.html", '<!-- <script src="../popup.js"></script> -->\n<script type="module" src = ./popup.js?v=1></script>\n')
     _write(ext / "ui" / "popup.js", "document.title = 'x';\n")
     _write(ext / "popup.js", "document.title = 'unused';\n")
     # Every source file is below the manifest's folder.
-    _write(ext / "src" / "background.js", 'import { post } from "./api-client.js";\nchrome.scripting.executeScript({ target: {}, files: ["src/content.js"] });\npost();\n')
+    _write(ext / "src" / "background.js", 'import { post } from "./api-client.js";\nchrome.scripting.executeScript({ target: {}, /* files: ["src/older.js"] */ files: ["src/content.js"] });\npost();\n')
     _write(ext / "src" / "api-client.js", "export function post() {}\n")
     _write(ext / "src" / "content.js", "document.title = 'y';\n")
-    _write(ext / "src" / "shared" / "page.js", "document.title = 'w';\n")
+    _write(ext / "src" / "shared" / "deep" / "page.js", "document.title = 'w';\n")
+    # A permission name is no path.
+    _write(ext / "storage" / "index.js", "document.title = 'v';\n")
     # A `files` list that is no injection call adds no entry.
     _write(ext / "src" / "old.js", 'const pack = { files: ["src/older.js"] };\n')
     _write(ext / "src" / "older.js", "document.title = 'z';\n")
@@ -95,6 +98,7 @@ def test_browser_extension_files_and_documented_scripts_are_entries(tmp_path: Pa
         "extension/popup.js",
         "extension/src/old.js",
         "extension/src/older.js",
+        "extension/storage/index.js",
         "packages/web/scripts/db/seed.ts",
         "web/loose.js",
     ]
