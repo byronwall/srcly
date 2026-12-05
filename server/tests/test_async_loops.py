@@ -85,9 +85,19 @@ async function steps(rows: Row[]) {
   /* the API allows one request at a time
      srcly: serial */
   for (const row of rows) await rateLimited(row);
+}}
+async function more(rows: Row[], tx: Tx, db: PrismaClient | Prisma.TransactionClient = prisma, opts: Opts) {
+  for (const row of rows) await saveRow(db, row);                      // 28: flagged, `db` can be the plain client
+  for (const tx of ids) await loadById(tx);                            // 29: flagged, the loop variable is no client
+  if (opts.a) { const tx = 1; } else { for (const row of rows) await saveRow(tx, row); }   // a sibling block's `tx`
+  const step = opts.step ?? 1;
+  for (let i = 0; i < rows.length; i += step) await db.load(rows[i]);  // 32: flagged, the step can be one
+  for (let i = 0; i < rows.length; i += 1.0) await db.load(rows[i]);   // 33: flagged
+  search: { for (const row of rows) { if (await probe(row)) break search; } }   // leaves the loop through the block
+  for (const row of rows) switch (row.kind) { case "a": await a(row); break; }   // 35: flagged, the switch's break
 }
 """
 
 
 def test_await_in_loop_reads_bindings_exits_and_marks_exactly() -> None:
-    assert [f.line for f in check_source("x.ts", EDGES, "srcly-async")] == [5, 9, 10, 18, 22]
+    assert [f.line for f in check_source("x.ts", EDGES, "srcly-async")] == [5, 9, 10, 18, 22, 28, 29, 32, 33, 35]

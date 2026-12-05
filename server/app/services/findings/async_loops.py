@@ -134,10 +134,12 @@ def _guarded_exit(body, tainted: set[bytes]) -> bool:
 
 def _stops_early(loop, body) -> bool:
     """A ``return``, or a ``break`` that leaves this loop: not a nested loop's or a ``switch`` case's own."""
+    # A break to the label of the loop, or of a block around it, leaves the loop.
     labels = set()
     cur = loop.parent
-    while cur is not None and cur.type == "labeled_statement":
-        labels.add(cur.child_by_field_name("label").text)
+    while cur is not None and cur.type not in _FUNCTIONS:
+        if cur.type == "labeled_statement":
+            labels.add(cur.child_by_field_name("label").text)
         cur = cur.parent
     stack = [(body, False)]
     while stack:
@@ -150,7 +152,7 @@ def _stops_early(loop, body) -> bool:
                 return True
         if node.type in _FUNCTIONS:
             continue
-        nested = nested or (node.id != body.id and node.type in _LOOPS | {"switch_statement"})
+        nested = nested or node.type in _LOOPS | {"switch_statement"}
         stack.extend((c, nested) for c in node.children)
     return False
 
@@ -161,15 +163,28 @@ def _chunked(loop, root) -> bool:
     if step is None or step.type != "augmented_assignment_expression":
         return False
     op, right = step.child_by_field_name("operator"), step.child_by_field_name("right")
-    if op is None or op.text != b"+=" or right is None or right.text == b"1":
+    if op is None or op.text != b"+=" or right is None:
         return False
-    if right.type == "identifier":  # `const step = 1`
+
+    def one(node) -> bool:
+        """A number literal equal to one, here or anywhere below (`1`, `1.0`, `opts.step ?? 1`)."""
+        return any(n.type == "number" and _number(n.text) == 1 for n in [node, *_walk(node, frozenset())])
+
+    if right.type == "identifier":  # `const step = 1`, `const step = opts.step ?? 1`
         for n in _walk(root, frozenset()):
             if n.type == "variable_declarator" and n.child_by_field_name("name").text == right.text:
                 value = n.child_by_field_name("value")
-                if value is not None and value.text == b"1":
+                if value is not None and one(value):
                     return False
-    return True
+        return True
+    return right.type != "number" or not one(right)
+
+
+def _number(text: bytes) -> Optional[float]:
+    try:
+        return float(text.replace(b"_", b""))
+    except ValueError:
+        return None
 
 
 def _serial_rows(root) -> set[int]:
@@ -199,30 +214,36 @@ def _in_transaction(await_node) -> bool:
 
 
 def _is_tx(await_node, head) -> bool:
-    """``head`` is bound to a transaction client: the parameter of a ``$transaction`` callback,
-    a parameter typed as one, or an untyped parameter named ``tx``. A local of the same name is not."""
+    """``head`` resolves, at its nearest binding, to a transaction client: the parameter of a
+    ``$transaction`` callback, a parameter typed as one and nothing else (no union, no default), or an
+    untyped parameter named ``tx``. A local, a loop variable or a catch variable of that name is not."""
     name = head.text
     cur = await_node.parent
     while cur is not None:
+        # Declarations of this scope: `const tx = ...` in the block, a `for` header, a loop or catch variable.
+        local = [d.child_by_field_name("name") for c in cur.children if c.type in ("lexical_declaration", "variable_declaration") for d in c.named_children]
+        if cur.type == "for_in_statement":
+            local.append(cur.child_by_field_name("left"))
+        if cur.type == "catch_clause":
+            local.append(cur.child_by_field_name("parameter"))
+        if any(n is not None and name in _bound_names(n) for n in local):
+            return False
         if cur.type in _FUNCTIONS:
-            body = cur.child_by_field_name("body")
-            if body is not None and any(
-                n.type == "variable_declarator" and name in _bound_names(n.child_by_field_name("name")) for n in _walk(body)
-            ):
-                return False
             bare = cur.child_by_field_name("parameter")  # `async tx => ...`
             params = cur.child_by_field_name("parameters")
-            bound = [(bare, None)] if bare is not None else []
+            bound = [(bare, None, None)] if bare is not None else []
             for p in params.named_children if params is not None else []:
-                bound.append((p.child_by_field_name("pattern") or p, p.child_by_field_name("type")))
-            for pattern, typ in bound:
+                bound.append((p.child_by_field_name("pattern") or p, p.child_by_field_name("type"), p.child_by_field_name("value")))
+            for pattern, typ, default in bound:
                 if pattern.text == name:
                     call = cur.parent.parent if cur.parent is not None and cur.parent.type == "arguments" else None
                     fn = call.child_by_field_name("function") if call is not None else None
                     if fn is not None and fn.text.endswith(b"$transaction"):
                         return True
+                    if default is not None:  # `db = prisma`: a call without it runs outside a transaction
+                        return False
                     if typ is not None:
-                        return _TX_TYPE.search(typ.text) is not None
+                        return _TX_TYPE.search(typ.text) is not None and b"|" not in typ.text
                     return _TX_NAME.fullmatch(name) is not None
                 if name in _bound_names(pattern):  # destructured: not a client
                     return False
