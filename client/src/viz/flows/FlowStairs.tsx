@@ -25,10 +25,10 @@ export function useCard<T>() {
       if (card()) return setCard({ el, at });
       timer = window.setTimeout(() => setCard({ el, at }), 420);
     },
-    focus: (el: HTMLElement, at: T) => {
+    focus: (el: HTMLElement, at: T, anchor: HTMLElement = el) => {
       if (!el.matches(":focus-visible")) return;
       clearTimeout(timer);
-      setCard({ el, at });
+      setCard({ el: anchor, at });
     },
     leave: () => {
       clearTimeout(timer);
@@ -73,6 +73,8 @@ export function FlowStairs(props: {
   const center = (col: number) => props.nameW + col * CELL + CELL / 2;
   const merged = (c: string) => (props.members.get(c)?.length ?? 1) > 1;
   const colCard = useCard<string>();
+  /** A row's card sits beside its name, not past the dots. */
+  const nameOf = (row: HTMLElement) => row.querySelector<HTMLElement>(".flow-stair-name") ?? row;
   const rowCard = useCard<number>();
   const dim = (file: string) => props.pickedCol !== null && props.col(file) !== props.pickedCol;
   const marked = (name: string) => {
@@ -173,9 +175,9 @@ export function FlowStairs(props: {
               data-spy={spy() ? "true" : undefined}
               aria-disabled={props.target(s.i) === undefined && r.state !== "cut" ? "true" : undefined}
               onClick={() => props.onPick(s.i)}
-              onPointerEnter={(e) => rowCard.enter(e.currentTarget, s.i)}
+              onPointerEnter={(e) => rowCard.enter(nameOf(e.currentTarget), s.i)}
               onPointerLeave={rowCard.leave}
-              onFocus={(e) => rowCard.focus(e.currentTarget, s.i)}
+              onFocus={(e) => rowCard.focus(e.currentTarget, s.i, nameOf(e.currentTarget))}
               onBlur={rowCard.leave}
             >
               <span class="flow-stair-name text-[12px]" style={{ width: `${props.nameW}px`, "padding-left": `${r.depth * INDENT + 4}px` }}>

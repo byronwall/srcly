@@ -19,7 +19,7 @@
 .flow-stair.flow-stair-picked { --row: var(--plc-surface-selected); }
 .flow-stair:not([aria-disabled="true"]):active { --row: var(--plc-surface-pressed); }
 .flow-stair:focus-visible { outline: 2px solid var(--plc-border-focus); outline-offset: -2px; }
-.flow-dim { opacity: 0.42; }
+.flow-dim { opacity: 0.55; }
 .flow-mark { background: var(--plc-warning-border); color: inherit; border-radius: 2px; }
 
 .flow-col { cursor: pointer; transition: background-color 120ms ease; }
