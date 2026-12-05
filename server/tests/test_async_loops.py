@@ -29,3 +29,81 @@ export async function rollup() {
 def test_await_in_loop_flags_independent_awaits_only() -> None:
     found = check_source("x.ts", SOURCE, "srcly-async")
     assert [(f.line, f.message.startswith("[db]")) for f in found] == [(4, True), (20, False)]
+
+
+SERIAL = b"""
+async function save(rows: Row[], tx: Prisma.TransactionClient, db) {
+  for (const row of rows) await addContact(row.id, row, tx);   // a transaction client as an argument
+  for (const row of rows) await addContact(row.id, row, db);   // 4: flagged, `db` is no transaction client
+  for (let i = 0; i < rows.length; i += SIZE) {                // chunked on purpose
+    await writeMany(rows.slice(i, i + SIZE));
+  }
+  for (const c of candidates) {                                // stops at the first hit
+    if (await probe(c)) return c;
+  }
+  for (const row of rows) {                                    // 11: flagged, the break belongs to the switch
+    switch (row.kind) { case "a": await a(row); break; default: await b(row); }
+  }
+  // srcly: serial - the API allows one request at a time
+  for (const row of rows) await rateLimited(row);
+  for (const row of rows) await plain(row);                    // 16: flagged
+}
+function js(rows, tx) {
+  return async () => { for (const row of rows) await write(tx, row); };   // an untyped `tx`
+}
+"""
+
+
+def test_await_in_loop_leaves_loops_that_are_serial_on_purpose() -> None:
+    found = check_source("x.ts", SERIAL, "srcly-async")
+    assert [f.line for f in found] == [4, 11, 16]
+    assert "mark the loop `// srcly: serial`" in found[0].message
+
+
+EDGES = b"""
+const save = async tx => { for (const row of rows) await saveRow(tx, row); };
+withClient(async (client: TransactionClient) => { for (const row of rows) await saveRow(client, row); });
+async function shadow(rows: Row[], tx: Tx) {
+  if (rows.length) { const tx = globalDb; for (const row of rows) await saveRow(tx, row); }   // 5: flagged, a local `tx`
+}
+const one = 1;
+async function steps(rows: Row[]) {
+  for (let i = 0; i < rows.length; i += one) await db.load(rows[i]);   // 9: flagged, the step is one
+  for (let i = 1; i < rows.length; i *= 2) await db.load(rows[i]);     // 10: flagged, not a chunk
+  for (const group of groups) {                                        // returns from an inner loop
+    const list = await load(group);
+    for (const item of list) if (item.ok) return item;
+  }
+  search: for (const row of rows) {                                    // a labeled break out of a switch
+    switch (await kind(row)) { case "hit": break search; }
+  }
+  for (const row of rows) {                                            // 18: flagged, the break leaves the block only
+    skip: { if (row.skip) break skip; await plain(row); }
+  }
+  console.log("// srcly: serial");
+  for (const row of rows) await plain(row);                            // 22: flagged, a string is no mark
+  /* the API allows one request at a time
+     srcly: serial */
+  for (const row of rows) await rateLimited(row);
+}}
+async function more(rows: Row[], tx: Tx, db: PrismaClient | Prisma.TransactionClient = prisma, opts: Opts) {
+  for (const row of rows) await saveRow(db, row);                      // 28: flagged, `db` can be the plain client
+  for (const tx of ids) await loadById(tx);                            // 29: flagged, the loop variable is no client
+  if (opts.a) { const tx = 1; } else { for (const row of rows) await saveRow(tx, row); }   // a sibling block's `tx`
+  const step = opts.step ?? 1;
+  for (let i = 0; i < rows.length; i += step) await db.load(rows[i]);  // 32: flagged, the step can be one
+  for (let i = 0; i < rows.length; i += 1.0) await db.load(rows[i]);   // 33: flagged
+  search: { for (const row of rows) { if (await probe(row)) break search; } }   // leaves the loop through the block
+  for (const row of rows) switch (row.kind) { case "a": await a(row); break; }   // 35: flagged, the switch's break
+}
+async function last(rows: Row[], step = 1, tx?: Tx) {
+  for (let i = 0; i < rows.length; i += step) await db.load(rows[i]);            // 38: flagged, the default step is one
+  for (let i = 0; i < rows.length; i += (opts.step ?? 1)) await db.load(rows[i]);   // 39: flagged
+  for (const row of rows) await saveRow(row, tx);                                // 40: flagged, `tx` is optional
+  for (const row of rows) { const g = function* () { if (row.ok) return; yield row; }; await db.load(g); }   // 41: flagged
+}
+"""
+
+
+def test_await_in_loop_reads_bindings_exits_and_marks_exactly() -> None:
+    assert [f.line for f in check_source("x.ts", EDGES, "srcly-async")] == [5, 9, 10, 18, 22, 28, 29, 32, 33, 35, 38, 39, 40, 41]
