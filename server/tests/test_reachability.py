@@ -70,7 +70,7 @@ def test_browser_extension_files_and_documented_scripts_are_entries(tmp_path: Pa
         ext / "manifest.json",
         '{"manifest_version": 3, "background": {"service_worker": "src/background.js"}, "action": {"default_popup": "ui/popup.html"},'
         ' "web_accessible_resources": [{"resources": ["src/shared/*.js"]}],'
-        ' "permissions": ["storage"]}',
+        ' "permissions": ["storage"], "externally_connectable": {"ids": ["*"]}}',
     )
     # The page's script resolves from the page: `ui/popup.js`, not the unused `popup.js` at the root.
     _write(ext / "ui" / "popup.html", '<!-- <script src="../popup.js"></script> -->\n<script type="module" src = ./popup.js?v=1></script>\n')

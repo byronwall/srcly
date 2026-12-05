@@ -267,17 +267,21 @@ def _extension_entries(folder: Path, graph: Graph) -> set[Path]:
         return set()
     names: list[str] = []
 
-    def collect(v) -> None:
-        # Only a value that looks like a file: a permission (`storage`) names no file.
+    def collect(v, globs: bool = False) -> None:
+        # Only a value that looks like a file: a permission (`storage`) names no file. A `*` is a file
+        # glob only in `web_accessible_resources`; elsewhere (`externally_connectable.ids`) it names none.
         if isinstance(v, str):
-            if "." in v.rsplit("/", 1)[-1] or "*" in v:
+            if "*" in v:
+                if globs:
+                    names.append(v)
+            elif "." in v.rsplit("/", 1)[-1]:
                 names.append(v)
         elif isinstance(v, dict):
-            for x in v.values():
-                collect(x)
+            for k, x in v.items():
+                collect(x, globs or k == "web_accessible_resources")
         elif isinstance(v, list):
             for x in v:
-                collect(x)
+                collect(x, globs)
 
     collect(data)
     out: set[Path] = set()
