@@ -477,6 +477,9 @@ def _own_use(info: TsFileInfo, local: str) -> Optional[bool]:
         parent = node.parent
         if parent is None or parent.type in ("export_specifier", "export_statement"):
             continue
+        # `<button />` is the HTML tag and `JSX.Element` a member of `JSX`: neither reads the export.
+        if parent.type.startswith("jsx_") and want[:1].islower() or parent.type == "nested_type_identifier":
+            continue
         held = [parent.child_by_field_name(f) for f in _BINDER_FIELDS]
         if node.type == "shorthand_property_identifier_pattern" or parent.type in _BINDERS and (
             any(h is not None and h.id == node.id for h in held) or parent.type in ("array_pattern", "import_clause", "namespace_import", "rest_pattern")
