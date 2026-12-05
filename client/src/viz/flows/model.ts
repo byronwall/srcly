@@ -169,29 +169,96 @@ export const FOLD_AT = 3;
  * call that is not followed adds none), and one line per row. "Hide shared" takes rows in shared
  * files out, and their columns with them. `open` lists folds (by first row index) shown in full.
  */
-export function stairs(rows: FlowRow[], shared: (file: string) => boolean, hideShared: boolean, open: ReadonlySet<number> = new Set()) {
-  const kept = rows.map((row, i) => ({ row, i })).filter(({ row }) => !(hideShared && shared(row.file)));
+export function stairs(
+  rows: FlowRow[],
+  shared: (file: string) => boolean,
+  hideShared: boolean,
+  open: ReadonlySet<number> = new Set(),
+  /** File → the column it is drawn in (`joins`): a previewed merge draws its files as one column. */
+  join: ReadonlyMap<string, string> = new Map(),
+  /** Row indexes a search keeps: only these show, and nothing folds. */
+  keep?: ReadonlySet<number>,
+) {
+  const kept = rows.map((row, i) => ({ row, i })).filter(({ row, i }) => !(hideShared && shared(row.file)) && (!keep || keep.has(i)));
+  const key = (f: string) => join.get(f) ?? f;
   const cols: string[] = [];
+  /** Column → the files drawn in it, first visit first. */
+  const members = new Map<string, string[]>();
   const at = new Map<string, number>();
   for (const { row } of kept) {
-    if (row.state === "open" && !at.has(row.file)) {
-      at.set(row.file, cols.length);
-      cols.push(row.file);
+    if (row.state !== "open") continue;
+    const c = key(row.file);
+    if (!at.has(c)) {
+      at.set(c, cols.length);
+      cols.push(c);
+      members.set(c, []);
     }
+    if (!members.get(c)!.includes(row.file)) members.get(c)!.push(row.file);
   }
   const items: Stair[] = [];
   for (let k = 0; k < kept.length; ) {
     const { row, i } = kept[k];
     let end = k;
     if (row.state !== "open") while (end + 1 < kept.length && kept[end + 1].row.state !== "open" && kept[end + 1].row.depth === row.depth) end++;
-    if (end - k + 1 >= FOLD_AT && !open.has(i)) {
+    if (!keep && end - k + 1 >= FOLD_AT && !open.has(i)) {
       items.push({ kind: "fold", rows: kept.slice(k, end + 1).map((r) => r.row), i, depth: row.depth });
       k = end + 1;
       continue;
     }
-    for (; k <= end; k++) items.push({ kind: "row", row: kept[k].row, i: kept[k].i, col: at.get(kept[k].row.file) ?? -1 });
+    for (; k <= end; k++) items.push({ kind: "row", row: kept[k].row, i: kept[k].i, col: at.get(key(kept[k].row.file)) ?? -1 });
   }
-  return { cols, items };
+  return { cols, members, items };
+}
+
+export type Score = ReturnType<typeof score>;
+
+/**
+ * The header's numbers while some merges are previewed (`chosen` holds indexes into `sc.merges`):
+ * the files left to read once those merges are made. Every merge chosen reaches `sc.par` exactly,
+ * because both subtract the same `save`s from the same `read`.
+ */
+export function preview(sc: Score, chosen: ReadonlySet<number>) {
+  const saved = sc.merges.reduce((n, m, k) => n + (chosen.has(k) ? m.save : 0), 0);
+  return { read: sc.read.length - saved, saved, par: sc.par };
+}
+
+/** File → its column while merges are previewed: each chosen merge's first file stands for all of its files. */
+export function joins(merges: Merge[], chosen: ReadonlySet<number>): Map<string, string> {
+  const out = new Map<string, string>();
+  merges.forEach((m, k) => {
+    if (chosen.has(k)) for (const f of m.files) out.set(f, m.files[0]);
+  });
+  return out;
+}
+
+/** The open row each row hangs under (its caller), or -1 for the entry. */
+export function parents(rows: FlowRow[]): number[] {
+  const stack: number[] = [];
+  return rows.map((row, i) => {
+    while (stack.length && rows[stack[stack.length - 1]].depth >= row.depth) stack.pop();
+    const p = stack.length ? stack[stack.length - 1] : -1;
+    stack.push(i);
+    return p;
+  });
+}
+
+/** The call chain from the entry down to row `i` (row indexes, entry first). */
+export function chain(up: number[], i: number): number[] {
+  const out: number[] = [];
+  for (let at = i; at >= 0; at = up[at]) out.unshift(at);
+  return out;
+}
+
+/**
+ * A search over a flow's rows: those whose name or file contains `q` (case aside), and every row
+ * they hang under, so the kept rows still read as a tree.
+ */
+export function find(rows: FlowRow[], up: number[], q: string): { hits: number[]; keep: Set<number> } {
+  const s = q.trim().toLowerCase();
+  const hits = rows.flatMap((r, i) => (label(r).toLowerCase().includes(s) || r.file.toLowerCase().includes(s) ? [i] : []));
+  const keep = new Set<number>();
+  for (const h of hits) for (let at = h; at >= 0 && !keep.has(at); at = up[at]) keep.add(at);
+  return { hits, keep };
 }
 
 /** A call one function makes: the callee's row and the caller's lines that make it. */

@@ -9,7 +9,7 @@ import { Button } from "../../components/ui/Button";
 import { SymbolApiError, fetchFlows } from "../../symbols/api";
 import type { FlowItem } from "../../symbols/contract";
 import { go, location, replace } from "../../navigation/store";
-import { PAGE, base, layout, type Sort } from "./model";
+import { PAGE, base, label, layout, type Sort } from "./model";
 import { FlowGrid, type Hover } from "./FlowGrid";
 import { FileRail, FlowRail } from "./FlowRail";
 import FlowReader from "./FlowReader";
@@ -72,6 +72,28 @@ export default function FlowsView(props: { rootPath: string; onOpenAt: (at: stri
   // Read mode is its own step in history: Back returns to the grid.
   const read = (id: string) => go({ fread: true, fsel: id, ffile: undefined });
   const toGrid = () => go({ fread: undefined });
+  // "Read from here" is a step in history too. The trail holds the functions read that way, so the
+  // reader can name the one Back returns to; any other change of flow starts a new trail.
+  const [trail, setTrail] = createSignal<{ id: string; name: string }[]>([]);
+  const [pos, setPos] = createSignal(0);
+  createEffect(
+    on(selected, (id) => {
+      const at = trail().findIndex((s) => s.id === id);
+      if (at >= 0) setPos(at);
+      else setTrail([]);
+    }),
+  );
+  const readFrom = (id: string, from: { id: string; name: string }) => {
+    const t = trail().length ? trail().slice(0, pos() + 1) : [from];
+    setTrail([...t, { id, name: label({ id, name: id.slice(id.indexOf("#") + 1).split(".").pop()! }) }]);
+    setPos(t.length);
+    go({ fread: true, fsel: id, ffile: undefined });
+  };
+  const back = () => {
+    const t = trail();
+    return pos() > 0 && t[pos() - 1] ? { name: t[pos() - 1].name, go: () => history.back() } : undefined;
+  };
+  const inGroup = () => data()?.flows.find((f) => f.id === selected());
   // Check a saved row or file only against the answer for the group now in the URL (Back can restore one mid-load).
   const settled = () => {
     const m = data();
@@ -81,7 +103,8 @@ export default function FlowsView(props: { rootPath: string; onOpenAt: (at: stri
     const m = settled();
     const id = selected();
     if (!m || !id) return;
-    if (!m.flows.some((f) => f.id === id)) return setSelected(null);
+    // The reader can start at any function ("Read from here"): only the grid needs a flow of the group.
+    if (!m.flows.some((f) => f.id === id)) return reading() ? undefined : setSelected(null);
     // A saved selection past the first page opens the grid far enough to show its row.
     const at = l()?.matched.findIndex((f) => f.id === id) ?? -1;
     if (at >= shown()) setShown(Math.ceil((at + 1) / PAGE) * PAGE);
@@ -169,7 +192,7 @@ export default function FlowsView(props: { rootPath: string; onOpenAt: (at: stri
 
   return (
     <div ref={root} class="relative flex h-full min-h-0" data-flows-view="" data-flows-state={map.loading ? "loading" : map.error ? "error" : "ready"}>
-      <Show when={reading() && data() && whole() && current()} fallback={<>
+      <Show when={reading() && data() && whole() && (selected() ?? current()?.id)} fallback={<>
       <div ref={scrollerRef} class="min-w-0 flex-1 overflow-auto px-5 pb-4 pt-3" style={{ "scrollbar-gutter": "stable" }} data-flows-scroll="">
         <Switch>
           <Match when={map.error}>
@@ -378,7 +401,21 @@ export default function FlowsView(props: { rootPath: string; onOpenAt: (at: stri
         </Show>
       </Show>
       </>}>
-        <FlowReader rootPath={props.rootPath} map={data()!} whole={whole()!} ranked={l()!.matched} flow={current()!} onSelect={setSelected} onGrid={toGrid} />
+        <FlowReader
+          rootPath={props.rootPath}
+          map={data()!}
+          whole={whole()!}
+          ranked={l()!.matched}
+          id={selected() ?? current()!.id}
+          flow={selected() ? inGroup() : current()}
+          back={back()}
+          onSelect={setSelected}
+          onRead={(id) => {
+            const from = selected() ?? current()!.id;
+            readFrom(id, { id: from, name: inGroup()?.name ?? from.slice(from.indexOf("#") + 1).split(".").pop()! });
+          }}
+          onGrid={toGrid}
+        />
       </Show>
     </div>
   );

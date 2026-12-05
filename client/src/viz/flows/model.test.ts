@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { FlowItem, FlowMap } from "../../symbols/contract";
 import type { FlowRow } from "../../symbols/contract";
-import { callsOf, excerpt, facts, fileFacts, layout, score, stairs } from "./model";
+import { callsOf, chain, excerpt, facts, fileFacts, find, joins, layout, parents, preview, score, stairs } from "./model";
 
 const flow = (id: string, files: string[]): FlowItem => ({ id, name: id, file: files[0], line: 1, functions: files.length, files: files.map((f, i) => [f, i]) });
 const map = (flows: FlowItem[], sharedAt = 3): FlowMap =>
@@ -49,6 +49,21 @@ describe("Flows layout", () => {
     expect(sc.merges).toEqual([{ files: ["p.ts", "q.ts", "r.ts"], flows: 2, save: 2 }]);
     expect(sc.par).toBe(2);
   });
+
+  it("previews merges: each one chosen takes its saving off the files to read, and all of them reach par", () => {
+    const m = map([flow("a", ["x.ts", "p.ts", "q.ts", "r.ts", "u.ts", "v.ts"]), flow("b", ["p.ts", "q.ts", "r.ts", "u.ts", "v.ts"])], 9);
+    m.together = [{ files: ["p.ts", "q.ts", "r.ts"], flows: 2 }, { files: ["u.ts", "v.ts"], flows: 2 }];
+    const sc = score(m, layout(m, 0), m.flows[0]);
+    expect(preview(sc, new Set()).read).toBe(6);
+    expect(preview(sc, new Set([1])).read).toBe(5);
+    expect(preview(sc, new Set([0, 1])).read).toBe(sc.par);
+    expect(sc.par).toBe(3);
+    // A previewed merge draws its files as one column, named by its first file.
+    const rows = ["x.ts", "p.ts", "u.ts", "q.ts", "v.ts"].map((f, i): FlowRow => ({ id: `${f}#f`, name: "f", file: f, line: 1, endLine: 2, depth: i ? 1 : 0, state: "open", at: [] }));
+    const st = stairs(rows, () => false, false, new Set(), joins(sc.merges, new Set([0])));
+    expect(st.cols).toEqual(["x.ts", "p.ts", "u.ts", "v.ts"]);
+    expect(st.members.get("p.ts")).toEqual(["p.ts", "q.ts"]);
+  });
 });
 
 describe("Flow reader", () => {
@@ -71,5 +86,17 @@ describe("Flow reader", () => {
     expect(calls.get(1)!.map((c) => c.row.name)).toEqual(["fmt"]);
     expect(excerpt(10, 14, [12])).toEqual([[10, 14]]);
     expect(excerpt(10, 60, [20, 22, 40], 2)).toEqual([[10, 11], [19, 23], [39, 41]]);
+  });
+
+  it("finds rows by name or file and keeps their callers, so the tree still reads", () => {
+    const up = parents(rows);
+    expect(up).toEqual([-1, 0, 1, 0, 0, 0, 0]);
+    expect(chain(up, 2)).toEqual([0, 1, 2]);
+    const f = find(rows, up, "FMT");
+    expect(f.hits).toEqual([2]);
+    expect([...f.keep].sort()).toEqual([0, 1, 2]);
+    // Kept rows never fold, even three calls read elsewhere side by side.
+    const st = stairs(rows, () => false, false, new Set(), new Map(), find(rows, up, "c.ts").keep);
+    expect(st.items.map((s) => (s.kind === "row" ? s.row.name : "fold"))).toEqual(["main", "x", "y"]);
   });
 });
