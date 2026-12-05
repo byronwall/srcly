@@ -117,6 +117,21 @@ def test_flows_follow_calls_from_roots_and_configured_groups(client, tmp_path: P
     assert roots["together"] == [{"files": ["lib/h.ts", "lib/k.ts"], "flows": 2}]
     assert client.get("/api/symbols/flows", params={"path": str(tmp_path), "group": "Nope"}).status_code == 404
 
+    # One flow to read: each function once under its nearest caller, other calls point at it.
+    tree = client.get("/api/symbols/flow", params={"path": str(tmp_path), "id": "tools.ts#registerTools"}).json()
+    assert [(r["id"], r["depth"], r["state"], r["at"]) for r in tree["rows"]] == [
+        ("tools.ts#registerTools", 0, "open", []),
+        ("ops.ts#opA", 1, "open", [2]),
+        ("lib/h.ts#h", 2, "open", [3]),
+        ("lib/k.ts#k", 2, "open", [3]),
+        ("ops.ts#opB", 1, "open", [2]),
+        ("ops.ts#local", 2, "open", [4]),
+        ("tools.ts#registerMore", 1, "open", [2]),
+        ("ops.ts#opA", 2, "again", [3]),
+    ]
+    assert tree["rows"][1]["endLine"] == 3
+    assert client.get("/api/symbols/flow", params={"path": str(tmp_path), "id": "ops.ts#nope"}).status_code == 404
+
 
 def test_flows_follow_constructors_and_nested_registrars(client, tmp_path: Path):
     (tmp_path / ".git").mkdir()

@@ -8,10 +8,11 @@ import "../../components/ui/toolbar.css";
 import { Button } from "../../components/ui/Button";
 import { SymbolApiError, fetchFlows } from "../../symbols/api";
 import type { FlowItem } from "../../symbols/contract";
-import { location, replace } from "../../navigation/store";
+import { go, location, replace } from "../../navigation/store";
 import { PAGE, base, layout, type Sort } from "./model";
 import { FlowGrid, type Hover } from "./FlowGrid";
 import { FileRail, FlowRail } from "./FlowRail";
+import FlowReader from "./FlowReader";
 
 const nf = new Intl.NumberFormat("en-US");
 const files = (n: number) => `${nf.format(n)} file${n === 1 ? "" : "s"}`;
@@ -28,6 +29,7 @@ export default function FlowsView(props: { rootPath: string; onOpenAt: (at: stri
   const group = createMemo(() => location().fgroup ?? null);
   const selected = createMemo(() => location().fsel ?? null);
   const file = createMemo(() => location().ffile ?? null);
+  const reading = createMemo(() => !!location().fread);
   const [shown, setShown] = createSignal(PAGE);
   const [query, setQuery] = createSignal("");
   const [sort, setSort] = createSignal<Sort>("files");
@@ -67,6 +69,9 @@ export default function FlowsView(props: { rootPath: string; onOpenAt: (at: stri
   };
   const setSelected = (id: string | null) => replace({ fsel: id ?? undefined, ffile: undefined });
   const setFile = (f: string | null) => replace({ ffile: f ?? undefined });
+  // Read mode is its own step in history: Back returns to the grid.
+  const read = (id: string) => go({ fread: true, fsel: id, ffile: undefined });
+  const toGrid = () => go({ fread: undefined });
   // Check a saved row or file only against the answer for the group now in the URL (Back can restore one mid-load).
   const settled = () => {
     const m = data();
@@ -102,15 +107,16 @@ export default function FlowsView(props: { rootPath: string; onOpenAt: (at: stri
   const [width, setWidth] = createSignal(1200);
   // The heads above the grid stay put while it scrolls sideways: they take the visible width.
   const [visible, setVisible] = createSignal(800);
-  onMount(() => {
-    const ro = new ResizeObserver(() => {
-      setWidth(root.clientWidth);
-      setVisible(scroller.clientWidth - 40);
-    });
-    ro.observe(root);
-    ro.observe(scroller);
-    onCleanup(() => ro.disconnect());
+  const ro = new ResizeObserver(() => {
+    setWidth(root.clientWidth);
+    if (scroller?.isConnected) setVisible(scroller.clientWidth - 40);
   });
+  onMount(() => ro.observe(root));
+  onCleanup(() => ro.disconnect());
+  const scrollerRef = (el: HTMLDivElement) => {
+    scroller = el;
+    ro.observe(el);
+  };
   const narrow = () => width() < NARROW_PX;
   const railOpen = () => !!data() && !!current() && (!narrow() || !!selected() || !!file());
 
@@ -128,7 +134,8 @@ export default function FlowsView(props: { rootPath: string; onOpenAt: (at: stri
   // Keys: / finds, ↑ ↓ move between flows, Enter opens the code, Esc steps back out.
   const onKey = (e: KeyboardEvent) => {
     // A dialog over the view (the code view) owns the keys while it is open.
-    if (e.metaKey || e.ctrlKey || e.altKey || e.defaultPrevented || document.querySelector('[aria-modal="true"]')) return;
+    // The reader has its own keys.
+    if (reading() || e.metaKey || e.ctrlKey || e.altKey || e.defaultPrevented || document.querySelector('[aria-modal="true"]')) return;
     const t = e.target as HTMLElement | null;
     if (t?.closest("input, textarea, select, [contenteditable=true], [role=dialog]")) return;
     if (e.key === "/") {
@@ -145,7 +152,7 @@ export default function FlowsView(props: { rootPath: string; onOpenAt: (at: stri
       e.preventDefault();
       const f = file();
       if (f) props.onOpenAt(f);
-      else if (current()) props.onOpenAt(current()!.file, current()!.line);
+      else if (current()) read(current()!.id);
     } else if (e.key === "Escape") {
       if (file()) setFile(null);
       else if (selected()) setSelected(null);
@@ -162,7 +169,8 @@ export default function FlowsView(props: { rootPath: string; onOpenAt: (at: stri
 
   return (
     <div ref={root} class="relative flex h-full min-h-0" data-flows-view="" data-flows-state={map.loading ? "loading" : map.error ? "error" : "ready"}>
-      <div ref={scroller} class="min-w-0 flex-1 overflow-auto px-5 pb-4 pt-3" style={{ "scrollbar-gutter": "stable" }} data-flows-scroll="">
+      <Show when={reading() && data() && whole() && current()} fallback={<>
+      <div ref={scrollerRef} class="min-w-0 flex-1 overflow-auto px-5 pb-4 pt-3" style={{ "scrollbar-gutter": "stable" }} data-flows-scroll="">
         <Switch>
           <Match when={map.error}>
             <div class="flex max-w-[640px] flex-col items-start gap-2 py-6 text-[13px]" data-flows-error="">
@@ -344,6 +352,7 @@ export default function FlowsView(props: { rootPath: string; onOpenAt: (at: stri
               close={close()}
               onOpenAt={props.onOpenAt}
               onFile={setFile}
+              onRead={() => read(current()!.id)}
               onHoverFile={(c) => setHover({ row: null, col: c })}
               onHoverFlow={(id) => setHover({ row: id, col: null })}
             />
@@ -367,6 +376,9 @@ export default function FlowsView(props: { rootPath: string; onOpenAt: (at: stri
             />
           )}
         </Show>
+      </Show>
+      </>}>
+        <FlowReader rootPath={props.rootPath} map={data()!} whole={whole()!} ranked={l()!.matched} flow={current()!} onSelect={setSelected} onGrid={toGrid} />
       </Show>
     </div>
   );

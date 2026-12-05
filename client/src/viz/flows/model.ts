@@ -1,7 +1,7 @@
 // The Flows view's layout, from the server's flow list alone: which flows are rows, which files
 // are columns and in what order, and the counts the rail shows. Every count here is taken from
 // `FlowItem.files`, the same list the server counted shared files and groups from.
-import type { FlowItem, FlowMap } from "../../symbols/contract";
+import type { FlowItem, FlowMap, FlowRow } from "../../symbols/contract";
 
 /** Rows shown at first and added by each "Show more". */
 export const PAGE = 28;
@@ -124,4 +124,112 @@ export function fileFacts(map: FlowMap, l: Layout, file: string) {
     .sort((a, b) => a.hops - b.hops || b.flow.files.length - a.flow.files.length || a.flow.name.localeCompare(b.flow.name));
   const g = l.groupOf.get(file);
   return { flows, shared: flows.length >= map.sharedAt, together: g === undefined ? undefined : map.together[g] };
+}
+
+// ---- The flow reader: one flow's call tree read top to bottom ----
+
+/** A merge that shortens a flow: files that the same flows always read together, `save` fewer files here. */
+/** A row's name to show: a constructor reads as `new Class`, since every class's is named the same. */
+export function label(row: { id: string; name: string }): string {
+  if (row.name !== "constructor" && row.name !== "__init__") return row.name;
+  const owner = row.id.slice(row.id.indexOf("#") + 1).split(".").at(-2);
+  return owner ? `new ${owner}` : row.name;
+}
+
+export type Merge = { files: string[]; flows: number; save: number };
+
+/**
+ * The reader's score for one flow: the files to read (not shared), the shared ones, and par, the
+ * files left once every together group with two or more of those files is merged into one file.
+ * Shared and together come from `facts`, the same rule the grid and the rail use.
+ */
+export function score(map: FlowMap, l: Layout, flow: FlowItem) {
+  const fx = facts(map, l, flow);
+  const shared = new Set(fx.shared);
+  const read = fx.files.filter((f) => !shared.has(f));
+  const merges: Merge[] = fx.crossed
+    .map((g) => {
+      const files = g.files.filter((f) => fx.files.includes(f) && !shared.has(f));
+      return { files, flows: g.flows, save: files.length - 1 };
+    })
+    .filter((m) => m.save >= 1);
+  return { read, shared: fx.shared, merges, par: read.length - merges.reduce((n, m) => n + m.save, 0) };
+}
+
+/** A line of the staircase: one tree row, or a run of calls read elsewhere folded into "+N calls". */
+export type Stair =
+  | { kind: "row"; row: FlowRow; i: number; col: number }
+  | { kind: "fold"; rows: FlowRow[]; i: number; depth: number };
+
+/** Runs of this many calls read elsewhere, side by side, fold into one line. */
+export const FOLD_AT = 3;
+
+/**
+ * The staircase of a flow tree: one column per file in first-visit order (files read here, so a
+ * call that is not followed adds none), and one line per row. "Hide shared" takes rows in shared
+ * files out, and their columns with them. `open` lists folds (by first row index) shown in full.
+ */
+export function stairs(rows: FlowRow[], shared: (file: string) => boolean, hideShared: boolean, open: ReadonlySet<number> = new Set()) {
+  const kept = rows.map((row, i) => ({ row, i })).filter(({ row }) => !(hideShared && shared(row.file)));
+  const cols: string[] = [];
+  const at = new Map<string, number>();
+  for (const { row } of kept) {
+    if (row.state === "open" && !at.has(row.file)) {
+      at.set(row.file, cols.length);
+      cols.push(row.file);
+    }
+  }
+  const items: Stair[] = [];
+  for (let k = 0; k < kept.length; ) {
+    const { row, i } = kept[k];
+    let end = k;
+    if (row.state !== "open") while (end + 1 < kept.length && kept[end + 1].row.state !== "open" && kept[end + 1].row.depth === row.depth) end++;
+    if (end - k + 1 >= FOLD_AT && !open.has(i)) {
+      items.push({ kind: "fold", rows: kept.slice(k, end + 1).map((r) => r.row), i, depth: row.depth });
+      k = end + 1;
+      continue;
+    }
+    for (; k <= end; k++) items.push({ kind: "row", row: kept[k].row, i: kept[k].i, col: at.get(kept[k].row.file) ?? -1 });
+  }
+  return { cols, items };
+}
+
+/** A call one function makes: the callee's row and the caller's lines that make it. */
+export type Call = { row: FlowRow; i: number; lines: number[] };
+
+/** Per open row (by index): the rows it calls, in call order. */
+export function callsOf(rows: FlowRow[]): Map<number, Call[]> {
+  const calls = new Map<number, Call[]>();
+  const stack: number[] = [];
+  rows.forEach((row, i) => {
+    while (stack.length && rows[stack[stack.length - 1]].depth >= row.depth) stack.pop();
+    const parent = stack[stack.length - 1];
+    if (parent !== undefined && rows[parent].depth === row.depth - 1) {
+      const list = calls.get(parent) ?? [];
+      list.push({ row, i, lines: row.at });
+      calls.set(parent, list);
+    }
+    if (row.state === "open") stack.push(i);
+  });
+  return calls;
+}
+
+/**
+ * The lines of a function's excerpt: its signature (`sig` lines from `line`), and each call line
+ * with one line of context. Returns merged, sorted [from, to] ranges inside `line..end`; a short
+ * function is shown whole.
+ */
+export function excerpt(line: number, end: number, calls: number[], sig = 1, whole = 8): [number, number][] {
+  if (end - line + 1 <= whole) return [[line, end]];
+  const spans: [number, number][] = [[line, Math.min(end, line + Math.max(1, sig) - 1)]];
+  for (const c of calls) if (c >= line && c <= end) spans.push([Math.max(line, c - 1), Math.min(end, c + 1)]);
+  spans.sort((a, b) => a[0] - b[0]);
+  const out: [number, number][] = [];
+  for (const s of spans) {
+    const last = out[out.length - 1];
+    // A gap of one line costs as much as its "…": show the line instead.
+    if (last && s[0] <= last[1] + 2) last[1] = Math.max(last[1], s[1]);
+    else out.push([...s]);
+  }
+  return out;
 }

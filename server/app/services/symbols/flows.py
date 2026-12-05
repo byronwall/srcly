@@ -51,6 +51,19 @@ class Flow:
 
 
 @dataclass
+class TreeRow:
+    """One line of a flow read in call order: a function, or a call to one shown elsewhere."""
+
+    id: str
+    depth: int
+    # "open": the function is read here. "again": it was read above. "later": it is read below,
+    # under the caller that reaches it in fewer hops. "recursion": it is one of this row's own
+    # callers. "cut": the tree stopped at DEPTH, so it is not read at all.
+    state: str
+    at: List[int]  # the lines in the caller that call it; empty for the entry
+
+
+@dataclass
 class FlowGroup:
     name: str
     source: str  # "roots" or "config"
@@ -72,7 +85,8 @@ class CallGraph:
         self.unit: Dict[str, Optional[str]] = {}
         self.calls: Dict[str, List[str]] = defaultdict(list)
         self.callers: Dict[str, Set[str]] = defaultdict(set)
-        site: Dict[Tuple[str, str], int] = {}
+        # (caller, callee) -> the caller's lines that make the call.
+        self.sites: Dict[Tuple[str, str], List[int]] = defaultdict(list)
         for r in index.references:
             if r.kind not in ("call", "instantiate"):
                 continue
@@ -82,14 +96,13 @@ class CallGraph:
             if index.is_test(S[a]) or index.is_test(S[b]):
                 continue
             self.callers[b].add(a)
-            key = (a, b)
-            if key not in site:
+            if (a, b) not in self.sites:
                 self.calls[a].append(b)
-                site[key] = r.line
-            else:
-                site[key] = min(site[key], r.line)
+            self.sites[(a, b)].append(r.line)
+        for lines in self.sites.values():
+            lines[:] = sorted(set(lines))
         for a, targets in self.calls.items():
-            targets.sort(key=lambda t: (site[(a, t)], t))
+            targets.sort(key=lambda t: (self.sites[(a, t)][0], t))
 
     def _callee(self, sid: str) -> str:
         """``new X()`` runs X's own constructor (``__init__`` in Python), so a class with one stands
@@ -126,35 +139,64 @@ class CallGraph:
             if s.kind in UNITS and self.unit_of(i) == i and not self.index.is_test(s) and not self.callers.get(i) and self.calls.get(i)
         )
 
-    def walk(self, entry: str) -> Flow:
-        S = self.index.symbols
-        depth: Dict[str, int] = {}
-        order: List[str] = []
-        seen: Set[str] = set()
+    def _reach(self, entry: str) -> Tuple[Dict[str, int], Dict[str, str], int]:
+        """Breadth first from ``entry``, so each function gets its fewest hops: the hops of every
+        function reached (in visit order), the caller that reached each first, and the calls not
+        followed because the tree stopped at DEPTH."""
+        hops: Dict[str, int] = {entry: 0}
+        parent: Dict[str, str] = {}
         cut = 0
-        # Breadth first, so each function (and so each file) gets its fewest hops.
         frontier = [entry]
-        seen.add(entry)
         d = 0
         while frontier:
             nxt: List[str] = []
             for i in frontier:
-                f = S[i].file
-                if f not in depth:
-                    depth[f] = d
-                    order.append(f)
                 for c in self.calls.get(i, ()):
-                    if c in seen:
+                    if c in hops:
                         continue
                     if d >= DEPTH:
                         cut += 1
                         continue
-                    seen.add(c)
+                    hops[c] = d + 1
+                    parent[c] = i
                     nxt.append(c)
             frontier = nxt
             d += 1
+        return hops, parent, cut
+
+    def walk(self, entry: str) -> Flow:
+        S = self.index.symbols
+        hops, _, cut = self._reach(entry)
+        files: Dict[str, int] = {}
+        for i, d in hops.items():
+            files.setdefault(S[i].file, d)
         e = S[entry]
-        return Flow(id=entry, name=e.name, file=e.file, line=e.line, functions=len(seen), files=[(f, depth[f]) for f in order], cut=cut)
+        return Flow(id=entry, name=e.name, file=e.file, line=e.line, functions=len(hops), files=list(files.items()), cut=cut)
+
+    def tree(self, entry: str) -> List[TreeRow]:
+        """The same walk as ``walk``, laid out to read: each function once, under the caller that
+        reaches it in the fewest hops, callees in source order. Every other call to it is a row
+        that points at where it is read."""
+        hops, parent, _ = self._reach(entry)
+        rows: List[TreeRow] = []
+        done: Set[str] = set()
+        path: Set[str] = set()
+
+        def visit(i: str, at: List[int]) -> None:
+            rows.append(TreeRow(id=i, depth=hops[i], state="open", at=at))
+            done.add(i)
+            path.add(i)
+            for c in self.calls.get(i, ()):
+                lines = self.sites[(i, c)]
+                if parent.get(c) == i:
+                    visit(c, lines)
+                    continue
+                state = "cut" if c not in hops else "recursion" if c in path else "again" if c in done else "later"
+                rows.append(TreeRow(id=c, depth=hops[i] + 1, state=state, at=lines))
+            path.discard(i)
+
+        visit(entry, [])
+        return rows
 
 
 def groups(graph: CallGraph, config: Tuple[Tuple[str, object], ...], rel: Callable[[str], str] = lambda p: p) -> List[FlowGroup]:

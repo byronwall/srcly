@@ -403,6 +403,33 @@ class FlowItem(BaseModel):
     cut: int = 0
 
 
+class FlowRow(BaseModel):
+    """One line of a flow read in call order: a function, or a call to one read elsewhere."""
+
+    model_config = {"populate_by_name": True}
+
+    id: str
+    name: str
+    file: str
+    line: int
+    end_line: int = Field(alias="endLine")
+    # Hops from the entry.
+    depth: int
+    # "open" (read here), "again" (read above), "later" (read below, under a nearer caller),
+    # "recursion" (one of its own callers) or "cut" (past the depth limit, not read).
+    state: str
+    # The caller's lines that make this call; empty for the entry.
+    at: List[int]
+
+
+class FlowTree(BaseModel):
+    root: str
+    flow: FlowItem
+    rows: List[FlowRow]
+    depth: int
+    index: SymbolIndexInfo
+
+
 class FlowTogether(BaseModel):
     """Files that the same flows always read together."""
 

@@ -1,4 +1,4 @@
-import type { FlowMap, SymbolAt, SymbolGraph, SymbolPath, SymbolSearch, SymbolStats } from "./contract";
+import type { FlowMap, FlowTree, SymbolAt, SymbolGraph, SymbolPath, SymbolSearch, SymbolStats } from "./contract";
 
 export class SymbolApiError extends Error {
   status: number;
@@ -51,4 +51,9 @@ export function searchSymbols(req: { path: string; q: string; limit?: number; te
 /** Every flow of one entry group (default the first that has one): each entry and the files its call tree reaches. */
 export function fetchFlows(req: { path: string; group?: string }): Promise<FlowMap> {
   return get<FlowMap>("/api/symbols/flows", { path: req.path, group: req.group });
+}
+
+/** One flow's call tree in read order, from its entry symbol id. */
+export function fetchFlowTree(req: { path: string; id: string }): Promise<FlowTree> {
+  return get<FlowTree>("/api/symbols/flow", { path: req.path, id: req.id });
 }

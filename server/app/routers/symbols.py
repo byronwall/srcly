@@ -12,7 +12,7 @@ from pathlib import Path
 
 from fastapi import APIRouter, HTTPException, Query
 
-from app.models import FlowGroupInfo, FlowItem, FlowMap, FlowTogether, SymbolAt, SymbolGraph, SymbolPath, SymbolSearch, SymbolStats
+from app.models import FlowGroupInfo, FlowItem, FlowMap, FlowRow, FlowTogether, FlowTree, SymbolAt, SymbolGraph, SymbolPath, SymbolSearch, SymbolStats
 from app.services import srcly_config
 from app.services.symbols import flows as flowsvc
 from app.services.symbols.index import build_symbol_index
@@ -127,5 +127,28 @@ def get_flows(path: str | None = None, group: str | None = Query(None, descripti
         shared_at=shared,
         together=[FlowTogether(files=files, flows=n) for files, n in flowsvc.together(flows, shared)],
         config_errors=list(config.errors),
+        index=index.info(),
+    )
+
+
+@router.get("/flow", response_model=FlowTree, response_model_exclude_none=True, response_model_by_alias=True)
+def get_flow(path: str | None = None, id: str = Query(..., description="The entry function's symbol id")):
+    """One flow to read: its call tree in call order, each function once, with the lines that make each call."""
+    root = _root(path)
+    index = build_symbol_index(root, binder="checker")
+    graph = flowsvc.CallGraph(index)
+    if graph.unit_of(id) != id:
+        raise HTTPException(status_code=404, detail=f"No function {id!r} in the index")
+    f = graph.walk(id)
+    S = index.symbols
+    rows = [
+        FlowRow(id=r.id, name=S[r.id].name, file=S[r.id].file, line=S[r.id].line, end_line=S[r.id].end_line, depth=r.depth, state=r.state, at=r.at)
+        for r in graph.tree(id)
+    ]
+    return FlowTree(
+        root=str(root),
+        flow=FlowItem(id=f.id, name=f.name, file=f.file, line=f.line, functions=f.functions, files=f.files, cut=f.cut),
+        rows=rows,
+        depth=flowsvc.DEPTH,
         index=index.info(),
     )

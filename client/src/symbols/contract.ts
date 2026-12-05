@@ -189,6 +189,31 @@ export interface FlowItem {
   cut?: number;
 }
 
+/** One line of a flow read in call order (pre-order): a function, or a call to one read elsewhere. */
+export interface FlowRow {
+  id: string;
+  name: string;
+  file: string;
+  /** 1-based; the function's body is `line..endLine` of `file`. */
+  line: number;
+  endLine: number;
+  /** Hops from the entry. */
+  depth: number;
+  /** "open": read here (once per function); "again": read above; "later": read below under a nearer caller; "recursion": one of its own callers; "cut": past the depth limit, not read. */
+  state: "open" | "again" | "later" | "recursion" | "cut";
+  /** The lines in the caller (the nearest open row above with depth one less) that make this call; empty for the entry. */
+  at: number[];
+}
+
+/** One flow's whole call tree in read order. */
+export interface FlowTree {
+  root: string;
+  flow: FlowItem;
+  rows: FlowRow[];
+  depth: number;
+  index: SymbolIndexInfo;
+}
+
 export interface FlowMap {
   root: string;
   group: string;

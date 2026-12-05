@@ -57,3 +57,46 @@ test("Flows: rows, a selection in the rail and the URL, kept on reload", async (
   await expect(page.locator("[data-flows-count]")).toContainText(" of ");
   expect(errors).toEqual([]);
 });
+
+test("Flows: read one flow in call order, pick a function, reload, back to the grid", async ({ page }) => {
+  const errors: string[] = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  await page.goto(`/?${new URLSearchParams({ repo: REPO, view: "flows" })}`);
+  await expect(page.locator("[data-flows-grid]")).toBeVisible({ timeout: 90_000 });
+  // The largest flow: the rail's primary action opens it in read mode.
+  await page.locator("[data-flow-row]").first().click();
+  await page.locator("[data-flow-read]").click();
+  await expect(page.locator("[data-flow-reader]")).toBeVisible();
+  await expect(page).toHaveURL(/fread=1/);
+  // This small app's flows mostly read shared code: show it, so the staircase has every row.
+  await page.locator("[data-flow-hide-shared]").click();
+  await expect(page.locator("[data-flow-hide-shared]")).toHaveAttribute("aria-pressed", "false");
+  const stairs = page.locator("[data-stair-row][data-stair-state=open]");
+  await expect(stairs.nth(1)).toBeVisible({ timeout: 30_000 });
+  expect(await page.locator("[data-code-block]").count()).toBeGreaterThan(1);
+
+  // A stair row scrolls the code to its function and marks the block.
+  const row = stairs.nth(1);
+  const at = (await row.getAttribute("data-stair-index"))!;
+  await row.click();
+  await expect(row).toHaveAttribute("data-picked", "true");
+  const block = page.locator(`[data-code-index="${at}"]`);
+  await expect(block).toHaveAttribute("data-marked", "true");
+  await expect(block).toBeInViewport();
+  await expect(block.locator("[data-code-line]").first()).toBeVisible();
+
+  await page.reload();
+  await expect(page.locator("[data-flow-reader]")).toBeVisible({ timeout: 90_000 });
+  await expect(page.locator("[data-stair-row]").first()).toBeVisible({ timeout: 30_000 });
+
+  // Esc goes back to the grid with the flow still picked; Back reads it again.
+  await page.locator("body").press("Escape");
+  await expect(page.locator("[data-flows-grid]")).toBeVisible();
+  await expect(page).not.toHaveURL(/fread=/);
+  await expect(page).toHaveURL(/fsel=/);
+  await page.goBack();
+  await expect(page.locator("[data-flow-reader]")).toBeVisible();
+  await page.locator("[data-flow-grid]").click();
+  await expect(page.locator("[data-flows-grid]")).toBeVisible();
+  expect(errors).toEqual([]);
+});
