@@ -174,7 +174,10 @@ def tools_signature(root: Path) -> str:
 
 def cache_key(root: Path, fingerprint: str, tools: Sequence[Tool], portable: bool) -> str:
     signatures = "\n".join(sorted(t.signature() for t in tools))
-    raw = f"format={FINDINGS_FORMAT};{root.resolve()};{fingerprint};{portable};{signatures}"
+    # The srcly version is in the key: a release that changes a rule never serves the old answer.
+    from app.services.cache import _srcly_version
+
+    raw = f"format={FINDINGS_FORMAT};{_srcly_version()};{root.resolve()};{fingerprint};{portable};{signatures}"
     return hashlib.sha256(raw.encode()).hexdigest()[:32]
 
 
