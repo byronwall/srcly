@@ -250,8 +250,6 @@ class Anchor:
     params: dict
     """The ``anchorGraph`` params without the direction."""
     title: str
-    kind: Optional[str] = None
-    """The declaration kind (``function``, ``variable``…) when the anchor is a declaration by name."""
 
 
 def ambiguous(file: Path, name: str, found: list[Decl], command: str) -> TraceError:
@@ -263,8 +261,7 @@ def ambiguous(file: Path, name: str, found: list[Decl], command: str) -> TraceEr
 def resolve(session: Session, file: Path, rel: str, line: Optional[int], col: Optional[int], symbol: Optional[str], command: str) -> Anchor:
     """The anchor for a symbol (by name, with or without a line) or a position."""
     if symbol and line:
-        kind = next((d.kind for d in declarations(file, symbol) if d.line == line), None)
-        return Anchor({"file": rel, "name": symbol, "line": line}, f"{symbol} ({rel}:{line})", kind)
+        return Anchor({"file": rel, "name": symbol, "line": line}, f"{symbol} ({rel}:{line})")
     if line and col:
         caret = {"startLine": line, "startColumn": col, "endLine": line, "endColumn": col}
         picked = session.query("selectExpression", {"file": rel, "span": caret})
@@ -280,12 +277,12 @@ def resolve(session: Session, file: Path, rel: str, line: Optional[int], col: Op
         if len(found) > 1:
             raise ambiguous(file, symbol, found, command)
         decl = found[0]
-        return Anchor({"file": rel, "name": decl.name, "line": decl.line}, f"{decl.kind} {decl.name} ({rel}:{decl.line})", decl.kind)
+        return Anchor({"file": rel, "name": decl.name, "line": decl.line}, f"{decl.kind} {decl.name} ({rel}:{decl.line})")
     if line:
         found = [d for d in declarations(file) if d.line == line]
         if len(found) == 1:
             decl = found[0]
-            return Anchor({"file": rel, "name": decl.name, "line": decl.line}, f"{decl.kind} {decl.name} ({rel}:{decl.line})", decl.kind)
+            return Anchor({"file": rel, "name": decl.name, "line": decl.line}, f"{decl.kind} {decl.name} ({rel}:{decl.line})")
         names = ", ".join(f"`{d.name}` ({d.kind})" for d in found) or "nothing"
         raise TraceError(f"Line {line} declares {names}. Pass --symbol NAME or a column ({rel}:{line}:<col>).", status=2)
     raise TraceError("Pass --symbol NAME, or a position as path:line:col.", status=2)
@@ -778,20 +775,12 @@ def _join(root: Path, rel: str, anchor: Anchor, data: Any, scoped: bool, limit: 
 
 def run_impact(session: Session, file: Path, rel: str, anchor: Anchor, limit: int) -> tuple[str, Any]:
     progress(f"impact of {anchor.title}")
-
-    def is_function(graph: Graph) -> bool:
-        anchor_node = graph.nodes.get(graph.anchor or "", {})
-        return anchor_node.get("elementKind") in ("function-entry",) or any(e["kind"] in ("parameter", "returns", "used-by") for e in graph.out.get(graph.anchor or "", []))
-
-    # A function's impact reads the forward graph only. A declared function asks for it first:
-    # one query, not two, and each takes 15 to 70 s on a large project.
-    forward = session.query("anchorGraph", {**anchor.params, "direction": "forward"}) if anchor.kind in ("function", "method") else None
-    if forward is not None and is_function(Graph(forward)):
-        return render_impact_function(Graph(forward), anchor.title, limit), forward
     result = session.query("anchorGraph", {**anchor.params, "direction": "both"})
     graph = Graph(result)
-    if is_function(graph):
-        forward = forward or session.query("anchorGraph", {**anchor.params, "direction": "forward"})
+    anchor_node = graph.nodes.get(graph.anchor or "", {})
+    if anchor_node.get("elementKind") in ("function-entry",) or any(e["kind"] in ("parameter", "returns", "used-by") for e in graph.out.get(graph.anchor or "", [])):
+        # The `both` query builds the evidence this one reuses: asking `forward` alone gives fewer callers.
+        forward = session.query("anchorGraph", {**anchor.params, "direction": "forward"})
         return render_impact_function(Graph(forward), anchor.title, limit), forward
     graphs = [(anchor.title, graph)]
     name = anchor.params.get("name")

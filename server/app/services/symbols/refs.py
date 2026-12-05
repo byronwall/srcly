@@ -78,6 +78,12 @@ def _count(n: int, noun: str) -> str:
     return f"{n} {noun}" if n == 1 else f"{n} {noun}s"
 
 
+def _bound_by(payload: dict) -> str:
+    if payload.get("binder", "tree-sitter") == "checker":
+        return "bound by the TypeScript checker"
+    return f"bound by tree-sitter names ({payload.get('binderReason') or 'no checker'})"
+
+
 def render(payload: dict, limit: int) -> str:
     decls = payload["declarations"]
     if not decls:
@@ -85,8 +91,7 @@ def render(payload: dict, limit: int) -> str:
         if payload["suggestions"]:
             lines.append("Did you mean: " + ", ".join(payload["suggestions"]))
         return "\n".join(lines)
-    binder = payload.get("binder", "tree-sitter")
-    how = "bound by the TypeScript checker" if binder == "checker" else f"bound by tree-sitter names ({payload.get('binderReason') or 'no checker'})"
+    how = _bound_by(payload)
     out = [f"{payload['query']}: {_count(len(decls), 'declaration')} · {how}"]
     for d in decls:
         flag = "exported" if d["exported"] else "not exported"
@@ -155,8 +160,7 @@ def render_references(payload: dict, limit: int) -> str:
     """The references of ``payload``'s one declaration as an ``impact`` section: production first, tests counted."""
     rows = [r for d in payload["declarations"] for r in d["references"]]
     prod = [r for r in rows if not r["test"]]
-    binder = "the TypeScript checker" if payload.get("binder") == "checker" else "name (tree-sitter)"
-    lines = ["", f"## References ({len(prod)} outside tests, {len(rows) - len(prod)} in tests; bound by {binder}, paths from {payload['root']})"]
+    lines = ["", f"## References ({len(prod)} outside tests, {len(rows) - len(prod)} in tests; {_bound_by(payload)}, paths from {payload['root']})"]
     by_source: Dict[str, List[dict]] = defaultdict(list)
     for r in prod:
         by_source[r["source"]].append(r)
@@ -164,7 +168,7 @@ def render_references(payload: dict, limit: int) -> str:
         if shown == limit:
             lines.append(f"- … {len(by_source) - limit} more symbols (`srcly refs` lists them all)")
             break
-        kinds = ", ".join(sorted({r["kind"] for r in group}))
+        kinds = ", ".join(sorted({f"{r['kind']} {r['resolution']}" for r in group}))
         lines.append(f"- {group[0]['file']}:{', '.join(str(r['line']) for r in group)} {source.partition('#')[2] or '(module)'} · {kinds}")
     if not prod:
         lines.append("- none outside tests")
