@@ -6,14 +6,22 @@ calls it awaits. A loop is left alone when:
 
 - the loop's condition or update reads a value that comes from an await in
   its body (pagination, a retry counter, walking a parent chain);
-- a ``break`` or ``return`` is guarded by such a value (retry until it works,
-  find the first match);
+- it can stop early: a ``break`` or ``return`` in its body (retry until it
+  works, find the first match, stop when cancelled), so the passes depend on
+  their order;
 - a ``return`` awaits inside it, or it sleeps (``await new Promise(...)``):
   retry and back-off loops;
-- every awaited call is ``tx.*`` inside a ``$transaction(async (tx) => ...)``
-  callback, or on a parameter typed as a transaction client
-  (``tx: Prisma.TransactionClient``, ``tx: Tx``), where the calls must run in order;
-- it only awaits ``Promise.all``/``allSettled``: a chunked batch.
+- every awaited call is on a transaction client or takes one as an argument
+  (``tx.x()``, ``save(tx, row)``): the parameter of a
+  ``$transaction(async (tx) => ...)`` callback, a parameter typed as one
+  (``tx: Prisma.TransactionClient``, ``tx: Tx``), or an untyped parameter
+  named ``tx``. One connection runs its calls in order;
+- it steps by more than one (``i += size``): a chunked loop that bounds the
+  work in flight on purpose;
+- it only awaits ``Promise.all``/``allSettled``: a chunked batch;
+- a comment on the loop's line or the line above it says ``srcly: serial``
+  (``// srcly: serial - the API allows one request at a time``): the inline
+  mark for a loop that is serial on purpose in a way the rule cannot see.
 
 Test files are skipped: browser steps run in order on purpose.
 
@@ -42,6 +50,8 @@ _FUNCTIONS = frozenset({
     "generator_function_declaration", "method_definition",
 })
 _TX_TYPE = re.compile(rb"Transaction|\bTx\b")
+_TX_NAME = re.compile(rb"tx|trx")
+_SERIAL_MARK = re.compile(rb"(//|/\*|\*).*\bsrcly:\s*serial\b")
 _DB_CALL = re.compile(rb"\b(prisma|db|tx)\s*\.|\.(findMany|findFirst|findUnique|groupBy|\$queryRaw)\b")
 
 
@@ -111,8 +121,9 @@ def _derived(body, awaits) -> set[bytes]:
 
 
 def _guarded_exit(body, tainted: set[bytes]) -> bool:
+    """A ``throw`` guarded by an awaited value: the loop checks each result before the next pass."""
     for n in _walk(body, _FUNCTIONS | _LOOPS):
-        if n.type in ("break_statement", "return_statement", "throw_statement"):
+        if n.type == "throw_statement":
             cur = n.parent
             while cur is not None and cur.id != body.id:
                 if cur.type == "if_statement" and _names(cur.child_by_field_name("condition")) & tainted:
@@ -121,19 +132,47 @@ def _guarded_exit(body, tainted: set[bytes]) -> bool:
     return False
 
 
+def _stops_early(body) -> bool:
+    """A ``return``, or a ``break`` that leaves this loop (not a ``switch`` case's own)."""
+    for n in _walk(body, _FUNCTIONS | _LOOPS | {"switch_statement"}):
+        if n.type in ("break_statement", "return_statement"):
+            return True
+    # A `return` inside a `switch` still leaves the loop; its `break` does not.
+    return any(n.type == "return_statement" for n in _walk(body, _FUNCTIONS | _LOOPS))
+
+
+def _chunked(loop) -> bool:
+    """``for (...; ...; i += size)``: any step other than one."""
+    step = loop.child_by_field_name("increment") if loop.type == "for_statement" else None
+    if step is None or step.type != "augmented_assignment_expression":
+        return False
+    right = step.child_by_field_name("right")
+    return right is not None and right.text != b"1"
+
+
+def _marked_serial(loop, lines: list[bytes]) -> bool:
+    row = loop.start_point.row
+    return any(_SERIAL_MARK.search(lines[r]) for r in (row - 1, row) if 0 <= r < len(lines))
+
+
 def _callee(await_node) -> Optional[object]:
     value = await_node.named_children[0] if await_node.named_children else None
     return value.child_by_field_name("function") if value is not None and value.type == "call_expression" else None
 
 
 def _in_transaction(await_node) -> bool:
-    """``tx.x()`` where ``tx`` is a parameter of a ``$transaction`` callback or typed as a transaction client."""
+    """``tx.x()`` or ``f(tx, ...)`` where ``tx`` is a transaction client (see ``_is_tx``)."""
     callee = _callee(await_node)
     head = callee
     while head is not None and head.type == "member_expression":
         head = head.child_by_field_name("object")
-    if head is None or head.type != "identifier":
-        return False
+    args = callee.parent.child_by_field_name("arguments") if callee is not None else None
+    names = [n for n in [head, *(args.named_children if args is not None else [])] if n is not None and n.type == "identifier"]
+    return any(_is_tx(await_node, n) for n in names)
+
+
+def _is_tx(await_node, head) -> bool:
+    """``head`` is a ``$transaction`` callback's parameter, a parameter typed as a transaction client, or an untyped ``tx``."""
     cur = await_node.parent
     while cur is not None:
         if cur.type in ("arrow_function", "function_expression", "function"):
@@ -147,7 +186,11 @@ def _in_transaction(await_node) -> bool:
             for p in params.named_children if params is not None else []:
                 pattern, typ = p.child_by_field_name("pattern"), p.child_by_field_name("type")
                 if pattern is not None and pattern.text == head.text:
-                    return typ is not None and _TX_TYPE.search(typ.text) is not None
+                    if typ is None:
+                        return _TX_NAME.fullmatch(head.text) is not None
+                    return _TX_TYPE.search(typ.text) is not None
+                if p.type == "identifier" and p.text == head.text:  # plain JS parameter
+                    return _TX_NAME.fullmatch(head.text) is not None
         cur = cur.parent
     return False
 
@@ -209,6 +252,7 @@ def check_source(path: str, source: bytes, tool_id: str) -> list[Finding]:
     if b"await" not in source:
         return []
     root = _parser(path).parse(source).root_node
+    lines = source.split(b"\n")
     findings: list[Finding] = []
     for loop in (n for n in _walk(root, frozenset()) if n.type in _LOOPS):
         body = loop.child_by_field_name("body")
@@ -216,6 +260,8 @@ def check_source(path: str, source: bytes, tool_id: str) -> list[Finding]:
             continue
         awaits = _awaits(body)
         if not awaits or all(_in_transaction(a) or _batch(a) for a in awaits) or _paced(body, awaits):
+            continue
+        if _stops_early(body) or _chunked(loop) or _marked_serial(loop, lines):
             continue
         tainted = _derived(body, awaits)
         if any(_names(h) & tainted for h in _header(loop)) or _guarded_exit(body, tainted):
@@ -237,7 +283,7 @@ def check_source(path: str, source: bytes, tool_id: str) -> list[Finding]:
                 loop.end_point.row + 1,
                 loop.start_point.column + 1,
                 RULE,
-                f"{rank}awaits {shown} on every pass, one after another; batch the calls or use Promise.all",
+                f"{rank}awaits {shown} on every pass, one after another; batch the calls or use Promise.all (serial on purpose? mark the loop `// srcly: serial`)",
                 "warning",
                 tool_id,
             )
