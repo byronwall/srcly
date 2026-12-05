@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.18.0](https://github.com/byronwall/srcly/compare/v1.17.0...v1.18.0) (2026-12-05)
+
+
+### Features
+
+* **flows:** preview merges, room for code and read from here in the flow reader ([#641](https://github.com/byronwall/srcly/issues/641)) ([fc7aa61](https://github.com/byronwall/srcly/commit/fc7aa613ad6ca73044053a6de98a698b93a145c3))
+* **flows:** read one flow as one scroll in call order ([#639](https://github.com/byronwall/srcly/issues/639)) ([debb54c](https://github.com/byronwall/srcly/commit/debb54ce39ef9da596e5f08827fbd60a5262ce24))
+
 ## [1.17.0](https://github.com/byronwall/srcly/compare/v1.16.0...v1.17.0) (2026-12-04)
 
 
