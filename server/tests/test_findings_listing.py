@@ -26,6 +26,12 @@ def test_findings_lists_one_rule_with_a_count_and_never_reads_a_failed_checker_a
     assert out.startswith("view.ts:2 duplicate-type `Doc` copies")
     assert "duplicate-type: 1\n" in out
 
+    # --summary: the counts with no finding lines. A ruff code is not "misspelled"; an unknown word is.
+    main(["findings", str(root), "--summary", "--rule", "duplicate-type", "--rule", "F401", "--rule", "duplicat-type"])
+    out = capsys.readouterr().out
+    assert out.startswith("duplicate-type: 1\nF401: N/A (")
+    assert "not a known rule: duplicat-type." in out
+
     # The project's eslint cannot run: srcly's own rule still has a count, an eslint rule does not.
     tools = [DuplicateTypeTool(root), MissingTool("eslint", "eslint", "eslint", root, (".ts",), "eslint is not installed")]
     got = listing.build(root, run_tools(root, tools), tools, ["duplicate-type", "no-debugger"])

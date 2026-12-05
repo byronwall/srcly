@@ -532,6 +532,7 @@ def _run_headless(argv: list[str]) -> None:
     findings_parser.add_argument(
         "--refresh", action="store_true", help="Rerun lint and type checks instead of reusing cached results."
     )
+    findings_parser.add_argument("--summary", action="store_true", help="Print only the count per rule, not each finding.")
 
     state_parser = subparsers.add_parser(
         "state",
@@ -621,7 +622,7 @@ def _dispatch(args) -> None:
     if args.command == "findings":
         from app.services.findings import listing
 
-        print(listing.run(_resolve_target_path(args.path), args.rule or (), args.format, refresh=args.refresh))
+        print(listing.run(_resolve_target_path(args.path), args.rule or (), args.format, refresh=args.refresh, summary=args.summary))
         return
     if args.command == "state":
         from app.services.dataflow import state
