@@ -96,8 +96,14 @@ async function more(rows: Row[], tx: Tx, db: PrismaClient | Prisma.TransactionCl
   search: { for (const row of rows) { if (await probe(row)) break search; } }   // leaves the loop through the block
   for (const row of rows) switch (row.kind) { case "a": await a(row); break; }   // 35: flagged, the switch's break
 }
+async function last(rows: Row[], step = 1, tx?: Tx) {
+  for (let i = 0; i < rows.length; i += step) await db.load(rows[i]);            // 38: flagged, the default step is one
+  for (let i = 0; i < rows.length; i += (opts.step ?? 1)) await db.load(rows[i]);   // 39: flagged
+  for (const row of rows) await saveRow(row, tx);                                // 40: flagged, `tx` is optional
+  for (const row of rows) { const g = function* () { if (row.ok) return; yield row; }; await db.load(g); }   // 41: flagged
+}
 """
 
 
 def test_await_in_loop_reads_bindings_exits_and_marks_exactly() -> None:
-    assert [f.line for f in check_source("x.ts", EDGES, "srcly-async")] == [5, 9, 10, 18, 22, 28, 29, 32, 33, 35]
+    assert [f.line for f in check_source("x.ts", EDGES, "srcly-async")] == [5, 9, 10, 18, 22, 28, 29, 32, 33, 35, 38, 39, 40, 41]

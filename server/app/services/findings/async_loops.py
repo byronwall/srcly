@@ -47,7 +47,7 @@ RULE = "await-in-loop"
 _LOOPS = frozenset({"for_statement", "for_in_statement", "while_statement", "do_statement"})
 _FUNCTIONS = frozenset({
     "arrow_function", "function_expression", "function", "function_declaration",
-    "generator_function_declaration", "method_definition",
+    "generator_function_declaration", "generator_function", "method_definition",
 })
 _TX_TYPE = re.compile(rb"Transaction|\bTx\b")
 _TX_NAME = re.compile(rb"tx|trx")
@@ -172,12 +172,14 @@ def _chunked(loop, root) -> bool:
 
     if right.type == "identifier":  # `const step = 1`, `const step = opts.step ?? 1`
         for n in _walk(root, frozenset()):
-            if n.type == "variable_declarator" and n.child_by_field_name("name").text == right.text:
+            # A declaration or a parameter default: `const step = 1`, `step = 1`.
+            named = n.child_by_field_name("name" if n.type == "variable_declarator" else "pattern")
+            if n.type in ("variable_declarator", "required_parameter", "optional_parameter") and named is not None and named.text == right.text:
                 value = n.child_by_field_name("value")
                 if value is not None and one(value):
                     return False
         return True
-    return right.type != "number" or not one(right)
+    return not one(right)
 
 
 def _number(text: bytes) -> Optional[float]:
@@ -240,7 +242,8 @@ def _is_tx(await_node, head) -> bool:
                     fn = call.child_by_field_name("function") if call is not None else None
                     if fn is not None and fn.text.endswith(b"$transaction"):
                         return True
-                    if default is not None:  # `db = prisma`: a call without it runs outside a transaction
+                    # `db = prisma`, `tx?: Tx`: a call without it runs outside a transaction.
+                    if default is not None or pattern.parent.type == "optional_parameter":
                         return False
                     if typ is not None:
                         return _TX_TYPE.search(typ.text) is not None and b"|" not in typ.text
