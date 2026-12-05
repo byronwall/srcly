@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import functools
+import hashlib
 import json
 import math
 import os
@@ -198,7 +199,7 @@ def build_report_payload(
     )
     manifest = build_manifest(root_path=root_path, profile=profile)
     capabilities_section = capability_facts.report_section(
-        root_path, build_findings(ranked, limit=len(ranked), classes=include_classes, root_path=root_path), scopes.start_at, scan=tree._scan
+        root_path, build_findings(ranked, limit=len(ranked), classes=include_classes), scopes.start_at, scan=tree._scan
     )
     manifest["activity"] = tree.activity.model_dump() if tree.activity else None
     manifest["checks"] = tree.findings.model_dump() if tree.findings else None
@@ -508,30 +509,23 @@ def build_findings(
 ) -> list[dict[str, Any]]:
     """The triage queue: ranked items of the given file classes (``code`` by default).
 
-    With ``root_path``, byte-identical files are one finding: the first path keeps the row and
-    names the others in ``copies``, so a copied file never takes two slots.
+    With ``root_path``, byte-identical files are one finding: the best-ranked path keeps the row and
+    names the others in ``copies``, so a copied file never takes two slots. The copies are found
+    before the limit applies, so a short list names them too.
     """
     findings: list[dict[str, Any]] = []
     seen: set[tuple[str, str]] = set()
     classes = set(classes)
-    twins: dict[tuple, list[tuple[dict[str, Any], bytes | None]]] = {}
+    eligible = [item for item in ranked if item.get("file_class", "code") in classes]
+    original = _originals(eligible, root_path) if root_path is not None else {}
+    kept: dict[str, dict[str, Any]] = {}
 
-    for item in ranked:
+    for item in eligible:
+        if item["path"] in original:
+            continue
         if len(findings) >= limit:
             break
-        if item.get("file_class", "code") not in classes:
-            continue
         metrics = item.get("metrics", {})
-        if root_path is not None and item.get("cohort", "file") == "file":
-            # Equal metrics are the cheap test; only then are the bytes read.
-            same = twins.setdefault((item["score"], json.dumps(metrics, sort_keys=True, default=str)), [])
-            content = _file_bytes(root_path, item["path"]) if same else None
-            original = next((f for f, _ in same if content is not None and _file_bytes(root_path, f["path"]) == content), None)
-            if original is not None:
-                original["copies"].append(item["path"])
-                continue
-        else:
-            same = None
         category = _category_for_metrics(metrics)
         key = (item["path"], category)
         if key in seen:
@@ -563,9 +557,11 @@ def build_findings(
                 "copies": [],
             }
         )
-        if same is not None:
-            same.append((findings[-1], None))
+        kept.setdefault(item["path"], findings[-1])
 
+    for copy, first in original.items():
+        if first in kept:
+            kept[first]["copies"].append(copy)
     for finding in findings:
         if copies := finding["copies"]:
             shown = ", ".join(f"`{c}`" for c in copies[:3]) + (f" and {len(copies) - 3} more" if len(copies) > 3 else "")
@@ -574,11 +570,35 @@ def build_findings(
     return findings
 
 
-def _file_bytes(root_path: Path, path: str) -> bytes | None:
-    try:
-        return (root_path / path).read_bytes()
-    except OSError:
-        return None
+def _originals(items: list[dict[str, Any]], root_path: Path) -> dict[str, str]:
+    """Copy path → the best-ranked path with the same bytes, for file items in rank order.
+
+    Each file is read at most once, and only when another file has its size.
+    """
+    by_size: dict[int, list[str]] = {}
+    for item in items:
+        path = item["path"]
+        if item.get("node_type", "file") != "file" or any(path in group for group in by_size.values()):
+            continue
+        try:
+            by_size.setdefault((root_path / path).stat().st_size, []).append(path)
+        except OSError:
+            continue
+    out: dict[str, str] = {}
+    for size, paths in by_size.items():
+        if len(paths) < 2 or size == 0:
+            continue
+        first: dict[bytes, str] = {}
+        for path in paths:
+            try:
+                digest = hashlib.sha256((root_path / path).read_bytes()).digest()
+            except OSError:
+                continue
+            if digest in first:
+                out[path] = first[digest]
+            else:
+                first[digest] = path
+    return out
 
 
 def summarize_tree(

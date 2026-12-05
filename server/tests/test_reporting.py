@@ -727,7 +727,7 @@ def test_display_path_memo_matches_resolve(tmp_path, root, path):
 
 
 def test_byte_identical_files_are_one_finding(tmp_path: Path) -> None:
-    """A copied file takes one slot and names its copies; an equal-metric file with other bytes stays apart."""
+    """A copied file takes one slot and names its copies, whatever its rank; other bytes stay apart."""
     files = {"app/engine.js": "let a = 1\n", "sandbox/engine.js": "let a = 1\n", "sandbox/other.js": "let b = 2\n"}
     nodes = []
     for rel, text in files.items():
@@ -736,10 +736,16 @@ def test_byte_identical_files_are_one_finding(tmp_path: Path) -> None:
         nodes.append(Node(name=rel, type="file", path=str(tmp_path / rel), metrics=Metrics(loc=900, complexity=26, file_count=1)))
     tree = Node(name="root", type="folder", path=str(tmp_path), metrics=Metrics(loc=2700, file_count=3), children=nodes)
 
-    ranked = reporting.rank_nodes(tree, root_path=tmp_path)
+    # A lowered path gives the two copies different scores: they are still one finding.
+    ranked = reporting.rank_nodes(tree, root_path=tmp_path, deprioritize_paths=["sandbox"])
+    assert len({item["score"] for item in ranked}) > 1
     findings = reporting.build_findings(ranked, root_path=tmp_path)
 
     assert [f["path"] for f in findings] == ["app/engine.js", "sandbox/other.js"]
     assert findings[0]["copies"] == ["sandbox/engine.js"]
     assert "2 byte-identical copies (also `sandbox/engine.js`)" in findings[0]["reason"]
     assert findings[1]["copies"] == []
+    # A limited list is the prefix of the full one, copies included.
+    assert reporting.build_findings(ranked, root_path=tmp_path, limit=1) == findings[:1]
+    # Without a root nothing merges: the per-file lookup for capabilities keeps every path.
+    assert len(reporting.build_findings(ranked)) == 3
