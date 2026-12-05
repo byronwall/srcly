@@ -12,22 +12,21 @@ Four tree-sitter rules that need no type information and no config:
 All are warnings: they flag type-safety escapes, not broken code.
 
 A project ``tsc`` reports none of these, so it never switches them off. A
-project ``eslint`` does only for the rules its own config has on
-(``eslint --print-config``): srcly leaves those to eslint in that project's
-folder, so a finding is not listed twice. When the config cannot be read,
-srcly reports the rule.
+project ``eslint`` may report the same thing: the runner drops a srcly finding
+only when eslint's own output has the matching rule on the same lines
+(``ESLINT_RULES``, ``runner._drop_reported_by_eslint``), so a finding is never
+listed twice and never hidden by a rule that did not fire.
 """
 
 from __future__ import annotations
 
-import json
 import re
 import time
 from pathlib import Path
-from typing import Iterable, Optional
+from typing import Optional
 
-from app.services.findings.model import Finding, _under
-from app.services.findings.tools import Tool, ToolTimeout, run_process, timeout_for
+from app.services.findings.model import Finding
+from app.services.findings.tools import Tool, ToolTimeout, timeout_for
 
 TS_EXTENSIONS = (".ts", ".tsx")
 NON_NULL_RUN = 2
@@ -42,20 +41,6 @@ ESLINT_RULES = {
     "ts-nocheck": "@typescript-eslint/ban-ts-comment",
     "ts-ignore-without-reason": "@typescript-eslint/ban-ts-comment",
 }
-
-
-def eslint_covers(binary: Path, cwd: Path, sample: str, timeout: float = 30.0) -> set[str]:
-    """The srcly rules the project's eslint has on for ``sample``; empty when its config cannot be read."""
-    try:
-        rules = json.loads(run_process([str(binary), "--print-config", sample], cwd, timeout).stdout)["rules"]
-    except Exception:  # noqa: BLE001 - an unreadable config switches nothing off
-        return set()
-
-    def on(value) -> bool:
-        level = value[0] if isinstance(value, list) and value else value
-        return level not in (None, 0, "off")
-
-    return {ours for ours, theirs in ESLINT_RULES.items() if on(rules.get(theirs))}
 
 
 def _parser(path: str):
@@ -121,8 +106,7 @@ def check_source(path: str, source: bytes, tool_id: str) -> list[Finding]:
 class BuiltinTsTool(Tool):
     rules = ("explicit-any", "ts-nocheck", "ts-ignore-without-reason", "non-null-chain")
 
-    def __init__(self, root: Path, eslint: Iterable[tuple[Path, Path]] = (), files: Optional[list[str]] = None) -> None:
-        """``eslint``: (project folder, eslint binary) for each project eslint that runs."""
+    def __init__(self, root: Path, files: Optional[list[str]] = None) -> None:
         super().__init__(
             id="srcly-ts",
             tool="srcly-ts",
@@ -132,7 +116,6 @@ class BuiltinTsTool(Tool):
             extensions=TS_EXTENSIONS,
             timeout=timeout_for("srcly-ts"),
         )
-        self._eslint = [(Path(d), Path(b)) for d, b in eslint]
         self._files = files
 
     def _candidates(self) -> list[str]:
@@ -156,9 +139,4 @@ class BuiltinTsTool(Tool):
             except OSError:
                 continue
             findings.extend(check_source(path, source, self.id))
-        for folder, binary in self._eslint:
-            sample = next((f for f in files if _under(f, str(folder))), None)
-            covered = eslint_covers(binary, folder, sample) if sample else set()
-            if covered:
-                findings = [f for f in findings if not (f.rule in covered and _under(f.path, str(folder)))]
         return findings, files

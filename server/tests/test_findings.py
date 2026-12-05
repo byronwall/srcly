@@ -240,18 +240,30 @@ def test_project_tsc_and_eslint_run_and_srcly_rules_cover_the_rest(tools_repo: P
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="shell-script stand-ins for node tools")
-def test_srcly_ts_rule_is_left_to_eslint_only_where_eslint_has_it_on(tools_repo: Path) -> None:
-    """eslint with `no-explicit-any` on owns that rule in its folder; other rules and other folders stay srcly's."""
-    _write(tools_repo / "web" / "scripts" / "loose.ts", "export const loose: any = 1;\nexport const n = a!.b!.c;\n")
+def test_srcly_ts_finding_is_dropped_only_where_eslint_reported_it(tools_repo: Path) -> None:
+    """eslint's own output decides: the `any` it reported is listed once; the one it did not report stays srcly's."""
+    _write(tools_repo / "web" / "src" / "main.ts", "const x: any = 1;\nconst y: any = 2;\nexport const n = x!.b!.c + y;\n")
     _executable(
         tools_repo / "web" / "node_modules" / ".bin" / "eslint",
         """#!/bin/sh
-echo '{"rules": {"@typescript-eslint/no-explicit-any": ["warn"], "@typescript-eslint/no-non-null-assertion": [0]}}'
+cat <<JSON
+[{"filePath": "$PWD/src/main.ts", "messages": [
+  {"ruleId": "@typescript-eslint/no-explicit-any", "severity": 1, "message": "Unexpected any.", "line": 1, "column": 10}
+ ]}]
+JSON
+exit 1
 """,
     )
-    tool = next(t for t in plan_tools(tools_repo) if t.id == "srcly-ts")
-    found, _ = tool.check()
-    assert sorted((Path(f.path).name, f.rule) for f in found) == [("gen.ts", "explicit-any"), ("loose.ts", "non-null-chain")]
+    tools = [t for t in plan_tools(tools_repo) if t.tool in ("eslint", "srcly-ts")]
+    found = sorted((Path(f.path).name, f.line, f.rule, f.tool.split(":")[0]) for f in run_tools(tools_repo, tools).findings)
+    assert found == [
+        ("gen.ts", 1, "explicit-any", "srcly-ts"),
+        ("loose.ts", 1, "explicit-any", "srcly-ts"),
+        ("main.ts", 1, "@typescript-eslint/no-explicit-any", "eslint"),
+        # eslint has the rule on but did not report line 2 (an option or an inline disable): srcly still does.
+        ("main.ts", 2, "explicit-any", "srcly-ts"),
+        ("main.ts", 3, "non-null-chain", "srcly-ts"),
+    ]
 
 
 def test_portable_mode_skips_project_tools(tools_repo: Path) -> None:
