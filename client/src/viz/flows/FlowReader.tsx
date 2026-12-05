@@ -100,6 +100,8 @@ export default function FlowReader(props: {
     return r && r.state !== "cut" ? openAt().get(r.id) : undefined;
   };
   const blocks = createMemo(() => rows().flatMap((r, i) => (r.state === "open" ? [i] : [])));
+  /** The code blocks, as fresh objects per tree: a list keyed by index would keep the last tree's rows. */
+  const blockRows = createMemo(() => blocks().map((i, k) => ({ i, r: rows()[i], prev: k > 0 ? rows()[blocks()[k - 1]].file : undefined })));
   /** Every file the flow reads code in: the staircase's widest set of columns. */
   const allFiles = createMemo(() => [...new Set(blocks().map((i) => rows()[i].file))]);
   const functions = () => blocks().length || fl()?.functions || 0;
@@ -181,6 +183,9 @@ export default function FlowReader(props: {
     const cap = Math.max(nameW() + 8 * CELL + 22, Math.min(area() * 0.45, area() - CODE_MIN));
     return Math.min(natural, cap);
   };
+  /** The code column's width: under 640px a callee follows its call instead of pinning to the right edge over the code. */
+  const codeW = () => (stacked() ? area() : area() - stairW()) - 32;
+  const narrow = () => width() < 1000;
   // The head is as tall as the longest file stem needs (40 to 120px), from every file, so nothing it shows moves the rows.
   const headH = createMemo(() => Math.round(Math.min(120, Math.max(64, ...allFiles().map((c) => stem(c).length * 6.2 + 10)))));
 
@@ -504,11 +509,11 @@ export default function FlowReader(props: {
                 )}
               </Show>
             </div>
-            <button type="button" class="cap-weak w-[212px] justify-center" disabled={!t()} onClick={() => void copyAll()} data-flow-copy-all="" data-copied={copied() ? "true" : undefined}>
-              <Show when={copied()} fallback={<><Copy size={13} /> Copy as one file</>}>
+            <button type="button" class="cap-weak justify-center" classList={{ "w-[212px]": !narrow(), "w-[92px]": narrow() }} disabled={!t()} onClick={() => void copyAll()} data-flow-copy-all="" data-copied={copied() ? "true" : undefined}>
+              <Show when={copied()} fallback={<><Copy size={13} /> {narrow() ? "Copy all" : "Copy as one file"}</>}>
                 {(c) => (
                   <>
-                    <Check size={13} class="text-[var(--plc-success)]" /> <span class="tabular-nums">{c()}</span>
+                    <Check size={13} class="text-[var(--plc-success)]" /> <span class="truncate tabular-nums">{narrow() ? "Copied" : c()}</span>
                   </>
                 )}
               </Show>
@@ -518,7 +523,7 @@ export default function FlowReader(props: {
             </button>
           </div>
           <div class="flex min-w-0 items-baseline gap-2.5">
-            <span class="truncate font-mono text-[17px] font-semibold leading-[1.35]" data-flow-reader-title="">
+            <span class="min-w-0 shrink-[0.05] truncate font-mono text-[17px] font-semibold leading-[1.35]" data-flow-reader-title="">
               {label({ id: props.id, name: fl()?.name ?? props.id.slice(props.id.indexOf("#") + 1) })}
             </span>
             <span class="min-w-0 truncate font-mono text-[11.5px] text-[var(--plc-on-subtle)]">
@@ -528,7 +533,7 @@ export default function FlowReader(props: {
           <div class="mt-1 flex flex-wrap items-center gap-x-4 gap-y-1.5 text-[13px] tabular-nums">
             <span class="whitespace-nowrap" data-flow-files="">
               Files to read <b class="font-semibold">{nf.format(sc()?.read.length ?? 0)}</b>
-              <span class="inline-block min-w-[5ch] pl-1 font-semibold text-[var(--plc-chart-6)]" style={{ visibility: chosen().size ? "visible" : "hidden" }} data-flow-files-preview="">
+              <span class="inline-block min-w-[4.6ch] pl-1 font-semibold text-[var(--plc-chart-6)]" style={{ visibility: chosen().size ? "visible" : "hidden" }} data-flow-files-preview="">
                 → {nf.format(pv()?.read ?? 0)}
               </span>
               <span class="text-[var(--plc-on-subtle)]">+ {nf.format(sc()?.shared.length ?? 0)} shared</span>
@@ -649,7 +654,7 @@ export default function FlowReader(props: {
                 </Show>
                 <div class="h-4" />
               </div>
-              <div class="flex min-w-0 flex-1 flex-col px-4 pb-10" data-flow-code="">
+              <div class="flex min-w-0 flex-1 flex-col px-4 pb-10" classList={{ "flow-code-inline": codeW() < 640 }} data-flow-code="">
                 {/* The call chain down to the function at the top: each part goes to its code. */}
                 <div
                   ref={crumbOuter}
@@ -674,15 +679,13 @@ export default function FlowReader(props: {
                     </For>
                   </div>
                 </div>
-                <For each={blocks()}>
-                  {(i, k) => {
-                    const r = rows()[i];
-                    const prev = () => (k() > 0 ? rows()[blocks()[k() - 1]]?.file : undefined);
+                <For each={blockRows()}>
+                  {({ i, r, prev }) => {
                     const n = note(r.file);
                     const dim = () => pickedCol() !== null && col(r.file) !== pickedCol();
                     return (
                       <>
-                        <Show when={prev() !== r.file}>
+                        <Show when={prev !== r.file}>
                           <HopMarker
                             file={r.file}
                             note={n.text}

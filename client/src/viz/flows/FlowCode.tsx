@@ -73,6 +73,7 @@ export function CodeBlock(props: {
       data-code-index={String(props.i)}
       data-marked={props.picked ? "true" : undefined}
       data-folded={props.folded ? "true" : undefined}
+      data-dim={props.dim ? "true" : undefined}
     >
       <div class="flow-code-head">
         <Show

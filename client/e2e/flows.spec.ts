@@ -85,6 +85,41 @@ test("Flows: read one flow in call order, pick a function, reload, back to the g
   await expect(block).toBeInViewport();
   await expect(block.locator("[data-code-line]").first()).toBeVisible();
 
+  // Get to par: a merge previewed joins its files into one staircase column and counts the files left.
+  await page.locator("[data-flow-par-count]").click();
+  const merges = page.locator("[data-flow-merge-toggle]");
+  if ((await merges.count()) > 0) {
+    await merges.first().click();
+    await expect(merges.first()).toHaveAttribute("aria-checked", "true");
+    await expect(page.locator("[data-flow-files-preview]")).toBeVisible();
+    await expect(page.locator("[data-stair-merged]").first()).toBeAttached();
+    await expect(page.locator("[data-flow-copy-prompt]")).toContainText("1 merge");
+    await merges.first().click();
+  }
+  await page.locator("body").press("Escape");
+  await expect(page.locator("[data-flow-par-pop]")).toHaveCount(0);
+
+  // A column head picks its file: other files' blocks step back; Esc clears the pick before leaving read mode.
+  const col = page.locator("[data-stair-col]").first();
+  await col.click();
+  await expect(col).toHaveAttribute("aria-pressed", "true");
+  await expect(page.locator("[data-code-block][data-dim=true]").first()).toBeAttached();
+  await page.locator("body").press("Escape");
+  await expect(col).toHaveAttribute("aria-pressed", "false");
+  await expect(page.locator("[data-flow-reader]")).toBeVisible();
+
+  // Read from here: the reader starts at another function, as a step in history, with a way back.
+  const from = new URL(page.url()).searchParams.get("fsel")!;
+  const head = page.locator("[data-code-block]").nth(1);
+  const there = (await head.getAttribute("data-code-block"))!;
+  await head.hover();
+  await head.locator("[data-code-read]").click();
+  await expect.poll(() => new URL(page.url()).searchParams.get("fsel")).toBe(there);
+  await expect(page.locator("[data-code-block]").first()).toHaveAttribute("data-code-block", there, { timeout: 30_000 });
+  await page.locator("[data-flow-back]").click();
+  await expect.poll(() => new URL(page.url()).searchParams.get("fsel")).toBe(from);
+  await expect(page.locator("[data-code-block]").first()).toHaveAttribute("data-code-block", from, { timeout: 30_000 });
+
   await page.reload();
   await expect(page.locator("[data-flow-reader]")).toBeVisible({ timeout: 90_000 });
   await expect(page.locator("[data-stair-row]").first()).toBeVisible({ timeout: 30_000 });

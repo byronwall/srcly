@@ -93,8 +93,24 @@ export function ParRail(props: {
         <div class="-mx-2 flex flex-col" data-flow-merges="">
           <For each={props.merges}>
             {(m, k) => (
-              <label class="flow-merge" onPointerEnter={() => props.onHover(k())} onPointerLeave={() => props.onHover(null)} data-flow-merge={String(k())}>
-                <input type="checkbox" checked={props.chosen.has(k())} onChange={() => props.onToggle(k())} data-flow-merge-toggle={String(k())} />
+              <button
+                type="button"
+                role="checkbox"
+                aria-checked={props.chosen.has(k())}
+                class="flow-merge"
+                onClick={() => props.onToggle(k())}
+                onPointerEnter={() => props.onHover(k())}
+                onPointerLeave={() => props.onHover(null)}
+                onFocus={() => props.onHover(k())}
+                onBlur={() => props.onHover(null)}
+                data-flow-merge={String(k())}
+                data-flow-merge-toggle={String(k())}
+              >
+                <span class="flow-check" aria-hidden="true">
+                  <Show when={props.chosen.has(k())}>
+                    <Check size={11} stroke-width={3} />
+                  </Show>
+                </span>
                 <span class="min-w-0">
                   <span class="block truncate font-mono text-[11.5px]">{m.files.map(base).join(" + ")}</span>
                   <span class="block truncate text-[11.5px] text-[var(--plc-on-subtle)]">
@@ -102,7 +118,7 @@ export function ParRail(props: {
                   </span>
                 </span>
                 <span class="font-mono text-[11.5px] tabular-nums text-[var(--plc-success)]">−{m.save}</span>
-              </label>
+              </button>
             )}
           </For>
         </div>
