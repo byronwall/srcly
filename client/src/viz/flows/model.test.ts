@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { FlowItem, FlowMap } from "../../symbols/contract";
-import { facts, fileFacts, layout } from "./model";
+import type { FlowRow } from "../../symbols/contract";
+import { callsOf, excerpt, facts, fileFacts, layout, score, stairs } from "./model";
 
 const flow = (id: string, files: string[]): FlowItem => ({ id, name: id, file: files[0], line: 1, functions: files.length, files: files.map((f, i) => [f, i]) });
 const map = (flows: FlowItem[], sharedAt = 3): FlowMap =>
@@ -37,5 +38,38 @@ describe("Flows layout", () => {
     const ff = fileFacts(m, h, "t.ts");
     expect(ff.flows.map((r) => [r.flow.id, r.hops])).toEqual([["b", 1], ["run", 2]]);
     expect(ff.shared).toBe(false);
+  });
+
+  it("scores a flow: files to read, shared files, and par after merging together groups", () => {
+    const m = map([flow("a", ["x.ts", "p.ts", "q.ts", "r.ts", "s.ts"]), flow("b", ["s.ts", "p.ts", "q.ts", "r.ts"]), flow("c", ["s.ts", "y.ts"])]);
+    m.together = [{ files: ["p.ts", "q.ts", "r.ts"], flows: 2 }, { files: ["y.ts", "z.ts"], flows: 1 }];
+    const sc = score(m, layout(m, 0), m.flows[0]);
+    expect(sc.shared).toEqual(["s.ts"]);
+    expect(sc.read).toEqual(["x.ts", "p.ts", "q.ts", "r.ts"]);
+    expect(sc.merges).toEqual([{ files: ["p.ts", "q.ts", "r.ts"], flows: 2, save: 2 }]);
+    expect(sc.par).toBe(2);
+  });
+});
+
+describe("Flow reader", () => {
+  const r = (name: string, file: string, depth: number, state: FlowRow["state"] = "open", at: number[] = []): FlowRow => ({ id: `${file}#${name}`, name, file, line: 1, endLine: 2, depth, state, at });
+  const rows = [r("main", "a.ts", 0), r("log", "s.ts", 1, "open", [3]), r("fmt", "b.ts", 2, "open", [1]), r("x", "c.ts", 1, "cut", [4]), r("y", "c.ts", 1, "cut", [5]), r("log", "s.ts", 1, "again", [6]), r("go", "b.ts", 1, "open", [7])];
+
+  it("draws one column per file read, first visit first, and drops shared rows and columns when hidden", () => {
+    const all = stairs(rows, (f) => f === "s.ts", false);
+    expect(all.cols).toEqual(["a.ts", "s.ts", "b.ts"]);
+    // Three calls read elsewhere in a row fold into one line.
+    expect(all.items.map((s) => (s.kind === "row" ? s.row.name : `+${s.rows.length}`))).toEqual(["main", "log", "fmt", "+3", "go"]);
+    const hidden = stairs(rows, (f) => f === "s.ts", true);
+    expect(hidden.cols).toEqual(["a.ts", "b.ts"]);
+    expect(hidden.items.map((s) => (s.kind === "row" ? s.row.name : `+${s.rows.length}`))).toEqual(["main", "fmt", "x", "y", "go"]);
+  });
+
+  it("finds each function's calls and cuts its excerpt around them", () => {
+    const calls = callsOf(rows);
+    expect(calls.get(0)!.map((c) => c.row.name)).toEqual(["log", "x", "y", "log", "go"]);
+    expect(calls.get(1)!.map((c) => c.row.name)).toEqual(["fmt"]);
+    expect(excerpt(10, 14, [12])).toEqual([[10, 14]]);
+    expect(excerpt(10, 60, [20, 22, 40], 2)).toEqual([[10, 11], [19, 23], [39, 41]]);
   });
 });
