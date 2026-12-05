@@ -8,37 +8,110 @@
 .flows-col, .flows-row, .flows-strip { cursor: pointer; }
 @media (prefers-reduced-motion: reduce) { .flows-row, .flows-strip, .flows-col { transition: none; } }
 
-/* The flow reader: staircase rows, code blocks and the flow list. */
-.flow-stair { border-radius: 3px; transition: background-color 120ms ease; }
-.flow-stair:not(:disabled) { cursor: pointer; }
-@media (hover: hover) { .flow-stair:not(:disabled):hover { background: var(--plc-surface-hover); } }
-.flow-stair.flow-stair-picked { background: var(--plc-surface-selected); }
-.flow-stair:active:not(:disabled) { background: var(--plc-surface-pressed); }
+/* The flow reader: staircase rows, code blocks and the flow list.
+   Staircase rows carry their fill in --row, so the sticky name cell covers the dots scrolling under it. */
+.flow-stair { --row: var(--plc-surface); background: var(--row); }
+.flow-stair-row { position: relative; display: flex; width: 100%; text-align: left; cursor: pointer; }
+.flow-stair-row[aria-disabled="true"] { cursor: default; }
+.flow-stair-name { position: sticky; left: 0; z-index: 1; display: flex; flex-shrink: 0; align-items: center; gap: 4px; height: 100%; min-width: 0; overflow: hidden; padding-right: 6px; background: var(--row); }
+@media (hover: hover) { .flow-stair:not([aria-disabled="true"]):hover { --row: var(--plc-surface-hover); } }
+.flow-stair.flow-stair-lit { --row: color-mix(in oklab, var(--plc-chart-6) 9%, var(--plc-surface)); }
+.flow-stair.flow-stair-picked { --row: var(--plc-surface-selected); }
+.flow-stair:not([aria-disabled="true"]):active { --row: var(--plc-surface-pressed); }
 .flow-stair:focus-visible { outline: 2px solid var(--plc-border-focus); outline-offset: -2px; }
+.flow-dim { opacity: 0.55; }
+.flow-mark { background: var(--plc-warning-border); color: inherit; border-radius: 2px; }
 
-.flow-code-block { scroll-margin-top: 8px; }
-.flow-code-body { padding: 4px 0; border-radius: 6px; background: var(--plc-code-bg); box-shadow: inset 0 0 0 1px transparent; transition: box-shadow 120ms ease; }
+.flow-col { cursor: pointer; transition: background-color 120ms ease; }
+@media (hover: hover) { .flow-col:hover { background: var(--plc-surface-hover); } }
+.flow-col:active { background: var(--plc-surface-pressed); }
+.flow-col:focus-visible { outline: 2px solid var(--plc-border-focus); outline-offset: -2px; }
+.flow-col.flow-col-picked { background: var(--plc-surface-selected); }
+.flow-col.flow-col-lit { background: color-mix(in oklab, var(--plc-chart-6) 12%, var(--plc-surface)); }
+
+.flow-find { display: flex; align-items: center; gap: 5px; height: 26px; padding: 0 6px; border: 1px solid var(--plc-border); border-radius: 6px; background: var(--plc-surface); color: var(--plc-on-subtle); cursor: text; transition: border-color 120ms ease, box-shadow 120ms ease; }
+@media (hover: hover) { .flow-find:hover { border-color: var(--plc-border-strong); } }
+.flow-find:focus-within { border-color: var(--plc-border-focus); box-shadow: 0 0 0 3px color-mix(in oklab, var(--plc-border-focus) 18%, transparent); }
+.flow-find input { min-width: 0; flex: 1; border: 0; outline: 0; background: transparent; font-size: 12px; color: var(--plc-on-surface); }
+.flow-find input::-webkit-search-cancel-button { display: none; }
+.flow-find kbd, .flow-find-count { flex-shrink: 0; font-size: 10.5px; font-variant-numeric: tabular-nums; color: var(--plc-on-subtle); }
+
+.flow-crumb { position: sticky; top: 0; z-index: 4; display: flex; justify-content: flex-start; align-items: center; height: 26px; margin: 0 -16px; padding: 0 16px; overflow: hidden; white-space: nowrap; background: var(--plc-surface); border-bottom: 1px solid var(--plc-divider); font-size: 12px; }
+.flow-crumb-in { display: flex; align-items: center; gap: 2px; min-width: 0; flex-shrink: 0; }
+.flow-crumb-in > span { color: var(--plc-on-disabled); }
+.flow-crumb button { padding: 1px 4px; border-radius: 4px; font-family: var(--font-mono); font-size: 11.5px; color: var(--plc-on-muted); cursor: pointer; transition: background-color 120ms ease; }
+.flow-crumb button:last-child { color: var(--plc-on-surface); font-weight: 600; }
+@media (hover: hover) { .flow-crumb button:hover { background: var(--plc-surface-hover); color: var(--plc-accent); } }
+.flow-crumb button:active { background: var(--plc-surface-pressed); }
+.flow-crumb button:focus-visible { outline: 2px solid var(--plc-border-focus); outline-offset: -2px; }
+.flow-crumb-cut { justify-content: flex-end; }
+.flow-crumb-cut::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 40px; background: linear-gradient(to right, var(--plc-surface), transparent); pointer-events: none; z-index: 1; }
+
+.flow-hop { display: flex; align-items: baseline; gap: 6px; width: auto; min-width: 0; height: 24px; margin-top: 6px; padding: 0 6px; border-radius: 4px; text-align: left; cursor: pointer; transition: background-color 120ms ease; }
+@media (hover: hover) { .flow-hop:hover { background: var(--plc-surface-hover); } }
+.flow-hop:active { background: var(--plc-surface-pressed); }
+.flow-hop.flow-hop-picked { background: var(--plc-surface-selected); }
+.flow-hop:focus-visible { outline: 2px solid var(--plc-border-focus); outline-offset: -2px; }
+.flow-hop > * { line-height: 24px; }
+
+.flow-code-block { scroll-margin-top: 34px; }
+.flow-code-head { display: flex; align-items: baseline; gap: 8px; min-width: 0; height: 24px; padding: 0 4px; }
+.flow-code-head > * { line-height: 24px; }
+.flow-code-name { flex-shrink: 0; font-size: 13px; font-weight: 600; color: var(--plc-on-surface); }
+.flow-code-picked .flow-code-name { color: var(--plc-accent); }
+.flow-code-lit .flow-code-name { color: var(--plc-chart-6); }
+.flow-code-read { margin-left: auto; flex-shrink: 0; padding: 0 6px; border-radius: 4px; font-size: 11.5px; color: var(--plc-accent); opacity: 0; cursor: pointer; transition: background-color 120ms ease; }
+.flow-code-block:hover .flow-code-read, .flow-code-head:focus-within .flow-code-read, .flow-code-picked .flow-code-read { opacity: 1; }
+@media (hover: none) { .flow-code-read { opacity: 1; } }
+@media (hover: hover) { .flow-code-read:hover { background: var(--plc-surface-hover); color: var(--plc-accent-hover); } }
+.flow-code-read:active { background: var(--plc-surface-pressed); }
+.flow-code-read:focus-visible { outline: 2px solid var(--plc-border-focus); outline-offset: -2px; }
+.flow-code-body { overflow-x: auto; border-radius: 6px; background: var(--plc-code-bg); box-shadow: inset 0 0 0 1px transparent; transition: box-shadow 120ms ease; }
 .flow-code-picked .flow-code-body { box-shadow: inset 0 0 0 1px var(--plc-accent-border); }
-.flow-code-picked > div:first-child span:first-child { color: var(--plc-accent); }
-.flow-code-line { display: grid; grid-template-columns: 40px minmax(0, 1fr); column-gap: 10px; padding-right: 10px; font-family: var(--font-mono); font-size: 12px; line-height: 18px; }
-.flow-code-num { text-align: right; color: var(--plc-on-disabled); font-variant-numeric: tabular-nums; user-select: none; }
-.flow-code-text { white-space: pre-wrap; overflow-wrap: anywhere; color: var(--plc-code-text); }
-.flow-code-call { background: color-mix(in oklab, var(--plc-accent) 7%, transparent); }
+.flow-code-lit .flow-code-body { box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--plc-chart-6) 40%, transparent); }
+.flow-code-lines { width: max-content; min-width: 100%; padding: 4px 0; }
+/* One line: number, code (never wrapped: a long line scrolls inside its block), then its callees pinned to the right edge. */
+.flow-code-line { --line: var(--plc-code-bg); display: flex; background: var(--line); font-family: var(--font-mono); font-size: 12px; line-height: 18px; }
+.flow-code-call { --line: color-mix(in oklab, var(--plc-accent) 7%, var(--plc-code-bg)); }
+.flow-code-num { position: sticky; left: 0; flex: none; width: 50px; padding-right: 10px; text-align: right; background: var(--line); color: var(--plc-on-disabled); font-variant-numeric: tabular-nums; user-select: none; }
+.flow-code-text { flex: none; padding-right: 10px; white-space: pre; color: var(--plc-code-text); }
+.flow-code-callees { position: sticky; right: 0; display: flex; gap: 10px; margin-left: auto; padding: 0 10px 0 18px; background: linear-gradient(to right, transparent, var(--line) 14px); }
+.flow-code-inline .flow-code-callees { position: static; margin-left: 0; padding-left: 4px; background: none; }
 .flow-code-gap { color: var(--plc-on-disabled); }
-.flow-code-callee { margin-left: 10px; font-family: var(--font-sans, inherit); font-size: 11.5px; white-space: nowrap; }
-.flow-code-link { color: var(--plc-accent); cursor: pointer; border-radius: 3px; transition: color 120ms ease, background-color 120ms ease; }
-@media (hover: hover) { .flow-code-link:hover { color: var(--plc-accent-hover); background: var(--plc-surface-hover); } }
-.flow-code-link:active { color: var(--plc-accent-pressed); }
-.flow-code-link:focus-visible, .flow-code-fold:focus-visible { outline: 2px solid var(--plc-border-focus); outline-offset: 1px; }
-.flow-code-fold { padding: 3px 4px; border-radius: 4px; cursor: pointer; transition: background-color 120ms ease; }
+.flow-code-callee { font-family: var(--font-sans, inherit); font-size: 11.5px; white-space: nowrap; border-radius: 3px; cursor: pointer; transition: color 120ms ease, background-color 120ms ease; }
+.flow-code-link { color: var(--plc-accent); }
+.flow-code-cut { color: var(--plc-on-subtle); }
+@media (hover: hover) { .flow-code-link:hover, .flow-code-cut:hover { color: var(--plc-accent-hover); background: var(--plc-surface-hover); } }
+.flow-code-callee:active { color: var(--plc-accent-pressed); background: var(--plc-surface-pressed); }
+.flow-code-callee:focus-visible, .flow-code-fold:focus-visible { outline: 2px solid var(--plc-border-focus); outline-offset: -1px; }
+.flow-code-fold { display: flex; align-items: baseline; gap: 8px; min-width: 0; margin: 0 -4px; padding: 0 4px; border-radius: 4px; font-size: 12px; cursor: pointer; transition: background-color 120ms ease; }
 @media (hover: hover) { .flow-code-fold:hover { background: var(--plc-surface-hover); } }
 .flow-code-fold:active { background: var(--plc-surface-pressed); }
-.flow-code-fold span:first-child { font-weight: 500 !important; color: var(--plc-on-muted) !important; }
 
-.flow-pick { display: grid; grid-template-columns: minmax(0, 1fr) 34px 24px 22px; align-items: center; gap: 6px; width: 100%; height: 24px; padding: 0 6px; border-radius: 4px; text-align: left; font-size: 12.5px; cursor: pointer; transition: background-color 120ms ease; }
+.flow-pick { display: grid; grid-template-columns: minmax(0, 1fr) 28px 22px 20px; align-items: center; gap: 5px; width: 100%; height: 24px; padding: 0 6px; border-radius: 4px; text-align: left; font-size: 12.5px; cursor: pointer; transition: background-color 120ms ease; }
 @media (hover: hover) { .flow-pick:hover { background: var(--plc-surface-hover); } }
 .flow-pick[aria-current="true"] { background: var(--plc-surface-selected); }
 .flow-pick:active { background: var(--plc-surface-pressed); }
 .flow-pick:focus-visible { outline: 2px solid var(--plc-border-focus); outline-offset: -2px; }
-[data-flow-par].rail { width: 300px; }
-@media (prefers-reduced-motion: reduce) { .flow-stair, .flow-code-body, .flow-code-link, .flow-code-fold, .flow-pick { transition: none; } }
+
+/* "Get to par": a slim rail beside the code on a wide view, else a popover under the header. */
+[data-flow-par].rail { width: 320px; gap: 10px; }
+.flow-par-pop { position: relative; display: flex; flex-direction: column; gap: 10px; width: 380px; max-height: min(560px, 80vh); overflow-y: auto; padding: 12px 14px 14px; border: 1px solid var(--plc-border); border-radius: 8px; background: var(--plc-surface); box-shadow: var(--plc-menu-shadow); }
+.flow-merge { display: grid; grid-template-columns: 16px minmax(0, 1fr) auto; align-items: start; gap: 8px; padding: 5px 8px; border-radius: 6px; cursor: pointer; }
+.flow-merge { width: 100%; text-align: left; }
+.flow-check { display: grid; place-items: center; width: 14px; height: 14px; margin-top: 2px; border: 1.5px solid var(--plc-border-strong); border-radius: 3px; background: var(--plc-surface); color: #fff; }
+.flow-merge[aria-checked="true"] .flow-check { border-color: var(--plc-chart-6); background: var(--plc-chart-6); }
+@media (hover: hover) { .flow-merge:hover { background: var(--plc-surface-hover); } }
+.flow-merge:active { background: var(--plc-surface-pressed); }
+.flow-merge[aria-checked="true"] { background: color-mix(in oklab, var(--plc-chart-6) 8%, var(--plc-surface)); }
+.flow-merge:focus-visible { outline: 2px solid var(--plc-border-focus); outline-offset: -2px; }
+.flow-par-op { height: 22px; padding: 0 6px; border-radius: 4px; font-size: 11.5px; color: var(--plc-accent); cursor: pointer; transition: background-color 120ms ease; }
+.flow-par-op:disabled { opacity: 0.45; cursor: not-allowed; }
+@media (hover: hover) { .flow-par-op:not(:disabled):hover { background: var(--plc-surface-hover); } }
+.flow-par-op:not(:disabled):active { background: var(--plc-surface-pressed); }
+.flow-par-op:focus-visible { outline: 2px solid var(--plc-border-focus); outline-offset: 1px; }
+.flow-info { display: inline-grid; place-items: center; width: 18px; height: 18px; border-radius: 4px; color: var(--plc-on-subtle); cursor: help; transition: background-color 120ms ease; }
+@media (hover: hover) { .flow-info:hover { background: var(--plc-surface-hover); color: var(--plc-on-surface); } }
+.flow-info:active { background: var(--plc-surface-pressed); }
+.flow-info:focus-visible { outline: 2px solid var(--plc-border-focus); outline-offset: 1px; }
+@media (prefers-reduced-motion: reduce) { .flow-stair, .flow-code-body, .flow-code-callee, .flow-code-fold, .flow-pick, .flow-hop, .flow-code-read, .flow-par-op, .flow-find, .flow-info { transition: none; } }
