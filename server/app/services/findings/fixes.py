@@ -16,7 +16,8 @@ from typing import Iterable, Optional
 
 from app.services.findings.model import Finding
 
-MANUAL_SHOWN = 20
+# Rules whose findings can carry an edit. A finding of one with no edit needs a manual change.
+EDIT_RULES = frozenset({"export-used-in-file-only", "solid-returned-cleanup"})
 DELETE_RULES = frozenset({"unreachable-file"})
 """Rules whose fix deletes a file: only applied when named with ``--rule``."""
 
@@ -132,13 +133,10 @@ def run(root: Path, rules: Optional[set[str]] = None, apply: bool = False) -> st
     for f, why in fix_plan.skipped:
         lines.append(f"Skipped {f.rule} at {Path(f.path).relative_to(root).as_posix()}:{f.line}: {why}")
     # A finding of a rule that has fixes, with no fix of its own: say so, or the count reads as complete.
-    fixable = {f.rule for f in result.findings if f.fix is not None and not f.fix.get("delete")}
-    manual = [f for f in result.findings if f.fix is None and f.rule in fixable and (not rules or f.rule in rules)]
+    manual = [f for f in result.findings if f.fix is None and f.rule in EDIT_RULES and (not rules or f.rule in rules)]
     if manual:
         lines.append(f"{len(manual)} findings of these rules have no safe automatic fix; edit them by hand:")
-        lines += [f"  {Path(f.path).relative_to(root).as_posix()}:{f.line} {f.rule} {f.message}" for f in manual[:MANUAL_SHOWN]]
-        if len(manual) > MANUAL_SHOWN:
-            lines.append(f"  … {len(manual) - MANUAL_SHOWN} more: `srcly findings --rule <rule>` lists them all")
+        lines += [f"  {Path(f.path).relative_to(root).as_posix()}:{f.line} {f.rule} {f.message}" for f in manual]
     if fix_plan.held:
         lines.append(
             f"{len(fix_plan.held)} unreachable files can be deleted: check them, then run "

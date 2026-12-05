@@ -101,15 +101,17 @@ def build(
         return {"count": None if why else n, "found": n, "reason": "; ".join(why)}
 
     known = sorted({r for t in tools for r in t.rules})
+    per_rule = [{"rule": rule, **entry([rule], found[rule])} for rule in wanted or sorted(found)]
+    counted = {e["rule"] for e in per_rule if e["count"] is not None}
     return {
         "root": str(root),
         "filter": wanted,
         # The total over the wanted rules (all rules without a filter).
         **entry(wanted or [None], len(rows)),
-        "rules": [{"rule": rule, **entry([rule], found[rule])} for rule in wanted or sorted(found)],
-        # A misspelled rule would otherwise read as a clean 0. A tsc code or a ruff code (F401) is spelled
-        # like one of its tool's rules, and its count already says why it is N/A.
-        "unknown_rules": [r for r in wanted if r not in known and not found[r] and _family(r) == "eslint"],
+        "rules": per_rule,
+        # A misspelled rule would otherwise read as a clean 0. A tsc or ruff code (F401) whose tool did not run
+        # needs no note: its count already says why it is N/A.
+        "unknown_rules": [r for r in wanted if r not in known and not found[r] and (_family(r) == "eslint" or r in counted)],
         "known_rules": known,
         "findings": rows,
         "not_checked": [{"checker": r.label, "reason": r.reason} for r in result.tools if not r.ok]

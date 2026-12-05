@@ -445,7 +445,8 @@ def _used_in_own_file(info: TsFileInfo, local: str) -> bool:
         node = stack.pop()
         if node.type in _IDENT and node.text == local.encode() and node.id != skip:
             parent = node.parent
-            if parent is None or parent.type != "export_specifier":
+            # `export { x }` and `export default x` are exports, not uses.
+            if parent is None or parent.type not in ("export_specifier", "export_statement"):
                 return True
         stack.extend(node.children)
     return False
@@ -528,10 +529,13 @@ def analyze(root: Path, files: Optional[list[Path]] = None, tool_id: str = "srcl
                 # Exports of test helpers (reached only from tests) are for tests.
                 if all(u in tests for u in users) and f in from_prod:
                     # Two cases with different actions: the file needs the code, or nothing in production does.
-                    own = "its own file uses it too" if _used_in_own_file(info, local) else "no production code uses it"
-                    add(f, line, end, col, "test-only-export", f"`{name}` is imported only by tests; {own}")
+                    # A name the file does not declare (a re-export of an import) gets neither claim.
+                    own = ""
+                    if local in info.decl_nodes:
+                        own = "; its own file uses it too" if _used_in_own_file(info, local) else "; no production code uses it"
+                    add(f, line, end, col, "test-only-export", f"`{name}` is imported only by tests{own}")
                 continue
-            clause = _export_specifier(info, name) if local not in info.decl_nodes else None
+            clause = _export_specifier(info, name) if local in info.import_locals else None
             if clause is not None and not passers:
                 # `import { x } from "./a"; export { x }`: the file does not declare `x`, so there is no `export` to drop.
                 row = clause.start_point.row + 1

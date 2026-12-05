@@ -24,6 +24,7 @@ from app.services.file_classes import classify
         ("app/prisma/schema.prisma", "data"),
         ("app/src/routes/admin/archive/snapshots/[id].tsx", "code"),
         ("app/tests/snapshots/home.png", "fixture"),
+        ("src/snapshots/app.cpp", "code"),
         ("LICENSE", "docs"),
         ("packages/ui/COPYING", "docs"),
         ("LICENSE-MIT", "docs"),

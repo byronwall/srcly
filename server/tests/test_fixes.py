@@ -81,3 +81,8 @@ def test_fix_names_the_findings_it_cannot_fix(tmp_path: Path) -> None:
     assert "1 findings of these rules have no safe automatic fix; edit them by hand:\n  src/state.ts:1 export-used-in-file-only `setA`" in dry
 
     assert "Run `srcly findings --refresh` again" in fixes.run(root, apply=True)
+
+    # With no automatic fix left, the manual one is still named.
+    again = fixes.run(root)
+    assert "Would apply 0 fixes in 0 files." in again
+    assert "src/state.ts:1 export-used-in-file-only `setA`" in again
