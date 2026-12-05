@@ -160,7 +160,7 @@ def render_references(payload: dict, limit: int) -> str:
     """The references of ``payload``'s one declaration as an ``impact`` section: production first, tests counted."""
     rows = [r for d in payload["declarations"] for r in d["references"]]
     prod = [r for r in rows if not r["test"]]
-    lines = ["", f"## References ({len(prod)} outside tests, {len(rows) - len(prod)} in tests; {_bound_by(payload)}, paths from {payload['root']})"]
+    lines = ["", f"## References ({len(prod)} outside tests, {len(rows) - len(prod)} in tests; each row says how it was bound, paths from {payload['root']})"]
     by_source: Dict[str, List[dict]] = defaultdict(list)
     for r in prod:
         by_source[r["source"]].append(r)
