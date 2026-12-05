@@ -32,7 +32,7 @@ def plan_tools(root: Path, *, portable: bool = False, stop: Optional[Path] = Non
       project has both the binary and the config (skipped when ``portable``,
       for compare snapshots that have no ``node_modules``);
     - ``ruff`` for Python, with the project's config or srcly's defaults;
-    - srcly's TS rules on every TS file (one that the project's eslint also reported is listed once);
+    - srcly's TS rules on every TS file;
     - srcly's reachability check over the whole TS import graph, and its
       Solid rules on every file that imports ``solid-js``, and its
       await-in-loop rule on every non-test JS/TS file, and its duplicate-type
@@ -72,24 +72,6 @@ def _dedupe(findings: list[Finding]) -> list[Finding]:
     return out
 
 
-def _drop_reported_by_eslint(findings: list[Finding]) -> list[Finding]:
-    """
-    Drop a srcly TS finding that the project's eslint reported itself: the matching rule
-    (``builtin_ts.ESLINT_RULES``) in the same file, on a line the srcly finding covers. What eslint
-    printed is the test, not its config, so a rule that is on but did not fire here (an option, an
-    override, an inline disable, a file eslint ignores) hides nothing.
-    """
-    reported = {(f.path, f.rule, f.line) for f in findings if f.tool.split(":", 1)[0] == "eslint"}
-    if not reported:
-        return findings
-
-    def twice(f: Finding) -> bool:
-        theirs = builtin_ts.ESLINT_RULES.get(f.rule) if f.tool == "srcly-ts" else None
-        return theirs is not None and any((f.path, theirs, line) in reported for line in range(f.line, f.end_line + 1))
-
-    return [f for f in findings if not twice(f)]
-
-
 def run_tools(root: Path, tools: Sequence[Tool]) -> FindingsResult:
     """Run every tool at once, each on its own thread with its own timeout."""
     runs: list[ToolRun] = []
@@ -106,7 +88,7 @@ def run_tools(root: Path, tools: Sequence[Tool]) -> FindingsResult:
             runs.append(tool_run)
             findings.extend(tool_findings)
         pool.shutdown(wait=False)
-    findings = _drop_reported_by_eslint(_dedupe(findings))
+    findings = _dedupe(findings)
     counts: dict[str, list[int]] = {}
     for f in findings:
         c = counts.setdefault(f.tool, [0, 0])

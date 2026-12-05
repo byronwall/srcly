@@ -12,10 +12,9 @@ Four tree-sitter rules that need no type information and no config:
 All are warnings: they flag type-safety escapes, not broken code.
 
 A project ``tsc`` reports none of these, so it never switches them off. A
-project ``eslint`` may report the same thing: the runner drops a srcly finding
-only when eslint's own output has the matching rule on the same lines
-(``ESLINT_RULES``, ``runner._drop_reported_by_eslint``), so a finding is never
-listed twice and never hidden by a rule that did not fire.
+project ``eslint`` with the matching rule on reports the same place under its
+own rule name too: srcly keeps its finding, so a rule that did not fire there
+(an option, an override, an inline disable) hides nothing.
 """
 
 from __future__ import annotations
@@ -34,15 +33,6 @@ NON_NULL_RUN = 2
 _CHAIN = frozenset({"member_expression", "call_expression", "subscript_expression", "non_null_expression"})
 _DIRECTIVE = re.compile(r"@ts-(ignore|expect-error|nocheck)\b")
 _REASON = re.compile(r"[A-Za-z]{3,}")
-# The eslint rule that reports at least what each srcly rule reports.
-ESLINT_RULES = {
-    "explicit-any": "@typescript-eslint/no-explicit-any",
-    "non-null-chain": "@typescript-eslint/no-non-null-assertion",
-    "ts-nocheck": "@typescript-eslint/ban-ts-comment",
-    "ts-ignore-without-reason": "@typescript-eslint/ban-ts-comment",
-}
-
-
 def _parser(path: str):
     from tree_sitter import Parser
 

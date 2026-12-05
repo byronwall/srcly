@@ -240,8 +240,8 @@ def test_project_tsc_and_eslint_run_and_srcly_rules_cover_the_rest(tools_repo: P
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="shell-script stand-ins for node tools")
-def test_srcly_ts_finding_is_dropped_only_where_eslint_reported_it(tools_repo: Path) -> None:
-    """eslint's own output decides: the `any` it reported is listed once; the one it did not report stays srcly's."""
+def test_srcly_ts_findings_stay_beside_eslint(tools_repo: Path) -> None:
+    """A project eslint never hides a srcly TS finding: both report, each under its own rule name."""
     _write(tools_repo / "web" / "src" / "main.ts", "const x: any = 1;\nconst y: any = 2;\nexport const n = x!.b!.c + y;\n")
     _executable(
         tools_repo / "web" / "node_modules" / ".bin" / "eslint",
@@ -260,7 +260,7 @@ exit 1
         ("gen.ts", 1, "explicit-any", "srcly-ts"),
         ("loose.ts", 1, "explicit-any", "srcly-ts"),
         ("main.ts", 1, "@typescript-eslint/no-explicit-any", "eslint"),
-        # eslint has the rule on but did not report line 2 (an option or an inline disable): srcly still does.
+        ("main.ts", 1, "explicit-any", "srcly-ts"),
         ("main.ts", 2, "explicit-any", "srcly-ts"),
         ("main.ts", 3, "non-null-chain", "srcly-ts"),
     ]
