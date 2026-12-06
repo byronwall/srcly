@@ -156,3 +156,66 @@ export async function earlyReturn(input: Input) {
   }
   for (const tag of input.tags) await prisma.docTag.create({ data: { docId: doc.id, tag } });
 }
+
+// Round 2: the root client inside a nested callback of a transaction is not in it.
+export async function nestedRootClient(inputs: Input[]) {
+  await prisma.$transaction(async (tx) => {
+    await Promise.all(
+      inputs.map(async (input) => {
+        const doc = await prisma.doc.create({ data: { title: input.title } }); // flagged
+        for (const tag of input.tags) await prisma.docTag.create({ data: { docId: doc.id, tag } });
+      }),
+    );
+  });
+}
+
+// A short Drizzle client name: the parent on the root client, the children on `t`.
+export async function shortClient(input: Input) {
+  await db.transaction(async (t) => {
+    const [list] = await db.insert(lists).values({ name: input.name }).returning(); // flagged
+    for (const item of input.items) await t.insert(items).values({ listId: list.id, ...item });
+  });
+}
+
+// Skip: both on the short client.
+export async function shortClientBoth(input: Input) {
+  await db.transaction(async (t) => {
+    const [list] = await t.insert(lists).values({ name: input.name }).returning();
+    for (const item of input.items) await t.insert(items).values({ listId: list.id, ...item });
+  });
+}
+
+// An async forEach inside a transaction is not awaited.
+export async function forEachInTransaction(input: Input) {
+  await prisma.$transaction(async (tx) => {
+    const doc = await tx.doc.create({ data: { title: input.title } }); // flagged
+    input.tags.forEach(async (tag) => {
+      await tx.docTag.create({ data: { docId: doc.id, tag } });
+    });
+  });
+}
+
+// Skip: a loop variable or destructured parameter named like the parent.
+export async function loopShadow(input: Input, existingDocs: Doc[], pairs: { doc: Doc }[]) {
+  const doc = await prisma.doc.create({ data: { title: input.title } });
+  for (const doc of existingDocs) await prisma.docTag.create({ data: { docId: doc.id, tag: "old" } });
+  await Promise.all(pairs.map(({ doc }) => prisma.docTag.create({ data: { docId: doc.id, tag: "pair" } })));
+  return doc;
+}
+
+// Either arm's create reaches the loop.
+export async function eitherArm(input: Input) {
+  let doc;
+  if (input.draft) {
+    doc = await prisma.doc.create({ data: { title: input.title, draft: true } }); // flagged
+  } else {
+    doc = await prisma.doc.create({ data: { title: input.title } }); // flagged
+  }
+  for (const tag of input.tags) await prisma.docTag.create({ data: { docId: doc.id, tag } });
+}
+
+// Find or create.
+export async function findOrCreate(input: Input, found: Doc | null) {
+  const doc = found ?? (await prisma.doc.create({ data: { title: input.title } })); // flagged
+  for (const tag of input.tags) await prisma.docTag.create({ data: { docId: doc.id, tag } });
+}

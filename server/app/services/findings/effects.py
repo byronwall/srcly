@@ -46,6 +46,10 @@ _WRITE = re.compile(
     rf"|(?:^|\.){_ROOTS}\.(insert|update|delete)$"
     r"|\$executeRaw(?:Unsafe)?$"
 )
+_WRITE_ANY = re.compile(
+    r"\w+\.(\w+)\.(create|createMany|createManyAndReturn|update|updateMany|upsert|delete|deleteMany)"
+    r"|\w+\.(insert|update|delete)"
+)
 _EXTERNAL = re.compile(r"^(?:fetch|axios(?:\.\w+)?)$|(?:^|\.)(?:stripe|resend|sendgrid|s3|openai|octokit)\.", re.I)
 _BEST_EFFORT = re.compile(r"best[- ]effort|fire[- ]and[- ]forget|ignor\w* (?:the )?(?:failures?|errors?|results?)", re.I)
 
@@ -88,7 +92,11 @@ def write_of(call) -> Optional[tuple[str, str]]:
         return None
     m = _WRITE.search(text)
     if not m:
-        return None
+        # `t.doc.create`, `t.insert(x)`: a short name that a transaction callback gives its client.
+        m = _WRITE_ANY.fullmatch(text)
+        head = _head(call)
+        if not m or head is None or not _tx_client(head):
+            return None
     if m.group(1):
         return m.group(1), m.group(2)
     if m.group(3):
@@ -217,7 +225,15 @@ def resolve(ident) -> Optional[object]:
     while cur is not None:
         if cur.type in _FUNCTIONS:
             params = cur.child_by_field_name("parameters") or cur.child_by_field_name("parameter")
-            if params is not None and any(n.type == "identifier" and n.text == name for n in [params, *_walk(params)]):
+            if params is not None and any(
+                n.type in ("identifier", "shorthand_property_identifier_pattern") and n.text == name for n in [params, *_walk(params)]
+            ):
+                return None
+        if cur.type == "for_in_statement":
+            left = cur.child_by_field_name("left")
+            if left is not None and any(
+                n.type in ("identifier", "shorthand_property_identifier_pattern") and n.text == name for n in [left, *_walk(left)]
+            ):
                 return None
         if cur.type in _SCOPES or cur.type in ("for_statement", "for_in_statement"):
             found = None
@@ -549,28 +565,58 @@ def _head(call):
     return head if head is not None and head.type == "identifier" else None
 
 
+_NATIVE_TX = re.compile(r"(?:\$transaction|\.transaction)$")
+
+
+def _tx_callback(tx_call):
+    """The function passed to a transaction call, if any: ``$transaction(async (tx) => ...)``."""
+    args = tx_call.child_by_field_name("arguments")
+    return next((a for a in (args.named_children if args is not None else []) if a.type in _FUNCTIONS), None)
+
+
+def _tx_client(ident) -> bool:
+    """``ident`` is the client parameter of a transaction callback: ``t`` in ``db.transaction(async (t) => ...)``."""
+    cur = ident.parent
+    while cur is not None:
+        if cur.type in _FUNCTIONS and ident.text in _params(cur):
+            parent, _ = _up(cur)
+            outer = parent.parent if parent is not None and parent.type == "arguments" else None
+            return outer is not None and _TX_CALL.search(callee(outer)) is not None
+        cur = cur.parent
+    return False
+
+
 def _transaction(call) -> Optional[int]:
     """The transaction a write runs in, as a node id, or None.
 
-    Inside ``$transaction(async (tx) => ...)`` a write counts only when it uses
-    that callback's client; a helper with no client parameter
-    (``withTransaction(async () => ...)``) and the array form
-    (``$transaction([...])``, ``$transaction(xs.map(...))``) wrap every write
-    in them. A ``tx``/``trx`` parameter of an enclosing function is the
-    caller's transaction.
+    Inside a native interactive transaction (``$transaction(async (tx) => ...)``,
+    ``db.transaction(async (t) => ...)``) a write counts only when it uses that
+    callback's client, at any depth. A helper (``withTransaction(async () =>
+    ...)``, ``.batch``) and the array form (``$transaction([...])``,
+    ``$transaction(xs.map(...))``) wrap every write in them. A ``tx``/``trx``
+    parameter of an enclosing function is the caller's transaction. A write in
+    a ``forEach`` callback is not awaited, so it can outlive the transaction.
     """
     head = _head(call)
-    cur, fn = call.parent, None
+    cur = call.parent
     while cur is not None:
-        if cur.type in _FUNCTIONS and fn is None:
-            fn = cur
-        if cur.type == "call_expression" and _TX_CALL.search(callee(cur)):
-            params = _params(fn) if fn is not None and _up(fn)[0] is not None and _up(fn)[0].type == "arguments" and _up(fn)[0].parent.id == cur.id else None
-            if params is None or not any(params):
+        if cur.type in _FUNCTIONS:
+            parent, _ = _up(cur)
+            outer = parent.parent if parent is not None and parent.type == "arguments" else None
+            target = outer.child_by_field_name("function") if outer is not None else None
+            prop = target.child_by_field_name("property") if target is not None and target.type == "member_expression" else None
+            if prop is not None and prop.text == b"forEach":
+                return None
+            if head is not None and _TX_NAME.match(head.text.decode()) and head.text in _params(cur):
                 return cur.id
+        if cur.type == "call_expression" and _TX_CALL.search(callee(cur)):
+            cb = _tx_callback(cur)
+            if cb is None or not (cb.start_byte <= call.start_byte < cb.end_byte):
+                return cur.id  # the array form
+            params = [p for p in _params(cb) if p]
+            if not params:
+                return None if _NATIVE_TX.search(callee(cur)) else cur.id
             return cur.id if head is not None and head.text in params else None
-        if cur.type in _FUNCTIONS and head is not None and _TX_NAME.match(head.text.decode()) and head.text in _params(cur):
-            return cur.id
         cur = cur.parent
     return None
 
@@ -654,8 +700,16 @@ def _left_before(parent, child) -> bool:
 def _receiver(call):
     """The declarator or assignment that stores the call's result: ``const doc = await ...``."""
     cur = call
-    while cur.parent is not None and cur.parent.type in ("await_expression", "parenthesized_expression", "non_null_expression", "member_expression", "call_expression"):
-        cur = cur.parent
+    while cur.parent is not None:
+        up = cur.parent
+        if up.type in ("await_expression", "parenthesized_expression", "non_null_expression", "member_expression", "call_expression"):
+            cur = up
+        elif up.type == "binary_expression" and up.child_by_field_name("operator").text in (b"??", b"||") and up.child_by_field_name("right").id == cur.id:
+            cur = up  # `found ?? await prisma.doc.create(...)`
+        elif up.type == "ternary_expression" and up.child_by_field_name("condition").id != cur.id:
+            cur = up
+        else:
+            break
     parent = cur.parent
     if parent is None or parent.type not in ("variable_declarator", "assignment_expression"):
         return None, set()
@@ -670,12 +724,12 @@ def _receiver(call):
     return (resolve(first) if first is not None else None), names
 
 
-def _reassigned(names: set[bytes], scope, start: int, end: int) -> bool:
-    """One of ``names`` is assigned again between ``start`` and ``end``."""
+def _reassigned(names: set[bytes], scope, parent, child) -> bool:
+    """One of ``names`` is assigned again on the path from ``parent`` to ``child``."""
     for n in _walk(scope):
-        if n.type == "assignment_expression" and start <= n.start_byte < end:
+        if n.type == "assignment_expression" and parent.end_byte <= n.start_byte < child.start_byte:
             left = n.child_by_field_name("left")
-            if left is not None and left.type == "identifier" and left.text in names:
+            if left is not None and left.type == "identifier" and left.text in names and not _exclusive(parent, n):
                 return True
     return False
 
@@ -716,7 +770,7 @@ def _parent_then_children(root, path: str, tool_id: str) -> Iterator[Finding]:
                     and len(kid_reps) > len(reps) and kid_reps[: len(reps)] == reps
                     and (tx is None or tx != kid_tx)
                     and _uses(_chain(c)[-1], decl, names)
-                    and not _reassigned(names, owner, parent.end_byte, c.start_byte)
+                    and not _reassigned(names, owner, parent, c)
                     and not _exclusive(parent, c) and not _left_before(parent, c)
                 ),
                 None,
