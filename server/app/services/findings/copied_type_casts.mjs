@@ -1,4 +1,6 @@
-// srcly's `copied-type-cast` checker: one tsconfig's casts onto a same-name copy of the operand's type.
+// srcly's type-checked rules for one tsconfig, on one Program:
+// `copied-type-cast` (a cast onto a same-name copy of the operand's type) and
+// `dead-nullish-fallback` (a `??` or `?.` on a value whose type has no null or undefined).
 // Run by copied_type_casts.py: node copied_type_casts.mjs <tsconfig> <scope dir>
 // It loads the project's own `typescript` (resolved from the tsconfig), so the
 // checker sees the project the way its tsc does. Prints one JSON object.
@@ -136,17 +138,120 @@ function declared(sym) {
   };
 }
 
+// -- dead-nullish-fallback ---------------------------------------------------
+
+// A type that may hold null or undefined at run time, or that the checker cannot pin down.
+const MAYBE =
+  ts.TypeFlags.Any | ts.TypeFlags.Unknown | ts.TypeFlags.Null | ts.TypeFlags.Undefined | ts.TypeFlags.Void |
+  ts.TypeFlags.TypeParameter | ts.TypeFlags.IndexedAccess | ts.TypeFlags.Conditional | ts.TypeFlags.Never |
+  ts.TypeFlags.Substitution;
+const maybeNull = (t) => !!(t.flags & MAYBE) || (t.isUnion() && t.types.some(maybeNull)) || (t.isIntersection() && t.types.some(maybeNull));
+
+const unwrap = (e) => {
+  while (ts.isParenthesizedExpression(e) || ts.isAwaitExpression(e)) e = e.expression;
+  return e;
+};
+const isCast = (e) => ts.isAsExpression(e) || ts.isTypeAssertionExpression(e) || ts.isNonNullExpression(e) || ts.isSatisfiesExpression?.(e);
+
+const symbolOf = (e) => {
+  let sym = checker.getSymbolAtLocation(ts.isPropertyAccessExpression(e) ? e.name : e);
+  if (sym && sym.flags & ts.SymbolFlags.Alias) sym = checker.getAliasedSymbol(sym);
+  return sym;
+};
+// A lib.d.ts member (`window.matchMedia`, `navigator.clipboard`) may be missing at run time: a feature check.
+const fromLib = (sym) =>
+  !!sym?.declarations?.length && sym.declarations.every((d) => program.isSourceFileDefaultLibrary(d.getSourceFile()));
+const isDirective = (s) => ts.isExpressionStatement(s) && ts.isStringLiteral(s.expression) && s.expression.text === "use server";
+// A parameter of a "use server" function arrives from the client with no check that it matches its type.
+function serverInput(decl) {
+  if (!ts.isParameter(decl)) return false;
+  const fn = decl.parent;
+  const body = fn.body && ts.isBlock(fn.body) ? fn.body.statements : [];
+  return body.some(isDirective) || decl.getSourceFile().statements.some(isDirective);
+}
+
+// The value comes from an index or record lookup (the checker drops `undefined` there unless
+// `noUncheckedIndexedAccess` is on), through a cast (the type says what the author claimed),
+// from a lib.d.ts member, or from a "use server" parameter.
+function unproven(expr) {
+  const top = unwrap(expr);
+  // `a[i] ?? b ?? c`, `ok ? a[i] : b`: the value is one of the parts.
+  if (ts.isBinaryExpression(top) && [ts.SyntaxKind.QuestionQuestionToken, ts.SyntaxKind.BarBarToken].includes(top.operatorToken.kind))
+    return unproven(top.left) || unproven(top.right);
+  if (ts.isConditionalExpression(top)) return unproven(top.whenTrue) || unproven(top.whenFalse);
+  // Only the value itself: `doc.tags.map(f)` is not a lib value because `map` is.
+  if ((ts.isPropertyAccessExpression(top) || ts.isIdentifier(top)) && fromLib(symbolOf(top))) return true;
+  for (let e = top; e; ) {
+    if (isCast(e) && !ts.isSatisfiesExpression?.(e)) return true;
+    if (ts.isElementAccessExpression(e)) return true;
+    if (ts.isPropertyAccessExpression(e)) {
+      const owner = checker.getTypeAtLocation(e.expression);
+      if (!owner.getProperty(e.name.text) && (owner.getStringIndexType() || owner.getNumberIndexType())) return true;
+      e = unwrap(e.expression);
+    } else if (ts.isCallExpression(e) || ts.isNonNullExpression(e) || ts.isSatisfiesExpression?.(e)) {
+      e = unwrap(e.expression);
+    } else if (ts.isIdentifier(e)) {
+      const decl = symbolOf(e)?.valueDeclaration;
+      // `let ref!: HTMLDivElement` asserts the value is set: a cast by another name.
+      if (decl && (ts.isVariableDeclaration(decl) || ts.isPropertyDeclaration(decl)) && decl.exclamationToken) return true;
+      if (decl && serverInput(decl)) return true;
+      // `const [first] = rows` is an index lookup by another name.
+      if (decl && ts.isBindingElement(decl) && ts.isArrayBindingPattern(decl.parent)) return true;
+      // `const doc = (await res.json()) as Doc` came through a cast.
+      if (decl && ts.isVariableDeclaration(decl) && !decl.type && decl.initializer && unproven(decl.initializer)) return true;
+      return false;
+    } else return false;
+  }
+  return false;
+}
+
+const short = (text, n) => {
+  const flat = text.replace(/\s+/g, " ");
+  return flat.length > n ? `${flat.slice(0, n - 1)}…` : flat;
+};
+
+function checkNullish(sf, node) {
+  let operand, kind;
+  if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.QuestionQuestionToken) {
+    operand = node.left;
+    kind = "??";
+  } else if ((ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node) || ts.isCallExpression(node)) && node.questionDotToken) {
+    operand = node.expression;
+    kind = "?.";
+  } else return;
+  const type = checker.getTypeAtLocation(operand);
+  if (maybeNull(type) || unproven(operand)) return;
+  const start = sf.getLineAndCharacterOfPosition(node.getStart(sf));
+  const end = sf.getLineAndCharacterOfPosition(node.getEnd());
+  fallbacks.push({
+    file: path.resolve(sf.fileName),
+    line: start.line + 1,
+    endLine: end.line + 1,
+    column: start.character + 1,
+    kind,
+    operand: short(operand.getText(sf), 60),
+    type: short(checker.typeToString(type), 60),
+    fallback: kind === "??" ? short(node.right.getText(sf), 40) : "",
+  });
+}
+
 const files = [];
 const casts = [];
+const fallbacks = [];
+// Without strictNullChecks every type reads as non-null, so the nullish rule has nothing to go on.
+const strictNulls = options.strictNullChecks ?? !!options.strict;
+const TS_SOURCE = /\.(ts|tsx|mts|cts)$/;
 for (const sf of program.getSourceFiles()) {
   if (!isProjectFile(sf)) continue;
   files.push(path.resolve(sf.fileName));
+  const nullish = strictNulls && TS_SOURCE.test(sf.fileName);
   const visit = (node) => {
     if (ts.isAsExpression(node) || ts.isTypeAssertionExpression(node)) {
       const typeNode = node.type;
       const isConst = ts.isTypeReferenceNode(typeNode) && typeNode.typeName.getText(sf) === "const";
       if (!isConst) check(sf, node);
     }
+    if (nullish) checkNullish(sf, node);
     ts.forEachChild(node, visit);
   };
   visit(sf);
@@ -191,4 +296,4 @@ function check(sf, node) {
   });
 }
 
-console.log(JSON.stringify({ files, casts }));
+console.log(JSON.stringify({ files, casts, fallbacks }));

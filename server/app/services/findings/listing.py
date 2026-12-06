@@ -22,7 +22,7 @@ from app.services.findings.tools import Tool
 Skipped = Sequence[tuple[str, str, str]]
 """Configured checks that were not planned: (tool, label, reason)."""
 
-SKIPPED_RULES = {"srcly-casts": (copied_type_casts.RULE,)}
+SKIPPED_RULES = {"srcly-casts": copied_type_casts.RULES}
 """The rules a skipped srcly checker would have reported."""
 
 
