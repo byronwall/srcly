@@ -1,13 +1,19 @@
 """srcly's own TypeScript rules, on every TS file.
 
-Four tree-sitter rules that need no type information and no config:
+Five tree-sitter rules that need no type information and no config:
 
 - ``explicit-any``: an explicit ``any`` type;
 - ``ts-ignore-without-reason``: ``@ts-ignore`` / ``@ts-expect-error`` with no
   explanation after it;
 - ``ts-nocheck``: ``@ts-nocheck``, which turns checking off for the file;
 - ``non-null-chain``: two or more non-null assertions (``a!.b!``) in one
-  member/call chain.
+  member/call chain;
+- ``comment-restates-code``: a one-line ``//`` comment whose words (2 to 7,
+  filler words such as "the" left out) all appear in the code tokens of the
+  next line (identifiers split at camelCase, and keywords such as ``return``), as in ``// get the user`` over ``const user = getUser(id)``. Its
+  message starts with ``[low]``: it is noise, not a defect. Left alone when
+  the comment gives a reason (``because``, ``if``, ``must``, ...), carries a
+  marker (``TODO``, ``eslint``, a link), is a section divider (``// ---- x ----``), or heads a list of keys or exports.
 
 All are warnings: they flag type-safety escapes, not broken code.
 
@@ -32,6 +38,16 @@ NON_NULL_RUN = 2
 
 _CHAIN = frozenset({"member_expression", "call_expression", "subscript_expression", "non_null_expression"})
 _DIRECTIVE = re.compile(r"@ts-(ignore|expect-error|nocheck)\b")
+RESTATES = "comment-restates-code"
+# Filler words that no identifier spells.
+_STOP = frozenset({"the", "an", "of", "to", "this", "that", "it", "its", "is", "are", "be", "and", "then"})
+_REASON_WORDS = re.compile(r"\b(because|since|so that|otherwise|unless|must|never|avoid|why|when|if|until|instead|only)\b", re.I)
+# Tool and task markers, links, and section dividers (`// ---- inline edit ----`).
+_MARKERS = re.compile(r"eslint|oxlint|biome|prettier|@ts-|TODO|FIXME|NOTE|XXX|HACK|https?:|srcly:|---|===|\*\*\*|###")
+_TEXT_NODES = frozenset({"string", "template_string", "regex", "string_fragment", "comment", "regex_pattern"})
+_KEY_LISTS = frozenset({
+    "object", "object_pattern", "object_type", "interface_body", "enum_body", "export_clause", "named_imports", "class_body",
+})
 _REASON = re.compile(r"[A-Za-z]{3,}")
 def _parser(path: str):
     from tree_sitter import Parser
@@ -61,6 +77,46 @@ def _is_chain_top(node) -> bool:
     return not (parent is not None and parent.type in _CHAIN and _chain_head(parent) == node)
 
 
+def _stem(word: str) -> str:
+    """``formatted`` → ``format``, ``users`` → ``user``, ``loading`` → ``load``."""
+    if len(word) > 4:
+        word = re.sub(r"(ing|ed|es|s)$", "", word)
+        word = re.sub(r"([b-df-hj-np-tv-z])\1$", r"\1", word)
+    return word
+
+
+def _words(text: str) -> set[str]:
+    """Lowercase stems of the words in ``text`` (camelCase split), two letters or more."""
+    spaced = re.sub(r"([a-z0-9])([A-Z])", r"\1 \2", text).lower()
+    return {_stem(w) for w in re.findall(r"[a-z]{2,}", spaced)}
+
+
+def _restates(node, lines: list[bytes], idents: dict[int, list[str]]) -> bool:
+    """A lone one-line ``//`` comment whose words all name things on the next line."""
+    text = node.text.decode("utf-8", "replace")
+    row = node.start_point.row
+    if not text.startswith("//") or node.end_point.row != row or lines[row][: node.start_point.column].strip():
+        return False
+    body = text[2:].strip()
+    if _MARKERS.search(body) or _REASON_WORDS.search(body):
+        return False
+    before = lines[row - 1].strip() if row > 0 else b""
+    after = lines[row + 1].strip() if row + 1 < len(lines) else b""
+    if before.startswith(b"//") or not after or after.startswith((b"//", b"/*", b"*")):
+        return False
+    words = {w for w in _words(body) if w not in _STOP}
+    if not 2 <= len(words) <= 7:
+        return False
+    if node.parent is not None and node.parent.type in _KEY_LISTS:
+        return False
+    # A header over a run of exports: `// Users` then `export const getUser`, `export const listUsers`.
+    nxt = node.next_named_sibling
+    if nxt is not None and nxt.type == "export_statement" and nxt.next_named_sibling is not None and nxt.next_named_sibling.type == "export_statement":
+        return False
+    code = set().union(*(_words(name) for name in idents.get(row + 1, [])))
+    return words <= code
+
+
 def check_source(path: str, source: bytes, tool_id: str) -> list[Finding]:
     tree = _parser(path).parse(source)
     findings: list[Finding] = []
@@ -69,13 +125,19 @@ def check_source(path: str, source: bytes, tool_id: str) -> list[Finding]:
         line = node.start_point.row + 1
         findings.append(Finding(path, line, node.end_point.row + 1, node.start_point.column + 1, rule, message, "warning", tool_id))
 
+    lines = source.split(b"\n")
+    idents: dict[int, list[str]] = {}
+    comments = []
     stack = [tree.root_node]
     while stack:
         node = stack.pop()
         kind = node.type
+        if not node.children and node.type not in _TEXT_NODES and node.parent.type not in _TEXT_NODES and node.text.isalpha():
+            idents.setdefault(node.start_point.row, []).append(node.text.decode("utf-8", "ignore"))
         if kind == "predefined_type" and node.text == b"any":
             add(node, "explicit-any", "Explicit `any` type: the checker stops looking here")
         elif kind == "comment":
+            comments.append(node)
             text = node.text.decode("utf-8", "ignore")
             match = _DIRECTIVE.search(text)
             if match:
@@ -89,12 +151,16 @@ def check_source(path: str, source: bytes, tool_id: str) -> list[Finding]:
             if count >= NON_NULL_RUN:
                 add(node, "non-null-chain", f"{count} non-null assertions (`!`) in one chain")
         stack.extend(reversed(node.children))
+    for node in comments:
+        if _restates(node, lines, idents):
+            body = node.text.decode("utf-8", "replace")[2:].strip()
+            add(node, RESTATES, f"[low] `// {body}` only repeats the names on the next line; delete it, or say why the code is this way")
     findings.sort(key=lambda f: (f.line, f.column))
     return findings
 
 
 class BuiltinTsTool(Tool):
-    rules = ("explicit-any", "ts-nocheck", "ts-ignore-without-reason", "non-null-chain")
+    rules = ("explicit-any", "ts-nocheck", "ts-ignore-without-reason", "non-null-chain", RESTATES)
 
     def __init__(self, root: Path, files: Optional[list[str]] = None) -> None:
         super().__init__(

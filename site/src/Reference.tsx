@@ -41,7 +41,7 @@ const checkers: [string, string][] = [
   ['tsc', 'The project\'s own tsc --noEmit for each tsconfig, when node_modules/.bin has it'],
   ['eslint', 'The project\'s eslint and its config, when it has both'],
   ['ruff', 'Bundled with Srcly. Uses the project\'s ruff config, or bug-finding rules (E9, E722, F, B, PLE) labelled "srcly defaults"'],
-  ['srcly TS rules', 'TS files no project tool covers: explicit any, @ts-ignore without a reason, @ts-nocheck, chains of non-null assertions'],
+  ['srcly TS rules', 'TS files no project tool covers: explicit any, @ts-ignore without a reason, @ts-nocheck, chains of non-null assertions, a comment that only repeats the next line (low rank)'],
   ['srcly reachability', 'Unreachable files and unused exports, walking imports from detected entries'],
   ['srcly Solid rules, await-in-loop', 'Solid cleanups returned from onMount or createEffect, and await inside a loop'],
   ['srcly duplicate types', 'A local object type that copies a type another file exports (fields matched by name and type)'],
