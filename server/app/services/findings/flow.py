@@ -446,10 +446,13 @@ class Flow:
             self._memo[key] = out
         return self._memo[key]
 
-    def effect_routes(self, call) -> list[Route]:
-        """Routes of an effect call: from its query, as a promise; a sync Drizzle query
-        (``.run()``, ``.all()``, ``.get()`` outside an async function) throws in place."""
+    def effect_routes(self, call, sync_ok: bool = False) -> list[Route]:
+        """Routes of an effect call: from its query, as a promise. With ``sync_ok`` (a Drizzle
+        write), a builder chain that ends in ``.run()``, ``.all()`` or ``.get()`` outside an async
+        function is a sync query that throws in place. ``axios.get(u)`` is no builder chain."""
         top = query(call)
+        if not sync_ok or top.id == call.id:
+            return self.routes(top)
         fn = top.child_by_field_name("function")
         prop = fn.child_by_field_name("property") if fn is not None and fn.type == "member_expression" else None
         owner = function_of(top)

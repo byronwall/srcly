@@ -255,3 +255,8 @@ export async function silentFallback(id: string) {
     await prisma.job.create({ data: { id } }).catch(() => {}); // flagged
   }
 }
+
+// A service call whose method is named `get` is no sync Drizzle query.
+export function pingSync(url: string) {
+  axios.get(url).catch(() => {}); // flagged
+}

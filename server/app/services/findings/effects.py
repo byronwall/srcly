@@ -251,7 +251,7 @@ def _settled(root, flow: Flow, effects, path: str, lines: list[bytes], tool_id: 
             continue
         loose = [
             label for item, label in effects
-            if any(r.end == "settled" and r.node.id == call.id and _lost(r) for r in flow.effect_routes(item))
+            if any(r.end == "settled" and r.node.id == call.id and _lost(r) for r in flow.effect_routes(item, write_of(item, flow) is not None))
         ]
         if not loose:
             continue
@@ -302,7 +302,7 @@ def _owner(call):
 def _aborts(flow: Flow, child, scope) -> bool:
     """A failed ``child`` rejects or throws out of ``scope`` (the transaction's function) before
     anything takes the failure, so the transaction waits for it and rolls back."""
-    for r in flow.effect_routes(child):
+    for r in flow.effect_routes(child, True):
         for step in r.steps:
             if step[0] == "fn" and step[1].id == scope.id:
                 return True
@@ -589,7 +589,7 @@ def _silent(root, flow: Flow, effects, path: str, lines: list[bytes], tool_id: s
             # The rejections that land in this catch, with nothing before it taking them.
             hidden = [
                 label for call, label in effects
-                if any(r.end == "try" and r.node.id == statement.id and first_stop(r) is None for r in flow.effect_routes(call))
+                if any(r.end == "try" and r.node.id == statement.id and first_stop(r) is None for r in flow.effect_routes(call, write_of(call, flow) is not None))
             ]
         elif node.type == "call_expression":
             target = node.child_by_field_name("function")
@@ -604,7 +604,7 @@ def _silent(root, flow: Flow, effects, path: str, lines: list[bytes], tool_id: s
             statement, at = _enclosing_statement(node), node
             hidden = [
                 label for call, label in effects
-                if any((stop := first_stop(r)) is not None and stop[1].id == node.id for r in flow.effect_routes(call))
+                if any((stop := first_stop(r)) is not None and stop[1].id == node.id for r in flow.effect_routes(call, write_of(call, flow) is not None))
             ]
         if not hidden or statement is None or _in_cleanup(at):
             continue
