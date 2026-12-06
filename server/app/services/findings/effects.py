@@ -144,8 +144,10 @@ def _does_something(catch_call) -> bool:
     """``.catch(h)`` where ``h`` is not empty: not ``() => {}``, ``() => null`` or ``() => undefined``."""
     args = catch_call.child_by_field_name("arguments")
     handler = args.named_children[0] if args is not None and args.named_children else None
-    if handler is None or handler.type not in ("arrow_function", "function_expression", "function"):
-        return handler is not None
+    if handler is None or handler.type in ("undefined", "null") or handler.text in (b"undefined", b"null"):
+        return False
+    if handler.type not in ("arrow_function", "function_expression", "function"):
+        return True
     body = handler.child_by_field_name("body")
     if body is None:
         return False
@@ -303,9 +305,15 @@ _FEEDS = frozenset({"await_expression", "return_statement", "variable_declarator
 
 
 def _feeds_item(top) -> bool:
-    """Inside an item function, the promise can reach the item: awaited, returned, stored or passed on.
-    A detached ``void fetch(u)`` or bare ``fetch(u);`` cannot change the item's status."""
+    """Inside an item function, the promise can reach the item: awaited, returned, stored or passed on,
+    also as the value side of ``&&``, ``||`` or ``??``. A detached ``void fetch(u)`` or bare
+    ``fetch(u);`` cannot change the item's status."""
     parent, child = _value_up(top)
+    while parent is not None and parent.type == "binary_expression" and parent.child_by_field_name("right").id == child.id:
+        op = parent.child_by_field_name("operator")
+        if op is None or op.text not in (b"&&", b"||", b"??"):
+            break
+        parent, child = _value_up(parent)
     if parent is None:
         return False
     if parent.type in _FEEDS:
@@ -320,7 +328,12 @@ def _in_memory(call) -> bool:
         head = head.child_by_field_name("object") or (head.named_children[0] if head.named_children else None)
     decl = resolve(head) if head is not None and head.type == "identifier" else None
     value = decl.child_by_field_name("value") if decl is not None else None
-    return value is not None and value.type in ("new_expression", "object", "array")
+    if value is None:
+        return False
+    if value.type == "new_expression":
+        ctor = value.child_by_field_name("constructor")
+        return ctor is not None and ctor.text in (b"Map", b"Set", b"WeakMap", b"WeakSet")
+    return value.type == "array"
 
 
 def _items(node, root) -> Iterator:
@@ -330,10 +343,10 @@ def _items(node, root) -> Iterator:
     callback or in place and the call's promise can reach the item; a call
     awaited outside any function runs before the batch.
     """
-    for call in _walk(node):
+    for call in [node, *_walk(node)]:
         if call.type != "call_expression" or not effect(call) or _in_memory(call):
             continue
-        cur, in_fn = call.parent, False
+        cur, in_fn = (call.parent if call.id != root.id else None), False
         ok = True
         while cur is not None and cur.id != root.id:
             if cur.type in _FUNCTIONS:
@@ -379,6 +392,14 @@ def _unread(call) -> Optional[object]:
             continue
         if parent.type == "expression_statement":
             return parent
+        if parent.type == "binary_expression" and parent.child_by_field_name("right").id == child.id:
+            op = parent.child_by_field_name("operator")
+            if op is not None and op.text in (b"&&", b"||", b"??"):
+                cur = parent
+                continue
+        if parent.type == "ternary_expression" and parent.child_by_field_name("condition").id != child.id:
+            cur = parent
+            continue
         outer, name = _method_call(cur)
         if outer is not None and (name in (b"finally", b"catch") or (name == b"then" and _ignores_value(outer))):
             cur = outer
@@ -394,10 +415,15 @@ def _ignores_value(then_call) -> bool:
     params = first.child_by_field_name("parameters") or first.child_by_field_name("parameter")
     if params is None:
         return True
-    # `results => report(results)`: a bare arrow parameter is the identifier itself.
-    if params.type == "identifier" or b"arguments" in (first.child_by_field_name("body").text or b""):
+    body = first.child_by_field_name("body")
+    if body is not None and any(n.type == "identifier" and n.text == b"arguments" for n in _walk(body)):
         return False
-    return not params.named_children
+    # `results => report(results)`: a bare arrow parameter is the identifier itself.
+    names = [params] if params.type == "identifier" else [n for n in _walk(params) if n.type == "identifier"]
+    if params.type != "identifier" and any(p.type != "required_parameter" or (p.child_by_field_name("pattern") or p).type != "identifier" for p in params.named_children):
+        return False  # destructuring or a rest parameter reads the value
+    used = {n.text for n in _walk(body) if n.type in ("identifier", "shorthand_property_identifier")} if body is not None else set()
+    return not any(n.text in used for n in names)
 
 
 def _enclosing_statement(node):
@@ -411,7 +437,8 @@ def _comment_near(stmt, source_lines: list[bytes]) -> bool:
     """A best-effort comment inside the statement, after it on its last line, or on the lines just above it."""
     if any(n.type == "comment" and _BEST_EFFORT.search(n.text.decode("utf-8", "replace")) for n in _walk(stmt)):
         return True
-    if _BEST_EFFORT.search(source_lines[stmt.end_point.row][stmt.end_point.column:].decode("utf-8", "replace")):
+    after = stmt.next_sibling
+    if after is not None and after.type == "comment" and after.start_point.row == stmt.end_point.row and _BEST_EFFORT.search(after.text.decode("utf-8", "replace")):
         return True
     row = stmt.start_point.row - 1
     while row >= 0:
@@ -434,8 +461,10 @@ def _settled(root, path: str, lines: list[bytes], tool_id: str) -> Iterator[Find
         args = call.child_by_field_name("arguments")
         sources = [args]
         # `const jobs = urls.map(...); await Promise.allSettled(jobs)`: read that declaration's initializer too.
-        for arg in args.named_children:
-            decl = resolve(arg) if arg.type == "identifier" else None
+        names = [arg for arg in args.named_children if arg.type == "identifier"]
+        names += [el for arg in args.named_children if arg.type == "array" for el in arg.named_children if el.type == "identifier"]
+        for arg in names:
+            decl = resolve(arg)
             value = decl.child_by_field_name("value") if decl is not None and decl.parent.text.startswith(b"const") else None
             if value is not None:
                 sources.append(value)

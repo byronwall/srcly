@@ -203,3 +203,40 @@ export async function trailingAndMap(url: string, key: string) {
   const db = new Map<string, number>();
   await Promise.allSettled([db.delete(key)]);
 }
+
+// Round 3: a constructed client is still a database or a service.
+export async function constructedClients(row: Row) {
+  const prisma = new PrismaClient();
+  await Promise.allSettled([prisma.user.update(row)]); // flagged
+}
+
+// A short-circuit callback still returns the write.
+export async function shortCircuit(rows: Row[]) {
+  await Promise.allSettled(rows.map((row) => row.dirty && db.user.update(row))); // flagged
+}
+
+// A string on the same line is no best-effort comment.
+export async function stringAfter(url: string) {
+  await Promise.allSettled([fetch(url)]); logger.info("best effort mailer started"); // flagged
+}
+
+// An unused .then parameter does not read the results.
+export async function unusedParam(url: string) {
+  await Promise.allSettled([fetch(url)]).then((_results) => done()); // flagged
+}
+
+// An item stored in a const first.
+export async function constItem(url: string) {
+  const job = fetch(url);
+  await Promise.allSettled([job]); // flagged
+}
+
+// An expression guard still throws the result away.
+export async function guarded(url: string, enabled: boolean) {
+  enabled && (await Promise.allSettled([fetch(url)])); // flagged
+}
+
+// `.catch(undefined)` lets the rejection through.
+export async function absentHandler(url: string) {
+  await Promise.allSettled([fetch(url).catch(undefined)]); // flagged
+}
