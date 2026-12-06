@@ -196,7 +196,12 @@ class CopiedTypeCastTool(Tool):
         out = run_process([self.node, str(SCRIPT), str(self.config), str(root)], self.config.parent, self.timeout)
         if out.returncode != 0:
             raise ToolFailed(first_line(out.stderr or out.stdout) or f"exit code {out.returncode}")
-        return parse_output(out.stdout, root, self.id, self.project)
+        found = parse_output(out.stdout, root, self.id, self.project)
+        try:
+            self.unchecked = dict(json.loads(out.stdout).get("unchecked") or {})
+        except (json.JSONDecodeError, AttributeError):
+            self.unchecked = {}
+        return found
 
 
 def _configs(root: Path, stop: Optional[Path]) -> list[tuple[Path, str]]:

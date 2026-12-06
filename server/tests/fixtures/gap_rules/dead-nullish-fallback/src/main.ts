@@ -61,6 +61,33 @@ export async function saveRange(input: { start: string }) {
   return input?.start; // a server function's input is not checked against its type
 }
 
+export function moreLookups(key: string, items: Doc[]) {
+  const a = (items.length > 1 ? items[1] : items[0])?.title ?? null; // a lookup behind ?:
+  const { title } = byId[key];
+  const b = title ?? "none"; // destructured from a record lookup
+  const coarse = window.matchMedia?.("(pointer: coarse)");
+  const c = coarse?.matches; // the result of a feature check
+  const d = JSON.stringify(items[0]) ?? "null"; // JSON.stringify(undefined) is undefined
+  return { a, b, c, d };
+}
+
+export class Widget {
+  element!: { remove(): void };
+  dispose() {
+    this.element?.remove(); // a `!` field can be unset
+  }
+}
+
+export function annotated(text: string) {
+  const payload: Doc = JSON.parse(text);
+  return payload.title ?? "untitled"; // any under an annotation
+}
+
+export async function filtered({ filter }: { filter: string }) {
+  "use server";
+  return filter ?? "default"; // a destructured server input
+}
+
 export function generic<T>(value: T, fallback: T) {
   return value ?? fallback; // a type parameter can be null
 }

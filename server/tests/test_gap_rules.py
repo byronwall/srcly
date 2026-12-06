@@ -11,7 +11,8 @@ from pathlib import Path
 import pytest
 
 from app.services.dataflow.availability import ENGINE_DIR
-from app.services.findings import copied_type_casts, effects
+from app.services.findings import copied_type_casts, effects, listing
+from app.services.findings.runner import run_tools
 from app.services.findings.tools import run
 
 # Outside tests/fixtures, which the ranking-parity snapshot scans whole.
@@ -71,4 +72,12 @@ def test_dead_nullish_fallback_matches_its_fixture(tmp_path: Path) -> None:
 
 @needs_ts
 def test_dead_nullish_fallback_needs_strict_null_checks(tmp_path: Path) -> None:
-    assert _nullish_lines(_nullish_project(tmp_path, strict=False)) == {}
+    root = _nullish_project(tmp_path, strict=False)
+    assert _nullish_lines(root) == {}
+    # Not checked is N/A, never a clean 0; the cast rule beside it still counts.
+    tools = copied_type_casts.plan(root, root)
+    got = listing.build(root, run_tools(root, tools), tools, [copied_type_casts.NULLISH, copied_type_casts.RULE])
+    counts = {r["rule"]: r for r in got["rules"]}
+    assert counts[copied_type_casts.NULLISH]["count"] is None
+    assert "strictNullChecks is off" in counts[copied_type_casts.NULLISH]["reason"]
+    assert counts[copied_type_casts.RULE]["count"] == 0
