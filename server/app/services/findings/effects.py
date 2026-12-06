@@ -32,7 +32,7 @@ _FUNCTIONS = frozenset({
     "arrow_function", "function_expression", "function", "function_declaration",
     "generator_function_declaration", "method_definition",
 })
-_ROOTS = r"(?:prisma|db|tx|trx|client|database|defaultDb)"
+_ROOTS = r"(?:prisma|db|tx|trx|database|defaultDb)"
 _WRITE = re.compile(
     rf"(?:^|\.){_ROOTS}\.(\w+)\.(create|createMany|createManyAndReturn|update|updateMany|upsert|delete|deleteMany)$"
     rf"|(?:^|\.){_ROOTS}\.(insert|update|delete)$"
@@ -69,8 +69,14 @@ def callee(call) -> str:
 
 
 def effect(call) -> Optional[str]:
-    """What a call does outside the process: ``write user.create``, ``call fetch``, or None."""
+    """What a call does outside the process: ``write user.create``, ``call fetch``, or None.
+
+    Only a plain member path names a client: ``stripe.x.create(d).catch`` is a
+    promise method on a call result, not a second Stripe call.
+    """
     text = callee(call)
+    if "(" in text or "[" in text:
+        return None
     m = _WRITE.search(text)
     if m:
         if m.group(1):
@@ -85,25 +91,40 @@ def effect(call) -> Optional[str]:
     return None
 
 
-def _handled(call, stop) -> bool:
-    """The call's failure is handled between it and ``stop``: a ``try`` whose ``catch`` has a statement, or a ``.catch(h)``."""
-    cur = call
-    while cur is not None and cur.id != stop.id:
-        parent = cur.parent
-        if parent is None:
-            return False
-        if parent.type == "try_statement" and cur.type == "statement_block":
-            handler = parent.child_by_field_name("handler")
-            body = handler.child_by_field_name("body") if handler is not None else None
-            if body is not None and any(n.type != "comment" for n in body.named_children):
-                return True
-        if parent.type == "member_expression" and cur.type in ("call_expression", "member_expression"):
-            prop = parent.child_by_field_name("property")
-            outer = parent.parent
-            if prop is not None and prop.text == b"catch" and outer is not None and outer.type == "call_expression":
-                return _does_something(outer)
-        cur = parent
-    return False
+_TRANSPARENT = frozenset({"parenthesized_expression", "non_null_expression"})
+_PROMISE_METHODS = (b"then", b"catch", b"finally")
+
+
+def _up(node):
+    """The parent of ``node``, skipping parentheses and ``!``, with the child it came from."""
+    cur = node
+    while cur.parent is not None and cur.parent.type in _TRANSPARENT:
+        cur = cur.parent
+    return cur.parent, cur
+
+
+def _method_call(node, names=_PROMISE_METHODS):
+    """``node.<name>(...)`` for one of ``names``: (the call, the name), else (None, None)."""
+    parent, child = _up(node)
+    if parent is None or parent.type != "member_expression":
+        return None, None
+    obj, prop = parent.child_by_field_name("object"), parent.child_by_field_name("property")
+    outer = parent.parent
+    if obj is None or obj.id != child.id or prop is None or prop.text not in names:
+        return None, None
+    if outer is None or outer.type != "call_expression":
+        return None, None
+    return outer, prop.text
+
+
+def _chain(call) -> list:
+    """The call, then each ``.then``/``.catch``/``.finally`` call on it: ``fetch(u).catch(f)``."""
+    out = [call]
+    while True:
+        outer, _ = _method_call(out[-1])
+        if outer is None:
+            return out
+        out.append(outer)
 
 
 def _does_something(catch_call) -> bool:
@@ -120,14 +141,166 @@ def _does_something(catch_call) -> bool:
     return body.text.strip(b"() ") not in (b"null", b"undefined", b"{}", b"[]", b"false", b"void 0")
 
 
-def _statement(node):
-    """The expression statement ``node`` is the whole value of (through ``await``, ``void`` and parentheses), or None."""
-    cur = node
-    while cur.parent is not None and cur.parent.type in ("await_expression", "parenthesized_expression", "unary_expression"):
-        if cur.parent.type == "unary_expression" and not cur.parent.text.startswith(b"void"):
-            return None
+def _catches(chain) -> bool:
+    for link in chain[1:]:
+        fn = link.child_by_field_name("function")
+        prop = fn.child_by_field_name("property") if fn is not None and fn.type == "member_expression" else None
+        if prop is not None and prop.text == b"catch" and _does_something(link):
+            return True
+    return False
+
+
+def _function_of(node):
+    cur = node.parent
+    while cur is not None and cur.type not in _FUNCTIONS and cur.type != "program":
         cur = cur.parent
-    return cur.parent if cur.parent is not None and cur.parent.type == "expression_statement" else None
+    return cur
+
+
+def _const_alias(node) -> Optional[bytes]:
+    """``const job = <node>``: the name, when ``node`` is the whole initializer."""
+    parent, _ = _up(node)
+    if parent is None or parent.type != "variable_declarator":
+        return None
+    name = parent.child_by_field_name("name")
+    decl = parent.parent
+    if name is None or name.type != "identifier" or decl is None or not decl.text.startswith(b"const"):
+        return None
+    return name.text
+
+
+def _awaited(node) -> Optional[object]:
+    """The ``await`` that takes ``node`` as its whole operand, else None."""
+    parent, _ = _up(node)
+    return parent if parent is not None and parent.type == "await_expression" else None
+
+
+def _handled(call) -> bool:
+    """The call's rejection is handled by the item itself.
+
+    A ``.catch(h)`` that does something, on the call or on a ``const`` alias of
+    it; or an ``await`` of it inside a ``try`` whose ``catch`` does something,
+    in the same function. ``return db.x()`` without ``await`` leaves the
+    ``try`` before the promise rejects, so that ``try`` does not count.
+    """
+    chain = _chain(call)
+    if _catches(chain):
+        return True
+    top = chain[-1]
+    alias = _const_alias(top)
+    if alias is not None:
+        scope = _function_of(top)
+        for n in _walk(scope) if scope is not None else ():
+            if n.type == "identifier" and n.text == alias and _catches([n, *_chain(n)[1:]]):
+                return True
+    held = _awaited(top)
+    if held is None and alias is not None:
+        scope = _function_of(top)
+        held = next(
+            (a for n in _walk(scope, _FUNCTIONS) if n.type == "identifier" and n.text == alias for a in [_awaited(n)] if a is not None),
+            None,
+        ) if scope is not None else None
+    cur = held
+    while cur is not None and cur.type not in _FUNCTIONS and cur.type != "program":
+        parent = cur.parent
+        if parent is not None and parent.type == "try_statement" and cur.type == "statement_block":
+            handler = parent.child_by_field_name("handler")
+            body = handler.child_by_field_name("body") if handler is not None else None
+            if body is not None and any(n.type != "comment" for n in body.named_children):
+                return True
+        cur = parent
+    return False
+
+
+def _invoked(fn) -> bool:
+    """A function the batch runs: a callback passed to a call (``ids.map(fn)``), not an array element."""
+    parent, _ = _up(fn)
+    return parent is not None and parent.type == "arguments"
+
+
+def _items(node, root) -> Iterator:
+    """Effect calls under ``node`` that make an item promise for the batch.
+
+    A call inside a nested function counts only when that function is run as
+    a callback; a call awaited outside any function runs before the batch.
+    """
+    for call in _walk(node):
+        if call.type != "call_expression" or not effect(call):
+            continue
+        cur, in_fn = call.parent, False
+        ok = True
+        while cur is not None and cur.id != root.id:
+            if cur.type in _FUNCTIONS:
+                if not _invoked(cur):
+                    ok = False
+                    break
+                in_fn = True
+            cur = cur.parent
+        if ok and not in_fn and _awaited(_chain(call)[-1]) is not None:
+            ok = False
+        if ok:
+            yield call
+
+
+def _consts(scope, name: bytes) -> list:
+    """Initializers of ``const <name> = ...`` in ``scope``, outside nested functions."""
+    out = []
+    for n in _walk(scope, _FUNCTIONS):
+        if n.type == "variable_declarator":
+            ident, value = n.child_by_field_name("name"), n.child_by_field_name("value")
+            if ident is not None and ident.text == name and value is not None and n.parent.text.startswith(b"const"):
+                out.append(value)
+    return out
+
+
+def _unread(call) -> Optional[object]:
+    """The statement that throws the batch result away, or None when something may read it.
+
+    Passes through ``await``, ``void``, parentheses, ``!``, a ``.finally(f)``,
+    a ``.then(f)`` whose ``f`` takes no parameter, and the left side of a comma.
+    """
+    cur = call
+    while True:
+        parent, child = _up(cur)
+        if parent is None:
+            return None
+        if parent.type == "await_expression":
+            cur = parent
+            continue
+        if parent.type == "unary_expression":
+            if not parent.text.startswith(b"void"):
+                return None
+            cur = parent
+            continue
+        if parent.type == "sequence_expression":
+            right = parent.child_by_field_name("right") or parent.named_children[-1]
+            if right.id != child.id:
+                return _enclosing_statement(parent)
+            cur = parent
+            continue
+        if parent.type == "expression_statement":
+            return parent
+        outer, name = _method_call(cur)
+        if outer is not None and (name == b"finally" or (name == b"then" and _ignores_value(outer))):
+            cur = outer
+            continue
+        return None
+
+
+def _ignores_value(then_call) -> bool:
+    args = then_call.child_by_field_name("arguments")
+    first = args.named_children[0] if args is not None and args.named_children else None
+    if first is None or first.type not in ("arrow_function", "function_expression", "function"):
+        return False
+    params = first.child_by_field_name("parameters") or first.child_by_field_name("parameter")
+    return params is None or not params.named_children
+
+
+def _enclosing_statement(node):
+    cur = node
+    while cur is not None and not cur.type.endswith("statement"):
+        cur = cur.parent
+    return cur
 
 
 def _comment_near(stmt, source_lines: list[bytes]) -> bool:
@@ -149,14 +322,17 @@ def _settled(root, path: str, lines: list[bytes], tool_id: str) -> Iterator[Find
     for call in _walk(root):
         if call.type != "call_expression" or callee(call) != "Promise.allSettled":
             continue
-        stmt = _statement(call)
+        stmt = _unread(call)
         if stmt is None or _comment_near(stmt, lines):
             continue
         args = call.child_by_field_name("arguments")
-        loose = [
-            what for n in _walk(args) if n.type == "call_expression"
-            for what in [effect(n)] if what and not _handled(n, args)
-        ]
+        sources = [args]
+        # `const jobs = urls.map(...); await Promise.allSettled(jobs)`: read the const's initializer too.
+        scope = _function_of(call)
+        for arg in args.named_children:
+            if arg.type == "identifier" and scope is not None:
+                sources += [v for v in _consts(scope, arg.text) if v.start_byte < call.start_byte]
+        loose = [effect(n) for src in sources for n in _items(src, src) if not _handled(n)]
         if not loose:
             continue
         shown = ", ".join(f"`{w.split(' ', 1)[1]}`" for w in dict.fromkeys(loose))
