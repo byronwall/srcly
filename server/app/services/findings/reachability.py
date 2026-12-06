@@ -34,6 +34,9 @@ Entries, with no configuration:
 - ``package.json`` ``main``/``module``/``bin``/``exports`` and the files its
   ``scripts`` run.
 
+An entry's exports are its public surface and are not judged. Neither are the
+names it re-exports, by name or through ``export *``, at any depth.
+
 ``srcly.toml`` at the Git root can add entry globs, relative to that file::
 
     [reachability]
@@ -139,6 +142,30 @@ class Graph:
             if hit is not None:
                 return hit
         return None
+
+    def export_names(self, file: Path, seen: Optional[set[Path]] = None) -> set[str]:
+        """Every name ``file`` exports: its own, its named re-exports, and what its ``export *`` passes on."""
+        seen = seen if seen is not None else set()
+        info = self.infos.get(file)
+        if file in seen or info is None:
+            return set()
+        seen.add(file)
+        names = set(info.local_exports) | set(info.reexports)
+        for spec in info.star_reexports:
+            target = self.resolve(spec, file)
+            if target is not None:
+                names |= self.export_names(target, seen) - {"default"}
+        return names
+
+    def exposed(self, entries: Iterable[Path]) -> set[tuple[Path, str]]:
+        """The declarations (file, local name) that an entry exports, directly or through re-exports."""
+        out: set[tuple[Path, str]] = set()
+        for e in entries:
+            for name in self.export_names(e):
+                hit = self.definer(e, name)
+                if hit is not None:
+                    out.add(hit)
+        return out
 
     def _star_targets(self, file: Path, seen: set[Path]) -> None:
         """``file`` and every file its re-exports reach: a whole-module import uses all of them."""
@@ -543,6 +570,8 @@ def analyze(root: Path, files: Optional[list[Path]] = None, tool_id: str = "srcl
     from_prod = graph.reach(prod)
     from_any = from_prod | graph.reach(tests)
     entries = prod | tests
+    # An entry's exports are its public surface, so are the names it re-exports (named or through `export *`).
+    exposed = graph.exposed(entries)
     findings: list[Finding] = []
 
     def add(path: Path, line: int, end: int, col: int, rule: str, message: str, fix: Optional[dict] = None) -> None:
@@ -558,7 +587,7 @@ def analyze(root: Path, files: Optional[list[Path]] = None, tool_id: str = "srcl
         if f in entries or f in graph.whole:
             continue
         for name, local in sorted(info.local_exports.items()):
-            if local == "default" and name == "default":
+            if local == "default" and name == "default" or (f, local) in exposed:
                 continue
             users = graph.users.get((f, local), set()) - {f}
             passers = graph.passers.get((f, local), set()) - {f}

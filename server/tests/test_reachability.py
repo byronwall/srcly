@@ -34,6 +34,11 @@ def test_reachability_follows_imports_and_config_strings(tmp_path: Path) -> None
     _write(app / "src" / "ws" / "jobs.ts", "export default {};\n")
     _write(app / "src" / "test" / "server-only.ts", "export {};\n")
     _write(app / "tools" / "seed.ts", "export {};\n")
+    # A package entry's public surface: names it re-exports, by name or through `export *` (here two deep), stay exported.
+    _write(app / "src" / "index.ts", 'export * from "./lib/pub";\nexport { named } from "./lib/named";\n')
+    _write(app / "src" / "lib" / "pub.ts", 'export * from "./api";\n')
+    _write(app / "src" / "lib" / "api.ts", "export function outer() { return inner(); }\nexport function inner() { return 1; }\n")
+    _write(app / "src" / "lib" / "named.ts", "export const named = 1;\n")
 
     got = {(Path(f.path).relative_to(app).as_posix(), f.rule, f.line) for f in analyze(tmp_path)}
 

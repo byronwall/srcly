@@ -69,7 +69,9 @@ def test_fix_names_the_findings_it_cannot_fix(tmp_path: Path) -> None:
     root = tmp_path.resolve()
     files = {
         "package.json": '{"name": "x"}',
-        "src/index.ts": 'import { a } from "./state";\na();\n',
+        "src/index.ts": 'import { a } from "./state";\na();\nexport * from "./api";\n',
+        # Re-exported by the entry: `inner` is public, so no fix drops its `export`.
+        "src/api.ts": "export function outer() { return inner(); }\nexport function inner() { return 1; }\n",
         "src/state.ts": "export const [a, setA] = [() => setA, () => 1];\nexport function local() { return 1; }\nlocal();\n",
     }
     for rel, text in files.items():
@@ -78,6 +80,7 @@ def test_fix_names_the_findings_it_cannot_fix(tmp_path: Path) -> None:
 
     dry = fixes.run(root)
     assert "Would apply 1 fixes in 1 files." in dry
+    assert "api.ts" not in dry
     assert "1 findings of these rules have no safe automatic fix; edit them by hand:\n  src/state.ts:1 export-used-in-file-only `setA`" in dry
 
     assert "Run `srcly findings --refresh` again" in fixes.run(root, apply=True)
