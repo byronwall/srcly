@@ -654,8 +654,9 @@ def _dispatch(args) -> None:
         from app.services.symbols import path as symbol_path
 
         question, folder = args.question, args.path
-        if question and not folder and Path(question).is_dir():
-            question, folder = None, question  # `srcly path notes_create ./app`
+        # `srcly path notes_create ./app`: a path, not a one-word question that happens to name a folder.
+        if question and not folder and (question in (".", "..") or "/" in question) and Path(question).is_dir():
+            question, folder = None, question
         print(symbol_path.run(_resolve_target_path(folder), args.name, question, args.rows))
         return
     if args.command == "check":

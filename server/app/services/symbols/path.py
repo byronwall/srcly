@@ -62,85 +62,151 @@ class Source:
         return "\n".join(f"{i:5d}  {text[i - 1]}" for i in range(max(a, 1), min(b, len(text)) + 1))
 
 
-def _call_span(text: List[str], line: int, col: int) -> Optional[Tuple[int, int]]:
-    """Lines of the call whose arguments hold the literal at ``line``:``col`` (1-based line). Walks
-    back to the unclosed ``(`` and forward to its match, skipping strings and comments."""
-    flat = "\n".join(text)
-    starts = [0]
-    for t in text:
-        starts.append(starts[-1] + len(t) + 1)
-    at = starts[line - 1] + col
+FUNCS = {"arrow_function", "function_expression", "function", "lambda"}
+CALLS = {"call_expression", "call"}
+STRINGS = {"string", "template_string"}
 
-    def scan(lo: int, hi: int):
-        """Yields (index, char) for the code characters of flat[lo:hi]."""
-        i, quote = lo, None
-        while i < hi:
-            c = flat[i]
-            if quote:
-                if c == "\\":
-                    i += 2
-                    continue
-                if c == quote:
-                    quote = None
-            elif c in "\"'`":
-                quote = c
-            elif flat.startswith("//", i):
-                i = flat.find("\n", i)
-                i = hi if i < 0 else i
-                continue
-            elif flat.startswith("/*", i):
-                i = flat.find("*/", i + 2)
-                i = hi if i < 0 else i + 2
-                continue
-            else:
-                yield i, c
-            i += 1
 
-    # The enclosing "(": the last one before the literal that is still open there.
-    depth: List[int] = []
-    for i, c in scan(starts[max(line - 40, 0)], at):
-        if c in "([{":
-            depth.append(i if c == "(" else -1)
-        elif c in ")]}" and depth:
-            depth.pop()
-    opens = [i for i in depth if i >= 0]
-    if not opens:
-        return None
-    open_at = opens[-1]
-    level = 0
-    for i, c in scan(open_at, len(flat)):
-        if c in "([{":
-            level += 1
-        elif c in ")]}":
-            level -= 1
-            if level == 0:
-                end = flat.count("\n", 0, i) + 1
-                return flat.count("\n", 0, open_at) + 1, end
-    return None
+def _parse(file: str, text: str):
+    from tree_sitter import Parser
+
+    if file.endswith(".py"):
+        from app.services.python.python_analysis import PYTHON_LANGUAGE as lang
+    else:
+        from app.services.typescript.typescript_analysis import TSX_LANGUAGE, TYPESCRIPT_LANGUAGE
+
+        lang = TSX_LANGUAGE if file.endswith((".tsx", ".jsx", ".js", ".mjs", ".cjs")) else TYPESCRIPT_LANGUAGE
+    return Parser(lang).parse(text.encode("utf-8")).root_node
+
+
+def _walk(node):
+    stack = [node]
+    while stack:
+        n = stack.pop()
+        yield n
+        stack.extend(reversed(n.children))
+
+
+def _lines(node) -> Tuple[int, int]:
+    return node.start_point[0] + 1, node.end_point[0] + 1
+
+
+def _handler(call):
+    """A registration's handler: its last function-typed argument."""
+    args = call.child_by_field_name("arguments")
+    fns = [a for a in args.named_children if a.type in FUNCS] if args is not None else []
+    return fns[-1] if fns else None
+
+
+def _local_def(root, name: str, at):
+    """The function named ``name`` declared in a scope that holds ``at`` (innermost first):
+    ``const name = (...) => ...`` or ``function name(...)``."""
+    best = None
+    for n in _walk(root):
+        if n.type == "variable_declarator":
+            k, fn = n.child_by_field_name("name"), n.child_by_field_name("value")
+        elif n.type in ("function_declaration", "function_definition"):
+            k, fn = n.child_by_field_name("name"), n
+        else:
+            continue
+        if k is None or fn is None or fn.type not in FUNCS | {"function_declaration", "function_definition"}:
+            continue
+        if k.text.decode() != name:
+            continue
+        scope = n.parent
+        while scope is not None and scope.type in ("lexical_declaration", "variable_declaration", "export_statement"):
+            scope = scope.parent
+        if scope is not None and scope.start_byte <= at.start_byte < scope.end_byte:
+            if best is None or scope.start_byte >= best[0]:
+                best = (scope.start_byte, fn)
+    return best[1] if best else None
+
+
+def _first_param(fn) -> Optional[str]:
+    p = fn.child_by_field_name("parameter")  # x => ...
+    if p is None:
+        ps = fn.child_by_field_name("parameters")
+        p = ps.named_children[0] if ps is not None and ps.named_children else None
+        if p is not None and p.type != "identifier":
+            p = p.child_by_field_name("pattern") or (p.named_children[0] if p.named_children else None)
+    return p.text.decode() if p is not None and p.type == "identifier" else None
+
+
+def _forwarded(root, call):
+    """``helper("tool")`` where ``helper(name)`` runs ``tools.write(name, ..., handler)``: that inner call."""
+    fn = call.child_by_field_name("function")
+    if fn is None or fn.type != "identifier":
+        return None, None
+    helper = _local_def(root, fn.text.decode(), call)
+    param = _first_param(helper) if helper is not None else None
+    if not param:
+        return None, None
+    for n in _walk(helper):
+        args = n.child_by_field_name("arguments") if n.type in CALLS else None
+        if args is not None and args.named_children and args.named_children[0].text.decode() == param and _handler(n):
+            return n, fn.text.decode()
+    return None, None
+
+
+def _spans(root, body) -> List[Tuple[int, int, Optional[str]]]:
+    """``body``'s lines plus those of the local helpers it calls, and theirs in turn, each with the helper's
+    name: an inline handler that calls ``log(...)``, a ``const log = ...`` beside it, still reaches what
+    ``log`` calls."""
+    spans, seen, todo = [(*_lines(body), None)], {body.start_byte}, [body]
+    while todo:
+        for n in _walk(todo.pop()):
+            fn = n.child_by_field_name("function") if n.type in CALLS else None
+            if fn is None or fn.type != "identifier":
+                continue
+            d = _local_def(root, fn.text.decode(), n)
+            if d is not None and d.start_byte not in seen:
+                seen.add(d.start_byte)
+                spans.append((*_lines(d), fn.text.decode()))
+                todo.append(d)
+    return spans
 
 
 def registrations(idx: SymbolIndex, graph: CallGraph, src: Source, name: str) -> List[dict]:
-    """Each non-test call that names ``name`` as a quoted literal and makes calls inside itself."""
-    lit = re.compile(r"[\"'`]" + re.escape(name) + r"[\"'`]")
+    """Each non-test call with the quoted ``name`` as a direct argument, from a syntax tree. The first hop
+    is what its handler (the last function argument) calls, else what the whole call makes. Calls that
+    pass the name as their first argument come first: ``tools.write("notes_create", ...)`` before
+    ``hint("notes_create")``."""
+    quoted = {q + name + q for q in "\"'`"}
     S = idx.symbols
     found = []
     for file in sorted({s.file for s in S.values() if not idx.is_test(s)}):
-        text = src.lines(file)
-        for n, line in enumerate(text, 1):
-            m = lit.search(line)
-            if not m:
+        text = "\n".join(src.lines(file))
+        if not any(q in text for q in quoted):
+            continue
+        root = _parse(file, text)
+        for n in _walk(root):
+            if n.type not in STRINGS or n.text.decode() not in quoted:
                 continue
-            span = _call_span(text, n, m.start())
-            if not span:
+            args = n.parent
+            if args is None or args.type not in ("arguments", "argument_list"):
                 continue
-            a, b = span
-            holders = [s for s in S.values() if s.file == file and s.line <= n <= s.end_line and s.kind != "module"]
-            units = {graph.unit_of(s.id) for s in holders} - {None}
-            calls = sorted(
-                {(lines[0], callee) for u in units for callee in graph.calls.get(u, ()) for lines in [[l for l in graph.sites[(u, callee)] if a <= l <= b]] if lines}
-            )
-            if calls:
-                found.append({"file": file, "line": n, "end": b, "calls": [(c, l) for l, c in calls]})
+            call = args.parent
+            first = args.named_children[0].start_byte == n.start_byte
+            handler, via = _handler(call), None
+            if handler is None and first:
+                inner, via = _forwarded(root, call)
+                if inner is not None:
+                    call, handler = inner, _handler(inner)
+            spans = _spans(root, handler or call)
+            a, b = _lines(call)
+            units = {graph.unit_of(s.id) for s in S.values() if s.file == file and s.line <= a <= s.end_line and s.kind != "module"} - {None}
+            hits: Dict[str, Tuple[int, Optional[str]]] = {}  # callee -> (first call line in a span, its helper)
+            for u in units:
+                for callee in graph.calls.get(u, ()):
+                    for l in graph.sites[(u, callee)]:
+                        helper = next((h for lo, hi, h in spans if lo <= l <= hi), "")
+                        if helper != "" and (callee not in hits or l < hits[callee][0]):
+                            hits[callee] = (l, helper)
+            calls = sorted((l, c, h) for c, (l, h) in hits.items())
+            if handler is None and not calls:
+                continue
+            found.append({"file": file, "line": a, "end": b, "first": first, "via": via, "calls": [(c, l, h) for l, c, h in calls]})
+    found.sort(key=lambda r: (not r["first"], r["file"], r["line"]))
     return found
 
 
@@ -156,26 +222,30 @@ def build(idx: SymbolIndex, name: str, question: Optional[str] = None, rows: Opt
         u = graph.unit_of(s.id)
         if u and not idx.is_test(S[u]) and u not in funcs:
             funcs.append(u)
-    if funcs:
-        entry = funcs[0]
-        first = [(c, graph.sites[(entry, c)][0], S[entry].file) for c in graph.calls.get(entry, ())]
-        label = f"{S[entry].qualified} ({S[entry].file}:{S[entry].line})"
-        others = [f"{S[u].qualified} ({S[u].file}:{S[u].line})" for u in funcs[1:]]
-    else:
-        regs = registrations(idx, graph, src, name)
-        if not regs:
-            near = ", ".join(h.id for h in idx.search(name, limit=8, include_tests=False))
-            return f"No function named {name!r} and no call registers it as a quoted name." + (f" Close names: {near}." if near else "")
+    regs = registrations(idx, graph, src, name)
+    reg_names = [f"{r['file']}:{r['line']}" for r in regs]
+    fn_names = [f"{S[u].qualified} ({S[u].file}:{S[u].line})" for u in funcs]
+    # A tool name copied from the question: its registration is the entry, even when a function shares the name.
+    if regs and (regs[0]["first"] or not funcs):
         reg = regs[0]
         entry = ENTRY
-        first = [(c, line, reg["file"]) for c, line in reg["calls"]]
-        label = f"the `{name}` registration ({reg['file']}:{reg['line']}-{reg['end']})"
-        others = [f"{r['file']}:{r['line']}" for r in regs[1:]]
+        first = [(c, line, reg["file"], h) for c, line, h in reg["calls"]]
+        through = f", through {reg['via']}" if reg["via"] else ""
+        label = f"the `{name}` registration ({reg['file']}:{reg['line']}-{reg['end']}{through})"
+        others = reg_names[1:] + fn_names
+    elif funcs:
+        entry = funcs[0]
+        first = [(c, graph.sites[(entry, c)][0], S[entry].file, None) for c in graph.calls.get(entry, ())]
+        label = fn_names[0]
+        others = fn_names[1:] + reg_names
+    else:
+        near = ", ".join(h.id for h in idx.search(name, limit=8, include_tests=False))
+        return f"No function named {name!r} and no call registers it as a quoted name." + (f" Close names: {near}." if near else "")
 
     hops: Dict[str, int] = {}
     parent: Dict[str, Optional[str]] = {}
     q = deque()
-    for c, _, _ in first:
+    for c, *_ in first:
         if c not in hops:
             hops[c], parent[c] = 1, None
             q.append(c)
@@ -186,7 +256,7 @@ def build(idx: SymbolIndex, name: str, question: Optional[str] = None, rows: Opt
                 hops[v], parent[v] = hops[u] + 1, u
                 q.append(v)
     files = {S[u].file for u in hops}
-    first_line = {c: (line, f) for c, line, f in reversed(first)}
+    first_line = {c: (line, f, h) for c, line, f, h in reversed(first)}
 
     out.append(f"# What {name} reaches")
     out.append(f"Entry: {label}. Reaches {len(hops)} functions in {len(files)} files.")
@@ -228,8 +298,9 @@ def build(idx: SymbolIndex, name: str, question: Optional[str] = None, rows: Opt
         chain.reverse()
         out.append("")
         out.append(f"### {S[t].qualified} ({len(chain)} calls from the entry)")
-        line, file = first_line[chain[0]]
-        out.append(f"{label} calls {S[chain[0]].qualified} at line {line}:")
+        line, file, helper = first_line[chain[0]]
+        inside = f" (in its local {helper})" if helper else ""
+        out.append(f"{label} calls {S[chain[0]].qualified} at line {line}{inside}:")
         out.append(src.show(file, line - 1, line + 1))
         for i, u in enumerate(chain):
             s = S[u]
