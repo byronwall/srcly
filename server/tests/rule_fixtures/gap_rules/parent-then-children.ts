@@ -83,3 +83,76 @@ export function Editor() {
   };
   return { save, tagAll };
 }
+
+// A parent per outer item, children in an inner loop.
+export async function migrate(recipes: RecipeInput[]) {
+  for (const input of recipes) {
+    const recipe = await prisma.recipe.create({ data: { name: input.name } }); // flagged
+    for (const step of input.steps) await prisma.stepGroup.create({ data: { recipeId: recipe.id, ...step } });
+  }
+}
+
+// Skip: both writes once in the same loop pass (no extra loop for the child).
+export async function samePass(recipes: RecipeInput[]) {
+  for (const input of recipes) {
+    const recipe = await prisma.recipe.create({ data: { name: input.name } });
+    await prisma.stepGroup.create({ data: { recipeId: recipe.id } });
+  }
+}
+
+// A transaction around the children only does not hold the parent.
+export async function childOnlyTransaction(input: Input) {
+  const doc = await prisma.doc.create({ data: { title: input.title } }); // flagged
+  await prisma.$transaction(input.tags.map((tag) => prisma.docTag.create({ data: { docId: doc.id, tag } })));
+}
+
+// A transaction callback that writes the parent through the root client.
+export async function mixedClients(input: Input) {
+  await prisma.$transaction(async (tx) => {
+    const doc = await prisma.doc.create({ data: { title: input.title } }); // flagged
+    for (const tag of input.tags) await tx.docTag.create({ data: { docId: doc.id, tag } });
+  });
+}
+
+// Skip: the loop's `doc` is a parameter for existing documents, not the new one.
+export async function shadowed(input: Input, existingDocs: Doc[]) {
+  const doc = await prisma.doc.create({ data: { title: input.title } });
+  await Promise.all(existingDocs.map((doc) => prisma.docTag.create({ data: { docId: doc.id, tag: "old" } })));
+  return doc;
+}
+
+// Two parents in one function, each with its own children.
+export async function twoParents(input: Input) {
+  const doc = await prisma.doc.create({ data: { title: input.title } }); // flagged
+  for (const tag of input.tags) await prisma.docTag.create({ data: { docId: doc.id, tag } });
+  const team = await prisma.team.create({ data: { name: input.name } }); // flagged
+  for (const user of input.users) await prisma.member.create({ data: { teamId: team.id, userId: user } });
+}
+
+// Switch fallthrough runs both cases; a break keeps them apart.
+export async function bySwitch(kind: string, input: Input) {
+  let doc = input.existing;
+  switch (kind) {
+    case "new":
+      doc = await prisma.doc.create({ data: { title: input.title } }); // flagged
+    case "tag":
+      for (const tag of input.tags) await prisma.docTag.create({ data: { docId: doc.id, tag } });
+  }
+  switch (kind) {
+    case "new":
+      doc = await prisma.doc.create({ data: { title: input.title } });
+      break;
+    case "tag":
+      for (const tag of input.tags) await prisma.docTag.create({ data: { docId: doc.id, tag } });
+  }
+}
+
+// Skip: the create branch returns before the tag loop.
+export async function earlyReturn(input: Input) {
+  let doc = input.existing;
+  if (!doc) {
+    doc = await prisma.doc.create({ data: { title: input.title } });
+    return doc;
+  }
+  for (const tag of input.tags) await prisma.docTag.create({ data: { docId: doc.id, tag } });
+}
