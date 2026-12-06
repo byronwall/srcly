@@ -136,3 +136,48 @@ export async function answersInFinally(req: Request, res: Response) {
     res.end();
   }
 }
+
+// Codex round 2 repros.
+export async function returnAwaited(url: string) {
+  try {
+    return await fetch(url);
+  } catch {} // flagged
+}
+
+export async function inTransaction(id: string) {
+  try {
+    await prisma.$transaction(async (tx) => {
+      await tx.doc.delete({ where: { id } });
+    });
+  } catch {} // flagged
+}
+
+export async function settledInside(url: string) {
+  try {
+    const [r] = await Promise.allSettled([fetch(url)]);
+    console.log(r);
+  } catch {}
+}
+
+export async function innerCatch(url: string) {
+  try {
+    await fetch(url).catch(() => {}); // best effort
+  } catch {}
+}
+
+export async function handsOff(req: Request, res: Response, next: () => void) {
+  try {
+    await prisma.job.create({ data: { id: req.body.id } });
+  } catch {} // flagged
+  next();
+}
+
+export function explained(url: string) {
+  void fetch(url).catch((_) => {});
+  // Best effort. The next sync retries this.
+}
+
+export function stringIsNotComment(url: string) {
+  fetch(url).catch((_) => {}); const home = "https://x"; // flagged
+  return home;
+}

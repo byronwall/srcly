@@ -840,8 +840,20 @@ def _propagating_callback(fn) -> bool:
     if parent.type != "arguments" or parent.parent is None:
         return False
     target = parent.parent.child_by_field_name("function")
+    if target is not None and _NATIVE_TX.search(target.text.decode("utf-8", "ignore")):
+        return True  # `prisma.$transaction(async (tx) => ...)` rejects with its callback
     prop = target.child_by_field_name("property") if target is not None and target.type == "member_expression" else None
     return prop is not None and prop.text.decode() in _PROPAGATING
+
+
+def _consumed(chain) -> bool:
+    """A ``.catch`` on the promise takes its rejection, unless the handler throws it on."""
+    for link in chain[1:]:
+        fn = link.child_by_field_name("function")
+        prop = fn.child_by_field_name("property") if fn is not None and fn.type == "member_expression" else None
+        if prop is not None and prop.text == b"catch" and b"throw" not in link.child_by_field_name("arguments").text:
+            return True
+    return False
 
 
 def _reaches_catch(call, block) -> bool:
@@ -854,13 +866,17 @@ def _reaches_catch(call, block) -> bool:
     with its own ``.catch`` never reaches it.
     """
     chain = _chain(call)
-    if _catches(chain):
+    if _consumed(chain):
         return False
     node, awaited = chain[-1], False
     while node is not None and node.id != block.id:
         parent, child = _value_up(node)
         if parent is None:
             return False
+        if parent.type == "arguments" and parent.parent is not None and parent.parent.type == "call_expression":
+            # `Promise.allSettled([...])` turns a rejection into a result.
+            if b"allSettled" in (parent.parent.child_by_field_name("function") or parent).text:
+                return False
         if parent.type == "await_expression":
             awaited = True
         elif parent.type in _FUNCTIONS:
@@ -871,7 +887,8 @@ def _reaches_catch(call, block) -> bool:
             if not _propagating_callback(parent):
                 return False
             awaited = False
-        elif parent.type == "return_statement":
+        elif parent.type == "return_statement" and not awaited:
+            # `return await p` rejects here; `return p` hands the promise to the caller.
             fn = _function_of(parent)
             if fn is None or fn.type == "program" or not _propagating_callback(fn):
                 return False
@@ -897,6 +914,7 @@ def _no_response(statement) -> Optional[bytes]:
     res = next((n for n in names if n in _RES), None)
     if res is None or not any(n in _REQ for n in names):
         return None
+    answers = {res, b"next"} if b"next" in names else {res}
     block = statement.child_by_field_name("body") if statement.type == "try_statement" else statement
     for n in _walk(fn):
         if n.type == "call_expression" and not (block.start_byte <= n.start_byte < block.end_byte):
@@ -904,15 +922,19 @@ def _no_response(statement) -> Optional[bytes]:
             head = target
             while head is not None and head.type in ("member_expression", "call_expression"):
                 head = head.child_by_field_name("object") or head.child_by_field_name("function")
-            if head is not None and head.text == res:
-                return None
+            if head is not None and head.text in answers:
+                return None  # a response or a `next()` handoff may answer the request
     return res
 
 
-def _quiet_after(node, lines: list[bytes]) -> bool:
-    """No comment on the rest of the line after ``node``: ``catch {} // ignore`` explains itself."""
-    rest = lines[node.end_point.row][node.end_point.column:]
-    return b"//" not in rest and b"/*" not in rest
+def _quiet_after(node, comments: dict[int, list], lines: list[bytes]) -> bool:
+    """No comment on the rest of the line after ``node`` (``catch {} // ignore`` explains itself),
+    and no best-effort note on the next line."""
+    row = node.end_point.row
+    if any(c.start_point.column >= node.end_point.column for c in comments.get(row, [])):
+        return False
+    after = comments.get(row + 1, [])
+    return not any(not lines[row + 1][: c.start_point.column].strip() and _BEST_EFFORT.search(c.text.decode("utf-8", "ignore")) for c in after)
 
 
 def _in_cleanup(node) -> bool:
@@ -937,11 +959,15 @@ def _discarded(call) -> bool:
 
 
 def _silent(root, path: str, lines: list[bytes], tool_id: str) -> Iterator[Finding]:
+    comments: dict[int, list] = {}
+    for c in _walk(root):
+        if c.type == "comment":
+            comments.setdefault(c.start_point.row, []).append(c)
     for node in _walk(root):
         hidden, statement = [], None
         if node.type == "catch_clause":
             body = node.child_by_field_name("body")
-            if body is None or body.named_children or not _quiet_after(body, lines):
+            if body is None or body.named_children or not _quiet_after(body, comments, lines):
                 continue
             block = node.parent.child_by_field_name("body") if node.parent is not None else None
             hidden = _guarded(block) if block is not None else []
@@ -949,7 +975,7 @@ def _silent(root, path: str, lines: list[bytes], tool_id: str) -> Iterator[Findi
         elif node.type == "call_expression":
             target = node.child_by_field_name("function")
             prop = target.child_by_field_name("property") if target is not None and target.type == "member_expression" else None
-            if prop is None or prop.text != b"catch" or _does_something(node) or not _quiet_after(node, lines):
+            if prop is None or prop.text != b"catch" or _does_something(node) or not _quiet_after(node, comments, lines):
                 continue
             if not _discarded(node):
                 continue
