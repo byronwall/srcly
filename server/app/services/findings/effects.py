@@ -846,19 +846,6 @@ def _guarded(block) -> list[str]:
     return out
 
 
-def _params(fn) -> list[bytes]:
-    params = fn.child_by_field_name("parameters") or fn.child_by_field_name("parameter")
-    if params is None:
-        return []
-    if params.type == "identifier":
-        return [params.text]
-    out = []
-    for p in params.named_children:
-        pattern = p.child_by_field_name("pattern") or p
-        out.append(pattern.text if pattern.type == "identifier" else b"")
-    return out
-
-
 def _no_response(statement) -> Optional[bytes]:
     """In a ``(req, res)`` handler with no ``res.*`` call after ``statement``: the response name."""
     fn = _function_of(statement)
