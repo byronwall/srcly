@@ -87,3 +87,10 @@ def test_dead_nullish_fallback_needs_strict_null_checks(tmp_path: Path) -> None:
     total = listing.build(root, run_tools(root, tools), tools)
     assert total["count"] is None and "strictNullChecks is off" in total["reason"]
     assert any(copied_type_casts.NULLISH in n["reason"] for n in total["not_checked"])
+
+
+def test_silent_catch_says_hang_only_when_nothing_answers() -> None:
+    path = FIXTURES / "silent-catch-effect.ts"
+    source = path.read_bytes().replace(b"// flagged", b" " * len(b"// flagged"))
+    hangs = [f.line for f in effects.check_source(str(path), source, "srcly-effects") if "request hangs" in f.message]
+    assert hangs == [25]

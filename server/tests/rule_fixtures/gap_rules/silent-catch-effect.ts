@@ -96,3 +96,43 @@ export function defines() {
     register(later);
   } catch {}
 }
+
+// Round 1: only a rejection that reaches the catch counts.
+export async function notReaching(url: string, ids: string[]) {
+  try {
+    void fetch(url);
+  } catch {}
+  try {
+    ids.forEach(async (id) => {
+      await prisma.doc.delete({ where: { id } });
+    });
+  } catch {}
+}
+
+export async function returnedNotAwaited(url: string) {
+  try {
+    return fetch(url);
+  } catch {}
+}
+
+export async function throughMap(ids: string[]) {
+  try {
+    await Promise.all(ids.map(async (id) => prisma.doc.delete({ where: { id } })));
+  } catch {} // flagged
+}
+
+// A handler that answered before the try, or answers in finally, does not hang.
+export async function answeredEarly(req: Request, res: Response) {
+  res.sendStatus(202);
+  try {
+    await prisma.job.create({ data: { id: req.body.id } });
+  } catch {} // flagged
+}
+
+export async function answersInFinally(req: Request, res: Response) {
+  try {
+    await prisma.job.create({ data: { id: req.body.id } });
+  } catch {} finally { // flagged
+    res.end();
+  }
+}

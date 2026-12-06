@@ -826,28 +826,70 @@ _REQ = frozenset({b"req", b"request"})
 _RES = frozenset({b"res", b"reply", b"response"})
 
 
+_PROPAGATING = frozenset({"map", "flatMap", "then"})
+
+
+def _propagating_callback(fn) -> bool:
+    """A callback whose promise its caller passes on: ``xs.map(fn)`` (to ``Promise.all``), ``p.then(fn)``.
+    Not ``forEach``, whose callbacks nobody waits for."""
+    parent, child = _up(fn)
+    if parent is None:
+        return False
+    if parent.type == "call_expression" and parent.child_by_field_name("function").id == child.id:
+        return True  # called in place
+    if parent.type != "arguments" or parent.parent is None:
+        return False
+    target = parent.parent.child_by_field_name("function")
+    prop = target.child_by_field_name("property") if target is not None and target.type == "member_expression" else None
+    return prop is not None and prop.text.decode() in _PROPAGATING
+
+
+def _reaches_catch(call, block) -> bool:
+    """A rejection of ``call`` reaches the ``catch`` of the ``try`` whose block is ``block``.
+
+    The promise must be awaited inside the block. Inside a callback it must be
+    awaited or returned, and the callback's promise passed on (``map``,
+    ``then``, called in place) and awaited in turn. A detached ``void fetch()``,
+    a ``return fetch()`` without ``await``, a ``forEach`` callback, or a promise
+    with its own ``.catch`` never reaches it.
+    """
+    chain = _chain(call)
+    if _catches(chain):
+        return False
+    node, awaited = chain[-1], False
+    while node is not None and node.id != block.id:
+        parent, child = _value_up(node)
+        if parent is None:
+            return False
+        if parent.type == "await_expression":
+            awaited = True
+        elif parent.type in _FUNCTIONS:
+            # The promise leaves this function only if awaited in it or returned from it.
+            body = parent.child_by_field_name("body")
+            if not (awaited or (body is not None and body.id == child.id)):
+                return False
+            if not _propagating_callback(parent):
+                return False
+            awaited = False
+        elif parent.type == "return_statement":
+            fn = _function_of(parent)
+            if fn is None or fn.type == "program" or not _propagating_callback(fn):
+                return False
+            parent, awaited = fn, False
+        elif parent.type in ("expression_statement", "variable_declarator") and not awaited:
+            return False
+        node = parent
+    return awaited
+
+
 def _guarded(block) -> list[str]:
-    """Effects the ``try`` block runs: not in a function it only defines."""
-    out = []
-    for call in _walk(block):
-        if call.type != "call_expression":
-            continue
-        what = effect(call)
-        if not what:
-            continue
-        cur, runs = call.parent, True
-        while cur is not None and cur.id != block.id:
-            if cur.type in _FUNCTIONS and not _invoked(cur):
-                runs = False
-                break
-            cur = cur.parent
-        if runs:
-            out.append(what)
-    return out
+    """Effects whose rejection the ``try`` block's ``catch`` receives."""
+    return [effect(call) for call in _walk(block) if call.type == "call_expression" and effect(call) and _reaches_catch(call, block)]
 
 
 def _no_response(statement) -> Optional[bytes]:
-    """In a ``(req, res)`` handler with no ``res.*`` call after ``statement``: the response name."""
+    """In a ``(req, res)`` handler that calls ``res.*`` only inside ``statement``'s ``try`` block: the
+    response name. A response before the ``try``, in its ``finally`` or after it may answer the request."""
     fn = _function_of(statement)
     if fn is None or fn.type == "program":
         return None
@@ -855,8 +897,9 @@ def _no_response(statement) -> Optional[bytes]:
     res = next((n for n in names if n in _RES), None)
     if res is None or not any(n in _REQ for n in names):
         return None
+    block = statement.child_by_field_name("body") if statement.type == "try_statement" else statement
     for n in _walk(fn):
-        if n.start_byte >= statement.end_byte and n.type == "call_expression":
+        if n.type == "call_expression" and not (block.start_byte <= n.start_byte < block.end_byte):
             target = n.child_by_field_name("function")
             head = target
             while head is not None and head.type in ("member_expression", "call_expression"):
