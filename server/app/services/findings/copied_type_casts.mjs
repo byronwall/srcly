@@ -176,6 +176,42 @@ const asserted = (decl) => !!decl && (ts.isVariableDeclaration(decl) || ts.isPro
 // lib.d.ts calls whose declared result leaves out a value they can return: `JSON.stringify(undefined)` is undefined.
 const LYING_LIB_CALLS = new Set(["JSON.stringify"]);
 const OPTIONAL = (e) => !!e.questionDotToken;
+// Matched by declaration, through `globalThis.JSON.stringify` and `const encode = JSON.stringify`.
+function lyingCallee(callee, depth = 0) {
+  const sym = symbolOf(callee);
+  if (fromLib(sym) && LYING_LIB_CALLS.has(checker.getFullyQualifiedName(sym))) return true;
+  const decl = ts.isIdentifier(callee) ? sym?.valueDeclaration : null;
+  return !!decl && depth < 8 && ts.isVariableDeclaration(decl) && !!decl.initializer && lyingCallee(unwrap(decl.initializer), depth + 1);
+}
+// With `allowJs` and no `checkJs`, unchecked JavaScript can pass anything to an exported function.
+const uncheckedCallers = !!options.allowJs && !options.checkJs;
+const exported = (fn) => {
+  const holder = ts.isVariableDeclaration(fn.parent) ? fn.parent.parent.parent : fn;
+  return !!ts.getCombinedModifierFlags(holder) && (ts.getCombinedModifierFlags(holder) & ts.ModifierFlags.Export) !== 0;
+};
+// The functions a call can run: a local function, or the callbacks a local value was made from
+// (`const group = createMemo(() => rows[0])`).
+function bodiesOf(callee) {
+  const decl = symbolOf(callee)?.valueDeclaration;
+  if (!decl || !isOwn(decl.getSourceFile())) return [];
+  if (ts.isFunctionLike(decl)) return [decl];
+  if (!ts.isVariableDeclaration(decl) || !decl.initializer) return [];
+  const init = unwrap(decl.initializer);
+  if (ts.isFunctionLike(init)) return [init];
+  return ts.isCallExpression(init) ? init.arguments.filter((a) => ts.isArrowFunction(a) || ts.isFunctionExpression(a)) : [];
+}
+function returnsUnproven(fn, depth) {
+  if (!fn.body) return false;
+  if (!ts.isBlock(fn.body)) return unproven(fn.body, depth);
+  let found = false;
+  const visit = (n) => {
+    if (found || (n !== fn.body && ts.isFunctionLike(n))) return;
+    if (ts.isReturnStatement(n) && n.expression && unproven(n.expression, depth)) found = true;
+    else ts.forEachChild(n, visit);
+  };
+  visit(fn.body);
+  return found;
+}
 
 // The value comes from an index or record lookup (the checker drops `undefined` there unless
 // `noUncheckedIndexedAccess` is on), through a cast or an `any`, from a lib.d.ts member or a
@@ -185,7 +221,8 @@ const OPTIONAL = (e) => !!e.questionDotToken;
 const proven = new Map();
 const BUDGET = 64;
 function unproven(expr, depth = 0) {
-  const top = unwrap(expr);
+  let top = expr;
+  while (ts.isParenthesizedExpression(top)) top = top.expression;
   if (proven.has(top)) return proven.get(top);
   if (depth > BUDGET) return true;
   proven.set(top, true); // a cycle reads as unproven
@@ -196,15 +233,21 @@ function unproven(expr, depth = 0) {
 
 function walk(e, depth) {
   // `a[i] ?? b ?? c`, `ok ? a[i] : b`: the value is one of the parts.
-  if (ts.isBinaryExpression(e) && [ts.SyntaxKind.QuestionQuestionToken, ts.SyntaxKind.BarBarToken].includes(e.operatorToken.kind))
+  const LOGICAL = [ts.SyntaxKind.QuestionQuestionToken, ts.SyntaxKind.BarBarToken, ts.SyntaxKind.AmpersandAmpersandToken];
+  if (ts.isBinaryExpression(e) && LOGICAL.includes(e.operatorToken.kind))
     return unproven(e.left, depth) || unproven(e.right, depth);
   if (ts.isConditionalExpression(e)) return unproven(e.whenTrue, depth) || unproven(e.whenFalse, depth);
   if (isCast(e) && !ts.isSatisfiesExpression?.(e)) return true;
   if (ts.isElementAccessExpression(e)) return true;
   if (checker.getTypeAtLocation(e).flags & ts.TypeFlags.Any) return true;
+  // Checked after the `any` test: `await response.json()` is `any`, its operand is `Promise<any>`.
+  if (ts.isAwaitExpression(e)) return unproven(e.expression, depth);
   if (ts.isPropertyAccessExpression(e)) {
     const sym = symbolOf(e);
     if (fromLib(sym) || sym?.declarations?.some(asserted)) return true;
+    // A class field reads its initializer: `data = JSON.parse(text)`.
+    const field = sym?.valueDeclaration;
+    if (field && ts.isPropertyDeclaration(field) && field.initializer && unproven(field.initializer, depth)) return true;
     const owner = checker.getTypeAtLocation(e.expression);
     const parts = owner.isUnion() ? owner.types : [owner];
     if (parts.some((t) => !t.getProperty(e.name.text) && (t.getStringIndexType() || t.getNumberIndexType()))) return true;
@@ -212,9 +255,11 @@ function walk(e, depth) {
   }
   if (ts.isCallExpression(e)) {
     const callee = unwrap(e.expression);
-    if (LYING_LIB_CALLS.has(callee.getText()) && fromLib(symbolOf(callee))) return true;
-    // `window.matchMedia?.(q)`: the feature may be missing, so the result may be undefined.
-    if (OPTIONAL(e) && (ts.isPropertyAccessExpression(callee) || ts.isIdentifier(callee)) && fromLib(symbolOf(callee))) return true;
+    if (lyingCallee(callee)) return true;
+    // `window.matchMedia?.(q)`, `handlers[name]?.()`: the callee may be missing, so the result may be undefined.
+    if ((OPTIONAL(e) || e.flags & ts.NodeFlags.OptionalChain) && unproven(callee, depth)) return true;
+    // A local function, or a memo made from a callback, returns what its return statements give.
+    if (bodiesOf(callee).some((fn) => returnsUnproven(fn, depth))) return true;
     // Otherwise the result comes from the function; only a receiver that came from a lookup or a cast
     // is in doubt. A lib receiver (`window.x()`, `Math.max()`) or method (`rows.map()`) is not.
     const receiver = ts.isPropertyAccessExpression(callee) ? unwrap(callee.expression) : null;
@@ -228,12 +273,20 @@ function walk(e, depth) {
     const decl = sym?.valueDeclaration;
     if (!decl) return false;
     if (asserted(decl) || serverInput(decl)) return true;
+    let param = decl;
+    while (ts.isBindingElement(param)) param = param.parent.parent;
+    if (uncheckedCallers && ts.isParameter(param) && exported(param.parent)) return true;
     if (ts.isBindingElement(decl)) {
       // `const [first] = rows` is an index lookup by another name; `const { a } = src` reads `src`.
       if (ts.isArrayBindingPattern(decl.parent)) return true;
-      let root = decl;
-      while (ts.isBindingElement(root)) root = root.parent.parent;
-      return ts.isVariableDeclaration(root) && !!root.initializer && unproven(root.initializer, depth);
+      // `{ a = docs.missing }`: the default is one of the values.
+      if (decl.initializer && unproven(decl.initializer, depth)) return true;
+      // `const { title } = record` with `record: Record<string, string>` is a key lookup.
+      const key = (decl.propertyName ?? decl.name).getText();
+      const source = checker.getTypeAtLocation(decl.parent);
+      const parts = source.isUnion() ? source.types : [source];
+      if (parts.some((t) => !t.getProperty(key) && (t.getStringIndexType() || t.getNumberIndexType()))) return true;
+      return ts.isVariableDeclaration(param) && !!param.initializer && unproven(param.initializer, depth);
     }
     // The initializer decides even under an annotation: `const p: Payload = JSON.parse(text)`.
     return ts.isVariableDeclaration(decl) && !!decl.initializer && unproven(decl.initializer, depth);

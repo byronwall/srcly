@@ -129,7 +129,7 @@ def parse_output(stdout: str, root: Path, tool_id: str, project: Optional[Path] 
         )
     for fb in data.get("fallbacks", []):
         r = rel(fb["file"])
-        if r is None or is_test_path(r) or _VENDORED_UI.search(r) or classify(r)[0] in ("vendored", "generated"):
+        if r is None or is_test_path(r) or _VENDORED_UI.search(r) or classify(r, root)[0] in ("vendored", "generated"):
             continue
         if fb["kind"] == "??":
             message = (

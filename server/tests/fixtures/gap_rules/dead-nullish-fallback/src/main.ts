@@ -91,3 +91,57 @@ export async function filtered({ filter }: { filter: string }) {
 export function generic<T>(value: T, fallback: T) {
   return value ?? fallback; // a type parameter can be null
 }
+
+// Codex round 2 repros.
+const memo = <T,>(fn: () => T) => fn;
+export function returns(rows: Doc[], props_: Doc[]) {
+  const first = () => rows[0];
+  const a = first()?.title; // a local function returns a lookup
+  const group = memo(() => props_[0]);
+  const b = group()?.id; // a memo callback returns a lookup
+  return { a, b };
+}
+
+const handlers: Record<string, () => string> = {};
+export function optionalCalls(name: string) {
+  const a = handlers[name]?.() ?? "unhandled"; // an optional call on a lookup
+  const mm = window.matchMedia;
+  const b = mm?.("(pointer: fine)")?.matches; // an alias of a feature check
+  return { a, b };
+}
+
+const strings: Record<string, string> = {};
+export function moreDestructuring(enabled: boolean) {
+  const { title } = strings;
+  const a = title ?? "untitled"; // destructured from a record
+  const { id = strings.missing } = { id: undefined as string | undefined };
+  const b = id ?? "none"; // a default from a record
+  const c = (enabled && strings.missing) ?? "off"; // && passes the lookup through
+  return { a, b, c };
+}
+
+export async function awaitedJson(response: { json(): Promise<any> }) {
+  const item: Doc = await response.json();
+  return item.title ?? "untitled"; // awaited any
+}
+
+export class Holder {
+  data: Doc = JSON.parse("{}");
+  title() {
+    return this.data.title ?? "untitled"; // a field initialized from any
+  }
+}
+
+export function spelled(value: unknown) {
+  const encode = JSON.stringify;
+  const a = encode(value) ?? "null"; // an alias of JSON.stringify
+  const b = globalThis.JSON.stringify(value) ?? "null"; // qualified JSON.stringify
+  return { a, b };
+}
+
+export function stillDead(doc: Doc, rows: Doc[]) {
+  const named = () => doc.title;
+  const a = named() ?? "x"; // flagged
+  const b = rows.map((r) => r.title)?.length; // flagged
+  return { a, b };
+}

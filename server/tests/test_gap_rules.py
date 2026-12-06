@@ -81,3 +81,7 @@ def test_dead_nullish_fallback_needs_strict_null_checks(tmp_path: Path) -> None:
     assert counts[copied_type_casts.NULLISH]["count"] is None
     assert "strictNullChecks is off" in counts[copied_type_casts.NULLISH]["reason"]
     assert counts[copied_type_casts.RULE]["count"] == 0
+    # The unfiltered total says the same.
+    total = listing.build(root, run_tools(root, tools), tools)
+    assert total["count"] is None and "strictNullChecks is off" in total["reason"]
+    assert any(copied_type_casts.NULLISH in n["reason"] for n in total["not_checked"])
