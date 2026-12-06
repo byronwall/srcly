@@ -29,7 +29,8 @@ def test_reachability_follows_imports_and_config_strings(tmp_path: Path) -> None
     )
     # Shares the name `format` with a.ts; only a.ts's is imported.
     _write(app / "src" / "lib" / "b.ts", "export const other = 1;\nexport function format() {}\n")
-    _write(app / "src" / "lib" / "a.test.ts", 'import { forTests, forBoth } from "./a";\nforTests + forBoth;\n')
+    # A test's own `export *` is no public surface: `forTests` stays test-only.
+    _write(app / "src" / "lib" / "a.test.ts", 'import { forTests, forBoth } from "./a";\nexport * from "./a";\nforTests + forBoth;\n')
     _write(app / "src" / "lib" / "dead.ts", "export const dead = 1;\n")
     _write(app / "src" / "ws" / "jobs.ts", "export default {};\n")
     _write(app / "src" / "test" / "server-only.ts", "export {};\n")

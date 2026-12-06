@@ -34,8 +34,9 @@ Entries, with no configuration:
 - ``package.json`` ``main``/``module``/``bin``/``exports`` and the files its
   ``scripts`` run.
 
-An entry's exports are its public surface and are not judged. Neither are the
-names it re-exports, by name or through ``export *``, at any depth.
+An entry's exports are not judged. Neither are the names a production entry
+re-exports, by name or through ``export *``, at any depth: they are its
+public surface.
 
 ``srcly.toml`` at the Git root can add entry globs, relative to that file::
 
@@ -570,8 +571,9 @@ def analyze(root: Path, files: Optional[list[Path]] = None, tool_id: str = "srcl
     from_prod = graph.reach(prod)
     from_any = from_prod | graph.reach(tests)
     entries = prod | tests
-    # An entry's exports are its public surface, so are the names it re-exports (named or through `export *`).
-    exposed = graph.exposed(entries)
+    # A production entry's exports are its public surface, so are the names it re-exports (named or through
+    # `export *`). A test re-exports for tests only: that hides no test-only export.
+    exposed = graph.exposed(prod)
     findings: list[Finding] = []
 
     def add(path: Path, line: int, end: int, col: int, rule: str, message: str, fix: Optional[dict] = None) -> None:
