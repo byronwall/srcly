@@ -62,3 +62,27 @@ export function block() {
   const user = getUserById("1");
   return user;
 }
+
+// Codex round 1 repros.
+export function factsAndNeighbours(times: number) {
+  // Retry request 3 times
+  retryRequest(times);
+  // R29 render prop
+  renderProp(times);
+  /** Settings live in local storage. */
+  // Load settings
+  loadSettings();
+  // Load settings
+  loadSettings(); // reads the cache
+
+  // Parse input // flagged
+  parse_input(times);
+  // Parse HTML input // flagged
+  parseHTMLInput(times);
+  return null;
+}
+
+export function showPending() {
+  // Show pending
+  return show("pending");
+}
