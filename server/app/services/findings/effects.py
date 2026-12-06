@@ -14,6 +14,16 @@ Left alone when the two writes sit in branches that cannot both run, or a
 transaction or batch helper wraps them (``$transaction``, ``db.transaction``,
 ``db.batch``, ``withTransaction``, a ``tx`` client or parameter).
 
+``silent-catch-effect``: an empty ``catch`` with no comment, around a
+database write or outside call: ``try { await db.x.update() } catch {}`` or
+``db.x.update().catch(() => {})``. The failure is not logged, shown or
+returned. In a ``(req, res)`` handler with no response after the ``try``,
+the message adds that the request gets no answer. A ``catch`` that logs,
+shows a toast or sets error state is not empty, so it is never reported.
+Also left alone: a ``.catch(() => null)`` whose value the code goes on to
+use (``if (!deleted) throw``), and cleanup inside a ``catch`` or ``finally``
+block, where the first error still surfaces.
+
 A database write is a Prisma or Drizzle call on a client named like one
 (``prisma.user.create``, ``db.insert(t)``, ``tx.x.update``) or raw SQL
 (``$executeRaw``). An outside call is ``fetch``, ``axios`` or a known service
@@ -34,7 +44,8 @@ from app.services.findings.tools import Tool, ToolTimeout, timeout_for
 
 SETTLED = "settled-result-ignored"
 PARENT = "parent-then-children"
-RULES = (SETTLED, PARENT)
+SILENT = "silent-catch-effect"
+RULES = (SETTLED, PARENT, SILENT)
 
 _FUNCTIONS = frozenset({
     "arrow_function", "function_expression", "function", "function_declaration",
@@ -809,12 +820,139 @@ def _parent_then_children(root, path: str, tool_id: str) -> Iterator[Finding]:
             )
 
 
+# -- silent-catch-effect -------------------------------------------------------
+
+_REQ = frozenset({b"req", b"request"})
+_RES = frozenset({b"res", b"reply", b"response"})
+
+
+def _guarded(block) -> list[str]:
+    """Effects the ``try`` block runs: not in a function it only defines."""
+    out = []
+    for call in _walk(block):
+        if call.type != "call_expression":
+            continue
+        what = effect(call)
+        if not what:
+            continue
+        cur, runs = call.parent, True
+        while cur is not None and cur.id != block.id:
+            if cur.type in _FUNCTIONS and not _invoked(cur):
+                runs = False
+                break
+            cur = cur.parent
+        if runs:
+            out.append(what)
+    return out
+
+
+def _params(fn) -> list[bytes]:
+    params = fn.child_by_field_name("parameters") or fn.child_by_field_name("parameter")
+    if params is None:
+        return []
+    if params.type == "identifier":
+        return [params.text]
+    out = []
+    for p in params.named_children:
+        pattern = p.child_by_field_name("pattern") or p
+        out.append(pattern.text if pattern.type == "identifier" else b"")
+    return out
+
+
+def _no_response(statement) -> Optional[bytes]:
+    """In a ``(req, res)`` handler with no ``res.*`` call after ``statement``: the response name."""
+    fn = _function_of(statement)
+    if fn is None or fn.type == "program":
+        return None
+    names = _params(fn)
+    res = next((n for n in names if n in _RES), None)
+    if res is None or not any(n in _REQ for n in names):
+        return None
+    for n in _walk(fn):
+        if n.start_byte >= statement.end_byte and n.type == "call_expression":
+            target = n.child_by_field_name("function")
+            head = target
+            while head is not None and head.type in ("member_expression", "call_expression"):
+                head = head.child_by_field_name("object") or head.child_by_field_name("function")
+            if head is not None and head.text == res:
+                return None
+    return res
+
+
+def _quiet_after(node, lines: list[bytes]) -> bool:
+    """No comment on the rest of the line after ``node``: ``catch {} // ignore`` explains itself."""
+    rest = lines[node.end_point.row][node.end_point.column:]
+    return b"//" not in rest and b"/*" not in rest
+
+
+def _in_cleanup(node) -> bool:
+    """Inside a ``catch`` or ``finally`` block: cleanup after a failure that is already on its way out."""
+    cur = node.parent
+    while cur is not None and cur.type not in _FUNCTIONS:
+        if cur.type in ("catch_clause", "finally_clause"):
+            return True
+        cur = cur.parent
+    return False
+
+
+def _discarded(call) -> bool:
+    """The value of ``call`` is thrown away: the whole of an expression statement, maybe awaited."""
+    cur = call
+    while True:
+        parent, _ = _up(cur)
+        if parent is not None and parent.type in ("await_expression", "unary_expression") and not (parent.type == "unary_expression" and not parent.text.startswith(b"void")):
+            cur = parent
+            continue
+        return parent is not None and parent.type == "expression_statement"
+
+
+def _silent(root, path: str, lines: list[bytes], tool_id: str) -> Iterator[Finding]:
+    for node in _walk(root):
+        hidden, statement = [], None
+        if node.type == "catch_clause":
+            body = node.child_by_field_name("body")
+            if body is None or body.named_children or not _quiet_after(body, lines):
+                continue
+            block = node.parent.child_by_field_name("body") if node.parent is not None else None
+            hidden = _guarded(block) if block is not None else []
+            statement, at = node.parent, node
+        elif node.type == "call_expression":
+            target = node.child_by_field_name("function")
+            prop = target.child_by_field_name("property") if target is not None and target.type == "member_expression" else None
+            if prop is None or prop.text != b"catch" or _does_something(node) or not _quiet_after(node, lines):
+                continue
+            if not _discarded(node):
+                continue
+            args = node.child_by_field_name("arguments")
+            if args is None or not args.named_children or b"/" in args.text:
+                continue
+            receiver = target.child_by_field_name("object")
+            hidden = [w for c in [receiver, *_walk(receiver)] if c.type == "call_expression" for w in [effect(c)] if w]
+            statement, at = _enclosing_statement(node), node
+        if not hidden or statement is None or _in_cleanup(at):
+            continue
+        shown = ", ".join(f"`{w.split(' ', 1)[1]}`" for w in dict.fromkeys(hidden))
+        message = f"empty catch hides a failed {shown}: nothing is logged, shown or returned"
+        res = _no_response(statement)
+        if res is not None:
+            message += f", and the handler sends no response through `{res.decode()}`, so the request hangs"
+        yield Finding(
+            path, at.start_point.row + 1, at.end_point.row + 1, at.start_point.column + 1, SILENT,
+            f"{message}; log or rethrow it, or say in a comment why the failure is safe to ignore",
+            "warning", tool_id,
+        )
+
+
 def check_source(path: str, source: bytes, tool_id: str) -> list[Finding]:
-    if b"allSettled" not in source and b"create" not in source and b"insert" not in source:
+    if b"allSettled" not in source and b"create" not in source and b"insert" not in source and b"catch" not in source:
         return []
     root = _parser(path).parse(source).root_node
     lines = source.split(b"\n")
-    findings = list(_settled(root, path, lines, tool_id)) + list(_parent_then_children(root, path, tool_id))
+    findings = [
+        *_settled(root, path, lines, tool_id),
+        *_parent_then_children(root, path, tool_id),
+        *_silent(root, path, lines, tool_id),
+    ]
     findings.sort(key=lambda f: (f.line, f.column, f.rule))
     return findings
 

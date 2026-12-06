@@ -27,7 +27,9 @@ def _marked(source: bytes) -> list[int]:
 def test_effect_rules_match_their_fixture(rule: str) -> None:
     path = FIXTURES / f"{rule}.ts"
     source = path.read_bytes()
-    found = [f.line for f in effects.check_source(str(path), source, "srcly-effects") if f.rule == rule]
+    # The marks are comments, and a comment can change a rule's answer: blank them, keeping every position.
+    unmarked = source.replace(b"// flagged", b" " * len(b"// flagged"))
+    found = [f.line for f in effects.check_source(str(path), unmarked, "srcly-effects") if f.rule == rule]
     assert found == _marked(source)
 
 
