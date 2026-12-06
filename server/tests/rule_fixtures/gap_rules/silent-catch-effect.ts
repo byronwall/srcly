@@ -260,3 +260,11 @@ export async function silentFallback(id: string) {
 export function pingSync(url: string) {
   axios.get(url).catch(() => {}); // flagged
 }
+
+// A lazy assignment is still awaited inside the try.
+let pending: Promise<Response> | undefined;
+export async function loadOnce(url: string) {
+  try {
+    await (pending ??= fetch(url));
+  } catch {} // flagged
+}

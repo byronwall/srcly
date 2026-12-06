@@ -360,12 +360,22 @@ class Route:
     steps: tuple  # (kind, node, verdict): catch/observed/fn/await/rethrow
 
 
+def is_stop(step) -> bool:
+    """The step takes the failure: a ``.catch`` that logs or swallows it, or a handling alias.
+    A handler that logs and rethrows (``logs-passes``) tells someone but passes the failure on."""
+    return step[0] == "observed" or (step[0] == "catch" and step[2] in ("logs", "swallows"))
+
+
 def first_stop(route: Route):
-    """The first step that takes the failure: a ``.catch`` that logs or swallows it, or a handling alias."""
-    for step in route.steps:
-        if step[0] == "observed" or (step[0] == "catch" and step[2] != "passes"):
-            return step
-    return None
+    """The first step that takes the failure, or None."""
+    return next((step for step in route.steps if is_stop(step)), None)
+
+
+def _told_and_passed(body, fn) -> bool:
+    """A handler body that rethrows also does something else first (logs, cleans up)."""
+    if body.type != "statement_block":
+        return False
+    return any(n.type not in ("comment", "throw_statement") and not (n.type == "return_statement" and b"Promise.reject" in n.text) for n in body.named_children)
 
 
 class Flow:
@@ -400,7 +410,7 @@ class Flow:
         if body is None:
             return "swallows"
         if rethrows(body, fn):
-            return "passes"
+            return "logs-passes" if _told_and_passed(body, fn) else "passes"
         if body.type == "statement_block":
             return "logs" if any(n.type != "comment" for n in body.named_children) else "swallows"
         if body.type == "call_expression" and callee(body) == "Promise.reject":
@@ -419,8 +429,10 @@ class Flow:
         links = chain(ref)
         for link in links[1:]:
             v = self.verdict(handler_of(link)) if handler_of(link) is not None or callee(link).endswith(".catch") else "passes"
-            if v != "passes":
-                return v == "logs"
+            if v in ("logs", "logs-passes"):
+                return True
+            if v == "swallows":
+                return False
         parent, child = up(links[-1])
         if parent is None or parent.type != "await_expression":
             return False
@@ -524,12 +536,15 @@ class Flow:
                 if b is None:
                     return self._end(out, "unknown", None, steps)
                 return self._bound(b, b.refs, mode, steps, out, depth)
-            if t == "assignment_expression" and parent.child_by_field_name("right").id == child.id:
+            if t in ("assignment_expression", "augmented_assignment_expression") and parent.child_by_field_name("right").id == child.id:
+                # `p = fetch(u)` and `await (p ??= fetch(u))`: the promise goes to the name's later uses
+                # and is also the expression's own value.
                 left = parent.child_by_field_name("left")
                 b = self.binding(left) if left is not None and left.type == "identifier" else None
-                if b is None:
-                    return self._end(out, "unknown", None, steps)
-                return self._bound(b, [r for r in b.refs if r.start_byte > parent.end_byte], mode, steps, out, depth)
+                if b is not None:
+                    self._bound(b, [r for r in b.refs if r.start_byte > parent.end_byte], mode, steps, out, depth)
+                cur = parent
+                continue
             if t == "expression_statement":
                 return self._end(out, "dropped", parent, steps)
             if t == "unary_expression" and parent.text.startswith(b"void"):
@@ -567,7 +582,7 @@ class Flow:
                     fn = function_of(parent)
                     if body is None or fn is None or not rethrows(body, fn):
                         return self._end(out, "try", parent, steps)
-                    steps = (*steps, ("rethrow", parent, None))
+                    steps = (*steps, ("rethrow", parent, "logs-passes" if _told_and_passed(body, fn) else "passes"))
             cur = parent
 
     def _leave(self, fn, mode: str, steps: tuple, out: list, depth: int) -> None:

@@ -47,7 +47,7 @@ from typing import Iterator, Optional
 from app.services.deps.common import is_test_path
 from app.services.findings.model import Finding
 from app.services.findings.flow import (
-    FUNCTIONS, Flow, callee, dominates, first_stop, function_of, handler_of, head, method_call,
+    FUNCTIONS, Flow, callee, dominates, first_stop, function_of, is_stop, handler_of, head, method_call,
     pattern_names, query, rethrows, up, walk,
 )
 from app.services.findings.tools import Tool, ToolTimeout, timeout_for
@@ -237,9 +237,14 @@ def _comment_near(stmt, source_lines: list[bytes]) -> bool:
 
 
 def _lost(route) -> bool:
-    """The failure reaches the batch with no handler that does something on the way."""
-    stop = first_stop(route)
-    return stop is None or (stop[0] == "catch" and stop[2] == "swallows")
+    """The failure reaches the batch with no handler on the way that tells someone:
+    one that logs (and maybe rethrows), or a handling alias. An empty handler tells nobody."""
+    for step in route.steps:
+        if step[2] == "logs-passes" or step[0] == "observed" or (step[0] == "catch" and step[2] == "logs"):
+            return False
+        if step[0] == "catch" and step[2] == "swallows":
+            return True
+    return True
 
 
 def _settled(root, flow: Flow, effects, path: str, lines: list[bytes], tool_id: str) -> Iterator[Finding]:
@@ -306,7 +311,7 @@ def _aborts(flow: Flow, child, scope) -> bool:
         for step in r.steps:
             if step[0] == "fn" and step[1].id == scope.id:
                 return True
-            if step[0] == "observed" or (step[0] == "catch" and step[2] != "passes"):
+            if is_stop(step):
                 break
     return False
 

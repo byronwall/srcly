@@ -297,3 +297,18 @@ const ignore = () => {};
 export async function namedEmptyHandler(url: string) {
   await Promise.allSettled([fetch(url).catch(ignore)]); // flagged
 }
+
+// Skip: each item logs its failure, then rethrows it.
+export async function logAndRethrow(urls: string[]) {
+  await Promise.allSettled(urls.map((url) => fetch(url).catch((error) => { logger.error(error); throw error; })));
+  await Promise.allSettled(
+    urls.map(async (url) => {
+      try {
+        await fetch(url);
+      } catch (error) {
+        logger.error("sync failed", error);
+        throw error;
+      }
+    }),
+  );
+}
