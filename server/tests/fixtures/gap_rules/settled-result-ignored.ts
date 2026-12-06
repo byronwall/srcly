@@ -123,3 +123,83 @@ export async function notItems(url: string, client: Cache) {
   await Promise.allSettled([async () => fetch(url)]);
   await Promise.allSettled([client.cache.update({ id: 1 })]);
 }
+
+// Skip: a bare arrow parameter reads the results too.
+export async function bareParam(url: string) {
+  await Promise.allSettled([fetch(url)]).then(results => report(results));
+}
+
+// A catch on the batch does not handle the items; the settled array is still thrown away.
+export async function catchOnBatch(url: string) {
+  await Promise.allSettled([fetch(url)]).catch(logError); // flagged
+}
+
+// Skip: a Drizzle query handled after its builder steps, by .catch or an awaited try.
+export async function drizzleHandled(rows: Row[]) {
+  await Promise.allSettled(rows.map((row) => tx.insert(table).values(row).catch(logError)));
+  await Promise.allSettled(
+    rows.map(async (row) => {
+      try {
+        await tx.insert(table).values(row);
+      } catch (error) {
+        logError(error);
+      }
+    }),
+  );
+}
+
+// Skip: either arm of an awaited conditional is inside the try.
+export async function conditionalAwait(rows: Row[]) {
+  await Promise.allSettled(
+    rows.map(async (row) => {
+      try {
+        await (row.isNew ? db.user.create(row) : db.user.update(row));
+      } catch (error) {
+        logError(error);
+      }
+    }),
+  );
+}
+
+// A handler on one path only leaves the other path unhandled.
+export async function handlerOnOnePath(urls: string[], debug: boolean) {
+  await Promise.allSettled( // flagged
+    urls.map((url) => {
+      const job = fetch(url);
+      if (debug) return job.catch(logError);
+      return job;
+    }),
+  );
+}
+
+// The batch const is the one in scope, not a same-name const in a sibling block.
+export async function shadowedBatch(urls: string[], ids: string[], flag: boolean) {
+  if (flag) {
+    const jobs = ids.map((id) => prisma.doc.delete({ where: { id } }));
+    await Promise.all(jobs);
+  }
+  const jobs = urls.map((url) => render(url));
+  await Promise.allSettled(jobs);
+}
+
+// An async function called in place supplies the item.
+export async function invokedInPlace(url: string) {
+  await Promise.allSettled([(async () => { await fetch(url); })()]); // flagged
+}
+
+// Skip: a detached promise cannot change the item's status.
+export async function detached(urls: string[]) {
+  await Promise.allSettled(
+    urls.map(async (url) => {
+      void fetch(url, { method: "POST" });
+      return render(url);
+    }),
+  );
+}
+
+// Skip: a trailing best-effort comment, and a local Map named db.
+export async function trailingAndMap(url: string, key: string) {
+  await Promise.allSettled([fetch(url)]); // best effort
+  const db = new Map<string, number>();
+  await Promise.allSettled([db.delete(key)]);
+}

@@ -117,9 +117,22 @@ def _method_call(node, names=_PROMISE_METHODS):
     return outer, prop.text
 
 
+def _query(call):
+    """The executable query a call starts: ``db.insert(t).values(row)``, up to any ``.then``/``.catch``/``.finally``."""
+    cur = call
+    while True:
+        parent, child = _up(cur)
+        if parent is None or parent.type != "member_expression" or parent.child_by_field_name("object").id != child.id:
+            return cur
+        prop, outer = parent.child_by_field_name("property"), parent.parent
+        if prop is None or prop.text in _PROMISE_METHODS or outer is None or outer.type != "call_expression":
+            return cur
+        cur = outer
+
+
 def _chain(call) -> list:
-    """The call, then each ``.then``/``.catch``/``.finally`` call on it: ``fetch(u).catch(f)``."""
-    out = [call]
+    """The query, then each ``.then``/``.catch``/``.finally`` call on it: ``fetch(u).catch(f)``."""
+    out = [_query(call)]
     while True:
         outer, _ = _method_call(out[-1])
         if outer is None:
@@ -157,50 +170,81 @@ def _function_of(node):
     return cur
 
 
-def _const_alias(node) -> Optional[bytes]:
-    """``const job = <node>``: the name, when ``node`` is the whole initializer."""
-    parent, _ = _up(node)
-    if parent is None or parent.type != "variable_declarator":
-        return None
-    name = parent.child_by_field_name("name")
-    decl = parent.parent
-    if name is None or name.type != "identifier" or decl is None or not decl.text.startswith(b"const"):
-        return None
-    return name.text
+def _value_up(node):
+    """The parent that takes ``node``'s value, through parentheses, ``!`` and either arm of ``?:``."""
+    cur = node
+    while True:
+        parent, child = _up(cur)
+        if parent is not None and parent.type == "ternary_expression" and child.id != parent.child_by_field_name("condition").id:
+            cur = parent
+            continue
+        return parent, child
 
 
 def _awaited(node) -> Optional[object]:
-    """The ``await`` that takes ``node`` as its whole operand, else None."""
-    parent, _ = _up(node)
+    """The ``await`` that takes ``node``'s value, else None."""
+    parent, _ = _value_up(node)
     return parent if parent is not None and parent.type == "await_expression" else None
 
 
-def _handled(call) -> bool:
-    """The call's rejection is handled by the item itself.
+_SCOPES = frozenset({"statement_block", "program", "class_body", "switch_body"})
 
-    A ``.catch(h)`` that does something, on the call or on a ``const`` alias of
-    it; or an ``await`` of it inside a ``try`` whose ``catch`` does something,
-    in the same function. ``return db.x()`` without ``await`` leaves the
-    ``try`` before the promise rejects, so that ``try`` does not count.
-    """
-    chain = _chain(call)
-    if _catches(chain):
-        return True
-    top = chain[-1]
-    alias = _const_alias(top)
-    if alias is not None:
-        scope = _function_of(top)
-        for n in _walk(scope) if scope is not None else ():
-            if n.type == "identifier" and n.text == alias and _catches([n, *_chain(n)[1:]]):
-                return True
-    held = _awaited(top)
-    if held is None and alias is not None:
-        scope = _function_of(top)
-        held = next(
-            (a for n in _walk(scope, _FUNCTIONS) if n.type == "identifier" and n.text == alias for a in [_awaited(n)] if a is not None),
-            None,
-        ) if scope is not None else None
-    cur = held
+
+def resolve(ident) -> Optional[object]:
+    """The nearest visible ``const``/``let``/``var`` declarator of an identifier, or None (a parameter, an import, unknown)."""
+    name = ident.text
+    cur = ident.parent
+    while cur is not None:
+        if cur.type in _FUNCTIONS:
+            params = cur.child_by_field_name("parameters") or cur.child_by_field_name("parameter")
+            if params is not None and any(n.type == "identifier" and n.text == name for n in [params, *_walk(params)]):
+                return None
+        if cur.type in _SCOPES or cur.type in ("for_statement", "for_in_statement"):
+            found = None
+            for stmt in cur.named_children:
+                if stmt.type not in ("lexical_declaration", "variable_declaration") or stmt.start_byte > ident.start_byte:
+                    continue
+                for decl in stmt.named_children:
+                    target = decl.child_by_field_name("name") if decl.type == "variable_declarator" else None
+                    if target is not None and target.type == "identifier" and target.text == name:
+                        found = decl
+            if found is not None:
+                return found
+        cur = cur.parent
+    return None
+
+
+def _const_alias(node) -> Optional[object]:
+    """``const job = <node>``: the declarator, when ``node`` is the whole initializer."""
+    parent, _ = _up(node)
+    if parent is None or parent.type != "variable_declarator":
+        return None
+    name, decl = parent.child_by_field_name("name"), parent.parent
+    if name is None or name.type != "identifier" or decl is None or not decl.text.startswith(b"const"):
+        return None
+    return parent
+
+
+_BRANCHING = frozenset({"if_statement", "ternary_expression", "switch_case", "switch_default", "catch_clause"})
+
+
+def _always(node, scope) -> bool:
+    """``node`` runs on every path through ``scope``: no ``if``, ``?:``, ``switch`` case, ``&&``/``||``/``??`` above it."""
+    cur = node.parent
+    while cur is not None and cur.id != scope.id:
+        if cur.type in _BRANCHING:
+            return False
+        if cur.type == "binary_expression":
+            op = cur.child_by_field_name("operator")
+            if op is not None and op.text in (b"&&", b"||", b"??"):
+                return False
+        cur = cur.parent
+    return True
+
+
+def _in_handled_try(node) -> bool:
+    """``node`` sits in a ``try`` block whose ``catch`` does something, in the same function."""
+    cur = node
     while cur is not None and cur.type not in _FUNCTIONS and cur.type != "program":
         parent = cur.parent
         if parent is not None and parent.type == "try_statement" and cur.type == "statement_block":
@@ -212,20 +256,82 @@ def _handled(call) -> bool:
     return False
 
 
+def _handled(call) -> bool:
+    """The call's rejection is handled by the item itself.
+
+    A ``.catch(h)`` that does something, on the query or on a ``const`` alias
+    of it that runs on every path; or an ``await`` of it inside a ``try`` whose
+    ``catch`` does something, in the same function. ``return db.x()`` without
+    ``await`` leaves the ``try`` before the promise rejects, so that ``try``
+    does not count.
+    """
+    chain = _chain(call)
+    if _catches(chain):
+        return True
+    top = chain[-1]
+    held = _awaited(top)
+    if held is not None:
+        return _in_handled_try(held)
+    alias = _const_alias(top)
+    scope = _function_of(top)
+    if alias is None or scope is None:
+        return False
+    for n in _walk(scope, _FUNCTIONS):
+        if n.type != "identifier" or n.start_byte <= alias.end_byte or resolve(n) is None or resolve(n).id != alias.id:
+            continue
+        if not _always(n, scope):
+            continue
+        if _catches([n, *_chain(n)[1:]]):
+            return True
+        wait = _awaited(n)
+        if wait is not None and _in_handled_try(wait):
+            return True
+    return False
+
+
 def _invoked(fn) -> bool:
-    """A function the batch runs: a callback passed to a call (``ids.map(fn)``), not an array element."""
-    parent, _ = _up(fn)
-    return parent is not None and parent.type == "arguments"
+    """A function the batch runs: a callback passed to a call (``ids.map(fn)``), or one called in place."""
+    parent, child = _up(fn)
+    if parent is None:
+        return False
+    if parent.type == "arguments":
+        return True
+    return parent.type == "call_expression" and parent.child_by_field_name("function").id == child.id
+
+
+_FEEDS = frozenset({"await_expression", "return_statement", "variable_declarator", "array", "arguments", "spread_element"})
+
+
+def _feeds_item(top) -> bool:
+    """Inside an item function, the promise can reach the item: awaited, returned, stored or passed on.
+    A detached ``void fetch(u)`` or bare ``fetch(u);`` cannot change the item's status."""
+    parent, child = _value_up(top)
+    if parent is None:
+        return False
+    if parent.type in _FEEDS:
+        return True
+    return parent.type == "arrow_function" and parent.child_by_field_name("body").id == child.id
+
+
+def _in_memory(call) -> bool:
+    """``db.delete(k)`` where ``db`` is a local ``new Map()``, object or array, not a database client."""
+    head = call.child_by_field_name("function")
+    while head is not None and head.type in ("member_expression", "non_null_expression"):
+        head = head.child_by_field_name("object") or (head.named_children[0] if head.named_children else None)
+    decl = resolve(head) if head is not None and head.type == "identifier" else None
+    value = decl.child_by_field_name("value") if decl is not None else None
+    return value is not None and value.type in ("new_expression", "object", "array")
 
 
 def _items(node, root) -> Iterator:
     """Effect calls under ``node`` that make an item promise for the batch.
 
-    A call inside a nested function counts only when that function is run as
-    a callback; a call awaited outside any function runs before the batch.
+    A call inside a nested function counts when that function runs as a
+    callback or in place and the call's promise can reach the item; a call
+    awaited outside any function runs before the batch.
     """
     for call in _walk(node):
-        if call.type != "call_expression" or not effect(call):
+        if call.type != "call_expression" or not effect(call) or _in_memory(call):
             continue
         cur, in_fn = call.parent, False
         ok = True
@@ -236,28 +342,21 @@ def _items(node, root) -> Iterator:
                     break
                 in_fn = True
             cur = cur.parent
-        if ok and not in_fn and _awaited(_chain(call)[-1]) is not None:
+        top = _chain(call)[-1]
+        if ok and not in_fn and _awaited(top) is not None:
+            ok = False
+        if ok and in_fn and not _feeds_item(top):
             ok = False
         if ok:
             yield call
-
-
-def _consts(scope, name: bytes) -> list:
-    """Initializers of ``const <name> = ...`` in ``scope``, outside nested functions."""
-    out = []
-    for n in _walk(scope, _FUNCTIONS):
-        if n.type == "variable_declarator":
-            ident, value = n.child_by_field_name("name"), n.child_by_field_name("value")
-            if ident is not None and ident.text == name and value is not None and n.parent.text.startswith(b"const"):
-                out.append(value)
-    return out
 
 
 def _unread(call) -> Optional[object]:
     """The statement that throws the batch result away, or None when something may read it.
 
     Passes through ``await``, ``void``, parentheses, ``!``, a ``.finally(f)``,
-    a ``.then(f)`` whose ``f`` takes no parameter, and the left side of a comma.
+    a ``.catch(f)`` (it passes the settled array on), a ``.then(f)`` whose
+    ``f`` takes no parameter, and the left side of a comma.
     """
     cur = call
     while True:
@@ -281,7 +380,7 @@ def _unread(call) -> Optional[object]:
         if parent.type == "expression_statement":
             return parent
         outer, name = _method_call(cur)
-        if outer is not None and (name == b"finally" or (name == b"then" and _ignores_value(outer))):
+        if outer is not None and (name in (b"finally", b"catch") or (name == b"then" and _ignores_value(outer))):
             cur = outer
             continue
         return None
@@ -293,7 +392,12 @@ def _ignores_value(then_call) -> bool:
     if first is None or first.type not in ("arrow_function", "function_expression", "function"):
         return False
     params = first.child_by_field_name("parameters") or first.child_by_field_name("parameter")
-    return params is None or not params.named_children
+    if params is None:
+        return True
+    # `results => report(results)`: a bare arrow parameter is the identifier itself.
+    if params.type == "identifier" or b"arguments" in (first.child_by_field_name("body").text or b""):
+        return False
+    return not params.named_children
 
 
 def _enclosing_statement(node):
@@ -304,8 +408,10 @@ def _enclosing_statement(node):
 
 
 def _comment_near(stmt, source_lines: list[bytes]) -> bool:
-    """A best-effort comment inside the statement or on the lines just above it."""
+    """A best-effort comment inside the statement, after it on its last line, or on the lines just above it."""
     if any(n.type == "comment" and _BEST_EFFORT.search(n.text.decode("utf-8", "replace")) for n in _walk(stmt)):
+        return True
+    if _BEST_EFFORT.search(source_lines[stmt.end_point.row][stmt.end_point.column:].decode("utf-8", "replace")):
         return True
     row = stmt.start_point.row - 1
     while row >= 0:
@@ -327,11 +433,12 @@ def _settled(root, path: str, lines: list[bytes], tool_id: str) -> Iterator[Find
             continue
         args = call.child_by_field_name("arguments")
         sources = [args]
-        # `const jobs = urls.map(...); await Promise.allSettled(jobs)`: read the const's initializer too.
-        scope = _function_of(call)
+        # `const jobs = urls.map(...); await Promise.allSettled(jobs)`: read that declaration's initializer too.
         for arg in args.named_children:
-            if arg.type == "identifier" and scope is not None:
-                sources += [v for v in _consts(scope, arg.text) if v.start_byte < call.start_byte]
+            decl = resolve(arg) if arg.type == "identifier" else None
+            value = decl.child_by_field_name("value") if decl is not None and decl.parent.text.startswith(b"const") else None
+            if value is not None:
+                sources.append(value)
         loose = [effect(n) for src in sources for n in _items(src, src) if not _handled(n)]
         if not loose:
             continue
