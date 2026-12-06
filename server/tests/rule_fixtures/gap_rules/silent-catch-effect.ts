@@ -181,3 +181,18 @@ export function stringIsNotComment(url: string) {
   fetch(url).catch((_) => {}); const home = "https://x"; // flagged
   return home;
 }
+
+// Codex round 3 repros: the parsed handler decides, not the word "throw".
+export async function logsInstead(url: string) {
+  try {
+    await fetch(url).catch((err) => {
+      console.error(err); // log instead of rethrowing
+    });
+  } catch {}
+}
+
+export async function rejectsAgain(url: string) {
+  try {
+    await fetch(url).catch((err) => Promise.reject(err));
+  } catch {} // flagged
+}

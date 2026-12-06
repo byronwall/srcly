@@ -846,12 +846,27 @@ def _propagating_callback(fn) -> bool:
     return prop is not None and prop.text.decode() in _PROPAGATING
 
 
+def _passes_on(handler) -> bool:
+    """A ``.catch`` handler that rejects again: a ``throw`` in its own body, or ``Promise.reject(...)``.
+    A missing or non-function handler passes the rejection through too."""
+    if handler is None or handler.type not in _FUNCTIONS:
+        return True
+    for n in _walk(handler):
+        if n.type == "throw_statement" and _function_of(n).id == handler.id:
+            return True
+        if n.type == "call_expression" and n.child_by_field_name("function").text == b"Promise.reject" and _function_of(n).id == handler.id:
+            return True
+    return False
+
+
 def _consumed(chain) -> bool:
-    """A ``.catch`` on the promise takes its rejection, unless the handler throws it on."""
+    """A ``.catch`` on the promise takes its rejection, unless the handler rejects again."""
     for link in chain[1:]:
         fn = link.child_by_field_name("function")
         prop = fn.child_by_field_name("property") if fn is not None and fn.type == "member_expression" else None
-        if prop is not None and prop.text == b"catch" and b"throw" not in link.child_by_field_name("arguments").text:
+        args = link.child_by_field_name("arguments")
+        handler = args.named_children[0] if args is not None and args.named_children else None
+        if prop is not None and prop.text == b"catch" and not _passes_on(handler):
             return True
     return False
 
