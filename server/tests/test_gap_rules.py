@@ -1,6 +1,6 @@
 """The TASK-0112 gap rules on their annotated fixtures.
 
-Each fixture in ``fixtures/gap_rules/`` is written from its rule's definition.
+Each fixture in ``rule_fixtures/gap_rules/`` is written from its rule's definition.
 A line that ends in ``// flagged`` is a finding; every other case in the file
 is a skip case. The test compares the rule's lines with those marks.
 """
@@ -11,7 +11,8 @@ import pytest
 
 from app.services.findings import effects
 
-FIXTURES = Path(__file__).parent / "fixtures" / "gap_rules"
+# Outside tests/fixtures, which the ranking-parity snapshot scans whole.
+FIXTURES = Path(__file__).parent / "rule_fixtures" / "gap_rules"
 
 
 def _marked(source: bytes) -> list[int]:
