@@ -58,6 +58,8 @@ RULE = "copied-type-cast"
 NULLISH = "dead-nullish-fallback"
 RULES = (RULE, NULLISH)
 _VENDORED_UI = re.compile(r"(^|/)ui/")
+# The plain form of each optional chain: `a?.b` → `a.b`, `f?.()` → `f()`, `a?.[i]` → `a[i]`.
+_PLAIN = {"property": "use `.`", "call": "call it with `()`", "element": "index it with `[]`"}
 
 
 def _where(file: str, line: int, root: Path) -> str:
@@ -139,7 +141,7 @@ def parse_output(stdout: str, root: Path, tool_id: str, project: Optional[Path] 
         else:
             message = (
                 f"`{fb['operand']}` is `{fb['type']}`, which has no null or undefined, so the `?.` guards nothing; "
-                f"use `.`, or fix the type if the value can be missing"
+                f"{_PLAIN.get(fb.get('access'), _PLAIN['property'])}, or fix the type if the value can be missing"
             )
         findings.append(Finding(fb["file"], fb["line"], fb["endLine"], fb["column"], NULLISH, message, "warning", tool_id))
     return findings, files

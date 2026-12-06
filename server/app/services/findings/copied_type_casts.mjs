@@ -200,17 +200,20 @@ function bodiesOf(callee) {
   if (ts.isFunctionLike(init)) return [init];
   return ts.isCallExpression(init) ? init.arguments.filter((a) => ts.isArrowFunction(a) || ts.isFunctionExpression(a)) : [];
 }
+// An explicit stack and a work limit: a deep body (2,500 concatenated strings) must not overflow.
+const RETURN_WORK = 5000;
 function returnsUnproven(fn, depth) {
   if (!fn.body) return false;
   if (!ts.isBlock(fn.body)) return unproven(fn.body, depth);
-  let found = false;
-  const visit = (n) => {
-    if (found || (n !== fn.body && ts.isFunctionLike(n))) return;
-    if (ts.isReturnStatement(n) && n.expression && unproven(n.expression, depth)) found = true;
-    else ts.forEachChild(n, visit);
-  };
-  visit(fn.body);
-  return found;
+  const stack = [fn.body];
+  for (let work = 0; stack.length; work++) {
+    if (work > RETURN_WORK) return true;
+    const n = stack.pop();
+    if (n !== fn.body && ts.isFunctionLike(n)) continue;
+    if (ts.isReturnStatement(n) && n.expression && unproven(n.expression, depth)) return true;
+    n.forEachChild((c) => { stack.push(c); });
+  }
+  return false;
 }
 
 // The value comes from an index or record lookup (the checker drops `undefined` there unless
@@ -318,6 +321,7 @@ function checkNullish(sf, node) {
     endLine: end.line + 1,
     column: start.character + 1,
     kind,
+    access: ts.isCallExpression(node) ? "call" : ts.isElementAccessExpression(node) ? "element" : "property",
     operand: short(operand.getText(sf), 60),
     type: short(checker.typeToString(type), 60),
     fallback: kind === "??" ? short(node.right.getText(sf), 40) : "",
@@ -329,21 +333,33 @@ const casts = [];
 const fallbacks = [];
 // Without strictNullChecks every type reads as non-null, so the nullish rule has nothing to go on.
 const strictNulls = options.strictNullChecks ?? !!options.strict;
+let nullishError = null;
 const TS_SOURCE = /\.(ts|tsx|mts|cts)$/;
 for (const sf of program.getSourceFiles()) {
   if (!isProjectFile(sf)) continue;
   files.push(path.resolve(sf.fileName));
   const nullish = strictNulls && TS_SOURCE.test(sf.fileName);
-  const visit = (node) => {
+  // An explicit stack: a deep expression (2,500 concatenated strings) overflows a recursive walk.
+  const stack = [sf];
+  while (stack.length) {
+    const node = stack.pop();
     if (ts.isAsExpression(node) || ts.isTypeAssertionExpression(node)) {
       const typeNode = node.type;
       const isConst = ts.isTypeReferenceNode(typeNode) && typeNode.typeName.getText(sf) === "const";
       if (!isConst) check(sf, node);
     }
-    if (nullish) checkNullish(sf, node);
-    ts.forEachChild(node, visit);
-  };
-  visit(sf);
+    // A failure in the nullish walk must not cost the cast results: the rule reads as not checked.
+    if (nullish && !nullishError) {
+      try {
+        checkNullish(sf, node);
+      } catch (err) {
+        nullishError = `the nullish walk failed: ${String(err?.message ?? err).slice(0, 120)}`;
+      }
+    }
+    const kids = [];
+    ts.forEachChild(node, (c) => { kids.push(c); });
+    for (let i = kids.length - 1; i >= 0; i--) stack.push(kids[i]);
+  }
 }
 
 function check(sf, node) {
@@ -386,5 +402,7 @@ function check(sf, node) {
 }
 
 // Rules this run could not check, with why: `srcly findings` reads their count as N/A.
-const unchecked = strictNulls ? {} : { "dead-nullish-fallback": "strictNullChecks is off, so every type reads as non-null" };
+const unchecked = !strictNulls
+  ? { "dead-nullish-fallback": "strictNullChecks is off, so every type reads as non-null" }
+  : nullishError ? { "dead-nullish-fallback": nullishError } : {};
 console.log(JSON.stringify({ files, casts, fallbacks, unchecked }));
