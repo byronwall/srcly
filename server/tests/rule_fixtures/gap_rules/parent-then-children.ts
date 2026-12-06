@@ -219,3 +219,31 @@ export async function findOrCreate(input: Input, found: Doc | null) {
   const doc = found ?? (await prisma.doc.create({ data: { title: input.title } })); // flagged
   for (const tag of input.tags) await prisma.docTag.create({ data: { docId: doc.id, tag } });
 }
+
+// Codex round 3 repros.
+export async function conditionalOverwrite(input: Input, existing: Doc, reuse: boolean) {
+  let doc = await prisma.doc.create({ data: { title: input.title } }); // flagged
+  if (reuse) doc = existing;
+  for (const tag of input.tags) await prisma.docTag.create({ data: { docId: doc.id, tag } });
+}
+
+// Skip: an unconditional overwrite replaces the new row.
+export async function overwrite(input: Input, existing: Doc) {
+  let doc = await prisma.doc.create({ data: { title: input.title } });
+  doc = existing;
+  for (const tag of input.tags) await prisma.docTag.create({ data: { docId: doc.id, tag } });
+}
+
+export async function nullishAssign(input: Input) {
+  let doc = await prisma.doc.findUnique({ where: { title: input.title } });
+  doc ??= await prisma.doc.create({ data: { title: input.title } }); // flagged
+  for (const tag of input.tags) await prisma.docTag.create({ data: { docId: doc.id, tag } });
+}
+
+// Skip: the only use of the new row is in a handler, not in the query.
+export async function handlerOnly(input: Input, existing: Doc) {
+  const doc = await prisma.doc.create({ data: { title: input.title } });
+  for (const tag of input.tags) {
+    await prisma.docTag.create({ data: { docId: existing.id, tag } }).catch(() => console.log(doc.id));
+  }
+}

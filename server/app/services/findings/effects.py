@@ -711,7 +711,9 @@ def _receiver(call):
         else:
             break
     parent = cur.parent
-    if parent is None or parent.type not in ("variable_declarator", "assignment_expression"):
+    # `doc ??= await prisma.doc.create(...)` is find-or-create too.
+    nullish = parent is not None and parent.type == "augmented_assignment_expression" and parent.child_by_field_name("operator").text in (b"??=", b"||=")
+    if parent is None or (parent.type not in ("variable_declarator", "assignment_expression") and not nullish):
         return None, set()
     target = parent.child_by_field_name("name") or parent.child_by_field_name("left")
     if target is None:
@@ -724,12 +726,32 @@ def _receiver(call):
     return (resolve(first) if first is not None else None), names
 
 
-def _reassigned(names: set[bytes], scope, parent, child) -> bool:
-    """One of ``names`` is assigned again on the path from ``parent`` to ``child``."""
+_CONDITIONAL = frozenset({
+    "if_statement", "else_clause", "switch_case", "switch_default", "ternary_expression", "catch_clause",
+    "for_statement", "for_in_statement", "while_statement", "do_statement", "binary_expression",
+    "arrow_function", "function_expression", "function_declaration", "method_definition",
+})
+
+
+def _always_after(node, parent) -> bool:
+    """``node`` runs whenever the code after ``parent`` does: no branch, loop or function between them."""
+    cur = node.parent
+    while cur is not None and not (cur.start_byte <= parent.start_byte and parent.end_byte <= cur.end_byte):
+        if cur.type in _CONDITIONAL:
+            return False
+        cur = cur.parent
+    return True
+
+
+def _reassigned(names: set[bytes], decl, scope, parent, child) -> bool:
+    """The same binding as ``decl`` is assigned again on every path from ``parent`` to ``child``."""
     for n in _walk(scope):
         if n.type == "assignment_expression" and parent.end_byte <= n.start_byte < child.start_byte:
             left = n.child_by_field_name("left")
-            if left is not None and left.type == "identifier" and left.text in names and not _exclusive(parent, n):
+            if left is None or left.type != "identifier" or left.text not in names or not _always_after(n, parent):
+                continue
+            found = resolve(left)
+            if decl is None or found is None or found.id == decl.id:
                 return True
     return False
 
@@ -769,8 +791,8 @@ def _parent_then_children(root, path: str, tool_id: str) -> Iterator[Finding]:
                     if c.start_byte > parent.end_byte and w[1] in _CHILD_OPS and w[0] != model
                     and len(kid_reps) > len(reps) and kid_reps[: len(reps)] == reps
                     and (tx is None or tx != kid_tx)
-                    and _uses(_chain(c)[-1], decl, names)
-                    and not _reassigned(names, owner, parent, c)
+                    and _uses(_query(c), decl, names)
+                    and not _reassigned(names, decl, owner, parent, c)
                     and not _exclusive(parent, c) and not _left_before(parent, c)
                 ),
                 None,
