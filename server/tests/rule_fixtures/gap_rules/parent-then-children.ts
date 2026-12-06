@@ -247,3 +247,73 @@ export async function handlerOnly(input: Input, existing: Doc) {
     await prisma.docTag.create({ data: { docId: existing.id, tag } }).catch(() => console.log(doc.id));
   }
 }
+
+// Flow pass: the open findings from #661.
+// A transaction that does not wait for its children can commit before they fail.
+export async function txDiscardsMap(input: Input) {
+  await prisma.$transaction(async (tx) => {
+    const doc = await tx.doc.create({ data: { title: input.title } }); // flagged
+    input.tags.map(async (tag) => tx.docTag.create({ data: { docId: doc.id, tag } }));
+  });
+}
+
+// Skip: a sync Drizzle transaction runs a sync forEach in place.
+export function syncDrizzle(input: Input) {
+  db.transaction((tx) => {
+    const list = tx.insert(lists).values({ name: input.name }).returning().get();
+    input.items.forEach((item) => tx.insert(items).values({ listId: list.id, ...item }).run());
+  });
+}
+
+// A default client means a call without one runs outside a transaction.
+export async function saveWithDefault(input: Input, tx = prisma) {
+  const doc = await tx.doc.create({ data: { title: input.title } }); // flagged
+  for (const tag of input.tags) await tx.docTag.create({ data: { docId: doc.id, tag } });
+}
+
+// An unrelated `.batch` is no transaction.
+export async function loaderBatch(input: Input) {
+  await loader.batch(async () => {
+    const doc = await prisma.doc.create({ data: { title: input.title } }); // flagged
+    for (const tag of input.tags) await prisma.docTag.create({ data: { docId: doc.id, tag } });
+  });
+}
+
+// Skip: a typed transaction client parameter is the caller's transaction.
+export async function saveInCallerTx(tx: Prisma.TransactionClient, input: Input) {
+  const doc = await tx.doc.create({ data: { title: input.title } });
+  for (const tag of input.tags) await tx.docTag.create({ data: { docId: doc.id, tag } });
+}
+
+// Skip: a failed root-client child rejects the transaction callback, which rolls the parent back.
+export async function rootChildRollsBack(input: Input) {
+  await prisma.$transaction(async (tx) => {
+    const doc = await tx.doc.create({ data: { title: input.title } });
+    for (const tag of input.tags) await prisma.docTag.create({ data: { docId: doc.id, tag } });
+  });
+}
+
+// Skip: the middle case's break stops the fallthrough.
+export async function middleBreak(kind: string, input: Input) {
+  let doc = input.existing;
+  switch (kind) {
+    case "new":
+      doc = await prisma.doc.create({ data: { title: input.title } });
+    case "log":
+      log(kind);
+      break;
+    case "tag":
+      for (const tag of input.tags) await prisma.docTag.create({ data: { docId: doc.id, tag } });
+  }
+}
+
+// The children in finally still run after the return.
+export async function childrenInFinally(input: Input) {
+  let doc = input.existing;
+  try {
+    doc = await prisma.doc.create({ data: { title: input.title } }); // flagged
+    return doc;
+  } finally {
+    for (const tag of input.tags) await prisma.docTag.create({ data: { docId: doc.id, tag } });
+  }
+}

@@ -240,3 +240,60 @@ export async function guarded(url: string, enabled: boolean) {
 export async function absentHandler(url: string) {
   await Promise.allSettled([fetch(url).catch(undefined)]); // flagged
 }
+
+// Flow pass: the open findings from #659.
+// A handler attached after an early return leaves that return unhandled.
+export async function earlyReturnAlias(urls: string[], skip: boolean) {
+  await Promise.allSettled( // flagged
+    urls.map((url) => {
+      const job = fetch(url);
+      if (skip) return job;
+      job.catch(logError);
+      return job;
+    }),
+  );
+}
+
+// Skip: the handler is attached before every return.
+export async function handlerFirst(urls: string[]) {
+  await Promise.allSettled(
+    urls.map((url) => {
+      const job = fetch(url);
+      job.catch(logError);
+      return job;
+    }),
+  );
+}
+
+// A destructured binding takes one element of the array, not the Map beside it.
+export async function destructuredClient(row: Row) {
+  const [db, cache] = [prismaClient(), new Map<string, Row>()];
+  await Promise.allSettled([db.user.update(row)]); // flagged
+  return cache;
+}
+
+// Skip: the invoked function's promise has its own logging catch.
+export async function invokedWithCatch(url: string) {
+  await Promise.allSettled([(async () => { await fetch(url); })().catch(logError)]);
+}
+
+// Skip: an invoked function whose promise is dropped is not the item.
+export async function invokedDropped(url: string) {
+  await Promise.allSettled([
+    (async () => {
+      void (async () => { await fetch(url); })();
+      return render(url);
+    })(),
+  ]);
+}
+
+// An expression guard without parentheses still throws the result away.
+export async function bareGuard(url: string, ok: boolean) {
+  ok && await Promise.allSettled([fetch(url)]); // flagged
+}
+
+// A named handler that does nothing is no handler.
+const ignore = () => {};
+export async function namedEmptyHandler(url: string) {
+  await Promise.allSettled([fetch(url).catch(ignore)]); // flagged
+}
