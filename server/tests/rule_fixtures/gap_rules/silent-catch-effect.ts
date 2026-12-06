@@ -268,3 +268,8 @@ export async function loadOnce(url: string) {
     await (pending ??= fetch(url));
   } catch {} // flagged
 }
+export async function loadAgain(url: string) {
+  try {
+    await (pending = fetch(url));
+  } catch {} // flagged
+}
