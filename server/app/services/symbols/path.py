@@ -168,9 +168,9 @@ def _spans(root, body) -> List[Tuple[int, int, Optional[str]]]:
 
 def registrations(idx: SymbolIndex, graph: CallGraph, src: Source, name: str) -> List[dict]:
     """Each non-test call with the quoted ``name`` as a direct argument, from a syntax tree. The first hop
-    is what its handler (the last function argument) calls, else what the whole call makes. Calls that
-    pass the name as their first argument come first: ``tools.write("notes_create", ...)`` before
-    ``hint("notes_create")``."""
+    is what its handler (the last function argument) calls, else what the whole call makes. Calls in MCP's
+    shape (name, options object, handler) come first: ``tools.write("notes_create", {...}, async () => ...)``
+    before ``hint("call", "notes_create")``."""
     quoted = {q + name + q for q in "\"'`"}
     S = idx.symbols
     found = []
@@ -192,6 +192,10 @@ def registrations(idx: SymbolIndex, graph: CallGraph, src: Source, name: str) ->
                 inner, via = _forwarded(root, call)
                 if inner is not None:
                     call, handler = inner, _handler(inner)
+            # MCP's shape, as in server.tool / server.registerTool / tools.write: name, options object, handler.
+            tool = handler is not None and any(
+                a.type in ("object", "dictionary") for a in call.child_by_field_name("arguments").named_children
+            )
             spans = _spans(root, handler or call)
             a, b = _lines(call)
             units = {graph.unit_of(s.id) for s in S.values() if s.file == file and s.line <= a <= s.end_line and s.kind != "module"} - {None}
@@ -205,8 +209,8 @@ def registrations(idx: SymbolIndex, graph: CallGraph, src: Source, name: str) ->
             calls = sorted((l, c, h) for c, (l, h) in hits.items())
             if handler is None and not calls:
                 continue
-            found.append({"file": file, "line": a, "end": b, "first": first, "via": via, "calls": [(c, l, h) for l, c, h in calls]})
-    found.sort(key=lambda r: (not r["first"], r["file"], r["line"]))
+            found.append({"file": file, "line": a, "end": b, "tool": tool, "via": via, "calls": [(c, l, h) for l, c, h in calls]})
+    found.sort(key=lambda r: (not r["tool"], r["file"], r["line"]))
     return found
 
 
@@ -224,9 +228,11 @@ def build(idx: SymbolIndex, name: str, question: Optional[str] = None, rows: Opt
             funcs.append(u)
     regs = registrations(idx, graph, src, name)
     reg_names = [f"{r['file']}:{r['line']}" for r in regs]
+    # An MCP-shaped registration of the name is the entry, even when a function shares it (the search tool,
+    # not routing-engine's search()). Else a function of that name (declarations(), not a
+    # measurePhase("declarations", ...) label), else any call that passes the name.
     fn_names = [f"{S[u].qualified} ({S[u].file}:{S[u].line})" for u in funcs]
-    # A tool name copied from the question: its registration is the entry, even when a function shares the name.
-    if regs and (regs[0]["first"] or not funcs):
+    if regs and (regs[0]["tool"] or not funcs):
         reg = regs[0]
         entry = ENTRY
         first = [(c, line, reg["file"], h) for c, line, h in reg["calls"]]
