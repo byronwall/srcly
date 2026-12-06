@@ -132,6 +132,46 @@ def _first_param(fn) -> Optional[str]:
     return p.text.decode() if p is not None and p.type == "identifier" else None
 
 
+API = {"registerTool", "tool"}  # the MCP SDK's registration methods
+
+
+def _callee(call) -> Optional[str]:
+    """The called name: ``write`` for ``tools.write(...)``, ``span`` for ``span(...)``."""
+    fn = call.child_by_field_name("function")
+    if fn is not None and fn.type in ("member_expression", "attribute"):
+        fn = fn.child_by_field_name("property") or fn.child_by_field_name("attribute")
+    return fn.text.decode() if fn is not None and fn.type in ("identifier", "property_identifier") else None
+
+
+def _registrars(idx: SymbolIndex, src: Source) -> set:
+    """``registerTool`` and ``tool``, plus each name defined in a file that calls one of them: visual-notes'
+    ``tools.write`` is ``write: register(false)`` beside ``server.registerTool(...)``. A telemetry
+    ``span("render", {...}, cb)`` is defined nowhere near one, so it is not a registration."""
+    names = set(API)
+    for file in sorted({s.file for s in idx.symbols.values() if not idx.is_test(s)}):
+        text = "\n".join(src.lines(file))
+        if "registerTool(" not in text and ".tool(" not in text:
+            continue
+        root = _parse(file, text)
+        if not any(
+            n.type in CALLS and _callee(n) in API and len(n.child_by_field_name("arguments").named_children) >= 2
+            for n in _walk(root)
+        ):
+            continue
+        for n in _walk(root):
+            if n.type in ("method_definition", "method_signature", "function_declaration", "function_definition"):
+                k = n.child_by_field_name("name")
+            elif n.type in ("variable_declarator", "pair"):
+                v = n.child_by_field_name("value")
+                k = n.child_by_field_name("name" if n.type == "variable_declarator" else "key")
+                k = k if v is not None and v.type in FUNCS | CALLS else None
+            else:
+                continue
+            if k is not None:
+                names.add(k.text.decode())
+    return names
+
+
 def _forwarded(root, call):
     """``helper("tool")`` where ``helper(name)`` runs ``tools.write(name, ..., handler)``: that inner call."""
     fn = call.child_by_field_name("function")
@@ -168,12 +208,14 @@ def _spans(root, body) -> List[Tuple[int, int, Optional[str]]]:
 
 def registrations(idx: SymbolIndex, graph: CallGraph, src: Source, name: str) -> List[dict]:
     """Each non-test call with the quoted ``name`` as a direct argument, from a syntax tree. The first hop
-    is what its handler (the last function argument) calls, else what the whole call makes. Calls in MCP's
-    shape (name, options object, handler) come first: ``tools.write("notes_create", {...}, async () => ...)``
-    before ``hint("call", "notes_create")``."""
+    is what its handler (the last function argument) calls, else what the whole call makes. Tool
+    registrations come first: MCP's shape (name, options object, handler) through ``registerTool``, ``tool``
+    or a wrapper of one, so ``tools.write("notes_create", {...}, async () => ...)`` before
+    ``hint("call", "notes_create")`` or ``span("notes_create", {...}, cb)``."""
     quoted = {q + name + q for q in "\"'`"}
     S = idx.symbols
     found = []
+    apis = None
     for file in sorted({s.file for s in S.values() if not idx.is_test(s)}):
         text = "\n".join(src.lines(file))
         if not any(q in text for q in quoted):
@@ -192,10 +234,13 @@ def registrations(idx: SymbolIndex, graph: CallGraph, src: Source, name: str) ->
                 inner, via = _forwarded(root, call)
                 if inner is not None:
                     call, handler = inner, _handler(inner)
-            # MCP's shape, as in server.tool / server.registerTool / tools.write: name, options object, handler.
+            # MCP's shape (name, options object, handler) through an MCP API or a wrapper of one.
             tool = handler is not None and any(
                 a.type in ("object", "dictionary") for a in call.child_by_field_name("arguments").named_children
             )
+            if tool:
+                apis = _registrars(idx, src) if apis is None else apis
+                tool = _callee(call) in apis
             spans = _spans(root, handler or call)
             a, b = _lines(call)
             units = {graph.unit_of(s.id) for s in S.values() if s.file == file and s.line <= a <= s.end_line and s.kind != "module"} - {None}
@@ -228,9 +273,9 @@ def build(idx: SymbolIndex, name: str, question: Optional[str] = None, rows: Opt
             funcs.append(u)
     regs = registrations(idx, graph, src, name)
     reg_names = [f"{r['file']}:{r['line']}" for r in regs]
-    # An MCP-shaped registration of the name is the entry, even when a function shares it (the search tool,
-    # not routing-engine's search()). Else a function of that name (declarations(), not a
-    # measurePhase("declarations", ...) label), else any call that passes the name.
+    # A tool registration of the name is the entry, even when a function shares it (the search tool,
+    # not routing-engine's search()). Else a function of that name (render(), not a span("render", {...}, cb)
+    # label), else any call that passes the name.
     fn_names = [f"{S[u].qualified} ({S[u].file}:{S[u].line})" for u in funcs]
     if regs and (regs[0]["tool"] or not funcs):
         reg = regs[0]

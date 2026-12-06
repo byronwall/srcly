@@ -50,10 +50,19 @@ def test_a_tool_with_an_inline_handler_maps_and_ranks_what_it_calls(tmp_path: Pa
         tmp_path,
         "src/a-hints.ts",
         "export function warn(x: string) { return say('call', 'notes_save', fmt(x)); }\n"
-        "export function timed(x: string) { return measure('trimDots', () => fmt(x)); }\n"
-        "function measure(label: string, run: () => string) { return run(); }\n"
+        "export function timed(x: string) { return measure('trimDots', { at: 1 }, () => fmt(x)); }\n"
+        "function measure(label: string, attrs: object, run: () => string) { return run(); }\n"
         "function say(a: string, b: string, c: string) { return a + b + c; }\n"
         "function fmt(x: string) { return x; }\n",
+    )
+    # tools.read and tools.write register through the MCP SDK; measure() above has their shape but does not.
+    write(
+        tmp_path,
+        "src/registry.ts",
+        "export function makeTools(server: any) {\n"
+        "  const register = (ro: boolean) => (name: string, spec: object, fn: any) => server.registerTool(name, spec, fn);\n"
+        "  return { read: register(true), write: register(false) };\n"
+        "}\n",
     )
     idx = build_symbol_index(tmp_path, use_cache=False)
 
@@ -74,7 +83,7 @@ def test_a_tool_with_an_inline_handler_maps_and_ranks_what_it_calls(tmp_path: Pa
     out = path.build(idx, "notes_undo")
     assert "Entry: the `notes_undo` registration (src/tools.ts:12-12, through twin)" in out
     assert "\nundo  src/shared.ts:4" in out and "Also found: notes_undo (src/shared.ts:5)" in out
-    # A function of the name wins over a call that only labels something with it.
+    # A function of the name wins over a call that only labels something with it, even in MCP's shape.
     assert path.build(idx, "trimDots").splitlines()[1].startswith("Entry: trimDots (src/paths.ts:2)")
 
     # The map rows still print when no function matches the question.
