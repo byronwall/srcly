@@ -13,7 +13,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Optional, Sequence
 
-from app.services.findings import astgrep, async_loops, builtin_ts, copied_type_casts, duplicate_types, reachability, ruff, solid, typescript
+from app.services.findings import astgrep, async_loops, builtin_ts, copied_type_casts, duplicate_types, effects, reachability, ruff, solid, typescript
 from app.services.findings.model import Finding, FindingsResult, ToolRun
 from app.services.findings.tools import Tool, run
 
@@ -35,7 +35,7 @@ def plan_tools(root: Path, *, portable: bool = False, stop: Optional[Path] = Non
     - srcly's TS rules on every TS file;
     - srcly's reachability check over the whole TS import graph, and its
       Solid rules on every file that imports ``solid-js``, and its
-      await-in-loop rule on every non-test JS/TS file, and its duplicate-type
+      await-in-loop and effect rules on every non-test JS/TS file, and its duplicate-type
       rule over every non-test TS file, and its copied-type-cast rule (a
       type-checked Node script) per project tsconfig;
     - the project's ast-grep rule pack in ``.srcly/rules/``, when it has one.
@@ -54,6 +54,7 @@ def plan_tools(root: Path, *, portable: bool = False, stop: Optional[Path] = Non
         reachability.ReachabilityTool(root),
         solid.SolidTool(root),
         async_loops.AwaitInLoopTool(root),
+        effects.EffectsTool(root),
         duplicate_types.DuplicateTypeTool(root),
         *([] if portable else copied_type_casts.plan(root, stop)),
     ]
