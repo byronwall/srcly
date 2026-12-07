@@ -1,9 +1,13 @@
+import shutil
 from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
 
 from app.main import app
+from app.services.dataflow import engine as dataflow_engine
+from app.services.dataflow.availability import ENGINE_DIR
+from app.services.dataflow.engine import EngineRegistry
 
 
 @pytest.fixture
@@ -166,3 +170,227 @@ def test_flows_keep_constructed_classes_and_folder_globs(client, tmp_path: Path)
     assert [(f["id"], f["files"]) for f in jobs["flows"]] == [("jobs/run.ts#run", [["jobs/run.ts", 0], ["plain.ts", 1]])]
     py = client.get("/api/symbols/flows", params={"path": str(tmp_path), "group": "Py"}).json()
     assert py["flows"][0]["files"] == [["mk.py", 0], ["py.py", 1]] and py["flows"][0]["functions"] == 2
+
+
+@pytest.fixture(params=["tree-sitter", "checker"])
+def flow_repo(request, tmp_path: Path, monkeypatch):
+    """A root whose flows are read once per binder: both must give the same call tree."""
+    (tmp_path / ".git").mkdir()
+    if request.param == "tree-sitter":
+        yield tmp_path, "tree-sitter"  # no tsconfig: the checker cannot run
+        return
+    if shutil.which("node") is None or not (ENGINE_DIR / "node_modules" / "tsx").is_dir():
+        pytest.skip("needs node and `cd engine && pnpm install`")
+    (tmp_path / "tsconfig.json").write_text(
+        '{ "compilerOptions": { "strict": true, "jsx": "preserve", "module": "esnext", "moduleResolution": "bundler", "target": "es2022", "experimentalDecorators": true, "noEmit": true }, "include": ["."] }',
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("SRCLY_ENGINE_DEV", "1")
+    registry = EngineRegistry()
+    monkeypatch.setattr(dataflow_engine, "registry", registry)
+    try:
+        yield tmp_path, "checker"
+    finally:
+        registry.close_all()
+
+
+def _flows(client, flow_repo, **params):
+    root, binder = flow_repo
+    body = client.get("/api/symbols/flows", params={"path": str(root), **params}).json()
+    assert body["index"]["binder"] == binder
+    return {f["id"]: f for f in body["flows"]}
+
+
+def test_flow_of_a_default_exported_arrow_component(client, flow_repo):
+    # 644
+    root, _ = flow_repo
+    (root / "lib.ts").write_text("export function load() {}\n", encoding="utf-8")
+    (root / "child.tsx").write_text('import { load } from "./lib";\nexport const Child = () => { load(); return null; };\n', encoding="utf-8")
+    (root / "page.tsx").write_text('import { Child } from "./child";\nexport default () => <Child />;\n', encoding="utf-8")
+    flows = _flows(client, flow_repo)
+    # The page is the entry, not Child, and its flow reads all three files.
+    assert list(flows) == ["page.tsx#default"]
+    assert flows["page.tsx#default"]["files"] == [["page.tsx", 0], ["child.tsx", 1], ["lib.ts", 2]]
+
+
+def _rows(client, flow_repo, entry):
+    """A flow's rows as (id, depth, state, at). Every call line must be inside the span of the row that makes the call."""
+    root, _ = flow_repo
+    rows = client.get("/api/symbols/flow", params={"path": str(root), "id": entry}).json()["rows"]
+    for n, row in enumerate(rows):
+        if row["depth"] == 0:
+            continue
+        caller = next(r for r in reversed(rows[:n]) if r["depth"] == row["depth"] - 1 and r["state"] == "open")
+        assert all(caller["line"] <= line <= caller["endLine"] for line in row["at"]), (caller, row)
+    return [(r["id"], r["depth"], r["state"], r["at"]) for r in rows]
+
+
+def test_flow_follows_an_arrow_function_class_field(client, flow_repo):
+    # 645
+    root, _ = flow_repo
+    (root / "load.ts").write_text("export function load() {}\n", encoding="utf-8")
+    (root / "worker.ts").write_text('import { load } from "./load";\nexport class Worker {\n  size = 1;\n  handle = () => load();\n}\n', encoding="utf-8")
+    (root / "runner.ts").write_text('import { Worker } from "./worker";\nexport function run(worker: Worker) {\n  worker.handle();\n}\n', encoding="utf-8")
+    assert _flows(client, flow_repo)["runner.ts#run"]["files"] == [["runner.ts", 0], ["worker.ts", 1], ["load.ts", 2]]
+    assert _rows(client, flow_repo, "runner.ts#run") == [
+        ("runner.ts#run", 0, "open", []),
+        ("worker.ts#Worker.handle", 1, "open", [3]),
+        ("load.ts#load", 2, "open", [4]),
+    ]
+    # A data field is no function to read.
+    assert client.get("/api/symbols/flow", params={"path": str(root), "id": "worker.ts#Worker.size"}).status_code == 404
+
+
+def test_constructor_flow_follows_field_initializers_and_super(client, flow_repo):
+    # 646
+    root, _ = flow_repo
+    for name in ("field", "base", "ctor", "fixed"):
+        (root / f"{name}_dep.ts").write_text(f"export function {name}Dep() {{ return 1; }}\n", encoding="utf-8")
+    (root / "base.ts").write_text('import { baseDep } from "./base_dep";\nexport class Base {\n  constructor() {\n    baseDep();\n  }\n}\n', encoding="utf-8")
+    (root / "w.ts").write_text(
+        'import { Base } from "./base";\nimport { fieldDep } from "./field_dep";\nimport { ctorDep } from "./ctor_dep";\nimport { fixedDep } from "./fixed_dep";\n'
+        "export class W extends Base {\n"  # 5
+        "  store = fieldDep();\n"  # 6
+        "  static shared = fixedDep();\n"  # 7
+        "  constructor() {\n"  # 8
+        "    super();\n"  # 9
+        "    ctorDep();\n"  # 10
+        "  }\n}\n"
+        "export class V extends Base {\n"  # 13
+        "  store = fieldDep();\n"  # 14
+        "}\n",
+        encoding="utf-8",
+    )
+    (root / "f.ts").write_text('import { V, W } from "./w";\nexport function makeW() {\n  return new W();\n}\nexport function makeV() {\n  return new V();\n}\n', encoding="utf-8")
+    flows = _flows(client, flow_repo)
+    # Base's constructor is reached from both, so it is no entry of its own. A static field runs once, not per `new`.
+    assert set(flows) == {"f.ts#makeW", "f.ts#makeV"}
+    assert flows["f.ts#makeW"]["files"] == [["f.ts", 0], ["w.ts", 1], ["field_dep.ts", 2], ["base.ts", 2], ["ctor_dep.ts", 2], ["base_dep.ts", 3]]
+    assert _rows(client, flow_repo, "f.ts#makeW") == [
+        ("f.ts#makeW", 0, "open", []),
+        ("w.ts#W.constructor", 1, "open", [3]),
+        ("field_dep.ts#fieldDep", 2, "open", [6]),
+        ("base.ts#Base.constructor", 2, "open", [9]),
+        ("base_dep.ts#baseDep", 3, "open", [4]),
+        ("ctor_dep.ts#ctorDep", 2, "open", [10]),
+    ]
+    # No constructor of its own: the class is read for its field initializers, then the base constructor runs.
+    assert _rows(client, flow_repo, "f.ts#makeV") == [
+        ("f.ts#makeV", 0, "open", []),
+        ("w.ts#V", 1, "open", [6]),
+        ("base.ts#Base.constructor", 2, "open", [13]),
+        ("base_dep.ts#baseDep", 3, "open", [4]),
+        ("field_dep.ts#fieldDep", 2, "open", [14]),
+    ]
+
+
+def test_constructor_flow_follows_an_inherited_python_init(client, tmp_path: Path):
+    # 646
+    (tmp_path / ".git").mkdir()
+    (tmp_path / "dep.py").write_text("def base_dep():\n    pass\n\ndef mixin_dep():\n    pass\n\ndef make_filter():\n    pass\n", encoding="utf-8")
+    (tmp_path / "base.py").write_text("from dep import base_dep\n\nclass Base:\n    def __init__(self):\n        base_dep()\n", encoding="utf-8")
+    (tmp_path / "mixed.py").write_text(
+        "from base import Base\nfrom dep import make_filter, mixin_dep\n\n"
+        "class Plugin(Base):\n    pass\n\n"  # 4
+        "class Mixin(Base):\n    tags = make_filter()\n\n    def __init__(self):\n        mixin_dep()\n\n"  # 7: a class-body call runs once, when the class is defined
+        "class Both(Plugin, Mixin):\n    pass\n",  # 13
+        encoding="utf-8",
+    )
+    (tmp_path / "sub.py").write_text(
+        "from base import Base\n\nclass Plain(Base):\n    pass\n\nclass Deep(Plain):\n    pass\n\nclass Own(Base):\n    def __init__(self):\n        super().__init__()\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "mk.py").write_text(
+        "from sub import Deep, Own, Plain\nfrom mixed import Both\n\ndef plain():\n    return Plain()\n\ndef deep():\n    return Deep()\n\ndef own():\n    return Own()\n\ndef both():\n    return Both()\n",
+        encoding="utf-8",
+    )
+    flows = {f["id"]: f["files"] for f in client.get("/api/symbols/flows", params={"path": str(tmp_path)}).json()["flows"]}
+    # Base.__init__ is reached from each one, so it is no entry of its own. Deep runs the
+    # __init__ it inherits through Plain: the first one in its method resolution order.
+    assert flows == {
+        "mk.py#plain": [["mk.py", 0], ["sub.py", 1], ["base.py", 2], ["dep.py", 3]],
+        "mk.py#deep": [["mk.py", 0], ["sub.py", 1], ["base.py", 2], ["dep.py", 3]],
+        "mk.py#own": [["mk.py", 0], ["sub.py", 1], ["base.py", 2], ["dep.py", 3]],
+        "mk.py#both": [["mk.py", 0], ["mixed.py", 1], ["dep.py", 3]],
+    }
+    assert _rows(client, (tmp_path, "tree-sitter"), "mk.py#plain") == [
+        ("mk.py#plain", 0, "open", []),
+        ("sub.py#Plain", 1, "open", [5]),
+        ("base.py#Base.__init__", 2, "open", [3]),
+        ("dep.py#base_dep", 3, "open", [5]),
+    ]
+    # Both(Plugin, Mixin): Python's order is Both, Plugin, Mixin, Base, so Mixin.__init__ runs, not
+    # Base's. Mixin's `tags = make_filter()` is no call of its __init__.
+    assert _rows(client, (tmp_path, "tree-sitter"), "mk.py#both") == [
+        ("mk.py#both", 0, "open", []),
+        ("mixed.py#Both", 1, "open", [14]),
+        ("mixed.py#Mixin.__init__", 2, "open", [13]),
+        ("dep.py#mixin_dep", 3, "open", [11]),
+    ]
+
+
+def test_a_static_method_named_constructor_is_not_the_constructor(client, flow_repo):
+    # 647
+    root, _ = flow_repo
+    (root / "wrong.ts").write_text("export function wrong() {}\n", encoding="utf-8")
+    (root / "worker.ts").write_text('import { wrong } from "./wrong";\nexport class Worker {\n  static constructor() {\n    wrong();\n  }\n}\n', encoding="utf-8")
+    (root / "make.ts").write_text('import { Worker } from "./worker";\nexport function make() {\n  return new Worker();\n}\n', encoding="utf-8")
+    # `new Worker()` never runs the static method, so wrong.ts is not in its flow.
+    assert _flows(client, flow_repo)["make.ts#make"]["files"] == [["make.ts", 0], ["worker.ts", 1]]
+    assert _rows(client, flow_repo, "make.ts#make") == [("make.ts#make", 0, "open", []), ("worker.ts#Worker", 1, "open", [3])]
+
+
+def test_flow_reader_shows_direct_self_recursion(client, flow_repo):
+    # 650
+    root, _ = flow_repo
+    (root / "a.ts").write_text(
+        "export function walk(n: number): number {\n"  # 1
+        "  helper();\n"  # 2
+        "  return n ? walk(n - 1) : 0;\n"  # 3
+        "}\n"
+        "export function viaCallback(xs: number[]) {\n"  # 5
+        "  const each = (x: number) => {\n"  # 6
+        "    viaCallback([x]);\n"  # 7
+        "  };\n"
+        "  each(1);\n"  # 9
+        "  helper();\n"  # 10
+        "}\n"
+        "function helper() {}\n"
+        "export class Tree {\n"  # 13
+        "  visit(depth: number) {\n"  # 14
+        "    helper();\n"  # 15
+        "    if (depth) this.visit(depth - 1);\n"  # 16
+        "  }\n}\n",
+        encoding="utf-8",
+    )
+    assert _rows(client, flow_repo, "a.ts#walk") == [("a.ts#walk", 0, "open", []), ("a.ts#helper", 1, "open", [2]), ("a.ts#walk", 1, "recursion", [3])]
+    # The callback's call back into its holder is recursion; the holder's call to its own callback is not.
+    assert _rows(client, flow_repo, "a.ts#viaCallback") == [("a.ts#viaCallback", 0, "open", []), ("a.ts#viaCallback", 1, "recursion", [7]), ("a.ts#helper", 1, "open", [10])]
+    assert _rows(client, flow_repo, "a.ts#Tree.visit") == [("a.ts#Tree.visit", 0, "open", []), ("a.ts#helper", 1, "open", [15]), ("a.ts#Tree.visit", 1, "recursion", [16])]
+    # The grid's counts do not change: walk and helper.
+    assert client.get("/api/symbols/flow", params={"path": str(root), "id": "a.ts#walk"}).json()["flow"]["functions"] == 2
+
+
+def test_flow_reader_shows_python_self_recursion(client, tmp_path: Path):
+    # 650
+    (tmp_path / "a.py").write_text(
+        "def walk(n):\n    return walk(n - 1) if n else 0\n\nclass Tree:\n    def visit(self, depth):\n        if depth:\n            self.visit(depth - 1)\n"
+        "\nclass Worker:\n    def kill(self):\n        self.proc.kill()\n"  # 9: another object's kill, matched by its name alone
+        "\ndef form():\n    class F:\n        choices = locale()\n\n    return F\n\ndef locale():\n    return []\n",  # 13: a local class body runs with its function
+        encoding="utf-8",
+    )
+    assert _rows(client, (tmp_path, "tree-sitter"), "a.py#walk") == [("a.py#walk", 0, "open", []), ("a.py#walk", 1, "recursion", [2])]
+    assert _rows(client, (tmp_path, "tree-sitter"), "a.py#Tree.visit") == [("a.py#Tree.visit", 0, "open", []), ("a.py#Tree.visit", 1, "recursion", [7])]
+    assert _rows(client, (tmp_path, "tree-sitter"), "a.py#Worker.kill") == [("a.py#Worker.kill", 0, "open", [])]
+    assert _rows(client, (tmp_path, "tree-sitter"), "a.py#form") == [("a.py#form", 0, "open", []), ("a.py#locale", 1, "open", [15])]
+
+
+def test_a_decorator_call_is_inside_its_class_span(client, flow_repo):
+    # 649
+    root, _ = flow_repo
+    (root / "k.ts").write_text("function tag() { return (_c: unknown) => {}; }\n@tag()\nexport class K {}\n", encoding="utf-8")
+    (root / "make.ts").write_text('import { K } from "./k";\nexport function make() {\n  return new K();\n}\n', encoding="utf-8")
+    # `_rows` checks that line 2, the decorator's call, is inside K's span.
+    assert _rows(client, flow_repo, "make.ts#make") == [("make.ts#make", 0, "open", []), ("k.ts#K", 1, "open", [3]), ("k.ts#tag", 2, "open", [2])]
+    rows = client.get("/api/symbols/flow", params={"path": str(root), "id": "make.ts#make"}).json()["rows"]
+    assert (rows[1]["line"], rows[1]["endLine"]) == (2, 3)

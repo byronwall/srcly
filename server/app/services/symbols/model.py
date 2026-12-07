@@ -93,6 +93,8 @@ class Symbol:
     # Where the declaration's name is: (line, 1-based UTF-16 column), several when one id holds
     # same-named locals. TypeScript only; empty for Python.
     names: List[Tuple[int, int]] = field(default_factory=list)
+    # A TypeScript class member declared `static`: it belongs to the class, not to an instance.
+    static: bool = False
 
     @property
     def qualified(self) -> str:
@@ -156,3 +158,5 @@ class FileSymbols:
     routers: Dict[str, str] = field(default_factory=dict)
     includes: List[Tuple[str, str, str]] = field(default_factory=list)
     requests: List[HttpRequest] = field(default_factory=list)
+    # Calls a symbol makes to itself, (symbol id, line): no edge of the graph, kept for the flow reader.
+    self_calls: List[Tuple[str, int]] = field(default_factory=list)

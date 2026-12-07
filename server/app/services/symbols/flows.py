@@ -10,6 +10,11 @@ from that one list.
 The unit is a function or method. A function nested in another one (a callback, a local helper)
 is part of the function that holds it, so its calls count as that function's calls.
 
+``new X()`` runs X's constructor: its own one, with the calls of X's instance field initializers,
+or the class itself when it declares none. A class with no constructor of its own then runs the
+one it inherits. A call a function makes to itself is no edge: the reader shows it as a row, and
+no count changes.
+
 Entries come in groups:
 
 - ``Entry points``: call-graph roots, functions nothing else calls (outside tests) that call
@@ -87,32 +92,121 @@ class CallGraph:
         self.callers: Dict[str, Set[str]] = defaultdict(set)
         # (caller, callee) -> the caller's lines that make the call.
         self.sites: Dict[Tuple[str, str], List[int]] = defaultdict(list)
+        # unit -> the lines where it calls itself. No edge: only the reader shows them.
+        self.recursion: Dict[str, List[int]] = defaultdict(list)
+        # A constructor with its class's field initializers: the lines a reader needs for it.
+        self.spans: Dict[str, Tuple[int, int]] = {}
+        # Python class id -> its method resolution order (None: no consistent order).
+        self.mros: Dict[str, Optional[List[str]]] = {}
         for r in index.references:
-            if r.kind not in ("call", "instantiate"):
-                continue
-            a, b = self.unit_of(r.source), self.unit_of(self._callee(r.target))
-            if not a or not b or a == b:
-                continue
-            if index.is_test(S[a]) or index.is_test(S[b]):
-                continue
-            self.callers[b].add(a)
-            if (a, b) not in self.sites:
-                self.calls[a].append(b)
-            self.sites[(a, b)].append(r.line)
-        for lines in self.sites.values():
+            if r.kind in ("call", "instantiate"):
+                self._add(r.source, r.target, r.line)
+        for sid, lines in index.self_calls.items():
+            for line in lines:
+                self._add(sid, sid, line)
+        # A class with no constructor of its own runs the one it inherits.
+        for s in list(S.values()):
+            if s.kind == "class" and self._callee(s.id) == s.id:
+                base = self._inherited(s.id)
+                if base:
+                    at = next((r.line for r in (index.references[n] for n in index.out.get(s.id, ())) if r.kind == "extends" and r.target == base), s.line)
+                    self._add(s.id, base, at)
+        for lines in [*self.sites.values(), *self.recursion.values()]:
             lines[:] = sorted(set(lines))
         for a, targets in self.calls.items():
             targets.sort(key=lambda t: (self.sites[(a, t)][0], t))
 
+    def _add(self, source: str, target: str, line: int) -> None:
+        S = self.index.symbols
+        callee = self._callee(target)
+        a, b = self._caller(source), self.unit_of(callee)
+        if not a or not b:
+            return
+        if self.index.is_test(S[a]) or self.index.is_test(S[b]):
+            return
+        if a != self.unit_of(source):
+            # A field initializer is outside its constructor's lines.
+            lo, hi = self.span(a)
+            self.spans[a] = (min(lo, line), max(hi, line))
+        if a == b:
+            # A call back into the function itself. A call to a helper nested in it is not one.
+            if callee == a:
+                self.recursion[a].append(line)
+            return
+        self.callers[b].add(a)
+        if (a, b) not in self.sites:
+            self.calls[a].append(b)
+        self.sites[(a, b)].append(line)
+
+    def span(self, unit: str) -> Tuple[int, int]:
+        """The lines to read for a unit: every line that makes one of its calls is inside."""
+        s = self.index.symbols[unit]
+        return self.spans.get(unit, (s.line, s.end_line))
+
     def _callee(self, sid: str) -> str:
         """``new X()`` runs X's own constructor (``__init__`` in Python), so a class with one stands
         for it. A class without one stays the callee: its file is still read."""
-        s = self.index.symbols.get(sid)
+        S = self.index.symbols
+        s = S.get(sid)
         if s and s.kind == "class":
-            ctor = f"{sid}.__init__" if s.file.endswith((".py", ".pyi")) else f"{sid}.constructor"
-            if ctor in self.index.symbols:
-                return ctor
+            ctor = S.get(f"{sid}.__init__" if s.language == "py" else f"{sid}.constructor")
+            # `static constructor() {}` is a method with that name, not the constructor.
+            if ctor is not None and ctor.kind == "method" and not ctor.static:
+                return ctor.id
         return sid
+
+    def _caller(self, sid: str) -> Optional[str]:
+        """The unit a reference's source runs in. An instance field's initializer runs when its
+        class is constructed; a static one runs once, when the class is declared."""
+        S = self.index.symbols
+        s = S.get(sid)
+        cls = S.get(s.container or "") if s else None
+        if s and cls and s.kind == "field" and cls.kind == "class":
+            if s.language == "py":
+                # A Python class body runs where the class is defined: in the function that holds it, else at import.
+                holder = self.unit_of(cls.id)
+                return holder if holder != cls.id else None
+            if not s.static:
+                return self.unit_of(self._callee(cls.id))
+        return self.unit_of(sid)
+
+    def _inherited(self, sid: str) -> Optional[str]:
+        """The base class whose constructor runs for a class that declares none. TypeScript: the
+        class it extends. Python: the first class after it in its method resolution order that has
+        an ``__init__`` of its own."""
+        S = self.index.symbols
+        if S[sid].language != "py":
+            bases = [b for b in S[sid].bases if b in S and S[b].kind == "class"]
+            return bases[0] if bases else None
+        return next((c for c in (self._mro(sid) or [])[1:] if self._callee(c) != c), None)
+
+    def _mro(self, sid: str, seen: Tuple[str, ...] = ()) -> Optional[List[str]]:
+        """Python's C3 order over the classes of the index (a base from outside it is left out).
+        None when the bases cycle or have no consistent order."""
+        if sid in self.mros:
+            return self.mros[sid]
+        S = self.index.symbols
+        if sid in seen or len(seen) > 50:
+            return None
+        bases = [b for b in S[sid].bases if b in S and S[b].kind == "class"]
+        seqs: List[List[str]] = []
+        for b in bases:
+            m = self._mro(b, (*seen, sid))
+            if m is None:
+                self.mros[sid] = None
+                return None
+            seqs.append(list(m))
+        seqs.append(list(bases))
+        out = [sid]
+        while seqs := [q for q in seqs if q]:
+            head = next((q[0] for q in seqs if not any(q[0] in r[1:] for r in seqs)), None)
+            if head is None:
+                out = None
+                break
+            out.append(head)
+            seqs = [q[1:] if q[0] == head else q for q in seqs]
+        self.mros[sid] = out
+        return out
 
     def unit_of(self, sid: str) -> Optional[str]:
         """The function or method that holds ``sid``: itself, or the outermost function it is nested in."""
@@ -186,7 +280,12 @@ class CallGraph:
             rows.append(TreeRow(id=i, depth=hops[i], state="open", at=at))
             done.add(i)
             path.add(i)
-            for c in self.calls.get(i, ()):
+            own = self.recursion.get(i)
+            first = lambda c: (own if c == i else self.sites[(i, c)])[0]  # noqa: E731
+            for c in sorted([*self.calls.get(i, ()), *([i] if own else [])], key=lambda c: (first(c), c)):
+                if c == i:
+                    rows.append(TreeRow(id=i, depth=hops[i] + 1, state="recursion", at=own))
+                    continue
                 lines = self.sites[(i, c)]
                 if parent.get(c) == i:
                     visit(c, lines)

@@ -36,6 +36,8 @@ class CheckerRefs:
     # Every bound name's position, edges or not (an import clause's name, a recursive call):
     # (file, line) → [(column, end column, symbol id)], for Show references.
     positions: Dict[Tuple[str, int], List[Tuple[int, int, str]]] = field(default_factory=lambda: defaultdict(list))
+    # Calls a symbol makes to itself, (symbol id, line): no edge of the graph, kept for the flow reader.
+    self_calls: List[Tuple[str, int]] = field(default_factory=list)
     generation: Optional[int] = None
     program_hash: Optional[str] = None
 
@@ -171,4 +173,6 @@ def join(result: SymbolRefsResult, symbols: Dict[str, Symbol]) -> CheckerRefs:
             for target in bound:
                 if source != target:
                     out.references.append(Reference(source=source, target=target, kind=r.kind, line=r.line, column=r.column, end_column=r.endColumn))
+                elif r.kind in ("call", "instantiate"):
+                    out.self_calls.append((source, r.line))
     return out

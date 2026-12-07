@@ -57,8 +57,10 @@ export function symbolRefsOp(session: EngineSession, params: { files?: unknown; 
     const visit = (node: TypeScript.Node) => {
       // `x["run"]()` names a member as a string: the same reference as `x.run()`.
       const keyed = ts.isStringLiteralLike(node) && ts.isElementAccessExpression(node.parent) && node.parent.argumentExpression === node;
-      if (ts.isIdentifier(node) || ts.isPrivateIdentifier(node) || keyed) {
-        const ref = bind(ts, checker, source, node, own, intern, toSource);
+      // `super(…)` in a constructor constructs the base class: it binds to the class, as `new Base()` does.
+      const superCall = node.kind === ts.SyntaxKind.SuperKeyword && ts.isCallExpression(node.parent) && node.parent.expression === node;
+      if (ts.isIdentifier(node) || ts.isPrivateIdentifier(node) || keyed || superCall) {
+        const ref = bind(ts, checker, source, node as BoundNode, own, intern, toSource);
         if (ref === "skip") return;
         if (ref !== "external") ref.source = enclosing(ts, node, source, intern);
         if (ref === "external") counts.external += 1;
@@ -242,11 +244,13 @@ function builtSources(tier1: TsTier1, root: string) {
   };
 }
 
+type BoundNode = TypeScript.Identifier | TypeScript.PrivateIdentifier | TypeScript.StringLiteralLike | TypeScript.SuperExpression;
+
 function bind(
   ts: Ts,
   checker: TypeScript.TypeChecker,
   source: TypeScript.SourceFile,
-  node: TypeScript.Identifier | TypeScript.PrivateIdentifier | TypeScript.StringLiteralLike,
+  node: BoundNode,
   own: (source: TypeScript.SourceFile) => boolean,
   intern: (decl: TypeScript.Declaration, home: TypeScript.SourceFile) => number,
   toSource: (bound: TypeScript.TypeChecker, symbol: TypeScript.Symbol, alias: TypeScript.Symbol | undefined) => TypeScript.Symbol | undefined,
@@ -272,7 +276,8 @@ function bind(
   const start = source.getLineAndCharacterOfPosition(node.getStart(source));
   const syntactic = kindOf(ts, node);
   // A heritage clause keeps its own kind, whichever side of a name it binds.
-  const kind: Kind = syntactic === "extends" || syntactic === "implements" ? syntactic : inType ? "type" : syntactic;
+  // `super(…)` constructs the base class, as `new Base()` does.
+  const kind: Kind = node.kind === ts.SyntaxKind.SuperKeyword ? "instantiate" : syntactic === "extends" || syntactic === "implements" ? syntactic : inType ? "type" : syntactic;
   const ref: SymbolRef = { source: null, line: start.line + 1, column: start.character + 1, endColumn: start.character + 1 + node.getWidth(source), kind, target: null, unbound: null, ...(clause ? { clause: true as const } : {}) };
   // `typeof x` in a type names the value x.
   let decl = symbol ? pick(ts, symbol, position === "type" || typeOnly) : undefined;
@@ -365,6 +370,10 @@ function enclosing(ts: Ts, node: TypeScript.Node, home: TypeScript.SourceFile, i
     // `node` itself may be the declaration's name (`{ action }`); the name is in its declaration.
     if (named && (at as TypeScript.NamedDeclaration).name) return intern(at as TypeScript.Declaration, home);
     if (ts.isConstructorDeclaration(at)) return intern(at, home);
+    // `export default () => …`, `export default function () {}` and `export default class {}`
+    // have no name: each is the declaration `default`, where srcly's index puts `file#default`.
+    if (ts.isExportAssignment(at) && !at.isExportEquals && (ts.isArrowFunction(at.expression) || ts.isFunctionExpression(at.expression))) return intern(at, home);
+    if (((ts.isFunctionDeclaration(at) && at.body !== undefined) || ts.isClassDeclaration(at)) && !at.name) return intern(at, home);
   }
   return null;
 }
@@ -428,7 +437,9 @@ function targetOf(ts: Ts, decl: TypeScript.Declaration, home: TypeScript.SourceF
   // `export default <expression>` and an anonymous `export default function` anchor at what follows
   // `default`, where srcly's tree-sitter index puts `file#default`.
   const after = !name && ts.canHaveModifiers(decl) ? ts.getModifiers(decl)?.find((m) => m.kind === ts.SyntaxKind.DefaultKeyword) : undefined;
-  const anchor = ts.isExportAssignment(decl) ? decl.expression : (name ?? decl);
+  // A constructor anchors at its keyword, after any modifier (`private constructor`), where the index names it.
+  const keyword = ts.isConstructorDeclaration(decl) ? decl.getChildren(home).find((child) => child.kind === ts.SyntaxKind.ConstructorKeyword) : undefined;
+  const anchor = keyword ?? (ts.isExportAssignment(decl) ? decl.expression : (name ?? decl));
   const start = after ? after.end + (home.text.slice(after.end).match(/^\s*/)?.[0].length ?? 0) : anchor.getStart(home);
   const at = home.getLineAndCharacterOfPosition(start);
   return { file, name: text, line: at.line + 1, column: at.character + 1, meaning: ts.isTypeParameterDeclaration(decl) || isTypeDecl(ts, decl) ? "type" : "value", scope: scopeOf(ts, decl) };
