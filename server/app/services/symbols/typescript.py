@@ -191,6 +191,8 @@ class TsFileExtractor:
     # ---- references ----
 
     def _ref(self, target: Optional[str], kind: RefKind, node: Node) -> None:
+        if target is not None and target == self.scope.symbol and kind in ("call", "instantiate"):
+            self.out.self_calls.append((target, node.start_point[0] + 1))
         if target is None or target == self.scope.symbol:
             return
         self.out.references.append(Reference(source=self.scope.symbol or self.rel, target=target, kind=kind, line=node.start_point[0] + 1))
@@ -435,6 +437,9 @@ class TsFileExtractor:
             self.visit(decl)
             owner = next((self.top.get(name) for name, _k, _n in self._declared_names(decl)), None)
             if decorators:
+                # `@tag() export class K {}`: the decorators are part of K's declaration.
+                if owner in self.by_id:
+                    self.by_id[owner].line = min(self.by_id[owner].line, decorators[0].start_point[0] + 1)
                 self._push(owner)
                 for d in decorators:
                     self.visit(d)
@@ -674,16 +679,22 @@ class TsFileExtractor:
             name_node = m.child_by_field_name("name")
             name = _text(name_node) if name_node is not None and name_node.type != "computed_property_name" else ""
             member = self._add(name, "method", m, cls.id, cls.exported) if name else None
+            if member:
+                member.static = _is_static(m)
             self._visit_method(m, member.id if member else cls.id, cls.id)
         elif t in ("public_field_definition", "property_signature"):
             name_node = m.child_by_field_name("name")
             name = _text(name_node) if name_node is not None and name_node.type != "computed_property_name" else ""
-            member = self._add(name, "field", m, cls.id, cls.exported) if name else None
+            value = m.child_by_field_name("value")
+            # `handle = () => load()` is a function to call, like a method; any other field is data.
+            kind: SymbolKind = "method" if value is not None and value.type in _FUNCTION_LIKE else "field"
+            member = self._add(name, kind, m, cls.id, cls.exported) if name else None
+            if member:
+                member.static = _is_static(m)
             self._push(member.id if member else cls.id)
             type_node = m.child_by_field_name("type")
             if type_node is not None:
                 self.visit(type_node)
-            value = m.child_by_field_name("value")
             if value is not None:
                 if value.type in _FUNCTION_LIKE:
                     self._visit_function_body(value)
@@ -773,6 +784,10 @@ class TsFileExtractor:
                 self._ref(self.resolve_name(_text(fn))[0], kind, fn)
             elif fn.type == "member_expression":
                 self._on_member(fn, kind)
+            elif fn.type == "super":
+                # `super(…)` constructs the base class.
+                base = next(iter(self.out.bases.get(self.scope.class_id or "", [])), None)
+                self._ref(base, "instantiate", fn)
             else:
                 self.visit(fn)
         for c in n.named_children:
@@ -794,6 +809,10 @@ class TsFileExtractor:
                 self.visit(idx)
         else:
             self.visit(left)
+
+
+def _is_static(member: Node) -> bool:
+    return any(c.type == "static" for c in member.children)
 
 
 def _import_spec(call: Node) -> Optional[str]:
