@@ -186,3 +186,31 @@ export function freshSetThenAdd(items: readonly string[]) {
 export function labelOf(value: number | null) {
   return value === null ? "none" : String(value);
 }
+
+// Effects ownership: lib methods that return a new array make a fresh receiver; one that returns an element does not.
+export function splitThenPop(text: string) {
+  const lines = text.split("\n");
+  lines.pop();
+  const keys = Object.keys({ a: 1 });
+  keys.push("b");
+  return [...lines, ...keys];
+}
+
+export function elementThenPush(rows: string[][]) {
+  const first = rows.find((row) => row.length > 0) ?? [];
+  first.push("x");
+  return first;
+}
+
+// Effects ownership: a const of a nested callback is fresh too; the callback's parameter is not.
+export function nestedLocalThenPush(rows: string[]) {
+  return rows.map((row) => {
+    const parts: string[] = [];
+    parts.push(row);
+    return parts;
+  });
+}
+
+export function nestedParameterThenPush(rows: string[][]) {
+  rows.forEach((row) => row.push("x"));
+}

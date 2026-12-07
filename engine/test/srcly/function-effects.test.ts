@@ -80,6 +80,16 @@ describe("functionEffects on effects-basics", () => {
     expect(summary(shadowed)).toEqual({ facts: [], frontiers: ["receiver-ownership"], handling: [] });
   });
 
+  it("a lib method that returns a new array is a fresh receiver; one that returns an element is not", () => {
+    expect(summary(effects("export function splitThenPop"))).toEqual({ facts: [], frontiers: [], handling: [] });
+    expect(summary(effects("export function elementThenPush")).frontiers).toEqual(["receiver-ownership"]);
+  });
+
+  it("a nested callback's own const is a fresh receiver; its parameter is not", () => {
+    expect(summary(effects("export function nestedLocalThenPush"))).toEqual({ facts: [], frontiers: [], handling: [] });
+    expect(summary(effects("export function nestedParameterThenPush")).frontiers).toEqual(["receiver-ownership"]);
+  });
+
   it("a lib global is intrinsic when a declaration file augments its interface", () => {
     expect(summary(effects("export function labelOf"))).toEqual({ facts: [], frontiers: [], handling: [] });
   });

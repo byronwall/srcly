@@ -396,12 +396,21 @@ def _symbol(node: Node, root: Path, limit: int, tests: list[str]) -> dict[str, A
         "symbols": [_symbol_row(s, root, file, inner) for s in inner[:limit]],
         "symbols_omitted": max(0, len(inner) - limit),
         "branches": _branches(node, len(inner)),
+        "property": _property(root, file, name, tests) if _named(name) else None,
         "tests": (
             scope_evidence.tests(root, tests, module=file, symbol=name)
             if _named(name) and classify(file, root)[0] == "code"
             else None
         ),
     }
+
+
+def _property(root: Path, file: str, name: str, tests: list[str]) -> str | None:
+    """The "Property" line when the last ``srcly findings`` run found ``name`` to be a property target."""
+    from app.services.findings import property_targets
+
+    found = property_targets.for_symbol(root, file, name, tests)
+    return property_targets.explain_line(found) if found else None
 
 
 def _branches(node: Node, nested: int) -> dict[str, Any] | None:
@@ -512,6 +521,8 @@ def render_markdown(payload: dict[str, Any], *, command: str = "srcly explain") 
             lines += ["", scope_evidence.branches_line(payload["branches"])]
         if payload.get("tests"):
             lines += ["", scope_evidence.tests_line(payload["tests"])]
+        if payload.get("property"):
+            lines += ["", payload["property"]]
         if payload["symbols"]:
             lines += ["", "## Functions and classes, most complex first", "", "| Symbol | Lines | CCN | LOC | Nesting |", "| --- | --- | ---: | ---: | ---: |"]
             for s in payload["symbols"]:

@@ -296,7 +296,9 @@ function parserEvidence(ts: typeof TypeScript, checker: TypeScript.TypeChecker, 
   if (!first || !(checker.getNonNullableType(first.type).flags & ts.TypeFlags.String)) return null;
   const ret = fn.returns;
   if (ret.flags & (ts.TypeFlags.Any | ts.TypeFlags.Unknown | ts.TypeFlags.Void | ts.TypeFlags.Undefined | ts.TypeFlags.Never | ts.TypeFlags.BooleanLike)) return null;
-  if (ret.flags & ts.TypeFlags.StringLike || (ret.isUnion() && ret.types.every((t) => t.flags & (ts.TypeFlags.StringLike | ts.TypeFlags.BooleanLike)))) return null;
+  // Text in, text out is a transform; a union of string literals (`"p1" | "p2"`) is a parse into a closed set.
+  const wide = ts.TypeFlags.String | ts.TypeFlags.TemplateLiteral | ts.TypeFlags.StringMapping;
+  if (ret.flags & wide || (ret.isUnion() && ret.types.every((t) => t.flags & (wide | ts.TypeFlags.BooleanLike)))) return null;
   // Markup is a view of the string, not a parse of it.
   if (/\bJSX\b|\bElement\b/.test(typeText(checker, ret))) return null;
   const parameter = fn.node.parameters[0];

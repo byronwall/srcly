@@ -47,13 +47,21 @@ export const EFFECTS_BUDGET = { callables: 64, depth: 6 };
 
 export const ASSUMPTIONS = [
   "ECMAScript and DOM intrinsics (TypeScript's own lib) are taken as pure unless named here: console, fetch, timers, Promise, Date.now and Math.random are effects; Array.prototype.sort, push, splice, pop, shift, unshift, reverse and fill and Map and Set set, add, delete and clear write their receiver; a callback handed to map, filter, reduce, forEach, some, every or find runs at once.",
-  "An array literal, an intrinsic Array/ReadonlyArray slice, or `new` Array, Map, Set, WeakMap or WeakSet from TypeScript's lib makes a fresh receiver under standard collection behavior. Receiver ownership follows bounded local const aliases; other unresolved receiver origins stay partial.",
+  "An array literal, a lib method that returns a new array (Array slice, map, filter, concat, flat, flatMap, toSorted, toReversed, toSpliced and with; String split; Array.from and Array.of; Object.keys, values and entries), or `new` Array, Map, Set, WeakMap or WeakSet from TypeScript's lib makes a fresh receiver under standard collection behavior. Receiver ownership follows bounded local const aliases; other unresolved receiver origins stay partial.",
   "A call that resolves to a declaration file outside the program is external: that it runs is a fact; what it does is not followed.",
   "A function the callable returns or hands to another call runs later, if at all: its effects are latent.",
   "Code after the first await runs once the function has yielded: its effects are after-await.",
 ];
 
 const MODELLED_PURE = new Set(["split", "slice", "map", "filter", "join", "includes", "find", "some", "every", "indexOf", "trim", "toUpperCase", "toLowerCase", "concat", "flat", "flatMap", "reduce", "keys", "values", "entries", "at", "startsWith", "endsWith", "replace", "replaceAll", "toString", "localeCompare", "padStart", "padEnd"]);
+/** TypeScript lib methods, by declaring interface, whose result is a new array the caller does not share. */
+const FRESH_RESULTS: Record<string, Set<string>> = {
+  Array: new Set(["slice", "map", "filter", "concat", "flat", "flatMap", "toSorted", "toReversed", "toSpliced", "with"]),
+  ReadonlyArray: new Set(["slice", "map", "filter", "concat", "flat", "flatMap", "toSorted", "toReversed", "toSpliced", "with"]),
+  String: new Set(["split"]),
+  ArrayConstructor: new Set(["from", "of"]),
+  ObjectConstructor: new Set(["keys", "values", "entries"]),
+};
 /** TypeScript lib constructors whose result is a new collection the caller does not share. */
 const FRESH_CONSTRUCTORS = new Set(["Array", "Map", "Set", "WeakMap", "WeakSet"]);
 const MODELLED_RECEIVER_WRITES = new Set(["sort", "push", "splice", "pop", "shift", "unshift", "reverse", "fill", "copyWithin", "set", "delete", "clear", "add"]);
@@ -323,9 +331,11 @@ export function analyzeFunctionEffects(ts: typeof TypeScript, program: TypeScrip
         if (ts.isArrayLiteralExpression(current)) return { kind: "fresh" };
         // `new Set(items)`, `new Map()`: lib's collections are fresh, whatever they are built from.
         if (ts.isNewExpression(current) && ts.isIdentifier(current.expression) && FRESH_CONSTRUCTORS.has(current.expression.text) && placeOf(resolvedSymbol(current.expression)) === "intrinsic") return { kind: "fresh" };
-        if (ts.isCallExpression(current) && ts.isPropertyAccessExpression(current.expression) && current.expression.name.text === "slice") {
+        if (ts.isCallExpression(current) && ts.isPropertyAccessExpression(current.expression)) {
+          // `items.slice()`, `text.split("\n")`, `Object.keys(x)`: lib methods whose result is a new array.
           const symbol = resolvedSymbol(current.expression.name);
-          if (placeOf(symbol) === "intrinsic" && (symbol?.declarations ?? []).every((d) => ts.isMethodSignature(d) && ts.isInterfaceDeclaration(d.parent) && ["Array", "ReadonlyArray"].includes(d.parent.name.text))) return { kind: "fresh" };
+          const method = current.expression.name.text;
+          if (placeOf(symbol) === "intrinsic" && (symbol?.declarations ?? []).every((d) => ts.isMethodSignature(d) && ts.isInterfaceDeclaration(d.parent) && FRESH_RESULTS[d.parent.name.text]?.has(method))) return { kind: "fresh" };
         }
         const symbol = receiverSymbol(current);
         if (!symbol) break;
@@ -343,8 +353,9 @@ export function analyzeFunctionEffects(ts: typeof TypeScript, program: TypeScrip
         if (!declaration || !ts.isVariableDeclaration(declaration) || !declaration.initializer ||
             !ts.isVariableDeclarationList(declaration.parent) || !(declaration.parent.flags & ts.NodeFlags.Const) ||
             declaration.getSourceFile() !== sourceFile || declaration.getEnd() > current.getStart(sourceFile)) break;
+        // A local of the function, or of a function nested in it (a `.map` callback's own const).
         let owner: TypeScript.Node = declaration.parent;
-        while (!ts.isFunctionLike(owner) && !ts.isSourceFile(owner)) owner = owner.parent;
+        while (owner !== fn && !ts.isSourceFile(owner)) owner = owner.parent;
         if (owner !== fn) break;
         current = unparen(ts, declaration.initializer);
       }

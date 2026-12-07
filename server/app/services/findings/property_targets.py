@@ -1,0 +1,244 @@
+"""
+``untested-property-target``: a pure function whose shape implies a property a
+test could check, with 3 or more decision points and no test that names it
+(TASK-0115).
+
+The engine's ``propertyTargets`` op finds the shapes from the checker's types
+and keeps only pure functions (``functionEffects``): a round trip (an inverse
+pair, scored as one target), a comparator passed to a sort, an idempotent
+cleanup, and a string parser. This module adds what the scan knows: decision
+points from the branch markers (``scope_evidence.branches``), the tests that
+name the function (``scope_evidence.named_by``), and the file's class. The
+finding names the property as a starting point; the value proof found that a
+contract read off the shape alone is often too broad.
+
+Only ``srcly findings`` runs it: it starts the data-flow engine, which a scan
+does not. Its last result per root is saved, and ``explain --at`` reads it for
+a "Property" line while the file is unchanged.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from pathlib import Path, PurePosixPath
+from typing import Any, Iterable, Optional
+
+from app.services import scope_evidence
+from app.services.dataflow import saved
+from app.services.dataflow.models import PropertyTarget, PropertyTargetsResult
+from app.services.file_classes import classify
+from app.services.findings.model import Finding
+from app.services.findings.tools import Tool, ToolFailed, timeout_for
+
+RULE = "untested-property-target"
+MIN_POINTS = 3
+KIND = "property-targets"
+SUFFIXES = (".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs")
+_TEST_SKIP = {"node_modules", ".git", "dist", "build", "coverage", ".venv", "venv", "__pycache__"}
+
+SHAPE_LABEL = {
+    "round-trip": "round trip",
+    "comparator": "comparator",
+    "idempotent": "idempotent cleanup",
+    "parser": "string parser (fuzz target)",
+}
+
+
+@dataclass
+class Assessed:
+    """A target with what the scan adds."""
+
+    target: PropertyTarget
+    path: Path
+    """The decoder's (or the function's) absolute path."""
+    points: Optional[int]
+    """Decision points, summed over a pair; None when the file has no markers."""
+    parts: list[int]
+    tests: list[Path]
+    """Test files that name the function (a pair: that name both)."""
+    skip: str = ""
+    """Why it is no finding although untested and branchy: its file is not code, or a script."""
+
+    @property
+    def names(self) -> str:
+        t = self.target
+        return f"{t.name} / {t.partner.name}" if t.partner else t.name
+
+    def law(self) -> str:
+        t = self.target
+        if t.shape == "round-trip" and t.partner:
+            return f"{t.name}({t.partner.name}(x)) gives back x"
+        if t.shape == "comparator":
+            nulls = ", nulls sort to one end" if t.nullable else ""
+            return f"antisymmetric, transitive, {t.name}(a, a) is 0{nulls}"
+        if t.shape == "idempotent":
+            return f"{t.name}({t.name}(x)) equals {t.name}(x)"
+        return f"never throws on any string, and every result is a well-formed {t.returns}"
+
+    def points_text(self) -> str:
+        if self.points is None:
+            return "no decision markers"
+        noun = "decision point" if self.points == 1 else "decision points"
+        sum_ = f" ({' + '.join(map(str, self.parts))})" if len(self.parts) > 1 else ""
+        return f"{self.points} {noun}{sum_}"
+
+    @property
+    def finding(self) -> bool:
+        return not self.skip and not self.tests and (self.points or 0) >= MIN_POINTS
+
+    def message(self) -> str:
+        names = "both" if self.target.partner else "it"
+        read = "both functions" if self.target.partner else "the function"
+        return (
+            f"{self.names}: {SHAPE_LABEL[self.target.shape]} with {self.points_text()}; no test names {names}. "
+            f"Property: {self.law()}. Read {read} before writing the test."
+        )
+
+
+def assess(root: Path, engine_root: Path, result: PropertyTargetsResult, test_files: Iterable[str]) -> list[Assessed]:
+    """Every target with its decision points, the tests that name it, and whether it is a finding.
+    ``root``: the scan root that classes and tests are read from; target paths are relative to ``engine_root``."""
+    test_files = list(test_files)
+    wanted: list[tuple[str, str]] = []
+    rels: dict[str, str] = {}
+    for t in result.targets:
+        for place in (t, t.partner) if t.partner else (t,):
+            path = (engine_root / place.file).resolve()
+            try:
+                rels[place.file] = path.relative_to(root).as_posix()
+            except ValueError:
+                rels[place.file] = path.as_posix()
+            wanted.append((rels[place.file], place.name))
+    named = scope_evidence.named_by(root, test_files, wanted) if wanted else {}
+    out = []
+    for t in result.targets:
+        places = (t, t.partner) if t.partner else (t,)
+        parts = [_points(engine_root / p.file, p.line, p.endLine) for p in places]
+        counted = [p for p in parts if p is not None]
+        sets = [named[(rels[p.file], p.name)] for p in places]
+        tests = sorted(set.intersection(*sets)) if sets else []
+        rel = rels[t.file]
+        cls = classify(rel, root)[0]
+        skip = f"a {cls} file" if cls != "code" else "a script (CLI parsers throw on purpose)" if "scripts" in PurePosixPath(rel).parts else ""
+        out.append(
+            Assessed(
+                target=t,
+                path=(engine_root / t.file).resolve(),
+                points=sum(counted) if counted else None,
+                parts=[p or 0 for p in parts],
+                tests=tests,
+                skip=skip,
+            )
+        )
+    return out
+
+
+def _points(path: Path, start: int, end: int) -> Optional[int]:
+    found = scope_evidence.branches(str(path), start, end)
+    if found is not None:
+        return found["decision_points"]
+    return 0 if path.suffix in SUFFIXES else None
+
+
+def scan_tests(root: Path) -> list[str]:
+    """The scan's test files, relative to ``root``."""
+    import os
+
+    out = []
+    for folder, dirs, files in os.walk(root):
+        dirs[:] = [d for d in dirs if d not in _TEST_SKIP and not d.startswith(".")]
+        for name in files:
+            rel = (Path(folder) / name).relative_to(root).as_posix()
+            if name.endswith((*SUFFIXES, ".py")) and classify(rel, root)[0] == "test":
+                out.append(rel)
+    return sorted(out)
+
+
+class PropertyTargetTool(Tool):
+    """Starts the root's engine (closing it after, when it started it), asks ``propertyTargets``, and assesses each target."""
+
+    rules = (RULE,)
+
+    def __init__(self, root: Path, registry: Any = None) -> None:
+        super().__init__(
+            id="srcly-props",
+            tool="srcly-props",
+            label="srcly property targets",
+            source="srcly defaults",
+            root=root,
+            extensions=SUFFIXES,
+            timeout=timeout_for("srcly-props"),
+        )
+        self.registry = registry
+
+    def check(self):
+        from app.services.dataflow import engine as dataflow_engine
+        from app.services.dataflow.engine import EngineError
+
+        registry = self.registry or dataflow_engine.registry
+        root = self.root.resolve()
+        found = registry.probe(root)
+        if not found.available:
+            raise ToolFailed(found.message or found.reason or "the data-flow engine is unavailable")
+        if found.language != "typescript":
+            raise ToolFailed("property targets cover TypeScript and JavaScript; this root is analyzed as Python")
+        started = registry.get(root) is None
+        try:
+            raw = registry.query(root, "propertyTargets", {})
+        except EngineError as exc:
+            raise ToolFailed(f"data flow not analyzed: {exc.message}") from exc
+        finally:
+            if started:
+                registry.close(root)
+        result = PropertyTargetsResult.model_validate(raw)
+        saved.save(KIND, root, {"root": str(root), "result": result.model_dump()})
+        findings = [
+            Finding(
+                path=str(a.path),
+                line=a.target.line,
+                end_line=a.target.endLine,
+                column=1,
+                rule=RULE,
+                message=a.message(),
+                severity="warning",
+                tool=self.id,
+            )
+            for a in assess(root, root, result, scan_tests(root))
+            if a.finding
+        ]
+        return findings, [str((root / f).resolve()) for f in result.files]
+
+
+def for_symbol(root: Path, file: str, name: str, tests: Iterable[str]) -> Optional[Assessed]:
+    """The saved target that ``name`` in ``file`` (relative to ``root``) is, or a part of, while the file is unchanged."""
+    path = (root / file).resolve()
+    hit = saved.latest_for_file(KIND, path, lambda d: d)
+    if hit is None:
+        return None
+    engine_root = Path(hit["root"])
+    result = PropertyTargetsResult.model_validate(hit["result"])
+    try:
+        rel = path.relative_to(engine_root).as_posix()
+    except ValueError:
+        return None
+    mine = [
+        t
+        for t in result.targets
+        if (t.file == rel and t.name == name) or (t.partner and t.partner.file == rel and t.partner.name == name)
+    ]
+    if not mine:
+        return None
+    one = result.model_copy(update={"targets": mine[:1]})
+    return assess(root, engine_root, one, tests)[0]
+
+
+def explain_line(a: Assessed) -> str:
+    """The "Property" line of ``explain --at``; the same words the finding uses."""
+    line = f"Property: {a.names} is a {SHAPE_LABEL[a.target.shape]} with {a.points_text()} ({a.target.evidence}). {a.law()[0].upper()}{a.law()[1:]}."
+    if a.tests:
+        return line + f" Named by {len(a.tests)} test {'file' if len(a.tests) == 1 else 'files'}: is that property tested?"
+    if a.skip:
+        return line + f" No finding: {a.skip}."
+    if (a.points or 0) < MIN_POINTS:
+        return line + f" No finding: under {MIN_POINTS} decision points."
+    return line + f" No test names {'both' if a.target.partner else 'it'}: `{RULE}`. Read {'both functions' if a.target.partner else 'the function'} before writing the test."

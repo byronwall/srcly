@@ -467,6 +467,54 @@ class RoutePathResponse(BaseModel):
     path: RoutePathResult | None = None
 
 
+# ---- property targets (contracts/propertyTargets.schema.json) ------------------
+
+PropertyShape = Literal["round-trip", "comparator", "idempotent", "parser"]
+
+
+class PropertyPlace(BaseModel):
+    name: str
+    file: str
+    line: int
+    endLine: int
+
+
+class PropertyTarget(PropertyPlace):
+    shape: PropertyShape
+    partner: PropertyPlace | None
+    signature: str
+    evidence: str
+    nullable: bool
+    returns: str
+
+
+class PropertyExclusion(PropertyPlace):
+    shape: PropertyShape
+    why: Literal["effect", "frontier"]
+    detail: str
+
+
+class PropertyTargetsCounts(BaseModel):
+    files: int
+    functions: int
+    targets: int
+    excluded: int
+
+
+class PropertyTargetsResult(BaseModel):
+    outcome: Outcome
+    generation: int
+    programHash: str
+    tsconfig: str
+    typescript: str
+    nullProof: bool
+    reason: str | None
+    targets: list[PropertyTarget]
+    excluded: list[PropertyExclusion]
+    files: list[str]
+    counts: PropertyTargetsCounts
+
+
 # ---- file exports (contracts/fileExports.schema.json) -------------------------
 
 
