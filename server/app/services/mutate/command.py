@@ -211,7 +211,10 @@ def _run_in_copy(top, cwd, path, rel_top, scratch, plan, ms, cmd, test_list, col
     copy = scratch / "repo"
     copy_checkout(top, copy)
     target = copy / rel_top
-    orig = path.read_bytes()
+    # The mutants' offsets point into the bytes srcly planned from; both files must still hold them.
+    orig = plan.src
+    if path.read_bytes() != orig:
+        raise SystemExit(f"srcly mutate: {rel_top} changed while srcly copied the checkout; run it again")
     if target.is_symlink() or not target.resolve().is_relative_to(copy.resolve()) or target.read_bytes() != orig:
         raise SystemExit(f"srcly mutate: the copy of {rel_top} is not a plain copy of the checkout's file")
     ccwd = copy / cwd.relative_to(top)
@@ -225,6 +228,10 @@ def _run_in_copy(top, cwd, path, rel_top, scratch, plan, ms, cmd, test_list, col
     t0 = time.perf_counter()
     runner = None
     kind = runners.kind_of(cmd)
+    flags = runners.vitest_flags(cmd) if kind == "vitest" else []
+    if flags and not cold:
+        notes.append(f"the warm Vitest worker does not read {' '.join(flags)}; ran cold")
+        cold = True
     if not cold and kind in ("vitest", "pytest"):
         try:
             if kind == "vitest":

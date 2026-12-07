@@ -19,7 +19,8 @@ try {
 
 const tests = process.argv.slice(2).map((t) => resolve(t));
 const silent = { onInit() {}, onFinished() {} };
-vitest = await vitest("test", { watch: false, run: true, reporters: [silent] });
+// cache: false, so no results cache is written into node_modules, which is the checkout's own (linked).
+vitest = await vitest("test", { watch: false, run: true, cache: false, reporters: [silent] });
 // Vitest 3+ renamed the glob and run calls and moved `invalidates` onto the watcher.
 const specs = vitest.globTestSpecifications ? await vitest.globTestSpecifications(tests) : await vitest.globTestSpecs(tests);
 const run = () => (vitest.runTestSpecifications ? vitest.runTestSpecifications(specs, true) : vitest.runFiles(specs, true));
@@ -57,7 +58,10 @@ function report() {
       assertionResults,
     });
   }
-  return { numFailedTests: failed, numPassedTests: passed, numTotalTests: total, testResults };
+  // An error outside any test (an unhandled rejection) fails the run in `vitest run`.
+  const unhandled = vitest.state.getUnhandledErrors?.() ?? [];
+  const unhandledError = unhandled.length ? String(unhandled[0]?.message ?? unhandled[0]) : "";
+  return { numFailedTests: failed, numPassedTests: passed, numTotalTests: total, testResults, unhandledErrors: unhandled.length, unhandledError };
 }
 
 // The first run warms the pool and the transform cache; it is the warm baseline.

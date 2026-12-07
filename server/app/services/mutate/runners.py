@@ -41,17 +41,30 @@ def _env(cwd: Path) -> dict[str, str]:
 
 
 def _kill(p: subprocess.Popen | None) -> None:
+    """SIGTERM the process group (the pytest fork server then kills its child's own group), then SIGKILL."""
     if p is None or p.poll() is not None:
         return
-    try:
-        os.killpg(p.pid, signal.SIGKILL)
-    except (ProcessLookupError, PermissionError):
-        pass
+    for sig, wait in ((signal.SIGTERM, 2), (signal.SIGKILL, None)):
+        try:
+            os.killpg(p.pid, sig)
+        except (ProcessLookupError, PermissionError):
+            break
+        try:
+            p.wait(timeout=wait)
+            break
+        except subprocess.TimeoutExpired:
+            continue
     p.wait()
 
 
 def _short(text: str, n: int = 160) -> str:
     return " ".join(text.split())[:n]
+
+
+def vitest_flags(cmd: list[str]) -> list[str]:
+    """Words after `vitest` other than `run`: the warm worker reads none of them, so they need the cold runner."""
+    names = [Path(c).name for c in cmd]
+    return [w for w in cmd[names.index("vitest") + 1 :] if w != "run"] if "vitest" in names else []
 
 
 def kind_of(cmd: list[str]) -> str:
@@ -84,6 +97,10 @@ def vitest_outcome(report: dict | None, code: int) -> tuple[str, str, int]:
         return "not-a-kill", "a test file failed to load: " + _short(broken[0].get("message") or ""), passed
     if not report.get("numTotalTests"):
         return "not-a-kill", "no test ran", 0
+    if report.get("unhandledErrors") or code:
+        # Vitest fails the run on an error outside any test (an unhandled rejection): the suite catches it.
+        why = _short(report.get("unhandledError") or f"exit {code}")
+        return "killed", f"Vitest failed the run with every test passing: {why}", passed
     return "survived", f"{passed} tests passed", passed
 
 
@@ -124,7 +141,8 @@ class Cold:
         full = self.cmd + self.tests
         if self.kind == "vitest":
             self.report.unlink(missing_ok=True)
-            full += ["--reporter=json", f"--outputFile={self.report}"]
+            # No results cache: it lives in node_modules, which is the checkout's own (linked).
+            full += ["--no-cache", "--reporter=json", f"--outputFile={self.report}"]
         try:
             self.proc = subprocess.Popen(
                 full, cwd=self.cwd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
@@ -355,10 +373,4 @@ class WarmPytest:
         self.worker.restart()
 
     def close(self) -> None:
-        if self.worker.proc is not None:
-            try:
-                self.worker.proc.stdin.close()
-                self.worker.proc.wait(timeout=5)
-            except (OSError, subprocess.TimeoutExpired):
-                pass
         self.worker.close()

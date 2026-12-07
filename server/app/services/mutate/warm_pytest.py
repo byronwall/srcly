@@ -34,21 +34,41 @@ for mod in sys.argv[sep + 1 :]:
     except BaseException:  # noqa: BLE001 - a module that fails to load is left to the child
         pass
 
-held = sorted(
-    name
-    for name, m in list(sys.modules.items())
-    if getattr(m, "__file__", None) and any(os.path.realpath(m.__file__).startswith(r) for r in roots)
-)
+# The interpreter's own files (a .venv inside the checkout) are not project code.
+env = {os.path.realpath(p) + os.sep for p in (sys.prefix, sys.base_prefix, sys.exec_prefix)}
+
+
+def project(path):
+    path = os.path.realpath(path)
+    return any(path.startswith(r) for r in roots) and not any(path.startswith(e) for e in env)
+
+
+held = sorted(name for name, m in list(sys.modules.items()) if getattr(m, "__file__", None) and project(m.__file__))
 if held:
     say({"error": "the warm parent imported code from the project: " + ", ".join(held[:5])})
     sys.exit(2)
+child = 0
+
+
+def stop(signum, frame):
+    # srcly is stopping: take the running child's process group down too (it has its own).
+    if child:
+        try:
+            os.killpg(child, signal.SIGKILL)
+        except OSError:
+            pass
+    os._exit(128 + signum)
+
+
+signal.signal(signal.SIGTERM, stop)
 say({"ready": True})
 
 for line in sys.stdin:
     job = json.loads(line)
     r, w = os.pipe()
-    pid = os.fork()
+    pid = child = os.fork()
     if pid == 0:
+        signal.signal(signal.SIGTERM, signal.SIG_DFL)
         os.setpgid(0, 0)
         os.close(r)
         buf = io.StringIO()
@@ -86,6 +106,7 @@ for line in sys.stdin:
             chunks.append(data)
     os.close(r)
     os.waitpid(pid, 0)
+    child = 0
     if timed_out:
         say({"timeout": True})
         continue

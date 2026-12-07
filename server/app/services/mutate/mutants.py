@@ -62,6 +62,7 @@ class Plan:
     decision_points: int
     nested_functions: int  # nested functions that hold decision points of their own
     mutants: list[Mutant]  # the control first
+    src: bytes  # the bytes the offsets point into
     skipped: dict[str, int] = field(default_factory=dict)
 
 
@@ -315,5 +316,6 @@ def plan(path: Path, symbol: str, shown: str | None = None) -> Plan:
         decision_points=len(own),
         nested_functions=len(nested),
         mutants=([control] if control else []) + out,
+        src=src,
         skipped=skipped,
     )

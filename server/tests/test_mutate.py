@@ -179,3 +179,18 @@ def test_na_when_no_test_is_listed_or_the_baseline_fails(repo, capsys):
     code, res = _run(capsys, "mod.py:clamp", cold=True)
     assert code == command.NA_EXIT and "the tests fail before any mutant" in res["na"]
     assert "rows" not in res
+
+
+def test_vitest_rules_unhandled_errors_kill_and_flags_need_cold():
+    from app.services.mutate.runners import vitest_flags, vitest_outcome
+
+    passing = {"numFailedTests": 0, "numPassedTests": 3, "numTotalTests": 3, "testResults": []}
+    assert vitest_outcome(passing, 0)[0] == "survived"
+    # `vitest run` exits 1 on an unhandled rejection even when every test passes: the suite caught it.
+    assert vitest_outcome({**passing, "unhandledErrors": 1, "unhandledError": "boom"}, 0)[:2] == (
+        "killed", "Vitest failed the run with every test passing: boom")
+    assert vitest_outcome(passing, 1)[0] == "killed"
+    # The warm worker reads no flag, so `-t` or `--config` must send the run cold.
+    assert vitest_flags(["./node_modules/.bin/vitest", "run"]) == []
+    assert vitest_flags(["vitest", "run", "-t", "empty values"]) == ["-t", "empty values"]
+    assert vitest_flags(["uv", "run", "pytest"]) == []
