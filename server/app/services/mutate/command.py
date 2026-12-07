@@ -167,15 +167,25 @@ def run(at: str, cmd: list[str], *, tests: list[str] | None = None, cold: bool =
         return 0
     if not cmd:
         raise SystemExit("srcly mutate: give the test command after --, such as -- pnpm vitest run")
+    given = cmd
+    expanded = runners.expand_script(cmd, cwd)
+    named, cmd = runners.named_tests(expanded, cwd)
 
-    if tests:
+    if named and tests:
+        raise SystemExit(f"srcly mutate: the command names {' '.join(named)}; name the tests once, with --tests or in the command")
+    if named:
+        # The user's own selection: srcly adds no other test file to it.
+        test_list, tests_from = named, "the command"
+    elif tests:
         test_list, tests_from = [os.path.relpath((cwd / t).resolve(), cwd) for t in tests], "--tests"
         missing = [t for t in test_list if not (cwd / t).exists()]
         if missing:
             raise SystemExit(f"srcly mutate: --tests: {', '.join(missing)} not found")
     else:
         test_list, tests_from = listed_tests(top, rel_top, cwd), "refs"
-    result.update(tests=test_list, tests_from=tests_from, command=cmd)
+    result.update(tests=test_list, tests_from=tests_from, command=given)
+    if expanded != given:
+        result["ran_as"] = expanded
 
     if len(ms) <= 1:
         nested = plan.nested_functions
@@ -329,6 +339,8 @@ def _format(res: dict) -> str:
     out = [_head(res)]
     if "tests" in res:
         out.append(f"Tests ({len(res['tests'])}, from {res['tests_from']}): {', '.join(res['tests']) or 'none'}")
+    if "ran_as" in res:
+        out.append(f"Ran as: {' '.join(res['ran_as'])} (the package script)")
     if "runner" in res:
         out.append(f"Runner: {res['runner']}; copy {res['copy_s']} s, start {res['startup_s']} s, baseline {res['baseline_s']} s"
                    + (f" ({res['baseline']})" if res.get("baseline") else "")

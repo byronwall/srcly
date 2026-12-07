@@ -194,3 +194,23 @@ def test_vitest_rules_unhandled_errors_kill_and_flags_need_cold():
     assert vitest_flags(["./node_modules/.bin/vitest", "run"]) == []
     assert vitest_flags(["vitest", "run", "-t", "empty values"]) == ["-t", "empty values"]
     assert vitest_flags(["uv", "run", "pytest"]) == []
+
+
+def test_tests_named_in_the_command_are_the_whole_list(repo, capsys):
+    # `srcly refs` would also list this file, and it fails: if srcly added it, the baseline would fail.
+    (repo / "test_other.py").write_text("import mod\n\n\ndef test_other():\n    assert False\n")
+    code = command.run("mod.py:clamp", PYTEST + ["test_mod.py"], fmt="json", cold=True)
+    res = json.loads(capsys.readouterr().out)
+    assert code == 0 and res["tests"] == ["test_mod.py"] and res["tests_from"] == "the command"
+    assert res["counts"] == {"killed": 4, "survived": 2, "timeout": 0, "not-a-kill": 0}
+    with pytest.raises(SystemExit, match="name the tests once"):
+        command.run("mod.py:clamp", PYTEST + ["test_mod.py"], tests=["test_mod.py"], fmt="json")
+
+
+def test_pnpm_script_that_runs_vitest_becomes_pnpm_exec(tmp_path):
+    from app.services.mutate.runners import expand_script
+
+    (tmp_path / "package.json").write_text('{"scripts": {"test": "vitest run", "e2e": "vitest run && playwright test"}}')
+    assert expand_script(["pnpm", "test"], tmp_path) == ["pnpm", "exec", "vitest", "run"]
+    assert expand_script(["pnpm", "run", "test", "-t", "x"], tmp_path) == ["pnpm", "exec", "vitest", "run", "-t", "x"]
+    assert expand_script(["pnpm", "e2e"], tmp_path) == ["pnpm", "e2e"]  # a shell chain stays as it is

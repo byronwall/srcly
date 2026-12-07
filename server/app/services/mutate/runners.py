@@ -20,6 +20,7 @@ import json
 import os
 import queue
 import re
+import shlex
 import shutil
 import signal
 import subprocess
@@ -65,6 +66,56 @@ def vitest_flags(cmd: list[str]) -> list[str]:
     """Words after `vitest` other than `run`: the warm worker reads none of them, so they need the cold runner."""
     names = [Path(c).name for c in cmd]
     return [w for w in cmd[names.index("vitest") + 1 :] if w != "run"] if "vitest" in names else []
+
+
+def expand_script(cmd: list[str], cwd: Path) -> list[str]:
+    """
+    ``pnpm test`` or ``pnpm run <name>`` whose package.json script is a plain ``vitest ...`` command
+    becomes ``pnpm exec vitest ...``. srcly then reads Vitest's report and turns its cache off (the
+    cache is in node_modules, which is the checkout's own). Any other command stays as it is.
+    """
+    if not cmd or Path(cmd[0]).name != "pnpm":
+        return cmd
+    rest = cmd[2:] if cmd[1:2] == ["run"] else cmd[1:]
+    if not rest:
+        return cmd
+    try:
+        script = json.loads((cwd / "package.json").read_text()).get("scripts", {}).get(rest[0])
+    except (OSError, ValueError, AttributeError):
+        return cmd
+    if not isinstance(script, str) or any(c in script for c in "&|;$<>`"):
+        return cmd
+    words = shlex.split(script)
+    return [cmd[0], "exec", *words, *rest[1:]] if words[:1] == ["vitest"] else cmd
+
+
+# Flags whose next word is a value, not a test path.
+VALUE_FLAGS = {
+    "-c", "--config", "-r", "--root", "--dir", "--project", "-t", "--testNamePattern", "--reporter",
+    "--outputFile", "--environment", "--pool", "--shard", "--mode", "--exclude",
+    "-p", "-k", "-m", "-o", "--rootdir", "--confcutdir", "--ignore", "--deselect", "--basetemp", "-W",
+}
+
+
+def named_tests(cmd: list[str], cwd: Path) -> tuple[list[str], list[str]]:
+    """
+    The test files or folders the command names itself (``vitest run a.test.ts``, ``pytest tests/x.py::t``),
+    and the command without them. A word counts when it is not a flag's value and its path exists.
+    """
+    kind = kind_of(cmd)
+    if kind == "other":
+        return [], cmd
+    names = [Path(c).name for c in cmd]
+    start = names.index("vitest") + 1 if kind == "vitest" else next(
+        (i + 1 for i, n in enumerate(names) if n in ("pytest", "py.test") or (i and cmd[i - 1] == "-m" and n == "pytest")), len(cmd))
+    named, keep = [], cmd[:start]
+    for i in range(start, len(cmd)):
+        word = cmd[i]
+        if not word.startswith("-") and cmd[i - 1] not in VALUE_FLAGS and (cwd / word.split("::")[0]).exists():
+            named.append(word)
+        else:
+            keep.append(word)
+    return named, keep
 
 
 def kind_of(cmd: list[str]) -> str:
@@ -355,8 +406,10 @@ class WarmPytest:
             raise WarmError("could not find the Python interpreter in the pytest command")
         interp, self.args = parts
         self.tests = tests
-        paths = [cwd, cwd / "src", *{(cwd / t).parent for t in tests}]
-        preload = preload_modules([cwd / t for t in tests], [p for p in paths if p.is_dir()])
+        paths = [cwd, cwd / "src", *{(cwd / t.split("::")[0]).parent for t in tests}]
+        named = [cwd / t.split("::")[0] for t in tests]
+        files = [f for p in named for f in (sorted(p.rglob("test*.py")) if p.is_dir() else [p])]
+        preload = preload_modules(files, [p for p in paths if p.is_dir()])
         argv = [*interp, str(HERE / "warm_pytest.py"), *map(str, roots), "--", *preload]
         self.worker = _Worker(argv, cwd, start_timeout=120)
         self.worker.start()

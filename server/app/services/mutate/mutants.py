@@ -89,15 +89,22 @@ def language(path: Path) -> str | None:
     return "typescript" if path.suffix in TS_SUFFIXES else None
 
 
-def _analyze(path: Path, lang: str):
-    """The analyzer's complexity marker nodes and its tree's root."""
+def _analyze(path: Path, src: bytes, lang: str):
+    """The analyzer's complexity marker nodes for ``src``: the bytes srcly planned from, not a second read."""
+    import tempfile
+
     from app.services.python.python_analysis import PythonTreeSitterAnalyzer
     from app.services.typescript.typescript_analysis import TreeSitterAnalyzer
 
     analyzer = PythonTreeSitterAnalyzer() if lang == "python" else TreeSitterAnalyzer()
     sink = NodeSink()
     analyzer.markers = sink
-    analyzer.analyze_file(str(path))
+    # The analyzers read a path. Give them a file with the same name, so a save between srcly's read
+    # and theirs cannot hand them other bytes.
+    with tempfile.TemporaryDirectory(prefix="srcly-mutate-plan-") as d:
+        same = Path(d) / path.name
+        same.write_bytes(src)
+        analyzer.analyze_file(str(same))
     return sink.nodes
 
 
@@ -269,7 +276,7 @@ def plan(path: Path, symbol: str, shown: str | None = None) -> Plan:
     src = path.read_bytes()
     py = lang == "python"
     fn = find_function(_parse(path, src, lang), symbol, shown)
-    markers = _analyze(path, lang)
+    markers = _analyze(path, src, lang)
     in_fn = [(note, n) for note, n in markers if fn.start_byte <= n.start_byte < fn.end_byte]
     own = [(note, n) for note, n in in_fn if _same(_owner(n), fn)]
     nested = {(o.start_byte, o.end_byte) for _, n in in_fn if not _same(o := _owner(n), fn) and o is not None}
