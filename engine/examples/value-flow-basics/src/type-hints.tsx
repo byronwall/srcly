@@ -21,7 +21,8 @@ export function Badge() {
 }
 
 // `keepFn(fn: () => string): () => string` has no type parameter: no proposal.
+// `read` holds what the call made, and `read()` consumes it: the name is no dead end.
 export function Kept(props: { label: string }) {
-  const read = keepFn(() => props.label); // @trace typed-kept forward props.label @outcome typed-kept partial @no-edge typed-kept * * type-signature @reaches typed-kept external-effect @stop typed-kept disconnected alias
+  const read = keepFn(() => props.label); // @trace typed-kept forward props.label @outcome typed-kept assumed @no-edge typed-kept * * type-signature @reaches typed-kept external-effect
   return <i>{read()}</i>; // @reaches typed-kept render-terminal
 }

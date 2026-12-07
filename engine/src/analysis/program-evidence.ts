@@ -32,6 +32,7 @@ export type ProgramProofKind =
   | "resource-boundary"
   | "carrier-boundary"
   | "awaited-call-alias"
+  | "held-function"
   | "direct-snapshot-member"
   | "expression-body-return"
   | "solid-show-render-prop"

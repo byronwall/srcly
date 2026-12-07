@@ -142,7 +142,12 @@ export type ProofStrength = "proven" | "modelled" | "assumed";
  * `state`: a step through a framework's state (a cell's seed, a setter's
  * write, a getter's read), whose order and time are not proven.
  */
-export type ProofTraits = { strength: ProofStrength; state?: true };
+export type ProofTraits = {
+  strength: ProofStrength;
+  state?: true;
+  /** A use that carries nothing back: a forward walk follows it from a value to the place that uses it, a backward walk never does (the use's value comes from elsewhere). */
+  forwardOnly?: true;
+};
 
 export const PROOF_TRAITS: Record<ProgramProofKind, ProofTraits> = {
   "ast-node": { strength: "proven" },
@@ -157,6 +162,8 @@ export const PROOF_TRAITS: Record<ProgramProofKind, ProofTraits> = {
   "resource-boundary": { strength: "modelled" },
   "carrier-boundary": { strength: "modelled" },
   "awaited-call-alias": { strength: "proven" },
+  // A call through a name that holds a function uses the name's value; the call's value is what the function returns, never the function.
+  "held-function": { strength: "proven", forwardOnly: true },
   "direct-snapshot-member": { strength: "proven" },
   "expression-body-return": { strength: "proven" },
   "solid-show-render-prop": { strength: "modelled" },
@@ -221,6 +228,11 @@ export function elementTraits(kind: string): ElementTraits {
 /** A proof kind's strength, or null for a kind the analysis does not declare. */
 export function proofStrength(kind: string | undefined): ProofStrength | null {
   return kind ? (PROOF_TRAITS as Record<string, ProofTraits>)[kind]?.strength ?? null : null;
+}
+
+/** Whether a backward walk never follows a relation with this proof (`ProofTraits.forwardOnly`). */
+export function forwardOnly(kind: string | undefined): boolean {
+  return !!kind && (PROOF_TRAITS as Record<string, ProofTraits>)[kind]?.forwardOnly === true;
 }
 
 /** Whether a proof kind is a step through a framework's state (`ProofTraits.state`). */

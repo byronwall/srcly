@@ -27,6 +27,7 @@ import {
   discardsValue,
   importedCallee,
   unwrap,
+  functionNameNode,
 } from "./program-evidence-support";
 
 
@@ -564,6 +565,40 @@ export class ProgramEvidenceCollectorCallSupport extends ProgramEvidenceCollecto
     return parameter && id ? { parameter, id } : null;
   }
 
+  /**
+   * Whether the callee is a plain name that holds the call's target without declaring it: a variable bound to
+   * a call's result (`const load = wrap(fn)`) or to another name (`const run = load`), a destructured name, a
+   * parameter. False for the function's own name (`function f`, `const f = () => …`) and for a member read.
+   */
+  private heldFunction(callee: TypeScript.Expression, target: CollectorFunctionInfo): boolean {
+    const name = unwrap(this.ts, callee);
+    if (!this.ts.isIdentifier(name)) return false;
+    const fn = target.declaration as TypeScript.FunctionLikeDeclaration;
+    const declared = functionNameNode(this.ts, fn);
+    // Its own name: the function's, or the declaration's it is written in. A name a wrapping call gives it (`const load = wrap(() => …)`) holds the call's result.
+    const wrapped = !fn.name && this.ts.isCallExpression(fn.parent);
+    return !(declared !== null && !wrapped && this.symbolId(declared) === this.symbolId(name));
+  }
+
+  /**
+   * A callee its call consumes, as the call's arguments are: one with no body to enter (a library method, a
+   * callback, an accessor), or a name that holds a function made elsewhere (`const load = wrap(fn)`,
+   * `const run = load`), where the call is the place that name's value is used though it has a body to enter.
+   * A function called by its own name is the call's target, never a value the call consumes. A `then` with a
+   * handler holds what the handler returns, not its receiver.
+   */
+  private connectConsumedCallee(node: TypeScript.CallExpression, callId: string, ownerId: string | null, target: CollectorFunctionInfo | null, adapted: boolean): void {
+    const held = target !== null && this.heldFunction(node.expression, target);
+    if (adapted || (target && !held)) return;
+    const handled = (this.channels(node)?.fulfilled === 0 && this.promiseHandler(node, 0)) || this.cells.memberOf(node.expression).length > 0;
+    if (handled || this.asyncAction(node.expression) || this.contextPairHalf(node.expression) || node.expression.kind === this.ts.SyntaxKind.SuperKeyword || node.expression.kind === this.ts.SyntaxKind.ImportKeyword) return;
+    const where = [this.location(node.expression)];
+    const why = held
+      ? proof("held-function", "The callee names a value that holds the function this call runs: the call uses that value, and its own value is what the function returns.", where)
+      : proof("ast-node", "The callee has no in-project body: its receiver or function value is consumed by this call.", where);
+    this.addRelation(this.expression(node.expression, ownerId), callId, "references", where, why, "proven");
+  }
+
   protected processCall(
     node: TypeScript.CallExpression,
     ownerId: string | null,
@@ -658,21 +693,7 @@ export class ProgramEvidenceCollectorCallSupport extends ProgramEvidenceCollecto
     // A store's `set` (or `useStore.setState`) is modelled as a state setter is: what it receives is the store (`connectCells`), never its call's value.
     // `this.setState(x)` in a class component is modelled the same way: `x` is merged into `state` (`connectClassSetState`).
     const storeWrite = writesByName(this.cellHandle(node.expression)) || this.classSetState(node) !== null;
-    const handled = (this.channels(node)?.fulfilled === 0 && this.promiseHandler(node, 0)) || this.cells.memberOf(node.expression).length > 0;
-    if ((!role || role.through) && !storeWrite && !target && !handled && !this.asyncAction(node.expression) && !this.contextPairHalf(node.expression) && node.expression.kind !== this.ts.SyntaxKind.SuperKeyword && node.expression.kind !== this.ts.SyntaxKind.ImportKeyword) {
-      this.addRelation(
-        this.expression(node.expression, ownerId),
-        callId,
-        "references",
-        [this.location(node.expression)],
-        proof(
-          "ast-node",
-          "The callee has no in-project body: its receiver or function value is consumed by this call.",
-          [this.location(node.expression)],
-        ),
-        "proven",
-      );
-    }
+    if ((!role || role.through) && !storeWrite) this.connectConsumedCallee(node, callId, ownerId, adapter ? null : target, Boolean(adapter));
     const flow = this.flowOf(node);
     for (const [index, argument] of (role || storeWrite ? [] : node.arguments).entries()) {
       // `f.apply(t, [a, b])`: each listed value is an argument of its own, never the list.
