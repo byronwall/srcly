@@ -180,6 +180,9 @@ class PropertyTargetTool(Tool):
         registry = self.registry or dataflow_engine.registry
         root = self.root.resolve()
         found = registry.probe(root)
+        # A root with no TypeScript or JavaScript: the rule does not apply, whether or not Node is there.
+        if availability.count_source_files(root, limit=1) == 0:
+            return [], []
         if not found.available:
             raise ToolFailed(found.message or found.reason or "the data-flow engine is unavailable")
         if found.language != "typescript":
@@ -220,16 +223,10 @@ class PropertyTargetTool(Tool):
 
 def for_symbol(root: Path, file: str, name: str, tests: Iterable[str]) -> Optional[Assessed]:
     """The saved target that ``name`` in ``file`` (relative to ``root``) is, or a part of, while the file is unchanged."""
-    path = (root / file).resolve()
-    hit = _newest_saved(path)
-    if hit is None:
+    found = _newest_saved((root / file).resolve())
+    if found is None:
         return None
-    engine_root = Path(hit["root"])
-    result = PropertyTargetsResult.model_validate(hit["result"])
-    try:
-        rel = path.relative_to(engine_root).as_posix()
-    except ValueError:
-        return None
+    engine_root, rel, result = found
     mine = [
         t
         for t in result.targets
@@ -241,23 +238,29 @@ def for_symbol(root: Path, file: str, name: str, tests: Iterable[str]) -> Option
     return assess(root, engine_root, one, tests)[0]
 
 
-def _newest_saved(path: Path) -> Optional[dict]:
-    """The newest saved run whose root holds ``path`` and that is not older than the file.
-    Not the nearest: a later run from a parent root may have dropped the target (its sort call moved)."""
-    best: Optional[tuple[float, dict]] = None
+def _newest_saved(path: Path) -> Optional[tuple[Path, str, PropertyTargetsResult]]:
+    """
+    The newest saved run that checked ``path`` and is not older than it: (its root, the file relative to it, the result).
+    Not the nearest: a later run from a parent root may have dropped the target (its sort call moved). A run that did
+    not check the file, or was saved in an older shape, does not count.
+    """
+    best: Optional[tuple[float, Path, str, PropertyTargetsResult]] = None
     for folder in path.parents:
         hit = saved.load(KIND, folder, lambda d: d)
         if hit is None:
             continue
         try:
             written = saved.cache_file(KIND, folder).stat().st_mtime
-            if path.stat().st_mtime > written:
+            result = PropertyTargetsResult.model_validate(hit["result"])
+            engine_root = Path(hit["root"])
+            rel = path.relative_to(engine_root).as_posix()
+            if path.stat().st_mtime > written or rel not in result.files:
                 continue
-        except OSError:
+        except (OSError, KeyError, ValueError):
             continue
         if best is None or written > best[0]:
-            best = (written, hit)
-    return best[1] if best else None
+            best = (written, engine_root, rel, result)
+    return best[1:] if best else None
 
 
 def explain_line(a: Assessed) -> str:

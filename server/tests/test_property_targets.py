@@ -30,12 +30,16 @@ def _count(tool: property_targets.PropertyTargetTool) -> dict:
     "availability, reason, total",
     [
         (Availability(False, "node-not-found", "Node.js was not found on PATH (set SRCLY_NODE to choose one)."), "Node.js was not found", None),
-        # The rule does not apply to a Python root: N/A for the rule, and the total of the other rules keeps its number.
+        # The rule does not apply to a Python root, with or without Node: N/A for the rule, and the total keeps its number.
         (Availability(True, language="python"), "no srcly property targets checked a file", 0),
+        (Availability(False, "node-not-found", "Node.js was not found on PATH.", language="python"), "no srcly property targets checked a file", 0),
     ],
 )
 def test_without_a_typescript_engine_the_count_is_na_with_the_reason(tmp_path, availability, reason, total):
     registry = EngineRegistry(probe=lambda root: availability)
+    (tmp_path / "a.py").write_text("x = 1\n")
+    if availability.language == "typescript":
+        (tmp_path / "view.ts").write_text("export const x = 1;\n")
     tool = property_targets.PropertyTargetTool(tmp_path, registry=registry)
     payload = _count(tool)
     assert payload["count"] is None and payload["rules"][0]["count"] is None
