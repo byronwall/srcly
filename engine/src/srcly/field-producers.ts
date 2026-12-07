@@ -3,7 +3,7 @@ import { keepsIdentity, packedField, SPREAD, stepFieldPath, type FieldPath, type
 import type { ProgramElement, ProgramRelation } from "../analysis/scope-seam";
 import type { StateEffect } from "./host";
 import type { Span } from "./selection";
-import { proofStrength, relationTraits, throughState } from "./kinds";
+import { forwardOnly, proofStrength, relationTraits, throughState } from "./kinds";
 
 /** How a producer's value reached the read: as a state's first value, a later write to that state, or out of a call's return. */
 export type ProducerVia = "initialization" | "write" | "return";
@@ -142,7 +142,7 @@ export function fieldProducers(slice: EvidenceSlice, seedId: string, hooks: Prod
   const into = new Map<string, ProgramRelation[]>();
   for (const relation of slice.relations) {
     const traits = relationTraits(relation.kind);
-    if (traits.structural || traits.callee) continue;
+    if (traits.structural || traits.callee || forwardOnly(relation.proof.kind)) continue;
     (into.get(relation.to) ?? into.set(relation.to, []).get(relation.to)!).push(relation);
   }
   const incoming = (id: string) => into.get(id) ?? [];

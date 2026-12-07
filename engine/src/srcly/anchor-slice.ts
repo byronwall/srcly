@@ -6,7 +6,7 @@ import { toSliceElement, toSliceRelation } from "../analysis/evidence-slice-norm
 import type { EvidenceRelationSource } from "../analysis/evidence-slice-support";
 import { queryEvidenceSlice, type EvidenceSlice } from "../analysis/evidence-slice";
 import { DEFAULT_BOUNDARY_POLICY, scopePolicy, type ProgramElement, type ProgramRelation } from "../analysis/scope-seam";
-import { elementTraits, proofStrength, relationTraits } from "./kinds";
+import { elementTraits, forwardOnly, proofStrength, relationTraits } from "./kinds";
 
 export type AnchorLimits = {
   maxDepth: number;
@@ -75,7 +75,7 @@ export function endsWalk(element: ProgramElement, forward: boolean): boolean {
  * and nothing past an element it ends at (the seed itself never ends it).
  */
 export function walkFollows(seedId: string, forward: boolean): (relation: ProgramRelation, from: ProgramElement) => boolean {
-  return (relation, from) => !undrawn(relation.kind) && (from.id === seedId || !endsWalk(from, forward));
+  return (relation, from) => !undrawn(relation.kind) && (forward || !forwardOnly(relation.proof.kind)) && (from.id === seedId || !endsWalk(from, forward));
 }
 
 /**
