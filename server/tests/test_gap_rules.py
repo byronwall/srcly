@@ -11,7 +11,7 @@ from pathlib import Path
 import pytest
 
 from app.services.dataflow.availability import ENGINE_DIR
-from app.services.findings import copied_type_casts, effects, listing
+from app.services.findings import builtin_ts, copied_type_casts, effects, listing
 from app.services.findings.runner import run_tools
 from app.services.findings.tools import run
 
@@ -94,3 +94,12 @@ def test_silent_catch_says_hang_only_when_nothing_answers() -> None:
     source = path.read_bytes().replace(b"// flagged", b" " * len(b"// flagged"))
     hangs = [f.line for f in effects.check_source(str(path), source, "srcly-effects") if "request hangs" in f.message]
     assert hangs == [25]
+
+
+def test_comment_restates_code_matches_its_fixture() -> None:
+    path = FIXTURES / "comment-restates-code.ts"
+    source = path.read_bytes()
+    unmarked = source.replace(b"// flagged", b" " * len(b"// flagged"))
+    found = [f for f in builtin_ts.check_source(str(path), unmarked, "srcly-ts") if f.rule == builtin_ts.RESTATES]
+    assert [f.line for f in found] == _marked(source)
+    assert all(f.message.startswith("[low] ") for f in found)
