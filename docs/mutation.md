@@ -43,7 +43,9 @@ The mutants come from the complexity markers that the analyzers already record (
 
 A run is N/A, with the reason, never "0 survivors", when no test file imports the file (pass `--tests`), when the baseline fails, or when the control survives. A function with no decision points of its own has no mutants; the output names its nested functions.
 
-The default test list is the one `srcly refs` and `explain --at` give: the test files that import or mock the file.
+The default test list is the one `srcly refs` and `explain --at` give: the test files that import or mock the file. Test files or folders that the command names itself (`vitest run a.test.ts`, `pytest tests/x.py::t`) are the whole list instead; srcly stops if `--tests` names tests too. A filter that is not a path (`vitest run query`) is not read as a selection.
+
+`pnpm test` or `pnpm run <name>`, from the package folder, whose script is a plain `vitest ...` command runs as `pnpm exec vitest ...`, so srcly can read Vitest's report and turn its cache off. Any other script runs as written, with the exit-code outcomes.
 
 ## Outcomes
 

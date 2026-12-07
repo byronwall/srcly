@@ -9,7 +9,7 @@ import pytest
 
 from app.services.mutate import command, mutants
 
-FIXTURES = Path(__file__).parent / "fixtures" / "mutate"
+FIXTURES = Path(__file__).parent / "mutate_fixtures"  # outside fixtures/: the snapshot tests scan that
 
 
 def _planned(file: str, symbol: str):
