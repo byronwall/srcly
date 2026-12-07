@@ -19,7 +19,7 @@ a "Property" line while the file is unchanged.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 from typing import Any, Iterable, Optional
 
@@ -56,6 +56,9 @@ class Assessed:
     parts: list[int]
     tests: list[Path]
     """Test files that name the function (a pair: that name both)."""
+    via: list[tuple[str, list[Path]]] = field(default_factory=list)
+    """Callers (up to 2 hops) that a test names, with those tests. On 49 labelled hits this did not
+    tell real hits from tested ones (8 of 9 real hits are reached this way), so it only adds a lead."""
     skip: str = ""
     """Why it is no finding although untested and branchy: its file is not code, or a script."""
 
@@ -87,29 +90,50 @@ class Assessed:
     def finding(self) -> bool:
         return not self.skip and not self.tests and (self.points or 0) >= MIN_POINTS
 
+    def reach(self) -> str:
+        """Where a test may already check the property: a test of a caller."""
+        if not self.via:
+            return ""
+        caller, tests = self.via[0]
+        more = f" and {len(self.via) - 1} more" if len(self.via) > 1 else ""
+        return f" Tests reach it through `{caller}`{more} ({tests[0].name}): check whether they cover it."
+
     def message(self) -> str:
         names = "both" if self.target.partner else "it"
         read = "both functions" if self.target.partner else "the function"
         return (
             f"{self.names}: {SHAPE_LABEL[self.target.shape]} with {self.points_text()}; no test names {names}. "
-            f"Property: {self.law()}. Read {read} before writing the test."
+            f"Property: {self.law()}. Read {read} before writing the test.{self.reach()}"
         )
 
 
-def assess(root: Path, engine_root: Path, result: PropertyTargetsResult, test_files: Iterable[str]) -> list[Assessed]:
+def assess(
+    root: Path, engine_root: Path, result: PropertyTargetsResult, test_files: Iterable[str], unused: Optional[set[tuple[str, str]]] = None
+) -> list[Assessed]:
     """Every target with its decision points, the tests that name it, and whether it is a finding.
     ``root``: the scan root that classes and tests are read from; target paths are relative to ``engine_root``."""
     test_files = list(test_files)
     wanted: list[tuple[str, str]] = []
     rels: dict[str, str] = {}
+
+    def rel_of(file: str) -> str:
+        if file not in rels:
+            path = (engine_root / file).resolve()
+            try:
+                rels[file] = path.relative_to(root).as_posix()
+            except ValueError:
+                rels[file] = path.as_posix()
+        return rels[file]
+
     for t in result.targets:
         for place in (t, t.partner) if t.partner else (t,):
-            path = (engine_root / place.file).resolve()
-            try:
-                rels[place.file] = path.relative_to(root).as_posix()
-            except ValueError:
-                rels[place.file] = path.as_posix()
-            wanted.append((rels[place.file], place.name))
+            wanted.append((rel_of(place.file), place.name))
+        for c in t.callers:
+            # `(module code)` and `a, b` holders are no name a test can import.
+            if c.name.isidentifier():
+                wanted.append((rel_of(c.file), c.name))
+            else:
+                rel_of(c.file)
     named = scope_evidence.named_by(root, test_files, wanted) if wanted else {}
     out = []
     for t in result.targets:
@@ -120,7 +144,31 @@ def assess(root: Path, engine_root: Path, result: PropertyTargetsResult, test_fi
         tests = sorted(set.intersection(*sets)) if sets else []
         rel = rels[t.file]
         cls = classify(rel, root)[0]
-        skip = f"a {cls} file" if cls != "code" else "a script (CLI parsers throw on purpose)" if "scripts" in PurePosixPath(rel).parts else ""
+
+        def dead(c) -> bool:
+            """Unused by srcly's dead-code findings, or (one hop up) used only by code that is."""
+            if {(rels[c.file], c.name), (rels[c.file], "*")} & unused:
+                return True
+            users = [u for u in t.callers if u.via == f"{c.file}:{c.line}"]
+            return c.depth == 1 and len(t.callers) < 40 and bool(users) and all(dead(u) for u in users)
+
+        skip = (
+            f"a {cls} file" if cls != "code"
+            else "a script (CLI parsers throw on purpose)" if "scripts" in PurePosixPath(rel).parts
+            else "no code in the program calls it" if not t.callers
+            else "srcly finds its file unreachable" if unused and (rel, "*") in unused
+            else "only unused code calls it" if unused and all(dead(c) for c in t.callers if c.depth == 1)
+            else ""
+        )
+        via = [
+            (c.name, sorted(named[(rels[c.file], c.name)]))
+            for c in t.callers
+            if c.name.isidentifier() and c.depth == 1 and named[(rels[c.file], c.name)]
+        ]
+        # A comparator makes only an order, and a test of the code that sorts with it sees that order.
+        # (For the other shapes a caller's test did not tell real hits from tested ones on the labels.)
+        if not skip and t.shape == "comparator" and via:
+            skip = f"a test of `{via[0][0]}`, which uses it, sees the order"
         out.append(
             Assessed(
                 target=t,
@@ -128,6 +176,7 @@ def assess(root: Path, engine_root: Path, result: PropertyTargetsResult, test_fi
                 points=sum(counted) if counted else None,
                 parts=[p or 0 for p in parts],
                 tests=tests,
+                via=via,
                 skip=skip,
             )
         )
@@ -160,7 +209,7 @@ class PropertyTargetTool(Tool):
 
     rules = (RULE,)
 
-    def __init__(self, root: Path, registry: Any = None) -> None:
+    def __init__(self, root: Path, registry: Any = None, unused: Optional[set[tuple[str, str]]] = None) -> None:
         super().__init__(
             id="srcly-props",
             tool="srcly-props",
@@ -171,6 +220,8 @@ class PropertyTargetTool(Tool):
             timeout=timeout_for("srcly-props"),
         )
         self.registry = registry
+        self.unused = unused
+        """(path relative to the root, name) of code srcly found unused: an unused export, or ``*`` for an unreachable file."""
 
     def check(self):
         from app.services.dataflow import availability
@@ -215,7 +266,7 @@ class PropertyTargetTool(Tool):
                 severity="warning",
                 tool=self.id,
             )
-            for a in assess(root, root, result, scan_tests(root))
+            for a in assess(root, root, result, scan_tests(root), self.unused)
             if a.finding
         ]
         return findings, [str((root / f).resolve()) for f in result.files]
@@ -272,4 +323,4 @@ def explain_line(a: Assessed) -> str:
         return line + f" No finding: {a.skip}."
     if (a.points or 0) < MIN_POINTS:
         return line + f" No finding: under {MIN_POINTS} decision points."
-    return line + f" No test names {'both' if a.target.partner else 'it'}: `{RULE}`. Read {'both functions' if a.target.partner else 'the function'} before writing the test."
+    return line + f" No test names {'both' if a.target.partner else 'it'}: `{RULE}`. Read {'both functions' if a.target.partner else 'the function'} before writing the test.{a.reach()}"

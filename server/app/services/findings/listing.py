@@ -160,7 +160,14 @@ def run(root: Path, rules: Sequence[str] = (), fmt: str = "md", refresh: bool = 
     result = collect(root, fingerprint=cache.fingerprint(root), tools=tools, use_cache=not refresh)
     # Only `srcly findings` starts the data-flow engine for this rule, and only when asked for it or for every rule.
     if not rules or property_targets.RULE in rules:
-        props = property_targets.PropertyTargetTool(root)
+        # The scan's own dead-code findings: a target only unused code calls is no finding.
+        unused = {
+            (Path(f.path).relative_to(root).as_posix(), m.group(1) if f.rule == "unused-export" else "*")
+            for f in result.findings
+            if f.rule in ("unused-export", "unreachable-file") and Path(f.path).is_relative_to(root)
+            and (m := re.match(r"`([^`]+)`", f.message) if f.rule == "unused-export" else True)
+        }
+        props = property_targets.PropertyTargetTool(root, unused=unused)
         props_run, found = run_tool(props)
         findings = sorted([*result.findings, *found], key=lambda f: (f.path, f.line, f.column, f.tool, f.rule))
         result = FindingsResult(root=result.root, status=result.status, reason=result.reason, tools=[*result.tools, props_run], findings=findings)

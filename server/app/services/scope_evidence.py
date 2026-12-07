@@ -124,11 +124,12 @@ def named_by(root: Path, test_files: Iterable[str], wanted: Iterable[tuple[str, 
         for reason in reasons:
             importing.setdefault(reason["file"], set()).add((top / rel).resolve())
     scan = {(root / rel).resolve() for rel in test_files}
+    index = {module: i for i, module in enumerate(modules)}
     cache: dict[Path, list[str]] = {}
     out: dict[tuple[str, str], set[Path]] = {}
     for module, symbol in wanted:
         word = re.compile(rf"\b{re.escape(symbol)}\b")
-        candidates = importing.get(at[modules.index(module)], set()) | scan
+        candidates = importing.get(at[index[module]], set()) | scan
         out[(module, symbol)] = {
             path for path in candidates if any(word.search(line) for line in cache.setdefault(path, _lines(path)))
         }

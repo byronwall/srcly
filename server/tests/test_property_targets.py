@@ -68,7 +68,7 @@ def _claims() -> dict[tuple[str, str], str]:
             claim = re.match(r"\s*// @property \S+(?: partner=\S+)? @(finding|no-finding (\w+))", line)
             if claim:
                 name = re.search(r"(?:function|const)\s+(\w+)", lines[index + 1]).group(1)
-                out[(path.relative_to(FIXTURE).as_posix(), name)] = claim.group(2) or "finding"
+                out[(path.relative_to(FIXTURE).as_posix(), name)] = claim.group(2) or claim.group(1)
     return out
 
 
@@ -83,12 +83,14 @@ def test_findings_on_the_annotated_fixture(monkeypatch, project):
     finally:
         registry.close_all()
     claims = _claims()
-    assert {"finding", "tested", "points", "script"} <= set(claims.values())
+    assert {"finding", "tested", "points", "script", "unused", "sorted"} <= set(claims.values())
     expected = sorted(f"{file} {name}" for (file, name), what in claims.items() if what == "finding")
     lines = {(file, name): i + 1 for (file, name) in claims for i, line in enumerate((FIXTURE / file).read_text().splitlines()) if re.search(rf"(?:function|const)\s+{name}\b", line)}
     found = sorted(f"{f['path']} {next(n for (file, n), at in lines.items() if file == f['path'] and at == f['line'])}" for f in payload["findings"])
     assert found == expected
     assert payload["count"] == len(expected)
+    reached = next(f for f in payload["findings"] if "collapseBlankLines" in f["message"])
+    assert reached["message"].endswith("Tests reach it through `renderNote` (use.test.ts): check whether they cover it.")
     keys = next(f for f in payload["findings"] if "compareKeys" in f["message"])
     assert keys["severity"] == "warning"
     assert keys["message"] == (
@@ -119,9 +121,9 @@ def test_a_file_added_after_a_run_is_found(monkeypatch, project):
     monkeypatch.setenv("SRCLY_ENGINE_DEV", "1")
     first, _ = run(property_targets.PropertyTargetTool(project, registry=EngineRegistry()))
     (project / "app" / "late.ts").write_text((project / "app" / "title.ts").read_text().replace("Title", "Late"))
-    second, found = run(property_targets.PropertyTargetTool(project, registry=EngineRegistry()))
+    second, _ = run(property_targets.PropertyTargetTool(project, registry=EngineRegistry()))
     assert first.ok and second.ok
-    assert any(f.path == str(project / "app" / "late.ts") for f in found)
+    assert str(project / "app" / "late.ts") in second.files
 
 
 @needs_engine
@@ -141,3 +143,13 @@ def test_explain_reads_the_saved_result_for_a_property_line(monkeypatch, project
     assert scopes._property(project, "app/title.ts", "formatTitle", tests).startswith("Property: parseTitle / formatTitle is a round trip")
     assert "Named by 1 test file" in scopes._property(project, "app/sorting.ts", "compareSize", tests)
     assert scopes._property(project, "app/sorting.ts", "scoreMatch", tests) is None
+    assert scopes._property(project, "app/sorting.ts", "byLength", tests).endswith("No finding: a test of `byNameLength`, which uses it, sees the order.")
+    # Code that only unused code calls (srcly's unused-export finding) is no finding.
+    _, _, result = property_targets._newest_saved(project / "app" / "cleanup.ts")
+    blank = next(a for a in property_targets.assess(project, project, result, tests, {("app/use.ts", "renderNote")}) if a.target.name == "collapseBlankLines")
+    assert blank.skip == "only unused code calls it" and not blank.finding
+    # One hop up: `minutes` is used only by `seconds`, which is unused.
+    _, _, result = property_targets._newest_saved(project / "app" / "parsing.ts")
+    duration = lambda unused: next(a for a in property_targets.assess(project, project, result, tests, unused) if a.target.name == "parseDuration")  # noqa: E731
+    assert duration({("app/use.ts", "seconds")}).skip == "only unused code calls it"
+    assert duration({("app/other.ts", "seconds")}).finding
