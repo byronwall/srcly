@@ -1,5 +1,32 @@
 # Changelog
 
+## [1.18.0](https://github.com/byronwall/srcly/compare/v1.17.0...v1.18.0) (2026-12-07)
+
+
+### Features
+
+* **cli:** srcly path maps what an MCP tool reaches for a question ([#665](https://github.com/byronwall/srcly/issues/665)) ([a3c2483](https://github.com/byronwall/srcly/commit/a3c2483bce320f3952cda037deba86eec87c7bb3))
+* **findings:** add comment-restates-code, a low-rank comment that repeats the next line ([#663](https://github.com/byronwall/srcly/issues/663)) ([9fb09f9](https://github.com/byronwall/srcly/commit/9fb09f9a5454f9563c32566687011992704fb19f))
+* **findings:** add dead-nullish-fallback, a ?? or ?. the type checker says never runs ([#660](https://github.com/byronwall/srcly/issues/660)) ([eb9db6b](https://github.com/byronwall/srcly/commit/eb9db6b503d61315e43e8cd198b406a1db211351))
+* **findings:** add parent-then-children, child rows written outside the parent's transaction ([#661](https://github.com/byronwall/srcly/issues/661)) ([b8081b8](https://github.com/byronwall/srcly/commit/b8081b8fda8d8e31ad319f3497c8457532e13c46))
+* **findings:** add settled-result-ignored, an allSettled whose failures nobody reads ([#659](https://github.com/byronwall/srcly/issues/659)) ([e734e84](https://github.com/byronwall/srcly/commit/e734e841d8afa63ccf8839df37681cfcb145a116))
+* **findings:** add silent-catch-effect, an empty catch around a write or outside call ([#662](https://github.com/byronwall/srcly/issues/662)) ([6621032](https://github.com/byronwall/srcly/commit/6621032210e46a794cafbd9c4ca10d9727bb9593))
+* **flows:** preview merges, room for code and read from here in the flow reader ([#641](https://github.com/byronwall/srcly/issues/641)) ([fc7aa61](https://github.com/byronwall/srcly/commit/fc7aa613ad6ca73044053a6de98a698b93a145c3))
+* **flows:** read one flow as one scroll in call order ([#639](https://github.com/byronwall/srcly/issues/639)) ([debb54c](https://github.com/byronwall/srcly/commit/debb54ce39ef9da596e5f08827fbd60a5262ce24))
+
+
+### Bug Fixes
+
+* **dataflow:** a call through a name that holds a function is a use of that name ([#666](https://github.com/byronwall/srcly/issues/666)) ([38db9d8](https://github.com/byronwall/srcly/commit/38db9d8257245b46a43ae8727c4a98c53fc9008b))
+* **findings:** leave await-in-loop loops that are serial on purpose ([#654](https://github.com/byronwall/srcly/issues/654)) ([9d0d77f](https://github.com/byronwall/srcly/commit/9d0d77f1f556358209d91d9cc62188c0b6766e49))
+* **findings:** reach browser-extension files and documented scripts ([#653](https://github.com/byronwall/srcly/issues/653)) ([257a1f5](https://github.com/byronwall/srcly/commit/257a1f50241696b73cb4b01706a41d49f1cafd1d))
+* **findings:** run srcly's TS rules beside a project tsc ([#652](https://github.com/byronwall/srcly/issues/652)) ([a1d9f21](https://github.com/byronwall/srcly/commit/a1d9f218812881da17b4c05cd76fa9ecd0596132))
+* **findings:** say what fix skipped, split test-only exports, add findings --summary ([#655](https://github.com/byronwall/srcly/issues/655)) ([0211568](https://github.com/byronwall/srcly/commit/0211568437593673dbd9ba0726523abf941b4959))
+* **findings:** the effect rules read one promise-flow pass ([#664](https://github.com/byronwall/srcly/issues/664)) ([4d98ed0](https://github.com/byronwall/srcly/commit/4d98ed065ce25f335e0ae4a0c418f0d28b9ebf34))
+* **flows:** follow default arrows, arrow fields, constructors and self-recursion ([#651](https://github.com/byronwall/srcly/issues/651)) ([f6a4c6e](https://github.com/byronwall/srcly/commit/f6a4c6e0b310a9f54a6b543723b0154d81252bc9))
+* **impact:** list the references and wait longer on a large project ([#656](https://github.com/byronwall/srcly/issues/656)) ([0f251b1](https://github.com/byronwall/srcly/commit/0f251b1e0620d6234ab1f8ad390f7c3b6d5a49e1))
+* **report:** keep Prisma schemas out of ranked code and merge byte-identical files ([#640](https://github.com/byronwall/srcly/issues/640)) ([9ba758c](https://github.com/byronwall/srcly/commit/9ba758cf79c7a53fb404499f7758775e49ea7589))
+
 ## [1.17.0](https://github.com/byronwall/srcly/compare/v1.16.0...v1.17.0) (2026-12-04)
 
 
