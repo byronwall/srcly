@@ -196,3 +196,80 @@ export async function rejectsAgain(url: string) {
     await fetch(url).catch((err) => Promise.reject(err));
   } catch {} // flagged
 }
+
+// Flow pass: the open findings from #662.
+// Skip: the inner try logs the failure before the outer catch can see it.
+export async function innerTryLogs(url: string) {
+  try {
+    await (async () => {
+      try {
+        await fetch(url);
+      } catch (error) {
+        logError(error);
+      }
+    })();
+  } catch {}
+}
+
+// An awaited argument rejects before allSettled runs.
+export async function awaitedBeforeSettled(url: string) {
+  try {
+    await Promise.allSettled([await fetch(url)]);
+  } catch {} // flagged
+}
+
+// An early next() on another path does not answer this request.
+export async function earlyNext(req: Request, res: Response, next: () => void) {
+  if (!req.body) return next();
+  try {
+    await prisma.job.create({ data: { id: req.body.id } });
+  } catch {} // flagged
+}
+
+// A best-effort note about the next statement does not explain the catch above it.
+export async function noteForNext(url: string) {
+  try {
+    await fetch(url, { method: "POST" });
+  } catch {} // flagged
+  // best effort: warm the cache
+  void warm(url);
+}
+
+// Skip: awaiting an array does not wait for its promises.
+export async function awaitsArray(ids: string[]) {
+  try {
+    await ids.map((id) => prisma.doc.delete({ where: { id } }));
+  } catch {}
+}
+
+// Skip: the fetch in the callback is detached; the catch only sees `load`.
+export function detachedInThen(url: string) {
+  load(url).then(() => { void fetch(url); }).catch(() => {});
+}
+
+// A fallback in a catch that does not rethrow is no cleanup.
+export async function silentFallback(id: string) {
+  try {
+    await primary(id);
+  } catch {
+    await prisma.job.create({ data: { id } }).catch(() => {}); // flagged
+  }
+}
+
+// A service call whose method is named `get` is no sync Drizzle query.
+export function pingSync(url: string) {
+  axios.get(url).catch(() => {}); // flagged
+}
+
+// A lazy assignment is still awaited inside the try.
+let pending: Promise<Response> | undefined;
+export async function loadOnce(url: string) {
+  try {
+    await (pending ??= fetch(url));
+  } catch {} // flagged
+}
+export async function loadAgain(url: string) {
+  try {
+    await (pending = fetch(url));
+  } catch {} // flagged
+}

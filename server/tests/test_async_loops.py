@@ -102,8 +102,10 @@ async function last(rows: Row[], step = 1, tx?: Tx) {
   for (const row of rows) await saveRow(row, tx);                                // 40: flagged, `tx` is optional
   for (const row of rows) { const g = function* () { if (row.ok) return; yield row; }; await db.load(g); }   // 41: flagged
 }
+db.transaction(async (t) => { for (const row of rows) await t.insert(items).values(row); });   // the transaction's own client
+loader.batch(async (c) => { for (const row of rows) await c.load(row); });                     // 44: flagged, no transaction
 """
 
 
 def test_await_in_loop_reads_bindings_exits_and_marks_exactly() -> None:
-    assert [f.line for f in check_source("x.ts", EDGES, "srcly-async")] == [5, 9, 10, 18, 22, 28, 29, 32, 33, 35, 38, 39, 40, 41]
+    assert [f.line for f in check_source("x.ts", EDGES, "srcly-async")] == [5, 9, 10, 18, 22, 28, 29, 32, 33, 35, 38, 39, 40, 41, 44]
