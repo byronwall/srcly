@@ -27,7 +27,9 @@ def _marked(source: bytes) -> list[int]:
 def test_effect_rules_match_their_fixture(rule: str) -> None:
     path = FIXTURES / f"{rule}.ts"
     source = path.read_bytes()
-    found = [f.line for f in effects.check_source(str(path), source, "srcly-effects") if f.rule == rule]
+    # The marks are comments, and a comment can change a rule's answer: blank them, keeping every position.
+    unmarked = source.replace(b"// flagged", b" " * len(b"// flagged"))
+    found = [f.line for f in effects.check_source(str(path), unmarked, "srcly-effects") if f.rule == rule]
     assert found == _marked(source)
 
 
@@ -85,3 +87,10 @@ def test_dead_nullish_fallback_needs_strict_null_checks(tmp_path: Path) -> None:
     total = listing.build(root, run_tools(root, tools), tools)
     assert total["count"] is None and "strictNullChecks is off" in total["reason"]
     assert any(copied_type_casts.NULLISH in n["reason"] for n in total["not_checked"])
+
+
+def test_silent_catch_says_hang_only_when_nothing_answers() -> None:
+    path = FIXTURES / "silent-catch-effect.ts"
+    source = path.read_bytes().replace(b"// flagged", b" " * len(b"// flagged"))
+    hangs = [f.line for f in effects.check_source(str(path), source, "srcly-effects") if "request hangs" in f.message]
+    assert hangs == [25]
