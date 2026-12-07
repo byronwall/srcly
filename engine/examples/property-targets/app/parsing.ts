@@ -10,9 +10,11 @@ export function recordCount(key: string) {
 // @property parser @finding
 export function parseDuration(text: string): number | null {
   const parts = text.trim().split(/\s+/);
+  // A standard function's argument is a read: UNITS stays a constant.
+  const known = Object.keys(UNITS);
   let total = 0;
   for (const part of parts) {
-    const unit = UNITS[part.slice(-1)];
+    const unit = known.includes(part.slice(-1)) ? UNITS[part.slice(-1)] : undefined;
     const amount = Number(part.slice(0, -1));
     if (!unit || Number.isNaN(amount)) return null;
     total += amount * unit;
@@ -56,4 +58,39 @@ export function wordsOf(text: string): string[] {
 export function parseCounted(text: string): number[] {
   const keys = text.split(",");
   return keys.map((key) => (key && COUNTS[key] !== undefined ? COUNTS[key] : -1));
+}
+
+const ALIASES: Record<string, string> = { h: "hours" };
+
+export function learnAlias(short: string, long: string): void {
+  const table = ALIASES;
+  table[short] = long;
+}
+
+// The table is written through an alias in `learnAlias`: not a constant.
+// @excluded parser effect
+export function parseAlias(text: string): { unit: string; n: number } | null {
+  const match = /^(\d+)([a-z]+)$/.exec(text.trim());
+  if (!match) return null;
+  const unit = ALIASES[match[2]!];
+  if (!unit) return null;
+  const n = Number(match[1]);
+  if (Number.isNaN(n)) return null;
+  return { unit, n };
+}
+
+const LIMITS = { max: 10 };
+
+export function widen(by: number): void {
+  Object.assign(LIMITS, { max: LIMITS.max + by });
+}
+
+// `Object.assign` writes its first argument.
+// @excluded parser effect
+export function parseLimited(text: string): number | null {
+  const parts = text.split("/");
+  if (parts.length !== 2) return null;
+  const n = Number(parts[0]);
+  if (Number.isNaN(n)) return null;
+  return n > LIMITS.max ? null : n;
 }

@@ -68,9 +68,18 @@ export function propertyTargetsOp(session: EngineSession, params: Record<string,
     const symbol = ts.isIdentifier(root) ? aliased(ts, checker, root) : undefined;
     if (symbol) written.add(symbol);
   };
+  // Module-level const names: a reference that hands the value on (an alias, an argument, a return) may be written there.
+  const moduleConsts = new Set<string>();
+  for (const source of sources) {
+    for (const statement of source.statements) {
+      if (!ts.isVariableStatement(statement) || !(statement.declarationList.flags & ts.NodeFlags.Const)) continue;
+      for (const declaration of statement.declarationList.declarations) if (ts.isIdentifier(declaration.name)) moduleConsts.add(declaration.name.text);
+    }
+  }
   for (const source of sources) {
     cancellation?.throwIfCancelled();
     const visit = (node: TypeScript.Node): void => {
+      if (ts.isIdentifier(node) && moduleConsts.has(node.text) && handsOn(ts, checker, program, node)) markWritten(node);
       if (ts.isBinaryExpression(node) && node.operatorToken.kind >= ts.SyntaxKind.FirstAssignment && node.operatorToken.kind <= ts.SyntaxKind.LastAssignment && !ts.isIdentifier(node.left)) markWritten(node.left);
       if ((ts.isPrefixUnaryExpression(node) || ts.isPostfixUnaryExpression(node)) && (node.operator === ts.SyntaxKind.PlusPlusToken || node.operator === ts.SyntaxKind.MinusMinusToken) && !ts.isIdentifier(node.operand)) markWritten(node.operand);
       if (ts.isDeleteExpression(node)) markWritten(node.expression);
@@ -358,6 +367,44 @@ function numberLike(ts: typeof TypeScript, type: TypeScript.Type): boolean {
 function nullish(ts: typeof TypeScript, type: TypeScript.Type): boolean {
   const empty = ts.TypeFlags.Null | ts.TypeFlags.Undefined;
   return !!(type.flags & empty) || (type.isUnion() && type.types.some((t) => t.flags & empty));
+}
+
+/** Standard functions that write their first argument. */
+const ARGUMENT_WRITES = new Set(["assign", "defineProperty", "defineProperties", "setPrototypeOf", "set", "deleteProperty"]);
+
+/**
+ * Whether a reference hands an object on: the value at the top of its access
+ * chain (`T`, `T.rows`, `T[k]`) is not a primitive and becomes a variable's
+ * value, an argument, a return value, an assigned value or a literal's element.
+ * Code that receives it may write it, so the binding is not a constant. An
+ * argument to a standard function (`Object.keys(T)`) is a read, except the
+ * first argument of one that writes it (`Object.assign(T, …)`).
+ */
+function handsOn(ts: typeof TypeScript, checker: TypeScript.TypeChecker, program: TypeScript.Program, id: TypeScript.Identifier): boolean {
+  let top: TypeScript.Node = id;
+  for (;;) {
+    const up: TypeScript.Node = top.parent;
+    if ((ts.isPropertyAccessExpression(up) || ts.isElementAccessExpression(up)) && up.expression === top) top = up;
+    else if (ts.isParenthesizedExpression(up) || ts.isNonNullExpression(up) || ts.isAsExpression(up) || ts.isSatisfiesExpression(up)) top = up;
+    else break;
+  }
+  const parent = top.parent;
+  let flows = (ts.isVariableDeclaration(parent) && parent.initializer === top)
+    || (ts.isReturnStatement(parent))
+    || (ts.isArrowFunction(parent) && parent.body === top)
+    || (ts.isBinaryExpression(parent) && parent.operatorToken.kind === ts.SyntaxKind.EqualsToken && parent.right === top)
+    || ts.isArrayLiteralExpression(parent)
+    || (ts.isPropertyAssignment(parent) && parent.initializer === top) || ts.isShorthandPropertyAssignment(parent);
+  if (!flows && (ts.isCallExpression(parent) || ts.isNewExpression(parent)) && parent.arguments?.includes(top as TypeScript.Expression)) {
+    const declaration = safe(() => checker.getResolvedSignature(parent)?.declaration);
+    const standard = declaration && program.isSourceFileDefaultLibrary(declaration.getSourceFile());
+    const name = declaration && "name" in declaration && declaration.name && ts.isIdentifier(declaration.name as TypeScript.Node) ? (declaration.name as TypeScript.Identifier).text : "";
+    flows = !standard || (ARGUMENT_WRITES.has(name) && parent.arguments[0] === top);
+  }
+  if (!flows) return false;
+  const primitive = (type: TypeScript.Type): boolean => (type.isUnion() ? type.types.every(primitive) : Boolean(type.flags & (ts.TypeFlags.StringLike | ts.TypeFlags.NumberLike | ts.TypeFlags.BooleanLike | ts.TypeFlags.BigIntLike | ts.TypeFlags.EnumLike | ts.TypeFlags.Null | ts.TypeFlags.Undefined | ts.TypeFlags.Void)));
+  const type = safe(() => checker.getTypeAtLocation(top));
+  return !type || !primitive(type);
 }
 
 /** Mutating methods: the receiver is written (the effects walk's list, plus `Map`/`Set` methods). */
