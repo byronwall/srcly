@@ -1,3 +1,4 @@
+from app.services.markers import collect_markers_for_text
 from app.services.python.python_analysis import PythonTreeSitterAnalyzer
 
 PYTHON_CODE = """
@@ -117,6 +118,32 @@ def foo():
     # Complexity of foo:
     # 1 (base) + 1 (for) + 1 (if) = 3
     assert foo.cyclomatic_complexity == 3
+
+
+def test_python_elif_and_conditional_expression_are_decision_points(tmp_path):
+    # Like TypeScript's `else if` (an if_statement) and `?:`: each adds 1.
+    code = """
+def pick(a, b):
+    if a == 1:
+        r = 1
+    elif a == 2:
+        r = 2
+    elif a == 3:
+        r = 3
+    else:
+        r = 4
+    return b if r else 0
+"""
+    f = tmp_path / "elif.py"
+    f.write_text(code, encoding="utf-8")
+
+    metrics = PythonTreeSitterAnalyzer().analyze_file(str(f))
+    pick = [fn for fn in metrics.function_list if fn.name == "pick"][0]
+    # 1 (base) + if + 2 elif + conditional expression
+    assert pick.cyclomatic_complexity == 5
+
+    notes = [m["note"] for m in collect_markers_for_text(code, ".py")["complexity"]]
+    assert notes == ["if", "elif", "elif", "if-else expression"]
 
 
 def test_python_import_scope_loc_and_largest_block(tmp_path):
