@@ -220,7 +220,7 @@ class PropertyTargetTool(Tool):
 def for_symbol(root: Path, file: str, name: str, tests: Iterable[str]) -> Optional[Assessed]:
     """The saved target that ``name`` in ``file`` (relative to ``root``) is, or a part of, while the file is unchanged."""
     path = (root / file).resolve()
-    hit = saved.latest_for_file(KIND, path, lambda d: d)
+    hit = _newest_saved(path)
     if hit is None:
         return None
     engine_root = Path(hit["root"])
@@ -238,6 +238,25 @@ def for_symbol(root: Path, file: str, name: str, tests: Iterable[str]) -> Option
         return None
     one = result.model_copy(update={"targets": mine[:1]})
     return assess(root, engine_root, one, tests)[0]
+
+
+def _newest_saved(path: Path) -> Optional[dict]:
+    """The newest saved run whose root holds ``path`` and that is not older than the file.
+    Not the nearest: a later run from a parent root may have dropped the target (its sort call moved)."""
+    best: Optional[tuple[float, dict]] = None
+    for folder in path.parents:
+        hit = saved.load(KIND, folder, lambda d: d)
+        if hit is None:
+            continue
+        try:
+            written = saved.cache_file(KIND, folder).stat().st_mtime
+            if path.stat().st_mtime > written:
+                continue
+        except OSError:
+            continue
+        if best is None or written > best[0]:
+            best = (written, hit)
+    return best[1] if best else None
 
 
 def explain_line(a: Assessed) -> str:
