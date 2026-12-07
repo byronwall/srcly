@@ -483,8 +483,9 @@ def assemble(root: Path, parts: List[FileSymbols], checker: Optional[CheckerResu
                     unresolved += 1
             elif settled.source in symbols and settled.source != settled.target:
                 references.append(settled)
-            elif settled.source in symbols and settled.kind in ("call", "instantiate"):
-                self_calls[settled.source].add(settled.line)  # `this.visit()` in visit
+            elif settled.source in symbols and settled.kind in ("call", "instantiate") and settled.resolution != "name":
+                # `this.visit()` in visit. A guess by member name alone (`self.proc.kill()` in kill) is no recursion.
+                self_calls[settled.source].add(settled.line)
 
     http_links, http_unmatched = _link_http(parts + bound_parts, symbols, references)
     index = SymbolIndex(root=root, symbols=symbols, references=references, files=len(parts) + len(bound_parts), unresolved_members=unresolved)

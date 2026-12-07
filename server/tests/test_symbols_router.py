@@ -287,25 +287,45 @@ def test_constructor_flow_follows_field_initializers_and_super(client, flow_repo
 def test_constructor_flow_follows_an_inherited_python_init(client, tmp_path: Path):
     # 646
     (tmp_path / ".git").mkdir()
-    (tmp_path / "dep.py").write_text("def base_dep():\n    pass\n", encoding="utf-8")
+    (tmp_path / "dep.py").write_text("def base_dep():\n    pass\n\ndef mixin_dep():\n    pass\n\ndef make_filter():\n    pass\n", encoding="utf-8")
     (tmp_path / "base.py").write_text("from dep import base_dep\n\nclass Base:\n    def __init__(self):\n        base_dep()\n", encoding="utf-8")
+    (tmp_path / "mixed.py").write_text(
+        "from base import Base\nfrom dep import make_filter, mixin_dep\n\n"
+        "class Plugin(Base):\n    pass\n\n"  # 4
+        "class Mixin(Base):\n    tags = make_filter()\n\n    def __init__(self):\n        mixin_dep()\n\n"  # 7: a class-body call runs once, when the class is defined
+        "class Both(Plugin, Mixin):\n    pass\n",  # 13
+        encoding="utf-8",
+    )
     (tmp_path / "sub.py").write_text(
         "from base import Base\n\nclass Plain(Base):\n    pass\n\nclass Deep(Plain):\n    pass\n\nclass Own(Base):\n    def __init__(self):\n        super().__init__()\n",
         encoding="utf-8",
     )
-    (tmp_path / "mk.py").write_text("from sub import Deep, Own, Plain\n\ndef plain():\n    return Plain()\n\ndef deep():\n    return Deep()\n\ndef own():\n    return Own()\n", encoding="utf-8")
+    (tmp_path / "mk.py").write_text(
+        "from sub import Deep, Own, Plain\nfrom mixed import Both\n\ndef plain():\n    return Plain()\n\ndef deep():\n    return Deep()\n\ndef own():\n    return Own()\n\ndef both():\n    return Both()\n",
+        encoding="utf-8",
+    )
     flows = {f["id"]: f["files"] for f in client.get("/api/symbols/flows", params={"path": str(tmp_path)}).json()["flows"]}
-    # Base.__init__ is reached from each one, so it is no entry of its own.
+    # Base.__init__ is reached from each one, so it is no entry of its own. Deep runs the
+    # __init__ it inherits through Plain: the first one in its method resolution order.
     assert flows == {
         "mk.py#plain": [["mk.py", 0], ["sub.py", 1], ["base.py", 2], ["dep.py", 3]],
-        "mk.py#deep": [["mk.py", 0], ["sub.py", 1], ["base.py", 3], ["dep.py", 4]],
+        "mk.py#deep": [["mk.py", 0], ["sub.py", 1], ["base.py", 2], ["dep.py", 3]],
         "mk.py#own": [["mk.py", 0], ["sub.py", 1], ["base.py", 2], ["dep.py", 3]],
+        "mk.py#both": [["mk.py", 0], ["mixed.py", 1], ["dep.py", 3]],
     }
     assert _rows(client, (tmp_path, "tree-sitter"), "mk.py#plain") == [
         ("mk.py#plain", 0, "open", []),
-        ("sub.py#Plain", 1, "open", [4]),
+        ("sub.py#Plain", 1, "open", [5]),
         ("base.py#Base.__init__", 2, "open", [3]),
         ("dep.py#base_dep", 3, "open", [5]),
+    ]
+    # Both(Plugin, Mixin): Python's order is Both, Plugin, Mixin, Base, so Mixin.__init__ runs, not
+    # Base's. Mixin's `tags = make_filter()` is no call of its __init__.
+    assert _rows(client, (tmp_path, "tree-sitter"), "mk.py#both") == [
+        ("mk.py#both", 0, "open", []),
+        ("mixed.py#Both", 1, "open", [14]),
+        ("mixed.py#Mixin.__init__", 2, "open", [13]),
+        ("dep.py#mixin_dep", 3, "open", [11]),
     ]
 
 
@@ -353,9 +373,14 @@ def test_flow_reader_shows_direct_self_recursion(client, flow_repo):
 
 def test_flow_reader_shows_python_self_recursion(client, tmp_path: Path):
     # 650
-    (tmp_path / "a.py").write_text("def walk(n):\n    return walk(n - 1) if n else 0\n\nclass Tree:\n    def visit(self, depth):\n        if depth:\n            self.visit(depth - 1)\n", encoding="utf-8")
+    (tmp_path / "a.py").write_text(
+        "def walk(n):\n    return walk(n - 1) if n else 0\n\nclass Tree:\n    def visit(self, depth):\n        if depth:\n            self.visit(depth - 1)\n"
+        "\nclass Worker:\n    def kill(self):\n        self.proc.kill()\n",  # 9: another object's kill, matched by its name alone
+        encoding="utf-8",
+    )
     assert _rows(client, (tmp_path, "tree-sitter"), "a.py#walk") == [("a.py#walk", 0, "open", []), ("a.py#walk", 1, "recursion", [2])]
     assert _rows(client, (tmp_path, "tree-sitter"), "a.py#Tree.visit") == [("a.py#Tree.visit", 0, "open", []), ("a.py#Tree.visit", 1, "recursion", [7])]
+    assert _rows(client, (tmp_path, "tree-sitter"), "a.py#Worker.kill") == [("a.py#Worker.kill", 0, "open", [])]
 
 
 def test_a_decorator_call_is_inside_its_class_span(client, flow_repo):

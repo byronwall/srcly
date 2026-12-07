@@ -96,6 +96,8 @@ class CallGraph:
         self.recursion: Dict[str, List[int]] = defaultdict(list)
         # A constructor with its class's field initializers: the lines a reader needs for it.
         self.spans: Dict[str, Tuple[int, int]] = {}
+        # Python class id -> its method resolution order (None: no consistent order).
+        self.mros: Dict[str, Optional[List[str]]] = {}
         for r in index.references:
             if r.kind in ("call", "instantiate"):
                 self._add(r.source, r.target, r.line)
@@ -159,21 +161,48 @@ class CallGraph:
         S = self.index.symbols
         s = S.get(sid)
         cls = S.get(s.container or "") if s else None
-        if s and cls and s.kind == "field" and not s.static and cls.kind == "class":
+        # A Python class-body assignment runs once, when the class is defined: no instance initializer.
+        if s and cls and s.kind == "field" and not s.static and cls.kind == "class" and s.language != "py":
             return self.unit_of(self._callee(cls.id))
         return self.unit_of(sid)
 
-    def _inherited(self, sid: str, depth: int = 0) -> Optional[str]:
+    def _inherited(self, sid: str) -> Optional[str]:
         """The base class whose constructor runs for a class that declares none. TypeScript: the
-        class it extends. Python: the first base that has an ``__init__`` or inherits one."""
+        class it extends. Python: the first class after it in its method resolution order that has
+        an ``__init__`` of its own."""
         S = self.index.symbols
-        bases = [S[b] for b in S[sid].bases if b in S and S[b].kind == "class"]
         if S[sid].language != "py":
-            return bases[0].id if bases else None
+            bases = [b for b in S[sid].bases if b in S and S[b].kind == "class"]
+            return bases[0] if bases else None
+        return next((c for c in (self._mro(sid) or [])[1:] if self._callee(c) != c), None)
+
+    def _mro(self, sid: str, seen: Tuple[str, ...] = ()) -> Optional[List[str]]:
+        """Python's C3 order over the classes of the index (a base from outside it is left out).
+        None when the bases cycle or have no consistent order."""
+        if sid in self.mros:
+            return self.mros[sid]
+        S = self.index.symbols
+        if sid in seen or len(seen) > 50:
+            return None
+        bases = [b for b in S[sid].bases if b in S and S[b].kind == "class"]
+        seqs: List[List[str]] = []
         for b in bases:
-            if self._callee(b.id) != b.id or (depth < 12 and self._inherited(b.id, depth + 1)):
-                return b.id
-        return None
+            m = self._mro(b, (*seen, sid))
+            if m is None:
+                self.mros[sid] = None
+                return None
+            seqs.append(list(m))
+        seqs.append(list(bases))
+        out = [sid]
+        while seqs := [q for q in seqs if q]:
+            head = next((q[0] for q in seqs if not any(q[0] in r[1:] for r in seqs)), None)
+            if head is None:
+                out = None
+                break
+            out.append(head)
+            seqs = [q[1:] if q[0] == head else q for q in seqs]
+        self.mros[sid] = out
+        return out
 
     def unit_of(self, sid: str) -> Optional[str]:
         """The function or method that holds ``sid``: itself, or the outermost function it is nested in."""
