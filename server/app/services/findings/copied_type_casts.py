@@ -19,7 +19,20 @@ A cast (``x as T`` or ``<T>x``, not ``as const``) is reported when:
   ``lib.d.ts`` (DOM's and Node's ``ReadableStream`` are not the project's copy).
 
 Anonymous object types (``as { x: number }``) have no name and are left out.
-The rule needs the type checker, so it runs a small Node script
+
+``dead-nullish-fallback`` runs on the same Program: ``a ?? b`` or ``a?.b``
+where the checker's type of ``a`` has no null or undefined, so the fallback
+never runs or the ``?.`` guards nothing. It is left out when ``a`` comes from
+an index or record lookup (``rows[0]``, ``env.KEY``, ``const [first] = rows``:
+the checker drops ``undefined`` there unless ``noUncheckedIndexedAccess`` is
+on), comes through a cast, ``!`` or a ``let x!: T`` declaration, is a
+lib.d.ts member (``window.matchMedia?.()`` is a feature check), is a parameter
+of a ``"use server"`` function (it arrives unchecked from the client), or its
+type is ``any``, ``unknown`` or a type parameter; in vendored and generated files and in a ``ui/`` folder
+(shadcn-style copied components, ``components/ui/``); and in a project without ``strictNullChecks``,
+where every type reads as non-null.
+
+Both rules need the type checker, so they run a small Node script
 (``copied_type_casts.mjs``) with the project's own ``typescript`` once per
 tsconfig, for projects that install ``typescript``. Test files and ``.d.ts``
 files are skipped. It is not run for portable (compare) snapshots.
@@ -29,17 +42,24 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 import os
 from pathlib import Path
 from typing import Optional
 
 from app.services.deps.common import is_test_path
+from app.services.file_classes import classify
 from app.services.findings import typescript
 from app.services.findings.model import Finding, rel_label
 from app.services.findings.tools import _PRUNED_DIRS, Tool, ToolFailed, find_up, first_line, run_process, timeout_for
 
 SCRIPT = Path(__file__).with_name("copied_type_casts.mjs")
 RULE = "copied-type-cast"
+NULLISH = "dead-nullish-fallback"
+RULES = (RULE, NULLISH)
+_VENDORED_UI = re.compile(r"(^|/)ui/")
+# The plain form of each optional chain: `a?.b` → `a.b`, `f?.()` → `f()`, `a?.[i]` → `a[i]`.
+_PLAIN = {"property": "use `.`", "call": "call it with `()`", "element": "index it with `[]`"}
 
 
 def _where(file: str, line: int, root: Path) -> str:
@@ -75,12 +95,16 @@ def parse_output(stdout: str, root: Path, tool_id: str, project: Optional[Path] 
         raise ToolFailed(str(data["error"]))
     shown = project if project is not None and project.is_dir() else _base(root)
 
-    def keep(file: str) -> bool:
+    def rel(file: str) -> Optional[str]:
         path = Path(file)
         if path != root and root not in path.parents:
-            return False
+            return None
         base = shown if shown in path.parents else _base(root)
-        return not is_test_path(path.relative_to(base).as_posix())
+        return path.relative_to(base).as_posix()
+
+    def keep(file: str) -> bool:
+        r = rel(file)
+        return r is not None and not is_test_path(r)
 
     files = [f for f in data.get("files", []) if keep(f)]
     findings = []
@@ -105,6 +129,21 @@ def parse_output(stdout: str, root: Path, tool_id: str, project: Optional[Path] 
                 tool=tool_id,
             )
         )
+    for fb in data.get("fallbacks", []):
+        r = rel(fb["file"])
+        if r is None or is_test_path(r) or _VENDORED_UI.search(r) or classify(r, root)[0] in ("vendored", "generated"):
+            continue
+        if fb["kind"] == "??":
+            message = (
+                f"`{fb['operand']}` is `{fb['type']}`, which has no null or undefined, so `?? {fb['fallback']}` "
+                f"never runs; drop the fallback, or fix the type if the value can be missing"
+            )
+        else:
+            message = (
+                f"`{fb['operand']}` is `{fb['type']}`, which has no null or undefined, so the `?.` guards nothing; "
+                f"{_PLAIN.get(fb.get('access'), _PLAIN['property'])}, or fix the type if the value can be missing"
+            )
+        findings.append(Finding(fb["file"], fb["line"], fb["endLine"], fb["column"], NULLISH, message, "warning", tool_id))
     return findings, files
 
 
@@ -131,14 +170,14 @@ def project_inputs(directory: Path) -> str:
 
 
 class CopiedTypeCastTool(Tool):
-    rules = (RULE,)
+    rules = RULES
 
     def __init__(self, root: Path, config: Path, node: str, label_base: Path) -> None:
         name = rel_label(config, label_base)
         super().__init__(
             id=f"srcly-casts:{name}",
             tool="srcly-casts",
-            label=f"srcly copied-type casts ({name})",
+            label=f"srcly type-checked rules ({name})",
             source="srcly defaults",
             root=root,
             extensions=typescript.TS_EXTENSIONS,
@@ -159,7 +198,12 @@ class CopiedTypeCastTool(Tool):
         out = run_process([self.node, str(SCRIPT), str(self.config), str(root)], self.config.parent, self.timeout)
         if out.returncode != 0:
             raise ToolFailed(first_line(out.stderr or out.stdout) or f"exit code {out.returncode}")
-        return parse_output(out.stdout, root, self.id, self.project)
+        found = parse_output(out.stdout, root, self.id, self.project)
+        try:
+            self.unchecked = dict(json.loads(out.stdout).get("unchecked") or {})
+        except (json.JSONDecodeError, AttributeError):
+            self.unchecked = {}
+        return found
 
 
 def _configs(root: Path, stop: Optional[Path]) -> list[tuple[Path, str]]:
@@ -194,7 +238,7 @@ def unscheduled(root: Path, stop: Optional[Path] = None) -> list[tuple[str, str,
     """Configs ``plan`` leaves out: (tool, label, reason). ``srcly findings`` reads the rule's count as N/A for them."""
     label_base = stop or root
     return [
-        ("srcly-casts", f"srcly copied-type casts ({rel_label(config, label_base)})", why)
+        ("srcly-casts", f"srcly type-checked rules ({rel_label(config, label_base)})", why)
         for config, why in _configs(root, stop)
         if why
     ]

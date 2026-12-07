@@ -22,7 +22,7 @@ from app.services.findings.tools import Tool
 Skipped = Sequence[tuple[str, str, str]]
 """Configured checks that were not planned: (tool, label, reason)."""
 
-SKIPPED_RULES = {"srcly-casts": (copied_type_casts.RULE,)}
+SKIPPED_RULES = {"srcly-casts": copied_type_casts.RULES}
 """The rules a skipped srcly checker would have reported."""
 
 
@@ -55,6 +55,12 @@ def _blockers(
         left_out = [s for s in skipped if s[0] == family or s in skipped_owners]
         name = " or ".join(t.label for t in owners) or f"{family} run"
     why = [runs[t.id].reason for t in checkers if not runs[t.id].ok]
+    why += [
+        f"{runs[t.id].label}: {reason}"
+        for t in checkers
+        for name, reason in runs[t.id].unchecked.items()
+        if rule in (None, name)
+    ]
     why += [f"{label} not run: {reason}" for _, label, reason in left_out]
     # ``files`` is None when a tool does not say what it checked.
     if not why and not any(runs[t.id].files != [] for t in checkers):
@@ -100,7 +106,8 @@ def build(
         )
         return {"count": None if why else n, "found": n, "reason": "; ".join(why)}
 
-    known = sorted({r for t in tools for r in t.rules})
+    # A skipped srcly checker's rules are still known: their count is N/A, not a misspelling.
+    known = sorted({r for t in tools for r in t.rules} | {r for s in skipped for r in SKIPPED_RULES.get(s[0], ())})
     per_rule = [{"rule": rule, **entry([rule], found[rule])} for rule in wanted or sorted(found)]
     counted = {e["rule"] for e in per_rule if e["count"] is not None}
     return {
@@ -115,7 +122,8 @@ def build(
         "known_rules": known,
         "findings": rows,
         "not_checked": [{"checker": r.label, "reason": r.reason} for r in result.tools if not r.ok]
-        + [{"checker": label, "reason": reason} for _, label, reason in skipped],
+        + [{"checker": label, "reason": reason} for _, label, reason in skipped]
+        + [{"checker": r.label, "reason": f"{rule}: {why}"} for r in result.tools if r.ok for rule, why in r.unchecked.items()],
     }
 
 

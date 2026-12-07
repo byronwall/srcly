@@ -59,6 +59,8 @@ class ToolRun:
     ``extensions`` under ``root``."""
     exclude_dirs: list[str] = field(default_factory=list)
     """Folders it leaves to other tools (srcly's TS rules skip tsc projects)."""
+    unchecked: dict[str, str] = field(default_factory=dict)
+    """Rules this run did not check although it ran, with why (``dead-nullish-fallback`` without strictNullChecks)."""
 
     @property
     def ok(self) -> bool:
