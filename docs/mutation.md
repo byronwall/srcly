@@ -36,10 +36,10 @@ The mutants come from the complexity markers that the analyzers already record (
 
 ## The run
 
-1. srcly copies the Git checkout (tracked and untracked files, not ignored ones) to a temporary folder. It links each `node_modules`, `.venv` and `venv` to the checkout. It never writes in the checkout.
+1. srcly copies the Git checkout (tracked and untracked files, not ignored ones) to a temporary folder. It links each `node_modules`, `.venv` and `venv` to the checkout. srcly writes mutants only in the copy, and it plans from one read of the file: if the checkout changes before the copy is done, the run stops. A tool that caches into a linked `node_modules` or `.venv` can still write there. srcly turns off Vitest's results cache for this reason.
 2. The unmutated tests run first (the baseline). If they fail, the run is N/A.
 3. The control runs next. If the tests pass with a throw at the function's first line, they do not run the function, and the run is N/A.
-4. Each mutant is written into the copy, the tests run, and the file is restored. Before each mutant, the copy's file must equal the checkout's, or the run stops. Ctrl+C and SIGTERM restore the file, kill the tests and remove the copy.
+4. Each mutant is written into the copy, the tests run, and the file is restored. Before each mutant, the copy's file must equal the checkout's, or the run stops. Ctrl+C and SIGTERM restore the file, kill the tests (SIGTERM, then SIGKILL, to the whole process group) and remove the copy. SIGKILL of srcly itself leaves them.
 
 A run is N/A, with the reason, never "0 survivors", when no test file imports the file (pass `--tests`), when the baseline fails, or when the control survives. A function with no decision points of its own has no mutants; the output names its nested functions.
 
@@ -49,7 +49,7 @@ The default test list is the one `srcly refs` and `explain --at` give: the test 
 
 | Outcome | Rule |
 | --- | --- |
-| killed | A test failed. The output names the first one. |
+| killed | A test failed. The output names the first one. A Vitest run that fails with every test passing (an unhandled rejection) is killed too. |
 | survived | Every listed test passed. |
 | timeout | The run passed max(5 s, 10 × the baseline), or `--timeout`. srcly kills the whole process group. It counts as detected but is listed apart. |
 | not a kill | The test files did not load, no test ran, or pytest exited with 2 to 5. |
@@ -59,10 +59,10 @@ A command that is not Vitest or pytest has two outcomes: exit 0 is survived, any
 ## Runners
 
 - **Cold** runs the command once per mutant. It works with any command. `--cold` forces it.
-- **Warm Vitest**, when the command names `vitest`: one Vitest instance loads once (Vitest 2, 3 or 4). For each mutant srcly invalidates the file and runs the test files again. On Visual Notes a mutant takes 0.04–0.09 s, against 0.8–1.8 s cold.
+- **Warm Vitest**, when the command names `vitest` with no flag other than `run`: one Vitest instance loads once (Vitest 2, 3 or 4). For each mutant srcly invalidates the file and runs the test files again. On Visual Notes a mutant takes 0.04–0.09 s, against 0.8–1.8 s cold.
 - **Warm pytest**, when the command names `pytest`: a fork server, started with the command's own interpreter. It loads pytest and the third-party modules that the tests reach, read with `ast`, never the project's code. It refuses to start if it holds a module from the project. Each mutant runs in a forked child.
 
-A warm worker that times out is killed, and starts again after the mutant is off the disk. If a warm worker does not start, or fails the baseline, the run goes on cold and says so.
+The warm Vitest worker reads none of the command's flags, so `-t`, `--config` or `--project` sends the run cold, with a note. A warm worker that times out is killed, and starts again after the mutant is off the disk. If a warm worker does not start, or fails the baseline, the run goes on cold and says so.
 
 The run sets `CI=1`, `UV_NO_SYNC=1` (so `uv run` does not reinstall the project into the linked `.venv`), `PYTHONDONTWRITEBYTECODE=1`, and puts the copy's folder first on `PYTHONPATH` (an editable install points at the checkout). Each write gets a later mtime, so a cache keyed on mtime and size cannot mistake one mutant for another.
 
