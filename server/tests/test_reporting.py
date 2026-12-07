@@ -665,7 +665,7 @@ def test_report_prints_top_findings_and_what_the_analysis_covers(
     assert "- medium 0.6981 `src/core/parse.py`: High complexity 30, 300 LOC. Start at `src/core/parse.py:10 parse`" in out
     assert (
         "Analysis: reused the scan from 2026-11-04 10:00 UTC (no file has changed since); Git history at `abc1234` "
-        "(1 file has uncommitted changes, not counted); lint/type checks: ruff (1 file); 1 of 2 code files have none "
+        "(1 file has uncommitted changes, not counted); lint/type checks: ruff (1 file); 1 of 2 code files have no complete finding count "
         "(finding_count N/A)."
     ) in out
     assert out.rstrip().endswith(f"Next: `srcly explain {root} --at src/core/parse.py`")
