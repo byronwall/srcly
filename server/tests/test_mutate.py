@@ -1,0 +1,181 @@
+"""srcly mutate: the operators on annotated fixtures, and whole runs on a small Python repo."""
+
+import json
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+from app.services.mutate import command, mutants
+
+FIXTURES = Path(__file__).parent / "fixtures" / "mutate"
+
+
+def _planned(file: str, symbol: str):
+    plan = mutants.plan(FIXTURES / file, symbol)
+    return plan, [(m.kind, m.line, m.old, m.new) for m in plan.mutants]
+
+
+def test_typescript_operators_in_run_order():
+    plan, got = _planned("ops.ts", "pick@2")
+    assert got == [
+        ("control", 3, "", 'throw new Error("srcly mutate control");\n  '),
+        ("off-by-one", 3, "<", "<="),
+        ("off-by-one", 4, ">=", ">"),
+        ("off-by-one", 9, ">", ">="),
+        ("drop-guard", 3, "a < 0", "false"),  # an if with no else whose body returns
+        ("swap-logic", 4, "&&", "||"),
+        ("swap-logic", 10, "||", "&&"),
+        ("negate", 3, "a < 0", "!(a < 0)"),
+        ("negate", 4, "a >= b && flag", "!(a >= b && flag)"),  # has an else: no drop-guard
+        ("negate", 9, "b > a", "!(b > a)"),
+        ("negate", 10, "flag || a === b", "!(flag || a === b)"),
+    ]
+    # `for` and `??` count as decision points but get no mutant; the arrow's `?:` is its own.
+    assert plan.decision_points == 8
+    assert plan.skipped == {"for": 1, "??": 1}
+    assert plan.nested_functions == 1
+
+
+def test_python_operators_in_run_order():
+    plan, got = _planned("ops.py", "pick")
+    assert got == [
+        ("control", 4, "", 'raise RuntimeError("srcly mutate control")\n    '),  # after the docstring
+        ("off-by-one", 4, "<", "<="),
+        ("off-by-one", 6, ">=", ">"),
+        ("off-by-one", 10, ">", ">="),
+        ("drop-guard", 4, "a < 0", "False"),
+        ("swap-logic", 6, "and", "or"),
+        ("swap-logic", 20, "or", "and"),
+        ("negate", 4, "a < 0", "not (a < 0)"),
+        ("negate", 6, "a >= b and flag", "not (a >= b and flag)"),
+        ("negate", 10, "b > a", "not (b > a)"),
+    ]
+    assert plan.skipped == {"for": 1}
+    assert plan.nested_functions == 1
+
+
+def test_expression_body_control_and_symbol_forms():
+    _, got = _planned("ops.ts", "shout")
+    assert got[0] == ("control", 17, "(s.length > 3 ? s.toUpperCase() : s)", '(() => { throw new Error("srcly mutate control"); })()')
+    assert [g[0] for g in got[1:]] == ["off-by-one", "negate"]
+    assert _planned("ops.ts", "Box.pick")[0].lines == (20, 22)
+    with pytest.raises(mutants.SymbolError, match="2 functions match.*pick@2.*Box.pick@20"):
+        mutants.plan(FIXTURES / "ops.ts", "pick")
+    with pytest.raises(mutants.SymbolError, match="no function named missing"):
+        mutants.plan(FIXTURES / "ops.ts", "missing")
+
+
+def test_every_mutant_still_parses():
+    from app.services.mutate.mutants import _parse
+
+    for file, symbol in (("ops.ts", "pick@2"), ("ops.ts", "shout"), ("ops.py", "pick")):
+        src = (FIXTURES / file).read_bytes()
+        for m in mutants.plan(FIXTURES / file, symbol).mutants:
+            assert not _parse(FIXTURES / file, m.apply(src), mutants.language(FIXTURES / file)).has_error, (file, m)
+
+
+# --- whole runs ---------------------------------------------------------------------------------
+
+MOD = '''\
+def clamp(x, lo, hi):
+    if x < lo:
+        return lo
+    if x > hi:
+        return hi
+    return x
+
+
+def count_down(x):
+    n = 0
+    while x > 0:
+        x -= 1
+        n += 1
+    return n
+
+
+def unused(x):
+    if x:
+        return 1
+    return 0
+'''
+
+TEST = '''\
+from mod import clamp, count_down
+
+
+def test_clamp():
+    assert clamp(-5, 0, 10) == 0
+    assert clamp(50, 0, 10) == 10
+    assert clamp(5, 0, 10) == 5
+
+
+def test_count_down():
+    assert count_down(0) == 0
+    assert count_down(3) == 3
+'''
+
+
+@pytest.fixture
+def repo(tmp_path, monkeypatch):
+    root = tmp_path / "repo"
+    root.mkdir()
+    (root / "mod.py").write_text(MOD)
+    (root / "test_mod.py").write_text(TEST)
+    (root / "other.py").write_text("X = 1\n")
+    subprocess.run(["git", "init", "-q"], cwd=root, check=True)
+    subprocess.run(["git", "add", "-A"], cwd=root, check=True)
+    monkeypatch.chdir(root)
+    return root
+
+
+PYTEST = [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider"]
+
+
+def _run(capsys, at, **kw) -> tuple[int, dict]:
+    code = command.run(at, PYTEST, fmt="json", **kw)
+    return code, json.loads(capsys.readouterr().out)
+
+
+@pytest.mark.parametrize("cold", [True, False], ids=["cold", "warm"])
+def test_run_outcomes_and_the_checkout_is_untouched(repo, capsys, cold):
+    code, res = _run(capsys, "mod.py:clamp", cold=cold)
+    assert code == 0, res
+    assert res["runner"] == ("cold" if cold else "warm pytest")
+    assert res["tests"] == ["test_mod.py"]
+    rows = {(r["kind"], r["old"], r["new"]): r["outcome"] for r in res["rows"]}
+    assert rows[("control", "", 'raise RuntimeError("srcly mutate control")\n    ')] == "killed"
+    # `x < lo` → `<=` returns lo either way: an equivalent mutant survives. So does `x > hi` → `>=`.
+    assert rows[("off-by-one", "<", "<=")] == "survived"
+    assert rows[("off-by-one", ">", ">=")] == "survived"
+    assert res["counts"] == {"killed": 4, "survived": 2, "timeout": 0, "not-a-kill": 0}
+    assert (repo / "mod.py").read_text() == MOD
+
+
+@pytest.mark.parametrize("cold", [True, False], ids=["cold", "warm"])
+def test_endless_loop_times_out_and_the_run_goes_on(repo, capsys, cold):
+    code, res = _run(capsys, "mod.py:count_down", cold=cold, timeout=1.0)
+    assert code == 0, res
+    rows = {(r["kind"], r["old"]): r["outcome"] for r in res["rows"]}
+    assert rows[("negate", "x > 0")] == "timeout"  # count_down(0) never ends
+    assert rows[("off-by-one", ">")] == "killed"  # the run after the timeout still works
+    assert res["counts"]["timeout"] == 1
+
+
+def test_na_when_the_tests_do_not_run_the_function(repo, capsys):
+    code, res = _run(capsys, "mod.py:unused", cold=True)
+    assert code == command.NA_EXIT
+    assert "control mutant survived" in res["na"]
+    assert res["counts"] == {"killed": 0, "survived": 0, "timeout": 0, "not-a-kill": 0}
+    assert [r["kind"] for r in res["rows"]] == ["control"]
+
+
+def test_na_when_no_test_is_listed_or_the_baseline_fails(repo, capsys):
+    (repo / "other.py").write_text("def f(x):\n    if x:\n        return 1\n    return 0\n")
+    code, res = _run(capsys, "other.py:f", cold=True)
+    assert code == command.NA_EXIT and "no test file imports other.py" in res["na"]
+    (repo / "test_mod.py").write_text(TEST + "\n\ndef test_broken():\n    assert False\n")
+    code, res = _run(capsys, "mod.py:clamp", cold=True)
+    assert code == command.NA_EXIT and "the tests fail before any mutant" in res["na"]
+    assert "rows" not in res

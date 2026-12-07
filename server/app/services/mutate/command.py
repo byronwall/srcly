@@ -1,0 +1,353 @@
+"""
+``srcly mutate``: the copy, the run loop and the report.
+
+The checkout is never written. One scratch copy per run holds the Git files (tracked and untracked,
+not ignored), with each ``node_modules``, ``.venv`` and ``venv`` linked back to the checkout. Each
+mutant is written into the copy's file, run, and the file is restored. Before each mutant the copy's
+file must equal the checkout's, or the run stops. SIGINT and SIGTERM restore the file, kill the test
+processes and remove the copy.
+
+The run is N/A, with the reason, never "0 survivors", when no test is listed, when the tests fail
+before any mutant, or when the control survives (the tests do not run the function).
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import signal
+import subprocess
+import tempfile
+import time
+from contextlib import contextmanager
+from dataclasses import asdict, dataclass
+from pathlib import Path
+
+from app.services.mutate import mutants as gen
+from app.services.mutate import runners
+
+LINKED = {"node_modules", ".venv", "venv"}
+BASELINE_LIMIT = 600.0  # seconds for the unmutated run
+MIN_LIMIT = 5.0
+NA_EXIT = 3
+
+
+@dataclass
+class Row:
+    kind: str
+    line: int
+    old: str
+    new: str
+    outcome: str
+    why: str
+    secs: float
+
+
+def _git(cwd: Path, *args: str) -> str:
+    return subprocess.run(["git", *args], cwd=cwd, capture_output=True, text=True, check=True).stdout
+
+
+def git_top(cwd: Path) -> Path:
+    try:
+        return Path(_git(cwd, "rev-parse", "--show-toplevel").strip()).resolve()
+    except (subprocess.CalledProcessError, FileNotFoundError):
+        raise SystemExit("srcly mutate: run it inside a Git checkout (it copies the files Git lists)")
+
+
+def parse_at(at: str, cwd: Path) -> tuple[Path, str]:
+    """``file::symbol`` or ``file:symbol``, the file relative to the current folder."""
+    file, sep, symbol = at.partition("::")
+    if not sep:
+        file, sep, symbol = at.rpartition(":")
+    if not sep or not file or not symbol:
+        raise SystemExit(f"srcly mutate: --at {at}: give <file>:<symbol>, such as src/query.ts:compareKeys")
+    path = (cwd / file).resolve()
+    if not path.is_file():
+        raise SystemExit(f"srcly mutate: --at {at}: {file} is not a file")
+    return path, symbol
+
+
+def listed_tests(top: Path, rel_top: str, cwd: Path) -> list[str]:
+    """Test files that import or mock the file: the list ``srcly refs`` and ``explain --at`` give."""
+    from app.services import affected
+
+    return sorted(os.path.relpath(top / t, cwd) for t in affected.importers(top, [rel_top]))
+
+
+def copy_checkout(top: Path, dest: Path) -> None:
+    def lines(*args: str) -> list[str]:
+        return [x for x in _git(top, *args).split("\0") if x]
+
+    made: set[Path] = set()
+
+    def parent(p: Path) -> None:
+        if p.parent not in made:
+            p.parent.mkdir(parents=True, exist_ok=True)
+            made.add(p.parent)
+
+    for rel in lines("ls-files", "-z", "-co", "--exclude-standard"):
+        src, out = top / rel, dest / rel
+        if src.is_symlink():
+            parent(out)
+            os.symlink(os.readlink(src), out)
+        elif src.is_file():
+            parent(out)
+            shutil.copy(src, out)
+        elif src.is_dir():  # a submodule
+            parent(out)
+            os.symlink(src, out)
+    for rel in lines("ls-files", "-z", "-oi", "--exclude-standard", "--directory"):
+        src, out = top / rel.rstrip("/"), dest / rel.rstrip("/")
+        if src.name in LINKED and src.is_dir():
+            # A dependency folder (or a link to one): link it, never copy it.
+            if not out.exists():
+                parent(out)
+                os.symlink(src, out)
+        elif rel.endswith("/"):
+            continue
+        elif src.is_file() and not src.is_symlink() and src.stat().st_size < 1_000_000:
+            # Small ignored files a test may read, such as `.env.test`.
+            parent(out)
+            shutil.copy(src, out)
+
+
+class Clock:
+    """Each write gets a later mtime, so no cache keyed on (mtime, size) can mistake a mutant for another."""
+
+    def __init__(self) -> None:
+        self.last = 0
+
+    def write(self, path: Path, data: bytes) -> None:
+        path.write_bytes(data)
+        self.last = max(time.time_ns(), self.last + 1_000_000_000)
+        os.utime(path, ns=(self.last, self.last))
+
+
+@contextmanager
+def _terminate_as_exit():
+    """SIGTERM unwinds like Ctrl+C, so ``finally`` restores the file and kills the tests."""
+    def handler(signum, frame):
+        raise SystemExit(128 + signum)
+
+    old = signal.signal(signal.SIGTERM, handler)
+    try:
+        yield
+    finally:
+        signal.signal(signal.SIGTERM, old)
+
+
+def _one_line(text: str, n: int = 60) -> str:
+    text = " ".join(text.split())
+    return text if len(text) <= n else text[: n - 1] + "…"
+
+
+def run(at: str, cmd: list[str], *, tests: list[str] | None = None, cold: bool = False, timeout: float | None = None,
+        limit: int | None = None, fmt: str = "md", list_only: bool = False) -> int:
+    cwd = Path.cwd().resolve()
+    path, symbol = parse_at(at, cwd)
+    top = git_top(cwd)
+    if not path.is_relative_to(top) or not cwd.is_relative_to(top):
+        raise SystemExit(f"srcly mutate: run it inside the checkout that holds {path}")
+    rel_top = path.relative_to(top).as_posix()
+    shown = os.path.relpath(path, cwd)
+    plan = gen.plan(path, symbol, shown)
+    ms = plan.mutants
+    if limit is not None:
+        ms = [m for m in ms if m.kind == "control"] + [m for m in ms if m.kind != "control"][:limit]
+    result: dict = {
+        "file": shown, "symbol": symbol, "lines": list(plan.lines), "decision_points": plan.decision_points,
+        "nested_functions": plan.nested_functions, "skipped_markers": plan.skipped, "mutants": len(plan.mutants) - 1,
+    }
+    if list_only:
+        result["planned"] = [asdict(m) | {"start": None, "end": None} for m in ms]
+        for p in result["planned"]:
+            del p["start"], p["end"]
+        print(json.dumps(result, indent=1) if fmt == "json" else _format_plan(result))
+        return 0
+    if not cmd:
+        raise SystemExit("srcly mutate: give the test command after --, such as -- pnpm vitest run")
+
+    if tests:
+        test_list, tests_from = [os.path.relpath((cwd / t).resolve(), cwd) for t in tests], "--tests"
+        missing = [t for t in test_list if not (cwd / t).exists()]
+        if missing:
+            raise SystemExit(f"srcly mutate: --tests: {', '.join(missing)} not found")
+    else:
+        test_list, tests_from = listed_tests(top, rel_top, cwd), "refs"
+    result.update(tests=test_list, tests_from=tests_from, command=cmd)
+
+    if len(ms) <= 1:
+        nested = plan.nested_functions
+        where = f"; its branches are in {nested} nested function{'s' if nested != 1 else ''}, mutate one by name" if nested else ""
+        return _finish(result, fmt, na=f"{symbol} has 0 decision points of its own{where}")
+    if not test_list:
+        return _finish(result, fmt, na=f"no test file imports {shown} (the list `srcly refs` gives); pass --tests <test file> ...")
+
+    # The real path: a runner that keys modules by real path (Vite) must see the file srcly writes.
+    scratch = Path(tempfile.mkdtemp(prefix="srcly-mutate-")).resolve()
+    held = _Held()
+    try:
+        with _terminate_as_exit():
+            return _run_in_copy(top, cwd, path, rel_top, scratch, plan, ms, cmd, test_list, cold, timeout, result, fmt, held.set)
+    finally:
+        held.set(None)
+        shutil.rmtree(scratch, ignore_errors=True)
+
+
+class _Held:
+    """The runner in use, closed (its process group killed) when replaced or when the run ends."""
+
+    runner = None
+
+    def set(self, runner) -> None:
+        if self.runner is not None and self.runner is not runner:
+            self.runner.close()
+        self.runner = runner
+
+
+def _run_in_copy(top, cwd, path, rel_top, scratch, plan, ms, cmd, test_list, cold, timeout, result, fmt, set_runner) -> int:
+    t0 = time.perf_counter()
+    copy = scratch / "repo"
+    copy_checkout(top, copy)
+    target = copy / rel_top
+    orig = path.read_bytes()
+    if target.is_symlink() or not target.resolve().is_relative_to(copy.resolve()) or target.read_bytes() != orig:
+        raise SystemExit(f"srcly mutate: the copy of {rel_top} is not a plain copy of the checkout's file")
+    ccwd = copy / cwd.relative_to(top)
+    result["copy_s"] = round(time.perf_counter() - t0, 2)
+    clock = Clock()
+    notes: list[str] = []
+
+    def cold_runner():
+        return runners.Cold(ccwd, cmd, test_list, scratch)
+
+    t0 = time.perf_counter()
+    runner = None
+    kind = runners.kind_of(cmd)
+    if not cold and kind in ("vitest", "pytest"):
+        try:
+            if kind == "vitest":
+                runner = runners.WarmVitest(ccwd, test_list, target)
+            else:
+                runner = runners.WarmPytest(ccwd, cmd, test_list, [copy.resolve(), top])
+        except (runners.WarmError, OSError) as e:
+            notes.append(f"warm {kind} did not start ({_one_line(str(e), 120)}); ran cold")
+    runner = runner or cold_runner()
+    set_runner(runner)
+    result["startup_s"] = round(time.perf_counter() - t0, 2)
+
+    def timed(limit: float) -> tuple[str, str, int, float]:
+        t = time.perf_counter()
+        outcome, why, passed = runner.run(limit)
+        return outcome, why, passed, time.perf_counter() - t
+
+    # Baseline: the unmutated tests must pass. A warm runner that fails it gets one cold try.
+    outcome, why, passed, secs = timed(BASELINE_LIMIT)
+    if outcome != "survived" and runner.name != "cold":
+        notes.append(f"{runner.name} failed the baseline ({_one_line(why, 120)}); ran cold")
+        runner = cold_runner()
+        set_runner(runner)
+        outcome, why, passed, secs = timed(BASELINE_LIMIT)
+    result.update(runner=runner.name, baseline_s=round(secs, 2), baseline=why, notes=notes)
+    if outcome != "survived":
+        tail = getattr(runner, "last_output", "")
+        detail = f"\n{tail.strip()[-1500:]}" if tail and fmt == "md" else ""
+        return _finish(result, fmt, na=f"the tests fail before any mutant ({outcome}: {_one_line(why, 160)}); fix them or narrow --tests{detail}")
+    limit = timeout if timeout is not None else max(MIN_LIMIT, 10 * secs)
+    result["timeout_s"] = round(limit, 2)
+
+    rows: list[Row] = []
+    for m in ms:
+        if target.read_bytes() != orig or path.read_bytes() != orig:
+            raise SystemExit(f"srcly mutate: {rel_top} changed in the copy or the checkout during the run; stopped")
+        clock.write(target, m.apply(orig))
+        try:
+            try:
+                outcome, why, _, secs = timed(limit)
+            except runners.WarmError as e:
+                # The warm worker died: finish cold, starting with this mutant.
+                notes.append(f"{runner.name} stopped at line {m.line} ({_one_line(str(e), 80)}); finished cold")
+                runner = cold_runner()
+                set_runner(runner)
+                result["runner"] += " then cold"
+                outcome, why, _, secs = timed(limit)
+        finally:
+            clock.write(target, orig)
+        if outcome == "timeout":
+            runner.restored()
+        rows.append(Row(m.kind, m.line, m.old, m.new, outcome, why, round(secs, 3)))
+        if m.kind == "control" and outcome != "killed":
+            result["rows"] = [asdict(r) for r in rows]
+            hint = (" If the project is installed in its .venv as editable, the tests may import the checkout's copy."
+                    if plan.language == "python" else "")
+            return _finish(result, fmt, na=(
+                f"the control mutant {outcome} ({_one_line(why, 100)}): with a throw at its first line, the listed tests "
+                f"still pass, so they do not run {plan.symbol}. Pass --tests with a test that calls it.{hint}"))
+    result["rows"] = [asdict(r) for r in rows]
+    return _finish(result, fmt)
+
+
+def _finish(result: dict, fmt: str, na: str | None = None) -> int:
+    if na:
+        result["na"] = na
+    rows = [r for r in result.get("rows", []) if r["kind"] != "control"]
+    result["counts"] = {o: sum(1 for r in rows if r["outcome"] == o) for o in ("killed", "survived", "timeout", "not-a-kill")}
+    print(json.dumps(result, indent=1) if fmt == "json" else _format(result))
+    return NA_EXIT if na else 0
+
+
+def _lead(file: str, r: dict) -> str:
+    return f'{file}:{r["line"]} {r["outcome"]} {r["kind"]} "{_one_line(r["old"])}" → "{_one_line(r["new"])}"'
+
+
+def _format_plan(res: dict) -> str:
+    out = [_head(res), ""]
+    for m in res["planned"]:
+        out.append(f'{res["file"]}:{m["line"]} {m["kind"]} "{_one_line(m["old"])}" → "{_one_line(m["new"])}"')
+    return "\n".join(out)
+
+
+def _head(res: dict) -> str:
+    nested = res["nested_functions"]
+    extra = f"; {nested} nested function{'s' if nested != 1 else ''} not mutated" if nested else ""
+    skipped = ", ".join(f"{n} {k}" for k, n in sorted(res["skipped_markers"].items()))
+    skip = f"; no mutant for {skipped}" if skipped else ""
+    a, b = res["lines"]
+    return (f"srcly mutate {res['file']}:{res['symbol']} (lines {a}–{b}): {res['decision_points']} decision points, "
+            f"{res['mutants']} mutants{extra}{skip}")
+
+
+def _format(res: dict) -> str:
+    out = [_head(res)]
+    if "tests" in res:
+        out.append(f"Tests ({len(res['tests'])}, from {res['tests_from']}): {', '.join(res['tests']) or 'none'}")
+    if "runner" in res:
+        out.append(f"Runner: {res['runner']}; copy {res['copy_s']} s, start {res['startup_s']} s, baseline {res['baseline_s']} s"
+                   + (f" ({res['baseline']})" if res.get("baseline") else "")
+                   + (f"; timeout {res['timeout_s']:.0f} s per mutant" if "timeout_s" in res else ""))
+    for note in res.get("notes", []):
+        out.append(f"Note: {note}")
+    if "na" in res:
+        out += ["", f"N/A: {res['na']}"]
+        return "\n".join(out)
+    rows = res["rows"]
+    control = next((r for r in rows if r["kind"] == "control"), None)
+    if control:
+        out.append(f"Control: killed ({_one_line(control['why'], 100)}); the tests run this function.")
+    c = res["counts"]
+    out += ["", f"{sum(c.values())} mutants: {c['killed']} killed, {c['survived']} survived, {c['timeout']} timed out, "
+                f"{c['not-a-kill']} not a kill."]
+    groups = [
+        ("survived", "Survivors: leads, not bugs. A survivor can be equivalent (no caller tells it apart) or move only an exact threshold."),
+        ("timeout", "Timed out (detected, listed apart):"),
+        ("not-a-kill", "Not a kill (the tests did not load or did not run):"),
+    ]
+    for outcome, title in groups:
+        hits = [r for r in rows if r["outcome"] == outcome and r["kind"] != "control"]
+        if hits:
+            out += ["", title]
+            for r in hits:
+                why = f" ({_one_line(r['why'], 80)})" if outcome != "timeout" else ""
+                out.append(_lead(res["file"], r) + why)
+    return "\n".join(out)

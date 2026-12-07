@@ -66,6 +66,16 @@ In a repo with a [capabilities map](https://github.com/byronwall/srcly/blob/main
 uvx srcly explain . --capability <id>
 ```
 
+## Mutate one function
+
+`mutate` changes one function's branches one at a time (negate a condition, drop a guard, `<` to `<=`, `&&` to `||`) in a scratch copy, and runs the tests that import its file on each. A change that no test notices is a lead: behavior no test checks. It runs only when you ask, never in a scan:
+
+```bash
+cd app && uvx srcly mutate --at src/lib/collections/query.ts:compareKeys -- pnpm vitest run
+```
+
+Vitest and pytest stay loaded between mutants, so most functions take a few seconds. The run is N/A, with the reason, when no test imports the file, the tests fail first, or a throw at the function's first line does not fail them. See [mutation.md](https://github.com/byronwall/srcly/blob/main/docs/mutation.md).
+
 ## Compare refs
 
 `compare` compares Git refs. By default it compares the merge base with the current working tree, including uncommitted edits. Give two refs to compare explicit revisions, or request JSON:
