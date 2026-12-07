@@ -5,11 +5,15 @@ A line that ends in ``// flagged`` is a finding; every other case in the file
 is a skip case. The test compares the rule's lines with those marks.
 """
 
+import shutil
 from pathlib import Path
 
 import pytest
 
-from app.services.findings import effects
+from app.services.dataflow.availability import ENGINE_DIR
+from app.services.findings import copied_type_casts, effects, listing
+from app.services.findings.runner import run_tools
+from app.services.findings.tools import run
 
 # Outside tests/fixtures, which the ranking-parity snapshot scans whole.
 FIXTURES = Path(__file__).parent / "rule_fixtures" / "gap_rules"
@@ -25,3 +29,59 @@ def test_effect_rules_match_their_fixture(rule: str) -> None:
     source = path.read_bytes()
     found = [f.line for f in effects.check_source(str(path), source, "srcly-effects") if f.rule == rule]
     assert found == _marked(source)
+
+
+# -- dead-nullish-fallback: needs the real TypeScript checker ---------------------
+
+TS = ENGINE_DIR / "node_modules" / "typescript"
+needs_ts = pytest.mark.skipif(shutil.which("node") is None or not TS.is_dir(), reason="needs Node and engine/node_modules")
+
+
+def _nullish_project(tmp_path: Path, strict: bool = True) -> Path:
+    root = tmp_path.resolve() / "proj"
+    shutil.copytree(FIXTURES / "dead-nullish-fallback", root)
+    (root / "node_modules").mkdir()
+    (root / "node_modules" / "typescript").symlink_to(TS.resolve())
+    if not strict:
+        config = root / "tsconfig.json"
+        config.write_text(config.read_text().replace('"strict": true', '"strict": false'))
+    return root
+
+
+def _nullish_lines(root: Path) -> dict[str, list[int]]:
+    tools = copied_type_casts.plan(root, root)
+    result, found = run(tools[0])
+    assert result.ok, result.reason
+    out: dict[str, list[int]] = {}
+    for f in found:
+        if f.rule == copied_type_casts.NULLISH:
+            out.setdefault(Path(f.path).relative_to(root).as_posix(), []).append(f.line)
+    return out
+
+
+@needs_ts
+def test_dead_nullish_fallback_matches_its_fixture(tmp_path: Path) -> None:
+    root = _nullish_project(tmp_path)
+    marked = {
+        p.relative_to(root).as_posix(): _marked(p.read_bytes())
+        for p in sorted((root / "src").rglob("*.ts"))
+        if _marked(p.read_bytes())
+    }
+    assert _nullish_lines(root) == marked
+
+
+@needs_ts
+def test_dead_nullish_fallback_needs_strict_null_checks(tmp_path: Path) -> None:
+    root = _nullish_project(tmp_path, strict=False)
+    assert _nullish_lines(root) == {}
+    # Not checked is N/A, never a clean 0; the cast rule beside it still counts.
+    tools = copied_type_casts.plan(root, root)
+    got = listing.build(root, run_tools(root, tools), tools, [copied_type_casts.NULLISH, copied_type_casts.RULE])
+    counts = {r["rule"]: r for r in got["rules"]}
+    assert counts[copied_type_casts.NULLISH]["count"] is None
+    assert "strictNullChecks is off" in counts[copied_type_casts.NULLISH]["reason"]
+    assert counts[copied_type_casts.RULE]["count"] == 0
+    # The unfiltered total says the same.
+    total = listing.build(root, run_tools(root, tools), tools)
+    assert total["count"] is None and "strictNullChecks is off" in total["reason"]
+    assert any(copied_type_casts.NULLISH in n["reason"] for n in total["not_checked"])
