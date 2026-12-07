@@ -25,6 +25,12 @@ Entries, with no configuration:
   ``.*rc*`` files that names a source file (``"./src/ws/jobs.ts"`` in a Vite
   route table, a Vitest alias target, an oxlint JS plugin);
 - ``index.html`` script sources;
+- a browser extension's files: every script its ``manifest.json`` names
+  (``service_worker``, ``content_scripts``), the script sources of the HTML
+  pages it names (``default_popup``), and the ``files: [...]`` that the
+  extension's code injects with ``executeScript``;
+- a file below a ``scripts`` or ``bin`` folder that a Markdown doc names by
+  its path (``scripts/browser/example-check.mjs``): people run or copy it;
 - ``package.json`` ``main``/``module``/``bin``/``exports`` and the files its
   ``scripts`` run.
 
@@ -37,6 +43,7 @@ Entries, with no configuration:
 from __future__ import annotations
 
 import json
+from html.parser import HTMLParser
 import re
 import time
 from pathlib import Path
@@ -56,8 +63,10 @@ _DATA_DIRS = {"examples", "fixtures", "__fixtures__"}
 _NEW_URL = re.compile(r"""new\s+URL\(\s*["'`]([^"'`]+)["'`]\s*,\s*import\.meta\.url""")
 _SRC_ENTRY = re.compile(r"^(app|main|index|middleware|entry-[\w-]+)\.[cm]?[jt]sx?$")
 _CONFIG = re.compile(r"\.config\.[cm]?[jt]s$")
-_SCRIPT_SRC = re.compile(r"""<script[^>]*\ssrc=["']([^"']+)["']""")
 _STRING = re.compile(r"""["'`]([^"'`\s]+\.[cm]?[jt]sx?)["'`]|["'`](\.{1,2}/[^"'`\s]+)["'`]""")
+# The `files` of a script-injection call (`chrome.scripting.executeScript({ files: [...] })`), not of any object.
+_INJECTORS = {"executeScript", "insertCSS", "registerContentScripts"}
+_PATH_TOKEN = re.compile(r"[\w@.-]+(?:/[\w@.\[\]-]+)+")
 _IDENT = frozenset({"identifier", "type_identifier", "shorthand_property_identifier"})
 
 
@@ -248,6 +257,122 @@ def _package_json_entries(pkg: Path, graph: Graph) -> set[Path]:
     return out
 
 
+def _extension_entries(folder: Path, graph: Graph) -> set[Path]:
+    """Entries of the browser extension in ``folder``, when its ``manifest.json`` is an extension manifest."""
+    try:
+        data = json.loads((folder / "manifest.json").read_text(encoding="utf-8"))
+    except Exception:  # noqa: BLE001
+        return set()
+    if not isinstance(data, dict) or "manifest_version" not in data:
+        return set()
+    names: list[str] = []
+
+    def collect(v, globs: bool = False) -> None:
+        # Only a value that looks like a file: a permission (`storage`) names no file. A `*` is a file
+        # glob only in `web_accessible_resources`; elsewhere (`externally_connectable.ids`) it names none.
+        if isinstance(v, str):
+            if "*" in v:
+                if globs:
+                    names.append(v)
+            elif "." in v.rsplit("/", 1)[-1]:
+                names.append(v)
+        elif isinstance(v, dict):
+            for k, x in v.items():
+                collect(x, globs or k == "web_accessible_resources")
+        elif isinstance(v, list):
+            for x in v:
+                collect(x, globs)
+
+    collect(data)
+    out: set[Path] = set()
+    inside = {f.relative_to(folder).as_posix(): f for f in graph.infos if folder in f.parents}
+
+    def add(base: Path, name: str) -> None:
+        """A manifest path is relative to the extension root; a leading ``/`` is that root too."""
+        if "*" in name:  # `web_accessible_resources`: `*` spans folders, as in Chrome
+            pattern = re.compile(".*".join(re.escape(part) for part in name.lstrip("/").split("*")))
+            out.update(f for rel, f in inside.items() if pattern.fullmatch(rel))
+            return
+        hit = graph.resolver._try_module(folder / name.lstrip("/") if name.startswith("/") else base / name)
+        if hit is not None:
+            out.add(hit)
+
+    for name in names:
+        add(folder, name)
+        if name.endswith((".html", ".htm")):
+            # A page's own script URLs resolve from the page, as the browser does.
+            page = folder / name.lstrip("/")
+            try:
+                sources = _script_sources(page.read_text(encoding="utf-8", errors="replace"))
+            except OSError:
+                continue
+            for src in sources:
+                add(page.parent, src)
+    for f in inside.values():
+        root = graph.infos[f].tree_root
+        for name in _injected_files(root) if root is not None and b"files" in root.text else []:
+            add(folder, name)
+    return out
+
+
+def _script_sources(html: str) -> list[str]:
+    """The local ``src`` paths of a page's ``<script>`` tags, with no query or fragment."""
+    found: list[str] = []
+
+    class Page(HTMLParser):
+        def handle_starttag(self, tag, attrs):
+            src = dict(attrs).get("src") if tag == "script" else None
+            if src and "://" not in src and not src.startswith("//"):
+                found.append(re.split(r"[?#]", src, maxsplit=1)[0])
+
+    Page().feed(html)
+    return found
+
+
+def _injected_files(root) -> list[str]:
+    """The string literals of a ``files: [...]`` in the arguments of an injection call (``_INJECTORS``)."""
+    out: list[str] = []
+    stack = [(root, False)]
+    while stack:
+        node, injected = stack.pop()
+        if node.type == "call_expression":
+            fn = node.child_by_field_name("function")
+            last = fn.child_by_field_name("property") if fn is not None and fn.type == "member_expression" else fn
+            injected = injected or (last is not None and last.text.decode() in _INJECTORS)
+        if injected and node.type == "pair":
+            key, value = node.child_by_field_name("key"), node.child_by_field_name("value")
+            if key is not None and value is not None and key.text.strip(b"\"'") == b"files" and value.type == "array":
+                out += [c.text[1:-1].decode("utf-8", "replace") for c in value.named_children if c.type == "string"]
+        stack.extend((c, injected) for c in node.children)
+    return out
+
+
+def _documented_scripts(graph: Graph, skip: set[Path]) -> set[Path]:
+    """
+    Files below a ``scripts`` or ``bin`` folder that a Markdown doc under the root names by path.
+    The doc must hold the path as a whole token, from the ``scripts``/``bin`` folder or from any
+    folder above it (``scripts/db/seed.ts``, ``packages/api/scripts/db/seed.ts``). A doc that
+    names only the short path keeps every file with that path: keeping one too many is the safe side.
+    """
+    wanted: dict[Path, set[str]] = {}
+    for f in graph.infos:
+        parts = _rel(f, graph.root).split("/")
+        start = next((i for i, part in enumerate(parts[:-1]) if part in _RUN_DIRS), None)
+        if f not in skip and start is not None:
+            wanted[f] = {"/".join(parts[i:]) for i in range(start + 1)}
+    if not wanted:
+        return set()
+    named: set[str] = set()
+    for doc in walk_source_files(graph.root, {".md", ".mdx"}):
+        try:
+            text = doc.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        # A sentence can end on the path: `Run scripts/db/seed.ts.`
+        named.update(token.lstrip("./").rstrip(".") for token in _PATH_TOKEN.findall(text))
+    return {f for f, paths in wanted.items() if paths & named}
+
+
 def config_entries(root: Path) -> list[str]:
     """Entry globs from ``srcly.toml`` at the Git root (relative to that file)."""
     return list(srcly_config.load(root).entries)
@@ -282,10 +407,16 @@ def find_entries(graph: Graph, extra_globs: Iterable[str] = ()) -> tuple[set[Pat
                 prod |= _strings_to_files(rc.read_text(encoding="utf-8", errors="replace"), pkg, graph)
         html = pkg / "index.html"
         if html.is_file():
-            for src in _SCRIPT_SRC.findall(html.read_text(encoding="utf-8", errors="replace")):
+            for src in _script_sources(html.read_text(encoding="utf-8", errors="replace")):
                 hit = graph.resolver._try_module(pkg / src.lstrip("/"))
                 if hit is not None:
                     prod.add(hit)
+    # A manifest can sit above every source file (`extension/manifest.json` over `extension/src/`).
+    folders = {d for f in graph.infos for d in f.parents if d == root or root in d.parents}
+    for folder in folders:
+        if (folder / "manifest.json").is_file():
+            prod |= _extension_entries(folder, graph)
+    prod |= _documented_scripts(graph, prod | tests)
     from app.services.analysis import find_repo_root
 
     repo = find_repo_root(root)

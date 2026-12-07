@@ -49,3 +49,56 @@ def test_reachability_follows_imports_and_config_strings(tmp_path: Path) -> None
 def test_no_entries_means_not_analyzed(tmp_path: Path) -> None:
     _write(tmp_path / "lib" / "a.ts", "export const a = 1;\n")
     assert analyze(tmp_path) is None
+
+
+def test_browser_extension_files_and_documented_scripts_are_entries(tmp_path: Path) -> None:
+    """A manifest's scripts, its pages' scripts and injected files are reached; so is a script a doc names."""
+    root = tmp_path.resolve()
+    _write(root / "app" / "package.json", '{"name": "app"}')
+    _write(root / "app" / "src" / "index.ts", "export {};\n")
+    _write(root / "app" / "scripts" / "browser" / "example-check.mjs", "export {};\n")
+    _write(root / "app" / "scripts" / "browser" / "forgotten.mjs", "export {};\n")
+    # A longer name that holds the documented path is not the documented file.
+    _write(root / "app" / "scripts" / "browser" / "example-check.mjsx.ts", "export {};\n")
+    _write(root / "app" / "docs" / "checks.md", "Copy it: `cp scripts/browser/example-check.mjs tmp/`, or run other-scripts/browser/forgotten.mjs\n")
+    # Two packages with the same script path: naming one in full keeps only that one.
+    _write(root / "packages" / "api" / "scripts" / "db" / "seed.ts", "export {};\n")
+    _write(root / "packages" / "web" / "scripts" / "db" / "seed.ts", "export {};\n")
+    _write(root / "README.md", "Run packages/api/scripts/db/seed.ts.\n")
+    ext = root / "extension"
+    _write(
+        ext / "manifest.json",
+        '{"manifest_version": 3, "background": {"service_worker": "src/background.js"}, "action": {"default_popup": "ui/popup.html"},'
+        ' "web_accessible_resources": [{"resources": ["src/shared/*.js"]}],'
+        ' "permissions": ["storage"], "externally_connectable": {"ids": ["*"]}}',
+    )
+    # The page's script resolves from the page: `ui/popup.js`, not the unused `popup.js` at the root.
+    _write(ext / "ui" / "popup.html", '<!-- <script src="../popup.js"></script> -->\n<script type="module" src = ./popup.js?v=1></script>\n')
+    _write(ext / "ui" / "popup.js", "document.title = 'x';\n")
+    _write(ext / "popup.js", "document.title = 'unused';\n")
+    # Every source file is below the manifest's folder.
+    _write(ext / "src" / "background.js", 'import { post } from "./api-client.js";\nchrome.scripting.executeScript({ target: {}, /* files: ["src/older.js"] */ files: ["src/content.js"] });\npost();\n')
+    _write(ext / "src" / "api-client.js", "export function post() {}\n")
+    _write(ext / "src" / "content.js", "document.title = 'y';\n")
+    _write(ext / "src" / "shared" / "deep" / "page.js", "document.title = 'w';\n")
+    # A permission name is no path.
+    _write(ext / "storage" / "index.js", "document.title = 'v';\n")
+    # A `files` list that is no injection call adds no entry.
+    _write(ext / "src" / "old.js", 'const pack = { files: ["src/older.js"] };\n')
+    _write(ext / "src" / "older.js", "document.title = 'z';\n")
+    # A manifest.json that is not an extension manifest adds no entry.
+    _write(root / "web" / "manifest.json", '{"name": "pwa", "start_url": "loose.js"}')
+    _write(root / "web" / "loose.js", "export {};\n")
+
+    got = sorted(Path(f.path).relative_to(root).as_posix() for f in analyze(root) if f.rule == "unreachable-file")
+
+    assert got == [
+        "app/scripts/browser/example-check.mjsx.ts",
+        "app/scripts/browser/forgotten.mjs",
+        "extension/popup.js",
+        "extension/src/old.js",
+        "extension/src/older.js",
+        "extension/storage/index.js",
+        "packages/web/scripts/db/seed.ts",
+        "web/loose.js",
+    ]
