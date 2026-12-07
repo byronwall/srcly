@@ -2,8 +2,7 @@
 
 A tool runs only when both its binary (``node_modules/.bin/<tool>`` at or
 above the config) and its config exist. srcly never installs or configures
-them. TS files no project tool covers get srcly's built-in rules instead
-(``builtin_ts.py``).
+them. srcly's built-in rules (``builtin_ts.py``) run beside them.
 """
 
 from __future__ import annotations
@@ -284,13 +283,3 @@ def unscheduled(root: Path, stop: Optional[Path] = None) -> list[tuple[str, str,
         for tool, config, _, why in _configured(root, stop)
         if why
     ]
-
-
-def project_dirs(tools: list[Tool]) -> list[Path]:
-    """Folders a project TS tool owns; the built-in rules skip them."""
-    dirs = []
-    for tool in tools:
-        config = getattr(tool, "config", None)
-        if config is not None:
-            dirs.append(config.parent.resolve())
-    return dirs
