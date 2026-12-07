@@ -182,7 +182,8 @@ class PropertyTargetTool(Tool):
         if not found.available:
             raise ToolFailed(found.message or found.reason or "the data-flow engine is unavailable")
         if found.language != "typescript":
-            raise ToolFailed("property targets cover TypeScript and JavaScript; this root is analyzed as Python")
+            # The rule does not apply to a Python root: it checked no file, so its own count is N/A and the total is not.
+            return [], []
         if found.launch is None:
             raise ToolFailed("the data-flow engine is unavailable")
         # Its own engine over the whole root: the registry's reads only `src/` when there is one.

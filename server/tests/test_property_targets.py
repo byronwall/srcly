@@ -11,7 +11,7 @@ from app.services.dataflow.availability import ENGINE_DIR, Availability
 from app.services.dataflow.engine import EngineRegistry
 from app.services.findings import listing, property_targets
 from app.services.findings.model import FindingsResult
-from app.services.findings.tools import run
+from app.services.findings.tools import Tool, run
 
 FIXTURE = ENGINE_DIR / "examples" / "property-targets"
 needs_engine = pytest.mark.skipif(
@@ -27,17 +27,25 @@ def _count(tool: property_targets.PropertyTargetTool) -> dict:
 
 
 @pytest.mark.parametrize(
-    "availability, reason",
+    "availability, reason, total",
     [
-        (Availability(False, "node-not-found", "Node.js was not found on PATH (set SRCLY_NODE to choose one)."), "Node.js was not found"),
-        (Availability(True, language="python"), "this root is analyzed as Python"),
+        (Availability(False, "node-not-found", "Node.js was not found on PATH (set SRCLY_NODE to choose one)."), "Node.js was not found", None),
+        # The rule does not apply to a Python root: N/A for the rule, and the total of the other rules keeps its number.
+        (Availability(True, language="python"), "no srcly property targets checked a file", 0),
     ],
 )
-def test_without_a_typescript_engine_the_count_is_na_with_the_reason(tmp_path, availability, reason):
+def test_without_a_typescript_engine_the_count_is_na_with_the_reason(tmp_path, availability, reason, total):
     registry = EngineRegistry(probe=lambda root: availability)
-    payload = _count(property_targets.PropertyTargetTool(tmp_path, registry=registry))
+    tool = property_targets.PropertyTargetTool(tmp_path, registry=registry)
+    payload = _count(tool)
     assert payload["count"] is None and payload["rules"][0]["count"] is None
     assert reason in payload["reason"]
+    other = Tool(id="other", tool="other", label="other", source="test", root=tmp_path, extensions=(".py",), timeout=10)
+    other.rules = ("other-rule",)
+    other.check = lambda: ([], [str(tmp_path / "a.py")])
+    runs = [run(other)[0], run(tool)[0]]
+    everything = listing.build(tmp_path, FindingsResult(root=str(tmp_path), status="ok", tools=runs, findings=[]), [other, tool])
+    assert everything["count"] == total
     assert registry.live_count() == 0
 
 
