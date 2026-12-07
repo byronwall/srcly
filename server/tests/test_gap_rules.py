@@ -93,7 +93,7 @@ def test_silent_catch_says_hang_only_when_nothing_answers() -> None:
     path = FIXTURES / "silent-catch-effect.ts"
     source = path.read_bytes().replace(b"// flagged", b" " * len(b"// flagged"))
     hangs = [f.line for f in effects.check_source(str(path), source, "srcly-effects") if "request hangs" in f.message]
-    assert hangs == [25]
+    assert hangs == [25, 226]
 
 
 def test_comment_restates_code_matches_its_fixture() -> None:

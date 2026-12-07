@@ -12,10 +12,11 @@ calls it awaits. A loop is left alone when:
 - a ``return`` awaits inside it, or it sleeps (``await new Promise(...)``):
   retry and back-off loops;
 - every awaited call is on a transaction client or takes one as an argument
-  (``tx.x()``, ``save(tx, row)``): the parameter of a
-  ``$transaction(async (tx) => ...)`` callback, a parameter typed as one
-  (``tx: Prisma.TransactionClient``, ``tx: Tx``), or an untyped parameter
-  named ``tx``. One connection runs its calls in order;
+  (``tx.x()``, ``save(tx, row)``): the client a transaction call passes its
+  callback (``$transaction``, ``db.transaction``, ``withTransaction``), a
+  parameter typed as one (``tx: Prisma.TransactionClient``, ``tx: Tx``), or an
+  untyped parameter named ``tx``. ``Flow.is_tx_client`` decides, the same check
+  the effect rules use. One connection runs its calls in order;
 - it steps by more than one (``i += size``): a chunked loop that bounds the
   work in flight on purpose;
 - it only awaits ``Promise.all``/``allSettled``: a chunked batch;
@@ -40,6 +41,7 @@ from pathlib import Path
 from typing import Iterator, Optional
 
 from app.services.deps.common import is_test_path
+from app.services.findings.flow import Flow, head
 from app.services.findings.model import Finding
 from app.services.findings.tools import Tool, ToolTimeout, timeout_for
 
@@ -49,8 +51,6 @@ _FUNCTIONS = frozenset({
     "arrow_function", "function_expression", "function", "function_declaration",
     "generator_function_declaration", "generator_function", "method_definition",
 })
-_TX_TYPE = re.compile(rb"Transaction|\bTx\b")
-_TX_NAME = re.compile(rb"tx|trx")
 _SERIAL_MARK = re.compile(rb"\bsrcly:\s*serial\b")
 _DB_CALL = re.compile(rb"\b(prisma|db|tx)\s*\.|\.(findMany|findFirst|findUnique|groupBy|\$queryRaw)\b")
 
@@ -204,54 +204,14 @@ def _callee(await_node) -> Optional[object]:
     return value.child_by_field_name("function") if value is not None and value.type == "call_expression" else None
 
 
-def _in_transaction(await_node) -> bool:
-    """``tx.x()`` or ``f(tx, ...)`` where ``tx`` is a transaction client (see ``_is_tx``)."""
+def _in_transaction(await_node, flow: Flow) -> bool:
+    """``tx.x()`` or ``f(tx, ...)`` where ``tx`` resolves to a transaction client (``Flow.is_tx_client``)."""
     callee = _callee(await_node)
-    head = callee
-    while head is not None and head.type == "member_expression":
-        head = head.child_by_field_name("object")
-    args = callee.parent.child_by_field_name("arguments") if callee is not None else None
-    names = [n for n in [head, *(args.named_children if args is not None else [])] if n is not None and n.type == "identifier"]
-    return any(_is_tx(await_node, n) for n in names)
-
-
-def _is_tx(await_node, head) -> bool:
-    """``head`` resolves, at its nearest binding, to a transaction client: the parameter of a
-    ``$transaction`` callback, a parameter typed as one and nothing else (no union, no default), or an
-    untyped parameter named ``tx``. A local, a loop variable or a catch variable of that name is not."""
-    name = head.text
-    cur = await_node.parent
-    while cur is not None:
-        # Declarations of this scope: `const tx = ...` in the block, a `for` header, a loop or catch variable.
-        local = [d.child_by_field_name("name") for c in cur.children if c.type in ("lexical_declaration", "variable_declaration") for d in c.named_children]
-        if cur.type == "for_in_statement":
-            local.append(cur.child_by_field_name("left"))
-        if cur.type == "catch_clause":
-            local.append(cur.child_by_field_name("parameter"))
-        if any(n is not None and name in _bound_names(n) for n in local):
-            return False
-        if cur.type in _FUNCTIONS:
-            bare = cur.child_by_field_name("parameter")  # `async tx => ...`
-            params = cur.child_by_field_name("parameters")
-            bound = [(bare, None, None)] if bare is not None else []
-            for p in params.named_children if params is not None else []:
-                bound.append((p.child_by_field_name("pattern") or p, p.child_by_field_name("type"), p.child_by_field_name("value")))
-            for pattern, typ, default in bound:
-                if pattern.text == name:
-                    call = cur.parent.parent if cur.parent is not None and cur.parent.type == "arguments" else None
-                    fn = call.child_by_field_name("function") if call is not None else None
-                    if fn is not None and fn.text.endswith(b"$transaction"):
-                        return True
-                    # `db = prisma`, `tx?: Tx`: a call without it runs outside a transaction.
-                    if default is not None or pattern.parent.type == "optional_parameter":
-                        return False
-                    if typ is not None:
-                        return _TX_TYPE.search(typ.text) is not None and b"|" not in typ.text
-                    return _TX_NAME.fullmatch(name) is not None
-                if name in _bound_names(pattern):  # destructured: not a client
-                    return False
-        cur = cur.parent
-    return False
+    if callee is None:
+        return False
+    args = callee.parent.child_by_field_name("arguments")
+    names = [n for n in [head(callee.parent), *(args.named_children if args is not None else [])] if n is not None and n.type == "identifier"]
+    return any((b := flow.binding(n)) is not None and flow.is_tx_client(b) for n in names)
 
 
 def _iterated(loop) -> Optional[bytes]:
@@ -313,12 +273,17 @@ def check_source(path: str, source: bytes, tool_id: str) -> list[Finding]:
     root = _parser(path).parse(source).root_node
     serial = _serial_rows(root) if b"srcly:" in source else set()
     findings: list[Finding] = []
+    flow = None  # built on the first loop that needs a client resolved
     for loop in (n for n in _walk(root, frozenset()) if n.type in _LOOPS):
         body = loop.child_by_field_name("body")
         if body is None:
             continue
         awaits = _awaits(body)
-        if not awaits or all(_in_transaction(a) or _batch(a) for a in awaits) or _paced(body, awaits):
+        if not awaits or _paced(body, awaits):
+            continue
+        if flow is None:
+            flow = Flow(root)
+        if all(_in_transaction(a, flow) or _batch(a) for a in awaits):
             continue
         if _stops_early(loop, body) or _chunked(loop, root) or {loop.start_point.row - 1, loop.start_point.row} & serial:
             continue
