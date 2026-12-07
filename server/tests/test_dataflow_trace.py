@@ -88,6 +88,9 @@ def test_partial_trace_names_its_stop_and_impact_claims_nothing_safe(capsys):
     assert {n["reason"] for n in trace.Graph(result).stops()} == {"unproven-handoff", "framework-runtime"}
     status, text, _ = _run(capsys, "symbol-graph/src/lib/notes.ts", command="impact", symbol="toDetail")
     assert status == 0
+    # The uses `srcly refs` binds are listed too, each with how it was bound.
+    assert "## References (1 outside tests, 0 in tests; each row says how it was bound" in text
+    assert [line for line in text.splitlines() if "fetchNote · call" in line] == ["- engine/examples/symbol-graph/src/server/notes.ts:8 fetchNote · call exact"]
     assert "fields read: `id`, `sourceId`, `tagsJson`, `title`" in text
     assert "- src/server/notes.ts: fetchNote:8" in text
     assert "- Safe to change (0):\n  - nothing proven safe" in text
