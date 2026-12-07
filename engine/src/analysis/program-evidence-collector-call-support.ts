@@ -594,7 +594,7 @@ export class ProgramEvidenceCollectorCallSupport extends ProgramEvidenceCollecto
     if (handled || this.asyncAction(node.expression) || this.contextPairHalf(node.expression) || node.expression.kind === this.ts.SyntaxKind.SuperKeyword || node.expression.kind === this.ts.SyntaxKind.ImportKeyword) return;
     const where = [this.location(node.expression)];
     const why = held
-      ? proof("compiler-symbol", "The callee names a value that holds the function this call runs: the value is consumed by this call.", where)
+      ? proof("held-function", "The callee names a value that holds the function this call runs: the call uses that value, and its own value is what the function returns.", where)
       : proof("ast-node", "The callee has no in-project body: its receiver or function value is consumed by this call.", where);
     this.addRelation(this.expression(node.expression, ownerId), callId, "references", where, why, "proven");
   }

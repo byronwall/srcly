@@ -7,8 +7,8 @@
 import { query } from "@solidjs/router";
 
 // A function written in the wrapping call: the `const` names the call's result.
-// @trace called-query forward symbol loadNote @outcome called-query ok
-export const loadNote = query(async (id: string) => {
+// @trace called-query forward symbol loadNote @outcome called-query ok @edge called-query references proven held-function
+export const loadNote = query(async (id: string) => { // @never-reaches called-back literal
   "use server";
   return { id, title: `note ${id}` };
 }, "note");

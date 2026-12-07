@@ -1,7 +1,9 @@
 // Calls the consts of `called-const.ts` from another module.
 import { loadNote, loadTitle, shout } from "./called-const";
 
-export async function showNote(id: string): Promise<void> {
+// Backward, the call's value is what the function returns: the name it is called through is a use, never an origin.
+export async function showNote(id: string): Promise<void> { // @visits called-back parameter
+  // @trace called-back backward loadNote(id) @outcome called-back ok @no-edge called-back * * held-function
   console.log(await loadNote(id)); // @reaches called-query @visits called-query call "loadNote(id)"
 }
 
