@@ -1,8 +1,8 @@
 import path from "node:path";
 import type * as TypeScript from "typescript";
 import type { AnalysisCancellationToken } from "../cancellation";
-import { boundaryRole, builtinTsModel } from "../library-models";
-import { calleeName, lastName } from "../program-evidence-support";
+import { boundaryRole, builtinLibraryModels, builtinTsModel, standardMemberModel } from "../library-models";
+import { browserCall, browserMember, calleeName, lastName } from "../program-evidence-support";
 
 /**
  * What a function touches (M6, T14). A walk over the callable's own body
@@ -46,7 +46,7 @@ export type EffectsReport = {
 export const EFFECTS_BUDGET = { callables: 64, depth: 6 };
 
 export const ASSUMPTIONS = [
-  "ECMAScript and DOM intrinsics (TypeScript's own lib) are taken as pure unless named here: console, fetch, timers, Promise, Date.now and Math.random are effects; Array.prototype.sort, push, splice, pop, shift, unshift, reverse and fill and Map and Set set, add, delete and clear write their receiver; a callback handed to map, filter, reduce, forEach, some, every or find runs at once.",
+  "ECMAScript and DOM intrinsics (TypeScript's own lib) are taken as pure unless named here or by a library model row's role (`Storage.getItem` reads, `Storage.setItem` writes): console, fetch, timers, Promise, Date.now and Math.random are effects; Array.prototype.sort, push, splice, pop, shift, unshift, reverse and fill and Map and Set set, add, delete and clear write their receiver; a callback handed to map, filter, reduce, forEach, some, every or find runs at once.",
   "An array literal, a lib method that returns a new array (Array slice, map, filter, concat, flat, flatMap, toSorted, toReversed, toSpliced and with; String split; Array.from and Array.of; Object.keys, values and entries), or `new` Array, Map, Set, WeakMap or WeakSet from TypeScript's lib makes a fresh receiver under standard collection behavior. Receiver ownership follows bounded local const aliases; other unresolved receiver origins stay partial.",
   "A call that resolves to a declaration file outside the program is external: that it runs is a fact; what it does is not followed.",
   "A function the callable returns or hands to another call runs later, if at all: its effects are latent.",
@@ -244,6 +244,14 @@ export function analyzeFunctionEffects(ts: typeof TypeScript, program: TypeScrip
         if (role === "file-input") return fact("input", "filesystem-read", name, "A filesystem read brings in what the function did not receive.");
         if (role === "stdout" || role === "stderr") return fact("external", role, name, `Host output on ${role}.`);
         if (role === "exit-status") return fact("external", "exit-status", name, "The process exits.");
+        if (place === "intrinsic") {
+          // A lib member that reads or changes what the browser keeps outside the program: storage by its rows, history and the URL by `browserCall`.
+          const member = browserMember(ts, checker, expression);
+          const stored = boundaryRole(standardMemberModel(builtinLibraryModels(), member));
+          const browser = browserCall(member);
+          if (stored === "external-read" || browser === "read") return fact("input", "external-read", name, "Reads state the browser keeps outside the program.");
+          if (stored === "external-effect" || browser === "write") return fact("external", "external-effect", name, "Changes state the browser keeps outside the program.");
+        }
         if (name === "setTimeout" || name === "setInterval" || name === "queueMicrotask" || name === "requestAnimationFrame") {
           fact("timer", "timer", name, `${name} schedules work for later.`);
           return;

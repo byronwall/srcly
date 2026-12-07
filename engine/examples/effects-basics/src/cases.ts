@@ -214,3 +214,10 @@ export function nestedLocalThenPush(rows: string[]) {
 export function nestedParameterThenPush(rows: string[][]) {
   rows.forEach((row) => row.push("x"));
 }
+
+// Effects identity: a lib member a library model row gives a role is not pure: `Storage` reads and writes state outside the program.
+export function rememberTheme(theme: string) {
+  const previous = localStorage.getItem("theme");
+  localStorage.setItem("theme", theme);
+  return previous;
+}

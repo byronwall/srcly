@@ -90,6 +90,10 @@ describe("functionEffects on effects-basics", () => {
     expect(summary(effects("export function nestedParameterThenPush")).frontiers).toEqual(["receiver-ownership"]);
   });
 
+  it("a lib member with a library model role is a fact: Storage reads and writes", () => {
+    expect(summary(effects("export function rememberTheme")).facts).toEqual(["external-read direct", "external-effect direct"]);
+  });
+
   it("a lib global is intrinsic when a declaration file augments its interface", () => {
     expect(summary(effects("export function labelOf"))).toEqual({ facts: [], frontiers: [], handling: [] });
   });

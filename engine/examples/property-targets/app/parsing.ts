@@ -1,0 +1,59 @@
+const UNITS: Record<string, number> = { h: 60, m: 1 };
+const PRIORITY = /^priority:\s*(p[123])\s*$/m;
+const WORDS = /\w+/g;
+const COUNTS: Record<string, number> = { a: 0 };
+
+export function recordCount(key: string) {
+  COUNTS[key] = (COUNTS[key] ?? 0) + 1;
+}
+
+// @property parser @finding
+export function parseDuration(text: string): number | null {
+  const parts = text.trim().split(/\s+/);
+  let total = 0;
+  for (const part of parts) {
+    const unit = UNITS[part.slice(-1)];
+    const amount = Number(part.slice(0, -1));
+    if (!unit || Number.isNaN(amount)) return null;
+    total += amount * unit;
+  }
+  return total > 0 ? total : null;
+}
+
+// @property parser @finding
+export const parsePriority = (markdown: string): "p1" | "p2" | "p3" => {
+  const found = PRIORITY.exec(markdown)?.[1];
+  if (found === "p1" || found === "p3") return found;
+  return found === "p2" ? "p2" : "p2";
+};
+
+// @no-property: text in, text out is a transform, not a parse.
+export function shout(text: string): string {
+  return text.includes("!") ? text.toUpperCase() : text.split(" ").join("! ");
+}
+
+// @no-property: a string in and a number out, but it never splits or matches its input.
+export function weightOf(text: string): number {
+  if (!text) return 0;
+  return text.length > 10 ? 2 : text.length > 5 ? 1 : 0;
+}
+
+// @excluded parser effect
+export function parseLogged(text: string): string[] {
+  const parts = text.split(",");
+  if (parts.length > 3) console.log("long list");
+  return parts.filter((part) => part && part.trim());
+}
+
+// @excluded parser effect
+export function wordsOf(text: string): string[] {
+  const out: string[] = [];
+  for (let match = WORDS.exec(text); match; match = WORDS.exec(text)) out.push(match[0]);
+  return out;
+}
+
+// @excluded parser effect
+export function parseCounted(text: string): number[] {
+  const keys = text.split(",");
+  return keys.map((key) => (key && COUNTS[key] !== undefined ? COUNTS[key] : -1));
+}
