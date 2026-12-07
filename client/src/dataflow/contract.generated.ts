@@ -866,6 +866,7 @@ export type PropertyTargetsResult = {
       line: number;
       endLine: number;
     } | null;
+    call: string | null;
     signature: string;
     evidence: string;
     nullable: boolean;

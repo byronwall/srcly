@@ -71,6 +71,9 @@ describe("propertyTargets on the annotated fixture", () => {
     expect(result.targets.find((t) => t.name === "byName")!.evidence).toMatch(/^called by `compareRows`, which is passed to `\.toSorted`/);
     const title = result.targets.find((t) => t.name === "parseTitle")!;
     expect(title.partner).toMatchObject({ name: "formatTitle", file: "app/title.ts" });
+    // The encoder takes the decoded value's fields one by one; the other pair takes the value.
+    expect(title.call).toBe("formatTitle(p.description, p.tags)");
+    expect(result.targets.find((t) => t.name === "decodeRange")!.call).toBe("encodeRange(p)");
     expect(title.endLine).toBeGreaterThan(title.line);
     expect(result.files).toContain("scripts/cli.ts");
   });

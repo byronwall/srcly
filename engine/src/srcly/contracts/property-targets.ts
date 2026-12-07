@@ -24,6 +24,8 @@ export const propertyTargetSchema = z.strictObject({
   ...propertyPlaceSchema.shape,
   /** The inverse of a round trip (the encoder; this one decodes), null for the other shapes. */
   partner: propertyPlaceSchema.nullable(),
+  /** A round trip's encoder call on `p`, a value the decoder returned: `formatTitle(p)`, or `formatTitle(p.description, p.tags)` when it takes the fields. Null for the other shapes. */
+  call: z.string().nullable(),
   /** The signature as the checker prints it, clipped. */
   signature: z.string(),
   /** Why it has the shape: the sort call it is passed to, the split of its input, the inverse types. */

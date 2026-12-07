@@ -67,7 +67,8 @@ class Assessed:
     def law(self) -> str:
         t = self.target
         if t.shape == "round-trip" and t.partner:
-            return f"{t.name}({t.partner.name}(x)) gives back x"
+            # On a decoded value, so it runs as printed and holds for a parser that normalizes.
+            return f"for p = {t.name}(s), {t.name}({t.call or t.partner.name + '(p)'}) equals p"
         if t.shape == "comparator":
             nulls = ", nulls sort to one end" if t.nullable else ""
             return f"antisymmetric, transitive, {t.name}(a, a) is 0{nulls}"

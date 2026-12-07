@@ -104,6 +104,12 @@
               }
             ]
           },
+          "call": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "signature": {
             "type": "string"
           },
@@ -124,6 +130,7 @@
           "line",
           "endLine",
           "partner",
+          "call",
           "signature",
           "evidence",
           "nullable",

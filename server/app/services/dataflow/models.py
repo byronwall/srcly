@@ -482,6 +482,7 @@ class PropertyPlace(BaseModel):
 class PropertyTarget(PropertyPlace):
     shape: PropertyShape
     partner: PropertyPlace | None
+    call: str | None
     signature: str
     evidence: str
     nullable: bool

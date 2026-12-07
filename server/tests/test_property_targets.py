@@ -93,7 +93,7 @@ def test_findings_on_the_annotated_fixture(monkeypatch, project):
     )
     pair = next(f for f in payload["findings"] if "parseTitle" in f["message"])
     assert pair["message"].startswith("parseTitle / formatTitle: round trip with ")
-    assert "no test names both. Property: parseTitle(formatTitle(x)) gives back x." in pair["message"]
+    assert "no test names both. Property: for p = parseTitle(s), parseTitle(formatTitle(p.description, p.tags)) equals p." in pair["message"]
 
 
 @needs_engine

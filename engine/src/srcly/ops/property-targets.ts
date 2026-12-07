@@ -113,7 +113,7 @@ export function propertyTargetsOp(session: EngineSession, params: Record<string,
   }
 
   // Shapes, a round-trip pair first.
-  type Candidate = { shape: PropertyShape; fn: Fn; partner: Fn | null; evidence: string };
+  type Candidate = { shape: PropertyShape; fn: Fn; partner: Fn | null; evidence: string; call: string | null };
   const candidates: Candidate[] = [];
   const paired = new Set<Fn>();
   const byFile = new Map<string, Fn[]>();
@@ -125,10 +125,10 @@ export function propertyTargetsOp(session: EngineSession, params: Record<string,
       if (!encoderVerb || !noun || paired.has(decoder)) continue;
       for (const wanted of [encoderVerb, ...(ENCODER_ALIASES[encoderVerb] ?? [])]) {
         const encoder = group.find((other) => other !== decoder && !paired.has(other) && verbNoun(other.name)[0] === wanted && verbNoun(other.name)[1] === noun);
-        const evidence = encoder ? inverseTypes(ts, checker, decoder, encoder) : null;
-        if (!encoder || !evidence) continue;
+        const inverse = encoder ? inverseTypes(ts, checker, decoder, encoder) : null;
+        if (!encoder || !inverse) continue;
         paired.add(decoder).add(encoder);
-        candidates.push({ shape: "round-trip", fn: decoder, partner: encoder, evidence });
+        candidates.push({ shape: "round-trip", fn: decoder, partner: encoder, evidence: inverse.evidence, call: `${encoder.name}(${inverse.args.join(", ")})` });
         break;
       }
     }
@@ -137,15 +137,15 @@ export function propertyTargetsOp(session: EngineSession, params: Record<string,
     if (paired.has(fn)) continue;
     const comparator = used.get(fn);
     if (comparator) {
-      candidates.push({ shape: "comparator", fn, partner: null, evidence: comparator });
+      candidates.push({ shape: "comparator", fn, partner: null, evidence: comparator, call: null });
       continue;
     }
     if (CLEANUP_VERBS.has(verbNoun(fn.name)[0]) && fn.required === 1 && fn.params.length >= 1 && same(ts, checker, fn.params[0].type, fn.returns)) {
-      candidates.push({ shape: "idempotent", fn, partner: null, evidence: `its first parameter and its result are both \`${clip(typeText(checker, fn.returns), 60)}\`` });
+      candidates.push({ shape: "idempotent", fn, partner: null, evidence: `its first parameter and its result are both \`${clip(typeText(checker, fn.returns), 60)}\``, call: null });
       continue;
     }
     const split = parserEvidence(ts, checker, fn);
-    if (split) candidates.push({ shape: "parser", fn, partner: null, evidence: split });
+    if (split) candidates.push({ shape: "parser", fn, partner: null, evidence: split, call: null });
   }
 
   // Purity, for the shaped functions only.
@@ -166,7 +166,7 @@ export function propertyTargetsOp(session: EngineSession, params: Record<string,
     }
     return impurity.get(fn) ?? null;
   };
-  for (const { shape, fn, partner, evidence } of candidates) {
+  for (const { shape, fn, partner, evidence, call } of candidates) {
     const impure = impureOf(fn) ?? (partner ? impureOf(partner) : null);
     if (impure) {
       excluded.push({ shape, ...place(fn), ...impure });
@@ -177,6 +177,7 @@ export function propertyTargetsOp(session: EngineSession, params: Record<string,
       shape,
       ...place(fn),
       partner: partner ? place(partner) : null,
+      call,
       signature: clip(fn.signature, 160),
       evidence,
       nullable: shape === "comparator" && !!first && nullish(ts, first),
@@ -283,20 +284,22 @@ function comparatorTypes(ts: typeof TypeScript, checker: TypeScript.TypeChecker,
 }
 
 /** Why `decoder: A → B` and `encoder: B → A` are inverse, or null. */
-function inverseTypes(ts: typeof TypeScript, checker: TypeScript.TypeChecker, decoder: Fn, encoder: Fn): string | null {
+/** The evidence for a round trip, and the encoder's arguments built from `p`, a decoded value. */
+function inverseTypes(ts: typeof TypeScript, checker: TypeScript.TypeChecker, decoder: Fn, encoder: Fn): { evidence: string; args: string[] } | null {
   const input = decoder.params[0]?.type;
   const output = decoder.returns;
   if (!input || !encoder.params.length || !same(ts, checker, input, encoder.returns) || same(ts, checker, input, output)) return null;
   const a = clip(typeText(checker, input), 40);
   const b = clip(typeText(checker, output), 40);
-  if (same(ts, checker, encoder.params[0].type, output)) return `\`${decoder.name}\`: ${a} → ${b}; \`${encoder.name}\`: ${b} → ${a}`;
+  if (same(ts, checker, encoder.params[0].type, output)) return { evidence: `\`${decoder.name}\`: ${a} → ${b}; \`${encoder.name}\`: ${b} → ${a}`, args: ["p"] };
   // `formatTitle(description, tags)` against `parseTitle(text): { description; tags }`.
   if (encoder.params.length < 2) return null;
   const spread = encoder.params.every((p) => {
     const property = checker.getPropertyOfType(checker.getNonNullableType(output), p.name);
     return property !== undefined && checker.isTypeAssignableTo(checker.getTypeOfSymbol(property), p.type);
   });
-  return spread ? `\`${decoder.name}\`: ${a} → ${b}; \`${encoder.name}\` takes ${b}'s fields (${encoder.params.map((p) => p.name).join(", ")}) → ${a}` : null;
+  const fields = encoder.params.map((p) => p.name);
+  return spread ? { evidence: `\`${decoder.name}\`: ${a} → ${b}; \`${encoder.name}\` takes ${b}'s fields (${fields.join(", ")}) → ${a}`, args: fields.map((f) => `p.${f}`) } : null;
 }
 
 /** How a parser splits or matches its `string` first parameter, or null. */
