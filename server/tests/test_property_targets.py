@@ -114,6 +114,17 @@ def test_a_root_with_src_is_read_whole(monkeypatch, project):
 
 
 @needs_engine
+def test_a_file_added_after_a_run_is_found(monkeypatch, project):
+    """A rerun reads the new file: the engine's result cache knows only the last build's inputs."""
+    monkeypatch.setenv("SRCLY_ENGINE_DEV", "1")
+    first, _ = run(property_targets.PropertyTargetTool(project, registry=EngineRegistry()))
+    (project / "app" / "late.ts").write_text((project / "app" / "title.ts").read_text().replace("Title", "Late"))
+    second, found = run(property_targets.PropertyTargetTool(project, registry=EngineRegistry()))
+    assert first.ok and second.ok
+    assert any(f.path == str(project / "app" / "late.ts") for f in found)
+
+
+@needs_engine
 def test_explain_reads_the_saved_result_for_a_property_line(monkeypatch, project):
     monkeypatch.setenv("SRCLY_ENGINE_DEV", "1")
     registry = EngineRegistry()
