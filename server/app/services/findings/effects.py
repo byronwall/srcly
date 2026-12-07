@@ -7,6 +7,13 @@ caller answers "success". Left alone when every write or outside call in it
 sits in its own ``try`` whose ``catch`` does something, or sits on a
 ``.catch(...)`` that does, or a comment marks the work as best effort.
 
+``parent-then-children``: a create of one model, then creates of another
+model in a loop or ``Promise.all`` that use the parent's result (``doc.id``),
+in one function and outside a transaction. When a child fails, the parent row stays without its children.
+Left alone when the two writes sit in branches that cannot both run, or a
+transaction or batch helper wraps them (``$transaction``, ``db.transaction``,
+``db.batch``, ``withTransaction``, a ``tx`` client or parameter).
+
 A database write is a Prisma or Drizzle call on a client named like one
 (``prisma.user.create``, ``db.insert(t)``, ``tx.x.update``) or raw SQL
 (``$executeRaw``). An outside call is ``fetch``, ``axios`` or a known service
@@ -26,7 +33,8 @@ from app.services.findings.model import Finding
 from app.services.findings.tools import Tool, ToolTimeout, timeout_for
 
 SETTLED = "settled-result-ignored"
-RULES = (SETTLED,)
+PARENT = "parent-then-children"
+RULES = (SETTLED, PARENT)
 
 _FUNCTIONS = frozenset({
     "arrow_function", "function_expression", "function", "function_declaration",
@@ -37,6 +45,10 @@ _WRITE = re.compile(
     rf"(?:^|\.){_ROOTS}\.(\w+)\.(create|createMany|createManyAndReturn|update|updateMany|upsert|delete|deleteMany)$"
     rf"|(?:^|\.){_ROOTS}\.(insert|update|delete)$"
     r"|\$executeRaw(?:Unsafe)?$"
+)
+_WRITE_ANY = re.compile(
+    r"\w+\.(\w+)\.(create|createMany|createManyAndReturn|update|updateMany|upsert|delete|deleteMany)"
+    r"|\w+\.(insert|update|delete)"
 )
 _EXTERNAL = re.compile(r"^(?:fetch|axios(?:\.\w+)?)$|(?:^|\.)(?:stripe|resend|sendgrid|s3|openai|octokit)\.", re.I)
 _BEST_EFFORT = re.compile(r"best[- ]effort|fire[- ]and[- ]forget|ignor\w* (?:the )?(?:failures?|errors?|results?)", re.I)
@@ -68,25 +80,39 @@ def callee(call) -> str:
     return re.sub(r"\s+|!", "", fn.text.decode("utf-8", "replace")).replace("?.", ".")
 
 
-def effect(call) -> Optional[str]:
-    """What a call does outside the process: ``write user.create``, ``call fetch``, or None.
+def write_of(call) -> Optional[tuple[str, str]]:
+    """A database write as (model, operation): ``prisma.user.create`` → (``user``, ``create``);
+    ``db.insert(users)`` → (``users``, ``insert``); raw SQL → (``raw SQL``, ``raw``).
 
     Only a plain member path names a client: ``stripe.x.create(d).catch`` is a
-    promise method on a call result, not a second Stripe call.
+    promise method on a call result.
     """
     text = callee(call)
     if "(" in text or "[" in text:
         return None
     m = _WRITE.search(text)
-    if m:
-        if m.group(1):
-            return f"write {m.group(1)}.{m.group(2)}"
-        if m.group(3):
-            args = call.child_by_field_name("arguments")
-            table = args.named_children[0].text.decode("utf-8", "replace") if args is not None and args.named_children else "?"
-            return f"write {table}.{m.group(3)}"
-        return "write raw SQL"
-    if _EXTERNAL.search(text):
+    if not m:
+        # `t.doc.create`, `t.insert(x)`: a short name that a transaction callback gives its client.
+        m = _WRITE_ANY.fullmatch(text)
+        head = _head(call)
+        if not m or head is None or not _tx_client(head):
+            return None
+    if m.group(1):
+        return m.group(1), m.group(2)
+    if m.group(3):
+        args = call.child_by_field_name("arguments")
+        table = args.named_children[0].text.decode("utf-8", "replace") if args is not None and args.named_children else "?"
+        return table, m.group(3)
+    return "raw SQL", "raw"
+
+
+def effect(call) -> Optional[str]:
+    """What a call does outside the process: ``write user.create``, ``call fetch``, or None."""
+    write = write_of(call)
+    if write is not None:
+        return f"write {write[0]}.{write[1]}" if write[1] != "raw" else "write raw SQL"
+    text = callee(call)
+    if "(" not in text and "[" not in text and _EXTERNAL.search(text):
         return f"call {text}"
     return None
 
@@ -199,7 +225,15 @@ def resolve(ident) -> Optional[object]:
     while cur is not None:
         if cur.type in _FUNCTIONS:
             params = cur.child_by_field_name("parameters") or cur.child_by_field_name("parameter")
-            if params is not None and any(n.type == "identifier" and n.text == name for n in [params, *_walk(params)]):
+            if params is not None and any(
+                n.type in ("identifier", "shorthand_property_identifier_pattern") and n.text == name for n in [params, *_walk(params)]
+            ):
+                return None
+        if cur.type == "for_in_statement":
+            left = cur.child_by_field_name("left")
+            if left is not None and any(
+                n.type in ("identifier", "shorthand_property_identifier_pattern") and n.text == name for n in [left, *_walk(left)]
+            ):
                 return None
         if cur.type in _SCOPES or cur.type in ("for_statement", "for_in_statement"):
             found = None
@@ -208,7 +242,12 @@ def resolve(ident) -> Optional[object]:
                     continue
                 for decl in stmt.named_children:
                     target = decl.child_by_field_name("name") if decl.type == "variable_declarator" else None
-                    if target is not None and target.type == "identifier" and target.text == name:
+                    if target is None:
+                        continue
+                    bound = [target] if target.type == "identifier" else [
+                        n for n in _walk(target) if n.type in ("identifier", "shorthand_property_identifier_pattern")
+                    ]
+                    if any(n.text == name for n in bound):
                         found = decl
             if found is not None:
                 return found
@@ -480,12 +519,302 @@ def _settled(root, path: str, lines: list[bytes], tool_id: str) -> Iterator[Find
         )
 
 
+# -- parent-then-children ------------------------------------------------------
+
+_LOOPS = frozenset({"for_statement", "for_in_statement", "while_statement", "do_statement"})
+_ITERATORS = frozenset({"map", "forEach", "flatMap"})
+_TX_CALL = re.compile(r"(?:\$transaction|\.transaction|\.batch|[wW]ithTransaction|[aA]tomically|runInTransaction)$")
+_TX_NAME = re.compile(r"^(?:tx|trx|transaction)$")
+_PARENT_OPS = frozenset({"create", "insert"})
+_CHILD_OPS = frozenset({"create", "createMany", "createManyAndReturn", "insert", "upsert"})
+_EXITS = frozenset({"return_statement", "throw_statement", "break_statement", "continue_statement"})
+
+
+def _iterated_callback(fn) -> bool:
+    """``xs.map(fn)``, ``xs.forEach(fn)``, ``xs.flatMap(fn)``: ``fn`` runs once per item."""
+    parent, _ = _up(fn)
+    if parent is None or parent.type != "arguments" or parent.parent is None:
+        return False
+    target = parent.parent.child_by_field_name("function")
+    prop = target.child_by_field_name("property") if target is not None and target.type == "member_expression" else None
+    return prop is not None and prop.text.decode() in _ITERATORS
+
+
+def _owner(call):
+    """The function a write belongs to (per-item callbacks belong to their caller), and the
+    repetition scopes between them, outermost first: loops, per-item callbacks, ``Promise.all``."""
+    cur, reps = call.parent, []
+    while cur is not None:
+        if cur.type in _LOOPS:
+            reps.append(cur.id)
+        elif cur.type == "call_expression" and callee(cur) == "Promise.all":
+            reps.append(cur.id)
+        elif cur.type in _FUNCTIONS:
+            if not _iterated_callback(cur):
+                return cur, tuple(reversed(reps))
+            reps.append(cur.id)
+        cur = cur.parent
+    return None, tuple(reversed(reps))
+
+
+def _head(call):
+    """The identifier a call's member path starts from: ``tx`` in ``tx.doc.create``."""
+    head = call.child_by_field_name("function")
+    while head is not None and head.type in ("member_expression", "call_expression", "non_null_expression", "parenthesized_expression"):
+        head = head.child_by_field_name("object") or head.child_by_field_name("function") or (head.named_children[0] if head.named_children else None)
+    return head if head is not None and head.type == "identifier" else None
+
+
+_NATIVE_TX = re.compile(r"(?:\$transaction|\.transaction)$")
+
+
+def _tx_callback(tx_call):
+    """The function passed to a transaction call, if any: ``$transaction(async (tx) => ...)``."""
+    args = tx_call.child_by_field_name("arguments")
+    return next((a for a in (args.named_children if args is not None else []) if a.type in _FUNCTIONS), None)
+
+
+def _tx_client(ident) -> bool:
+    """``ident`` is the client parameter of a transaction callback: ``t`` in ``db.transaction(async (t) => ...)``."""
+    cur = ident.parent
+    while cur is not None:
+        if cur.type in _FUNCTIONS and ident.text in _params(cur):
+            parent, _ = _up(cur)
+            outer = parent.parent if parent is not None and parent.type == "arguments" else None
+            return outer is not None and _TX_CALL.search(callee(outer)) is not None
+        cur = cur.parent
+    return False
+
+
+def _transaction(call) -> Optional[int]:
+    """The transaction a write runs in, as a node id, or None.
+
+    Inside a native interactive transaction (``$transaction(async (tx) => ...)``,
+    ``db.transaction(async (t) => ...)``) a write counts only when it uses that
+    callback's client, at any depth. A helper (``withTransaction(async () =>
+    ...)``, ``.batch``) and the array form (``$transaction([...])``,
+    ``$transaction(xs.map(...))``) wrap every write in them. A ``tx``/``trx``
+    parameter of an enclosing function is the caller's transaction. A write in
+    a ``forEach`` callback is not awaited, so it can outlive the transaction.
+    """
+    head = _head(call)
+    cur = call.parent
+    while cur is not None:
+        if cur.type in _FUNCTIONS:
+            parent, _ = _up(cur)
+            outer = parent.parent if parent is not None and parent.type == "arguments" else None
+            target = outer.child_by_field_name("function") if outer is not None else None
+            prop = target.child_by_field_name("property") if target is not None and target.type == "member_expression" else None
+            if prop is not None and prop.text == b"forEach":
+                return None
+            if head is not None and _TX_NAME.match(head.text.decode()) and head.text in _params(cur):
+                return cur.id
+        if cur.type == "call_expression" and _TX_CALL.search(callee(cur)):
+            cb = _tx_callback(cur)
+            if cb is None or not (cb.start_byte <= call.start_byte < cb.end_byte):
+                return cur.id  # the array form
+            params = [p for p in _params(cb) if p]
+            if not params:
+                return None if _NATIVE_TX.search(callee(cur)) else cur.id
+            return cur.id if head is not None and head.text in params else None
+        cur = cur.parent
+    return None
+
+
+def _params(fn) -> list[bytes]:
+    params = fn.child_by_field_name("parameters") or fn.child_by_field_name("parameter")
+    if params is None:
+        return []
+    if params.type == "identifier":
+        return [params.text]
+    out = []
+    for p in params.named_children:
+        pattern = p.child_by_field_name("pattern") or p
+        out.append(pattern.text if pattern.type == "identifier" else b"")
+    return out
+
+
+def _branches(node) -> dict:
+    """For each ``if``, ``?:`` or ``switch`` above ``node``: which branch it is in."""
+    out = {}
+    child, cur = node, node.parent
+    while cur is not None:
+        if cur.type == "if_statement":
+            cons, alt = cur.child_by_field_name("consequence"), cur.child_by_field_name("alternative")
+            if cons is not None and cons.id == child.id:
+                out[cur.id] = ("then", child)
+            elif alt is not None and alt.id == child.id:
+                out[cur.id] = ("else", child)
+        elif cur.type == "ternary_expression":
+            yes, no = cur.child_by_field_name("consequence"), cur.child_by_field_name("alternative")
+            if yes is not None and yes.id == child.id:
+                out[cur.id] = ("then", child)
+            elif no is not None and no.id == child.id:
+                out[cur.id] = ("else", child)
+        elif cur.type in ("switch_case", "switch_default") and cur.parent is not None:
+            out[cur.parent.id] = (cur.id, cur)
+        child, cur = cur, cur.parent
+    return out
+
+
+def _ends(block) -> bool:
+    """The block's last statement leaves it: ``return``, ``throw``, ``break``, ``continue``."""
+    stmts = [n for n in block.named_children if n.type != "comment"]
+    if not stmts:
+        return False
+    last = stmts[-1]
+    if last.type == "statement_block":
+        return _ends(last)
+    return last.type in _EXITS
+
+
+def _exclusive(a, b) -> bool:
+    """``a`` and ``b`` cannot both run: different branches of one ``if`` or ``?:``, or
+    ``switch`` cases where the earlier one does not fall through."""
+    left, right = _branches(a), _branches(b)
+    for key, (side, node) in left.items():
+        if key not in right or right[key][0] == side:
+            continue
+        other = right[key][1]
+        if node.type in ("switch_case", "switch_default"):
+            first = node if node.start_byte < other.start_byte else other
+            if _ends(first):
+                return True
+            continue
+        return True
+    return False
+
+
+def _left_before(parent, child) -> bool:
+    """The block holding ``parent`` leaves the function (``return``/``throw``) before ``child`` can run."""
+    cur = parent.parent
+    while cur is not None and cur.type not in _FUNCTIONS:
+        if cur.type == "statement_block" and not (cur.start_byte <= child.start_byte < cur.end_byte):
+            stmts = [n for n in cur.named_children if n.type != "comment" and n.start_byte > parent.end_byte]
+            if any(n.type in ("return_statement", "throw_statement") for n in stmts):
+                return True
+        cur = cur.parent
+    return False
+
+
+def _receiver(call):
+    """The declarator or assignment that stores the call's result: ``const doc = await ...``."""
+    cur = call
+    while cur.parent is not None:
+        up = cur.parent
+        if up.type in ("await_expression", "parenthesized_expression", "non_null_expression", "member_expression", "call_expression"):
+            cur = up
+        elif up.type == "binary_expression" and up.child_by_field_name("operator").text in (b"??", b"||") and up.child_by_field_name("right").id == cur.id:
+            cur = up  # `found ?? await prisma.doc.create(...)`
+        elif up.type == "ternary_expression" and up.child_by_field_name("condition").id != cur.id:
+            cur = up
+        else:
+            break
+    parent = cur.parent
+    # `doc ??= await prisma.doc.create(...)` is find-or-create too.
+    nullish = parent is not None and parent.type == "augmented_assignment_expression" and parent.child_by_field_name("operator").text in (b"??=", b"||=")
+    if parent is None or (parent.type not in ("variable_declarator", "assignment_expression") and not nullish):
+        return None, set()
+    target = parent.child_by_field_name("name") or parent.child_by_field_name("left")
+    if target is None:
+        return None, set()
+    names = {n.text for n in [target, *_walk(target)] if n.type in ("identifier", "shorthand_property_identifier_pattern")}
+    if parent.type == "variable_declarator":
+        return parent, names
+    # `doc = await prisma.doc.create(...)` stores into a `let` declared earlier.
+    first = target if target.type == "identifier" else None
+    return (resolve(first) if first is not None else None), names
+
+
+_CONDITIONAL = frozenset({
+    "if_statement", "else_clause", "switch_case", "switch_default", "ternary_expression", "catch_clause",
+    "for_statement", "for_in_statement", "while_statement", "do_statement", "binary_expression",
+    "arrow_function", "function_expression", "function_declaration", "method_definition",
+})
+
+
+def _always_after(node, parent) -> bool:
+    """``node`` runs whenever the code after ``parent`` does: no branch, loop or function between them."""
+    cur = node.parent
+    while cur is not None and not (cur.start_byte <= parent.start_byte and parent.end_byte <= cur.end_byte):
+        if cur.type in _CONDITIONAL:
+            return False
+        cur = cur.parent
+    return True
+
+
+def _reassigned(names: set[bytes], decl, scope, parent, child) -> bool:
+    """The same binding as ``decl`` is assigned again on every path from ``parent`` to ``child``."""
+    for n in _walk(scope):
+        if n.type == "assignment_expression" and parent.end_byte <= n.start_byte < child.start_byte:
+            left = n.child_by_field_name("left")
+            if left is None or left.type != "identifier" or left.text not in names or not _always_after(n, parent):
+                continue
+            found = resolve(left)
+            if decl is None or found is None or found.id == decl.id:
+                return True
+    return False
+
+
+def _uses(node, decl, names: set[bytes]) -> bool:
+    """``node`` reads a name bound to ``decl``: not a parameter or another declaration with that spelling."""
+    for n in [node, *_walk(node)]:
+        if n.type in ("identifier", "shorthand_property_identifier") and n.text in names:
+            found = resolve(n)
+            if decl is not None and found is not None and found.id == decl.id:
+                return True
+    return False
+
+
+def _parent_then_children(root, path: str, tool_id: str) -> Iterator[Finding]:
+    writes: dict[int, tuple] = {}
+    for call in _walk(root):
+        if call.type != "call_expression":
+            continue
+        write = write_of(call)
+        if write is None:
+            continue
+        owner, reps = _owner(call)
+        if owner is not None:
+            writes.setdefault(owner.id, (owner, []))[1].append((call, write, reps, _transaction(call)))
+    for owner, calls in writes.values():
+        calls.sort(key=lambda c: c[0].start_byte)
+        for parent, (model, op), reps, tx in calls:
+            if op not in _PARENT_OPS:
+                continue
+            decl, names = _receiver(parent)
+            if not names:
+                continue
+            kid = next(
+                (
+                    (c, w) for c, w, kid_reps, kid_tx in calls
+                    if c.start_byte > parent.end_byte and w[1] in _CHILD_OPS and w[0] != model
+                    and len(kid_reps) > len(reps) and kid_reps[: len(reps)] == reps
+                    and (tx is None or tx != kid_tx)
+                    and _uses(_query(c), decl, names)
+                    and not _reassigned(names, decl, owner, parent, c)
+                    and not _exclusive(parent, c) and not _left_before(parent, c)
+                ),
+                None,
+            )
+            if kid is None:
+                continue
+            child, (kid_model, kid_op) = kid
+            yield Finding(
+                path, parent.start_point.row + 1, parent.end_point.row + 1, parent.start_point.column + 1, PARENT,
+                f"`{model}.{op}`, then `{kid_model}.{kid_op}` once per item (line {child.start_point.row + 1}), outside a "
+                f"transaction: when a child write fails the `{model}` row stays without its children; "
+                f"wrap them in a transaction or use a nested create",
+                "warning", tool_id,
+            )
+
+
 def check_source(path: str, source: bytes, tool_id: str) -> list[Finding]:
-    if b"allSettled" not in source:
+    if b"allSettled" not in source and b"create" not in source and b"insert" not in source:
         return []
     root = _parser(path).parse(source).root_node
     lines = source.split(b"\n")
-    findings = list(_settled(root, path, lines, tool_id))
+    findings = list(_settled(root, path, lines, tool_id)) + list(_parent_then_children(root, path, tool_id))
     findings.sort(key=lambda f: (f.line, f.column, f.rule))
     return findings
 
