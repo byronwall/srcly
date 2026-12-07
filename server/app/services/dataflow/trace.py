@@ -20,6 +20,7 @@ from pathlib import Path
 from typing import Any, Iterable, Optional
 
 from app.services import affected
+from app.services.dataflow import availability
 from app.services.dataflow.engine import EngineError, EngineRegistry
 from app.services.symbols import refs
 
@@ -32,6 +33,10 @@ FOLD_STEPS = 6
 FOLD_BOXES = 40
 STOP_KINDS = ("boundary", "frontier")
 PRIMITIVES = {"string", "number", "boolean", "bigint", "symbol", "undefined", "null", "str", "int", "float", "bool", "None"}
+
+
+CLI_QUERY_TIMEOUT = 120.0
+"""Seconds of engine silence one `srcly trace` or `srcly impact` query may take, at least."""
 
 
 class TraceError(Exception):
@@ -83,6 +88,9 @@ class Session:
     def __init__(self, root: Path, language: str):
         self.root = root
         self.registry = EngineRegistry()
+        # A command-line run has one person waiting for one answer, and one query on a large project
+        # takes longer than the app's 30 s. The limit is for silence, and it grows with the project.
+        self.timeout = max(CLI_QUERY_TIMEOUT, 0.25 * availability.count_source_files(root, language=language))
         found = self.registry.probe(root)
         if not found.available:
             raise TraceError(f"Data flow not analyzed ({found.reason}): {found.message}")
@@ -93,7 +101,7 @@ class Session:
 
     def query(self, op: str, params: dict) -> dict:
         try:
-            return self.registry.query(self.root, op, params)
+            return self.registry.query(self.root, op, params, timeout=self.timeout)
         except EngineError as exc:
             raise TraceError(f"Data flow not analyzed ({exc.code}): {exc.message}") from None
 
@@ -744,9 +752,12 @@ def impact_files(root: Path, rel: str, data: Any) -> set[str]:
     return files
 
 
-def _join(root: Path, rel: str, anchor: Anchor, data: Any, scoped: bool) -> dict:
+def _join(root: Path, rel: str, anchor: Anchor, data: Any, scoped: bool, limit: int) -> tuple[dict, str]:
     """
-    Capabilities touched and tests to run. A declaration joins the files ``srcly refs`` gives for it,
+    Capabilities touched and tests to run, and the ``References`` section. The trace draws only the
+    uses it can prove, so a value it cannot follow (a server function behind ``query()``) reads as
+    "Readers (0)"; the references ``srcly refs`` binds by name are listed beside it.
+    A declaration joins the files ``srcly refs`` gives for it,
     from the same index root: the Git root, or ``root`` when ``--root`` names it (``refs <query> <folder>``).
     The index is built after the trace's engine has closed. A position, or a name the index does not
     declare on that line, joins the files the impact lists, without building the index.
@@ -756,10 +767,10 @@ def _join(root: Path, rel: str, anchor: Anchor, data: Any, scoped: bool) -> dict
     name, line = anchor.params.get("name"), anchor.params.get("line")
     # Only a declaration has callers to look up: a named use (`x.prisma`) skips the repo-wide index.
     declared = bool(name and line) and any(d.line == line for d in declarations(root / rel, name))
-    found = refs.files_of(index_root, at, name, line) if declared else None
+    found = refs.payload_of(index_root, at, name, line) if declared else None
     if found is None:
-        return affected.join(root, impact_files(root, rel, data))
-    return affected.join(index_root, found)
+        return affected.join(root, impact_files(root, rel, data)), ""
+    return affected.join(index_root, refs.files(found)), refs.render_references(found, limit)
 
 
 def run_impact(session: Session, file: Path, rel: str, anchor: Anchor, limit: int) -> tuple[str, Any]:
@@ -768,6 +779,7 @@ def run_impact(session: Session, file: Path, rel: str, anchor: Anchor, limit: in
     graph = Graph(result)
     anchor_node = graph.nodes.get(graph.anchor or "", {})
     if anchor_node.get("elementKind") in ("function-entry",) or any(e["kind"] in ("parameter", "returns", "used-by") for e in graph.out.get(graph.anchor or "", [])):
+        # The `both` query builds the evidence this one reuses: asking `forward` alone gives fewer callers.
         forward = session.query("anchorGraph", {**anchor.params, "direction": "forward"})
         return render_impact_function(Graph(forward), anchor.title, limit), forward
     graphs = [(anchor.title, graph)]
@@ -819,8 +831,8 @@ def run(args) -> int:
         finally:
             session.close()
         if impact and not effects:
-            joined = _join(root, rel, anchor, data, scoped=args.root is not None)
-            text += "\n" + affected.render(joined)
+            joined, references = _join(root, rel, anchor, data, scoped=args.root is not None, limit=args.limit)
+            text += references + "\n" + affected.render(joined)
     except TraceError as exc:
         print(exc.message, file=sys.stderr)
         return exc.status
