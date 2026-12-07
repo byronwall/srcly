@@ -76,6 +76,14 @@ export function propertyTargetsOp(session: EngineSession, params: Record<string,
       for (const declaration of statement.declarationList.declarations) if (ts.isIdentifier(declaration.name)) moduleConsts.add(declaration.name.text);
     }
   }
+  // And the names they are imported under (`import { TABLE as table }`).
+  for (const source of sources) {
+    for (const statement of source.statements) {
+      const bindings = ts.isImportDeclaration(statement) ? statement.importClause?.namedBindings : undefined;
+      if (!bindings || !ts.isNamedImports(bindings)) continue;
+      for (const element of bindings.elements) if (moduleConsts.has((element.propertyName ?? element.name).text)) moduleConsts.add(element.name.text);
+    }
+  }
   for (const source of sources) {
     cancellation?.throwIfCancelled();
     const visit = (node: TypeScript.Node): void => {
