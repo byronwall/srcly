@@ -1,0 +1,371 @@
+"""``srcly path``: what an MCP tool (or any function) reaches, and the call chains a question is about.
+
+An agent knows the tool name and its question before it has read any code, so those are the only
+inputs. The entry is the function named, or the registration call that holds the quoted tool name
+(``tools.write("notes_create", {...}, async (input) => ...)``): the calls made between the name and
+the end of that call are the handler's first hop, whether the handler is a named function or an
+inline arrow. The chains are static and shortest-first, so they can skip the branch a real input
+takes; the output says so.
+"""
+
+import math
+import re
+from collections import deque
+from pathlib import Path
+from typing import Dict, List, Optional, Tuple
+
+from app.services.symbols.flows import CallGraph
+from app.services.symbols.index import SymbolIndex
+from app.services.symbols.refs import match
+
+ENTRY = "\0entry"  # the registration span, when the entry is a tool name
+EXCERPT = 15  # lines of the last function in a chain
+TOP = 2  # chains printed for a question
+
+# Words that say who asks or how, not what the code does: "what does the agent get back".
+STOP = set(
+    """a an and are as at be by call called caller calls do does each for from get gets happen happens
+    how in is it its mcp no not of on or return returns server that the this to tool tools was what
+    when which with agent agents""".split()
+)
+
+
+def words(text: str) -> List[str]:
+    """Lowercase words of ``text``, identifiers split at camelCase and ``_``, a plural ``s`` dropped."""
+    out = []
+    for part in re.findall(r"[A-Z]?[a-z0-9]+|[A-Z]+(?![a-z])", text):
+        w = part.lower()
+        if len(w) > 3 and w.endswith("s"):
+            w = w[:-1]
+        if len(w) > 1 and w not in STOP:
+            out.append(w)
+    return out
+
+
+class Source:
+    """Source lines read once per file."""
+
+    def __init__(self, root: Path):
+        self.root = root
+        self._lines: Dict[str, List[str]] = {}
+
+    def lines(self, file: str) -> List[str]:
+        if file not in self._lines:
+            try:
+                self._lines[file] = (self.root / file).read_text(encoding="utf-8", errors="replace").splitlines()
+            except OSError:
+                self._lines[file] = []
+        return self._lines[file]
+
+    def show(self, file: str, a: int, b: int) -> str:
+        text = self.lines(file)
+        return "\n".join(f"{i:5d}  {text[i - 1]}" for i in range(max(a, 1), min(b, len(text)) + 1))
+
+
+FUNCS = {"arrow_function", "function_expression", "function", "lambda"}
+CALLS = {"call_expression", "call"}
+STRINGS = {"string", "template_string"}
+
+
+def _parse(file: str, text: str):
+    from tree_sitter import Parser
+
+    if file.endswith(".py"):
+        from app.services.python.python_analysis import PYTHON_LANGUAGE as lang
+    else:
+        from app.services.typescript.typescript_analysis import TSX_LANGUAGE, TYPESCRIPT_LANGUAGE
+
+        lang = TSX_LANGUAGE if file.endswith((".tsx", ".jsx", ".js", ".mjs", ".cjs")) else TYPESCRIPT_LANGUAGE
+    return Parser(lang).parse(text.encode("utf-8")).root_node
+
+
+def _walk(node):
+    stack = [node]
+    while stack:
+        n = stack.pop()
+        yield n
+        stack.extend(reversed(n.children))
+
+
+def _lines(node) -> Tuple[int, int]:
+    return node.start_point[0] + 1, node.end_point[0] + 1
+
+
+def _handler(call):
+    """A registration's handler: its last function-typed argument."""
+    args = call.child_by_field_name("arguments")
+    fns = [a for a in args.named_children if a.type in FUNCS] if args is not None else []
+    return fns[-1] if fns else None
+
+
+def _local_def(root, name: str, at):
+    """The function named ``name`` declared in a scope that holds ``at`` (innermost first):
+    ``const name = (...) => ...`` or ``function name(...)``."""
+    best = None
+    for n in _walk(root):
+        if n.type == "variable_declarator":
+            k, fn = n.child_by_field_name("name"), n.child_by_field_name("value")
+        elif n.type in ("function_declaration", "function_definition"):
+            k, fn = n.child_by_field_name("name"), n
+        else:
+            continue
+        if k is None or fn is None or fn.type not in FUNCS | {"function_declaration", "function_definition"}:
+            continue
+        if k.text.decode() != name:
+            continue
+        scope = n.parent
+        while scope is not None and scope.type in ("lexical_declaration", "variable_declaration", "export_statement"):
+            scope = scope.parent
+        if scope is not None and scope.start_byte <= at.start_byte < scope.end_byte:
+            if best is None or scope.start_byte >= best[0]:
+                best = (scope.start_byte, fn)
+    return best[1] if best else None
+
+
+def _first_param(fn) -> Optional[str]:
+    p = fn.child_by_field_name("parameter")  # x => ...
+    if p is None:
+        ps = fn.child_by_field_name("parameters")
+        p = ps.named_children[0] if ps is not None and ps.named_children else None
+        if p is not None and p.type != "identifier":
+            p = p.child_by_field_name("pattern") or (p.named_children[0] if p.named_children else None)
+    return p.text.decode() if p is not None and p.type == "identifier" else None
+
+
+API = {"registerTool", "tool"}  # the MCP SDK's registration methods
+
+
+def _callee(call) -> Optional[str]:
+    """The called name: ``write`` for ``tools.write(...)``, ``span`` for ``span(...)``."""
+    fn = call.child_by_field_name("function")
+    if fn is not None and fn.type in ("member_expression", "attribute"):
+        fn = fn.child_by_field_name("property") or fn.child_by_field_name("attribute")
+    return fn.text.decode() if fn is not None and fn.type in ("identifier", "property_identifier") else None
+
+
+def _registrars(idx: SymbolIndex, src: Source) -> set:
+    """``registerTool`` and ``tool``, plus each name defined in a file that calls one of them: visual-notes'
+    ``tools.write`` is ``write: register(false)`` beside ``server.registerTool(...)``. A telemetry
+    ``span("render", {...}, cb)`` is defined nowhere near one, so it is not a registration."""
+    names = set(API)
+    for file in sorted({s.file for s in idx.symbols.values() if not idx.is_test(s)}):
+        text = "\n".join(src.lines(file))
+        if "registerTool(" not in text and ".tool(" not in text:
+            continue
+        root = _parse(file, text)
+        if not any(
+            n.type in CALLS and _callee(n) in API and len(n.child_by_field_name("arguments").named_children) >= 2
+            for n in _walk(root)
+        ):
+            continue
+        for n in _walk(root):
+            if n.type in ("method_definition", "method_signature", "function_declaration", "function_definition"):
+                k = n.child_by_field_name("name")
+            elif n.type in ("variable_declarator", "pair"):
+                v = n.child_by_field_name("value")
+                k = n.child_by_field_name("name" if n.type == "variable_declarator" else "key")
+                k = k if v is not None and v.type in FUNCS | CALLS else None
+            else:
+                continue
+            if k is not None:
+                names.add(k.text.decode())
+    return names
+
+
+def _forwarded(root, call):
+    """``helper("tool")`` where ``helper(name)`` runs ``tools.write(name, ..., handler)``: that inner call."""
+    fn = call.child_by_field_name("function")
+    if fn is None or fn.type != "identifier":
+        return None, None
+    helper = _local_def(root, fn.text.decode(), call)
+    param = _first_param(helper) if helper is not None else None
+    if not param:
+        return None, None
+    for n in _walk(helper):
+        args = n.child_by_field_name("arguments") if n.type in CALLS else None
+        if args is not None and args.named_children and args.named_children[0].text.decode() == param and _handler(n):
+            return n, fn.text.decode()
+    return None, None
+
+
+def _spans(root, body) -> List[Tuple[int, int, Optional[str]]]:
+    """``body``'s lines plus those of the local helpers it calls, and theirs in turn, each with the helper's
+    name: an inline handler that calls ``log(...)``, a ``const log = ...`` beside it, still reaches what
+    ``log`` calls."""
+    spans, seen, todo = [(*_lines(body), None)], {body.start_byte}, [body]
+    while todo:
+        for n in _walk(todo.pop()):
+            fn = n.child_by_field_name("function") if n.type in CALLS else None
+            if fn is None or fn.type != "identifier":
+                continue
+            d = _local_def(root, fn.text.decode(), n)
+            if d is not None and d.start_byte not in seen:
+                seen.add(d.start_byte)
+                spans.append((*_lines(d), fn.text.decode()))
+                todo.append(d)
+    return spans
+
+
+def registrations(idx: SymbolIndex, graph: CallGraph, src: Source, name: str) -> List[dict]:
+    """Each non-test call with the quoted ``name`` as a direct argument, from a syntax tree. The first hop
+    is what its handler (the last function argument) calls, else what the whole call makes. Tool
+    registrations come first: MCP's shape (name, options object, handler) through ``registerTool``, ``tool``
+    or a wrapper of one, so ``tools.write("notes_create", {...}, async () => ...)`` before
+    ``hint("call", "notes_create")`` or ``span("notes_create", {...}, cb)``."""
+    quoted = {q + name + q for q in "\"'`"}
+    S = idx.symbols
+    found = []
+    apis = None
+    for file in sorted({s.file for s in S.values() if not idx.is_test(s)}):
+        text = "\n".join(src.lines(file))
+        if not any(q in text for q in quoted):
+            continue
+        root = _parse(file, text)
+        for n in _walk(root):
+            if n.type not in STRINGS or n.text.decode() not in quoted:
+                continue
+            args = n.parent
+            if args is None or args.type not in ("arguments", "argument_list"):
+                continue
+            call = args.parent
+            first = args.named_children[0].start_byte == n.start_byte
+            handler, via = _handler(call), None
+            if handler is None and first:
+                inner, via = _forwarded(root, call)
+                if inner is not None:
+                    call, handler = inner, _handler(inner)
+            # MCP's shape (name, options object, handler) through an MCP API or a wrapper of one.
+            tool = handler is not None and any(
+                a.type in ("object", "dictionary") for a in call.child_by_field_name("arguments").named_children
+            )
+            if tool:
+                apis = _registrars(idx, src) if apis is None else apis
+                tool = _callee(call) in apis
+            spans = _spans(root, handler or call)
+            a, b = _lines(call)
+            units = {graph.unit_of(s.id) for s in S.values() if s.file == file and s.line <= a <= s.end_line and s.kind != "module"} - {None}
+            hits: Dict[str, Tuple[int, Optional[str]]] = {}  # callee -> (first call line in a span, its helper)
+            for u in units:
+                for callee in graph.calls.get(u, ()):
+                    for l in graph.sites[(u, callee)]:
+                        helper = next((h for lo, hi, h in spans if lo <= l <= hi), "")
+                        if helper != "" and (callee not in hits or l < hits[callee][0]):
+                            hits[callee] = (l, helper)
+            calls = sorted((l, c, h) for c, (l, h) in hits.items())
+            if handler is None and not calls:
+                continue
+            found.append({"file": file, "line": a, "end": b, "tool": tool, "via": via, "calls": [(c, l, h) for l, c, h in calls]})
+    found.sort(key=lambda r: (not r["tool"], r["file"], r["line"]))
+    return found
+
+
+def build(idx: SymbolIndex, name: str, question: Optional[str] = None, rows: Optional[int] = None) -> str:
+    graph = CallGraph(idx)
+    S = idx.symbols
+    src = Source(Path(idx.root))
+    out: List[str] = []
+
+    # The entry and its first hop: (callee, call line, file of the call).
+    funcs = []
+    for s in match(idx, name):
+        u = graph.unit_of(s.id)
+        if u and not idx.is_test(S[u]) and u not in funcs:
+            funcs.append(u)
+    regs = registrations(idx, graph, src, name)
+    reg_names = [f"{r['file']}:{r['line']}" for r in regs]
+    # A tool registration of the name is the entry, even when a function shares it (the search tool,
+    # not routing-engine's search()). Else a function of that name (render(), not a span("render", {...}, cb)
+    # label), else any call that passes the name.
+    fn_names = [f"{S[u].qualified} ({S[u].file}:{S[u].line})" for u in funcs]
+    if regs and (regs[0]["tool"] or not funcs):
+        reg = regs[0]
+        entry = ENTRY
+        first = [(c, line, reg["file"], h) for c, line, h in reg["calls"]]
+        through = f", through {reg['via']}" if reg["via"] else ""
+        label = f"the `{name}` registration ({reg['file']}:{reg['line']}-{reg['end']}{through})"
+        others = reg_names[1:] + fn_names
+    elif funcs:
+        entry = funcs[0]
+        first = [(c, graph.sites[(entry, c)][0], S[entry].file, None) for c in graph.calls.get(entry, ())]
+        label = fn_names[0]
+        others = fn_names[1:] + reg_names
+    else:
+        near = ", ".join(h.id for h in idx.search(name, limit=8, include_tests=False))
+        return f"No function named {name!r} and no call registers it as a quoted name." + (f" Close names: {near}." if near else "")
+
+    hops: Dict[str, int] = {}
+    parent: Dict[str, Optional[str]] = {}
+    q = deque()
+    for c, *_ in first:
+        if c not in hops:
+            hops[c], parent[c] = 1, None
+            q.append(c)
+    while q:
+        u = q.popleft()
+        for v in graph.calls.get(u, ()):
+            if v not in hops and v != entry:
+                hops[v], parent[v] = hops[u] + 1, u
+                q.append(v)
+    files = {S[u].file for u in hops}
+    first_line = {c: (line, f, h) for c, line, f, h in reversed(first)}
+
+    out.append(f"# What {name} reaches")
+    out.append(f"Entry: {label}. Reaches {len(hops)} functions in {len(files)} files.")
+    if others:
+        out.append("Also found: " + "; ".join(others[:5]) + ". Pass a function name to pick one.")
+    out.append("")
+
+    order = sorted(hops, key=lambda u: (hops[u], first_line.get(u, (0,))[0], S[u].file, S[u].line))
+    limit = rows if rows is not None else (15 if question else 40)
+    out.append(f"## Calls, nearest first ({min(limit, len(order))} of {len(order)})")
+    for u in order[:limit]:
+        out.append(f"{'  ' * (hops[u] - 1)}{S[u].qualified}  {S[u].file}:{S[u].line}")
+    if len(order) > limit:
+        out.append(f"… {len(order) - limit} more." + ("" if question else ' Pass the question as a second argument to rank them.'))
+
+    if not question:
+        return "\n".join(out)
+
+    asked = set(words(question)) - set(words(name))
+    docs = {}
+    for u in hops:
+        s = S[u]
+        body = "\n".join(src.lines(s.file)[s.line - 1 : s.end_line])
+        docs[u] = (set(words(s.qualified)), set(words(body)))
+    n = len(docs)
+    idf = {w: math.log((n + 1) / (1 + sum(w in nm or w in bd for nm, bd in docs.values()))) for w in asked}
+    score = {u: sum(idf[w] * (4 if w in nm else 0.5) for w in asked if w in nm or w in bd) for u, (nm, bd) in docs.items()}
+    top = [u for u in sorted(score, key=lambda u: (-score[u], hops[u], u)) if score[u] > 0][:TOP]
+    out.append("")
+    if not top:
+        out.append("No function matches the question's words; read the calls above.")
+        return "\n".join(out)
+    out.append("## Chains to the functions that best match the question: " + ", ".join(S[u].qualified for u in top))
+    out.append("Static chains, shortest first: a real input can take another branch, so check what you rely on.")
+    for t in top:
+        chain = [t]
+        while parent[chain[-1]] is not None:
+            chain.append(parent[chain[-1]])
+        chain.reverse()
+        out.append("")
+        out.append(f"### {S[t].qualified} ({len(chain)} calls from the entry)")
+        line, file, helper = first_line[chain[0]]
+        inside = f" (in its local {helper})" if helper else ""
+        out.append(f"{label} calls {S[chain[0]].qualified} at line {line}{inside}:")
+        out.append(src.show(file, line - 1, line + 1))
+        for i, u in enumerate(chain):
+            s = S[u]
+            if i + 1 < len(chain):
+                at = graph.sites[(u, chain[i + 1])][0]
+                out.append(f"{s.qualified} ({s.file}:{s.line}) calls {S[chain[i + 1]].qualified} at line {at}:")
+                out.append(src.show(s.file, at - 1, at + 1))
+            else:
+                out.append(f"{s.qualified} ({s.file}:{s.line}):")
+                out.append(src.show(s.file, s.line, min(s.end_line, s.line + EXCERPT - 1)))
+    return "\n".join(out)
+
+
+def run(root: Path, name: str, question: Optional[str] = None, rows: Optional[int] = None) -> str:
+    from app.services.symbols.refs import _index
+
+    return build(_index(root), name, question, rows)

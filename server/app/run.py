@@ -82,7 +82,7 @@ def _main(argv: list[str] | None = None) -> None:
     - Opens the default browser to the app URL.
     """
     argv = list(argv) if argv is not None else sys.argv[1:]
-    if argv and argv[0] in {"scan", "report", "hotspots", "explain", "compare", "changes", "findings", "fix", "check", "refs", "state", "trace", "impact", "capabilities", "describe"}:
+    if argv and argv[0] in {"scan", "report", "hotspots", "explain", "compare", "changes", "findings", "fix", "check", "refs", "path", "state", "trace", "impact", "capabilities", "describe"}:
         # stderr, so JSON on stdout stays clean.
         print(startup_info.version_line(), file=sys.stderr, flush=True)
         _run_headless(argv)
@@ -109,6 +109,7 @@ def _main(argv: list[str] | None = None) -> None:
             "  capabilities claim  append a folder's unclaimed files (or <file>::<name>) to a capability as explicit paths\n"
             "  capabilities suggest  propose an owner for each unclaimed file, as YAML to accept\n"
             "  describe  a prompt pack of claimed files with no description; --apply stores the answers\n"
+            "  path      what an MCP tool or function calls, and the call chains a question is about\n"
             "  trace     where a value comes from and goes (data flow), or --effects\n"
             "  impact    what a change to a function, field or prop affects\n"
             "  scan      write the raw analysis tree as JSON"
@@ -559,6 +560,21 @@ def _run_headless(argv: list[str]) -> None:
     refs_parser.add_argument("--limit", type=_positive_int, default=20, help="Referencing symbols shown per declaration (default 20).")
     refs_parser.add_argument("--no-tests", action="store_true", help="Leave references from test files out.")
 
+    path_parser = subparsers.add_parser(
+        "path",
+        help="What an MCP tool or function calls, and the call chains a question is about.",
+        description=(
+            "Prints what an MCP tool (its quoted registered name, such as notes_create) or a function calls, "
+            "nearest first, and with a question the call chains to the functions that best match its words. "
+            "It only reads. For agents, add this line to the repo's AGENTS.md: "
+            '"To answer a question about what an MCP tool does, first run `srcly path <tool name> \"<the question>\"`."'
+        ),
+    )
+    path_parser.add_argument("name", help="A registered tool name (notes_create), a function name, or file#Qualified.name.")
+    path_parser.add_argument("question", nargs="?", help="The question, in plain words. Ranks the chains to print.")
+    path_parser.add_argument("path", nargs="?", help="Project folder. Defaults to the enclosing Git repo root.")
+    path_parser.add_argument("--rows", type=_positive_int, default=None, help="Calls listed (default 15 with a question, 40 without).")
+
     cap_parser = subparsers.add_parser("capabilities", help="Lint and size the capabilities in docs/capabilities/*.yaml.")
     cap_sub = cap_parser.add_subparsers(dest="capabilities_command", required=True)
     cap_check = cap_sub.add_parser(
@@ -633,6 +649,15 @@ def _dispatch(args) -> None:
         from app.services.symbols import refs
 
         print(refs.run(_resolve_target_path(args.path), args.query, args.format, args.limit, tests=not args.no_tests))
+        return
+    if args.command == "path":
+        from app.services.symbols import path as symbol_path
+
+        question, folder = args.question, args.path
+        # `srcly path notes_create ./app`: a path, not a one-word question that happens to name a folder.
+        if question and not folder and (question in (".", "..") or "/" in question) and Path(question).is_dir():
+            question, folder = None, question
+        print(symbol_path.run(_resolve_target_path(folder), args.name, question, args.rows))
         return
     if args.command == "check":
         from app.services import size_budget
