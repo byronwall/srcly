@@ -375,12 +375,14 @@ def test_flow_reader_shows_python_self_recursion(client, tmp_path: Path):
     # 650
     (tmp_path / "a.py").write_text(
         "def walk(n):\n    return walk(n - 1) if n else 0\n\nclass Tree:\n    def visit(self, depth):\n        if depth:\n            self.visit(depth - 1)\n"
-        "\nclass Worker:\n    def kill(self):\n        self.proc.kill()\n",  # 9: another object's kill, matched by its name alone
+        "\nclass Worker:\n    def kill(self):\n        self.proc.kill()\n"  # 9: another object's kill, matched by its name alone
+        "\ndef form():\n    class F:\n        choices = locale()\n\n    return F\n\ndef locale():\n    return []\n",  # 13: a local class body runs with its function
         encoding="utf-8",
     )
     assert _rows(client, (tmp_path, "tree-sitter"), "a.py#walk") == [("a.py#walk", 0, "open", []), ("a.py#walk", 1, "recursion", [2])]
     assert _rows(client, (tmp_path, "tree-sitter"), "a.py#Tree.visit") == [("a.py#Tree.visit", 0, "open", []), ("a.py#Tree.visit", 1, "recursion", [7])]
     assert _rows(client, (tmp_path, "tree-sitter"), "a.py#Worker.kill") == [("a.py#Worker.kill", 0, "open", [])]
+    assert _rows(client, (tmp_path, "tree-sitter"), "a.py#form") == [("a.py#form", 0, "open", []), ("a.py#locale", 1, "open", [15])]
 
 
 def test_a_decorator_call_is_inside_its_class_span(client, flow_repo):

@@ -161,9 +161,13 @@ class CallGraph:
         S = self.index.symbols
         s = S.get(sid)
         cls = S.get(s.container or "") if s else None
-        # A Python class-body assignment runs once, when the class is defined: no instance initializer.
-        if s and cls and s.kind == "field" and not s.static and cls.kind == "class" and s.language != "py":
-            return self.unit_of(self._callee(cls.id))
+        if s and cls and s.kind == "field" and cls.kind == "class":
+            if s.language == "py":
+                # A Python class body runs where the class is defined: in the function that holds it, else at import.
+                holder = self.unit_of(cls.id)
+                return holder if holder != cls.id else None
+            if not s.static:
+                return self.unit_of(self._callee(cls.id))
         return self.unit_of(sid)
 
     def _inherited(self, sid: str) -> Optional[str]:
