@@ -101,14 +101,17 @@ def build(
         return {"count": None if why else n, "found": n, "reason": "; ".join(why)}
 
     known = sorted({r for t in tools for r in t.rules})
+    per_rule = [{"rule": rule, **entry([rule], found[rule])} for rule in wanted or sorted(found)]
+    counted = {e["rule"] for e in per_rule if e["count"] is not None}
     return {
         "root": str(root),
         "filter": wanted,
         # The total over the wanted rules (all rules without a filter).
         **entry(wanted or [None], len(rows)),
-        "rules": [{"rule": rule, **entry([rule], found[rule])} for rule in wanted or sorted(found)],
-        # A misspelled rule would otherwise read as a clean 0.
-        "unknown_rules": [r for r in wanted if r not in known and not found[r]],
+        "rules": per_rule,
+        # A misspelled rule would otherwise read as a clean 0. A tsc or ruff code (F401) whose tool did not run
+        # needs no note: its count already says why it is N/A.
+        "unknown_rules": [r for r in wanted if r not in known and not found[r] and (_family(r) == "eslint" or r in counted)],
         "known_rules": known,
         "findings": rows,
         "not_checked": [{"checker": r.label, "reason": r.reason} for r in result.tools if not r.ok]
@@ -116,13 +119,14 @@ def build(
     }
 
 
-def render(payload: dict) -> str:
+def render(payload: dict, summary: bool = False) -> str:
+    """One line per finding, then the count per rule. ``summary``: the counts only."""
     def count(e: dict) -> str:
         if e["count"] is not None:
             return str(e["count"])
         return f"N/A ({e['reason']}; {e['found']} found by the checkers that ran)"
 
-    lines = [f"{f['path']}:{f['line']} {f['rule']} {f['message']}" for f in payload["findings"]]
+    lines = [] if summary else [f"{f['path']}:{f['line']} {f['rule']} {f['message']}" for f in payload["findings"]]
     if lines:
         lines.append("")
     lines += [f"{e['rule']}: {count(e)}" for e in payload["rules"]]
@@ -137,7 +141,7 @@ def render(payload: dict) -> str:
     return "\n".join(lines)
 
 
-def run(root: Path, rules: Sequence[str] = (), fmt: str = "md", refresh: bool = False) -> str:
+def run(root: Path, rules: Sequence[str] = (), fmt: str = "md", refresh: bool = False, summary: bool = False) -> str:
     """The findings for ``root`` (from the cache ``report`` fills while files are unchanged)."""
     from app.services import cache
     from app.services.analysis import find_repo_root
@@ -148,4 +152,6 @@ def run(root: Path, rules: Sequence[str] = (), fmt: str = "md", refresh: bool = 
     result = collect(root, fingerprint=cache.fingerprint(root), tools=tools, use_cache=not refresh)
     skipped = typescript.unscheduled(root, stop) + copied_type_casts.unscheduled(root, stop)
     payload = build(root, result, tools, rules, skipped)
-    return json.dumps(payload, indent=2) if fmt == "json" else render(payload)
+    if summary:
+        payload["findings"] = []
+    return json.dumps(payload, indent=2) if fmt == "json" else render(payload, summary)

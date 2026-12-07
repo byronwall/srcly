@@ -445,10 +445,62 @@ def _used_in_own_file(info: TsFileInfo, local: str) -> bool:
         node = stack.pop()
         if node.type in _IDENT and node.text == local.encode() and node.id != skip:
             parent = node.parent
-            if parent is None or parent.type != "export_specifier":
+            # `export { x }` and `export default x` are exports, not uses.
+            if parent is None or parent.type not in ("export_specifier", "export_statement"):
                 return True
         stack.extend(node.children)
     return False
+
+
+_BINDERS = frozenset({
+    "variable_declarator", "required_parameter", "optional_parameter", "arrow_function", "function_declaration",
+    "generator_function_declaration", "class_declaration", "function_expression", "class", "import_specifier", "import_clause",
+    "namespace_import", "array_pattern", "object_pattern", "pair_pattern", "rest_pattern", "assignment_pattern",
+    "for_in_statement", "catch_clause", "type_alias_declaration", "interface_declaration", "enum_declaration", "type_parameter",
+})
+_BINDER_FIELDS = ("name", "pattern", "parameter", "left", "alias")
+
+
+def _own_use(info: TsFileInfo, local: str) -> Optional[bool]:
+    """
+    Whether the file reads its export ``local`` itself. None when the file binds that name more than
+    once (a parameter or an inner ``const`` of the same name): which binding a use reads is then unknown.
+    """
+    want = local.encode()
+    binds = uses = 0
+    stack = [info.tree_root] if info.tree_root is not None else []
+    while stack:
+        node = stack.pop()
+        stack.extend(node.children)
+        if node.text != want or node.type not in _IDENT | {"shorthand_property_identifier_pattern"}:
+            continue
+        parent = node.parent
+        if parent is None or parent.type in ("export_specifier", "export_statement"):
+            continue
+        # `<button />` is the HTML tag and `JSX.Element` a member of `JSX`: neither reads the export.
+        if parent.type.startswith("jsx_") and want[:1].islower() or parent.type == "nested_type_identifier":
+            continue
+        held = [parent.child_by_field_name(f) for f in _BINDER_FIELDS]
+        if node.type == "shorthand_property_identifier_pattern" or parent.type in _BINDERS and (
+            any(h is not None and h.id == node.id for h in held) or parent.type in ("array_pattern", "import_clause", "namespace_import", "rest_pattern")
+        ):
+            binds += 1
+        else:
+            uses += 1
+    return uses > 0 if binds == 1 else None
+
+
+def _export_specifier(info: TsFileInfo, name: str):
+    """The ``x`` of an ``export { x }`` (or ``export { y as x }``) clause that exports ``name``."""
+    stack = [info.tree_root] if info.tree_root is not None else []
+    while stack:
+        node = stack.pop()
+        if node.type == "export_specifier":
+            shown = node.child_by_field_name("alias") or node.child_by_field_name("name")
+            if shown is not None and shown.text == name.encode():
+                return node
+        stack.extend(node.children)
+    return None
 
 
 def _export_line(info: TsFileInfo, name: str, local: str) -> tuple[int, int, int]:
@@ -514,7 +566,17 @@ def analyze(root: Path, files: Optional[list[Path]] = None, tool_id: str = "srcl
             if users:
                 # Exports of test helpers (reached only from tests) are for tests.
                 if all(u in tests for u in users) and f in from_prod:
-                    add(f, line, end, col, "test-only-export", f"`{name}` is imported only by tests")
+                    # Two cases with different actions: the file needs the code, or nothing in production does.
+                    # Neither claim when the file binds the name twice: which one a use reads is unknown.
+                    used = _own_use(info, local)
+                    own = "" if used is None else "; its own file uses it too" if used else "; no production code uses it"
+                    add(f, line, end, col, "test-only-export", f"`{name}` is imported only by tests{own}")
+                continue
+            clause = _export_specifier(info, name) if local in info.import_locals else None
+            if clause is not None and not passers:
+                # `import { x } from "./a"; export { x }`: the file does not declare `x`, so there is no `export` to drop.
+                row = clause.start_point.row + 1
+                add(f, row, row, clause.start_point.column + 1, "unused-export", f"`{name}` is in an `export {{ }}` clause here but is never imported from this file: delete it from the clause")
                 continue
             if passers:
                 via = ", ".join(sorted(_rel(p, root) for p in passers))
