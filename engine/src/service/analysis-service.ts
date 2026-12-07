@@ -79,6 +79,7 @@ export type AnalysisOperation =
   | { kind: "function-effects"; params: Record<string, unknown> }
   | { kind: "route-path"; params: Record<string, unknown> }
   | { kind: "file-exports"; params: Record<string, unknown> }
+  | { kind: "property-targets"; params: Record<string, unknown> }
   /** Every identifier bound by the checker, for srcly's symbol index. */
   | { kind: "symbol-refs"; params: Record<string, unknown> }
   /** Implicit state machines: rules A, B and C per file. */

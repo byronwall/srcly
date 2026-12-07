@@ -74,6 +74,16 @@ describe("functionEffects on effects-basics", () => {
     expect(summary(result)).toEqual({ facts: ["parameter-write direct"], frontiers: [], handling: [] });
   });
 
+  it("a lib Set or Map is a fresh receiver; a first-party collection class is not", () => {
+    expect(summary(effects("export function freshSetThenAdd"))).toEqual({ facts: [], frontiers: [], handling: [] });
+    const shadowed = functionEffectsOp(session, { file: "src/shadowed-collections.ts", line: lineOf(basics, "src/shadowed-collections.ts", "export function shadowedMapThenSet") });
+    expect(summary(shadowed)).toEqual({ facts: [], frontiers: ["receiver-ownership"], handling: [] });
+  });
+
+  it("a lib global is intrinsic when a declaration file augments its interface", () => {
+    expect(summary(effects("export function labelOf"))).toEqual({ facts: [], frontiers: [], handling: [] });
+  });
+
   it.each(["reassignedParameterThenSort", "mutableAliasThenSort", "wrappedInputThenSort"])("reports unknown receiver ownership as partial for %s", (name) => {
     const result = effects(`export function ${name}`);
     expect(result).toMatchObject({ outcome: "partial", coverage: "partial", facts: [], frontiers: [{ reason: "receiver-ownership", witness: { text: expect.stringMatching(/\.sort\(\)$/) } }] });

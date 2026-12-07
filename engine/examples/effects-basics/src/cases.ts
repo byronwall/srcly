@@ -171,3 +171,18 @@ export function wrappedInputThenSort(items: number[]) {
   box.items.sort();
   return box;
 }
+
+// Effects ownership: a `new Set` or `new Map` from TypeScript's lib is fresh, even when built from a parameter.
+export function freshSetThenAdd(items: readonly string[]) {
+  const seen = new Set(items);
+  seen.add("extra");
+  const counts = new Map<string, number>();
+  counts.set("extra", seen.size);
+  return counts;
+}
+
+
+// Effects identity: `String` is still TypeScript's lib value when a declaration file augments its interface.
+export function labelOf(value: number | null) {
+  return value === null ? "none" : String(value);
+}
