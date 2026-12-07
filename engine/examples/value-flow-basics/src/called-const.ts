@@ -40,12 +40,14 @@ function logged<A extends unknown[], R>(fn: (...args: A) => R): (...args: A) => 
 export const shout = logged((text: string) => text.toUpperCase());
 
 // A function called by its own name is the call's target, not a value the call
-// consumes: no box for the name `double` stands before its call.
+// consumes: no box for the name `double` stands before its call, and no use
+// link leads from the name to the call.
+// @trace called-direct-use forward symbol double @no-edge called-direct-use * * held-function
 function double(n: number): number {
   return n * 2;
 }
 
 export function twice(n: number): number {
   // @trace called-direct backward double(n) @never-reaches called-direct value "double"
-  return double(n);
+  return double(n); // @reaches called-direct-use return
 }
