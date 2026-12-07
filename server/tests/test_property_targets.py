@@ -67,7 +67,7 @@ def test_findings_on_the_annotated_fixture(monkeypatch, project):
     try:
         tool = property_targets.PropertyTargetTool(project, registry=registry)
         payload = _count(tool)
-        assert registry.live_count() == 0, "the tool closes the engine it started"
+        assert registry.live_count() == 0, "the tool runs its own engine and closes it"
     finally:
         registry.close_all()
     claims = _claims()
@@ -86,6 +86,19 @@ def test_findings_on_the_annotated_fixture(monkeypatch, project):
     pair = next(f for f in payload["findings"] if "parseTitle" in f["message"])
     assert pair["message"].startswith("parseTitle / formatTitle: round trip with ")
     assert "no test names both. Property: parseTitle(formatTitle(x)) gives back x." in pair["message"]
+
+
+@needs_engine
+def test_a_root_with_src_is_read_whole(monkeypatch, project):
+    """The shared engine reads only `src/` when there is one; this rule reads every file."""
+    monkeypatch.setenv("SRCLY_ENGINE_DEV", "1")
+    shutil.move(project / "app", project / "src")
+    config = project / "tsconfig.json"
+    config.write_text(config.read_text().replace('"app"', '"src"'))
+    tool_run, found = run(property_targets.PropertyTargetTool(project, registry=EngineRegistry()))
+    assert tool_run.ok, tool_run.reason
+    assert str(project / "scripts" / "cli.ts") in tool_run.files
+    assert any(f.path == str(project / "src" / "sorting.ts") for f in found), [f.path for f in found]
 
 
 @needs_engine
