@@ -1,4 +1,4 @@
-"""srcly's own TypeScript rules, for TS files no project tsc/eslint checks.
+"""srcly's own TypeScript rules, on every TS file.
 
 Four tree-sitter rules that need no type information and no config:
 
@@ -10,6 +10,11 @@ Four tree-sitter rules that need no type information and no config:
   member/call chain.
 
 All are warnings: they flag type-safety escapes, not broken code.
+
+A project ``tsc`` reports none of these, so it never switches them off. A
+project ``eslint`` with the matching rule on reports the same place under its
+own rule name too: srcly keeps its finding, so a rule that did not fire there
+(an option, an override, an inline disable) hides nothing.
 """
 
 from __future__ import annotations
@@ -17,9 +22,9 @@ from __future__ import annotations
 import re
 import time
 from pathlib import Path
-from typing import Iterable, Optional
+from typing import Optional
 
-from app.services.findings.model import Finding, _under
+from app.services.findings.model import Finding
 from app.services.findings.tools import Tool, ToolTimeout, timeout_for
 
 TS_EXTENSIONS = (".ts", ".tsx")
@@ -28,8 +33,6 @@ NON_NULL_RUN = 2
 _CHAIN = frozenset({"member_expression", "call_expression", "subscript_expression", "non_null_expression"})
 _DIRECTIVE = re.compile(r"@ts-(ignore|expect-error|nocheck)\b")
 _REASON = re.compile(r"[A-Za-z]{3,}")
-
-
 def _parser(path: str):
     from tree_sitter import Parser
 
@@ -93,7 +96,7 @@ def check_source(path: str, source: bytes, tool_id: str) -> list[Finding]:
 class BuiltinTsTool(Tool):
     rules = ("explicit-any", "ts-nocheck", "ts-ignore-without-reason", "non-null-chain")
 
-    def __init__(self, root: Path, skip_dirs: Iterable[Path] = (), files: Optional[list[str]] = None) -> None:
+    def __init__(self, root: Path, files: Optional[list[str]] = None) -> None:
         super().__init__(
             id="srcly-ts",
             tool="srcly-ts",
@@ -102,7 +105,6 @@ class BuiltinTsTool(Tool):
             root=root,
             extensions=TS_EXTENSIONS,
             timeout=timeout_for("srcly-ts"),
-            exclude_dirs=tuple(Path(d) for d in skip_dirs),
         )
         self._files = files
 
@@ -113,14 +115,7 @@ class BuiltinTsTool(Tool):
             from app.services.analysis import discover_files
 
             files = discover_files(self.root).files
-        out = []
-        for f in files:
-            if not f.endswith(TS_EXTENSIONS):
-                continue
-            if any(_under(f, str(d)) for d in self.exclude_dirs):
-                continue
-            out.append(f)
-        return out
+        return [f for f in files if f.endswith(TS_EXTENSIONS)]
 
     def check(self):
         deadline = time.monotonic() + self.timeout

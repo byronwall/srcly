@@ -32,7 +32,7 @@ def plan_tools(root: Path, *, portable: bool = False, stop: Optional[Path] = Non
       project has both the binary and the config (skipped when ``portable``,
       for compare snapshots that have no ``node_modules``);
     - ``ruff`` for Python, with the project's config or srcly's defaults;
-    - srcly's TS rules for TS files outside every project tsc/eslint folder;
+    - srcly's TS rules on every TS file;
     - srcly's reachability check over the whole TS import graph, and its
       Solid rules on every file that imports ``solid-js``, and its
       await-in-loop rule on every non-test JS/TS file, and its duplicate-type
@@ -50,7 +50,7 @@ def plan_tools(root: Path, *, portable: bool = False, stop: Optional[Path] = Non
         *project_ts,
         *ruff.plan(root, stop),
         *astgrep.plan(root, stop),
-        builtin_ts.BuiltinTsTool(root, skip_dirs=typescript.project_dirs(project_ts)),
+        builtin_ts.BuiltinTsTool(root),
         reachability.ReachabilityTool(root),
         solid.SolidTool(root),
         async_loops.AwaitInLoopTool(root),
@@ -174,7 +174,10 @@ def tools_signature(root: Path) -> str:
 
 def cache_key(root: Path, fingerprint: str, tools: Sequence[Tool], portable: bool) -> str:
     signatures = "\n".join(sorted(t.signature() for t in tools))
-    raw = f"format={FINDINGS_FORMAT};{root.resolve()};{fingerprint};{portable};{signatures}"
+    # The srcly version is in the key: a release that changes a rule never serves the old answer.
+    from app.services.cache import _srcly_version
+
+    raw = f"format={FINDINGS_FORMAT};{_srcly_version()};{root.resolve()};{fingerprint};{portable};{signatures}"
     return hashlib.sha256(raw.encode()).hexdigest()[:32]
 
 

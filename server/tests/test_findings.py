@@ -231,15 +231,39 @@ def test_project_tsc_and_eslint_run_and_srcly_rules_cover_the_rest(tools_repo: P
     # tsc: 1 error; eslint: 1 warning + 1 error.
     assert (main["finding_count"], main["error_count"]) == (3, 2)
     assert _file(tree, "clean.ts")["metrics"]["finding_count"] == 0
-    # Inside the tsc project but in no tsconfig: N/A, not a clean zero.
-    loose = _file(tree, "loose.ts")["metrics"]
-    assert loose["finding_count"] is None
-    assert loose["na_reasons"]["finding_count"] == "Not part of any checked tsconfig project"
-    # Outside every project: srcly's TS rules check it.
-    gen = _file(tree, "gen.ts")["metrics"]
-    assert gen["finding_count"] == 1
+    # A project tsc or eslint never switches srcly's TS rules off: tsc reports no `any`,
+    # and this eslint's config has no rule for it. Inside the project and outside it.
+    assert _file(tree, "loose.ts")["metrics"]["finding_count"] == 1
+    assert _file(tree, "gen.ts")["metrics"]["finding_count"] == 1
     srcly_ts = next(t for t in result.tools if t.id == "srcly-ts")
-    assert srcly_ts.files == [str(tools_repo / "tools" / "gen.ts")]
+    assert len(srcly_ts.files) == 4
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="shell-script stand-ins for node tools")
+def test_srcly_ts_findings_stay_beside_eslint(tools_repo: Path) -> None:
+    """A project eslint never hides a srcly TS finding: both report, each under its own rule name."""
+    _write(tools_repo / "web" / "src" / "main.ts", "const x: any = 1;\nconst y: any = 2;\nexport const n = x!.b!.c + y;\n")
+    _executable(
+        tools_repo / "web" / "node_modules" / ".bin" / "eslint",
+        """#!/bin/sh
+cat <<JSON
+[{"filePath": "$PWD/src/main.ts", "messages": [
+  {"ruleId": "@typescript-eslint/no-explicit-any", "severity": 1, "message": "Unexpected any.", "line": 1, "column": 10}
+ ]}]
+JSON
+exit 1
+""",
+    )
+    tools = [t for t in plan_tools(tools_repo) if t.tool in ("eslint", "srcly-ts")]
+    found = sorted((Path(f.path).name, f.line, f.rule, f.tool.split(":")[0]) for f in run_tools(tools_repo, tools).findings)
+    assert found == [
+        ("gen.ts", 1, "explicit-any", "srcly-ts"),
+        ("loose.ts", 1, "explicit-any", "srcly-ts"),
+        ("main.ts", 1, "@typescript-eslint/no-explicit-any", "eslint"),
+        ("main.ts", 1, "explicit-any", "srcly-ts"),
+        ("main.ts", 2, "explicit-any", "srcly-ts"),
+        ("main.ts", 3, "non-null-chain", "srcly-ts"),
+    ]
 
 
 def test_portable_mode_skips_project_tools(tools_repo: Path) -> None:
