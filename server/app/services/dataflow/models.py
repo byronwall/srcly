@@ -479,6 +479,14 @@ class PropertyPlace(BaseModel):
     endLine: int
 
 
+class PropertyCaller(BaseModel):
+    name: str
+    file: str
+    line: int
+    depth: int
+    via: str | None = None
+
+
 class PropertyTarget(PropertyPlace):
     shape: PropertyShape
     partner: PropertyPlace | None
@@ -487,6 +495,7 @@ class PropertyTarget(PropertyPlace):
     evidence: str
     nullable: bool
     returns: str
+    callers: list[PropertyCaller]
 
 
 class PropertyExclusion(PropertyPlace):

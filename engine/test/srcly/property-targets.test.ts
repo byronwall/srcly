@@ -77,4 +77,17 @@ describe("propertyTargets on the annotated fixture", () => {
     expect(title.endLine).toBeGreaterThan(title.line);
     expect(result.files).toContain("scripts/cli.ts");
   });
+
+  it("pairs an inverse by its types, and lists the code that uses each target", () => {
+    expect(result.targets.find((t) => t.name === "parseNotes")).toMatchObject({ shape: "round-trip", partner: { name: "render" }, call: "render(p)" });
+    expect(result.targets.find((t) => t.name === "collapseBlankLines")!.callers).toEqual([{ name: "renderNote", file: "app/use.ts", line: 7, depth: 1 }]);
+    // Both halves count: `editTitle` calls each half of the title pair.
+    expect(result.targets.find((t) => t.name === "parseTitle")!.callers.map((c) => c.name)).toEqual(["editTitle"]);
+    expect(result.targets.find((t) => t.name === "parseUnused")!.callers).toEqual([]);
+    // A depth-2 caller names the depth-1 caller it goes through.
+    expect(result.targets.find((t) => t.name === "parseDuration")!.callers).toEqual([
+      { name: "minutes", file: "app/use.ts", line: 17, depth: 1 },
+      { name: "seconds", file: "app/use.ts", line: 19, depth: 2, via: "app/use.ts:17" },
+    ]);
+  });
 });

@@ -22,7 +22,7 @@ function byName(a: string, b: string): number {
   return left < right ? -1 : left > right ? 1 : 0;
 }
 
-// @property comparator @no-finding points
+// @no-property: a comparator whose body is one expression is a key chain.
 function compareRows(a: Row, b: Row): number {
   return byName(a.name, b.name);
 }
@@ -39,6 +39,14 @@ export function compareSize(a: Row, b: Row): number {
 }
 
 export const bySize = (rows: Row[]) => rows.toSorted(compareSize);
+
+// @property comparator @no-finding sorted
+function byLength(a: Row, b: Row): number {
+  if (a.name.length === b.name.length) return 0;
+  if (!a.name) return 1;
+  return a.name.length < b.name.length ? -1 : 1;
+}
+export const byNameLength = (rows: Row[]) => rows.toSorted(byLength);
 
 // @no-property: two parameters of one type, but it returns a label, not an order.
 export function compareLabel(a: number, b: number): string {

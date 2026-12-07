@@ -19,6 +19,17 @@ export const propertyPlaceSchema = z.strictObject({
   endLine: z.number().int().positive(),
 });
 
+/** Top-level code that uses a target: `depth` 1 names it, 2 uses a depth-1 caller. */
+export const propertyCallerSchema = z.strictObject({
+  /** The top-level declaration that holds the use, or `(module code)` for a top-level statement with no name. */
+  name: z.string(),
+  file: z.string(),
+  line: z.number().int().positive(),
+  depth: z.number().int().min(1).max(2),
+  /** At depth 2, the depth-1 caller this one uses, as `file:line`. */
+  via: z.string().optional(),
+});
+
 export const propertyTargetSchema = z.strictObject({
   shape: propertyShapeSchema,
   ...propertyPlaceSchema.shape,
@@ -34,6 +45,8 @@ export const propertyTargetSchema = z.strictObject({
   nullable: z.boolean(),
   /** The return type as the checker prints it, clipped. */
   returns: z.string(),
+  /** Code in the Program that uses it (or its partner), at most 2 hops away; empty when nothing does. */
+  callers: z.array(propertyCallerSchema),
 });
 
 /** A function with a shape that is not a target because it is not pure. */
@@ -63,6 +76,7 @@ export const propertyTargetsResultSchema = z.strictObject({
 
 export type PropertyShape = z.infer<typeof propertyShapeSchema>;
 export type PropertyPlace = z.infer<typeof propertyPlaceSchema>;
+export type PropertyCaller = z.infer<typeof propertyCallerSchema>;
 export type PropertyTarget = z.infer<typeof propertyTargetSchema>;
 export type PropertyExclusion = z.infer<typeof propertyExclusionSchema>;
 export type PropertyTargetsResult = z.infer<typeof propertyTargetsResultSchema>;

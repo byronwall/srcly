@@ -27,3 +27,16 @@ export function cleanRows(rows: string[]): string {
 export function compactId(scope: string, name: string): string {
   return scope && name ? `${scope}:${name}` : scope || name || "?";
 }
+
+// No test names it, but test/use.test.ts names `renderNote`, which calls it: the finding says so.
+// @property idempotent @finding
+export function collapseBlankLines(text: string): string {
+  const out: string[] = [];
+  for (const line of text.split("\n")) {
+    const blank = line.trim() === "";
+    if (blank && out.length && out[out.length - 1] === "") continue;
+    if (blank && !out.length) continue;
+    out.push(blank ? "" : line);
+  }
+  return out.join("\n");
+}

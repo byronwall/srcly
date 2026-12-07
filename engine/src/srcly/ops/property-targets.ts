@@ -2,7 +2,7 @@ import path from "node:path";
 import type * as TypeScript from "typescript";
 import type { AnalysisCancellationToken } from "../../analysis/cancellation";
 import { analyzeFunctionEffects, describeCallable } from "../../analysis/effects/function-effects";
-import { propertyTargetsResultSchema, type PropertyExclusion, type PropertyPlace, type PropertyShape, type PropertyTarget, type PropertyTargetsResult } from "../contracts/property-targets";
+import { propertyTargetsResultSchema, type PropertyExclusion, type PropertyPlace, type PropertyCaller, type PropertyShape, type PropertyTarget, type PropertyTargetsResult } from "../contracts/property-targets";
 import { checkGeneration, requireTypescript, type EngineSession } from "../session";
 
 /**
@@ -14,6 +14,8 @@ import { checkGeneration, requireTypescript, type EngineSession } from "../sessi
  *   spread over the encoder's parameters by name (`formatTitle(description, tags)`).
  * - comparator: two parameters of one type, a `number` return, and passed to a
  *   `.sort` or a compare call somewhere (directly, or called by a comparator that is).
+ *   A comparator whose body is one expression (`a.x - b.x || a.y - b.y`) is a key
+ *   chain whose laws hold by construction: it is no target.
  * - idempotent: a cleanup verb (`normalize`, `dedupe`, `clamp`, ...) whose first
  *   parameter's type is its return type.
  * - parser: a `string` first parameter that it splits or matches, and a return
@@ -44,6 +46,8 @@ export function propertyTargetsOp(session: EngineSession, params: Record<string,
       bySymbol.set(fn.symbol, fn);
     }
   }
+
+  const uses = useIndex(ts, checker, sources, rel);
 
   const resolve = (node: TypeScript.Node): Fn | undefined => {
     let symbol = safeSymbol(checker, node);
@@ -88,6 +92,7 @@ export function propertyTargetsOp(session: EngineSession, params: Record<string,
     cancellation?.throwIfCancelled();
     const visit = (node: TypeScript.Node): void => {
       if (ts.isIdentifier(node) && moduleConsts.has(node.text) && handsOn(ts, checker, program, node)) markWritten(node);
+      if (ts.isIdentifier(node)) uses.record(node);
       if (ts.isBinaryExpression(node) && node.operatorToken.kind >= ts.SyntaxKind.FirstAssignment && node.operatorToken.kind <= ts.SyntaxKind.LastAssignment && !ts.isIdentifier(node.left)) markWritten(node.left);
       if ((ts.isPrefixUnaryExpression(node) || ts.isPostfixUnaryExpression(node)) && (node.operator === ts.SyntaxKind.PlusPlusToken || node.operator === ts.SyntaxKind.MinusMinusToken) && !ts.isIdentifier(node.operand)) markWritten(node.operand);
       if (ts.isDeleteExpression(node)) markWritten(node.expression);
@@ -121,7 +126,6 @@ export function propertyTargetsOp(session: EngineSession, params: Record<string,
   }
 
   // Shapes, a round-trip pair first.
-  type Candidate = { shape: PropertyShape; fn: Fn; partner: Fn | null; evidence: string; call: string | null };
   const candidates: Candidate[] = [];
   const paired = new Set<Fn>();
   const byFile = new Map<string, Fn[]>();
@@ -141,11 +145,12 @@ export function propertyTargetsOp(session: EngineSession, params: Record<string,
       }
     }
   }
+  candidates.push(...typePairs(ts, checker, byFile, paired));
   for (const fn of fns) {
     if (paired.has(fn)) continue;
     const comparator = used.get(fn);
     if (comparator) {
-      candidates.push({ shape: "comparator", fn, partner: null, evidence: comparator, call: null });
+      if (!oneExpression(ts, fn.node)) candidates.push({ shape: "comparator", fn, partner: null, evidence: comparator, call: null });
       continue;
     }
     if (CLEANUP_VERBS.has(verbNoun(fn.name)[0]) && fn.required === 1 && fn.params.length >= 1 && same(ts, checker, fn.params[0].type, fn.returns)) {
@@ -190,6 +195,7 @@ export function propertyTargetsOp(session: EngineSession, params: Record<string,
       evidence,
       nullable: shape === "comparator" && !!first && nullish(ts, first),
       returns: clip(typeText(checker, fn.returns), 80),
+      callers: uses.callers(partner ? [fn, partner] : [fn]),
     });
   }
   const order = (a: PropertyPlace, b: PropertyPlace) => (a.file < b.file ? -1 : a.file > b.file ? 1 : a.line - b.line);
@@ -209,6 +215,86 @@ export function propertyTargetsOp(session: EngineSession, params: Record<string,
     files,
     counts: { files: files.length, functions: fns.length, targets: targets.length, excluded: excluded.length },
   });
+}
+
+type Candidate = { shape: PropertyShape; fn: Fn; partner: Fn | null; evidence: string; call: string | null };
+type Top = { name: string; file: string; line: number };
+
+/**
+ * Every top-level declaration and the top-level code that uses it, so a test
+ * that names a caller can be found. `record` takes every identifier of the pass.
+ */
+function useIndex(ts: typeof TypeScript, checker: TypeScript.TypeChecker, sources: TypeScript.SourceFile[], rel: (file: string) => string) {
+  const topOf = new Map<TypeScript.Node, Top>();
+  const topBySymbol = new Map<TypeScript.Symbol, Top>();
+  const names = new Set<string>();
+  for (const source of sources) {
+    for (const statement of source.statements) {
+      const ids: TypeScript.Identifier[] = [];
+      if ((ts.isFunctionDeclaration(statement) || ts.isClassDeclaration(statement) || ts.isEnumDeclaration(statement)) && statement.name) ids.push(statement.name);
+      if (ts.isVariableStatement(statement)) for (const d of statement.declarationList.declarations) if (ts.isIdentifier(d.name)) ids.push(d.name);
+      const line = source.getLineAndCharacterOfPosition(statement.getStart(source)).line + 1;
+      const file = rel(source.fileName);
+      topOf.set(statement, { name: ids.map((n) => n.text).join(", ") || "(module code)", file, line });
+      for (const id of ids) {
+        const symbol = safeSymbol(checker, id);
+        if (symbol) topBySymbol.set(symbol, { name: id.text, file, line });
+        names.add(id.text);
+      }
+    }
+  }
+  const usedBy = new Map<string, Map<string, Top>>();
+  const key = (t: Top) => `${t.file}:${t.line}`;
+  const record = (id: TypeScript.Identifier) => {
+    if (!names.has(id.text)) return;
+    const parent = id.parent;
+    // Declarations, imports and re-exports name it without using it.
+    if ((ts.isFunctionDeclaration(parent) || ts.isClassDeclaration(parent) || ts.isVariableDeclaration(parent) || ts.isEnumDeclaration(parent)) && parent.name === id) return;
+    if (ts.isImportSpecifier(parent) || ts.isImportClause(parent) || ts.isExportSpecifier(parent) || ts.isExportAssignment(parent) || ts.isNamespaceImport(parent)) return;
+    const symbol = aliased(ts, checker, id);
+    const target = symbol && topBySymbol.get(symbol);
+    if (!target) return;
+    let statement: TypeScript.Node = id;
+    while (statement.parent && !ts.isSourceFile(statement.parent)) statement = statement.parent;
+    const holder = topOf.get(statement);
+    if (!holder || key(holder) === key(target)) return;
+    (usedBy.get(key(target)) ?? usedBy.set(key(target), new Map()).get(key(target))!).set(key(holder), holder);
+  };
+  /** The code that uses any of `parts`, then the code that uses that (depth 2), at most 40. */
+  const callers = (parts: Fn[]): PropertyCaller[] => {
+    const own = new Set(parts.map((part) => topBySymbol.get(part.symbol)).filter((t): t is Top => !!t).map(key));
+    const found = new Map<string, { top: Top; depth: 1 | 2; via?: string }>();
+    for (const k of own) for (const [hk, top] of usedBy.get(k) ?? []) if (!own.has(hk)) found.set(hk, { top, depth: 1 });
+    for (const [k, { depth }] of [...found]) {
+      if (depth !== 1) continue;
+      for (const [hk, top] of usedBy.get(k) ?? []) if (!own.has(hk) && !found.has(hk)) found.set(hk, { top, depth: 2, via: k });
+    }
+    return [...found.values()]
+      .map(({ top, depth, via }) => ({ name: clip(top.name, 80), file: top.file, line: top.line, depth, ...(via ? { via } : {}) }))
+      .sort((a, b) => a.depth - b.depth || (a.file < b.file ? -1 : a.file > b.file ? 1 : a.line - b.line))
+      .slice(0, 40);
+  };
+  return { record, callers };
+}
+
+/** Inverses with other names: in one file, text to a structured value and back (`parseNotes` and `format`). */
+function typePairs(ts: typeof TypeScript, checker: TypeScript.TypeChecker, byFile: Map<string, Fn[]>, paired: Set<Fn>): Candidate[] {
+  const out: Candidate[] = [];
+  for (const group of byFile.values()) {
+    for (const decoder of group) {
+      const input = decoder.params[0]?.type;
+      if (paired.has(decoder) || !input || !(input.flags & ts.TypeFlags.String) || !structured(ts, checker, decoder.returns)) continue;
+      for (const encoder of group) {
+        if (encoder === decoder || paired.has(encoder) || !(encoder.returns.flags & ts.TypeFlags.String)) continue;
+        const inverse = inverseTypes(ts, checker, decoder, encoder);
+        if (!inverse) continue;
+        paired.add(decoder).add(encoder);
+        out.push({ shape: "round-trip", fn: decoder, partner: encoder, evidence: inverse.evidence, call: `${encoder.name}(${inverse.args.join(", ")})` });
+        break;
+      }
+    }
+  }
+  return out;
 }
 
 type Param = { name: string; type: TypeScript.Type };
@@ -287,6 +373,14 @@ function sortLike(ts: typeof TypeScript, call: TypeScript.CallExpression): boole
   return name === "sort" || name === "toSorted" || /compar|sort/i.test(name);
 }
 
+/** A body that is one expression: an arrow's expression, or a block with only a `return`. */
+function oneExpression(ts: typeof TypeScript, node: TypeScript.Node): boolean {
+  const body = (node as TypeScript.FunctionLikeDeclarationBase).body;
+  if (!body) return false;
+  if (!ts.isBlock(body)) return true;
+  return body.statements.length === 1 && ts.isReturnStatement(body.statements[0]!);
+}
+
 function comparatorTypes(ts: typeof TypeScript, checker: TypeScript.TypeChecker, fn: Fn): boolean {
   return fn.params.length === 2 && same(ts, checker, fn.params[0].type, fn.params[1].type) && numberLike(ts, fn.returns);
 }
@@ -321,6 +415,11 @@ function parserEvidence(ts: typeof TypeScript, checker: TypeScript.TypeChecker, 
   if (ret.flags & wide || (ret.isUnion() && ret.types.every((t) => t.flags & (wide | ts.TypeFlags.BooleanLike)))) return null;
   // Markup is a view of the string, not a parse of it.
   if (/\bJSX\b|\bElement\b/.test(typeText(checker, ret))) return null;
+  // One of a closed set of values (`"p1" | "p2"`, an enum) is a classification, not a decoded value.
+  if (closed(ts, ret)) return null;
+  const body = (fn.node as TypeScript.FunctionLikeDeclarationBase).body;
+  // A body that catches every throw makes "never throws" true by construction.
+  if (body && ts.isBlock(body) && body.statements.some((statement) => ts.isTryStatement(statement) && statement.catchClause && !containsThrow(ts, statement.catchClause.block))) return null;
   const parameter = fn.node.parameters[0];
   if (!parameter || !ts.isIdentifier(parameter.name)) return null;
   const symbol = safeSymbol(checker, parameter.name);
@@ -368,6 +467,27 @@ function same(ts: typeof TypeScript, checker: TypeScript.TypeChecker, a: TypeScr
   const loose = ts.TypeFlags.Any | ts.TypeFlags.Unknown | ts.TypeFlags.Void | ts.TypeFlags.Undefined | ts.TypeFlags.Never;
   if (a.flags & loose || b.flags & loose) return false;
   return checker.isTypeAssignableTo(a, b) && checker.isTypeAssignableTo(b, a);
+}
+
+/** A union of literals (`"p1" | "p2"`, an enum, `1 | 2`), with or without null. */
+function closed(ts: typeof TypeScript, type: TypeScript.Type): boolean {
+  const value = ts.TypeFlags.EnumLike | ts.TypeFlags.StringLiteral | ts.TypeFlags.NumberLiteral | ts.TypeFlags.BooleanLiteral;
+  const empty = ts.TypeFlags.Null | ts.TypeFlags.Undefined;
+  const members = type.isUnion() ? type.types : [type];
+  return members.some((t) => t.flags & value) && members.every((t) => t.flags & (value | empty));
+}
+
+/** An object or array value (not a primitive), with or without null. */
+function structured(ts: typeof TypeScript, checker: TypeScript.TypeChecker, type: TypeScript.Type): boolean {
+  const value = checker.getNonNullableType(type);
+  const members = value.isUnion() ? value.types : [value];
+  return members.every((t) => !!(t.flags & ts.TypeFlags.Object) || !!(t.flags & ts.TypeFlags.Intersection));
+}
+
+function containsThrow(ts: typeof TypeScript, node: TypeScript.Node): boolean {
+  if (ts.isThrowStatement(node)) return true;
+  if (ts.isFunctionLike(node)) return false;
+  return ts.forEachChild(node, (child) => containsThrow(ts, child) || undefined) ?? false;
 }
 
 function numberLike(ts: typeof TypeScript, type: TypeScript.Type): boolean {

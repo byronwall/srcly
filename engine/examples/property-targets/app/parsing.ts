@@ -22,7 +22,8 @@ export function parseDuration(text: string): number | null {
   return total > 0 ? total : null;
 }
 
-// @property parser @finding
+// A closed set of results is a classification, not a decoded value.
+// @no-property
 export const parsePriority = (markdown: string): "p1" | "p2" | "p3" => {
   const found = PRIORITY.exec(markdown)?.[1];
   if (found === "p1" || found === "p3") return found;
@@ -93,4 +94,26 @@ export function parseLimited(text: string): number | null {
   const n = Number(parts[0]);
   if (Number.isNaN(n)) return null;
   return n > LIMITS.max ? null : n;
+}
+
+// Nothing in the program calls it.
+// @property parser @no-finding unused
+export function parseUnused(text: string): { key: string; value: number } | null {
+  const parts = text.split("=");
+  if (parts.length !== 2) return null;
+  const value = Number(parts[1]);
+  if (Number.isNaN(value)) return null;
+  return parts[0] ? { key: parts[0], value } : null;
+}
+
+// A body that catches every throw: "never throws" holds by construction.
+// @no-property
+export function parseSettings(text: string): { width: number; height: number } | null {
+  try {
+    const [width, height] = text.split("x").map(Number);
+    if (!width || !height) return null;
+    return width > 0 && height > 0 ? { width, height } : null;
+  } catch {
+    return null;
+  }
 }

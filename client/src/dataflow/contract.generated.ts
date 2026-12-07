@@ -871,6 +871,13 @@ export type PropertyTargetsResult = {
     evidence: string;
     nullable: boolean;
     returns: string;
+    callers: {
+      name: string;
+      file: string;
+      line: number;
+      depth: number;
+      via?: string;
+    }[];
   }[];
   excluded: {
     shape: "round-trip" | "comparator" | "idempotent" | "parser";
