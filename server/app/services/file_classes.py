@@ -27,7 +27,8 @@ _TEST_DIRS = {"test", "tests", "__tests__", "e2e", "spec", "specs"}
 _DOC_SUFFIXES = {".md", ".mdx", ".mdc", ".markdown", ".rst", ".txt", ".adoc"}
 # Stylesheets have no functions to start at, and their size is not a refactor signal for code.
 _STYLE_SUFFIXES = {".css", ".scss", ".sass", ".less", ".styl"}
-_DATA_SUFFIXES = {".csv", ".tsv", ".jsonl", ".ndjson", ".parquet", ".sql"}
+# A schema file (.sql, .prisma) is one list of declarations: its size is not a refactor signal.
+_DATA_SUFFIXES = {".csv", ".tsv", ".jsonl", ".ndjson", ".parquet", ".sql", ".prisma"}
 _CONFIG_SUFFIXES = {".json", ".jsonc", ".yml", ".yaml", ".toml", ".ini", ".cfg", ".lock", ".env"}
 # Legal text and diagram sources: read by people, not run.
 _DOC_NAMES = re.compile(r"(LICEN[CS]E|COPYING|NOTICE)([-_.][\w.-]*)?")

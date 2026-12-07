@@ -21,6 +21,7 @@ from app.services.file_classes import classify
         ("public/lib.min.js", "vendored"),
         (".github/workflows/ci.yml", "config"),
         ("docs/research/cases.tsv", "data"),
+        ("app/prisma/schema.prisma", "data"),
         ("LICENSE", "docs"),
         ("packages/ui/COPYING", "docs"),
         ("LICENSE-MIT", "docs"),
