@@ -31,14 +31,21 @@ HERE = Path(__file__).resolve().parent
 FAIL_LINE = re.compile(r"^\s*(?:not ok\b.*|FAIL(?:ED)?\b.*|✖.*|×.*)$", re.M)
 
 
+# The copy's node_modules and .venv are links to the checkout's, so an install in the copy writes the
+# checkout. UV_NO_SYNC: `uv run` must not sync the project into the linked .venv. pnpm 11 checks the
+# deps before `pnpm exec` and `pnpm <bin>` and installs when they look out of date; under CI=1 they always
+# do (CI changes enableGlobalVirtualStore), and the install re-points every link into the copy (#692).
+# npm exec, npx and node install nothing into node_modules.
+NO_INSTALL = {"UV_NO_SYNC": "1", "pnpm_config_verify_deps_before_run": "false"}
+
+
 def _env(cwd: Path) -> dict[str, str]:
-    # CI: no watch mode. UV_NO_SYNC: `uv run` in the copy must not re-install the project into the
-    # checkout's linked .venv. No bytecode: a cached .pyc could stand in for a same-size mutant.
+    # CI: no watch mode. No bytecode: a cached .pyc could stand in for a same-size mutant.
     # PYTHONPATH: the copy's folder (and its src/) before an editable install that points at the checkout.
     paths = [str(p) for p in (cwd, cwd / "src") if p.is_dir()]
     if os.environ.get("PYTHONPATH"):
         paths.append(os.environ["PYTHONPATH"])
-    return {**os.environ, "CI": "1", "UV_NO_SYNC": "1", "PYTHONDONTWRITEBYTECODE": "1", "PYTHONPATH": os.pathsep.join(paths)}
+    return {**os.environ, "CI": "1", "PYTHONDONTWRITEBYTECODE": "1", "PYTHONPATH": os.pathsep.join(paths), **NO_INSTALL}
 
 
 def _kill(p: subprocess.Popen | None) -> None:
