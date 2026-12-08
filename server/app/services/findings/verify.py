@@ -25,6 +25,7 @@ import re
 import shutil
 import signal
 import subprocess
+import sys
 import tempfile
 import time
 from collections import Counter
@@ -301,11 +302,19 @@ class _Search:
     def __init__(self, copy: _Copy, scripts: list[Script], baseline: dict[str, Run], timeout: dict[str, float]) -> None:
         self.copy, self.scripts, self.baseline, self.timeout = copy, scripts, baseline, timeout
         self.rounds = 0
+        self.seen: dict[frozenset[int], Optional[str]] = {}
 
     def check(self, fixes: list[Finding]) -> Optional[str]:
         """None when ``fixes`` add no error; else the first script's new errors."""
+        key = frozenset(id(f) for f in fixes)
+        if key not in self.seen:
+            self.seen[key] = self._check(fixes)
+        return self.seen[key]
+
+    def _check(self, fixes: list[Finding]) -> Optional[str]:
         self.copy.apply(fixes)
         self.rounds += 1
+        print(f"srcly fix --verify: round {self.rounds}, {len(fixes)} fixes", file=sys.stderr, flush=True)
         for s in self.scripts:
             base = self.baseline[s.label]
             got = run_script(s, self.copy.copy, self.timeout[s.label])
