@@ -27,6 +27,7 @@ CONTRACTS = Path(models.__file__).with_name("contracts")
         ("stateSignals", models.StateSignalsResult),
         ("fileSignals", models.FileSignalsResult),
         ("flowSignature", models.FlowSignatureResult),
+        ("propertyTargets", models.PropertyTargetsResult),
     ],
 )
 def test_model_fields_match_the_schema(op, model):

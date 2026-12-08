@@ -4,6 +4,7 @@ import { fileExportsResultSchema } from "./file-exports";
 import { fileSignalsResultSchema } from "./file-signals";
 import { flowSignatureResultSchema } from "./flow-signature";
 import { functionEffectsResultSchema } from "./function-effects";
+import { propertyTargetsResultSchema } from "./property-targets";
 import { helloResultSchema } from "./hello";
 import { routeGraphResultSchema } from "./route-graph";
 import { routePathResultSchema } from "./route-path";
@@ -33,4 +34,5 @@ export const CONTRACTS: { op: string; typeName: string; schema: z.ZodType }[] = 
   { op: "flowSignature", typeName: "FlowSignatureResult", schema: flowSignatureResultSchema },
   { op: "symbolRefs", typeName: "SymbolRefsResult", schema: symbolRefsResultSchema },
   { op: "stateSignals", typeName: "StateSignalsResult", schema: stateSignalsResultSchema },
+  { op: "propertyTargets", typeName: "PropertyTargetsResult", schema: propertyTargetsResultSchema },
 ];

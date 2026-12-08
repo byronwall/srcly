@@ -844,3 +844,55 @@ export type StateSignalsResult = {
     statuses: number;
   };
 };
+
+/** Result of the `propertyTargets` op. */
+export type PropertyTargetsResult = {
+  outcome: "ok" | "assumed" | "partial" | "not-analyzed" | "unsupported" | "stale" | "cancelled" | "budget";
+  generation: number;
+  programHash: string;
+  tsconfig: string;
+  typescript: string;
+  nullProof: boolean;
+  reason: string | null;
+  targets: {
+    shape: "round-trip" | "comparator" | "idempotent" | "parser";
+    name: string;
+    file: string;
+    line: number;
+    endLine: number;
+    partner: {
+      name: string;
+      file: string;
+      line: number;
+      endLine: number;
+    } | null;
+    call: string | null;
+    signature: string;
+    evidence: string;
+    nullable: boolean;
+    returns: string;
+    callers: {
+      name: string;
+      file: string;
+      line: number;
+      depth: number;
+      via?: string;
+    }[];
+  }[];
+  excluded: {
+    shape: "round-trip" | "comparator" | "idempotent" | "parser";
+    name: string;
+    file: string;
+    line: number;
+    endLine: number;
+    why: "effect" | "frontier";
+    detail: string;
+  }[];
+  files: string[];
+  counts: {
+    files: number;
+    functions: number;
+    targets: number;
+    excluded: number;
+  };
+};
