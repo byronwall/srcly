@@ -177,7 +177,8 @@ def verified_plan(root: Path, fix_plan: FixPlan, rules: Optional[set[str]]):
             now = Path(path).read_bytes()
         except OSError:
             now = None
-        if now is None or now != outcome.original.get(path) or now != fix_plan.original.get(path):
+        # The plan's, the verified, the final plan's and the live bytes must all agree.
+        if now is None or not now == outcome.original.get(path) == fix_plan.original.get(path) == kept.original.get(path):
             raise SystemExit(f"srcly fix: {path} changed while srcly verified the fixes; srcly wrote nothing. Run it again.")
     return outcome, kept
 
