@@ -1,3 +1,5 @@
+import json
+import os
 import subprocess
 from pathlib import Path
 
@@ -94,6 +96,8 @@ def test_fix_names_the_findings_it_cannot_fix(tmp_path: Path) -> None:
     (root / "sources.json").write_text('{"legacy": "src/legacy.ts"}\n', encoding="utf-8")
     (root / "src/legacy.ts").write_text("export {};\n", encoding="utf-8")
     (root / "src/old.ts").write_text("export {};\n", encoding="utf-8")
+    skip = "Skipped 1 fixes that are not high confidence (srcly fix acts only on high):\n"
+    assert skip in fixes.run(root, {"unreachable-file"}, verify=True)
     out = fixes.run(root, {"unreachable-file"}, apply=True)
     assert not (root / "src/old.ts").exists()
     assert (root / "src/legacy.ts").exists()
@@ -101,3 +105,100 @@ def test_fix_names_the_findings_it_cannot_fix(tmp_path: Path) -> None:
         "Skipped 1 fixes that are not high confidence (srcly fix acts only on high):\n"
         "  unreachable-file: 1 low, such as src/legacy.ts:1: named by sources.json: it may be run or loaded by name"
     ) in out
+
+@pytest.mark.skipif(not TSC.exists(), reason="needs client/node_modules (pnpm install in client/)")
+def test_verify_drops_the_fix_that_breaks_the_check(tmp_path: Path) -> None:
+    """Un-exporting the function half of `tag` breaks the merge with its namespace (TS2395); --verify drops it."""
+    root = tmp_path.resolve()
+    files = {
+        ".gitignore": "out/\n",
+        "package.json": json.dumps({
+            "name": "lib",
+            "types": "./out/index.d.ts",
+            "scripts": {"check-types": f"{TSC} -p . --noEmit"},
+        }),
+        "tsconfig.json": '{"compilerOptions": {"strict": true, "rootDir": "src"}, "include": ["src"]}',
+        "src/index.ts": 'export { s } from "./b";\n',
+        "src/a.ts": (
+            "export function helper(): number { return 2; }\n"
+            "export function tag(): number { return 1; }\n"
+            "export namespace tag { export const x = 1; }\n"
+            "export function make(): number { return helper() + tag() + tag.x; }\n"
+        ),
+        "src/b.ts": 'import { make } from "./a";\nexport const s = make();\n',
+    }
+    for rel, text in files.items():
+        (root / rel).parent.mkdir(parents=True, exist_ok=True)
+        (root / rel).write_text(text, encoding="utf-8")
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+    subprocess.run(["git", "init", "-q"], cwd=root, check=True, env=env)
+    status = subprocess.run(["git", "status", "--porcelain"], cwd=root, capture_output=True, text=True, env=env).stdout
+
+    dry = fixes.run(root, verify=True)
+    assert "Verified 1 of 2 fixes with . check-types" in dry
+    assert "src/a.ts:2 export-used-in-file-only `tag`: . check-types: src/a.ts: error TS2395" in dry
+    assert "Would apply 1 fixes in 1 files." in dry
+    assert (root / "src/a.ts").read_text() == files["src/a.ts"]
+    assert subprocess.run(["git", "status", "--porcelain"], cwd=root, capture_output=True, text=True, env=env).stdout == status
+    assert not (root / "out").exists()
+
+    fixes.run(root, apply=True, verify=True)
+    a = (root / "src/a.ts").read_text()
+    assert a.startswith("function helper()")
+    assert "\nexport function tag()" in a
+
+    # A check script that cannot start checks nothing: its fixes are unverified, never "verified".
+    manifest = json.loads((root / "package.json").read_text())
+    manifest["scripts"]["check-types"] = "node no-such-checker.js"
+    (root / "package.json").write_text(json.dumps(manifest))
+    broken = fixes.run(root, verify=True)
+    assert "Verified" not in broken
+    assert "Unverified 1 fixes, not applied: . check-types fails on the unchanged copy without a type error" in broken
+    assert "Would apply 0 fixes in 0 files." in broken
+
+
+@pytest.mark.skipif(not TSC.exists(), reason="needs client/node_modules (pnpm install in client/)")
+def test_verify_deletions_need_the_build_and_unchanged_files(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A deletion only the build rejects is dropped; a build that cannot run verifies none; a save during verify stops the write."""
+    root = tmp_path.resolve()
+
+    def write(build: str, check: str = f"{TSC} -p . --noEmit", main: str = "console.log(1);\n") -> None:
+        files = {
+            "package.json": json.dumps({"name": "app", "scripts": {"check-types": check, "build": build}}),
+            "tsconfig.json": '{"compilerOptions": {"strict": true}, "include": ["src"]}',
+            "index.html": '<script type="module" src="/src/main.ts"></script>\n',
+            "src/main.ts": main,
+            "src/extra.ts": "export const extra = 1;\n",
+            "src/dead.ts": "export const dead = 1;\n",
+        }
+        for rel, text in files.items():
+            (root / rel).parent.mkdir(parents=True, exist_ok=True)
+            (root / rel).write_text(text, encoding="utf-8")
+
+    # The build reads src/ex*a.ts the way a bundler reads a `?raw` import: no type check sees it.
+    write("test -f src/ex*a.ts")
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+    subprocess.run(["git", "init", "-q"], cwd=root, check=True, env=env)
+    subprocess.run(["git", "add", "-A"], cwd=root, check=True, env=env)  # untracked files are low confidence
+    rule = {"unreachable-file"}
+    out = fixes.run(root, rule, verify=True)
+    assert "Verified 1 of 2 fixes with . check-types, . build" in out
+    assert "src/extra.ts:1 unreachable-file: . build: exit 1" in out
+    assert "a/src/dead.ts" in out and "a/src/extra.ts" not in out
+
+    # A type error the repo already has stops the build before the read: the deletions are unverified and left out.
+    write(f"{TSC} -p . --noEmit && test -f src/ex*a.ts", main="export const n: number = 'x';\n")
+    out = fixes.run(root, rule, verify=True)
+    assert "Unverified 2 fixes, not applied: . build fails on the unchanged copy, so it checks nothing" in out
+    assert "Would apply 0 fixes in 0 files." in out
+
+    # A save to a deletion target during a round (after the baseline): nothing is written and the new bytes stay.
+    dead = root / "src/dead.ts"
+    monkeypatch.setenv("SAVE_TO", str(dead))
+    monkeypatch.setenv("RAN", str(root / ".git" / "ran"))
+    write("true", check=f"if [ -f \"$RAN\" ]; then echo saved >> \"$SAVE_TO\"; fi; touch \"$RAN\"; {TSC} -p . --noEmit")
+    dead.write_text("export const dead = 2;\n")  # already edited, so the save leaves git status as it was
+    with pytest.raises(SystemExit, match="changed while srcly verified the fixes; srcly wrote nothing"):
+        fixes.run(root, rule, apply=True, verify=True)
+    assert (root / "src/extra.ts").exists()
+    assert dead.read_text() == "export const dead = 2;\nsaved\n"
