@@ -224,7 +224,11 @@ def test_a_fallback_on_a_type_that_also_types_parsed_json_is_low_confidence(tmp_
         "export type Other = { label: string; id: string };\n"
         "export async function getJson<T>(url: string): Promise<T> { return (await (await fetch(url)).json().catch(() => ({}))) as T; }\n"
         "export const other = () => getJson<Other>('/o');\n"
-        "export const copy = <T,>(v: T) => JSON.parse(JSON.stringify(v)) as T;\n",
+        "export const copy = <T,>(v: T) => JSON.parse(JSON.stringify(v)) as T;\n"
+        # The helper casts the promise, not the value (X9).
+        "export type Doc = { title: string; id: string };\n"
+        "export function readJson<T>(res: Response): Promise<T> { return res.json() as Promise<T>; }\n"
+        "export const doc = (res: Response) => readJson<Doc>(res);\n",
     )
     write(
         root,
@@ -236,13 +240,16 @@ def test_a_fallback_on_a_type_that_also_types_parsed_json_is_low_confidence(tmp_
         "export const xOf = (p: Point) => p.x ?? 0;\n"
         "export const columns = (s: Store) => s.getColumnNames?.();\n"
         'import type { Other } from "./session";\n'
-        "export const labelOf = (o: Other) => o.label ?? o.id;\n",
+        "export const labelOf = (o: Other) => o.label ?? o.id;\n"
+        'import type { Doc } from "./session";\n'
+        "export const titleOf = (d: Doc) => d.title ?? d.id;\n",
     )
     tools = copied_type_casts.plan(root, root)
     _, findings = run(tools[0])
     got = {(Path(f.path).name, f.line): (f.confidence, f.why) for f in findings if f.rule == "dead-nullish-fallback"}
     assert {k: tier for k, (tier, _) in got.items()} == {
         ("history.ts", 4): "low", ("history.ts", 5): "high", ("history.ts", 6): "high", ("history.ts", 8): "low",
+        ("history.ts", 10): "low",
     }
     assert got[("history.ts", 4)][1] == (
         "`scale` is `SerializedColorScale`, which also types what JSON.parse reads at src/session.ts:4: the data may not match it"

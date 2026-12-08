@@ -258,3 +258,34 @@ def test_a_second_check_sets_each_reach_finding_tier(tmp_path: Path) -> None:
     why = {(Path(f.path).name, f.line): f.why for f in findings}
     assert why[("battery_day.ts", 1)] == "named by public/datasets/sources.json: it may be run or loaded by name"
     assert why[("drag.ts", 2)] == "its own file uses it: a test seam"
+
+
+def test_git_state_sets_the_unreachable_tier_and_the_cache_key(tmp_path: Path) -> None:
+    """Break-it X7 and X8 (TASK-0127): git cannot restore an untracked file, and staging a file that names a hit refreshes the tier."""
+    import subprocess
+
+    from app.services.findings.reachability import ReachabilityTool
+    from app.services.findings.tools import run
+
+    app = tmp_path.resolve()
+    git = ["git", "-C", str(app), "-c", "user.name=t", "-c", "user.email=t@t"]
+    _write(app / "package.json", '{"name": "app"}')
+    _write(app / "src" / "routes" / "index.ts", "export default () => 1;\n")
+    _write(app / "data" / "old.ts", "export {};\n")
+    subprocess.run(["git", "init", "-q", str(app)], check=True)
+    subprocess.run([*git, "add", "-A"], check=True)
+    subprocess.run([*git, "commit", "-qm", "init"], check=True)
+    _write(app / "data" / "draft.ts", "export {};\n")
+    # Only tracked files are read, so an untracked file that names `old.ts` changes nothing until it is staged.
+    _write(app / "jobs.json", '{"job": "data/old.ts"}\n')
+
+    def tiers() -> tuple[str, dict[str, str]]:
+        tool = ReachabilityTool(app)
+        return tool.signature(), {Path(f.path).relative_to(app).as_posix(): f.confidence for f in run(tool)[1]}
+
+    key, got = tiers()
+    assert got == {"data/old.ts": "high", "data/draft.ts": "low"}
+    subprocess.run([*git, "add", "jobs.json"], check=True)
+    staged, got = tiers()
+    assert staged != key
+    assert got == {"data/old.ts": "low", "data/draft.ts": "low"}
