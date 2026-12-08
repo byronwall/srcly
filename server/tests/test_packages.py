@@ -3,7 +3,9 @@ from pathlib import Path
 
 from app.run import main
 from app.services import packages
-from app.services.findings import typescript
+from app.services import reporting
+from app.services.findings import listing, typescript
+from app.services.findings.runner import collect, plan_tools
 from app.services.findings.tools import run
 
 
@@ -28,7 +30,8 @@ def monorepo(root: Path) -> Path:
             "./style.css": "./dist/style.css",
         },
         "bin": {"lib-cli": "./dist/cli/main.js"},
-        "scripts": {"build": "tsup", "check-types": "tsgo --noEmit", "test": "vitest run"},
+        "types": "./dist/index.d.ts",
+        "scripts": {"build": "tsup --dts", "check-types": "tsgo --noEmit", "test": "vitest run"},
         "devDependencies": {"typescript": "~5.4.5", "vitest": "^3.0.0"},
     }
     write(root, "packages/lib/package.json", json.dumps(lib))
@@ -64,6 +67,8 @@ def test_the_package_model_maps_entries_to_source_and_names_what_is_not_installe
         ("./extra", "packages/lib/src/extra.ts"),
         ("./parts/a", "packages/lib/src/parts/a.ts"),
         ("./style.css", None),
+        # The config says `dts: false`, but the build script's `--dts` writes declarations.
+        ("types", "packages/lib/src/index.ts"),
         ("bin:lib-cli", "packages/lib/src/cli.ts"),
     ]
     assert lib.entries[0].via == "tsup.config.ts + entries.json"
@@ -85,10 +90,16 @@ def test_the_package_model_maps_entries_to_source_and_names_what_is_not_installe
     skipped = next(t for t in typescript.plan(root, root) if t.label == "tsc (examples/app/tsconfig.json)")
     tool_run, _ = run(skipped)
     assert (tool_run.status, tool_run.reason) == ("na", "tsc (examples/app/tsconfig.json) not run: skipped: not installed (examples/app has no node_modules; 1 dependencies missing: react)")
+    # findings and the report read one plan, so both name the skip.
+    tools = plan_tools(root, stop=root)
+    result = collect(root, tools=tools, use_cache=False)
+    summary = listing.build(root, result, tools)
+    assert summary["partial"] and "tsc (examples/app/tsconfig.json) not run: skipped: not installed" in summary["reason"]
+    assert "tsc (examples/app/tsconfig.json) N/A (tsc (examples/app/tsconfig.json) not run: skipped" in reporting._checks_line(result.info())
 
     main(["explain", str(root), "--packages"])
     table = capsys.readouterr().out
-    assert "| packages/lib " in table and "4 of 5 mapped" in table and "5.4.5; checks with tsgo" in table
+    assert "| packages/lib " in table and "5 of 6 mapped" in table and "5.4.5; checks with tsgo" in table
     assert "no (missing 1: react)" in table
     main(["explain", str(root), "--packages", "--format", "json"])
     data = json.loads(capsys.readouterr().out)
