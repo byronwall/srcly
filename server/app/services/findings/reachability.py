@@ -34,6 +34,10 @@ Entries, with no configuration:
 - ``package.json`` ``main``/``module``/``bin``/``exports`` and the files its
   ``scripts`` run.
 
+An entry's exports are not judged. Neither are the names a production entry
+re-exports, by name or through ``export *``, at any depth: they are its
+public surface.
+
 ``srcly.toml`` at the Git root can add entry globs, relative to that file::
 
     [reachability]
@@ -114,10 +118,14 @@ class Graph:
             self._resolved[key] = self.resolver.resolve(spec, from_file)
         return self._resolved[key]
 
-    def definer(self, file: Path, name: str, seen: Optional[set] = None) -> Optional[tuple[Path, str]]:
-        """The file and local name that declare export ``name`` of ``file`` (through re-exports)."""
+    def definer(self, file: Path, name: str, seen: Optional[set] = None, depth: int = 0) -> Optional[tuple[Path, str]]:
+        """
+        The file and local name that declare export ``name`` of ``file`` (through re-exports).
+        ``seen`` stops cycles and repeat visits. The cap is on chain depth, not on the visits: a wide
+        ``export *`` barrel (45 lines in ``@pandacss/shared``) visits more than 24 files before its last name.
+        """
         seen = seen if seen is not None else set()
-        if (file, name) in seen or len(seen) > 24:
+        if (file, name) in seen or depth > 24:
             return None
         seen.add((file, name))
         info = self.infos.get(file)
@@ -130,15 +138,39 @@ class Graph:
             target = self.resolve(spec, file)
             if target is None or imported == "*":
                 return None
-            return self.definer(target, imported, seen)
+            return self.definer(target, imported, seen, depth + 1)
         if name == "default":
             return None
         for spec in info.star_reexports:
             target = self.resolve(spec, file)
-            hit = self.definer(target, name, seen) if target is not None else None
+            hit = self.definer(target, name, seen, depth + 1) if target is not None else None
             if hit is not None:
                 return hit
         return None
+
+    def export_names(self, file: Path, seen: Optional[set[Path]] = None) -> set[str]:
+        """Every name ``file`` exports: its own, its named re-exports, and what its ``export *`` passes on."""
+        seen = seen if seen is not None else set()
+        info = self.infos.get(file)
+        if file in seen or info is None:
+            return set()
+        seen.add(file)
+        names = set(info.local_exports) | set(info.reexports)
+        for spec in info.star_reexports:
+            target = self.resolve(spec, file)
+            if target is not None:
+                names |= self.export_names(target, seen) - {"default"}
+        return names
+
+    def exposed(self, entries: Iterable[Path]) -> set[tuple[Path, str]]:
+        """The declarations (file, local name) that an entry exports, directly or through re-exports."""
+        out: set[tuple[Path, str]] = set()
+        for e in entries:
+            for name in self.export_names(e):
+                hit = self.definer(e, name)
+                if hit is not None:
+                    out.add(hit)
+        return out
 
     def _star_targets(self, file: Path, seen: set[Path]) -> None:
         """``file`` and every file its re-exports reach: a whole-module import uses all of them."""
@@ -543,6 +575,9 @@ def analyze(root: Path, files: Optional[list[Path]] = None, tool_id: str = "srcl
     from_prod = graph.reach(prod)
     from_any = from_prod | graph.reach(tests)
     entries = prod | tests
+    # A production entry's exports are its public surface, so are the names it re-exports (named or through
+    # `export *`). A test re-exports for tests only: that hides no test-only export.
+    exposed = graph.exposed(prod)
     findings: list[Finding] = []
 
     def add(path: Path, line: int, end: int, col: int, rule: str, message: str, fix: Optional[dict] = None) -> None:
@@ -558,7 +593,7 @@ def analyze(root: Path, files: Optional[list[Path]] = None, tool_id: str = "srcl
         if f in entries or f in graph.whole:
             continue
         for name, local in sorted(info.local_exports.items()):
-            if local == "default" and name == "default":
+            if local == "default" and name == "default" or (f, local) in exposed:
                 continue
             users = graph.users.get((f, local), set()) - {f}
             passers = graph.passers.get((f, local), set()) - {f}
