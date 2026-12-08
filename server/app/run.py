@@ -940,7 +940,8 @@ def _add_trace_parsers(subparsers) -> None:
         sub.add_argument("--symbol", help="The name to anchor at (function, component, variable, parameter, field, export).")
         sub.add_argument("--format", choices=("md", "json"), default="md", help="md (compact, default) or json (the full engine result).")
         sub.add_argument("--root", help="The project folder. Defaults to the nearest folder above the file with a project file.")
-        sub.add_argument("--limit", type=_positive_int, default=12, help="Maximum rows per list; the rest are counted (default 12).")
+        sub.add_argument("--limit", type=_positive_int, default=12, help="Maximum rows per list, ranked; the rest are counted (default 12).")
+        sub.add_argument("--all", action="store_true", dest="every", help="Every row of every list.")
         if name == "trace":
             sub.add_argument("--direction", choices=("back", "forward", "both"), default="both", help="back, forward or both (default).")
             sub.add_argument("--depth", type=_positive_int, default=None, help="Hide origins, ends and stops more than N hops from the anchor.")

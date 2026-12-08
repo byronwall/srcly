@@ -32,6 +32,7 @@ FOLD_STEPS = 6
 # The web view folds a function at 40 boxes.
 FOLD_BOXES = 40
 STOP_KINDS = ("boundary", "frontier")
+MORE = "(`--all` for every row, `--format json` for the full result)"
 PRIMITIVES = {"string", "number", "boolean", "bigint", "symbol", "undefined", "null", "str", "int", "float", "bool", "None"}
 
 
@@ -407,7 +408,7 @@ def kind_of(node: dict) -> str:
 def _capped(items: list, limit: int, render, noun: str) -> list[str]:
     lines = [render(item) for item in items[:limit]]
     if len(items) > limit:
-        lines.append(f"- … {len(items) - limit} more {noun} (see `--format json`)")
+        lines.append(f"- … {len(items) - limit} more {noun} {MORE}")
     return lines
 
 
@@ -468,7 +469,11 @@ def render_trace(result: dict, title: str, limit: int, depth: Optional[int]) -> 
         hidden += len(items) - len(near)
         return near
 
-    origins, ends, stops = keep(graph.origins()), keep(graph.ends()), keep(graph.stops())
+    # Ranked: an origin that is not a literal, and the engine's own ends, first; then the nearest to the anchor.
+    # On explorEDA's `boundedDomain` the first 12 of 74 origins were chart literals (`0`, `1`, `"symlog"`).
+    origins = sorted(keep(graph.origins()), key=lambda n: (n.get("elementKind") == "literal", dist.get(n["id"], 0)))
+    ends = sorted(keep(graph.ends()), key=lambda n: (n["kind"] != "terminal", dist.get(n["id"], 0)))
+    stops = sorted(keep(graph.stops()), key=lambda n: dist.get(n["id"], 0))
     row = lambda n: f"- {kind_of(n)} `{clip(n['label'])}` {where(n)}" + ("" if n["status"] == "proven" else f" ({n['status']})")  # noqa: E731
     lines += ["", f"## Origins ({len(origins)})"]
     lines += _capped(origins, limit, row, "origins") or ["- none drawn"]
@@ -480,7 +485,7 @@ def render_trace(result: dict, title: str, limit: int, depth: Optional[int]) -> 
     ins = [o for o in origins if o["id"] != anchor_id]
     outs = [e for e in ends if e["id"] != anchor_id]
     pairs = max(len(ins), 1) * max(len(outs), 1) if ins or outs else 0
-    lines += ["", f"## Paths ({pairs} origin→end pairs: {len(ins)} in × {len(outs)} out; a pair's path is its in, then its out)"]
+    lines += ["", f"## Paths ({pairs:,} origin→end pairs: {len(ins)} in × {len(outs)} out; a pair's path is its in, then its out)"]
     previous: list = []
     for label, items, forward in (("in", ins, False), ("out", outs, True)):
         for node in items[:limit]:
@@ -505,7 +510,7 @@ def render_trace(result: dict, title: str, limit: int, depth: Optional[int]) -> 
             else:
                 lines += _step_lines(graph, steps)
         if len(items) > limit:
-            lines.append(f"- … {len(items) - limit} more paths {label} (see `--format json`)")
+            lines.append(f"- … {len(items) - limit} more paths {label} {MORE}")
         previous = []
 
     lines += ["", f"## Stops ({len(stops)})"]
@@ -693,11 +698,11 @@ def _verdict(result: dict, check: dict[str, str], safe: list[str], unproven: lis
     lines.append(f"- Check these {len(items)} places:")
     lines += [f"  - {at} {what}" for at, what in items[: limit * 2]]
     if len(items) > limit * 2:
-        lines.append(f"  - … {len(items) - limit * 2} more (see `--format json`)")
+        lines.append(f"  - … {len(items) - limit * 2} more {MORE}")
     lines.append(f"- Not proven ({len(unproven)}):")
     lines += [f"  - {u}" for u in unproven[: limit * 2]] or ["  - none"]
     if len(unproven) > limit * 2:
-        lines.append(f"  - … {len(unproven) - limit * 2} more")
+        lines.append(f"  - … {len(unproven) - limit * 2} more {MORE}")
     return lines
 
 
@@ -807,6 +812,8 @@ def run(args) -> int:
     joined = None
     effects = getattr(args, "effects", False)
     file, line, col = parse_target(args.target)
+    if getattr(args, "every", False):
+        args.limit = 10**9
     try:
         if not file.is_file():
             raise TraceError(f"{file} is not a file.")
