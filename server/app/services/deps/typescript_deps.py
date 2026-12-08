@@ -268,6 +268,7 @@ class TsModuleResolver:
         self.packages = self._package_dirs()
         """Every folder under the root with a ``package.json``, also one that holds no source (a package built from a shared ``src/``)."""
         self.workspace = self._workspace_packages()
+        self._ws_root, self._globs = self._workspace_globs()
         self._built: Dict[Path, Dict[str, Path]] = {}
         self._manifests: Dict[Path, dict] = {}
 
@@ -284,6 +285,48 @@ class TsModuleResolver:
                     break
                 cur = cur.parent
         return out
+
+    def _member(self, path: Path) -> bool:
+        """
+        Whether the package holding ``path`` is in the workspace, so a package manager links its imports of
+        sibling packages to their source. A folder outside the workspace globs (an example that installs the
+        published version) gets the published package. With no workspace definition, every package counts.
+        """
+        if self._globs is None:
+            return True
+        holder = next((p for p in [path, *path.parents] if p in self.packages), None)
+        if holder is None or holder == self._ws_root:
+            return True
+        try:
+            rel = holder.relative_to(self._ws_root).as_posix()
+        except ValueError:
+            return True
+        hits = [not g.startswith("!") for g in self._globs if fnmatch.fnmatchcase(rel, g.lstrip("!").rstrip("/"))]
+        return bool(hits) and hits[-1]
+
+    def _workspace_globs(self) -> Tuple[Optional[Path], Optional[List[str]]]:
+        """The workspace root and its member globs, from ``pnpm-workspace.yaml`` or ``package.json`` ``workspaces``."""
+        for d in [self.root, *self.root.parents]:
+            yaml = d / "pnpm-workspace.yaml"
+            if yaml.is_file():
+                globs: List[str] = []
+                inside = False
+                for line in yaml.read_text(encoding="utf-8", errors="replace").splitlines():
+                    if not line.strip() or line.lstrip().startswith("#"):
+                        continue
+                    if not line[:1].isspace():
+                        inside = line.split(":", 1)[0].strip() == "packages"
+                    elif inside and line.strip().startswith("-"):
+                        globs.append(line.strip()[1:].strip().strip("'\""))
+                return d, globs
+            ws = _package_json(d).get("workspaces")
+            if isinstance(ws, dict):
+                ws = ws.get("packages")
+            if isinstance(ws, list):
+                return d, [g for g in ws if isinstance(g, str)]
+            if (d / ".git").exists():
+                break
+        return None, None
 
     def _workspace_packages(self) -> Dict[str, Path]:
         out: Dict[str, Path] = {}
@@ -326,8 +369,9 @@ class TsModuleResolver:
                 hit = self._try_module(cand)
                 if hit is not None:
                     return hit
+        member = self._member(from_file)
         for name in sorted(self.workspace, key=len, reverse=True):
-            if spec == name or spec.startswith(name + "/"):
+            if member and (spec == name or spec.startswith(name + "/")) and self._member(self.workspace[name]):
                 pkg = self.workspace[name]
                 rest = spec[len(name) + 1 :]
                 hits = self.package_files(pkg, rest or ".")
