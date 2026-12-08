@@ -65,7 +65,7 @@ def test_browser_extension_files_and_documented_scripts_are_entries(tmp_path: Pa
     """A manifest's scripts, its pages' scripts and injected files are reached; so is a script a doc names."""
     root = tmp_path.resolve()
     _write(root / "app" / "package.json", '{"name": "app"}')
-    _write(root / "app" / "src" / "index.ts", "export {};\n")
+    _write(root / "app" / "src" / "index.ts", 'import "./guide";\n')
     _write(root / "app" / "scripts" / "browser" / "example-check.mjs", "export {};\n")
     _write(root / "app" / "scripts" / "browser" / "forgotten.mjs", "export {};\n")
     # A longer name that holds the documented path is not the documented file.
@@ -75,6 +75,20 @@ def test_browser_extension_files_and_documented_scripts_are_entries(tmp_path: Pa
     _write(root / "packages" / "api" / "scripts" / "db" / "seed.ts", "export {};\n")
     _write(root / "packages" / "web" / "scripts" / "db" / "seed.ts", "export {};\n")
     _write(root / "README.md", "Run packages/api/scripts/db/seed.ts.\n")
+    # Files that are run, not imported: a doc's command (a fenced line or a code span), the script's own comment,
+    # a shebang, a `?raw` import, Vite's `ssrLoadModule` and a bench file. Prose that says "node" runs nothing.
+    _write(root / "app" / "docs" / "data.md", "Each node in tools/graph.ts is a point. Lint: `node node_modules/.bin/eslint tools/linted.ts`\n\n```sh\npnpm --filter app exec node --experimental-strip-types tools/prepare/wine.ts\n```\n")
+    _write(root / "app" / "tools" / "prepare" / "wine.ts", "export {};\n")
+    _write(root / "app" / "tools" / "graph.ts", "export {};\n")
+    _write(root / "app" / "tools" / "linted.ts", "export {};\n")
+    _write(root / "app" / "tools" / "solo.ts", "/**\n *   node --experimental-strip-types solo.ts <out.csv>\n */\nconsole.log(1);\n")
+    _write(root / "app" / "tools" / "cli.ts", "#!/usr/bin/env node\nconsole.log(1);\n")
+    _write(root / "app" / "src" / "guide.ts", 'import source from "./Example.tsx?raw";\nexport const guide = source;\n')
+    _write(root / "app" / "src" / "Example.tsx", 'import { shown } from "./shown";\nexport function Example() { return shown; }\n')
+    _write(root / "app" / "src" / "shown.ts", "export const shown = 1;\n")  # only the text imports it: nothing runs it
+    _write(root / "app" / "vite.config.ts", 'export default { plugins: [{ load: (server) => server.ssrLoadModule("/src/prerender.tsx") }] };\n')
+    _write(root / "app" / "src" / "prerender.tsx", "export function render() {}\n")
+    _write(root / "app" / "src" / "plan.bench.ts", "export {};\n")
     ext = root / "extension"
     _write(
         ext / "manifest.json",
@@ -100,11 +114,16 @@ def test_browser_extension_files_and_documented_scripts_are_entries(tmp_path: Pa
     _write(root / "web" / "manifest.json", '{"name": "pwa", "start_url": "loose.js"}')
     _write(root / "web" / "loose.js", "export {};\n")
 
-    got = sorted(Path(f.path).relative_to(root).as_posix() for f in analyze(root) if f.rule == "unreachable-file")
+    found = analyze(root)
+    got = sorted(Path(f.path).relative_to(root).as_posix() for f in found if f.rule == "unreachable-file")
 
+    assert not [f for f in found if f.path.endswith("Example.tsx")]  # its text is used, not its exports
     assert got == [
         "app/scripts/browser/example-check.mjsx.ts",
         "app/scripts/browser/forgotten.mjs",
+        "app/src/shown.ts",
+        "app/tools/graph.ts",
+        "app/tools/linted.ts",
         "extension/popup.js",
         "extension/src/old.js",
         "extension/src/older.js",
@@ -127,9 +146,23 @@ def test_messages_name_the_right_action(tmp_path: Path) -> None:
     _write(app / "src" / "alias.ts", 'import { rankBetween } from "./rank";\nexport { rankBetween as spare };\n')
     # A destructured local in an `export { }` clause is the file's own; a default export of a local is no use of it.
     _write(app / "src" / "own.ts", "const [item] = [1];\nconsole.log(item);\nconst feature = 1;\nexport { item };\nexport default feature;\n")
-    _write(app / "src" / "index.ts", 'import "./group";\nimport "./alias";\nimport "./own";\nimport { used } from "./lib";\nused();\n')
+    _write(app / "src" / "index.ts", 'import "./group";\nimport "./alias";\nimport "./own";\nimport { used } from "./lib";\nimport { box } from "./plan";\nused(); box();\n')
+    # The type of an export another file uses needs `Domain` (through `make`, whose name it never needs). In a
+    # package that writes `.d.ts` files, dropping its `export` breaks the build (TS4058); in an app it does not.
+    plan = "export interface Domain { n: number }\nexport function box() { return { d: make() }; }\nfunction make(): Domain { return { n: 1 }; }\n" \
+        "export type Free = string;\nconst free: Free = '';\nconsole.log(free);\n"
+    _write(app / "src" / "plan.ts", plan)
+    lib = tmp_path.resolve() / "lib"
+    _write(lib / "package.json", '{"name": "lib", "main": "src/index.ts", "types": "src/index.ts"}')
+    _write(lib / "src" / "index.ts", 'import { box } from "./plan";\nexport const boxed = () => box().d;\n')
+    _write(lib / "src" / "plan.ts", plan)
 
-    got = {(Path(f.path).name, f.line, f.rule): f.message for f in analyze(tmp_path)}
+    found = analyze(tmp_path)
+    got = {(Path(f.path).name, f.line, f.rule): f.message for f in found}
+    fixed = {(Path(f.path).parts[-3], f.line) for f in found if f.rule == "export-used-in-file-only" and f.fix}
+    assert fixed == {("app", 1), ("app", 4), ("lib", 4)}
+    held = [f.message for f in found if f.rule == "export-used-in-file-only" and not f.fix and "plan.ts" in f.path]
+    assert held == ["`Domain` is used only in this file, but keep `export`: the type of `box` uses it, and declaration output can need the name (TS4058)"]
 
     assert got[("group.ts", 2, "unused-export")].endswith("is never imported from this file: delete it from the clause")
     assert got[("alias.ts", 1, "test-only-export")] == "`spare` is imported only by tests; no production code uses it"

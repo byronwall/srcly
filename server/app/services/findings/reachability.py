@@ -7,7 +7,10 @@ Walks the TS/JS import graph from the entries and reports:
 - ``export-used-in-file-only``: only its own file uses it, so ``export`` can go;
 - ``test-only-export``: only test files import it.
 
-``new URL("./x.worker.ts", import.meta.url)`` counts as an import. Files under
+``new URL("./x.worker.ts", import.meta.url)``, a Vite query import
+(``./x.ts?worker``) and ``ssrLoadModule("/src/prerender.tsx")`` (from the
+package folder) count as imports of the whole file. A ``?raw`` import reads the
+file as text: the file is used, but its own imports are not. Files under
 ``examples`` and ``fixtures`` folders, and under a top-level ``docs`` folder,
 are sample data and are not checked.
 
@@ -16,7 +19,7 @@ and ``export *``), so two exports that share a name never mix.
 
 Entries, with no configuration:
 
-- test files;
+- test files and ``*.bench.*`` files;
 - route files (any file under a ``routes`` or ``pages`` folder) and
   ``src/{app,main,index,entry-*,middleware}.*`` beside a ``package.json``;
 - files directly in a ``scripts`` or ``bin`` folder beside a ``package.json``
@@ -32,6 +35,10 @@ Entries, with no configuration:
   extension's code injects with ``executeScript``;
 - a file below a ``scripts`` or ``bin`` folder that a Markdown doc names by
   its path (``scripts/browser/example-check.mjs``): people run or copy it;
+- a script that is run, not imported: a Markdown doc (a skill doc in a hidden
+  folder too) holds a command that runs it (``node --experimental-strip-types
+  prepare/wine.ts`` in a fenced block or a code span), its own comment shows
+  that command, or it starts with a shebang;
 - ``package.json`` ``main``/``module``/``types``/``bin``/``exports`` and the files its
   ``scripts`` run. A path into build output (``./dist/core.js``) maps back to
   its source through the build config's entry object (``entry: { core:
@@ -52,11 +59,12 @@ public surface.
 from __future__ import annotations
 
 import json
+import os
 from html.parser import HTMLParser
 import re
 import time
 from pathlib import Path
-from typing import Iterable, Optional
+from typing import Iterable, Iterator, Optional
 
 from app.services import srcly_config
 from app.services.deps.common import is_test_path, walk_source_files
@@ -76,6 +84,16 @@ _CONFIG = re.compile(r"\.config\.[cm]?[jt]s$")
 _STRING = re.compile(r"""["'`]([^"'`\s]+\.[cm]?[jt]sx?)["'`]|["'`](\.{1,2}/[^"'`\s]+)["'`]""")
 # The `files` of a script-injection call (`chrome.scripting.executeScript({ files: [...] })`), not of any object.
 _INJECTORS = {"executeScript", "insertCSS", "registerContentScripts"}
+# A command that runs a script, and the script it names: `node --experimental-strip-types prepare/wine.ts`.
+_RUNNERS = {"node", "tsx", "bun", "deno", "ts-node", "vite-node"}
+_WRAPPERS = {"$", "npx", "pnpx", "bunx", "pnpm", "yarn", "npm", "exec", "dlx", "env", "time"}
+_TAKES_VALUE = {"--filter", "-F", "--dir", "-C", "--prefix", "workspace"}
+_COMMENT = re.compile(r"^\s*(?://+|/?\*+|#+)?\s*")
+_SCRIPT = re.compile(r"\.[cm]?[jt]sx?$")
+# `vitest bench` runs these the way `vitest` runs tests.
+_BENCH = re.compile(r"\.bench\.[cm]?[jt]sx?$")
+# Vite's dev server loads this module path from its root: `server.ssrLoadModule("/src/docs/prerender.tsx")`.
+_SSR_LOAD = re.compile(r"""ssrLoadModule\(\s*["'`]([^"'`]+)["'`]""")
 _PATH_TOKEN = re.compile(r"[\w@.-]+(?:/[\w@.\[\]-]+)+")
 _IDENT = frozenset({"identifier", "type_identifier", "shorthand_property_identifier"})
 
@@ -116,6 +134,8 @@ class Graph:
         self.whole: set[Path] = set()
         """Files imported as a whole (namespace, dynamic, ``require``): every export counts as used."""
         self._exported: dict[Path, set[tuple[Path, str]]] = {}
+        self.texts: dict[Path, set[Path]] = {}
+        """Files each file imports as text (``./x.tsx?raw``)."""
         for f, info in self.infos.items():
             self._link(f, info)
 
@@ -188,26 +208,37 @@ class Graph:
         source = info.tree_root.text.decode("utf-8", "replace") if info.tree_root is not None else ""
         for spec in _NEW_URL.findall(source):
             info.imports.append(TsImport(source=spec, kind="url"))
+        for spec in _SSR_LOAD.findall(source):
+            pkg = next((d for d in f.parents if d == self.root or (d / "package.json").is_file()), self.root)
+            info.imports.append(TsImport(source="./" + os.path.relpath(pkg / spec.lstrip("/"), f.parent), kind="url"))
         for imp in info.imports:
-            target = self.resolve(imp.source, f)
+            # `./x.tsx?raw` (Vite) imports the file as text or a URL: the file is used, not its exports.
+            spec, _, query = imp.source.partition("?")
+            kind = "url" if query else imp.kind
+            target = self.resolve(spec, f)
             if target is None or target == f:
                 continue
+            if "raw" in query.split("&"):
+                # Read as text: the file is used, but nothing it imports runs.
+                self.texts.setdefault(f, set()).add(target)
+                self.whole.add(target)
+                continue
             self.edges[f].add(target)
-            if imp.kind == "static":
+            if kind == "static":
                 for n in imp.names:
                     hit = self.definer(target, n.imported)
                     if hit is not None:
                         self.users.setdefault(hit, set()).add(f)
                         if hit[0] != target:
                             self.edges[f].add(hit[0])
-            elif imp.kind in ("namespace", "dynamic", "reexport_ns", "url"):
+            elif kind in ("namespace", "dynamic", "reexport_ns", "url"):
                 # The whole module is used: every name it exports, including what it re-exports
                 # from other files. Those files' other exports stay judged.
                 self.whole.add(target)
                 for hit in self._exports_of(target):
                     self.users.setdefault(hit, set()).add(f)
                     self.edges[f].add(hit[0])
-            elif imp.kind == "reexport":
+            elif kind == "reexport":
                 # `export {a} from` only passes the name through: the barrel's
                 # importer is the user, but the barrel needs the export to stay.
                 for n in imp.names:
@@ -217,6 +248,7 @@ class Graph:
 
     def reach(self, starts: Iterable[Path]) -> set[Path]:
         seen: set[Path] = set()
+        text: set[Path] = set()
         stack = [s for s in starts if s in self.infos]
         while stack:
             f = stack.pop()
@@ -224,7 +256,8 @@ class Graph:
                 continue
             seen.add(f)
             stack.extend(self.edges.get(f, ()))
-        return seen
+            text |= self.texts.get(f, set())
+        return seen | text
 
 
 # -- entries -----------------------------------------------------------------
@@ -349,30 +382,91 @@ def _injected_files(root) -> list[str]:
     return out
 
 
-def _documented_scripts(graph: Graph, skip: set[Path]) -> set[Path]:
+def _run_tokens(command: str) -> set[str]:
     """
-    Files below a ``scripts`` or ``bin`` folder that a Markdown doc under the root names by path.
-    The doc must hold the path as a whole token, from the ``scripts``/``bin`` folder or from any
-    folder above it (``scripts/db/seed.ts``, ``packages/api/scripts/db/seed.ts``). A doc that
-    names only the short path keeps every file with that path: keeping one too many is the safe side.
+    The JS or TS file that a shell ``command`` runs: the script a runner (``node``, ``tsx`` ...) runs, when the
+    runner is the command's first word past wrappers such as ``$``, ``VAR=1``, ``pnpm --filter app exec`` or
+    ``npx``. The script's own arguments name no script: ``node pnpm.cjs exec eslint a.tsx`` runs ``pnpm.cjs``.
     """
-    wanted: dict[Path, set[str]] = {}
-    for f in graph.infos:
-        parts = _rel(f, graph.root).split("/")
-        start = next((i for i, part in enumerate(parts[:-1]) if part in _RUN_DIRS), None)
-        if f not in skip and start is not None:
-            wanted[f] = {"/".join(parts[i:]) for i in range(start + 1)}
-    if not wanted:
+    out: set[str] = set()
+    for part in re.split(r"&&|\|\||[;|]", command):
+        words = part.split()
+        i = 0
+        while i < len(words) and (words[i] in _WRAPPERS or "=" in words[i] or words[i].startswith("-")):
+            i += 2 if words[i] in _TAKES_VALUE else 1
+        if i < len(words) and words[i] in _RUNNERS:
+            flag = False
+            for word in words[i + 1 :]:
+                word = word.strip("`'\"()<>,").rstrip(".:").removeprefix("./")
+                if _SCRIPT.search(word):
+                    out.add(word)
+                    break
+                if not (word.startswith("-") or word in ("run", "watch") or flag):
+                    break  # a program, not a script: its arguments are its own
+                # `node --import tsx x.ts`: a word after a flag can be the flag's value.
+                flag = word.startswith("-")
+    return out
+
+
+def _doc_commands(text: str) -> Iterator[str]:
+    """The commands in a Markdown text: each line of a fenced block, and each inline code span."""
+    fenced = False
+    for line in text.splitlines():
+        if line.lstrip().startswith(("```", "~~~")):
+            fenced = not fenced
+        elif fenced:
+            yield line
+        else:
+            yield from re.findall(r"`([^`]+)`", line)
+
+
+def _docs(root: Path) -> list[Path]:
+    """Markdown files under ``root``, those in hidden folders (``.claude/skills``) too when Git lists them."""
+    from app.services.analysis import git_inventory_files
+
+    inventory = git_inventory_files(root)
+    if inventory is None:
+        return walk_source_files(root, {".md", ".mdx"})
+    return [Path(n) for n in inventory if Path(n).suffix in (".md", ".mdx") and "node_modules" not in Path(n).parts]
+
+
+def _run_scripts(graph: Graph, skip: set[Path]) -> set[Path]:
+    """
+    Files that are run, not imported: a Markdown doc or the file's own text holds a command that runs it
+    (`node --experimental-strip-types prepare/wine.ts`), or the file starts with a shebang. A file below a
+    ``scripts`` or ``bin`` folder needs only a doc that names its path, from that folder or one above it.
+    A command names the path from any folder, or only the file's name. A short path keeps every file it
+    fits: keeping one too many is the safe side.
+    """
+    files = [f for f in graph.infos if f not in skip]
+    if not files:
         return set()
     named: set[str] = set()
-    for doc in walk_source_files(graph.root, {".md", ".mdx"}):
+    run: set[str] = set()
+    for doc in _docs(graph.root):
         try:
             text = doc.read_text(encoding="utf-8", errors="replace")
         except OSError:
             continue
         # A sentence can end on the path: `Run scripts/db/seed.ts.`
         named.update(token.lstrip("./").rstrip(".") for token in _PATH_TOKEN.findall(text))
-    return {f for f, paths in wanted.items() if paths & named}
+        for command in _doc_commands(text):
+            run |= _run_tokens(command)
+    out: set[Path] = set()
+    for f in files:
+        parts = _rel(f, graph.root).split("/")
+        start = next((i for i, part in enumerate(parts[:-1]) if part in _RUN_DIRS), None)
+        if {"/".join(parts[i:]) for i in range(len(parts))} & run or start is not None and {"/".join(parts[i:]) for i in range(start + 1)} & named:
+            out.add(f)
+            continue
+        root = graph.infos[f].tree_root
+        own = root.text.decode("utf-8", "replace") if root is not None else ""
+        # A script's own comment often shows how to run it: ` *   node --experimental-strip-types wine.ts`.
+        if own.startswith("#!") or f.name in own and any(
+            t.rsplit("/", 1)[-1] == f.name for line in own.splitlines() for t in _run_tokens(_COMMENT.sub("", line))
+        ):
+            out.add(f)
+    return out
 
 
 def config_entries(root: Path) -> list[str]:
@@ -387,7 +481,7 @@ def find_entries(graph: Graph, extra_globs: Iterable[str] = ()) -> tuple[set[Pat
     tests: set[Path] = set()
     for f in graph.infos:
         rel = _rel(f, root)
-        if is_test_path(rel):
+        if is_test_path(rel) or _BENCH.search(f.name):
             tests.add(f)
         elif _ROUTE_DIRS & set(rel.split("/")[:-1]) or _CONFIG.search(f.name):
             prod.add(f)
@@ -424,7 +518,7 @@ def find_entries(graph: Graph, extra_globs: Iterable[str] = ()) -> tuple[set[Pat
     for folder in folders:
         if (folder / "manifest.json").is_file():
             prod |= _extension_entries(folder, graph)
-    prod |= _documented_scripts(graph, prod | tests)
+    prod |= _run_scripts(graph, prod | tests)
     from app.services.analysis import find_repo_root
 
     repo = find_repo_root(root)
@@ -521,6 +615,73 @@ def _export_line(info: TsFileInfo, name: str, local: str) -> tuple[int, int, int
     return line, line, 1
 
 
+_TYPE_DECLS = frozenset({"class_declaration", "abstract_class_declaration", "interface_declaration", "type_alias_declaration", "enum_declaration"})
+_FUNCS = frozenset({
+    "function_declaration", "generator_function_declaration", "arrow_function", "function_expression", "function",
+    "generator_function", "method_definition",
+})
+
+
+def _type_refs(node) -> set[str]:
+    """
+    Names that can appear in the declared type of ``node``: the names in its annotations, and every name in
+    a part whose type TS infers (a value with no type annotation, a body with no return type).
+    """
+    out: set[str] = set()
+    stack = [(node, False)]
+    while stack:
+        n, inferred = stack.pop()
+        if n.type == "type_identifier" or n.type == "identifier" and (inferred or n.parent is not None and n.parent.type == "type_query"):
+            out.add(n.text.decode())
+        if n.type in _FUNCS:
+            part, typed = n.child_by_field_name("body"), n.child_by_field_name("return_type") is not None
+        elif n.type in ("variable_declarator", "public_field_definition"):
+            part, typed = n.child_by_field_name("value"), n.child_by_field_name("type") is not None
+        else:
+            part, typed = None, False
+        for c in n.children:
+            here = part is not None and c.id == part.id
+            if not (here and typed):
+                stack.append((c, inferred or here))
+    return out
+
+
+def _pinned(info: TsFileInfo, visible: Iterable[str]) -> dict[str, str]:
+    """
+    Each top-level type of the file that the type of a ``visible`` export uses, directly or through other
+    top-level declarations, mapped to that export. Declaration output must name these types, so they keep
+    ``export``. A function or variable on the way is followed but not kept: its name is never in the output.
+    """
+    pinned: dict[str, str] = {}
+    for top in visible:
+        seen, todo = {top}, [top]
+        while todo:
+            decl = info.decl_nodes.get(todo.pop())
+            if decl is None:
+                continue
+            for ref in _type_refs(decl):
+                if ref in info.decl_nodes and ref not in seen:
+                    seen.add(ref)
+                    todo.append(ref)
+                    if info.decl_nodes[ref].type in _TYPE_DECLS:
+                        pinned.setdefault(ref, top)
+    return pinned
+
+
+_EMITS = re.compile(r'"(?:declaration|composite)"\s*:\s*true')
+
+
+def _emits_declarations(pkg: Path) -> bool:
+    """Whether the package writes `.d.ts` files: it publishes types, or one of its own tsconfigs turns them on."""
+    try:
+        data = json.loads((pkg / "package.json").read_text(encoding="utf-8"))
+    except Exception:  # noqa: BLE001
+        data = {}
+    if isinstance(data, dict) and (data.get("types") or data.get("typings") or '"types"' in json.dumps(data.get("exports", ""))):
+        return True
+    return any(_EMITS.search(t.read_text(encoding="utf-8", errors="ignore")) for t in pkg.glob("tsconfig*.json"))
+
+
 def _drop_export_fix(info: TsFileInfo, local: str) -> Optional[dict]:
     """Delete the ``export`` keyword, when that keeps the file a module and touches no other name."""
     decl = info.decl_nodes.get(local)
@@ -555,6 +716,13 @@ def analyze(root: Path, files: Optional[list[Path]] = None, tool_id: str = "srcl
     # `export *`). A test re-exports for tests only: that hides no test-only export.
     exposed = graph.exposed(prod)
     findings: list[Finding] = []
+    emits: dict[Path, bool] = {}
+
+    def declares(f: Path) -> bool:
+        pkg = next((d for d in f.parents if (d / "package.json").is_file() or d == root), root)
+        if pkg not in emits:
+            emits[pkg] = _emits_declarations(pkg)
+        return emits[pkg]
 
     def add(path: Path, line: int, end: int, col: int, rule: str, message: str, fix: Optional[dict] = None) -> None:
         findings.append(Finding(str(path), line, end, col, rule, message, "warning", tool_id, fix))
@@ -568,6 +736,7 @@ def analyze(root: Path, files: Optional[list[Path]] = None, tool_id: str = "srcl
             continue
         if f in entries or f in graph.whole:
             continue
+        pinned = None
         for name, local in sorted(info.local_exports.items()):
             if local == "default" and name == "default" or (f, local) in exposed:
                 continue
@@ -597,6 +766,13 @@ def analyze(root: Path, files: Optional[list[Path]] = None, tool_id: str = "srcl
                 via = ", ".join(sorted(_rel(p, root) for p in passers))
                 add(f, line, end, col, "unused-export", f"`{name}` is re-exported by {via} but never imported")
             elif _used_in_own_file(info, local):
+                if pinned is None:
+                    seen = [v for v in info.local_exports.values() if (f, v) in exposed or graph.users.get((f, v), set()) - {f}]
+                    pinned = _pinned(info, seen) if declares(f) else {}
+                if local in pinned:
+                    # Another file's declaration output can need this name, so dropping `export` can break the build (TS4058).
+                    add(f, line, end, col, "export-used-in-file-only", f"`{name}` is used only in this file, but keep `export`: the type of `{pinned[local]}` uses it, and declaration output can need the name (TS4058)")
+                    continue
                 fix = _drop_export_fix(info, local) if name == local else None
                 add(f, line, end, col, "export-used-in-file-only", f"`{name}` is used only in this file: drop `export`", fix)
             else:
