@@ -12,7 +12,7 @@ any package another checked package depends on. The scripts first run on the unc
 so an error the repo already has is not blamed on a fix. A round applies a set of fixes and runs the scripts in
 dependency order; it fails at the first script whose errors are not all in its baseline.
 
-When all fixes fail, the fixes are split by file, then a bad file's fixes one by one, each half tried with the
+A fix that deletes a file also runs its package's build. When all fixes fail, the fixes are split by file, then a bad file's fixes one by one, each half tried with the
 fixes already proven good (``_bad``). The fixes left are checked once more together. A fix whose package has
 no type-check script is not tried: it is named unverified.
 """
@@ -182,8 +182,13 @@ def type_check(pkg: pkgs.Package) -> Optional[str]:
     return next((name for name in TYPE_CHECKS if name in pkg.checks), None)
 
 
-def plan_scripts(copy: Path, packages: list[pkgs.Package], touched: set[str]) -> tuple[list[Script], list[Script], list[str]]:
-    """The scripts each round runs, the builds the setup runs once, and notes on what is not checked."""
+def plan_scripts(copy: Path, packages: list[pkgs.Package], touched: set[str], deleting: set[str] = frozenset()
+                 ) -> tuple[list[Script], list[Script], list[str]]:
+    """
+    The scripts each round runs, the builds the setup runs once, and notes on what is not checked. A package in
+    ``deleting`` loses a file: its build runs too, since a bundler loads files no type checker reads (``?raw``
+    imports, SSR and HTML entries).
+    """
     node = {p.path: p for p in packages if p.kind == "node" and not p.problem}
     names = pkgs.by_name(list(node.values()))
     deps = {path: _deps(copy, p, names) for path, p in node.items()}
@@ -236,7 +241,7 @@ def plan_scripts(copy: Path, packages: list[pkgs.Package], touched: set[str]) ->
             rounds.append(Script(p, tc, p.checks[tc]))
         elif path not in touched:
             notes.append(f"{path} depends on a changed package and has no {', '.join(TYPE_CHECKS)} script: not checked")
-        if "build" in p.checks and (needed or (path in touched and _publishes_types(p))):
+        if "build" in p.checks and (needed or (path in touched and (_publishes_types(p) or path in deleting))):
             rounds.append(Script(p, "build", p.checks["build"]))
     return rounds, setup, notes
 
@@ -382,6 +387,7 @@ def run(root: Path, applied: list[Finding], planner: Callable) -> Outcome:
     packages = pkgs.find_packages(top, top)
     try_: list[Finding] = []
     touched: set[str] = set()
+    deleting: set[str] = set()
     for f in applied:
         p = pkgs.owner(packages, Path(f.path), top)
         if p is None or p.problem:
@@ -393,6 +399,8 @@ def run(root: Path, applied: list[Finding], planner: Callable) -> Outcome:
         else:
             try_.append(f)
             touched.add(p.path)
+            if f.fix and f.fix.get("delete"):
+                deleting.add(p.path)
             continue
         out.unverified.setdefault(why, []).append(f)
     if not try_:
@@ -408,7 +416,7 @@ def run(root: Path, applied: list[Finding], planner: Callable) -> Outcome:
             linked = sandbox.copy_checkout(top, copy)
             guard.watch(top, linked)
             relink(copy, top, linked)
-            scripts, setup, out.notes = plan_scripts(copy, packages, touched)
+            scripts, setup, out.notes = plan_scripts(copy, packages, touched, deleting)
             copy_ignored(copy, top, {s.pkg.path for s in scripts + setup})
             out.scripts = [s.label for s in scripts]
             for s in setup:
