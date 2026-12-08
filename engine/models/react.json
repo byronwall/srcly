@@ -374,6 +374,54 @@
     },
     {
       "language": "ts",
+      "module": "zustand",
+      "name": "createStore",
+      "model": "cell",
+      "init": [
+        "Argument[0].ReturnValue"
+      ],
+      "writes": [
+        "Argument[0].Parameter[0].Parameter[0]",
+        "Argument[0].Parameter[0].Parameter[0].ReturnValue",
+        "Argument[0].Parameter[0].Parameter[0].Parameter[0]",
+        "ReturnValue.Member[setState].Parameter[0]",
+        "ReturnValue.Member[setState].Parameter[0].ReturnValue",
+        "ReturnValue.Member[setState].Parameter[0].Parameter[0]"
+      ],
+      "reads": [
+        "ReturnValue.Member[getState].ReturnValue",
+        "ReturnValue.Member[getInitialState].ReturnValue",
+        "Argument[0].Parameter[1].ReturnValue",
+        "ReturnValue.Member[subscribe].Parameter[0].Parameter[0]"
+      ],
+      "note": "`create`'s store without the hook (vanilla.mjs `createStoreImpl`, one state per call): what its function returns and what its set (or setState) receives are the store. getState(), getInitialState(), get() and a subscriber read it."
+    },
+    {
+      "language": "ts",
+      "module": "zustand/vanilla",
+      "name": "createStore",
+      "model": "cell",
+      "init": [
+        "Argument[0].ReturnValue"
+      ],
+      "writes": [
+        "Argument[0].Parameter[0].Parameter[0]",
+        "Argument[0].Parameter[0].Parameter[0].ReturnValue",
+        "Argument[0].Parameter[0].Parameter[0].Parameter[0]",
+        "ReturnValue.Member[setState].Parameter[0]",
+        "ReturnValue.Member[setState].Parameter[0].ReturnValue",
+        "ReturnValue.Member[setState].Parameter[0].Parameter[0]"
+      ],
+      "reads": [
+        "ReturnValue.Member[getState].ReturnValue",
+        "ReturnValue.Member[getInitialState].ReturnValue",
+        "Argument[0].Parameter[1].ReturnValue",
+        "ReturnValue.Member[subscribe].Parameter[0].Parameter[0]"
+      ],
+      "note": "`create`'s store without the hook (vanilla.mjs `createStoreImpl`, one state per call): what its function returns and what its set (or setState) receives are the store. getState(), getInitialState(), get() and a subscriber read it."
+    },
+    {
+      "language": "ts",
       "module": "react",
       "name": "useId",
       "model": "consumes",
