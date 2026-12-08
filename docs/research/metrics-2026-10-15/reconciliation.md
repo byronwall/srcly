@@ -20,7 +20,7 @@ Adopt means include a direction in a proposed plan. It does not mean implemented
 | R12 | Investigate before feature adoption | Imported evidence: one pinned clone artifact, useful peer decisions before detector integration. |
 | R13 | Investigate before feature adoption | Imported evidence: existing typed diagnostics with source evidence; no bundled rule engine. |
 | R14 | Investigate before feature adoption | Imported evidence: matched file coverage before method mapping. |
-| R15 | Defer | Imported evidence cut line: mutation artifacts only after coverage proves useful and an existing report is available. |
+| R15 | Defer, one exception (2026-12-06) | Imported evidence cut line: mutation artifacts only after coverage proves useful and an existing report is available. Exception: `srcly mutate` runs mutants of one symbol when a person or agent asks; see [docs/mutation.md](../../mutation.md). |
 | R16 | Investigate | Imported evidence: optional CRAP view after trusted method joins; no independent vote. |
 | R17 | Adopt exclusions | Portfolio cut line: reject default MI, Halstead effort and bug estimates; defer LCOM, centrality and people metrics. The research's “reject” label names the rejected features, not rejection of this recommendation. |
 | R18 | Adopt, narrowed | Metric trust: selection, filtering, scales and evidence parity. Persistent review states and snapshot trends stay deferred. |

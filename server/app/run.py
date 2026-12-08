@@ -82,7 +82,7 @@ def _main(argv: list[str] | None = None) -> None:
     - Opens the default browser to the app URL.
     """
     argv = list(argv) if argv is not None else sys.argv[1:]
-    if argv and argv[0] in {"scan", "report", "hotspots", "explain", "compare", "changes", "findings", "fix", "check", "refs", "path", "state", "trace", "impact", "capabilities", "describe"}:
+    if argv and argv[0] in {"scan", "report", "hotspots", "explain", "compare", "changes", "findings", "fix", "check", "refs", "path", "state", "trace", "impact", "capabilities", "describe", "mutate"}:
         # stderr, so JSON on stdout stays clean.
         print(startup_info.version_line(), file=sys.stderr, flush=True)
         _run_headless(argv)
@@ -105,6 +105,7 @@ def _main(argv: list[str] | None = None) -> None:
             "  findings  every finding, one per line, with a count per rule (--rule)\n"
             "  fix       show, then apply (--write), safe fixes for srcly's own findings\n"
             "  check     --ratchet: fail when a file over the size budget grows\n"
+            "  mutate    run mutants of one function against its tests; survivors are untested behavior\n"
             "  capabilities check  lint docs/capabilities/*.yaml against the code; sizes each capability\n"
             "  capabilities claim  append a folder's unclaimed files (or <file>::<name>) to a capability as explicit paths\n"
             "  capabilities suggest  propose an owner for each unclaimed file, as YAML to accept\n"
@@ -560,6 +561,26 @@ def _run_headless(argv: list[str]) -> None:
     refs_parser.add_argument("--limit", type=_positive_int, default=20, help="Referencing symbols shown per declaration (default 20).")
     refs_parser.add_argument("--no-tests", action="store_true", help="Leave references from test files out.")
 
+    mutate_parser = subparsers.add_parser(
+        "mutate",
+        help="Run mutants of one function against its tests: srcly's one test run (docs/mutation.md).",
+        description=(
+            "Mutate one function's branches (negate, drop a guard, off-by-one, swap && and ||) in a scratch copy and "
+            "run its tests on each. Survivors are leads: behavior no listed test checks. "
+            "srcly picks the tests (srcly refs, or --tests); the command after -- names the runner (vitest, pytest or node --test) "
+            "and its options only. "
+            "Example: srcly mutate --at src/lib/query.ts:compareKeys -- pnpm vitest run"
+        ),
+    )
+    mutate_parser.add_argument("--at", required=True, help="<file>:<symbol> (or file::symbol); Outer.name or name@line for one of several.")
+    mutate_parser.add_argument("--tests", nargs="+", help="Test files to run. Default: the test files that import the file (srcly refs). srcly picks the tests: the command must not.")
+    mutate_parser.add_argument("--cold", action="store_true", help="Run the command once per mutant; no warm Vitest or pytest worker.")
+    mutate_parser.add_argument("--timeout", type=float, help="Seconds per mutant. Default: max(5, 10 x the unmutated run).")
+    mutate_parser.add_argument("--limit", type=_positive_int, help="Run the control and the first N mutants only.")
+    mutate_parser.add_argument("--list", action="store_true", help="Print the mutants; run nothing.")
+    mutate_parser.add_argument("--format", choices=("md", "json"), default="md", help="md (default) or json (every mutant).")
+    mutate_parser.add_argument("--", dest="_dashdash", metavar="COMMAND", help="The test runner and its options, with no test paths or filters; srcly appends the test files.")
+
     path_parser = subparsers.add_parser(
         "path",
         help="What an MCP tool or function calls, and the call chains a question is about.",
@@ -615,7 +636,13 @@ def _run_headless(argv: list[str]) -> None:
 
     _add_trace_parsers(subparsers)
 
+    # `srcly mutate ... -- <command>`: everything after the first `--` is the test command, never srcly's.
+    command_words: list[str] = []
+    if argv and argv[0] == "mutate" and "--" in argv:
+        cut = argv.index("--")
+        argv, command_words = argv[:cut], argv[cut + 1 :]
     args = parser.parse_args(argv)
+    args.command_words = command_words
     try:
         _dispatch(args)
     except SystemExit as exc:
@@ -645,6 +672,13 @@ def _dispatch(args) -> None:
 
         print(state.run(_resolve_target_path(args.path), args.format, refresh=args.refresh))
         return
+    if args.command == "mutate":
+        from app.services.mutate import command as mutate
+
+        raise SystemExit(mutate.run(
+            args.at, args.command_words, tests=args.tests, cold=args.cold, timeout=args.timeout,
+            limit=args.limit, fmt=args.format, list_only=args.list,
+        ))
     if args.command == "refs":
         from app.services.symbols import refs
 
