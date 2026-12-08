@@ -8,8 +8,9 @@ Walks the TS/JS import graph from the entries and reports:
 - ``test-only-export``: only test files import it.
 
 ``new URL("./x.worker.ts", import.meta.url)``, a Vite query import
-(``./Example.tsx?raw``) and ``ssrLoadModule("/src/prerender.tsx")`` (from the
-package folder) count as imports of the whole file. Files under
+(``./x.ts?worker``) and ``ssrLoadModule("/src/prerender.tsx")`` (from the
+package folder) count as imports of the whole file. A ``?raw`` import reads the
+file as text: the file is used, but its own imports are not. Files under
 ``examples`` and ``fixtures`` folders, and under a top-level ``docs`` folder,
 are sample data and are not checked.
 
@@ -132,6 +133,8 @@ class Graph:
         self.whole: set[Path] = set()
         """Files imported as a whole (namespace, dynamic, ``require``): every export counts as used."""
         self._exported: dict[Path, set[tuple[Path, str]]] = {}
+        self.texts: dict[Path, set[Path]] = {}
+        """Files each file imports as text (``./x.tsx?raw``)."""
         for f, info in self.infos.items():
             self._link(f, info)
 
@@ -209,10 +212,15 @@ class Graph:
             info.imports.append(TsImport(source="./" + os.path.relpath(pkg / spec.lstrip("/"), f.parent), kind="url"))
         for imp in info.imports:
             # `./x.tsx?raw` (Vite) imports the file as text or a URL: the file is used, not its exports.
-            spec, query, _ = imp.source.partition("?")
+            spec, _, query = imp.source.partition("?")
             kind = "url" if query else imp.kind
             target = self.resolve(spec, f)
             if target is None or target == f:
+                continue
+            if "raw" in query.split("&"):
+                # Read as text: the file is used, but nothing it imports runs.
+                self.texts.setdefault(f, set()).add(target)
+                self.whole.add(target)
                 continue
             self.edges[f].add(target)
             if kind == "static":
@@ -239,6 +247,7 @@ class Graph:
 
     def reach(self, starts: Iterable[Path]) -> set[Path]:
         seen: set[Path] = set()
+        text: set[Path] = set()
         stack = [s for s in starts if s in self.infos]
         while stack:
             f = stack.pop()
@@ -246,7 +255,8 @@ class Graph:
                 continue
             seen.add(f)
             stack.extend(self.edges.get(f, ()))
-        return seen
+            text |= self.texts.get(f, set())
+        return seen | text
 
 
 # -- entries -----------------------------------------------------------------
@@ -373,8 +383,9 @@ def _injected_files(root) -> list[str]:
 
 def _run_tokens(command: str) -> set[str]:
     """
-    The JS or TS paths that a shell ``command`` runs: those after a runner (``node``, ``tsx`` ...) that is the
-    command's first word, past wrappers such as ``$``, ``VAR=1``, ``pnpm --filter app exec`` or ``npx``.
+    The JS or TS file that a shell ``command`` runs: the script a runner (``node``, ``tsx`` ...) runs, when the
+    runner is the command's first word past wrappers such as ``$``, ``VAR=1``, ``pnpm --filter app exec`` or
+    ``npx``. The script's own arguments name no script: ``node pnpm.cjs exec eslint a.tsx`` runs ``pnpm.cjs``.
     """
     out: set[str] = set()
     for part in re.split(r"&&|\|\||[;|]", command):
@@ -383,10 +394,16 @@ def _run_tokens(command: str) -> set[str]:
         while i < len(words) and (words[i] in _WRAPPERS or "=" in words[i] or words[i].startswith("-")):
             i += 2 if words[i] in _TAKES_VALUE else 1
         if i < len(words) and words[i] in _RUNNERS:
+            flag = False
             for word in words[i + 1 :]:
                 word = word.strip("`'\"()<>,").rstrip(".:").removeprefix("./")
                 if _SCRIPT.search(word):
                     out.add(word)
+                    break
+                if not (word.startswith("-") or word in ("run", "watch") or flag):
+                    break  # a program, not a script: its arguments are its own
+                # `node --import tsx x.ts`: a word after a flag can be the flag's value.
+                flag = word.startswith("-")
     return out
 
 

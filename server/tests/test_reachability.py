@@ -77,13 +77,15 @@ def test_browser_extension_files_and_documented_scripts_are_entries(tmp_path: Pa
     _write(root / "README.md", "Run packages/api/scripts/db/seed.ts.\n")
     # Files that are run, not imported: a doc's command (a fenced line or a code span), the script's own comment,
     # a shebang, a `?raw` import, Vite's `ssrLoadModule` and a bench file. Prose that says "node" runs nothing.
-    _write(root / "app" / "docs" / "data.md", "Each node in tools/graph.ts is a point.\n\n```sh\npnpm --filter app exec node --experimental-strip-types tools/prepare/wine.ts\n```\n")
+    _write(root / "app" / "docs" / "data.md", "Each node in tools/graph.ts is a point. Lint: `node node_modules/.bin/eslint tools/linted.ts`\n\n```sh\npnpm --filter app exec node --experimental-strip-types tools/prepare/wine.ts\n```\n")
     _write(root / "app" / "tools" / "prepare" / "wine.ts", "export {};\n")
     _write(root / "app" / "tools" / "graph.ts", "export {};\n")
+    _write(root / "app" / "tools" / "linted.ts", "export {};\n")
     _write(root / "app" / "tools" / "solo.ts", "/**\n *   node --experimental-strip-types solo.ts <out.csv>\n */\nconsole.log(1);\n")
     _write(root / "app" / "tools" / "cli.ts", "#!/usr/bin/env node\nconsole.log(1);\n")
     _write(root / "app" / "src" / "guide.ts", 'import source from "./Example.tsx?raw";\nexport const guide = source;\n')
-    _write(root / "app" / "src" / "Example.tsx", "export function Example() { return null; }\n")
+    _write(root / "app" / "src" / "Example.tsx", 'import { shown } from "./shown";\nexport function Example() { return shown; }\n')
+    _write(root / "app" / "src" / "shown.ts", "export const shown = 1;\n")  # only the text imports it: nothing runs it
     _write(root / "app" / "vite.config.ts", 'export default { plugins: [{ load: (server) => server.ssrLoadModule("/src/prerender.tsx") }] };\n')
     _write(root / "app" / "src" / "prerender.tsx", "export function render() {}\n")
     _write(root / "app" / "src" / "plan.bench.ts", "export {};\n")
@@ -119,7 +121,9 @@ def test_browser_extension_files_and_documented_scripts_are_entries(tmp_path: Pa
     assert got == [
         "app/scripts/browser/example-check.mjsx.ts",
         "app/scripts/browser/forgotten.mjs",
+        "app/src/shown.ts",
         "app/tools/graph.ts",
+        "app/tools/linted.ts",
         "extension/popup.js",
         "extension/src/old.js",
         "extension/src/older.js",
