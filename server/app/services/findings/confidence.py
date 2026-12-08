@@ -37,7 +37,7 @@ import os
 import re
 import subprocess
 from pathlib import Path
-from typing import Iterable, Optional
+from typing import Callable, Iterable, Optional
 
 from app.services.findings.model import Finding
 
@@ -46,24 +46,32 @@ _BENCH = re.compile(r"\.bench\.[cm]?[jt]sx?$")
 _DOCS = re.compile(r"(^|/)docs/")
 # Files that name every file by accident, not because something runs it.
 _SKIP_NAMES = frozenset({"pnpm-lock.yaml", "package-lock.json", "yarn.lock", "bun.lockb", "npm-shrinkwrap.json"})
-_MODULE = "module:"
 _PROSE = re.compile(r"\.(md|mdx|markdown|txt|rst|csv|tsv)$", re.I)
-_IDENT = re.compile(r"[A-Za-z_$][\w$]*")
+_WORD = re.compile(r"[A-Za-z_$][\w$]*")
+# A run of file-name characters; ``.rstrip(".")`` drops a sentence's full stop. No backtracking: minified files are long.
+_FILE_TOKEN = re.compile(r"[\w$.-]+")
 NAMED_EXPORT_RULES = ("export-used-in-file-only", "unused-export")
 _SKIP_DIRS = frozenset({".git", "node_modules", "dist", "build", "coverage", ".venv", "venv", "__pycache__"})
 MAX_BYTES = 2_000_000
 
 
 def _repo_files(repo: Path) -> list[str]:
-    """Files in ``repo`` (relative, ``/``-separated): git's tracked and untracked-not-ignored files, else a walk."""
+    """
+    Files in ``repo`` (relative, ``/``-separated) that git tracks, else a walk.
+    Untracked files are left out: an unignored output folder (visual-notes has
+    14,000 files in ``cli-ingest/out``) is not product code, and a deleted
+    tracked file comes back with git.
+    """
     try:
-        out = subprocess.run(
-            ["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard"],
-            cwd=repo, capture_output=True, timeout=60, check=True,
-        ).stdout
-        return sorted({p for p in out.decode("utf-8", "replace").split("\0") if p})
+        done = subprocess.run(["git", "ls-files", "-z", "--cached"], cwd=repo, capture_output=True, timeout=60)
+        if done.returncode == 0:
+            return sorted({p for p in done.stdout.decode("utf-8", "replace").split("\0") if p})
     except (OSError, subprocess.SubprocessError):
         pass
+    return _walk_files(repo)
+
+
+def _walk_files(repo: Path) -> list[str]:
     files = []
     for folder, dirs, names in os.walk(repo):
         dirs[:] = [d for d in dirs if d not in _SKIP_DIRS]
@@ -84,35 +92,35 @@ def _read(path: Path) -> Optional[str]:
     return data.decode("utf-8", "replace")
 
 
-def names_by_file(repo: Path, names: Iterable[str], modules: Iterable[str] = ()) -> dict[str, set[str]]:
+def names_by_file(repo: Path, files: Iterable[str], idents: Iterable[str]) -> dict[str, set[str]]:
     """
     For each file outside ``docs`` folders (relative to ``repo``), which of
-    ``names`` and ``modules`` its text holds. A file name (``use-mobile.ts``)
-    counts anywhere, as a text search finds it; an identifier counts only as a
-    whole word; a module stem only as a path segment (``"./fieldProfiles"``),
-    and is reported as ``module:<stem>``.
+    ``files`` (file names such as ``use-mobile.ts``, matched as a whole
+    file-name token, so ``my-use-mobile.ts`` is another file) and ``idents``
+    (whole words, in code files only) it holds. One read of each file.
     """
-    wanted = sorted(set(names) | {_MODULE + m for m in modules})
-    if not wanted:
-        return {}
-    word = {n: re.compile(rf"(?<![\w$]){re.escape(n)}(?![\w$])") for n in wanted if _IDENT.fullmatch(n)}
-    word |= {
-        n: re.compile(rf"(?<=[/'\"`]){re.escape(n[len(_MODULE):])}(?=[/'\"`.])") for n in wanted if n.startswith(_MODULE)
-    }
-    wanted = [(n, n[len(_MODULE):] if n.startswith(_MODULE) else n) for n in wanted]
-    # A quick test first; then each name on its own, so `index.tsx` also counts as naming `index.ts`.
-    anywhere = re.compile("|".join(re.escape(text) for _, text in wanted))
+    files, wanted = set(files), set(idents)
     out: dict[str, set[str]] = {}
     for rel in _repo_files(repo):
-        if _DOCS.search(rel) or rel.rsplit("/", 1)[-1] in _SKIP_NAMES:
+        if _DOCS.search(rel) or rel.rsplit("/", 1)[-1] in _SKIP_NAMES or rel.endswith(".map"):
+            continue
+        prose = _PROSE.search(rel) is not None
+        if prose and not files:
             continue
         text = _read(repo / rel)
-        if text is None or not anywhere.search(text):
+        if text is None:
             continue
-        found = {n for n, plain in wanted if plain in text and (n not in word or word[n].search(text))}
+        found = {t.rstrip(".-") for t in _FILE_TOKEN.findall(text)} & files if files else set()
+        if wanted and not prose:
+            found |= set(_WORD.findall(text)) & wanted
         if found:
             out[rel] = found
     return out
+
+
+def _names_module(text: Optional[str], stem: str) -> bool:
+    """Whether ``text`` names a module by ``stem`` as a path segment: ``"./prepare/shared"``, ``"@/lib/fieldProfiles.js"``."""
+    return text is not None and re.search(rf"(?<=[/'\"`]){re.escape(stem)}(?=[/'\"`.])", text) is not None
 
 
 def _module_stem(rel: str) -> str:
@@ -128,7 +136,7 @@ def _export_name(f: Finding) -> Optional[str]:
 
 
 def tier_reach(findings: list[Finding], root: Path) -> None:
-    """Set the tier of the reachability findings that have a text check, with one read of the repo."""
+    """Set the tier of the reachability findings that have a text check, with one read of the repo's files."""
     from app.services.analysis import find_repo_root
 
     hits = [f for f in findings if f.rule == UNREACHABLE]
@@ -143,14 +151,21 @@ def tier_reach(findings: list[Finding], root: Path) -> None:
 
     rel = {f.path: rel_of(f.path) for f in [*hits, *(f for f, _ in exports)]}
     stems = {f.path: _module_stem(rel[f.path]) for f in [*hits, *(f for f, _ in exports)]}
-    by_file = names_by_file(repo, [*(os.path.basename(rel[f.path]) for f in hits), *(n for _, n in exports)], stems.values())
-    _tier_unreachable(hits, rel, by_file, stems)
+    by_file = names_by_file(repo, [os.path.basename(rel[f.path]) for f in hits], [n for _, n in exports])
+    texts: dict[str, Optional[str]] = {}
+
+    def text(g: str) -> Optional[str]:
+        if g not in texts:
+            texts[g] = _read(repo / g)
+        return texts[g]
+
+    _tier_unreachable(hits, rel, by_file, {rel[f.path]: stems[f.path] for f in hits}, text)
     for f, name in exports:
         # Code that names both the export and its module: an import the graph did not resolve. Prose, or a
         # same-named symbol in a file that never names the module, is not a use.
         others = sorted(
             g for g, found in by_file.items()
-            if name in found and _MODULE + stems[f.path] in found and g != rel[f.path] and not _PROSE.search(g)
+            if name in found and g != rel[f.path] and _names_module(text(g), stems[f.path])
         )
         if others:
             more = f" and {len(others) - 1} more" if len(others) > 1 else ""
@@ -159,9 +174,10 @@ def tier_reach(findings: list[Finding], root: Path) -> None:
             f.confidence, f.why = "high", f"no other code file names both `{name}` and its module"
 
 
-def _tier_unreachable(hits: list[Finding], rel: dict[str, str], by_file: dict[str, set[str]], stems: dict[str, str]) -> None:
+def _tier_unreachable(
+    hits: list[Finding], rel: dict[str, str], by_file: dict[str, set[str]], stem: dict[str, str], text: Callable[[str], Optional[str]]
+) -> None:
     hit_rels = {rel[f.path] for f in hits}
-    stem = {rel[f.path]: _MODULE + stems[f.path] for f in hits}
     # Who names each hit: every file whose text holds the hit's file name, except the hit itself.
     named_by: dict[str, list[str]] = {}
     # Who imports it: a hit that names its module as a path (`"./prepare/shared"`) with no extension.
@@ -169,7 +185,7 @@ def _tier_unreachable(hits: list[Finding], rel: dict[str, str], by_file: dict[st
     for r in hit_rels:
         base = os.path.basename(r)
         named_by[r] = sorted(f for f, found in by_file.items() if base in found and f != r)
-        imported_by[r] = sorted(f for f in hit_rels if f != r and stem[r] in by_file.get(f, ()))
+        imported_by[r] = sorted(f for f in hit_rels if f != r and _names_module(text(f), stem[r]))
 
     why: dict[str, str] = {}
     for r in sorted(hit_rels):
