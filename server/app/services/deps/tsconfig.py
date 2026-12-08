@@ -4,10 +4,11 @@ from __future__ import annotations
 
 import json
 import re
+from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Dict, List, Optional
+from typing import Dict, Iterator, List, Optional
 
 
 def strip_json_comments(text: str) -> str:
@@ -59,7 +60,8 @@ def parse_jsonc(text: str) -> dict:
 
 
 # A caller that caches what the resolver produced sets a dict here: path → ``stamp(path)`` taken
-# just before the resolver read each config or searched each folder for one.
+# just before the resolver read each file (a config, a ``package.json``, a workspace file) or
+# searched each folder for configs. A file looked for and missing is stamped None.
 config_reads: ContextVar[Optional[dict]] = ContextVar("config_reads", default=None)
 CONFIG_GLOB = "tsconfig*.json"
 
@@ -75,9 +77,34 @@ def stamp(path: Path) -> object:
     return [st.st_mtime_ns, st.st_size]
 
 
-def _read_jsonc(path: Path) -> dict:
+def note(path: Path) -> None:
+    """Stamp a file the resolver reads or looks for, or a folder it searches, for a caller collecting ``config_reads``."""
     if (reads := config_reads.get()) is not None and path not in reads:
         reads[path] = stamp(path)
+
+
+@contextmanager
+def recording() -> Iterator[dict]:
+    """Collect ``config_reads`` for the block; an outer collector also gets them."""
+    outer = config_reads.get()
+    reads: dict = {}
+    token = config_reads.set(reads)
+    try:
+        yield reads
+    finally:
+        config_reads.reset(token)
+        if outer is not None:
+            for path, st in reads.items():
+                outer.setdefault(path, st)
+
+
+def unchanged(reads: dict) -> bool:
+    """Whether every file and folder in ``reads`` still has the stamp it had when read."""
+    return all(stamp(Path(p)) == st for p, st in reads.items())
+
+
+def _read_jsonc(path: Path) -> dict:
+    note(path)
     try:
         return parse_jsonc(path.read_text(encoding="utf-8"))
     except Exception:
@@ -133,6 +160,7 @@ def load_tsconfig(path: Path, _seen: Optional[set[Path]] = None) -> TsConfig:
         ext_path = (path.parent / ext).resolve()
         if ext_path.suffix != ".json":
             ext_path = ext_path.with_name(ext_path.name + ".json") if not ext_path.exists() else ext_path
+        note(ext_path)
         if ext_path.is_file():
             parent = load_tsconfig(ext_path, seen)
             cfg.base_url = parent.base_url or cfg.base_url
@@ -165,8 +193,7 @@ class TsConfigResolver:
         self._stop_at = stop_at.resolve() if stop_at else None
 
     def _configs_in(self, directory: Path) -> List[TsConfig]:
-        if (reads := config_reads.get()) is not None and directory not in reads:
-            reads[directory] = stamp(directory)
+        note(directory)
         files = sorted(directory.glob(CONFIG_GLOB))
         configs: List[TsConfig] = []
         seen: set[Path] = set()
@@ -182,6 +209,7 @@ class TsConfigResolver:
                 target = (directory / ref_path).resolve()
                 if target.is_dir():
                     target = target / "tsconfig.json"
+                note(target)
                 if target.is_file() and target not in seen:
                     seen.add(target)
                     configs.append(load_tsconfig(target))
