@@ -749,3 +749,25 @@ def test_byte_identical_files_are_one_finding(tmp_path: Path) -> None:
     assert reporting.build_findings(ranked, root_path=tmp_path, limit=1) == findings[:1]
     # Without a root nothing merges: the per-file lookup for capabilities keeps every path.
     assert len(reporting.build_findings(ranked)) == 3
+
+
+def test_dataflow_markdown_keeps_the_top_of_each_list_and_counts_the_rest() -> None:
+    items = "".join(f"### WORK ITEM DF-00{i}\n\n```\n- a code line\n- another\n```\n\n" for i in range(1, 5))
+    sinks = "".join(f"  - `:{n}` div\n" for n in range(7))
+    files = "".join(f"- **f{n}.tsx** (7)\n{sinks}" for n in range(4))
+    markdown = f"# Data flow\n\n## Work Packets\n\n### Feature Clusters\n\n{items}### Stop Recommendation\n\nstop\n\n## Fan-Out\n\n### settings — 9 sinks\n\n{files}\n## Tail\n"
+
+    cut = reporting.cut_dataflow_markdown(markdown, items=2, rows=2)
+
+    assert [line for line in cut.splitlines() if line.startswith("#")] == [
+        "# Data flow", "## Work Packets", "### Feature Clusters", "### WORK ITEM DF-001", "### WORK ITEM DF-002",
+        "### Stop Recommendation", "## Fan-Out", "### settings — 9 sinks", "## Tail",
+    ]
+    assert "_2 more in this list: `srcly report --dataflow-full` writes every one._" in cut
+    assert cut.count("- a code line") == 2  # code blocks stay whole
+    fan_out = cut.split("## Fan-Out")[1].split("## Tail")[0]
+    assert [line.split(" (")[0] for line in fan_out.splitlines() if line.lstrip().startswith("- ")] == [
+        "- **f0.tsx**", "  - `:0` div", "  - `:1` div", "  - … 5 more",
+        "- **f1.tsx**", "  - `:0` div", "  - `:1` div", "  - … 5 more",
+        "- … 2 more",
+    ]
