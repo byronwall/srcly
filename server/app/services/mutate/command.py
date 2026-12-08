@@ -174,8 +174,8 @@ class LinkGuard:
         raise SystemExit(
             f"srcly mutate: the test command changed {len(changed)} links or files in the checkout's dependency folders, "
             f"which the copy links to: {shown}. The checkout's installs may now point into srcly's deleted copy. "
-            "srcly stopped. Install again to repair them, such as pnpm install --offline --config.confirmModulesPurge=false, "
-            "and report the command at https://github.com/byronwall/srcly/issues.")
+            "srcly stopped. Install again to repair them (pnpm install --offline --config.confirmModulesPurge=false, "
+            "npm install or uv sync), and report the command at https://github.com/byronwall/srcly/issues.")
 
 
 class Clock:

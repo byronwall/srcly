@@ -322,7 +322,16 @@ def test_pnpm_script_that_runs_vitest_becomes_pnpm_exec(tmp_path):
         "env", "ROOT=fx", "npm", "exec", "--", "node", "--test", "--test-reporter=dot"]
 
 
-@pytest.mark.skipif(not shutil.which("pnpm"), reason="needs pnpm")
+def _pnpm_major() -> int:
+    try:
+        out = subprocess.run(["pnpm", "--version"], capture_output=True, text=True, stdin=subprocess.DEVNULL).stdout
+        return int(out.split(".")[0])
+    except (OSError, ValueError):
+        return 0
+
+
+# pnpm 11 checks the deps before `pnpm exec` by default; pnpm 10 does not.
+@pytest.mark.skipif(not shutil.which("pnpm") or _pnpm_major() < 11, reason="needs pnpm 11")
 def test_pnpm_installs_nothing_into_the_checkouts_node_modules(tmp_path, capsys, monkeypatch):
     # #692: `pnpm exec` checks the deps first and, under the CI=1 srcly sets, installs in the copy, which
     # re-points every link in the checkout's node_modules (linked into the copy) at the soon-deleted copy.
