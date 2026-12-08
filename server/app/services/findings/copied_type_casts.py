@@ -51,7 +51,7 @@ from app.services.deps.common import is_test_path
 from app.services.file_classes import classify
 from app.services.findings import typescript
 from app.services.findings.model import Finding, rel_label
-from app.services.findings.tools import _PRUNED_DIRS, Tool, ToolFailed, find_up, first_line, run_process, timeout_for
+from app.services.findings.tools import _PRUNED_DIRS, SkippedTool, Tool, ToolFailed, find_up, first_line, run_process, timeout_for
 
 SCRIPT = Path(__file__).with_name("copied_type_casts.mjs")
 RULE = "copied-type-cast"
@@ -172,7 +172,7 @@ def project_inputs(directory: Path) -> str:
 class CopiedTypeCastTool(Tool):
     rules = RULES
 
-    def __init__(self, root: Path, config: Path, node: str, label_base: Path) -> None:
+    def __init__(self, root: Path, config: Path, node: str, label_base: Path, newer_options: bool = False) -> None:
         name = rel_label(config, label_base)
         super().__init__(
             id=f"srcly-casts:{name}",
@@ -187,15 +187,18 @@ class CopiedTypeCastTool(Tool):
         self.config = config
         self.node = node
         self.project = label_base
+        self.newer_options = newer_options
 
     def signature(self) -> str:
         # The checker can read any file in the repository (a workspace package, `../shared`).
         inputs = self.project if self.project.is_dir() else self.config.parent
-        return f"{super().signature()}|inputs={project_inputs(inputs)}"
+        return f"{super().signature()}|inputs={project_inputs(inputs)}|newer_options={self.newer_options}"
 
     def check(self):
         root = self.root.resolve()
-        out = run_process([self.node, str(SCRIPT), str(self.config), str(root)], self.config.parent, self.timeout)
+        # A package that checks with tsgo or a newer TypeScript may name options this TypeScript does not know.
+        extra = ["--allow-unknown-options"] if self.newer_options else []
+        out = run_process([self.node, str(SCRIPT), str(self.config), str(root), *extra], self.config.parent, self.timeout)
         if out.returncode != 0:
             raise ToolFailed(first_line(out.stderr or out.stdout) or f"exit code {out.returncode}")
         found = parse_output(out.stdout, root, self.id, self.project)
@@ -206,21 +209,28 @@ class CopiedTypeCastTool(Tool):
         return found
 
 
-def _configs(root: Path, stop: Optional[Path]) -> list[tuple[Path, str]]:
-    """Every tsconfig for ``root``, with why the rule cannot check it (empty when it can)."""
+def _configs(root: Path, stop: Optional[Path]) -> list[tuple[Path, str, str, bool]]:
+    """
+    Every tsconfig for ``root``: (config, why the rule cannot check it, empty
+    when it can; why its package skips it; whether its config may name options
+    this TypeScript does not know). The package model skips a package that is
+    not installed, as tsc does.
+    """
     from app.services.dataflow.availability import locate_node
 
     node = locate_node()
     out = []
-    for index, config in enumerate(typescript.tsconfigs(root, stop)):
-        why = ""
-        if index >= typescript.MAX_TSC_PROJECTS:
-            why = f"over the limit of {typescript.MAX_TSC_PROJECTS} projects"
-        elif not find_up(config.parent, "node_modules/typescript/package.json"):
-            why = "no node_modules/typescript"
-        elif node is None:
-            why = "no Node on PATH (set SRCLY_NODE)"
-        out.append((config, why))
+    scheduled = 0
+    for config in typescript.tsconfigs(root, stop):
+        skip, newer = typescript.package_gate(config, stop)
+        why = skip or (
+            f"over the limit of {typescript.MAX_TSC_PROJECTS} projects" if scheduled >= typescript.MAX_TSC_PROJECTS
+            else "no node_modules/typescript" if not find_up(config.parent, "node_modules/typescript/package.json")
+            else "no Node on PATH (set SRCLY_NODE)" if node is None
+            else ""
+        )
+        scheduled += not skip
+        out.append((config, why, skip, newer))
     return out
 
 
@@ -229,9 +239,16 @@ def plan(root: Path, stop: Optional[Path] = None) -> list[Tool]:
     from app.services.dataflow.availability import locate_node
 
     label_base = stop or root
-    configs = [config for config, why in _configs(root, stop) if not why]
+    found = _configs(root, stop)
+    configs = [(config, newer) for config, why, _, newer in found if not why]
     node = locate_node() if configs else None
-    return [CopiedTypeCastTool(root, config, node, label_base) for config in configs] if node else []
+    skipped: list[Tool] = [
+        SkippedTool(f"srcly-casts:{rel_label(config, label_base)}", "srcly-casts", f"srcly type-checked rules ({rel_label(config, label_base)})",
+                    config.parent, typescript.TS_EXTENSIONS, skip, RULES)
+        for config, _, skip, _ in found
+        if skip
+    ]
+    return skipped + ([CopiedTypeCastTool(root, config, node, label_base, newer) for config, newer in configs] if node else [])
 
 
 def unscheduled(root: Path, stop: Optional[Path] = None) -> list[tuple[str, str, str]]:
@@ -239,6 +256,6 @@ def unscheduled(root: Path, stop: Optional[Path] = None) -> list[tuple[str, str,
     label_base = stop or root
     return [
         ("srcly-casts", f"srcly type-checked rules ({rel_label(config, label_base)})", why)
-        for config, why in _configs(root, stop)
-        if why
+        for config, why, skip, _ in _configs(root, stop)
+        if why and not skip
     ]

@@ -15,9 +15,9 @@ from typing import Optional, Sequence
 
 from app.services.findings import astgrep, async_loops, builtin_ts, copied_type_casts, duplicate_types, effects, reachability, ruff, solid, typescript
 from app.services.findings.model import Finding, FindingsResult, ToolRun
-from app.services.findings.tools import Tool, run
+from app.services.findings.tools import SkippedTool, Tool, run
 
-FINDINGS_FORMAT = 2
+FINDINGS_FORMAT = 3
 MAX_MEMORY_ENTRIES = 8
 MAX_DISK_ENTRIES = 40
 # A thread that outlives its tool's own timeout by this much is abandoned.
@@ -205,7 +205,9 @@ def collect(
         if hit is not None:
             return hit
     result = run_tools(root, tools)
-    # A timeout or crash may not happen next time, so only clean runs are kept.
-    if key and all(t.ok for t in result.tools):
+    # A timeout or crash may not happen next time, so only clean runs are kept. A planned skip
+    # (a package that is not installed) is part of the key, so it does not stop the cache.
+    skips = {t.id for t in tools if isinstance(t, SkippedTool)}
+    if key and all(t.ok or t.id in skips for t in result.tools):
         store.put(key, result)
     return result

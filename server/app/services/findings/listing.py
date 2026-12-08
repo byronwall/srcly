@@ -1,9 +1,12 @@
 """``srcly findings``: every finding, one per line, filtered by rule, with a count per rule.
 
-A count is a number only when every checker that could report the rule ran.
-Otherwise it is N/A with the reason, so a before/after check never reads a
-failed or empty run as 0. A ruff or eslint rule with no finding is N/A too:
-srcly cannot tell whether the project's settings switch it on.
+A count is complete only when every checker that could report the rule ran.
+When some of them ran and others did not, the count is partial: the number
+the checkers that ran found, with the part that did not run named
+(``"count": null, "partial": true`` in JSON, so a before/after check never
+reads it as complete). When none ran it is N/A with the reason. A ruff or
+eslint rule with no finding is N/A too: srcly cannot tell whether the
+project's settings switch it on.
 """
 
 from __future__ import annotations
@@ -37,10 +40,12 @@ def _family(rule: str) -> str:
 
 def _blockers(
     rule: Optional[str], tools: Sequence[Tool], runs: dict[str, ToolRun], skipped: Skipped, reporters: set[str]
-) -> list[str]:
+) -> tuple[list[str], bool]:
     """
-    Why the count for ``rule`` (``None``: all rules) is not complete; empty
-    when it is. ``reporters``: the tools that found something for ``rule``.
+    Why the count for ``rule`` (``None``: all rules) is not complete, empty
+    when it is; and whether a checker that could report it ran and checked
+    it, so the count is partial, not N/A. ``reporters``: the tools that found
+    something for ``rule``.
     """
     checkers, left_out, name = list(tools), list(skipped), "checker"
     if rule is not None:
@@ -62,12 +67,14 @@ def _blockers(
         if rule in (None, name)
     ]
     why += [f"{label} not run: {reason}" for _, label, reason in left_out]
+    counted = any(runs[t.id].ok and rule not in runs[t.id].unchecked for t in checkers)
+    partial = bool(why) and counted
     # ``files`` is None when a tool does not say what it checked.
     if not why and not any(runs[t.id].files != [] for t in checkers):
         why = [f"no {name} checked a file"]
     if not why and rule is not None and not reporters and not owners and family != "tsc":
         why = [f"no finding, and srcly cannot tell whether {family} has this rule switched on"]
-    return why
+    return why, partial
 
 
 def build(
@@ -99,12 +106,11 @@ def build(
         reporters.setdefault(row["rule"], set()).add(row["tool"])
 
     def entry(of: Sequence[Optional[str]], n: int) -> dict:
-        why = list(
-            dict.fromkeys(
-                reason for rule in of for reason in _blockers(rule, tools, runs, skipped, reporters.get(rule, set()))
-            )
-        )
-        return {"count": None if why else n, "found": n, "reason": "; ".join(why)}
+        blocked = [_blockers(rule, tools, runs, skipped, reporters.get(rule, set())) for rule in of]
+        why = list(dict.fromkeys(reason for reasons, _ in blocked for reason in reasons))
+        # Partial when a checker counted some rule; N/A when none of them counted anything.
+        partial = bool(why) and any(p or not reasons for reasons, p in blocked)
+        return {"count": None if why else n, "found": n, "partial": partial, "reason": "; ".join(why)}
 
     # A skipped srcly checker's rules are still known: their count is N/A, not a misspelling.
     known = sorted({r for t in tools for r in t.rules} | {r for s in skipped for r in SKIPPED_RULES.get(s[0], ())})
@@ -132,6 +138,8 @@ def render(payload: dict, summary: bool = False) -> str:
     def count(e: dict) -> str:
         if e["count"] is not None:
             return str(e["count"])
+        if e["partial"]:
+            return f"{e['found']} (partial, from the checkers that ran; not counted: {e['reason']})"
         return f"N/A ({e['reason']}; {e['found']} found by the checkers that ran)"
 
     lines = [] if summary else [f"{f['path']}:{f['line']} {f['rule']} {f['message']}" for f in payload["findings"]]

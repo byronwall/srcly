@@ -1,0 +1,106 @@
+import json
+from pathlib import Path
+
+from app.run import main
+from app.services import packages
+from app.services import reporting
+from app.services.findings import listing, typescript
+from app.services.findings.runner import collect, plan_tools
+from app.services.findings.tools import run
+
+
+def write(root: Path, rel: str, text: str) -> None:
+    path = root / rel
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8")
+
+
+def monorepo(root: Path) -> Path:
+    """An npm workspace with a library built by tsup into dist/, and an example app that was never installed."""
+    (root / ".git").mkdir()
+    write(root, "package.json", json.dumps({"name": "repo", "private": True, "workspaces": ["packages/*"]}))
+    write(root, "node_modules/typescript/package.json", '{"name": "typescript", "version": "5.4.5"}')
+    write(root, "node_modules/vitest/package.json", '{"name": "vitest", "version": "3.0.0"}')
+    lib = {
+        "name": "lib",
+        "exports": {
+            ".": {"types": "./dist/index.d.ts", "import": "./dist/index.js", "require": "./dist/index.cjs"},
+            "./extra": "./dist/extra.js",
+            "./parts/*": {"import": "./dist/parts/*.js"},
+            "./style.css": "./dist/style.css",
+        },
+        "bin": {"lib-cli": "./dist/cli/main.js"},
+        "types": "./dist/index.d.ts",
+        "scripts": {"build": "tsup --dts", "check-types": "tsgo --noEmit", "test": "vitest run"},
+        "devDependencies": {"typescript": "~5.4.5", "vitest": "^3.0.0"},
+    }
+    write(root, "packages/lib/package.json", json.dumps(lib))
+    write(root, "packages/lib/entries.json", json.dumps({"entries": {"index": "src/index.ts", "extra": "src/extra.ts", "parts/a": "src/parts/a.ts"}}))
+    write(
+        root,
+        "packages/lib/tsup.config.ts",
+        'import { defineConfig } from "tsup";\nimport { entries } from "./entries.json";\n'
+        "export default defineConfig([\n"
+        '  { entry: { ...entries, worker: "src/worker.ts" }, outDir: "dist", dts: false },\n'
+        '  // the command\n  { entry: { main: "src/cli.ts" }, outDir: "dist/cli" },\n]);\n',
+    )
+    write(root, "packages/lib/vitest.config.ts", "export default {};\n")
+    for name in ("index", "extra", "parts/a", "worker", "cli"):
+        write(root, f"packages/lib/src/{name}.ts", "export const x = 1;\n")
+    app = {"name": "app", "private": True, "main": "./dist/main.js", "dependencies": {"react": "^19.0.0"}, "scripts": {"build": "vite build"}}
+    write(root, "examples/app/package.json", json.dumps(app))
+    write(root, "examples/app/dist/main.js", "export {};\n")
+    write(root, "examples/app/tsconfig.json", '{ "include": ["src"] }\n')
+    write(root, "examples/app/src/main.ts", 'import React from "react";\n')
+    return root
+
+
+def test_the_package_model_maps_entries_to_source_and_names_what_is_not_installed(tmp_path: Path, capsys):
+    root = monorepo(tmp_path.resolve())
+    found = {p.path: p for p in packages.find_packages(root)}
+    assert sorted(found) == [".", "examples/app", "packages/lib"]
+
+    lib = found["packages/lib"]
+    assert (lib.name, lib.workspace, lib.installed) == ("lib", ".", "yes")
+    assert [(e.key, e.source) for e in lib.entries] == [
+        (".", "packages/lib/src/index.ts"),
+        ("./extra", "packages/lib/src/extra.ts"),
+        ("./parts/a", "packages/lib/src/parts/a.ts"),
+        ("./style.css", None),
+        # The config says `dts: false`, but the build script's `--dts` writes declarations.
+        ("types", "packages/lib/src/index.ts"),
+        ("bin:lib-cli", "packages/lib/src/cli.ts"),
+    ]
+    assert lib.entries[0].via == "tsup.config.ts + entries.json"
+    assert "not a script file" in lib.entries[3].reason
+    # A file tsup builds but no entry names is not public.
+    assert "packages/lib/src/worker.ts" not in lib.entry_files
+    assert (lib.test_runner, lib.test_config) == ("vitest", "packages/lib/vitest.config.ts")
+    assert list(lib.checks) == ["check-types", "build"]
+    assert (lib.typescript, lib.type_checker, lib.knows_newer_options()) == ("5.4.5", "tsgo", True)
+
+    app = found["examples/app"]
+    assert (app.workspace, app.installed, app.missing, app.typescript) == (None, "no", ("react",), "5.4.5")
+    assert packages.owner(list(found.values()), root / "examples/app/src/main.ts", root) is app
+
+    # A built file that no build config maps is not taken as source.
+    assert app.entries[0].source is None and "no tsup config or tsconfig outDir" in app.entries[0].reason
+
+    # tsc plans the app as a check that does not run, so every output names it; it is not a clean 0.
+    skipped = next(t for t in typescript.plan(root, root) if t.label == "tsc (examples/app/tsconfig.json)")
+    tool_run, _ = run(skipped)
+    assert (tool_run.status, tool_run.reason) == ("na", "tsc (examples/app/tsconfig.json) not run: skipped: not installed (examples/app has no node_modules; 1 dependencies missing: react)")
+    # findings and the report read one plan, so both name the skip.
+    tools = plan_tools(root, stop=root)
+    result = collect(root, tools=tools, use_cache=False)
+    summary = listing.build(root, result, tools)
+    assert summary["partial"] and "tsc (examples/app/tsconfig.json) not run: skipped: not installed" in summary["reason"]
+    assert "tsc (examples/app/tsconfig.json) N/A (tsc (examples/app/tsconfig.json) not run: skipped" in reporting._checks_line(result.info())
+
+    main(["explain", str(root), "--packages"])
+    table = capsys.readouterr().out
+    assert "| packages/lib " in table and "5 of 6 mapped" in table and "5.4.5; checks with tsgo" in table
+    assert "no (missing 1: react)" in table
+    main(["explain", str(root), "--packages", "--format", "json"])
+    data = json.loads(capsys.readouterr().out)
+    assert [p["path"] for p in data["packages"]] == [".", "examples/app", "packages/lib"]

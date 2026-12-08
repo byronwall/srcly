@@ -53,15 +53,19 @@ def test_findings_lists_one_rule_with_a_count_and_never_reads_a_failed_checker_a
     both = [pack, tools[1]]
     assert listing.build(root, run_tools(root, both), both, ["no-debugger"])["count"] is None
 
-    # A tsconfig without tsc: its rules and the unfiltered total are N/A, srcly's own rule is not.
+    # A tsconfig without tsc: its rules are N/A, srcly's own rule is not, and the total is
+    # the partial count of the checkers that ran, with the part that did not run named.
     (root / "tsconfig.json").write_text("{}", encoding="utf-8")
     main(["findings", str(root), "--rule", "TS2322", "--rule", "duplicate-type", "--format", "json"])
     got = json.loads(capsys.readouterr().out)
-    assert [(r["rule"], r["count"]) for r in got["rules"]] == [("TS2322", None), ("duplicate-type", 1)]
+    assert [(r["rule"], r["count"], r["partial"]) for r in got["rules"]] == [("TS2322", None, False), ("duplicate-type", 1, False)]
     assert "no node_modules/.bin/tsc" in got["rules"][0]["reason"]
-    main(["findings", str(root)])
-    total = next(line for line in capsys.readouterr().out.splitlines() if line.startswith("Total: "))
-    assert total.startswith("Total: N/A (") and "tsc (tsconfig.json) not run" in total
+    assert (got["count"], got["partial"], got["found"]) == (None, True, 1)
+    main(["findings", str(root), "--summary"])
+    out = capsys.readouterr().out
+    assert "TS2322" not in out.split("Total: ")[0]
+    total = next(line for line in out.splitlines() if line.startswith("Total: "))
+    assert total.startswith("Total: 2 (partial, from the checkers that ran; not counted: ") and "tsc (tsconfig.json) not run" in total
 
     # ruff ran, but its settings may leave the rule off: no finding is N/A, not 0.
     (root / "ok.py").write_text("x = 1\n", encoding="utf-8")
