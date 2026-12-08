@@ -94,16 +94,16 @@
         5
       ],
       [
+        "comment_noise/narrated.py",
+        4
+      ],
+      [
         "comment_noise/narrated.ts",
         4
       ],
       [
         "metric_trust/src/jobs.py",
         4
-      ],
-      [
-        "comment_noise/narrated.py",
-        3
       ],
       [
         "metric_trust/src/Panel.tsx",
@@ -136,6 +136,10 @@
         5
       ],
       [
+        "comment_noise/narrated.py::explained",
+        4
+      ],
+      [
         "comment_noise/narrated.ts::sumPositive",
         4
       ],
@@ -149,10 +153,6 @@
       ],
       [
         "change_lens_repo.py::_write",
-        3
-      ],
-      [
-        "comment_noise/narrated.py::explained",
         3
       ],
       [
@@ -872,7 +872,7 @@
                 "kind": "function",
                 "metrics": {
                   "comment_noise": 1,
-                  "complexity": 3.0,
+                  "complexity": 4.0,
                   "component_hook_count": null,
                   "component_jsx_conditional_count": null,
                   "component_loc": null,
@@ -891,7 +891,7 @@
                 "kind": "function",
                 "metrics": {
                   "comment_noise": 1,
-                  "complexity": 1.0,
+                  "complexity": 2.0,
                   "component_hook_count": null,
                   "component_jsx_conditional_count": null,
                   "component_loc": null,
@@ -928,7 +928,7 @@
             "kind": null,
             "metrics": {
               "comment_noise": 3,
-              "complexity": 3.0,
+              "complexity": 4.0,
               "component_hook_count": null,
               "component_jsx_conditional_count": null,
               "component_loc": null,
