@@ -118,10 +118,14 @@ class Graph:
             self._resolved[key] = self.resolver.resolve(spec, from_file)
         return self._resolved[key]
 
-    def definer(self, file: Path, name: str, seen: Optional[set] = None) -> Optional[tuple[Path, str]]:
-        """The file and local name that declare export ``name`` of ``file`` (through re-exports)."""
+    def definer(self, file: Path, name: str, seen: Optional[set] = None, depth: int = 0) -> Optional[tuple[Path, str]]:
+        """
+        The file and local name that declare export ``name`` of ``file`` (through re-exports).
+        ``seen`` stops cycles and repeat visits. The cap is on chain depth, not on the visits: a wide
+        ``export *`` barrel (45 lines in ``@pandacss/shared``) visits more than 24 files before its last name.
+        """
         seen = seen if seen is not None else set()
-        if (file, name) in seen or len(seen) > 24:
+        if (file, name) in seen or depth > 24:
             return None
         seen.add((file, name))
         info = self.infos.get(file)
@@ -134,12 +138,12 @@ class Graph:
             target = self.resolve(spec, file)
             if target is None or imported == "*":
                 return None
-            return self.definer(target, imported, seen)
+            return self.definer(target, imported, seen, depth + 1)
         if name == "default":
             return None
         for spec in info.star_reexports:
             target = self.resolve(spec, file)
-            hit = self.definer(target, name, seen) if target is not None else None
+            hit = self.definer(target, name, seen, depth + 1) if target is not None else None
             if hit is not None:
                 return hit
         return None
