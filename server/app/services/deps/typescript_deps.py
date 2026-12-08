@@ -267,6 +267,7 @@ class TsModuleResolver:
         self.tsconfigs = TsConfigResolver(stop_at=self.root)
         self.workspace = self._workspace_packages()
         self._built: Dict[Path, Dict[str, Path]] = {}
+        self._manifests: Dict[Path, dict] = {}
 
     def _workspace_packages(self) -> Dict[str, Path]:
         out: Dict[str, Path] = {}
@@ -342,7 +343,7 @@ class TsModuleResolver:
 
     def package_entries(self, pkg: Path) -> Set[Path]:
         """Every source file that the package in ``pkg`` publishes: its ``exports``, ``main``, ``module``, ``source``, ``types`` and ``bin``."""
-        data = _package_json(pkg)
+        data = self._package_json(pkg)
         values: List[str] = []
         for key in ("main", "module", "source", "types", "typings", "bin", "exports"):
             _strings(data.get(key), values)
@@ -350,7 +351,7 @@ class TsModuleResolver:
 
     def package_files(self, pkg: Path, subpath: str = ".") -> List[Path]:
         """The source files behind ``subpath`` of the package in ``pkg``: ``"."`` for ``import "pkg"``, ``"core"`` for ``"pkg/core"``."""
-        data = _package_json(pkg)
+        data = self._package_json(pkg)
         values: List[str] = []
         if subpath == ".":
             _strings(data.get("source"), values)
@@ -403,6 +404,11 @@ class TsModuleResolver:
         return sorted(
             f for f in self.files if src in f.parents and fnmatch.fnmatchcase(_OUTPUT_EXT.sub("", f.relative_to(src).as_posix()), tail)
         )
+
+    def _package_json(self, pkg: Path) -> dict:
+        if pkg not in self._manifests:
+            self._manifests[pkg] = _package_json(pkg)
+        return self._manifests[pkg]
 
     def _build_entries(self, pkg: Path) -> Dict[str, Path]:
         """Output name -> source file, from the entry objects of ``pkg``'s ``*.config.*`` files and the JSON files they import."""
