@@ -16,6 +16,7 @@ mutant is off the disk.
 from __future__ import annotations
 
 import ast
+import collections
 import json
 import os
 import queue
@@ -333,11 +334,13 @@ class _Worker:
 
     def start(self) -> dict:
         self.proc = subprocess.Popen(
-            self.argv, cwd=self.cwd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+            self.argv, cwd=self.cwd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
             text=True, errors="replace", env=_env(self.cwd), start_new_session=True,
         )
         self.q: queue.Queue = queue.Queue()
+        self.err: collections.deque[str] = collections.deque(maxlen=40)
         threading.Thread(target=self._pump, args=(self.proc, self.q), daemon=True).start()
+        threading.Thread(target=self.err.extend, args=(self.proc.stderr,), daemon=True).start()
         try:
             first = self._next(self.start_timeout)
         except BaseException:
@@ -345,11 +348,16 @@ class _Worker:
             raise
         if first is None:
             self.close()
-            raise WarmError(f"the warm worker did not start within {self.start_timeout:.0f} s")
+            raise WarmError(f"the warm worker did not start within {self.start_timeout:.0f} s{self.stderr()}")
         if "error" in first:
             self.close()
-            raise WarmError(first["error"])
+            raise WarmError(first["error"] + self.stderr())
         return first
+
+    def stderr(self) -> str:
+        """The worker's last stderr lines, the whole cause when it dies: `; stderr: ...`, or nothing."""
+        text = "".join(self.err).strip()
+        return f"; stderr: {text}" if text else ""
 
     @staticmethod
     def _pump(proc, q) -> None:
@@ -364,7 +372,12 @@ class _Worker:
         except queue.Empty:
             return None
         if not line:
-            raise WarmError("the warm worker exited")
+            if self.proc is not None:
+                try:
+                    self.proc.wait(timeout=2)  # let the stderr reader finish
+                except subprocess.TimeoutExpired:
+                    pass
+            raise WarmError(f"the warm worker exited{self.stderr()}")
         return json.loads(line)
 
     def restart(self) -> None:

@@ -10,9 +10,19 @@ srcly mutate --at cli.ts:parseArgs --tests cli.test.ts -- node --experimental-st
 
 `--at` takes `<file>:<symbol>` (or `file::symbol`), relative to the current folder. `Outer.name` picks a method, and `name@line` picks one of several functions with the same name. The command after `--` runs in the copy's version of the current folder, with the test files appended.
 
+When the command names the runner (not a package script) and the current folder holds no config for it, the command runs from the nearest folder between the current folder and the file that does: `vitest.config.*`, `vite.config.*` or `vitest.workspace.*` for Vitest; `pytest.ini`, `pyproject.toml`, `setup.cfg`, `tox.ini` or `conftest.py` for pytest; `package.json` for `node --test`. So `srcly mutate --at packages/explorEDA/src/x.ts:f -- pnpm vitest run` from a monorepo root with no Vitest config runs from `packages/explorEDA`. The report's `Ran from` line and a note say so.
+
 ## srcly picks the tests
 
-srcly owns the test list: the files `srcly refs` lists (the test files that import or mock the file), or the files `--tests` names. The command after `--` names the runner and its options only.
+srcly owns the test list: the files `--tests` names, or else the first of these lists whose control mutant dies (see [The run](#the-run)):
+
+1. the test files that import or mock the file (the list `srcly refs` gives);
+2. the test files that import a file of the function's callers (the references `srcly refs` lists), one hop up;
+3. the same for the callers' callers, two hops up.
+
+A list whose control survives never calls the function, so its tests can kill no mutant: the next list holds only its own new tests. The report names each list it tried (`Tried ...`), the list it chose (`Tests (N, from callers (2 hops))`) and the callers at that hop. The callers come from the symbol index of the run folder (about 11–16 s on explorEDA, built only when list 1 is empty or fails). Tests outside the run folder need their own package's runner: srcly leaves them out and names them in a note. On explorEDA, `logDomain` and `countNonpositive` get their tests two hops up and `splitColon` one hop up, with no `--tests`.
+
+The command after `--` names the runner and its options only.
 
 srcly runs three runners, because it must read the command to know which tests run:
 
@@ -62,12 +72,12 @@ The mutants come from the complexity markers that the analyzers already record (
 
 ## The run
 
-1. srcly copies the Git checkout (tracked and untracked files, not ignored ones) to a temporary folder. It links each `node_modules`, `.venv` and `venv` to the checkout. srcly writes mutants only in the copy, and it plans from one read of the file: if the checkout changes before the copy is done, the run stops. A tool that caches into a linked `node_modules` or `.venv` can still write there. srcly turns off Vitest's results cache for this reason. srcly reads the links two levels down in each linked folder and the bytes of its top files before the first test command. If they differ after the baseline or at the end, srcly stops with an error that names them: the test command installed into the checkout.
+1. srcly copies the Git checkout (tracked and untracked files, not ignored ones) to a temporary folder. It links each `node_modules`, `.venv` and `venv` to the checkout. srcly writes mutants only in the copy, and it plans from one read of the file: if the checkout changes before the copy is done, the run stops. A tool that caches into a linked `node_modules` or `.venv` can still write there. srcly turns off Vitest's results cache for this reason. Before the first test command, srcly reads the checkout's state: the links two levels down in each linked folder, the links in pnpm's `.pnpm/<id>/node_modules`, the bytes of each linked folder's top files, and `git status` (with each listed file's size and mtime). This takes about 0.1 s for 3,050 links on explorEDA. If a link already points into a `srcly-mutate-*` folder (an earlier run removed it), srcly stops before it runs anything. After the baseline and at the end, srcly reads the state again. If a link points into srcly's copy, or the links, top files or `git status` changed, srcly stops with an error. The error names what changed and prints the repair command from the folder that holds the lockfile, such as `pnpm install --offline --config.confirmModulesPurge=false`, `npm install --prefer-offline`, `yarn install --offline`, `bun install` or `uv sync`. A `git status` change can also come from your own edits during the run; the error says so.
 2. The unmutated tests run first (the baseline). If they fail, the run is N/A.
-3. The control runs next. If the tests pass with a throw at the function's first line, they do not run the function, and the run is N/A.
+3. The control runs next. If the tests pass with a throw at the function's first line, they do not run the function. srcly then tries the next test list (steps 2 and 3 again), and the run is N/A when no list is left.
 4. Each mutant is written into the copy, the tests run, and the file is restored. Before each mutant, the copy's file must equal the checkout's, or the run stops. Ctrl+C and SIGTERM restore the file, kill the tests (SIGTERM, then SIGKILL, to the whole process group) and remove the copy. SIGKILL of srcly itself leaves them.
 
-A run is N/A, with the reason, never "0 survivors", when no test file imports the file (pass `--tests`), when the baseline fails, or when the control survives. A function with no decision points of its own has no mutants; the output names its nested functions.
+A run is N/A, with the reason, never "0 survivors", when no test file imports the file or a file of its callers up to two hops (pass `--tests`), when the baseline of a list fails, or when the control survives every list. A function with no decision points of its own has no mutants; the output names its nested functions.
 
 A package script runs as its own command (see above), so srcly can read Vitest's report and turn its cache off. A package script (`pnpm`, `npm`, `yarn` or `bun`) runs only from the folder that holds its `package.json`: from a subfolder, the package manager runs it from that other folder, so srcly stops.
 
@@ -88,7 +98,7 @@ A package script runs as its own command (see above), so srcly can read Vitest's
 - **Warm Vitest**, when the command names `vitest` with no flag other than `run`: one Vitest instance loads once (Vitest 2, 3 or 4). For each mutant srcly invalidates the file and runs the test files again. On Visual Notes a mutant takes 0.04–0.09 s, against 0.8–1.8 s cold.
 - **Warm pytest**, when the command names `pytest`: a fork server, started with the command's own interpreter. It loads pytest and the third-party modules that the tests reach, read with `ast`, never the project's code. It refuses to start if it holds a module from the project. Each mutant runs in a forked child.
 
-The warm Vitest worker reads none of the command's flags, so a flag such as `--config` sends the run cold, with a note. A warm worker that times out is killed, and starts again after the mutant is off the disk. If a warm worker does not start, or fails the baseline, the run goes on cold and says so.
+The warm Vitest worker reads none of the command's flags, so a flag such as `--config` sends the run cold, with a note. A warm worker that times out is killed, and starts again after the mutant is off the disk. If a warm worker does not start, or fails the baseline, the run goes on cold and says so, with the worker's whole error and its last stderr lines (40 at most).
 
 The run sets `CI=1`, `UV_NO_SYNC=1` (so `uv run` does not reinstall the project into the linked `.venv`), `pnpm_config_verify_deps_before_run=false` (pnpm 11 checks the deps before `pnpm exec` or `pnpm vitest`, finds them out of date under `CI=1`, and installs in the copy, which re-points every link in the checkout's `node_modules` at the copy; #692), `PYTHONDONTWRITEBYTECODE=1`, and puts the copy's folder first on `PYTHONPATH` (an editable install points at the checkout). Each write gets a later mtime, so a cache keyed on mtime and size cannot mistake one mutant for another.
 
