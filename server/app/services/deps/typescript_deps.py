@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import fnmatch
 import json
+import re
 import sys
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -264,6 +266,7 @@ class TsModuleResolver:
         self.files = files
         self.tsconfigs = TsConfigResolver(stop_at=self.root)
         self.workspace = self._workspace_packages()
+        self._built: Dict[Path, Dict[str, Path]] = {}
 
     def _workspace_packages(self) -> Dict[str, Path]:
         out: Dict[str, Path] = {}
@@ -320,25 +323,147 @@ class TsModuleResolver:
             if spec == name or spec.startswith(name + "/"):
                 pkg = self.workspace[name]
                 rest = spec[len(name) + 1 :]
-                tries = [pkg / rest, pkg / "src" / rest] if rest else self._package_entries(pkg)
+                hits = self.package_files(pkg, rest or ".")
+                if hits:
+                    return hits[0]
+                tries = [pkg / rest, pkg / "src" / rest] if rest else [pkg / "src" / "index", pkg / "index"]
                 for t in tries:
                     hit = self._try_module(t)
                     if hit is not None:
                         return hit
         return None
 
-    def _package_entries(self, pkg: Path) -> List[Path]:
-        entries: List[Path] = []
+    # -- package entries ---------------------------------------------------------
+    #
+    # A package's `exports`, `main` and `bin` often name build output (`./dist/core.js`), not source.
+    # The build config says which source file each output comes from: an entry object maps an output
+    # name to a source file (tsup's `entry: { core: "src/charts/registry.ts" }`, here or in a JSON file
+    # the config imports). Without one, `dist/x.js` is taken to come from `src/x.ts`.
+
+    def package_entries(self, pkg: Path) -> Set[Path]:
+        """Every source file that the package in ``pkg`` publishes: its ``exports``, ``main``, ``module``, ``source``, ``types`` and ``bin``."""
+        data = _package_json(pkg)
+        values: List[str] = []
+        for key in ("main", "module", "source", "types", "typings", "bin", "exports"):
+            _strings(data.get(key), values)
+        return {hit for v in values for hit in self.output_source(pkg, v)}
+
+    def package_files(self, pkg: Path, subpath: str = ".") -> List[Path]:
+        """The source files behind ``subpath`` of the package in ``pkg``: ``"."`` for ``import "pkg"``, ``"core"`` for ``"pkg/core"``."""
+        data = _package_json(pkg)
+        values: List[str] = []
+        if subpath == ".":
+            _strings(data.get("source"), values)
+        exports = data.get("exports")
+        if exports is not None and not (isinstance(exports, dict) and any(k.startswith(".") for k in exports)):
+            exports = {".": exports}  # a string, a list or bare conditions: the root entry
+        key = "." if subpath == "." else "./" + subpath
+        if isinstance(exports, dict):
+            if key in exports:
+                _strings(exports[key], values)
+            else:
+                for pattern, target in exports.items():
+                    if pattern.count("*") == 1 and fnmatch.fnmatchcase(key, pattern):
+                        head, tail = pattern.split("*")
+                        star = key[len(head) : len(key) - len(tail)]
+                        values += [v.replace("*", star) for v in _strings(target, [])]
+        if subpath == ".":
+            for k in ("module", "main", "types", "typings"):
+                _strings(data.get(k), values)
+        out: List[Path] = []
+        for v in values:
+            out += [hit for hit in self.output_source(pkg, v) if hit not in out]
+        return out
+
+    def output_source(self, pkg: Path, value: str) -> List[Path]:
+        """The source files behind one path of ``pkg``'s ``package.json`` (``./dist/charts/*.js`` may name several)."""
+        rel = value[2:] if value.startswith("./") else value.lstrip("/")
+        if "*" not in rel:
+            hit = self._try_module(pkg / _DTS.sub("", rel))
+            if hit is not None:
+                return [hit]
+        name = _OUTPUT_EXT.sub("", rel)
+        if name == rel and not rel.endswith("*"):
+            return []  # not a script (`./dist/style.css`, `./package.json`)
+        parts = name.split("/")
+        built = self._build_entries(pkg)
+        # The longest tail of the path that an entry object names: `dist/cli/x` is output `x` of a config with `outDir: "dist/cli"`.
+        for i in range(len(parts)):
+            tail = "/".join(parts[i:])
+            hits = sorted({src for out, src in built.items() if fnmatch.fnmatchcase(out, tail)})
+            if hits:
+                return hits
+        if len(parts) < 2:
+            return []
+        tail = "/".join(parts[1:])
+        if "*" not in tail:
+            hit = self._try_module(pkg / "src" / tail)
+            return [hit] if hit is not None else []
+        src = pkg / "src"
+        return sorted(
+            f for f in self.files if src in f.parents and fnmatch.fnmatchcase(_OUTPUT_EXT.sub("", f.relative_to(src).as_posix()), tail)
+        )
+
+    def _build_entries(self, pkg: Path) -> Dict[str, Path]:
+        """Output name -> source file, from the entry objects of ``pkg``'s ``*.config.*`` files and the JSON files they import."""
+        if pkg in self._built:
+            return self._built[pkg]
+        out: Dict[str, Path] = {}
+        for text in config_texts(pkg):
+            for m in _ENTRY_PAIR.finditer(text):
+                key = (m.group(1) or m.group(2)).removeprefix("./")
+                hit = self._try_module(pkg / m.group(3))
+                if hit is not None:
+                    out.setdefault(_OUTPUT_EXT.sub("", key), hit)
+        self._built[pkg] = out
+        return out
+
+
+_DTS = re.compile(r"\.d\.[cm]?ts$")
+_OUTPUT_EXT = re.compile(r"(\.d)?\.[cm]?[jt]sx?$")
+# `name: "src/x.ts"` or `"name": "./src/x.ts"`: one output of an entry object.
+_ENTRY_PAIR = re.compile(r"""(?:["']([^"'\n]+)["']|([\w$-]+))\s*:\s*["'`]([^"'`\s]+\.[cm]?[jt]sx?)["'`]""")
+_JSON_IMPORT = re.compile(r"""(?:from|require\()\s*["'](\.{1,2}/[^"']+\.json)["']""")
+
+
+def config_texts(pkg: Path) -> List[str]:
+    """The text of each ``*.config.*`` script in ``pkg`` and of each JSON file it imports (``import { entries } from "./entries.json"``)."""
+    out: List[str] = []
+    for cfg in sorted(pkg.glob("*.config.*")):
+        if cfg.suffix not in _RESOLVE_EXTS or not cfg.is_file():
+            continue
         try:
-            data = json.loads((pkg / "package.json").read_text(encoding="utf-8"))
-        except Exception:
-            data = {}
-        for key in ("source", "types", "module", "main"):
-            v = data.get(key)
-            if isinstance(v, str):
-                entries.append(pkg / v.replace(".d.ts", ""))
-        entries += [pkg / "src" / "index", pkg / "index"]
-        return entries
+            text = cfg.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        out.append(text)
+        for spec in _JSON_IMPORT.findall(text):
+            try:
+                out.append((cfg.parent / spec).read_text(encoding="utf-8", errors="replace"))
+            except OSError:
+                continue
+    return out
+
+
+def _package_json(pkg: Path) -> dict:
+    try:
+        data = json.loads((pkg / "package.json").read_text(encoding="utf-8"))
+    except Exception:  # noqa: BLE001 - a broken package.json names no entry
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def _strings(v, out: List[str]) -> List[str]:
+    """Every string in a ``package.json`` value (conditions and ``bin`` maps nest)."""
+    if isinstance(v, str):
+        out.append(v)
+    elif isinstance(v, dict):
+        for x in v.values():
+            _strings(x, out)
+    elif isinstance(v, list):
+        for x in v:
+            _strings(x, out)
+    return out
 
 
 def external_package(spec: str) -> str:

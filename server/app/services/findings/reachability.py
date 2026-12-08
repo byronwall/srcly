@@ -21,7 +21,8 @@ Entries, with no configuration:
   ``src/{app,main,index,entry-*,middleware}.*`` beside a ``package.json``;
 - files directly in a ``scripts`` or ``bin`` folder beside a ``package.json``
   (run by hand or by another program);
-- every ``*.config.*`` file, and each string in it or in a package's
+- every ``*.config.*`` file, and each string in it, in a JSON file it
+  imports, or in a package's
   ``.*rc*`` files that names a source file (``"./src/ws/jobs.ts"`` in a Vite
   route table, a Vitest alias target, an oxlint JS plugin);
 - ``index.html`` script sources;
@@ -31,8 +32,12 @@ Entries, with no configuration:
   extension's code injects with ``executeScript``;
 - a file below a ``scripts`` or ``bin`` folder that a Markdown doc names by
   its path (``scripts/browser/example-check.mjs``): people run or copy it;
-- ``package.json`` ``main``/``module``/``bin``/``exports`` and the files its
-  ``scripts`` run.
+- ``package.json`` ``main``/``module``/``types``/``bin``/``exports`` and the files its
+  ``scripts`` run. A path into build output (``./dist/core.js``) maps back to
+  its source through the build config's entry object (``entry: { core:
+  "src/charts/registry.ts" }``, also from a JSON file the config imports), or
+  else to ``src/core.*``. An import by a workspace package's name
+  (``from "exploreda/core"``) resolves the same way.
 
 An entry's exports are not judged. Neither are the names a production entry
 re-exports, by name or through ``export *``, at any depth: they are its
@@ -55,7 +60,7 @@ from typing import Iterable, Optional
 
 from app.services import srcly_config
 from app.services.deps.common import is_test_path, walk_source_files
-from app.services.deps.typescript_deps import TS_EXTENSIONS, TsFileInfo, TsImport, TsModuleResolver, parse_ts_file
+from app.services.deps.typescript_deps import _JSON_IMPORT, TS_EXTENSIONS, TsFileInfo, TsImport, TsModuleResolver, parse_ts_file
 from app.services.findings.model import Finding
 from app.services.findings.tools import Tool, ToolTimeout, timeout_for
 
@@ -109,6 +114,7 @@ class Graph:
         self.passers: dict[tuple[Path, str], set[Path]] = {}
         self.whole: set[Path] = set()
         """Files imported as a whole (namespace, dynamic, ``require``): every export counts as used."""
+        self._exported: dict[Path, set[tuple[Path, str]]] = {}
         for f, info in self.infos.items():
             self._link(f, info)
 
@@ -172,16 +178,10 @@ class Graph:
                     out.add(hit)
         return out
 
-    def _star_targets(self, file: Path, seen: set[Path]) -> None:
-        """``file`` and every file its re-exports reach: a whole-module import uses all of them."""
-        if file in seen or file not in self.infos:
-            return
-        seen.add(file)
-        info = self.infos[file]
-        for spec in [*info.star_reexports, *(s for s, _ in info.reexports.values())]:
-            target = self.resolve(spec, file)
-            if target is not None:
-                self._star_targets(target, seen)
+    def _exports_of(self, file: Path) -> set[tuple[Path, str]]:
+        if file not in self._exported:
+            self._exported[file] = self.exposed([file])
+        return self._exported[file]
 
     def _link(self, f: Path, info: TsFileInfo) -> None:
         source = info.tree_root.text.decode("utf-8", "replace") if info.tree_root is not None else ""
@@ -200,10 +200,12 @@ class Graph:
                         if hit[0] != target:
                             self.edges[f].add(hit[0])
             elif imp.kind in ("namespace", "dynamic", "reexport_ns", "url"):
-                seen: set[Path] = set()
-                self._star_targets(target, seen)
-                self.whole |= seen
-                self.edges[f] |= seen
+                # The whole module is used: every name it exports, including what it re-exports
+                # from other files. Those files' other exports stay judged.
+                self.whole.add(target)
+                for hit in self._exports_of(target):
+                    self.users.setdefault(hit, set()).add(f)
+                    self.edges[f].add(hit[0])
             elif imp.kind == "reexport":
                 # `export {a} from` only passes the name through: the barrel's
                 # importer is the user, but the barrel needs the export to stay.
@@ -259,25 +261,7 @@ def _package_json_entries(pkg: Path, graph: Graph) -> set[Path]:
         data = json.loads((pkg / "package.json").read_text(encoding="utf-8"))
     except Exception:  # noqa: BLE001
         return set()
-    values: list[str] = []
-
-    def collect(v) -> None:
-        if isinstance(v, str):
-            values.append(v)
-        elif isinstance(v, dict):
-            for x in v.values():
-                collect(x)
-        elif isinstance(v, list):
-            for x in v:
-                collect(x)
-
-    for key in ("main", "module", "source", "bin", "exports"):
-        collect(data.get(key))
-    out: set[Path] = set()
-    for v in values:
-        hit = graph.resolver._try_module(pkg / v.replace(".d.ts", ""))
-        if hit is not None:
-            out.add(hit)
+    out = graph.resolver.package_entries(pkg)
     for cmd in (data.get("scripts") or {}).values():
         if not isinstance(cmd, str):
             continue
@@ -430,6 +414,12 @@ def find_entries(graph: Graph, extra_globs: Iterable[str] = ()) -> tuple[set[Pat
             text = f.read_text(encoding="utf-8")
         except OSError:
             continue
+        # A JSON file the config imports holds config strings too (tsup's entries in `entries.json`).
+        for spec in _JSON_IMPORT.findall(text):
+            try:
+                text += "\n" + (f.parent / spec).read_text(encoding="utf-8", errors="replace")
+            except OSError:
+                continue
         hits = _strings_to_files(text, f.parent, graph)
         (tests if "vitest" in f.name or "playwright" in f.name else prod).update(hits)
     for pkg in _package_dirs(graph.infos, root):

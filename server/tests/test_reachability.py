@@ -140,3 +140,34 @@ def test_messages_name_the_right_action(tmp_path: Path) -> None:
     assert got[("lib.ts", 6, "test-only-export")] == "`Element` is imported only by tests; no production code uses it"
     assert got[("lib.ts", 2, "test-only-export")] == "`inner` is imported only by tests; its own file uses it too"
     assert got[("lib.ts", 3, "test-only-export")] == "`lone` is imported only by tests; no production code uses it"
+
+
+def test_a_published_library_keeps_its_api_through_its_build_config(tmp_path: Path) -> None:
+    """`exports` names `dist/`; the build config's entry object (from a JSON file it imports) maps it back to source."""
+    root = tmp_path.resolve()
+    lib = root / "packages" / "lib"
+    _write(root / "package.json", '{"name": "repo", "private": true}')
+    _write(
+        lib / "package.json",
+        '{"name": "lib", "main": "./dist/Main.cjs", "exports": {".": {"types": "./dist/Main.d.ts", "import": "./dist/Main.js"},'
+        ' "./core": "./dist/core.js", "./charts/*": "./dist/charts/*.js"}}',
+    )
+    _write(lib / "entries.json", '{"entries": {"Main": "src/components/Main.tsx", "core": "src/charts/registry.ts", "charts/bar": "src/charts/bar/definition.ts"}}')
+    _write(lib / "tsup.config.ts", 'import { entries } from "./entries.json";\nexport default { entry: entries, outDir: "dist" };\n')
+    _write(lib / "src" / "components" / "Main.tsx", 'export { formatDsl } from "../lib/dsl";\nexport function Main() { return null; }\n')
+    _write(lib / "src" / "lib" / "dsl.ts", "export const formatDsl = 1;\nexport const internal = 2;\nexport const viaName = 3;\n")
+    _write(lib / "src" / "charts" / "registry.ts", "export function registerChart() {}\n")
+    _write(lib / "src" / "charts" / "bar" / "definition.ts", "export const barChart = {};\n")
+    _write(lib / "src" / "lib" / "dead.ts", "export const dead = 1;\n")
+    # An app imports the library by its package name: a deep path and, as a whole, the root entry.
+    app = root / "apps" / "web"
+    _write(app / "package.json", '{"name": "web"}')
+    _write(app / "src" / "main.ts", 'import { viaName } from "lib/src/lib/dsl";\nvoid import("lib").then((m) => m.Main(viaName));\n')
+
+    got = {(Path(f.path).relative_to(root).as_posix(), f.rule, f.line) for f in analyze(root)}
+
+    # `internal` stays unused: the whole-module import of "lib" uses what Main.tsx exports, not every name of dsl.ts.
+    assert got == {
+        ("packages/lib/src/lib/dsl.ts", "unused-export", 2),
+        ("packages/lib/src/lib/dead.ts", "unreachable-file", 1),
+    }
