@@ -68,7 +68,7 @@ class Run:
 
     @property
     def checked(self) -> bool:
-        """It ran its check: it passed, or it failed with type errors (not a missing tool or a crash)."""
+        """It ran a type check: it passed, or it failed with type errors (not a missing tool or a crash)."""
         return self.code == 0 or any(" error TS" in k for k in self.errors)
 
 
@@ -304,9 +304,7 @@ class _Copy:
     def __init__(self, copy: Path, top: Path, every: list[Finding], planner: Callable) -> None:
         self.copy, self.top, self.planner = copy, top, planner
         full = planner(every)
-        self.original: dict[str, bytes] = dict(full.original)
-        for path in full.deleted:
-            self.original[path] = Path(path).read_bytes()
+        self.original: dict[str, bytes] = dict(full.original)  # deleted files too
         for path, data in self.original.items():
             if self.at(path).read_bytes() != data:
                 raise SystemExit(f"srcly fix: {self.rel(path)} changed while srcly copied the checkout; run it again")
@@ -426,7 +424,9 @@ def run(root: Path, applied: list[Finding], planner: Callable) -> Outcome:
             baseline = {s.label: run_script(s, copy, 1800) for s in scripts}
             for s in list(scripts):
                 b = baseline[s.label]
-                if b.checked:
+                # A type check that reports type errors still checks every file. A build that fails stops at
+                # its first failing step, so the steps after it (a bundler) run in no round.
+                if b.code == 0 or (s.name in TYPE_CHECKS and b.checked):
                     if b.code != 0:
                         out.notes.append(f"{s.label} fails before any fix ({sum(b.errors.values())} errors); "
                                          "only errors it did not have count")
@@ -435,9 +435,14 @@ def run(root: Path, applied: list[Finding], planner: Callable) -> Outcome:
                 scripts.remove(s)
                 out.scripts.remove(s.label)
                 said = next(iter(b.errors), "") or " ".join(b.tail.split())[-200:]
-                why = f"{s.label} fails on the unchanged copy without a type error ({said})"
-                if s.pkg.path in touched and s.name in TYPE_CHECKS:
-                    lost = [f for f in try_ if _owner_path(packages, f, top) == s.pkg.path]
+                why = (f"{s.label} fails on the unchanged copy without a type error ({said})" if s.name in TYPE_CHECKS
+                       else f"{s.label} fails on the unchanged copy, so it checks nothing ({said})")
+                if s.pkg.path in touched:
+                    # The fixes that needed it: all of the package's for its type check or a declaration build,
+                    # its deletions for any other build.
+                    every = s.name in TYPE_CHECKS or _publishes_types(s.pkg)
+                    lost = [f for f in try_ if _owner_path(packages, f, top) == s.pkg.path
+                            and (every or (f.fix or {}).get("delete"))]
                     try_ = [f for f in try_ if f not in lost]
                     out.unverified.setdefault(why, []).extend(lost)
                 else:

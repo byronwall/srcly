@@ -37,6 +37,7 @@ class FixPlan:
     changed: dict[str, bytes] = field(default_factory=dict)
     """Path → new content."""
     original: dict[str, bytes] = field(default_factory=dict)
+    """Path → the bytes the plan read: each changed file, and each deleted one."""
     deleted: list[str] = field(default_factory=list)
     applied: list[Finding] = field(default_factory=list)
     skipped: list[tuple[Finding, str]] = field(default_factory=list)
@@ -53,6 +54,11 @@ def plan(findings: Iterable[Finding], rules: Optional[set[str]] = None) -> FixPl
         if f.fix.get("delete"):
             if not rules or f.rule not in rules or f.rule not in DELETE_RULES:
                 out.held.append(f)
+                continue
+            try:
+                out.original[f.path] = Path(f.path).read_bytes()
+            except OSError as exc:
+                out.skipped.append((f, f"could not read: {exc}"))
                 continue
             out.deleted.append(f.path)
             out.applied.append(f)
@@ -171,7 +177,7 @@ def verified_plan(root: Path, fix_plan: FixPlan, rules: Optional[set[str]]):
             now = Path(path).read_bytes()
         except OSError:
             now = None
-        if now != outcome.original.get(path) or (path in kept.original and kept.original[path] != now):
+        if now is None or now != outcome.original.get(path) or now != fix_plan.original.get(path):
             raise SystemExit(f"srcly fix: {path} changed while srcly verified the fixes; srcly wrote nothing. Run it again.")
     return outcome, kept
 
