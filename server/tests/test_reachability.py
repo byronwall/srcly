@@ -195,6 +195,7 @@ def test_a_second_check_sets_each_reach_finding_tier(tmp_path: Path) -> None:
     _write(app / "data-samples" / "battery_day.ts", 'import { load } from "./prepare/shared";\nload();\n')
     _write(app / "data-samples" / "prepare" / "shared.ts", "export const load = () => 1;\n")
     _write(app / "src" / "scatter.bench.ts", "export {};\n")
+    _write(app / "data-samples" / "yield_gap.ts", "// Usage: pnpm tsx data-samples/yield_gap.ts\nexport {};\n")
     # Dead: only a docs/ page and another dead file name them.
     _write(app / "src" / "hooks" / "use-mobile.ts", 'import { cloneDeep } from "./cloneDeep";\nexport const m = cloneDeep(1);\n')
     _write(app / "src" / "hooks" / "cloneDeep.ts", "export const cloneDeep = (x: number) => x;\n")
@@ -213,6 +214,7 @@ def test_a_second_check_sets_each_reach_finding_tier(tmp_path: Path) -> None:
         ("data-samples/battery_day.ts", "unreachable-file", 1): "low",
         ("data-samples/prepare/shared.ts", "unreachable-file", 1): "low",
         ("src/scatter.bench.ts", "unreachable-file", 1): "low",
+        ("data-samples/yield_gap.ts", "unreachable-file", 1): "low",
         ("src/hooks/use-mobile.ts", "unreachable-file", 1): "high",
         ("src/hooks/cloneDeep.ts", "unreachable-file", 1): "high",
         ("src/drag.ts", "test-only-export", 2): "low",

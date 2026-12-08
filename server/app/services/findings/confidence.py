@@ -14,6 +14,8 @@ not see. On explorEDA this demoted 43 of 51 live hits and 0 of 10 dead files
   (its file name, with the extension);
 - a file that is ``low`` this way names it, or imports it (its module as a
   path, ``"./prepare/shared"``): the files run together;
+- it names itself (a usage line in a hand-run script's header: 6 of 7 such
+  hits on explorEDA were live, the 7th noise);
 - it is a benchmark (``*.bench.*``), which a bench runner finds by its name.
 
 Otherwise it is ``high``.
@@ -123,6 +125,18 @@ def _names_module(text: Optional[str], stem: str) -> bool:
     return text is not None and re.search(rf"(?<=[/'\"`]){re.escape(stem)}(?=[/'\"`.])", text) is not None
 
 
+def signature(root: Path) -> str:
+    """
+    What the text check reads beyond ``root``: a scan of a subfolder reads the
+    whole repo, whose changes the scan's own fingerprint does not see.
+    """
+    from app.services import cache
+    from app.services.analysis import find_repo_root
+
+    repo = find_repo_root(root)
+    return "" if repo == root.resolve() else cache.fingerprint(repo)
+
+
 def _module_stem(rel: str) -> str:
     """How an import names the file: ``lib/fieldProfiles.ts`` → ``fieldProfiles``; ``lib/dsl/index.ts`` → ``dsl``."""
     parts = rel.split("/")
@@ -193,6 +207,9 @@ def _tier_unreachable(
         if live:
             more = f" and {len(live) - 1} more" if len(live) > 1 else ""
             why[r] = f"named by {live[0]}{more}: it may be run or loaded by name"
+        elif os.path.basename(r) in by_file.get(r, ()):
+            # A usage line (`pnpm tsx apps/data-samples/yield_gap.ts`) in its own header: a script run by hand.
+            why[r] = "it names itself, as a script's usage line does: it may be run by hand"
     # Closure: a file that a demoted file names runs with it.
     while True:
         more = {}

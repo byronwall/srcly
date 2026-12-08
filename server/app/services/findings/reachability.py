@@ -619,6 +619,9 @@ class ReachabilityTool(Tool):
         )
         self._files = files
 
+    def signature(self) -> str:
+        return f"{super().signature()}|confidence={confidence.signature(self.root)}"
+
     def check(self):
         deadline = time.monotonic() + self.timeout
         files = [Path(f) for f in self._files] if self._files is not None else walk_source_files(self.root, TS_EXTENSIONS)

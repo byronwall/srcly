@@ -219,7 +219,12 @@ def test_a_fallback_on_a_type_that_also_types_parsed_json_is_low_confidence(tmp_
         "export type SavedViewsSession = { views: { settings: SavedDataStructure }[] };\n"
         "export const load = (raw: string) => JSON.parse(raw) as SavedViewsSession;\n"
         # A library type is every value's: parsed `string[]` says nothing about other string arrays.
-        "export const names = (raw: string) => JSON.parse(raw) as string[];\n",
+        "export const names = (raw: string) => JSON.parse(raw) as string[];\n"
+        # A generic helper: its callers' types are the parsed ones. A JSON deep copy of a typed value is not.
+        "export type Other = { label: string; id: string };\n"
+        "export async function getJson<T>(url: string): Promise<T> { return (await (await fetch(url)).json().catch(() => ({}))) as T; }\n"
+        "export const other = () => getJson<Other>('/o');\n"
+        "export const copy = <T,>(v: T) => JSON.parse(JSON.stringify(v)) as T;\n",
     )
     write(
         root,
@@ -229,12 +234,16 @@ def test_a_fallback_on_a_type_that_also_types_parsed_json_is_low_confidence(tmp_
         "type Store = { getColumnNames: () => string[] };\n"
         "export const nameOf = (scale: SerializedColorScale) => scale.name ?? scale.id;\n"
         "export const xOf = (p: Point) => p.x ?? 0;\n"
-        "export const columns = (s: Store) => s.getColumnNames?.();\n",
+        "export const columns = (s: Store) => s.getColumnNames?.();\n"
+        'import type { Other } from "./session";\n'
+        "export const labelOf = (o: Other) => o.label ?? o.id;\n",
     )
     tools = copied_type_casts.plan(root, root)
     _, findings = run(tools[0])
     got = {(Path(f.path).name, f.line): (f.confidence, f.why) for f in findings if f.rule == "dead-nullish-fallback"}
-    assert {k: tier for k, (tier, _) in got.items()} == {("history.ts", 4): "low", ("history.ts", 5): "high", ("history.ts", 6): "high"}
+    assert {k: tier for k, (tier, _) in got.items()} == {
+        ("history.ts", 4): "low", ("history.ts", 5): "high", ("history.ts", 6): "high", ("history.ts", 8): "low",
+    }
     assert got[("history.ts", 4)][1] == (
         "`scale` is `SerializedColorScale`, which also types what JSON.parse reads at src/session.ts:4: the data may not match it"
     )

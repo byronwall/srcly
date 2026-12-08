@@ -352,6 +352,9 @@ function untrustedCall(node) {
   const sym = symbolOf(node.expression);
   if (!fromLib(sym)) return null;
   const name = checker.getFullyQualifiedName(sym);
+  // `JSON.parse(JSON.stringify(value))` is a deep copy of a typed value, not data from outside.
+  const arg = node.arguments[0] && unwrap(node.arguments[0]);
+  if (name === "JSON.parse" && arg && ts.isCallExpression(arg) && lyingCallee(unwrap(arg.expression))) return null;
   if (name === "JSON.parse") return "JSON.parse";
   if (node.expression.name.text === "json" && node.arguments.length === 0) return "a response's .json()";
   return null;
@@ -359,7 +362,12 @@ function untrustedCall(node) {
 // The type the program gives a source's value: a cast, else the type its place expects.
 function claimedType(call) {
   let e = call;
-  while (ts.isParenthesizedExpression(e.parent) || ts.isAwaitExpression(e.parent) || ts.isNonNullExpression(e.parent)) e = e.parent;
+  // `res.json().catch(() => ({}))` and `.finally(...)` keep the value.
+  const keeps = (p) =>
+    ts.isPropertyAccessExpression(p) && ["catch", "finally"].includes(p.name.text) && ts.isCallExpression(p.parent) && p.parent.expression === p;
+  while (ts.isParenthesizedExpression(e.parent) || ts.isAwaitExpression(e.parent) || ts.isNonNullExpression(e.parent) || keeps(e.parent)) {
+    e = keeps(e.parent) ? e.parent.parent : e.parent;
+  }
   const p = e.parent;
   if ((ts.isAsExpression(p) || ts.isTypeAssertionExpression(p)) && p.expression === e) return checker.getTypeFromTypeNode(p.type);
   return checker.getContextualType(e) ?? null;
@@ -369,8 +377,10 @@ function untrustedTypes() {
   if (untrusted) return untrusted;
   untrusted = { types: new Map(), symbols: new Map() };
   const queue = [];
-  for (const sf of program.getSourceFiles()) {
-    if (sf.isDeclarationFile || !isOwn(sf) || TEST_FILE.test(sf.fileName)) continue;
+  // A generic helper (`getJson<T>(url) { return (await res.json()) as T }`): the types are its callers' `T`s.
+  const generic = new Map();
+  const own = program.getSourceFiles().filter((sf) => !sf.isDeclarationFile && isOwn(sf) && !TEST_FILE.test(sf.fileName));
+  for (const sf of own) {
     if (!sf.text.includes("JSON.parse") && !sf.text.includes(".json(")) continue;
     const stack = [sf];
     while (stack.length) {
@@ -379,9 +389,28 @@ function untrustedTypes() {
       const type = kind && claimedType(node);
       if (type) {
         const at = sf.getLineAndCharacterOfPosition(node.getStart(sf));
-        queue.push([type, { kind, file: path.resolve(sf.fileName), line: at.line + 1 }]);
+        const source = { kind, file: path.resolve(sf.fileName), line: at.line + 1 };
+        const param = type.flags & ts.TypeFlags.TypeParameter ? type.getSymbol()?.declarations?.[0] : null;
+        const fn = param && ts.isTypeParameterDeclaration(param) && ts.isFunctionLike(param.parent) ? param.parent : null;
+        if (fn && !generic.has(fn)) generic.set(fn, source);
+        else if (!fn) queue.push([type, source]);
       }
       ts.forEachChild(node, (c) => { stack.push(c); });
+    }
+  }
+  if (generic.size) {
+    const names = [...generic.keys()].map((fn) => (fn.name ?? (ts.isVariableDeclaration(fn.parent) ? fn.parent.name : null))?.getText()).filter(Boolean);
+    for (const sf of own) {
+      if (!names.some((n) => sf.text.includes(n))) continue;
+      const stack = [sf];
+      while (stack.length) {
+        const node = stack.pop();
+        if (ts.isCallExpression(node)) {
+          const source = generic.get(checker.getResolvedSignature(node)?.declaration);
+          if (source) queue.push([checker.getTypeAtLocation(node), source]);
+        }
+        ts.forEachChild(node, (c) => { stack.push(c); });
+      }
     }
   }
   for (let i = 0; i < queue.length && untrusted.types.size < TYPE_BUDGET; i++) {
