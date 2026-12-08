@@ -16,7 +16,10 @@ const realpath = (file) => {
   }
 };
 
-const [configPath, scopeDir] = process.argv.slice(2);
+const [configPath, scopeDir, ...flags] = process.argv.slice(2);
+// The package checks with tsgo or a newer TypeScript: an option (TS5023, TS5025) or option value (TS6046)
+// this TypeScript does not know is left out, as tsc leaves it out, and the rest of the config is read.
+const unknownOptionCodes = flags.includes("--allow-unknown-options") ? new Set([5023, 5025, 6046]) : new Set();
 let ts;
 try {
   ts = createRequire(path.resolve(configPath))("typescript");
@@ -32,7 +35,7 @@ const config = ts.getParsedCommandLineOfConfigFile(configPath, {}, {
 });
 // A broken config (a missing `extends` base) changes what the checker sees: N/A, not a clean 0.
 // TS18003 (no inputs) is an empty project, which checks nothing.
-const fatal = config?.errors.find((d) => d.code !== 18003);
+const fatal = config?.errors.find((d) => d.code !== 18003 && !unknownOptionCodes.has(d.code));
 if (fatal) configError.push(ts.flattenDiagnosticMessageText(fatal.messageText, " "));
 if (!config || configError.length) {
   console.log(JSON.stringify({ error: `tsconfig: ${configError[0] ?? "unreadable"}` }));

@@ -407,6 +407,11 @@ def _headless_parser() -> argparse.ArgumentParser:
         default=None,
         help="A capability ID from docs/capabilities/*.yaml: its promise, files, tests and top refactor targets.",
     )
+    explain_parser.add_argument(
+        "--packages",
+        action="store_true",
+        help="One row per package: entries mapped to source, test runner, check scripts, TypeScript, install.",
+    )
     explain_parser.add_argument("--limit", type=_positive_int, default=10, help="Rows per table.")
     explain_parser.add_argument(
         "--profile",
@@ -854,6 +859,18 @@ def _dispatch(args) -> None:
 
     if args.command == "explain":
         target_path = _resolve_target_path(args.path).resolve()
+        if args.packages:
+            import json
+
+            from app.services import packages
+            from app.services.analysis import find_repo_root
+
+            if args.capability or args.at:
+                raise SystemExit("srcly explain: --packages lists the whole repository; leave out --at and --capability.")
+            repo = find_repo_root(target_path if target_path.is_dir() else target_path.parent)
+            found = packages.find_packages(target_path, repo)
+            print(json.dumps(packages.as_json(found, repo), indent=2) if args.format == "json" else packages.render(found), end="")
+            return
         if args.capability:
             if args.at:
                 raise SystemExit("srcly explain: --capability and --at name two scopes; pass one.")

@@ -29,6 +29,10 @@ class ToolTimeout(ToolFailed):
     pass
 
 
+class ToolSkipped(ToolFailed):
+    """The tool was planned but cannot run here for a known reason (its package is not installed)."""
+
+
 def _env_timeout(name: str, default: float) -> float:
     raw = os.environ.get(name)
     try:
@@ -92,6 +96,25 @@ class Tool:
         )
 
 
+class SkippedTool(Tool):
+    """
+    A check the plan keeps but does not run, so every output names it: its
+    files read N/A, ``srcly findings`` counts it as not run, and the report's
+    checks line lists it. ``rules``: what it would have reported.
+    """
+
+    def __init__(self, id: str, tool: str, label: str, root: Path, extensions: Sequence[str], reason: str, rules: tuple[str, ...] = ()) -> None:
+        super().__init__(id=id, tool=tool, label=label, source="project", root=root, extensions=tuple(extensions))
+        self.reason = reason
+        self.rules = rules
+
+    def signature(self) -> str:
+        return f"{super().signature()}|skipped={self.reason}"
+
+    def check(self):
+        raise ToolSkipped(self.reason)
+
+
 class MissingTool(Tool):
     """A tool that should run but can't: its files show N/A with ``reason``."""
 
@@ -111,6 +134,9 @@ def run(tool: Tool) -> tuple[ToolRun, list[Finding]]:
         findings, files = tool.check()
     except ToolTimeout:
         result.status, result.reason = "na", f"{tool.label} timed out after {tool.timeout:g}s"
+        findings = []
+    except ToolSkipped as exc:
+        result.status, result.reason = "na", f"{tool.label} not run: {exc}"
         findings = []
     except ToolFailed as exc:
         result.status, result.reason = "na", f"{tool.label} failed: {exc}"
