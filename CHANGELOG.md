@@ -1,5 +1,32 @@
 # Changelog
 
+## [1.20.0](https://github.com/byronwall/srcly/compare/v1.19.0...v1.20.0) (2026-12-08)
+
+
+### Features
+
+* **cli:** srcly eval against stored hand labels, and srcly commands ([#701](https://github.com/byronwall/srcly/issues/701)) ([15e5018](https://github.com/byronwall/srcly/commit/15e5018da27d892a7f7ddd429c28ce140c67fc64))
+* **findings:** a confidence tier per finding; fix acts only on high ([#709](https://github.com/byronwall/srcly/issues/709)) ([4686bc2](https://github.com/byronwall/srcly/commit/4686bc2c8b35a15f7478f28bf025ef8e2cca7062))
+* **findings:** rank findings by stakes and print an act-first list ([#711](https://github.com/byronwall/srcly/issues/711)) ([9e8a86f](https://github.com/byronwall/srcly/commit/9e8a86f7324b285d9f674cb1f54d305ff806b39b))
+* **fix:** --write verifies each fix with the package's own checks ([#708](https://github.com/byronwall/srcly/issues/708)) ([c9db0c9](https://github.com/byronwall/srcly/commit/c9db0c97ad107fadc229accc0b2dfc83d88930bf))
+* **mutate:** check the checkout around each run, and pick tests through callers ([#706](https://github.com/byronwall/srcly/issues/706)) ([4b0c897](https://github.com/byronwall/srcly/commit/4b0c897412c3c13878616ed0224320343688f84d))
+* **packages:** one package model; tsc skips uninstalled packages; partial totals ([#703](https://github.com/byronwall/srcly/issues/703)) ([905d676](https://github.com/byronwall/srcly/commit/905d676a27d3d79da642cd8a1ebdea7d080406f1))
+* **path,impact:** answer tool tables, store actions and type fields, with a by-name fallback ([#707](https://github.com/byronwall/srcly/issues/707)) ([7efc6e5](https://github.com/byronwall/srcly/commit/7efc6e5d5e84f4fc898e0b097dca0bde1c7faf75))
+
+
+### Bug Fixes
+
+* **findings:** count files that are run, not imported, as reachable ([#705](https://github.com/byronwall/srcly/issues/705)) ([452887c](https://github.com/byronwall/srcly/commit/452887cc666d22fc3d9042bd92edb519f602b410))
+* **findings:** keep a published library's API out of the export rules ([#700](https://github.com/byronwall/srcly/issues/700)) ([f56d5ff](https://github.com/byronwall/srcly/commit/f56d5ff48bf8c5fa887efe85d84f43f0fc43b315))
+* **findings:** keep export on a type that declaration output needs ([#704](https://github.com/byronwall/srcly/issues/704)) ([e97f268](https://github.com/byronwall/srcly/commit/e97f26827393d5e9c25e01c04c0c8b169d655230))
+* **markdown:** count real data URLs, not any "data:" text ([#697](https://github.com/byronwall/srcly/issues/697)) ([7825c4a](https://github.com/byronwall/srcly/commit/7825c4a0c55255fae3bdbd31d0062b1ea93e1875))
+* **mutate:** never install through the copy's links into the checkout ([#699](https://github.com/byronwall/srcly/issues/699)) ([0163252](https://github.com/byronwall/srcly/commit/016325272cbe3d64741d4809911c7e8fd16d5259))
+
+
+### Performance Improvements
+
+* **symbols:** save the symbol index with the scan ([#710](https://github.com/byronwall/srcly/issues/710)) ([0fe48da](https://github.com/byronwall/srcly/commit/0fe48daa202010e0ab34dd787d374ffcb2cf63e4))
+
 ## [1.19.0](https://github.com/byronwall/srcly/compare/v1.18.0...v1.19.0) (2026-12-08)
 
 
