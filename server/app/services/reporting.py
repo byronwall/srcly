@@ -5,11 +5,12 @@ import hashlib
 import json
 import math
 import os
+import re
 import sys
 import time
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Iterable, Literal
+from typing import Any, Iterable, Literal, Optional
 
 from app.models import AnalysisInfo, Metrics, Node
 from app.services import activity, analysis, findings as lint_findings, metric_catalog, quadrants, scopes
@@ -160,6 +161,7 @@ def build_report_payload(
     include_classes: Iterable[str] = ("code",),
     dataflow: bool = False,
     state: bool = False,
+    dataflow_full: bool = False,
 ) -> dict[str, Any]:
     if profile not in PROFILE_WEIGHTS:
         raise ValueError(f"Unknown profile: {profile}")
@@ -247,7 +249,8 @@ def build_report_payload(
     if quadrant_result:
         payload["quadrants"] = quadrant_result
     if signals is not None and signals.result is not None:
-        payload["dataflow_markdown"] = signals.result.markdown
+        markdown = signals.result.markdown
+        payload["dataflow_markdown"] = markdown if dataflow_full else cut_dataflow_markdown(markdown)
     if tree._state is not None:
         payload["implicit_state"] = tree._state.as_dict()
     if include_tree:
@@ -285,6 +288,7 @@ def write_report(
     quadrant_cohort: str | None = None,
     include_classes: Iterable[str] = ("code",),
     dataflow: bool = False,
+    dataflow_full: bool = False,
 ) -> dict[str, Path]:
     payload = build_report_payload(
         root_path,
@@ -306,6 +310,7 @@ def write_report(
         quadrant_cohort=quadrant_cohort,
         include_classes=include_classes,
         dataflow=dataflow,
+        dataflow_full=dataflow_full,
     )
     return write_artifacts(payload, out_dir, output_format=output_format)
 
@@ -757,6 +762,80 @@ def _render_state_section(report: Any, root_path: Path) -> str:
 
     prefix = _display_path(report.root, root_path)
     return dataflow_state.render_section(report, lambda f: f if prefix in (".", "") else f"{prefix}/{f}")
+
+
+DATAFLOW_ITEMS = 3
+DATAFLOW_ROWS = 5
+_NUMBERED = re.compile(r"\d")
+
+
+def cut_dataflow_markdown(markdown: str, items: int = DATAFLOW_ITEMS, rows: int = DATAFLOW_ROWS) -> str:
+    """
+    ``dataflow.md`` cut to the engine's top of each list, with how many more.
+
+    In each ``##`` view, the ``###`` sections whose title has a number (a work
+    packet, a fork, a fan-out source) are ranked items: the first ``items``
+    stay. In any list, a run of more than ``rows`` sibling bullets keeps the
+    first ``rows``. Code blocks are kept whole. On explorEDA the full file was
+    5,323 lines, 3,850 of them fan-out sinks; ``report --dataflow-full`` writes it all.
+    """
+    out: list[str] = []
+    fenced = False
+    seen = dropped = 0  # numbered ``###`` sections in this view; those left out
+    skipping = False
+    run: dict[int, int] = {}  # indent -> bullets in the current run at that indent
+    hidden: Optional[int] = None  # the indent of the bullet being left out, with all below it
+
+    def close_view() -> None:
+        nonlocal seen, dropped
+        if dropped:
+            out.extend([f"_{dropped} more in this list: `srcly report --dataflow-full` writes every one._", ""])
+        seen = dropped = 0
+
+    def flush_runs(below: int = -1) -> None:
+        for indent in sorted([i for i in run if i > below], reverse=True):
+            if run[indent] > rows:
+                out.append(" " * indent + f"- … {run[indent] - rows} more (`srcly report --dataflow-full` for every row)")
+            del run[indent]
+
+    for line in markdown.split("\n"):
+        if line.startswith("```"):
+            fenced = not fenced
+        heading = not fenced and line.startswith("#")
+        if heading:
+            flush_runs()
+            if line.startswith("## ") or line.startswith("# "):
+                close_view()
+                skipping = False
+            elif line.startswith("### "):
+                skipping = False
+                if _NUMBERED.search(line):
+                    seen += 1
+                    if seen > items:
+                        dropped += 1
+                        skipping = True
+        if skipping:
+            continue
+        bullet = None if fenced else re.match(r"( *)- ", line)
+        if bullet:
+            indent = len(bullet.group(1))
+            if hidden is not None and indent > hidden:
+                continue  # under a bullet left out
+            hidden = None
+            flush_runs(indent)
+            run[indent] = run.get(indent, 0) + 1
+            if run[indent] > rows:
+                hidden = indent
+                continue
+        elif not fenced and line.strip() and not line.startswith(" "):
+            flush_runs()
+            hidden = None
+        elif hidden is not None and line.startswith(" "):
+            continue
+        out.append(line)
+    flush_runs()
+    close_view()
+    return "\n".join(out)
 
 
 def render_dataflow_section(signals: Any, root_path: Path, limit: int = 15) -> str:

@@ -343,6 +343,11 @@ def _headless_parser() -> argparse.ArgumentParser:
         ),
     )
     report_parser.add_argument(
+        "--dataflow-full",
+        action="store_true",
+        help="--dataflow, and write every work packet and row in dataflow.md (default: the first 3 of each list, 5 rows per list).",
+    )
+    report_parser.add_argument(
         "--state",
         action="store_true",
         help=(
@@ -798,7 +803,8 @@ def _dispatch(args) -> None:
                 quadrant=args.quadrant,
                 quadrant_cohort=args.quadrant_cohort,
                 include_classes=("code", *args.include_class),
-                dataflow=args.dataflow,
+                dataflow=args.dataflow or args.dataflow_full,
+                dataflow_full=args.dataflow_full,
                 state=args.state,
             )
             # Static reference (metric schema, agent guide) and the findings_top prefix are artifacts,
@@ -828,7 +834,8 @@ def _dispatch(args) -> None:
                 quadrant=args.quadrant,
                 quadrant_cohort=args.quadrant_cohort,
                 include_classes=("code", *args.include_class),
-                dataflow=args.dataflow,
+                dataflow=args.dataflow or args.dataflow_full,
+                dataflow_full=args.dataflow_full,
                 state=args.state,
             )
             written = reporting.write_artifacts(payload, out_dir, output_format=output_format)
