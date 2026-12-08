@@ -16,8 +16,7 @@ not see. On explorEDA this demoted 43 of 51 live hits and 0 of 10 dead files
   path, ``"./prepare/shared"``): the files run together;
 - git does not track it (new work; git could not restore a deleted copy);
 - it names itself (a usage line in a hand-run script's header: 6 of 7 such
-  hits on explorEDA were live, the 7th noise);
-- it is a benchmark (``*.bench.*``), which a bench runner finds by its name.
+  hits on explorEDA were live, the 7th noise).
 
 Otherwise it is ``high``.
 
@@ -45,7 +44,6 @@ from typing import Callable, Iterable, Optional
 from app.services.findings.model import Finding
 
 UNREACHABLE = "unreachable-file"
-_BENCH = re.compile(r"\.bench\.[cm]?[jt]sx?$")
 _DOCS = re.compile(r"(^|/)docs/")
 # Files that name every file by accident, not because something runs it.
 _SKIP_NAMES = frozenset({"pnpm-lock.yaml", "package-lock.json", "yarn.lock", "bun.lockb", "npm-shrinkwrap.json"})
@@ -244,9 +242,6 @@ def _tier_unreachable(
         if not more:
             break
         why.update(more)
-    for r in hit_rels - why.keys():
-        if _BENCH.search(r):
-            why[r] = "a benchmark file: the bench runner finds it by name"
 
     for f in hits:
         r = rel[f.path]

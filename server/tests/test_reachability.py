@@ -216,18 +216,17 @@ def test_a_published_library_keeps_its_api_through_its_build_config(tmp_path: Pa
 
 
 def test_a_second_check_sets_each_reach_finding_tier(tmp_path: Path) -> None:
-    """explorEDA's shapes (TASK-0123): hand-run data scripts named by a README, a bench file, test seams."""
+    """explorEDA's shapes (TASK-0123): hand-run data scripts named by a data file, test seams."""
     from app.services.findings.reachability import ReachabilityTool
     from app.services.findings.tools import run
 
     app = tmp_path.resolve() / "app"
     _write(app / "package.json", '{"name": "app"}')
     _write(app / "src" / "index.ts", 'import { edgeScrollSpeed } from "./drag";\nimport { stats } from "./stats";\nimport { profile } from "./profiles";\nimport { rows } from "./rows";\nedgeScrollSpeed(); stats(); profile(); rows();\n')
-    # Live: run by hand from a README, and what it imports without an extension (closure).
-    _write(app / "public" / "datasets" / "README.md", "Rebuild with `pnpm tsx data-samples/battery_day.ts`.\n")
+    # Live: named by a data file (not a command the graph reads), and what it imports without an extension (closure).
+    _write(app / "public" / "datasets" / "sources.json", '{"battery": "data-samples/battery_day.ts"}\n')
     _write(app / "data-samples" / "battery_day.ts", 'import { load } from "./prepare/shared";\nload();\n')
     _write(app / "data-samples" / "prepare" / "shared.ts", "export const load = () => 1;\n")
-    _write(app / "src" / "scatter.bench.ts", "export {};\n")
     _write(app / "data-samples" / "yield_gap.ts", "// Usage: pnpm tsx data-samples/yield_gap.ts\nexport {};\n")
     # Dead: only a docs/ page and another dead file name them.
     _write(app / "src" / "hooks" / "use-mobile.ts", 'import { cloneDeep } from "./cloneDeep";\nexport const m = cloneDeep(1);\n')
@@ -248,7 +247,6 @@ def test_a_second_check_sets_each_reach_finding_tier(tmp_path: Path) -> None:
     assert got == {
         ("data-samples/battery_day.ts", "unreachable-file", 1): "low",
         ("data-samples/prepare/shared.ts", "unreachable-file", 1): "low",
-        ("src/scatter.bench.ts", "unreachable-file", 1): "low",
         ("data-samples/yield_gap.ts", "unreachable-file", 1): "low",
         ("src/hooks/use-mobile.ts", "unreachable-file", 1): "high",
         ("src/hooks/cloneDeep.ts", "unreachable-file", 1): "high",
@@ -258,5 +256,5 @@ def test_a_second_check_sets_each_reach_finding_tier(tmp_path: Path) -> None:
         ("src/rows.ts", "export-used-in-file-only", 1): "high",
     }
     why = {(Path(f.path).name, f.line): f.why for f in findings}
-    assert why[("battery_day.ts", 1)] == "named by public/datasets/README.md: it may be run or loaded by name"
+    assert why[("battery_day.ts", 1)] == "named by public/datasets/sources.json: it may be run or loaded by name"
     assert why[("drag.ts", 2)] == "its own file uses it: a test seam"
