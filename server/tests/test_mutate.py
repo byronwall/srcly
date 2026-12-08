@@ -218,10 +218,11 @@ PICKS, UNREAD = "the command picks tests itself", "srcly runs Vitest, pytest or 
     (["node", "--test", "--test-name-pattern=small"], PICKS),  # (X21)
     (["node", "--test", "test_mod.py"], PICKS),
     (["pnpm", "people"], PICKS),
-    (["corepack", "pnpm", "people"], UNREAD),  # a wrapper srcly does not expand (X20)
+    (["corepack", "pnpm", "people"], PICKS),  # through corepack, the script's paths still pick (X20)
     (["pnpm", "e2e"], UNREAD),  # playwright
     (["pnpm", "chain"], UNREAD),  # shell syntax in the script
     (["bash", "run-tests.sh"], UNREAD),
+    (["uv", "run", "--directory=server", "pytest"], UNREAD),  # uv would run pytest in another folder (X26)
     (["node", "test_mod.py"], UNREAD),  # node without --test
 ])
 def test_a_command_that_picks_tests_or_is_not_read_is_refused(repo, capsys, cmd, why):
@@ -239,6 +240,7 @@ def test_a_command_that_picks_tests_or_is_not_read_is_refused(repo, capsys, cmd,
     (["corepack", "pnpm", "exec", "vitest"], "vitest"),
     (["env", "PLANNING_ROOT=fixtures", "node", "--experimental-strip-types", "--import", "tsx", "--test", "--test-reporter", "dot"], "node"),
     (["npm", "exec", "--", "node", "--test"], "node"),
+    (["uv", "run", "--python", "3.14", "--with", "hypothesis", "pytest"], "pytest"),  # X25
 ])
 def test_runner_options_are_not_a_pick(cmd, kind):
     from app.services.mutate.runners import picks_tests, runner_of
@@ -265,6 +267,7 @@ def test_pnpm_script_that_runs_vitest_becomes_pnpm_exec(tmp_path):
     assert expand_script(["pnpm", "test"], tmp_path) == ["pnpm", "exec", "vitest", "run"]
     assert expand_script(["pnpm", "run", "test", "-t", "x"], tmp_path) == ["pnpm", "exec", "vitest", "run", "-t", "x"]
     assert expand_script(["pnpm", "e2e"], tmp_path) == ["pnpm", "e2e"]  # a shell chain stays as it is
+    assert expand_script(["corepack", "pnpm", "test"], tmp_path) == ["corepack", "pnpm", "exec", "vitest", "run"]  # X24
     # npm's own `--` goes; leading VAR=value words become env.
     assert expand_script(["npm", "run", "node", "--", "--test-reporter=dot"], tmp_path) == [
         "env", "ROOT=fx", "npm", "exec", "--", "node", "--test", "--test-reporter=dot"]

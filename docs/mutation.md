@@ -22,7 +22,7 @@ srcly runs three runners, because it must read the command to know which tests r
 | pytest | `pytest`, `python -m pytest` |
 | node:test | `node --test` (node's own flags may come first, such as `--experimental-strip-types`) |
 
-The runner can come after `env A=b`, `corepack`, `pnpm` or `pnpm exec`, `npm exec --`, `npx` or `uv run`. A package script runs as its own command: `pnpm test`, `pnpm run <name>`, `npm test` or `npm run <name>` whose script is one plain command (no `&&`, `|`, `;` or `$`) runs as `pnpm exec <script>` or `npm exec -- <script>`, with leading `A=b` words as `env A=b`. The report's `Ran as` line shows it.
+The runner can come after `env A=b`, `corepack`, `pnpm` or `pnpm exec`, `npm exec --`, `npx` or `uv run` (not `uv run --directory`: the tests would run in another folder from the one srcly's paths start in). A package script runs as its own command: `pnpm test`, `pnpm run <name>`, `npm test` or `npm run <name>` (also after `corepack`) whose script is one plain command (no `&&`, `|`, `;` or `$`) runs as `pnpm exec <script>` or `npm exec -- <script>`, with leading `A=b` words as `env A=b`. The report's `Ran as` line shows it.
 
 srcly stops before it runs anything when it cannot read the command ("srcly runs Vitest, pytest or node --test"), or when the command picks tests itself ("the command picks tests itself ... Name the tests with --tests"). These words pick tests:
 

@@ -75,8 +75,10 @@ def expand_script(cmd: list[str], cwd: Path) -> list[str]:
     ``npm run <name>`` becomes ``npm exec -- <script>``. Leading ``A=b`` words become ``env A=b``. A script with
     shell syntax stays as it is; srcly then refuses it as a command it does not parse.
     """
+    pre = cmd[:1] if cmd and Path(cmd[0]).name == "corepack" else []
+    whole, cmd = cmd, cmd[len(pre) :]
     if len(cmd) < 2:
-        return cmd
+        return whole
     pm = Path(cmd[0]).name
     if pm == "pnpm":
         rest, run = (cmd[2:] if cmd[1] == "run" else cmd[1:]), [cmd[0], "exec"]
@@ -85,20 +87,20 @@ def expand_script(cmd: list[str], cwd: Path) -> list[str]:
         if rest[1:2] == ["--"]:  # npm's own separator before the script's arguments
             rest = rest[:1] + rest[2:]
     else:
-        return cmd
+        return whole
     if not rest:
-        return cmd
+        return whole
     try:
         script = json.loads((cwd / "package.json").read_text()).get("scripts", {}).get(rest[0])
     except (OSError, ValueError, AttributeError):
-        return cmd
+        return whole
     if not isinstance(script, str) or any(c in script for c in "&|;$<>`(){}"):
-        return cmd
+        return whole
     words = shlex.split(script)
     n = next((i for i, w in enumerate(words) if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*=.*", w)), len(words))
     if n == len(words):
-        return cmd
-    return [*(["env", *words[:n]] if n else []), *run, *words[n:], *rest[1:]]
+        return whole
+    return [*(["env", *words[:n]] if n else []), *pre, *run, *words[n:], *rest[1:]]
 
 
 # Flags whose next word is a value, not a test path (Vitest, pytest and node).
@@ -118,6 +120,10 @@ PICK_FLAGS = {
     "node": {"--test-name-pattern", "--test-skip-pattern", "--test-only", "--test-shard"},
 }
 PACKAGE_MANAGERS = {"pnpm", "npm", "yarn", "bun"}
+# `uv run` flags whose next word is a value. `--directory` is not read: uv would run the tests in another
+# folder from the one srcly's paths are relative to.
+UV_VALUE_FLAGS = {"--python", "-p", "--with", "--with-editable", "--with-requirements", "--group", "--extra", "--package",
+                  "--project", "--env-file", "--index", "--default-index"}
 
 
 def runner_of(cmd: list[str]) -> tuple[str, int] | None:
@@ -142,7 +148,9 @@ def runner_of(cmd: list[str]) -> tuple[str, int] | None:
     elif tool == "npx" or (tool == "uv" and cmd[i + 1 : i + 2] == ["run"]):
         i += 1 + (tool == "uv")
         while i < len(cmd) and cmd[i].startswith("-"):
-            i += 1
+            if cmd[i].split("=", 1)[0] == "--directory":
+                return None
+            i += 1 + (tool == "uv" and cmd[i] in UV_VALUE_FLAGS)
     if i >= len(cmd):
         return None
     name = names[i]
