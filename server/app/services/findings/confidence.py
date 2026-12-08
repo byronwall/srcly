@@ -14,6 +14,7 @@ not see. On explorEDA this demoted 43 of 51 live hits and 0 of 10 dead files
   (its file name, with the extension);
 - a file that is ``low`` this way names it, or imports it (its module as a
   path, ``"./prepare/shared"``): the files run together;
+- git does not track it (new work; git could not restore a deleted copy);
 - it names itself (a usage line in a hand-run script's header: 6 of 7 such
   hits on explorEDA were live, the 7th noise);
 - it is a benchmark (``*.bench.*``), which a bench runner finds by its name.
@@ -34,6 +35,7 @@ Other rules set their own tier where they find the second fact:
 
 from __future__ import annotations
 
+import hashlib
 import os
 import re
 import subprocess
@@ -56,20 +58,15 @@ _SKIP_DIRS = frozenset({".git", "node_modules", "dist", "build", "coverage", ".v
 MAX_BYTES = 2_000_000
 
 
-def _repo_files(repo: Path) -> list[str]:
-    """
-    Files in ``repo`` (relative, ``/``-separated) that git tracks, else a walk.
-    Untracked files are left out: an unignored output folder (visual-notes has
-    14,000 files in ``cli-ingest/out``) is not product code, and a deleted
-    tracked file comes back with git.
-    """
+def _tracked(repo: Path) -> Optional[list[str]]:
+    """The files git tracks in ``repo`` (relative, ``/``-separated); None outside git."""
     try:
         done = subprocess.run(["git", "ls-files", "-z", "--cached"], cwd=repo, capture_output=True, timeout=60)
-        if done.returncode == 0:
-            return sorted({p for p in done.stdout.decode("utf-8", "replace").split("\0") if p})
     except (OSError, subprocess.SubprocessError):
-        pass
-    return _walk_files(repo)
+        return None
+    if done.returncode != 0:
+        return None
+    return sorted({p for p in done.stdout.decode("utf-8", "replace").split("\0") if p})
 
 
 def _walk_files(repo: Path) -> list[str]:
@@ -93,16 +90,16 @@ def _read(path: Path) -> Optional[str]:
     return data.decode("utf-8", "replace")
 
 
-def names_by_file(repo: Path, files: Iterable[str], idents: Iterable[str]) -> dict[str, set[str]]:
+def names_by_file(repo: Path, listed: list[str], files: Iterable[str], idents: Iterable[str]) -> dict[str, set[str]]:
     """
-    For each file outside ``docs`` folders (relative to ``repo``), which of
+    For each of ``listed`` outside ``docs`` folders (relative to ``repo``), which of
     ``files`` (file names such as ``use-mobile.ts``, matched as a whole
     file-name token, so ``my-use-mobile.ts`` is another file) and ``idents``
     (whole words, in code files only) it holds. One read of each file.
     """
     files, wanted = set(files), set(idents)
     out: dict[str, set[str]] = {}
-    for rel in _repo_files(repo):
+    for rel in listed:
         if _DOCS.search(rel) or rel.rsplit("/", 1)[-1] in _SKIP_NAMES or rel.endswith(".map"):
             continue
         prose = _PROSE.search(rel) is not None
@@ -149,7 +146,9 @@ def signature(root: Path) -> str:
     from app.services.analysis import find_repo_root
 
     repo = find_repo_root(root)
-    return "" if repo == root.resolve() else cache.fingerprint(repo)
+    # Staging a file changes what the check reads with no change on disk.
+    listed = hashlib.blake2b("\0".join(_tracked(repo) or ()).encode(), digest_size=10).hexdigest()
+    return listed if repo == root.resolve() else f"{listed}:{cache.fingerprint(repo)}"
 
 
 def _module_stem(rel: str) -> str:
@@ -180,7 +179,9 @@ def tier_reach(findings: list[Finding], root: Path) -> None:
 
     rel = {f.path: rel_of(f.path) for f in [*hits, *(f for f, _ in exports)]}
     stems = {f.path: _module_stem(rel[f.path]) for f in [*hits, *(f for f, _ in exports)]}
-    by_file = names_by_file(repo, [os.path.basename(rel[f.path]) for f in hits], [n for _, n in exports])
+    tracked = _tracked(repo)
+    listed = tracked if tracked is not None else _walk_files(repo)
+    by_file = names_by_file(repo, listed, [os.path.basename(rel[f.path]) for f in hits], [n for _, n in exports])
     texts: dict[str, Optional[str]] = {}
 
     def text(g: str) -> Optional[str]:
@@ -188,7 +189,7 @@ def tier_reach(findings: list[Finding], root: Path) -> None:
             texts[g] = _read(repo / g)
         return texts[g]
 
-    _tier_unreachable(hits, rel, by_file, {rel[f.path]: stems[f.path] for f in hits}, text)
+    _tier_unreachable(hits, rel, by_file, {rel[f.path]: stems[f.path] for f in hits}, text, None if tracked is None else set(tracked))
     for f, name in exports:
         # Another file imports the name from a path that ends in its module: an import the graph did not
         # resolve. A same-named local, a comment, a string or a re-export is not (10 of 10 hand-checked on visual-notes).
@@ -204,7 +205,12 @@ def tier_reach(findings: list[Finding], root: Path) -> None:
 
 
 def _tier_unreachable(
-    hits: list[Finding], rel: dict[str, str], by_file: dict[str, set[str]], stem: dict[str, str], text: Callable[[str], Optional[str]]
+    hits: list[Finding],
+    rel: dict[str, str],
+    by_file: dict[str, set[str]],
+    stem: dict[str, str],
+    text: Callable[[str], Optional[str]],
+    tracked: Optional[set[str]],
 ) -> None:
     hit_rels = {rel[f.path] for f in hits}
     # Who names each hit: every file whose text holds the hit's file name, except the hit itself.
@@ -222,7 +228,10 @@ def _tier_unreachable(
         if live:
             more = f" and {len(live) - 1} more" if len(live) > 1 else ""
             why[r] = f"named by {live[0]}{more}: it may be run or loaded by name"
-        elif os.path.basename(r) in by_file.get(r, ()):
+        elif tracked is not None and r not in tracked:
+            # New work: and `fix` would delete it with no copy in git to restore.
+            why[r] = "git does not track it: a new file, which git cannot restore"
+        elif os.path.basename(r) in {t.rstrip(".-") for t in _FILE_TOKEN.findall(text(r) or "")}:
             # A usage line (`pnpm tsx apps/data-samples/yield_gap.ts`) in its own header: a script run by hand.
             why[r] = "it names itself, as a script's usage line does: it may be run by hand"
     # Closure: a file that a demoted file names runs with it.

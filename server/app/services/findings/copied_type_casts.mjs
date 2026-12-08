@@ -390,7 +390,9 @@ function untrustedTypes() {
       if (type) {
         const at = sf.getLineAndCharacterOfPosition(node.getStart(sf));
         const source = { kind, file: path.resolve(sf.fileName), line: at.line + 1 };
-        const param = type.flags & ts.TypeFlags.TypeParameter ? type.getSymbol()?.declarations?.[0] : null;
+        // `res.json() as Promise<T>` claims the same `T` as `(await res.json()) as T`.
+        const claimed = unwrapPromise(type) ?? type;
+        const param = claimed.flags & ts.TypeFlags.TypeParameter ? claimed.getSymbol()?.declarations?.[0] : null;
         const fn = param && ts.isTypeParameterDeclaration(param) && ts.isFunctionLike(param.parent) ? param.parent : null;
         if (fn && !generic.has(fn)) generic.set(fn, source);
         else if (!fn) queue.push([type, source]);
