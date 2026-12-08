@@ -1,5 +1,19 @@
 # Changelog
 
+## [1.19.0](https://github.com/byronwall/srcly/compare/v1.18.0...v1.19.0) (2026-12-08)
+
+
+### Features
+
+* **findings:** untested-property-target names the property a pure function should keep ([#668](https://github.com/byronwall/srcly/issues/668)) ([37e3c15](https://github.com/byronwall/srcly/commit/37e3c15b5c61aa0bd36fcef8b129b092c3d27472))
+* **mutate:** srcly mutate --at &lt;file&gt;:&lt;symbol&gt; -- &lt;test command&gt; ([#691](https://github.com/byronwall/srcly/issues/691)) ([55e8490](https://github.com/byronwall/srcly/commit/55e8490db4753d13fe06f7dedf4c5423460d9e52))
+
+
+### Bug Fixes
+
+* **findings:** keep names a package entry re-exports through export * ([#658](https://github.com/byronwall/srcly/issues/658)) ([005abd6](https://github.com/byronwall/srcly/commit/005abd679ec6ce14a313ab491b95131b3057799a))
+* **python:** count elif and conditional expressions as CCN decision points ([#669](https://github.com/byronwall/srcly/issues/669)) ([1d8213c](https://github.com/byronwall/srcly/commit/1d8213ce49cfd9166b1b4ed8db727bbc019af99b))
+
 ## [1.18.0](https://github.com/byronwall/srcly/compare/v1.17.0...v1.18.0) (2026-12-07)
 
 
