@@ -341,3 +341,11 @@ def test_saved_index_answers_a_new_process_until_an_input_changes(tmp_path: Path
     write(tmp_path, "base.json", '{"compilerOptions": {"paths": {"@/*": ["./app/src/*"]}}}')
     idx, rebuilt = build()
     assert rebuilt and ("src/a.ts#a", "call", "src/b.ts#b", "exact") in refs(idx)
+
+    # A config named by package (`"extends": "@cfg/base"`), which the checker reads from node_modules.
+    write(root, "node_modules/@cfg/base.json", '{"compilerOptions": {"strict": true}}')
+    write(root, "tsconfig.json", '{"extends": "@cfg/base.json"}')
+    build()
+    assert not build()[1]
+    write(root, "node_modules/@cfg/base.json", '{"compilerOptions": {"strict": false}}')
+    assert build()[1]
