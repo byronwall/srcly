@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import fnmatch
 import json
+import re
 import sys
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -263,21 +265,72 @@ class TsModuleResolver:
         self.root = root.resolve()
         self.files = files
         self.tsconfigs = TsConfigResolver(stop_at=self.root)
+        self.packages = self._package_dirs()
+        """Every folder under the root with a ``package.json``, also one that holds no source (a package built from a shared ``src/``)."""
         self.workspace = self._workspace_packages()
+        self._ws_root, self._globs = self._workspace_globs()
+        self._built: Dict[Path, Dict[str, Path]] = {}
+        self._manifests: Dict[Path, dict] = {}
 
-    def _workspace_packages(self) -> Dict[str, Path]:
-        out: Dict[str, Path] = {}
-        dirs = {f.parent for f in self.files}
-        candidates: Set[Path] = set()
-        for d in dirs:
+    def _package_dirs(self) -> Set[Path]:
+        from app.services.deps.common import walk_source_files
+
+        out = {f.parent for f in walk_source_files(self.root, {".json"}) if f.name == "package.json"}
+        for d in {f.parent for f in self.files}:
             cur = d
             while True:
                 if (cur / "package.json").is_file():
-                    candidates.add(cur)
+                    out.add(cur)
                 if cur == self.root or cur.parent == cur:
                     break
                 cur = cur.parent
-        for d in candidates:
+        return out
+
+    def _member(self, path: Path) -> bool:
+        """
+        Whether the package holding ``path`` is in the workspace, so a package manager links its imports of
+        sibling packages to their source. A folder outside the workspace globs (an example that installs the
+        published version) gets the published package. With no workspace definition, every package counts.
+        """
+        if self._globs is None:
+            return True
+        holder = next((p for p in [path, *path.parents] if p in self.packages), None)
+        if holder is None or holder == self._ws_root:
+            return True
+        try:
+            rel = holder.relative_to(self._ws_root).as_posix()
+        except ValueError:
+            return True
+        hits = [not g.startswith("!") for g in self._globs if fnmatch.fnmatchcase(rel, g.lstrip("!").rstrip("/"))]
+        return bool(hits) and hits[-1]
+
+    def _workspace_globs(self) -> Tuple[Optional[Path], Optional[List[str]]]:
+        """The workspace root and its member globs, from ``pnpm-workspace.yaml`` or ``package.json`` ``workspaces``."""
+        for d in [self.root, *self.root.parents]:
+            yaml = d / "pnpm-workspace.yaml"
+            if yaml.is_file():
+                globs: List[str] = []
+                inside = False
+                for line in yaml.read_text(encoding="utf-8", errors="replace").splitlines():
+                    if not line.strip() or line.lstrip().startswith("#"):
+                        continue
+                    if not line[:1].isspace():
+                        inside = line.split(":", 1)[0].strip() == "packages"
+                    elif inside and line.strip().startswith("-"):
+                        globs.append(line.strip()[1:].strip().strip("'\""))
+                return d, globs
+            ws = _package_json(d).get("workspaces")
+            if isinstance(ws, dict):
+                ws = ws.get("packages")
+            if isinstance(ws, list):
+                return d, [g for g in ws if isinstance(g, str)]
+            if (d / ".git").exists():
+                break
+        return None, None
+
+    def _workspace_packages(self) -> Dict[str, Path]:
+        out: Dict[str, Path] = {}
+        for d in sorted(self.packages):
             try:
                 name = json.loads((d / "package.json").read_text(encoding="utf-8")).get("name")
             except Exception:
@@ -316,29 +369,168 @@ class TsModuleResolver:
                 hit = self._try_module(cand)
                 if hit is not None:
                     return hit
+        member = self._member(from_file)
         for name in sorted(self.workspace, key=len, reverse=True):
-            if spec == name or spec.startswith(name + "/"):
+            if member and (spec == name or spec.startswith(name + "/")) and self._member(self.workspace[name]):
                 pkg = self.workspace[name]
                 rest = spec[len(name) + 1 :]
-                tries = [pkg / rest, pkg / "src" / rest] if rest else self._package_entries(pkg)
+                hits = self.package_files(pkg, rest or ".")
+                if hits:
+                    return hits[0]
+                tries = [pkg / rest, pkg / "src" / rest] if rest else [pkg / "src" / "index", pkg / "index"]
                 for t in tries:
                     hit = self._try_module(t)
                     if hit is not None:
                         return hit
         return None
 
-    def _package_entries(self, pkg: Path) -> List[Path]:
-        entries: List[Path] = []
+    # -- package entries ---------------------------------------------------------
+    #
+    # A package's `exports`, `main` and `bin` often name build output (`./dist/core.js`), not source.
+    # The build config says which source file each output comes from: an entry object maps an output
+    # name to a source file (tsup's `entry: { core: "src/charts/registry.ts" }`, here or in a JSON file
+    # the config imports). Without one, `dist/x.js` is taken to come from `src/x.ts`.
+
+    def package_entries(self, pkg: Path) -> Set[Path]:
+        """Every source file that the package in ``pkg`` publishes: its ``exports``, ``main``, ``module``, ``source``, ``types`` and ``bin``."""
+        data = self._package_json(pkg)
+        values: List[str] = []
+        for key in ("main", "module", "source", "types", "typings", "bin", "exports"):
+            _strings(data.get(key), values)
+        return {hit for v in values for hit in self.output_source(pkg, v)}
+
+    def package_files(self, pkg: Path, subpath: str = ".") -> List[Path]:
+        """The source files behind ``subpath`` of the package in ``pkg``: ``"."`` for ``import "pkg"``, ``"core"`` for ``"pkg/core"``."""
+        data = self._package_json(pkg)
+        values: List[str] = []
+        if subpath == ".":
+            _strings(data.get("source"), values)
+        exports = data.get("exports")
+        if exports is not None and not (isinstance(exports, dict) and any(k.startswith(".") for k in exports)):
+            exports = {".": exports}  # a string, a list or bare conditions: the root entry
+        key = "." if subpath == "." else "./" + subpath
+        if isinstance(exports, dict):
+            if key in exports:
+                _strings(exports[key], values)
+            else:
+                for pattern, target in exports.items():
+                    if pattern.count("*") == 1 and fnmatch.fnmatchcase(key, pattern):
+                        head, tail = pattern.split("*")
+                        star = key[len(head) : len(key) - len(tail)]
+                        values += [v.replace("*", star) for v in _strings(target, [])]
+        if subpath == ".":
+            for k in ("module", "main", "types", "typings"):
+                _strings(data.get(k), values)
+        out: List[Path] = []
+        for v in values:
+            out += [hit for hit in self.output_source(pkg, v) if hit not in out]
+        return out
+
+    def output_source(self, pkg: Path, value: str) -> List[Path]:
+        """The source files behind one path of ``pkg``'s ``package.json`` (``./dist/charts/*.js`` may name several)."""
+        rel = value[2:] if value.startswith("./") else value.lstrip("/")
+        if "*" not in rel:
+            hit = self._try_module(pkg / _DTS.sub("", rel))
+            if hit is not None:
+                return [hit]
+        name = _OUTPUT_EXT.sub("", rel)
+        if name == rel and not rel.endswith("*"):
+            return []  # not a script (`./dist/style.css`, `./package.json`)
+        parts = name.split("/")
+        built = self._build_entries(pkg)
+        # The longest tail of the path that an entry object names: `dist/cli/x` is output `x` of a config with `outDir: "dist/cli"`.
+        for i in range(len(parts)):
+            tail = "/".join(parts[i:])
+            hits = sorted({src for out, src in built.items() if fnmatch.fnmatchcase(out, tail)})
+            if hits:
+                return hits
+        if len(parts) < 2:
+            return []
+        tail = "/".join(parts[1:])
+        if "*" in tail:
+            src = pkg / "src"
+            return sorted(
+                f for f in self.files if src in f.parents and fnmatch.fnmatchcase(_OUTPUT_EXT.sub("", f.relative_to(src).as_posix()), tail)
+            )
+        hit = self._try_module(pkg / "src" / tail)
+        if hit is not None:
+            return [hit]
+        # Declarations mirror the source tree from the compiler's root, which can sit above the package:
+        # `dist/types/src/runtime/host.d.ts` of `packages/runtime` comes from `<repo>/src/runtime/host.ts`.
+        above = [a for a in pkg.parents if a == self.root or self.root in a.parents]
+        for i in range(1, len(parts) - 1):
+            tail = "/".join(parts[i:])
+            for base in (pkg, *above):
+                hit = self._try_module(base / tail)
+                if hit is not None:
+                    return [hit]
+        return []
+
+    def _package_json(self, pkg: Path) -> dict:
+        if pkg not in self._manifests:
+            self._manifests[pkg] = _package_json(pkg)
+        return self._manifests[pkg]
+
+    def _build_entries(self, pkg: Path) -> Dict[str, Path]:
+        """Output name -> source file, from the entry objects of ``pkg``'s ``*.config.*`` files and the JSON files they import."""
+        if pkg in self._built:
+            return self._built[pkg]
+        out: Dict[str, Path] = {}
+        for text in config_texts(pkg):
+            for m in _ENTRY_PAIR.finditer(text):
+                key = (m.group(1) or m.group(2)).removeprefix("./")
+                hit = self._try_module(pkg / m.group(3))
+                if hit is not None:
+                    out.setdefault(_OUTPUT_EXT.sub("", key), hit)
+        self._built[pkg] = out
+        return out
+
+
+_DTS = re.compile(r"\.d\.[cm]?ts$")
+_OUTPUT_EXT = re.compile(r"(\.d)?\.[cm]?[jt]sx?$")
+# `name: "src/x.ts"` or `"name": "./src/x.ts"`: one output of an entry object.
+_ENTRY_PAIR = re.compile(r"""(?:["']([^"'\n]+)["']|([\w$-]+))\s*:\s*["'`]([^"'`\s]+\.[cm]?[jt]sx?)["'`]""")
+_JSON_IMPORT = re.compile(r"""(?:from|require\()\s*["'](\.{1,2}/[^"']+\.json)["']""")
+
+
+def config_texts(pkg: Path) -> List[str]:
+    """The text of each ``*.config.*`` script in ``pkg`` and of each JSON file it imports (``import { entries } from "./entries.json"``)."""
+    out: List[str] = []
+    for cfg in sorted(pkg.glob("*.config.*")):
+        if cfg.suffix not in _RESOLVE_EXTS or not cfg.is_file():
+            continue
         try:
-            data = json.loads((pkg / "package.json").read_text(encoding="utf-8"))
-        except Exception:
-            data = {}
-        for key in ("source", "types", "module", "main"):
-            v = data.get(key)
-            if isinstance(v, str):
-                entries.append(pkg / v.replace(".d.ts", ""))
-        entries += [pkg / "src" / "index", pkg / "index"]
-        return entries
+            text = cfg.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        out.append(text)
+        for spec in _JSON_IMPORT.findall(text):
+            try:
+                out.append((cfg.parent / spec).read_text(encoding="utf-8", errors="replace"))
+            except OSError:
+                continue
+    return out
+
+
+def _package_json(pkg: Path) -> dict:
+    try:
+        data = json.loads((pkg / "package.json").read_text(encoding="utf-8"))
+    except Exception:  # noqa: BLE001 - a broken package.json names no entry
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def _strings(v, out: List[str]) -> List[str]:
+    """Every string in a ``package.json`` value (conditions and ``bin`` maps nest)."""
+    if isinstance(v, str):
+        out.append(v)
+    elif isinstance(v, dict):
+        for x in v.values():
+            _strings(x, out)
+    elif isinstance(v, list):
+        for x in v:
+            _strings(x, out)
+    return out
 
 
 def external_package(spec: str) -> str:

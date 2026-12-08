@@ -82,10 +82,13 @@ def _main(argv: list[str] | None = None) -> None:
     - Opens the default browser to the app URL.
     """
     argv = list(argv) if argv is not None else sys.argv[1:]
-    if argv and argv[0] in {"scan", "report", "hotspots", "explain", "compare", "changes", "findings", "fix", "check", "refs", "path", "state", "trace", "impact", "capabilities", "describe", "mutate"}:
+    from app.services import commands
+
+    headless = _headless_parser()
+    if argv and argv[0] in commands.names(headless):
         # stderr, so JSON on stdout stays clean.
         print(startup_info.version_line(), file=sys.stderr, flush=True)
-        _run_headless(argv)
+        _run_headless(headless, argv)
         return
 
     parser = argparse.ArgumentParser(
@@ -96,24 +99,8 @@ def _main(argv: list[str] | None = None) -> None:
         ),
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog=(
-            "headless commands for agents and CI (run `srcly <command> --help`):\n"
-            "  report    write report.md and JSON artifacts: findings, folders, hotspots\n"
-            "  explain   drill into the repo, a folder, a file, or file::symbol\n"
-            "  hotspots  rank files or functions by one metric\n"
-            "  compare   metric and dependency changes between two git refs\n"
-            "  changes   the code chunks a branch or time window edited, and what to review first\n"
-            "  findings  every finding, one per line, with a count per rule (--rule)\n"
-            "  fix       show, then apply (--write), safe fixes for srcly's own findings\n"
-            "  check     --ratchet: fail when a file over the size budget grows\n"
-            "  mutate    run mutants of one function against its tests; survivors are untested behavior\n"
-            "  capabilities check  lint docs/capabilities/*.yaml against the code; sizes each capability\n"
-            "  capabilities claim  append a folder's unclaimed files (or <file>::<name>) to a capability as explicit paths\n"
-            "  capabilities suggest  propose an owner for each unclaimed file, as YAML to accept\n"
-            "  describe  a prompt pack of claimed files with no description; --apply stores the answers\n"
-            "  path      what an MCP tool or function calls, and the call chains a question is about\n"
-            "  trace     where a value comes from and goes (data flow), or --effects\n"
-            "  impact    what a change to a function, field or prop affects\n"
-            "  scan      write the raw analysis tree as JSON"
+            "headless commands for agents and CI (run `srcly <command> --help`; `srcly commands --json` for flags):\n"
+            + commands.listing(headless)
         ),
     )
     parser.add_argument(
@@ -230,7 +217,8 @@ def _resolve_target_path(path: str | None) -> Path:
     return target_path
 
 
-def _run_headless(argv: list[str]) -> None:
+def _headless_parser() -> argparse.ArgumentParser:
+    """Every headless command. `srcly --help` and `srcly commands` list them from here."""
     parser = argparse.ArgumentParser(
         prog="srcly",
         description="Headless Srcly analysis commands for agents and CI.",
@@ -641,6 +629,20 @@ def _run_headless(argv: list[str]) -> None:
 
     _add_trace_parsers(subparsers)
 
+    eval_parser = subparsers.add_parser(
+        "eval", help="Replay stored hand labels (eval/labels) against this srcly's findings: precision per rule and repo."
+    )
+    eval_parser.add_argument("--labels", default=None, help="Labels folder. Defaults to eval/labels in the srcly checkout.")
+    eval_parser.add_argument("--repo", action="append", default=[], metavar="NAME=PATH", help="Git checkout for a labelled repo. Default: ~/Projects/NAME. May be repeated.")
+    eval_parser.add_argument("--format", choices=("md", "json"), default="md", help="md (default) or json.")
+    eval_parser.add_argument("--write-baseline", action="store_true", help="Store this run's precision per rule as the baseline.")
+
+    commands_parser = subparsers.add_parser("commands", help="List every command with its flags; --json for agents.")
+    commands_parser.add_argument("--json", action="store_true", help="Each command, its help, its flags, and the install source.")
+    return parser
+
+
+def _run_headless(parser: argparse.ArgumentParser, argv: list[str]) -> None:
     # `srcly mutate ... -- <command>`: everything after the first `--` is the test command, never srcly's.
     command_words: list[str] = []
     if argv and argv[0] == "mutate" and "--" in argv:
@@ -658,6 +660,16 @@ def _run_headless(argv: list[str]) -> None:
 
 
 def _dispatch(args) -> None:
+    if args.command == "commands":
+        from app.services import commands
+
+        parser = _headless_parser()
+        print(commands.as_json(parser) if args.json else commands.listing(parser))
+        return
+    if args.command == "eval":
+        from app.services.evaluate import command as evaluate
+
+        raise SystemExit(evaluate.run(Path(args.labels) if args.labels else None, args.repo, args.format, args.write_baseline))
     if args.command in ("trace", "impact"):
         from app.services.dataflow import trace
 
