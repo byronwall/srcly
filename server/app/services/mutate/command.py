@@ -172,13 +172,20 @@ def run(at: str, cmd: list[str], *, tests: list[str] | None = None, cold: bool =
         raise SystemExit(f"srcly mutate: {' '.join(cmd)} runs a package script from the folder that holds its package.json, "
                          "not from here; run srcly mutate from that folder")
     cmd = runners.expand_script(cmd, cwd)
-    picked = runners.picks_tests(cmd, cwd)
-    if picked:
-        # srcly owns the test list: one place picks the tests, and the report names them.
+    script = f" (the package script runs: {' '.join(cmd)})" if cmd != given else ""
+    # srcly owns the test list: one place picks the tests, and the report names them. So srcly runs only
+    # runners whose words it reads, and refuses a command that picks tests itself.
+    if runners.runner_of(cmd) is None:
         raise SystemExit(
-            f"srcly mutate: the command picks tests itself ({' '.join(picked)}); srcly picks them. Name the tests with "
-            "--tests <test file> ..., or leave them out for the files srcly refs lists. The command after -- names the "
-            "runner and its options only; write a flag's value as --flag=value.")
+            f"srcly mutate: srcly runs Vitest, pytest or node --test, so that it knows which tests run; it cannot read "
+            f"{' '.join(given)}{script}. Name the runner after --, such as -- pnpm vitest run, -- uv run pytest or "
+            "-- node --test. Another runner needs support in srcly first (docs/mutation.md).")
+    picked = runners.picks_tests(cmd)
+    if picked:
+        raise SystemExit(
+            f"srcly mutate: the command picks tests itself ({' '.join(picked)}){script}; srcly picks them. Name the tests "
+            "with --tests <test file> ..., or leave them out for the files srcly refs lists. The command after -- names "
+            "the runner and its options only; write a flag's value as --flag=value.")
     if tests:
         test_list, tests_from = [os.path.relpath((cwd / t).resolve(), cwd) for t in tests], "--tests"
         missing = [t for t in test_list if not (cwd / t).exists()]

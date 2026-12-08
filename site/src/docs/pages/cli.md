@@ -74,7 +74,7 @@ uvx srcly explain . --capability <id>
 cd app && uvx srcly mutate --at src/lib/collections/query.ts:compareKeys -- pnpm vitest run
 ```
 
-Vitest and pytest stay loaded between mutants, so most functions take a few seconds. The run is N/A, with the reason, when no test imports the file, the tests fail first, or a throw at the function's first line does not fail them. srcly picks the tests: name other test files with `--tests`, not in the command. See [mutation.md](https://github.com/byronwall/srcly/blob/main/docs/mutation.md).
+Vitest and pytest stay loaded between mutants, so most functions take a few seconds. The run is N/A, with the reason, when no test imports the file, the tests fail first, or a throw at the function's first line does not fail them. srcly picks the tests: name other test files with `--tests`, not in the command. The command is Vitest, pytest or `node --test`. See [mutation.md](https://github.com/byronwall/srcly/blob/main/docs/mutation.md).
 
 ## Compare refs
 

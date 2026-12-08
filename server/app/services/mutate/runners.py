@@ -70,58 +70,112 @@ def vitest_flags(cmd: list[str]) -> list[str]:
 
 def expand_script(cmd: list[str], cwd: Path) -> list[str]:
     """
-    ``pnpm test`` or ``pnpm run <name>`` whose package.json script is a plain ``vitest ...`` command
-    becomes ``pnpm exec vitest ...``. srcly then reads Vitest's report and turns its cache off (the
-    cache is in node_modules, which is the checkout's own). Any other command stays as it is.
+    A package script that is one plain command runs as that command, so srcly can read what it runs:
+    ``pnpm test``, ``pnpm run <name>`` or ``pnpm <name>`` becomes ``pnpm exec <script>``, and ``npm test`` or
+    ``npm run <name>`` becomes ``npm exec -- <script>``. Leading ``A=b`` words become ``env A=b``. A script with
+    shell syntax stays as it is; srcly then refuses it as a command it does not parse.
     """
-    if not cmd or Path(cmd[0]).name != "pnpm":
+    if len(cmd) < 2:
         return cmd
-    rest = cmd[2:] if cmd[1:2] == ["run"] else cmd[1:]
+    pm = Path(cmd[0]).name
+    if pm == "pnpm":
+        rest, run = (cmd[2:] if cmd[1] == "run" else cmd[1:]), [cmd[0], "exec"]
+    elif pm == "npm" and cmd[1] in ("test", "run"):
+        rest, run = (cmd[2:] if cmd[1] == "run" else cmd[1:]), [cmd[0], "exec", "--"]
+        if rest[1:2] == ["--"]:  # npm's own separator before the script's arguments
+            rest = rest[:1] + rest[2:]
+    else:
+        return cmd
     if not rest:
         return cmd
     try:
         script = json.loads((cwd / "package.json").read_text()).get("scripts", {}).get(rest[0])
     except (OSError, ValueError, AttributeError):
         return cmd
-    if not isinstance(script, str) or any(c in script for c in "&|;$<>`"):
+    if not isinstance(script, str) or any(c in script for c in "&|;$<>`(){}"):
         return cmd
     words = shlex.split(script)
-    return [cmd[0], "exec", *words, *rest[1:]] if words[:1] == ["vitest"] else cmd
+    n = next((i for i, w in enumerate(words) if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*=.*", w)), len(words))
+    if n == len(words):
+        return cmd
+    return [*(["env", *words[:n]] if n else []), *run, *words[n:], *rest[1:]]
 
 
-# Flags whose next word is a value, not a test path.
+# Flags whose next word is a value, not a test path (Vitest, pytest and node).
 VALUE_FLAGS = {
     "-c", "--config", "-r", "--root", "--reporter", "--outputFile", "--environment", "--pool", "--mode",
     "--maxWorkers", "--minWorkers", "--testTimeout", "--hookTimeout", "--retry", "--bail",
     "-p", "-o", "-W", "-n", "--rootdir", "--confcutdir", "--basetemp", "--tb", "--maxfail", "--durations",
     "--timeout", "--import-mode", "--log-level",
+    "--import", "--require", "--loader", "--experimental-loader", "--conditions", "-C", "--env-file", "--input-type",
+    "--test-reporter", "--test-reporter-destination", "--test-concurrency", "--test-timeout",
 }
 # Flags that pick tests. srcly owns the test list, so a command that picks its own is refused.
 PICK_FLAGS = {
-    "vitest": {"-t", "--testNamePattern", "--exclude", "--dir", "--project", "--shard", "--changed", "--related"},
+    "vitest": {"-t", "--testNamePattern", "--test-name-pattern", "--exclude", "--dir", "--project", "--shard", "--changed",
+               "--related"},
     "pytest": {"-k", "-m", "--deselect", "--ignore", "--ignore-glob", "--lf", "--last-failed", "--sw", "--stepwise", "--pyargs"},
+    "node": {"--test-name-pattern", "--test-skip-pattern", "--test-only", "--test-shard"},
 }
 PACKAGE_MANAGERS = {"pnpm", "npm", "yarn", "bun"}
 
 
-def picks_tests(cmd: list[str], cwd: Path) -> list[str]:
+def runner_of(cmd: list[str]) -> tuple[str, int] | None:
     """
-    The words with which the command picks tests itself: a path or name filter after ``vitest run`` or
-    ``pytest``, a subcommand such as ``vitest related``, ``--``, or a flag in ``PICK_FLAGS``. For any other
-    command, a word that names a test file. srcly appends its own list, so two lists would both pick.
+    The runner srcly can read, and the index of its word: ``vitest``, ``pytest`` (or ``python -m pytest``) or
+    ``node --test``, alone or after ``env A=b``, ``corepack``, ``pnpm [exec]``, ``npm exec [--]``, ``npx`` or
+    ``uv run``. None for any other command: srcly cannot tell which tests it runs.
     """
-    kind = kind_of(cmd)
-    if kind == "other":
-        from app.services.file_classes import classify
-
-        return [w for w in cmd[1:] if (cwd / w).is_file() and classify(os.path.relpath(cwd / w, cwd))[0] == "test"]
     names = [Path(c).name for c in cmd]
-    if kind == "vitest":
-        start = names.index("vitest") + 1
-    else:
-        start = next(i + 1 for i, n in enumerate(names) if n in ("pytest", "py.test") or (i and cmd[i - 1] == "-m" and n == "pytest"))
+    i = 0
+    if names[:1] == ["env"]:
+        i = 1
+        while i < len(cmd) and "=" in cmd[i] and not cmd[i].startswith("-"):
+            i += 1
+    if names[i : i + 1] == ["corepack"]:
+        i += 1
+    tool = names[i] if i < len(cmd) else ""
+    if tool == "pnpm":
+        i += 1 + (cmd[i + 1 : i + 2] == ["exec"])
+    elif tool == "npm" and cmd[i + 1 : i + 2] == ["exec"]:
+        i += 2 + (cmd[i + 2 : i + 3] == ["--"])
+    elif tool == "npx" or (tool == "uv" and cmd[i + 1 : i + 2] == ["run"]):
+        i += 1 + (tool == "uv")
+        while i < len(cmd) and cmd[i].startswith("-"):
+            i += 1
+    if i >= len(cmd):
+        return None
+    name = names[i]
+    if name == "vitest":
+        return "vitest", i
+    if name in ("pytest", "py.test"):
+        return "pytest", i
+    if name.startswith("python") and cmd[i + 1 : i + 3] == ["-m", "pytest"]:
+        return "pytest", i + 2
+    if name == "node":
+        j = i + 1
+        while j < len(cmd) and cmd[j].startswith("-"):
+            if cmd[j] == "--test":
+                return "node", i
+            j += 1 + (cmd[j] in VALUE_FLAGS)
+    return None
+
+
+def kind_of(cmd: list[str]) -> str:
+    """vitest, pytest, node (``node --test``) or other."""
+    found = runner_of(cmd)
+    return found[0] if found else "other"
+
+
+def picks_tests(cmd: list[str]) -> list[str]:
+    """
+    The words with which a command srcly reads picks tests itself: a path, glob or name filter after the
+    runner, a Vitest mode other than ``run`` (``vitest related``), ``--``, or a flag in ``PICK_FLAGS``.
+    srcly appends its own list, so two lists would both pick.
+    """
+    kind, at = runner_of(cmd)
     picked, positional = [], 0
-    for i in range(start, len(cmd)):
+    for i in range(at + 1, len(cmd)):
         word = cmd[i]
         flag = word.split("=", 1)[0] if word.startswith("--") else word[:2]
         if word == "--" or flag in PICK_FLAGS[kind]:
@@ -149,16 +203,6 @@ def script_folder(cmd: list[str], cwd: Path) -> bool:
             continue
         return cmd[1] in ("run", "test") or name in scripts
     return False
-
-
-def kind_of(cmd: list[str]) -> str:
-    """vitest, pytest or other, from the command's words."""
-    names = {Path(c).name for c in cmd}
-    if "vitest" in names:
-        return "vitest"
-    if names & {"pytest", "py.test"} or any(a == "-m" and b == "pytest" for a, b in zip(cmd, cmd[1:])):
-        return "pytest"
-    return "other"
 
 
 # --- outcomes ---------------------------------------------------------------------------------

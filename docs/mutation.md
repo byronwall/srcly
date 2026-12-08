@@ -12,16 +12,29 @@ srcly mutate --at cli.ts:parseArgs --tests cli.test.ts -- node --experimental-st
 
 ## srcly picks the tests
 
-srcly owns the test list: the files `srcly refs` lists (the test files that import or mock the file), or the files `--tests` names. The command after `--` names the runner and its options only. If the command picks tests itself, srcly stops before it runs anything, with "the command picks tests itself ... Name the tests with --tests". These words pick tests:
+srcly owns the test list: the files `srcly refs` lists (the test files that import or mock the file), or the files `--tests` names. The command after `--` names the runner and its options only.
 
-- a path or a name filter after `vitest`, `vitest run` or `pytest` (`vitest run src/zz/a`, `pytest tests/x.py::t`), and a Vitest mode other than `run` (`vitest related`);
+srcly runs three runners, because it must read the command to know which tests run:
+
+| Runner | Forms srcly reads |
+| --- | --- |
+| Vitest | `vitest`, `vitest run` |
+| pytest | `pytest`, `python -m pytest` |
+| node:test | `node --test` (node's own flags may come first, such as `--experimental-strip-types`) |
+
+The runner can come after `env A=b`, `corepack`, `pnpm` or `pnpm exec`, `npm exec --`, `npx` or `uv run`. A package script runs as its own command: `pnpm test`, `pnpm run <name>`, `npm test` or `npm run <name>` whose script is one plain command (no `&&`, `|`, `;` or `$`) runs as `pnpm exec <script>` or `npm exec -- <script>`, with leading `A=b` words as `env A=b`. The report's `Ran as` line shows it.
+
+srcly stops before it runs anything when it cannot read the command ("srcly runs Vitest, pytest or node --test"), or when the command picks tests itself ("the command picks tests itself ... Name the tests with --tests"). These words pick tests:
+
+- a path, glob or name filter after the runner (`vitest run src/zz/a`, `pytest tests/x.py::t`, a script's `node --test '*.test.*'`), and a Vitest mode other than `run` (`vitest related`);
 - `--` after the runner (`pnpm test -- <file>`, which runs `vitest run -- <file>`);
-- `-t`, `--testNamePattern`, `--exclude`, `--dir`, `--project`, `--shard`, `--changed` (Vitest), and `-k`, `-m`, `--deselect`, `--ignore`, `--lf`, `--sw` (pytest);
-- for any other command, a word that names a test file.
+- `-t`, `--testNamePattern`, `--exclude`, `--dir`, `--project`, `--shard`, `--changed` (Vitest); `-k`, `-m`, `--deselect`, `--ignore`, `--lf`, `--sw` (pytest); `--test-name-pattern`, `--test-skip-pattern`, `--test-only`, `--test-shard` (node:test).
+
+Another runner (Playwright, `bun test`, `go test`, a shell script) needs support in srcly first: a reader for its words in `server/app/services/mutate/runners.py` (`runner_of`, `PICK_FLAGS`).
 
 A flag's value that srcly does not know as one (`--maxWorkers 2`) reads as a path: write it as `--maxWorkers=2`.
 
-Why one place: when the command and srcly each picked tests, the run used both lists. With `vitest run src/zz/a`, srcly added `b.test.ts` from its own list, and that file killed a mutant that the filter's tests let survive. The report then said "killed" for a test the user had left out.
+Why one place: when the command and srcly each picked tests, the run used both lists. With `vitest run src/zz/a`, srcly added `b.test.ts` from its own list, and that file killed a mutant that the filter's tests let survive. The report then said "killed" for a test the user had left out. A command srcly cannot read can pick tests in the same way: an `npm test` script that ends in `'*.test.*'` ran every test file, not the one `--tests` named.
 
 ## R15's exception
 
@@ -56,7 +69,7 @@ The mutants come from the complexity markers that the analyzers already record (
 
 A run is N/A, with the reason, never "0 survivors", when no test file imports the file (pass `--tests`), when the baseline fails, or when the control survives. A function with no decision points of its own has no mutants; the output names its nested functions.
 
-`pnpm test` or `pnpm run <name>` whose script is a plain `vitest ...` command runs as `pnpm exec vitest ...`, so srcly can read Vitest's report and turn its cache off. Any other script runs as written, with the exit-code outcomes. A package script (`pnpm`, `npm`, `yarn` or `bun`) runs only from the folder that holds its `package.json`: from a subfolder, the package manager runs it from that other folder, so srcly stops.
+A package script runs as its own command (see above), so srcly can read Vitest's report and turn its cache off. A package script (`pnpm`, `npm`, `yarn` or `bun`) runs only from the folder that holds its `package.json`: from a subfolder, the package manager runs it from that other folder, so srcly stops.
 
 ## Outcomes
 
@@ -67,11 +80,11 @@ A run is N/A, with the reason, never "0 survivors", when no test file imports th
 | timeout | The run passed max(5 s, 10 × the baseline), or `--timeout`. srcly kills the whole process group. It counts as detected but is listed apart. |
 | not a kill | The test files did not load, no test ran, or pytest exited with 2 to 5. |
 
-A command that is not Vitest or pytest has two outcomes: exit 0 is survived, any other exit is killed.
+`node --test` has two outcomes: exit 0 is survived, any other exit is killed.
 
 ## Runners
 
-- **Cold** runs the command once per mutant. It works with any command. `--cold` forces it.
+- **Cold** runs the command once per mutant. It is the only runner for `node --test`. `--cold` forces it.
 - **Warm Vitest**, when the command names `vitest` with no flag other than `run`: one Vitest instance loads once (Vitest 2, 3 or 4). For each mutant srcly invalidates the file and runs the test files again. On Visual Notes a mutant takes 0.04–0.09 s, against 0.8–1.8 s cold.
 - **Warm pytest**, when the command names `pytest`: a fork server, started with the command's own interpreter. It loads pytest and the third-party modules that the tests reach, read with `ast`, never the project's code. It refuses to start if it holds a module from the project. Each mutant runs in a forked child.
 
@@ -84,3 +97,4 @@ The run sets `CI=1`, `UV_NO_SYNC=1` (so `uv run` does not reinstall the project 
 - Python `elif` and `x if c else y` get mutants only when the Python analyzer counts them as decision points.
 - In a workspace where a package reaches the code through a linked `node_modules`, the tests may import the checkout's file, not the copy's. The control then survives and the run is N/A.
 - An ignored file over 1 MB, or an ignored folder other than the dependency folders, is not in the copy. A test that needs one fails the baseline.
+- srcly reads the command, not the runner's config. A Vitest `include` that leaves out a listed file, or pytest `addopts` that add paths, can still change which tests run.

@@ -567,7 +567,8 @@ def _run_headless(argv: list[str]) -> None:
         description=(
             "Mutate one function's branches (negate, drop a guard, off-by-one, swap && and ||) in a scratch copy and "
             "run its tests on each. Survivors are leads: behavior no listed test checks. "
-            "srcly picks the tests (srcly refs, or --tests); the command after -- names the runner and its options only. "
+            "srcly picks the tests (srcly refs, or --tests); the command after -- names the runner (vitest, pytest or node --test) "
+            "and its options only. "
             "Example: srcly mutate --at src/lib/query.ts:compareKeys -- pnpm vitest run"
         ),
     )

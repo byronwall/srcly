@@ -196,32 +196,55 @@ def test_vitest_rules_unhandled_errors_kill_and_flags_need_cold():
     assert vitest_flags(["uv", "run", "pytest"]) == []
 
 
-# srcly owns the test list: a command that picks tests itself stops before anything runs.
-@pytest.mark.parametrize("cmd", [
-    PYTEST + ["test_mod.py"],  # a path (X10)
-    PYTEST + ["test_mod.py::test_clamp"],  # a node id
-    PYTEST + ["-k", "clamp"],
-    PYTEST + ["-kclamp"],
-    ["vitest", "run", "src/zz/a"],  # a substring filter (X16)
-    ["pnpm", "exec", "vitest", "run", "-t", "empty"],
-    ["npx", "vitest", "related", "--run", "src/two.ts"],  # (X17)
-    ["pnpm", "test", "--", "src/a.test.ts"],  # the script expands to vitest run -- <file> (X14)
-    ["node", "--test", "test_mod.py"],  # any other command: a word that names a test file
+SCRIPTS = (
+    '{"scripts": {"test": "vitest run", "glob": "node --test \'*.test.mjs\'", "e2e": "playwright test", '
+    '"people": "vitest run src/lib/people", "chain": "vitest run && tsc"}}'
+)
+PICKS, UNREAD = "the command picks tests itself", "srcly runs Vitest, pytest or node --test"
+
+
+# srcly owns the test list: a command that picks tests itself, or that srcly cannot read, stops before anything runs.
+@pytest.mark.parametrize("cmd, why", [
+    (PYTEST + ["test_mod.py"], PICKS),  # a path (X10)
+    (PYTEST + ["test_mod.py::test_clamp"], PICKS),  # a node id
+    (PYTEST + ["-k", "clamp"], PICKS),
+    (PYTEST + ["-kclamp"], PICKS),
+    (["vitest", "run", "src/zz/a"], PICKS),  # a substring filter (X16)
+    (["pnpm", "exec", "vitest", "run", "-t", "empty"], PICKS),
+    (["vitest", "run", "--test-name-pattern=empty"], PICKS),  # X22
+    (["npx", "vitest", "related", "--run", "src/two.ts"], PICKS),  # (X17)
+    (["pnpm", "test", "--", "src/a.test.ts"], PICKS),  # the script expands to vitest run -- <file> (X14)
+    (["npm", "run", "glob"], PICKS),  # the script's glob runs every test file (X19)
+    (["node", "--test", "--test-name-pattern=small"], PICKS),  # (X21)
+    (["node", "--test", "test_mod.py"], PICKS),
+    (["pnpm", "people"], PICKS),
+    (["corepack", "pnpm", "people"], UNREAD),  # a wrapper srcly does not expand (X20)
+    (["pnpm", "e2e"], UNREAD),  # playwright
+    (["pnpm", "chain"], UNREAD),  # shell syntax in the script
+    (["bash", "run-tests.sh"], UNREAD),
+    (["node", "test_mod.py"], UNREAD),  # node without --test
 ])
-def test_a_command_that_picks_tests_is_refused(repo, capsys, cmd):
-    (repo / "package.json").write_text('{"scripts": {"test": "vitest run"}}')
-    with pytest.raises(SystemExit, match="the command picks tests itself"):
+def test_a_command_that_picks_tests_or_is_not_read_is_refused(repo, capsys, cmd, why):
+    (repo / "package.json").write_text(SCRIPTS)
+    with pytest.raises(SystemExit, match=why):
         command.run("mod.py:clamp", cmd, fmt="json")
     assert capsys.readouterr().out == ""
 
 
-def test_runner_options_are_not_a_pick(repo):
-    from app.services.mutate.runners import picks_tests
+@pytest.mark.parametrize("cmd, kind", [
+    (PYTEST + ["-x", "--tb", "short", "-p", "no:randomly"], "pytest"),
+    (["uv", "run", "--frozen", "pytest", "-q"], "pytest"),
+    (["uv", "run", "python", "-m", "pytest"], "pytest"),
+    (["./node_modules/.bin/vitest", "run", "--config", "vitest.unit.ts", "--reporter=dot"], "vitest"),
+    (["corepack", "pnpm", "exec", "vitest"], "vitest"),
+    (["env", "PLANNING_ROOT=fixtures", "node", "--experimental-strip-types", "--import", "tsx", "--test", "--test-reporter", "dot"], "node"),
+    (["npm", "exec", "--", "node", "--test"], "node"),
+])
+def test_runner_options_are_not_a_pick(cmd, kind):
+    from app.services.mutate.runners import picks_tests, runner_of
 
-    assert picks_tests(PYTEST + ["-x", "--tb", "short", "-p", "no:randomly"], repo) == []
-    assert picks_tests(["uv", "run", "pytest", "-q"], repo) == []
-    assert picks_tests(["./node_modules/.bin/vitest", "run", "--config", "vitest.unit.ts", "--reporter=dot"], repo) == []
-    assert picks_tests(["node", "--test"], repo) == []
+    assert runner_of(cmd)[0] == kind
+    assert picks_tests(cmd) == []
 
 
 def test_a_package_script_runs_only_from_its_own_folder(repo, monkeypatch):
@@ -237,7 +260,11 @@ def test_a_package_script_runs_only_from_its_own_folder(repo, monkeypatch):
 def test_pnpm_script_that_runs_vitest_becomes_pnpm_exec(tmp_path):
     from app.services.mutate.runners import expand_script
 
-    (tmp_path / "package.json").write_text('{"scripts": {"test": "vitest run", "e2e": "vitest run && playwright test"}}')
+    (tmp_path / "package.json").write_text(
+        '{"scripts": {"test": "vitest run", "e2e": "vitest run && playwright test", "node": "ROOT=fx node --test"}}')
     assert expand_script(["pnpm", "test"], tmp_path) == ["pnpm", "exec", "vitest", "run"]
     assert expand_script(["pnpm", "run", "test", "-t", "x"], tmp_path) == ["pnpm", "exec", "vitest", "run", "-t", "x"]
     assert expand_script(["pnpm", "e2e"], tmp_path) == ["pnpm", "e2e"]  # a shell chain stays as it is
+    # npm's own `--` goes; leading VAR=value words become env.
+    assert expand_script(["npm", "run", "node", "--", "--test-reporter=dot"], tmp_path) == [
+        "env", "ROOT=fx", "npm", "exec", "--", "node", "--test", "--test-reporter=dot"]
