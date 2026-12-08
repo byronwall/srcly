@@ -9,6 +9,14 @@ from app.services.analysis_types import FileMetrics, FunctionMetrics
 
 MARKDOWN_LANGUAGE = Language(tsmarkdown.language())
 
+# A data URL (RFC 2397): `data:[<type>/<subtype>][;param]*,`. It starts at a
+# word boundary, so `metadata:` is no URL, and the media type and comma must
+# follow the colon, so the key `data: value` and the prose `data:...` are none.
+DATA_URL = re.compile(
+    r"(?<![\w.+-])data:(?:[a-z]+/[\w.+-]+)?(?:;[\w.+-]+(?:=[^;,\s]*)?)*,",
+    re.IGNORECASE,
+)
+
 
 class MarkdownTreeSitterAnalyzer:
     """
@@ -313,12 +321,7 @@ class MarkdownTreeSitterAnalyzer:
 
         text = content.decode("utf-8", errors="ignore")
 
-        # Look for "data:" occurrences and then expand to the end of the URL
-        # token manually. This is intentionally simple and robust across
-        # different markdown shapes.
-        pattern = re.compile(r"data:")
-
-        matches = list(pattern.finditer(text))
+        matches = list(DATA_URL.finditer(text))
         if not matches:
             return [], 0
 
