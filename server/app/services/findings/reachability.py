@@ -625,5 +625,5 @@ class ReachabilityTool(Tool):
         findings = analyze(self.root, files, self.id, deadline)
         if findings is None:
             return [], []
-        confidence.tier_unreachable(findings, self.root)
+        confidence.tier_reach(findings, self.root)
         return findings, [str(f) for f in files]

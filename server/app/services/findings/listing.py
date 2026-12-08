@@ -161,7 +161,8 @@ def render(payload: dict, summary: bool = False) -> str:
     lines = [] if summary else [finding(f) for f in payload["findings"]]
     if lines:
         lines.append("")
-    lines += [f"{e['rule']}: {count(e)}" + (f" ({tiers(e)})" if e["found"] else "") for e in payload["rules"]]
+    # A rule with no second check has only medium findings: its count line stays as it was.
+    lines += [f"{e['rule']}: {count(e)}" + (f" ({tiers(e)})" if e["found"] > e["confidence"]["medium"] else "") for e in payload["rules"]]
     if len(payload["filter"]) != 1:
         lines.append(f"Total: {count(payload)}")
     lines += [f"Not checked: {t['checker']}: {t['reason']}" for t in payload["not_checked"]]
