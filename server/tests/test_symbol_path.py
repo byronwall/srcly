@@ -97,10 +97,11 @@ def test_a_tool_table_with_a_switch_registers_its_tools(tmp_path: Path):
     write(
         tmp_path,
         "src/server.ts",
-        'const TOOLS = [{ name: "write_eda", description: "Save", inputSchema: { type: "object" } }];\n'
+        'const TOOLS = [{ name: "write_eda", description: "Save", inputSchema: { type: "object" } }, { name: "save_eda", inputSchema: {} }];\n'
         'const VIEWS = [{ name: "render", title: "Render" }];\n'
         "export async function callTool(name: string, args: any) {\n"
         "  switch (name) {\n"
+        '    case "save_eda":\n'
         '    case "write_eda": {\n'
         "      const saved = save(args.text);\n"
         "      return saved;\n"
@@ -122,20 +123,26 @@ def test_a_tool_table_with_a_switch_registers_its_tools(tmp_path: Path):
         'function draw() { return span("render", { at: 1 }, () => 1); }\n'
         "function span(label: string, attrs: object, run: () => number) { return run(); }\n",
     )
+    # A CLI's own command switch, in a file that sorts first, has a case of the same name.
+    write(tmp_path, "src/cli.ts", 'export function run(cmd: string) {\n  switch (cmd) {\n    case "write_eda":\n      return usage();\n  }\n}\nfunction usage() { return 0; }\n')
     idx = build_symbol_index(tmp_path, use_cache=False)
 
     # A tool object (name + inputSchema, what tools/list returns) and the case that runs it.
     out = path.build(idx, "write_eda", "where is the length tested")
-    assert "Entry: the `write_eda` registration (src/server.ts:5-8, a switch case; declared at src/server.ts:1)" in out
-    assert "\nsave  src/server.ts:21" in out and "\n  check  src/server.ts:22" in out
+    assert "Entry: the `write_eda` registration (src/server.ts:6-9, a switch case; declared at src/server.ts:1)" in out
+    assert "\nsave  src/server.ts:22" in out and "\n  check  src/server.ts:23" in out
+    assert "src/cli.ts" not in out  # the switch that dispatches the declared tools, not the CLI's
     assert "best match the question: check\n" in out
+    # A case that falls through runs the next case's body.
+    out = path.build(idx, "save_eda")
+    assert "Entry: the `save_eda` registration (src/server.ts:5-5, a switch case" in out and "\nsave  src/server.ts:22" in out
 
     # A `{ name }` with no inputSchema does not make its case a tool's; the span stays a plain labelling call.
     out = path.build(idx, "render")
-    assert out.splitlines()[1].startswith("Entry: the `render` registration (src/server.ts:23-23). ")
+    assert out.splitlines()[1].startswith("Entry: the `render` registration (src/server.ts:24-24). ")
     assert not path.registrations(idx, path.CallGraph(idx), path.Source(tmp_path), "render")[0]["tool"]
 
     # A protocol method is not a tool either: its case is listed by name.
     out = path.build(idx, "tools/list")
     assert "## Found by name, not by call (1 place in 1 file: 1 switch case)" in out
-    assert 'src/server.ts:15  switch case  case "tools/list":' in out
+    assert 'src/server.ts:16  switch case  case "tools/list":' in out

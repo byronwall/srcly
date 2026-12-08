@@ -315,13 +315,17 @@ def _tool_object(n) -> bool:
 
 
 def _dispatch(n):
-    """The code a switch or an ``if`` runs when its value equals the string ``n``: the ``case`` clause, or
-    the ``if``'s consequence (``if (name === "x") {...}``, ``if name == "x":``). None otherwise."""
+    """The code a switch or an ``if`` runs when its value equals the string ``n``, as (the clause, the code
+    it runs): a ``case`` (an empty one runs the next case's body: ``case "old": case "new": {...}``), or an
+    ``if``'s consequence (``if (name === "x") {...}``, ``if name == "x":``). None otherwise."""
     p = n.parent
     if p is not None and p.type == "switch_case":
-        return p
+        body = p
+        while body is not None and body.type == "switch_case" and len(body.named_children) <= 1:
+            body = body.next_named_sibling
+        return p, body if body is not None and body.type == "switch_case" else p
     if p is not None and p.type == "case_pattern":
-        return p.parent
+        return p.parent, p.parent
     if p is None or p.type not in ("binary_expression", "comparison_operator"):
         return None
     op = p.child_by_field_name("operator")
@@ -332,7 +336,33 @@ def _dispatch(n):
     stmt = cond.parent
     if stmt is None or stmt.type != "if_statement" or stmt.child_by_field_name("condition") != cond:
         return None
-    return stmt.child_by_field_name("consequence")
+    return stmt, stmt.child_by_field_name("consequence")
+
+
+def _dispatched(clause) -> set:
+    """The strings dispatched beside ``clause``: every case of its switch, or every ``===`` test of an
+    ``if`` in the same function."""
+    if clause.type in ("switch_case", "case_clause"):
+        scope = clause.parent
+    else:
+        scope = clause
+        while scope.parent is not None and scope.type not in FUNCS | {"function_declaration", "method_definition", "function_definition"}:
+            scope = scope.parent
+    out = set()
+    for n in _walk(scope):
+        if n.type in STRINGS and _dispatch(n) is not None:
+            out.add(n.text.decode()[1:-1])
+    return out
+
+
+def _tool_names(src: Source, files) -> set:
+    """Every name a tool object in ``files`` declares."""
+    out = set()
+    for file in files:
+        for n in _walk(_parse(file, "\n".join(src.lines(file)))):
+            if n.type in STRINGS and _tool_object(n):
+                out.add(n.text.decode()[1:-1])
+    return out
 
 
 def registrations(idx: SymbolIndex, graph: CallGraph, src: Source, name: str) -> List[dict]:
@@ -362,9 +392,9 @@ def registrations(idx: SymbolIndex, graph: CallGraph, src: Source, name: str) ->
             if _tool_object(n):
                 declared.append(f"{file}:{n.start_point[0] + 1}")
                 continue
-            body = _dispatch(n)
-            if body is not None:
-                dispatches.append((file, root, body))
+            found_dispatch = _dispatch(n)
+            if found_dispatch is not None:
+                dispatches.append((file, root, *found_dispatch))
                 continue
             args = n.parent
             if args is None or args.type not in ("arguments", "argument_list"):
@@ -387,12 +417,20 @@ def registrations(idx: SymbolIndex, graph: CallGraph, src: Source, name: str) ->
             if handler is None and not reg["calls"]:
                 continue
             found.append({**reg, "tool": tool, "via": f"through {via}" if via else None})
-    if declared:
-        # A dispatch is a tool's only beside a tool object of that name; one in the object's file first.
+    if declared and dispatches:
+        # A dispatch is a tool's only beside a tool object of that name, and only the switch (or `if` chain)
+        # that dispatches the most declared tools: `case "project"` in a CLI's command switch is not the
+        # MCP server's. Then the object's own file first.
         home = {d.rpartition(":")[0] for d in declared}
-        for file, root, body in dispatches:
-            reg = _first_hop(idx, graph, file, root, body, body)
-            how = "a switch case" if body.type in ("switch_case", "case_clause") else "an if"
+        tools = _tool_names(src, sorted(home))
+        scored = [(len(_dispatched(clause) & tools), file, root, clause, body) for file, root, clause, body in dispatches]
+        best = max(sc for sc, *_ in scored)
+        for sc, file, root, clause, body in scored:
+            if sc < best:
+                continue
+            case = clause.type in ("switch_case", "case_clause")
+            reg = _first_hop(idx, graph, file, root, clause if case else body, body)
+            how = "a switch case" if case else "an if"
             found.append({**reg, "tool": True, "home": file in home, "via": f"{how}; declared at {', '.join(declared)}"})
     found.sort(key=lambda r: (not r["tool"], not r.get("home", True), r["file"], r["line"]))
     return found

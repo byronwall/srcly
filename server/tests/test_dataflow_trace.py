@@ -122,3 +122,8 @@ def test_impact_on_a_type_member_lists_the_uses_the_checker_binds(capsys):
     assert "- src/zustand-vanilla.tsx:13 read `return <b>{labels.getState().label}</b>;" in text
     assert "zustand-vanilla.tsx:16" not in text
     assert "Found by name" not in text
+    # A props type's member keeps the trace of its read in its own file: the bindings that set it.
+    status, text, _ = _run(capsys, "solid-route/src/components/MetricCard.tsx:1", command="impact", symbol="label")
+    assert status == 0
+    assert '- src/components/RecordSummary.tsx:7 component-prop-binding `label="Visible records"`' in text
+    assert "## Uses the checker binds to this member (1 in 1 file: 1 read)" in text
