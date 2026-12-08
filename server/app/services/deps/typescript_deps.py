@@ -14,7 +14,7 @@ import tree_sitter_typescript as tstypescript
 from tree_sitter import Language, Node, Parser
 
 from app.services.deps.common import DepEdge, ImportBinding, SymbolDef, emit_symbol_edges
-from app.services.deps.tsconfig import TsConfigResolver
+from app.services.deps.tsconfig import TsConfigResolver, note
 
 TS_EXTENSIONS = {".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".mts", ".cts"}
 _RESOLVE_EXTS = (".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs")
@@ -271,6 +271,7 @@ class TsModuleResolver:
         self._ws_root, self._globs = self._workspace_globs()
         self._built: Dict[Path, Dict[str, Path]] = {}
         self._manifests: Dict[Path, dict] = {}
+        self._modules: Dict[Path, Optional[Path]] = {}
 
     def _package_dirs(self) -> Set[Path]:
         from app.services.deps.common import walk_source_files
@@ -308,6 +309,7 @@ class TsModuleResolver:
         """The workspace root and its member globs, from ``pnpm-workspace.yaml`` or ``package.json`` ``workspaces``."""
         for d in [self.root, *self.root.parents]:
             yaml = d / "pnpm-workspace.yaml"
+            note(yaml)
             if yaml.is_file():
                 globs: List[str] = []
                 inside = False
@@ -331,15 +333,18 @@ class TsModuleResolver:
     def _workspace_packages(self) -> Dict[str, Path]:
         out: Dict[str, Path] = {}
         for d in sorted(self.packages):
-            try:
-                name = json.loads((d / "package.json").read_text(encoding="utf-8")).get("name")
-            except Exception:
-                continue
+            name = _package_json(d).get("name")
             if isinstance(name, str) and name:
                 out[name] = d
         return out
 
     def _try_module(self, candidate: Path) -> Optional[Path]:
+        # Many imports name the same candidate; each `resolve` costs an `lstat` per path part.
+        if candidate not in self._modules:
+            self._modules[candidate] = self._find_module(candidate)
+        return self._modules[candidate]
+
+    def _find_module(self, candidate: Path) -> Optional[Path]:
         try:
             p = candidate.resolve()
         except OSError:
@@ -499,12 +504,14 @@ def config_texts(pkg: Path) -> List[str]:
     for cfg in sorted(pkg.glob("*.config.*")):
         if cfg.suffix not in _RESOLVE_EXTS or not cfg.is_file():
             continue
+        note(cfg)
         try:
             text = cfg.read_text(encoding="utf-8", errors="replace")
         except OSError:
             continue
         out.append(text)
         for spec in _JSON_IMPORT.findall(text):
+            note(cfg.parent / spec)
             try:
                 out.append((cfg.parent / spec).read_text(encoding="utf-8", errors="replace"))
             except OSError:
@@ -513,6 +520,7 @@ def config_texts(pkg: Path) -> List[str]:
 
 
 def _package_json(pkg: Path) -> dict:
+    note(pkg / "package.json")
     try:
         data = json.loads((pkg / "package.json").read_text(encoding="utf-8"))
     except Exception:  # noqa: BLE001 - a broken package.json names no entry

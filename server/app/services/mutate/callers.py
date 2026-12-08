@@ -25,14 +25,9 @@ class Hop:
 
 
 def _index(root: Path):
-    from app.services.dataflow.engine import EngineRegistry
-    from app.services.symbols.index import build_symbol_index
+    from app.services.symbols.refs import _index as index
 
-    registry = EngineRegistry()
-    try:
-        return build_symbol_index(root, use_cache=False, binder="checker", registry=registry)
-    finally:
-        registry.close_all()
+    return index(root)
 
 
 def hops(top: Path, run_dir: Path, path: Path, symbol: str, lines: tuple[int, int], seen_tests: set[str]) -> Iterator[Hop]:

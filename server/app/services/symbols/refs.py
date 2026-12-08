@@ -122,9 +122,10 @@ def _index(root: Path) -> SymbolIndex:
     from app.services.dataflow.engine import EngineRegistry
 
     # The checker binds TypeScript names when Node and the engine are there; this run's engine closes with it.
+    # The cache answers from the index an earlier command saved, while nothing it was built from changed.
     registry = EngineRegistry()
     try:
-        return build_symbol_index(root, use_cache=False, binder="checker", registry=registry)
+        return build_symbol_index(root, binder="checker", registry=registry)
     finally:
         registry.close_all()
 

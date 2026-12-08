@@ -8,11 +8,13 @@ from typing import Dict, List, Optional, Tuple
 
 from app.models import DepGraph, DepGraphEdge, DepGraphNode
 from app.services.deps.common import DepEdge, SourceSignature, is_test_path, source_signature, unique, walk_source_files
+from app.services.deps.tsconfig import recording, unchanged
 from app.services.deps.typescript_deps import TS_EXTENSIONS, build_ts_edges
 
 EXTERNAL_ROOT_ID = "ext:"
 
-_cache: Dict[Path, Tuple[SourceSignature, DepGraph]] = {}
+# root → (source files' stats, every config the resolver read with its stamp, graph)
+_cache: Dict[Path, Tuple[SourceSignature, dict, DepGraph]] = {}
 _lock = threading.Lock()
 
 
@@ -57,14 +59,15 @@ def build_dependency_graph(root: Path, use_cache: bool = True) -> DepGraph:
         sig = source_signature(files)
         with _lock:
             hit = _cache.get(root)
-        if hit is not None and hit[0] == sig:
-            return hit[1]
-    edges, symbols = collect_edges(root, files)
+        if hit is not None and hit[0] == sig and unchanged(hit[1]):
+            return hit[2]
+    with recording() as reads:
+        edges, symbols = collect_edges(root, files)
     # Keep the existing TS-first language order in the graph payload.
     graph = _assemble(root, sorted(files, key=lambda f: f.suffix == ".py"), edges, symbols)
     if use_cache:
         with _lock:
-            _cache[root] = (sig, graph)
+            _cache[root] = (sig, reads, graph)
     return graph
 
 
@@ -82,11 +85,15 @@ def _assemble(root: Path, files: List[Path], edges: List[DepEdge], symbols: Opti
         )
         return rel_dir
 
+    rels: Dict[Path, Optional[str]] = {}
+
     def rel(p: Path) -> Optional[str]:
-        try:
-            return p.relative_to(root).as_posix()
-        except ValueError:
-            return None
+        if p not in rels:
+            try:
+                rels[p] = p.relative_to(root).as_posix()
+            except ValueError:
+                rels[p] = None
+        return rels[p]
 
     for f in files:
         r = rel(f)

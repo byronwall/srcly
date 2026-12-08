@@ -17,23 +17,30 @@ pruned directories), plus the srcly version. Checking it is cheap (~50ms for
 invalidates the entry. The most recent entries are also kept in memory so a
 reload skips the disk read and gunzip.
 
+Results derived from a root's files (the symbol index) live beside them in
+``derived/``, one pickle per root and kind. Each is valid while the scan
+fingerprint, srcly's own code and the files its builder stamped (configs read
+outside the root, installed packages) are unchanged.
+
 Cache problems are never fatal: a failed read is a miss and a failed write is
 logged and ignored.
 """
 
 from __future__ import annotations
 
+import functools
 import gzip
 import hashlib
 import json
 import os
+import pickle
 import sys
 import threading
 import time
 from collections import OrderedDict
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Optional
+from typing import Any, Optional
 
 from app.config import IGNORE_DIRS
 from app.services import analysis
@@ -45,6 +52,10 @@ CACHE_DIR_ENV = "SRCLY_CACHE_DIR"
 MAX_DISK_ENTRIES = 20
 # In-memory entries kept. Trees for large repos are tens of MB each.
 MAX_MEMORY_ENTRIES = 2
+# Bump when a derived value's shape changes in a way old entries can't serve.
+DERIVED_FORMAT = 1
+# Derived entries kept (each kind and root is one); about 12 MB for a 1,200-file TS repo's symbol index.
+MAX_DERIVED_ENTRIES = 20
 
 
 @dataclass(frozen=True)
@@ -129,6 +140,82 @@ def fingerprint(root: Path) -> str:
 
 def _entry_key(root: Path) -> str:
     return hashlib.sha256(str(root.resolve()).encode()).hexdigest()[:32]
+
+
+@functools.cache
+def code_stamp() -> str:
+    """
+    srcly's code as this process runs it: the version, and the stats of every file of the ``app``
+    package and, in a checkout, of the engine's source and models. An edit in a checkout changes it
+    where the version does not.
+    """
+    from app.services.dataflow.availability import ENGINE_DIR
+
+    digest = hashlib.blake2b(digest_size=20)
+    digest.update(_srcly_version().encode())
+    for top in (Path(__file__).resolve().parents[1], ENGINE_DIR / "src", ENGINE_DIR / "models", ENGINE_DIR / "python"):
+        for dirpath, dirnames, filenames in os.walk(top):
+            dirnames[:] = sorted(d for d in dirnames if d not in ("__pycache__", "node_modules"))
+            for name in sorted(filenames):
+                path = os.path.join(dirpath, name)
+                try:
+                    st = os.stat(path)
+                except OSError:
+                    continue
+                digest.update(f"{path}\0{st.st_mtime_ns}\0{st.st_size}\n".encode())
+    return digest.hexdigest()
+
+
+def _derived_path(kind: str, root: Path) -> Path:
+    return cache_dir().parent / "derived" / f"{kind}-{_entry_key(root)}.pickle"
+
+
+def load_derived(kind: str, root: Path, key: object, root_fingerprint: str) -> Optional[Any]:
+    """
+    The value saved for ``root`` under ``key``, while the scan fingerprint (``fingerprint(root)``),
+    srcly's code and every stamped file are as they were; None on any miss or read problem.
+    """
+    from app.services.deps.tsconfig import unchanged
+
+    try:
+        with _derived_path(kind, root).open("rb") as f:
+            head = pickle.load(f)
+            if head["format"] != DERIVED_FORMAT or head["path"] != str(root.resolve()) or head["code"] != code_stamp():
+                return None
+            if head["fingerprint"] != root_fingerprint or head["key"] != key or not unchanged(head["stamps"]):
+                return None
+            return pickle.load(f)
+    except Exception:  # noqa: BLE001 - a cache problem is a miss
+        return None
+
+
+def save_derived(kind: str, root: Path, key: object, stamps: dict, value: object, root_fingerprint: str) -> None:
+    """
+    Save ``value`` for ``root``. ``root_fingerprint`` and ``stamps`` (path → ``tsconfig.stamp``) must be
+    taken before the value was built, so an edit during the build misses next time.
+    """
+    path = _derived_path(kind, root)
+    head = {
+        "format": DERIVED_FORMAT,
+        "path": str(root.resolve()),
+        "code": code_stamp(),
+        "fingerprint": root_fingerprint,
+        "key": key,
+        "stamps": {str(p): st for p, st in stamps.items()},
+    }
+    tmp = path.with_name(f"{path.name}.{os.getpid()}.{threading.get_ident()}.tmp")
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with tmp.open("wb") as f:
+            pickle.dump(head, f, protocol=pickle.HIGHEST_PROTOCOL)
+            pickle.dump(value, f, protocol=pickle.HIGHEST_PROTOCOL)
+        os.replace(tmp, path)
+        entries = sorted(path.parent.glob("*.pickle"), key=lambda p: p.stat().st_mtime, reverse=True)
+        for old in entries[MAX_DERIVED_ENTRIES:]:
+            old.unlink(missing_ok=True)
+    except Exception as exc:  # noqa: BLE001 - a failed write only costs the next run a rebuild
+        tmp.unlink(missing_ok=True)
+        print(f"⚠️  Could not write the {kind} cache for {root}: {exc}", file=sys.stderr, flush=True)
 
 
 class AnalysisCache:
