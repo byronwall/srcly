@@ -165,10 +165,14 @@ def verified_plan(root: Path, fix_plan: FixPlan, rules: Optional[set[str]]):
     outcome = verify.run(root, fix_plan.applied, lambda fs: plan(fs, rules))
     kept = plan(outcome.kept, rules)
     kept.skipped, kept.held = fix_plan.skipped, fix_plan.held
-    for path, data in kept.original.items():
-        # What --write writes must be what was verified: the bytes the first plan read.
-        if fix_plan.original.get(path) != data:
-            raise SystemExit(f"srcly fix: {path} changed while srcly verified the fixes; run it again")
+    # What --write writes must be what was verified: every file still holds the bytes verification started from.
+    for path in [*kept.changed, *kept.deleted]:
+        try:
+            now = Path(path).read_bytes()
+        except OSError:
+            now = None
+        if now != outcome.original.get(path) or (path in kept.original and kept.original[path] != now):
+            raise SystemExit(f"srcly fix: {path} changed while srcly verified the fixes; srcly wrote nothing. Run it again.")
     return outcome, kept
 
 
@@ -188,6 +192,8 @@ def verify_lines(outcome, root: Path) -> list[str]:
         lines += [f"  {where(f)}: {why}" for f, why in outcome.dropped]
     for why, fs in outcome.unverified.items():
         shown = ", ".join(where(f) for f in fs[:5]) + (f" and {len(fs) - 5} more" if len(fs) > 5 else "")
-        lines.append(f"Unverified {len(fs)} fixes: {why}: {shown}")
+        lines.append(f"Unverified {len(fs)} fixes, not applied: {why}: {shown}")
     lines += [f"Verify note: {n}" for n in outcome.notes]
+    if outcome.unverified:
+        lines.append("Run without --verify to apply the unverified fixes too.")
     return lines

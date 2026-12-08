@@ -139,4 +139,5 @@ def test_verify_drops_the_fix_that_breaks_the_check(tmp_path: Path) -> None:
     (root / "package.json").write_text(json.dumps(manifest))
     broken = fixes.run(root, verify=True)
     assert "Verified" not in broken
-    assert "Unverified 1 fixes: . check-types fails on the unchanged copy without a type error" in broken
+    assert "Unverified 1 fixes, not applied: . check-types fails on the unchanged copy without a type error" in broken
+    assert "Would apply 0 fixes in 0 files." in broken

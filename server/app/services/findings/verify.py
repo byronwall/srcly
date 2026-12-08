@@ -75,7 +75,9 @@ class Run:
 @dataclass
 class Outcome:
     kept: list[Finding] = field(default_factory=list)
-    """Fixes that passed, and the unverified ones: what ``--write`` applies."""
+    """The fixes that passed: what ``--write`` applies."""
+    original: dict[str, bytes] = field(default_factory=dict)
+    """The bytes each tried file had when verification started (deleted files too)."""
     verified: int = 0
     dropped: list[tuple[Finding, str]] = field(default_factory=list)
     unverified: dict[str, list[Finding]] = field(default_factory=dict)
@@ -224,7 +226,7 @@ def plan_scripts(copy: Path, packages: list[pkgs.Package], touched: set[str]) ->
         p = node.get(path)
         if p is None:
             continue
-        needed = bool(users.get(path, set()) & checked)
+        needed = bool(users.get(path, set()) & (checked | upstream))
         if path in upstream:
             if needed and "build" in p.checks:
                 setup.append(Script(p, "build", p.checks["build"]))
@@ -375,7 +377,6 @@ def run(root: Path, applied: list[Finding], planner: Callable) -> Outcome:
     out = Outcome()
     top = git_top(root)
     if top is None:
-        out.kept = list(applied)
         out.unverified["not a Git checkout (srcly copies the files Git lists)"] = list(applied)
         return out
     packages = pkgs.find_packages(top, top)
@@ -394,7 +395,6 @@ def run(root: Path, applied: list[Finding], planner: Callable) -> Outcome:
             touched.add(p.path)
             continue
         out.unverified.setdefault(why, []).append(f)
-    out.kept = [f for fs in out.unverified.values() for f in fs]
     if not try_:
         out.secs = time.perf_counter() - t0
         return out
@@ -432,13 +432,14 @@ def run(root: Path, applied: list[Finding], planner: Callable) -> Outcome:
                     lost = [f for f in try_ if _owner_path(packages, f, top) == s.pkg.path]
                     try_ = [f for f in try_ if f not in lost]
                     out.unverified.setdefault(why, []).extend(lost)
-                    out.kept += lost
                 else:
                     out.notes.append(f"not checked: {why}")
             if not try_:
                 return out
             timeout = {k: max(MIN_TIMEOUT, 5 * b.secs) for k, b in baseline.items()}
-            search = _Search(_Copy(copy, top, try_, planner), scripts, baseline, timeout)
+            files = _Copy(copy, top, try_, planner)
+            out.original = files.original
+            search = _Search(files, scripts, baseline, timeout)
             by_file: dict[str, list[Finding]] = {}
             for f in try_:
                 by_file.setdefault(f.path, []).append(f)
@@ -459,7 +460,7 @@ def run(root: Path, applied: list[Finding], planner: Callable) -> Outcome:
                 if last is not None:
                     out.dropped += [(f, f"the fixes left still fail together: {last}") for f in good]
                     good = []
-            out.kept += good
+            out.kept = good
             out.verified = len(good)
             out.rounds = search.rounds
     finally:
