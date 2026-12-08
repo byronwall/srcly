@@ -23,7 +23,7 @@ def test_findings_lists_one_rule_with_a_count_and_never_reads_a_failed_checker_a
 
     main(["findings", str(root), "--rule", "duplicate-type"])
     out = capsys.readouterr().out
-    assert out.startswith("view.ts:2 duplicate-type [medium] `Doc` copies")
+    assert out.startswith("view.ts:2 duplicate-type [style, medium] `Doc` copies")
     assert "duplicate-type: 1\n" in out
 
     # --summary: the counts with no finding lines. A ruff code is not "misspelled"; an unknown word is.
@@ -78,3 +78,44 @@ def test_findings_lists_one_rule_with_a_count_and_never_reads_a_failed_checker_a
     empty = [DuplicateTypeTool(root)]
     for rules in (["duplicate-type"], ["F401"], []):
         assert listing.build(root, run_tools(root, empty), empty, rules)["count"] is None
+
+
+def test_findings_rank_by_stakes_then_confidence_and_the_act_first_list_keeps_room_for_dead_code():
+    from app.services.findings import stakes
+
+    def row(path, rule, confidence="medium"):
+        return {"path": path, "line": 1, "column": 1, "rule": rule, "confidence": confidence,
+                "stakes": stakes.level(rule), "pushed_down": stakes.pushed_down(path)}
+
+    rows = [
+        row("src/a.ts", "non-null-chain"),
+        row("src/a.ts", "unused-export", "low"),
+        row("src/a.test.ts", "untested-property-target"),
+        row("docs/x.py", "B023"),
+        row("src/b.ts", "unused-export", "high"),
+        row(".claude/skills/s.js", "silent-catch-effect"),
+        row("src/z.ts", "unreachable-file", "high"),
+        row("src/c.ts", "TS2322"),
+        row("src/d.ts", "untested-property-target"),
+    ]
+    ranked = sorted(rows, key=stakes.rank_key)
+    assert [(r["path"], r["rule"]) for r in ranked] == [
+        # bug: srcly's own rule before a project tool's; dead: high, a dead file before an export, then low.
+        ("src/d.ts", "untested-property-target"),
+        ("src/c.ts", "TS2322"),
+        ("src/z.ts", "unreachable-file"),
+        ("src/b.ts", "unused-export"),
+        ("src/a.ts", "unused-export"),
+        ("src/a.ts", "non-null-chain"),
+        # Tests, docs/ and .claude/ last, whatever their stakes.
+        ("src/a.test.ts", "untested-property-target"),
+        (".claude/skills/s.js", "silent-catch-effect"),
+        ("docs/x.py", "B023"),
+    ]
+    assert [r["pushed_down"] for r in ranked[-3:]] == ["test", ".claude/", "docs/"]
+
+    # Many bugs do not fill the list: dead code keeps half of it, and a short level hands its places on.
+    many = sorted([row(f"src/p{i}.ts", "untested-property-target") for i in range(6)] + rows, key=stakes.rank_key)
+    top = stakes.act_first(many, 4)
+    assert [r["rule"] for r in top] == ["untested-property-target", "untested-property-target", "unreachable-file", "unused-export"]
+    assert [r["stakes"] for r in stakes.act_first(ranked, 5)] == ["bug", "bug", "dead", "dead", "dead"]

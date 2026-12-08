@@ -17,7 +17,7 @@ from collections import Counter
 from pathlib import Path
 from typing import Optional, Sequence
 
-from app.services.findings import copied_type_casts, property_targets, typescript
+from app.services.findings import copied_type_casts, property_targets, stakes, typescript
 from app.services.findings.model import FindingsResult, ToolRun
 from app.services.findings.runner import collect, plan_tools
 from app.services.findings.tools import Tool, run as run_tool
@@ -89,9 +89,10 @@ def build(
         if wanted and f.rule not in wanted:
             continue
         path = Path(f.path)
+        rel = path.relative_to(root).as_posix() if path.is_relative_to(root) else f.path
         rows.append(
             {
-                "path": path.relative_to(root).as_posix() if path.is_relative_to(root) else f.path,
+                "path": rel,
                 "line": f.line,
                 "column": f.column,
                 "rule": f.rule,
@@ -100,8 +101,11 @@ def build(
                 "message": " ".join(f.message.split()),
                 "confidence": f.confidence,
                 "why": f.why,
+                "stakes": stakes.level(f.rule),
+                "pushed_down": stakes.pushed_down(rel, root),
             }
         )
+    rows.sort(key=stakes.rank_key)
     found = Counter(row["rule"] for row in rows)
     tiers: dict[str, Counter] = {}
     for row in rows:
@@ -122,7 +126,7 @@ def build(
     known = sorted({r for t in tools for r in t.rules} | {r for s in skipped for r in SKIPPED_RULES.get(s[0], ())})
     per_rule = [
         {"rule": rule, **entry([rule], found[rule]), "confidence": {t: tiers.get(rule, Counter())[t] for t in TIERS}}
-        for rule in wanted or sorted(found)
+        for rule in wanted or sorted(found, key=stakes.rule_key)
     ]
     counted = {e["rule"] for e in per_rule if e["count"] is not None}
     return {
@@ -135,15 +139,27 @@ def build(
         # needs no note: its count already says why it is N/A.
         "unknown_rules": [r for r in wanted if r not in known and not found[r] and (_family(r) == "eslint" or r in counted)],
         "known_rules": known,
+        # Ranked: stakes, confidence, the rule's place in stakes.RULES, file (``stakes.py``).
         "findings": rows,
+        "shown": len(rows),
         "not_checked": [{"checker": r.label, "reason": r.reason} for r in result.tools if not r.ok]
         + [{"checker": label, "reason": reason} for _, label, reason in skipped]
         + [{"checker": r.label, "reason": f"{rule}: {why}"} for r in result.tools if r.ok for rule, why in r.unchecked.items()],
     }
 
 
-def render(payload: dict, summary: bool = False) -> str:
-    """One line per finding, then the count per rule. ``summary``: the counts only."""
+def cut(payload: dict, top: int) -> dict:
+    """``payload`` with only its first ``top`` findings to act on (``stakes.act_first``); ``shown`` says how many."""
+    rows = stakes.act_first(payload["findings"], top)
+    return {**payload, "findings": rows, "shown": len(rows)}
+
+
+def render(payload: dict, summary: bool = False, total: Optional[int] = None) -> str:
+    """
+    One line per finding, then the count per rule. ``summary``: the counts
+    only. ``total``: the findings a cut list was taken from; the list then
+    opens with the count per stakes level and closes with how to see the rest.
+    """
     def count(e: dict) -> str:
         if e["count"] is not None:
             return str(e["count"])
@@ -153,12 +169,22 @@ def render(payload: dict, summary: bool = False) -> str:
 
     def finding(f: dict) -> str:
         why = f" ({f['why']})" if f["why"] else ""
-        return f"{f['path']}:{f['line']} {f['rule']} [{f['confidence']}{why}] {f['message']}"
+        last = f" (ranked last: {f['pushed_down']})" if f["pushed_down"] else ""
+        return f"{f['path']}:{f['line']} {f['rule']} [{f['stakes']}, {f['confidence']}{why}]{last} {f['message']}"
 
     def tiers(e: dict) -> str:
         return ", ".join(f"{t} {e['confidence'][t]}" for t in TIERS if e["confidence"][t])
 
     lines = [] if summary else [finding(f) for f in payload["findings"]]
+    if total is not None and total > len(lines) and not summary:
+        levels = Counter(e["stakes"] for e in payload["findings"])
+        found: Counter = Counter()
+        for e in payload["rules"]:
+            found[stakes.level(e["rule"])] += e["found"]
+        head = [f"Act first: {len(lines)} of {total:,} findings, by stakes, then confidence, then file. Tests, docs and vendored folders rank last."]
+        head += [f"- {s} ({stakes.TITLES[s]}): {found[s]:,}, {levels[s]} shown" for s in stakes.LEVELS if found[s]]
+        more = total - len(lines)
+        lines = head + [""] + lines + ["", f"{more:,} more: `--all` lists every finding, `--rule <rule>` one rule, `--top N` the first N."]
     if lines:
         lines.append("")
     # A rule with no second check has only medium findings: its count line stays as it was.
@@ -174,7 +200,19 @@ def render(payload: dict, summary: bool = False) -> str:
     return "\n".join(lines)
 
 
-def run(root: Path, rules: Sequence[str] = (), fmt: str = "md", refresh: bool = False, summary: bool = False) -> str:
+TEXT_TOP = 20
+"""``srcly findings`` text lists this many unless asked for a rule or ``--all``: explorEDA had 1,131 findings."""
+
+
+def run(
+    root: Path,
+    rules: Sequence[str] = (),
+    fmt: str = "md",
+    refresh: bool = False,
+    summary: bool = False,
+    top: Optional[int] = None,
+    every: bool = False,
+) -> str:
     """The findings for ``root`` (from the cache ``report`` fills while files are unchanged)."""
     from app.services import cache
     from app.services.analysis import find_repo_root
@@ -201,4 +239,12 @@ def run(root: Path, rules: Sequence[str] = (), fmt: str = "md", refresh: bool = 
     payload = build(root, result, tools, rules, skipped)
     if summary:
         payload["findings"] = []
-    return json.dumps(payload, indent=2) if fmt == "json" else render(payload, summary)
+    total = len(payload["findings"])
+    # JSON keeps every finding unless --top; text shows the first 20 unless --all or --rule.
+    if top is None and fmt != "json" and not every and not rules:
+        top = TEXT_TOP
+    if top is not None and not every and not summary:
+        payload = cut(payload, top)
+    if fmt == "json":
+        return json.dumps(payload, indent=2)
+    return render(payload, summary, total if payload["shown"] < total else None)

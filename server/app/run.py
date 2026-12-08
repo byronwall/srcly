@@ -343,6 +343,11 @@ def _headless_parser() -> argparse.ArgumentParser:
         ),
     )
     report_parser.add_argument(
+        "--dataflow-full",
+        action="store_true",
+        help="--dataflow, and write every work packet and row in dataflow.md (default: the first 3 of each list, 5 rows per list).",
+    )
+    report_parser.add_argument(
         "--state",
         action="store_true",
         help=(
@@ -522,7 +527,7 @@ def _headless_parser() -> argparse.ArgumentParser:
     )
 
     findings_parser = subparsers.add_parser(
-        "findings", help="List every lint, type and srcly finding as path:line rule message, with a count per rule."
+        "findings", help="Lint, type and srcly findings ranked by stakes (path:line rule message), with a count per rule."
     )
     findings_parser.add_argument("path", nargs="?", help="Folder to check. Defaults to the enclosing Git repo root.")
     findings_parser.add_argument(
@@ -536,6 +541,12 @@ def _headless_parser() -> argparse.ArgumentParser:
         "--refresh", action="store_true", help="Rerun lint and type checks instead of reusing cached results."
     )
     findings_parser.add_argument("--summary", action="store_true", help="Print only the count per rule, not each finding.")
+    findings_parser.add_argument(
+        "--top", type=_positive_int, default=None,
+        help="Only the first N findings to act on, ranked by stakes (bug, dead, style), then confidence, then file. "
+        "Text default: 20, or every finding with --rule. JSON default: every finding.",
+    )
+    findings_parser.add_argument("--all", action="store_true", dest="every", help="Every finding, in rank order.")
 
     state_parser = subparsers.add_parser(
         "state",
@@ -691,7 +702,10 @@ def _dispatch(args) -> None:
     if args.command == "findings":
         from app.services.findings import listing
 
-        print(listing.run(_resolve_target_path(args.path), args.rule or (), args.format, refresh=args.refresh, summary=args.summary))
+        print(listing.run(
+            _resolve_target_path(args.path), args.rule or (), args.format,
+            refresh=args.refresh, summary=args.summary, top=args.top, every=args.every,
+        ))
         return
     if args.command == "state":
         from app.services.dataflow import state
@@ -798,7 +812,8 @@ def _dispatch(args) -> None:
                 quadrant=args.quadrant,
                 quadrant_cohort=args.quadrant_cohort,
                 include_classes=("code", *args.include_class),
-                dataflow=args.dataflow,
+                dataflow=args.dataflow or args.dataflow_full,
+                dataflow_full=args.dataflow_full,
                 state=args.state,
             )
             # Static reference (metric schema, agent guide) and the findings_top prefix are artifacts,
@@ -828,7 +843,8 @@ def _dispatch(args) -> None:
                 quadrant=args.quadrant,
                 quadrant_cohort=args.quadrant_cohort,
                 include_classes=("code", *args.include_class),
-                dataflow=args.dataflow,
+                dataflow=args.dataflow or args.dataflow_full,
+                dataflow_full=args.dataflow_full,
                 state=args.state,
             )
             written = reporting.write_artifacts(payload, out_dir, output_format=output_format)
@@ -940,7 +956,8 @@ def _add_trace_parsers(subparsers) -> None:
         sub.add_argument("--symbol", help="The name to anchor at (function, component, variable, parameter, field, export).")
         sub.add_argument("--format", choices=("md", "json"), default="md", help="md (compact, default) or json (the full engine result).")
         sub.add_argument("--root", help="The project folder. Defaults to the nearest folder above the file with a project file.")
-        sub.add_argument("--limit", type=_positive_int, default=12, help="Maximum rows per list; the rest are counted (default 12).")
+        sub.add_argument("--limit", type=_positive_int, default=12, help="Maximum rows per list, ranked; the rest are counted (default 12).")
+        sub.add_argument("--all", action="store_true", dest="every", help="Every row of every list.")
         if name == "trace":
             sub.add_argument("--direction", choices=("back", "forward", "both"), default="both", help="back, forward or both (default).")
             sub.add_argument("--depth", type=_positive_int, default=None, help="Hide origins, ends and stops more than N hops from the anchor.")
