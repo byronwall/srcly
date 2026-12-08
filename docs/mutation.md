@@ -62,7 +62,7 @@ The mutants come from the complexity markers that the analyzers already record (
 
 ## The run
 
-1. srcly copies the Git checkout (tracked and untracked files, not ignored ones) to a temporary folder. It links each `node_modules`, `.venv` and `venv` to the checkout. srcly writes mutants only in the copy, and it plans from one read of the file: if the checkout changes before the copy is done, the run stops. A tool that caches into a linked `node_modules` or `.venv` can still write there. srcly turns off Vitest's results cache for this reason.
+1. srcly copies the Git checkout (tracked and untracked files, not ignored ones) to a temporary folder. It links each `node_modules`, `.venv` and `venv` to the checkout. srcly writes mutants only in the copy, and it plans from one read of the file: if the checkout changes before the copy is done, the run stops. A tool that caches into a linked `node_modules` or `.venv` can still write there. srcly turns off Vitest's results cache for this reason. srcly reads the links two levels down in each linked folder and the bytes of its top files before the first test command. If they differ after the baseline or at the end, srcly stops with an error that names them: the test command installed into the checkout.
 2. The unmutated tests run first (the baseline). If they fail, the run is N/A.
 3. The control runs next. If the tests pass with a throw at the function's first line, they do not run the function, and the run is N/A.
 4. Each mutant is written into the copy, the tests run, and the file is restored. Before each mutant, the copy's file must equal the checkout's, or the run stops. Ctrl+C and SIGTERM restore the file, kill the tests (SIGTERM, then SIGKILL, to the whole process group) and remove the copy. SIGKILL of srcly itself leaves them.
@@ -90,7 +90,7 @@ A package script runs as its own command (see above), so srcly can read Vitest's
 
 The warm Vitest worker reads none of the command's flags, so a flag such as `--config` sends the run cold, with a note. A warm worker that times out is killed, and starts again after the mutant is off the disk. If a warm worker does not start, or fails the baseline, the run goes on cold and says so.
 
-The run sets `CI=1`, `UV_NO_SYNC=1` (so `uv run` does not reinstall the project into the linked `.venv`), `PYTHONDONTWRITEBYTECODE=1`, and puts the copy's folder first on `PYTHONPATH` (an editable install points at the checkout). Each write gets a later mtime, so a cache keyed on mtime and size cannot mistake one mutant for another.
+The run sets `CI=1`, `UV_NO_SYNC=1` (so `uv run` does not reinstall the project into the linked `.venv`), `pnpm_config_verify_deps_before_run=false` (pnpm 11 checks the deps before `pnpm exec` or `pnpm vitest`, finds them out of date under `CI=1`, and installs in the copy, which re-points every link in the checkout's `node_modules` at the copy; #692), `PYTHONDONTWRITEBYTECODE=1`, and puts the copy's folder first on `PYTHONPATH` (an editable install points at the checkout). Each write gets a later mtime, so a cache keyed on mtime and size cannot mistake one mutant for another.
 
 ## Limits
 
