@@ -407,7 +407,7 @@ def run(root: Path, applied: list[Finding], planner: Callable) -> Outcome:
         return out
 
     scratch = Path(tempfile.mkdtemp(prefix="srcly-fix-")).resolve()
-    guard = sandbox.LinkGuard()
+    guard = sandbox.Integrity()
     before = _status(top)
     try:
         with sandbox._terminate_as_exit():
@@ -486,7 +486,7 @@ def run(root: Path, applied: list[Finding], planner: Callable) -> Outcome:
                     else "its git status")
             raise SystemExit(
                 f"srcly fix: a check script changed the checkout's {what} while srcly verified in a copy; srcly wrote "
-                "no fix. Look at `git status`, and install again if the dependency folders changed.")
+                "no fix. Look at `git status`." + (f" {guard.repair(changed)}" if changed else ""))
     out.secs = time.perf_counter() - t0
     return out
 
@@ -496,8 +496,8 @@ def _owner_path(packages: list[pkgs.Package], f: Finding, top: Path) -> Optional
     return p.path if p else None
 
 
-def _guard_changes(guard: sandbox.LinkGuard) -> list[str]:
-    if not guard.dirs:
-        return []
-    after = guard.read()
+def _guard_changes(guard: sandbox.Integrity) -> list[str]:
+    if guard.top is None:
+        return []  # never watched, or it stopped before the copy ran anything
+    after = guard.read_links()
     return sorted(k for k in guard.before.keys() | after.keys() if guard.before.get(k) != after.get(k))

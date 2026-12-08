@@ -23,7 +23,7 @@ def test_findings_lists_one_rule_with_a_count_and_never_reads_a_failed_checker_a
 
     main(["findings", str(root), "--rule", "duplicate-type"])
     out = capsys.readouterr().out
-    assert out.startswith("view.ts:2 duplicate-type `Doc` copies")
+    assert out.startswith("view.ts:2 duplicate-type [medium] `Doc` copies")
     assert "duplicate-type: 1\n" in out
 
     # --summary: the counts with no finding lines. A ruff code is not "misspelled"; an unknown word is.

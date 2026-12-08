@@ -92,6 +92,19 @@ def test_fix_names_the_findings_it_cannot_fix(tmp_path: Path) -> None:
     assert "Would apply 0 fixes in 0 files." in again
     assert "src/state.ts:1 export-used-in-file-only `setA`" in again
 
+    # Only high confidence findings are fixed: a data file names `legacy.ts`, so it stays (explorEDA's data scripts).
+    (root / "sources.json").write_text('{"legacy": "src/legacy.ts"}\n', encoding="utf-8")
+    (root / "src/legacy.ts").write_text("export {};\n", encoding="utf-8")
+    (root / "src/old.ts").write_text("export {};\n", encoding="utf-8")
+    skip = "Skipped 1 fixes that are not high confidence (srcly fix acts only on high):\n"
+    assert skip in fixes.run(root, {"unreachable-file"}, verify=True)
+    out = fixes.run(root, {"unreachable-file"}, apply=True)
+    assert not (root / "src/old.ts").exists()
+    assert (root / "src/legacy.ts").exists()
+    assert (
+        "Skipped 1 fixes that are not high confidence (srcly fix acts only on high):\n"
+        "  unreachable-file: 1 low, such as src/legacy.ts:1: named by sources.json: it may be run or loaded by name"
+    ) in out
 
 @pytest.mark.skipif(not TSC.exists(), reason="needs client/node_modules (pnpm install in client/)")
 def test_verify_drops_the_fix_that_breaks_the_check(tmp_path: Path) -> None:
@@ -164,7 +177,9 @@ def test_verify_deletions_need_the_build_and_unchanged_files(tmp_path: Path, mon
 
     # The build reads src/ex*a.ts the way a bundler reads a `?raw` import: no type check sees it.
     write("test -f src/ex*a.ts")
-    subprocess.run(["git", "init", "-q"], cwd=root, check=True, env={k: v for k, v in os.environ.items() if not k.startswith("GIT_")})
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+    subprocess.run(["git", "init", "-q"], cwd=root, check=True, env=env)
+    subprocess.run(["git", "add", "-A"], cwd=root, check=True, env=env)  # untracked files are low confidence
     rule = {"unreachable-file"}
     out = fixes.run(root, rule, verify=True)
     assert "Verified 1 of 2 fixes with . check-types, . build" in out
@@ -182,7 +197,8 @@ def test_verify_deletions_need_the_build_and_unchanged_files(tmp_path: Path, mon
     monkeypatch.setenv("SAVE_TO", str(dead))
     monkeypatch.setenv("RAN", str(root / ".git" / "ran"))
     write("true", check=f"if [ -f \"$RAN\" ]; then echo saved >> \"$SAVE_TO\"; fi; touch \"$RAN\"; {TSC} -p . --noEmit")
+    dead.write_text("export const dead = 2;\n")  # already edited, so the save leaves git status as it was
     with pytest.raises(SystemExit, match="changed while srcly verified the fixes; srcly wrote nothing"):
         fixes.run(root, rule, apply=True, verify=True)
     assert (root / "src/extra.ts").exists()
-    assert dead.read_text().startswith("export const dead = 1;\nsaved")
+    assert dead.read_text() == "export const dead = 2;\nsaved\n"

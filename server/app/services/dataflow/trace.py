@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import heapq
 import json
+import os
 import re
 import sys
 from collections import deque
@@ -227,8 +228,8 @@ def declarations(file: Path, name: Optional[str] = None) -> list[Decl]:
     return sorted(found.values(), key=lambda d: (d.line, d.column))
 
 
-def member_reads(file: Path, name: str) -> list[tuple[int, int, int, str]]:
-    """Every ``x.name`` (``x?.name``) in a TypeScript file: (line, start col, end col, text) for a field with no declaration evidence."""
+def member_reads(file: Path, name: str) -> list[tuple[int, int, int, str, int]]:
+    """Every ``x.name`` (``x?.name``) in a TypeScript file: (line, start col, end col, text, the name's col) for a field with no declaration evidence."""
     source = file.read_bytes()
     tree = _parser(file).parse(source)
     out = []
@@ -238,7 +239,7 @@ def member_reads(file: Path, name: str) -> list[tuple[int, int, int, str]]:
         prop = node.child_by_field_name("property")
         if prop is None or prop.text.decode() != name or node.start_point[0] != node.end_point[0]:
             continue
-        out.append((node.start_point[0] + 1, node.start_point[1] + 1, node.end_point[1] + 1, node.text.decode()))
+        out.append((node.start_point[0] + 1, node.start_point[1] + 1, node.end_point[1] + 1, node.text.decode(), prop.start_point[1] + 1))
     return out
 
 
@@ -701,8 +702,9 @@ def _verdict(result: dict, check: dict[str, str], safe: list[str], unproven: lis
     return lines
 
 
-def render_impact_value(graphs: list[tuple[str, Graph]], title: str, limit: int) -> str:
-    """A field, prop or variable: who writes it (upstream) and who reads it (downstream), across one or more read sites."""
+def render_impact_value(graphs: list[tuple[str, Graph]], title: str, limit: int, bound: Optional[list[dict]] = None) -> tuple[str, bool]:
+    """A field, prop or variable: who writes it (upstream) and who reads it (downstream), across one or more read sites,
+    and a type member's bound uses beside them. Also whether it drew any writer or reader."""
     lines = [f"# Impact of {title}", ""]
     check: dict[str, str] = {}
     unproven: list[str] = []
@@ -734,7 +736,71 @@ def render_impact_value(graphs: list[tuple[str, Graph]], title: str, limit: int)
         lines.append("- none drawn")
     check.update(writers)
     check.update(readers)
-    return "\n".join(lines + _verdict({"outcome": worst}, check, [], unproven, limit)) + "\n"
+    if bound:
+        lines += ["", *_bound_lines(bound, limit)]
+        for at, what in _bound_check(bound).items():
+            check.setdefault(at, what)
+    return "\n".join(lines + _verdict({"outcome": worst}, check, [], unproven, limit)) + "\n", bool(writers or readers)
+
+
+def member_uses(session: Session, rel: str, name: str, line: int) -> list[dict]:
+    """
+    Every use the checker binds to the type member ``name`` declared on ``rel:line`` (a field of an
+    interface, a store action's entry in its state type): ``{file, line, column, kind, text}``, kind
+    ``read``, ``call``, ``write`` or ``type``. A binding, not a traced value: ``s.updateChart`` binds to
+    ``DataLayerState.updateChart``; ``crossfilter.updateChart``, another type's member, does not. An object
+    literal's ``limits: …`` key is a declaration of its own and is not listed.
+    """
+    result = session.query("symbolRefs", {})
+    wanted = {i for i, t in enumerate(result.get("targets") or []) if t["file"] == rel and t["name"] == name and t["line"] == line and t["scope"] == "member"}
+    if not wanted:
+        return []
+    uses = []
+    for f in result.get("files") or []:
+        text = (session.root / f["file"]).read_text(encoding="utf-8", errors="replace").splitlines()
+        for r in f["refs"]:
+            if r.get("clause") or not ({r.get("target"), *(r.get("also") or [])} & wanted):
+                continue
+            source = text[r["line"] - 1].strip() if r["line"] <= len(text) else ""
+            uses.append({"file": f["file"], "line": r["line"], "column": r["column"], "kind": r["kind"], "text": source})
+    return sorted(uses, key=lambda u: (u["file"], u["line"], u["column"]))
+
+
+def _bound_lines(bound: list[dict], limit: int) -> list[str]:
+    counts: dict[str, int] = {}
+    for b in bound:
+        counts[b["kind"]] = counts.get(b["kind"], 0) + 1
+    files = len({b["file"] for b in bound})
+    kinds = ", ".join(f"{n} {k}" for k, n in sorted(counts.items()))
+    lines = [
+        f"## Uses the checker binds to this member ({len(bound)} in {files} {'file' if files == 1 else 'files'}: {kinds})",
+        "TypeScript binds each of these names to this declaration (another type's same-named member is not listed).",
+    ]
+    lines += [f"- {b['file']}:{b['line']} {b['kind']} `{clip(b['text'], 80)}`" for b in bound[: limit * 2]]
+    if len(bound) > limit * 2:
+        lines.append(f"- … {len(bound) - limit * 2} more (see `--format json`)")
+    return lines
+
+
+def _bound_check(bound: list[dict]) -> dict[str, str]:
+    """One place to check per line, with every kind of use on it (`next.limits = { ...next.limits }` writes and reads)."""
+    kinds: dict[str, list[str]] = {}
+    text: dict[str, str] = {}
+    for b in bound:
+        at = f"{b['file']}:{b['line']}"
+        kinds.setdefault(at, [])
+        if b["kind"] not in kinds[at]:
+            kinds[at].append(b["kind"])
+        text[at] = b["text"]
+    return {at: f"{' and '.join(k)} `{clip(text[at], 50)}`" for at, k in kinds.items()}
+
+
+def render_member(result: dict, title: str, bound: list[dict], limit: int, trace_one: str) -> str:
+    """A type member (a field, a store action's entry in its state type) with no read in its own file to
+    trace: the uses the checker binds to it. Each is a place to check; none is a traced value."""
+    lines = [f"# Impact of {title}", "", f"- {status_line(result)}", "", *_bound_lines(bound, limit)]
+    unproven = [f"bound by name resolution, not traced: what flows through each use is not proven. Trace one: `{trace_one}`"]
+    return "\n".join(lines + _verdict({"outcome": "unsupported"}, _bound_check(bound), [], unproven, limit)) + "\n"
 
 
 def impact_files(root: Path, rel: str, data: Any) -> set[str]:
@@ -752,7 +818,7 @@ def impact_files(root: Path, rel: str, data: Any) -> set[str]:
     return files
 
 
-def _join(root: Path, rel: str, anchor: Anchor, data: Any, scoped: bool, limit: int) -> tuple[dict, str]:
+def _join(root: Path, rel: str, anchor: Anchor, data: Any, scoped: bool, limit: int, extra: frozenset = frozenset()) -> tuple[dict, str]:
     """
     Capabilities touched and tests to run, and the ``References`` section. The trace draws only the
     uses it can prove, so a value it cannot follow (a server function behind ``query()``) reads as
@@ -768,12 +834,16 @@ def _join(root: Path, rel: str, anchor: Anchor, data: Any, scoped: bool, limit: 
     # Only a declaration has callers to look up: a named use (`x.prisma`) skips the repo-wide index.
     declared = bool(name and line) and any(d.line == line for d in declarations(root / rel, name))
     found = refs.payload_of(index_root, at, name, line) if declared else None
+    # A type member's bound uses (``extra``, ``root``-relative) touch their files too.
     if found is None:
-        return affected.join(root, impact_files(root, rel, data)), ""
-    return affected.join(index_root, refs.files(found)), refs.render_references(found, limit)
+        return affected.join(root, impact_files(root, rel, data) | set(extra)), ""
+    _, more = (root, sorted(extra)) if scoped else affected.git_root(root, extra)
+    return affected.join(index_root, refs.files(found) | set(more)), refs.render_references(found, limit)
 
 
-def run_impact(session: Session, file: Path, rel: str, anchor: Anchor, limit: int) -> tuple[str, Any]:
+def run_impact(session: Session, file: Path, rel: str, anchor: Anchor, limit: int) -> tuple[str, Any, bool, list[dict]]:
+    """The impact text, its data, whether it answers (False for a value with no writer, no reader and
+    no bound use drawn, or a trace the engine does not support), and a type member's bound uses."""
     progress(f"impact of {anchor.title}")
     result = session.query("anchorGraph", {**anchor.params, "direction": "both"})
     graph = Graph(result)
@@ -781,21 +851,70 @@ def run_impact(session: Session, file: Path, rel: str, anchor: Anchor, limit: in
     if anchor_node.get("elementKind") in ("function-entry",) or any(e["kind"] in ("parameter", "returns", "used-by") for e in graph.out.get(graph.anchor or "", [])):
         # The `both` query builds the evidence this one reuses: asking `forward` alone gives fewer callers.
         forward = session.query("anchorGraph", {**anchor.params, "direction": "forward"})
-        return render_impact_function(Graph(forward), anchor.title, limit), forward
+        return render_impact_function(Graph(forward), anchor.title, limit), forward, True, []
     graphs = [(anchor.title, graph)]
-    name = anchor.params.get("name")
+    name, at = anchor.params.get("name"), anchor.params.get("line")
+    if result["outcome"] == "unsupported" and name and at and file.suffix != ".py" and any(d.kind == "type member" and d.line == at for d in declarations(file, name)):
+        # A member declared in a type has no value of its own. The checker binds its uses in every file
+        # (`s.updateChart` to the state type's `updateChart`, not to `crossfilter.updateChart`).
+        progress(f"uses the checker binds to {name}")
+        bound = member_uses(session, rel, name, at)
+        if bound:
+            # The reads in its own file are traced as before (a props type's `props.label`), the member's
+            # own only; the bound uses in every file are listed beside them.
+            here = {(b["line"], b["column"]) for b in bound if b["file"] == rel and b["kind"] in ("read", "call")}
+            sites = [m for m in member_reads(file, name) if (m[0], m[4]) in here]
+            if not sites:
+                first = next((b for b in bound if b["kind"] in ("read", "call")), bound[0])
+                where_ = os.path.relpath(session.root / first["file"])
+                trace_one = f"srcly impact {where_}:{first['line']}:{first['column']}"
+                return render_member(result, anchor.title, bound, limit, trace_one), result, True, bound
+            graphs = _trace_reads(session, rel, sites, limit, name)
+            text, _ = render_impact_value(graphs, anchor.title, limit, bound)
+            return text, [g.result for _, g in graphs], True, bound
     if result["outcome"] == "unsupported" and name and file.suffix != ".py":
         # A field or prop declared in a type has no value of its own: trace each `x.name` read instead.
         sites = member_reads(file, name)
         if not sites:
-            return render_trace(result, anchor.title, limit, None), result
-        graphs = []
-        for line, start, end, text in sites[:limit]:
-            span = {"startLine": line, "startColumn": start, "endLine": line, "endColumn": end}
-            graphs.append((f"`{text}` {rel}:{line}", Graph(session.query("anchorGraph", {"file": rel, "span": span, "text": text, "direction": "both"}))))
-        if len(sites) > limit:
-            progress(f"{len(sites) - limit} more reads of .{name} not traced (--limit)")
-    return render_impact_value(graphs, anchor.title, limit), [g.result for _, g in graphs]
+            return render_trace(result, anchor.title, limit, None), result, False, []
+        graphs = _trace_reads(session, rel, sites, limit, name)
+    text, drawn = render_impact_value(graphs, anchor.title, limit)
+    return text, [g.result for _, g in graphs], drawn, []
+
+
+def _trace_reads(session: Session, rel: str, sites: list, limit: int, name: str) -> list[tuple[str, Graph]]:
+    """Each ``x.name`` read of ``rel``, traced both ways (up to ``limit``)."""
+    graphs = []
+    for line, start, end, text, _ in sites[:limit]:
+        span = {"startLine": line, "startColumn": start, "endLine": line, "endColumn": end}
+        graphs.append((f"`{text}` {rel}:{line}", Graph(session.query("anchorGraph", {"file": rel, "span": span, "text": text, "direction": "both"}))))
+    if len(sites) > limit:
+        progress(f"{len(sites) - limit} more reads of .{name} not traced (--limit)")
+    return graphs
+
+
+def by_name(root: Path, name: str, limit: int) -> tuple[str, list[dict]]:
+    """
+    The fallback when ``impact`` draws nothing: every non-test place in the Git repository that spells
+    ``name`` as a string or a property name (a zustand action read as ``s.updateChart``, a type field read
+    as ``axis.limits``). Text matches, labelled so: the engine proved none of them.
+    """
+    from app.services.compare.git_refs import run_git
+    from app.services.deps.common import is_test_path
+    from app.services.symbols.path import name_sites, render_sites
+
+    top, _ = affected.git_root(root, [])
+    try:
+        files = [f for f in run_git(top, "ls-files").splitlines() if not is_test_path(f)]
+    except (Exception, SystemExit):
+        return "", []
+    # The anchor's own package first: a same-named key in another package or in docs is likelier unrelated.
+    sub = root.resolve().relative_to(top.resolve()).as_posix() if root.resolve().is_relative_to(top.resolve()) else "."
+    inside = "" if sub == "." else sub + "/"
+    sites = sorted(name_sites(top, files, name), key=lambda s: not s[0].startswith(inside))
+    found = render_sites(sites, name, limit * 2, "proof")
+    rows = [{"file": f, "line": line, "kind": kind, "text": text} for f, line, kind, text in sites]
+    return ("\n" + "\n".join(found) + "\n" if found else ""), rows
 
 
 # -- entry ----------------------------------------------------------------------
@@ -822,7 +941,7 @@ def run(args) -> int:
             else:
                 anchor = resolve(session, file, rel, line, col, args.symbol, command)
                 if impact:
-                    text, data = run_impact(session, file, rel, anchor, args.limit)
+                    text, data, answered, bound = run_impact(session, file, rel, anchor, args.limit)
                 else:
                     direction = "backward" if args.direction == "back" else args.direction
                     progress(f"tracing {anchor.title} {direction}")
@@ -831,7 +950,15 @@ def run(args) -> int:
         finally:
             session.close()
         if impact and not effects:
-            joined, references = _join(root, rel, anchor, data, scoped=args.root is not None, limit=args.limit)
+            extra = frozenset(b["file"] for b in bound)
+            joined, references = _join(root, rel, anchor, data, scoped=args.root is not None, limit=args.limit, extra=extra)
+            name = anchor.params.get("name")
+            if bound:
+                joined = {**joined, "bound": bound}
+            if not answered and name:
+                found, rows = by_name(root, name, args.limit)
+                text += found
+                joined = {**joined, "byName": rows}
             text += references + "\n" + affected.render(joined)
     except TraceError as exc:
         print(exc.message, file=sys.stderr)
@@ -843,6 +970,7 @@ def run(args) -> int:
         print(json.dumps(data, indent=1))
     else:
         print(text, end="")
-    if all(o in ("unsupported", "not-analyzed", "budget", "stale", "cancelled") for o in outcomes):
+    # A type member the engine does not trace still answers when the checker binds its uses.
+    if all(o in ("unsupported", "not-analyzed", "budget", "stale", "cancelled") for o in outcomes) and not (joined or {}).get("bound"):
         return 1
     return 0

@@ -65,7 +65,7 @@ def test_browser_extension_files_and_documented_scripts_are_entries(tmp_path: Pa
     """A manifest's scripts, its pages' scripts and injected files are reached; so is a script a doc names."""
     root = tmp_path.resolve()
     _write(root / "app" / "package.json", '{"name": "app"}')
-    _write(root / "app" / "src" / "index.ts", "export {};\n")
+    _write(root / "app" / "src" / "index.ts", 'import "./guide";\n')
     _write(root / "app" / "scripts" / "browser" / "example-check.mjs", "export {};\n")
     _write(root / "app" / "scripts" / "browser" / "forgotten.mjs", "export {};\n")
     # A longer name that holds the documented path is not the documented file.
@@ -75,6 +75,20 @@ def test_browser_extension_files_and_documented_scripts_are_entries(tmp_path: Pa
     _write(root / "packages" / "api" / "scripts" / "db" / "seed.ts", "export {};\n")
     _write(root / "packages" / "web" / "scripts" / "db" / "seed.ts", "export {};\n")
     _write(root / "README.md", "Run packages/api/scripts/db/seed.ts.\n")
+    # Files that are run, not imported: a doc's command (a fenced line or a code span), the script's own comment,
+    # a shebang, a `?raw` import, Vite's `ssrLoadModule` and a bench file. Prose that says "node" runs nothing.
+    _write(root / "app" / "docs" / "data.md", "Each node in tools/graph.ts is a point. Lint: `node node_modules/.bin/eslint tools/linted.ts`\n\n```sh\npnpm --filter app exec node --experimental-strip-types tools/prepare/wine.ts\n```\n")
+    _write(root / "app" / "tools" / "prepare" / "wine.ts", "export {};\n")
+    _write(root / "app" / "tools" / "graph.ts", "export {};\n")
+    _write(root / "app" / "tools" / "linted.ts", "export {};\n")
+    _write(root / "app" / "tools" / "solo.ts", "/**\n *   node --experimental-strip-types solo.ts <out.csv>\n */\nconsole.log(1);\n")
+    _write(root / "app" / "tools" / "cli.ts", "#!/usr/bin/env node\nconsole.log(1);\n")
+    _write(root / "app" / "src" / "guide.ts", 'import source from "./Example.tsx?raw";\nexport const guide = source;\n')
+    _write(root / "app" / "src" / "Example.tsx", 'import { shown } from "./shown";\nexport function Example() { return shown; }\n')
+    _write(root / "app" / "src" / "shown.ts", "export const shown = 1;\n")  # only the text imports it: nothing runs it
+    _write(root / "app" / "vite.config.ts", 'export default { plugins: [{ load: (server) => server.ssrLoadModule("/src/prerender.tsx") }] };\n')
+    _write(root / "app" / "src" / "prerender.tsx", "export function render() {}\n")
+    _write(root / "app" / "src" / "plan.bench.ts", "export {};\n")
     ext = root / "extension"
     _write(
         ext / "manifest.json",
@@ -100,11 +114,16 @@ def test_browser_extension_files_and_documented_scripts_are_entries(tmp_path: Pa
     _write(root / "web" / "manifest.json", '{"name": "pwa", "start_url": "loose.js"}')
     _write(root / "web" / "loose.js", "export {};\n")
 
-    got = sorted(Path(f.path).relative_to(root).as_posix() for f in analyze(root) if f.rule == "unreachable-file")
+    found = analyze(root)
+    got = sorted(Path(f.path).relative_to(root).as_posix() for f in found if f.rule == "unreachable-file")
 
+    assert not [f for f in found if f.path.endswith("Example.tsx")]  # its text is used, not its exports
     assert got == [
         "app/scripts/browser/example-check.mjsx.ts",
         "app/scripts/browser/forgotten.mjs",
+        "app/src/shown.ts",
+        "app/tools/graph.ts",
+        "app/tools/linted.ts",
         "extension/popup.js",
         "extension/src/old.js",
         "extension/src/older.js",
@@ -194,3 +213,79 @@ def test_a_published_library_keeps_its_api_through_its_build_config(tmp_path: Pa
         ("packages/lib/src/lib/dsl.ts", "unused-export", 2),
         ("packages/lib/src/lib/dead.ts", "unreachable-file", 1),
     }
+
+
+def test_a_second_check_sets_each_reach_finding_tier(tmp_path: Path) -> None:
+    """explorEDA's shapes (TASK-0123): hand-run data scripts named by a data file, test seams."""
+    from app.services.findings.reachability import ReachabilityTool
+    from app.services.findings.tools import run
+
+    app = tmp_path.resolve() / "app"
+    _write(app / "package.json", '{"name": "app"}')
+    _write(app / "src" / "index.ts", 'import { edgeScrollSpeed } from "./drag";\nimport { stats } from "./stats";\nimport { profile } from "./profiles";\nimport { rows } from "./rows";\nedgeScrollSpeed(); stats(); profile(); rows();\n')
+    # Live: named by a data file (not a command the graph reads), and what it imports without an extension (closure).
+    _write(app / "public" / "datasets" / "sources.json", '{"battery": "data-samples/battery_day.ts"}\n')
+    _write(app / "data-samples" / "battery_day.ts", 'import { load } from "./prepare/shared";\nload();\n')
+    _write(app / "data-samples" / "prepare" / "shared.ts", "export const load = () => 1;\n")
+    _write(app / "data-samples" / "yield_gap.ts", "// Usage: pnpm tsx data-samples/yield_gap.ts\nexport {};\n")
+    # Dead: only a docs/ page and another dead file name them.
+    _write(app / "src" / "hooks" / "use-mobile.ts", 'import { cloneDeep } from "./cloneDeep";\nexport const m = cloneDeep(1);\n')
+    _write(app / "src" / "hooks" / "cloneDeep.ts", "export const cloneDeep = (x: number) => x;\n")
+    _write(app / "docs" / "hooks.md", "See `src/hooks/use-mobile.ts`.\n")
+    # A test seam (the file uses it) and test-only code (it does not).
+    _write(app / "src" / "drag.ts", "export const edgeScrollSpeed = () => speed();\nexport const speed = () => 1;\nexport const unusedHelper = () => 2;\n")
+    _write(app / "src" / "drag.test.ts", 'import { speed, unusedHelper } from "./drag";\nspeed(); unusedHelper();\n')
+    # An import through an alias the graph cannot resolve (visual-notes' `~/server/notes/note-views`) is a use it missed;
+    # a same-named local in a file that imports something else from the module is not.
+    _write(app / "src" / "stats.ts", "export interface CategoryStatistics { n: number }\nexport const stats = (): CategoryStatistics => ({ n: 1 });\n")
+    _write(app / "src" / "profiles.ts", 'import { stats } from "./stats";\nimport type { CategoryStatistics as C } from "~/src/stats";\nexport const profile = (c?: C) => stats;\n')
+    _write(app / "src" / "rows.ts", "export interface CategoryStatistics { m: number }\nexport const rows = (): CategoryStatistics => ({ m: 1 });\n")
+
+    _, findings = run(ReachabilityTool(app))
+    got = {(Path(f.path).relative_to(app).as_posix(), f.rule, f.line): f.confidence for f in findings}
+
+    assert got == {
+        ("data-samples/battery_day.ts", "unreachable-file", 1): "low",
+        ("data-samples/prepare/shared.ts", "unreachable-file", 1): "low",
+        ("data-samples/yield_gap.ts", "unreachable-file", 1): "low",
+        ("src/hooks/use-mobile.ts", "unreachable-file", 1): "high",
+        ("src/hooks/cloneDeep.ts", "unreachable-file", 1): "high",
+        ("src/drag.ts", "test-only-export", 2): "low",
+        ("src/drag.ts", "test-only-export", 3): "high",
+        ("src/stats.ts", "export-used-in-file-only", 1): "low",
+        ("src/rows.ts", "export-used-in-file-only", 1): "high",
+    }
+    why = {(Path(f.path).name, f.line): f.why for f in findings}
+    assert why[("battery_day.ts", 1)] == "named by public/datasets/sources.json: it may be run or loaded by name"
+    assert why[("drag.ts", 2)] == "its own file uses it: a test seam"
+
+
+def test_git_state_sets_the_unreachable_tier_and_the_cache_key(tmp_path: Path) -> None:
+    """Break-it X7 and X8 (TASK-0127): git cannot restore an untracked file, and staging a file that names a hit refreshes the tier."""
+    import subprocess
+
+    from app.services.findings.reachability import ReachabilityTool
+    from app.services.findings.tools import run
+
+    app = tmp_path.resolve()
+    git = ["git", "-C", str(app), "-c", "user.name=t", "-c", "user.email=t@t"]
+    _write(app / "package.json", '{"name": "app"}')
+    _write(app / "src" / "routes" / "index.ts", "export default () => 1;\n")
+    _write(app / "data" / "old.ts", "export {};\n")
+    subprocess.run(["git", "init", "-q", str(app)], check=True)
+    subprocess.run([*git, "add", "-A"], check=True)
+    subprocess.run([*git, "commit", "-qm", "init"], check=True)
+    _write(app / "data" / "draft.ts", "export {};\n")
+    # Only tracked files are read, so an untracked file that names `old.ts` changes nothing until it is staged.
+    _write(app / "jobs.json", '{"job": "data/old.ts"}\n')
+
+    def tiers() -> tuple[str, dict[str, str]]:
+        tool = ReachabilityTool(app)
+        return tool.signature(), {Path(f.path).relative_to(app).as_posix(): f.confidence for f in run(tool)[1]}
+
+    key, got = tiers()
+    assert got == {"data/old.ts": "high", "data/draft.ts": "low"}
+    subprocess.run([*git, "add", "jobs.json"], check=True)
+    staged, got = tiers()
+    assert staged != key
+    assert got == {"data/old.ts": "low", "data/draft.ts": "low"}

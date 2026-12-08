@@ -4,11 +4,15 @@ A fix is byte-offset text edits into one file, or the deletion of the file.
 Edits are applied from the end of the file backwards; a fix whose edits
 overlap an earlier fix in the same file is skipped and reported. Deleting a
 file happens only when the caller asks for its rule by name.
+
+Only ``high`` confidence findings are fixed: the rule and a second check
+agree (``confidence.py``). The rest are counted and left, with why.
 """
 
 from __future__ import annotations
 
 import difflib
+from collections import Counter
 import os
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -43,6 +47,8 @@ class FixPlan:
     skipped: list[tuple[Finding, str]] = field(default_factory=list)
     held: list[Finding] = field(default_factory=list)
     """Delete fixes left out because their rule was not named."""
+    unsure: list[Finding] = field(default_factory=list)
+    """Fixes left out because their finding is not ``high`` confidence."""
 
 
 def plan(findings: Iterable[Finding], rules: Optional[set[str]] = None) -> FixPlan:
@@ -50,6 +56,9 @@ def plan(findings: Iterable[Finding], rules: Optional[set[str]] = None) -> FixPl
     by_file: dict[str, list[Finding]] = {}
     for f in findings:
         if f.fix is None or (rules and f.rule not in rules):
+            continue
+        if f.confidence != "high":
+            out.unsure.append(f)
             continue
         if f.fix.get("delete"):
             if not rules or f.rule not in rules or f.rule not in DELETE_RULES:
@@ -146,6 +155,12 @@ def run(root: Path, rules: Optional[set[str]] = None, apply: bool = False, verif
     if manual:
         lines.append(f"{len(manual)} findings of these rules have no safe automatic fix; edit them by hand:")
         lines += [f"  {Path(f.path).relative_to(root).as_posix()}:{f.line} {f.rule} {f.message}" for f in manual]
+    if fix_plan.unsure:
+        lines.append(f"Skipped {len(fix_plan.unsure)} fixes that are not high confidence (srcly fix acts only on high):")
+        groups = Counter((f.rule, f.confidence) for f in fix_plan.unsure)
+        for (rule, tier), n in sorted(groups.items()):
+            first = next(f for f in fix_plan.unsure if (f.rule, f.confidence) == (rule, tier))
+            lines.append(f"  {rule}: {n} {tier}, such as {Path(first.path).relative_to(root).as_posix()}:{first.line}: {first.why or 'no second check for this rule yet'}")
     if fix_plan.held:
         lines.append(
             f"{len(fix_plan.held)} unreachable files can be deleted: check them, then run "
@@ -170,7 +185,7 @@ def verified_plan(root: Path, fix_plan: FixPlan, rules: Optional[set[str]]):
 
     outcome = verify.run(root, fix_plan.applied, lambda fs: plan(fs, rules))
     kept = plan(outcome.kept, rules)
-    kept.skipped, kept.held = fix_plan.skipped, fix_plan.held
+    kept.skipped, kept.held, kept.unsure = fix_plan.skipped, fix_plan.held, fix_plan.unsure
     # What --write writes must be what was verified: every file still holds the bytes verification started from.
     for path in [*kept.changed, *kept.deleted]:
         try:
