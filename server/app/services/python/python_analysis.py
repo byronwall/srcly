@@ -14,7 +14,7 @@ PYTHON_LANGUAGE = Language(tspython.language())
 _COMPLEXITY_NOTES = {
     'if_statement': 'if', 'for_statement': 'for', 'while_statement': 'while',
     'except_clause': 'except', 'with_statement': 'with', 'match_statement': 'match',
-    'case_pattern': 'case',
+    'case_pattern': 'case', 'elif_clause': 'elif', 'conditional_expression': 'if-else expression',
 }
 
 # Cognitive complexity's structural breaks (they cost 1 + nesting).
@@ -259,7 +259,8 @@ class PythonTreeSitterAnalyzer:
             current_scope = active_scopes[-1]['metrics']
             if node_type in {
                 'if_statement', 'for_statement', 'while_statement', 'except_clause',
-                'with_statement', 'match_statement', 'case_pattern'
+                'with_statement', 'match_statement', 'case_pattern',
+                'elif_clause', 'conditional_expression',
             }:
                 current_scope.cyclomatic_complexity += 1
                 self._mark('complexity', node, _COMPLEXITY_NOTES[node_type])
