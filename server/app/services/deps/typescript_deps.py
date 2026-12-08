@@ -265,23 +265,29 @@ class TsModuleResolver:
         self.root = root.resolve()
         self.files = files
         self.tsconfigs = TsConfigResolver(stop_at=self.root)
+        self.packages = self._package_dirs()
+        """Every folder under the root with a ``package.json``, also one that holds no source (a package built from a shared ``src/``)."""
         self.workspace = self._workspace_packages()
         self._built: Dict[Path, Dict[str, Path]] = {}
         self._manifests: Dict[Path, dict] = {}
 
-    def _workspace_packages(self) -> Dict[str, Path]:
-        out: Dict[str, Path] = {}
-        dirs = {f.parent for f in self.files}
-        candidates: Set[Path] = set()
-        for d in dirs:
+    def _package_dirs(self) -> Set[Path]:
+        from app.services.deps.common import walk_source_files
+
+        out = {f.parent for f in walk_source_files(self.root, {".json"}) if f.name == "package.json"}
+        for d in {f.parent for f in self.files}:
             cur = d
             while True:
                 if (cur / "package.json").is_file():
-                    candidates.add(cur)
+                    out.add(cur)
                 if cur == self.root or cur.parent == cur:
                     break
                 cur = cur.parent
-        for d in candidates:
+        return out
+
+    def _workspace_packages(self) -> Dict[str, Path]:
+        out: Dict[str, Path] = {}
+        for d in sorted(self.packages):
             try:
                 name = json.loads((d / "package.json").read_text(encoding="utf-8")).get("name")
             except Exception:
@@ -397,13 +403,24 @@ class TsModuleResolver:
         if len(parts) < 2:
             return []
         tail = "/".join(parts[1:])
-        if "*" not in tail:
-            hit = self._try_module(pkg / "src" / tail)
-            return [hit] if hit is not None else []
-        src = pkg / "src"
-        return sorted(
-            f for f in self.files if src in f.parents and fnmatch.fnmatchcase(_OUTPUT_EXT.sub("", f.relative_to(src).as_posix()), tail)
-        )
+        if "*" in tail:
+            src = pkg / "src"
+            return sorted(
+                f for f in self.files if src in f.parents and fnmatch.fnmatchcase(_OUTPUT_EXT.sub("", f.relative_to(src).as_posix()), tail)
+            )
+        hit = self._try_module(pkg / "src" / tail)
+        if hit is not None:
+            return [hit]
+        # Declarations mirror the source tree from the compiler's root, which can sit above the package:
+        # `dist/types/src/runtime/host.d.ts` of `packages/runtime` comes from `<repo>/src/runtime/host.ts`.
+        above = [a for a in pkg.parents if a == self.root or self.root in a.parents]
+        for i in range(1, len(parts) - 1):
+            tail = "/".join(parts[i:])
+            for base in (pkg, *above):
+                hit = self._try_module(base / tail)
+                if hit is not None:
+                    return [hit]
+        return []
 
     def _package_json(self, pkg: Path) -> dict:
         if pkg not in self._manifests:

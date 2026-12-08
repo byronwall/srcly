@@ -164,6 +164,10 @@ def test_a_published_library_keeps_its_api_through_its_build_config(tmp_path: Pa
     _write(app / "package.json", '{"name": "web"}')
     _write(app / "src" / "main.ts", 'import { viaName } from "lib/src/lib/dsl";\nvoid import("lib").then((m) => m.Main(viaName));\n')
 
+    # A package with no source of its own, built from the shared `src/`: its declarations mirror that tree.
+    _write(root / "packages" / "runtime" / "package.json", '{"name": "runtime", "exports": {"./host": {"types": "./dist/types/src/runtime/host.d.ts"}}}')
+    _write(root / "src" / "runtime" / "host.ts", 'export type EventName = "open";\nexport function on(name: EventName) { return name; }\n')
+
     got = {(Path(f.path).relative_to(root).as_posix(), f.rule, f.line) for f in analyze(root)}
 
     # `internal` stays unused: the whole-module import of "lib" uses what Main.tsx exports, not every name of dsl.ts.

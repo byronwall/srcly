@@ -229,21 +229,6 @@ class Graph:
 # -- entries -----------------------------------------------------------------
 
 
-def _package_dirs(files: Iterable[Path], root: Path) -> set[Path]:
-    out: set[Path] = set()
-    for d in {f.parent for f in files}:
-        cur = d
-        while True:
-            if (cur / "package.json").is_file():
-                out.add(cur)
-            if cur == root or cur.parent == cur:
-                break
-            cur = cur.parent
-    if (root / "package.json").is_file():
-        out.add(root)
-    return out
-
-
 def _strings_to_files(text: str, base: Path, graph: Graph) -> set[Path]:
     out: set[Path] = set()
     for m in _STRING.finditer(text):
@@ -422,7 +407,7 @@ def find_entries(graph: Graph, extra_globs: Iterable[str] = ()) -> tuple[set[Pat
                 continue
         hits = _strings_to_files(text, f.parent, graph)
         (tests if "vitest" in f.name or "playwright" in f.name else prod).update(hits)
-    for pkg in _package_dirs(graph.infos, root):
+    for pkg in graph.resolver.packages:
         prod |= _package_json_entries(pkg, graph)
         for rc in pkg.glob(".*rc*"):
             if rc.is_file():
