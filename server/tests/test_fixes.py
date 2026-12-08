@@ -142,3 +142,46 @@ def test_verify_drops_the_fix_that_breaks_the_check(tmp_path: Path) -> None:
     assert "Verified" not in broken
     assert "Unverified 1 fixes, not applied: . check-types fails on the unchanged copy without a type error" in broken
     assert "Would apply 0 fixes in 0 files." in broken
+
+
+@pytest.mark.skipif(not TSC.exists(), reason="needs client/node_modules (pnpm install in client/)")
+def test_verify_deletions_need_the_build_and_unchanged_files(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A deletion only the build rejects is dropped; a build that cannot run verifies none; a save during verify stops the write."""
+    root = tmp_path.resolve()
+
+    def write(build: str, check: str = f"{TSC} -p . --noEmit") -> None:
+        files = {
+            "package.json": json.dumps({"name": "app", "scripts": {"check-types": check, "build": build}}),
+            "tsconfig.json": '{"compilerOptions": {"strict": true}, "include": ["src"]}',
+            "index.html": '<script type="module" src="/src/main.ts"></script>\n',
+            "src/main.ts": "console.log(1);\n",
+            "src/extra.ts": "export const extra = 1;\n",
+            "src/dead.ts": "export const dead = 1;\n",
+        }
+        for rel, text in files.items():
+            (root / rel).parent.mkdir(parents=True, exist_ok=True)
+            (root / rel).write_text(text, encoding="utf-8")
+
+    # The build reads src/ex*a.ts the way a bundler reads a `?raw` import: no type check sees it.
+    write("test -f src/ex*a.ts")
+    subprocess.run(["git", "init", "-q"], cwd=root, check=True, env={k: v for k, v in os.environ.items() if not k.startswith("GIT_")})
+    rule = {"unreachable-file"}
+    out = fixes.run(root, rule, verify=True)
+    assert "Verified 1 of 2 fixes with . check-types, . build" in out
+    assert "src/extra.ts:1 unreachable-file: . build: exit 1" in out
+    assert "a/src/dead.ts" in out and "a/src/extra.ts" not in out
+
+    # A build that fails before any fix never reaches the read: the deletions are unverified and left out.
+    write("node no-such-step.js && test -f src/ex*a.ts")
+    out = fixes.run(root, rule, verify=True)
+    assert "Unverified 2 fixes, not applied: . build fails on the unchanged copy, so it checks nothing" in out
+    assert "Would apply 0 fixes in 0 files." in out
+
+    # A save to a deletion target while the checks run: nothing is written and the new bytes stay.
+    dead = root / "src/dead.ts"
+    monkeypatch.setenv("SAVE_TO", str(dead))
+    write("true", check=f"echo saved >> \"$SAVE_TO\" && {TSC} -p . --noEmit")
+    with pytest.raises(SystemExit, match="changed while srcly verified the fixes; srcly wrote nothing"):
+        fixes.run(root, rule, apply=True, verify=True)
+    assert (root / "src/extra.ts").exists()
+    assert dead.read_text().startswith("export const dead = 1;\nsaved")

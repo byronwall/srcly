@@ -307,7 +307,8 @@ class _Copy:
         self.original: dict[str, bytes] = dict(full.original)  # deleted files too
         for path, data in self.original.items():
             if self.at(path).read_bytes() != data:
-                raise SystemExit(f"srcly fix: {self.rel(path)} changed while srcly copied the checkout; run it again")
+                raise SystemExit(f"srcly fix: {self.rel(path)} changed while srcly verified the fixes; srcly wrote nothing. "
+                                 "Run it again.")
         self.now: dict[str, Optional[bytes]] = dict(self.original)
         self.clock = sandbox.Clock()
 
