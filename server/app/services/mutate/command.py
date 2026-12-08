@@ -3,8 +3,8 @@
 
 The checkout is never written. One scratch copy per run holds the Git files (tracked and untracked,
 not ignored), with each ``node_modules``, ``.venv`` and ``venv`` linked back to the checkout. The test
-command must not install through those links (``runners.NO_INSTALL``); ``LinkGuard`` stops the run
-loudly if their links or top files change anyway. Each
+command must not install through those links (``runners.NO_INSTALL``); ``Integrity`` stops the run
+loudly if their links, their top files or ``git status`` change anyway. Each
 mutant is written into the copy's file, run, and the file is restored. Before each mutant the copy's
 file must equal the checkout's, or the run stops. SIGINT and SIGTERM restore the file, kill the test
 processes and remove the copy.
@@ -16,8 +16,10 @@ before any mutant, or when the control survives (the tests do not run the functi
 from __future__ import annotations
 
 import hashlib
+import itertools
 import json
 import os
+import re
 import shutil
 import signal
 import subprocess
@@ -26,7 +28,9 @@ import time
 from contextlib import contextmanager
 from dataclasses import asdict, dataclass
 from pathlib import Path
+from typing import Iterator
 
+from app.services.mutate import callers
 from app.services.mutate import mutants as gen
 from app.services.mutate import runners
 
@@ -71,13 +75,6 @@ def parse_at(at: str, cwd: Path) -> tuple[Path, str]:
     return path, symbol
 
 
-def listed_tests(top: Path, rel_top: str, cwd: Path) -> list[str]:
-    """Test files that import or mock the file: the list ``srcly refs`` and ``explain --at`` give."""
-    from app.services import affected
-
-    return sorted(os.path.relpath(top / t, cwd) for t in affected.importers(top, [rel_top]))
-
-
 def copy_checkout(top: Path, dest: Path) -> list[Path]:
     """Copy the Git files of ``top`` into ``dest``; return the checkout's dependency folders it linked."""
     def lines(*args: str) -> list[str]:
@@ -119,24 +116,49 @@ def copy_checkout(top: Path, dest: Path) -> list[Path]:
     return linked
 
 
-class LinkGuard:
+TEMP_LINK = re.compile(r"(^|/)srcly-mutate-[^/]+(/|$)")
+# Run where the lockfile is; pnpm needs confirmModulesPurge off to reinstall with no TTY.
+REPAIR = (
+    ("pnpm-lock.yaml", "pnpm install --offline --config.confirmModulesPurge=false"),
+    ("package-lock.json", "npm install --prefer-offline"),
+    ("yarn.lock", "yarn install --offline"),
+    ("bun.lock", "bun install"),
+    ("bun.lockb", "bun install"),
+    ("uv.lock", "uv sync"),
+)
+
+
+class Integrity:
     """
-    The checkout's dependency folders that the copy links to: every link two levels down (a package, a
-    scoped package, a .bin entry) and the bytes of each top file (pnpm's ``.modules.yaml``, ``pyvenv.cfg``),
-    read before the first test command and compared after the baseline and at the end. A change means the
-    test command installed through the copy's link into the checkout (#692): srcly stops and says so.
+    The checkout before and after the test command runs. srcly reads, cheaply:
+
+    - the checkout's dependency folders that the copy links to: every link two levels down (a package, a
+      scoped package, a .bin entry), the links in pnpm's ``.pnpm/<id>/node_modules``, and the bytes of each
+      top file (pnpm's ``.modules.yaml``, ``pyvenv.cfg``);
+    - ``git status``, with the size and mtime of each file it lists.
+
+    A link into a ``srcly-mutate-*`` folder stops the run before it starts (an earlier run left it) and
+    after it ends. A change means the test command wrote the checkout, most likely by installing through
+    the copy's link (#692): srcly stops, names what changed and prints the repair command.
     """
 
     def __init__(self) -> None:
         self.top: Path | None = None
         self.dirs: list[Path] = []
         self.before: dict[str, str] = {}
+        self.status: dict[str, str] = {}
 
     def watch(self, top: Path, dirs: list[Path]) -> None:
         self.top, self.dirs = top, dirs
-        self.before = self.read()
+        self.before, self.status = self.read_links(), self.read_status()
+        bad = self.into_temp(self.before)
+        if bad:
+            msg = (f"srcly mutate: {len(bad)} links in the checkout point into a srcly temp copy that an earlier run "
+                   f"removed: {_some(bad)}. srcly stopped before it ran anything. {self.repair(bad)}")
+            self.top = None  # nothing ran: no check at the end
+            raise SystemExit(msg)
 
-    def read(self) -> dict[str, str]:
+    def read_links(self) -> dict[str, str]:
         state: dict[str, str] = {}
 
         def scan(folder: Path, depth: int) -> None:
@@ -150,9 +172,15 @@ class LinkGuard:
                 if e.is_symlink():
                     state[key] = "-> " + os.readlink(e.path)
                 elif e.is_dir():
-                    if depth == 1:
+                    if depth == 1 and e.name == ".pnpm":
+                        # pnpm's store: each package's own node_modules, and the hoisted .pnpm/node_modules.
+                        for pkg in os.scandir(e.path):
+                            nm = Path(pkg.path) if pkg.name == "node_modules" else Path(pkg.path, "node_modules")
+                            if pkg.is_dir(follow_symlinks=False) and nm.is_dir():
+                                scan(nm, 1)
+                    elif depth == 1:
                         scan(Path(e.path), 2)
-                elif depth == 1 and e.is_file():
+                elif depth == 1 and e.is_file() and folder in self.dirs:
                     try:
                         state[key] = hashlib.sha256(Path(e.path).read_bytes()).hexdigest()
                     except OSError as err:
@@ -162,20 +190,79 @@ class LinkGuard:
             scan(d, 1)
         return state
 
+    def read_status(self) -> dict[str, str]:
+        try:
+            out = subprocess.run(["git", "status", "--porcelain", "-z"], cwd=self.top, capture_output=True, text=True,
+                                 check=True).stdout
+        except (subprocess.CalledProcessError, OSError):
+            return {}
+        status: dict[str, str] = {}
+        for entry in out.split("\0"):
+            if len(entry) < 4:
+                continue  # empty, or the source path of a rename
+            rel = entry[3:]
+            try:
+                st = os.lstat(self.top / rel)
+                status[rel] = f"{entry[:2]} {st.st_size} {st.st_mtime_ns}"
+            except OSError:
+                status[rel] = f"{entry[:2]} gone"
+        return status
+
+    @staticmethod
+    def into_temp(links: dict[str, str]) -> list[str]:
+        return sorted(k for k, v in links.items() if v.startswith("-> ") and TEMP_LINK.search(v[3:]))
+
+    def repair(self, changed: list[str]) -> str:
+        """The install command for each dependency folder that changed, run where its lockfile is."""
+        cmds: list[str] = []
+        for d in self.dirs:
+            rel = os.path.relpath(d, self.top)
+            if not any(k.startswith(rel + "/") for k in changed):
+                continue
+            python = d.name != "node_modules"
+            locks = [(f, c) for f, c in REPAIR if (f == "uv.lock") == python]
+            folder, hit = d.parent, None
+            while hit is None:
+                hit = next((c for f, c in locks if (folder / f).exists()), None)
+                if folder == self.top or folder == folder.parent:
+                    break
+                folder = folder.parent
+            cmd = hit or (f"recreate {rel}" if python else "your package manager's install")
+            where = os.path.relpath(folder, self.top) if hit else "."
+            line = cmd if where == "." else f"(cd {where} && {cmd})"
+            if line not in cmds:
+                cmds.append(line)
+        return f"Repair, from {self.top}: " + "; ".join(cmds) + "." if cmds else ""
+
     def check(self) -> None:
-        if not self.dirs:
+        if self.top is None:
             return
-        after = self.read()
-        changed = sorted(k for k in self.before.keys() | after.keys() if self.before.get(k) != after.get(k))
-        if not changed:
+        links, status = self.read_links(), self.read_status()
+        changed = sorted(k for k in self.before.keys() | links.keys() if self.before.get(k) != links.get(k))
+        temp = self.into_temp(links)
+        edited = sorted(k for k in self.status.keys() | status.keys() if self.status.get(k) != status.get(k))
+        if not (changed or temp or edited):
             return
-        shown = ", ".join(changed[:5]) + (f" and {len(changed) - 5} more" if len(changed) > 5 else "")
-        self.dirs = []  # say it once
+        parts = []
+        if temp:
+            parts.append(f"left {len(temp)} links in the checkout pointing into srcly's removed copy: {_some(temp)}")
+        other = [k for k in changed if k not in temp]
+        if other:
+            parts.append(f"changed {len(other)} {'other ' if temp else ''}links or files in the checkout's dependency "
+                         f"folders, which the copy links to: {_some(other)}")
+        if edited:
+            parts.append(f"changed the checkout's git status ({len(edited)} files: {_some(edited)}); if you or another "
+                         "tool edited them during the run, ignore this part, else check them with git diff")
+        repair = self.repair(sorted(set(changed) | set(temp)))
+        self.top = None  # say it once
         raise SystemExit(
-            f"srcly mutate: the test command changed {len(changed)} links or files in the checkout's dependency folders, "
-            f"which the copy links to: {shown}. The checkout's installs may now point into srcly's deleted copy. "
-            "srcly stopped. Install again to repair them (pnpm install --offline --config.confirmModulesPurge=false, "
-            "npm install or uv sync), and report the command at https://github.com/byronwall/srcly/issues.")
+            "srcly mutate: the test command " + "; it ".join(parts) + ". srcly stopped. "
+            + (f"The checkout's installs may now point into srcly's removed copy. {repair} " if repair else "")
+            + "Report the command at https://github.com/byronwall/srcly/issues.")
+
+
+def _some(items: list[str], n: int = 5) -> str:
+    return ", ".join(items[:n]) + (f" and {len(items) - n} more" if len(items) > n else "")
 
 
 class Clock:
@@ -208,6 +295,43 @@ def _one_line(text: str, n: int = 60) -> str:
     return text if len(text) <= n else text[: n - 1] + "…"
 
 
+# A folder holds the runner's config when it holds one of these (a name ending in "." is a prefix).
+RUNNER_CONFIG = {
+    "vitest": ("vitest.config.", "vite.config.", "vitest.workspace."),
+    "pytest": ("pytest.ini", "pyproject.toml", "setup.cfg", "tox.ini", "conftest.py"),
+    "node": ("package.json",),
+}
+
+
+def run_folder(kind: str, cwd: Path, path: Path) -> Path:
+    """
+    The folder the tests run from: the current folder, unless it holds no config for the runner and a
+    folder between it and the file does (a monorepo root with no Vitest config): then the nearest one.
+    """
+    def has(folder: Path) -> bool:
+        try:
+            names = os.listdir(folder)
+        except OSError:
+            return False
+        return any(n.startswith(c) if c.endswith(".") else n == c for c in RUNNER_CONFIG[kind] for n in names)
+
+    if has(cwd):
+        return cwd
+    for folder in path.parents:
+        if folder == cwd or not folder.is_relative_to(cwd):
+            break
+        if has(folder):
+            return folder
+    return cwd
+
+
+@dataclass
+class Candidate:
+    source: str  # refs, --tests, or callers (n hops)
+    tests: list[str]  # Git-root-relative
+    callers: list[str]
+
+
 def run(at: str, cmd: list[str], *, tests: list[str] | None = None, cold: bool = False, timeout: float | None = None,
         limit: int | None = None, fmt: str = "md", list_only: bool = False) -> int:
     cwd = Path.cwd().resolve()
@@ -234,10 +358,13 @@ def run(at: str, cmd: list[str], *, tests: list[str] | None = None, cold: bool =
     if not cmd:
         raise SystemExit("srcly mutate: give the test command after --, such as -- pnpm vitest run")
     given = cmd
-    if runners.script_folder(cmd, cwd):
+    # A runner named after -- runs from the file's package when the current folder has no config for it.
+    named = runners.runner_of(cmd)
+    run_dir = run_folder(named[0], cwd, path) if named else cwd
+    if runners.script_folder(cmd, run_dir):
         raise SystemExit(f"srcly mutate: {' '.join(cmd)} runs a package script from the folder that holds its package.json, "
                          "not from here; run srcly mutate from that folder")
-    cmd = runners.expand_script(cmd, cwd)
+    cmd = runners.expand_script(cmd, run_dir)
     script = f" (the package script runs: {' '.join(cmd)})" if cmd != given else ""
     # srcly owns the test list: one place picks the tests, and the report names them. So srcly runs only
     # runners whose words it reads, and refuses a command that picks tests itself.
@@ -252,35 +379,68 @@ def run(at: str, cmd: list[str], *, tests: list[str] | None = None, cold: bool =
             f"srcly mutate: the command picks tests itself ({' '.join(picked)}){script}; srcly picks them. Name the tests "
             "with --tests <test file> ..., or leave them out for the files srcly refs lists. The command after -- names "
             "the runner and its options only; write a flag's value as --flag=value.")
-    if tests:
-        test_list, tests_from = [os.path.relpath((cwd / t).resolve(), cwd) for t in tests], "--tests"
-        missing = [t for t in test_list if not (cwd / t).exists()]
-        if missing:
-            raise SystemExit(f"srcly mutate: --tests: {', '.join(missing)} not found")
-    else:
-        test_list, tests_from = listed_tests(top, rel_top, cwd), "refs"
-    result.update(tests=test_list, tests_from=tests_from, command=given)
+    result.update(command=given)
     if cmd != given:
         result["ran_as"] = cmd
+    notes: list[str] = []
+    if run_dir != cwd:
+        result["run_from"] = os.path.relpath(run_dir, cwd)
+        notes.append(f"{_where(cwd, top)} has no "
+                     f"{runners.kind_of(cmd)} config; ran from {result['run_from']}, the nearest folder above the file "
+                     "that has one")
+
+    if tests:
+        listed = [(cwd / t).resolve() for t in tests]
+        missing = [t for t, f in zip(tests, listed) if not f.exists()]
+        if missing:
+            raise SystemExit(f"srcly mutate: --tests: {', '.join(missing)} not found")
+        cands = iter([Candidate("--tests", [f.relative_to(top).as_posix() for f in listed], [])])
+    else:
+        cands = _from_refs(top, run_dir, path, rel_top, plan, notes, cwd)
 
     if len(ms) <= 1:
         nested = plan.nested_functions
         where = f"; its branches are in {nested} nested function{'s' if nested != 1 else ''}, mutate one by name" if nested else ""
+        result.update(tests=[], tests_from="refs", notes=notes)
         return _finish(result, fmt, na=f"{symbol} has 0 decision points of its own{where}")
-    if not test_list:
-        return _finish(result, fmt, na=f"no test file imports {shown} (the list `srcly refs` gives); pass --tests <test file> ...")
+    first = next(cands, None)
+    if first is None:
+        result.update(tests=[], tests_from="refs", notes=notes)
+        return _finish(result, fmt, na=(
+            f"no test file imports {shown} or a file of its callers, {callers.HOPS} hops up (the lists `srcly refs` "
+            "gives); pass --tests <test file> ..."))
 
     # The real path: a runner that keys modules by real path (Vite) must see the file srcly writes.
     scratch = Path(tempfile.mkdtemp(prefix="srcly-mutate-")).resolve()
-    held, guard = _Held(), LinkGuard()
+    held, guard = _Held(), Integrity()
     try:
         with _terminate_as_exit():
-            return _run_in_copy(top, cwd, path, rel_top, scratch, plan, ms, cmd, test_list, cold, timeout, result, fmt,
-                                held.set, guard)
+            return _run_in_copy(top, cwd, run_dir, path, rel_top, scratch, plan, ms, cmd, itertools.chain([first], cands),
+                                cold, timeout, result, notes, fmt, held.set, guard)
     finally:
         held.set(None)
         shutil.rmtree(scratch, ignore_errors=True)
         guard.check()  # after the processes are gone; replaces the result or error with the damage report
+
+
+def _from_refs(top: Path, run_dir: Path, path: Path, rel_top: str, plan, notes: list[str], cwd: Path) -> Iterator[Candidate]:
+    """The tests that import the file, then each hop of its callers' tests: the next one comes when the control survives."""
+    from app.services import affected
+
+    imported = sorted(affected.importers(top, [rel_top]))
+    inside, outside = callers.in_folder(imported, top, run_dir)
+    if outside:
+        notes.append(f"{_n(len(outside), 'test file')} that import the file are outside {_where(run_dir, top)} and "
+                     f"need their own package's runner: {', '.join(os.path.relpath(top / t, cwd) for t in outside)}")
+    if inside:
+        yield Candidate("refs", inside, [])
+    t0 = time.perf_counter()
+    for hop in callers.hops(top, run_dir, path, plan.symbol, plan.lines, set(imported)):
+        if hop.n == 1:
+            notes.append(f"callers from the symbol index of {_where(run_dir, top)} ({time.perf_counter() - t0:.1f} s)")
+        if hop.tests:
+            yield Candidate(f"callers ({_n(hop.n, 'hop')})", hop.tests,
+                            [f"{os.path.relpath(top / f, cwd)}:{line} {name}" for f, line, name in hop.callers])
 
 
 class _Held:
@@ -294,8 +454,8 @@ class _Held:
         self.runner = runner
 
 
-def _run_in_copy(top, cwd, path, rel_top, scratch, plan, ms, cmd, test_list, cold, timeout, result, fmt, set_runner,
-                 guard) -> int:
+def _run_in_copy(top, cwd, run_dir, path, rel_top, scratch, plan, ms, cmd, cands, cold, timeout, result, notes, fmt,
+                 set_runner, guard) -> int:
     t0 = time.perf_counter()
     copy = scratch / "repo"
     guard.watch(top, copy_checkout(top, copy))
@@ -306,56 +466,28 @@ def _run_in_copy(top, cwd, path, rel_top, scratch, plan, ms, cmd, test_list, col
         raise SystemExit(f"srcly mutate: {rel_top} changed while srcly copied the checkout; run it again")
     if target.is_symlink() or not target.resolve().is_relative_to(copy.resolve()) or target.read_bytes() != orig:
         raise SystemExit(f"srcly mutate: the copy of {rel_top} is not a plain copy of the checkout's file")
-    ccwd = copy / cwd.relative_to(top)
+    ccwd = copy / run_dir.relative_to(top)
     result["copy_s"] = round(time.perf_counter() - t0, 2)
+    result["notes"] = notes
     clock = Clock()
-    notes: list[str] = []
-
-    def cold_runner():
-        return runners.Cold(ccwd, cmd, test_list, scratch)
-
-    t0 = time.perf_counter()
-    runner = None
     kind = runners.kind_of(cmd)
     flags = runners.vitest_flags(cmd) if kind == "vitest" else []
     if flags and not cold:
         notes.append(f"the warm Vitest worker does not read {' '.join(flags)}; ran cold")
         cold = True
-    if not cold and kind in ("vitest", "pytest"):
-        try:
-            if kind == "vitest":
-                runner = runners.WarmVitest(ccwd, test_list, target)
-            else:
-                runner = runners.WarmPytest(ccwd, cmd, test_list, [copy.resolve(), top])
-        except (runners.WarmError, OSError) as e:
-            notes.append(f"warm {kind} did not start ({' '.join(str(e).split())}); ran cold")
-    runner = runner or cold_runner()
-    set_runner(runner)
-    result["startup_s"] = round(time.perf_counter() - t0, 2)
+    runner = None
+
+    def use(new):
+        nonlocal runner
+        runner = new
+        set_runner(new)
 
     def timed(limit: float) -> tuple[str, str, int, float]:
         t = time.perf_counter()
         outcome, why, passed = runner.run(limit)
         return outcome, why, passed, time.perf_counter() - t
 
-    # Baseline: the unmutated tests must pass. A warm runner that fails it gets one cold try.
-    outcome, why, passed, secs = timed(BASELINE_LIMIT)
-    if outcome != "survived" and runner.name != "cold":
-        notes.append(f"{runner.name} failed the baseline ({' '.join(why.split())}); ran cold")
-        runner = cold_runner()
-        set_runner(runner)
-        outcome, why, passed, secs = timed(BASELINE_LIMIT)
-    result.update(runner=runner.name, baseline_s=round(secs, 2), baseline=why, notes=notes)
-    guard.check()  # the baseline ran every runner's start: stop before the mutants if it installed
-    if outcome != "survived":
-        tail = getattr(runner, "last_output", "")
-        detail = f"\n{tail.strip()[-1500:]}" if tail and fmt == "md" else ""
-        return _finish(result, fmt, na=f"the tests fail before any mutant ({outcome}: {_one_line(why, 160)}); fix them or narrow --tests{detail}")
-    limit = timeout if timeout is not None else max(MIN_LIMIT, 10 * secs)
-    result["timeout_s"] = round(limit, 2)
-
-    rows: list[Row] = []
-    for m in ms:
+    def mutant(m, limit: float, run_tests: list[str]) -> Row:
         if target.read_bytes() != orig or path.read_bytes() != orig:
             raise SystemExit(f"srcly mutate: {rel_top} changed in the copy or the checkout during the run; stopped")
         clock.write(target, m.apply(orig))
@@ -365,24 +497,80 @@ def _run_in_copy(top, cwd, path, rel_top, scratch, plan, ms, cmd, test_list, col
             except runners.WarmError as e:
                 # The warm worker died: finish cold, starting with this mutant.
                 notes.append(f"{runner.name} stopped at line {m.line} ({' '.join(str(e).split())}); finished cold")
-                runner = cold_runner()
-                set_runner(runner)
+                use(runners.Cold(ccwd, cmd, run_tests, scratch))
                 result["runner"] += " then cold"
                 outcome, why, _, secs = timed(limit)
         finally:
             clock.write(target, orig)
         if outcome == "timeout":
             runner.restored()
-        rows.append(Row(m.kind, m.line, m.old, m.new, outcome, why, round(secs, 3)))
-        if m.kind == "control" and outcome != "killed":
-            result["rows"] = [asdict(r) for r in rows]
-            hint = (" If the project is installed in its .venv as editable, the tests may import the checkout's copy."
-                    if plan.language == "python" else "")
+        return Row(m.kind, m.line, m.old, m.new, outcome, why, round(secs, 3))
+
+    tried: list[dict] = []
+    for cand in cands:
+        run_tests = callers.rel_to(cand.tests, top, run_dir)
+        result.update(tests=[os.path.relpath(top / t, cwd) for t in cand.tests], tests_from=cand.source)
+        if cand.callers:
+            result["callers"] = cand.callers
+        t0 = time.perf_counter()
+        use(None)
+        if not cold and kind in ("vitest", "pytest"):
+            try:
+                if kind == "vitest":
+                    use(runners.WarmVitest(ccwd, run_tests, target))
+                else:
+                    use(runners.WarmPytest(ccwd, cmd, run_tests, [copy.resolve(), top]))
+            except (runners.WarmError, OSError) as e:
+                notes.append(f"warm {kind} did not start ({' '.join(str(e).split())}); ran cold")
+        if runner is None:
+            use(runners.Cold(ccwd, cmd, run_tests, scratch))
+        result["startup_s"] = round(time.perf_counter() - t0, 2)
+
+        # Baseline: the unmutated tests must pass. A warm runner that fails it gets one cold try.
+        outcome, why, passed, secs = timed(BASELINE_LIMIT)
+        if outcome != "survived" and runner.name != "cold":
+            notes.append(f"{runner.name} failed the baseline ({' '.join(why.split())}); ran cold")
+            use(runners.Cold(ccwd, cmd, run_tests, scratch))
+            outcome, why, passed, secs = timed(BASELINE_LIMIT)
+        result.update(runner=runner.name, baseline_s=round(secs, 2), baseline=why)
+        guard.check()  # the baseline ran every runner's start: stop before the mutants if it installed
+        if outcome != "survived":
+            tail = getattr(runner, "last_output", "")
+            detail = f"\n{tail.strip()[-1500:]}" if tail and fmt == "md" else ""
+            result["tried"] = tried
             return _finish(result, fmt, na=(
-                f"the control mutant {outcome} ({_one_line(why, 100)}): with a throw at its first line, the listed tests "
-                f"still pass, so they do not run {plan.symbol}. Pass --tests with a test that calls it.{hint}"))
+                f"the tests fail before any mutant ({outcome}: {_one_line(why, 160)}); fix them or narrow --tests{detail}"))
+        limit = timeout if timeout is not None else max(MIN_LIMIT, 10 * secs)
+        result["timeout_s"] = round(limit, 2)
+        control = mutant(ms[0], limit, run_tests)
+        if control.outcome == "killed":
+            break
+        # These tests never call the function, so they can kill no mutant: the next hop does not carry them.
+        tried.append({"tests_from": cand.source, "tests": result["tests"], "control": control.outcome, "why": control.why})
+        result.pop("callers", None)
+    else:
+        result["tried"] = tried
+        result["rows"] = [asdict(control)]
+        hint = (" If the project is installed in its .venv as editable, the tests may import the checkout's copy."
+                if plan.language == "python" else "")
+        last = tried[-1]
+        where = ("the listed tests" if last["tests_from"] == "--tests"
+                 else f"the tests of the file and of its callers up to {callers.HOPS} hops ({len(tried)} lists tried)")
+        return _finish(result, fmt, na=(
+            f"the control mutant {last['control']} ({_one_line(last['why'], 100)}): with a throw at its first line, "
+            f"{where} still pass, so they do not run {plan.symbol}. Pass --tests with a test that calls it.{hint}"))
+    result["tried"] = tried
+    rows = [control] + [mutant(m, limit, run_tests) for m in ms[1:]]
     result["rows"] = [asdict(r) for r in rows]
     return _finish(result, fmt)
+
+
+def _where(folder: Path, top: Path) -> str:
+    return "the checkout root" if folder == top else os.path.relpath(folder, top)
+
+
+def _n(n: int, noun: str) -> str:
+    return f"{n} {noun}" + ("" if n == 1 else "s")
 
 
 def _finish(result: dict, fmt: str, na: str | None = None) -> int:
@@ -417,8 +605,15 @@ def _head(res: dict) -> str:
 
 def _format(res: dict) -> str:
     out = [_head(res)]
+    for t in res.get("tried", []):
+        out.append(f"Tried {_n(len(t['tests']), 'test file')} from {t['tests_from']}: the control {t['control']} "
+                   f"({_one_line(t['why'], 60)}), so they do not call it: {', '.join(t['tests'])}")
     if "tests" in res:
         out.append(f"Tests ({len(res['tests'])}, from {res['tests_from']}): {', '.join(res['tests']) or 'none'}")
+    if res.get("callers"):
+        out.append(f"Callers at that hop: {', '.join(res['callers'])}")
+    if "run_from" in res:
+        out.append(f"Ran from: {res['run_from']}")
     if "ran_as" in res:
         out.append(f"Ran as: {' '.join(res['ran_as'])} (the package script)")
     if "runner" in res:

@@ -7,6 +7,8 @@ declare module "zustand" {
   export type UseBoundStore<T> = { (): T; <U>(selector: (state: T) => U): U } & StoreApi<T>;
   export function create<T>(initializer: StateCreator<T>): UseBoundStore<T>;
   export function create<T>(): (initializer: StateCreator<T>) => UseBoundStore<T>;
+  export function createStore<T>(initializer: StateCreator<T>): StoreApi<T>;
+  export function createStore<T>(): (initializer: StateCreator<T>) => StoreApi<T>;
 }
 
 declare module "zustand/middleware" {

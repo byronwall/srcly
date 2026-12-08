@@ -185,6 +185,27 @@ def test_na_when_no_test_is_listed_or_the_baseline_fails(repo, capsys):
     assert "rows" not in res
 
 
+def test_tests_through_callers_two_hops_up(repo, capsys):
+    # No test imports inner.py; test_outer.py imports the caller's file but never calls describe, so its
+    # control survives; test_top.py calls report → describe → sign two hops up, and kills it.
+    for name, text in {
+        "inner.py": "def sign(x):\n    if x < 0:\n        return -1\n    return 1\n",
+        "outer.py": "from inner import sign\n\n\ndef describe(x):\n    return 'neg' if sign(x) < 0 else 'pos'\n\n\n"
+                    "def other():\n    return 1\n",
+        "top.py": "from outer import describe\n\n\ndef report(x):\n    return describe(x).upper()\n",
+        "test_outer.py": "from outer import other\n\n\ndef test_other():\n    assert other() == 1\n",
+        "test_top.py": "from top import report\n\n\ndef test_report():\n    assert report(-2) == 'NEG'\n    assert report(3) == 'POS'\n",
+    }.items():
+        (repo / name).write_text(text)
+    subprocess.run(["git", "add", "-A"], cwd=repo, check=True)
+    code, res = _run(capsys, "inner.py:sign", cold=True)
+    assert code == 0, res
+    assert [(t["tests_from"], t["tests"], t["control"]) for t in res["tried"]] == [("callers (1 hop)", ["test_outer.py"], "survived")]
+    assert (res["tests_from"], res["tests"]) == ("callers (2 hops)", ["test_top.py"])
+    assert [c.split(" ")[1] for c in res["callers"]] == ["report"]
+    assert res["rows"][0]["kind"] == "control" and res["rows"][0]["outcome"] == "killed"
+
+
 def test_vitest_rules_unhandled_errors_kill_and_flags_need_cold():
     from app.services.mutate.runners import vitest_flags, vitest_outcome
 
@@ -298,6 +319,29 @@ def test_sigterm_mid_run_kills_the_tests_and_removes_the_copy(repo, tmp_path, co
     assert (repo / "mod.py").read_text() == MOD
 
 
+def test_a_link_into_the_copy_stops_the_run_and_the_next_one(repo, capsys):
+    # #692's damage from any installer: a test command that points a checkout link at its own copy.
+    (repo / ".gitignore").write_text("node_modules\n")
+    (repo / "pnpm-lock.yaml").write_text("lockfileVersion: '9.0'\n")
+    (repo / "node_modules").mkdir()
+    (repo / "node_modules" / "dep").symlink_to(repo / "other.py")
+    subprocess.run(["git", "add", "-A"], cwd=repo, check=True)
+    (repo / "test_damage.py").write_text(
+        "import os\n\n\ndef test_install():\n"
+        f"    link = {str(repo / 'node_modules' / 'dep')!r}\n"
+        "    if os.path.realpath(os.getcwd()) != os.path.realpath(os.path.dirname(link) + '/..'):\n"
+        "        os.remove(link)\n        os.symlink(os.getcwd() + '/other.py', link)\n"
+        "        open(os.path.dirname(link) + '/../stray.txt', 'w').close()\n")
+    with pytest.raises(SystemExit) as stop:
+        command.run("mod.py:clamp", PYTEST, tests=["test_mod.py", "test_damage.py"], cold=True, fmt="json")
+    msg = str(stop.value)
+    assert "left 1 links in the checkout pointing into srcly's removed copy: node_modules/dep" in msg, msg
+    assert "changed the checkout's git status (1 files: stray.txt)" in msg
+    assert "Repair, from" in msg and "pnpm install --offline" in msg
+    with pytest.raises(SystemExit, match=r"1 links in the checkout point into a srcly temp copy.*before it ran anything"):
+        command.run("mod.py:clamp", PYTEST, tests=["test_mod.py"], cold=True, fmt="json")
+
+
 def test_a_package_script_runs_only_from_its_own_folder(repo, monkeypatch):
     # X15: from a subfolder the package manager runs the script from package.json's folder, with no expansion.
     (repo / "package.json").write_text('{"scripts": {"test": "vitest run"}}')
@@ -366,6 +410,6 @@ def test_pnpm_installs_nothing_into_the_checkouts_node_modules(tmp_path, capsys,
 
     # Without the setting, pnpm installs through the link, and the guard stops the run with the damage named.
     monkeypatch.setattr(runners, "NO_INSTALL", {})
-    with pytest.raises(SystemExit, match=r"changed \d+ links or files .*pkgs/a/node_modules/b"):
+    with pytest.raises(SystemExit, match=r"left 1 links in the checkout pointing into srcly's removed copy: pkgs/a/node_modules/b.*pnpm install --offline"):
         run()
     assert os.readlink(link) != state[0]
