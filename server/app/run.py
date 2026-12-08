@@ -514,7 +514,7 @@ def _headless_parser() -> argparse.ArgumentParser:
     fix_parser.add_argument("--write", action="store_true", help="Apply the fixes. Without it, print the diff.")
 
     findings_parser = subparsers.add_parser(
-        "findings", help="List every lint, type and srcly finding as path:line rule message, with a count per rule."
+        "findings", help="Lint, type and srcly findings ranked by stakes (path:line rule message), with a count per rule."
     )
     findings_parser.add_argument("path", nargs="?", help="Folder to check. Defaults to the enclosing Git repo root.")
     findings_parser.add_argument(
@@ -528,6 +528,12 @@ def _headless_parser() -> argparse.ArgumentParser:
         "--refresh", action="store_true", help="Rerun lint and type checks instead of reusing cached results."
     )
     findings_parser.add_argument("--summary", action="store_true", help="Print only the count per rule, not each finding.")
+    findings_parser.add_argument(
+        "--top", type=_positive_int, default=None,
+        help="Only the first N findings to act on, ranked by stakes (bug, dead, style), then confidence, then file. "
+        "Text default: 20, or every finding with --rule. JSON default: every finding.",
+    )
+    findings_parser.add_argument("--all", action="store_true", dest="every", help="Every finding, in rank order.")
 
     state_parser = subparsers.add_parser(
         "state",
@@ -682,7 +688,10 @@ def _dispatch(args) -> None:
     if args.command == "findings":
         from app.services.findings import listing
 
-        print(listing.run(_resolve_target_path(args.path), args.rule or (), args.format, refresh=args.refresh, summary=args.summary))
+        print(listing.run(
+            _resolve_target_path(args.path), args.rule or (), args.format,
+            refresh=args.refresh, summary=args.summary, top=args.top, every=args.every,
+        ))
         return
     if args.command == "state":
         from app.services.dataflow import state

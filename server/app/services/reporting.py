@@ -21,7 +21,7 @@ ARTIFACT_VERSION = 1
 ProfileName = Literal["general", "frontend", "backend", "typescript", "python", "docs"]
 OutputFormat = Literal["markdown", "json", "both"]
 
-DEFAULT_DEPRIORITIZED_PATHS = (".agents/", "docs/idea/", "vendor/", "vendors/", "node_modules/")
+DEFAULT_DEPRIORITIZED_PATHS = (".agents/", ".claude/", "docs/idea/", "vendor/", "vendors/", "node_modules/")
 
 
 # Report profiles weight risk metrics for the composite findings queue. The
