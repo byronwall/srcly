@@ -734,7 +734,7 @@ def render_impact_value(graphs: list[tuple[str, Graph]], title: str, limit: int)
         lines.append("- none drawn")
     check.update(writers)
     check.update(readers)
-    return "\n".join(lines + _verdict({"outcome": worst}, check, [], unproven, limit)) + "\n"
+    return "\n".join(lines + _verdict({"outcome": worst}, check, [], unproven, limit)) + "\n", bool(writers or readers)
 
 
 def impact_files(root: Path, rel: str, data: Any) -> set[str]:
@@ -773,7 +773,9 @@ def _join(root: Path, rel: str, anchor: Anchor, data: Any, scoped: bool, limit: 
     return affected.join(index_root, refs.files(found)), refs.render_references(found, limit)
 
 
-def run_impact(session: Session, file: Path, rel: str, anchor: Anchor, limit: int) -> tuple[str, Any]:
+def run_impact(session: Session, file: Path, rel: str, anchor: Anchor, limit: int) -> tuple[str, Any, bool]:
+    """The impact text, its data, and whether it answers: False for a value with no writer and no
+    reader drawn, or a trace the engine does not support."""
     progress(f"impact of {anchor.title}")
     result = session.query("anchorGraph", {**anchor.params, "direction": "both"})
     graph = Graph(result)
@@ -781,21 +783,46 @@ def run_impact(session: Session, file: Path, rel: str, anchor: Anchor, limit: in
     if anchor_node.get("elementKind") in ("function-entry",) or any(e["kind"] in ("parameter", "returns", "used-by") for e in graph.out.get(graph.anchor or "", [])):
         # The `both` query builds the evidence this one reuses: asking `forward` alone gives fewer callers.
         forward = session.query("anchorGraph", {**anchor.params, "direction": "forward"})
-        return render_impact_function(Graph(forward), anchor.title, limit), forward
+        return render_impact_function(Graph(forward), anchor.title, limit), forward, True
     graphs = [(anchor.title, graph)]
     name = anchor.params.get("name")
     if result["outcome"] == "unsupported" and name and file.suffix != ".py":
         # A field or prop declared in a type has no value of its own: trace each `x.name` read instead.
         sites = member_reads(file, name)
         if not sites:
-            return render_trace(result, anchor.title, limit, None), result
+            return render_trace(result, anchor.title, limit, None), result, False
         graphs = []
         for line, start, end, text in sites[:limit]:
             span = {"startLine": line, "startColumn": start, "endLine": line, "endColumn": end}
             graphs.append((f"`{text}` {rel}:{line}", Graph(session.query("anchorGraph", {"file": rel, "span": span, "text": text, "direction": "both"}))))
         if len(sites) > limit:
             progress(f"{len(sites) - limit} more reads of .{name} not traced (--limit)")
-    return render_impact_value(graphs, anchor.title, limit), [g.result for _, g in graphs]
+    text, drawn = render_impact_value(graphs, anchor.title, limit)
+    return text, [g.result for _, g in graphs], drawn
+
+
+def by_name(root: Path, name: str, limit: int) -> tuple[str, list[dict]]:
+    """
+    The fallback when ``impact`` draws nothing: every non-test place in the Git repository that spells
+    ``name`` as a string or a property name (a zustand action read as ``s.updateChart``, a type field read
+    as ``axis.limits``). Text matches, labelled so: the engine proved none of them.
+    """
+    from app.services.compare.git_refs import run_git
+    from app.services.deps.common import is_test_path
+    from app.services.symbols.path import name_sites, render_sites
+
+    top, _ = affected.git_root(root, [])
+    try:
+        files = [f for f in run_git(top, "ls-files").splitlines() if not is_test_path(f)]
+    except (Exception, SystemExit):
+        return "", []
+    # The anchor's own package first: a same-named key in another package or in docs is likelier unrelated.
+    sub = root.resolve().relative_to(top.resolve()).as_posix() if root.resolve().is_relative_to(top.resolve()) else "."
+    inside = "" if sub == "." else sub + "/"
+    sites = sorted(name_sites(top, files, name), key=lambda s: not s[0].startswith(inside))
+    found = render_sites(sites, name, limit * 2, "proof")
+    rows = [{"file": f, "line": line, "kind": kind, "text": text} for f, line, kind, text in sites]
+    return ("\n" + "\n".join(found) + "\n" if found else ""), rows
 
 
 # -- entry ----------------------------------------------------------------------
@@ -822,7 +849,7 @@ def run(args) -> int:
             else:
                 anchor = resolve(session, file, rel, line, col, args.symbol, command)
                 if impact:
-                    text, data = run_impact(session, file, rel, anchor, args.limit)
+                    text, data, answered = run_impact(session, file, rel, anchor, args.limit)
                 else:
                     direction = "backward" if args.direction == "back" else args.direction
                     progress(f"tracing {anchor.title} {direction}")
@@ -832,6 +859,11 @@ def run(args) -> int:
             session.close()
         if impact and not effects:
             joined, references = _join(root, rel, anchor, data, scoped=args.root is not None, limit=args.limit)
+            name = anchor.params.get("name")
+            if not answered and name:
+                found, rows = by_name(root, name, args.limit)
+                text += found
+                joined = {**joined, "byName": rows}
             text += references + "\n" + affected.render(joined)
     except TraceError as exc:
         print(exc.message, file=sys.stderr)

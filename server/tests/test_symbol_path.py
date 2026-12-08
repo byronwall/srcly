@@ -90,3 +90,21 @@ def test_a_tool_with_an_inline_handler_maps_and_ranks_what_it_calls(tmp_path: Pa
     out = path.build(idx, "notes_save", "zebra")
     assert "No function matches the question's words" in out and "cleanPath" in out
     assert path.build(idx, "notes_nothing").startswith("No function named 'notes_nothing'")
+    assert "Found by name" not in path.build(idx, "notes_nothing")
+
+
+def test_a_name_no_call_registers_is_listed_by_name(tmp_path: Path):
+    write(
+        tmp_path,
+        "src/server.ts",
+        "export function handle(m: { method: string }) {\n"
+        "  switch (m.method) {\n"
+        '    case "tools/list":\n'
+        "      return list();\n"
+        "  }\n"
+        "}\n"
+        "function list() { return []; }\n",
+    )
+    out = path.build(build_symbol_index(tmp_path, use_cache=False), "tools/list")
+    assert "## Found by name, not by call (1 place in 1 file: 1 switch case)" in out
+    assert 'src/server.ts:3  switch case  case "tools/list":' in out

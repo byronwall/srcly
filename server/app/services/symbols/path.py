@@ -206,6 +206,93 @@ def _spans(root, body) -> List[Tuple[int, int, Optional[str]]]:
     return spans
 
 
+# Where a string or a property name sits, most telling first: a dispatch on the name, then a key that
+# declares it, then a use.
+SITE_ORDER = ["switch case", "comparison", "key value", "key", "type member", "member", "destructure", "argument", "string"]
+PROPS = {"property_identifier", "shorthand_property_identifier", "shorthand_property_identifier_pattern", "identifier"}
+
+
+def _site_kind(n, name: str, quoted: set) -> Optional[str]:
+    """What the node is, when it spells ``name`` as a whole string literal or a property name; else None."""
+    p = n.parent
+    if p is None:
+        return None
+    if n.type in STRINGS:
+        if n.text.decode() not in quoted:
+            return None
+        if p.type in ("switch_case", "case_pattern"):
+            return "switch case"
+        if p.type in ("binary_expression", "comparison_operator"):
+            return "comparison"
+        if p.type in ("pair", "keyword_argument") and p.child_by_field_name("value") == n:
+            return "key value"
+        if p.type == "pair":
+            return "key"
+        return "argument" if p.type in ("arguments", "argument_list") else "string"
+    if n.type not in PROPS or n.text.decode() != name:
+        return None
+    if n.type == "shorthand_property_identifier_pattern" or (p.type == "pair_pattern" and p.child_by_field_name("key") == n):
+        return "destructure"
+    if n.type == "shorthand_property_identifier" or (p.type == "pair" and p.child_by_field_name("key") == n):
+        return "key"
+    if p.type in ("method_definition", "public_field_definition") and p.child_by_field_name("name") == n:
+        return "key"
+    if p.type in ("property_signature", "method_signature") and p.child_by_field_name("name") == n:
+        return "type member"
+    if p.type == "member_expression" and p.child_by_field_name("property") == n:
+        return "member"
+    if p.type == "attribute" and p.child_by_field_name("attribute") == n:
+        return "member"
+    if p.type == "keyword_argument" and p.child_by_field_name("name") == n:
+        return "key"
+    return None
+
+
+def name_sites(root: Path, files, name: str, src: Optional[Source] = None) -> List[Tuple[str, int, str, str]]:
+    """Every place in ``files`` that spells ``name`` as a whole string literal or a property name:
+    (file, line, kind, source line), dispatches and declaring keys first. Text matches by syntax, not
+    bindings: ``crossfilter.updateChart`` and a store's ``updateChart`` are both listed."""
+    src = src or Source(root)
+    quoted = {q + name + q for q in "\"'`"}
+    found = {}
+    for file in files:
+        if not file.endswith((".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".mts", ".cts", ".py")):
+            continue
+        text = "\n".join(src.lines(file))
+        if name not in text:
+            continue
+        lines = src.lines(file)
+        for n in _walk(_parse(file, text)):
+            kind = _site_kind(n, name, quoted)
+            if kind is not None:
+                line = n.start_point[0] + 1
+                found.setdefault((file, line), (file, line, kind, lines[line - 1].strip()))
+    return sorted(found.values(), key=lambda s: (SITE_ORDER.index(s[2]), s[0], s[1]))
+
+
+def _n(n: int, noun: str) -> str:
+    return f"{n} {noun}" + ("" if n == 1 else "s")
+
+
+def render_sites(sites: List[Tuple[str, int, str, str]], name: str, limit: int, by: str) -> List[str]:
+    """``name_sites`` as lines that say they are text matches, not proven ``by``."""
+    if not sites:
+        return []
+    files = len({s[0] for s in sites})
+    counts = {}
+    for s in sites:
+        counts[s[2]] = counts.get(s[2], 0) + 1
+    kinds = ", ".join(f"{n} {k}" for k, n in sorted(counts.items(), key=lambda kv: SITE_ORDER.index(kv[0])))
+    out = [
+        f"## Found by name, not by {by} ({_n(len(sites), 'place')} in {_n(files, 'file')}: {kinds})",
+        f"Text matches of `{name}` as a string or a property name. srcly proved none of them: read each one.",
+    ]
+    out += [f"{f}:{line}  {kind}  {text[:100]}" for f, line, kind, text in sites[:limit]]
+    if len(sites) > limit:
+        out.append(f"… {len(sites) - limit} more.")
+    return out
+
+
 def registrations(idx: SymbolIndex, graph: CallGraph, src: Source, name: str) -> List[dict]:
     """Each non-test call with the quoted ``name`` as a direct argument, from a syntax tree. The first hop
     is what its handler (the last function argument) calls, else what the whole call makes. Tool
@@ -291,7 +378,10 @@ def build(idx: SymbolIndex, name: str, question: Optional[str] = None, rows: Opt
         others = fn_names[1:] + reg_names
     else:
         near = ", ".join(h.id for h in idx.search(name, limit=8, include_tests=False))
-        return f"No function named {name!r} and no call registers it as a quoted name." + (f" Close names: {near}." if near else "")
+        head = f"No function named {name!r} and no call registers it as a quoted name." + (f" Close names: {near}." if near else "")
+        files = sorted({s.file for s in S.values() if not idx.is_test(s)})
+        found = render_sites(name_sites(Path(idx.root), files, name, src), name, rows or 15, "call")
+        return "\n".join([head, *([""] + found if found else [])])
 
     hops: Dict[str, int] = {}
     parent: Dict[str, Optional[str]] = {}
