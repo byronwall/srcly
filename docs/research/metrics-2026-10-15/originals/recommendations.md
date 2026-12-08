@@ -238,6 +238,8 @@ Primary research: [S01](https://testing.googleblog.com/2011/02/this-code-is-crap
 
 **Rejection / cut:** Remain deferred without a valid existing artifact or if manual false-positive cost dominates. Reject survivor count as a count of real bugs.
 
+**Exception (2026-12-06):** Byron allowed one test run from Srcly: `srcly mutate --at <file>:<symbol> -- <test command>`, started by a person or an agent on one symbol, never in a scan, with survivors as leads and no score. The rest of R15 stands. See [docs/mutation.md](../../../mutation.md).
+
 Code evidence: [`server/app/services/reporting.py:316–351`](https://github.com/byronwall/srcly/blob/83dcbf40879ca06ab07cdfcf365b5c0ccb7608a4/server/app/services/reporting.py#L316-L351).
 
 Primary research: [S35](https://stryker-mutator.io/docs/mutation-testing-elements/mutant-states-and-metrics/), [S36](https://pitest.org/quickstart/basic_concepts/). Retrieved 2026-10-15.

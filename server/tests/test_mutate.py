@@ -1,0 +1,321 @@
+"""srcly mutate: the operators on annotated fixtures, and whole runs on a small Python repo."""
+
+import json
+import os
+import signal
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+import pytest
+
+from app.services.mutate import command, mutants
+
+FIXTURES = Path(__file__).parent / "mutate_fixtures"  # outside fixtures/: the snapshot tests scan that
+
+
+def _planned(file: str, symbol: str):
+    plan = mutants.plan(FIXTURES / file, symbol)
+    return plan, [(m.kind, m.line, m.old, m.new) for m in plan.mutants]
+
+
+def test_typescript_operators_in_run_order():
+    plan, got = _planned("ops.ts", "pick@2")
+    assert got == [
+        ("control", 3, "", 'throw new Error("srcly mutate control");\n  '),
+        ("off-by-one", 3, "<", "<="),
+        ("off-by-one", 4, ">=", ">"),
+        ("off-by-one", 9, ">", ">="),
+        ("drop-guard", 3, "a < 0", "false"),  # an if with no else whose body returns
+        ("swap-logic", 4, "&&", "||"),
+        ("swap-logic", 10, "||", "&&"),
+        ("negate", 3, "a < 0", "!(a < 0)"),
+        ("negate", 4, "a >= b && flag", "!(a >= b && flag)"),  # has an else: no drop-guard
+        ("negate", 9, "b > a", "!(b > a)"),
+        ("negate", 10, "flag || a === b", "!(flag || a === b)"),
+    ]
+    # `for` and `??` count as decision points but get no mutant; the arrow's `?:` is its own.
+    assert plan.decision_points == 8
+    assert plan.skipped == {"for": 1, "??": 1}
+    assert plan.nested_functions == 1
+
+
+def test_python_operators_in_run_order():
+    plan, got = _planned("ops.py", "pick")
+    assert got == [
+        ("control", 4, "", 'raise RuntimeError("srcly mutate control")\n    '),  # after the docstring
+        ("off-by-one", 4, "<", "<="),
+        ("off-by-one", 6, ">=", ">"),
+        ("off-by-one", 10, ">", ">="),
+        ("drop-guard", 4, "a < 0", "False"),
+        ("swap-logic", 6, "and", "or"),
+        ("swap-logic", 20, "or", "and"),
+        ("negate", 4, "a < 0", "not (a < 0)"),
+        ("negate", 6, "a >= b and flag", "not (a >= b and flag)"),
+        ("negate", 10, "b > a", "not (b > a)"),
+    ]
+    assert plan.skipped == {"for": 1}
+    assert plan.nested_functions == 1
+
+
+def test_expression_body_control_and_symbol_forms():
+    _, got = _planned("ops.ts", "shout")
+    assert got[0] == ("control", 17, "(s.length > 3 ? s.toUpperCase() : s)", '(() => { throw new Error("srcly mutate control"); })()')
+    assert [g[0] for g in got[1:]] == ["off-by-one", "negate"]
+    assert _planned("ops.ts", "Box.pick")[0].lines == (20, 22)
+    with pytest.raises(mutants.SymbolError, match="2 functions match.*pick@2.*Box.pick@20"):
+        mutants.plan(FIXTURES / "ops.ts", "pick")
+    with pytest.raises(mutants.SymbolError, match="no function named missing"):
+        mutants.plan(FIXTURES / "ops.ts", "missing")
+
+
+def test_every_mutant_still_parses():
+    from app.services.mutate.mutants import _parse
+
+    for file, symbol in (("ops.ts", "pick@2"), ("ops.ts", "shout"), ("ops.py", "pick")):
+        src = (FIXTURES / file).read_bytes()
+        for m in mutants.plan(FIXTURES / file, symbol).mutants:
+            assert not _parse(FIXTURES / file, m.apply(src), mutants.language(FIXTURES / file)).has_error, (file, m)
+
+
+# --- whole runs ---------------------------------------------------------------------------------
+
+MOD = '''\
+def clamp(x, lo, hi):
+    if x < lo:
+        return lo
+    if x > hi:
+        return hi
+    return x
+
+
+def count_down(x):
+    n = 0
+    while x > 0:
+        x -= 1
+        n += 1
+    return n
+
+
+def unused(x):
+    if x:
+        return 1
+    return 0
+'''
+
+TEST = '''\
+from mod import clamp, count_down
+
+
+def test_clamp():
+    assert clamp(-5, 0, 10) == 0
+    assert clamp(50, 0, 10) == 10
+    assert clamp(5, 0, 10) == 5
+
+
+def test_count_down():
+    assert count_down(0) == 0
+    assert count_down(3) == 3
+'''
+
+
+@pytest.fixture
+def repo(tmp_path, monkeypatch):
+    root = tmp_path / "repo"
+    root.mkdir()
+    (root / "mod.py").write_text(MOD)
+    (root / "test_mod.py").write_text(TEST)
+    (root / "other.py").write_text("X = 1\n")
+    subprocess.run(["git", "init", "-q"], cwd=root, check=True)
+    subprocess.run(["git", "add", "-A"], cwd=root, check=True)
+    monkeypatch.chdir(root)
+    return root
+
+
+PYTEST = [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider"]
+
+
+def _run(capsys, at, **kw) -> tuple[int, dict]:
+    code = command.run(at, PYTEST, fmt="json", **kw)
+    return code, json.loads(capsys.readouterr().out)
+
+
+@pytest.mark.parametrize("cold", [True, False], ids=["cold", "warm"])
+def test_run_outcomes_and_the_checkout_is_untouched(repo, capsys, cold):
+    code, res = _run(capsys, "mod.py:clamp", cold=cold)
+    assert code == 0, res
+    assert res["runner"] == ("cold" if cold else "warm pytest")
+    assert res["tests"] == ["test_mod.py"]
+    rows = {(r["kind"], r["old"], r["new"]): r["outcome"] for r in res["rows"]}
+    assert rows[("control", "", 'raise RuntimeError("srcly mutate control")\n    ')] == "killed"
+    # `x < lo` → `<=` returns lo either way: an equivalent mutant survives. So does `x > hi` → `>=`.
+    assert rows[("off-by-one", "<", "<=")] == "survived"
+    assert rows[("off-by-one", ">", ">=")] == "survived"
+    assert res["counts"] == {"killed": 4, "survived": 2, "timeout": 0, "not-a-kill": 0}
+    assert (repo / "mod.py").read_text() == MOD
+
+
+@pytest.mark.parametrize("cold", [True, False], ids=["cold", "warm"])
+def test_endless_loop_times_out_and_the_run_goes_on(repo, capsys, cold):
+    code, res = _run(capsys, "mod.py:count_down", cold=cold, timeout=1.0)
+    assert code == 0, res
+    rows = {(r["kind"], r["old"]): r["outcome"] for r in res["rows"]}
+    assert rows[("negate", "x > 0")] == "timeout"  # count_down(0) never ends
+    assert rows[("off-by-one", ">")] == "killed"  # the run after the timeout still works
+    assert res["counts"]["timeout"] == 1
+
+
+def test_na_when_the_tests_do_not_run_the_function(repo, capsys):
+    code, res = _run(capsys, "mod.py:unused", cold=True)
+    assert code == command.NA_EXIT
+    assert "control mutant survived" in res["na"]
+    assert res["counts"] == {"killed": 0, "survived": 0, "timeout": 0, "not-a-kill": 0}
+    assert [r["kind"] for r in res["rows"]] == ["control"]
+
+
+def test_na_when_no_test_is_listed_or_the_baseline_fails(repo, capsys):
+    (repo / "other.py").write_text("def f(x):\n    if x:\n        return 1\n    return 0\n")
+    code, res = _run(capsys, "other.py:f", cold=True)
+    assert code == command.NA_EXIT and "no test file imports other.py" in res["na"]
+    (repo / "test_mod.py").write_text(TEST + "\n\ndef test_broken():\n    assert False\n")
+    code, res = _run(capsys, "mod.py:clamp", cold=True)
+    assert code == command.NA_EXIT and "the tests fail before any mutant" in res["na"]
+    assert "rows" not in res
+
+
+def test_vitest_rules_unhandled_errors_kill_and_flags_need_cold():
+    from app.services.mutate.runners import vitest_flags, vitest_outcome
+
+    passing = {"numFailedTests": 0, "numPassedTests": 3, "numTotalTests": 3, "testResults": []}
+    assert vitest_outcome(passing, 0)[0] == "survived"
+    # `vitest run` exits 1 on an unhandled rejection even when every test passes: the suite caught it.
+    assert vitest_outcome({**passing, "unhandledErrors": 1, "unhandledError": "boom"}, 0)[:2] == (
+        "killed", "Vitest failed the run with every test passing: boom")
+    assert vitest_outcome(passing, 1)[0] == "killed"
+    # The warm worker reads no flag, so `--config` must send the run cold.
+    assert vitest_flags(["./node_modules/.bin/vitest", "run"]) == []
+    assert vitest_flags(["vitest", "run", "--config", "unit.ts"]) == ["--config", "unit.ts"]
+    assert vitest_flags(["uv", "run", "pytest"]) == []
+
+
+SCRIPTS = (
+    '{"scripts": {"test": "vitest run", "glob": "node --test \'*.test.mjs\'", "e2e": "playwright test", '
+    '"people": "vitest run src/lib/people", "chain": "vitest run && tsc"}}'
+)
+PICKS, UNREAD = "the command picks tests itself", "srcly runs Vitest, pytest or node --test"
+
+
+# srcly owns the test list: a command that picks tests itself, or that srcly cannot read, stops before anything runs.
+@pytest.mark.parametrize("cmd, why", [
+    (PYTEST + ["test_mod.py"], PICKS),  # a path (X10)
+    (PYTEST + ["test_mod.py::test_clamp"], PICKS),  # a node id
+    (PYTEST + ["-k", "clamp"], PICKS),
+    (PYTEST + ["-kclamp"], PICKS),
+    (["vitest", "run", "src/zz/a"], PICKS),  # a substring filter (X16)
+    (["pnpm", "exec", "vitest", "run", "-t", "empty"], PICKS),
+    (["vitest", "run", "--test-name-pattern=empty"], PICKS),  # X22
+    (["npx", "vitest", "related", "--run", "src/two.ts"], PICKS),  # (X17)
+    (["pnpm", "test", "--", "src/a.test.ts"], PICKS),  # the script expands to vitest run -- <file> (X14)
+    (["npm", "run", "glob"], PICKS),  # the script's glob runs every test file (X19)
+    (["node", "--test", "--test-name-pattern=small"], PICKS),  # (X21)
+    (["node", "--test", "test_mod.py"], PICKS),
+    (["pnpm", "people"], PICKS),
+    (["corepack", "pnpm", "people"], PICKS),  # through corepack, the script's paths still pick (X20)
+    (["pnpm", "e2e"], UNREAD),  # playwright
+    (["pnpm", "chain"], UNREAD),  # shell syntax in the script
+    (["bash", "run-tests.sh"], UNREAD),
+    (["uv", "run", "--directory=server", "pytest"], UNREAD),  # uv would run pytest in another folder (X26)
+    (["node", "test_mod.py"], UNREAD),  # node without --test
+])
+def test_a_command_that_picks_tests_or_is_not_read_is_refused(repo, capsys, cmd, why):
+    (repo / "package.json").write_text(SCRIPTS)
+    with pytest.raises(SystemExit, match=why):
+        command.run("mod.py:clamp", cmd, fmt="json")
+    assert capsys.readouterr().out == ""
+
+
+@pytest.mark.parametrize("cmd, kind", [
+    (PYTEST + ["-x", "--tb", "short", "-p", "no:randomly"], "pytest"),
+    (["uv", "run", "--frozen", "pytest", "-q"], "pytest"),
+    (["uv", "run", "python", "-m", "pytest"], "pytest"),
+    (["./node_modules/.bin/vitest", "run", "--config", "vitest.unit.ts", "--reporter=dot"], "vitest"),
+    (["corepack", "pnpm", "exec", "vitest"], "vitest"),
+    (["env", "PLANNING_ROOT=fixtures", "node", "--experimental-strip-types", "--import", "tsx", "--test", "--test-reporter", "dot"], "node"),
+    (["npm", "exec", "--", "node", "--test"], "node"),
+    (["uv", "run", "--python", "3.14", "--with", "hypothesis", "pytest"], "pytest"),  # X25
+    (["uv", "run", "--python=3.14", "pytest"], "pytest"),
+])
+def test_runner_options_are_not_a_pick(cmd, kind):
+    from app.services.mutate.runners import picks_tests, runner_of
+
+    assert runner_of(cmd)[0] == kind
+    assert picks_tests(cmd) == []
+
+
+SLOW = '''\
+import inspect, os, time
+import mod
+
+
+def test_slow():
+    if "srcly mutate control" in inspect.getsource(mod):
+        with open(os.environ["MARK"], "w") as f:
+            f.write(str(os.getpid()))
+        time.sleep(60)
+    assert mod.clamp(5, 0, 10) == 5
+'''
+
+
+@pytest.mark.parametrize("cold", [True, False], ids=["cold", "warm"])
+def test_sigterm_mid_run_kills_the_tests_and_removes_the_copy(repo, tmp_path, cold):
+    # X5: a SIGTERM while a mutant's test hangs must leave no test process, no copy and the checkout unchanged.
+    (repo / "test_mod.py").write_text(SLOW)
+    tmp, mark = tmp_path / "t", tmp_path / "pid"
+    tmp.mkdir()
+    env = {**os.environ, "TMPDIR": str(tmp), "MARK": str(mark), "PYTHONPATH": str(Path(__file__).parents[1])}
+    argv = [sys.executable, "-c", "from app.run import main; main()", "mutate", "--at", "mod.py:clamp",
+            *(["--cold"] if cold else []), "--", *PYTEST]
+    p = subprocess.Popen(argv, cwd=repo, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    deadline = time.time() + 60
+    while not mark.exists():
+        assert p.poll() is None and time.time() < deadline, "the control's test never started"
+        time.sleep(0.1)
+    p.terminate()
+    p.wait(timeout=30)
+    pid = int(mark.read_text())
+    for _ in range(50):  # an orphaned child is reaped by init shortly after its parent dies
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            break
+        time.sleep(0.1)
+    else:
+        os.kill(pid, signal.SIGKILL)
+        pytest.fail("the mutant's test process outlived srcly")
+    assert not list(tmp.glob("srcly-mutate-*"))
+    assert (repo / "mod.py").read_text() == MOD
+
+
+def test_a_package_script_runs_only_from_its_own_folder(repo, monkeypatch):
+    # X15: from a subfolder the package manager runs the script from package.json's folder, with no expansion.
+    (repo / "package.json").write_text('{"scripts": {"test": "vitest run"}}')
+    (repo / "src").mkdir()
+    (repo / "src" / "m.py").write_text("def f(x):\n    if x:\n        return 1\n    return 0\n")
+    monkeypatch.chdir(repo / "src")
+    with pytest.raises(SystemExit, match="from the folder that holds its package.json"):
+        command.run("m.py:f", ["pnpm", "test"], fmt="json")
+
+
+def test_pnpm_script_that_runs_vitest_becomes_pnpm_exec(tmp_path):
+    from app.services.mutate.runners import expand_script
+
+    (tmp_path / "package.json").write_text(
+        '{"scripts": {"test": "vitest run", "e2e": "vitest run && playwright test", "node": "ROOT=fx node --test"}}')
+    assert expand_script(["pnpm", "test"], tmp_path) == ["pnpm", "exec", "vitest", "run"]
+    assert expand_script(["pnpm", "run", "test", "-t", "x"], tmp_path) == ["pnpm", "exec", "vitest", "run", "-t", "x"]
+    assert expand_script(["pnpm", "e2e"], tmp_path) == ["pnpm", "e2e"]  # a shell chain stays as it is
+    assert expand_script(["corepack", "pnpm", "test"], tmp_path) == ["corepack", "pnpm", "exec", "vitest", "run"]  # X24
+    # npm's own `--` goes; leading VAR=value words become env.
+    assert expand_script(["npm", "run", "node", "--", "--test-reporter=dot"], tmp_path) == [
+        "env", "ROOT=fx", "npm", "exec", "--", "node", "--test", "--test-reporter=dot"]
