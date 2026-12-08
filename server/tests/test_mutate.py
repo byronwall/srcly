@@ -1,8 +1,11 @@
 """srcly mutate: the operators on annotated fixtures, and whole runs on a small Python repo."""
 
 import json
+import os
+import signal
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -241,12 +244,57 @@ def test_a_command_that_picks_tests_or_is_not_read_is_refused(repo, capsys, cmd,
     (["env", "PLANNING_ROOT=fixtures", "node", "--experimental-strip-types", "--import", "tsx", "--test", "--test-reporter", "dot"], "node"),
     (["npm", "exec", "--", "node", "--test"], "node"),
     (["uv", "run", "--python", "3.14", "--with", "hypothesis", "pytest"], "pytest"),  # X25
+    (["uv", "run", "--python=3.14", "pytest"], "pytest"),
 ])
 def test_runner_options_are_not_a_pick(cmd, kind):
     from app.services.mutate.runners import picks_tests, runner_of
 
     assert runner_of(cmd)[0] == kind
     assert picks_tests(cmd) == []
+
+
+SLOW = '''\
+import inspect, os, time
+import mod
+
+
+def test_slow():
+    if "srcly mutate control" in inspect.getsource(mod):
+        with open(os.environ["MARK"], "w") as f:
+            f.write(str(os.getpid()))
+        time.sleep(60)
+    assert mod.clamp(5, 0, 10) == 5
+'''
+
+
+@pytest.mark.parametrize("cold", [True, False], ids=["cold", "warm"])
+def test_sigterm_mid_run_kills_the_tests_and_removes_the_copy(repo, tmp_path, cold):
+    # X5: a SIGTERM while a mutant's test hangs must leave no test process, no copy and the checkout unchanged.
+    (repo / "test_mod.py").write_text(SLOW)
+    tmp, mark = tmp_path / "t", tmp_path / "pid"
+    tmp.mkdir()
+    env = {**os.environ, "TMPDIR": str(tmp), "MARK": str(mark), "PYTHONPATH": str(Path(__file__).parents[1])}
+    argv = [sys.executable, "-c", "from app.run import main; main()", "mutate", "--at", "mod.py:clamp",
+            *(["--cold"] if cold else []), "--", *PYTEST]
+    p = subprocess.Popen(argv, cwd=repo, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    deadline = time.time() + 60
+    while not mark.exists():
+        assert p.poll() is None and time.time() < deadline, "the control's test never started"
+        time.sleep(0.1)
+    p.terminate()
+    p.wait(timeout=30)
+    pid = int(mark.read_text())
+    for _ in range(50):  # an orphaned child is reaped by init shortly after its parent dies
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            break
+        time.sleep(0.1)
+    else:
+        os.kill(pid, signal.SIGKILL)
+        pytest.fail("the mutant's test process outlived srcly")
+    assert not list(tmp.glob("srcly-mutate-*"))
+    assert (repo / "mod.py").read_text() == MOD
 
 
 def test_a_package_script_runs_only_from_its_own_folder(repo, monkeypatch):
