@@ -2,9 +2,9 @@
 
 For each label set (repo, commit) it checks the commit out in a temporary
 ``git worktree add --detach``, links the source checkout's ``node_modules``
-folders in (read only: the type-checked rules need installed packages), runs
-``srcly findings --format json`` there, and removes the worktree. The user's
-checkout is never changed.
+folders in and copies its git-ignored ``dist`` build folders (the type-checked
+rules need installed packages and built types), runs ``srcly findings --format
+json`` there, and removes the worktree. The user's checkout is never changed.
 
 It fails (exit 1) when a rule no longer reports a ``right-act`` hit, or when a
 rule's precision on a repo falls below ``baseline.json`` in the labels folder.
@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -36,17 +37,24 @@ def _repo_paths(pairs: list[str]) -> dict[str, Path]:
     return paths
 
 
-def _link_node_modules(source: Path, tree: Path) -> list[Path]:
-    """Symlink each node_modules folder of ``source`` into ``tree``; returns the links."""
+def _add_installed(source: Path, tree: Path) -> list[Path]:
+    """
+    Make ``tree`` look installed like ``source``: symlink each node_modules
+    folder, and copy each package's ``dist`` folder that git does not track
+    (a tsconfig ``paths`` entry can point at built types). Copies, so no
+    checker can write back into ``source``. Returns the links.
+    """
     links = []
-    for folder, dirs, _ in os.walk(source):
-        if "node_modules" in dirs:
-            rel = Path(folder).relative_to(source)
-            target = tree / rel / "node_modules"
-            if (tree / rel).is_dir() and not target.exists():
-                target.symlink_to(Path(folder) / "node_modules", target_is_directory=True)
-                links.append(target)
-        dirs[:] = [d for d in dirs if d not in ("node_modules", ".git")]
+    for folder, dirs, files in os.walk(source):
+        rel = Path(folder).relative_to(source)
+        if (tree / rel).is_dir():
+            if "node_modules" in dirs and not (tree / rel / "node_modules").exists():
+                link = tree / rel / "node_modules"
+                link.symlink_to(Path(folder) / "node_modules", target_is_directory=True)
+                links.append(link)
+            if "dist" in dirs and "package.json" in files and not (tree / rel / "dist").exists():
+                shutil.copytree(Path(folder) / "dist", tree / rel / "dist", symlinks=True)
+        dirs[:] = [d for d in dirs if d not in ("node_modules", ".git", "dist")]
     return links
 
 
@@ -60,7 +68,7 @@ def _findings(source: Path, commit: str, rules: list[str]) -> tuple[dict, int]:
         )
         links: list[Path] = []
         try:
-            links = _link_node_modules(source, tree)
+            links = _add_installed(source, tree)
             cmd = [sys.executable, "-c", "from app.run import main; main()", "findings", str(tree), "--format", "json"]
             for rule in rules:
                 cmd += ["--rule", rule]
@@ -123,7 +131,7 @@ def run(labels_dir: Path | None, repo_args: list[str], fmt: str = "md", write_ba
         rules = sorted({l["rule"] for l in labels})
         data, linked = _findings(source, commit, rules)
         na = {r["rule"]: r["reason"] for r in data.get("rules", []) if r.get("count") is None}
-        scores, lost_act = score(labels, data["findings"])
+        scores, lost_act, unlabelled = score(labels, data["findings"])
         key = f"{repo}@{commit}"
         base = baseline.get(key, {})
         new_baseline[key] = {rule: s.precision for rule, s in scores.items() if s.labelled}
@@ -146,9 +154,10 @@ def run(labels_dir: Path | None, repo_args: list[str], fmt: str = "md", write_ba
                        "unlabelled": s.unlabelled, "precision": s.precision, "baseline": base.get(rule)}
                 for rule, s in sorted(scores.items()) if s.labelled
             },
+            "unlabelled": [f"{f['rule']} {f['path']}:{f['line']} {f['message']}" for f in unlabelled],
         })
         out += [f"## {repo} @ {commit[:7]}", "",
-                f"{len(labels)} labels; findings run on a worktree of {source} ({linked} node_modules linked)", ""]
+                f"{len(labels)} labels; findings run on a worktree of {source} ({linked} node_modules linked, dist folders copied)", ""]
         out += _table(scores, base, na)
         for rule, reason in sorted(na.items()):
             if rule in rules:

@@ -31,7 +31,7 @@ def test_score_matches_labels_by_line_message_and_symbol():
         _finding("F401", "x.py", 1, "`sys` imported but unused"),
         _finding("F401", "x.py", 1, "`os` imported but unused"),
     ]
-    rules, lost_act = score(labels, findings)
+    rules, lost_act, unlabelled = score(labels, findings)
 
     exports = rules["unused-export"]
     assert (exports.hits, exports.labelled, exports.unlabelled) == (4, 4, 1)
@@ -39,6 +39,7 @@ def test_score_matches_labels_by_line_message_and_symbol():
     assert exports.lost["right-act"] == 1
     assert exports.precision == 2 / 3
     assert [l["symbol"] for l in lost_act] == ["gone"]
+    assert [f["path"] for f in unlabelled] == ["c.ts"]
 
     imports = rules["F401"]
     assert imports.reported == {"right-act": 0, "right-noise": 1, "wrong": 1}

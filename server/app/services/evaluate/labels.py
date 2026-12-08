@@ -94,8 +94,8 @@ class RuleScore:
             self.lost[v] += other.lost[v]
 
 
-def score(labels: list[dict], findings: list[dict]) -> tuple[dict[str, RuleScore], list[dict]]:
-    """Per-rule scores, and the right-act labels no finding matched."""
+def score(labels: list[dict], findings: list[dict]) -> tuple[dict[str, RuleScore], list[dict], list[dict]]:
+    """Per-rule scores, the right-act labels no finding matched, and the findings no label matched."""
     pairs, labels_left, findings_left = match(labels, findings)
     rules: dict[str, RuleScore] = defaultdict(RuleScore)
     for label in labels:
@@ -109,4 +109,4 @@ def score(labels: list[dict], findings: list[dict]) -> tuple[dict[str, RuleScore
     for finding in findings_left:
         rules[finding["rule"]].unlabelled += 1
     lost_act = [l for l in labels_left if l["verdict"] == "right-act"]
-    return dict(rules), lost_act
+    return dict(rules), lost_act, findings_left
