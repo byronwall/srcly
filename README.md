@@ -50,7 +50,10 @@ uvx srcly explain . --at client/src
 uvx srcly explain . --at "client/src/App.tsx::App"
 uvx srcly explain . --capability <id>   # with docs/capabilities/*.yaml
 uvx srcly changes . --window 7d
+uvx srcly commands --json   # every command and its flags
 ```
+
+`uvx srcly --help` lists every headless command: `report`, `scan`, `hotspots`, `explain`, `compare`, `changes`, `findings`, `fix`, `check`, `refs`, `path`, `state`, `trace`, `impact`, `mutate`, `capabilities check|claim|suggest`, `describe`, `eval` and `commands`. `uvx srcly commands --json` gives each command's flags, for agents. srcly installs from PyPI (`uvx srcly` or `uv tool install srcly`), not npm.
 
 `srcly changes` lists the code chunks a branch or a time window edited (`--window branch|24h|7d|custom`, `--mode touched|net`), with before → after complexity and what to review first. The app shows the same result in its **Changes** view.
 

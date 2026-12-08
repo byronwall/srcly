@@ -1,0 +1,32 @@
+{
+  "explorEDA@b7bad2a1f05833c4f097eb4aed0774f34451c8ef": {
+    "B007": 0.0,
+    "B023": 0.0,
+    "B905": 0.0,
+    "F401": 0.0,
+    "TS2307": 0.0,
+    "TS5023": 0.0,
+    "TS7026": 0.0,
+    "await-in-loop": 0.1,
+    "comment-restates-code": 1.0,
+    "dead-nullish-fallback": 0.9,
+    "duplicate-type": 1.0,
+    "explicit-any": 0.1,
+    "export-used-in-file-only": 0.6666666666666666,
+    "non-null-chain": 0.1,
+    "silent-catch-effect": 0.0,
+    "test-only-export": 0.047619047619047616,
+    "unreachable-file": 0.16393442622950818,
+    "untested-property-target": 0.2777777777777778,
+    "unused-export": 0.045454545454545456
+  },
+  "plan-viewer@9d35dec877cb6ecb86381eb5462a19b84677a568": {
+    "untested-property-target": 0.75
+  },
+  "srcly@d73ae9a5f927073dd1944273decc179cc53169a3": {
+    "untested-property-target": 0.1
+  },
+  "visual-notes@d6657caf08097f848a8fa146cdb4ccf36b02cb89": {
+    "untested-property-target": 0.25
+  }
+}
