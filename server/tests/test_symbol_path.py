@@ -93,18 +93,49 @@ def test_a_tool_with_an_inline_handler_maps_and_ranks_what_it_calls(tmp_path: Pa
     assert "Found by name" not in path.build(idx, "notes_nothing")
 
 
-def test_a_name_no_call_registers_is_listed_by_name(tmp_path: Path):
+def test_a_tool_table_with_a_switch_registers_its_tools(tmp_path: Path):
     write(
         tmp_path,
         "src/server.ts",
-        "export function handle(m: { method: string }) {\n"
-        "  switch (m.method) {\n"
-        '    case "tools/list":\n'
-        "      return list();\n"
+        'const TOOLS = [{ name: "write_eda", description: "Save", inputSchema: { type: "object" } }];\n'
+        'const VIEWS = [{ name: "render", title: "Render" }];\n'
+        "export async function callTool(name: string, args: any) {\n"
+        "  switch (name) {\n"
+        '    case "write_eda": {\n'
+        "      const saved = save(args.text);\n"
+        "      return saved;\n"
+        "    }\n"
+        '    case "render":\n'
+        "      return draw();\n"
         "  }\n"
         "}\n"
-        "function list() { return []; }\n",
+        "export function handle(m: { method: string; params: any }) {\n"
+        "  switch (m.method) {\n"
+        '    case "tools/list":\n'
+        "      return { tools: TOOLS, views: VIEWS };\n"
+        '    case "tools/call":\n'
+        "      return callTool(m.params.name, m.params.arguments);\n"
+        "  }\n"
+        "}\n"
+        "function save(t: string) { return check(t); }\n"
+        "function check(t: string) { return t.length > 0; }\n"
+        'function draw() { return span("render", { at: 1 }, () => 1); }\n'
+        "function span(label: string, attrs: object, run: () => number) { return run(); }\n",
     )
-    out = path.build(build_symbol_index(tmp_path, use_cache=False), "tools/list")
+    idx = build_symbol_index(tmp_path, use_cache=False)
+
+    # A tool object (name + inputSchema, what tools/list returns) and the case that runs it.
+    out = path.build(idx, "write_eda", "where is the length tested")
+    assert "Entry: the `write_eda` registration (src/server.ts:5-8, a switch case; declared at src/server.ts:1)" in out
+    assert "\nsave  src/server.ts:21" in out and "\n  check  src/server.ts:22" in out
+    assert "best match the question: check\n" in out
+
+    # A `{ name }` with no inputSchema does not make its case a tool's; the span stays a plain labelling call.
+    out = path.build(idx, "render")
+    assert out.splitlines()[1].startswith("Entry: the `render` registration (src/server.ts:23-23). ")
+    assert not path.registrations(idx, path.CallGraph(idx), path.Source(tmp_path), "render")[0]["tool"]
+
+    # A protocol method is not a tool either: its case is listed by name.
+    out = path.build(idx, "tools/list")
     assert "## Found by name, not by call (1 place in 1 file: 1 switch case)" in out
-    assert 'src/server.ts:3  switch case  case "tools/list":' in out
+    assert 'src/server.ts:15  switch case  case "tools/list":' in out
