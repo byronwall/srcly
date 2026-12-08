@@ -45,6 +45,7 @@ _OUTPUT_EXTS = (
     (".cjs", (".cts", ".cjs", ".ts", ".tsx")),
     (".js", (".ts", ".tsx", ".js", ".jsx")),
 )
+_OUTPUT_DIRS = frozenset({"dist", "build", "out"})
 _WALK_SKIP = frozenset({"node_modules", "dist", "build", "out", "coverage", "vendor", "site-packages", "__pycache__"})
 _TSUP_CONFIGS = ("tsup.config.ts", "tsup.config.mts", "tsup.config.cts", "tsup.config.js", "tsup.config.mjs", "tsup.config.cjs")
 
@@ -87,13 +88,15 @@ class Package:
     type_checker: Optional[str] = None
     """What its scripts type-check with: ``tsgo``, ``tsc`` or ``vue-tsc``; None when no script does."""
     installed: str = "yes"
-    """``yes``, ``partly``, ``no``, or ``no dependencies``."""
+    """``yes``, ``partly``, ``no``, ``no dependencies``, or ``unknown`` (see ``problem``)."""
     missing: tuple[str, ...] = ()
-    """Declared dependencies its install does not have."""
+    """Declared dependencies that resolve nowhere (not from its folder up to the repository root)."""
+    problem: str = ""
+    """Why the model could not read this package (a malformed manifest); its other fields are then empty."""
 
     @property
     def is_installed(self) -> bool:
-        """Whether its dependencies are there to check it with: not ``no``."""
+        """Whether its dependencies are there to check it with: not ``no`` (``unknown`` counts as installed)."""
         return self.installed != "no"
 
     @property
@@ -120,6 +123,11 @@ class Package:
         out["entries"] = [asdict(e) for e in self.entries]
         out["missing"] = list(self.missing)
         return out
+
+
+def _dict(value: Any) -> dict:
+    """``value`` when it is a JSON object, else empty: a manifest field of another type reads as absent."""
+    return value if isinstance(value, dict) else {}
 
 
 def _version(text: str) -> tuple[int, ...]:
@@ -432,8 +440,8 @@ def _tsup_builds(folder: Path, manifest: dict) -> list[_Build]:
     """The build blocks of the package's tsup config (``tsup.config.*`` or ``package.json`` ``tsup``)."""
     config = next((folder / n for n in _TSUP_CONFIGS if (folder / n).is_file()), None)
     if config is None:
-        block = manifest.get("tsup")
-        if isinstance(block, dict) and block.get("entry"):
+        block = _dict(manifest.get("tsup"))
+        if block.get("entry"):
             text = json.dumps(block["entry"])
             names, _, unknown = _entry_value(text, {})
             out_dir = block.get("outDir") if isinstance(block.get("outDir"), str) else "dist"
@@ -473,6 +481,11 @@ def _tsup_builds(folder: Path, manifest: dict) -> list[_Build]:
         dts = re.search(r"(?<![\w$])dts\s*:\s*(true|false|\{)", block)
         via = " + ".join([config.name, *dict.fromkeys(used)])
         builds.append(_Build((out.group(2) if out else "dist").removeprefix("./").rstrip("/"), names, bool(dts and dts.group(1) != "false"), via, unknown))
+    # `tsup --dts` in a script turns declarations on for every block of the config.
+    scripts = _dict(manifest.get("scripts"))
+    if any(isinstance(v, str) and re.search(r"\btsup\b[^&|;]*\s--(?:experimental-)?dts(?:-resolve)?\b", v) for v in scripts.values()):
+        for b in builds:
+            b.dts = True
     return builds
 
 
@@ -492,7 +505,7 @@ def _tsconfig_dirs(folder: Path) -> list[tuple[str, str, str]]:
                 data = read_jsonc(current)
             except (OSError, ValueError):
                 break
-            for key, value in (data.get("compilerOptions") or {}).items():
+            for key, value in _dict(data.get("compilerOptions")).items():
                 if key in ("outDir", "rootDir") and key not in options and isinstance(value, str):
                     options[key] = (current.parent / value).resolve()
             if not include and isinstance(data.get("include"), list):
@@ -550,6 +563,21 @@ class _Mapper:
     def rel(self, file: str) -> str:
         return ((self.folder / file).resolve().relative_to(self.repo.resolve())).as_posix() if (self.folder / file).exists() else (Path(os.path.relpath(self.folder, self.repo)) / file).as_posix()
 
+    def is_source(self, rel: str) -> bool:
+        """
+        A target that names itself as source: a script or declaration file
+        that is not build output (under ``dist``/``build``/``out``, or git-ignored).
+        """
+        if not rel.endswith(SOURCE_EXTS + (".d.ts",)) or set(Path(rel).parts[:-1]) & _OUTPUT_DIRS:
+            return False
+        try:
+            ignored = subprocess.run(
+                ["git", "check-ignore", "-q", "--", str(self.folder / rel)], cwd=self.folder, capture_output=True, timeout=10
+            ).returncode == 0
+        except (OSError, subprocess.SubprocessError):
+            ignored = False
+        return not ignored
+
     def _tsc_dirs(self, rel: str) -> list[tuple[str, str, str]]:
         """
         The tsconfig outDirs that may build ``rel``: none inside a tsup
@@ -585,7 +613,7 @@ class _Mapper:
             return None, "", f"{target} is outside the package"
         in_out = [d for d in self.out_dirs if _under(rel, d) is not None]
         stem, sources = _strip_output_ext(rel)
-        if not in_out and (self.folder / rel).is_file():
+        if not in_out and (self.folder / rel).is_file() and self.is_source(rel):
             return self.rel(rel), "source file", ""
         for b in self.builds:
             name = _under(stem, b.out_dir)
@@ -686,7 +714,7 @@ def _test_runner(folder: Path, manifest: dict) -> tuple[Optional[str], Optional[
         config = _config_file(folder, _CONFIGS[runner][:2] if runner == "vitest" else _CONFIGS[runner])
         if config:
             return runner, config
-    deps = {**(manifest.get("devDependencies") or {}), **(manifest.get("dependencies") or {})}
+    deps = {**_dict(manifest.get("devDependencies")), **_dict(manifest.get("dependencies"))}
     for runner in ("vitest", "jest"):
         if runner in deps:
             return runner, _config_file(folder, _CONFIGS[runner])
@@ -721,21 +749,24 @@ def _type_checker(scripts: dict) -> Optional[str]:
 def _node_package(repo: Path, rel: str, manifest: dict, workspace: Optional[str], roots_manifest: dict) -> Package:
     folder = repo / rel if rel != "." else repo
     top = repo / workspace if workspace not in (None, ".") else (repo if workspace == "." else folder)
-    chain = _chain(folder, top)
-    deps = {**(manifest.get("dependencies") or {}), **(manifest.get("devDependencies") or {})}
-    deps = {k: v for k, v in deps.items() if isinstance(k, str)}
-    missing = tuple(sorted(d for d in deps if _resolve(chain, d) is None))
+    # Its own install: the folders from it up to its workspace root (itself when it stands alone).
+    own = _chain(folder, top)
+    # Where Node and tsc look: up to the repository root.
+    node = _chain(folder, repo)
+    deps = {**_dict(manifest.get("dependencies")), **_dict(manifest.get("devDependencies"))}
+    missing = tuple(sorted(d for d in deps if _resolve(node, d) is None))
     if not deps:
         installed = "no dependencies"
     elif not missing:
         installed = "yes"
     else:
-        installed = "no" if len(missing) == len(deps) else "partly"
-    ts_pkg = _resolve(chain, "typescript")
+        # Not installed: its own install has none of them, and some resolve nowhere.
+        installed = "no" if all(_resolve(own, d) is None for d in deps) else "partly"
+    ts_pkg = _resolve(node, "typescript")
     ts_version = _read_json(ts_pkg / "package.json").get("version") if ts_pkg else None
     ws_manifest = roots_manifest if workspace not in (None, rel) else {}
-    ts_range = deps.get("typescript") or {**(ws_manifest.get("dependencies") or {}), **(ws_manifest.get("devDependencies") or {})}.get("typescript")
-    scripts = manifest.get("scripts") if isinstance(manifest.get("scripts"), dict) else {}
+    ts_range = deps.get("typescript") or {**_dict(ws_manifest.get("dependencies")), **_dict(ws_manifest.get("devDependencies"))}.get("typescript")
+    scripts = _dict(manifest.get("scripts"))
     runner, config = _test_runner(folder, manifest)
     return Package(
         path=rel,
@@ -770,19 +801,19 @@ def _python_package(repo: Path, rel: str) -> Optional[Package]:
         data = tomllib.loads((folder / "pyproject.toml").read_text(encoding="utf-8"))
     except (OSError, tomllib.TOMLDecodeError):
         return None
-    project = data.get("project") or {}
-    tool = data.get("tool") or {}
+    project = _dict(data.get("project"))
+    tool = _dict(data.get("tool"))
     entries = []
-    for name, spec in (project.get("scripts") or {}).items():
+    for name, spec in _dict(project.get("scripts")).items():
         module = str(spec).split(":")[0].strip()
         found = _module_file(folder, module)
         entries.append(
             Entry(f"bin:{name}", str(spec), found.relative_to(repo).as_posix() if found else None,
                   "pyproject.toml scripts" if found else "", "" if found else f"{spec}: module {module} not found in the package")
         )
-    deps = [d for d in project.get("dependencies") or [] if isinstance(d, str)]
-    groups = [d for g in (data.get("dependency-groups") or {}).values() if isinstance(g, list) for d in g if isinstance(d, str)]
-    extras = [d for g in (project.get("optional-dependencies") or {}).values() for d in g if isinstance(d, str)]
+    deps = [d for d in (project.get("dependencies") if isinstance(project.get("dependencies"), list) else []) if isinstance(d, str)]
+    groups = [d for g in _dict(data.get("dependency-groups")).values() if isinstance(g, list) for d in g if isinstance(d, str)]
+    extras = [d for g in _dict(project.get("optional-dependencies")).values() if isinstance(g, list) for d in g if isinstance(d, str)]
     every = " ".join(deps + groups + extras)
     runner, config = None, None
     if "pytest" in tool or re.search(r"(?<![\w-])pytest(?![\w-])", every) or (folder / "pytest.ini").is_file() or (folder / "conftest.py").is_file():
@@ -844,10 +875,17 @@ def find_packages(path: Path, repo: Optional[Path] = None) -> list[Package]:
     out: list[Package] = []
     for rel in node_dirs:
         workspace = _member_of(rel, roots)
-        out.append(_node_package(repo, rel, data[rel], workspace, data.get(workspace or "", {})))
+        try:
+            out.append(_node_package(repo, rel, data[rel], workspace, data.get(workspace or "", {})))
+        except Exception as exc:  # noqa: BLE001 - one unreadable manifest must not stop the model
+            out.append(Package(rel, "node", None, False, workspace, installed="unknown", problem=f"{type(exc).__name__}: {exc}"))
     for m in manifests:
         if Path(m).name == "pyproject.toml":
-            pkg = _python_package(repo, Path(m).parent.as_posix())
+            rel = Path(m).parent.as_posix()
+            try:
+                pkg = _python_package(repo, rel)
+            except Exception as exc:  # noqa: BLE001
+                pkg = Package(rel, "python", None, False, None, installed="unknown", problem=f"{type(exc).__name__}: {exc}")
             if pkg:
                 out.append(pkg)
     out.sort(key=lambda p: (p.path != ".", p.path, p.kind))
@@ -896,6 +934,10 @@ def render(packages: list[Package]) -> str:
     widths = [max(len(r[i]) for r in rows) for i in range(len(rows[0]))]
     lines = ["| " + " | ".join(c.ljust(widths[i]) for i, c in enumerate(r)) + " |" for r in rows]
     lines.insert(1, "| " + " | ".join("-" * w for w in widths) + " |")
+    problems = [p for p in packages if p.problem]
+    if problems:
+        lines += ["", "Packages the model could not read:"]
+        lines += [f"- {p.path}: {p.problem}" for p in problems]
     unmapped = [(p, e) for p in packages for e in p.unmapped]
     if unmapped:
         lines += ["", "Entries with no source file:"]

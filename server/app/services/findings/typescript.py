@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import Any, Optional
 
 from app.services.findings.model import Finding, rel_label
-from app.services.findings.tools import Tool, ToolFailed, find_up, find_within, first_line, run_process, timeout_for
+from app.services.findings.tools import SkippedTool, Tool, ToolFailed, find_up, find_within, first_line, run_process, timeout_for
 
 TS_EXTENSIONS = (".ts", ".tsx", ".mts", ".cts")
 ESLINT_EXTENSIONS = TS_EXTENSIONS + (".js", ".jsx", ".mjs", ".cjs")
@@ -149,7 +149,8 @@ def package_gate(config: Path, stop: Optional[Path]) -> tuple[str, bool]:
         return "", False
     if not pkg.is_installed:
         where = "the root package" if pkg.path == "." else pkg.path
-        return f"skipped: not installed ({where} has none of its {len(pkg.missing)} dependencies)", False
+        shown = ", ".join(pkg.missing[:3]) + (", ..." if len(pkg.missing) > 3 else "")
+        return f"skipped: not installed ({where} has no node_modules; {len(pkg.missing)} dependencies missing: {shown})", False
     return "", pkg.knows_newer_options()
 
 
@@ -282,14 +283,15 @@ class EslintTool(Tool):
 # -- planning ----------------------------------------------------------------
 
 
-def _configured(root: Path, stop: Optional[Path]) -> list[tuple[str, Path, Optional[Path], str, bool]]:
+def _configured(root: Path, stop: Optional[Path]) -> list[tuple[str, Path, Optional[Path], str, str, bool]]:
     """
     Every tsc and eslint config: (tool, config, binary, why it is not run,
-    empty when it is; whether tsc may meet options it does not know). A tsc
-    config in a package whose dependencies are not installed is skipped, and
-    does not take one of the limited places.
+    empty when it is; why its package skips it, empty when it does not;
+    whether tsc may meet options it does not know). A tsc config in a package
+    whose dependencies are not installed is skipped, and does not take one of
+    the limited places.
     """
-    out: list[tuple[str, Path, Optional[Path], str, bool]] = []
+    out: list[tuple[str, Path, Optional[Path], str, str, bool]] = []
     for tool, configs, limit in (
         ("tsc", tsconfigs(root, stop), MAX_TSC_PROJECTS),
         ("eslint", eslint_configs(root, stop), MAX_ESLINT_PROJECTS),
@@ -304,7 +306,7 @@ def _configured(root: Path, stop: Optional[Path]) -> list[tuple[str, Path, Optio
                 else ""
             )
             scheduled += not skip
-            out.append((tool, config, binary, why, newer))
+            out.append((tool, config, binary, why, skip, newer))
     return out
 
 
@@ -312,10 +314,13 @@ def plan(root: Path, stop: Optional[Path] = None) -> list[Tool]:
     """Project tsc/eslint runs for ``root`` (none when the project has neither)."""
     label_base = stop or root
     out: list[Tool] = []
-    for tool, config, binary, why, newer in _configured(root, stop):
-        if why:
-            continue
-        out.append(TscTool(root, config, binary, label_base, newer) if tool == "tsc" else EslintTool(root, config, binary, label_base))
+    for tool, config, binary, why, skip, newer in _configured(root, stop):
+        if skip:
+            # Planned, so the skip is named wherever the results go (report, overlay, findings).
+            name = rel_label(config, label_base)
+            out.append(SkippedTool(f"tsc:{name}", "tsc", f"tsc ({name})", config.parent, TS_EXTENSIONS, skip))
+        elif not why:
+            out.append(TscTool(root, config, binary, label_base, newer) if tool == "tsc" else EslintTool(root, config, binary, label_base))
     return out
 
 
@@ -324,6 +329,6 @@ def unscheduled(root: Path, stop: Optional[Path] = None) -> list[tuple[str, str,
     label_base = stop or root
     return [
         (tool, f"{tool} ({rel_label(config, label_base)})", why)
-        for tool, config, _, why, _ in _configured(root, stop)
-        if why
+        for tool, config, _, why, skip, _ in _configured(root, stop)
+        if why and not skip
     ]

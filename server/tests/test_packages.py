@@ -4,6 +4,7 @@ from pathlib import Path
 from app.run import main
 from app.services import packages
 from app.services.findings import typescript
+from app.services.findings.tools import run
 
 
 def write(root: Path, rel: str, text: str) -> None:
@@ -43,7 +44,9 @@ def monorepo(root: Path) -> Path:
     write(root, "packages/lib/vitest.config.ts", "export default {};\n")
     for name in ("index", "extra", "parts/a", "worker", "cli"):
         write(root, f"packages/lib/src/{name}.ts", "export const x = 1;\n")
-    write(root, "examples/app/package.json", json.dumps({"name": "app", "private": True, "dependencies": {"react": "^19.0.0"}, "scripts": {"build": "tsc --noEmit"}}))
+    app = {"name": "app", "private": True, "main": "./dist/main.js", "dependencies": {"react": "^19.0.0"}, "scripts": {"build": "vite build"}}
+    write(root, "examples/app/package.json", json.dumps(app))
+    write(root, "examples/app/dist/main.js", "export {};\n")
     write(root, "examples/app/tsconfig.json", '{ "include": ["src"] }\n')
     write(root, "examples/app/src/main.ts", 'import React from "react";\n')
     return root
@@ -72,11 +75,16 @@ def test_the_package_model_maps_entries_to_source_and_names_what_is_not_installe
     assert (lib.typescript, lib.type_checker, lib.knows_newer_options()) == ("5.4.5", "tsgo", True)
 
     app = found["examples/app"]
-    assert (app.workspace, app.installed, app.missing, app.typescript) == (None, "no", ("react",), None)
+    assert (app.workspace, app.installed, app.missing, app.typescript) == (None, "no", ("react",), "5.4.5")
     assert packages.owner(list(found.values()), root / "examples/app/src/main.ts", root) is app
 
-    # tsc and the type-checked rules skip the app by name; the skip is not a clean 0.
-    assert ("tsc", "tsc (examples/app/tsconfig.json)", "skipped: not installed (examples/app has none of its 1 dependencies)") in typescript.unscheduled(root, root)
+    # A built file that no build config maps is not taken as source.
+    assert app.entries[0].source is None and "no tsup config or tsconfig outDir" in app.entries[0].reason
+
+    # tsc plans the app as a check that does not run, so every output names it; it is not a clean 0.
+    skipped = next(t for t in typescript.plan(root, root) if t.label == "tsc (examples/app/tsconfig.json)")
+    tool_run, _ = run(skipped)
+    assert (tool_run.status, tool_run.reason) == ("na", "tsc (examples/app/tsconfig.json) not run: skipped: not installed (examples/app has no node_modules; 1 dependencies missing: react)")
 
     main(["explain", str(root), "--packages"])
     table = capsys.readouterr().out

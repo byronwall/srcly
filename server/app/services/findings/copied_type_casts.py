@@ -51,7 +51,7 @@ from app.services.deps.common import is_test_path
 from app.services.file_classes import classify
 from app.services.findings import typescript
 from app.services.findings.model import Finding, rel_label
-from app.services.findings.tools import _PRUNED_DIRS, Tool, ToolFailed, find_up, first_line, run_process, timeout_for
+from app.services.findings.tools import _PRUNED_DIRS, SkippedTool, Tool, ToolFailed, find_up, first_line, run_process, timeout_for
 
 SCRIPT = Path(__file__).with_name("copied_type_casts.mjs")
 RULE = "copied-type-cast"
@@ -209,11 +209,12 @@ class CopiedTypeCastTool(Tool):
         return found
 
 
-def _configs(root: Path, stop: Optional[Path]) -> list[tuple[Path, str, bool]]:
+def _configs(root: Path, stop: Optional[Path]) -> list[tuple[Path, str, str, bool]]:
     """
     Every tsconfig for ``root``: (config, why the rule cannot check it, empty
-    when it can; whether its config may name options this TypeScript does not
-    know). The package model skips a package that is not installed, as tsc does.
+    when it can; why its package skips it; whether its config may name options
+    this TypeScript does not know). The package model skips a package that is
+    not installed, as tsc does.
     """
     from app.services.dataflow.availability import locate_node
 
@@ -229,7 +230,7 @@ def _configs(root: Path, stop: Optional[Path]) -> list[tuple[Path, str, bool]]:
             else ""
         )
         scheduled += not skip
-        out.append((config, why, newer))
+        out.append((config, why, skip, newer))
     return out
 
 
@@ -238,9 +239,16 @@ def plan(root: Path, stop: Optional[Path] = None) -> list[Tool]:
     from app.services.dataflow.availability import locate_node
 
     label_base = stop or root
-    configs = [(config, newer) for config, why, newer in _configs(root, stop) if not why]
+    found = _configs(root, stop)
+    configs = [(config, newer) for config, why, _, newer in found if not why]
     node = locate_node() if configs else None
-    return [CopiedTypeCastTool(root, config, node, label_base, newer) for config, newer in configs] if node else []
+    skipped: list[Tool] = [
+        SkippedTool(f"srcly-casts:{rel_label(config, label_base)}", "srcly-casts", f"srcly type-checked rules ({rel_label(config, label_base)})",
+                    config.parent, typescript.TS_EXTENSIONS, skip, RULES)
+        for config, _, skip, _ in found
+        if skip
+    ]
+    return skipped + ([CopiedTypeCastTool(root, config, node, label_base, newer) for config, newer in configs] if node else [])
 
 
 def unscheduled(root: Path, stop: Optional[Path] = None) -> list[tuple[str, str, str]]:
@@ -248,6 +256,6 @@ def unscheduled(root: Path, stop: Optional[Path] = None) -> list[tuple[str, str,
     label_base = stop or root
     return [
         ("srcly-casts", f"srcly type-checked rules ({rel_label(config, label_base)})", why)
-        for config, why, _ in _configs(root, stop)
-        if why
+        for config, why, skip, _ in _configs(root, stop)
+        if why and not skip
     ]
