@@ -301,3 +301,51 @@ def test_type_and_value_of_one_name_are_two_symbols(tmp_path: Path):
     assert not any(t == "src/collector.ts#Collector" and k == "type" for _s, k, t, _r in r)
     # `<Collector>` declares a generic parameter: neither it nor its uses name the module's type.
     assert not any(s == "src/collector.ts#adapt" and t.startswith("src/collector.ts#Collector") for s, _k, t, _r in r)
+
+
+def test_saved_index_answers_a_new_process_until_an_input_changes(tmp_path: Path, monkeypatch):
+    """The index saved with the scan equals a fresh build, and an edited import or a config outside the root drops it."""
+    from app.services.symbols import index as index_mod
+    from app.services.symbols import typescript
+
+    root = tmp_path / "app"
+    write(tmp_path, "base.json", '{"compilerOptions": {"paths": {"@/*": ["./app/src/*"]}}}')
+    write(root, "tsconfig.json", '{"extends": "../base.json"}')
+    write(root, "src/b.ts", "export function b() { return 1; }\nexport function c() { return 2; }\n")
+    write(root, "src/a.ts", 'import { b } from "@/b";\nexport function a() { return b(); }\n')
+    write(root, "lib/b.ts", "export function b() { return 3; }\n")
+    real = typescript.extract_ts
+    parsed = []
+    monkeypatch.setattr(typescript, "extract_ts", lambda *a: parsed.append(1) or real(*a))
+
+    def build():
+        index_mod._cache.clear()  # a new process
+        before = len(parsed)
+        idx = build_symbol_index(root)
+        return idx, len(parsed) > before
+
+    first, rebuilt = build()
+    assert rebuilt and ("src/a.ts#a", "call", "src/b.ts#b", "exact") in refs(first)
+    stored, rebuilt = build()
+    fresh = build_symbol_index(root, use_cache=False)
+    assert not rebuilt and stored.symbols == fresh.symbols and refs(stored) == refs(fresh)
+
+    write(root, "src/a.ts", 'import { c } from "@/b";\nexport function a() { return c(); }\n')
+    idx, rebuilt = build()
+    assert rebuilt and ("src/a.ts#a", "call", "src/b.ts#c", "exact") in refs(idx)
+
+    # The alias lives in a config outside the root, which the scan fingerprint never reads.
+    write(tmp_path, "base.json", '{"compilerOptions": {"paths": {"@/*": ["./app/lib/*"]}}}')
+    write(root, "src/a.ts", 'import { b } from "@/b";\nexport function a() { return b(); }\n')
+    build()
+    write(tmp_path, "base.json", '{"compilerOptions": {"paths": {"@/*": ["./app/src/*"]}}}')
+    idx, rebuilt = build()
+    assert rebuilt and ("src/a.ts#a", "call", "src/b.ts#b", "exact") in refs(idx)
+
+    # A config named by package (`"extends": "@cfg/base"`), which the checker reads from node_modules.
+    write(root, "node_modules/@cfg/base.json", '{"compilerOptions": {"strict": true}}')
+    write(root, "tsconfig.json", '{"extends": "@cfg/base.json"}')
+    build()
+    assert not build()[1]
+    write(root, "node_modules/@cfg/base.json", '{"compilerOptions": {"strict": false}}')
+    assert build()[1]

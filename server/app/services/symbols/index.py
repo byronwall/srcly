@@ -14,7 +14,9 @@ from pathlib import Path
 from typing import Dict, Iterable, List, Optional, Set, Tuple
 
 from app.models import SymbolGraph, SymbolGraphEdge, SymbolGraphNode, SymbolIndexInfo, SymbolPath, SymbolSearchHit, SymbolStats
+from app.services.cache import fingerprint, load_derived, save_derived
 from app.services.deps.common import SourceSignature, is_test_path, source_signature, walk_source_files
+from app.services.deps.tsconfig import note, recording
 from app.services.deps.typescript_deps import TS_EXTENSIONS
 from app.services.dataflow.models import SymbolRefsResult as CheckerResult
 from app.services.symbols.checker import LASTING as LASTING_REASONS
@@ -663,6 +665,8 @@ _cache: Dict[Tuple[Path, str], Tuple[Tuple[SourceSignature, Optional[SourceSigna
 _lock = threading.Lock()
 
 SOURCE_EXTENSIONS = TS_EXTENSIONS | {".py"}
+# Files a package manager rewrites on each install: the checker reads the types under node_modules.
+_INSTALL_MARKERS = (".modules.yaml", ".package-lock.json", ".yarn-integrity", ".yarn-state.yml")
 
 
 def _config_files(root: Path) -> List[Path]:
@@ -699,22 +703,40 @@ def build_symbol_index(root: Path, use_cache: bool = True, binder: str = "tree-s
         # Its own hash covers only the files it holds, so a new file that changes where an
         # import resolves, or an extended config, would not mark it stale.
         refresh = hit is not None and hit[0] != sig
+        # A new process (a CLI command) gets the index saved by an earlier one, with no engine.
+        root_fingerprint = fingerprint(root)
+        stored = load_derived("symbols", root, (binder, sig), root_fingerprint)
+        if stored is not None:
+            with _lock:
+                _cache[(root, binder)] = (sig, stored)
+            return stored
     parts: List[FileSymbols] = []
     ts_files = [f for f in files if f.suffix in TS_EXTENSIONS]
-    if ts_files:
-        from app.services.symbols.typescript import extract_ts
+    with recording() as reads:
+        if ts_files:
+            from app.services.symbols.typescript import extract_ts
 
-        ts_parts, _program = extract_ts(root, ts_files)
-        parts.extend(ts_parts)
-    py_files = [f for f in files if f.suffix == ".py"]
-    if py_files:
-        from app.services.symbols.python import extract_py
+            ts_parts, program = extract_ts(root, ts_files)
+            parts.extend(ts_parts)
+            if binder == "checker":
+                for d in {root, *root.parents, *program.resolver.packages}:
+                    for marker in _INSTALL_MARKERS:
+                        note(d / "node_modules" / marker)
+        py_files = [f for f in files if f.suffix == ".py"]
+        if py_files:
+            from app.services.symbols.python import extract_py
 
-        py_parts, _py_program = extract_py(root, py_files)
-        parts.extend(py_parts)
+            py_parts, _py_program = extract_py(root, py_files)
+            parts.extend(py_parts)
     checked: Optional[CheckerResult] = None
     reason: Optional[str] = None
+    # An engine already running (the server's, after Data Flow) answers from the Program it built then,
+    # which misses a file added since: that answer is fine for this request but is not saved for later ones.
+    current_program = True
     if ts_files and binder == "checker":
+        from app.services.dataflow.engine import registry as shared
+
+        current_program = refresh or (registry if registry is not None else shared).get(root) is None
         checked, reason = query_checker(root, registry, refresh=refresh)
     index = assemble(root, parts, checked)
     if index.binder != "checker":
@@ -723,4 +745,7 @@ def build_symbol_index(root: Path, use_cache: bool = True, binder: str = "tree-s
     if use_cache and (index.binder == binder or reason in LASTING_REASONS):
         with _lock:
             _cache[(root, binder)] = (sig, index)
+    # A fallback is never saved, nor an index that reaches outside the root, where the fingerprint does not look.
+    if use_cache and current_program and index.binder == binder and not any(f.startswith(("../", "/")) for f in index.checked_files):
+        save_derived("symbols", root, (binder, sig), reads, index, root_fingerprint)
     return index
