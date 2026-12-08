@@ -573,7 +573,7 @@ def _run_headless(argv: list[str]) -> None:
         ),
     )
     mutate_parser.add_argument("--at", required=True, help="<file>:<symbol> (or file::symbol); Outer.name or name@line for one of several.")
-    mutate_parser.add_argument("--tests", nargs="+", help="Test files to run. Default: the test files that import the file (srcly refs). srcly picks the tests: the command must not.")
+    mutate_parser.add_argument("--tests", nargs="+", help="Test files to run. Default: the test files that import the file (srcly refs), else those of its callers one and then two hops up, until the control mutant dies. srcly picks the tests: the command must not.")
     mutate_parser.add_argument("--cold", action="store_true", help="Run the command once per mutant; no warm Vitest or pytest worker.")
     mutate_parser.add_argument("--timeout", type=float, help="Seconds per mutant. Default: max(5, 10 x the unmutated run).")
     mutate_parser.add_argument("--limit", type=_positive_int, help="Run the control and the first N mutants only.")

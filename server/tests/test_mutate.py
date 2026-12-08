@@ -185,6 +185,27 @@ def test_na_when_no_test_is_listed_or_the_baseline_fails(repo, capsys):
     assert "rows" not in res
 
 
+def test_tests_through_callers_two_hops_up(repo, capsys):
+    # No test imports inner.py; test_outer.py imports the caller's file but never calls describe, so its
+    # control survives; test_top.py calls report → describe → sign two hops up, and kills it.
+    for name, text in {
+        "inner.py": "def sign(x):\n    if x < 0:\n        return -1\n    return 1\n",
+        "outer.py": "from inner import sign\n\n\ndef describe(x):\n    return 'neg' if sign(x) < 0 else 'pos'\n\n\n"
+                    "def other():\n    return 1\n",
+        "top.py": "from outer import describe\n\n\ndef report(x):\n    return describe(x).upper()\n",
+        "test_outer.py": "from outer import other\n\n\ndef test_other():\n    assert other() == 1\n",
+        "test_top.py": "from top import report\n\n\ndef test_report():\n    assert report(-2) == 'NEG'\n    assert report(3) == 'POS'\n",
+    }.items():
+        (repo / name).write_text(text)
+    subprocess.run(["git", "add", "-A"], cwd=repo, check=True)
+    code, res = _run(capsys, "inner.py:sign", cold=True)
+    assert code == 0, res
+    assert [(t["tests_from"], t["tests"], t["control"]) for t in res["tried"]] == [("callers (1 hop)", ["test_outer.py"], "survived")]
+    assert (res["tests_from"], res["tests"]) == ("callers (2 hops)", ["test_top.py"])
+    assert [c.split(" ")[1] for c in res["callers"]] == ["report"]
+    assert res["rows"][0]["kind"] == "control" and res["rows"][0]["outcome"] == "killed"
+
+
 def test_vitest_rules_unhandled_errors_kill_and_flags_need_cold():
     from app.services.mutate.runners import vitest_flags, vitest_outcome
 
