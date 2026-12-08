@@ -149,12 +149,12 @@ def test_verify_deletions_need_the_build_and_unchanged_files(tmp_path: Path, mon
     """A deletion only the build rejects is dropped; a build that cannot run verifies none; a save during verify stops the write."""
     root = tmp_path.resolve()
 
-    def write(build: str, check: str = f"{TSC} -p . --noEmit") -> None:
+    def write(build: str, check: str = f"{TSC} -p . --noEmit", main: str = "console.log(1);\n") -> None:
         files = {
             "package.json": json.dumps({"name": "app", "scripts": {"check-types": check, "build": build}}),
             "tsconfig.json": '{"compilerOptions": {"strict": true}, "include": ["src"]}',
             "index.html": '<script type="module" src="/src/main.ts"></script>\n',
-            "src/main.ts": "console.log(1);\n",
+            "src/main.ts": main,
             "src/extra.ts": "export const extra = 1;\n",
             "src/dead.ts": "export const dead = 1;\n",
         }
@@ -171,16 +171,17 @@ def test_verify_deletions_need_the_build_and_unchanged_files(tmp_path: Path, mon
     assert "src/extra.ts:1 unreachable-file: . build: exit 1" in out
     assert "a/src/dead.ts" in out and "a/src/extra.ts" not in out
 
-    # A build that fails before any fix never reaches the read: the deletions are unverified and left out.
-    write("node no-such-step.js && test -f src/ex*a.ts")
+    # A type error the repo already has stops the build before the read: the deletions are unverified and left out.
+    write(f"{TSC} -p . --noEmit && test -f src/ex*a.ts", main="export const n: number = 'x';\n")
     out = fixes.run(root, rule, verify=True)
     assert "Unverified 2 fixes, not applied: . build fails on the unchanged copy, so it checks nothing" in out
     assert "Would apply 0 fixes in 0 files." in out
 
-    # A save to a deletion target while the checks run: nothing is written and the new bytes stay.
+    # A save to a deletion target during a round (after the baseline): nothing is written and the new bytes stay.
     dead = root / "src/dead.ts"
     monkeypatch.setenv("SAVE_TO", str(dead))
-    write("true", check=f"echo saved >> \"$SAVE_TO\" && {TSC} -p . --noEmit")
+    monkeypatch.setenv("RAN", str(root / ".git" / "ran"))
+    write("true", check=f"if [ -f \"$RAN\" ]; then echo saved >> \"$SAVE_TO\"; fi; touch \"$RAN\"; {TSC} -p . --noEmit")
     with pytest.raises(SystemExit, match="changed while srcly verified the fixes; srcly wrote nothing"):
         fixes.run(root, rule, apply=True, verify=True)
     assert (root / "src/extra.ts").exists()
