@@ -129,8 +129,32 @@ def parse_tsc(stdout: str, cwd: Path, tool_id: str) -> tuple[list[Finding], list
     return findings, files, global_errors
 
 
+# The resolved TypeScript does not know an option (TS5023, TS5025) or an option's value (TS6046).
+UNKNOWN_OPTION_CODES = frozenset({"TS5023", "TS5025", "TS6046"})
+
+
+def package_gate(config: Path, stop: Optional[Path]) -> tuple[str, bool]:
+    """
+    What the package that holds ``config`` says about checking it: (why it is
+    skipped, empty when it is not; whether its config may name options the
+    resolved TypeScript does not know, because it checks with ``tsgo`` or a
+    newer TypeScript). A config in no package is checked as before.
+    """
+    from app.services import packages
+    from app.services.analysis import find_repo_root
+
+    repo = stop or find_repo_root(config.parent)
+    pkg = packages.owner(packages.find_packages(config, repo), config.parent, repo)
+    if pkg is None:
+        return "", False
+    if not pkg.is_installed:
+        where = "the root package" if pkg.path == "." else pkg.path
+        return f"skipped: not installed ({where} has none of its {len(pkg.missing)} dependencies)", False
+    return "", pkg.knows_newer_options()
+
+
 class TscTool(Tool):
-    def __init__(self, root: Path, config: Path, binary: Path, label_base: Path) -> None:
+    def __init__(self, root: Path, config: Path, binary: Path, label_base: Path, newer_options: bool = False) -> None:
         name = rel_label(config, label_base)
         super().__init__(
             id=f"tsc:{name}",
@@ -144,12 +168,20 @@ class TscTool(Tool):
         )
         self.config = config
         self.binary = binary
+        self.newer_options = newer_options
+
+    def signature(self) -> str:
+        return f"{super().signature()}|newer_options={self.newer_options}"
 
     def check(self):
         cwd = self.config.parent
         cmd = [str(self.binary), "--noEmit", "--pretty", "false", "--listFiles", "-p", str(self.config)]
         out = run_process(cmd, cwd, self.timeout)
         findings, listed, global_errors = parse_tsc(out.stdout, cwd, self.id)
+        if self.newer_options:
+            # tsc checks the files without the option; the package's own checker knows it.
+            findings = [f for f in findings if not (f.rule in UNKNOWN_OPTION_CODES and f.path.endswith(".json"))]
+            global_errors = [e for e in global_errors if e.split(":", 1)[0] not in UNKNOWN_OPTION_CODES]
         if out.returncode not in (0, 1, 2) or (not listed and (global_errors or out.returncode)):
             detail = global_errors[0] if global_errors else first_line(out.stderr or out.stdout)
             raise ToolFailed(detail or f"exit code {out.returncode}")
@@ -250,29 +282,41 @@ class EslintTool(Tool):
 # -- planning ----------------------------------------------------------------
 
 
-def _configured(root: Path, stop: Optional[Path]) -> list[tuple[str, Path, Optional[Path], str]]:
-    """Every tsc and eslint config: (tool, config, binary, why it is not run; empty when it is)."""
-    out: list[tuple[str, Path, Optional[Path], str]] = []
+def _configured(root: Path, stop: Optional[Path]) -> list[tuple[str, Path, Optional[Path], str, bool]]:
+    """
+    Every tsc and eslint config: (tool, config, binary, why it is not run,
+    empty when it is; whether tsc may meet options it does not know). A tsc
+    config in a package whose dependencies are not installed is skipped, and
+    does not take one of the limited places.
+    """
+    out: list[tuple[str, Path, Optional[Path], str, bool]] = []
     for tool, configs, limit in (
         ("tsc", tsconfigs(root, stop), MAX_TSC_PROJECTS),
         ("eslint", eslint_configs(root, stop), MAX_ESLINT_PROJECTS),
     ):
-        for index, config in enumerate(configs):
+        scheduled = 0
+        for config in configs:
+            skip, newer = package_gate(config, stop) if tool == "tsc" else ("", False)
             binary = find_up(config.parent, f"node_modules/.bin/{tool}")
-            why = ""
-            if index >= limit:
-                why = f"over the limit of {limit} {tool} projects"
-            elif binary is None:
-                why = f"no node_modules/.bin/{tool}"
-            out.append((tool, config, binary, why))
+            why = skip or (
+                f"over the limit of {limit} {tool} projects" if scheduled >= limit
+                else f"no node_modules/.bin/{tool}" if binary is None
+                else ""
+            )
+            scheduled += not skip
+            out.append((tool, config, binary, why, newer))
     return out
 
 
 def plan(root: Path, stop: Optional[Path] = None) -> list[Tool]:
     """Project tsc/eslint runs for ``root`` (none when the project has neither)."""
     label_base = stop or root
-    kinds = {"tsc": TscTool, "eslint": EslintTool}
-    return [kinds[tool](root, config, binary, label_base) for tool, config, binary, why in _configured(root, stop) if not why]
+    out: list[Tool] = []
+    for tool, config, binary, why, newer in _configured(root, stop):
+        if why:
+            continue
+        out.append(TscTool(root, config, binary, label_base, newer) if tool == "tsc" else EslintTool(root, config, binary, label_base))
+    return out
 
 
 def unscheduled(root: Path, stop: Optional[Path] = None) -> list[tuple[str, str, str]]:
@@ -280,6 +324,6 @@ def unscheduled(root: Path, stop: Optional[Path] = None) -> list[tuple[str, str,
     label_base = stop or root
     return [
         (tool, f"{tool} ({rel_label(config, label_base)})", why)
-        for tool, config, _, why in _configured(root, stop)
+        for tool, config, _, why, _ in _configured(root, stop)
         if why
     ]
