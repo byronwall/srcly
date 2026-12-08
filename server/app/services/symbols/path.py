@@ -206,16 +206,181 @@ def _spans(root, body) -> List[Tuple[int, int, Optional[str]]]:
     return spans
 
 
+# Where a string or a property name sits, most telling first: a dispatch on the name, then a key that
+# declares it, then a use.
+SITE_ORDER = ["switch case", "comparison", "key value", "key", "type member", "member", "destructure", "argument", "string"]
+PROPS = {"property_identifier", "shorthand_property_identifier", "shorthand_property_identifier_pattern", "identifier"}
+
+
+def _site_kind(n, name: str, quoted: set) -> Optional[str]:
+    """What the node is, when it spells ``name`` as a whole string literal or a property name; else None."""
+    p = n.parent
+    if p is None:
+        return None
+    if n.type in STRINGS:
+        if n.text.decode() not in quoted:
+            return None
+        if p.type in ("switch_case", "case_pattern"):
+            return "switch case"
+        if p.type in ("binary_expression", "comparison_operator"):
+            return "comparison"
+        if p.type in ("pair", "keyword_argument") and p.child_by_field_name("value") == n:
+            return "key value"
+        if p.type == "pair":
+            return "key"
+        return "argument" if p.type in ("arguments", "argument_list") else "string"
+    if n.type not in PROPS or n.text.decode() != name:
+        return None
+    if n.type == "shorthand_property_identifier_pattern" or (p.type == "pair_pattern" and p.child_by_field_name("key") == n):
+        return "destructure"
+    if n.type == "shorthand_property_identifier" or (p.type == "pair" and p.child_by_field_name("key") == n):
+        return "key"
+    if p.type in ("method_definition", "public_field_definition") and p.child_by_field_name("name") == n:
+        return "key"
+    if p.type in ("property_signature", "method_signature") and p.child_by_field_name("name") == n:
+        return "type member"
+    if p.type == "member_expression" and p.child_by_field_name("property") == n:
+        return "member"
+    if p.type == "attribute" and p.child_by_field_name("attribute") == n:
+        return "member"
+    if p.type == "keyword_argument" and p.child_by_field_name("name") == n:
+        return "key"
+    return None
+
+
+def name_sites(root: Path, files, name: str, src: Optional[Source] = None) -> List[Tuple[str, int, str, str]]:
+    """Every place in ``files`` that spells ``name`` as a whole string literal or a property name:
+    (file, line, kind, source line), dispatches and declaring keys first. Text matches by syntax, not
+    bindings: ``crossfilter.updateChart`` and a store's ``updateChart`` are both listed."""
+    src = src or Source(root)
+    quoted = {q + name + q for q in "\"'`"}
+    found = {}
+    for file in files:
+        if not file.endswith((".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".mts", ".cts", ".py")):
+            continue
+        text = "\n".join(src.lines(file))
+        if name not in text:
+            continue
+        lines = src.lines(file)
+        for n in _walk(_parse(file, text)):
+            kind = _site_kind(n, name, quoted)
+            if kind is not None:
+                line = n.start_point[0] + 1
+                found.setdefault((file, line), (file, line, kind, lines[line - 1].strip()))
+    return sorted(found.values(), key=lambda s: (SITE_ORDER.index(s[2]), s[0], s[1]))
+
+
+def _n(n: int, noun: str) -> str:
+    return f"{n} {noun}" + ("" if n == 1 else "s")
+
+
+def render_sites(sites: List[Tuple[str, int, str, str]], name: str, limit: int, by: str) -> List[str]:
+    """``name_sites`` as lines that say they are text matches, not proven ``by``."""
+    if not sites:
+        return []
+    files = len({s[0] for s in sites})
+    counts = {}
+    for s in sites:
+        counts[s[2]] = counts.get(s[2], 0) + 1
+    kinds = ", ".join(f"{n} {k}" for k, n in sorted(counts.items(), key=lambda kv: SITE_ORDER.index(kv[0])))
+    out = [
+        f"## Found by name, not by {by} ({_n(len(sites), 'place')} in {_n(files, 'file')}: {kinds})",
+        f"Text matches of `{name}` as a string or a property name. srcly proved none of them: read each one.",
+    ]
+    out += [f"{f}:{line}  {kind}  {text[:100]}" for f, line, kind, text in sites[:limit]]
+    if len(sites) > limit:
+        out.append(f"… {len(sites) - limit} more.")
+    return out
+
+
+def _tool_object(n) -> bool:
+    """``n`` is the ``name`` of an MCP tool object, the shape ``tools/list`` returns: ``{ name: "x",
+    inputSchema: ... }``, ``{"name": "x", "inputSchema": ...}`` or ``Tool(name="x", inputSchema=...)``.
+    The MCP spec requires ``inputSchema`` on every tool, so it tells a tool from any ``{ name }``."""
+    p = n.parent
+    if p is None or p.child_by_field_name("value") != n:
+        return False
+    if p.type == "pair":
+        key, keys = p.child_by_field_name("key"), set()
+        for c in p.parent.named_children:
+            k = c.child_by_field_name("key") if c.type == "pair" else c if c.type == "shorthand_property_identifier" else None
+            if k is not None:
+                keys.add(k.text.decode().strip("\"'`"))
+    elif p.type == "keyword_argument":
+        key = p.child_by_field_name("name")
+        keys = {c.child_by_field_name("name").text.decode() for c in p.parent.named_children if c.type == "keyword_argument"}
+    else:
+        return False
+    return key is not None and key.text.decode().strip("\"'`") == "name" and bool(keys & {"inputSchema", "input_schema"})
+
+
+def _dispatch(n):
+    """The code a switch or an ``if`` runs when its value equals the string ``n``, as (the clause, the code
+    it runs): a ``case`` (an empty one runs the next case's or ``default``'s body: ``case "old": case "new": {...}``), or an
+    ``if``'s consequence (``if (name === "x") {...}``, ``if name == "x":``). None otherwise."""
+    p = n.parent
+    if p is not None and p.type == "switch_case":
+        body = p
+        while body is not None and body.type == "switch_case" and len(body.named_children) <= 1:
+            body = body.next_named_sibling
+        return p, body if body is not None and body.type in ("switch_case", "switch_default") else p
+    if p is not None and p.type == "case_pattern":
+        return p.parent, p.parent
+    if p is None or p.type not in ("binary_expression", "comparison_operator"):
+        return None
+    op = p.child_by_field_name("operator")
+    ops = {c.text.decode() for c in p.children if not c.is_named} if op is None else {op.text.decode()}
+    if not ops & {"===", "=="}:
+        return None
+    cond = p.parent if p.parent is not None and p.parent.type == "parenthesized_expression" else p
+    stmt = cond.parent
+    if stmt is None or stmt.type != "if_statement" or stmt.child_by_field_name("condition") != cond:
+        return None
+    return stmt, stmt.child_by_field_name("consequence")
+
+
+def _dispatched(clause) -> set:
+    """The strings dispatched beside ``clause``: every case of its switch, or every ``===`` test of an
+    ``if`` in the same function."""
+    if clause.type in ("switch_case", "case_clause"):
+        scope = clause.parent
+    else:
+        scope = clause
+        while scope.parent is not None and scope.type not in FUNCS | {"function_declaration", "method_definition", "function_definition"}:
+            scope = scope.parent
+    out = set()
+    for n in _walk(scope):
+        if n.type in STRINGS and _dispatch(n) is not None:
+            out.add(n.text.decode()[1:-1])
+    return out
+
+
+def _tool_names(src: Source, files) -> set:
+    """Every name a tool object in ``files`` declares."""
+    out = set()
+    for file in files:
+        for n in _walk(_parse(file, "\n".join(src.lines(file)))):
+            if n.type in STRINGS and _tool_object(n):
+                out.add(n.text.decode()[1:-1])
+    return out
+
+
 def registrations(idx: SymbolIndex, graph: CallGraph, src: Source, name: str) -> List[dict]:
-    """Each non-test call with the quoted ``name`` as a direct argument, from a syntax tree. The first hop
-    is what its handler (the last function argument) calls, else what the whole call makes. Tool
-    registrations come first: MCP's shape (name, options object, handler) through ``registerTool``, ``tool``
-    or a wrapper of one, so ``tools.write("notes_create", {...}, async () => ...)`` before
-    ``hint("call", "notes_create")`` or ``span("notes_create", {...}, cb)``."""
+    """Where non-test code binds the quoted ``name`` to code, from a syntax tree, tool registrations first.
+    MCP binds a tool name to its handler in one of two shapes:
+    - a call (name, options object, handler) through ``registerTool``, ``tool`` or a wrapper of one:
+      ``tools.write("notes_create", {...}, async () => ...)``, not ``span("notes_create", {...}, cb)``;
+    - a tool object ``{ name: "write_eda", inputSchema }`` (what ``tools/list`` returns) and a ``switch``
+      case or ``if (name === "write_eda")`` that runs it.
+    Any other call that passes the name (``hint("call", "notes_create")``) is a registration that is not a
+    tool's. The first hop is what the handler (the last function argument, or the case's body) calls, else
+    what the whole call makes."""
     quoted = {q + name + q for q in "\"'`"}
     S = idx.symbols
     found = []
     apis = None
+    declared: List[str] = []  # file:line of each tool object named ``name``
+    dispatches = []  # (file, root, the code a dispatch runs)
     for file in sorted({s.file for s in S.values() if not idx.is_test(s)}):
         text = "\n".join(src.lines(file))
         if not any(q in text for q in quoted):
@@ -223,6 +388,13 @@ def registrations(idx: SymbolIndex, graph: CallGraph, src: Source, name: str) ->
         root = _parse(file, text)
         for n in _walk(root):
             if n.type not in STRINGS or n.text.decode() not in quoted:
+                continue
+            if _tool_object(n):
+                declared.append(f"{file}:{n.start_point[0] + 1}")
+                continue
+            found_dispatch = _dispatch(n)
+            if found_dispatch is not None:
+                dispatches.append((file, root, *found_dispatch))
                 continue
             args = n.parent
             if args is None or args.type not in ("arguments", "argument_list"):
@@ -241,22 +413,45 @@ def registrations(idx: SymbolIndex, graph: CallGraph, src: Source, name: str) ->
             if tool:
                 apis = _registrars(idx, src) if apis is None else apis
                 tool = _callee(call) in apis
-            spans = _spans(root, handler or call)
-            a, b = _lines(call)
-            units = {graph.unit_of(s.id) for s in S.values() if s.file == file and s.line <= a <= s.end_line and s.kind != "module"} - {None}
-            hits: Dict[str, Tuple[int, Optional[str]]] = {}  # callee -> (first call line in a span, its helper)
-            for u in units:
-                for callee in graph.calls.get(u, ()):
-                    for l in graph.sites[(u, callee)]:
-                        helper = next((h for lo, hi, h in spans if lo <= l <= hi), "")
-                        if helper != "" and (callee not in hits or l < hits[callee][0]):
-                            hits[callee] = (l, helper)
-            calls = sorted((l, c, h) for c, (l, h) in hits.items())
-            if handler is None and not calls:
+            reg = _first_hop(idx, graph, file, root, call, handler)
+            if handler is None and not reg["calls"]:
                 continue
-            found.append({"file": file, "line": a, "end": b, "tool": tool, "via": via, "calls": [(c, l, h) for l, c, h in calls]})
-    found.sort(key=lambda r: (not r["tool"], r["file"], r["line"]))
+            found.append({**reg, "tool": tool, "via": f"through {via}" if via else None})
+    if declared and dispatches:
+        # A dispatch is a tool's only beside a tool object of that name, and only the switch (or `if` chain)
+        # that dispatches the most declared tools: `case "project"` in a CLI's command switch is not the
+        # MCP server's. Then the object's own file first.
+        home = {d.rpartition(":")[0] for d in declared}
+        tools = _tool_names(src, sorted(home))
+        scored = [(len(_dispatched(clause) & tools), file, root, clause, body) for file, root, clause, body in dispatches]
+        best = max(sc for sc, *_ in scored)
+        for sc, file, root, clause, body in scored:
+            if sc < best:
+                continue
+            case = clause.type in ("switch_case", "case_clause")
+            reg = _first_hop(idx, graph, file, root, clause if case else body, body)
+            how = "a switch case" if case else "an if"
+            found.append({**reg, "tool": True, "home": file in home, "via": f"{how}; declared at {', '.join(declared)}"})
+    found.sort(key=lambda r: (not r["tool"], not r.get("home", True), r["file"], r["line"]))
     return found
+
+
+def _first_hop(idx: SymbolIndex, graph: CallGraph, file: str, root, node, handler) -> dict:
+    """``node``'s place and the calls its ``handler`` (or the whole node) makes, with the local helper
+    each sits in: ``{"file", "line", "end", "calls": [(callee, line, helper)]}``."""
+    spans = _spans(root, handler or node)
+    a, b = _lines(node)
+    S = idx.symbols
+    units = {graph.unit_of(s.id) for s in S.values() if s.file == file and s.line <= a <= s.end_line and s.kind != "module"} - {None}
+    hits: Dict[str, Tuple[int, Optional[str]]] = {}  # callee -> (first call line in a span, its helper)
+    for u in units:
+        for callee in graph.calls.get(u, ()):
+            for l in graph.sites[(u, callee)]:
+                helper = next((h for lo, hi, h in spans if lo <= l <= hi), "")
+                if helper != "" and (callee not in hits or l < hits[callee][0]):
+                    hits[callee] = (l, helper)
+    calls = sorted((l, c, h) for c, (l, h) in hits.items())
+    return {"file": file, "line": a, "end": b, "calls": [(c, l, h) for l, c, h in calls]}
 
 
 def build(idx: SymbolIndex, name: str, question: Optional[str] = None, rows: Optional[int] = None) -> str:
@@ -281,7 +476,7 @@ def build(idx: SymbolIndex, name: str, question: Optional[str] = None, rows: Opt
         reg = regs[0]
         entry = ENTRY
         first = [(c, line, reg["file"], h) for c, line, h in reg["calls"]]
-        through = f", through {reg['via']}" if reg["via"] else ""
+        through = f", {reg['via']}" if reg["via"] else ""
         label = f"the `{name}` registration ({reg['file']}:{reg['line']}-{reg['end']}{through})"
         others = reg_names[1:] + fn_names
     elif funcs:
@@ -291,7 +486,10 @@ def build(idx: SymbolIndex, name: str, question: Optional[str] = None, rows: Opt
         others = fn_names[1:] + reg_names
     else:
         near = ", ".join(h.id for h in idx.search(name, limit=8, include_tests=False))
-        return f"No function named {name!r} and no call registers it as a quoted name." + (f" Close names: {near}." if near else "")
+        head = f"No function named {name!r} and no call registers it as a quoted name." + (f" Close names: {near}." if near else "")
+        files = sorted({s.file for s in S.values() if not idx.is_test(s)})
+        found = render_sites(name_sites(Path(idx.root), files, name, src), name, rows or 15, "call")
+        return "\n".join([head, *([""] + found if found else [])])
 
     hops: Dict[str, int] = {}
     parent: Dict[str, Optional[str]] = {}

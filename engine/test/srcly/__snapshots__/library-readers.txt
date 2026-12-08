@@ -214,6 +214,14 @@ ts:zustand#create (cell)
   yieldsFirstFunction: true
   makesStore: true
   callsInitialValue: true
+ts:zustand#createStore (cell)
+  yieldsFirstFunction: true
+  makesStore: true
+  callsInitialValue: true
+ts:zustand/vanilla#createStore (cell)
+  yieldsFirstFunction: true
+  makesStore: true
+  callsInitialValue: true
 ts:react#useId (consumes)
   yieldsFirstFunction: true
 ts:react#useTransition (consumes)
