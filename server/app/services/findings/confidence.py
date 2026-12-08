@@ -12,7 +12,8 @@ not see. On explorEDA this demoted 43 of 51 live hits and 0 of 10 dead files
 
 - a file outside a ``docs`` folder that is not itself unreachable names it
   (its file name, with the extension);
-- a file that is ``low`` this way names it (the files run together);
+- a file that is ``low`` this way names it, or imports it (its module as a
+  path, ``"./prepare/shared"``): the files run together;
 - it is a benchmark (``*.bench.*``), which a bench runner finds by its name.
 
 Otherwise it is ``high``.
@@ -141,9 +142,9 @@ def tier_reach(findings: list[Finding], root: Path) -> None:
         return p.relative_to(repo).as_posix() if p.is_relative_to(repo) else path
 
     rel = {f.path: rel_of(f.path) for f in [*hits, *(f for f, _ in exports)]}
-    stems = {f.path: _module_stem(rel[f.path]) for f, _ in exports}
+    stems = {f.path: _module_stem(rel[f.path]) for f in [*hits, *(f for f, _ in exports)]}
     by_file = names_by_file(repo, [*(os.path.basename(rel[f.path]) for f in hits), *(n for _, n in exports)], stems.values())
-    _tier_unreachable(hits, rel, by_file)
+    _tier_unreachable(hits, rel, by_file, stems)
     for f, name in exports:
         # Code that names both the export and its module: an import the graph did not resolve. Prose, or a
         # same-named symbol in a file that never names the module, is not a use.
@@ -158,13 +159,17 @@ def tier_reach(findings: list[Finding], root: Path) -> None:
             f.confidence, f.why = "high", f"no other code file names both `{name}` and its module"
 
 
-def _tier_unreachable(hits: list[Finding], rel: dict[str, str], by_file: dict[str, set[str]]) -> None:
+def _tier_unreachable(hits: list[Finding], rel: dict[str, str], by_file: dict[str, set[str]], stems: dict[str, str]) -> None:
     hit_rels = {rel[f.path] for f in hits}
+    stem = {rel[f.path]: _MODULE + stems[f.path] for f in hits}
     # Who names each hit: every file whose text holds the hit's file name, except the hit itself.
     named_by: dict[str, list[str]] = {}
+    # Who imports it: a hit that names its module as a path (`"./prepare/shared"`) with no extension.
+    imported_by: dict[str, list[str]] = {}
     for r in hit_rels:
         base = os.path.basename(r)
         named_by[r] = sorted(f for f, found in by_file.items() if base in found and f != r)
+        imported_by[r] = sorted(f for f in hit_rels if f != r and stem[r] in by_file.get(f, ()))
 
     why: dict[str, str] = {}
     for r in sorted(hit_rels):
@@ -176,7 +181,7 @@ def _tier_unreachable(hits: list[Finding], rel: dict[str, str], by_file: dict[st
     while True:
         more = {}
         for r in sorted(hit_rels - why.keys()):
-            via = next((g for g in named_by[r] if g in why), None)
+            via = next((g for g in [*named_by[r], *imported_by[r]] if g in why), None)
             if via is not None:
                 more[r] = f"named by {via}, which is named elsewhere"
         if not more:

@@ -206,3 +206,35 @@ def test_configs_it_cannot_check_make_the_rule_na(tmp_path: Path):
     assert [r["count"] for r in got["rules"]] == [None, None]
     assert got["unknown_rules"] == []
     assert "srcly type-checked rules (g/tsconfig.json) not run: over the limit of 6 projects" in got["rules"][0]["reason"]
+
+
+def test_a_fallback_on_a_type_that_also_types_parsed_json_is_low_confidence(tmp_path: Path):
+    """explorEDA's savedViewsHistory.ts:613 (TASK-0123): `scale.name ?? scale.id` on saved user JSON."""
+    root = project(tmp_path)
+    write(
+        root,
+        "src/session.ts",
+        "export type SerializedColorScale = { id: string; name: string };\n"
+        "export type SavedDataStructure = { colorScales: SerializedColorScale[] };\n"
+        "export type SavedViewsSession = { views: { settings: SavedDataStructure }[] };\n"
+        "export const load = (raw: string) => JSON.parse(raw) as SavedViewsSession;\n"
+        # A library type is every value's: parsed `string[]` says nothing about other string arrays.
+        "export const names = (raw: string) => JSON.parse(raw) as string[];\n",
+    )
+    write(
+        root,
+        "src/history.ts",
+        'import type { SerializedColorScale } from "./session";\n'
+        "type Point = { x: number; label: string };\n"
+        "type Store = { getColumnNames: () => string[] };\n"
+        "export const nameOf = (scale: SerializedColorScale) => scale.name ?? scale.id;\n"
+        "export const xOf = (p: Point) => p.x ?? 0;\n"
+        "export const columns = (s: Store) => s.getColumnNames?.();\n",
+    )
+    tools = copied_type_casts.plan(root, root)
+    _, findings = run(tools[0])
+    got = {(Path(f.path).name, f.line): (f.confidence, f.why) for f in findings if f.rule == "dead-nullish-fallback"}
+    assert {k: tier for k, (tier, _) in got.items()} == {("history.ts", 4): "low", ("history.ts", 5): "high", ("history.ts", 6): "high"}
+    assert got[("history.ts", 4)][1] == (
+        "`scale` is `SerializedColorScale`, which also types what JSON.parse reads at src/session.ts:4: the data may not match it"
+    )
