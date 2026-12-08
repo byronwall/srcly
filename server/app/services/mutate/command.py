@@ -2,7 +2,9 @@
 ``srcly mutate``: the copy, the run loop and the report.
 
 The checkout is never written. One scratch copy per run holds the Git files (tracked and untracked,
-not ignored), with each ``node_modules``, ``.venv`` and ``venv`` linked back to the checkout. Each
+not ignored), with each ``node_modules``, ``.venv`` and ``venv`` linked back to the checkout. The test
+command must not install through those links (``runners.NO_INSTALL``); ``LinkGuard`` stops the run
+loudly if their links or top files change anyway. Each
 mutant is written into the copy's file, run, and the file is restored. Before each mutant the copy's
 file must equal the checkout's, or the run stops. SIGINT and SIGTERM restore the file, kill the test
 processes and remove the copy.
@@ -13,6 +15,7 @@ before any mutant, or when the control survives (the tests do not run the functi
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import shutil
@@ -75,11 +78,13 @@ def listed_tests(top: Path, rel_top: str, cwd: Path) -> list[str]:
     return sorted(os.path.relpath(top / t, cwd) for t in affected.importers(top, [rel_top]))
 
 
-def copy_checkout(top: Path, dest: Path) -> None:
+def copy_checkout(top: Path, dest: Path) -> list[Path]:
+    """Copy the Git files of ``top`` into ``dest``; return the checkout's dependency folders it linked."""
     def lines(*args: str) -> list[str]:
         return [x for x in _git(top, *args).split("\0") if x]
 
     made: set[Path] = set()
+    linked: list[Path] = []
 
     def parent(p: Path) -> None:
         if p.parent not in made:
@@ -104,12 +109,73 @@ def copy_checkout(top: Path, dest: Path) -> None:
             if not out.exists():
                 parent(out)
                 os.symlink(src, out)
+                linked.append(src)
         elif rel.endswith("/"):
             continue
         elif src.is_file() and not src.is_symlink() and src.stat().st_size < 1_000_000:
             # Small ignored files a test may read, such as `.env.test`.
             parent(out)
             shutil.copy(src, out)
+    return linked
+
+
+class LinkGuard:
+    """
+    The checkout's dependency folders that the copy links to: every link two levels down (a package, a
+    scoped package, a .bin entry) and the bytes of each top file (pnpm's ``.modules.yaml``, ``pyvenv.cfg``),
+    read before the first test command and compared after the baseline and at the end. A change means the
+    test command installed through the copy's link into the checkout (#692): srcly stops and says so.
+    """
+
+    def __init__(self) -> None:
+        self.top: Path | None = None
+        self.dirs: list[Path] = []
+        self.before: dict[str, str] = {}
+
+    def watch(self, top: Path, dirs: list[Path]) -> None:
+        self.top, self.dirs = top, dirs
+        self.before = self.read()
+
+    def read(self) -> dict[str, str]:
+        state: dict[str, str] = {}
+
+        def scan(folder: Path, depth: int) -> None:
+            try:
+                entries = list(os.scandir(folder))
+            except OSError as e:
+                state[os.path.relpath(folder, self.top)] = f"unreadable: {e.strerror}"
+                return
+            for e in entries:
+                key = os.path.relpath(e.path, self.top)
+                if e.is_symlink():
+                    state[key] = "-> " + os.readlink(e.path)
+                elif e.is_dir():
+                    if depth == 1:
+                        scan(Path(e.path), 2)
+                elif depth == 1 and e.is_file():
+                    try:
+                        state[key] = hashlib.sha256(Path(e.path).read_bytes()).hexdigest()
+                    except OSError as err:
+                        state[key] = f"unreadable: {err.strerror}"
+
+        for d in self.dirs:
+            scan(d, 1)
+        return state
+
+    def check(self) -> None:
+        if not self.dirs:
+            return
+        after = self.read()
+        changed = sorted(k for k in self.before.keys() | after.keys() if self.before.get(k) != after.get(k))
+        if not changed:
+            return
+        shown = ", ".join(changed[:5]) + (f" and {len(changed) - 5} more" if len(changed) > 5 else "")
+        self.dirs = []  # say it once
+        raise SystemExit(
+            f"srcly mutate: the test command changed {len(changed)} links or files in the checkout's dependency folders, "
+            f"which the copy links to: {shown}. The checkout's installs may now point into srcly's deleted copy. "
+            "srcly stopped. Install again to repair them, such as pnpm install --offline --config.confirmModulesPurge=false, "
+            "and report the command at https://github.com/byronwall/srcly/issues.")
 
 
 class Clock:
@@ -206,13 +272,15 @@ def run(at: str, cmd: list[str], *, tests: list[str] | None = None, cold: bool =
 
     # The real path: a runner that keys modules by real path (Vite) must see the file srcly writes.
     scratch = Path(tempfile.mkdtemp(prefix="srcly-mutate-")).resolve()
-    held = _Held()
+    held, guard = _Held(), LinkGuard()
     try:
         with _terminate_as_exit():
-            return _run_in_copy(top, cwd, path, rel_top, scratch, plan, ms, cmd, test_list, cold, timeout, result, fmt, held.set)
+            return _run_in_copy(top, cwd, path, rel_top, scratch, plan, ms, cmd, test_list, cold, timeout, result, fmt,
+                                held.set, guard)
     finally:
         held.set(None)
         shutil.rmtree(scratch, ignore_errors=True)
+        guard.check()  # after the processes are gone; replaces the result or error with the damage report
 
 
 class _Held:
@@ -226,10 +294,11 @@ class _Held:
         self.runner = runner
 
 
-def _run_in_copy(top, cwd, path, rel_top, scratch, plan, ms, cmd, test_list, cold, timeout, result, fmt, set_runner) -> int:
+def _run_in_copy(top, cwd, path, rel_top, scratch, plan, ms, cmd, test_list, cold, timeout, result, fmt, set_runner,
+                 guard) -> int:
     t0 = time.perf_counter()
     copy = scratch / "repo"
-    copy_checkout(top, copy)
+    guard.watch(top, copy_checkout(top, copy))
     target = copy / rel_top
     # The mutants' offsets point into the bytes srcly planned from; both files must still hold them.
     orig = plan.src
@@ -259,7 +328,7 @@ def _run_in_copy(top, cwd, path, rel_top, scratch, plan, ms, cmd, test_list, col
             else:
                 runner = runners.WarmPytest(ccwd, cmd, test_list, [copy.resolve(), top])
         except (runners.WarmError, OSError) as e:
-            notes.append(f"warm {kind} did not start ({_one_line(str(e), 120)}); ran cold")
+            notes.append(f"warm {kind} did not start ({' '.join(str(e).split())}); ran cold")
     runner = runner or cold_runner()
     set_runner(runner)
     result["startup_s"] = round(time.perf_counter() - t0, 2)
@@ -272,11 +341,12 @@ def _run_in_copy(top, cwd, path, rel_top, scratch, plan, ms, cmd, test_list, col
     # Baseline: the unmutated tests must pass. A warm runner that fails it gets one cold try.
     outcome, why, passed, secs = timed(BASELINE_LIMIT)
     if outcome != "survived" and runner.name != "cold":
-        notes.append(f"{runner.name} failed the baseline ({_one_line(why, 120)}); ran cold")
+        notes.append(f"{runner.name} failed the baseline ({' '.join(why.split())}); ran cold")
         runner = cold_runner()
         set_runner(runner)
         outcome, why, passed, secs = timed(BASELINE_LIMIT)
     result.update(runner=runner.name, baseline_s=round(secs, 2), baseline=why, notes=notes)
+    guard.check()  # the baseline ran every runner's start: stop before the mutants if it installed
     if outcome != "survived":
         tail = getattr(runner, "last_output", "")
         detail = f"\n{tail.strip()[-1500:]}" if tail and fmt == "md" else ""
@@ -294,7 +364,7 @@ def _run_in_copy(top, cwd, path, rel_top, scratch, plan, ms, cmd, test_list, col
                 outcome, why, _, secs = timed(limit)
             except runners.WarmError as e:
                 # The warm worker died: finish cold, starting with this mutant.
-                notes.append(f"{runner.name} stopped at line {m.line} ({_one_line(str(e), 80)}); finished cold")
+                notes.append(f"{runner.name} stopped at line {m.line} ({' '.join(str(e).split())}); finished cold")
                 runner = cold_runner()
                 set_runner(runner)
                 result["runner"] += " then cold"

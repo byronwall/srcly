@@ -2,6 +2,7 @@
 
 import json
 import os
+import shutil
 import signal
 import subprocess
 import sys
@@ -10,7 +11,7 @@ from pathlib import Path
 
 import pytest
 
-from app.services.mutate import command, mutants
+from app.services.mutate import command, mutants, runners
 
 FIXTURES = Path(__file__).parent / "mutate_fixtures"  # outside fixtures/: the snapshot tests scan that
 
@@ -319,3 +320,43 @@ def test_pnpm_script_that_runs_vitest_becomes_pnpm_exec(tmp_path):
     # npm's own `--` goes; leading VAR=value words become env.
     assert expand_script(["npm", "run", "node", "--", "--test-reporter=dot"], tmp_path) == [
         "env", "ROOT=fx", "npm", "exec", "--", "node", "--test", "--test-reporter=dot"]
+
+
+@pytest.mark.skipif(not shutil.which("pnpm"), reason="needs pnpm")
+def test_pnpm_installs_nothing_into_the_checkouts_node_modules(tmp_path, capsys, monkeypatch):
+    # #692: `pnpm exec` checks the deps first and, under the CI=1 srcly sets, installs in the copy, which
+    # re-points every link in the checkout's node_modules (linked into the copy) at the soon-deleted copy.
+    root = tmp_path / "ws"
+    for rel, text in {
+        "package.json": '{"name": "ws", "private": true}',
+        "pnpm-workspace.yaml": "packages:\n  - pkgs/*\n",
+        ".gitignore": "node_modules\n",
+        "pkgs/b/package.json": '{"name": "b", "version": "1.0.0"}',
+        "pkgs/a/package.json": '{"name": "a", "type": "module", "dependencies": {"b": "workspace:*"}}',
+        "pkgs/a/mod.js": "export function clamp(x, lo, hi) {\n  if (x < lo) return lo;\n  if (x > hi) return hi;\n  return x;\n}\n",
+        "pkgs/a/mod.test.js": ('import { test } from "node:test";\nimport assert from "node:assert";\nimport { clamp } from "./mod.js";\n'
+                               'test("clamp", () => {\n  assert.equal(clamp(-5, 0, 10), 0);\n  assert.equal(clamp(50, 0, 10), 10);\n'
+                               '  assert.equal(clamp(5, 0, 10), 5);\n});\n'),
+    }.items():
+        (root / rel).parent.mkdir(parents=True, exist_ok=True)
+        (root / rel).write_text(text)
+    # Installed as on the user's machine: outside CI.
+    env = {k: v for k, v in os.environ.items() if k != "CI" and not k.lower().startswith(("pnpm_config_", "npm_config_"))}
+    subprocess.run(["pnpm", "install", "--offline"], cwd=root, env=env, check=True, capture_output=True, stdin=subprocess.DEVNULL)
+    subprocess.run(["git", "init", "-q"], cwd=root, check=True)
+    subprocess.run(["git", "add", "-A"], cwd=root, check=True)
+    link = root / "pkgs/a/node_modules/b"
+    state = (os.readlink(link), (root / "node_modules/.pnpm-workspace-state-v1.json").read_bytes())
+    monkeypatch.chdir(root / "pkgs/a")
+
+    def run():
+        return command.run("mod.js:clamp", ["pnpm", "exec", "node", "--test"], tests=["mod.test.js"], cold=True, fmt="json")
+
+    assert run() == 0, capsys.readouterr().out
+    assert (os.readlink(link), (root / "node_modules/.pnpm-workspace-state-v1.json").read_bytes()) == state
+
+    # Without the setting, pnpm installs through the link, and the guard stops the run with the damage named.
+    monkeypatch.setattr(runners, "NO_INSTALL", {})
+    with pytest.raises(SystemExit, match=r"changed \d+ links or files .*pkgs/a/node_modules/b"):
+        run()
+    assert os.readlink(link) != state[0]
