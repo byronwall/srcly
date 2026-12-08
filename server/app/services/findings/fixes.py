@@ -116,14 +116,17 @@ def write(fix_plan: FixPlan) -> None:
         os.remove(path)
 
 
-def run(root: Path, rules: Optional[set[str]] = None, apply: bool = False) -> str:
-    """Plan the fixes for ``root``, write them when ``apply``, and return what to print."""
+def run(root: Path, rules: Optional[set[str]] = None, apply: bool = False, verify: bool = False) -> str:
+    """Plan the fixes for ``root``, verify them when ``verify``, write them when ``apply``, and return what to print."""
     from app.services.findings.runner import run_tools
 
     root = root.resolve()
     result = run_tools(root, fix_tools(root))
     failed = [t.reason for t in result.tools if not t.ok]
     fix_plan = plan(result.findings, rules)
+    checked = None
+    if verify and fix_plan.applied:
+        checked, fix_plan = verified_plan(root, fix_plan, rules)
     lines = [diff(fix_plan, root)] if not apply else []
     if apply:
         write(fix_plan)
@@ -142,6 +145,8 @@ def run(root: Path, rules: Optional[set[str]] = None, apply: bool = False) -> st
             f"{len(fix_plan.held)} unreachable files can be deleted: check them, then run "
             "`srcly fix --rule unreachable-file --write`."
         )
+    if checked is not None:
+        lines += verify_lines(checked, root)
     lines.extend(f"Not checked: {reason}" for reason in failed)
     if not apply and fix_plan.applied:
         lines.append("Run again with --write to apply.")
@@ -151,3 +156,38 @@ def run(root: Path, rules: Optional[set[str]] = None, apply: bool = False) -> st
             "srcly does not reformat; run the project's formatter on the changed files."
         )
     return "\n".join(line for line in lines if line)
+
+
+def verified_plan(root: Path, fix_plan: FixPlan, rules: Optional[set[str]]):
+    """Run the repo's checks on ``fix_plan`` in a scratch copy; return the outcome and the plan of the fixes kept."""
+    from app.services.findings import verify
+
+    outcome = verify.run(root, fix_plan.applied, lambda fs: plan(fs, rules))
+    kept = plan(outcome.kept, rules)
+    kept.skipped, kept.held = fix_plan.skipped, fix_plan.held
+    for path, data in kept.original.items():
+        # What --write writes must be what was verified: the bytes the first plan read.
+        if fix_plan.original.get(path) != data:
+            raise SystemExit(f"srcly fix: {path} changed while srcly verified the fixes; run it again")
+    return outcome, kept
+
+
+def verify_lines(outcome, root: Path) -> list[str]:
+    def where(f: Finding) -> str:
+        name = f.message.split("`")[1] if f.message.count("`") >= 2 else ""
+        return f"{Path(f.path).relative_to(root).as_posix()}:{f.line} {f.rule}" + (f" `{name}`" if name else "")
+
+    lines: list[str] = []
+    tried = outcome.verified + len(outcome.dropped)
+    if tried:
+        lines.append(
+            f"Verified {outcome.verified} of {tried} fixes with {', '.join(outcome.scripts)} "
+            f"({outcome.rounds} rounds, {outcome.secs:.0f} s); dropped {len(outcome.dropped)}"
+            + (":" if outcome.dropped else ".")
+        )
+        lines += [f"  {where(f)}: {why}" for f, why in outcome.dropped]
+    for why, fs in outcome.unverified.items():
+        shown = ", ".join(where(f) for f in fs[:5]) + (f" and {len(fs) - 5} more" if len(fs) > 5 else "")
+        lines.append(f"Unverified {len(fs)} fixes: {why}: {shown}")
+    lines += [f"Verify note: {n}" for n in outcome.notes]
+    return lines

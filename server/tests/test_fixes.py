@@ -1,3 +1,5 @@
+import json
+import os
 import subprocess
 from pathlib import Path
 
@@ -89,3 +91,44 @@ def test_fix_names_the_findings_it_cannot_fix(tmp_path: Path) -> None:
     again = fixes.run(root)
     assert "Would apply 0 fixes in 0 files." in again
     assert "src/state.ts:1 export-used-in-file-only `setA`" in again
+
+
+@pytest.mark.skipif(not TSC.exists(), reason="needs client/node_modules (pnpm install in client/)")
+def test_verify_drops_the_fix_that_breaks_the_check(tmp_path: Path) -> None:
+    """Un-exporting `Shape` breaks b.ts's declaration (TS4023); --verify drops that fix and keeps `helper`'s."""
+    root = tmp_path.resolve()
+    files = {
+        ".gitignore": "out/\n",
+        "package.json": json.dumps({
+            "name": "lib",
+            "types": "./out/index.d.ts",
+            "scripts": {"check-types": f"{TSC} -p . --declaration --emitDeclarationOnly --outDir out"},
+        }),
+        "tsconfig.json": '{"compilerOptions": {"strict": true, "rootDir": "src"}, "include": ["src"]}',
+        "src/index.ts": 'export { s } from "./b";\n',
+        "src/a.ts": (
+            "export interface Shape { side: number }\n"
+            "export function helper(): number { return 2; }\n"
+            "export function make(): Shape { return { side: helper() }; }\n"
+        ),
+        "src/b.ts": 'import { make } from "./a";\nexport const s = make();\n',
+    }
+    for rel, text in files.items():
+        (root / rel).parent.mkdir(parents=True, exist_ok=True)
+        (root / rel).write_text(text, encoding="utf-8")
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+    subprocess.run(["git", "init", "-q"], cwd=root, check=True, env=env)
+    status = subprocess.run(["git", "status", "--porcelain"], cwd=root, capture_output=True, text=True, env=env).stdout
+
+    dry = fixes.run(root, verify=True)
+    assert "Verified 1 of 2 fixes with . check-types" in dry
+    assert "src/a.ts:1 export-used-in-file-only `Shape`: . check-types: src/b.ts: error TS4023" in dry
+    assert "Would apply 1 fixes in 1 files." in dry
+    assert (root / "src/a.ts").read_text() == files["src/a.ts"]
+    assert subprocess.run(["git", "status", "--porcelain"], cwd=root, capture_output=True, text=True, env=env).stdout == status
+    assert not (root / "out").exists()
+
+    fixes.run(root, apply=True, verify=True)
+    a = (root / "src/a.ts").read_text()
+    assert a.startswith("export interface Shape")
+    assert "\nfunction helper()" in a

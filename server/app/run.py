@@ -512,6 +512,12 @@ def _headless_parser() -> argparse.ArgumentParser:
         help="Only this rule's fixes. May be repeated. unreachable-file (deletes files) runs only when named.",
     )
     fix_parser.add_argument("--write", action="store_true", help="Apply the fixes. Without it, print the diff.")
+    fix_parser.add_argument(
+        "--verify",
+        action="store_true",
+        help="Apply the fixes in a scratch copy first, run each changed package's type-check script (its build when "
+        "it publishes declarations, and its dependents' type checks), and keep only the fixes that add no error.",
+    )
 
     findings_parser = subparsers.add_parser(
         "findings", help="List every lint, type and srcly finding as path:line rule message, with a count per rule."
@@ -677,7 +683,7 @@ def _dispatch(args) -> None:
     if args.command == "fix":
         from app.services.findings import fixes
 
-        print(fixes.run(_resolve_target_path(args.path), set(args.rule or ()), apply=args.write))
+        print(fixes.run(_resolve_target_path(args.path), set(args.rule or ()), apply=args.write, verify=args.verify))
         return
     if args.command == "findings":
         from app.services.findings import listing
