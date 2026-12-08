@@ -134,6 +134,27 @@ def _link_folder(src: Path, out: Path, copy: Path, top: Path, scoped: bool) -> N
         os.symlink(target, out / e.name)
 
 
+def copy_ignored(copy: Path, top: Path, folders: set[str]) -> None:
+    """
+    Clone the ignored folders under ``folders`` into the copy (generated code such as ``styled-system`` or a
+    Prisma client, and builds), except dependency folders: without them a check fails where the checkout's passes.
+    """
+    listed = subprocess.run(["git", "ls-files", "-z", "-oi", "--exclude-standard", "--directory", "--", *sorted(folders)],
+                            cwd=top, capture_output=True).stdout.decode("utf-8", "replace")
+    for rel in sorted({x.rstrip("/") for x in listed.split("\0") if x.endswith("/")}):
+        src, dst = top / rel, copy / rel
+        if set(Path(rel).parts) & sandbox.LINKED or src.is_symlink() or not src.is_dir():
+            continue
+        if dst.exists() or dst.is_symlink():
+            continue
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        # A copy-on-write clone where the file system has one (APFS, Btrfs); a plain copy otherwise.
+        flags = ["-cR"] if sys.platform == "darwin" else ["-R", "--reflink=auto"]
+        if subprocess.run(["cp", *flags, str(src), str(dst)], capture_output=True).returncode != 0:
+            shutil.rmtree(dst, ignore_errors=True)
+            shutil.copytree(src, dst, symlinks=True)
+
+
 # -- scripts ------------------------------------------------------------------
 
 
@@ -388,6 +409,7 @@ def run(root: Path, applied: list[Finding], planner: Callable) -> Outcome:
             guard.watch(top, linked)
             relink(copy, top, linked)
             scripts, setup, out.notes = plan_scripts(copy, packages, touched)
+            copy_ignored(copy, top, {s.pkg.path for s in scripts + setup})
             out.scripts = [s.label for s in scripts]
             for s in setup:
                 r = run_script(s, copy, 1800)
@@ -404,7 +426,8 @@ def run(root: Path, applied: list[Finding], planner: Callable) -> Outcome:
                 # It did not run its check, so it cannot tell a good fix from a bad one.
                 scripts.remove(s)
                 out.scripts.remove(s.label)
-                why = f"{s.label} fails on the unchanged copy without a type error ({' '.join(b.tail.split())[-200:]})"
+                said = next(iter(b.errors), "") or " ".join(b.tail.split())[-200:]
+                why = f"{s.label} fails on the unchanged copy without a type error ({said})"
                 if s.pkg.path in touched and s.name in TYPE_CHECKS:
                     lost = [f for f in try_ if _owner_path(packages, f, top) == s.pkg.path]
                     try_ = [f for f in try_ if f not in lost]
