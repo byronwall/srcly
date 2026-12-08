@@ -3,8 +3,8 @@
 
 The checkout is never written. One scratch copy per run holds the Git files (tracked and untracked,
 not ignored), with each ``node_modules``, ``.venv`` and ``venv`` linked back to the checkout. The test
-command must not install through those links (``runners.NO_INSTALL``); ``LinkGuard`` stops the run
-loudly if their links or top files change anyway. Each
+command must not install through those links (``runners.NO_INSTALL``); ``Integrity`` stops the run
+loudly if their links, their top files or ``git status`` change anyway. Each
 mutant is written into the copy's file, run, and the file is restored. Before each mutant the copy's
 file must equal the checkout's, or the run stops. SIGINT and SIGTERM restore the file, kill the test
 processes and remove the copy.
@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 import os
 import shutil
 import signal
@@ -119,24 +120,49 @@ def copy_checkout(top: Path, dest: Path) -> list[Path]:
     return linked
 
 
-class LinkGuard:
+TEMP_LINK = re.compile(r"(^|/)srcly-mutate-[^/]+(/|$)")
+# Run where the lockfile is; pnpm needs confirmModulesPurge off to reinstall with no TTY.
+REPAIR = (
+    ("pnpm-lock.yaml", "pnpm install --offline --config.confirmModulesPurge=false"),
+    ("package-lock.json", "npm install --prefer-offline"),
+    ("yarn.lock", "yarn install --offline"),
+    ("bun.lock", "bun install"),
+    ("bun.lockb", "bun install"),
+    ("uv.lock", "uv sync"),
+)
+
+
+class Integrity:
     """
-    The checkout's dependency folders that the copy links to: every link two levels down (a package, a
-    scoped package, a .bin entry) and the bytes of each top file (pnpm's ``.modules.yaml``, ``pyvenv.cfg``),
-    read before the first test command and compared after the baseline and at the end. A change means the
-    test command installed through the copy's link into the checkout (#692): srcly stops and says so.
+    The checkout before and after the test command runs. srcly reads, cheaply:
+
+    - the checkout's dependency folders that the copy links to: every link two levels down (a package, a
+      scoped package, a .bin entry), the links in pnpm's ``.pnpm/<id>/node_modules``, and the bytes of each
+      top file (pnpm's ``.modules.yaml``, ``pyvenv.cfg``);
+    - ``git status``, with the size and mtime of each file it lists.
+
+    A link into a ``srcly-mutate-*`` folder stops the run before it starts (an earlier run left it) and
+    after it ends. A change means the test command wrote the checkout, most likely by installing through
+    the copy's link (#692): srcly stops, names what changed and prints the repair command.
     """
 
     def __init__(self) -> None:
         self.top: Path | None = None
         self.dirs: list[Path] = []
         self.before: dict[str, str] = {}
+        self.status: dict[str, str] = {}
 
     def watch(self, top: Path, dirs: list[Path]) -> None:
         self.top, self.dirs = top, dirs
-        self.before = self.read()
+        self.before, self.status = self.read_links(), self.read_status()
+        bad = self.into_temp(self.before)
+        if bad:
+            msg = (f"srcly mutate: {len(bad)} links in the checkout point into a srcly temp copy that an earlier run "
+                   f"removed: {_some(bad)}. srcly stopped before it ran anything. {self.repair(bad)}")
+            self.top = None  # nothing ran: no check at the end
+            raise SystemExit(msg)
 
-    def read(self) -> dict[str, str]:
+    def read_links(self) -> dict[str, str]:
         state: dict[str, str] = {}
 
         def scan(folder: Path, depth: int) -> None:
@@ -150,9 +176,15 @@ class LinkGuard:
                 if e.is_symlink():
                     state[key] = "-> " + os.readlink(e.path)
                 elif e.is_dir():
-                    if depth == 1:
+                    if depth == 1 and e.name == ".pnpm":
+                        # pnpm's store: each package's own node_modules, and the hoisted .pnpm/node_modules.
+                        for pkg in os.scandir(e.path):
+                            nm = Path(pkg.path) if pkg.name == "node_modules" else Path(pkg.path, "node_modules")
+                            if pkg.is_dir(follow_symlinks=False) and nm.is_dir():
+                                scan(nm, 1)
+                    elif depth == 1:
                         scan(Path(e.path), 2)
-                elif depth == 1 and e.is_file():
+                elif depth == 1 and e.is_file() and folder in self.dirs:
                     try:
                         state[key] = hashlib.sha256(Path(e.path).read_bytes()).hexdigest()
                     except OSError as err:
@@ -162,20 +194,79 @@ class LinkGuard:
             scan(d, 1)
         return state
 
+    def read_status(self) -> dict[str, str]:
+        try:
+            out = subprocess.run(["git", "status", "--porcelain", "-z"], cwd=self.top, capture_output=True, text=True,
+                                 check=True).stdout
+        except (subprocess.CalledProcessError, OSError):
+            return {}
+        status: dict[str, str] = {}
+        for entry in out.split("\0"):
+            if len(entry) < 4:
+                continue  # empty, or the source path of a rename
+            rel = entry[3:]
+            try:
+                st = os.lstat(self.top / rel)
+                status[rel] = f"{entry[:2]} {st.st_size} {st.st_mtime_ns}"
+            except OSError:
+                status[rel] = f"{entry[:2]} gone"
+        return status
+
+    @staticmethod
+    def into_temp(links: dict[str, str]) -> list[str]:
+        return sorted(k for k, v in links.items() if v.startswith("-> ") and TEMP_LINK.search(v[3:]))
+
+    def repair(self, changed: list[str]) -> str:
+        """The install command for each dependency folder that changed, run where its lockfile is."""
+        cmds: list[str] = []
+        for d in self.dirs:
+            rel = os.path.relpath(d, self.top)
+            if not any(k.startswith(rel + "/") for k in changed):
+                continue
+            python = d.name != "node_modules"
+            locks = [(f, c) for f, c in REPAIR if (f == "uv.lock") == python]
+            folder, hit = d.parent, None
+            while hit is None:
+                hit = next((c for f, c in locks if (folder / f).exists()), None)
+                if folder == self.top or folder == folder.parent:
+                    break
+                folder = folder.parent
+            cmd = hit or (f"recreate {rel}" if python else "your package manager's install")
+            where = os.path.relpath(folder, self.top) if hit else "."
+            line = cmd if where == "." else f"(cd {where} && {cmd})"
+            if line not in cmds:
+                cmds.append(line)
+        return f"Repair, from {self.top}: " + "; ".join(cmds) + "." if cmds else ""
+
     def check(self) -> None:
-        if not self.dirs:
+        if self.top is None:
             return
-        after = self.read()
-        changed = sorted(k for k in self.before.keys() | after.keys() if self.before.get(k) != after.get(k))
-        if not changed:
+        links, status = self.read_links(), self.read_status()
+        changed = sorted(k for k in self.before.keys() | links.keys() if self.before.get(k) != links.get(k))
+        temp = self.into_temp(links)
+        edited = sorted(k for k in self.status.keys() | status.keys() if self.status.get(k) != status.get(k))
+        if not (changed or temp or edited):
             return
-        shown = ", ".join(changed[:5]) + (f" and {len(changed) - 5} more" if len(changed) > 5 else "")
-        self.dirs = []  # say it once
+        parts = []
+        if temp:
+            parts.append(f"left {len(temp)} links in the checkout pointing into srcly's removed copy: {_some(temp)}")
+        other = [k for k in changed if k not in temp]
+        if other:
+            parts.append(f"changed {len(other)} {'other ' if temp else ''}links or files in the checkout's dependency "
+                         f"folders, which the copy links to: {_some(other)}")
+        if edited:
+            parts.append(f"changed the checkout's git status ({len(edited)} files: {_some(edited)}); if you or another "
+                         "tool edited them during the run, ignore this part, else check them with git diff")
+        repair = self.repair(sorted(set(changed) | set(temp)))
+        self.top = None  # say it once
         raise SystemExit(
-            f"srcly mutate: the test command changed {len(changed)} links or files in the checkout's dependency folders, "
-            f"which the copy links to: {shown}. The checkout's installs may now point into srcly's deleted copy. "
-            "srcly stopped. Install again to repair them (pnpm install --offline --config.confirmModulesPurge=false, "
-            "npm install or uv sync), and report the command at https://github.com/byronwall/srcly/issues.")
+            "srcly mutate: the test command " + "; it ".join(parts) + ". srcly stopped. "
+            + (f"The checkout's installs may now point into srcly's removed copy. {repair} " if repair else "")
+            + "Report the command at https://github.com/byronwall/srcly/issues.")
+
+
+def _some(items: list[str], n: int = 5) -> str:
+    return ", ".join(items[:n]) + (f" and {len(items) - n} more" if len(items) > n else "")
 
 
 class Clock:
@@ -272,7 +363,7 @@ def run(at: str, cmd: list[str], *, tests: list[str] | None = None, cold: bool =
 
     # The real path: a runner that keys modules by real path (Vite) must see the file srcly writes.
     scratch = Path(tempfile.mkdtemp(prefix="srcly-mutate-")).resolve()
-    held, guard = _Held(), LinkGuard()
+    held, guard = _Held(), Integrity()
     try:
         with _terminate_as_exit():
             return _run_in_copy(top, cwd, path, rel_top, scratch, plan, ms, cmd, test_list, cold, timeout, result, fmt,
