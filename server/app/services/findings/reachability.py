@@ -545,6 +545,73 @@ def _export_line(info: TsFileInfo, name: str, local: str) -> tuple[int, int, int
     return line, line, 1
 
 
+_TYPE_DECLS = frozenset({"class_declaration", "abstract_class_declaration", "interface_declaration", "type_alias_declaration", "enum_declaration"})
+_FUNCS = frozenset({
+    "function_declaration", "generator_function_declaration", "arrow_function", "function_expression", "function",
+    "generator_function", "method_definition",
+})
+
+
+def _type_refs(node) -> set[str]:
+    """
+    Names that can appear in the declared type of ``node``: the names in its annotations, and every name in
+    a part whose type TS infers (a value with no type annotation, a body with no return type).
+    """
+    out: set[str] = set()
+    stack = [(node, False)]
+    while stack:
+        n, inferred = stack.pop()
+        if n.type == "type_identifier" or n.type == "identifier" and (inferred or n.parent is not None and n.parent.type == "type_query"):
+            out.add(n.text.decode())
+        if n.type in _FUNCS:
+            part, typed = n.child_by_field_name("body"), n.child_by_field_name("return_type") is not None
+        elif n.type in ("variable_declarator", "public_field_definition"):
+            part, typed = n.child_by_field_name("value"), n.child_by_field_name("type") is not None
+        else:
+            part, typed = None, False
+        for c in n.children:
+            here = part is not None and c.id == part.id
+            if not (here and typed):
+                stack.append((c, inferred or here))
+    return out
+
+
+def _pinned(info: TsFileInfo, visible: Iterable[str]) -> dict[str, str]:
+    """
+    Each top-level type of the file that the type of a ``visible`` export uses, directly or through other
+    top-level declarations, mapped to that export. Declaration output must name these types, so they keep
+    ``export``. A function or variable on the way is followed but not kept: its name is never in the output.
+    """
+    pinned: dict[str, str] = {}
+    for top in visible:
+        seen, todo = {top}, [top]
+        while todo:
+            decl = info.decl_nodes.get(todo.pop())
+            if decl is None:
+                continue
+            for ref in _type_refs(decl):
+                if ref in info.decl_nodes and ref not in seen:
+                    seen.add(ref)
+                    todo.append(ref)
+                    if info.decl_nodes[ref].type in _TYPE_DECLS:
+                        pinned.setdefault(ref, top)
+    return pinned
+
+
+_EMITS = re.compile(r'"(?:declaration|composite)"\s*:\s*true')
+
+
+def _emits_declarations(pkg: Path) -> bool:
+    """Whether the package writes `.d.ts` files: it publishes types, or one of its own tsconfigs turns them on."""
+    try:
+        data = json.loads((pkg / "package.json").read_text(encoding="utf-8"))
+    except Exception:  # noqa: BLE001
+        data = {}
+    if isinstance(data, dict) and (data.get("types") or data.get("typings") or '"types"' in json.dumps(data.get("exports", ""))):
+        return True
+    return any(_EMITS.search(t.read_text(encoding="utf-8", errors="ignore")) for t in pkg.glob("tsconfig*.json"))
+
+
 def _drop_export_fix(info: TsFileInfo, local: str) -> Optional[dict]:
     """Delete the ``export`` keyword, when that keeps the file a module and touches no other name."""
     decl = info.decl_nodes.get(local)
@@ -579,6 +646,13 @@ def analyze(root: Path, files: Optional[list[Path]] = None, tool_id: str = "srcl
     # `export *`). A test re-exports for tests only: that hides no test-only export.
     exposed = graph.exposed(prod)
     findings: list[Finding] = []
+    emits: dict[Path, bool] = {}
+
+    def declares(f: Path) -> bool:
+        pkg = next((d for d in f.parents if (d / "package.json").is_file() or d == root), root)
+        if pkg not in emits:
+            emits[pkg] = _emits_declarations(pkg)
+        return emits[pkg]
 
     def add(path: Path, line: int, end: int, col: int, rule: str, message: str, fix: Optional[dict] = None) -> None:
         findings.append(Finding(str(path), line, end, col, rule, message, "warning", tool_id, fix))
@@ -592,6 +666,7 @@ def analyze(root: Path, files: Optional[list[Path]] = None, tool_id: str = "srcl
             continue
         if f in entries or f in graph.whole:
             continue
+        pinned = None
         for name, local in sorted(info.local_exports.items()):
             if local == "default" and name == "default" or (f, local) in exposed:
                 continue
@@ -617,6 +692,13 @@ def analyze(root: Path, files: Optional[list[Path]] = None, tool_id: str = "srcl
                 via = ", ".join(sorted(_rel(p, root) for p in passers))
                 add(f, line, end, col, "unused-export", f"`{name}` is re-exported by {via} but never imported")
             elif _used_in_own_file(info, local):
+                if pinned is None:
+                    seen = [v for v in info.local_exports.values() if (f, v) in exposed or graph.users.get((f, v), set()) - {f}]
+                    pinned = _pinned(info, seen) if declares(f) else {}
+                if local in pinned:
+                    # Another file's declaration output can need this name, so dropping `export` can break the build (TS4058).
+                    add(f, line, end, col, "export-used-in-file-only", f"`{name}` is used only in this file, but the type of `{pinned[local]}` uses it: dropping `export` can break declaration output (TS4058), so no fix is offered")
+                    continue
                 fix = _drop_export_fix(info, local) if name == local else None
                 add(f, line, end, col, "export-used-in-file-only", f"`{name}` is used only in this file: drop `export`", fix)
             else:
