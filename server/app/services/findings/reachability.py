@@ -61,6 +61,7 @@ from typing import Iterable, Optional
 from app.services import srcly_config
 from app.services.deps.common import is_test_path, walk_source_files
 from app.services.deps.typescript_deps import _JSON_IMPORT, TS_EXTENSIONS, TsFileInfo, TsImport, TsModuleResolver, parse_ts_file
+from app.services.findings import confidence
 from app.services.findings.model import Finding
 from app.services.findings.tools import Tool, ToolTimeout, timeout_for
 
@@ -581,6 +582,10 @@ def analyze(root: Path, files: Optional[list[Path]] = None, tool_id: str = "srcl
                     used = _own_use(info, local)
                     own = "" if used is None else "; its own file uses it too" if used else "; no production code uses it"
                     add(f, line, end, col, "test-only-export", f"`{name}` is imported only by tests{own}")
+                    if used is not None:
+                        # A test seam: the file needs it, the export only lets a test reach it. Leave it.
+                        findings[-1].confidence = "low" if used else "high"
+                        findings[-1].why = "its own file uses it: a test seam" if used else "its own file does not use it either"
                 continue
             clause = _export_specifier(info, name) if local in info.import_locals else None
             if clause is not None and not passers:
@@ -620,4 +625,5 @@ class ReachabilityTool(Tool):
         findings = analyze(self.root, files, self.id, deadline)
         if findings is None:
             return [], []
+        confidence.tier_unreachable(findings, self.root)
         return findings, [str(f) for f in files]

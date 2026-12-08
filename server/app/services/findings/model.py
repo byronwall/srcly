@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any, Literal, Optional
 
 Severity = Literal["error", "warning"]
+Confidence = Literal["high", "medium", "low"]
 Source = Literal["project", "srcly defaults"]
 
 
@@ -27,6 +28,12 @@ class Finding:
     """A safe mechanical fix for ``srcly fix``: ``{"title", "edits": [{"start",
     "end", "text"}]}`` with byte offsets into the file, or ``{"title",
     "delete": True}`` to delete the file."""
+    confidence: Confidence = "medium"
+    """``high``: the rule and a second, independent check agree; ``srcly fix``
+    acts only on these. ``low``: the second check found a reason to doubt the
+    finding. ``medium``: the rule has no second check yet."""
+    why: str = ""
+    """What the second check found."""
 
     def as_dict(self) -> dict[str, Any]:
         return asdict(self)
