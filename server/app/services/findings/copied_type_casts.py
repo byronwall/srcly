@@ -143,7 +143,15 @@ def parse_output(stdout: str, root: Path, tool_id: str, project: Optional[Path] 
                 f"`{fb['operand']}` is `{fb['type']}`, which has no null or undefined, so the `?.` guards nothing; "
                 f"{_PLAIN.get(fb.get('access'), _PLAIN['property'])}, or fix the type if the value can be missing"
             )
-        findings.append(Finding(fb["file"], fb["line"], fb["endLine"], fb["column"], NULLISH, message, "warning", tool_id))
+        finding = Finding(fb["file"], fb["line"], fb["endLine"], fb["column"], NULLISH, message, "warning", tool_id)
+        source = fb.get("untrusted")
+        if source:
+            where = rel(source["file"]) or source["file"]
+            finding.confidence = "low"
+            finding.why = f"`{source['via']}` is `{source['type']}`, which also types what {source['kind']} reads at {where}:{source['line']}: the data may not match it"
+        elif "untrusted" in fb:
+            finding.confidence, finding.why = "high", "no JSON.parse or .json() result has its type"
+        findings.append(finding)
     return findings, files
 
 

@@ -329,11 +329,111 @@ function checkNullish(sf, node) {
     type: short(checker.typeToString(type), 60),
     fallback: kind === "??" ? short(node.right.getText(sf), 40) : "",
   });
+  fallbackOperands.push(operand);
+}
+
+// -- untrusted types: the second check on dead-nullish-fallback ---------------
+//
+// `JSON.parse(raw) as Saved` and `const s: Saved = await res.json()` give data the
+// checker never saw a type for. Every type reachable from `Saved` (its property types,
+// array elements, union members) can then hold a value that does not match it, so a
+// `??` on such a value may guard real data. A hit whose operand reads through one is
+// low confidence; the source is named.
+const TEST_FILE = /(^|[\\/])(__tests__|tests?)[\\/]|\.(test|spec)\.[cm]?[jt]sx?$/;
+const SCALAR =
+  ts.TypeFlags.Any | ts.TypeFlags.Unknown | ts.TypeFlags.StringLike | ts.TypeFlags.NumberLike | ts.TypeFlags.BigIntLike |
+  ts.TypeFlags.BooleanLike | ts.TypeFlags.EnumLike | ts.TypeFlags.ESSymbolLike | ts.TypeFlags.Null | ts.TypeFlags.Undefined |
+  ts.TypeFlags.Void | ts.TypeFlags.Never | ts.TypeFlags.TypeParameter | ts.TypeFlags.NonPrimitive;
+const TYPE_BUDGET = 20000;
+const libSymbol = (sym) => !!sym?.declarations?.length && sym.declarations.every((d) => !isOwn(d.getSourceFile()));
+// The calls whose result is data from outside the program.
+function untrustedCall(node) {
+  if (!ts.isCallExpression(node) || !ts.isPropertyAccessExpression(node.expression)) return null;
+  const sym = symbolOf(node.expression);
+  if (!fromLib(sym)) return null;
+  const name = checker.getFullyQualifiedName(sym);
+  if (name === "JSON.parse") return "JSON.parse";
+  if (node.expression.name.text === "json" && node.arguments.length === 0) return "a response's .json()";
+  return null;
+}
+// The type the program gives a source's value: a cast, else the type its place expects.
+function claimedType(call) {
+  let e = call;
+  while (ts.isParenthesizedExpression(e.parent) || ts.isAwaitExpression(e.parent) || ts.isNonNullExpression(e.parent)) e = e.parent;
+  const p = e.parent;
+  if ((ts.isAsExpression(p) || ts.isTypeAssertionExpression(p)) && p.expression === e) return checker.getTypeFromTypeNode(p.type);
+  return checker.getContextualType(e) ?? null;
+}
+let untrusted = null;
+function untrustedTypes() {
+  if (untrusted) return untrusted;
+  untrusted = { types: new Map(), symbols: new Map() };
+  const queue = [];
+  for (const sf of program.getSourceFiles()) {
+    if (sf.isDeclarationFile || !isOwn(sf) || TEST_FILE.test(sf.fileName)) continue;
+    if (!sf.text.includes("JSON.parse") && !sf.text.includes(".json(")) continue;
+    const stack = [sf];
+    while (stack.length) {
+      const node = stack.pop();
+      const kind = untrustedCall(node);
+      const type = kind && claimedType(node);
+      if (type) {
+        const at = sf.getLineAndCharacterOfPosition(node.getStart(sf));
+        queue.push([type, { kind, file: path.resolve(sf.fileName), line: at.line + 1 }]);
+      }
+      ts.forEachChild(node, (c) => { stack.push(c); });
+    }
+  }
+  for (let i = 0; i < queue.length && untrusted.types.size < TYPE_BUDGET; i++) {
+    let [t, source] = queue[i];
+    const promised = unwrapPromise(t);
+    if (promised) t = promised;
+    if (t.flags & SCALAR || untrusted.types.has(t)) continue;
+    if (t.isUnion() || t.isIntersection()) {
+      for (const part of t.types) queue.push([part, source]);
+      continue;
+    }
+    const sym = t.aliasSymbol ?? t.getSymbol();
+    // A library type (`string[]`, `Map`, `Date`) is shared by every value of it: it passes on its type
+    // arguments and is never untrusted itself. Only a type the project declares is.
+    const reference = t.flags & ts.TypeFlags.Object && t.objectFlags & ts.ObjectFlags.Reference;
+    for (const arg of [...(reference ? checker.getTypeArguments(t) : []), ...(t.aliasTypeArguments ?? [])]) queue.push([arg, source]);
+    untrusted.types.set(t, null);
+    if (!sym || libSymbol(sym)) continue;
+    untrusted.types.set(t, source);
+    if (!untrusted.symbols.has(sym)) untrusted.symbols.set(sym, source);
+    for (const prop of checker.getPropertiesOfType(t)) queue.push([checker.getTypeOfSymbol(prop), source]);
+    for (const index of [t.getStringIndexType(), t.getNumberIndexType()]) if (index) queue.push([index, source]);
+  }
+  return untrusted;
+}
+function untrustedSource(type) {
+  const { types, symbols } = untrustedTypes();
+  const parts = type.isUnion() || type.isIntersection() ? type.types : [type];
+  for (const t of parts) {
+    if (t.flags & SCALAR) continue;
+    const sym = t.aliasSymbol ?? t.getSymbol();
+    const source = sym && !libSymbol(sym) ? (types.get(t) ?? symbols.get(sym)) : null;
+    if (source) return source;
+  }
+  return null;
+}
+// The operand, then each object it reads through: `a.b.c ?? x` checks `a.b.c`, `a.b` and `a`.
+function untrustedRead(operand) {
+  for (let e = operand, n = 0; e && n < 32; n++) {
+    e = unwrap(e);
+    const source = untrustedSource(checker.getTypeAtLocation(e));
+    if (source) return { ...source, type: short(checker.typeToString(checker.getTypeAtLocation(e)), 60), via: short(e.getText(), 60) };
+    if (ts.isPropertyAccessExpression(e) || ts.isElementAccessExpression(e) || ts.isCallExpression(e) || ts.isNonNullExpression(e)) e = e.expression;
+    else break;
+  }
+  return null;
 }
 
 const files = [];
 const casts = [];
 const fallbacks = [];
+const fallbackOperands = [];
 // Without strictNullChecks every type reads as non-null, so the nullish rule has nothing to go on.
 const strictNulls = options.strictNullChecks ?? !!options.strict;
 let nullishError = null;
@@ -402,6 +502,15 @@ function check(sf, node) {
     source: { file: a.file, line: a.line },
     target: { file: b.file, line: b.line },
   });
+}
+
+// The second check runs only when a fallback was found; a failure leaves the tier out, not the finding.
+if (fallbacks.length) {
+  try {
+    fallbacks.forEach((fb, i) => { fb.untrusted = untrustedRead(fallbackOperands[i]); });
+  } catch (err) {
+    for (const fb of fallbacks) fb.untrustedError = String(err?.message ?? err).slice(0, 120);
+  }
 }
 
 // Rules this run could not check, with why: `srcly findings` reads their count as N/A.
