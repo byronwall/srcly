@@ -125,7 +125,10 @@ def test_a_tool_table_with_a_switch_registers_its_tools(tmp_path: Path):
     )
     # A CLI's own command switch, in a file that sorts first, has a case of the same name.
     write(tmp_path, "src/cli.ts", 'export function run(cmd: string) {\n  switch (cmd) {\n    case "write_eda":\n      return usage();\n  }\n}\nfunction usage() { return 0; }\n')
+    # A tool's empty case right before `default:` runs the default's body.
+    write(tmp_path, "src/alias.ts", 'const MORE = [{ name: "lint_eda", inputSchema: {} }];\nexport function more(name: string) {\n  switch (name) {\n    case "lint_eda":\n    default:\n      return lint();\n  }\n}\nfunction lint() { return 1; }\n')
     idx = build_symbol_index(tmp_path, use_cache=False)
+    assert "\nlint  src/alias.ts:9" in path.build(idx, "lint_eda")
 
     # A tool object (name + inputSchema, what tools/list returns) and the case that runs it.
     out = path.build(idx, "write_eda", "where is the length tested")

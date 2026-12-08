@@ -316,14 +316,14 @@ def _tool_object(n) -> bool:
 
 def _dispatch(n):
     """The code a switch or an ``if`` runs when its value equals the string ``n``, as (the clause, the code
-    it runs): a ``case`` (an empty one runs the next case's body: ``case "old": case "new": {...}``), or an
+    it runs): a ``case`` (an empty one runs the next case's or ``default``'s body: ``case "old": case "new": {...}``), or an
     ``if``'s consequence (``if (name === "x") {...}``, ``if name == "x":``). None otherwise."""
     p = n.parent
     if p is not None and p.type == "switch_case":
         body = p
         while body is not None and body.type == "switch_case" and len(body.named_children) <= 1:
             body = body.next_named_sibling
-        return p, body if body is not None and body.type == "switch_case" else p
+        return p, body if body is not None and body.type in ("switch_case", "switch_default") else p
     if p is not None and p.type == "case_pattern":
         return p.parent, p.parent
     if p is None or p.type not in ("binary_expression", "comparison_operator"):
