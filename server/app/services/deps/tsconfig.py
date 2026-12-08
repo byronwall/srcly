@@ -103,6 +103,18 @@ def unchanged(reads: dict) -> bool:
     return all(stamp(Path(p)) == st for p, st in reads.items())
 
 
+def _note_package_config(spec: str, start: Path) -> None:
+    """Stamp the file a package-based ``extends`` names, where TypeScript finds it: the nearest ``node_modules`` that has it."""
+    if config_reads.get() is None:
+        return
+    for d in (start, *start.parents):
+        base = d / "node_modules" / spec
+        for cand in (base, base.with_name(base.name + ".json"), base / "tsconfig.json"):
+            if cand.is_file():
+                note(cand)
+                return
+
+
 def _read_jsonc(path: Path) -> dict:
     note(path)
     try:
@@ -155,8 +167,11 @@ def load_tsconfig(path: Path, _seen: Optional[set[Path]] = None) -> TsConfig:
     extends = data.get("extends")
     parents = extends if isinstance(extends, list) else [extends] if isinstance(extends, str) else []
     for ext in parents:
-        if not isinstance(ext, str) or not ext.startswith("."):
-            continue  # package-based extends are not resolved
+        if not isinstance(ext, str):
+            continue
+        if not ext.startswith("."):
+            _note_package_config(ext, path.parent)  # not resolved here, but the checker reads it
+            continue
         ext_path = (path.parent / ext).resolve()
         if ext_path.suffix != ".json":
             ext_path = ext_path.with_name(ext_path.name + ".json") if not ext_path.exists() else ext_path

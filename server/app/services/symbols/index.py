@@ -730,7 +730,13 @@ def build_symbol_index(root: Path, use_cache: bool = True, binder: str = "tree-s
             parts.extend(py_parts)
     checked: Optional[CheckerResult] = None
     reason: Optional[str] = None
+    # An engine already running (the server's, after Data Flow) answers from the Program it built then,
+    # which misses a file added since: that answer is fine for this request but is not saved for later ones.
+    current_program = True
     if ts_files and binder == "checker":
+        from app.services.dataflow.engine import registry as shared
+
+        current_program = refresh or (registry if registry is not None else shared).get(root) is None
         checked, reason = query_checker(root, registry, refresh=refresh)
     index = assemble(root, parts, checked)
     if index.binder != "checker":
@@ -740,6 +746,6 @@ def build_symbol_index(root: Path, use_cache: bool = True, binder: str = "tree-s
         with _lock:
             _cache[(root, binder)] = (sig, index)
     # A fallback is never saved, nor an index that reaches outside the root, where the fingerprint does not look.
-    if use_cache and index.binder == binder and not any(f.startswith(("../", "/")) for f in index.checked_files):
+    if use_cache and current_program and index.binder == binder and not any(f.startswith(("../", "/")) for f in index.checked_files):
         save_derived("symbols", root, (binder, sig), reads, index, root_fingerprint)
     return index
