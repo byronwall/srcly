@@ -94,6 +94,11 @@ def test_markdown_data_urls_create_scopes_and_metric(tmp_path):
         And another:
 
         [link](data:text/plain,hello)
+
+        ---
+        metadata:
+          data: rows
+        Use a `data:` URL, not a blob URL: `![alt](data:...)`.
         """,
     )
 
