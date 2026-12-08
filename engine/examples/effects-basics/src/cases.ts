@@ -171,3 +171,53 @@ export function wrappedInputThenSort(items: number[]) {
   box.items.sort();
   return box;
 }
+
+// Effects ownership: a `new Set` or `new Map` from TypeScript's lib is fresh, even when built from a parameter.
+export function freshSetThenAdd(items: readonly string[]) {
+  const seen = new Set(items);
+  seen.add("extra");
+  const counts = new Map<string, number>();
+  counts.set("extra", seen.size);
+  return counts;
+}
+
+
+// Effects identity: `String` is still TypeScript's lib value when a declaration file augments its interface.
+export function labelOf(value: number | null) {
+  return value === null ? "none" : String(value);
+}
+
+// Effects ownership: lib methods that return a new array make a fresh receiver; one that returns an element does not.
+export function splitThenPop(text: string) {
+  const lines = text.split("\n");
+  lines.pop();
+  const keys = Object.keys({ a: 1 });
+  keys.push("b");
+  return [...lines, ...keys];
+}
+
+export function elementThenPush(rows: string[][]) {
+  const first = rows.find((row) => row.length > 0) ?? [];
+  first.push("x");
+  return first;
+}
+
+// Effects ownership: a const of a nested callback is fresh too; the callback's parameter is not.
+export function nestedLocalThenPush(rows: string[]) {
+  return rows.map((row) => {
+    const parts: string[] = [];
+    parts.push(row);
+    return parts;
+  });
+}
+
+export function nestedParameterThenPush(rows: string[][]) {
+  rows.forEach((row) => row.push("x"));
+}
+
+// Effects identity: a lib member a library model row gives a role is not pure: `Storage` reads and writes state outside the program.
+export function rememberTheme(theme: string) {
+  const previous = localStorage.getItem("theme");
+  localStorage.setItem("theme", theme);
+  return previous;
+}

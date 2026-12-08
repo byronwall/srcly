@@ -107,6 +107,35 @@ def tests(root: Path, test_files: Iterable[str], *, module: str, symbol: str | N
     }
 
 
+def named_by(root: Path, test_files: Iterable[str], wanted: Iterable[tuple[str, str]]) -> dict[tuple[str, str], set[Path]]:
+    """
+    For each ``(module, symbol)``: the test files with a line that names ``symbol``, as absolute
+    paths. The same tests ``tests`` reads (those that import or mock ``module``, and the scan's
+    ``test_files``), for many symbols with one import graph.
+    """
+    from app.services import affected
+
+    wanted = list(dict.fromkeys(wanted))
+    modules = sorted({module for module, _ in wanted})
+    top, at = affected.git_root(root, modules)
+    found = affected.importers(top, at)
+    importing: dict[str, set[Path]] = {}
+    for rel, reasons in found.items():
+        for reason in reasons:
+            importing.setdefault(reason["file"], set()).add((top / rel).resolve())
+    scan = {(root / rel).resolve() for rel in test_files}
+    index = {module: i for i, module in enumerate(modules)}
+    cache: dict[Path, list[str]] = {}
+    out: dict[tuple[str, str], set[Path]] = {}
+    for module, symbol in wanted:
+        word = re.compile(rf"\b{re.escape(symbol)}\b")
+        candidates = importing.get(at[index[module]], set()) | scan
+        out[(module, symbol)] = {
+            path for path in candidates if any(word.search(line) for line in cache.setdefault(path, _lines(path)))
+        }
+    return out
+
+
 def _lines(path: Path) -> list[str]:
     try:
         return path.read_text(encoding="utf-8", errors="ignore").splitlines()

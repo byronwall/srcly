@@ -23,7 +23,11 @@ import { hashProgramInputs, type ProgramInputs } from "./fingerprint";
  */
 export const CACHE_DIR_ENV = "SRCLY_DATAFLOW_CACHE_DIR";
 export const CACHE_SWITCH_ENV = "SRCLY_DATAFLOW_CACHE";
-/** Ops whose results are cached: each is a function of the Program alone. */
+/**
+ * Ops whose results are cached: each is a function of the Program alone.
+ * `propertyTargets` is not: it reads every file of the root, and a file added
+ * since the last build is not one of the inputs the cache checks.
+ */
 export const CACHED_OPS = new Set(["routes", "routeSurface", "routeGraph", "anchorGraph", "valueFlow", "selectExpression", "functionEffects", "routePath", "fileExports"]);
 /** Program hashes kept per root; older ones are removed. */
 const KEEP_HASHES = 2;

@@ -60,7 +60,8 @@ def test_findings_lists_one_rule_with_a_count_and_never_reads_a_failed_checker_a
     assert [(r["rule"], r["count"]) for r in got["rules"]] == [("TS2322", None), ("duplicate-type", 1)]
     assert "no node_modules/.bin/tsc" in got["rules"][0]["reason"]
     main(["findings", str(root)])
-    assert "Total: N/A (tsc (tsconfig.json) not run" in capsys.readouterr().out
+    total = next(line for line in capsys.readouterr().out.splitlines() if line.startswith("Total: "))
+    assert total.startswith("Total: N/A (") and "tsc (tsconfig.json) not run" in total
 
     # ruff ran, but its settings may leave the rule off: no finding is N/A, not 0.
     (root / "ok.py").write_text("x = 1\n", encoding="utf-8")
