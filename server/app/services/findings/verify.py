@@ -66,6 +66,11 @@ class Run:
     tail: str
     secs: float
 
+    @property
+    def checked(self) -> bool:
+        """It ran its check: it passed, or it failed with type errors (not a missing tool or a crash)."""
+        return self.code == 0 or any(" error TS" in k for k in self.errors)
+
 
 @dataclass
 class Outcome:
@@ -216,7 +221,8 @@ def plan_scripts(copy: Path, packages: list[pkgs.Package], touched: set[str]) ->
 def errors(output: str, copy: Path) -> Counter:
     """Each error line, with the copy's path and line numbers taken out, so two runs compare."""
     text = _ANSI.sub("", output)
-    for root in {str(copy), str(copy.resolve()), str(copy).replace("/private/", "/", 1)}:
+    # Longest first: `/private/var/…` before the `/var/…` it contains.
+    for root in sorted({str(copy), str(copy.resolve()), str(copy.resolve()).replace("/private/", "/", 1)}, key=len, reverse=True):
         text = text.replace(root, "<repo>")
     out: Counter = Counter()
     for raw in text.splitlines():
@@ -388,11 +394,26 @@ def run(root: Path, applied: list[Finding], planner: Callable) -> Outcome:
                 if r.code != 0:
                     out.notes.append(f"{s.label} (a dependency, built once) failed: {' '.join(r.tail.split())[-200:]}")
             baseline = {s.label: run_script(s, copy, 1800) for s in scripts}
-            for s in scripts:
+            for s in list(scripts):
                 b = baseline[s.label]
-                if b.code != 0:
-                    out.notes.append(f"{s.label} fails before any fix ({sum(b.errors.values())} errors); "
-                                     "only errors it did not have count")
+                if b.checked:
+                    if b.code != 0:
+                        out.notes.append(f"{s.label} fails before any fix ({sum(b.errors.values())} errors); "
+                                         "only errors it did not have count")
+                    continue
+                # It did not run its check, so it cannot tell a good fix from a bad one.
+                scripts.remove(s)
+                out.scripts.remove(s.label)
+                why = f"{s.label} fails on the unchanged copy without a type error ({' '.join(b.tail.split())[-200:]})"
+                if s.pkg.path in touched and s.name in TYPE_CHECKS:
+                    lost = [f for f in try_ if _owner_path(packages, f, top) == s.pkg.path]
+                    try_ = [f for f in try_ if f not in lost]
+                    out.unverified.setdefault(why, []).extend(lost)
+                    out.kept += lost
+                else:
+                    out.notes.append(f"not checked: {why}")
+            if not try_:
+                return out
             timeout = {k: max(MIN_TIMEOUT, 5 * b.secs) for k, b in baseline.items()}
             search = _Search(_Copy(copy, top, try_, planner), scripts, baseline, timeout)
             by_file: dict[str, list[Finding]] = {}
@@ -430,6 +451,11 @@ def run(root: Path, applied: list[Finding], planner: Callable) -> Outcome:
                 "no fix. Look at `git status`, and install again if the dependency folders changed.")
     out.secs = time.perf_counter() - t0
     return out
+
+
+def _owner_path(packages: list[pkgs.Package], f: Finding, top: Path) -> Optional[str]:
+    p = pkgs.owner(packages, Path(f.path), top)
+    return p.path if p else None
 
 
 def _guard_changes(guard: sandbox.LinkGuard) -> list[str]:

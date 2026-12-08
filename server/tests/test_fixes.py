@@ -132,3 +132,11 @@ def test_verify_drops_the_fix_that_breaks_the_check(tmp_path: Path) -> None:
     a = (root / "src/a.ts").read_text()
     assert a.startswith("export interface Shape")
     assert "\nfunction helper()" in a
+
+    # A check script that cannot start checks nothing: its fixes are unverified, never "verified".
+    manifest = json.loads((root / "package.json").read_text())
+    manifest["scripts"]["check-types"] = "node no-such-checker.js"
+    (root / "package.json").write_text(json.dumps(manifest))
+    broken = fixes.run(root, verify=True)
+    assert "Verified" not in broken
+    assert "Unverified 1 fixes: . check-types fails on the unchanged copy without a type error" in broken
