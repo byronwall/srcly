@@ -111,3 +111,19 @@ def test_effects_and_clear_failures(capsys):
     assert status == 1 and out == "" and "TypeScript-only" in err
     status, _, err = _run(capsys, "value-flow-basics/README.md", symbol="x")
     assert status == 1 and "unsupported language" in err
+
+
+def test_impact_on_a_type_member_lists_the_uses_the_checker_binds(capsys):
+    # `Label.label` (a field of a store's state type): its reads in any file, never `other`'s own `label`.
+    target = "value-flow-basics/src/zustand-vanilla.tsx:8"
+    status, text, _ = _run(capsys, target, command="impact", symbol="label")
+    assert status == 0  # not traced, but answered
+    assert "## Uses the checker binds to this member (1 in 1 file: 1 read)" in text
+    assert "- src/zustand-vanilla.tsx:13 read `return <b>{labels.getState().label}</b>;" in text
+    assert "zustand-vanilla.tsx:16" not in text
+    assert "Found by name" not in text
+    # A props type's member keeps the trace of its read in its own file: the bindings that set it.
+    status, text, _ = _run(capsys, "solid-route/src/components/MetricCard.tsx:1", command="impact", symbol="label")
+    assert status == 0
+    assert '- src/components/RecordSummary.tsx:7 component-prop-binding `label="Visible records"`' in text
+    assert "## Uses the checker binds to this member (1 in 1 file: 1 read)" in text
