@@ -190,21 +190,48 @@ def test_vitest_rules_unhandled_errors_kill_and_flags_need_cold():
     assert vitest_outcome({**passing, "unhandledErrors": 1, "unhandledError": "boom"}, 0)[:2] == (
         "killed", "Vitest failed the run with every test passing: boom")
     assert vitest_outcome(passing, 1)[0] == "killed"
-    # The warm worker reads no flag, so `-t` or `--config` must send the run cold.
+    # The warm worker reads no flag, so `--config` must send the run cold.
     assert vitest_flags(["./node_modules/.bin/vitest", "run"]) == []
-    assert vitest_flags(["vitest", "run", "-t", "empty values"]) == ["-t", "empty values"]
+    assert vitest_flags(["vitest", "run", "--config", "unit.ts"]) == ["--config", "unit.ts"]
     assert vitest_flags(["uv", "run", "pytest"]) == []
 
 
-def test_tests_named_in_the_command_are_the_whole_list(repo, capsys):
-    # `srcly refs` would also list this file, and it fails: if srcly added it, the baseline would fail.
-    (repo / "test_other.py").write_text("import mod\n\n\ndef test_other():\n    assert False\n")
-    code = command.run("mod.py:clamp", PYTEST + ["test_mod.py"], fmt="json", cold=True)
-    res = json.loads(capsys.readouterr().out)
-    assert code == 0 and res["tests"] == ["test_mod.py"] and res["tests_from"] == "the command"
-    assert res["counts"] == {"killed": 4, "survived": 2, "timeout": 0, "not-a-kill": 0}
-    with pytest.raises(SystemExit, match="name the tests once"):
-        command.run("mod.py:clamp", PYTEST + ["test_mod.py"], tests=["test_mod.py"], fmt="json")
+# srcly owns the test list: a command that picks tests itself stops before anything runs.
+@pytest.mark.parametrize("cmd", [
+    PYTEST + ["test_mod.py"],  # a path (X10)
+    PYTEST + ["test_mod.py::test_clamp"],  # a node id
+    PYTEST + ["-k", "clamp"],
+    PYTEST + ["-kclamp"],
+    ["vitest", "run", "src/zz/a"],  # a substring filter (X16)
+    ["pnpm", "exec", "vitest", "run", "-t", "empty"],
+    ["npx", "vitest", "related", "--run", "src/two.ts"],  # (X17)
+    ["pnpm", "test", "--", "src/a.test.ts"],  # the script expands to vitest run -- <file> (X14)
+    ["node", "--test", "test_mod.py"],  # any other command: a word that names a test file
+])
+def test_a_command_that_picks_tests_is_refused(repo, capsys, cmd):
+    (repo / "package.json").write_text('{"scripts": {"test": "vitest run"}}')
+    with pytest.raises(SystemExit, match="the command picks tests itself"):
+        command.run("mod.py:clamp", cmd, fmt="json")
+    assert capsys.readouterr().out == ""
+
+
+def test_runner_options_are_not_a_pick(repo):
+    from app.services.mutate.runners import picks_tests
+
+    assert picks_tests(PYTEST + ["-x", "--tb", "short", "-p", "no:randomly"], repo) == []
+    assert picks_tests(["uv", "run", "pytest", "-q"], repo) == []
+    assert picks_tests(["./node_modules/.bin/vitest", "run", "--config", "vitest.unit.ts", "--reporter=dot"], repo) == []
+    assert picks_tests(["node", "--test"], repo) == []
+
+
+def test_a_package_script_runs_only_from_its_own_folder(repo, monkeypatch):
+    # X15: from a subfolder the package manager runs the script from package.json's folder, with no expansion.
+    (repo / "package.json").write_text('{"scripts": {"test": "vitest run"}}')
+    (repo / "src").mkdir()
+    (repo / "src" / "m.py").write_text("def f(x):\n    if x:\n        return 1\n    return 0\n")
+    monkeypatch.chdir(repo / "src")
+    with pytest.raises(SystemExit, match="from the folder that holds its package.json"):
+        command.run("m.py:f", ["pnpm", "test"], fmt="json")
 
 
 def test_pnpm_script_that_runs_vitest_becomes_pnpm_exec(tmp_path):

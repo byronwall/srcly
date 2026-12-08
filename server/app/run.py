@@ -567,17 +567,18 @@ def _run_headless(argv: list[str]) -> None:
         description=(
             "Mutate one function's branches (negate, drop a guard, off-by-one, swap && and ||) in a scratch copy and "
             "run its tests on each. Survivors are leads: behavior no listed test checks. "
+            "srcly picks the tests (srcly refs, or --tests); the command after -- names the runner and its options only. "
             "Example: srcly mutate --at src/lib/query.ts:compareKeys -- pnpm vitest run"
         ),
     )
     mutate_parser.add_argument("--at", required=True, help="<file>:<symbol> (or file::symbol); Outer.name or name@line for one of several.")
-    mutate_parser.add_argument("--tests", nargs="+", help="Test files to run. Default: the test files that import the file (srcly refs).")
+    mutate_parser.add_argument("--tests", nargs="+", help="Test files to run. Default: the test files that import the file (srcly refs). srcly picks the tests: the command must not.")
     mutate_parser.add_argument("--cold", action="store_true", help="Run the command once per mutant; no warm Vitest or pytest worker.")
     mutate_parser.add_argument("--timeout", type=float, help="Seconds per mutant. Default: max(5, 10 x the unmutated run).")
     mutate_parser.add_argument("--limit", type=_positive_int, help="Run the control and the first N mutants only.")
     mutate_parser.add_argument("--list", action="store_true", help="Print the mutants; run nothing.")
     mutate_parser.add_argument("--format", choices=("md", "json"), default="md", help="md (default) or json (every mutant).")
-    mutate_parser.add_argument("--", dest="_dashdash", metavar="COMMAND", help="The test command; the test files are appended to it.")
+    mutate_parser.add_argument("--", dest="_dashdash", metavar="COMMAND", help="The test runner and its options, with no test paths or filters; srcly appends the test files.")
 
     path_parser = subparsers.add_parser(
         "path",

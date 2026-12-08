@@ -10,6 +10,19 @@ srcly mutate --at cli.ts:parseArgs --tests cli.test.ts -- node --experimental-st
 
 `--at` takes `<file>:<symbol>` (or `file::symbol`), relative to the current folder. `Outer.name` picks a method, and `name@line` picks one of several functions with the same name. The command after `--` runs in the copy's version of the current folder, with the test files appended.
 
+## srcly picks the tests
+
+srcly owns the test list: the files `srcly refs` lists (the test files that import or mock the file), or the files `--tests` names. The command after `--` names the runner and its options only. If the command picks tests itself, srcly stops before it runs anything, with "the command picks tests itself ... Name the tests with --tests". These words pick tests:
+
+- a path or a name filter after `vitest`, `vitest run` or `pytest` (`vitest run src/zz/a`, `pytest tests/x.py::t`), and a Vitest mode other than `run` (`vitest related`);
+- `--` after the runner (`pnpm test -- <file>`, which runs `vitest run -- <file>`);
+- `-t`, `--testNamePattern`, `--exclude`, `--dir`, `--project`, `--shard`, `--changed` (Vitest), and `-k`, `-m`, `--deselect`, `--ignore`, `--lf`, `--sw` (pytest);
+- for any other command, a word that names a test file.
+
+A flag's value that srcly does not know as one (`--maxWorkers 2`) reads as a path: write it as `--maxWorkers=2`.
+
+Why one place: when the command and srcly each picked tests, the run used both lists. With `vitest run src/zz/a`, srcly added `b.test.ts` from its own list, and that file killed a mutant that the filter's tests let survive. The report then said "killed" for a test the user had left out.
+
 ## R15's exception
 
 R15 ([recommendations](research/metrics-2026-10-15/originals/recommendations.md), [reconciliation](research/metrics-2026-10-15/reconciliation.md)) says "do not launch mutation suites from Srcly". On 2026-12-06 Byron allowed one exception, with these limits:
@@ -43,9 +56,7 @@ The mutants come from the complexity markers that the analyzers already record (
 
 A run is N/A, with the reason, never "0 survivors", when no test file imports the file (pass `--tests`), when the baseline fails, or when the control survives. A function with no decision points of its own has no mutants; the output names its nested functions.
 
-The default test list is the one `srcly refs` and `explain --at` give: the test files that import or mock the file. Test files or folders that the command names itself (`vitest run a.test.ts`, `pytest tests/x.py::t`) are the whole list instead; srcly stops if `--tests` names tests too. A filter that is not a path (`vitest run query`) is not read as a selection.
-
-`pnpm test` or `pnpm run <name>`, from the package folder, whose script is a plain `vitest ...` command runs as `pnpm exec vitest ...`, so srcly can read Vitest's report and turn its cache off. Any other script runs as written, with the exit-code outcomes.
+`pnpm test` or `pnpm run <name>` whose script is a plain `vitest ...` command runs as `pnpm exec vitest ...`, so srcly can read Vitest's report and turn its cache off. Any other script runs as written, with the exit-code outcomes. A package script (`pnpm`, `npm`, `yarn` or `bun`) runs only from the folder that holds its `package.json`: from a subfolder, the package manager runs it from that other folder, so srcly stops.
 
 ## Outcomes
 
@@ -64,7 +75,7 @@ A command that is not Vitest or pytest has two outcomes: exit 0 is survived, any
 - **Warm Vitest**, when the command names `vitest` with no flag other than `run`: one Vitest instance loads once (Vitest 2, 3 or 4). For each mutant srcly invalidates the file and runs the test files again. On Visual Notes a mutant takes 0.04–0.09 s, against 0.8–1.8 s cold.
 - **Warm pytest**, when the command names `pytest`: a fork server, started with the command's own interpreter. It loads pytest and the third-party modules that the tests reach, read with `ast`, never the project's code. It refuses to start if it holds a module from the project. Each mutant runs in a forked child.
 
-The warm Vitest worker reads none of the command's flags, so `-t`, `--config` or `--project` sends the run cold, with a note. A warm worker that times out is killed, and starts again after the mutant is off the disk. If a warm worker does not start, or fails the baseline, the run goes on cold and says so.
+The warm Vitest worker reads none of the command's flags, so a flag such as `--config` sends the run cold, with a note. A warm worker that times out is killed, and starts again after the mutant is off the disk. If a warm worker does not start, or fails the baseline, the run goes on cold and says so.
 
 The run sets `CI=1`, `UV_NO_SYNC=1` (so `uv run` does not reinstall the project into the linked `.venv`), `PYTHONDONTWRITEBYTECODE=1`, and puts the copy's folder first on `PYTHONPATH` (an editable install points at the checkout). Each write gets a later mtime, so a cache keyed on mtime and size cannot mistake one mutant for another.
 

@@ -91,31 +91,64 @@ def expand_script(cmd: list[str], cwd: Path) -> list[str]:
 
 # Flags whose next word is a value, not a test path.
 VALUE_FLAGS = {
-    "-c", "--config", "-r", "--root", "--dir", "--project", "-t", "--testNamePattern", "--reporter",
-    "--outputFile", "--environment", "--pool", "--shard", "--mode", "--exclude",
-    "-p", "-k", "-m", "-o", "--rootdir", "--confcutdir", "--ignore", "--deselect", "--basetemp", "-W",
+    "-c", "--config", "-r", "--root", "--reporter", "--outputFile", "--environment", "--pool", "--mode",
+    "--maxWorkers", "--minWorkers", "--testTimeout", "--hookTimeout", "--retry", "--bail",
+    "-p", "-o", "-W", "-n", "--rootdir", "--confcutdir", "--basetemp", "--tb", "--maxfail", "--durations",
+    "--timeout", "--import-mode", "--log-level",
 }
+# Flags that pick tests. srcly owns the test list, so a command that picks its own is refused.
+PICK_FLAGS = {
+    "vitest": {"-t", "--testNamePattern", "--exclude", "--dir", "--project", "--shard", "--changed", "--related"},
+    "pytest": {"-k", "-m", "--deselect", "--ignore", "--ignore-glob", "--lf", "--last-failed", "--sw", "--stepwise", "--pyargs"},
+}
+PACKAGE_MANAGERS = {"pnpm", "npm", "yarn", "bun"}
 
 
-def named_tests(cmd: list[str], cwd: Path) -> tuple[list[str], list[str]]:
+def picks_tests(cmd: list[str], cwd: Path) -> list[str]:
     """
-    The test files or folders the command names itself (``vitest run a.test.ts``, ``pytest tests/x.py::t``),
-    and the command without them. A word counts when it is not a flag's value and its path exists.
+    The words with which the command picks tests itself: a path or name filter after ``vitest run`` or
+    ``pytest``, a subcommand such as ``vitest related``, ``--``, or a flag in ``PICK_FLAGS``. For any other
+    command, a word that names a test file. srcly appends its own list, so two lists would both pick.
     """
     kind = kind_of(cmd)
     if kind == "other":
-        return [], cmd
+        from app.services.file_classes import classify
+
+        return [w for w in cmd[1:] if (cwd / w).is_file() and classify(os.path.relpath(cwd / w, cwd))[0] == "test"]
     names = [Path(c).name for c in cmd]
-    start = names.index("vitest") + 1 if kind == "vitest" else next(
-        (i + 1 for i, n in enumerate(names) if n in ("pytest", "py.test") or (i and cmd[i - 1] == "-m" and n == "pytest")), len(cmd))
-    named, keep = [], cmd[:start]
+    if kind == "vitest":
+        start = names.index("vitest") + 1
+    else:
+        start = next(i + 1 for i, n in enumerate(names) if n in ("pytest", "py.test") or (i and cmd[i - 1] == "-m" and n == "pytest"))
+    picked, positional = [], 0
     for i in range(start, len(cmd)):
         word = cmd[i]
-        if not word.startswith("-") and cmd[i - 1] not in VALUE_FLAGS and (cwd / word.split("::")[0]).exists():
-            named.append(word)
-        else:
-            keep.append(word)
-    return named, keep
+        flag = word.split("=", 1)[0] if word.startswith("--") else word[:2]
+        if word == "--" or flag in PICK_FLAGS[kind]:
+            picked.append(word)
+        elif not word.startswith("-") and cmd[i - 1] not in VALUE_FLAGS and cmd[i - 1] not in PICK_FLAGS[kind]:
+            positional += 1
+            # Vitest's mode comes first: `run` is the one that runs once; `related`, `watch` and filters pick.
+            if not (kind == "vitest" and positional == 1 and word == "run"):
+                picked.append(word)
+    return picked
+
+
+def script_folder(cmd: list[str], cwd: Path) -> bool:
+    """
+    True when a package script (``pnpm test``, ``npm run x``) would run from another folder: no
+    package.json here, so the package manager runs it where one is, and srcly's paths point elsewhere.
+    """
+    if len(cmd) < 2 or Path(cmd[0]).name not in PACKAGE_MANAGERS or (cwd / "package.json").exists():
+        return False
+    name = cmd[2] if cmd[1] == "run" and len(cmd) > 2 else cmd[1]
+    for folder in cwd.parents:
+        try:
+            scripts = json.loads((folder / "package.json").read_text()).get("scripts", {})
+        except (OSError, ValueError, AttributeError):
+            continue
+        return cmd[1] in ("run", "test") or name in scripts
+    return False
 
 
 def kind_of(cmd: list[str]) -> str:

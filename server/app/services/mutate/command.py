@@ -168,15 +168,18 @@ def run(at: str, cmd: list[str], *, tests: list[str] | None = None, cold: bool =
     if not cmd:
         raise SystemExit("srcly mutate: give the test command after --, such as -- pnpm vitest run")
     given = cmd
-    expanded = runners.expand_script(cmd, cwd)
-    named, cmd = runners.named_tests(expanded, cwd)
-
-    if named and tests:
-        raise SystemExit(f"srcly mutate: the command names {' '.join(named)}; name the tests once, with --tests or in the command")
-    if named:
-        # The user's own selection: srcly adds no other test file to it.
-        test_list, tests_from = named, "the command"
-    elif tests:
+    if runners.script_folder(cmd, cwd):
+        raise SystemExit(f"srcly mutate: {' '.join(cmd)} runs a package script from the folder that holds its package.json, "
+                         "not from here; run srcly mutate from that folder")
+    cmd = runners.expand_script(cmd, cwd)
+    picked = runners.picks_tests(cmd, cwd)
+    if picked:
+        # srcly owns the test list: one place picks the tests, and the report names them.
+        raise SystemExit(
+            f"srcly mutate: the command picks tests itself ({' '.join(picked)}); srcly picks them. Name the tests with "
+            "--tests <test file> ..., or leave them out for the files srcly refs lists. The command after -- names the "
+            "runner and its options only; write a flag's value as --flag=value.")
+    if tests:
         test_list, tests_from = [os.path.relpath((cwd / t).resolve(), cwd) for t in tests], "--tests"
         missing = [t for t in test_list if not (cwd / t).exists()]
         if missing:
@@ -184,8 +187,8 @@ def run(at: str, cmd: list[str], *, tests: list[str] | None = None, cold: bool =
     else:
         test_list, tests_from = listed_tests(top, rel_top, cwd), "refs"
     result.update(tests=test_list, tests_from=tests_from, command=given)
-    if expanded != given:
-        result["ran_as"] = expanded
+    if cmd != given:
+        result["ran_as"] = cmd
 
     if len(ms) <= 1:
         nested = plan.nested_functions
