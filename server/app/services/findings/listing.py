@@ -25,6 +25,7 @@ from app.services.findings.tools import Tool, run as run_tool
 Skipped = Sequence[tuple[str, str, str]]
 """Configured checks that were not planned: (tool, label, reason)."""
 
+TIERS = ("high", "medium", "low")
 SKIPPED_RULES = {"srcly-casts": copied_type_casts.RULES}
 """The rules a skipped srcly checker would have reported."""
 
@@ -97,9 +98,14 @@ def build(
                 "severity": f.severity,
                 "tool": f.tool,
                 "message": " ".join(f.message.split()),
+                "confidence": f.confidence,
+                "why": f.why,
             }
         )
     found = Counter(row["rule"] for row in rows)
+    tiers: dict[str, Counter] = {}
+    for row in rows:
+        tiers.setdefault(row["rule"], Counter())[row["confidence"]] += 1
 
     reporters: dict[str, set[str]] = {}
     for row in rows:
@@ -114,7 +120,10 @@ def build(
 
     # A skipped srcly checker's rules are still known: their count is N/A, not a misspelling.
     known = sorted({r for t in tools for r in t.rules} | {r for s in skipped for r in SKIPPED_RULES.get(s[0], ())})
-    per_rule = [{"rule": rule, **entry([rule], found[rule])} for rule in wanted or sorted(found)]
+    per_rule = [
+        {"rule": rule, **entry([rule], found[rule]), "confidence": {t: tiers.get(rule, Counter())[t] for t in TIERS}}
+        for rule in wanted or sorted(found)
+    ]
     counted = {e["rule"] for e in per_rule if e["count"] is not None}
     return {
         "root": str(root),
@@ -142,10 +151,18 @@ def render(payload: dict, summary: bool = False) -> str:
             return f"{e['found']} (partial, from the checkers that ran; not counted: {e['reason']})"
         return f"N/A ({e['reason']}; {e['found']} found by the checkers that ran)"
 
-    lines = [] if summary else [f"{f['path']}:{f['line']} {f['rule']} {f['message']}" for f in payload["findings"]]
+    def finding(f: dict) -> str:
+        why = f" ({f['why']})" if f["why"] else ""
+        return f"{f['path']}:{f['line']} {f['rule']} [{f['confidence']}{why}] {f['message']}"
+
+    def tiers(e: dict) -> str:
+        return ", ".join(f"{t} {e['confidence'][t]}" for t in TIERS if e["confidence"][t])
+
+    lines = [] if summary else [finding(f) for f in payload["findings"]]
     if lines:
         lines.append("")
-    lines += [f"{e['rule']}: {count(e)}" for e in payload["rules"]]
+    # A rule with no second check has only medium findings: its count line stays as it was.
+    lines += [f"{e['rule']}: {count(e)}" + (f" ({tiers(e)})" if e["found"] > e["confidence"]["medium"] else "") for e in payload["rules"]]
     if len(payload["filter"]) != 1:
         lines.append(f"Total: {count(payload)}")
     lines += [f"Not checked: {t['checker']}: {t['reason']}" for t in payload["not_checked"]]

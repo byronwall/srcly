@@ -17,7 +17,7 @@ from app.services.findings import astgrep, async_loops, builtin_ts, copied_type_
 from app.services.findings.model import Finding, FindingsResult, ToolRun
 from app.services.findings.tools import SkippedTool, Tool, run
 
-FINDINGS_FORMAT = 3
+FINDINGS_FORMAT = 4
 MAX_MEMORY_ENTRIES = 8
 MAX_DISK_ENTRIES = 40
 # A thread that outlives its tool's own timeout by this much is abandoned.
