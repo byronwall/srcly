@@ -143,7 +143,7 @@ def test_messages_name_the_right_action(tmp_path: Path) -> None:
     fixed = {(Path(f.path).parts[-3], f.line) for f in found if f.rule == "export-used-in-file-only" and f.fix}
     assert fixed == {("app", 1), ("app", 4), ("lib", 4)}
     held = [f.message for f in found if f.rule == "export-used-in-file-only" and not f.fix and "plan.ts" in f.path]
-    assert held == ["`Domain` is used only in this file, but the type of `box` uses it: dropping `export` can break declaration output (TS4058), so no fix is offered"]
+    assert held == ["`Domain` is used only in this file, but keep `export`: the type of `box` uses it, and declaration output can need the name (TS4058)"]
 
     assert got[("group.ts", 2, "unused-export")].endswith("is never imported from this file: delete it from the clause")
     assert got[("alias.ts", 1, "test-only-export")] == "`spare` is imported only by tests; no production code uses it"

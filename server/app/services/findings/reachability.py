@@ -697,7 +697,7 @@ def analyze(root: Path, files: Optional[list[Path]] = None, tool_id: str = "srcl
                     pinned = _pinned(info, seen) if declares(f) else {}
                 if local in pinned:
                     # Another file's declaration output can need this name, so dropping `export` can break the build (TS4058).
-                    add(f, line, end, col, "export-used-in-file-only", f"`{name}` is used only in this file, but the type of `{pinned[local]}` uses it: dropping `export` can break declaration output (TS4058), so no fix is offered")
+                    add(f, line, end, col, "export-used-in-file-only", f"`{name}` is used only in this file, but keep `export`: the type of `{pinned[local]}` uses it, and declaration output can need the name (TS4058)")
                     continue
                 fix = _drop_export_fix(info, local) if name == local else None
                 add(f, line, end, col, "export-used-in-file-only", f"`{name}` is used only in this file: drop `export`", fix)
