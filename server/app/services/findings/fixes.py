@@ -195,5 +195,5 @@ def verify_lines(outcome, root: Path) -> list[str]:
         lines.append(f"Unverified {len(fs)} fixes, not applied: {why}: {shown}")
     lines += [f"Verify note: {n}" for n in outcome.notes]
     if outcome.unverified:
-        lines.append("Run without --verify to apply the unverified fixes too.")
+        lines.append("Run with --no-verify to apply the unverified fixes too.")
     return lines

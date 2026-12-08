@@ -514,9 +514,11 @@ def _headless_parser() -> argparse.ArgumentParser:
     fix_parser.add_argument("--write", action="store_true", help="Apply the fixes. Without it, print the diff.")
     fix_parser.add_argument(
         "--verify",
-        action="store_true",
+        action=argparse.BooleanOptionalAction,
+        default=None,
         help="Apply the fixes in a scratch copy first, run each changed package's type-check script (its build when "
-        "it publishes declarations, and its dependents' type checks), and keep only the fixes that add no error.",
+        "it publishes declarations or deletes a file, and its dependents' type checks), and keep only the fixes that "
+        "add no error. On by default with --write; --no-verify writes every fix unchecked.",
     )
 
     findings_parser = subparsers.add_parser(
@@ -683,7 +685,8 @@ def _dispatch(args) -> None:
     if args.command == "fix":
         from app.services.findings import fixes
 
-        print(fixes.run(_resolve_target_path(args.path), set(args.rule or ()), apply=args.write, verify=args.verify))
+        print(fixes.run(_resolve_target_path(args.path), set(args.rule or ()), apply=args.write,
+                        verify=args.write if args.verify is None else args.verify))
         return
     if args.command == "findings":
         from app.services.findings import listing
