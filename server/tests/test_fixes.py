@@ -89,3 +89,15 @@ def test_fix_names_the_findings_it_cannot_fix(tmp_path: Path) -> None:
     again = fixes.run(root)
     assert "Would apply 0 fixes in 0 files." in again
     assert "src/state.ts:1 export-used-in-file-only `setA`" in again
+
+    # Only high confidence findings are fixed: a data file names `legacy.ts`, so it stays (explorEDA's data scripts).
+    (root / "sources.json").write_text('{"legacy": "src/legacy.ts"}\n', encoding="utf-8")
+    (root / "src/legacy.ts").write_text("export {};\n", encoding="utf-8")
+    (root / "src/old.ts").write_text("export {};\n", encoding="utf-8")
+    out = fixes.run(root, {"unreachable-file"}, apply=True)
+    assert not (root / "src/old.ts").exists()
+    assert (root / "src/legacy.ts").exists()
+    assert (
+        "Skipped 1 fixes that are not high confidence (srcly fix acts only on high):\n"
+        "  unreachable-file: 1 low, such as src/legacy.ts:1: named by sources.json: it may be run or loaded by name"
+    ) in out

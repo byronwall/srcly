@@ -54,6 +54,20 @@ def _returns(body):
         stack.extend(node.children)
 
 
+def _imported_names(stmt) -> set[str]:
+    """The local names ``import { a, b as c } from "solid-js"`` binds to solid-js's own export of that name."""
+    clause = next((c for c in stmt.children if c.type == "import_clause"), None)
+    named = next((c for c in clause.children if c.type == "named_imports"), None) if clause is not None else None
+    names = set()
+    for spec in named.named_children if named is not None else []:
+        if spec.type != "import_specifier":
+            continue
+        name, alias = spec.child_by_field_name("name"), spec.child_by_field_name("alias")
+        if alias is None or alias.text == name.text:
+            names.add(name.text.decode())
+    return names
+
+
 def _import_edit(stmt) -> Optional[dict]:
     """Add ``onCleanup`` to ``import { ... } from "solid-js"`` (nothing when it is there)."""
     clause = next((c for c in stmt.children if c.type == "import_clause"), None)
@@ -75,6 +89,8 @@ def check_source(path: str, source: bytes, tool_id: str) -> list[Finding]:
     if solid is None:
         return []
     findings: list[Finding] = []
+    # The second check: the hook's name is solid-js's own here, not a local function or a wrapper that shares it.
+    own_hooks = _imported_names(solid)
     stack = [root]
     while stack:
         node = stack.pop()
@@ -120,6 +136,8 @@ def check_source(path: str, source: bytes, tool_id: str) -> list[Finding]:
                     "error",
                     tool_id,
                     fix,
+                    confidence="high" if hook in own_hooks else "low",
+                    why=f"`{hook}` is imported from solid-js" if hook in own_hooks else f"`{hook}` is not imported from solid-js here",
                 )
             )
     findings.sort(key=lambda f: (f.line, f.column))
