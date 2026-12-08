@@ -189,7 +189,7 @@ def test_a_second_check_sets_each_reach_finding_tier(tmp_path: Path) -> None:
 
     app = tmp_path.resolve() / "app"
     _write(app / "package.json", '{"name": "app"}')
-    _write(app / "src" / "index.ts", 'import { edgeScrollSpeed } from "./drag";\nimport { stats } from "./stats";\nimport { profile } from "./profiles";\nedgeScrollSpeed(); stats(); profile();\n')
+    _write(app / "src" / "index.ts", 'import { edgeScrollSpeed } from "./drag";\nimport { stats } from "./stats";\nimport { profile } from "./profiles";\nimport { rows } from "./rows";\nedgeScrollSpeed(); stats(); profile(); rows();\n')
     # Live: run by hand from a README, and what it imports without an extension (closure).
     _write(app / "public" / "datasets" / "README.md", "Rebuild with `pnpm tsx data-samples/battery_day.ts`.\n")
     _write(app / "data-samples" / "battery_day.ts", 'import { load } from "./prepare/shared";\nload();\n')
@@ -203,9 +203,11 @@ def test_a_second_check_sets_each_reach_finding_tier(tmp_path: Path) -> None:
     # A test seam (the file uses it) and test-only code (it does not).
     _write(app / "src" / "drag.ts", "export const edgeScrollSpeed = () => speed();\nexport const speed = () => 1;\nexport const unusedHelper = () => 2;\n")
     _write(app / "src" / "drag.test.ts", 'import { speed, unusedHelper } from "./drag";\nspeed(); unusedHelper();\n')
-    # Two files share a type name: the other names it and imports this module by path, so the graph may have missed it.
+    # An import through an alias the graph cannot resolve (visual-notes' `~/server/notes/note-views`) is a use it missed;
+    # a same-named local in a file that imports something else from the module is not.
     _write(app / "src" / "stats.ts", "export interface CategoryStatistics { n: number }\nexport const stats = (): CategoryStatistics => ({ n: 1 });\n")
-    _write(app / "src" / "profiles.ts", 'import { stats } from "./stats";\nexport interface CategoryStatistics { m: number }\nexport const profile = stats;\n')
+    _write(app / "src" / "profiles.ts", 'import { stats } from "./stats";\nimport type { CategoryStatistics as C } from "~/src/stats";\nexport const profile = (c?: C) => stats;\n')
+    _write(app / "src" / "rows.ts", "export interface CategoryStatistics { m: number }\nexport const rows = (): CategoryStatistics => ({ m: 1 });\n")
 
     _, findings = run(ReachabilityTool(app))
     got = {(Path(f.path).relative_to(app).as_posix(), f.rule, f.line): f.confidence for f in findings}
@@ -220,7 +222,7 @@ def test_a_second_check_sets_each_reach_finding_tier(tmp_path: Path) -> None:
         ("src/drag.ts", "test-only-export", 2): "low",
         ("src/drag.ts", "test-only-export", 3): "high",
         ("src/stats.ts", "export-used-in-file-only", 1): "low",
-        ("src/profiles.ts", "unused-export", 2): "high",
+        ("src/rows.ts", "export-used-in-file-only", 1): "high",
     }
     why = {(Path(f.path).name, f.line): f.why for f in findings}
     assert why[("battery_day.ts", 1)] == "named by public/datasets/README.md: it may be run or loaded by name"

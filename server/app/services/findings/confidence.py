@@ -21,11 +21,10 @@ not see. On explorEDA this demoted 43 of 51 live hits and 0 of 10 dead files
 Otherwise it is ``high``.
 
 ``export-used-in-file-only`` and ``unused-export`` read the same graph. Their
-second check: is there a code file (not prose) that names both the export, as
-a whole word, and its module as a path segment (``"./fieldProfiles"``, or the
-folder of an ``index`` file)? That is an import the graph did not resolve, so
-the finding is ``low``. On explorEDA this demotes 5 of 457 and 2 of 51, and no
-labelled right-act hit.
+second check: does another file import the name from a path that ends in the
+module (``import { NAME } from "~/lib/stem"``)? That is an import the graph did
+not resolve, so the finding is ``low``. A same-named local, a comment, a
+string, or a re-export the graph already follows is not.
 
 Other rules set their own tier where they find the second fact:
 ``test-only-export`` (does the declaring file use the name too: a test seam),
@@ -120,6 +119,22 @@ def names_by_file(repo: Path, files: Iterable[str], idents: Iterable[str]) -> di
     return out
 
 
+def _imports_name(text: Optional[str], name: str, stem: str) -> bool:
+    """
+    Whether ``text`` imports ``name`` from a path that ends in the module
+    ``stem``: ``import { a, NAME } from "~/lib/stem"``, ``const { NAME } =
+    require("../stem")``. A re-export (``export { NAME } from``) is not one:
+    the graph already follows those.
+    """
+    if text is None:
+        return False
+    clause = rf"\{{[^{{}}]*(?<![\w$]){re.escape(name)}(?![\w$])[^{{}}]*\}}"
+    path = rf"['\"`][^'\"`\n]*(?<=[/'\"`]){re.escape(stem)}(?:\.[\w.]+)?['\"`]"
+    imported = rf"\bimport\s+(?:type\s+)?(?:[\w$]+\s*,\s*)?{clause}\s*from\s*{path}"
+    required = rf"{clause}\s*=\s*(?:await\s+)?(?:require|import)\s*\(\s*{path}"
+    return re.search(f"{imported}|{required}", text) is not None
+
+
 def _names_module(text: Optional[str], stem: str) -> bool:
     """Whether ``text`` names a module by ``stem`` as a path segment: ``"./prepare/shared"``, ``"@/lib/fieldProfiles.js"``."""
     return text is not None and re.search(rf"(?<=[/'\"`]){re.escape(stem)}(?=[/'\"`.])", text) is not None
@@ -175,17 +190,17 @@ def tier_reach(findings: list[Finding], root: Path) -> None:
 
     _tier_unreachable(hits, rel, by_file, {rel[f.path]: stems[f.path] for f in hits}, text)
     for f, name in exports:
-        # Code that names both the export and its module: an import the graph did not resolve. Prose, or a
-        # same-named symbol in a file that never names the module, is not a use.
+        # Another file imports the name from a path that ends in its module: an import the graph did not
+        # resolve. A same-named local, a comment, a string or a re-export is not (10 of 10 hand-checked on visual-notes).
         others = sorted(
             g for g, found in by_file.items()
-            if name in found and g != rel[f.path] and _names_module(text(g), stems[f.path])
+            if name in found and g != rel[f.path] and _imports_name(text(g), name, stems[f.path])
         )
         if others:
             more = f" and {len(others) - 1} more" if len(others) > 1 else ""
-            f.confidence, f.why = "low", f"{others[0]}{more} names `{name}` and its module: a use the import graph may miss"
+            f.confidence, f.why = "low", f"{others[0]}{more} imports `{name}` from a path like its module: a use the import graph may miss"
         else:
-            f.confidence, f.why = "high", f"no other code file names both `{name}` and its module"
+            f.confidence, f.why = "high", f"no other file imports `{name}` from a path like its module"
 
 
 def _tier_unreachable(
