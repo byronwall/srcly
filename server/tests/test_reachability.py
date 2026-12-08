@@ -127,9 +127,23 @@ def test_messages_name_the_right_action(tmp_path: Path) -> None:
     _write(app / "src" / "alias.ts", 'import { rankBetween } from "./rank";\nexport { rankBetween as spare };\n')
     # A destructured local in an `export { }` clause is the file's own; a default export of a local is no use of it.
     _write(app / "src" / "own.ts", "const [item] = [1];\nconsole.log(item);\nconst feature = 1;\nexport { item };\nexport default feature;\n")
-    _write(app / "src" / "index.ts", 'import "./group";\nimport "./alias";\nimport "./own";\nimport { used } from "./lib";\nused();\n')
+    _write(app / "src" / "index.ts", 'import "./group";\nimport "./alias";\nimport "./own";\nimport { used } from "./lib";\nimport { box } from "./plan";\nused(); box();\n')
+    # The type of an export another file uses needs `Domain` (through `make`, whose name it never needs). In a
+    # package that writes `.d.ts` files, dropping its `export` breaks the build (TS4058); in an app it does not.
+    plan = "export interface Domain { n: number }\nexport function box() { return { d: make() }; }\nfunction make(): Domain { return { n: 1 }; }\n" \
+        "export type Free = string;\nconst free: Free = '';\nconsole.log(free);\n"
+    _write(app / "src" / "plan.ts", plan)
+    lib = tmp_path.resolve() / "lib"
+    _write(lib / "package.json", '{"name": "lib", "main": "src/index.ts", "types": "src/index.ts"}')
+    _write(lib / "src" / "index.ts", 'import { box } from "./plan";\nexport const boxed = () => box().d;\n')
+    _write(lib / "src" / "plan.ts", plan)
 
-    got = {(Path(f.path).name, f.line, f.rule): f.message for f in analyze(tmp_path)}
+    found = analyze(tmp_path)
+    got = {(Path(f.path).name, f.line, f.rule): f.message for f in found}
+    fixed = {(Path(f.path).parts[-3], f.line) for f in found if f.rule == "export-used-in-file-only" and f.fix}
+    assert fixed == {("app", 1), ("app", 4), ("lib", 4)}
+    held = [f.message for f in found if f.rule == "export-used-in-file-only" and not f.fix and "plan.ts" in f.path]
+    assert held == ["`Domain` is used only in this file, but the type of `box` uses it: dropping `export` can break declaration output (TS4058), so no fix is offered"]
 
     assert got[("group.ts", 2, "unused-export")].endswith("is never imported from this file: delete it from the clause")
     assert got[("alias.ts", 1, "test-only-export")] == "`spare` is imported only by tests; no production code uses it"
