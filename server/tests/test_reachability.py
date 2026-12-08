@@ -29,11 +29,21 @@ def test_reachability_follows_imports_and_config_strings(tmp_path: Path) -> None
     )
     # Shares the name `format` with a.ts; only a.ts's is imported.
     _write(app / "src" / "lib" / "b.ts", "export const other = 1;\nexport function format() {}\n")
-    _write(app / "src" / "lib" / "a.test.ts", 'import { forTests, forBoth } from "./a";\nforTests + forBoth;\n')
+    # A test's own `export *` is no public surface: `forTests` stays test-only.
+    _write(app / "src" / "lib" / "a.test.ts", 'import { forTests, forBoth } from "./a";\nexport * from "./a";\nforTests + forBoth;\n')
     _write(app / "src" / "lib" / "dead.ts", "export const dead = 1;\n")
     _write(app / "src" / "ws" / "jobs.ts", "export default {};\n")
     _write(app / "src" / "test" / "server-only.ts", "export {};\n")
     _write(app / "tools" / "seed.ts", "export {};\n")
+    # A package entry's public surface: names it re-exports, by name or through `export *` (here two deep), stay exported.
+    # 30 `export *` lines before it: a wide barrel (`@pandacss/shared` has 45) must not cut the walk short.
+    for i in range(30):
+        _write(app / "src" / "lib" / f"w{i}.ts", f"export const w{i} = {i};\n")
+    wide = "".join(f'export * from "./lib/w{i}";\n' for i in range(30))
+    _write(app / "src" / "index.ts", wide + 'export * from "./lib/pub";\nexport { named } from "./lib/named";\n')
+    _write(app / "src" / "lib" / "pub.ts", 'export * from "./api";\n')
+    _write(app / "src" / "lib" / "api.ts", "export function outer() { return inner(); }\nexport function inner() { return 1; }\n")
+    _write(app / "src" / "lib" / "named.ts", "export const named = 1;\n")
 
     got = {(Path(f.path).relative_to(app).as_posix(), f.rule, f.line) for f in analyze(tmp_path)}
 
