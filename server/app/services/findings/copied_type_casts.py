@@ -47,6 +47,7 @@ import os
 from pathlib import Path
 from typing import Optional
 
+from app.services import srcly_config
 from app.services.deps.common import is_test_path
 from app.services.file_classes import classify
 from app.services.findings import typescript
@@ -95,12 +96,14 @@ def parse_output(stdout: str, root: Path, tool_id: str, project: Optional[Path] 
         raise ToolFailed(str(data["error"]))
     shown = project if project is not None and project.is_dir() else _base(root)
 
+    def base_of(path: Path) -> Path:
+        return shown if shown in path.parents else _base(root)
+
     def rel(file: str) -> Optional[str]:
         path = Path(file)
         if path != root and root not in path.parents:
             return None
-        base = shown if shown in path.parents else _base(root)
-        return path.relative_to(base).as_posix()
+        return path.relative_to(base_of(path)).as_posix()
 
     def keep(file: str) -> bool:
         r = rel(file)
@@ -131,7 +134,7 @@ def parse_output(stdout: str, root: Path, tool_id: str, project: Optional[Path] 
         )
     for fb in data.get("fallbacks", []):
         r = rel(fb["file"])
-        if r is None or is_test_path(r) or _VENDORED_UI.search(r) or classify(r, root)[0] in ("vendored", "generated"):
+        if r is None or is_test_path(r) or _VENDORED_UI.search(r) or classify(r, base_of(Path(fb["file"])))[0] in ("vendored", "generated"):
             continue
         if fb["kind"] == "??":
             message = (
@@ -190,7 +193,8 @@ class CopiedTypeCastTool(Tool):
             root=root,
             extensions=typescript.TS_EXTENSIONS,
             timeout=timeout_for("srcly-casts"),
-            signature_paths=(config, SCRIPT),
+            # `[classes]` in srcly.toml can hide a file's fallbacks; it sits outside a scoped scan's folder.
+            signature_paths=(config, SCRIPT, srcly_config.load(root).repo / srcly_config.FILE_NAME),
         )
         self.config = config
         self.node = node

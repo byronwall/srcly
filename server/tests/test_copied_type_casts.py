@@ -254,3 +254,29 @@ def test_a_fallback_on_a_type_that_also_types_parsed_json_is_low_confidence(tmp_
     assert got[("history.ts", 4)][1] == (
         "`scale` is `SerializedColorScale`, which also types what JSON.parse reads at src/session.ts:4: the data may not match it"
     )
+
+
+def test_a_scoped_scan_reads_srcly_toml_classes_as_the_repo_scan_does(tmp_path: Path):
+    """#746: a `[classes]` glob is relative to the Git root; a scan of a subfolder or one file must apply it too."""
+    import subprocess
+
+    root = project(tmp_path)
+    subprocess.run(["git", "init", "-q", str(root)], check=True)
+    write(root, "srcly.toml", '[classes]\ngenerated = ["src/gen/client.ts"]\n')
+    write(root, "src/gen/client.ts", 'export const pick = (x: string) => x ?? "a";\n')
+    write(root, "src/view.ts", 'export const show = (x: string) => x ?? "b";\n')
+
+    def nullish(scan: Path) -> list[str]:
+        tool = copied_type_casts.plan(scan, root)[0]
+        return sorted(Path(f.path).relative_to(root).as_posix() for f in run(tool)[1] if f.rule == "dead-nullish-fallback")
+
+    assert nullish(root) == ["src/view.ts"]
+    assert nullish(root / "src") == ["src/view.ts"]
+    assert nullish(root / "src" / "gen") == []
+    assert nullish(root / "src" / "gen" / "client.ts") == []
+    # srcly.toml is outside a scoped scan's folder, so its fingerprint does not see an edit: the signature must.
+    tool = copied_type_casts.plan(root / "src", root)[0]
+    before = tool.signature()
+    write(root, "srcly.toml", '[classes]\ngenerated = ["src/view.ts"]\n')
+    os.utime(root / "srcly.toml", ns=(2, 2))
+    assert tool.signature() != before
