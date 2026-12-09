@@ -673,6 +673,23 @@ def test_pytest_config_that_skips_a_listed_test_is_reported(repo, capsys, cold):
     assert res["counts"] == {"killed": 4, "survived": 2, "timeout": 0, "not-a-kill": 0}
 
 
+@pytest.mark.parametrize("cold", [True, False], ids=["cold", "warm"])
+def test_pytest_rootdir_that_does_not_hold_the_listed_tests(repo, capsys, cold):
+    # X10: the config in qa/ makes qa pytest's rootdir, so the listed tests sit outside it and their node ids have no
+    # file part. Both still ran, the inherited method for the file that collected it.
+    (repo / "qa").mkdir()
+    (repo / "qa" / "pytest.ini").write_text("[pytest]\npythonpath = ..\n")
+    (repo / "base_cases.py").write_text("from mod import clamp\n\n\nclass Cases:\n    def test_mid(self):\n"
+                                        "        assert clamp(5, 0, 10) == 5\n")
+    (repo / "test_inherit.py").write_text("from base_cases import Cases\n\n\nclass TestInherit(Cases):\n    pass\n")
+    code = command.run("mod.py:clamp", [*PYTEST, "--config-file=qa/pytest.ini"], fmt="json", cold=cold,
+                       tests=["test_mod.py", "test_inherit.py"])
+    res = json.loads(capsys.readouterr().out)
+    assert code == 0, res
+    assert res["tests"] == ["test_mod.py", "test_inherit.py"]
+    assert res["counts"] == {"killed": 4, "survived": 2, "timeout": 0, "not-a-kill": 0}
+
+
 HELPER = '''import inspect
 import os
 import subprocess
