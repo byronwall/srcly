@@ -45,17 +45,31 @@ def copy_env(top: Path, copy: Path) -> dict[str, str]:
     srcly's environment, with each path that names a place in the checkout ``top`` (a whole value, or one
     entry of a list such as ``PATH``) naming the same place in ``copy``. ``VIRTUAL_ENV``, ``CONDA_PREFIX`` or
     ``UV_PROJECT_ENVIRONMENT`` naming the checkout's venv let ``uv run --active`` recreate it there (#728).
-    A path reached through a link (``/var`` for ``/private/var``) counts: each folder above it is resolved.
+    A path counts when one of its folders resolves into the checkout (``/var`` for ``/private/var``, a link
+    to a package folder) or is the checkout in another spelling (case, on macOS). A place the checkout has
+    and the copy does not (an ignored folder such as direnv's ``.direnv/python-3.x``) keeps its checkout
+    path: the tests may need it, and there is no copy of it to name.
     """
     top = top.resolve()
+    here = top.stat()
+
+    def inside(folder: Path) -> Path | None:
+        real = folder.resolve()
+        if real.is_relative_to(top):
+            return real.relative_to(top)
+        try:
+            return Path() if os.path.samestat(folder.stat(), here) else None
+        except OSError:
+            return None
 
     def moved(part: str) -> str:
         if not os.path.isabs(part):
             return part
         p = Path(part)
         for i, folder in enumerate([p, *p.parents][::-1]):
-            if folder.resolve() == top:
-                return str(copy.joinpath(*p.parts[i + 1 :]))
+            if (rel := inside(folder)) is not None:
+                new = copy / rel / Path(*p.parts[i + 1 :])
+                return str(new) if os.path.lexists(new) or not os.path.lexists(p) else part
         return part
 
     return {k: os.pathsep.join(map(moved, v.split(os.pathsep))) for k, v in os.environ.items()}

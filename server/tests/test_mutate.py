@@ -440,6 +440,29 @@ def test_uv_recreating_the_venv_in_the_copy_leaves_the_checkouts(repo, tmp_path,
     assert sorted(str(p.relative_to(repo)) for p in (repo / ".venv").rglob("*")) == venv
 
 
+def test_environment_paths_into_the_checkout_name_the_copy(tmp_path, monkeypatch):
+    # #728 break-it: every route to the checkout's venv names the copy's, and a folder the copy lacks keeps its path.
+    top, copy = tmp_path / "Repo", tmp_path / "copy"
+    for root in (top, copy):
+        (root / "pkg" / ".venv" / "bin").mkdir(parents=True)
+    (top / ".direnv" / "python-3.14" / "bin").mkdir(parents=True)  # ignored, so not in the copy
+    (tmp_path / "pkg-link").symlink_to(top / "pkg")
+    case = tmp_path / "rEPO"
+    env = {
+        "VIRTUAL_ENV": str(tmp_path / "pkg-link" / ".venv"),  # X3: a link to a package folder
+        "CONDA_PREFIX": str(case / "pkg" / ".venv") if case.exists() else str(top / "pkg" / ".venv"),  # X2
+        "PATH": os.pathsep.join([str(top / ".direnv" / "python-3.14" / "bin"), "", "/usr/bin"]),  # C3
+        "PWD": str(top),
+        "DATABASE_URL": "postgres://u@host:5432/db",
+    }
+    monkeypatch.setattr(os, "environ", env)
+    got = runners.copy_env(top, copy)
+    assert got["VIRTUAL_ENV"] == got["CONDA_PREFIX"] == str(copy / "pkg" / ".venv")
+    assert got["PATH"] == env["PATH"]
+    assert got["PWD"] == str(copy)
+    assert got["DATABASE_URL"] == env["DATABASE_URL"]
+
+
 
 @pytest.mark.skipif(shutil.which("uv") is None, reason="needs uv")
 def test_warm_pytest_starts_in_the_copys_venv_folder(repo, capsys, monkeypatch):
