@@ -293,3 +293,48 @@ def test_write_keeps_a_save_made_after_the_plan(tmp_path: Path, monkeypatch: pyt
     assert "src/dead.ts: it was saved while srcly wrote it" in out
     kept = list(dead.parent.glob(".dead.ts.srcly-fix-*"))
     assert [p.read_text() for p in kept] == [STALE["src/dead.ts"]] and f"its own copy in {kept[0].name}" in out
+
+
+@pytest.mark.skipif(not TSC.exists(), reason="needs client/node_modules (pnpm install in client/)")
+def test_fix_keeps_the_declaration_build_passing(tmp_path: Path) -> None:
+    """
+    #723, #740: a type that declaration output names through a shorthand field, a destructured binding or an
+    overload signature keeps `export`; an overload set loses `export` on every signature or none (TS2383).
+    """
+    root = tmp_path.resolve()
+    lib = (
+        "export interface Short { a: number }\n"
+        "export interface Destr { b: number }\n"
+        "export interface Over { c: number }\n"
+        "export interface Gone { d: number }\n"
+        "const short: Short = { a: 1 };\n"
+        "const { destr } = { destr: { b: 1 } as Destr };\n"
+        "export function make() { return { short, destr }; }\n"
+        "export function layout(o: number): Over;\n"
+        "export function layout(o: string): string;\n"
+        "export function layout(o: unknown): unknown { return o; }\n"
+        "export function pick(a: string): number;\n"
+        "export function pick(a: number): number;\n"
+        "export function pick(a: unknown): number { return a ? 1 : 0; }\n"
+        "const gone: Gone = { d: pick(1) };\n"
+        "console.log(gone);\n"
+    )
+    files = {
+        "package.json": json.dumps({"name": "lib", "main": "./src/index.ts", "types": "./out/index.d.ts"}),
+        "tsconfig.json": json.dumps({"compilerOptions": {"strict": True, "declaration": True, "emitDeclarationOnly": True, "outDir": "out", "rootDir": "src"}, "include": ["src"]}),
+        # Another file's declaration output names lib.ts's types through the import: each must stay exported.
+        "src/index.ts": 'import { make, layout } from "./lib";\nexport function use() { return [make(), layout(1)] as const; }\n',
+        "src/lib.ts": lib,
+    }
+    for rel, text in files.items():
+        (root / rel).parent.mkdir(parents=True, exist_ok=True)
+        (root / rel).write_text(text, encoding="utf-8")
+    assert _tsc(root).returncode == 0
+
+    fixes.run(root, apply=True)
+    out = _tsc(root)
+    assert out.returncode == 0, out.stdout
+    after = (root / "src/lib.ts").read_text()
+    assert after == (
+        lib.replace("export interface Gone", "interface Gone").replace("export function pick", "function pick")
+    ), after

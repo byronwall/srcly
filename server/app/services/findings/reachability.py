@@ -532,20 +532,63 @@ def find_entries(graph: Graph, extra_globs: Iterable[str] = ()) -> tuple[set[Pat
 # -- findings ----------------------------------------------------------------
 
 
-def _decl_name_node(node):
-    if node.type == "variable_declarator":
-        return node.child_by_field_name("name")
-    return node.child_by_field_name("name")
+_NAMED_DECLS = frozenset({
+    "function_declaration", "generator_function_declaration", "function_signature", "class_declaration",
+    "abstract_class_declaration", "interface_declaration", "type_alias_declaration", "enum_declaration", "internal_module",
+})
+
+
+def _top_decls(info: TsFileInfo) -> dict[str, list]:
+    """
+    Every top-level declaration of each name, in file order: each overload signature with its implementation,
+    each half of a merge, and for a name a destructuring pattern binds, the whole declarator (its value types it).
+    """
+    from app.services.deps.typescript_deps import pattern_names
+
+    out: dict[str, list] = {}
+    for stmt in info.tree_root.children if info.tree_root is not None else []:
+        node = stmt.child_by_field_name("declaration") if stmt.type == "export_statement" else stmt
+        if node is not None and node.type == "ambient_declaration":
+            node = node.named_children[0] if node.named_children else None
+        if node is None:
+            continue
+        if node.type in ("lexical_declaration", "variable_declaration"):
+            for d in node.named_children:
+                name = d.child_by_field_name("name") if d.type == "variable_declarator" else None
+                if name is not None:
+                    for n in [name.text.decode()] if name.type == "identifier" else pattern_names(name):
+                        out.setdefault(n, []).append(d)
+        elif node.type in _NAMED_DECLS and node.child_by_field_name("name") is not None:
+            out.setdefault(node.child_by_field_name("name").text.decode(), []).append(node)
+    return out
+
+
+_PATTERN_READS = {"object_assignment_pattern": "right", "assignment_pattern": "right", "pair_pattern": "key"}
+
+
+def _binding_ids(decls: list, local: str) -> set[int]:
+    """The ids of the nodes that bind ``local`` in ``decls`` (its ``_top_decls`` entry): no use reads them."""
+    out: set[int] = set()
+    for d in decls:
+        name = d.child_by_field_name("name")
+        stack = [name] if name is not None else []
+        while stack:
+            n = stack.pop()
+            if n.text == local.encode() and n.type in ("identifier", "type_identifier", "shorthand_property_identifier_pattern"):
+                out.add(n.id)
+            # A pattern's default value and a computed key are reads, not bindings.
+            read = n.child_by_field_name(_PATTERN_READS[n.type]) if n.type in _PATTERN_READS else None
+            stack.extend(c for c in n.children if c != read)
+    return out
 
 
 def _used_in_own_file(info: TsFileInfo, local: str) -> bool:
-    """Whether ``local`` is referenced in its file beyond its declaration and export clause."""
-    decl = info.decl_nodes.get(local)
-    skip = _decl_name_node(decl).id if decl is not None and _decl_name_node(decl) is not None else None
+    """Whether ``local`` is referenced in its file beyond its declarations and export clause."""
+    skip = _binding_ids(_top_decls(info).get(local, []), local)
     stack = [info.tree_root] if info.tree_root is not None else []
     while stack:
         node = stack.pop()
-        if node.type in _IDENT and node.text == local.encode() and node.id != skip:
+        if node.type in _IDENT and node.text == local.encode() and node.id not in skip:
             parent = node.parent
             # `export { x }` and `export default x` are exports, not uses.
             if parent is None or parent.type not in ("export_specifier", "export_statement"):
@@ -581,6 +624,9 @@ def _own_use(info: TsFileInfo, local: str) -> Optional[bool]:
             continue
         # `<button />` is the HTML tag and `JSX.Element` a member of `JSX`: neither reads the export.
         if parent.type.startswith("jsx_") and want[:1].islower() or parent.type == "nested_type_identifier":
+            continue
+        # An overload signature names the function its implementation binds: one binding, not a use.
+        if parent.type == "function_signature" and parent.child_by_field_name("name") == node:
             continue
         held = [parent.child_by_field_name(f) for f in _BINDER_FIELDS]
         if node.type == "shorthand_property_identifier_pattern" or parent.type in _BINDERS and (
@@ -631,7 +677,10 @@ def _type_refs(node) -> set[str]:
     stack = [(node, False)]
     while stack:
         n, inferred = stack.pop()
-        if n.type == "type_identifier" or n.type == "identifier" and (inferred or n.parent is not None and n.parent.type == "type_query"):
+        # `{ value }` reads `value` as a plain identifier would.
+        if n.type == "type_identifier" or n.type in ("identifier", "shorthand_property_identifier") and (
+            inferred or n.parent is not None and n.parent.type == "type_query"
+        ):
             out.add(n.text.decode())
         if n.type in _FUNCS:
             part, typed = n.child_by_field_name("body"), n.child_by_field_name("return_type") is not None
@@ -653,17 +702,16 @@ def _pinned(info: TsFileInfo, visible: Iterable[str]) -> dict[str, str]:
     ``export``. A function or variable on the way is followed but not kept: its name is never in the output.
     """
     pinned: dict[str, str] = {}
+    # Every declaration of a name: an overload's signatures are what declaration output emits, not its body.
+    decls = _top_decls(info)
     for top in visible:
         seen, todo = {top}, [top]
         while todo:
-            decl = info.decl_nodes.get(todo.pop())
-            if decl is None:
-                continue
-            for ref in _type_refs(decl):
-                if ref in info.decl_nodes and ref not in seen:
+            for ref in set().union(*(_type_refs(d) for d in decls.get(todo.pop(), []))):
+                if ref in decls and ref not in seen:
                     seen.add(ref)
                     todo.append(ref)
-                    if info.decl_nodes[ref].type in _TYPE_DECLS:
+                    if any(d.type in _TYPE_DECLS for d in decls[ref]):
                         pinned.setdefault(ref, top)
     return pinned
 
@@ -683,21 +731,27 @@ def _emits_declarations(pkg: Path) -> bool:
 
 
 def _drop_export_fix(info: TsFileInfo, local: str) -> Optional[dict]:
-    """Delete the ``export`` keyword, when that keeps the file a module and touches no other name."""
+    """
+    Delete the ``export`` keyword, when that keeps the file a module and touches no other name. An overloaded
+    function loses it from every signature too: TS needs them all exported or none (TS2383).
+    """
     decl = info.decl_nodes.get(local)
     if decl is None:
         return None
     target = decl.parent if decl.type == "variable_declarator" else decl
     if target is None or decl.type == "variable_declarator" and len(target.named_children) != 1:
         return None
-    stmt = target.parent
-    if stmt is None or stmt.type != "export_statement" or any(c.type == "default" for c in stmt.children):
+    targets = [target, *(d for d in _top_decls(info).get(local, []) if d.type == "function_signature")]
+    stmts = [t.parent for t in targets]
+    if any(s is None or s.type != "export_statement" or any(c.type == "default" for c in s.children) for s in stmts):
         return None
     root = info.tree_root
-    others = [c for c in root.children if c.type in ("import_statement", "export_statement") and c.id != stmt.id]
+    dropped = {s.id for s in stmts}
+    others = [c for c in root.children if c.type in ("import_statement", "export_statement") and c.id not in dropped]
     if not others:
         return None  # with no import or export left, TS would read the file as a global script
-    return {"title": f"drop `export` from `{local}`", "edits": [{"start": stmt.start_byte, "end": target.start_byte, "text": ""}], "sha256": info.digest}
+    edits = [{"start": s.start_byte, "end": t.start_byte, "text": ""} for s, t in zip(stmts, targets)]
+    return {"title": f"drop `export` from `{local}`", "edits": sorted(edits, key=lambda e: e["start"]), "sha256": info.digest}
 
 
 def analyze(root: Path, files: Optional[list[Path]] = None, tool_id: str = "srcly-reach", deadline: float = float("inf")) -> Optional[list[Finding]]:
