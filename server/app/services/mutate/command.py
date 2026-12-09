@@ -608,8 +608,8 @@ def _run_in_copy(top, cwd, run_dir, path, rel_top, scratch, plan, ms, cmd, cands
         result.update(runner=runner.name, baseline_s=round(secs, 2), baseline=why)
         guard.check()  # the baseline ran every runner's start: stop before the mutants if it installed
         if outcome == "survived" and runner.ran is not None:
-            # Runner config (a Vitest `include`, pytest `addopts = -k`) can skip a listed file, and Vitest's path
-            # filter can run more: the report names the files that ran (#718).
+            # Runner config (a Vitest `include`, pytest `addopts = -k`) or a skip can leave a listed file with no test
+            # that ran, and Vitest's path filter can run more: the report names the files that ran (#718).
             outcome, why = _ran(result, notes, cand, run_tests, runner.ran, ccwd, copy, top, cwd, outcome, why)
         if outcome != "survived":
             tail = getattr(runner, "last_output", "")
@@ -653,8 +653,8 @@ def _ran(result, notes, cand, run_tests, ran, ccwd, copy, top, cwd, outcome, why
     missing = [t for t, h in zip(result["tests"], hit) if not h]
     result["tests"] = [t for t, h in zip(result["tests"], hit) if h] + shown
     if missing:
-        notes.append(f"the runner's config did not run {_n(len(missing), 'listed test file')}: {', '.join(missing)}; "
-                     "the Tests line names the files that ran")
+        notes.append(f"the runner ran no test in {_n(len(missing), 'listed test file')} (its config left them out, or "
+                     f"every test skipped): {', '.join(missing)}; the Tests line names the files that ran")
     if shown:
         notes.append(f"the runner also ran {_n(len(shown), 'test file')} srcly did not list: {', '.join(shown)}")
     if not any(hit):

@@ -368,16 +368,22 @@ def ran_plugin(cmd: list[str]) -> list[str]:
 
 
 def pytest_ran(file: Path) -> list[Path] | None:
-    """The test files the plugin says pytest selected, or None when it wrote nothing (it did not load)."""
+    """The test files the plugin says had a test that ran, or None when it did not load (it writes no file)."""
     try:
-        return [Path(line) for line in file.read_text().splitlines() if line]
+        return sorted({Path(line) for line in file.read_text().splitlines() if line})
     except OSError:
         return None
 
 
 def vitest_ran(report: dict | None) -> list[Path] | None:
-    """The test files in a Vitest report: the ones Vitest ran after its config's include and exclude."""
-    return None if report is None else [Path(r["name"]) for r in report.get("testResults", []) if r.get("name")]
+    """
+    The test files in a Vitest report with a test that passed or failed: Vitest's config include and exclude leave
+    files out, and a file whose tests all skipped (``describe.skipIf``, ``it.todo``) ran none.
+    """
+    if report is None:
+        return None
+    return [Path(r["name"]) for r in report.get("testResults", []) if r.get("name")
+            and any(a.get("status") in ("passed", "failed") for a in r.get("assertionResults", []))]
 
 
 # --- outcomes ---------------------------------------------------------------------------------
@@ -575,7 +581,8 @@ class WarmVitest:
     name = "warm vitest"
 
     def __init__(self, cwd: Path, cmd: list[str], tests: list[str], target: Path, env: dict[str, str]):
-        node = shutil.which("node")
+        # The command's `env PATH=...` word picks the Node, as it does for the cold command (#744).
+        node = shutil.which("node", path=dict(env_pairs(cmd)).get("PATH", env.get("PATH")))
         if node is None:
             raise WarmError("node is not on PATH")
         self.target = target
