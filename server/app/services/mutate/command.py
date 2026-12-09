@@ -590,7 +590,7 @@ def _run_in_copy(top, cwd, run_dir, path, rel_top, scratch, plan, ms, cmd, cands
         if not cold and kind in ("vitest", "pytest"):
             try:
                 if kind == "vitest":
-                    use(runners.WarmVitest(ccwd, run_tests, target, env))
+                    use(runners.WarmVitest(ccwd, cmd, run_tests, target, env))
                 else:
                     use(runners.WarmPytest(ccwd, cmd, run_tests, [copy.resolve(), top], env))
             except (runners.WarmError, OSError) as e:

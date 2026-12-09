@@ -497,12 +497,14 @@ class _Worker:
 class WarmVitest:
     name = "warm vitest"
 
-    def __init__(self, cwd: Path, tests: list[str], target: Path, env: dict[str, str]):
+    def __init__(self, cwd: Path, cmd: list[str], tests: list[str], target: Path, env: dict[str, str]):
         node = shutil.which("node")
         if node is None:
             raise WarmError("node is not on PATH")
         self.target = target
-        self.worker = _Worker([node, str(HERE / "warm_vitest.mjs"), *tests], cwd, start_timeout=600, env=env)
+        # The command's leading `env A=b` words run the worker as they run the cold command (#744).
+        argv = [*cmd[: env_words(cmd)], node, str(HERE / "warm_vitest.mjs"), *tests]
+        self.worker = _Worker(argv, cwd, start_timeout=600, env=env)
         self.first = self.worker.start()
 
     def run(self, timeout: float) -> tuple[str, str, int]:
