@@ -1,0 +1,12 @@
+# What should I run?
+
+| Change | Fast witness first | Expand the boundary next | Explicitly left out |
+|---|---|---|---|
+| Srcly Changes bucket ordering | From `client/`: `pnpm test src/changelens/panel/model.test.ts` (S5). | `pnpm e2e changes.spec.ts -g 'only edits'` checks the real Changes path; run the whole file if modifying behaviors shared by multiple modes. | Neither checks production hosting; client-only run cannot prove wire data or UI. |
+| Srcly historical-source revision selection | From `server/`: `uv run --locked pytest -q tests/test_change_lens.py::test_source_follows_the_exact_diff_side_and_revision tests/test_changed_paths.py::test_historical_blob_unavailable_does_not_fall_back` (S1/S2). | From `client/`: `pnpm e2e changes.spec.ts -g 'deleted code opens'` (S3). | Real missing-object browser-to-API path remains unmapped. |
+| Srcly stale engine reply | From `server/`: `uv run --locked pytest -q tests/test_dataflow_router.py -k 'stale_generation or stale_sources'` (S7/S8). | From `client/`: `pnpm e2e dataflow.spec.ts -g "an edit under an open graph"` for the real source change and refresh (S16). | The live browser case does not assert the obsolete expectedGeneration wire shape. |
+| Draftably palette or appearance behavior | After `pnpm runtime:build`: `pnpm exec vitest run tests/themes.test.ts tests/color-scheme.test.ts` (D1–D3). | Build runtime/editor then `pnpm prove:color-scheme chromium` (D4). Omit browser selector for the intended three-engine suite with prerequisites installed. | Browser results do not cover deployed sites or npm packaging. |
+| Draftably source translation | `pnpm exec vitest run tests/translate.test.ts` for immediate operator-level checks. | `pnpm test:edits` for conditional D6 matrix and `pnpm prove:file` after building the viewer for a real browser file session. | Ordinary PR Vitest does not enable the full edit matrix. |
+| Draftably runtime export or packaging | `pnpm runtime:build` checks the packaging inputs build. | `pnpm runtime:pack-check` installs the archive into a fresh local consumer (D9); `pnpm host:pack-check` is separate. | Not an npm publish or deployed host proof. |
+
+A two-minute choice is for a prepared checkout, not an install from scratch. Runtime build, browser downloads, launch, and test setup are separate costs. For executed subsets and actual times in this sandbox, see [run receipts](run-receipts.md).

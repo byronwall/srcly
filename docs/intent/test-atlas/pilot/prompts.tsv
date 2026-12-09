@@ -1,0 +1,12 @@
+id	repo	question	source query	witness ids	type
+P1	srcly	Deleted code opens at the wrong revision. What verifies the service and the real browser?	deleted.*base|exact.diff.side	S1 S3	paired
+P2	srcly	Does the browser test prove the real missing-blob error path?	missing Git object|historical_blob_unavailable	S2 S3	boundary
+P3	srcly	A routes reply names an obsolete generation. Find a focused target and explain what is real.	stale_generation|expectedGeneration	S7	selector
+P4	srcly	Which check catches an absent bundled engine that checkout tests could miss?	bundled.engine|installed wheel	S14	gate
+P5	srcly	I have two minutes after editing change-list presentation. What can I run now, and what should remain for CI?	bucketed chunks|reverted work	S5 S3	budget
+P6	srcly	Which mapped test verifies concurrent GitHub API quota exhaustion for public compare?	quota exhaustion|rate limit	-	control
+P7	draftably	A shade change moves boxes. What is the cheapest check, and what exercises actual host scheme switching?	shade as a repaint|light page draws	D1 D4	paired
+P8	draftably	Does the fast editor-element failure case exercise the actual editor mount?	editor cannot start|mock.*editor/mount	D5	boundary
+P9	draftably	Which check proves packed runtime layout can run without a DOM, and where is that check configured?	packed runtime|typeof document	D9	gate
+P10	draftably	I changed editor source translation. Which matrix runs, and is it enabled on an ordinary PR?	EDIT_MATRIX|save.*drawn	D6	conditional
+P11	draftably	Which mapped check proves the production CDN serves a previous release without a cache miss?	CDN.*cache miss|previous release	-	control
