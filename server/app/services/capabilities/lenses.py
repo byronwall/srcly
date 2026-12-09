@@ -42,7 +42,8 @@ def changed_files(root: Path, base: str = "pr", head: Optional[str] = None) -> D
     """``{status: ok, base, head, files: {path: [added, deleted]}}``, or ``unavailable`` with the reason.
 
     Binary files are left out. Renames count as a delete and an add, so a moved file reads as
-    rewritten. Untracked files are not in a working-tree diff.
+    rewritten. Against the working tree, an untracked file that Git does not ignore counts as all
+    added lines, as the map check reads it: a new file is part of the change before ``git add``.
     """
     try:
         sha, label = _resolve_base(root, base, head)
@@ -57,6 +58,18 @@ def changed_files(root: Path, base: str = "pr", head: Optional[str] = None) -> D
         parts = line.split("\t")
         if len(parts) == 3 and parts[0] != "-":
             files[parts[2]] = [int(parts[0]), int(parts[1])]
+    if not head:
+        try:
+            untracked = run_git(root, "ls-files", "--others", "--exclude-standard", "-z").split("\0")
+        except (GitError, subprocess.SubprocessError, OSError):
+            untracked = []
+        for p in untracked:
+            f = root / p
+            if not p or p in files or f.is_symlink() or not f.is_file():
+                continue
+            data = f.read_bytes()
+            if b"\0" not in data[:8000]:  # Git's binary test
+                files[p] = [data.count(b"\n") + (1 if data and not data.endswith(b"\n") else 0), 0]
     return {
         "status": "ok",
         "lens": "changed",
@@ -89,6 +102,8 @@ def change_shape(root: Path, changed: Dict[str, Any], result: Dict[str, Any]) ->
     if changed.get("status") != "ok":
         return {**changed, "lens": "shape"}
     out: Dict[str, Any] = {"status": "ok", "lens": "shape", "base": changed["base"], "head": changed["head"], "rule": SHAPE_RULE}
+    # The cells read the map as it loads; a `layer:` the check rejects falls back to the globs, so say so.
+    out["map_errors"] = (result.get("counts") or {}).get("error", 0)
     nodes = {n["id"]: n for n in result.get("nodes") or []}
     area: Dict[str, str] = {}
     for cid in nodes:
@@ -180,6 +195,8 @@ def render_shape(shape: Dict[str, Any]) -> str:
     lines = [f"Shape of {b['sha'][:8]} ({b['label']}) → {head}: {shape['label'] or 'no label'}"]
     if shape["reason"]:
         lines.append(f"  {shape['reason']}")
+    if shape["map_errors"]:
+        lines.append(f"  the map has {_n(shape['map_errors'], 'error')}: run srcly capabilities check; a layer: it rejects reads as the globs' layer")
     s = shape["shares"]
     if s:
         lines.append(f"  area  {s['area']['name']}: {s['area']['share']:.0%} of {shape['lines']:,.0f} changed lines in the map, across {_n(s['area']['layers'], 'layer')}")

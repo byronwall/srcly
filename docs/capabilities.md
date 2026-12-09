@@ -222,7 +222,7 @@ uvx srcly capabilities shape . --base <sha>^1 --head <sha>  # one merged PR
 uvx srcly capabilities shape . --base main --format json
 ```
 
-`shape` turns the lines a change adds and deletes into cells: area × layer. The area is the root capability above each claimant, and the layer is the file's `layer` from the check. A file's lines split equally among the capabilities that claim it as code, as its LOC does. Test and docs files, and code that no capability claims, are listed as outside the map and never reach a cell. `--base` takes a ref or `pr` (the merge base with the default branch, the default), `commit` or `week`; `--head` defaults to the working tree.
+`shape` turns the lines a change adds and deletes into cells: area × layer. The area is the root capability above each claimant, and the layer is the file's `layer` from the check. A file's lines split equally among the capabilities that claim it as code, as its LOC does. Test and docs files, and code that no capability claims, are listed as outside the map and never reach a cell. `--base` takes a ref or `pr` (the merge base with the default branch, the default), `commit` or `week`; `--head` defaults to the working tree, where an untracked file that Git does not ignore counts as added lines, as the check reads it (the Changes lens counts it the same way).
 
 The label reads the cells with one rule (`lenses.py` `change_shape`):
 
@@ -230,7 +230,7 @@ The label reads the cells with one rule (`lenses.py` `change_shape`):
 - **horizontal**: one layer holds 80% or more, across 3 or more areas.
 - **mixed**: anything else. The output gives the areas × layers count.
 
-Unlayered lines count in the shares, but they are never a layer. When both rules hold, the larger share wins. With no map, no `[layers]`, or no changed line in the map, the label is null and `reason` says why. The JSON has `label`, `reason`, `rule`, `shares` (the largest `area` with its share and its `layers`; the largest `layer` with its share and its `areas`), `lines`, `areas`, `layers_touched`, `cells` (`area`, `layer`, `added`, `deleted`, largest first), `outside` (`tests`, `docs`, `unmapped`: `files`, `added`, `deleted`) and `bands` (empty for now).
+Unlayered lines count in the shares, but they are never a layer. When both rules hold, the larger share wins. With no map, no `[layers]`, or no changed line in the map, the label is null and `reason` says why. When the map has errors, the text says how many: a `layer:` the check rejects reads as the globs' layer. The JSON has `label`, `reason`, `rule`, `map_errors`, `shares` (the largest `area` with its share and its `layers`; the largest `layer` with its share and its `areas`), `lines`, `areas`, `layers_touched`, `cells` (`area`, `layer`, `added`, `deleted`, largest first), `outside` (`tests`, `docs`, `unmapped`: `files`, `added`, `deleted`) and `bands` (empty for now).
 
 ## In agent output
 

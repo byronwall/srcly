@@ -471,6 +471,9 @@ def test_shape_labels_each_commit_from_its_area_by_layer_cells(tmp_path, capsys)
         for a in "abc"
     )
     tests = {f"src/{a}.test.ts": f'test("{a}", () => {{}});\n' for a in "abc"}
+    files["src/ui/shared.ts"] = "export const s = 0;\n"
+    area_yaml += "b-shared:\n  parent: b\n  title: S\n  promise: P.\n  implementation: [src/ui/shared.ts]\n  tests: [src/b.test.ts]\n"
+    area_yaml += "c-shared:\n  parent: c\n  title: S\n  promise: P.\n  implementation: [src/ui/shared.ts]\n  tests: [src/c.test.ts]\n"
     _write(root, {**files, **tests, "docs/capabilities/app.yaml": area_yaml, "README.md": "x\n", "srcly.toml": '[layers]\ndata = ["src/data/**"]\nlogic = ["src/logic/**"]\nui = ["src/ui/**"]\n'})
     _git(root, "add", ".")
     _git(root, "commit", "-q", "-m", "base")
@@ -495,18 +498,32 @@ def test_shape_labels_each_commit_from_its_area_by_layer_cells(tmp_path, capsys)
     assert (m["label"], m["areas"], m["layers_touched"]) == ("mixed", 2, 2)
     # One area at 80% or more but in only two layers is mixed too: the span is part of the rule.
     assert commit({"src/data/c.ts": 40, "src/logic/c.ts": 40, "src/ui/a.ts": 2})["label"] == "mixed"
-    # Cells add up to the changed lines in the map.
+    # Cells add up to the changed lines in the map; a file two areas claim splits between them.
     assert sum(c["added"] + c["deleted"] for c in v["cells"]) == v["lines"]
+    shared = commit({"src/ui/shared.ts": 20})
+    assert {(c["area"], c["added"], c["deleted"]) for c in shared["cells"]} == {("b", 10, 0.5), ("c", 10, 0.5)}
+    # Against the working tree, a new file not added yet is part of the change, as the check reads it.
+    _write(root, {"src/ui/new.ts": "export const n = 1;\nexport const m = 2;\n"})
+    area_file = root / "docs/capabilities/app.yaml"
+    area_file.write_text(area_file.read_text().replace("src/ui/a.ts]", "src/ui/a.ts, src/ui/new.ts]"))
+    wip = change_shape(root, changed_files(root, "HEAD"), check(root, None, graph_rules=False))
+    assert [(c["area"], c["layer"], c["added"]) for c in wip["cells"]] == [("a", "ui", 2)]
+    # A layer: the check rejects is named as a map error; its file reads as the globs' layer.
+    area_file.write_text(area_file.read_text().replace("src/ui/new.ts]", "{path: src/ui/new.ts, layer: dta}]"))
+    typo = change_shape(root, changed_files(root, "HEAD"), check(root, None, graph_rules=False))
+    assert typo["map_errors"] == 1 and typo["cells"][0]["layer"] == "ui"
+    (root / "src/ui/new.ts").unlink()
+    _git(root, "checkout", "-q", "--", "docs/capabilities/app.yaml")
     # The CLI prints the same label, and its JSON is the same answer.
     with pytest.raises(SystemExit):
-        main(["capabilities", "shape", str(root), "--base", "HEAD~3", "--head", "HEAD~2", "--format", "json"])
+        main(["capabilities", "shape", str(root), "--base", "HEAD~4", "--head", "HEAD~3", "--format", "json"])
     assert json.loads(capsys.readouterr().out)["label"] == "horizontal"
     with pytest.raises(SystemExit) as done:
-        main(["capabilities", "shape", str(root), "--base", "HEAD~4", "--head", "HEAD~3"])
+        main(["capabilities", "shape", str(root), "--base", "HEAD~5", "--head", "HEAD~4"])
     assert done.value.code == 0 and ": vertical" in capsys.readouterr().out
     # With no [layers], the cells stay and the label says why it is missing.
     (root / "srcly.toml").write_text("")
-    bare = change_shape(root, changed_files(root, "HEAD~4", "HEAD~3"), check(root, None, graph_rules=False))
+    bare = change_shape(root, changed_files(root, "HEAD~5", "HEAD~4"), check(root, None, graph_rules=False))
     assert bare["label"] is None and bare["reason"].startswith("no layers yet") and bare["cells"]
 
 
