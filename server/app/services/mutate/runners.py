@@ -40,13 +40,48 @@ FAIL_LINE = re.compile(r"^\s*(?:not ok\b.*|FAIL(?:ED)?\b.*|✖.*|×.*)$", re.M)
 NO_INSTALL = {"UV_NO_SYNC": "1", "pnpm_config_verify_deps_before_run": "false"}
 
 
-def _env(cwd: Path) -> dict[str, str]:
+def copy_env(top: Path, copy: Path) -> dict[str, str]:
+    """
+    srcly's environment, with each path that names a place in the checkout ``top`` (a whole value, or one
+    entry of a list such as ``PATH``) naming the same place in ``copy``. ``VIRTUAL_ENV``, ``CONDA_PREFIX`` or
+    ``UV_PROJECT_ENVIRONMENT`` naming the checkout's venv let ``uv run --active`` recreate it there (#728).
+    A path counts when one of its folders resolves into the checkout (``/var`` for ``/private/var``, a link
+    to a package folder) or is the checkout in another spelling (case, on macOS). A place the checkout has
+    and the copy does not (an ignored folder such as direnv's ``.direnv/python-3.x``) keeps its checkout
+    path: the tests may need it, and there is no copy of it to name.
+    """
+    top = top.resolve()
+    here = top.stat()
+
+    def inside(folder: Path) -> Path | None:
+        real = folder.resolve()
+        if real.is_relative_to(top):
+            return real.relative_to(top)
+        try:
+            return Path() if os.path.samestat(folder.stat(), here) else None
+        except OSError:
+            return None
+
+    def moved(part: str) -> str:
+        if not os.path.isabs(part):
+            return part
+        p = Path(part)
+        for i, folder in enumerate([p, *p.parents][::-1]):
+            if (rel := inside(folder)) is not None:
+                new = copy / rel / Path(*p.parts[i + 1 :])
+                return str(new) if os.path.lexists(new) or not os.path.lexists(p) else part
+        return part
+
+    return {k: os.pathsep.join(map(moved, v.split(os.pathsep))) for k, v in os.environ.items()}
+
+
+def _env(cwd: Path, base: dict[str, str]) -> dict[str, str]:
     # CI: no watch mode. No bytecode: a cached .pyc could stand in for a same-size mutant.
     # PYTHONPATH: the copy's folder (and its src/) before an editable install that points at the checkout.
     paths = [str(p) for p in (cwd, cwd / "src") if p.is_dir()]
-    if os.environ.get("PYTHONPATH"):
-        paths.append(os.environ["PYTHONPATH"])
-    return {**os.environ, "CI": "1", "PYTHONDONTWRITEBYTECODE": "1", "PYTHONPATH": os.pathsep.join(paths), **NO_INSTALL}
+    if base.get("PYTHONPATH"):
+        paths.append(base["PYTHONPATH"])
+    return {**base, "CI": "1", "PYTHONDONTWRITEBYTECODE": "1", "PYTHONPATH": os.pathsep.join(paths), **NO_INSTALL}
 
 
 def _kill(p: subprocess.Popen | None) -> None:
@@ -275,8 +310,8 @@ def other_outcome(code: int, out: str) -> tuple[str, str, int]:
 class Cold:
     name = "cold"
 
-    def __init__(self, cwd: Path, cmd: list[str], tests: list[str], scratch: Path):
-        self.cwd, self.cmd, self.tests = cwd, cmd, tests
+    def __init__(self, cwd: Path, cmd: list[str], tests: list[str], scratch: Path, env: dict[str, str]):
+        self.cwd, self.cmd, self.tests, self.env = cwd, cmd, tests, env
         self.kind = kind_of(cmd)
         self.report = scratch / "vitest-report.json"
         self.proc: subprocess.Popen | None = None
@@ -290,7 +325,7 @@ class Cold:
         try:
             self.proc = subprocess.Popen(
                 full, cwd=self.cwd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
-                text=True, errors="replace", env=_env(self.cwd), start_new_session=True,
+                text=True, errors="replace", env=_env(self.cwd, self.env), start_new_session=True,
             )
         except OSError as e:
             return "not-a-kill", f"the command did not start: {e}", 0
@@ -327,15 +362,15 @@ class WarmError(RuntimeError):
 class _Worker:
     """A warm worker process that answers ``@@<json>`` lines; killed and restarted on a timeout."""
 
-    def __init__(self, argv: list[str], cwd: Path, start_timeout: float):
-        self.argv, self.cwd, self.start_timeout = argv, cwd, start_timeout
+    def __init__(self, argv: list[str], cwd: Path, start_timeout: float, env: dict[str, str]):
+        self.argv, self.cwd, self.start_timeout, self.env = argv, cwd, start_timeout, env
         self.proc: subprocess.Popen | None = None
         self.restarts = 0
 
     def start(self) -> dict:
         self.proc = subprocess.Popen(
             self.argv, cwd=self.cwd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-            text=True, errors="replace", env=_env(self.cwd), start_new_session=True,
+            text=True, errors="replace", env=_env(self.cwd, self.env), start_new_session=True,
         )
         self.q: queue.Queue = queue.Queue()
         self.err: collections.deque[str] = collections.deque(maxlen=40)
@@ -406,12 +441,12 @@ class _Worker:
 class WarmVitest:
     name = "warm vitest"
 
-    def __init__(self, cwd: Path, tests: list[str], target: Path):
+    def __init__(self, cwd: Path, tests: list[str], target: Path, env: dict[str, str]):
         node = shutil.which("node")
         if node is None:
             raise WarmError("node is not on PATH")
         self.target = target
-        self.worker = _Worker([node, str(HERE / "warm_vitest.mjs"), *tests], cwd, start_timeout=600)
+        self.worker = _Worker([node, str(HERE / "warm_vitest.mjs"), *tests], cwd, start_timeout=600, env=env)
         self.first = self.worker.start()
 
     def run(self, timeout: float) -> tuple[str, str, int]:
@@ -505,7 +540,7 @@ def preload_modules(tests: list[Path], roots: list[Path]) -> list[str]:
 class WarmPytest:
     name = "warm pytest"
 
-    def __init__(self, cwd: Path, cmd: list[str], tests: list[str], roots: list[Path]):
+    def __init__(self, cwd: Path, cmd: list[str], tests: list[str], roots: list[Path], env: dict[str, str]):
         parts = pytest_parts(cmd, cwd)
         if parts is None:
             raise WarmError("could not find the Python interpreter in the pytest command")
@@ -516,7 +551,7 @@ class WarmPytest:
         files = [f for p in named for f in (sorted(p.rglob("test*.py")) if p.is_dir() else [p])]
         preload = preload_modules(files, [p for p in paths if p.is_dir()])
         argv = [*interp, str(HERE / "warm_pytest.py"), *map(str, roots), "--", *preload]
-        self.worker = _Worker(argv, cwd, start_timeout=120)
+        self.worker = _Worker(argv, cwd, start_timeout=120, env=env)
         self.worker.start()
 
     def run(self, timeout: float) -> tuple[str, str, int]:
