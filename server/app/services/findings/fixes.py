@@ -287,7 +287,7 @@ def run(root: Path, rules: Optional[set[str]] = None, apply: bool = False, verif
         verb = "Applied" if apply else "Would apply"
         lines.append(f"{verb} {sum(f.path not in left for f in fix_plan.applied)} fixes in {files - len(left)} files.")
         lines += [f"Not written: {rel(p)}: {why}" for p, why in sorted(left.items())]
-        if left:
+        if left and len(left) < files:
             lines.append("srcly wrote only part of this run, whose fixes go together: run the project's checks.")
     for f, why in fix_plan.skipped:
         lines.append(f"Skipped {f.rule} at {Path(f.path).relative_to(root).as_posix()}:{f.line}: {why}")

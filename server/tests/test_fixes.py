@@ -325,6 +325,23 @@ def test_write_is_all_or_nothing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     assert "Stopped by: src/a.ts: the file changed after srcly read it" in out
     assert sorted(p.name for p in root.joinpath("src").iterdir()) == ["a.ts", "dead.ts", "main.ts"]
 
+    # A save after the last check, as srcly links an edit back: the deletes do not go either.
+    monkeypatch.undo()
+    a.write_text(STALE["src/a.ts"])
+    real = fixes._put_back
+
+    def put_back(src: Path, path: Path) -> bool:
+        if path == a and not a.exists():
+            a.write_text("export const a = 4;\n")
+        return real(src, path)
+
+    monkeypatch.setattr(fixes, "_put_back", put_back)
+    out = fixes.run(root, {"unreachable-file", "export-used-in-file-only"}, apply=True)
+    assert a.read_text() == "export const a = 4;\n"
+    assert dead.read_text() == STALE["src/dead.ts"]
+    assert "Not written: src/dead.ts: left as it is: another file of this run was not written" in out
+    assert "Not written: src/a.ts: a file was saved at its path while srcly held it" in out
+
 
 def test_write_keeps_the_file_a_handle_writes_to(tmp_path: Path) -> None:
     """Break-it X1: an edit keeps the file's inode, so a later write through a handle opened before srcly ran lands in it."""
