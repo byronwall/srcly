@@ -416,9 +416,14 @@ def test_pnpm_installs_nothing_into_the_checkouts_node_modules(tmp_path, capsys,
 
 
 @pytest.mark.skipif(shutil.which("uv") is None, reason="needs uv")
-def test_uv_recreating_the_venv_in_the_copy_leaves_the_checkouts(repo, capsys, monkeypatch):
+@pytest.mark.parametrize("active", [False, True], ids=["uv-run", "uv-run-active"])
+def test_uv_recreating_the_venv_in_the_copy_leaves_the_checkouts(repo, tmp_path, capsys, monkeypatch, active):
     # #712: with the venv's interpreter gone, `uv run` removes and recreates the copy's `.venv`, even with
     # UV_NO_SYNC. Through a link to the checkout's `.venv`, that emptied the checkout's.
+    # #728: `uv run --active` targets the venv VIRTUAL_ENV names, here the checkout's through another path to it.
+    if active:
+        (tmp_path / "alias").symlink_to(repo)
+        monkeypatch.setenv("VIRTUAL_ENV", str(tmp_path / "alias" / ".venv"))
     (repo / "pyproject.toml").write_text('[project]\nname = "p"\nversion = "0.1.0"\nrequires-python = ">=3.9"\n')
     (repo / ".gitignore").write_text(".venv\n")
     subprocess.run(["git", "add", "-A"], cwd=repo, check=True)
@@ -428,10 +433,34 @@ def test_uv_recreating_the_venv_in_the_copy_leaves_the_checkouts(repo, capsys, m
     python.symlink_to(repo / "gone" / "python3")  # as after the base Python is upgraded or removed
     venv = sorted(str(p.relative_to(repo)) for p in (repo / ".venv").rglob("*"))
     monkeypatch.setenv("UV_OFFLINE", "1")
-    code = command.run("mod.py:clamp", ["uv", "run", "pytest", "-q"], tests=["test_mod.py"], cold=True, fmt="json")
+    cmd = ["uv", "run", *(["--active"] if active else []), "pytest", "-q"]
+    code = command.run("mod.py:clamp", cmd, tests=["test_mod.py"], cold=True, fmt="json")
     # The recreated venv is empty: the run is N/A, or finds `pytest` on PATH. Either way the checkout's is whole.
     assert code in (0, command.NA_EXIT), capsys.readouterr().out
     assert sorted(str(p.relative_to(repo)) for p in (repo / ".venv").rglob("*")) == venv
+
+
+def test_environment_paths_into_the_checkout_name_the_copy(tmp_path, monkeypatch):
+    # #728 break-it: every route to the checkout's venv names the copy's, and a folder the copy lacks keeps its path.
+    top, copy = tmp_path / "Repo", tmp_path / "copy"
+    for root in (top, copy):
+        (root / "pkg" / ".venv" / "bin").mkdir(parents=True)
+    (top / ".direnv" / "python-3.14" / "bin").mkdir(parents=True)  # ignored, so not in the copy
+    (tmp_path / "pkg-link").symlink_to(top / "pkg")
+    case = tmp_path / "rEPO"
+    env = {
+        "VIRTUAL_ENV": str(tmp_path / "pkg-link" / ".venv"),  # X3: a link to a package folder
+        "CONDA_PREFIX": str(case / "pkg" / ".venv") if case.exists() else str(top / "pkg" / ".venv"),  # X2
+        "PATH": os.pathsep.join([str(top / ".direnv" / "python-3.14" / "bin"), "", "/usr/bin"]),  # C3
+        "PWD": str(top),
+        "DATABASE_URL": "postgres://u@host:5432/db",
+    }
+    monkeypatch.setattr(os, "environ", env)
+    got = runners.copy_env(top, copy)
+    assert got["VIRTUAL_ENV"] == got["CONDA_PREFIX"] == str(copy / "pkg" / ".venv")
+    assert got["PATH"] == env["PATH"]
+    assert got["PWD"] == str(copy)
+    assert got["DATABASE_URL"] == env["DATABASE_URL"]
 
 
 
