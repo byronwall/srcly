@@ -283,8 +283,12 @@ def tier_reach(findings: list[Finding], root: Path) -> None:
 
     # A `.git` that git cannot read is not "outside git", and neither is a repo below a folder with no git:
     # the file walk would read their untracked work as restorable.
-    unreadable, unrestorable = _git_risk(repo, index, sorted({rel[f.path] for f in hits}))
-    _tier_unreachable(hits, rel, by_file, {rel[f.path]: stems[f.path] for f in hits}, text, unreadable, unrestorable)
+    hit_rels = sorted({rel[f.path] for f in hits})
+    unreadable, unrestorable = _git_risk(repo, index, hit_rels)
+    # Outside git, the checkouts below the root are separate projects: a module path cannot import across them.
+    outside = index is None and not os.path.lexists(repo / ".git")
+    owner = {r: _owner(repo, r) for r in hit_rels} if outside else {}
+    _tier_unreachable(hits, rel, by_file, {rel[f.path]: stems[f.path] for f in hits}, text, unreadable, unrestorable, owner)
     for f, name in exports:
         # Another file imports the name from a path that ends in its module: an import the graph did not
         # resolve. A same-named local, a comment, a string or a re-export is not (10 of 10 hand-checked on visual-notes).
@@ -307,16 +311,19 @@ def _tier_unreachable(
     text: Callable[[str], Optional[str]],
     unreadable: set[str],
     unrestorable: set[str],
+    owner: dict[str, Optional[str]],
 ) -> None:
     hit_rels = {rel[f.path] for f in hits}
     # Who names each hit: every file whose text holds the hit's file name, except the hit itself.
     named_by: dict[str, list[str]] = {}
-    # Who imports it: a hit that names its module as a path (`"./prepare/shared"`) with no extension.
+    # Who imports it: a hit in the same checkout that names its module as a path (`"./prepare/shared"`) with no extension.
     imported_by: dict[str, list[str]] = {}
     for r in hit_rels:
         base = os.path.basename(r)
         named_by[r] = sorted(f for f, found in by_file.items() if base in found and f != r)
-        imported_by[r] = sorted(f for f in hit_rels if f != r and _names_module(text(f), stem[r]))
+        imported_by[r] = sorted(
+            f for f in hit_rels if f != r and owner.get(f) == owner.get(r) and _names_module(text(f), stem[r])
+        )
 
     why: dict[str, str] = {}
     for r in sorted(hit_rels):

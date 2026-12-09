@@ -348,7 +348,9 @@ def test_a_repo_below_a_folder_outside_git_vouches_for_its_own_hits(tmp_path: Pa
     subprocess.run(["git", "init", "-q", str(app)], check=True)
     subprocess.run([*git, "add", "-A"], check=True)
     subprocess.run([*git, "commit", "-qm", "init"], check=True)
-    _write(app / "data" / "draft.ts", "export {};\n")
+    # The low draft imports a module `plain`, as a file outside the checkout is named: a module path cannot
+    # cross checkouts, so the draft does not lower it.
+    _write(app / "data" / "draft.ts", 'import "./plain";\nexport {};\n')
     # No git around it: the walk's high stays.
     _write(ws / "loose" / "data" / "plain.ts", "export {};\n")
 
@@ -358,7 +360,9 @@ def test_a_repo_below_a_folder_outside_git_vouches_for_its_own_hits(tmp_path: Pa
 
     key, got = tiers()
     untracked = "git holds no copy of its bytes (untracked, unstaged edits or git add -N): git cannot restore it"
-    assert {r: c for r, (c, _) in got.items()} == {"child/data/old.ts": "high", "child/data/draft.ts": "low", "loose/data/plain.ts": "high"}
+    assert {r: c for r, (c, _) in got.items()} == {
+        "child/data/old.ts": "high", "child/data/draft.ts": "low", "loose/data/plain.ts": "high"
+    }
     assert got["child/data/draft.ts"][1] == untracked
     # Staging the draft changes nothing on disk, but the child's index is an input of the tier.
     subprocess.run([*git, "add", "data/draft.ts"], check=True)
@@ -369,5 +373,7 @@ def test_a_repo_below_a_folder_outside_git_vouches_for_its_own_hits(tmp_path: Pa
     subprocess.run(["mv", str(app / ".git"), str(tmp_path / "moved.git")], check=True)
     _write(app / ".git", "gitdir: /nowhere\n")
     _, got = tiers()
-    assert {r: c for r, (c, _) in got.items()} == {"child/data/old.ts": "low", "child/data/draft.ts": "low", "loose/data/plain.ts": "high"}
+    assert {r: c for r, (c, _) in got.items()} == {
+        "child/data/old.ts": "low", "child/data/draft.ts": "low", "loose/data/plain.ts": "high"
+    }
     assert got["child/data/old.ts"][1] == "git cannot read the index: srcly cannot check that git can restore it"
