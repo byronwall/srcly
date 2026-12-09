@@ -697,7 +697,7 @@ def _drop_export_fix(info: TsFileInfo, local: str) -> Optional[dict]:
     others = [c for c in root.children if c.type in ("import_statement", "export_statement") and c.id != stmt.id]
     if not others:
         return None  # with no import or export left, TS would read the file as a global script
-    return {"title": f"drop `export` from `{local}`", "edits": [{"start": stmt.start_byte, "end": target.start_byte, "text": ""}]}
+    return {"title": f"drop `export` from `{local}`", "edits": [{"start": stmt.start_byte, "end": target.start_byte, "text": ""}], "sha256": info.digest}
 
 
 def analyze(root: Path, files: Optional[list[Path]] = None, tool_id: str = "srcly-reach", deadline: float = float("inf")) -> Optional[list[Finding]]:
@@ -731,7 +731,7 @@ def analyze(root: Path, files: Optional[list[Path]] = None, tool_id: str = "srcl
         if f not in from_any:
             add(
                 f, 1, 1, 1, "unreachable-file", "No entry imports this file, directly or through other files",
-                {"title": f"delete {_rel(f, root)}", "delete": True},
+                {"title": f"delete {_rel(f, root)}", "delete": True, "sha256": info.digest},
             )
             continue
         if f in entries or f in graph.whole:

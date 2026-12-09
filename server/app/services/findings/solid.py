@@ -13,6 +13,7 @@ on purpose.
 
 from __future__ import annotations
 
+import hashlib
 import time
 from pathlib import Path
 from typing import Optional
@@ -124,7 +125,7 @@ def check_source(path: str, source: bytes, tool_id: str) -> list[Finding]:
                 edits = [{"start": ret.start_byte, "end": ret.end_byte, "text": call.decode("utf-8")}]
                 if import_edit:
                     edits.append(import_edit)
-                fix = {"title": "rewrite the returned cleanup to onCleanup()", "edits": edits}
+                fix = {"title": "rewrite the returned cleanup to onCleanup()", "edits": edits, "sha256": hashlib.sha256(source).hexdigest()}
             findings.append(
                 Finding(
                     path,

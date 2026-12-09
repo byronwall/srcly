@@ -205,3 +205,91 @@ def test_verify_deletions_need_the_build_and_unchanged_files(tmp_path: Path, mon
         fixes.run(root, rule, apply=True, verify=True)
     assert (root / "src/extra.ts").exists()
     assert dead.read_text() == "export const dead = 2;\nsaved\n"
+
+
+def _git_repo(root: Path, files: dict[str, str]) -> dict[str, str]:
+    for rel, text in files.items():
+        (root / rel).parent.mkdir(parents=True, exist_ok=True)
+        (root / rel).write_text(text, encoding="utf-8")
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+    subprocess.run(["git", "init", "-q"], cwd=root, check=True, env=env)
+    subprocess.run(["git", "add", "-A"], cwd=root, check=True, env=env)
+    return env
+
+
+STALE = {
+    "package.json": '{"name": "app"}',
+    "src/main.ts": 'import { helper } from "./a";\nconsole.log(helper());\n',
+    "src/a.ts": "export function inner() { return 1; }\nexport const helper = () => inner();\n",
+    "src/dead.ts": "export const dead = 1;\n",
+}
+
+
+def _save_after(monkeypatch: pytest.MonkeyPatch, module, name: str, save) -> None:
+    """Run ``save`` right after ``module.name`` returns: an editor save between srcly's read and its write."""
+    real = getattr(module, name)
+
+    def wrapped(*args, **kwargs):
+        out = real(*args, **kwargs)
+        save()
+        return out
+
+    monkeypatch.setattr(module, name, wrapped)
+
+
+def test_write_keeps_a_save_made_after_the_check_read_the_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """#737: a save after the findings read a file (and git vouched for it) is never deleted or overwritten."""
+    from app.services.findings import runner
+
+    root = tmp_path.resolve()
+    env = _git_repo(root, STALE)
+    dead, a = root / "src/dead.ts", root / "src/a.ts"
+    saved_a = "// a note\n" + STALE["src/a.ts"]
+
+    def save() -> None:
+        dead.write_text("export const dead = 2; // new work\n")
+        a.write_text(saved_a)
+
+    _save_after(monkeypatch, runner, "run_tools", save)
+    out = fixes.run(root, {"unreachable-file", "export-used-in-file-only"}, apply=True)
+    assert dead.read_text() == "export const dead = 2; // new work\n"
+    assert a.read_text() == saved_a
+    assert "Applied 0 fixes in 0 files." in out
+    assert "Skipped unreachable-file at src/dead.ts:1: the file changed after srcly read it" in out
+
+
+def test_write_keeps_a_save_made_after_the_plan(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """#737: a save between the plan's read and the write stays; so does a file git stopped holding a copy of."""
+    root = tmp_path.resolve()
+    env = _git_repo(root, STALE)
+    dead, a = root / "src/dead.ts", root / "src/a.ts"
+
+    _save_after(monkeypatch, fixes, "plan", lambda: (dead.write_text("export const dead = 3;\n"), a.write_text("export const a = 3;\n")))
+    out = fixes.run(root, {"unreachable-file", "export-used-in-file-only"}, apply=True)
+    assert dead.read_text() == "export const dead = 3;\n"
+    assert a.read_text() == "export const a = 3;\n"
+    assert "Applied 0 fixes in 0 files." in out
+
+    # Same bytes, but git no longer holds them (`git rm --cached` after the check): `git restore` could not give them back.
+    monkeypatch.undo()
+    dead.write_text(STALE["src/dead.ts"])
+    subprocess.run(["git", "add", "-A"], cwd=root, check=True, env=env)
+    _save_after(monkeypatch, fixes, "plan", lambda: subprocess.run(["git", "rm", "-q", "--cached", "src/dead.ts"], cwd=root, check=True, env=env))
+    out = fixes.run(root, {"unreachable-file"}, apply=True)
+    assert dead.read_text() == STALE["src/dead.ts"]
+    assert "src/dead.ts: git holds no copy of these bytes" in out
+
+    # A save while the file is moved aside makes a new file: srcly leaves it and keeps its own copy beside it.
+    subprocess.run(["git", "add", "-A"], cwd=root, check=True, env=env)
+    real = fixes._git_backs
+
+    def saved(path: Path, data: bytes):
+        path.write_text("export const dead = 4;\n")
+        return real(path, data)
+
+    monkeypatch.setattr(fixes, "_git_backs", saved)
+    out = fixes.run(root, {"unreachable-file"}, apply=True)
+    assert dead.read_text() == "export const dead = 4;\n"
+    assert "src/dead.ts: it was saved while srcly wrote it" in out
+    kept = list(dead.parent.glob(".dead.ts.srcly-fix-*"))
+    assert [p.read_text() for p in kept] == [STALE["src/dead.ts"]] and f"its own copy in {kept[0].name}" in out

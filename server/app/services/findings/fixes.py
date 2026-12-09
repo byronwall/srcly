@@ -7,13 +7,22 @@ file happens only when the caller asks for its rule by name.
 
 Only ``high`` confidence findings are fixed: the rule and a second check
 agree (``confidence.py``). The rest are counted and left, with why.
+
+A fix applies only to the bytes its rule read (``fix["sha256"]``), and the
+write changes a file only while it still holds the bytes the plan read: a
+save at any point after the findings read a file is never overwritten or
+deleted. A delete also needs git to hold a copy of the exact bytes it deletes
+(``confidence.py`` checked an earlier read).
 """
 
 from __future__ import annotations
 
 import difflib
-from collections import Counter
+import hashlib
 import os
+import shutil
+import subprocess
+from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Iterable, Optional
@@ -65,10 +74,14 @@ def plan(findings: Iterable[Finding], rules: Optional[set[str]] = None) -> FixPl
                 out.held.append(f)
                 continue
             try:
-                out.original[f.path] = Path(f.path).read_bytes()
+                data = Path(f.path).read_bytes()
             except OSError as exc:
                 out.skipped.append((f, f"could not read: {exc}"))
                 continue
+            if not _read_by(f, data):
+                out.skipped.append((f, CHANGED))
+                continue
+            out.original[f.path] = data
             out.deleted.append(f.path)
             out.applied.append(f)
             continue
@@ -85,6 +98,10 @@ def plan(findings: Iterable[Finding], rules: Optional[set[str]] = None) -> FixPl
         taken: list[tuple[int, int]] = []
         edits: dict[tuple[int, int, str], None] = {}
         for f in sorted(fs, key=lambda f: (f.line, f.column)):
+            # The offsets point into the bytes the rule read: in any other bytes they cut the wrong text.
+            if not _read_by(f, data):
+                out.skipped.append((f, CHANGED))
+                continue
             own = [(e["start"], e["end"], e["text"]) for e in f.fix["edits"] if (e["start"], e["end"], e["text"]) not in edits]
             # Same edit as an earlier fix (the shared import) is fine; any other touch is not.
             if any(s < te and ts < e or s == ts for s, e, _ in own for ts, te in taken):
@@ -116,19 +133,112 @@ def diff(fix_plan: FixPlan, root: Path) -> str:
         old = fix_plan.original[path].decode("utf-8", "replace").splitlines(keepends=True)
         chunks.extend(difflib.unified_diff(old, new.decode("utf-8", "replace").splitlines(keepends=True), f"a/{rel(path)}", f"b/{rel(path)}"))
     for path in sorted(fix_plan.deleted):
-        try:
-            old = Path(path).read_text(encoding="utf-8", errors="replace").splitlines(keepends=True)
-        except OSError:
-            old = []
+        old = fix_plan.original[path].decode("utf-8", "replace").splitlines(keepends=True)
         chunks.extend(difflib.unified_diff(old, [], f"a/{rel(path)}", "/dev/null"))
     return "".join(c if c.endswith("\n") else c + "\n" for c in chunks)
 
 
-def write(fix_plan: FixPlan) -> None:
-    for path, new in fix_plan.changed.items():
-        Path(path).write_bytes(new)
-    for path in fix_plan.deleted:
-        os.remove(path)
+CHANGED = "the file changed after srcly read it; run `srcly fix` again"
+
+
+def digest(data: bytes) -> str:
+    """The ``fix["sha256"]`` of ``data``."""
+    return hashlib.sha256(data).hexdigest()
+
+
+def _read_by(f: Finding, data: bytes) -> bool:
+    """Whether ``data`` are the bytes ``f``'s rule read."""
+    return f.fix is not None and f.fix.get("sha256") == digest(data)
+
+
+def write(fix_plan: FixPlan) -> dict[str, str]:
+    """Write the plan; return each file it left as it is, with why."""
+    left: dict[str, str] = {}
+    for path in [*fix_plan.changed, *fix_plan.deleted]:
+        why = _replace(Path(path), fix_plan.original[path], fix_plan.changed.get(path))
+        if why is not None:
+            left[path] = why
+    return left
+
+
+def _replace(path: Path, old: bytes, new: Optional[bytes]) -> Optional[str]:
+    """
+    Put ``new`` at ``path`` (``None`` deletes it) if it still holds ``old``; else return why not. The file is
+    moved aside first, so an editor's save from then on makes a new file, which this never touches.
+    """
+    tag = f".{path.name}.srcly-fix-{os.getpid()}"
+    aside, fresh = path.with_name(tag + ".old"), path.with_name(tag + ".new")
+    try:
+        os.rename(path, aside)
+    except OSError as exc:
+        return f"could not move it aside to check it: {exc.strerror or exc}"
+    keep: Optional[Path] = aside
+    why: Optional[str] = "srcly stopped before it wrote the file"
+    try:
+        held = aside.read_bytes()
+        if held != old:
+            why = CHANGED
+        elif new is None:
+            why = _git_backs(path, held)
+            keep = aside if why else None
+        else:
+            fresh.write_bytes(new)
+            shutil.copymode(aside, fresh)
+            keep, why = fresh, None
+    except OSError as exc:
+        why = f"could not write it: {exc.strerror or exc}"
+    finally:
+        back = keep is None or _put_back(keep, path)
+        for extra in (aside, fresh):
+            if extra != keep and os.path.lexists(extra):
+                os.remove(extra)
+    if not back:
+        # Nothing is lost: the save is at `path`, and what srcly held is beside it.
+        return f"it was saved while srcly wrote it: srcly left the save as it is and its own copy in {keep.name}"
+    return why
+
+
+def _put_back(src: Path, path: Path) -> bool:
+    """Move ``src`` to ``path`` unless a file is there again; whether it moved."""
+    try:
+        os.link(src, path)
+    except FileExistsError:
+        return False
+    except OSError:
+        if os.path.lexists(path):  # a file system with no hard links
+            return False
+        os.rename(src, path)
+        return True
+    os.remove(src)
+    return True
+
+
+def _git_backs(path: Path, data: bytes) -> Optional[str]:
+    """
+    None when git can give ``data`` back at ``path`` byte for byte, or no ``.git`` is at or above it (a hit
+    outside git can be ``high``); else why not. Checked on the bytes about to be deleted, not on an earlier read.
+    """
+    repo = next((d for d in path.parents if os.path.lexists(d / ".git")), None)
+    if repo is None:
+        return None
+    rel = path.relative_to(repo).as_posix()
+    try:
+        env = {**os.environ, "GIT_LITERAL_PATHSPECS": "1"}
+        index = subprocess.run(["git", "ls-files", "-s", "-z", "--", rel], cwd=repo, env=env, capture_output=True, timeout=60)
+        # --path applies the path's clean filters (autocrlf, LFS), as `git add` would.
+        blob = subprocess.run(["git", "hash-object", f"--path={rel}", "--stdin"], cwd=repo, input=data, capture_output=True, timeout=60)
+    except (OSError, subprocess.SubprocessError) as exc:
+        return f"git could not check it: {exc}"
+    if index.returncode or blob.returncode:
+        return "git cannot read the index: srcly cannot check that git can restore it"
+    held = {
+        name: meta.split()
+        for name, _, meta in (e.partition(b"\t")[::-1] for e in index.stdout.split(b"\0") if e)
+    }
+    mode, sha, stage = (held.get(rel.encode()) or [b"", b"", b""])[:3]
+    if mode not in (b"100644", b"100755") or stage != b"0" or sha != blob.stdout.strip():
+        return "git holds no copy of these bytes: `git restore` could not give them back"
+    return None
 
 
 def run(root: Path, rules: Optional[set[str]] = None, apply: bool = False, verify: bool = False) -> str:
@@ -143,11 +253,11 @@ def run(root: Path, rules: Optional[set[str]] = None, apply: bool = False, verif
     if verify and fix_plan.applied:
         checked, fix_plan = verified_plan(root, fix_plan, rules)
     lines = [diff(fix_plan, root)] if not apply else []
-    if apply:
-        write(fix_plan)
-    files = len(fix_plan.changed) + len(fix_plan.deleted)
+    left = write(fix_plan) if apply else {}
+    files = len(fix_plan.changed) + len(fix_plan.deleted) - len(left)
     verb = "Applied" if apply else "Would apply"
-    lines.append(f"{verb} {len(fix_plan.applied)} fixes in {files} files.")
+    lines.append(f"{verb} {sum(f.path not in left for f in fix_plan.applied)} fixes in {files} files.")
+    lines += [f"Not written: {Path(p).relative_to(root).as_posix()}: {why}" for p, why in sorted(left.items())]
     for f, why in fix_plan.skipped:
         lines.append(f"Skipped {f.rule} at {Path(f.path).relative_to(root).as_posix()}:{f.line}: {why}")
     # A finding of a rule that has fixes, with no fix of its own: say so, or the count reads as complete.
