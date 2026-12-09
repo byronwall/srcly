@@ -164,8 +164,12 @@ def render(payload: dict, summary: bool = False, total: Optional[int] = None) ->
         if e["count"] is not None:
             return str(e["count"])
         if e["partial"]:
-            return f"{e['found']} (partial, from the checkers that ran; not counted: {e['reason']})"
+            return f"{e['found']} (from the checkers that ran; not counted: {e['reason']})"
         return f"N/A ({e['reason']}; {e['found']} found by the checkers that ran)"
+
+    def label(name: str, e: dict) -> str:
+        # A partial count is a number too: `Total (partial): N`, so a match on `Total: <number>` cannot read it as complete.
+        return f"{name} (partial)" if e["count"] is None and e["partial"] else name
 
     def finding(f: dict) -> str:
         why = f" ({f['why']})" if f["why"] else ""
@@ -188,9 +192,9 @@ def render(payload: dict, summary: bool = False, total: Optional[int] = None) ->
     if lines:
         lines.append("")
     # A rule with no second check has only medium findings: its count line stays as it was.
-    lines += [f"{e['rule']}: {count(e)}" + (f" ({tiers(e)})" if e["found"] > e["confidence"]["medium"] else "") for e in payload["rules"]]
+    lines += [f"{label(e['rule'], e)}: {count(e)}" + (f" ({tiers(e)})" if e["found"] > e["confidence"]["medium"] else "") for e in payload["rules"]]
     if len(payload["filter"]) != 1:
-        lines.append(f"Total: {count(payload)}")
+        lines.append(f"{label('Total', payload)}: {count(payload)}")
     lines += [f"Not checked: {t['checker']}: {t['reason']}" for t in payload["not_checked"]]
     if payload["unknown_rules"]:
         lines.append(
