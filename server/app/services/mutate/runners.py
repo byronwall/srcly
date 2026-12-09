@@ -46,8 +46,9 @@ def copy_env(top: Path, copy: Path) -> dict[str, str]:
     entry of a list such as ``PATH``) naming the same place in ``copy``. ``VIRTUAL_ENV``, ``CONDA_PREFIX`` or
     ``UV_PROJECT_ENVIRONMENT`` naming the checkout's venv let ``uv run --active`` recreate it there (#728).
     A path counts when one of its folders resolves into the checkout (``/var`` for ``/private/var``, a link
-    to a package folder) or is the checkout in another spelling (case, on macOS). A place the checkout has
-    and the copy does not (an ignored folder such as direnv's ``.direnv/python-3.x``) keeps its checkout
+    to a package folder) or is the checkout in another spelling (case, on macOS). An ignored venv by any
+    name (direnv's ``.direnv/python-3.x``) is in the copy as a folder of links (``command.copy_checkout``,
+    #732). A place the checkout has and the copy does not (another ignored folder) keeps its checkout
     path: the tests may need it, and there is no copy of it to name.
     """
     top = top.resolve()
