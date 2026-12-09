@@ -132,9 +132,7 @@ def copy_checkout(top: Path, dest: Path) -> list[Path]:
             for venv in venvs:
                 out = dest / venv.relative_to(top)
                 if not out.exists():
-                    out.mkdir(parents=True)
-                    for e in os.scandir(venv):
-                        os.symlink(e.path, out / e.name)
+                    _link_venv(venv, out)
                     linked.append(venv)
         elif rel.endswith("/"):
             continue
@@ -142,6 +140,48 @@ def copy_checkout(top: Path, dest: Path) -> list[Path]:
             # Small ignored files a test may read, such as `.env.test`.
             parent(out)
             shutil.copy(src, out)
+    return linked
+
+
+def _link_venv(venv: Path, out: Path) -> None:
+    """The copy's own folder ``out`` for ``venv``: a link to each entry, so removing it leaves the checkout's."""
+    out.mkdir(parents=True)
+    for e in os.scandir(venv):
+        os.symlink(e.path, out / e.name)
+
+
+def link_named_venvs(top: Path, copy: Path, named: dict[str, str]) -> list[Path]:
+    """
+    Each venv in the checkout that a path in ``named`` names (``VIRTUAL_ENV``, a ``PATH`` entry, an ``env
+    UV_PROJECT_ENVIRONMENT=`` word: a label → its value), at any depth and in any spelling (``runners.Checkout``),
+    gets the copy's own folder of links, as ``copy_checkout`` gives one to an ignored venv near the top. Without it
+    the path keeps naming the checkout's venv, which ``uv run`` recreates there (#739). Returns the venvs it linked,
+    for ``Integrity``. Stops the run when the copy can reach the venv's folder only through a link into the
+    checkout (a submodule): it cannot have its own there.
+    """
+    where = runners.Checkout(top)
+    own = copy.resolve()
+    linked: list[Path] = []
+    for label, value in named.items():
+        for part in value.split(os.pathsep):
+            if not os.path.isabs(part) or (rel := where.place(part)) is None:
+                continue
+            # The venv's real place, so a link inside the checkout (`env -> .cache/envs/py`) counts as its target.
+            rel = where.place(str((top / rel).resolve()))
+            venv = next((f for f in ([rel, *rel.parents] if rel else []) if f.parts and os.path.isfile(top / f / "pyvenv.cfg")), None)
+            if venv is None:
+                continue
+            out = copy / venv
+            if os.path.isdir(out) and Path(os.path.realpath(out)).is_relative_to(own):
+                continue  # the copy's own already
+            near = next(a for a in (out, *out.parents) if os.path.lexists(a))
+            if near == out or not Path(os.path.realpath(near)).is_relative_to(own):
+                raise SystemExit(
+                    f"srcly mutate: {label} names the venv {venv.as_posix()}, which the copy reaches only through a link into "
+                    f"the checkout ({os.path.relpath(near, copy)}), so srcly cannot give the copy its own, and a tool that "
+                    "recreates the venv (uv run) would write the checkout's. srcly stopped before it ran anything.")
+            _link_venv(top / venv, out)
+            linked.append(top / venv)
     return linked
 
 
@@ -487,7 +527,9 @@ def _run_in_copy(top, cwd, run_dir, path, rel_top, scratch, plan, ms, cmd, cands
                  set_runner, guard) -> int:
     t0 = time.perf_counter()
     copy = scratch / "repo"
-    guard.watch(top, copy_checkout(top, copy))
+    linked = copy_checkout(top, copy)
+    named = {**os.environ, **{f"the test command's env word {k}": v for k, v in runners.env_pairs(cmd)}}
+    guard.watch(top, linked + link_named_venvs(top, copy, named))
     target = copy / rel_top
     # The mutants' offsets point into the bytes srcly planned from; both files must still hold them.
     orig = plan.src

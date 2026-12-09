@@ -41,29 +41,54 @@ FAIL_LINE = re.compile(r"^\s*(?:not ok\b.*|FAIL(?:ED)?\b.*|✖.*|×.*)$", re.M)
 NO_INSTALL = {"UV_NO_SYNC": "1", "pnpm_config_verify_deps_before_run": "false"}
 
 
+class Checkout:
+    """
+    Where a path lands in the checkout ``top``, by any spelling: through a link (``/var`` for ``/private/var``, a
+    link to a package folder), a ``..``, or the checkout's own folder spelled another way (case on macOS, a
+    firmlink or bind mount), found by file identity. srcly's one test of "this path is in the checkout" (#738).
+    """
+
+    def __init__(self, top: Path):
+        self.top = top.resolve()
+        self.here = self.top.stat()
+        self.seen: dict[Path, Path | None] = {}
+
+    def _rel(self, folder: Path) -> Path | None:
+        if folder not in self.seen:
+            real = folder.resolve()
+            self.seen[folder] = real.relative_to(self.top) if real.is_relative_to(self.top) else next(
+                (real.relative_to(a) for a in (real, *real.parents) if self._same(a)), None)
+        return self.seen[folder]
+
+    def _same(self, folder: Path) -> bool:
+        try:
+            return os.path.samestat(folder.stat(), self.here)
+        except OSError:
+            return False
+
+    def place(self, path: str) -> Path | None:
+        """
+        ``path`` relative to the checkout's root, or None when it is not in the checkout. The first folder of
+        ``path`` that resolves into the checkout decides, and the names after it are kept, not resolved: a
+        ``.venv/bin/python`` that links to ``/usr/bin/python3`` is still the venv's. A ``..`` is resolved first.
+        """
+        parts = Path(path).parts
+        start = max((i for i, s in enumerate(parts) if s == ".."), default=0)
+        for i in range(start, len(parts)):
+            if (rel := self._rel(Path(*parts[: i + 1]))) is not None:
+                return rel.joinpath(*parts[i + 1 :])
+        return None
+
+
 def _to_copy(top: Path, copy: Path) -> Callable[[str], str]:
     """Maps one environment value as ``copy_env`` says: its paths into ``top`` name the same place in ``copy``."""
-    top = top.resolve()
-    here = top.stat()
-
-    def inside(folder: Path) -> Path | None:
-        real = folder.resolve()
-        if real.is_relative_to(top):
-            return real.relative_to(top)
-        try:
-            return Path() if os.path.samestat(folder.stat(), here) else None
-        except OSError:
-            return None
+    where = Checkout(top)
 
     def moved(part: str) -> str:
-        if not os.path.isabs(part):
+        if not os.path.isabs(part) or (rel := where.place(part)) is None:
             return part
-        p = Path(part)
-        for i, folder in enumerate([p, *p.parents][::-1]):
-            if (rel := inside(folder)) is not None:
-                new = copy / rel / Path(*p.parts[i + 1 :])
-                return str(new) if os.path.lexists(new) or not os.path.lexists(p) else part
-        return part
+        new = copy / rel
+        return str(new) if os.path.lexists(new) or not os.path.lexists(part) else part
 
     return lambda value: os.pathsep.join(map(moved, value.split(os.pathsep)))
 
@@ -73,11 +98,10 @@ def copy_env(top: Path, copy: Path) -> dict[str, str]:
     srcly's environment, with each path that names a place in the checkout ``top`` (a whole value, or one
     entry of a list such as ``PATH``) naming the same place in ``copy``. ``VIRTUAL_ENV``, ``CONDA_PREFIX`` or
     ``UV_PROJECT_ENVIRONMENT`` naming the checkout's venv let ``uv run --active`` recreate it there (#728).
-    A path counts when one of its folders resolves into the checkout (``/var`` for ``/private/var``, a link
-    to a package folder) or is the checkout in another spelling (case, on macOS). An ignored venv by any
-    name (direnv's ``.direnv/python-3.x``) is in the copy as a folder of links (``command.copy_checkout``,
-    #732). A place the checkout has and the copy does not (another ignored folder) keeps its checkout
-    path: the tests may need it, and there is no copy of it to name.
+    A path counts when ``Checkout.place`` puts it in the checkout. An ignored venv by any name (direnv's
+    ``.direnv/python-3.x``, #732) and any venv a path names at any depth (#739) is in the copy as a folder of links
+    (``command.copy_checkout``, ``command.link_named_venvs``). A place the checkout has and the copy does not
+    (another ignored folder) keeps its checkout path: the tests may need it, and there is no copy of it to name.
     """
     to_copy = _to_copy(top, copy)
     return {k: to_copy(v) for k, v in os.environ.items()}
@@ -93,18 +117,22 @@ def env_words(cmd: list[str]) -> int:
     return i
 
 
+def env_pairs(cmd: list[str]) -> list[tuple[str, str]]:
+    """The ``(KEY, value)`` of each leading ``env KEY=value`` word of ``cmd``."""
+    return [tuple(w.split("=", 1)) for w in cmd[1 : env_words(cmd)]]
+
+
 def copy_cmd(top: Path, copy: Path, cmd: list[str]) -> list[str]:
     """
     The test command, with the value of each leading ``env KEY=value`` word mapped as ``copy_env`` maps srcly's
     environment: ``env UV_PROJECT_ENVIRONMENT=<checkout>/.venv uv run pytest`` let uv recreate the checkout's
     venv (#733). A package script's leading ``A=b`` words become such words (``expand_script``).
     """
-    n = env_words(cmd)
-    if not n:
+    pairs = env_pairs(cmd)
+    if not pairs:
         return cmd
     to_copy = _to_copy(top, copy)
-    pairs = [w.split("=", 1) for w in cmd[1:n]]
-    return [cmd[0], *(f"{k}={to_copy(v)}" for k, v in pairs), *cmd[n:]]
+    return [cmd[0], *(f"{k}={to_copy(v)}" for k, v in pairs), *cmd[1 + len(pairs) :]]
 
 
 def _env(cwd: Path, base: dict[str, str]) -> dict[str, str]:

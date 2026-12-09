@@ -417,17 +417,32 @@ def test_pnpm_installs_nothing_into_the_checkouts_node_modules(tmp_path, capsys,
 
 
 @pytest.mark.skipif(shutil.which("uv") is None, reason="needs uv")
-@pytest.mark.parametrize("active,where", [("", ".venv"), ("--active", ".venv"), ("--active", ".direnv/python-3.14"), ("env", ".venv")],
-                         ids=["uv-run", "uv-run-active", "direnv-active", "env-word"])
-def test_uv_recreating_the_venv_in_the_copy_leaves_the_checkouts(repo, tmp_path, capsys, monkeypatch, active, where):
+@pytest.mark.parametrize("active,where,via", [
+    ("", ".venv", ""), ("--active", ".venv", ""), ("--active", ".direnv/python-3.14", ""), ("env", ".venv", ""),
+    ("--active", ".venv", "case"), ("--active", ".venv", ".."), ("--active", ".cache/envs/py314", ""),
+    ("env", ".cache/envs/py314", ""),
+], ids=["uv-run", "uv-run-active", "direnv-active", "env-word", "case-link-active", "dotdot-active", "deep-active", "deep-env-word"])
+def test_uv_recreating_the_venv_in_the_copy_leaves_the_checkouts(repo, tmp_path, capsys, monkeypatch, active, where, via):
     # #712: with the venv's interpreter gone, `uv run` removes and recreates the copy's `.venv`, even with
     # UV_NO_SYNC. Through a link to the checkout's `.venv`, that emptied the checkout's.
     # #728: `uv run --active` targets the venv VIRTUAL_ENV names, here the checkout's through another path to it.
     # #732: direnv's venv is in an ignored folder by another name; the copy must hold its own folder of links there too.
     # #733: the test command names the venv itself, in a leading `env UV_PROJECT_ENVIRONMENT=` word.
+    # #738: a link whose target spells the checkout in another case (macOS) and enters below its root, or a `..`.
+    # #739: a venv two levels below an ignored folder, active or pinned in an env word.
+    alias = tmp_path / "alias"
+    if via == "case":
+        if not (tmp_path / repo.name.upper()).exists():
+            pytest.skip("needs a case-insensitive file system")
+        alias.symlink_to(tmp_path / repo.name.upper() / where)
+        named = alias
+    elif via == "..":
+        named = repo / ".." / ".." / tmp_path.name / repo.name / where
+    elif active:
+        alias.symlink_to(repo)
+        named = alias / where
     if active:
-        (tmp_path / "alias").symlink_to(repo)
-        monkeypatch.setenv("VIRTUAL_ENV", str(tmp_path / "alias" / where))
+        monkeypatch.setenv("VIRTUAL_ENV", str(named))
     (repo / "pyproject.toml").write_text('[project]\nname = "p"\nversion = "0.1.0"\nrequires-python = ">=3.9"\n')
     (repo / ".gitignore").write_text(f"{where.split('/')[0]}\n")
     subprocess.run(["git", "add", "-A"], cwd=repo, check=True)
@@ -441,7 +456,9 @@ def test_uv_recreating_the_venv_in_the_copy_leaves_the_checkouts(repo, tmp_path,
     monkeypatch.setenv("UV_OFFLINE", "1")
     cmd = ["uv", "run", *([active] if active == "--active" else []), "pytest", "-q"]
     if active == "env":
-        cmd = ["env", f"UV_PROJECT_ENVIRONMENT={tmp_path / 'alias' / where}", *cmd]
+        if where != ".venv":  # only the word names the deep venv, so the copy must find it there
+            monkeypatch.delenv("VIRTUAL_ENV")
+        cmd = ["env", f"UV_PROJECT_ENVIRONMENT={named}", *cmd]
     code = command.run("mod.py:clamp", cmd, tests=["test_mod.py"], cold=True, fmt="json")
     # The recreated venv is empty: the run is N/A, or finds `pytest` on PATH. Either way the checkout's is whole.
     assert code in (0, command.NA_EXIT), capsys.readouterr().out
@@ -494,9 +511,14 @@ def test_environment_paths_into_the_checkout_name_the_copy(tmp_path, monkeypatch
         "PWD": str(top),
         "DATABASE_URL": "postgres://u@host:5432/db",
     }
+    if case.exists():  # #738: a link outside the checkout to the checkout in another case, below its root
+        (tmp_path / "case-link").symlink_to(case / "pkg")
+        env["UV_PROJECT_ENVIRONMENT"] = str(tmp_path / "case-link" / ".venv")
+    env["PYENV_DIR"] = str(top / "pkg" / ".." / "pkg" / ".venv")  # a `..` that climbs back in
     monkeypatch.setattr(os, "environ", env)
     got = runners.copy_env(top, copy)
-    assert got["VIRTUAL_ENV"] == got["CONDA_PREFIX"] == str(copy / "pkg" / ".venv")
+    assert got["VIRTUAL_ENV"] == got["CONDA_PREFIX"] == got["PYENV_DIR"] == str(copy / "pkg" / ".venv")
+    assert got.get("UV_PROJECT_ENVIRONMENT", str(copy / "pkg" / ".venv")) == str(copy / "pkg" / ".venv")
     assert got["PATH"] == env["PATH"]
     assert got["PWD"] == str(copy)
     assert got["DATABASE_URL"] == env["DATABASE_URL"]
@@ -537,3 +559,21 @@ def test_warm_pytest_starts_in_the_copys_venv_folder(repo, capsys, monkeypatch):
     res = json.loads(capsys.readouterr().out)
     assert code == 0 and res["runner"] == "cold", res
     assert any("imported code from the project: mod" in n for n in res["notes"]), res["notes"]
+
+
+def test_a_named_venv_the_copy_cannot_hold_stops_the_run(repo, tmp_path, monkeypatch):
+    # #739: a venv in a submodule is behind the copy's link to the submodule, so the copy cannot have its own.
+    sub = tmp_path / "sub"
+    sub.mkdir()
+    (sub / "s.py").write_text("S = 1\n")
+    (sub / ".gitignore").write_text(".venv\n")
+    for args in (["init", "-q"], ["add", "-A"], ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "s"]):
+        subprocess.run(["git", *args], cwd=sub, check=True)
+    subprocess.run(["git", "-c", "protocol.file.allow=always", "submodule", "add", "-q", str(sub), "sub"], cwd=repo, check=True,
+                   capture_output=True)
+    (repo / "sub" / ".venv" / "bin").mkdir(parents=True)
+    (repo / "sub" / ".venv" / "pyvenv.cfg").write_text("home = /gone\n")
+    monkeypatch.setenv("VIRTUAL_ENV", str(repo / "sub" / ".venv"))
+    with pytest.raises(SystemExit, match=r"VIRTUAL_ENV names the venv sub/\.venv.*cannot give the copy its own"):
+        command.run("mod.py:clamp", PYTEST, tests=["test_mod.py"], cold=True, fmt="json")
+    assert (repo / "sub" / ".venv" / "pyvenv.cfg").exists()
