@@ -652,12 +652,8 @@ def check(
         diags.extend(_unbacked_uses(root, cmap, nodes_json))
     guides_json = _check_guides(root, guides, cmap, head, head_idx, renames, desc, outside, diags)
     config = srcly_config.load(root)
-    placed, layer_diags = _layer_overrides(cmap, config)
+    layer, layer_diags = layer_reader(cmap, config)
     diags.extend(layer_diags)
-
-    def layer(p: str) -> Optional[str]:
-        return (placed.get(p) or config.layer(p)) if config.layers else None
-
     for node in nodes_json.values():
         for res in node["refs"]:
             res["layer"] = layer(res["path"])  # null: unlayered, or no [layers] at all
@@ -693,6 +689,16 @@ def check(
     )
     summaries.annotate(root, result)
     return result
+
+
+def layer_reader(cmap: CapabilityMap, config: srcly_config.Config) -> Tuple[Callable[[str], Optional[str]], List[Diagnostic]]:
+    """The one rule for a file's layer: its ref's ``layer:``, else the first ``[layers]`` glob, else None."""
+    placed, diags = _layer_overrides(cmap, config)
+
+    def layer(p: str) -> Optional[str]:
+        return (placed.get(p) or config.layer(p)) if config.layers else None
+
+    return layer, diags
 
 
 def _layer_overrides(cmap: CapabilityMap, config: srcly_config.Config) -> Tuple[Dict[str, str], List[Diagnostic]]:

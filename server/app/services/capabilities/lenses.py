@@ -94,7 +94,8 @@ def change_shape(root: Path, changed: Dict[str, Any], result: Dict[str, Any]) ->
 
     A cell is ``area × layer``: the area is the root capability above each claimant, and the layer is
     the ref's ``layer`` (null: unlayered). A file's lines split equally among the capabilities that
-    claim it as code, as its LOC does. Test and docs files, and code no capability claims, are
+    claim it as code, as its LOC does. A file the change deletes takes its claims from the map at the
+    base, so removing a capability's code still lands in its area. Test and docs files, and code no capability claims, are
     ``outside`` the map and never reach a cell. ``bands`` (shared code) stay empty until they exist.
     The label is None, with a reason, when the repo has no map, no ``[layers]``, or no changed line
     in the map; unlayered lines count in the shares but are never a layer.
@@ -111,16 +112,23 @@ def change_shape(root: Path, changed: Dict[str, Any], result: Dict[str, Any]) ->
         while nodes[top].get("parent") in nodes:
             top = nodes[top]["parent"]
         area[cid] = top
-    claims: Dict[str, List[str]] = {}
+    claims: Dict[str, List[str]] = {}  # path → the area of each capability that claims it as code
     layer_of: Dict[str, Optional[str]] = {}
     for cid, n in nodes.items():
-        for r in n["refs"]:
-            if r["role"] != "tests" and r.get("exists"):
-                if cid not in claims.setdefault(r["path"], []):
-                    claims[r["path"]].append(cid)
-                layer_of[r["path"]] = r.get("layer")
+        paths = {r["path"]: r.get("layer") for r in n["refs"] if r["role"] != "tests" and r.get("exists")}
+        for p, lay in paths.items():
+            claims.setdefault(p, []).append(area[cid])
+            layer_of[p] = lay
     from app.services import file_classes
     from app.services.capabilities.check import TEST_CLASSES
+
+    # Code the change deletes is gone from today's map; the map at the base still says whose it was.
+    gone = _gone(root, changed["head"], [p for p in changed["files"] if p not in claims])
+    if gone and result.get("status") == "checked":
+        for p, owned in _base_claims(root, changed["base"]["sha"], gone).items():
+            for top, lay in owned:
+                claims.setdefault(p, []).append(top)
+                layer_of[p] = lay
 
     cells: Dict[Tuple[str, Optional[str]], List[Fraction]] = {}
     outside: Dict[str, Dict[str, Any]] = {k: {"files": [], "added": 0, "deleted": 0} for k in OUTSIDE}
@@ -133,8 +141,8 @@ def change_shape(root: Path, changed: Dict[str, Any], result: Dict[str, Any]) ->
             outside[kind]["added"] += added
             outside[kind]["deleted"] += deleted
             continue
-        for cid in owners:
-            cell = cells.setdefault((area[cid], layer_of[path]), [Fraction(0), Fraction(0)])
+        for top in owners:
+            cell = cells.setdefault((top, layer_of[path]), [Fraction(0), Fraction(0)])
             cell[0] += Fraction(added, len(owners))
             cell[1] += Fraction(deleted, len(owners))
     out["layers"] = [x["name"] for x in result["layers"]] if result.get("layers") else None
@@ -146,6 +154,42 @@ def change_shape(root: Path, changed: Dict[str, Any], result: Dict[str, Any]) ->
     out["bands"] = []
     out["outside"] = outside
     out.update(_shape_label({k: v[0] + v[1] for k, v in cells.items()}, result, out["layers"]))
+    return out
+
+
+def _gone(root: Path, head: Optional[str], paths: List[str]) -> Set[str]:
+    """The paths that are not a file at the head (the working tree, or a ref)."""
+    if not paths:
+        return set()
+    if not head:
+        return {p for p in paths if not (root / p).is_file()}
+    try:
+        there = set(run_git(root, "ls-tree", "-r", "--name-only", "-z", head).split("\0"))
+    except (GitError, subprocess.SubprocessError, OSError):
+        return set()
+    return {p for p in paths if p not in there}
+
+
+def _base_claims(root: Path, sha: str, paths: Set[str]) -> Dict[str, List[Tuple[str, Optional[str]]]]:
+    """For each path the base map claims as code: ``[(area, layer)]``, one per claimant, area being the
+    claimant's root in the base map and layer from today's ``[layers]`` (with the base ref's ``layer:``)."""
+    from app.services import srcly_config
+    from app.services.capabilities import model
+    from app.services.capabilities.check import layer_reader
+
+    try:
+        names = [p for p in run_git(root, "ls-tree", "--name-only", "-z", sha, model.AREA_DIR + "/").split("\0") if model.is_area_file(p)]
+        texts = {p: run_git(root, "show", f"{sha}:{p}") for p in names}
+    except (GitError, subprocess.SubprocessError, OSError):
+        return {}
+    cmap = model.load(texts)
+    layer, _ = layer_reader(cmap, srcly_config.load(root))
+    out: Dict[str, List[Tuple[str, Optional[str]]]] = {}
+    for cid, n in cmap.nodes.items():
+        top = ([cid] + cmap.ancestors(cid))[-1]
+        for p in n.code_paths():
+            if p in paths:
+                out.setdefault(p, []).append((top, layer(p)))
     return out
 
 
