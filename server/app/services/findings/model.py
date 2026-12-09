@@ -27,7 +27,8 @@ class Finding:
     fix: Optional[dict[str, Any]] = None
     """A safe mechanical fix for ``srcly fix``: ``{"title", "edits": [{"start",
     "end", "text"}]}`` with byte offsets into the file, or ``{"title",
-    "delete": True}`` to delete the file."""
+    "delete": True}`` to delete the file. Both carry ``"sha256"``, the hash of the bytes the
+    rule read: ``srcly fix`` applies the fix to those bytes only."""
     confidence: Confidence = "medium"
     """``high``: the rule and a second, independent check agree; ``srcly fix``
     acts only on these. ``low``: the second check found a reason to doubt the
