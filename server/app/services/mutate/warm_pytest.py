@@ -15,6 +15,7 @@ import os
 import select
 import signal
 import sys
+import sysconfig
 import time
 
 
@@ -34,8 +35,9 @@ for mod in sys.argv[sep + 1 :]:
     except BaseException:  # noqa: BLE001 - a module that fails to load is left to the child
         pass
 
-# The interpreter's own files (a .venv inside the checkout) are not project code.
-env = {os.path.realpath(p) + os.sep for p in (sys.prefix, sys.base_prefix, sys.exec_prefix)}
+# The interpreter's own files (a .venv inside the checkout) are not project code. The copy's .venv is a folder
+# of links to the checkout's entries (#712), so its site-packages resolve outside sys.prefix: read each path.
+env = {os.path.realpath(p) + os.sep for p in (sys.prefix, sys.base_prefix, sys.exec_prefix, *sysconfig.get_paths().values())}
 
 
 def project(path):

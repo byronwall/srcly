@@ -413,3 +413,54 @@ def test_pnpm_installs_nothing_into_the_checkouts_node_modules(tmp_path, capsys,
     with pytest.raises(SystemExit, match=r"left 1 links in the checkout pointing into srcly's removed copy: pkgs/a/node_modules/b.*pnpm install --offline"):
         run()
     assert os.readlink(link) != state[0]
+
+
+@pytest.mark.skipif(shutil.which("uv") is None, reason="needs uv")
+def test_uv_recreating_the_venv_in_the_copy_leaves_the_checkouts(repo, capsys, monkeypatch):
+    # #712: with the venv's interpreter gone, `uv run` removes and recreates the copy's `.venv`, even with
+    # UV_NO_SYNC. Through a link to the checkout's `.venv`, that emptied the checkout's.
+    (repo / "pyproject.toml").write_text('[project]\nname = "p"\nversion = "0.1.0"\nrequires-python = ">=3.9"\n')
+    (repo / ".gitignore").write_text(".venv\n")
+    subprocess.run(["git", "add", "-A"], cwd=repo, check=True)
+    subprocess.run(["uv", "venv", "-q", "--python", sys.executable, ".venv"], cwd=repo, check=True)
+    python = repo / ".venv" / "bin" / "python"
+    python.unlink()
+    python.symlink_to(repo / "gone" / "python3")  # as after the base Python is upgraded or removed
+    venv = sorted(str(p.relative_to(repo)) for p in (repo / ".venv").rglob("*"))
+    monkeypatch.setenv("UV_OFFLINE", "1")
+    code = command.run("mod.py:clamp", ["uv", "run", "pytest", "-q"], tests=["test_mod.py"], cold=True, fmt="json")
+    # The recreated venv is empty: the run is N/A, or finds `pytest` on PATH. Either way the checkout's is whole.
+    assert code in (0, command.NA_EXIT), capsys.readouterr().out
+    assert sorted(str(p.relative_to(repo)) for p in (repo / ".venv").rglob("*")) == venv
+
+
+
+@pytest.mark.skipif(shutil.which("uv") is None, reason="needs uv")
+def test_warm_pytest_starts_in_the_copys_venv_folder(repo, capsys, monkeypatch):
+    # The copy's `.venv` is a folder of links (#712), so its site-packages resolve into the checkout's
+    # `.venv`: still the interpreter's own files, not project code. pytest comes from srcly's own venv.
+    import sysconfig
+
+    (repo / "pyproject.toml").write_text('[project]\nname = "p"\nversion = "0.1.0"\nrequires-python = ">=3.9"\n')
+    (repo / ".gitignore").write_text(".venv\n")
+    (repo / "test_dep.py").write_text("import srcly_dep\nfrom mod import clamp\n\n\ndef test_dep():\n    assert clamp(-1, 0, srcly_dep.HI) == 0\n")
+    subprocess.run(["git", "add", "-A"], cwd=repo, check=True)
+    subprocess.run(["uv", "venv", "-q", "--python", sys.executable, ".venv"], cwd=repo, check=True)
+    site = next((repo / ".venv" / "lib").glob("python3*/site-packages"))
+    (site / "srcly_dep.py").write_text("HI = 10\n")
+    (site / "srcly_tests.pth").write_text(sysconfig.get_paths()["purelib"] + "\n")
+    launcher = repo / ".venv" / "bin" / "pytest"
+    launcher.write_text(f"#!{repo / '.venv' / 'bin' / 'python'}\nimport sys\nfrom pytest import console_main\nsys.exit(console_main())\n")
+    launcher.chmod(0o755)
+    monkeypatch.setenv("UV_OFFLINE", "1")
+    code = command.run("mod.py:clamp", ["uv", "run", "pytest", "-q", "-p", "no:cacheprovider"],
+                       tests=["test_mod.py", "test_dep.py"], fmt="json")
+    res = json.loads(capsys.readouterr().out)
+    assert code == 0 and res["runner"] == "warm pytest", res
+    # Project code that a package in the venv imports is still project code: the parent refuses it.
+    (site / "srcly_dep.py").write_text("import mod  # noqa: F401\nHI = 10\n")
+    code = command.run("mod.py:clamp", ["uv", "run", "pytest", "-q", "-p", "no:cacheprovider"],
+                       tests=["test_mod.py", "test_dep.py"], fmt="json")
+    res = json.loads(capsys.readouterr().out)
+    assert code == 0 and res["runner"] == "cold", res
+    assert any("imported code from the project: mod" in n for n in res["notes"]), res["notes"]
