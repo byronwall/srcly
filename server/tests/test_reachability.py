@@ -262,12 +262,13 @@ def test_a_second_check_sets_each_reach_finding_tier(tmp_path: Path) -> None:
 
 def test_git_state_sets_the_unreachable_tier_and_the_cache_key(tmp_path: Path) -> None:
     """Break-it X7 and X8 (TASK-0127): git cannot restore an untracked file, and staging a file that names a hit refreshes the tier."""
+    import shutil
     import subprocess
 
     from app.services.findings.reachability import ReachabilityTool
     from app.services.findings.tools import run
 
-    app = tmp_path.resolve()
+    app = tmp_path.resolve() / "app"
     git = ["git", "-C", str(app), "-c", "user.name=t", "-c", "user.email=t@t"]
     _write(app / "package.json", '{"name": "app"}')
     _write(app / "src" / "routes" / "index.ts", "export default () => 1;\n")
@@ -281,11 +282,39 @@ def test_git_state_sets_the_unreachable_tier_and_the_cache_key(tmp_path: Path) -
 
     def tiers() -> tuple[str, dict[str, str]]:
         tool = ReachabilityTool(app)
-        return tool.signature(), {Path(f.path).relative_to(app).as_posix(): f.confidence for f in run(tool)[1]}
+        got = {Path(f.path).relative_to(app).as_posix(): f.confidence for f in run(tool)[1]}
+        # What `fix` acts on: every high file, deleted in a copy, comes back byte for byte from `git restore`.
+        copy = tmp_path / f"restore-{len(list(tmp_path.glob('restore-*')))}"
+        shutil.copytree(app, copy, symlinks=True)
+        for rel in (r for r, tier in got.items() if tier == "high"):
+            data = (copy / rel).read_bytes()
+            (copy / rel).unlink()
+            subprocess.run(["git", "-C", str(copy), "restore", rel], check=True)
+            assert (copy / rel).read_bytes() == data, rel
+        return tool.signature(), got
 
     key, got = tiers()
     assert got == {"data/old.ts": "high", "data/draft.ts": "low"}
     subprocess.run([*git, "add", "jobs.json"], check=True)
     staged, got = tiers()
     assert staged != key
+    assert got == {"data/old.ts": "low", "data/draft.ts": "low"}
+
+    # #717: `git add -N` lists a file in the index with no bytes, so `git restore` would give back an empty file.
+    subprocess.run([*git, "add", "-N", "data/draft.ts"], check=True)
+    ita, got = tiers()
+    assert ita != staged
+    assert got == {"data/old.ts": "low", "data/draft.ts": "low"}
+    # A tracked file whose edits are only on disk is not restorable either; staging them makes it so,
+    # and unstaging them (no change on disk) must refresh the cached tier.
+    subprocess.run([*git, "rm", "-q", "--cached", "data/draft.ts"], check=True)
+    _write(app / "data" / "old.ts", "export {};\n// edited\n")
+    subprocess.run([*git, "rm", "-q", "--cached", "jobs.json"], check=True)
+    assert tiers()[1] == {"data/old.ts": "low", "data/draft.ts": "low"}
+    subprocess.run([*git, "add", "data/old.ts"], check=True)
+    added, got = tiers()
+    assert got == {"data/old.ts": "high", "data/draft.ts": "low"}
+    subprocess.run([*git, "reset", "-q", "data/old.ts"], check=True)
+    reset, got = tiers()
+    assert reset != added
     assert got == {"data/old.ts": "low", "data/draft.ts": "low"}

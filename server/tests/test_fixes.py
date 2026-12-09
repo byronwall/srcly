@@ -197,8 +197,11 @@ def test_verify_deletions_need_the_build_and_unchanged_files(tmp_path: Path, mon
     monkeypatch.setenv("SAVE_TO", str(dead))
     monkeypatch.setenv("RAN", str(root / ".git" / "ran"))
     write("true", check=f"if [ -f \"$RAN\" ]; then echo saved >> \"$SAVE_TO\"; fi; touch \"$RAN\"; {TSC} -p . --noEmit")
-    dead.write_text("export const dead = 2;\n")  # already edited, so the save leaves git status as it was
-    with pytest.raises(SystemExit, match="changed while srcly verified the fixes; srcly wrote nothing"):
+    dead.write_text("export const dead = 2;\n")
+    # Staged, so git can restore it (#717) and the fix deletes it. The save then shows in git status,
+    # so the status guard can stop the write before the bytes guard does: either one writes nothing.
+    subprocess.run(["git", "add", "src/dead.ts"], cwd=root, check=True, env=env)
+    with pytest.raises(SystemExit, match="srcly wrote no(thing| fix)"):
         fixes.run(root, rule, apply=True, verify=True)
     assert (root / "src/extra.ts").exists()
     assert dead.read_text() == "export const dead = 2;\nsaved\n"

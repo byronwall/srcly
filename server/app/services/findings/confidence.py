@@ -14,7 +14,9 @@ not see. On explorEDA this demoted 43 of 51 live hits and 0 of 10 dead files
   (its file name, with the extension);
 - a file that is ``low`` this way names it, or imports it (its module as a
   path, ``"./prepare/shared"``): the files run together;
-- git does not track it (new work; git could not restore a deleted copy);
+- git holds no copy of its bytes: it is untracked, or its index entry
+  differs from the file (edits only on disk, or ``git add -N``, which lists the
+  path with no bytes). ``git restore`` could not give a deleted copy back;
 - it names itself (a usage line in a hand-run script's header: 6 of 7 such
   hits on explorEDA were live, the 7th noise).
 
@@ -56,15 +58,45 @@ _SKIP_DIRS = frozenset({".git", "node_modules", "dist", "build", "coverage", ".v
 MAX_BYTES = 2_000_000
 
 
-def _tracked(repo: Path) -> Optional[list[str]]:
-    """The files git tracks in ``repo`` (relative, ``/``-separated); None outside git."""
+def _git(repo: Path, *args: str, stdin: bytes = b"") -> Optional[bytes]:
     try:
-        done = subprocess.run(["git", "ls-files", "-z", "--cached"], cwd=repo, capture_output=True, timeout=60)
+        done = subprocess.run(["git", *args], cwd=repo, input=stdin, capture_output=True, timeout=60)
     except (OSError, subprocess.SubprocessError):
         return None
-    if done.returncode != 0:
+    return done.stdout if done.returncode == 0 else None
+
+
+def _index(repo: Path) -> Optional[bytes]:
+    """``git ls-files -s -z``: each index entry's mode, blob, stage and path; None outside git."""
+    return _git(repo, "ls-files", "-s", "-z")
+
+
+def _tracked(index: Optional[bytes]) -> Optional[list[str]]:
+    """The files git tracks (relative, ``/``-separated), from ``_index``; None outside git."""
+    if index is None:
         return None
-    return sorted({p for p in done.stdout.decode("utf-8", "replace").split("\0") if p})
+    return sorted({e.split("\t", 1)[1] for e in index.decode("utf-8", "replace").split("\0") if "\t" in e})
+
+
+def _restorable(repo: Path, index: bytes, rels: Iterable[str]) -> set[str]:
+    """
+    Which of ``rels`` git can give back byte for byte: a regular file whose index blob is the hash
+    of its bytes now. ``git add -N`` lists a path with the empty blob, and an edit not yet staged
+    differs from the index: ``git restore`` would give back other bytes, or none.
+    """
+    blobs: dict[str, str] = {}
+    for e in index.decode("utf-8", "replace").split("\0"):
+        meta, tab, path = e.partition("\t")
+        parts = meta.split()
+        if tab and len(parts) == 3 and parts[0] in ("100644", "100755") and parts[2] == "0":
+            blobs[path] = parts[1]
+    want = sorted(r for r in rels if r in blobs and not (repo / r).is_symlink() and (repo / r).is_file())
+    if not want:
+        return set()
+    # --stdin-paths applies each path's clean filters (autocrlf, LFS), as `git add` would.
+    out = _git(repo, "hash-object", "--stdin-paths", stdin="".join(f"{r}\n" for r in want).encode())
+    hashes = out.decode().split() if out is not None else []
+    return {r for r, h in zip(want, hashes) if h == blobs[r]} if len(hashes) == len(want) else set()
 
 
 def _walk_files(repo: Path) -> list[str]:
@@ -144,8 +176,8 @@ def signature(root: Path) -> str:
     from app.services.analysis import find_repo_root
 
     repo = find_repo_root(root)
-    # Staging a file changes what the check reads with no change on disk.
-    listed = hashlib.blake2b("\0".join(_tracked(repo) or ()).encode(), digest_size=10).hexdigest()
+    # Staging, unstaging or `git add -N` changes what the check reads, and what git can restore, with no change on disk.
+    listed = hashlib.blake2b(_index(repo) or b"", digest_size=10).hexdigest()
     return listed if repo == root.resolve() else f"{listed}:{cache.fingerprint(repo)}"
 
 
@@ -177,7 +209,8 @@ def tier_reach(findings: list[Finding], root: Path) -> None:
 
     rel = {f.path: rel_of(f.path) for f in [*hits, *(f for f, _ in exports)]}
     stems = {f.path: _module_stem(rel[f.path]) for f in [*hits, *(f for f, _ in exports)]}
-    tracked = _tracked(repo)
+    index = _index(repo)
+    tracked = _tracked(index)
     listed = tracked if tracked is not None else _walk_files(repo)
     by_file = names_by_file(repo, listed, [os.path.basename(rel[f.path]) for f in hits], [n for _, n in exports])
     texts: dict[str, Optional[str]] = {}
@@ -187,7 +220,8 @@ def tier_reach(findings: list[Finding], root: Path) -> None:
             texts[g] = _read(repo / g)
         return texts[g]
 
-    _tier_unreachable(hits, rel, by_file, {rel[f.path]: stems[f.path] for f in hits}, text, None if tracked is None else set(tracked))
+    restorable = None if index is None else _restorable(repo, index, [rel[f.path] for f in hits])
+    _tier_unreachable(hits, rel, by_file, {rel[f.path]: stems[f.path] for f in hits}, text, restorable)
     for f, name in exports:
         # Another file imports the name from a path that ends in its module: an import the graph did not
         # resolve. A same-named local, a comment, a string or a re-export is not (10 of 10 hand-checked on visual-notes).
@@ -208,7 +242,7 @@ def _tier_unreachable(
     by_file: dict[str, set[str]],
     stem: dict[str, str],
     text: Callable[[str], Optional[str]],
-    tracked: Optional[set[str]],
+    restorable: Optional[set[str]],
 ) -> None:
     hit_rels = {rel[f.path] for f in hits}
     # Who names each hit: every file whose text holds the hit's file name, except the hit itself.
@@ -226,9 +260,9 @@ def _tier_unreachable(
         if live:
             more = f" and {len(live) - 1} more" if len(live) > 1 else ""
             why[r] = f"named by {live[0]}{more}: it may be run or loaded by name"
-        elif tracked is not None and r not in tracked:
-            # New work: and `fix` would delete it with no copy in git to restore.
-            why[r] = "git does not track it: a new file, which git cannot restore"
+        elif restorable is not None and r not in restorable:
+            # New work: `fix` would delete it with no copy in git to restore.
+            why[r] = "git holds no copy of its bytes (untracked, unstaged edits or git add -N): git cannot restore it"
         elif os.path.basename(r) in {t.rstrip(".-") for t in _FILE_TOKEN.findall(text(r) or "")}:
             # A usage line (`pnpm tsx apps/data-samples/yield_gap.ts`) in its own header: a script run by hand.
             why[r] = "it names itself, as a script's usage line does: it may be run by hand"
