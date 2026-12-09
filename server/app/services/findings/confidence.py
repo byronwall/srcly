@@ -17,6 +17,8 @@ not see. On explorEDA this demoted 43 of 51 live hits and 0 of 10 dead files
 - git holds no copy of its bytes: it is untracked, or its index entry
   differs from the file (edits only on disk, or ``git add -N``, which lists the
   path with no bytes). ``git restore`` could not give a deleted copy back;
+- a ``.git`` exists but git cannot read the index (a corrupt index, or an owner
+  git refuses): srcly cannot check what git holds, so no hit is ``high``;
 - it names itself (a usage line in a hand-run script's header: 6 of 7 such
   hits on explorEDA were live, the 7th noise).
 
@@ -210,6 +212,8 @@ def tier_reach(findings: list[Finding], root: Path) -> None:
     rel = {f.path: rel_of(f.path) for f in [*hits, *(f for f, _ in exports)]}
     stems = {f.path: _module_stem(rel[f.path]) for f in [*hits, *(f for f, _ in exports)]}
     index = _index(repo)
+    # A `.git` that git cannot read is not "outside git": the file walk below would read every hit as restorable.
+    unreadable = index is None and (repo / ".git").exists()
     tracked = _tracked(index)
     listed = tracked if tracked is not None else _walk_files(repo)
     by_file = names_by_file(repo, listed, [os.path.basename(rel[f.path]) for f in hits], [n for _, n in exports])
@@ -221,7 +225,7 @@ def tier_reach(findings: list[Finding], root: Path) -> None:
         return texts[g]
 
     restorable = None if index is None else _restorable(repo, index, [rel[f.path] for f in hits])
-    _tier_unreachable(hits, rel, by_file, {rel[f.path]: stems[f.path] for f in hits}, text, restorable)
+    _tier_unreachable(hits, rel, by_file, {rel[f.path]: stems[f.path] for f in hits}, text, restorable, unreadable)
     for f, name in exports:
         # Another file imports the name from a path that ends in its module: an import the graph did not
         # resolve. A same-named local, a comment, a string or a re-export is not (10 of 10 hand-checked on visual-notes).
@@ -243,6 +247,7 @@ def _tier_unreachable(
     stem: dict[str, str],
     text: Callable[[str], Optional[str]],
     restorable: Optional[set[str]],
+    unreadable: bool,
 ) -> None:
     hit_rels = {rel[f.path] for f in hits}
     # Who names each hit: every file whose text holds the hit's file name, except the hit itself.
@@ -257,7 +262,9 @@ def _tier_unreachable(
     why: dict[str, str] = {}
     for r in sorted(hit_rels):
         live = [f for f in named_by[r] if f not in hit_rels]
-        if live:
+        if unreadable:
+            why[r] = "git cannot read the index: srcly cannot check that git can restore it"
+        elif live:
             more = f" and {len(live) - 1} more" if len(live) > 1 else ""
             why[r] = f"named by {live[0]}{more}: it may be run or loaded by name"
         elif restorable is not None and r not in restorable:
