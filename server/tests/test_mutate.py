@@ -458,8 +458,15 @@ def test_plain_pytest_runs_from_a_direnv_venv(repo, tmp_path, capsys, monkeypatc
     launcher = venv / "bin" / "pytest"
     launcher.write_text(f"#!{venv / 'bin' / 'python'}\nimport sys\nfrom pytest import console_main\nsys.exit(console_main())\n")
     launcher.chmod(0o755)
-    # The copy's own folder of links, and a folder `Integrity` watches.
-    assert command.copy_checkout(repo, tmp_path / "copy") == [venv]
+    # The copy's own folder of links, and a folder `Integrity` watches. An ignored folder srcly cannot search
+    # (a database volume) holds no venv: on Python 3.13 reading it raised PermissionError (#732 break-it X4).
+    (repo / ".gitignore").write_text(".direnv\npgdata\n")
+    (repo / "pgdata" / "base").mkdir(parents=True)
+    (repo / "pgdata").chmod(0)
+    try:
+        assert command.copy_checkout(repo, tmp_path / "copy") == [venv]
+    finally:
+        (repo / "pgdata").chmod(0o755)
     assert (tmp_path / "copy" / ".direnv" / "python-3.14" / "bin").is_symlink()
     monkeypatch.setenv("VIRTUAL_ENV", str(venv))
     monkeypatch.setenv("PATH", os.pathsep.join([str(venv / "bin"), "/usr/bin", "/bin"]))

@@ -81,13 +81,18 @@ def parse_at(at: str, cwd: Path) -> tuple[Path, str]:
 
 
 def _venvs(src: Path) -> list[Path]:
-    """``src`` if it is a venv (``pyvenv.cfg`` at its top), else the venvs one level down (direnv's ``.direnv/python-3.x``)."""
-    if (src / "pyvenv.cfg").is_file():
+    """
+    ``src`` if it is a venv (``pyvenv.cfg`` at its top), else the venvs one level down (direnv's ``.direnv/python-3.x``).
+    A folder srcly cannot search (a database volume) holds none: ``os.path.isfile`` never raises, where
+    ``Path.is_file`` does on Python 3.13.
+    """
+    if os.path.isfile(src / "pyvenv.cfg"):
         return [src]
     try:
-        return sorted(Path(e.path) for e in os.scandir(src) if e.is_dir() and Path(e.path, "pyvenv.cfg").is_file())
+        entries = list(os.scandir(src))
     except OSError:
         return []
+    return sorted(Path(e.path) for e in entries if os.path.isfile(os.path.join(e.path, "pyvenv.cfg")))
 
 
 def copy_checkout(top: Path, dest: Path) -> list[Path]:
