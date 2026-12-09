@@ -167,7 +167,7 @@ def write(fix_plan: FixPlan) -> tuple[bool, dict[str, str]]:
     held: dict[str, Path] = {}  # path → its name while srcly holds it
     put: list[str] = []  # edits whose held file has the new bytes
     wrote = False
-    p = ""
+    p = failed = ""
     try:
         for p in paths if not left else ():
             if why := _hold(Path(p), old[p], held):
@@ -194,9 +194,11 @@ def write(fix_plan: FixPlan) -> tuple[bool, dict[str, str]]:
                 del held[p]
     except OSError as exc:
         left[p] = f"could not write it: {exc.strerror or exc}"
+        failed = p
     finally:
         for q in put if not wrote else ():
-            if held[q].read_bytes() == new[q]:  # else a handle wrote after srcly did: keep that
+            # A write that failed part way (a full disk) holds neither; else other bytes are a handle's save: keep them.
+            if q == failed or held[q].read_bytes() == new[q]:
                 held[q].write_bytes(old[q])
         for q, aside in held.items():
             if not _put_back(aside, Path(q)):

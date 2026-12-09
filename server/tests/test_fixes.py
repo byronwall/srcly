@@ -407,3 +407,27 @@ def test_fix_keeps_the_declaration_build_passing(tmp_path: Path) -> None:
     assert after == (
         lib.replace("export interface Gone", "interface Gone").replace("export function pick", "function pick")
     ), after
+
+
+def test_a_failed_write_puts_the_file_back(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Break-it X8: a write that fails part way (a full disk) leaves the file as srcly found it."""
+    import errno
+
+    root = tmp_path.resolve()
+    _git_repo(root, STALE)
+    a = root / "src/a.ts"
+    real = Path.write_bytes
+    calls = []
+
+    def full(self: Path, data: bytes) -> int:
+        if self.name.endswith(".held") and not calls:
+            calls.append(self)
+            real(self, data[:5])
+            raise OSError(errno.ENOSPC, os.strerror(errno.ENOSPC))
+        return real(self, data)
+
+    monkeypatch.setattr(Path, "write_bytes", full)
+    out = fixes.run(root, {"export-used-in-file-only"}, apply=True)
+    assert calls, "the write never ran"
+    assert a.read_text() == STALE["src/a.ts"]
+    assert "Applied 0 fixes" in out and "Stopped by: src/a.ts: could not write it: No space left on device" in out
