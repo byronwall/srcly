@@ -289,3 +289,22 @@ def test_git_state_sets_the_unreachable_tier_and_the_cache_key(tmp_path: Path) -
     staged, got = tiers()
     assert staged != key
     assert got == {"data/old.ts": "low", "data/draft.ts": "low"}
+
+    # #717: `git add -N` lists a file in the index with no bytes, so `git restore` would give back an empty file.
+    subprocess.run([*git, "add", "-N", "data/draft.ts"], check=True)
+    ita, got = tiers()
+    assert ita != staged
+    assert got == {"data/old.ts": "low", "data/draft.ts": "low"}
+    # A tracked file whose edits are only on disk is not restorable either; staging them makes it so,
+    # and unstaging them (no change on disk) must refresh the cached tier.
+    subprocess.run([*git, "rm", "-q", "--cached", "data/draft.ts"], check=True)
+    _write(app / "data" / "old.ts", "export {};\n// edited\n")
+    subprocess.run([*git, "rm", "-q", "--cached", "jobs.json"], check=True)
+    assert tiers()[1] == {"data/old.ts": "low", "data/draft.ts": "low"}
+    subprocess.run([*git, "add", "data/old.ts"], check=True)
+    added, got = tiers()
+    assert got == {"data/old.ts": "high", "data/draft.ts": "low"}
+    subprocess.run([*git, "reset", "-q", "data/old.ts"], check=True)
+    reset, got = tiers()
+    assert reset != added
+    assert got == {"data/old.ts": "low", "data/draft.ts": "low"}
