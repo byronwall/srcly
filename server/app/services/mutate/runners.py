@@ -27,6 +27,7 @@ import signal
 import subprocess
 import threading
 from pathlib import Path
+from typing import Callable
 
 HERE = Path(__file__).resolve().parent
 FAIL_LINE = re.compile(r"^\s*(?:not ok\b.*|FAIL(?:ED)?\b.*|✖.*|×.*)$", re.M)
@@ -40,17 +41,8 @@ FAIL_LINE = re.compile(r"^\s*(?:not ok\b.*|FAIL(?:ED)?\b.*|✖.*|×.*)$", re.M)
 NO_INSTALL = {"UV_NO_SYNC": "1", "pnpm_config_verify_deps_before_run": "false"}
 
 
-def copy_env(top: Path, copy: Path) -> dict[str, str]:
-    """
-    srcly's environment, with each path that names a place in the checkout ``top`` (a whole value, or one
-    entry of a list such as ``PATH``) naming the same place in ``copy``. ``VIRTUAL_ENV``, ``CONDA_PREFIX`` or
-    ``UV_PROJECT_ENVIRONMENT`` naming the checkout's venv let ``uv run --active`` recreate it there (#728).
-    A path counts when one of its folders resolves into the checkout (``/var`` for ``/private/var``, a link
-    to a package folder) or is the checkout in another spelling (case, on macOS). An ignored venv by any
-    name (direnv's ``.direnv/python-3.x``) is in the copy as a folder of links (``command.copy_checkout``,
-    #732). A place the checkout has and the copy does not (another ignored folder) keeps its checkout
-    path: the tests may need it, and there is no copy of it to name.
-    """
+def _to_copy(top: Path, copy: Path) -> Callable[[str], str]:
+    """Maps one environment value as ``copy_env`` says: its paths into ``top`` name the same place in ``copy``."""
     top = top.resolve()
     here = top.stat()
 
@@ -73,7 +65,46 @@ def copy_env(top: Path, copy: Path) -> dict[str, str]:
                 return str(new) if os.path.lexists(new) or not os.path.lexists(p) else part
         return part
 
-    return {k: os.pathsep.join(map(moved, v.split(os.pathsep))) for k, v in os.environ.items()}
+    return lambda value: os.pathsep.join(map(moved, value.split(os.pathsep)))
+
+
+def copy_env(top: Path, copy: Path) -> dict[str, str]:
+    """
+    srcly's environment, with each path that names a place in the checkout ``top`` (a whole value, or one
+    entry of a list such as ``PATH``) naming the same place in ``copy``. ``VIRTUAL_ENV``, ``CONDA_PREFIX`` or
+    ``UV_PROJECT_ENVIRONMENT`` naming the checkout's venv let ``uv run --active`` recreate it there (#728).
+    A path counts when one of its folders resolves into the checkout (``/var`` for ``/private/var``, a link
+    to a package folder) or is the checkout in another spelling (case, on macOS). An ignored venv by any
+    name (direnv's ``.direnv/python-3.x``) is in the copy as a folder of links (``command.copy_checkout``,
+    #732). A place the checkout has and the copy does not (another ignored folder) keeps its checkout
+    path: the tests may need it, and there is no copy of it to name.
+    """
+    to_copy = _to_copy(top, copy)
+    return {k: to_copy(v) for k, v in os.environ.items()}
+
+
+def env_words(cmd: list[str]) -> int:
+    """How many words of ``cmd`` are a leading ``env A=b C=d``: 0 when it does not start with ``env``."""
+    if not cmd or Path(cmd[0]).name != "env":
+        return 0
+    i = 1
+    while i < len(cmd) and "=" in cmd[i] and not cmd[i].startswith("-"):
+        i += 1
+    return i
+
+
+def copy_cmd(top: Path, copy: Path, cmd: list[str]) -> list[str]:
+    """
+    The test command, with the value of each leading ``env KEY=value`` word mapped as ``copy_env`` maps srcly's
+    environment: ``env UV_PROJECT_ENVIRONMENT=<checkout>/.venv uv run pytest`` let uv recreate the checkout's
+    venv (#733). A package script's leading ``A=b`` words become such words (``expand_script``).
+    """
+    n = env_words(cmd)
+    if not n:
+        return cmd
+    to_copy = _to_copy(top, copy)
+    pairs = [w.split("=", 1) for w in cmd[1:n]]
+    return [cmd[0], *(f"{k}={to_copy(v)}" for k, v in pairs), *cmd[n:]]
 
 
 def _env(cwd: Path, base: dict[str, str]) -> dict[str, str]:
@@ -177,11 +208,7 @@ def runner_of(cmd: list[str]) -> tuple[str, int] | None:
     ``uv run``. None for any other command: srcly cannot tell which tests it runs.
     """
     names = [Path(c).name for c in cmd]
-    i = 0
-    if names[:1] == ["env"]:
-        i = 1
-        while i < len(cmd) and "=" in cmd[i] and not cmd[i].startswith("-"):
-            i += 1
+    i = env_words(cmd)
     if names[i : i + 1] == ["corepack"]:
         i += 1
     tool = names[i] if i < len(cmd) else ""

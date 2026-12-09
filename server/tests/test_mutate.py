@@ -417,13 +417,14 @@ def test_pnpm_installs_nothing_into_the_checkouts_node_modules(tmp_path, capsys,
 
 
 @pytest.mark.skipif(shutil.which("uv") is None, reason="needs uv")
-@pytest.mark.parametrize("active,where", [(False, ".venv"), (True, ".venv"), (True, ".direnv/python-3.14")],
-                         ids=["uv-run", "uv-run-active", "direnv-active"])
+@pytest.mark.parametrize("active,where", [("", ".venv"), ("--active", ".venv"), ("--active", ".direnv/python-3.14"), ("env", ".venv")],
+                         ids=["uv-run", "uv-run-active", "direnv-active", "env-word"])
 def test_uv_recreating_the_venv_in_the_copy_leaves_the_checkouts(repo, tmp_path, capsys, monkeypatch, active, where):
     # #712: with the venv's interpreter gone, `uv run` removes and recreates the copy's `.venv`, even with
     # UV_NO_SYNC. Through a link to the checkout's `.venv`, that emptied the checkout's.
     # #728: `uv run --active` targets the venv VIRTUAL_ENV names, here the checkout's through another path to it.
     # #732: direnv's venv is in an ignored folder by another name; the copy must hold its own folder of links there too.
+    # #733: the test command names the venv itself, in a leading `env UV_PROJECT_ENVIRONMENT=` word.
     if active:
         (tmp_path / "alias").symlink_to(repo)
         monkeypatch.setenv("VIRTUAL_ENV", str(tmp_path / "alias" / where))
@@ -438,7 +439,9 @@ def test_uv_recreating_the_venv_in_the_copy_leaves_the_checkouts(repo, tmp_path,
     (next((repo / where / "lib").glob("python3*/site-packages")) / "srcly_dep.py").write_text("HI = 10\n")
     venv = sorted(str(p.relative_to(repo)) for p in (repo / where).rglob("*"))
     monkeypatch.setenv("UV_OFFLINE", "1")
-    cmd = ["uv", "run", *(["--active"] if active else []), "pytest", "-q"]
+    cmd = ["uv", "run", *([active] if active == "--active" else []), "pytest", "-q"]
+    if active == "env":
+        cmd = ["env", f"UV_PROJECT_ENVIRONMENT={tmp_path / 'alias' / where}", *cmd]
     code = command.run("mod.py:clamp", cmd, tests=["test_mod.py"], cold=True, fmt="json")
     # The recreated venv is empty: the run is N/A, or finds `pytest` on PATH. Either way the checkout's is whole.
     assert code in (0, command.NA_EXIT), capsys.readouterr().out
@@ -497,6 +500,11 @@ def test_environment_paths_into_the_checkout_name_the_copy(tmp_path, monkeypatch
     assert got["PATH"] == env["PATH"]
     assert got["PWD"] == str(copy)
     assert got["DATABASE_URL"] == env["DATABASE_URL"]
+    # #733: the test command's leading `env` words follow the same rule; the words after them stay as they are.
+    venv = str(top / "pkg" / ".venv")
+    cmd = ["env", f"UV_PROJECT_ENVIRONMENT={venv}", "X=1", "uv", "run", f"--project={venv}", "pytest"]
+    assert runners.copy_cmd(top, copy, cmd) == ["env", f"UV_PROJECT_ENVIRONMENT={copy / 'pkg' / '.venv'}", "X=1", *cmd[3:]]
+    assert runners.copy_cmd(top, copy, cmd[3:]) == cmd[3:]
 
 
 
