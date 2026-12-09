@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import fnmatch
+import hashlib
 import json
 import re
 import sys
@@ -72,6 +73,8 @@ class TsFileInfo:
     # Top-level declaration nodes, kept for symbol-usage analysis.
     decl_nodes: Dict[str, Node] = field(default_factory=dict)
     tree_root: Optional[Node] = None
+    # SHA-256 of the bytes parsed: a fix made from this tree applies only to these bytes.
+    digest: str = ""
 
 
 def _text(n: Optional[Node]) -> str:
@@ -95,7 +98,7 @@ def parse_ts_file(path: Path) -> TsFileInfo:
     content = path.read_bytes()
     parser = Parser(_TSX if path.suffix in (".tsx", ".jsx", ".js", ".mjs", ".cjs") else _TS)
     tree = parser.parse(content)
-    info = TsFileInfo(path=path, tree_root=tree.root_node)
+    info = TsFileInfo(path=path, tree_root=tree.root_node, digest=hashlib.sha256(content).hexdigest())
     root = tree.root_node
 
     for stmt in root.children:
