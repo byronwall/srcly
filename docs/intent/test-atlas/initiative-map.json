@@ -1,0 +1,232 @@
+{
+  "schema_version": "0.5.0",
+  "initiative": {
+    "title": "Srcly Test Atlas",
+    "slug": "test-atlas",
+    "scale": "capability",
+    "current_phase": "plan",
+    "last_updated": "2026-11-29",
+    "summary": "Understand repo tests by behavior, executed boundary, lane, and evidence.",
+    "status": "planned",
+    "next_action": "Compare frozen evidence cards and the matrix on unseen tasks before building product UI."
+  },
+  "artifacts": {
+    "intent_brief": {
+      "path": "intent-brief.md",
+      "status": "current",
+      "updated_at": "2026-11-29"
+    },
+    "brainstorm": {
+      "path": "brainstorm.md",
+      "status": "current",
+      "updated_at": "2026-11-29"
+    },
+    "shape_brief": {
+      "path": "shape-brief.md",
+      "status": "current",
+      "updated_at": "2026-11-29"
+    },
+    "implementation_plan": {
+      "path": "implementation-plan.md",
+      "status": "current",
+      "updated_at": "2026-11-29"
+    }
+  },
+  "sources": [
+    {
+      "id": "maintainer",
+      "type": "conversation",
+      "location": "November 29 maintainer requests (private; not embedded)",
+      "anchor": "Investigate a visual map of testing, do a manual pass on Srcly and Draftably, and preserve intent and evidence in a PR.",
+      "authority": "user"
+    },
+    {
+      "id": "srcly",
+      "type": "repo",
+      "location": "https://github.com/byronwall/srcly/commit/dd1885ce6a93974f149d4aef33d6fef867b5e99f",
+      "anchor": "Changes, Data Flow, Playwright and install check",
+      "authority": "repo"
+    },
+    {
+      "id": "draftably",
+      "type": "repo",
+      "location": "https://github.com/byronwall/draftably/commit/04650908b0f17fa4b9bc09a46e268b96577507b4",
+      "anchor": "Themes, conditional edit matrix, package and browser proof",
+      "authority": "repo"
+    },
+    {
+      "id": "pilot",
+      "type": "qa",
+      "location": "pilot/README.md",
+      "anchor": "29 source-linked checks, four manual views, two controls, actual command receipts",
+      "authority": "research"
+    }
+  ],
+  "intent": {
+    "claims": [
+      {
+        "id": "orient",
+        "type": "requirement",
+        "statement": "Understand test layout, including units, integrations, system checks and where mocks replace real execution.",
+        "commitment": "explicit",
+        "importance": "core",
+        "status": "active",
+        "time_horizon": "near-term",
+        "sources": [
+          "maintainer"
+        ]
+      },
+      {
+        "id": "transfer",
+        "type": "requirement",
+        "statement": "Conduct a manual transfer pass on Draftably without modifying its product.",
+        "commitment": "explicit",
+        "importance": "core",
+        "status": "active",
+        "time_horizon": "near-term",
+        "sources": [
+          "maintainer",
+          "draftably",
+          "pilot"
+        ]
+      },
+      {
+        "id": "cite",
+        "type": "requirement",
+        "statement": "Distinguish claim, boundary, lane, and actual receipt with pinned evidence.",
+        "commitment": "derived",
+        "importance": "core",
+        "status": "active",
+        "time_horizon": "near-term",
+        "sources": [
+          "srcly",
+          "draftably",
+          "pilot"
+        ]
+      }
+    ]
+  },
+  "brainstorm": {
+    "status": "current",
+    "options": [
+      {
+        "id": "terrain",
+        "name": "Suite terrain",
+        "premise": "Orient by command and CI lane"
+      },
+      {
+        "id": "cards",
+        "name": "Linked witness cards",
+        "premise": "Present one asserted claim at a time"
+      },
+      {
+        "id": "matrix",
+        "name": "Behavior matrix",
+        "premise": "Compare complementary proofs by behavior"
+      },
+      {
+        "id": "xray",
+        "name": "Boundary X-ray",
+        "premise": "Show substitutions phase by phase"
+      },
+      {
+        "id": "checklist",
+        "name": "Change checklist",
+        "premise": "Make a verification choice explicit"
+      },
+      {
+        "id": "treemap",
+        "name": "Source treemap overlay",
+        "premise": "Find candidates from a code change"
+      }
+    ],
+    "selected_option": "matrix"
+  },
+  "shape": {
+    "status": "current",
+    "appetite": "Small pinned sample and standalone views; no mandatory integration.",
+    "problem": "A runner name or folder does not disclose what a test executed or proved.",
+    "recommended_shape": {
+      "primary": "Searchable witness cards and an optional behavior matrix with boundary X-rays."
+    },
+    "success_moves": [
+      "First useful selector",
+      "Honest test scope",
+      "Distinct selection and execution receipts",
+      "Transfer to another repo"
+    ],
+    "first_proof": {
+      "question": "Do fresh readers avoid wrong proof claims faster than raw search and equivalent cards?",
+      "artifact": "Counterbalanced unseen-task ledger across Srcly and Draftably.",
+      "decision_rule": "Choose matrix only when it improves boundary answers without hurting straightforward lookups."
+    },
+    "rabbit_holes": [
+      "Full-repo automatic labels",
+      "Global confidence score",
+      "UI before comparison"
+    ],
+    "open_decisions": []
+  },
+  "implementation": {
+    "status": "current",
+    "repository_snapshot": {
+      "repo": "byronwall/srcly",
+      "revision": "dd1885ce6a93974f149d4aef33d6fef867b5e99f"
+    },
+    "dependencies": [],
+    "fast_local_loop": {
+      "command": "python3 docs/intent/test-atlas/pilot/replay.py --check --srcly /path/to/pinned-srcly --draftably /path/to/pinned-draftably",
+      "status": "verified manual replay"
+    },
+    "milestones": [
+      {
+        "id": "compare",
+        "title": "Fresh-reader comparison",
+        "outcome": "A measured cards vs matrix decision.",
+        "proof": "Held-out tasks with scored boundary claims and actual selector runs.",
+        "dependencies_introduced": [],
+        "valid_intermediate_state": "Keep this as standalone intent and manual results.",
+        "rollback": "Keep this as standalone intent and manual results.",
+        "status": "planned"
+      },
+      {
+        "id": "adapter",
+        "title": "Local read-only pilot",
+        "outcome": "Revision-pinned claims and views from one source.",
+        "proof": "Rename, changed assertion, condition, fixture and no-op controls.",
+        "dependencies_introduced": [],
+        "valid_intermediate_state": "Omit the file and use raw repo search.",
+        "rollback": "Omit the file and use raw repo search.",
+        "status": "planned"
+      },
+      {
+        "id": "entry",
+        "title": "Optional Srcly entry",
+        "outcome": "Open the right test and workflow from a behavior.",
+        "proof": "Prove navigation and usability versus the static output.",
+        "dependencies_introduced": [],
+        "valid_intermediate_state": "Remove the optional entry and retain static cards.",
+        "rollback": "Remove the optional entry and retain static cards.",
+        "status": "planned"
+      }
+    ],
+    "cut_line": [
+      "Auto-inference of test fidelity",
+      "Whole-repo coverage visualization",
+      "CI and product changes"
+    ],
+    "open_decisions": [
+      "Cards or matrix primary?",
+      "Static overview or optional product view?",
+      "Manual drift check or advisory automation later?"
+    ]
+  },
+  "history": [
+    {
+      "date": "2026-11-29",
+      "event": "manual-pilot-reviewed",
+      "phase": "shape",
+      "note": "Walked the layouts and source on both repos. Runtime proof and source search do not measure reader comprehension."
+    }
+  ]
+}
