@@ -446,7 +446,7 @@ def test_uv_recreating_the_venv_in_the_copy_leaves_the_checkouts(repo, tmp_path,
 
 
 @pytest.mark.skipif(shutil.which("uv") is None, reason="needs uv")
-def test_plain_pytest_runs_from_a_direnv_venv(repo, capsys, monkeypatch):
+def test_plain_pytest_runs_from_a_direnv_venv(repo, tmp_path, capsys, monkeypatch):
     # #728 C3 and #732: direnv puts the venv's bin first on PATH. The copy's own `.direnv/python-3.14` must still run it.
     import sysconfig
 
@@ -458,6 +458,9 @@ def test_plain_pytest_runs_from_a_direnv_venv(repo, capsys, monkeypatch):
     launcher = venv / "bin" / "pytest"
     launcher.write_text(f"#!{venv / 'bin' / 'python'}\nimport sys\nfrom pytest import console_main\nsys.exit(console_main())\n")
     launcher.chmod(0o755)
+    # The copy's own folder of links, and a folder `Integrity` watches.
+    assert command.copy_checkout(repo, tmp_path / "copy") == [venv]
+    assert (tmp_path / "copy" / ".direnv" / "python-3.14" / "bin").is_symlink()
     monkeypatch.setenv("VIRTUAL_ENV", str(venv))
     monkeypatch.setenv("PATH", os.pathsep.join([str(venv / "bin"), "/usr/bin", "/bin"]))
     code = command.run("mod.py:clamp", ["pytest", "-q", "-p", "no:cacheprovider"], tests=["test_mod.py"], cold=True, fmt="json")
