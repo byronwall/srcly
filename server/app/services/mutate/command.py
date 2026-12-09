@@ -2,7 +2,9 @@
 ``srcly mutate``: the copy, the run loop and the report.
 
 The checkout is never written. One scratch copy per run holds the Git files (tracked and untracked,
-not ignored), with each ``node_modules``, ``.venv`` and ``venv`` linked back to the checkout. The test
+not ignored), with each ``node_modules`` linked back to the checkout. Each ``.venv`` and ``venv`` is the copy's
+own folder of links to the checkout venv's entries, so a tool that removes and recreates the venv (``uv run``
+when its interpreter is gone, #712) removes the copy's links, never the checkout's files. The test
 command must not install through those links (``runners.NO_INSTALL``); ``Integrity`` stops the run
 loudly if their links, their top files or ``git status`` change anyway. Each
 mutant is written into the copy's file, run, and the file is restored. Before each mutant the copy's
@@ -105,7 +107,13 @@ def copy_checkout(top: Path, dest: Path) -> list[Path]:
             # A dependency folder (or a link to one): link it, never copy it.
             if not out.exists():
                 parent(out)
-                os.symlink(src, out)
+                if src.name == "node_modules":
+                    os.symlink(src, out)
+                else:
+                    # A venv: the copy's own folder, linking each entry, so removing it leaves the checkout's.
+                    out.mkdir()
+                    for e in os.scandir(src):
+                        os.symlink(e.path, out / e.name)
                 linked.append(src)
         elif rel.endswith("/"):
             continue
