@@ -242,7 +242,7 @@ def test_write_keeps_a_save_made_after_the_check_read_the_file(tmp_path: Path, m
     from app.services.findings import runner
 
     root = tmp_path.resolve()
-    env = _git_repo(root, STALE)
+    _git_repo(root, STALE)
     dead, a = root / "src/dead.ts", root / "src/a.ts"
     saved_a = "// a note\n" + STALE["src/a.ts"]
 
