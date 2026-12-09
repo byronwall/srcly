@@ -316,14 +316,12 @@ def _tier_unreachable(
     hit_rels = {rel[f.path] for f in hits}
     # Who names each hit: every file whose text holds the hit's file name, except the hit itself.
     named_by: dict[str, list[str]] = {}
-    # Who imports it: a hit in the same checkout that names its module as a path (`"./prepare/shared"`) with no extension.
+    # Who imports it: a hit that names its module as a path (`"./prepare/shared"`) with no extension.
     imported_by: dict[str, list[str]] = {}
     for r in hit_rels:
         base = os.path.basename(r)
         named_by[r] = sorted(f for f, found in by_file.items() if base in found and f != r)
-        imported_by[r] = sorted(
-            f for f in hit_rels if f != r and owner.get(f) == owner.get(r) and _names_module(text(f), stem[r])
-        )
+        imported_by[r] = sorted(f for f in hit_rels if f != r and _names_module(text(f), stem[r]))
 
     why: dict[str, str] = {}
     for r in sorted(hit_rels):
@@ -339,11 +337,12 @@ def _tier_unreachable(
         elif os.path.basename(r) in {t.rstrip(".-") for t in _FILE_TOKEN.findall(text(r) or "")}:
             # A usage line (`pnpm tsx apps/data-samples/yield_gap.ts`) in its own header: a script run by hand.
             why[r] = "it names itself, as a script's usage line does: it may be run by hand"
-    # Closure: a file that a demoted file names runs with it.
+    # Closure: a file that a demoted file names runs with it, in the same checkout: outside git, a draft in one
+    # checkout that names `./shared.ts` or imports `./shared` does not run another checkout's file.
     while True:
         more = {}
         for r in sorted(hit_rels - why.keys()):
-            via = next((g for g in [*named_by[r], *imported_by[r]] if g in why), None)
+            via = next((g for g in [*named_by[r], *imported_by[r]] if g in why and owner.get(g) == owner.get(r)), None)
             if via is not None:
                 more[r] = f"named by {via}, which is named elsewhere"
         if not more:

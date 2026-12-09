@@ -348,9 +348,9 @@ def test_a_repo_below_a_folder_outside_git_vouches_for_its_own_hits(tmp_path: Pa
     subprocess.run(["git", "init", "-q", str(app)], check=True)
     subprocess.run([*git, "add", "-A"], check=True)
     subprocess.run([*git, "commit", "-qm", "init"], check=True)
-    # The low draft imports a module `plain`, as a file outside the checkout is named: a module path cannot
-    # cross checkouts, so the draft does not lower it.
-    _write(app / "data" / "draft.ts", 'import "./plain";\nexport {};\n')
+    # The low draft imports `./plain` and `./plain.ts`, as a file outside the checkout is named: a path in one
+    # checkout cannot reach another, so the draft does not lower it (#731 break-it X1 and X6).
+    _write(app / "data" / "draft.ts", 'import "./plain";\nimport "./plain.ts";\nexport {};\n')
     # No git around it: the walk's high stays.
     _write(ws / "loose" / "data" / "plain.ts", "export {};\n")
 
