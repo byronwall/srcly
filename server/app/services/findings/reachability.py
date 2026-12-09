@@ -88,6 +88,10 @@ _INJECTORS = {"executeScript", "insertCSS", "registerContentScripts"}
 _RUNNERS = {"node", "tsx", "bun", "deno", "ts-node", "vite-node"}
 _WRAPPERS = {"$", "npx", "pnpx", "bunx", "pnpm", "yarn", "npm", "exec", "dlx", "env", "time"}
 _TAKES_VALUE = {"--filter", "-F", "--dir", "-C", "--prefix", "workspace"}
+# A runner's flags whose value is a module it loads before the script (Node's `--import`, Bun's `--preload`): it runs too.
+_PRELOAD_FLAGS = {"--import", "--require", "-r", "--loader", "--experimental-loader", "--preload"}
+# Flags whose value is code, not a file: the command runs no script file.
+_EVAL_FLAGS = {"-e", "--eval", "-p", "--print"}
 _COMMENT = re.compile(r"^\s*(?://+|/?\*+|#+)?\s*")
 _SCRIPT = re.compile(r"\.[cm]?[jt]sx?$")
 # `vitest bench` runs these the way `vitest` runs tests.
@@ -384,9 +388,10 @@ def _injected_files(root) -> list[str]:
 
 def _run_tokens(command: str) -> set[str]:
     """
-    The JS or TS file that a shell ``command`` runs: the script a runner (``node``, ``tsx`` ...) runs, when the
+    The JS or TS files that a shell ``command`` runs: the script a runner (``node``, ``tsx`` ...) runs, when the
     runner is the command's first word past wrappers such as ``$``, ``VAR=1``, ``pnpm --filter app exec`` or
-    ``npx``. The script's own arguments name no script: ``node pnpm.cjs exec eslint a.tsx`` runs ``pnpm.cjs``.
+    ``npx``, and the local modules it preloads (``node --import ./deny-network.mjs --import tsx probe.mts``).
+    The script's own arguments name no script: ``node pnpm.cjs exec eslint a.tsx`` runs ``pnpm.cjs``.
     """
     out: set[str] = set()
     for part in re.split(r"&&|\|\||[;|]", command):
@@ -395,16 +400,29 @@ def _run_tokens(command: str) -> set[str]:
         while i < len(words) and (words[i] in _WRAPPERS or "=" in words[i] or words[i].startswith("-")):
             i += 2 if words[i] in _TAKES_VALUE else 1
         if i < len(words) and words[i] in _RUNNERS:
-            flag = False
+            flag = ""  # the flag just before this word, when the word can be its value
             for word in words[i + 1 :]:
                 word = word.strip("`'\"()<>,").rstrip(".:").removeprefix("./")
+                if flag in _PRELOAD_FLAGS:
+                    # A preload runs before the script, and the script still follows.
+                    if _SCRIPT.search(word):
+                        out.add(word)
+                    flag = ""
+                    continue
+                name, eq, value = word.partition("=")
+                if name in _EVAL_FLAGS:
+                    break  # `node -e "..."`: the code is the program, no file runs
+                if name in _PRELOAD_FLAGS and eq:
+                    if _SCRIPT.search(value):
+                        out.add(value.removeprefix("./"))
+                    continue
                 if _SCRIPT.search(word):
                     out.add(word)
                     break
                 if not (word.startswith("-") or word in ("run", "watch") or flag):
                     break  # a program, not a script: its arguments are its own
-                # `node --import tsx x.ts`: a word after a flag can be the flag's value.
-                flag = word.startswith("-")
+                # `node --stack-size 999 x.ts`: a word after another flag can be that flag's value.
+                flag = name if word.startswith("-") and not eq else ""
     return out
 
 

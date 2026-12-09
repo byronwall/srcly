@@ -133,6 +133,25 @@ def test_browser_extension_files_and_documented_scripts_are_entries(tmp_path: Pa
     ]
 
 
+
+def test_a_node_preload_is_no_main_script(tmp_path: Path) -> None:
+    """#713: `node --import <preload> ... <script>` runs the preload and the script; the script's own arguments run nothing."""
+    app = tmp_path.resolve() / "adapter-kit"
+    _write(app / "package.json", '{"name": "kit"}')
+    _write(app / "src" / "index.ts", "export {};\n")
+    _write(
+        app / "README.md",
+        "```sh\nnode --import ./probes/d2-deny-network.mjs --import tsx probes/d2-probe.mts --out probes/d2-args.ts\n"
+        "node -r ./probes/hook.cjs --env-file .env probes/run.ts\n"
+        "node --eval \"import('./probes/evaled.ts')\"\n```\n",
+    )
+    for name in ("d2-deny-network.mjs", "d2-probe.mts", "d2-args.ts", "hook.cjs", "run.ts", "evaled.ts"):
+        _write(app / "probes" / name, "export {};\n")
+
+    got = sorted(Path(f.path).name for f in analyze(app) if f.rule == "unreachable-file")
+
+    assert got == ["d2-args.ts", "evaled.ts"]
+
 def test_messages_name_the_right_action(tmp_path: Path) -> None:
     """A re-export clause has no `export` to drop, and a test-only export says whether its file still needs the code."""
     app = tmp_path.resolve() / "app"
