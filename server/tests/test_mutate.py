@@ -457,3 +457,10 @@ def test_warm_pytest_starts_in_the_copys_venv_folder(repo, capsys, monkeypatch):
                        tests=["test_mod.py", "test_dep.py"], fmt="json")
     res = json.loads(capsys.readouterr().out)
     assert code == 0 and res["runner"] == "warm pytest", res
+    # Project code that a package in the venv imports is still project code: the parent refuses it.
+    (site / "srcly_dep.py").write_text("import mod  # noqa: F401\nHI = 10\n")
+    code = command.run("mod.py:clamp", ["uv", "run", "pytest", "-q", "-p", "no:cacheprovider"],
+                       tests=["test_mod.py", "test_dep.py"], fmt="json")
+    res = json.loads(capsys.readouterr().out)
+    assert code == 0 and res["runner"] == "cold", res
+    assert any("imported code from the project: mod" in n for n in res["notes"]), res["notes"]
