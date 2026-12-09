@@ -581,8 +581,10 @@ class WarmVitest:
     name = "warm vitest"
 
     def __init__(self, cwd: Path, cmd: list[str], tests: list[str], target: Path, env: dict[str, str]):
-        # The command's `env PATH=...` word picks the Node, as it does for the cold command (#744).
-        node = shutil.which("node", path=dict(env_pairs(cmd)).get("PATH", env.get("PATH")))
+        # The command's `env PATH=...` word picks the Node, as it does for the cold command (#744); a relative entry
+        # is relative to the folder the tests run in.
+        path = dict(env_pairs(cmd)).get("PATH", env.get("PATH", ""))
+        node = shutil.which("node", path=os.pathsep.join(str(cwd / p) for p in path.split(os.pathsep)))
         if node is None:
             raise WarmError("node is not on PATH")
         self.target = target

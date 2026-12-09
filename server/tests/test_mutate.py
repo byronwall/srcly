@@ -615,13 +615,14 @@ def test_vitest_gets_the_commands_env_words(vrepo, capsys, cold):
     # #744: the warm worker ran without the command's leading `env A=b` words, so an env-gated test was skipped
     # and the control survived, while the cold run killed it. Its Node must come from the words' PATH too: here a
     # `node` shim there opens the second gate.
-    shim = vrepo.parent / "shim"
-    shim.mkdir()
-    (shim / "node").write_text(f'#!/bin/sh\nSRCLY_SHIM=1 exec "{shutil.which("node")}" "$@"\n')
-    (shim / "node").chmod(0o755)
+    # The shim's folder is relative: to the folder the tests run in, as `env` reads it for the cold command.
+    (vrepo / "bin").mkdir()
+    (vrepo / "bin" / "node").write_text(f'#!/bin/sh\nSRCLY_SHIM=1 exec "{shutil.which("node")}" "$@"\n')
+    (vrepo / "bin" / "node").chmod(0o755)
     (vrepo / "mod.test.js").write_text(_clamp_test_js("SRCLY_GATE").replace(
         '!== "1")', '!== "1" || process.env.SRCLY_SHIM !== "1")'))
-    code = command.run("mod.js:clamp", ["env", "SRCLY_GATE=1", f"PATH={shim}{os.pathsep}{os.environ['PATH']}",
+    subprocess.run(["git", "add", "-A"], cwd=vrepo, check=True)
+    code = command.run("mod.js:clamp", ["env", "SRCLY_GATE=1", f"PATH=bin{os.pathsep}{os.environ['PATH']}",
                                         "node_modules/.bin/vitest", "run"], tests=["mod.test.js"],
                        cold=cold, limit=1, fmt="json")
     res = json.loads(capsys.readouterr().out)
@@ -652,14 +653,21 @@ def test_vitest_config_that_skips_a_listed_test_is_reported(vrepo, capsys, cold)
 @pytest.mark.parametrize("cold", [True, False], ids=["cold", "warm"])
 def test_pytest_config_that_skips_a_listed_test_is_reported(repo, capsys, cold):
     # #718: addopts deselects test_other.py, and a skip mark skips every test in test_skip.py, so the report must
-    # not name either as run.
+    # not name either as run. test_inherit.py runs a method defined in base_cases.py, and test_xfail.py an expected
+    # failure: both ran.
     (repo / "test_other.py").write_text("from mod import clamp\n\n\ndef test_other():\n    assert clamp(5, 0, 10) == 5\n")
     (repo / "test_skip.py").write_text("import pytest\nfrom mod import clamp\n\n\n@pytest.mark.skip('no GPU')\ndef test_mark():\n"
                                        "    assert clamp(5, 0, 10) == 5\n\n\ndef test_body():\n    pytest.skip('no GPU')\n")
+    (repo / "base_cases.py").write_text("from mod import clamp\n\n\nclass Cases:\n    def test_mid(self):\n"
+                                        "        assert clamp(5, 0, 10) == 5\n")
+    (repo / "test_inherit.py").write_text("from base_cases import Cases\n\n\nclass TestInherit(Cases):\n    pass\n")
+    (repo / "test_xfail.py").write_text("import pytest\nfrom mod import clamp\n\n\n@pytest.mark.xfail(reason='bug')\n"
+                                        "def test_x():\n    assert clamp(5, 0, 10) == 6\n")
     (repo / "pytest.ini").write_text('[pytest]\naddopts = -k "not other"\n')
-    code, res = _run(capsys, "mod.py:clamp", cold=cold, tests=["test_mod.py", "test_other.py", "test_skip.py"])
+    code, res = _run(capsys, "mod.py:clamp", cold=cold,
+                     tests=["test_mod.py", "test_other.py", "test_skip.py", "test_inherit.py", "test_xfail.py"])
     assert code == 0, res
-    assert res["tests"] == ["test_mod.py"]
+    assert res["tests"] == ["test_mod.py", "test_inherit.py", "test_xfail.py"]
     assert any("ran no test in 2 listed test files" in n and "test_other.py, test_skip.py" in n
                for n in res["notes"]), res["notes"]
     assert res["counts"] == {"killed": 4, "survived": 2, "timeout": 0, "not-a-kill": 0}
