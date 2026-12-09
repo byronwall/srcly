@@ -168,6 +168,10 @@ def _shape_label(lines: Dict[Tuple[str, Optional[str]], Fraction], result: Dict[
     return {**out, "label": label, "shares": shares, "reason": None}
 
 
+def _n(count: int, word: str) -> str:
+    return f"{count} {word}" if count == 1 else f"{count} {word}s"
+
+
 def render_shape(shape: Dict[str, Any]) -> str:
     if shape["status"] != "ok":
         return f"Shape not available: {shape.get('reason')}"
@@ -178,10 +182,10 @@ def render_shape(shape: Dict[str, Any]) -> str:
         lines.append(f"  {shape['reason']}")
     s = shape["shares"]
     if s:
-        lines.append(f"  area  {s['area']['name']}: {s['area']['share']:.0%} of {shape['lines']:,.0f} changed lines in the map, across {s['area']['layers']} layers")
+        lines.append(f"  area  {s['area']['name']}: {s['area']['share']:.0%} of {shape['lines']:,.0f} changed lines in the map, across {_n(s['area']['layers'], 'layer')}")
         if s["layer"]:
-            lines.append(f"  layer {s['layer']['name']}: {s['layer']['share']:.0%}, across {s['layer']['areas']} areas")
-        lines.append(f"  {shape['areas']} areas × {shape['layers_touched']} layers")
+            lines.append(f"  layer {s['layer']['name']}: {s['layer']['share']:.0%}, across {_n(s['layer']['areas'], 'area')}")
+        lines.append(f"  {_n(shape['areas'], 'area')} × {_n(shape['layers_touched'], 'layer')}")
         lines.append(f"  rule: {shape['rule']}")
     if shape["cells"]:
         lines.append("")
@@ -189,7 +193,7 @@ def render_shape(shape: Dict[str, Any]) -> str:
         for c in shape["cells"]:
             lines.append(f"  {c['area']} × {c['layer'] or 'unlayered'}  +{c['added']:,.0f} −{c['deleted']:,.0f}")
     parts = [
-        f"{k} {len(o['files'])} files (+{o['added']:,} −{o['deleted']:,})" for k, o in shape["outside"].items() if o["files"]
+        f"{k} {_n(len(o['files']), 'file')} (+{o['added']:,} −{o['deleted']:,})" for k, o in shape["outside"].items() if o["files"]
     ]
     if parts:
         lines.append("")
