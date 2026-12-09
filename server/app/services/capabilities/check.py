@@ -652,7 +652,16 @@ def check(
         diags.extend(_unbacked_uses(root, cmap, nodes_json))
     guides_json = _check_guides(root, guides, cmap, head, head_idx, renames, desc, outside, diags)
     config = srcly_config.load(root)
-    layer_of = {p: config.layer(p) for p in sizes} if config.layers else None
+    placed, layer_diags = _layer_overrides(cmap, config)
+    diags.extend(layer_diags)
+
+    def layer(p: str) -> Optional[str]:
+        return (placed.get(p) or config.layer(p)) if config.layers else None
+
+    for node in nodes_json.values():
+        for res in node["refs"]:
+            res["layer"] = layer(res["path"])  # null: unlayered, or no [layers] at all
+    layer_of = {p: layer(p) for p in sizes} if config.layers else None
     loc, by_measure = _size(cmap, nodes_json, claimants, measures, layer_of)
     next_fixes: List[Dict[str, Any]] = []
     if graph_rules:
@@ -684,6 +693,29 @@ def check(
     )
     summaries.annotate(root, result)
     return result
+
+
+def _layer_overrides(cmap: CapabilityMap, config: srcly_config.Config) -> Tuple[Dict[str, str], List[Diagnostic]]:
+    """``{path: layer}`` from the ``layer:`` on code refs, which wins over the ``[layers]`` globs.
+
+    A layer places the whole file, so two refs that place one file in two layers are an error, and
+    the first one in file order is kept. A name that is not a ``[layers]`` entry is an error too.
+    """
+    names = [name for name, _ in config.layers]
+    placed: Dict[str, str] = {}
+    diags: List[Diagnostic] = []
+    for n in cmap.nodes.values():
+        for r in n.refs:
+            if r.layer is None:
+                continue
+            if r.layer not in names:
+                hint = f"use one of: {', '.join(names)}" if names else "add a [layers] table to srcly.toml"
+                diags.append(Diagnostic("invalid-data", "error", f"{r.role}: layer {r.layer!r} is not a [layers] entry in srcly.toml", file=n.file, node=n.id, path=r.path, suggestion=hint))
+                continue
+            first = placed.setdefault(r.path, r.layer)
+            if first != r.layer:
+                diags.append(Diagnostic("invalid-data", "error", f"{r.role}: {r.path} is placed in layer {first!r} by another ref and {r.layer!r} here; a file has one layer", file=n.file, node=n.id, path=r.path))
+    return placed, diags
 
 
 def _unbacked_uses(root: Path, cmap: CapabilityMap, nodes_json: Dict[str, Dict[str, Any]]) -> List[Diagnostic]:

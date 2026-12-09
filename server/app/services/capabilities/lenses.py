@@ -2,16 +2,17 @@
 Inputs for the Capabilities view's server-side lenses, each from the map ``check()`` already made.
 
 Changed since: the lines changed per file between a base and a head (the working tree by default).
+The view turns it into a share of each capability's allocated code, from the map it already has,
+so a lens never runs the map check again.
+Shape: the same lines as area × layer cells, labelled vertical, horizontal or mixed (``change_shape``).
 Edges: the file import graph collapsed to capabilities, which Blast radius and the inspector read.
-
-Git input for the Capabilities view's "Changed since" lens: the lines changed per file between a
-base and a head (the working tree by default). The view turns it into a share of each capability's
-allocated code, from the map it already has, so a lens never runs the map check again.
 """
 
 from __future__ import annotations
 
+import json
 import subprocess
+from fractions import Fraction
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Set, Tuple
 
@@ -63,6 +64,146 @@ def changed_files(root: Path, base: str = "pr", head: Optional[str] = None) -> D
         "head": head,
         "files": files,
     }
+
+
+# The shape rule, written once: every surface (the CLI, the matrix, the map) reads change_shape()'s label.
+SHAPE_SHARE = Fraction(4, 5)  # one area (or layer) holds this share of the changed lines in the map...
+SHAPE_SPAN = 3  # ...across this many layers (or areas)
+SHAPE_RULE = (
+    f"vertical: one area holds {SHAPE_SHARE:.0%} or more of the changed lines in the map, across {SHAPE_SPAN} or more layers; "
+    f"horizontal: one layer holds {SHAPE_SHARE:.0%} or more, across {SHAPE_SPAN} or more areas; mixed: anything else"
+)
+OUTSIDE = ("tests", "docs", "unmapped")
+
+
+def change_shape(root: Path, changed: Dict[str, Any], result: Dict[str, Any]) -> Dict[str, Any]:
+    """The cells a change touches and its label, from ``changed_files()`` and a ``check()`` result.
+
+    A cell is ``area × layer``: the area is the root capability above each claimant, and the layer is
+    the ref's ``layer`` (null: unlayered). A file's lines split equally among the capabilities that
+    claim it as code, as its LOC does. Test and docs files, and code no capability claims, are
+    ``outside`` the map and never reach a cell. ``bands`` (shared code) stay empty until they exist.
+    The label is None, with a reason, when the repo has no map, no ``[layers]``, or no changed line
+    in the map; unlayered lines count in the shares but are never a layer.
+    """
+    if changed.get("status") != "ok":
+        return {**changed, "lens": "shape"}
+    out: Dict[str, Any] = {"status": "ok", "lens": "shape", "base": changed["base"], "head": changed["head"], "rule": SHAPE_RULE}
+    nodes = {n["id"]: n for n in result.get("nodes") or []}
+    area: Dict[str, str] = {}
+    for cid in nodes:
+        top = cid
+        while nodes[top].get("parent") in nodes:
+            top = nodes[top]["parent"]
+        area[cid] = top
+    claims: Dict[str, List[str]] = {}
+    layer_of: Dict[str, Optional[str]] = {}
+    for cid, n in nodes.items():
+        for r in n["refs"]:
+            if r["role"] != "tests" and r.get("exists"):
+                if cid not in claims.setdefault(r["path"], []):
+                    claims[r["path"]].append(cid)
+                layer_of[r["path"]] = r.get("layer")
+    from app.services import file_classes
+    from app.services.capabilities.check import TEST_CLASSES
+
+    cells: Dict[Tuple[str, Optional[str]], List[Fraction]] = {}
+    outside: Dict[str, Dict[str, Any]] = {k: {"files": [], "added": 0, "deleted": 0} for k in OUTSIDE}
+    for path, (added, deleted) in sorted(changed["files"].items()):
+        cls = file_classes.classify(path, root)[0]
+        owners = claims.get(path)
+        kind = "tests" if cls in TEST_CLASSES else "docs" if cls == "docs" else None if owners else "unmapped"
+        if kind:
+            outside[kind]["files"].append(path)
+            outside[kind]["added"] += added
+            outside[kind]["deleted"] += deleted
+            continue
+        for cid in owners:
+            cell = cells.setdefault((area[cid], layer_of[path]), [Fraction(0), Fraction(0)])
+            cell[0] += Fraction(added, len(owners))
+            cell[1] += Fraction(deleted, len(owners))
+    out["layers"] = [x["name"] for x in result["layers"]] if result.get("layers") else None
+    out["cells"] = [
+        {"area": a, "layer": l, "added": float(v[0]), "deleted": float(v[1])}
+        for (a, l), v in sorted(cells.items(), key=lambda kv: (-(kv[1][0] + kv[1][1]), kv[0][0], str(kv[0][1])))
+        if v[0] or v[1]
+    ]
+    out["bands"] = []
+    out["outside"] = outside
+    out.update(_shape_label({k: v[0] + v[1] for k, v in cells.items()}, result, out["layers"]))
+    return out
+
+
+def _shape_label(lines: Dict[Tuple[str, Optional[str]], Fraction], result: Dict[str, Any], layers: Optional[List[str]]) -> Dict[str, Any]:
+    """The label and its evidence: the largest area's and the largest layer's share of the lines in the map."""
+    total = sum(lines.values(), Fraction(0))
+    by_area: Dict[str, Fraction] = {}
+    by_layer: Dict[str, Fraction] = {}
+    for (a, l), v in lines.items():
+        by_area[a] = by_area.get(a, Fraction(0)) + v
+        if l is not None:
+            by_layer[l] = by_layer.get(l, Fraction(0)) + v
+    out: Dict[str, Any] = {"lines": float(total), "areas": sum(v > 0 for v in by_area.values()), "layers_touched": sum(v > 0 for v in by_layer.values())}
+    if result.get("status") != "checked":
+        return {**out, "label": None, "shares": None, "reason": "no capability map: add docs/capabilities/*.yaml"}
+    if not layers:
+        return {**out, "label": None, "shares": None, "reason": "no layers yet: add a [layers] table to srcly.toml"}
+    if not total:
+        return {**out, "label": None, "shares": None, "reason": "no changed line is in the map"}
+    # Ties break by name, so the same change always reads the same way.
+    top_area = min(by_area, key=lambda a: (-by_area[a], a))
+    area_span = sum(1 for (a, l), v in lines.items() if a == top_area and l is not None and v)
+    shares: Dict[str, Any] = {"area": {"name": top_area, "share": float(by_area[top_area] / total), "layers": area_span}, "layer": None}
+    vertical = by_area[top_area] / total >= SHAPE_SHARE and area_span >= SHAPE_SPAN
+    horizontal = False
+    if by_layer:
+        top_layer = min(by_layer, key=lambda l: (-by_layer[l], l))
+        layer_span = sum(1 for (a, l), v in lines.items() if l == top_layer and v)
+        shares["layer"] = {"name": top_layer, "share": float(by_layer[top_layer] / total), "areas": layer_span}
+        horizontal = by_layer[top_layer] / total >= SHAPE_SHARE and layer_span >= SHAPE_SPAN
+    if vertical and horizontal:  # only when one cell is nearly all of it: the larger share wins, vertical on a tie
+        horizontal = by_layer[top_layer] > by_area[top_area]
+        vertical = not horizontal
+    label = "vertical" if vertical else "horizontal" if horizontal else "mixed"
+    return {**out, "label": label, "shares": shares, "reason": None}
+
+
+def render_shape(shape: Dict[str, Any]) -> str:
+    if shape["status"] != "ok":
+        return f"Shape not available: {shape.get('reason')}"
+    b = shape["base"]
+    head = shape["head"] or "the working tree"
+    lines = [f"Shape of {b['sha'][:8]} ({b['label']}) → {head}: {shape['label'] or 'no label'}"]
+    if shape["reason"]:
+        lines.append(f"  {shape['reason']}")
+    s = shape["shares"]
+    if s:
+        lines.append(f"  area  {s['area']['name']}: {s['area']['share']:.0%} of {shape['lines']:,.0f} changed lines in the map, across {s['area']['layers']} layers")
+        if s["layer"]:
+            lines.append(f"  layer {s['layer']['name']}: {s['layer']['share']:.0%}, across {s['layer']['areas']} areas")
+        lines.append(f"  {shape['areas']} areas × {shape['layers_touched']} layers")
+        lines.append(f"  rule: {shape['rule']}")
+    if shape["cells"]:
+        lines.append("")
+        lines.append("Cells (area × layer):")
+        for c in shape["cells"]:
+            lines.append(f"  {c['area']} × {c['layer'] or 'unlayered'}  +{c['added']:,.0f} −{c['deleted']:,.0f}")
+    parts = [
+        f"{k} {len(o['files'])} files (+{o['added']:,} −{o['deleted']:,})" for k, o in shape["outside"].items() if o["files"]
+    ]
+    if parts:
+        lines.append("")
+        lines.append("Outside the map: " + ", ".join(parts))
+    return "\n".join(lines)
+
+
+def run_shape(root: Path, base: str, head: Optional[str], fmt: str) -> int:
+    from app.services.capabilities.check import check
+
+    changed = changed_files(root, base, head)
+    shape = change_shape(root, changed, check(root, None, graph_rules=False) if changed["status"] == "ok" else {})
+    print(json.dumps(shape, indent=2) if fmt == "json" else render_shape(shape))
+    return 0 if shape["status"] == "ok" else 1
 
 
 def capability_edges(root: Path, nodes: List[Dict[str, Any]]) -> Dict[str, Any]:
