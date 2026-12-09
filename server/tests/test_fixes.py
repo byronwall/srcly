@@ -268,7 +268,7 @@ def test_write_keeps_a_save_made_after_the_plan(tmp_path: Path, monkeypatch: pyt
     out = fixes.run(root, {"unreachable-file", "export-used-in-file-only"}, apply=True)
     assert dead.read_text() == "export const dead = 3;\n"
     assert a.read_text() == "export const a = 3;\n"
-    assert "Applied 0 fixes in 0 files." in out
+    assert "Applied 0 fixes: srcly writes all 2 files of a run or none" in out
 
     # Same bytes, but git no longer holds them (`git rm --cached` after the check): `git restore` could not give them back.
     monkeypatch.undo()
@@ -279,7 +279,8 @@ def test_write_keeps_a_save_made_after_the_plan(tmp_path: Path, monkeypatch: pyt
     assert dead.read_text() == STALE["src/dead.ts"]
     assert "src/dead.ts: git holds no copy of these bytes" in out
 
-    # A save while the file is moved aside makes a new file: srcly leaves it and keeps its own copy beside it.
+    # Break-it X5: a save while git checks the file is never counted as a delete.
+    monkeypatch.undo()
     subprocess.run(["git", "add", "-A"], cwd=root, check=True, env=env)
     real = fixes._git_backs
 
@@ -290,9 +291,57 @@ def test_write_keeps_a_save_made_after_the_plan(tmp_path: Path, monkeypatch: pyt
     monkeypatch.setattr(fixes, "_git_backs", saved)
     out = fixes.run(root, {"unreachable-file"}, apply=True)
     assert dead.read_text() == "export const dead = 4;\n"
-    assert "src/dead.ts: it was saved while srcly wrote it" in out
+    assert "Applied 0 fixes" in out and "src/dead.ts: the file changed after srcly read it" in out
+
+    # A save while the file is moved aside makes a new file: srcly leaves it and keeps its own copy beside it.
+    monkeypatch.undo()
+    dead.write_text(STALE["src/dead.ts"])
+    real_hold = fixes._hold
+
+    def hold(path: Path, data: bytes, held: dict):
+        why = real_hold(path, data, held)
+        path.write_text("export const dead = 5;\n")
+        return why
+
+    monkeypatch.setattr(fixes, "_hold", hold)
+    out = fixes.run(root, {"unreachable-file"}, apply=True)
+    assert dead.read_text() == "export const dead = 5;\n"
     kept = list(dead.parent.glob(".dead.ts.srcly-fix-*"))
-    assert [p.read_text() for p in kept] == [STALE["src/dead.ts"]] and f"its own copy in {kept[0].name}" in out
+    assert [p.read_text() for p in kept] == [STALE["src/dead.ts"]]
+    assert f"src/dead.ts: a file was saved at its path while srcly held it: srcly left the save as it is and what it held in {kept[0].name}" in out
+
+
+def test_write_is_all_or_nothing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Break-it X2: a save of one file stops the whole run, so a set of fixes is never written in part."""
+    root = tmp_path.resolve()
+    _git_repo(root, STALE)
+    dead, a = root / "src/dead.ts", root / "src/a.ts"
+
+    _save_after(monkeypatch, fixes, "plan", lambda: a.write_text("export const a = 3;\n"))
+    out = fixes.run(root, {"unreachable-file", "export-used-in-file-only"}, apply=True)
+    assert a.read_text() == "export const a = 3;\n"
+    assert dead.read_text() == STALE["src/dead.ts"]
+    assert "Applied 0 fixes: srcly writes all 2 files of a run or none, and 1 could not be written." in out
+    assert "Stopped by: src/a.ts: the file changed after srcly read it" in out
+    assert sorted(p.name for p in root.joinpath("src").iterdir()) == ["a.ts", "dead.ts", "main.ts"]
+
+
+def test_write_keeps_the_file_a_handle_writes_to(tmp_path: Path) -> None:
+    """Break-it X1: an edit keeps the file's inode, so a later write through a handle opened before srcly ran lands in it."""
+    root = tmp_path.resolve() / "repo"
+    root.mkdir()
+    _git_repo(root, STALE)
+    a = root / "src/a.ts"
+    os.link(a, tmp_path / "a-link.ts")
+    with open(a, "r+b") as handle:
+        out = fixes.run(root, {"export-used-in-file-only"}, apply=True)
+        assert "Applied 1 fixes in 1 files." in out
+        assert a.read_text() == STALE["src/a.ts"].replace("export function inner", "function inner")
+        handle.seek(0)
+        handle.truncate()
+        handle.write(b"export const saved = 1;\n")
+    assert a.read_text() == "export const saved = 1;\n"
+    assert (tmp_path / "a-link.ts").read_text() == "export const saved = 1;\n"
 
 
 @pytest.mark.skipif(not TSC.exists(), reason="needs client/node_modules (pnpm install in client/)")
