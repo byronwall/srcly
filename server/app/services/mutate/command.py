@@ -592,7 +592,7 @@ def _run_in_copy(top, cwd, run_dir, path, rel_top, scratch, plan, ms, cmd, cands
                 if kind == "vitest":
                     use(runners.WarmVitest(ccwd, cmd, run_tests, target, env))
                 else:
-                    use(runners.WarmPytest(ccwd, cmd, run_tests, [copy.resolve(), top], env))
+                    use(runners.WarmPytest(ccwd, cmd, run_tests, [copy.resolve(), top], scratch, env))
             except (runners.WarmError, OSError) as e:
                 notes.append(f"warm {kind} did not start ({' '.join(str(e).split())}); ran cold")
         if runner is None:
@@ -607,6 +607,10 @@ def _run_in_copy(top, cwd, run_dir, path, rel_top, scratch, plan, ms, cmd, cands
             outcome, why, passed, secs = timed(BASELINE_LIMIT)
         result.update(runner=runner.name, baseline_s=round(secs, 2), baseline=why)
         guard.check()  # the baseline ran every runner's start: stop before the mutants if it installed
+        if outcome == "survived" and runner.ran is not None:
+            # Runner config (a Vitest `include`, pytest `addopts = -k`) can skip a listed file, and Vitest's path
+            # filter can run more: the report names the files that ran (#718).
+            outcome, why = _ran(result, notes, cand, run_tests, runner.ran, ccwd, copy, top, cwd, outcome, why)
         if outcome != "survived":
             tail = getattr(runner, "last_output", "")
             detail = f"\n{tail.strip()[-1500:]}" if tail and fmt == "md" else ""
@@ -636,6 +640,26 @@ def _run_in_copy(top, cwd, run_dir, path, rel_top, scratch, plan, ms, cmd, cands
     rows = [control] + [mutant(m, limit, run_tests) for m in ms[1:]]
     result["rows"] = [asdict(r) for r in rows]
     return _finish(result, fmt)
+
+
+def _ran(result, notes, cand, run_tests, ran, ccwd, copy, top, cwd, outcome, why) -> tuple[str, str]:
+    """Set ``result["tests"]`` to the listed test files that ran, then any others that ran; note the difference."""
+    ran = {Path(os.path.realpath(r)) for r in ran}
+    listed = [Path(os.path.realpath(ccwd / t)) for t in run_tests]
+    hit = [any(r == f or r.is_relative_to(f) for r in ran) for f in listed]
+    extra = sorted(r for r in ran if not any(r == f or r.is_relative_to(f) for f in listed))
+    own = Path(os.path.realpath(copy))
+    shown = [os.path.relpath(top / r.relative_to(own), cwd) if r.is_relative_to(own) else str(r) for r in extra]
+    missing = [t for t, h in zip(result["tests"], hit) if not h]
+    result["tests"] = [t for t, h in zip(result["tests"], hit) if h] + shown
+    if missing:
+        notes.append(f"the runner's config did not run {_n(len(missing), 'listed test file')}: {', '.join(missing)}; "
+                     "the Tests line names the files that ran")
+    if shown:
+        notes.append(f"the runner also ran {_n(len(shown), 'test file')} srcly did not list: {', '.join(shown)}")
+    if not any(hit):
+        return "not-a-kill", f"the runner ran none of the listed test files ({cand.source})"
+    return outcome, why
 
 
 def _where(folder: Path, top: Path) -> str:

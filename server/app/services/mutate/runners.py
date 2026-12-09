@@ -1,8 +1,9 @@
 """
 Runners: run the listed tests once against what is on disk in the copy, and name the outcome.
 
-- ``Cold`` runs the user's command (tests appended) as a new process group; a timeout kills the group,
-  because a test pool's workers outlive their parent and keep spinning.
+- ``Cold`` runs the user's command (tests appended) as a new process group; a timeout kills the group and
+  every descendant that left it (``_tree``), because a test pool's workers and a test's helpers outlive their
+  parent and keep spinning.
 - ``WarmVitest`` keeps one Vitest loaded (``warm_vitest.mjs``); 0.04–0.09 s per mutant against
   0.8–1.8 s cold on Visual Notes.
 - ``WarmPytest`` is a fork server (``warm_pytest.py``) that preloads pytest and third-party modules,
@@ -30,6 +31,7 @@ from pathlib import Path
 from typing import Callable
 
 HERE = Path(__file__).resolve().parent
+PLUGIN = HERE / "pytest_plugin"  # srcly_ran: the test files pytest selected
 FAIL_LINE = re.compile(r"^\s*(?:not ok\b.*|FAIL(?:ED)?\b.*|✖.*|×.*)$", re.M)
 
 
@@ -141,23 +143,63 @@ def _env(cwd: Path, base: dict[str, str]) -> dict[str, str]:
     paths = [str(p) for p in (cwd, cwd / "src") if p.is_dir()]
     if base.get("PYTHONPATH"):
         paths.append(base["PYTHONPATH"])
+    paths.append(str(PLUGIN))
     return {**base, "CI": "1", "PYTHONDONTWRITEBYTECODE": "1", "PYTHONPATH": os.pathsep.join(paths), **NO_INSTALL}
 
 
+def _tree(pgid: int) -> set[int]:
+    """
+    The processes in process group ``pgid`` and all their descendants, in any group or session: a test's helper
+    that called ``setsid`` is still its child (#719). Read before the kill, since a killed parent's children move
+    to init. A helper that forked away from its parent before the kill (a daemon) is not found.
+    """
+    try:
+        out = subprocess.run(["ps", "-A", "-o", "pid=", "-o", "ppid=", "-o", "pgid="], capture_output=True, text=True,
+                             stdin=subprocess.DEVNULL, timeout=10).stdout
+    except (OSError, subprocess.SubprocessError):
+        return set()
+    kids: dict[int, list[int]] = collections.defaultdict(list)
+    found: set[int] = set()
+    for line in out.splitlines():
+        try:
+            pid, ppid, group = map(int, line.split())
+        except ValueError:
+            continue
+        kids[ppid].append(pid)
+        if group == pgid:
+            found.add(pid)
+    todo = list(found)
+    while todo:
+        for kid in kids[todo.pop()]:
+            if kid not in found:
+                found.add(kid)
+                todo.append(kid)
+    return found - {os.getpid()}
+
+
 def _kill(p: subprocess.Popen | None) -> None:
-    """SIGTERM the process group (the pytest fork server then kills its child's own group), then SIGKILL."""
+    """
+    SIGTERM the process group and every descendant that left it (``_tree``), then SIGKILL them. The pytest fork
+    server also kills its child's own group on SIGTERM.
+    """
     if p is None or p.poll() is not None:
         return
+    extra = _tree(p.pid) - {p.pid}
     for sig, wait in ((signal.SIGTERM, 2), (signal.SIGKILL, None)):
         try:
             os.killpg(p.pid, sig)
         except (ProcessLookupError, PermissionError):
-            break
-        try:
-            p.wait(timeout=wait)
-            break
-        except subprocess.TimeoutExpired:
-            continue
+            pass
+        for pid in extra:
+            try:
+                os.kill(pid, sig)
+            except (ProcessLookupError, PermissionError):
+                pass
+        if wait:
+            try:
+                p.wait(timeout=wait)
+            except subprocess.TimeoutExpired:
+                pass
     p.wait()
 
 
@@ -312,6 +354,32 @@ def script_folder(cmd: list[str], cwd: Path) -> bool:
     return False
 
 
+def ran_plugin(cmd: list[str]) -> list[str]:
+    """
+    ``-p srcly_ran`` for a pytest command when the plugin will load from ``PYTHONPATH``: not when an ``env
+    PYTHONPATH=`` word replaces srcly's, or ``python -I`` or ``-E`` ignores it. Then nothing checks the tests that ran.
+    """
+    found = runner_of(cmd)
+    if found is None or found[0] != "pytest" or any(k == "PYTHONPATH" for k, _ in env_pairs(cmd)):
+        return []
+    if any(re.fullmatch(r"-[A-Za-z]*[IE][A-Za-z]*", w) for w in cmd[env_words(cmd) : found[1]]):
+        return []
+    return ["-p", "srcly_ran"]
+
+
+def pytest_ran(file: Path) -> list[Path] | None:
+    """The test files the plugin says pytest selected, or None when it wrote nothing (it did not load)."""
+    try:
+        return [Path(line) for line in file.read_text().splitlines() if line]
+    except OSError:
+        return None
+
+
+def vitest_ran(report: dict | None) -> list[Path] | None:
+    """The test files in a Vitest report: the ones Vitest ran after its config's include and exclude."""
+    return None if report is None else [Path(r["name"]) for r in report.get("testResults", []) if r.get("name")]
+
+
 # --- outcomes ---------------------------------------------------------------------------------
 
 
@@ -370,10 +438,16 @@ class Cold:
         self.cwd, self.cmd, self.tests, self.env = cwd, cmd, tests, env
         self.kind = kind_of(cmd)
         self.report = scratch / "vitest-report.json"
+        self.ran_file = scratch / "pytest-ran.txt"
+        self.plugin = ran_plugin(cmd)
         self.proc: subprocess.Popen | None = None
+        # The test files the last run ran, or None when srcly cannot tell (node --test, or no report).
+        self.ran: list[Path] | None = None
 
     def run(self, timeout: float) -> tuple[str, str, int]:
-        full = self.cmd + self.tests
+        full = self.cmd + self.tests + self.plugin
+        self.ran = None
+        self.ran_file.unlink(missing_ok=True)
         if self.kind == "vitest":
             self.report.unlink(missing_ok=True)
             # No results cache: it lives in node_modules, which is the checkout's own (linked).
@@ -381,7 +455,8 @@ class Cold:
         try:
             self.proc = subprocess.Popen(
                 full, cwd=self.cwd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
-                text=True, errors="replace", env=_env(self.cwd, self.env), start_new_session=True,
+                text=True, errors="replace", env=_env(self.cwd, {**self.env, "SRCLY_RAN": str(self.ran_file)}),
+                start_new_session=True,
             )
         except OSError as e:
             return "not-a-kill", f"the command did not start: {e}", 0
@@ -396,8 +471,10 @@ class Cold:
         self.last_output = out
         if self.kind == "vitest":
             report = json.loads(self.report.read_text()) if self.report.exists() else None
+            self.ran = vitest_ran(report)
             return vitest_outcome(report, code)
         if self.kind == "pytest":
+            self.ran = pytest_ran(self.ran_file) if self.plugin else None
             return pytest_outcome(code, out)
         return other_outcome(code, out)
 
@@ -506,11 +583,14 @@ class WarmVitest:
         argv = [*cmd[: env_words(cmd)], node, str(HERE / "warm_vitest.mjs"), *tests]
         self.worker = _Worker(argv, cwd, start_timeout=600, env=env)
         self.first = self.worker.start()
+        self.ran: list[Path] | None = None
 
     def run(self, timeout: float) -> tuple[str, str, int]:
+        self.ran = None
         answer = self.worker.ask({"file": str(self.target)}, timeout)
         if answer is None:
             return "timeout", f"ran past {timeout:.0f} s", 0
+        self.ran = vitest_ran(answer.get("report"))
         return vitest_outcome(answer.get("report"), 0)
 
     def restored(self) -> None:
@@ -598,26 +678,32 @@ def preload_modules(tests: list[Path], roots: list[Path]) -> list[str]:
 class WarmPytest:
     name = "warm pytest"
 
-    def __init__(self, cwd: Path, cmd: list[str], tests: list[str], roots: list[Path], env: dict[str, str]):
+    def __init__(self, cwd: Path, cmd: list[str], tests: list[str], roots: list[Path], scratch: Path, env: dict[str, str]):
         parts = pytest_parts(cmd, cwd)
         if parts is None:
             raise WarmError("could not find the Python interpreter in the pytest command")
         interp, self.args = parts
-        self.tests = tests
+        self.tests, self.plugin, self.ran_file = tests, ran_plugin(cmd), scratch / "pytest-ran.txt"
+        self.ran: list[Path] | None = None
         paths = [cwd, cwd / "src", *{(cwd / t.split("::")[0]).parent for t in tests}]
         named = [cwd / t.split("::")[0] for t in tests]
         files = [f for p in named for f in (sorted(p.rglob("test*.py")) if p.is_dir() else [p])]
         preload = preload_modules(files, [p for p in paths if p.is_dir()])
         argv = [*interp, str(HERE / "warm_pytest.py"), *map(str, roots), "--", *preload]
-        self.worker = _Worker(argv, cwd, start_timeout=120, env=env)
+        self.worker = _Worker(argv, cwd, start_timeout=120, env={**env, "SRCLY_RAN": str(self.ran_file)})
         self.worker.start()
 
     def run(self, timeout: float) -> tuple[str, str, int]:
-        answer = self.worker.ask({"args": self.args + self.tests, "timeout": timeout}, timeout + 30)
+        # srcly times the job, so a timeout kills the worker through `_kill`, helpers and all (#719); the worker's
+        # own limit is a backstop. The worker starts again after the mutant is off the disk.
+        self.ran = None
+        self.ran_file.unlink(missing_ok=True)
+        answer = self.worker.ask({"args": self.args + self.tests + self.plugin, "timeout": timeout + 30}, timeout)
         if answer is None or answer.get("timeout"):
             return "timeout", f"ran past {timeout:.0f} s", 0
         if "code" not in answer:
             return "not-a-kill", "the pytest child gave no result", 0
+        self.ran = pytest_ran(self.ran_file) if self.plugin else None
         return pytest_outcome(answer["code"], answer.get("out", ""))
 
     def restored(self) -> None:
