@@ -309,6 +309,7 @@ def test_write_keeps_a_save_made_after_the_plan(tmp_path: Path, monkeypatch: pyt
     kept = list(dead.parent.glob(".dead.ts.srcly-fix-*"))
     assert [p.read_text() for p in kept] == [STALE["src/dead.ts"]]
     assert f"src/dead.ts: a file was saved at its path while srcly held it: srcly left the save as it is and what it held in {kept[0].name}" in out
+    assert "Applied 0 fixes" in out
 
 
 def test_write_is_all_or_nothing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -407,3 +408,19 @@ def test_fix_keeps_the_declaration_build_passing(tmp_path: Path) -> None:
     assert after == (
         lib.replace("export interface Gone", "interface Gone").replace("export function pick", "function pick")
     ), after
+
+
+def test_a_refused_write_puts_every_file_back(tmp_path: Path) -> None:
+    """Break-it X12: a file srcly may move but not write (read-only, in a writable folder) stops the run, and every file stays."""
+    root = tmp_path.resolve()
+    files = {
+        **STALE,
+        "src/main.ts": 'import { helper } from "./a";\nimport { other } from "./b";\nconsole.log(helper(), other());\n',
+        "src/b.ts": "export function deep() { return 2; }\nexport const other = () => deep();\n",
+    }
+    _git_repo(root, files)
+    (root / "src/b.ts").chmod(0o444)
+    out = fixes.run(root, {"export-used-in-file-only"}, apply=True)
+    assert "Applied 0 fixes: srcly writes all 2 files of a run or none, and 1 could not be written." in out
+    assert "Stopped by: src/b.ts: could not write it: Permission denied" in out
+    assert {p.name: p.read_text() for p in (root / "src").iterdir()} == {Path(r).name: t for r, t in files.items() if r.startswith("src/")}
