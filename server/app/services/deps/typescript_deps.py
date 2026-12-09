@@ -267,9 +267,16 @@ class TsModuleResolver:
     def __init__(self, root: Path, files: Set[Path]):
         self.root = root.resolve()
         self.files = files
-        self.tsconfigs = TsConfigResolver(stop_at=self.root)
+        from app.services.analysis import find_repo_root
+
+        # A scan of a subfolder still has the tsconfig and the package.json above it, up to the Git root.
+        self.top = find_repo_root(self.root)
+        self.tsconfigs = TsConfigResolver(stop_at=self.top)
         self.packages = self._package_dirs()
-        """Every folder under the root with a ``package.json``, also one that holds no source (a package built from a shared ``src/``)."""
+        """
+        Every folder under the root with a ``package.json``, also one that holds no source (a package built from a
+        shared ``src/``), and each folder above the root up to the Git root that has one.
+        """
         self.workspace = self._workspace_packages()
         self._ws_root, self._globs = self._workspace_globs()
         self._built: Dict[Path, Dict[str, Path]] = {}
@@ -285,7 +292,7 @@ class TsModuleResolver:
             while True:
                 if (cur / "package.json").is_file():
                     out.add(cur)
-                if cur == self.root or cur.parent == cur:
+                if cur == self.top or cur.parent == cur:
                     break
                 cur = cur.parent
         return out

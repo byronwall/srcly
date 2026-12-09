@@ -129,6 +129,9 @@ class Graph:
             except Exception:  # noqa: BLE001 - an unparsable file is skipped
                 continue
         self.resolver = TsModuleResolver(root, self.files)
+        self.deadline = deadline
+        self.vite_roots = _vite_roots(self)
+        """Folders a Vite dev server or build serves: each package folder, and each ``root`` its configs or scripts name."""
         self._resolved: dict[tuple[Path, str], Optional[Path]] = {}
         self.edges: dict[Path, set[Path]] = {f: set() for f in self.infos}
         # (declaring file, local name) -> files that import it
@@ -213,8 +216,11 @@ class Graph:
         for spec in _NEW_URL.findall(source):
             info.imports.append(TsImport(source=spec, kind="url"))
         for spec in _SSR_LOAD.findall(source):
+            # The path is from the server's root: the package folder, or a `root` a Vite config sets. Each one that
+            # holds the file counts: keeping one too many is the safe side.
             pkg = next((d for d in f.parents if d == self.root or (d / "package.json").is_file()), self.root)
-            info.imports.append(TsImport(source="./" + os.path.relpath(pkg / spec.lstrip("/"), f.parent), kind="url"))
+            for base in [pkg, *sorted(self.vite_roots - {pkg})]:
+                info.imports.append(TsImport(source="./" + os.path.relpath(base / spec.lstrip("/"), f.parent), kind="url"))
         for imp in info.imports:
             # `./x.tsx?raw` (Vite) imports the file as text or a URL: the file is used, not its exports.
             spec, _, query = imp.source.partition("?")
@@ -354,6 +360,80 @@ def _extension_entries(folder: Path, graph: Graph) -> set[Path]:
     return out
 
 
+_VITE_CONFIG = re.compile(r"^vite(?:st)?(?:\.[\w-]+)?\.config\.[cm]?[jt]s$")
+# `root: "site"`, `root: path.resolve(__dirname, "site")`: the expression up to the next option.
+_VITE_ROOT = re.compile(r"""(?<![\w$.])root\s*:\s*([^,\n}]+(?:\([^)]*\))?)""")
+_QUOTED = re.compile(r"""["'`]([^"'`]+)["'`]""")
+_HTML = re.compile(r"""["'`]([^"'`\s]+\.html?)["'`]""")
+
+
+def _vite_roots(graph: Graph) -> set[Path]:
+    """
+    The folders Vite serves pages from: each package folder (Vite's default root), each ``root`` a Vite config
+    sets (``root: 'site'``, relative to the config), and each folder a package script gives ``vite`` on the
+    command line (``vite build site``). A folder with no ``package.json`` is served too.
+    """
+    out = set(graph.resolver.packages) | {graph.root}
+    for f in graph.infos:
+        if not _VITE_CONFIG.match(f.name):
+            continue
+        try:
+            text = f.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        for expr in _VITE_ROOT.findall(text):
+            names = _QUOTED.findall(expr)
+            folder = (f.parent / names[-1]).resolve() if names else None
+            if folder is not None and folder.is_dir():
+                out.add(folder)
+    for pkg in graph.resolver.packages:
+        scripts = graph.resolver._package_json(pkg).get("scripts")
+        for cmd in scripts.values() if isinstance(scripts, dict) else ():
+            if not isinstance(cmd, str):
+                continue
+            for part in re.split(r"&&|\|\||[;|]", cmd):
+                words = part.split()
+                if "vite" not in words:
+                    continue
+                # Any word after `vite` that is a folder of the package: `vite build site`, `vite --port 5174 docs`.
+                for word in words[words.index("vite") + 1 :]:
+                    if not word.startswith("-") and (pkg / word).is_dir():
+                        out.add((pkg / word).resolve())
+    return out
+
+
+def _page_entries(graph: Graph) -> set[Path]:
+    """
+    The script sources of the pages Vite serves: ``index.html`` in each Vite root, and each ``.html`` page a
+    Vite config names (``rollupOptions.input``). A ``/`` path is from the Vite root, as Vite reads it.
+    """
+    pages: dict[Path, Path] = {}
+    for base in graph.vite_roots:
+        pages[base / "index.html"] = base
+    for f in graph.infos:
+        if _VITE_CONFIG.match(f.name):
+            try:
+                text = f.read_text(encoding="utf-8", errors="replace")
+            except OSError:
+                continue
+            for name in _HTML.findall(text):
+                for base in graph.vite_roots:
+                    if base == f.parent or f.parent in base.parents:
+                        pages.setdefault((base / name).resolve(), base)
+                pages.setdefault((f.parent / name).resolve(), f.parent)
+    out: set[Path] = set()
+    for page, base in pages.items():
+        try:
+            html = page.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        for src in _script_sources(html):
+            hit = graph.resolver._try_module(base / src.lstrip("/") if src.startswith("/") else page.parent / src)
+            if hit is not None:
+                out.add(hit)
+    return out
+
+
 def _script_sources(html: str) -> list[str]:
     """The local ``src`` paths of a page's ``<script>`` tags, with no query or fragment."""
     found: list[str] = []
@@ -487,6 +567,32 @@ def _run_scripts(graph: Graph, skip: set[Path]) -> set[Path]:
     return out
 
 
+def _repo_entries(graph: Graph, extra_globs: Iterable[str]) -> tuple[set[Path], set[Path]]:
+    """
+    For a scan of a subfolder, what the scan of its Git repository knows about the files inside it: (production
+    starts, test starts). A start is a repository entry inside the folder (a ``package.json`` above it, a doc
+    beside it), or a file inside it that the repository's walk reaches through a file or an edge this scan does
+    not have (an importer outside the folder, a barrel outside it). Walking from these, the scan of the folder
+    reaches what the scan of the repository reaches there.
+    """
+    from app.services.analysis import find_repo_root
+
+    repo = find_repo_root(graph.root)
+    if repo == graph.root:
+        return set(), set()
+    files = [f for f in walk_source_files(repo, TS_EXTENSIONS) if not _sample_data(_rel(f, repo)) and not re.search(r"\.d\.[cm]?ts$", f.name)]
+    whole = Graph(repo, files, graph.deadline)
+    inside = set(graph.infos)
+    starts = []
+    for entries in find_entries(whole, extra_globs):
+        found = entries & inside
+        for f in whole.reach(entries):
+            here = graph.edges.get(f, set()) | graph.texts.get(f, set())
+            found |= {t for t in whole.edges.get(f, set()) | whole.texts.get(f, set()) if t in inside and t not in here}
+        starts.append(found)
+    return starts[0], starts[1]
+
+
 def config_entries(root: Path) -> list[str]:
     """Entry globs from ``srcly.toml`` at the Git root (relative to that file)."""
     return list(srcly_config.load(root).entries)
@@ -525,18 +631,16 @@ def find_entries(graph: Graph, extra_globs: Iterable[str] = ()) -> tuple[set[Pat
         for rc in pkg.glob(".*rc*"):
             if rc.is_file():
                 prod |= _strings_to_files(rc.read_text(encoding="utf-8", errors="replace"), pkg, graph)
-        html = pkg / "index.html"
-        if html.is_file():
-            for src in _script_sources(html.read_text(encoding="utf-8", errors="replace")):
-                hit = graph.resolver._try_module(pkg / src.lstrip("/"))
-                if hit is not None:
-                    prod.add(hit)
+    prod |= _page_entries(graph)
     # A manifest can sit above every source file (`extension/manifest.json` over `extension/src/`).
     folders = {d for f in graph.infos for d in f.parents if d == root or root in d.parents}
     for folder in folders:
         if (folder / "manifest.json").is_file():
             prod |= _extension_entries(folder, graph)
     prod |= _run_scripts(graph, prod | tests)
+    outside_prod, outside_tests = _repo_entries(graph, extra_globs)
+    prod |= outside_prod
+    tests |= outside_tests - prod
     from app.services.analysis import find_repo_root
 
     repo = find_repo_root(root)

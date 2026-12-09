@@ -152,6 +152,68 @@ def test_a_node_preload_is_no_main_script(tmp_path: Path) -> None:
 
     assert got == ["d2-args.ts", "evaled.ts"]
 
+
+def _vite_site(root: Path) -> None:
+    """diagram-studio's site: a Vite root with no package.json, served by a config at the package root."""
+    _write(root / "package.json", '{"name": "studio", "scripts": {"site:build": "vite build -c vite.site.config.ts && node scripts/site-pages.ts", "docs:dev": "vite --port 5174 docs-site"}}')
+    _write(root / "src" / "main.ts", "export {};\n")
+    _write(root / "vite.site.config.ts", "import { defineConfig } from 'vite';\nexport default defineConfig({ root: 'site', build: { outDir: '../dist-site' } });\n")
+    _write(root / "site" / "index.html", '<div id="root"></div>\n<script type="module" src="./main.tsx"></script>\n')
+    _write(root / "site" / "main.tsx", 'import { Shell } from "./Shell";\nShell();\n')
+    _write(root / "site" / "Shell.tsx", "export function Shell() {}\n")
+    _write(root / "site" / "docs" / "content.ts", "export const pages = [];\n")
+    _write(root / "site" / "dead.ts", "export {};\n")
+    _write(
+        root / "scripts" / "site-pages.ts",
+        "import { createServer } from 'vite';\nconst server = await createServer({ configFile: 'vite.site.config.ts' });\n"
+        "const docs = await server.ssrLoadModule('/docs/content.ts');\n",
+    )
+    # A root named on the command line, and a page that names its script from the Vite root.
+    _write(root / "docs-site" / "index.html", '<script type="module" src="/app/boot.ts"></script>\n')
+    _write(root / "docs-site" / "app" / "boot.ts", "export {};\n")
+
+
+def test_a_vite_root_without_a_package_json_has_its_page_scripts_and_ssr_modules(tmp_path: Path) -> None:
+    """#714 and #715: `root: 'site'` serves site/index.html, and `ssrLoadModule('/docs/content.ts')` loads from that root."""
+    root = tmp_path.resolve()
+    _vite_site(root)
+
+    got = sorted(Path(f.path).relative_to(root).as_posix() for f in analyze(root) if f.rule == "unreachable-file")
+
+    assert got == ["site/dead.ts"]
+
+
+def test_a_subfolder_scan_reads_the_evidence_outside_it(tmp_path: Path) -> None:
+    """#716: a scan of a subfolder lists as unreachable exactly what a scan of the repository lists there."""
+    import subprocess
+
+    root = tmp_path.resolve()
+    subprocess.run(["git", "init", "-q", str(root)], check=True)
+    _vite_site(root)
+    # A published entry in the root package.json (Draftably's `runtime/host.ts`), and its import through a root tsconfig alias.
+    _write(root / "package.json", '{"name": "studio", "exports": {"./host": "./src/runtime/host.ts"}, "scripts": {"site:build": "vite build -c vite.site.config.ts && node scripts/site-pages.ts", "docs:dev": "vite --port 5174 docs-site"}}')
+    _write(root / "tsconfig.json", '{"compilerOptions": {"baseUrl": ".", "paths": {"~/*": ["./src/*"]}}}')
+    _write(root / "src" / "runtime" / "host.ts", 'import { mount } from "~/editor/mount";\nexport const host = mount;\n')
+    _write(root / "src" / "editor" / "mount.tsx", "export const mount = 1;\n")
+    _write(root / "src" / "runtime" / "dead.ts", "export {};\n")
+    # Only a test outside the scanned folder imports it.
+    _write(root / "test" / "util.test.ts", 'import { util } from "../src/runtime/util";\nutil();\n')
+    _write(root / "src" / "runtime" / "util.ts", "export const util = () => 1;\n")
+    # A run command documented in a sibling package (explorEDA's apps/data-samples).
+    _write(root / "apps" / "data-samples" / "package.json", '{"name": "samples"}')
+    _write(root / "apps" / "data-samples" / "src" / "index.ts", "export {};\n")
+    _write(root / "apps" / "data-samples" / "yield_gap.ts", "export {};\n")
+    _write(root / "apps" / "data-samples" / "old.ts", "export {};\n")
+    _write(root / "apps" / "app" / "README.md", "Load the samples: `node apps/data-samples/yield_gap.ts`\n")
+
+    def unreachable(scan: Path) -> list[str]:
+        return sorted(Path(f.path).relative_to(root).as_posix() for f in analyze(scan) or [] if f.rule == "unreachable-file")
+
+    whole = unreachable(root)
+    assert whole == ["apps/data-samples/old.ts", "site/dead.ts", "src/runtime/dead.ts"]
+    for sub in ("src", "src/runtime", "src/editor", "site", "site/docs", "apps/data-samples", "scripts"):
+        assert unreachable(root / sub) == [r for r in whole if r.startswith(sub + "/")], sub
+
 def test_messages_name_the_right_action(tmp_path: Path) -> None:
     """A re-export clause has no `export` to drop, and a test-only export says whether its file still needs the code."""
     app = tmp_path.resolve() / "app"
@@ -251,6 +313,9 @@ def test_a_second_check_sets_each_reach_finding_tier(tmp_path: Path) -> None:
     _write(app / "src" / "hooks" / "use-mobile.ts", 'import { cloneDeep } from "./cloneDeep";\nexport const m = cloneDeep(1);\n')
     _write(app / "src" / "hooks" / "cloneDeep.ts", "export const cloneDeep = (x: number) => x;\n")
     _write(app / "docs" / "hooks.md", "See `src/hooks/use-mobile.ts`.\n")
+    # #743: live, named only by code in a docs/ folder (the graph skips docs/ code as sample data).
+    _write(app / "docs" / "site" / "build.ts", 'import "../../src/widgets/table-view.ts";\n')
+    _write(app / "src" / "widgets" / "table-view.ts", "export {};\n")
     # A test seam (the file uses it) and test-only code (it does not).
     _write(app / "src" / "drag.ts", "export const edgeScrollSpeed = () => speed();\nexport const speed = () => 1;\nexport const unusedHelper = () => 2;\n")
     _write(app / "src" / "drag.test.ts", 'import { speed, unusedHelper } from "./drag";\nspeed(); unusedHelper();\n')
@@ -269,6 +334,7 @@ def test_a_second_check_sets_each_reach_finding_tier(tmp_path: Path) -> None:
         ("data-samples/yield_gap.ts", "unreachable-file", 1): "low",
         ("src/hooks/use-mobile.ts", "unreachable-file", 1): "high",
         ("src/hooks/cloneDeep.ts", "unreachable-file", 1): "high",
+        ("src/widgets/table-view.ts", "unreachable-file", 1): "low",
         ("src/drag.ts", "test-only-export", 2): "low",
         ("src/drag.ts", "test-only-export", 3): "high",
         ("src/stats.ts", "export-used-in-file-only", 1): "low",
