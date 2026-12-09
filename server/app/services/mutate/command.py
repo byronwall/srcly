@@ -5,8 +5,9 @@ The checkout is never written. One scratch copy per run holds the Git files (tra
 not ignored), with each ``node_modules`` linked back to the checkout. Each ``.venv`` and ``venv`` is the copy's
 own folder of links to the checkout venv's entries, so a tool that removes and recreates the venv (``uv run``
 when its interpreter is gone, #712) removes the copy's links, never the checkout's files. The test
-command must not install through those links (``runners.NO_INSTALL``); ``Integrity`` stops the run
-loudly if their links, their top files or ``git status`` change anyway. Each
+command must not install through those links (``runners.NO_INSTALL``), and every path in its environment
+that names the checkout names the copy (``runners.copy_env``, #728); ``Integrity`` stops the run
+loudly if the linked folders' links, their top files or ``git status`` change anyway. Each
 mutant is written into the copy's file, run, and the file is restored. Before each mutant the copy's
 file must equal the checkout's, or the run stops. SIGINT and SIGTERM restore the file, kill the test
 processes and remove the copy.
@@ -475,6 +476,7 @@ def _run_in_copy(top, cwd, run_dir, path, rel_top, scratch, plan, ms, cmd, cands
     if target.is_symlink() or not target.resolve().is_relative_to(copy.resolve()) or target.read_bytes() != orig:
         raise SystemExit(f"srcly mutate: the copy of {rel_top} is not a plain copy of the checkout's file")
     ccwd = copy / run_dir.relative_to(top)
+    env = runners.copy_env(top, copy)
     result["copy_s"] = round(time.perf_counter() - t0, 2)
     result["notes"] = notes
     clock = Clock()
@@ -505,7 +507,7 @@ def _run_in_copy(top, cwd, run_dir, path, rel_top, scratch, plan, ms, cmd, cands
             except runners.WarmError as e:
                 # The warm worker died: finish cold, starting with this mutant.
                 notes.append(f"{runner.name} stopped at line {m.line} ({' '.join(str(e).split())}); finished cold")
-                use(runners.Cold(ccwd, cmd, run_tests, scratch))
+                use(runners.Cold(ccwd, cmd, run_tests, scratch, env))
                 result["runner"] += " then cold"
                 outcome, why, _, secs = timed(limit)
         finally:
@@ -525,20 +527,20 @@ def _run_in_copy(top, cwd, run_dir, path, rel_top, scratch, plan, ms, cmd, cands
         if not cold and kind in ("vitest", "pytest"):
             try:
                 if kind == "vitest":
-                    use(runners.WarmVitest(ccwd, run_tests, target))
+                    use(runners.WarmVitest(ccwd, run_tests, target, env))
                 else:
-                    use(runners.WarmPytest(ccwd, cmd, run_tests, [copy.resolve(), top]))
+                    use(runners.WarmPytest(ccwd, cmd, run_tests, [copy.resolve(), top], env))
             except (runners.WarmError, OSError) as e:
                 notes.append(f"warm {kind} did not start ({' '.join(str(e).split())}); ran cold")
         if runner is None:
-            use(runners.Cold(ccwd, cmd, run_tests, scratch))
+            use(runners.Cold(ccwd, cmd, run_tests, scratch, env))
         result["startup_s"] = round(time.perf_counter() - t0, 2)
 
         # Baseline: the unmutated tests must pass. A warm runner that fails it gets one cold try.
         outcome, why, passed, secs = timed(BASELINE_LIMIT)
         if outcome != "survived" and runner.name != "cold":
             notes.append(f"{runner.name} failed the baseline ({' '.join(why.split())}); ran cold")
-            use(runners.Cold(ccwd, cmd, run_tests, scratch))
+            use(runners.Cold(ccwd, cmd, run_tests, scratch, env))
             outcome, why, passed, secs = timed(BASELINE_LIMIT)
         result.update(runner=runner.name, baseline_s=round(secs, 2), baseline=why)
         guard.check()  # the baseline ran every runner's start: stop before the mutants if it installed
