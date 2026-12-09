@@ -330,3 +330,50 @@ def test_git_state_sets_the_unreachable_tier_and_the_cache_key(tmp_path: Path) -
         for name in ("old.ts", "draft.ts")
     }
     assert tool.signature() != added
+
+
+def test_a_repo_below_a_folder_outside_git_vouches_for_its_own_hits(tmp_path: Path) -> None:
+    """#731: a scan of a folder with no git walks into the checkouts below it. Only their own index can make a hit there high."""
+    import subprocess
+
+    from app.services.findings.reachability import ReachabilityTool
+    from app.services.findings.tools import run
+
+    ws = tmp_path.resolve() / "ws"
+    app = ws / "child"
+    git = ["git", "-C", str(app), "-c", "user.name=t", "-c", "user.email=t@t"]
+    _write(app / "package.json", '{"name": "app"}')
+    _write(app / "src" / "routes" / "index.ts", "export default () => 1;\n")
+    _write(app / "data" / "old.ts", "export {};\n")
+    subprocess.run(["git", "init", "-q", str(app)], check=True)
+    subprocess.run([*git, "add", "-A"], check=True)
+    subprocess.run([*git, "commit", "-qm", "init"], check=True)
+    # The low draft imports `./plain` and `./plain.ts`, as a file outside the checkout is named: a path in one
+    # checkout cannot reach another, so the draft does not lower it (#731 break-it X1 and X6).
+    _write(app / "data" / "draft.ts", 'import "./plain";\nimport "./plain.ts";\nexport {};\n')
+    # No git around it: the walk's high stays.
+    _write(ws / "loose" / "data" / "plain.ts", "export {};\n")
+
+    def tiers() -> tuple[str, dict[str, tuple[str, str]]]:
+        tool = ReachabilityTool(ws)
+        return tool.signature(), {Path(f.path).relative_to(ws).as_posix(): (f.confidence, f.why) for f in run(tool)[1]}
+
+    key, got = tiers()
+    untracked = "git holds no copy of its bytes (untracked, unstaged edits or git add -N): git cannot restore it"
+    assert {r: c for r, (c, _) in got.items()} == {
+        "child/data/old.ts": "high", "child/data/draft.ts": "low", "loose/data/plain.ts": "high"
+    }
+    assert got["child/data/draft.ts"][1] == untracked
+    # Staging the draft changes nothing on disk, but the child's index is an input of the tier.
+    subprocess.run([*git, "add", "data/draft.ts"], check=True)
+    staged, got = tiers()
+    assert staged != key
+    assert got["child/data/draft.ts"][0] == "high"
+    # A `.git` file that points nowhere (a pruned worktree): git cannot vouch for anything in it.
+    subprocess.run(["mv", str(app / ".git"), str(tmp_path / "moved.git")], check=True)
+    _write(app / ".git", "gitdir: /nowhere\n")
+    _, got = tiers()
+    assert {r: c for r, (c, _) in got.items()} == {
+        "child/data/old.ts": "low", "child/data/draft.ts": "low", "loose/data/plain.ts": "high"
+    }
+    assert got["child/data/old.ts"][1] == "git cannot read the index: srcly cannot check that git can restore it"

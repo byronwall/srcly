@@ -19,6 +19,10 @@ not see. On explorEDA this demoted 43 of 51 live hits and 0 of 10 dead files
   path with no bytes). ``git restore`` could not give a deleted copy back;
 - a ``.git`` exists but git cannot read the index (a corrupt index, or an owner
   git refuses): srcly cannot check what git holds, so no hit is ``high``;
+- a scan outside git (no ``.git`` at or above the root) reads every file, so
+  a hit with no git around it can be ``high``. A hit below a folder that holds
+  a ``.git`` (a checkout in a folder of checkouts) is checked against that
+  repo's own index, as above: untracked work there is ``low``;
 - it names itself (a usage line in a hand-run script's header: 6 of 7 such
   hits on explorEDA were live, the 7th noise).
 
@@ -101,6 +105,54 @@ def _restorable(repo: Path, index: bytes, rels: Iterable[str]) -> set[str]:
     return {r for r, h in zip(want, hashes) if h == blobs[r]} if len(hashes) == len(want) else set()
 
 
+def _owner(root: Path, rel: str) -> Optional[str]:
+    """The nearest folder between ``rel``'s folder and ``root`` (exclusive) that holds a ``.git``, relative to ``root``."""
+    parts = rel.split("/")[:-1]
+    for i in range(len(parts), 0, -1):
+        sub = "/".join(parts[:i])
+        if os.path.lexists(root / sub / ".git"):
+            return sub
+    return None
+
+
+def _nested_repos(root: Path) -> list[str]:
+    """The folders below ``root`` that hold a ``.git`` (dir or file), relative to ``root``."""
+    found = []
+    for folder, dirs, names in os.walk(root):
+        if ".git" in dirs or ".git" in names:
+            found.append(Path(folder).relative_to(root).as_posix())
+        dirs[:] = [d for d in dirs if d not in _SKIP_DIRS]
+    return sorted(f for f in found if f != ".")
+
+
+def _git_risk(repo: Path, index: Optional[bytes], rels: list[str]) -> tuple[set[str], set[str]]:
+    """
+    Which of ``rels`` (relative to ``repo``) git cannot vouch for: (unreadable, unrestorable).
+    Unreadable: their repo has a ``.git`` whose index git cannot read. Unrestorable: git holds no
+    copy of their bytes. Outside git, a hit in a repo below ``repo`` is checked against that repo.
+    """
+    if index is not None:
+        keep = _restorable(repo, index, rels)
+        return set(), {r for r in rels if r not in keep}
+    if os.path.lexists(repo / ".git"):
+        return set(rels), set()
+    unreadable: set[str] = set()
+    unrestorable: set[str] = set()
+    by_owner: dict[str, list[str]] = {}
+    for r in rels:
+        if (sub := _owner(repo, r)) is not None:
+            by_owner.setdefault(sub, []).append(r)
+    for sub, group in by_owner.items():
+        inner = {r: r[len(sub) + 1:] for r in group}
+        sub_index = _index(repo / sub)
+        if sub_index is None:
+            unreadable |= set(group)
+            continue
+        keep = _restorable(repo / sub, sub_index, inner.values())
+        unrestorable |= {r for r, i in inner.items() if i not in keep}
+    return unreadable, unrestorable
+
+
 def _walk_files(repo: Path) -> list[str]:
     files = []
     for folder, dirs, names in os.walk(repo):
@@ -179,7 +231,14 @@ def signature(root: Path) -> str:
 
     repo = find_repo_root(root)
     # Staging, unstaging or `git add -N` changes what the check reads, and what git can restore, with no change on disk.
-    listed = hashlib.blake2b(_index(repo) or b"", digest_size=10).hexdigest()
+    index = _index(repo)
+    digest = hashlib.blake2b(index or b"", digest_size=10)
+    if index is None and not os.path.lexists(repo / ".git"):
+        # Outside git, each repo below the root vouches for its own hits: its index is an input too.
+        for sub in _nested_repos(repo):
+            sub_index = _index(repo / sub)
+            digest.update(f"\0{sub}\0{'-' if sub_index is None else len(sub_index)}\0".encode() + (sub_index or b""))
+    listed = digest.hexdigest()
     return listed if repo == root.resolve() else f"{listed}:{cache.fingerprint(repo)}"
 
 
@@ -212,8 +271,6 @@ def tier_reach(findings: list[Finding], root: Path) -> None:
     rel = {f.path: rel_of(f.path) for f in [*hits, *(f for f, _ in exports)]}
     stems = {f.path: _module_stem(rel[f.path]) for f in [*hits, *(f for f, _ in exports)]}
     index = _index(repo)
-    # A `.git` that git cannot read is not "outside git": the file walk below would read every hit as restorable.
-    unreadable = index is None and (repo / ".git").exists()
     tracked = _tracked(index)
     listed = tracked if tracked is not None else _walk_files(repo)
     by_file = names_by_file(repo, listed, [os.path.basename(rel[f.path]) for f in hits], [n for _, n in exports])
@@ -224,8 +281,14 @@ def tier_reach(findings: list[Finding], root: Path) -> None:
             texts[g] = _read(repo / g)
         return texts[g]
 
-    restorable = None if index is None else _restorable(repo, index, [rel[f.path] for f in hits])
-    _tier_unreachable(hits, rel, by_file, {rel[f.path]: stems[f.path] for f in hits}, text, restorable, unreadable)
+    # A `.git` that git cannot read is not "outside git", and neither is a repo below a folder with no git:
+    # the file walk would read their untracked work as restorable.
+    hit_rels = sorted({rel[f.path] for f in hits})
+    unreadable, unrestorable = _git_risk(repo, index, hit_rels)
+    # Outside git, the checkouts below the root are separate projects: a module path cannot import across them.
+    outside = index is None and not os.path.lexists(repo / ".git")
+    owner = {r: _owner(repo, r) for r in hit_rels} if outside else {}
+    _tier_unreachable(hits, rel, by_file, {rel[f.path]: stems[f.path] for f in hits}, text, unreadable, unrestorable, owner)
     for f, name in exports:
         # Another file imports the name from a path that ends in its module: an import the graph did not
         # resolve. A same-named local, a comment, a string or a re-export is not (10 of 10 hand-checked on visual-notes).
@@ -246,8 +309,9 @@ def _tier_unreachable(
     by_file: dict[str, set[str]],
     stem: dict[str, str],
     text: Callable[[str], Optional[str]],
-    restorable: Optional[set[str]],
-    unreadable: bool,
+    unreadable: set[str],
+    unrestorable: set[str],
+    owner: dict[str, Optional[str]],
 ) -> None:
     hit_rels = {rel[f.path] for f in hits}
     # Who names each hit: every file whose text holds the hit's file name, except the hit itself.
@@ -262,22 +326,23 @@ def _tier_unreachable(
     why: dict[str, str] = {}
     for r in sorted(hit_rels):
         live = [f for f in named_by[r] if f not in hit_rels]
-        if unreadable:
+        if r in unreadable:
             why[r] = "git cannot read the index: srcly cannot check that git can restore it"
         elif live:
             more = f" and {len(live) - 1} more" if len(live) > 1 else ""
             why[r] = f"named by {live[0]}{more}: it may be run or loaded by name"
-        elif restorable is not None and r not in restorable:
+        elif r in unrestorable:
             # New work: `fix` would delete it with no copy in git to restore.
             why[r] = "git holds no copy of its bytes (untracked, unstaged edits or git add -N): git cannot restore it"
         elif os.path.basename(r) in {t.rstrip(".-") for t in _FILE_TOKEN.findall(text(r) or "")}:
             # A usage line (`pnpm tsx apps/data-samples/yield_gap.ts`) in its own header: a script run by hand.
             why[r] = "it names itself, as a script's usage line does: it may be run by hand"
-    # Closure: a file that a demoted file names runs with it.
+    # Closure: a file that a demoted file names runs with it, in the same checkout: outside git, a draft in one
+    # checkout that names `./shared.ts` or imports `./shared` does not run another checkout's file.
     while True:
         more = {}
         for r in sorted(hit_rels - why.keys()):
-            via = next((g for g in [*named_by[r], *imported_by[r]] if g in why), None)
+            via = next((g for g in [*named_by[r], *imported_by[r]] if g in why and owner.get(g) == owner.get(r)), None)
             if via is not None:
                 more[r] = f"named by {via}, which is named elsewhere"
         if not more:
