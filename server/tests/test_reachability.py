@@ -318,3 +318,15 @@ def test_git_state_sets_the_unreachable_tier_and_the_cache_key(tmp_path: Path) -
     reset, got = tiers()
     assert reset != added
     assert got == {"data/old.ts": "low", "data/draft.ts": "low"}
+
+    # #727: a `.git` whose index git cannot read is not "outside git". No hit is high, and each says why.
+    subprocess.run([*git, "add", "data/old.ts"], check=True)
+    assert tiers()[1] == {"data/old.ts": "high", "data/draft.ts": "low"}
+    (app / ".git" / "index").write_bytes(b"garbage\n")
+    tool = ReachabilityTool(app)
+    findings = run(tool)[1]
+    assert {Path(f.path).name: (f.confidence, f.why) for f in findings} == {
+        name: ("low", "git cannot read the index: srcly cannot check that git can restore it")
+        for name in ("old.ts", "draft.ts")
+    }
+    assert tool.signature() != added
