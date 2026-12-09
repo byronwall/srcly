@@ -2,9 +2,11 @@
 ``srcly mutate``: the copy, the run loop and the report.
 
 The checkout is never written. One scratch copy per run holds the Git files (tracked and untracked,
-not ignored), with each ``node_modules`` linked back to the checkout. Each ``.venv`` and ``venv`` is the copy's
-own folder of links to the checkout venv's entries, so a tool that removes and recreates the venv (``uv run``
-when its interpreter is gone, #712) removes the copy's links, never the checkout's files. The test
+not ignored), with each ``node_modules`` linked back to the checkout. Each ``.venv`` and ``venv``, and each
+ignored venv by another name (``pyvenv.cfg`` at the top of an ignored folder or one level down, such as direnv's
+``.direnv/python-3.x``, #732), is the copy's own folder of links to the checkout venv's entries, so a tool that
+removes and recreates the venv (``uv run`` when its interpreter is gone, #712) removes the copy's links, never
+the checkout's files. The test
 command must not install through those links (``runners.NO_INSTALL``), and every path in its environment
 that names the checkout names the copy (``runners.copy_env``, #728); ``Integrity`` stops the run
 loudly if the linked folders' links, their top files or ``git status`` change anyway. Each
@@ -78,6 +80,21 @@ def parse_at(at: str, cwd: Path) -> tuple[Path, str]:
     return path, symbol
 
 
+def _venvs(src: Path) -> list[Path]:
+    """
+    ``src`` if it is a venv (``pyvenv.cfg`` at its top), else the venvs one level down (direnv's ``.direnv/python-3.x``).
+    A folder srcly cannot search (a database volume) holds none: ``os.path.isfile`` never raises, where
+    ``Path.is_file`` does on Python 3.13.
+    """
+    if os.path.isfile(src / "pyvenv.cfg"):
+        return [src]
+    try:
+        entries = list(os.scandir(src))
+    except OSError:
+        return []
+    return sorted(Path(e.path) for e in entries if os.path.isfile(os.path.join(e.path, "pyvenv.cfg")))
+
+
 def copy_checkout(top: Path, dest: Path) -> list[Path]:
     """Copy the Git files of ``top`` into ``dest``; return the checkout's dependency folders it linked."""
     def lines(*args: str) -> list[str]:
@@ -104,18 +121,22 @@ def copy_checkout(top: Path, dest: Path) -> list[Path]:
             os.symlink(src, out)
     for rel in lines("ls-files", "-z", "-oi", "--exclude-standard", "--directory"):
         src, out = top / rel.rstrip("/"), dest / rel.rstrip("/")
-        if src.name in LINKED and src.is_dir():
+        if src.name == "node_modules" and src.is_dir():
             # A dependency folder (or a link to one): link it, never copy it.
             if not out.exists():
                 parent(out)
-                if src.name == "node_modules":
-                    os.symlink(src, out)
-                else:
-                    # A venv: the copy's own folder, linking each entry, so removing it leaves the checkout's.
-                    out.mkdir()
-                    for e in os.scandir(src):
-                        os.symlink(e.path, out / e.name)
+                os.symlink(src, out)
                 linked.append(src)
+        elif src.is_dir() and (venvs := [src] if src.name in LINKED else _venvs(src)):
+            # A venv, or a folder of them: the copy's own folder, linking each entry, so removing it leaves the
+            # checkout's. `uv run --active` recreates the venv VIRTUAL_ENV names, wherever it is (#732).
+            for venv in venvs:
+                out = dest / venv.relative_to(top)
+                if not out.exists():
+                    out.mkdir(parents=True)
+                    for e in os.scandir(venv):
+                        os.symlink(e.path, out / e.name)
+                    linked.append(venv)
         elif rel.endswith("/"):
             continue
         elif src.is_file() and not src.is_symlink() and src.stat().st_size < 1_000_000:

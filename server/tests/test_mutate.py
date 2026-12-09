@@ -1,5 +1,6 @@
 """srcly mutate: the operators on annotated fixtures, and whole runs on a small Python repo."""
 
+import collections
 import json
 import os
 import shutil
@@ -416,28 +417,63 @@ def test_pnpm_installs_nothing_into_the_checkouts_node_modules(tmp_path, capsys,
 
 
 @pytest.mark.skipif(shutil.which("uv") is None, reason="needs uv")
-@pytest.mark.parametrize("active", [False, True], ids=["uv-run", "uv-run-active"])
-def test_uv_recreating_the_venv_in_the_copy_leaves_the_checkouts(repo, tmp_path, capsys, monkeypatch, active):
+@pytest.mark.parametrize("active,where", [(False, ".venv"), (True, ".venv"), (True, ".direnv/python-3.14")],
+                         ids=["uv-run", "uv-run-active", "direnv-active"])
+def test_uv_recreating_the_venv_in_the_copy_leaves_the_checkouts(repo, tmp_path, capsys, monkeypatch, active, where):
     # #712: with the venv's interpreter gone, `uv run` removes and recreates the copy's `.venv`, even with
     # UV_NO_SYNC. Through a link to the checkout's `.venv`, that emptied the checkout's.
     # #728: `uv run --active` targets the venv VIRTUAL_ENV names, here the checkout's through another path to it.
+    # #732: direnv's venv is in an ignored folder by another name; the copy must hold its own folder of links there too.
     if active:
         (tmp_path / "alias").symlink_to(repo)
-        monkeypatch.setenv("VIRTUAL_ENV", str(tmp_path / "alias" / ".venv"))
+        monkeypatch.setenv("VIRTUAL_ENV", str(tmp_path / "alias" / where))
     (repo / "pyproject.toml").write_text('[project]\nname = "p"\nversion = "0.1.0"\nrequires-python = ">=3.9"\n')
-    (repo / ".gitignore").write_text(".venv\n")
+    (repo / ".gitignore").write_text(f"{where.split('/')[0]}\n")
     subprocess.run(["git", "add", "-A"], cwd=repo, check=True)
-    subprocess.run(["uv", "venv", "-q", "--python", sys.executable, ".venv"], cwd=repo, check=True)
-    python = repo / ".venv" / "bin" / "python"
+    subprocess.run(["uv", "venv", "-q", "--python", sys.executable, where], cwd=repo, check=True)
+    python = repo / where / "bin" / "python"
     python.unlink()
     python.symlink_to(repo / "gone" / "python3")  # as after the base Python is upgraded or removed
-    venv = sorted(str(p.relative_to(repo)) for p in (repo / ".venv").rglob("*"))
+    # An installed package: a recreated venv has the same names as a fresh one, but not this.
+    (next((repo / where / "lib").glob("python3*/site-packages")) / "srcly_dep.py").write_text("HI = 10\n")
+    venv = sorted(str(p.relative_to(repo)) for p in (repo / where).rglob("*"))
     monkeypatch.setenv("UV_OFFLINE", "1")
     cmd = ["uv", "run", *(["--active"] if active else []), "pytest", "-q"]
     code = command.run("mod.py:clamp", cmd, tests=["test_mod.py"], cold=True, fmt="json")
     # The recreated venv is empty: the run is N/A, or finds `pytest` on PATH. Either way the checkout's is whole.
     assert code in (0, command.NA_EXIT), capsys.readouterr().out
-    assert sorted(str(p.relative_to(repo)) for p in (repo / ".venv").rglob("*")) == venv
+    assert sorted(str(p.relative_to(repo)) for p in (repo / where).rglob("*")) == venv
+
+
+@pytest.mark.skipif(shutil.which("uv") is None, reason="needs uv")
+def test_plain_pytest_runs_from_a_direnv_venv(repo, tmp_path, capsys, monkeypatch):
+    # #728 C3 and #732: direnv puts the venv's bin first on PATH. The copy's own `.direnv/python-3.14` must still run it.
+    import sysconfig
+
+    (repo / ".gitignore").write_text(".direnv\n")
+    subprocess.run(["git", "add", "-A"], cwd=repo, check=True)
+    venv = repo / ".direnv" / "python-3.14"
+    subprocess.run(["uv", "venv", "-q", "--python", sys.executable, str(venv)], check=True)
+    (next((venv / "lib").glob("python3*/site-packages")) / "srcly_tests.pth").write_text(sysconfig.get_paths()["purelib"] + "\n")
+    launcher = venv / "bin" / "pytest"
+    launcher.write_text(f"#!{venv / 'bin' / 'python'}\nimport sys\nfrom pytest import console_main\nsys.exit(console_main())\n")
+    launcher.chmod(0o755)
+    # The copy's own folder of links, and a folder `Integrity` watches. An ignored folder srcly cannot search
+    # (a database volume) holds no venv: on Python 3.13 reading it raised PermissionError (#732 break-it X4).
+    (repo / ".gitignore").write_text(".direnv\npgdata\n")
+    (repo / "pgdata" / "base").mkdir(parents=True)
+    (repo / "pgdata").chmod(0)
+    try:
+        assert command.copy_checkout(repo, tmp_path / "copy") == [venv]
+    finally:
+        (repo / "pgdata").chmod(0o755)
+    assert (tmp_path / "copy" / ".direnv" / "python-3.14" / "bin").is_symlink()
+    monkeypatch.setenv("VIRTUAL_ENV", str(venv))
+    monkeypatch.setenv("PATH", os.pathsep.join([str(venv / "bin"), "/usr/bin", "/bin"]))
+    code = command.run("mod.py:clamp", ["pytest", "-q", "-p", "no:cacheprovider"], tests=["test_mod.py"], cold=True, fmt="json")
+    res = json.loads(capsys.readouterr().out)
+    assert code == 0, res
+    assert collections.Counter(r["outcome"] for r in res["rows"] if r["kind"] != "control") == {"killed": 4, "survived": 2}
 
 
 def test_environment_paths_into_the_checkout_name_the_copy(tmp_path, monkeypatch):
@@ -445,7 +481,7 @@ def test_environment_paths_into_the_checkout_name_the_copy(tmp_path, monkeypatch
     top, copy = tmp_path / "Repo", tmp_path / "copy"
     for root in (top, copy):
         (root / "pkg" / ".venv" / "bin").mkdir(parents=True)
-    (top / ".direnv" / "python-3.14" / "bin").mkdir(parents=True)  # ignored, so not in the copy
+    (top / ".direnv" / "python-3.14" / "bin").mkdir(parents=True)  # ignored and not a venv, so not in the copy
     (tmp_path / "pkg-link").symlink_to(top / "pkg")
     case = tmp_path / "rEPO"
     env = {
