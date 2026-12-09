@@ -298,8 +298,8 @@ def test_write_keeps_a_save_made_after_the_plan(tmp_path: Path, monkeypatch: pyt
 @pytest.mark.skipif(not TSC.exists(), reason="needs client/node_modules (pnpm install in client/)")
 def test_fix_keeps_the_declaration_build_passing(tmp_path: Path) -> None:
     """
-    #723, #740: a type that declaration output names through a shorthand field, a destructured binding or an
-    overload signature keeps `export`; an overload set loses `export` on every signature or none (TS2383).
+    #723, #740: a type that declaration output names through a shorthand field, a destructured binding, an
+    unannotated default parameter or an overload signature keeps `export`; an overload set loses `export` on every signature or none (TS2383).
     """
     root = tmp_path.resolve()
     lib = (
@@ -307,6 +307,9 @@ def test_fix_keeps_the_declaration_build_passing(tmp_path: Path) -> None:
         "export interface Destr { b: number }\n"
         "export interface Over { c: number }\n"
         "export interface Gone { d: number }\n"
+        "export interface Dflt { e: number }\n"
+        "const DEF: Dflt = { e: 1 };\n"
+        "export function fill(o = DEF) { return o; }\n"
         "const short: Short = { a: 1 };\n"
         "const { destr } = { destr: { b: 1 } as Destr };\n"
         "export function make() { return { short, destr }; }\n"
@@ -323,7 +326,7 @@ def test_fix_keeps_the_declaration_build_passing(tmp_path: Path) -> None:
         "package.json": json.dumps({"name": "lib", "main": "./src/index.ts", "types": "./out/index.d.ts"}),
         "tsconfig.json": json.dumps({"compilerOptions": {"strict": True, "declaration": True, "emitDeclarationOnly": True, "outDir": "out", "rootDir": "src"}, "include": ["src"]}),
         # Another file's declaration output names lib.ts's types through the import: each must stay exported.
-        "src/index.ts": 'import { make, layout } from "./lib";\nexport function use() { return [make(), layout(1)] as const; }\n',
+        "src/index.ts": 'import { make, layout, fill } from "./lib";\nexport function use() { return [make(), layout(1), fill()] as const; }\n',
         "src/lib.ts": lib,
     }
     for rel, text in files.items():

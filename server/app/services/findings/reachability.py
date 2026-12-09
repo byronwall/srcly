@@ -684,7 +684,8 @@ def _type_refs(node) -> set[str]:
             out.add(n.text.decode())
         if n.type in _FUNCS:
             part, typed = n.child_by_field_name("body"), n.child_by_field_name("return_type") is not None
-        elif n.type in ("variable_declarator", "public_field_definition"):
+        elif n.type in ("variable_declarator", "public_field_definition", "required_parameter", "optional_parameter"):
+            # `(o = DEF)` with no annotation: TS infers the parameter's type from its default.
             part, typed = n.child_by_field_name("value"), n.child_by_field_name("type") is not None
         else:
             part, typed = None, False
