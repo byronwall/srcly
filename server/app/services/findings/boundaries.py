@@ -10,7 +10,10 @@ reports each import in a ``from`` file that lands on a target. Globs are relativ
 
 The edges are ``services/deps``' graph (``collect_edges``): tsconfig paths, workspace packages and
 barrels resolved, and an import whose names are used only as types is a type edge, which the rule
-does not follow. A file that holds ``"use server"`` is a stop: its imports run on the server only.
+does not follow. A worker a file starts with ``new URL("./x.worker.ts", import.meta.url)`` is an
+edge too: the build ships it. A file that holds ``"use server"`` is a stop (a ``from`` file too): its
+imports run on the server only. A target matches the file an import names (a barrel, a package
+entry) as well as the file that declares the name.
 A target is judged by what the import resolves to (a workspace package name resolves to its source
 files); the message shows the specifier as written.
 
@@ -34,12 +37,14 @@ from app.services import srcly_config
 from app.services.deps.common import DepEdge, _gitignore_spec, walk_source_files
 from app.services.deps.graph import collect_edges
 from app.services.deps.tsconfig import TsConfigResolver
-from app.services.deps.typescript_deps import TS_EXTENSIONS, external_package
+from app.services.deps.typescript_deps import _OUTPUT_EXT, TS_EXTENSIONS, TsModuleResolver, external_package
 from app.services.findings.model import Finding
 from app.services.findings.tools import Tool, ToolTimeout, timeout_for
 
 RULE = "boundary"
 _USE_SERVER = re.compile(r"""^\s*["']use server["']""", re.M)
+_NEW_URL = re.compile(r"""new\s+URL\(\s*["'`](\.{1,2}/[^"'`]+)["'`]\s*,\s*import\.meta\.url""")
+_JS_TO_TS = {".js": (".ts", ".tsx"), ".jsx": (".tsx",), ".mjs": (".mts",), ".cjs": (".cts",)}
 _PACKAGE_NAME = re.compile(r"^(@[\w][\w.-]*/)?[\w][\w.-]*$")
 _CODE = {".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".mts", ".cts", ".py"}
 _ASSETS = {
@@ -130,11 +135,30 @@ class _Graph:
         for e in unresolved:
             if not e.type_only and not _asset(e.spec, e.source) and not self._generated(e):
                 self.unresolved.setdefault(e.source, []).append(e)
+        self.files = sorted(files)
+        self._stops: set[Path] = set()
+        known = set(files)
+        resolver = TsModuleResolver(repo, known)
+        for f in self.files:
+            if f.suffix == ".py":
+                continue
+            try:
+                text = f.read_text(encoding="utf-8", errors="replace")
+            except OSError:
+                continue
+            if _USE_SERVER.search(text):
+                self._stops.add(f)
+            for m in _NEW_URL.finditer(text):
+                line = text.count("\n", 0, m.start()) + 1
+                spec = m.group(1)
+                target = _worker_file(f, spec, known, resolver)
+                if target is not None:
+                    self.out.setdefault(f, []).append(DepEdge(source=f, target=target, line=line, spec=spec))
+                elif not _asset(spec, f):
+                    self.unresolved.setdefault(f, []).append(DepEdge(source=f, target=spec, line=line, spec=spec))
         for out in (self.out, self.unresolved):
             for v in out.values():
                 v.sort(key=lambda e: (e.line, str(e.target)))
-        self.files = sorted(files)
-        self._stops: dict[Path, bool] = {}
 
     def _generated(self, e: DepEdge) -> bool:
         """An import into a git-ignored folder: build output the graph does not hold."""
@@ -158,25 +182,35 @@ class _Graph:
 
     def stop(self, path: Path) -> bool:
         """A ``"use server"`` file: the bundler leaves its imports on the server."""
-        if path not in self._stops:
-            try:
-                self._stops[path] = path.suffix != ".py" and bool(_USE_SERVER.search(path.read_text(encoding="utf-8", errors="replace")))
-            except OSError:
-                self._stops[path] = False
-        return self._stops[path]
+        return path in self._stops
 
     def match(self, e: DepEdge, targets: tuple[str, ...]) -> Optional[str]:
         names = [e.target] if isinstance(e.target, str) else [self.rel(e.target)]
+        names += [self.rel(t) for t in e.through]  # the barrel or package entry the import names
         if isinstance(e.target, Path) and e.spec and not e.spec.startswith((".", "/")):
             names.append(external_package(e.spec))  # a workspace package, resolved to its source
         return next((t for t in targets if any(PurePosixPath(n).full_match(t) for n in names)), None)
+
+
+def _worker_file(source: Path, spec: str, known: set[Path], resolver: TsModuleResolver) -> Optional[Path]:
+    """The source file a worker URL loads: the file itself, or the build entry its output name comes from."""
+    base = (source.parent / spec).resolve()
+    tries = [base, *(base.with_suffix(s) for s in _JS_TO_TS.get(base.suffix, ()))]
+    hit = next((t for t in tries if t in known), None)
+    if hit is None:
+        # `new URL("./analysis-worker.js", import.meta.url)` in a package that builds it from a named entry (tsup, Vite).
+        pkg = next((d for d in source.parents if (d / "package.json").is_file()), None)
+        if pkg is not None:
+            hit = resolver._build_entries(pkg).get(_OUTPUT_EXT.sub("", PurePosixPath(spec).name))
+    return hit
 
 
 def _landing(g: _Graph, e: DepEdge) -> str:
     """What an import lands on: `(react)`, or `("../editor/state" → src/editor/state.ts)`."""
     if isinstance(e.target, str):
         return f"({e.spec})" if e.spec else f"({e.target})"
-    return f'("{e.spec}" → {g.rel(e.target)})'
+    via = "".join(f"{g.rel(t)} → " for t in e.through)
+    return f'("{e.spec}" → {via}{g.rel(e.target)})'
 
 
 def _chain(g: _Graph, path: list[DepEdge]) -> str:
@@ -249,21 +283,20 @@ def analyze(repo: Path, rules: tuple[srcly_config.Boundary, ...], tool_id: str =
             while queue:
                 f = queue.popleft()
                 checked.add(f)
-                if f != src and g.stop(f):
+                if g.stop(f):
                     continue
                 for e in g.unresolved.get(f, []):
                     blocked[(e.source, e.line, e.spec)] = e
                     blocked_from.add(src)
                 for e in g.out.get(f, []):
                     target = g.match(e, rule.targets)
-                    if target is not None:
-                        if target not in found:
-                            found.add(target)
-                            path = [e]
-                            while (p := prev[path[0].source]) is not None:
-                                path.insert(0, p)
-                            hit(src, path, target)
-                        continue
+                    if target is not None and target not in found:
+                        found.add(target)
+                        path = [e]
+                        while (p := prev[path[0].source]) is not None:
+                            path.insert(0, p)
+                        hit(src, path, target)
+                    # Past a forbidden file too: another target behind it is a break of its own.
                     if isinstance(e.target, Path) and e.target not in prev:
                         prev[e.target] = e
                         queue.append(e.target)
@@ -281,6 +314,15 @@ def analyze(repo: Path, rules: tuple[srcly_config.Boundary, ...], tool_id: str =
 
 class BoundaryTool(Tool):
     rules = (RULE,)
+
+    def signature(self) -> str:
+        # A scan of a subfolder reads the whole repo's graph, whose changes its own fingerprint does not see.
+        root = self.root.resolve()
+        if root == self.config.repo:
+            return super().signature()
+        from app.services import cache
+
+        return f"{super().signature()}|repo={cache.fingerprint(self.config.repo)}"
 
     def __init__(self, root: Path, config: srcly_config.Config) -> None:
         super().__init__(

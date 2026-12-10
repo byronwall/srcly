@@ -3,3 +3,4 @@ import { Panel, render } from "./ui/panel";
 
 export const describe = (p: Panel): string => p.title;
 export type Render = typeof render;
+export type { Panel };

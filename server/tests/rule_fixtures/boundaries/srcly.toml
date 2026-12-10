@@ -1,4 +1,6 @@
 [boundaries]
-"headless entries never load React" = { from = ["src/headless.ts", "src/types-only.ts", "src/server-call.ts"], reach = ["react", "src/db.ts"] }
-"lib never imports UI" = { from = ["src/lib/**"], import = ["src/ui/**"] }
+"headless entries never load React" = { from = ["src/headless.ts", "src/types-only.ts", "src/server-call.ts", "src/data/query.ts", "src/worker-host.ts"], reach = ["react"] }
+"core never imports UI" = { from = ["src/core/**"], import = ["src/ui/**"] }
+"the app goes through no core barrel" = { from = ["src/app.ts"], import = ["src/core/index.ts"] }
+"jobs never touch the database" = { from = ["src/job.ts"], reach = ["src/db.ts", "pg"] }
 "unknown stays unknown" = { from = ["src/unknown.ts"], reach = ["react"] }

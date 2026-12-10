@@ -787,7 +787,8 @@ def collect_ts_usages(
             if node.type in _USAGE_SKIP:
                 continue
             t = node.type
-            in_type = in_type or t in _TYPE_NODES
+            # `export type { A }` and `export { type A }` name A as a type: TypeScript erases them.
+            in_type = in_type or t in _TYPE_NODES or (t in ("export_statement", "export_specifier") and _has_type_keyword(node))
             if t in ("member_expression", "nested_type_identifier"):
                 obj = node.child_by_field_name("object") if t == "member_expression" else node.child_by_field_name("module")
                 prop = node.child_by_field_name("property") if t == "member_expression" else node.child_by_field_name("name")
