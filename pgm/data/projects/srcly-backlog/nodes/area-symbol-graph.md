@@ -1,6 +1,6 @@
 ---
 id: area-symbol-graph
-label: "Symbol graph"
+label: Symbol graph
 type: area
 status: planned
 ---

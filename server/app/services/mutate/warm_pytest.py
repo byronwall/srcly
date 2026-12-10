@@ -1,118 +1,489 @@
-"""srcly mutate's warm pytest worker: a fork server, run with the project's own interpreter.
+"""
+srcly mutate's warm pytest session, run with the project's own interpreter.
 
-argv: ``<root> [<root> ...] -- <module> ...``. The parent imports pytest and the given third-party
-modules once, then checks that no module it holds comes from a root (the copy or the checkout): a
-mutant must be imported fresh. Each stdin line ``{"args", "timeout"}`` forks a child that runs
-``pytest.main(args)`` in its own process group and imports the code under test from disk.
-Prints ``@@<json>`` lines: ``{ready}`` or ``{error}`` once, then ``{code, out}`` or ``{timeout}`` per job.
-This file imports nothing from srcly.
+argv: ``<config.json>``: ``{"args", "target", "jobs", "dir", "log"}``. The worker runs ``pytest.main(args)`` with a
+plugin that takes over pytest's run loop once the tests are collected, so the project loads the way pytest loads it
+(``conftest.py``, plugins, the test modules), once. Then each stdin line is a job, answered by one ``@@<json>`` line
+with the job's ``id``, in the order the jobs finish:
+
+- ``{"id", "op": "baseline", "timeout"}`` runs every collected test in a forked child: a row per test (outcome and
+  seconds), the test files that ran, and which tests ran each line of the target file (coverage.py, when the
+  interpreter has it; no data file is written).
+- ``{"id", "op": "mutant", "src", "tests", "stop", "timeout"}`` forks a child that swaps the code object of each
+  function the mutated source changes, runs the listed node ids in that order (every test when null) and stops at
+  the first failure when ``stop``. The file on disk is never read or written. It answers ``{"refused": why}``
+  instead when the swap would not give the mutant's behaviour: module-level or class-level code differs, a changed
+  function ran before the tests (at import or collection, so values it computed then would not change), a changed
+  function has no live object or was rewritten at import (its code differs from a fresh compile of the file), or
+  the target file was not imported before the tests ran.
+
+At most ``jobs`` children run at once, each in its own process group, killed at its timeout (``{"timeout": true}``).
+Prints ``{ready}`` or ``{error}`` once, after collection. This file imports nothing from srcly.
 """
 
-import importlib
-import io
+import ast
+import collections
+import gc
 import json
 import os
 import select
 import signal
 import sys
-import sysconfig
 import time
+import types
+
+CONFIG = json.load(open(sys.argv[1]))
+TARGET = os.path.realpath(CONFIG["target"])
+JOBS = max(1, int(CONFIG.get("jobs") or 1))
+DIR = CONFIG["dir"]
+
+# The protocol keeps its own copies of stdin and stdout; pytest and the tests get /dev/null and a log file.
+IN, OUT = os.dup(0), os.dup(1)
+os.dup2(os.open(os.devnull, os.O_RDONLY), 0)
+os.dup2(os.open(CONFIG["log"], os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), 1)
+sys.path.insert(0, os.getcwd())
+said = False
 
 
 def say(obj):
-    sys.stdout.write("@@" + json.dumps(obj) + "\n")
-    sys.stdout.flush()
+    data = ("@@" + json.dumps(obj) + "\n").encode()
+    while data:
+        data = data[os.write(OUT, data) :]
 
 
-sep = sys.argv.index("--")
-roots = [os.path.realpath(r) + os.sep for r in sys.argv[1:sep]]
-sys.path.insert(0, os.getcwd())
+with open(TARGET, "rb") as f:
+    SOURCE = f.read()
+
+_same: dict[str, bool] = {}
+
+
+def is_target(name):
+    hit = _same.get(name)
+    if hit is None:
+        hit = _same[name] = os.path.realpath(name) == TARGET
+    return hit
+
+
+# --- which of the target's functions run before the tests: at import or collection ---------------------------------
+
+CO_OPTIMIZED = 0x0001  # a function's code; a module or class body has no CO_OPTIMIZED
+ran_before: list[types.CodeType] = []
+MON = getattr(sys, "monitoring", None)
+TOOL = next((t for t in (4, 3, 5) if MON.get_tool(t) is None), None) if MON is not None else None
+WATCHED = "sys.monitoring" if TOOL is not None else "sys.setprofile"
+if TOOL is not None:
+    MON.use_tool_id(TOOL, "srcly mutate")
+
+    def _start(code, offset):
+        if is_target(code.co_filename):
+            ran_before.append(code)
+        return MON.DISABLE
+
+    MON.register_callback(TOOL, MON.events.PY_START, _start)
+    MON.set_events(TOOL, MON.events.PY_START)
+    PROFILE = False
+else:
+    # Before 3.12, or no free sys.monitoring tool: a profile hook sees every call until the tests are collected.
+    import threading
+
+    def _profile(frame, event, arg):
+        if event == "call" and is_target(frame.f_code.co_filename):
+            ran_before.append(frame.f_code)
+
+    sys.setprofile(_profile)
+    threading.setprofile(_profile)
+    PROFILE = True
+
+
+def _stop_watching():
+    global TOOL, PROFILE
+    if TOOL is not None:
+        MON.set_events(TOOL, 0)
+        MON.register_callback(TOOL, MON.events.PY_START, None)
+        MON.free_tool_id(TOOL)
+        TOOL = None
+    if PROFILE:
+        import threading
+
+        sys.setprofile(None)
+        threading.setprofile(None)
+        PROFILE = False
+
+
 import pytest  # noqa: E402
 
-for mod in sys.argv[sep + 1 :]:
-    try:
-        importlib.import_module(mod)
-    except BaseException:  # noqa: BLE001 - a module that fails to load is left to the child
-        pass
-
-# The interpreter's own files (a .venv inside the checkout) are not project code. The copy's .venv is a folder
-# of links to the checkout's entries (#712), so its site-packages resolve outside sys.prefix: read each path.
-env = {os.path.realpath(p) + os.sep for p in (sys.prefix, sys.base_prefix, sys.exec_prefix, *sysconfig.get_paths().values())}
+# --- the swap plan -------------------------------------------------------------------------------------------------
 
 
-def project(path):
-    path = os.path.realpath(path)
-    return any(path.startswith(r) for r in roots) and not any(path.startswith(e) for e in env)
+def _codes(code):
+    """``(qualname, n) -> code`` for every code object nested in ``code``; n tells same-named ones apart (a property's
+    getter and setter), in source order."""
+    out, seen = {}, collections.Counter()
+
+    def walk(c):
+        for k in c.co_consts:
+            if isinstance(k, types.CodeType):
+                key = (k.co_qualname, seen[k.co_qualname])
+                seen[k.co_qualname] += 1
+                out[key] = k
+                walk(k)
+
+    walk(code)
+    return out
 
 
-held = sorted(name for name, m in list(sys.modules.items()) if getattr(m, "__file__", None) and project(m.__file__))
-if held:
-    say({"error": "the warm parent imported code from the project: " + ", ".join(held[:5])})
-    sys.exit(2)
-child = 0
+def _body(c):
+    """A code object's behaviour without its line numbers: instructions, names and constants, nested code included."""
+    return (c.co_code, c.co_names, c.co_varnames, c.co_freevars, c.co_cellvars, c.co_flags, c.co_argcount,
+            c.co_kwonlyargcount, c.co_posonlyargcount,
+            tuple(_body(k) if isinstance(k, types.CodeType) else (type(k).__name__, repr(k)) for k in c.co_consts))
 
 
-def stop(signum, frame):
-    # srcly is stopping: take the running child's process group down too (it has its own).
-    if child:
+class _Strip(ast.NodeTransformer):
+    """What runs at import: each function's body emptied; its defaults, decorators and annotations kept."""
+
+    def _fn(self, node):
+        self.generic_visit(node)
+        node.body = [ast.Pass()]
+        return node
+
+    visit_FunctionDef = visit_AsyncFunctionDef = _fn
+
+
+def _outline(src):
+    return ast.dump(_Strip().visit(ast.parse(src)))
+
+
+class Swap:
+    """The file's code as compiled from disk, and the live functions that run it."""
+
+    def __init__(self):
+        live = [o for o in gc.get_objects() if isinstance(o, types.FunctionType) and is_target(o.__code__.co_filename)]
+        self.filename = live[0].__code__.co_filename if live else None
+        self.code = _codes(compile(SOURCE, self.filename or TARGET, "exec", dont_inherit=True))
+        self.outline = _outline(SOURCE)
+        by_qual = collections.defaultdict(list)
+        for key in self.code:
+            by_qual[key[0]].append(key)
+        self.live = collections.defaultdict(list)  # key -> the live functions that run that code
+        self.rewritten = set()  # qualnames whose live code is not a fresh compile of the file
+        for fn in live:
+            key = next((k for k in by_qual.get(fn.__code__.co_qualname, []) if self.code[k] == fn.__code__), None)
+            if key is None:
+                self.rewritten.add(fn.__code__.co_qualname)
+            else:
+                self.live[key].append(fn)
+        self.ran = set()
+        for c in ran_before:
+            if c.co_flags & CO_OPTIMIZED:
+                self.ran.update(k for k in by_qual.get(c.co_qualname, []) if self.code[k] == c)
+        self.count = len(live)
+
+    def plan(self, src):
+        """``(swaps, None)``: (function, new code) pairs; or ``(None, why)`` when a swap would not be the mutant."""
+        if self.filename is None:
+            return None, "the tests import the file only while they run, so there is no loaded code to swap"
         try:
-            os.killpg(child, signal.SIGKILL)
+            if _outline(src) != self.outline:
+                return None, "the mutant changes module-level or class-level code, which ran at import"
+            new = _codes(compile(src, self.filename, "exec", dont_inherit=True))
+        except (SyntaxError, ValueError) as e:
+            return None, f"the mutant does not compile: {e}"
+        swaps = []
+        for key, old in self.code.items():
+            b = new.get(key)
+            if b is None or b == old or not old.co_flags & CO_OPTIMIZED:
+                continue
+            if _body(old) != _body(b):
+                qual = key[0]
+                if key in self.ran:
+                    return None, f"{qual} ran before the tests (at import or collection): what it computed then stays"
+                if qual in self.rewritten:
+                    return None, f"{qual} was rewritten at import (its live code is not the file's)"
+                if not self.live.get(key) and "<locals>" not in qual:
+                    return None, f"{qual} has no live function to swap"
+            if old.co_freevars != b.co_freevars:
+                return None, f"{key[0]} changes its free variables"
+            swaps += [(fn, b) for fn in self.live.get(key, [])]
+        return swaps, None
+
+
+# --- one child -----------------------------------------------------------------------------------------------------
+
+
+class Probe:
+    """Per-test rows in a child: outcome, seconds, the first failure's message, whether the test's body ran."""
+
+    def __init__(self):
+        self.rows = {}
+
+    @pytest.hookimpl
+    def pytest_runtest_logreport(self, report):
+        r = self.rows.setdefault(report.nodeid, {"o": "passed", "s": 0.0, "ran": False})
+        r["s"] += report.duration
+        if report.when == "call" and (not report.skipped or hasattr(report, "wasxfail")):
+            r["ran"] = True
+        if report.failed and r["o"] != "failed":
+            r["o"] = "failed"
+            crash = getattr(report.longrepr, "reprcrash", None)
+            msg = crash.message if crash is not None else " ".join(str(report.longrepr).strip().splitlines()[-1:])
+            r["m"] = ("FAILED " if report.when == "call" else "ERROR ") + report.nodeid + (f" - {msg}" if msg else "")
+        elif report.skipped and report.when != "teardown" and r["o"] == "passed" and not r["ran"]:
+            r["o"] = "skipped"
+
+
+PROBE = Probe()
+
+
+def _run_items(session, items, stop):
+    for i, item in enumerate(items):
+        nxt = items[i + 1] if i + 1 < len(items) else None
+        item.config.hook.pytest_runtest_protocol(item=item, nextitem=nxt)
+        if stop and nxt is not None and PROBE.rows.get(item.nodeid, {}).get("o") == "failed":
+            try:
+                session._setupstate.teardown_exact(None)  # the fixtures still come down
+            except Exception:  # noqa: BLE001 - the child exits next
+                pass
+            break
+
+
+def _coverage():
+    try:
+        import coverage
+    except ImportError:
+        lib = CONFIG.get("coverage_lib")
+        if not lib:
+            return None, "coverage.py is not installed in the test environment"
+        # srcly's own coverage.py, in this child only: its folder holds nothing else. On 3.12 and later its
+        # sys.monitoring core needs no C extension built for this interpreter.
+        sys.path.append(lib)
+        if sys.version_info >= (3, 12):
+            os.environ.setdefault("COVERAGE_CORE", "sysmon")
+        try:
+            import coverage
+        except Exception as e:  # noqa: BLE001
+            return None, f"coverage.py is not installed in the test environment, and srcly's does not load here ({e})"
+    if getattr(coverage.Coverage, "current", lambda: None)() is not None:
+        return None, "coverage is already measuring this run (pytest-cov), so srcly cannot measure each test"
+    names = sorted({TARGET, CONFIG["target"]} | ({SWAP.filename} if SWAP.filename else set()))
+    return coverage.Coverage(data_file=None, config_file=False, include=names, branch=False), None
+
+
+def child(session, job):
+    PROBE.rows.clear()
+    by_id = {it.nodeid: it for it in session.items}
+    if job["op"] == "baseline":
+        items = list(session.items)
+        cov, why = _coverage()
+        if cov is None:
+            _run_items(session, items, False)
+            covmap = {"none": why}
+        else:
+            cov.start()
+            for i, item in enumerate(items):
+                cov.switch_context(item.nodeid)
+                item.config.hook.pytest_runtest_protocol(item=item, nextitem=items[i + 1] if i + 1 < len(items) else None)
+            cov.stop()
+            data = cov.get_data()
+            index = {it.nodeid: i for i, it in enumerate(items)}
+            lines = collections.defaultdict(set)
+            for name in data.measured_files():
+                if is_target(name):
+                    for line, ctxs in (data.contexts_by_lineno(name) or {}).items():
+                        lines[line].update(index[c] for c in ctxs if c in index)
+            covmap = {"tests": list(index), "lines": {str(k): sorted(v) for k, v in lines.items()}}
+        return _answer(items) | {
+            "coverage": covmap,
+            "secs_by_test": {k: round(v["s"], 4) for k, v in PROBE.rows.items()},
+            "files": sorted({str(by_id[k].path) for k, v in PROBE.rows.items() if v["ran"] and k in by_id}),
+        }
+    if job.get("src") is not None:  # no source: the same tests, unmutated (a check of a kill, or a parallel probe)
+        swaps, why = SWAP.plan(job["src"])
+        if swaps is None:
+            return {"refused": why}
+        for fn, code in swaps:
+            fn.__code__ = code
+    items = list(session.items) if job.get("tests") is None else [by_id[t] for t in job["tests"] if t in by_id]
+    _run_items(session, items, job.get("stop", True))
+    return _answer(items)
+
+
+def _answer(items):
+    rows = PROBE.rows
+    failed = [k for k, v in rows.items() if v["o"] == "failed"]
+    return {"failed": failed, "why": rows[failed[0]].get("m", failed[0]) if failed else "",
+            "passed": sum(1 for v in rows.values() if v["o"] == "passed" and v["ran"]),
+            "ran": sum(1 for v in rows.values() if v["ran"]), "tests_run": len(rows), "listed": len(items)}
+
+
+# --- the loop ------------------------------------------------------------------------------------------------------
+
+SWAP = None
+running = {}  # pid -> (job, deadline)
+
+
+def _family(pids):
+    """Every descendant of ``pids``, in any process group or session: a test's helper that called ``setsid`` is still
+    its child. Read before the kill, since a killed child's children move to init."""
+    try:
+        import subprocess
+
+        out = subprocess.run(["ps", "-A", "-o", "pid=", "-o", "ppid="], capture_output=True, text=True,
+                             stdin=subprocess.DEVNULL, timeout=10).stdout
+    except Exception:  # noqa: BLE001 - the process groups still die
+        return set()
+    kids = collections.defaultdict(list)
+    for line in out.splitlines():
+        try:
+            pid, ppid = map(int, line.split())
+        except ValueError:
+            continue
+        kids[ppid].append(pid)
+    found, todo = set(), list(pids)
+    while todo:
+        for kid in kids[todo.pop()]:
+            if kid not in found:
+                found.add(kid)
+                todo.append(kid)
+    return found
+
+
+def _kill(pids):
+    extra = _family(pids)
+    for pid in pids:
+        try:
+            os.killpg(pid, signal.SIGKILL)
         except OSError:
             pass
-    os._exit(128 + signum)
-
-
-signal.signal(signal.SIGTERM, stop)
-say({"ready": True})
-
-for line in sys.stdin:
-    job = json.loads(line)
-    r, w = os.pipe()
-    pid = child = os.fork()
-    if pid == 0:
-        signal.signal(signal.SIGTERM, signal.SIG_DFL)
-        os.setpgid(0, 0)
-        os.close(r)
-        buf = io.StringIO()
-        sys.stdout = sys.stderr = buf
+    for pid in extra:
         try:
-            code = int(pytest.main(job["args"]))
-        except SystemExit as e:
-            code = int(e.code or 0) if isinstance(e.code, int) or e.code is None else 3
+            os.kill(pid, signal.SIGKILL)
+        except OSError:
+            pass
+
+
+def _kill_children(signum=None, frame=None):
+    _kill(list(running))
+    if signum is not None:
+        os._exit(128 + signum)
+
+
+def _launch(session, job):
+    path = os.path.join(DIR, f"{job['id']}.json")
+    pid = os.fork()
+    if pid == 0:
+        try:
+            os.setpgid(0, 0)
+            signal.signal(signal.SIGTERM, signal.SIG_DFL)
+            null = os.open(os.devnull, os.O_RDWR)
+            for fd in (0, 1, 2):
+                os.dup2(null, fd)
+            os.close(IN)
+            os.close(OUT)
+            t = time.perf_counter()
+            res = child(session, job)
+            res["secs"] = round(time.perf_counter() - t, 3)
         except BaseException as e:  # noqa: BLE001
-            code = 3
-            buf.write(repr(e))
-        os.write(w, json.dumps({"code": code, "out": buf.getvalue()[-8000:]}).encode())
-        os._exit(0)
-    os.close(w)
+            res = {"error": f"{type(e).__name__}: {e}"}
+        try:
+            with open(path + ".tmp", "w") as f:
+                json.dump(res, f)
+            os.replace(path + ".tmp", path)
+        finally:
+            os._exit(0)
     try:
         os.setpgid(pid, pid)  # also here: the timeout may fire before the child ran setpgid
     except OSError:
         pass
-    deadline = time.time() + job["timeout"]
-    chunks, timed_out = [], False
-    while True:
-        left = deadline - time.time()
-        if left <= 0:
-            timed_out = True
-            try:
-                os.killpg(pid, signal.SIGKILL)
-            except ProcessLookupError:
-                pass
-            break
-        ready, _, _ = select.select([r], [], [], left)
-        if ready:
-            data = os.read(r, 65536)
-            if not data:
-                break
-            chunks.append(data)
-    os.close(r)
-    os.waitpid(pid, 0)
-    child = 0
-    if timed_out:
-        say({"timeout": True})
-        continue
+    running[pid] = (job, time.monotonic() + float(job.get("timeout") or 600))
+
+
+def _reap(pid, status):
+    job, _ = running.pop(pid)
+    path = os.path.join(DIR, f"{job['id']}.json")
     try:
-        say(json.loads(b"".join(chunks) or b"{}"))
-    except ValueError:
-        say({"code": 3, "out": "the pytest child died before it reported"})
+        with open(path) as f:
+            res = json.load(f)
+        os.unlink(path)
+    except (OSError, ValueError):
+        res = {"error": f"the pytest child died before it reported (exit {os.waitstatus_to_exitcode(status)})"}
+    say({"id": job["id"], **res})
+
+
+def serve(session):
+    global JOBS
+    signal.signal(signal.SIGTERM, _kill_children)
+    pending, buf, open_in = collections.deque(), b"", True
+    while open_in or running:
+        while pending and len(running) < JOBS:
+            _launch(session, pending.popleft())
+        wait = 0.02 if running else None
+        if open_in:
+            ready, _, _ = select.select([IN], [], [], wait)
+            if ready:
+                data = os.read(IN, 1 << 20)
+                if not data:  # srcly closed the pipe: it is done, or gone
+                    open_in = False
+                    pending.clear()
+                    _kill_children()
+                buf += data
+                while b"\n" in buf:
+                    line, buf = buf.split(b"\n", 1)
+                    if not line.strip():
+                        continue
+                    job = json.loads(line)
+                    if job.get("op") == "jobs":  # srcly found the tests unsafe to run side by side
+                        JOBS = max(1, int(job["n"]))
+                        say({"id": job["id"], "jobs": JOBS})
+                    else:
+                        pending.append(job)
+        else:
+            time.sleep(wait)
+        while running:
+            pid, status = os.waitpid(-1, os.WNOHANG)
+            if pid == 0:
+                break
+            if pid in running:
+                _reap(pid, status)
+        now = time.monotonic()
+        for pid, (job, deadline) in list(running.items()):
+            if now > deadline:
+                _kill([pid])
+                os.waitpid(pid, 0)
+                running.pop(pid)
+                say({"id": job["id"], "timeout": True})
+
+
+class Session:
+    @pytest.hookimpl(tryfirst=True)
+    def pytest_runtestloop(self, session):
+        global SWAP, said
+        _stop_watching()
+        said = True
+        config = session.config
+        if getattr(config.option, "numprocesses", None) or getattr(config.option, "dist", "no") != "no":
+            say({"error": "pytest-xdist runs the tests in its own workers; the warm session cannot fork them"})
+            return True
+        if session.testsfailed:
+            reports = config.pluginmanager.get_plugin("terminalreporter")
+            errs = (reports.stats.get("error", []) if reports else [])[:1]
+            text = getattr(errs[0], "longreprtext", "") if errs else ""
+            say({"error": f"{session.testsfailed} errors while pytest collected the tests: " + text.strip()[-1500:]})
+            return True
+        SWAP = Swap()
+        say({"ready": True, "collected": len(session.items), "live": SWAP.count, "imported": SWAP.filename is not None,
+             "ran_before": sorted({k[0] for k in SWAP.ran}), "rewritten": sorted(SWAP.rewritten),
+             "watched": WATCHED, "python": sys.version.split()[0]})
+        serve(session)
+        return True
+
+
+code = pytest.main(CONFIG["args"], plugins=[Session(), PROBE])
+_stop_watching()
+if not said:
+    try:
+        with open(CONFIG["log"], errors="replace") as f:
+            tail = f.read()[-1500:]
+    except OSError:
+        tail = ""
+    say({"error": f"pytest exited with {int(code)} before it ran a test: {tail.strip()}"})

@@ -1,0 +1,17 @@
+{
+  "id": "5ddfc6a0-3707-48e1-9976-43e7f29d3b93",
+  "kind": "node.updated",
+  "actor": {
+    "kind": "agent",
+    "id": "token:fe5248",
+    "label": "Agent token ...fe5248"
+  },
+  "createdAt": "2026-12-10T18:13:16.182Z",
+  "summary": "Updated title on \"M3b: per-test selection and parallel mutants for warm Vitest\".",
+  "nodeIds": [
+    "task-m3-per-test-coverage-and-a-warm-path-when-conftest-imports-project-code"
+  ],
+  "metadata": {
+    "fields": "title"
+  }
+}
