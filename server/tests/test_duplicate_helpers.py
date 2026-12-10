@@ -1,0 +1,23 @@
+"""The ``duplicate-helper`` rule on ``rule_fixtures/duplicate_helpers``: each file's comment says what the rule must do."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+from app.services.findings import duplicate_helpers
+
+FIXTURE = Path(__file__).parent / "rule_fixtures" / "duplicate_helpers"
+
+
+def test_a_helper_copied_into_three_files_names_the_copy_that_differs():
+    files = sorted(p.relative_to(FIXTURE).as_posix() for p in FIXTURE.rglob("*.ts"))
+    found, checked = duplicate_helpers.check_files(FIXTURE.resolve(), files, "t", float("inf"))
+    assert len(checked) == 3  # the test file is skipped
+    assert [(Path(f.path).name, f.line, f.message) for f in found] == [
+        (
+            "admin.ts",
+            2,
+            "`formatBytes` is declared in 3 files. 2 have the same body (src/archive.ts:2, src/uploads.ts:1); "
+            "this copy differs. Check which is right, then keep one and import it.",
+        )
+    ]

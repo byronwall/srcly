@@ -1,0 +1,283 @@
+"""srcly's ``duplicate-helper`` rule: one helper function copied into 3 or more files of a package.
+
+A small helper (``sameLocation``, ``formatBytes``) gets copied instead of imported. The copies drift:
+one handles a case the others miss, and callers in different files get different answers for the
+same input. semguard's ``structure/duplicate-helpers`` rule finds them by name; srcly also compares the
+bodies, so a finding says whether the copies match or which ones differ.
+
+A group is reported when all of these hold:
+
+- the same top-level free function (``function f``, ``const f = () =>``) is declared in 3 or more
+  non-test TypeScript files of one package (the nearest ``package.json``);
+- its name has 2 or more words (``formatBytes``) and does not start with a word that
+  names a role rather than a job (``get``, ``set``, ``is``, ``handle``, ``on``, ``to``, ...);
+- 2 or more of the copies do one job (and when only 2 do, their bodies are alike). A copy whose declared parameter types differ from the others
+  and whose body is unlike theirs is a different function with the same name, and is left out
+  (``kindOf(driver: Driver)`` vs ``kindOf(account: Account)``). Two types differ when their names
+  share no word: one type has many spellings (``SourceLocation``, ``FieldTransferElement["location"]``),
+  and a drifted copy is the one worth finding.
+
+Bodies are compared as text with comments, whitespace and parameter names taken out. On srcly,
+explorEDA, draftably and Visual Notes (TASK-0136), 53 of 63 name groups were real copies; this rule
+keeps all 53 and drops 5 of the 10 name-only groups.
+"""
+
+from __future__ import annotations
+
+import difflib
+import re
+import time
+from collections import Counter, defaultdict
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Optional
+
+from app.config import MAX_ANALYZED_FILE_BYTES
+from app.services.deps.common import is_test_path
+from app.services.findings.model import Finding
+from app.services.findings.tools import Tool, ToolFailed, ToolTimeout, timeout_for
+
+RULE = "duplicate-helper"
+EXTENSIONS = (".ts", ".tsx", ".mts", ".cts")
+MIN_FILES = 3
+NAME = re.compile(r"^_?[a-z]+([A-Z][a-z0-9]+|_[a-z0-9]+)+$")
+ROLE = re.compile(r"^_?(test|setup|teardown|main|init|handle|on|get|set|is|has|to|from|new|make|run)([A-Z_]|$)")
+# Example, fixture and story files hold copies on purpose.
+SAMPLES = re.compile(r"(^|/)(examples?|fixtures?|__fixtures__|e2e|specs?)/|[.]stories[.]")
+_PACKAGE_FILES = ("package.json",)
+_COMMENT = re.compile(r"//[^\n]*|/\*.*?\*/", re.S)
+_TS_PARAMS = frozenset({"required_parameter", "optional_parameter"})
+# A body at least this similar (difflib ratio) to another copy's is the same job, whatever its types say.
+SIMILAR = 0.6
+
+
+@dataclass(frozen=True)
+class Helper:
+    name: str
+    path: str
+    line: int
+    body: str
+    """Return type and body, comments and whitespace removed, parameters named by position (`$0`)."""
+    params: tuple[Optional[str], ...]
+    """Each parameter's declared type, or None when it has none."""
+
+
+def _parser(path: str):
+    from tree_sitter import Parser
+
+    from app.services.typescript.typescript_analysis import TSX_LANGUAGE, TYPESCRIPT_LANGUAGE
+
+    return Parser(TSX_LANGUAGE if path.endswith(".tsx") else TYPESCRIPT_LANGUAGE)
+
+
+def _text(node) -> str:
+    return node.text.decode("utf-8", "replace") if node is not None else ""
+
+
+def _squash(text: str) -> str:
+    return " ".join(text.split())
+
+
+def _params(params) -> list[tuple[str, Optional[str]]]:
+    """(name, declared type or None) per parameter; the name is empty for a destructured one."""
+    if params is None:
+        return []
+    if params.type == "identifier":  # `x => x + 1`
+        return [(_text(params), None)]
+    out: list[tuple[str, Optional[str]]] = []
+    for p in params.named_children:
+        if p.type in _TS_PARAMS:
+            name = p.child_by_field_name("pattern")
+            t = p.child_by_field_name("type")
+            out.append((_text(name) if name is not None and name.type == "identifier" else "", _squash(_text(t)).removeprefix(":").strip() if t is not None else None))
+    return out
+
+
+def _functions(root):
+    """(name, function node) for each top-level free function."""
+    for top in root.named_children:
+        node = top
+        if node.type == "export_statement":
+            node = node.child_by_field_name("declaration") or node
+        if node.type == "function_declaration":
+            yield _text(node.child_by_field_name("name")), node
+        elif node.type == "lexical_declaration":
+            for d in node.named_children:
+                value = d.child_by_field_name("value") if d.type == "variable_declarator" else None
+                if value is not None and value.type in ("arrow_function", "function_expression", "function"):
+                    yield _text(d.child_by_field_name("name")), value
+
+
+def helpers(path: str, source: bytes) -> list[Helper]:
+    root = _parser(path).parse(source).root_node
+    out = []
+    for name, node in _functions(root):
+        if not NAME.match(name) or ROLE.match(name):
+            continue
+        params = _params(node.child_by_field_name("parameters") or node.child_by_field_name("parameter"))
+        parts = [node.child_by_field_name("return_type"), node.child_by_field_name("body")]
+        body = _squash(_COMMENT.sub("", " ".join(_text(p) for p in parts if p is not None)))
+        for i, (param, _type) in enumerate(params):
+            if param:
+                body = re.sub(rf"(?<![\w$.]){re.escape(param)}(?![\w$])", f"${i}", body)
+        out.append(Helper(name, path, node.start_point.row + 1, body, tuple(t for _n, t in params)))
+    return out
+
+
+_WORD = re.compile(r"[A-Z]?[a-z]+|[A-Z]+(?![a-z])|\d+")
+_FILLER = frozenset({"null", "undefined", "readonly", "void"})
+
+
+def _words(type_text: str) -> set[str]:
+    """`FieldTransferElement["location"]` → {field, transfer, element, location}."""
+    return {w.lower() for w in _WORD.findall(type_text)} - _FILLER
+
+
+def _same_type(x: Optional[str], y: Optional[str]) -> bool:
+    """Whether two declared parameter types can name one thing: unknown, or sharing a word."""
+    return x is None or y is None or x == y or bool(_words(x) & _words(y))
+
+
+def _similarity(a: Helper, b: Helper) -> float:
+    return difflib.SequenceMatcher(None, a.body, b.body, autojunk=False).ratio()
+
+
+def _typed_alike(a: Helper, b: Helper) -> bool:
+    return all(_same_type(x, y) for x, y in zip(a.params, b.params))
+
+
+def _compatible(a: Helper, b: Helper) -> bool:
+    return _typed_alike(a, b) or _similarity(a, b) >= SIMILAR
+
+
+def _same_job(copies: list[Helper]) -> list[Helper]:
+    """The largest set of copies that can do one job; of two that large, the one whose types, then bodies, agree most."""
+    best: tuple[int, int, float, list[Helper]] = (0, 0, 0.0, [])
+    for seed in sorted(copies, key=lambda c: (c.path, c.line)):
+        kept = [seed]
+        for c in sorted(copies, key=lambda c: -_similarity(seed, c)):
+            if c is not seed and all(_compatible(c, k) for k in kept):
+                kept.append(c)
+        typed = sum(_typed_alike(a, b) for i, a in enumerate(kept) for b in kept[i + 1 :])
+        score = (len(kept), typed, sum(_similarity(seed, k) for k in kept) / len(kept), kept)
+        if score[:3] > best[:3]:
+            best = score
+    return sorted(best[3], key=lambda c: (c.path, c.line))
+
+
+def _where(c: Helper) -> str:
+    return f"{c.path}:{c.line}"
+
+
+def groups(found: list[Helper], package_of) -> list[tuple[Helper, str]]:
+    """(the copy to place the finding on, its message) for each group."""
+    by_key: dict[tuple[str, str], list[Helper]] = defaultdict(list)
+    for h in found:
+        by_key[(package_of(h.path), h.name)].append(h)
+    out = []
+    for (pkg, name), copies in sorted(by_key.items()):
+        if len({c.path for c in copies}) < MIN_FILES:
+            continue
+        kept = _same_job(copies)
+        files = len({c.path for c in kept})
+        # Two copies left after leaving out the others: a shared name, unless their bodies are alike.
+        if files < 2 or (files == 2 and _similarity(kept[0], kept[-1]) < SIMILAR):
+            continue
+        left = sorted(set(copies) - set(kept), key=lambda c: (c.path, c.line))
+        where = f" of {pkg}" if pkg else ""
+        classes = Counter(c.body for c in kept).most_common()
+        top, top_n = classes[0]
+        if len(classes) == 1:
+            at = kept[0]
+            others = ", ".join(_where(c) for c in kept if c is not at)
+            text = f"`{name}` is declared in {len(kept)} files{where} with the same body: here and {others}. Keep one and import it."
+        elif top_n >= 2:
+            odd = [c for c in kept if c.body != top]
+            at = odd[0]
+            same = ", ".join(_where(c) for c in kept if c.body == top)
+            rest = "".join(f", {_where(c)}" for c in odd[1:])
+            differ = f"this copy and {rest[2:]} differ" if rest else "this copy differs"
+            text = (
+                f"`{name}` is declared in {len(kept)} files{where}. {top_n} have the same body ({same}); "
+                f"{differ}. Check which is right, then keep one and import it."
+            )
+        else:
+            at = kept[0]
+            others = ", ".join(_where(c) for c in kept if c is not at)
+            text = (
+                f"`{name}` is declared in {len(kept)} files{where} and no two bodies match: here and {others}. "
+                f"Compare them: callers in different files may get different answers for one input."
+            )
+        if left:
+            text += f" Left out, with other parameter types: {', '.join(_where(c) for c in left)}."
+        out.append((at, text))
+    return out
+
+
+def check_files(root: Path, files: list[str], tool_id: str, deadline: float) -> tuple[list[Finding], list[str]]:
+    found: list[Helper] = []
+    checked: list[str] = []
+    unread: list[str] = []
+    packages: dict[str, str] = {}
+
+    def package_of(rel: str) -> str:
+        folder = str(Path(rel).parent)
+        if folder not in packages:
+            d = root / folder
+            hit = next((p for p in (d, *d.parents) if any((p / f).is_file() for f in _PACKAGE_FILES)), root)
+            packages[folder] = hit.relative_to(root).as_posix() if hit.is_relative_to(root) and hit != root else ""
+        return packages[folder]
+
+    for path in files:
+        if time.monotonic() > deadline:
+            raise ToolTimeout("while reading files")
+        full = (root / path).resolve()
+        if not full.is_relative_to(root):
+            continue
+        rel = full.relative_to(root).as_posix()
+        if rel.endswith(".d.ts") or is_test_path(rel) or SAMPLES.search(rel):
+            continue
+        try:
+            if full.stat().st_size > MAX_ANALYZED_FILE_BYTES:
+                continue
+            source = full.read_bytes()
+        except OSError as exc:
+            unread.append(f"{rel} ({exc.strerror or type(exc).__name__})")
+            continue
+        checked.append(str(full))
+        found.extend(helpers(rel, source))
+    findings = [
+        Finding(str(root / at.path), at.line, at.line, 1, RULE, text, "warning", tool_id)
+        for at, text in groups(found, package_of)
+    ]
+    if unread:
+        more = f" and {len(unread) - 3} more" if len(unread) > 3 else ""
+        raise ToolFailed(f"could not read {', '.join(unread[:3])}{more}", findings)
+    return findings, checked
+
+
+class DuplicateHelperTool(Tool):
+    rules = (RULE,)
+
+    def __init__(self, root: Path, files: Optional[list[str]] = None) -> None:
+        super().__init__(
+            id="srcly-dup-helpers",
+            tool="srcly-dup-helpers",
+            label="srcly duplicate helpers",
+            source="srcly defaults",
+            root=root,
+            extensions=EXTENSIONS,
+            timeout=timeout_for("srcly-dup-helpers"),
+        )
+        self._files = files
+
+    def check(self):
+        deadline = time.monotonic() + self.timeout
+        root = self.root.resolve()
+        if self._files is not None:
+            files = self._files
+        else:
+            from app.services.analysis import discover_files
+
+            files = [f for f in discover_files(root).files if f.endswith(EXTENSIONS)]
+        return check_files(root, files, self.id, deadline)
