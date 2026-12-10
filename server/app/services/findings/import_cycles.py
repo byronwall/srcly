@@ -14,7 +14,8 @@ An import through a barrel (``index.ts``, a Python package's ``__init__``) loads
 the file that declares the name: it is an edge to each.
 
 One finding per cycle, on the import whose removal leaves the fewest files in cycles (of several, the
-first by path and line). The message shows the shortest loop through that import and lists the files.
+first by path and line). Removing an import removes every statement of that file that loads the same
+module, and with them every other file those statements load. The message shows the shortest loop through that import and lists the files.
 """
 
 from __future__ import annotations
@@ -104,10 +105,22 @@ def components(nodes: list[Path], out: dict[Path, list[Path]]) -> list[list[Path
     return found
 
 
+def _dropped(g: Graph, cut: tuple[Path, Path]) -> set[tuple[Path, Path]]:
+    """The file pairs that go once the import statements from ``cut[0]`` of ``cut[1]`` are removed.
+
+    One statement can load several files (``from pkg import a, b`` loads ``pkg/__init__``, ``a`` and
+    ``b``), so a pair goes when all of its statements are among those removed.
+    """
+    v, w = cut
+    lines = {e.line for e in g[v][w]}
+    return {(v, x) for x, es in g[v].items() if all(e.line in lines for e in es)}
+
+
 def _left(comp: list[Path], g: Graph, cut: tuple[Path, Path]) -> int:
-    """Files still in cycles once the imports from ``cut[0]`` of ``cut[1]`` are removed."""
+    """Files still in cycles once the import statements from ``cut[0]`` of ``cut[1]`` are removed."""
     members = set(comp)
-    out = {v: [w for w in g[v] if w in members and (v, w) != cut] for v in comp}
+    drop = _dropped(g, cut)
+    out = {v: [w for w in g[v] if w in members and (v, w) not in drop] for v in comp}
     return sum(len(c) for c in components(comp, out))
 
 

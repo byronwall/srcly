@@ -32,6 +32,13 @@ def test_one_finding_per_cycle_on_the_import_that_breaks_it(tmp_path: Path):
             'Removing this import of "shapes.units" breaks it. Files: py/shapes/area.py, py/shapes/units.py.',
         ),
         (
+            # One statement loads three files of the cycle; removing it beats any single pair.
+            "py/shop/cart.py",
+            2,
+            "4 files import each other in a cycle: py/shop/cart.py → py/shop/__init__.py → py/shop/cart.py. "
+            'Removing this import of "shop" breaks it. Files: py/shop/__init__.py, py/shop/cart.py, py/shop/pricing.py, py/shop/tax.py.',
+        ),
+        (
             "py/tools/__init__.py",
             3,
             "2 files import each other in a cycle: py/tools/__init__.py → py/tools/paint.py → py/tools/__init__.py. "
