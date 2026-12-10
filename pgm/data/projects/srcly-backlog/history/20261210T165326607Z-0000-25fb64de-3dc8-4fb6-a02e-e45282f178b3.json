@@ -1,0 +1,14 @@
+{
+  "id": "25fb64de-3dc8-4fb6-a02e-e45282f178b3",
+  "kind": "node.created",
+  "actor": {
+    "kind": "agent",
+    "id": "token:5ccde5",
+    "label": "Agent token ...5ccde5"
+  },
+  "createdAt": "2026-12-10T16:53:26.607Z",
+  "summary": "Created \"Mutate: one engine for break-it\".",
+  "nodeIds": [
+    "area-mutate-one-engine-for-break-it"
+  ]
+}
