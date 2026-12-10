@@ -28,7 +28,7 @@ Literal operators (swap-constant, string-literal, regex) also change a module-le
 reads by name (``_BARE_NAME = re.compile(...)``). No operator touches a log or telemetry call, a raise or throw,
 an exception's message, a docstring, a type, JSX, an f-string or a template string: a survivor there is noise.
 ``for``, ``case``, ``with``, ``match`` and ``??`` get no branch mutant; they are counted in ``skipped``.
-``ORDER`` runs the operators that survive most often first, from the TASK-0267 benchmark (docs/mutation.md).
+``ORDER`` runs first the operators whose survivors were most often real gaps on the TASK-0267 benchmark (docs/mutation.md).
 """
 
 from __future__ import annotations
@@ -53,11 +53,13 @@ CONDITIONS = frozenset({"if_statement", "elif_clause", "while_statement", "terna
 LOGIC = {"&&": "||", "||": "&&", "and": "or", "or": "and"}
 EQ = {"==": "!=", "!=": "==", "===": "!==", "!==": "===", "is": "is not", "is not": "is", "in": "not in", "not in": "in"}
 QUANTIFIERS = {"any": "all", "all": "any", "some": "every", "every": "some"}
-# The run order: the operators that survive most often first, so `--limit N` spends its runs where survivors are.
+# The run order: the operators whose survivors were most often real gaps first, so `--limit N` spends its runs where
+# the gaps are (real survivors per mutant on the TASK-0267 benchmark, docs/mutation.md). off-by-one had no mutant there
+# and sits by swap-constant, its literal twin; swap-quantifier had two and sits by swap-eq.
 ORDER = {
-    "control": 0, "off-by-one": 1, "drop-guard": 2, "swap-logic": 3, "negate": 4,
-    "delete-call": 5, "return-value": 6, "swap-eq": 7, "swap-quantifier": 8, "drop-await": 9,
-    "empty-except": 10, "drop-kwarg": 11, "swap-constant": 12, "string-literal": 13, "regex": 14,
+    "control": 0, "regex": 1, "drop-guard": 2, "return-value": 3, "drop-kwarg": 4, "string-literal": 5,
+    "empty-except": 6, "delete-call": 7, "swap-constant": 8, "off-by-one": 9, "swap-logic": 10, "swap-eq": 11,
+    "swap-quantifier": 12, "negate": 13, "drop-await": 14,
 }
 # Log and telemetry calls: a mutant that only changes one is noise (Google's "arid" nodes).
 QUIET_RECEIVER = re.compile(r"(?:^|_)(?:log|logger|logging|logfire|console|span|tracer|telemetry|statsd|warnings|stderr|stdout)$", re.I)
