@@ -43,6 +43,7 @@ RULES: dict[str, Stakes] = {
     "test-only-export": "dead",
     "dead-nullish-fallback": "dead",
     "duplicate-type": "style",
+    "duplicate-helper": "style",
     "comment-restates-code": "style",
     "copied-type-cast": "style",
     "await-in-loop": "style",
