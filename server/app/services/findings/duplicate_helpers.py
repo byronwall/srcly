@@ -17,8 +17,9 @@ A group is reported when all of these hold:
   share no word: one type has many spellings (``SourceLocation``, ``FieldTransferElement["location"]``),
   and a drifted copy is the one worth finding.
 
-Bodies are compared token by token; line breaks, spacing outside strings, semicolons, comments,
-parameter names and the return annotation do not count. On srcly,
+Bodies are compared token by token, and only what runs counts: line breaks, spacing outside
+strings, semicolons, comments, trailing commas, types (`: T`, `as T`, `<T>`, `x!`), the braces of
+a one-statement body (`=> x` is `{ return x }`) and the names of parameters and locals do not. On srcly,
 explorEDA, draftably and Visual Notes (TASK-0136), 53 of 63 name groups were real copies; this rule
 keeps all 53 and drops 5 of the 10 name-only groups.
 """
@@ -118,9 +119,7 @@ def helpers(path: str, source: bytes) -> list[Helper]:
         if not NAME.match(name) or ROLE.match(name):
             continue
         params = _params(node.child_by_field_name("parameters") or node.child_by_field_name("parameter"))
-        names = {param: f"${i}" for i, (param, _type) in enumerate(params) if param}
-        body = " ".join(_tokens(node.child_by_field_name("body"), names))
-        out.append(Helper(name, path, node.start_point.row + 1, body, tuple(t for _n, t in params)))
+        out.append(Helper(name, path, node.start_point.row + 1, _body(node), tuple(t for _n, t in params)))
     return out
 
 
@@ -139,29 +138,138 @@ def _same_type(x: Optional[str], y: Optional[str]) -> bool:
 
 
 _TEXT = {"string_fragment", "escape_sequence", "regex", "jsx_text"}  # literal text: kept exactly, as one token
+# Types: erased at runtime, so they do not count.
+_TYPES = frozenset({
+    "type_annotation", "type_arguments", "type_parameters", "type_predicate_annotation",
+    "asserts_annotation", "type_alias_declaration", "interface_declaration",
+})
+# `x as T`, `x satisfies T`, `<T>x`, `x!`: only the expression counts.
+_CASTS = frozenset({"as_expression", "satisfies_expression", "type_assertion", "non_null_expression"})
+_CLOSE = frozenset({"}", "]", ")"})
+# Statement bodies that may go without braces: `if (x) return y` is `if (x) { return y }`.
+_BODIES = {"if_statement": "consequence", "for_statement": "body", "for_in_statement": "body", "while_statement": "body", "do_statement": "body"}
+_SHORTHAND = frozenset({"shorthand_property_identifier", "shorthand_property_identifier_pattern"})
+
+
+def _bind(pattern, names: dict[str, str]) -> None:
+    """Name each binding in a pattern (`x`, `{ a, b: c }`, `[d, ...e]`) by position, the first time it is seen."""
+    if pattern is None:
+        return
+    if pattern.type in ("identifier", "shorthand_property_identifier_pattern"):
+        names.setdefault(_text(pattern), f"${len(names)}")
+    elif pattern.type == "pair_pattern":
+        _bind(pattern.child_by_field_name("value"), names)
+    elif pattern.type in ("object_assignment_pattern", "assignment_pattern"):
+        _bind(pattern.child_by_field_name("left"), names)
+    elif pattern.type in ("object_pattern", "array_pattern", "rest_pattern"):
+        for c in pattern.named_children:
+            _bind(c, names)
+
+
+def _locals(node, names: dict[str, str]) -> dict[str, str]:
+    """Every name a function declares, in source order: its parameters, then the variables, inner
+    parameters, catch bindings and inner functions of its body."""
+    stack = [node]
+    while stack:
+        n = stack.pop()
+        t = n.type
+        if t in ("required_parameter", "optional_parameter"):
+            _bind(n.child_by_field_name("pattern"), names)
+        elif t == "variable_declarator":
+            _bind(n.child_by_field_name("name"), names)
+        elif t == "arrow_function":
+            _bind(n.child_by_field_name("parameter"), names)
+        elif t == "catch_clause":
+            _bind(n.child_by_field_name("parameter"), names)
+        elif t == "for_in_statement" and n.child_by_field_name("kind") is not None:
+            _bind(n.child_by_field_name("left"), names)
+        elif t in ("function_declaration", "class_declaration") and n is not node:
+            _bind(n.child_by_field_name("name"), names)
+        if t not in _TYPES:
+            stack.extend(reversed(n.named_children))
+    return names
 
 
 def _tokens(body: Node, names: dict[str, str]) -> list[str]:
     """A function body's tokens from its syntax tree.
 
-    Line breaks, spacing, comments and statement semicolons do not count; the text of a string, a
-    template or a regex counts exactly (`"17 B"` is not `"17B"`), and code in `${...}` is code.
-    Parameters are renamed by position (`$0`, `$1`), so their names do not count either.
+    Only what runs counts. Line breaks, spacing, comments, statement semicolons, trailing commas,
+    types (`: T`, `as T`, `<T>`, `!`) and the braces of a one-statement body (`=> x` is
+    `{ return x }`) do not; the text of a string, a template or a regex counts exactly (`"17 B"` is
+    not `"17B"`), and code in `${...}` is code. Parameters and locals are renamed by position
+    (`$0`, `$1`), so their names do not count either; a shorthand property keeps its key.
     """
     out: list[str] = []
-    stack = [body]
+    stack: list = [body]
     while stack:
         n = stack.pop()
-        if n.type == "comment" or n.type == ";":
+        if isinstance(n, str):
+            out.append(n)
             continue
-        if n.type in _TEXT or n.child_count == 0:
+        t = n.type
+        if t == "comment" or t == ";" or t in _TYPES:
+            continue
+        if t == ",":
+            after = n.next_sibling
+            while after is not None and after.type == "comment":
+                after = after.next_sibling
+            if after is not None and after.type in _CLOSE:
+                continue
+        if t == "?" and n.parent is not None and n.parent.type == "optional_parameter":
+            continue
+        if t in _CASTS:
+            stack.append(n.named_children[-1] if t == "type_assertion" else n.named_children[0])
+            continue
+        if t in _SHORTHAND and _text(n) in names:
+            out += [_text(n), ":", names[_text(n)]]
+            continue
+        if t in _TEXT or n.child_count == 0:
             text = _text(n)
-            if n.type in ("identifier", "shorthand_property_identifier"):
+            if t == "identifier":
                 text = names.get(text, text)
-            out.append(text.replace(" ", "\u2423") if n.type in _TEXT else text)
+            out.append(text.replace(" ", "\u2423") if t in _TEXT else text)
             continue
-        stack.extend(reversed(n.children))
+        if t == "arrow_function":
+            stack.extend(reversed(_arrow(n)))
+            continue
+        kids: list = list(n.children)
+        body_field = _BODIES.get(t)
+        if body_field is not None or t == "else_clause":
+            inner = n.child_by_field_name(body_field) if body_field else n.named_children[-1] if n.named_children else None
+            if inner is not None and inner.type != "statement_block":
+                at = kids.index(inner) if inner in kids else -1
+                if at >= 0:
+                    kids[at : at + 1] = ["{", inner, "}"]
+        stack.extend(reversed(kids))
     return out
+
+
+def _arrow(n) -> list:
+    """An arrow's parts with `x =>` as `(x) =>` and `=> e` as `=> { return e }`."""
+    parts: list = []
+    for c in n.children:
+        if c == n.child_by_field_name("parameter"):
+            parts += ["(", c, ")"]
+        elif c == n.child_by_field_name("body") and c.type != "statement_block":
+            parts += ["{", "return", _unparen(c), "}"]
+        else:
+            parts.append(c)
+    return parts
+
+
+def _unparen(n):
+    while n.type == "parenthesized_expression" and n.named_child_count == 1:
+        n = n.named_children[0]
+    return n
+
+
+def _body(fn) -> str:
+    """A function's body as tokens: an expression body reads as `{ return e }`."""
+    names = _locals(fn, {})
+    body = fn.child_by_field_name("body")
+    if body is not None and body.type != "statement_block":
+        return " ".join(["{", "return", *_tokens(_unparen(body), names), "}"])
+    return " ".join(_tokens(body, names))
 
 
 @functools.lru_cache(maxsize=65536)

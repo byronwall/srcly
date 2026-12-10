@@ -48,3 +48,34 @@ def test_string_text_counts_exactly_and_template_code_is_code():
     assert body('return String(n).replace(/&/g, "&amp;");') != body('return String(n).replace(/&/g, "&amp");')
     # Code inside ${...} is code: its spacing does not count.
     assert body("return `${n / 1024} KB`;") == body("return `${n/1024} KB`")
+
+
+def test_only_what_runs_counts():
+    def body(code: str) -> str:
+        return duplicate_helpers.helpers("a.ts", code.encode())[0].body
+
+    same = [
+        # A trailing comma (srcly's locationForNode, spanOf).
+        ("function fooBar(a){ return { x: a, y: 1 }; }", "function fooBar(a){ return {\n x: a,\n y: 1,\n }; }"),
+        # `=> e` is `{ return e }` (srcly's baseName, sameSpan, spanKey).
+        ("const fooBar = (a: string) => a.slice(1);", "function fooBar(a: string): string { return a.slice(1); }"),
+        # Types in the body (srcly's countBy).
+        ("function fooBar(v: string[]) { return v.reduce((acc, x) => acc, {}); }",
+         "function fooBar(v: string[]) { return v.reduce((acc: Record<string, number>, x) => acc, {} as Record<string, number>); }"),
+        # Locals by position (explorEDA's toLinear, Visual Notes' addDays), braces and parentheses.
+        ("function fooBar(a) { const next = a + 1; if (a) return next; for (const k of a) g(k); return a.map(x => ({ x })); }",
+         "function fooBar(b) { const result = b + 1; if (b) { return result; } for (const j of b) { g(j); } return b.map((y) => { return { x: y }; }); }"),
+    ]
+    for a, b in same:
+        assert body(a) == body(b), (a, b)
+    differ = [
+        # A shorthand property keeps its key.
+        ("function fooBar(a){ const next = a; return { next }; }", "function fooBar(a){ const result = a; return { result }; }"),
+        # `[a,,]` has 2 items, `[a,]` has 1.
+        ("function fooBar(a){ return [a,,]; }", "function fooBar(a){ return [a,]; }"),
+        ("function fooBar(a){ if (a) x(); else y(); }", "function fooBar(a){ if (a) { x(); y(); } }"),
+        # A module-level name is not a local.
+        ("function fooBar(a){ return g(a); }", "function fooBar(a){ return h(a); }"),
+    ]
+    for a, b in differ:
+        assert body(a) != body(b), (a, b)
