@@ -52,6 +52,7 @@ class Ref:
     path: str
     only: Optional[List[str]] = None  # None: the whole file
     scope: Optional[str] = None  # "subtree": a test that also proves every descendant (tests only)
+    layer: Optional[str] = None  # a `[layers]` name that places the whole file, ahead of the globs (code refs only)
 
 
 @dataclass
@@ -426,9 +427,9 @@ def _ref(role: str, item: Any, where: str, file: str, cid: str, err) -> Optional
             return None
         return Ref(role, item)
     if not isinstance(item, dict):
-        err(f"{where}: write a path, or a map with path and only or scope", file, cid)
+        err(f"{where}: write a path, or a map with path and only, scope or layer", file, cid)
         return None
-    extra = set(item) - {"path", "only", "scope"}
+    extra = set(item) - {"path", "only", "scope", "layer"}
     if extra:
         err(f"{where}: unknown keys {sorted(map(str, extra))}", file, cid)
         return None
@@ -444,10 +445,18 @@ def _ref(role: str, item: Any, where: str, file: str, cid: str, err) -> Optional
         if scope != "subtree":
             err(f"{where}: scope must be subtree", file, cid, path)
             return None
+    layer = item.get("layer")
+    if "layer" in item:
+        if role not in CODE_ROLES:
+            err(f"{where}: layer is only for entry and implementation", file, cid, path)
+            return None
+        if not isinstance(layer, str) or not layer or layer != layer.strip():
+            err(f"{where}: layer must name a [layers] entry in srcly.toml", file, cid, path)
+            return None
     if "only" not in item:
-        if scope:
-            return Ref(role, path, None, scope)
-        err(f"{where}: a map needs only: or scope:; write a plain path to claim the whole file", file, cid, path)
+        if scope or layer:
+            return Ref(role, path, None, scope, layer)
+        err(f"{where}: a map needs only:, scope: or layer:; write a plain path to claim the whole file", file, cid, path)
         return None
     if not isinstance(only, list) or not only:
         err(f"{where}: only must be a non-empty list of names", file, cid, path)
@@ -458,7 +467,7 @@ def _ref(role: str, item: Any, where: str, file: str, cid: str, err) -> Optional
     if len(set(only)) != len(only):
         err(f"{where}: only lists a name twice", file, cid, path)
         return None
-    return Ref(role, path, list(only), scope)
+    return Ref(role, path, list(only), scope, layer)
 
 
 def _cycle_members(nodes: Dict[str, Capability]) -> List[str]:

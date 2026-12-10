@@ -2,16 +2,18 @@
 Inputs for the Capabilities view's server-side lenses, each from the map ``check()`` already made.
 
 Changed since: the lines changed per file between a base and a head (the working tree by default).
+The view turns it into a share of each capability's allocated code, from the map it already has,
+so a lens never runs the map check again.
+Shape: the same lines as area × layer cells, labelled vertical, horizontal or mixed (``change_shape``).
 Edges: the file import graph collapsed to capabilities, which Blast radius and the inspector read.
-
-Git input for the Capabilities view's "Changed since" lens: the lines changed per file between a
-base and a head (the working tree by default). The view turns it into a share of each capability's
-allocated code, from the map it already has, so a lens never runs the map check again.
 """
 
 from __future__ import annotations
 
+import json
 import subprocess
+import tempfile
+from fractions import Fraction
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Set, Tuple
 
@@ -41,7 +43,9 @@ def changed_files(root: Path, base: str = "pr", head: Optional[str] = None) -> D
     """``{status: ok, base, head, files: {path: [added, deleted]}}``, or ``unavailable`` with the reason.
 
     Binary files are left out. Renames count as a delete and an add, so a moved file reads as
-    rewritten. Untracked files are not in a working-tree diff.
+    rewritten. Against the working tree, an untracked file that Git does not ignore counts as all
+    added lines, as the map check reads it: a new file is part of the change before ``git add``. If the
+    base tracks the same path, only the lines that differ from the base count.
     """
     try:
         sha, label = _resolve_base(root, base, head)
@@ -56,6 +60,25 @@ def changed_files(root: Path, base: str = "pr", head: Optional[str] = None) -> D
         parts = line.split("\t")
         if len(parts) == 3 and parts[0] != "-":
             files[parts[2]] = [int(parts[0]), int(parts[1])]
+    if not head:
+        try:
+            untracked = run_git(root, "ls-files", "--others", "--exclude-standard", "-z").split("\0")
+        except (GitError, subprocess.SubprocessError, OSError):
+            untracked = []
+        for p in untracked:
+            f = root / p
+            if not p or f.is_symlink() or not f.is_file():
+                continue
+            if p in files:  # the base tracks it, so Git read the untracked copy as deleted
+                edit = _untracked_against_base(root, sha, p)
+                if edit:
+                    files[p] = edit
+                else:
+                    del files[p]
+                continue
+            data = f.read_bytes()
+            if b"\0" not in data[:8000]:  # Git's binary test
+                files[p] = [data.count(b"\n") + (1 if data and not data.endswith(b"\n") else 0), 0]
     return {
         "status": "ok",
         "lens": "changed",
@@ -63,6 +86,209 @@ def changed_files(root: Path, base: str = "pr", head: Optional[str] = None) -> D
         "head": head,
         "files": files,
     }
+
+
+def _untracked_against_base(root: Path, sha: str, path: str) -> Optional[list]:
+    """``[added, deleted]`` from the base's blob at ``path`` to the untracked file there; None when they match."""
+    old = subprocess.run(["git", "cat-file", "blob", f"{sha}:{path}"], cwd=root, capture_output=True, check=True).stdout
+    with tempfile.NamedTemporaryFile() as tmp:
+        tmp.write(old)
+        tmp.flush()
+        out = subprocess.run(["git", "diff", "--no-index", "--numstat", tmp.name, str(root / path)], cwd=root, capture_output=True, text=True).stdout
+    parts = out.split("\t")
+    return [int(parts[0]), int(parts[1])] if len(parts) == 3 and parts[0] != "-" else None
+
+
+# The shape rule, written once: every surface (the CLI, the matrix, the map) reads change_shape()'s label.
+SHAPE_SHARE = Fraction(4, 5)  # one area (or layer) holds this share of the changed lines in the map...
+SHAPE_SPAN = 3  # ...across this many layers (or areas)
+SHAPE_RULE = (
+    f"vertical: one area holds {SHAPE_SHARE:.0%} or more of the changed lines in the map, across {SHAPE_SPAN} or more layers; "
+    f"horizontal: one layer holds {SHAPE_SHARE:.0%} or more, across {SHAPE_SPAN} or more areas; mixed: anything else"
+)
+OUTSIDE = ("tests", "docs", "unmapped")
+
+
+def change_shape(root: Path, changed: Dict[str, Any], result: Dict[str, Any]) -> Dict[str, Any]:
+    """The cells a change touches and its label, from ``changed_files()`` and a ``check()`` result.
+
+    A cell is ``area × layer``: the area is the root capability above each claimant, and the layer is
+    the ref's ``layer`` (null: unlayered). A file's lines split equally among the capabilities that
+    claim it as code, as its LOC does. A file the change deletes takes its claims from the map at the
+    base, so removing a capability's code still lands in its area. Test and docs files, and code no capability claims, are
+    ``outside`` the map and never reach a cell. ``bands`` (shared code) stay empty until they exist.
+    The label is None, with a reason, when the repo has no map, no ``[layers]``, or no changed line
+    in the map; unlayered lines count in the shares but are never a layer.
+    """
+    if changed.get("status") != "ok":
+        return {**changed, "lens": "shape"}
+    out: Dict[str, Any] = {"status": "ok", "lens": "shape", "base": changed["base"], "head": changed["head"], "rule": SHAPE_RULE}
+    # The cells read the map as it loads; a `layer:` the check rejects falls back to the globs, so say so.
+    out["map_errors"] = (result.get("counts") or {}).get("error", 0)
+    nodes = {n["id"]: n for n in result.get("nodes") or []}
+    area: Dict[str, str] = {}
+    for cid in nodes:
+        top = cid
+        while nodes[top].get("parent") in nodes:
+            top = nodes[top]["parent"]
+        area[cid] = top
+    claims: Dict[str, List[str]] = {}  # path → the area of each capability that claims it as code
+    layer_of: Dict[str, Optional[str]] = {}
+    for cid, n in nodes.items():
+        paths = {r["path"]: r.get("layer") for r in n["refs"] if r["role"] != "tests" and r.get("exists")}
+        for p, lay in paths.items():
+            claims.setdefault(p, []).append(area[cid])
+            layer_of[p] = lay
+    from app.services import file_classes
+    from app.services.capabilities.check import TEST_CLASSES
+
+    # Code the change deletes is gone from today's map; the map at the base still says whose it was.
+    gone = _gone(root, changed["head"], [p for p in changed["files"] if p not in claims])
+    if gone and result.get("status") == "checked":
+        for p, owned in _base_claims(root, changed["base"]["sha"], gone).items():
+            for top, lay in owned:
+                claims.setdefault(p, []).append(top)
+                layer_of[p] = lay
+
+    cells: Dict[Tuple[str, Optional[str]], List[Fraction]] = {}
+    outside: Dict[str, Dict[str, Any]] = {k: {"files": [], "added": 0, "deleted": 0} for k in OUTSIDE}
+    for path, (added, deleted) in sorted(changed["files"].items()):
+        cls = file_classes.classify(path, root)[0]
+        owners = claims.get(path)
+        kind = "tests" if cls in TEST_CLASSES else "docs" if cls == "docs" else None if owners else "unmapped"
+        if kind:
+            outside[kind]["files"].append(path)
+            outside[kind]["added"] += added
+            outside[kind]["deleted"] += deleted
+            continue
+        for top in owners:
+            cell = cells.setdefault((top, layer_of[path]), [Fraction(0), Fraction(0)])
+            cell[0] += Fraction(added, len(owners))
+            cell[1] += Fraction(deleted, len(owners))
+    out["layers"] = [x["name"] for x in result["layers"]] if result.get("layers") else None
+    out["cells"] = [
+        {"area": a, "layer": l, "added": float(v[0]), "deleted": float(v[1])}
+        for (a, l), v in sorted(cells.items(), key=lambda kv: (-(kv[1][0] + kv[1][1]), kv[0][0], str(kv[0][1])))
+        if v[0] or v[1]
+    ]
+    out["bands"] = []
+    out["outside"] = outside
+    out.update(_shape_label({k: v[0] + v[1] for k, v in cells.items()}, result, out["layers"]))
+    return out
+
+
+def _gone(root: Path, head: Optional[str], paths: List[str]) -> Set[str]:
+    """The paths that are not a file at the head (the working tree, or a ref)."""
+    if not paths:
+        return set()
+    if not head:
+        return {p for p in paths if not (root / p).is_file()}
+    try:
+        there = set(run_git(root, "ls-tree", "-r", "--name-only", "-z", head).split("\0"))
+    except (GitError, subprocess.SubprocessError, OSError):
+        return set()
+    return {p for p in paths if p not in there}
+
+
+def _base_claims(root: Path, sha: str, paths: Set[str]) -> Dict[str, List[Tuple[str, Optional[str]]]]:
+    """For each path the base map claims as code: ``[(area, layer)]``, one per claimant, area being the
+    claimant's root in the base map and layer from today's ``[layers]`` (with the base ref's ``layer:``)."""
+    from app.services import srcly_config
+    from app.services.capabilities import model
+    from app.services.capabilities.check import layer_reader
+
+    try:
+        names = [p for p in run_git(root, "ls-tree", "--name-only", "-z", sha, model.AREA_DIR + "/").split("\0") if model.is_area_file(p)]
+        texts = {p: run_git(root, "show", f"{sha}:{p}") for p in names}
+    except (GitError, subprocess.SubprocessError, OSError):
+        return {}
+    cmap = model.load(texts)
+    layer, _ = layer_reader(cmap, srcly_config.load(root))
+    out: Dict[str, List[Tuple[str, Optional[str]]]] = {}
+    for cid, n in cmap.nodes.items():
+        top = ([cid] + cmap.ancestors(cid))[-1]
+        for p in n.code_paths():
+            if p in paths:
+                out.setdefault(p, []).append((top, layer(p)))
+    return out
+
+
+def _shape_label(lines: Dict[Tuple[str, Optional[str]], Fraction], result: Dict[str, Any], layers: Optional[List[str]]) -> Dict[str, Any]:
+    """The label and its evidence: the largest area's and the largest layer's share of the lines in the map."""
+    total = sum(lines.values(), Fraction(0))
+    by_area: Dict[str, Fraction] = {}
+    by_layer: Dict[str, Fraction] = {}
+    for (a, l), v in lines.items():
+        by_area[a] = by_area.get(a, Fraction(0)) + v
+        if l is not None:
+            by_layer[l] = by_layer.get(l, Fraction(0)) + v
+    out: Dict[str, Any] = {"lines": float(total), "areas": sum(v > 0 for v in by_area.values()), "layers_touched": sum(v > 0 for v in by_layer.values())}
+    if result.get("status") != "checked":
+        return {**out, "label": None, "shares": None, "reason": "no capability map: add docs/capabilities/*.yaml"}
+    if not layers:
+        return {**out, "label": None, "shares": None, "reason": "no layers yet: add a [layers] table to srcly.toml"}
+    if not total:
+        return {**out, "label": None, "shares": None, "reason": "no changed line is in the map"}
+    # Ties break by name, so the same change always reads the same way.
+    top_area = min(by_area, key=lambda a: (-by_area[a], a))
+    area_span = sum(1 for (a, l), v in lines.items() if a == top_area and l is not None and v)
+    shares: Dict[str, Any] = {"area": {"name": top_area, "share": float(by_area[top_area] / total), "layers": area_span}, "layer": None}
+    vertical = by_area[top_area] / total >= SHAPE_SHARE and area_span >= SHAPE_SPAN
+    horizontal = False
+    if by_layer:
+        top_layer = min(by_layer, key=lambda l: (-by_layer[l], l))
+        layer_span = sum(1 for (a, l), v in lines.items() if l == top_layer and v)
+        shares["layer"] = {"name": top_layer, "share": float(by_layer[top_layer] / total), "areas": layer_span}
+        horizontal = by_layer[top_layer] / total >= SHAPE_SHARE and layer_span >= SHAPE_SPAN
+    if vertical and horizontal:  # only when one cell is nearly all of it: the larger share wins, vertical on a tie
+        horizontal = by_layer[top_layer] > by_area[top_area]
+        vertical = not horizontal
+    label = "vertical" if vertical else "horizontal" if horizontal else "mixed"
+    return {**out, "label": label, "shares": shares, "reason": None}
+
+
+def _n(count: int, word: str) -> str:
+    return f"{count} {word}" if count == 1 else f"{count} {word}s"
+
+
+def render_shape(shape: Dict[str, Any]) -> str:
+    if shape["status"] != "ok":
+        return f"Shape not available: {shape.get('reason')}"
+    b = shape["base"]
+    head = shape["head"] or "the working tree"
+    lines = [f"Shape of {b['sha'][:8]} ({b['label']}) → {head}: {shape['label'] or 'no label'}"]
+    if shape["reason"]:
+        lines.append(f"  {shape['reason']}")
+    if shape["map_errors"]:
+        lines.append(f"  the map has {_n(shape['map_errors'], 'error')}: run srcly capabilities check; a layer: it rejects reads as the globs' layer")
+    s = shape["shares"]
+    if s:
+        lines.append(f"  area  {s['area']['name']}: {s['area']['share']:.0%} of {shape['lines']:,.0f} changed lines in the map, across {_n(s['area']['layers'], 'layer')}")
+        if s["layer"]:
+            lines.append(f"  layer {s['layer']['name']}: {s['layer']['share']:.0%}, across {_n(s['layer']['areas'], 'area')}")
+        lines.append(f"  {_n(shape['areas'], 'area')} × {_n(shape['layers_touched'], 'layer')}")
+        lines.append(f"  rule: {shape['rule']}")
+    if shape["cells"]:
+        lines.append("")
+        lines.append("Cells (area × layer):")
+        for c in shape["cells"]:
+            lines.append(f"  {c['area']} × {c['layer'] or 'unlayered'}  +{c['added']:,.0f} −{c['deleted']:,.0f}")
+    parts = [
+        f"{k} {_n(len(o['files']), 'file')} (+{o['added']:,} −{o['deleted']:,})" for k, o in shape["outside"].items() if o["files"]
+    ]
+    if parts:
+        lines.append("")
+        lines.append("Outside the map: " + ", ".join(parts))
+    return "\n".join(lines)
+
+
+def run_shape(root: Path, base: str, head: Optional[str], fmt: str) -> int:
+    from app.services.capabilities.check import check
+
+    changed = changed_files(root, base, head)
+    shape = change_shape(root, changed, check(root, None, graph_rules=False) if changed["status"] == "ok" else {})
+    print(json.dumps(shape, indent=2) if fmt == "json" else render_shape(shape))
+    return 0 if shape["status"] == "ok" else 1
 
 
 def capability_edges(root: Path, nodes: List[Dict[str, Any]]) -> Dict[str, Any]:

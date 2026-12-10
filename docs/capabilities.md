@@ -12,6 +12,7 @@ Each product area is one YAML file, `docs/capabilities/<area>.yaml`. Srcly reads
 type Id = string                     // lower-kebab-case, unique across all area files; never renamed
 type Path = string                   // exact repo-relative POSIX path to a file; no folders, no globs
 type Ref = Path | { path: Path; only: string[] }
+type CodeRef = Ref | { path: Path; only?: string[]; layer: string }  // layer: a [layers] name; see below
 type TestRef = Ref | { path: Path; only?: string[]; scope: "subtree" }
 
 type Capability = {
@@ -23,8 +24,8 @@ type Capability = {
   state?: "planned" | "built" | "untested"  // default built; a planned node may claim no code
   reason?: string                    // one line; required with, and only with, state: untested
   tasks?: string[]                   // planning IDs, such as TASK-0101
-  entry?: Ref[]                      // where to start reading or invoking it: a route, a page, a CLI command
-  implementation?: Ref[]
+  entry?: CodeRef[]                  // where to start reading or invoking it: a route, a page, a CLI command
+  implementation?: CodeRef[]
   tests?: TestRef[]
   docs?: Path[]                      // extra guides only
   uses?: Record<Id, string>          // a sentence of data flow for an edge the imports already make
@@ -39,6 +40,7 @@ type AreaFile = Record<Id, Capability>
 - `scope: subtree` on a test marks an end-to-end test that proves the node and every node below it, such as a scenario test that drives a pipeline through its public entry. A descendant with no tests of its own passes `missing-test` through it. Its lines are counted apart, as "covered end to end", so the map still shows which steps have no test of their own. Only a node with children may use it.
 - `state: untested` marks built code that has no tests on purpose, such as a dev script or a fixture generator. It needs a one-line `reason`. The node passes with a `missing-test` warning, the text output lists it under "Untested on purpose", and the app shows it as untested. A node with this state may not link tests: when a test arrives, remove the state.
 - A node with children may also claim code.
+- `layer:` on an `entry` or `implementation` ref places the whole file in that `[layers]` entry of `srcly.toml`, ahead of the globs, for every capability that claims the file. Use it only where a glob places a file wrong. A name that is not a `[layers]` entry, or two refs that place one file in two layers, is an `invalid-data` error.
 - `order:` keeps an authored order, such as pipeline stages or the steps of a user journey. When every sibling (every child of one parent, or every root) has one, the Capabilities view lays them out in that order, smallest first, instead of by size. When only some have it, or two share a value, the view sorts by size and the check warns (`partial-order`).
 - `only:` narrows a shared file to named parts:
   - In `entry` and `implementation`, each name is a declaration's qualified name in that file, from Srcly's TS and Python symbol extractors: `groupRows` for a top-level function, `Store.bump` for a member. A TypeScript type and value with one name count as one declaration.
@@ -81,7 +83,7 @@ Head is the working tree: tracked files and untracked files that Git does not ig
 
 | Rule | Severity | Fails when |
 |---|---|---|
-| `invalid-data` | error | A file is not valid YAML, an ID repeats (in one file or across files), a field is unknown or empty, a `parent` is missing or loops, or a path is not canonical (`./a`, `a//b`, `src/`, `\`). Brackets are legal, because `[id].tsx` is a route file. |
+| `invalid-data` | error | A file is not valid YAML, an ID repeats (in one file or across files), a field is unknown or empty, a `parent` is missing or loops, a `layer:` is not a `[layers]` entry or puts one file in two layers, or a path is not canonical (`./a`, `a//b`, `src/`, `\`). Brackets are legal, because `[id].tsx` is a route file. |
 | `stale-pointer` | error | A path is not a file at head, or an `only:` name matches zero or several declarations or titles. The message lists the candidates. A Git rename, a case-only match (`Group.ts` for `group.ts`), a folder or a glob that matches files gets a suggestion. The check never applies it. |
 | `unclaimed-new-code` | error | A code file added since base has no `entry` or `implementation` claim. Code that was unclaimed at base is allowed and shows as Unclaimed, so a repo can adopt the map one area at a time. A file Git sees as renamed is not new. |
 | `missing-test` | error | A built node that claims code has no test reference that resolves to a test or fixture file. A README in `tests` does not count. Use `state: planned` for a node that is not built yet. A `scope: subtree` test on an ancestor counts. For a node with `state: untested`, it is a warning that shows the reason. |
@@ -208,9 +210,27 @@ The Capabilities view's **Size by** control picks one, and box areas and the hea
 - `descriptions` for the whole map: claimed code files, and how many have a description.
 - With no map (`no-map`), `loc` has only `eligible` and `eligible_files`, and `measures` and `unclaimed` list all eligible code as unclaimed.
 - `unclaimed` (largest first, with `loc`, `complexity`, `functions` and `files`; `new` marks a file added since base) and `shared` (files with several owners).
-- `layers`: the `[layers]` rules from `srcly.toml` at the Git root (`name`, `globs`, in file order), or null without any. With rules, each node's `loc` adds `layers` (its rolled-up LOC per layer, largest first; a file goes to the first layer with a matching glob) and `unlayered`; the two add up to `total`. `config_errors` lists `srcly.toml` problems, such as a `[classes]` name that is not a class.
+- `layers`: the `[layers]` rules from `srcly.toml` at the Git root (`name`, `globs`, in file order), or null without any. With rules, each node's `loc` adds `layers` (its rolled-up LOC per layer, largest first; a file goes to its `layer:`, else to the first layer with a matching glob) and `unlayered`; the two add up to `total`. Every ref has `layer`: its file's layer, or null when no rule places it (or the repo has no `[layers]`). `config_errors` lists `srcly.toml` problems, such as a `[classes]` name that is not a class.
 - `next_fixes`: up to 10 map-quality diagnostics in the order the text shows, each with `loc` (the LOC behind it). Each node's `quality` has `issues` (its count of map-quality warnings; a shared file counts once for each owner) and `rules`.
 - Each node's `tests` also carries `unit_lines` and `e2e_lines` (the lines of each resolving test reference: the named suites or cases when `only:` narrows the file, else the whole file; a path under `e2e/` or named `*.spec.*` is e2e) and `lines_per_100_loc` against the node's own allocated LOC. It measures what is linked, not coverage. `inherited_from` lists each ancestor's `scope: subtree` test (`node`, `path`, `resolves`), and `inherited_lines` is their size; neither is in `lines_per_100_loc`.
+
+## Change shape
+
+```bash
+uvx srcly capabilities shape . --base main                  # the working tree against its merge base with main
+uvx srcly capabilities shape . --base <sha>^1 --head <sha>  # one merged PR
+uvx srcly capabilities shape . --base main --format json
+```
+
+`shape` turns the lines a change adds and deletes into cells: area × layer. The area is the root capability above each claimant, and the layer is the file's `layer` from the check. A file's lines split equally among the capabilities that claim it as code, as its LOC does. Test and docs files, and code that no capability claims, are listed as outside the map and never reach a cell. `--base` takes a ref or `pr` (the merge base with the default branch, the default), `commit` or `week`; `--head` defaults to the working tree, where an untracked file that Git does not ignore counts as added lines, as the check reads it (the Changes lens counts it the same way).
+
+The label reads the cells with one rule (`lenses.py` `change_shape`):
+
+- **vertical**: one area holds 80% or more of the changed lines in the map, across 3 or more layers.
+- **horizontal**: one layer holds 80% or more, across 3 or more areas.
+- **mixed**: anything else. The output gives the areas × layers count.
+
+Unlayered lines count in the shares, but they are never a layer. When both rules hold, the larger share wins. With no map, no `[layers]`, or no changed line in the map, the label is null and `reason` says why. When the map has errors, the text says how many: a `layer:` the check rejects reads as the globs' layer. The JSON has `label`, `reason`, `rule`, `map_errors`, `shares` (the largest `area` with its share and its `layers`; the largest `layer` with its share and its `areas`), `lines`, `areas`, `layers_touched`, `cells` (`area`, `layer`, `added`, `deleted`, largest first), `outside` (`tests`, `docs`, `unmapped`: `files`, `added`, `deleted`) and `bands` (empty for now).
 
 ## In agent output
 

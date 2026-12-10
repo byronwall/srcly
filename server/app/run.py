@@ -621,6 +621,16 @@ def _headless_parser() -> argparse.ArgumentParser:
     cap_check.add_argument("--no-base", action="store_true", help="Skip the rules that compare with a base.")
     cap_check.add_argument("--format", choices=("text", "json"), default="text", help="text (default) or json.")
     cap_check.add_argument("--out", default=None, help="Write the output to this file instead of stdout.")
+    cap_shape = cap_sub.add_parser(
+        "shape",
+        help="Label a change vertical, horizontal or mixed from the area × layer cells it touches (needs [layers] in srcly.toml).",
+    )
+    cap_shape.add_argument("path", nargs="?", help="Repository root. Defaults to the enclosing Git repo root.")
+    cap_shape.add_argument(
+        "--base", default="pr", help="A ref, or pr (merge base with the default branch, the default), commit (the head's parent) or week."
+    )
+    cap_shape.add_argument("--head", default=None, help="A ref to compare to. Defaults to the working tree.")
+    cap_shape.add_argument("--format", choices=("text", "json"), default="text", help="text (default) or json.")
     cap_claim = cap_sub.add_parser(
         "claim",
         help="Append a folder's unclaimed code files (and a test folder's unlinked tests) to a capability as explicit paths, or one declaration (<file>::<name>) to its only: list.",
@@ -758,6 +768,10 @@ def _dispatch(args) -> None:
             else:
                 print(authoring.suggest(root, write=args.write, fmt=args.format))
             return
+        if args.capabilities_command == "shape":
+            from app.services.capabilities import lenses
+
+            raise SystemExit(lenses.run_shape(root, args.base, args.head, args.format))
         if args.out:
             warn_if_not_ignored(Path(args.out))
         raise SystemExit(capabilities.run(root, None if args.no_base else args.base, args.format, args.out))
