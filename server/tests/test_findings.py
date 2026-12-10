@@ -160,6 +160,7 @@ def test_plain_repo_runs_srcly_defaults(plain_repo: Path) -> None:
         ("srcly-effects", "srcly effect rules", "srcly defaults"),
         ("srcly-dup-types", "srcly duplicate types", "srcly defaults"),
         ("srcly-dup-helpers", "srcly duplicate helpers", "srcly defaults"),
+        ("srcly-import-cycles", "srcly import cycles", "srcly defaults"),
     ]
     result = run_tools(plain_repo, tools)
     assert result.status == "ok" and all(t.ok for t in result.tools)
@@ -181,7 +182,7 @@ def test_plain_repo_runs_srcly_defaults(plain_repo: Path) -> None:
     # Folders sum their checked files; the root says which tools ran.
     assert tree["metrics"]["finding_count"] == 3 + 4
     assert tree["metrics"]["error_count"] == 1
-    assert [t["label"] for t in tree["findings"]["tools"]] == ["ruff (srcly defaults)", "srcly TS rules", "srcly reachability", "srcly Solid rules", "srcly await-in-loop", "srcly effect rules", "srcly duplicate types", "srcly duplicate helpers"]
+    assert [t["label"] for t in tree["findings"]["tools"]] == ["ruff (srcly defaults)", "srcly TS rules", "srcly reachability", "srcly Solid rules", "srcly await-in-loop", "srcly effect rules", "srcly duplicate types", "srcly duplicate helpers", "srcly import cycles"]
     assert tree["findings"]["status"] == "ok"
     Node.model_validate(tree)
 
@@ -222,9 +223,10 @@ def test_project_tsc_and_eslint_run_and_srcly_rules_cover_the_rest(tools_repo: P
         ("srcly-effects", "srcly defaults"),
         ("srcly-dup-types", "srcly defaults"),
         ("srcly-dup-helpers", "srcly defaults"),
+        ("srcly-import-cycles", "srcly defaults"),
     ]
     # Reachability, await-in-loop, effects and duplicate types have their own tests and check every file.
-    result = run_tools(tools_repo, [t for t in tools if t.id not in ("srcly-reach", "srcly-async", "srcly-effects", "srcly-dup-types", "srcly-dup-helpers")])
+    result = run_tools(tools_repo, [t for t in tools if t.id not in ("srcly-reach", "srcly-async", "srcly-effects", "srcly-dup-types", "srcly-dup-helpers", "srcly-import-cycles")])
     assert all(t.ok for t in result.tools), [t.reason for t in result.tools]
 
     tsc = next(f for f in result.findings if f.tool.startswith("tsc:"))
@@ -274,7 +276,7 @@ exit 1
 
 def test_portable_mode_skips_project_tools(tools_repo: Path) -> None:
     """Compare snapshots have no node_modules: both sides use only portable checkers."""
-    assert [t.id for t in plan_tools(tools_repo, portable=True)] == ["ruff", "srcly-ts", "srcly-reach", "srcly-solid", "srcly-async", "srcly-effects", "srcly-dup-types", "srcly-dup-helpers"]
+    assert [t.id for t in plan_tools(tools_repo, portable=True)] == ["ruff", "srcly-ts", "srcly-reach", "srcly-solid", "srcly-async", "srcly-effects", "srcly-dup-types", "srcly-dup-helpers", "srcly-import-cycles"]
 
 
 def test_solution_tsconfig_expands_to_its_references(tmp_path: Path) -> None:
@@ -452,7 +454,7 @@ def test_scan_job_serves_findings_and_the_viewer_gets_them(plain_repo: Path, mon
     util = str(plain_repo / "pkg" / "util.py")
     data = client.get("/api/files/findings", params={"path": util}).json()
     assert data["status"] == "ok"
-    assert [t["label"] for t in data["tools"]] == ["ruff (srcly defaults)"]
+    assert [t["label"] for t in data["tools"]] == ["ruff (srcly defaults)", "srcly import cycles"]
     assert [(f["rule"], f["line"]) for f in data["findings"]] == [("F401", 1), ("B006", 4), ("F821", 10)]
     markers = client.get("/api/files/markers", params={"path": util}).json()["markers"]
     assert [m["line"] for m in markers["finding_count"]] == [1, 4, 10]

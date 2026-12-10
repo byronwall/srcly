@@ -252,7 +252,7 @@ def build_py_edges(root: Path, files: List[Path]) -> Tuple[List[DepEdge], Dict[s
                 target = index.resolve_prefix(imp.module)
                 if target is None:
                     if imp.module:
-                        edges.append(DepEdge(source=f, line=imp.line, spec=imp.module, target=_external(imp.module, stdlib), type_only=imp.type_only))
+                        edges.append(DepEdge(source=f, line=imp.line, spec=imp.module, lazy=not imp.top_level, target=_external(imp.module, stdlib), type_only=imp.type_only))
                     continue
                 if target == f:
                     continue
@@ -265,9 +265,9 @@ def build_py_edges(root: Path, files: List[Path]) -> Tuple[List[DepEdge], Dict[s
                     ns_module[local] = dotted
                     if bound != target and not imp.local:
                         # Keep the explicitly imported submodule even if only `a` is used.
-                        edges.append(DepEdge(source=f, line=imp.line, spec=imp.module, target=target, type_only=imp.type_only))
+                        edges.append(DepEdge(source=f, line=imp.line, spec=imp.module, lazy=not imp.top_level, target=target, type_only=imp.type_only))
                 else:
-                    edges.append(DepEdge(source=f, line=imp.line, spec=imp.module, target=target, type_only=imp.type_only))
+                    edges.append(DepEdge(source=f, line=imp.line, spec=imp.module, lazy=not imp.top_level, target=target, type_only=imp.type_only))
                 continue
 
             base = index.resolve(imp.module)
@@ -283,16 +283,16 @@ def build_py_edges(root: Path, files: List[Path]) -> Tuple[List[DepEdge], Dict[s
                                 bindings[l] = ImportBinding(line=imp.line, spec=imp.module, target_file=h, target_symbol=None, display=n, type_only=imp.type_only, namespace=True)
                                 ns_module[l] = f"{imp.module}.{n}"
                             else:
-                                edges.append(DepEdge(source=f, line=imp.line, spec=imp.module, target=h, type_only=imp.type_only))
+                                edges.append(DepEdge(source=f, line=imp.line, spec=imp.module, lazy=not imp.top_level, target=h, type_only=imp.type_only))
                         continue
                     if index.resolve_prefix(imp.module) is None:
                         edges.append(
-                            DepEdge(source=f, line=imp.line, spec=imp.module, target=_external(imp.module, stdlib), symbols=[n for n, _ in imp.names], type_only=imp.type_only)
+                            DepEdge(source=f, line=imp.line, spec=imp.module, lazy=not imp.top_level, target=_external(imp.module, stdlib), symbols=[n for n, _ in imp.names], type_only=imp.type_only)
                         )
                 continue
             if imp.star or not imp.names:
                 if base != f:
-                    edges.append(DepEdge(source=f, line=imp.line, spec=imp.module, target=base, symbols=["*"] if imp.star else [], type_only=imp.type_only))
+                    edges.append(DepEdge(source=f, line=imp.line, spec=imp.module, lazy=not imp.top_level, target=base, symbols=["*"] if imp.star else [], type_only=imp.type_only))
                 continue
             for name, local in imp.names:
                 sub = index.resolve(f"{imp.module}.{name}")
@@ -314,7 +314,7 @@ def build_py_edges(root: Path, files: List[Path]) -> Tuple[List[DepEdge], Dict[s
                     if is_ns:
                         ns_module[local] = ns_module_name
                 else:
-                    edges.append(DepEdge(source=f, line=imp.line, spec=imp.module, target=t, symbols=[name], type_only=imp.type_only, via_barrel=barrel_flag, through=[base] if t != base else []))
+                    edges.append(DepEdge(source=f, line=imp.line, spec=imp.module, lazy=not imp.top_level, target=t, symbols=[name], type_only=imp.type_only, via_barrel=barrel_flag, through=[base] if t != base else []))
 
         if bindings:
             raw = collect_py_usages(info, set(bindings))
