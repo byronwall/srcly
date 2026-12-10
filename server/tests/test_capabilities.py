@@ -460,7 +460,9 @@ def test_layer_rules_split_each_total_and_class_globs_reach_the_map(repo):
 
 
 def test_shape_labels_each_commit_from_its_area_by_layer_cells(tmp_path, capsys):
-    from app.services.capabilities.lenses import change_shape, changed_files, render_shape
+    from fractions import Fraction
+
+    from app.services.capabilities.lenses import _shape_label, change_shape, changed_files, render_shape
 
     root = tmp_path / "shape"
     root.mkdir()
@@ -499,6 +501,15 @@ def test_shape_labels_each_commit_from_its_area_by_layer_cells(tmp_path, capsys)
     # The text never rounds a share under the 80% cutoff up to it.
     near = {**m, "shares": {"area": {"name": "a", "share": 130 / 163, "layers": 1}, "layer": None}}
     assert "area  a: 79% of" in render_shape(near)
+
+    def label(cells: dict):
+        return _shape_label({k: Fraction(v) for k, v in cells.items()}, {"status": "checked"}, ["data", "logic", "ui"])["label"]
+
+    # A layer's span counts its own cells: one area with most of its lines in one layer stays local.
+    assert label({("a", "ui"): 90, ("a", "logic"): 5, ("b", "data"): 5}) == "local"
+    # One layer across 3 areas stays horizontal, even when one area's share is the larger.
+    assert label({("a", "ui"): 80, ("a", "logic"): 15, ("b", "ui"): 3, ("c", "ui"): 2}) == "horizontal"
+    assert label({}) is None  # a docs-only change has no line in the map
     # One area at 80% or more in one or two layers is local, not vertical: the span is part of that rule.
     two = commit({"src/data/c.ts": 40, "src/logic/c.ts": 60, "src/ui/a.ts": 31})
     assert two["label"] == "local" and two["shares"]["area"]["layers"] == 2 and two["shares"]["area"]["share"] >= 0.8, two
