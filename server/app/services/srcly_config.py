@@ -16,6 +16,13 @@
     "Jobs" = ["app/jobs/*.ts#run*"]     # globs over symbol ids: the entries themselves
     "MCP tools" = { called_by = ["app/mcp/*.ts#register*Tools"] }  # what the matched symbols call
 
+    [boundaries]                        # promises about imports, checked by the `boundary` finding
+    "analysis runs without React" = { from = ["src/analysis.ts"], reach = ["react", "react-dom", "@radix-ui/*"] }
+    "core never imports UI" = { from = ["src/lib/**"], import = ["src/components/**"] }
+
+A ``reach`` rule: nothing a ``from`` file reaches over value imports may be one of the targets (a package
+name or a glob of files). An ``import`` rule: a ``from`` file must not import a target directly.
+
 Globs are relative to the file (the Git root) and use ``pathlib`` rules: ``*`` stays inside one
 folder, ``**`` spans folders. Callers pass paths relative to the folder they scan; ``Config.rel``
 turns those into Git-root paths, so a scan of a subfolder matches the same globs.
@@ -33,6 +40,14 @@ FILE_NAME = "srcly.toml"
 
 
 @dataclass(frozen=True)
+class Boundary:
+    name: str
+    sources: Tuple[str, ...]  # `from` globs
+    kind: str  # "reach" | "import"
+    targets: Tuple[str, ...]  # package names or file globs
+
+
+@dataclass(frozen=True)
 class Config:
     repo: Path
     prefix: str  # the scanned folder relative to ``repo`` ("" at the Git root)
@@ -40,6 +55,7 @@ class Config:
     classes: Tuple[Tuple[str, str], ...] = ()  # (class, glob) in file order
     layers: Tuple[Tuple[str, Tuple[str, ...]], ...] = ()  # (layer, globs) in file order
     flows: Tuple[Tuple[str, object], ...] = ()  # (group, globs or {"called_by": globs}) in file order
+    boundaries: Tuple[Boundary, ...] = ()
     errors: Tuple[str, ...] = field(default=())
 
     def rel(self, path: str) -> str:
@@ -164,6 +180,17 @@ def load(root: Path) -> Config:
             flows.append((str(name), list(globs)))
         else:
             errs.append(f'{FILE_NAME} [flows] "{name}" must be a list of globs or {{ called_by = [globs] }}')
+    boundaries: List[Boundary] = []
+    for name, value in _table(data, "boundaries", errs).items():
+        kinds = [k for k in ("reach", "import") if isinstance(value, dict) and k in value]
+        if not isinstance(value, dict) or set(value) - {"from", "reach", "import"} or len(kinds) != 1:
+            errs.append(f'{FILE_NAME} [boundaries] "{name}" must be {{ from = [globs], reach = [targets] }} or {{ from = [globs], import = [globs] }}')
+            continue
+        sources, targets = _globs(value.get("from")), _globs(value[kinds[0]])
+        if not sources or not targets:
+            errs.append(f'{FILE_NAME} [boundaries] "{name}" needs at least one glob in from and one target in {kinds[0]}')
+            continue
+        boundaries.append(Boundary(str(name), sources, kinds[0], targets))
     return Config(
         repo=repo,
         prefix=prefix,
@@ -171,5 +198,6 @@ def load(root: Path) -> Config:
         classes=tuple(classes),
         layers=tuple(layers.items()),
         flows=tuple(flows),
+        boundaries=tuple(boundaries),
         errors=tuple(errs),
     )

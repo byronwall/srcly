@@ -26,14 +26,16 @@ def _language(path: Path) -> str:
     return "other"
 
 
-def collect_edges(root: Path, files: List[Path]) -> Tuple[List[DepEdge], Dict[str, list]]:
-    """Run every language extractor against one inventory snapshot."""
+def collect_edges(
+    root: Path, files: List[Path], unresolved: Optional[List[DepEdge]] = None
+) -> Tuple[List[DepEdge], Dict[str, list]]:
+    """Run every language extractor against one inventory snapshot. ``unresolved``: see ``build_ts_edges``."""
     ts_files = [f for f in files if f.suffix in TS_EXTENSIONS]
     edges: List[DepEdge] = []
     symbols: Dict[str, list] = {}
 
     if ts_files:
-        ts_edges, ts_infos = build_ts_edges(root, ts_files)
+        ts_edges, ts_infos = build_ts_edges(root, ts_files, unresolved)
         edges.extend(ts_edges)
         for f, info in ts_infos.items():
             symbols[str(f)] = info.declarations

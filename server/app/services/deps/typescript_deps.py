@@ -660,16 +660,26 @@ class TsProgram:
                         type_only=imp.type_only or n.type_only,
                         via_barrel=d_file != target,
                         through=target if d_file != target else None,
+                        line=imp.line,
+                        spec=imp.source,
                     )
             elif imp.kind == "namespace" and imp.names:
                 bindings[imp.names[0].local] = ImportBinding(
-                    target_file=target, target_symbol=None, display="*", type_only=imp.type_only, namespace=True
+                    target_file=target, target_symbol=None, display="*", type_only=imp.type_only, namespace=True, line=imp.line, spec=imp.source
                 )
         return bindings
 
 
-def build_ts_edges(root: Path, files: List[Path]) -> Tuple[List[DepEdge], Dict[Path, TsFileInfo]]:
-    """Parse TS/JS files and return importer → imported edges (barrels passed through)."""
+def build_ts_edges(
+    root: Path, files: List[Path], unresolved: Optional[List[DepEdge]] = None
+) -> Tuple[List[DepEdge], Dict[Path, TsFileInfo]]:
+    """
+    Parse TS/JS files and return importer → imported edges (barrels passed through).
+
+    An import whose names are used only in type positions (`x: Foo`, `typeof foo`) is a type edge, as
+    with the `type` keyword: TypeScript and bundlers drop it from the output. A relative or absolute
+    import that resolves to no file goes to ``unresolved`` (``target`` is the specifier), when given.
+    """
     program = TsProgram(root, files)
     infos = program.infos
     resolve = program.resolve
@@ -678,6 +688,15 @@ def build_ts_edges(root: Path, files: List[Path]) -> Tuple[List[DepEdge], Dict[P
     edges: List[DepEdge] = []
     for f, info in infos.items():
         bindings = program.bindings_for(f)
+        locals_ = set(info.import_locals)
+        usages, value_used = collect_ts_usages(info, locals_) if locals_ else ({}, set())
+        type_used = {local for refs in usages.values() for local, _ in refs} - value_used
+        for local in type_used & set(bindings):
+            bindings[local].type_only = True
+
+        def types_only(imp: TsImport) -> bool:
+            return imp.type_only or (bool(imp.names) and all(n.type_only or n.local in type_used for n in imp.names))
+
         for imp in info.imports:
             target = resolve(imp.source, f)
             if target is None:
@@ -687,9 +706,13 @@ def build_ts_edges(root: Path, files: List[Path]) -> Tuple[List[DepEdge], Dict[P
                             source=f,
                             target=external_package(imp.source),
                             symbols=[n.imported for n in imp.names],
-                            type_only=imp.type_only or (bool(imp.names) and all(n.type_only for n in imp.names)),
+                            type_only=types_only(imp),
+                            line=imp.line,
+                            spec=imp.source,
                         )
                     )
+                elif unresolved is not None:
+                    unresolved.append(DepEdge(source=f, target=imp.source, type_only=types_only(imp), line=imp.line, spec=imp.source))
                 continue
             if target == f:
                 continue
@@ -711,49 +734,79 @@ def build_ts_edges(root: Path, files: List[Path]) -> Tuple[List[DepEdge], Dict[P
                                 type_only=imp.type_only or all(n.type_only for n in names),
                                 via_barrel=d_file != target,
                                 through=[target] if d_file != target else [],
+                                line=imp.line,
+                                spec=imp.source,
                             )
                         )
             else:
                 edges.append(
-                    DepEdge(source=f, target=target, symbols=[n.imported for n in imp.names], type_only=imp.type_only)
+                    DepEdge(source=f, target=target, symbols=[n.imported for n in imp.names], type_only=imp.type_only, line=imp.line, spec=imp.source)
                 )
         if bindings:
-            usages = collect_ts_usages(info, set(bindings))
             edges.extend(emit_symbol_edges(f, bindings, usages, declared))
     return edges, infos
 
 
 _USAGE_SKIP = {"import_statement"}
+# Nodes whose whole subtree is a type: a name used only under one of them is erased from the output.
+_TYPE_NODES = {
+    "type_annotation",
+    "type_arguments",
+    "type_parameters",
+    "type_query",
+    "nested_type_identifier",
+    "interface_declaration",
+    "type_alias_declaration",
+    "ambient_declaration",
+    "implements_clause",
+    "extends_type_clause",
+    "type_predicate_annotation",
+    "asserts_annotation",
+    "opting_type_annotation",
+    "omitting_type_annotation",
+}
 
 
-def collect_ts_usages(info: TsFileInfo, locals_: Set[str]) -> Dict[Optional[str], Set[Tuple[str, Optional[str]]]]:
-    """Per top-level declaration, the imported locals (and `ns.attr` pairs) it references."""
+def collect_ts_usages(
+    info: TsFileInfo, locals_: Set[str]
+) -> Tuple[Dict[Optional[str], Set[Tuple[str, Optional[str]]]], Set[str]]:
+    """
+    Per top-level declaration, the imported locals (and `ns.attr` pairs) it references; and the locals
+    referenced at least once outside a type position.
+    """
     usages: Dict[Optional[str], Set[Tuple[str, Optional[str]]]] = {}
+    value_used: Set[str] = set()
     decl_ids = {n.id: name for name, n in info.decl_nodes.items()}
 
     def walk(n: Node, user: Optional[str]) -> None:
-        stack = [(n, user)]
+        stack = [(n, user, False)]
         while stack:
-            node, who = stack.pop()
+            node, who, in_type = stack.pop()
             if node.id in decl_ids and node is not n:
                 who = decl_ids[node.id]
             if node.type in _USAGE_SKIP:
                 continue
             t = node.type
+            # `export type { A }` and `export { type A }` name A as a type: TypeScript erases them.
+            in_type = in_type or t in _TYPE_NODES or (t in ("export_statement", "export_specifier") and _has_type_keyword(node))
             if t in ("member_expression", "nested_type_identifier"):
                 obj = node.child_by_field_name("object") if t == "member_expression" else node.child_by_field_name("module")
                 prop = node.child_by_field_name("property") if t == "member_expression" else node.child_by_field_name("name")
                 if obj is not None and obj.type == "identifier" and _text(obj) in locals_:
                     usages.setdefault(who, set()).add((_text(obj), _text(prop) or None))
+                    if not in_type:
+                        value_used.add(_text(obj))
                     if prop is not None:
                         continue
             elif t in ("identifier", "type_identifier", "shorthand_property_identifier"):
                 name = _text(node)
                 if name in locals_:
                     usages.setdefault(who, set()).add((name, None))
+                    if not in_type and t != "type_identifier":
+                        value_used.add(name)
                 continue
             for c in node.children:
-                stack.append((c, who))
+                stack.append((c, who, in_type))
 
     if info.tree_root is not None:
         for stmt in info.tree_root.children:
@@ -763,4 +816,4 @@ def collect_ts_usages(info: TsFileInfo, locals_: Set[str]) -> Dict[Optional[str]
                 continue
             who = decl_ids.get(stmt.id)
             walk(stmt, who)
-    return usages
+    return usages, value_used

@@ -32,6 +32,7 @@ TITLES = {
 
 # srcly's own rules. Within a level, the higher row ranks first.
 RULES: dict[str, Stakes] = {
+    "boundary": "bug",  # an import promise the project wrote in srcly.toml, broken
     "untested-property-target": "bug",  # a parser no test runs: the TASK-0123 crash bugs
     "settled-result-ignored": "bug",
     "parent-then-children": "bug",
