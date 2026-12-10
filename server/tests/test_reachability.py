@@ -184,7 +184,7 @@ def test_a_vite_root_without_a_package_json_has_its_page_scripts_and_ssr_modules
 
 
 def test_a_subfolder_scan_reads_the_evidence_outside_it(tmp_path: Path) -> None:
-    """#716: a scan of a subfolder lists as unreachable exactly what a scan of the repository lists there."""
+    """#716: a scan of a subfolder lists exactly what a scan of the repository lists there, for every reach rule."""
     import subprocess
 
     root = tmp_path.resolve()
@@ -205,14 +205,24 @@ def test_a_subfolder_scan_reads_the_evidence_outside_it(tmp_path: Path) -> None:
     _write(root / "apps" / "data-samples" / "yield_gap.ts", "export {};\n")
     _write(root / "apps" / "data-samples" / "old.ts", "export {};\n")
     _write(root / "apps" / "app" / "README.md", "Load the samples: `node apps/data-samples/yield_gap.ts`\n")
+    # A production module that a test outside the folder also imports: its use of `label` is production use.
+    _write(root / "src" / "runtime" / "host.ts", 'import { mount } from "~/editor/mount";\nimport { panel } from "./panel";\nexport const host = [mount, panel];\n')
+    _write(root / "src" / "runtime" / "panel.ts", 'import { label } from "./label";\nexport const panel = label;\n')
+    _write(root / "src" / "runtime" / "label.ts", "export const label = 1;\n")
+    _write(root / "test" / "panel.test.ts", 'import { panel } from "../src/runtime/panel";\npanel;\n')
+    # A script outside the folder imports one name; the file's other export is used only in its own file.
+    _write(root / "scripts" / "tokens.ts", 'import { highlight } from "../site/highlight";\nhighlight();\n')
+    _write(root / "site" / "highlight.ts", "export type Kind = 1;\nexport const highlight = (k?: Kind) => k;\n")
+    _write(root / "site" / "main.tsx", 'import { Shell } from "./Shell";\nimport { highlight } from "./highlight";\nShell(); highlight();\n')
 
-    def unreachable(scan: Path) -> list[str]:
-        return sorted(Path(f.path).relative_to(root).as_posix() for f in analyze(scan) or [] if f.rule == "unreachable-file")
+    def found(scan: Path) -> list[tuple[str, int, str]]:
+        return sorted((Path(f.path).relative_to(root).as_posix(), f.line, f.rule) for f in analyze(scan) or [])
 
-    whole = unreachable(root)
-    assert whole == ["apps/data-samples/old.ts", "site/dead.ts", "src/runtime/dead.ts"]
+    whole = found(root)
+    assert [p for p, _, rule in whole if rule == "unreachable-file"] == ["apps/data-samples/old.ts", "site/dead.ts", "src/runtime/dead.ts"]
+    assert ("site/highlight.ts", 1, "export-used-in-file-only") in whole
     for sub in ("src", "src/runtime", "src/editor", "site", "site/docs", "apps/data-samples", "scripts"):
-        assert unreachable(root / sub) == [r for r in whole if r.startswith(sub + "/")], sub
+        assert found(root / sub) == [hit for hit in whole if hit[0].startswith(sub + "/")], sub
 
 def test_messages_name_the_right_action(tmp_path: Path) -> None:
     """A re-export clause has no `export` to drop, and a test-only export says whether its file still needs the code."""

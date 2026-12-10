@@ -567,32 +567,6 @@ def _run_scripts(graph: Graph, skip: set[Path]) -> set[Path]:
     return out
 
 
-def _repo_entries(graph: Graph, extra_globs: Iterable[str]) -> tuple[set[Path], set[Path]]:
-    """
-    For a scan of a subfolder, what the scan of its Git repository knows about the files inside it: (production
-    starts, test starts). A start is a repository entry inside the folder (a ``package.json`` above it, a doc
-    beside it), or a file inside it that the repository's walk reaches through a file or an edge this scan does
-    not have (an importer outside the folder, a barrel outside it). Walking from these, the scan of the folder
-    reaches what the scan of the repository reaches there.
-    """
-    from app.services.analysis import find_repo_root
-
-    repo = find_repo_root(graph.root)
-    if repo == graph.root:
-        return set(), set()
-    files = [f for f in walk_source_files(repo, TS_EXTENSIONS) if not _sample_data(_rel(f, repo)) and not re.search(r"\.d\.[cm]?ts$", f.name)]
-    whole = Graph(repo, files, graph.deadline)
-    inside = set(graph.infos)
-    starts = []
-    for entries in find_entries(whole, extra_globs):
-        found = entries & inside
-        for f in whole.reach(entries):
-            here = graph.edges.get(f, set()) | graph.texts.get(f, set())
-            found |= {t for t in whole.edges.get(f, set()) | whole.texts.get(f, set()) if t in inside and t not in here}
-        starts.append(found)
-    return starts[0], starts[1]
-
-
 def config_entries(root: Path) -> list[str]:
     """Entry globs from ``srcly.toml`` at the Git root (relative to that file)."""
     return list(srcly_config.load(root).entries)
@@ -638,9 +612,6 @@ def find_entries(graph: Graph, extra_globs: Iterable[str] = ()) -> tuple[set[Pat
         if (folder / "manifest.json").is_file():
             prod |= _extension_entries(folder, graph)
     prod |= _run_scripts(graph, prod | tests)
-    outside_prod, outside_tests = _repo_entries(graph, extra_globs)
-    prod |= outside_prod
-    tests |= outside_tests - prod
     from app.services.analysis import find_repo_root
 
     repo = find_repo_root(root)
@@ -878,8 +849,21 @@ def _drop_export_fix(info: TsFileInfo, local: str) -> Optional[dict]:
 
 
 def analyze(root: Path, files: Optional[list[Path]] = None, tool_id: str = "srcly-reach", deadline: float = float("inf")) -> Optional[list[Finding]]:
-    """Findings for ``root``, or ``None`` when it has no production entry to walk from."""
+    """
+    Findings for ``root``, or ``None`` when it has no production entry to walk from. A scan of a folder inside a Git
+    repository lists what the scan of the repository lists there: the entries, importers and tests outside the folder
+    decide what is used inside it.
+    """
     root = root.resolve()
+    from app.services.analysis import find_repo_root
+
+    repo = find_repo_root(root)
+    if repo != root and root.is_dir():
+        found = analyze(repo, None, tool_id, deadline)
+        if found is None:
+            return None
+        keep = {Path(f).resolve() for f in files} if files is not None else None
+        return [f for f in found if root in Path(f.path).parents and (keep is None or Path(f.path) in keep)]
     files = files if files is not None else walk_source_files(root, TS_EXTENSIONS)
     files = [f for f in files if not _sample_data(_rel(f, root)) and not re.search(r"\.d\.[cm]?ts$", f.name)]
     graph = Graph(root, files, deadline)
