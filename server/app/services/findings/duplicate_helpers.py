@@ -22,10 +22,13 @@ more non-test TypeScript files of one package (the nearest ``package.json``), wh
 
 A same-body group whose copies read a top-level name that each file defines differently
 (``readCollapsed`` and its file's ``COLLAPSED_KEY``) does more than one job: the finding says to pass
-that name in, not to import one copy. An imported name counts as its definition when a relative
-import resolves, else as where it comes from; ``import.meta`` and ``__dirname`` count as the file's
-folder. When the body also assigns the name (a seed), each file needs its own state, and the
-finding says so.
+that name in, not to import one copy. A top-level name counts with everything it reads from its own
+file, in turn (a `noise` that calls its file's `random`). An imported name counts as its definition
+when a relative import resolves, through re-exports, else as where it comes from. ``import.meta.url``
+and ``__filename`` count as the file, ``import.meta.dirname``, ``__dirname`` and a URL made from a
+relative path count as its folder, and ``import.meta.env`` is the same everywhere. When the body
+assigns a top-level name (a seed), or reads one of its file's functions that does, each file needs
+its own state even when the start values match, and the finding says so.
 
 A group whose bodies differ (a drift) carries ``bug`` stakes with ``low`` confidence, so it ranks
 above a plain copy: its callers in different files may get different answers for one input, but a
@@ -172,42 +175,115 @@ def _imports(root) -> dict[str, tuple[str, str]]:
     return out
 
 
-def definitions(path: str, source: bytes) -> dict[str, str]:
-    """Each top-level declaration's tokens, by name: what another file's import of it reads."""
-    return {name: _shape(node) for name, node in _top(_parser(path).parse(source).root_node)}
+_META = re.compile(r"\bimport \. meta(?: \. (\w+))?")
+# `new URL("./x.json", import.meta.url)` names a file by its folder.
+_SIBLING = re.compile(r"new URL \( (['\"`]) \S+ \1 , import \. meta \. url \)")
+STATE = "<state "
 
 
-def _shape(node) -> str:
-    return _body(node).tokens if node.type in _FUNCTIONS else " ".join(_tokens(node, {}))
+def _here(tokens: str, free: set[str], path: str) -> dict[str, str]:
+    """Module-relative values the tokens read: the same text reads another file or folder in another file.
+    ``import.meta.env`` is the build's, the same in every file; ``import.meta.dirname`` and a URL made
+    from a relative path and ``import.meta.url`` read the folder."""
+    folder = posixpath.dirname(path)
+    out = {}
+    props = set(_META.findall(_SIBLING.sub("import . meta . dirname", tokens))) - {"env"}
+    if props:
+        out["import.meta"] = f"<{folder}>" if props == {"dirname"} else f"<{path}>"
+    if "__dirname" in free:
+        out["__dirname"] = f"<{folder}>"
+    if "__filename" in free:
+        out["__filename"] = f"<{path}>"
+    return out
 
 
-def helpers(path: str, source: bytes) -> list[Helper]:
+def _mark(path: str, spec: str, name: str) -> str:
+    """Where an imported name comes from, for when its definition is not read."""
+    if spec.startswith("."):
+        return f"<import {_EXT.sub('', posixpath.normpath(posixpath.join(posixpath.dirname(path), spec)))} {name}>"
+    return f"<import {spec.removeprefix('node:')} {'*' if name == 'default' else name}>"
+
+
+@dataclass
+class _Module:
+    defs: dict[str, str]
+    """Each top-level name's tokens, followed by what it reads from its file, in turn: another of its
+    names, an import (where it comes from), ``import.meta``, and ``<state path>`` when it assigns a
+    top-level name (each file keeps its own)."""
+    fns: list[tuple[str, Node, _Body]]
+    imports: dict[str, tuple[str, str]]
+    named: dict[str, tuple[str, str]]
+    """Re-exports: {exported name: (module specifier, name there)}."""
+    star: list[str]
+    """``export * from`` specifiers."""
+
+
+def _module(path: str, source: bytes) -> _Module:
     root = _parser(path).parse(source).root_node
-    defs: dict[str, str] = {}
+    own: dict[str, tuple[str, set[str], set[str]]] = {}
     fns = []
     for name, node in _top(root):
         if node.type in _FUNCTIONS:
             body = _body(node)
-            defs[name] = body.tokens
+            own[name] = (body.tokens, body.free, body.writes)
             fns.append((name, node, body))
         else:
-            defs[name] = _shape(node)
+            free: set[str] = set()
+            own[name] = (" ".join(_tokens(node, {}, free)), free, set())
     imports = _imports(root)
-    folder = posixpath.dirname(path)
-    # Module-relative values: the same text reads another folder in another file.
-    where = {"import.meta": folder, "__dirname": folder, "__filename": path}
+    full: dict[str, str] = {}
+
+    def closure(name: str, stack: frozenset[str]) -> str:
+        if name in full:
+            return full[name]
+        if name in stack:
+            return f"<again {name}>"
+        tokens, free, writes = own[name]
+        parts = [tokens, *(f"{n} = {v}" for n, v in sorted(_here(tokens, free, path).items()))]
+        if writes & own.keys():
+            parts.append(f"{STATE}{path}>")
+        inner = stack | {name}
+        parts += [f"{d} = {closure(d, inner)}" for d in sorted(free & own.keys() - {name})]
+        parts += [f"{d} = {_mark(path, *imports[d])}" for d in sorted(free & imports.keys() - own.keys())]
+        full[name] = " | ".join(parts)
+        return full[name]
+
+    defs = {name: closure(name, frozenset()) for name in own}
+    named: dict[str, tuple[str, str]] = {}
+    star: list[str] = []
+    for top in (t for t in root.named_children if t.type == "export_statement"):
+        source_node = top.child_by_field_name("source")
+        spec = _text(source_node)[1:-1] if source_node is not None else None
+        clause = next((c for c in top.named_children if c.type == "export_clause"), None)
+        if clause is None:
+            if spec is not None and not any(c.type == "namespace_export" for c in top.named_children):
+                star.append(spec)
+            continue
+        for sp in (c for c in clause.named_children if c.type == "export_specifier"):
+            name, alias = sp.child_by_field_name("name"), sp.child_by_field_name("alias")
+            there, out = _text(name), _text(alias or name)
+            if spec is not None:
+                named[out] = (spec, there)
+            elif there in own:
+                defs.setdefault(out, defs[there])
+            elif there in imports:
+                named[out] = imports[there]
+    return _Module(defs, fns, imports, named, star)
+
+
+def helpers(path: str, source: bytes) -> list[Helper]:
+    m = _module(path, source)
     out = []
-    for name, node, body in fns:
+    for name, node, body in m.fns:
         if not HELPER.match(name):
             continue
         params = _params(node.child_by_field_name("parameters") or node.child_by_field_name("parameter"))
-        reads = {n: defs[n] for n in body.free if n in defs and n != name}
-        reads |= {n: f"<{v}>" for n, v in where.items() if n in body.free or (n == "import.meta" and "import . meta" in body.tokens)}
+        reads = {n: m.defs[n] for n in body.free if n in m.defs and n != name} | _here(body.tokens, body.free, path)
         out.append(Helper(
             name, path, node.start_point.row + 1, body.tokens, tuple(t for _n, t in params),
             tuple(sorted(reads.items())),
-            tuple(sorted((n, *imports[n]) for n in body.free if n in imports and n not in defs)),
-            tuple(sorted(n for n in body.writes if n in defs or n in imports)),
+            tuple(sorted((n, *m.imports[n]) for n in body.free if n in m.imports and n not in m.defs)),
+            tuple(sorted(n for n in body.writes if n in m.defs)),
         ))
     return out
 
@@ -501,11 +577,17 @@ Resolve = Callable[[str, str, str], Optional[str]]
 def _source(c: Helper, spec: str, name: str, resolve: Optional[Resolve]) -> str:
     """What an imported name is: its definition's tokens when ``resolve`` finds it, else where it comes from."""
     found = resolve(c.path, spec, name) if resolve is not None else None
-    if found is not None:
-        return found
-    if spec.startswith("."):
-        return f"<import {_EXT.sub('', posixpath.normpath(posixpath.join(posixpath.dirname(c.path), spec)))} {name}>"
-    return f"<import {spec.removeprefix('node:')} {'*' if name == 'default' else name}>"
+    return found if found is not None else _mark(c.path, spec, name)
+
+
+def _read_values(copies: list[Helper], resolve: Optional[Resolve]) -> dict[str, set[str]]:
+    seen: dict[str, set[str]] = defaultdict(set)
+    for c in copies:
+        for n, d in c.reads:
+            seen[n].add(d)
+        for n, spec, name in c.imports:
+            seen[n].add(_source(c, spec, name, resolve))
+    return seen
 
 
 def _differing_reads(copies: list[Helper], resolve: Optional[Resolve]) -> list[str]:
@@ -513,13 +595,7 @@ def _differing_reads(copies: list[Helper], resolve: Optional[Resolve]) -> list[s
 
     A name one file defines and another imports from elsewhere differs too, unless the import
     resolves to the same definition (``resolve``)."""
-    seen: dict[str, set[str]] = defaultdict(set)
-    for c in copies:
-        for n, d in c.reads:
-            seen[n].add(d)
-        for n, spec, name in c.imports:
-            seen[n].add(_source(c, spec, name, resolve))
-    return sorted(n for n, ds in seen.items() if len(ds) > 1)
+    return sorted(n for n, ds in _read_values(copies, resolve).items() if len(ds) > 1)
 
 
 def _names(names: list[str]) -> str:
@@ -558,16 +634,19 @@ def _same_body(name: str, kept: list[Helper], where: str, resolve: Optional[Reso
     at = kept[0]
     others = ", ".join(_where(c) for c in kept if c is not at)
     text = f"`{name}` is declared in {len(kept)} files{where} with the same body: here and {others}."
-    reads = _differing_reads(kept, resolve)
-    if not reads:
-        return text + " Keep one and import it."
-    written = [n for n in reads if any(n in c.writes for c in kept)]
-    if written:
+    values = _read_values(kept, resolve)
+    reads = sorted(n for n, ds in values.items() if len(ds) > 1)
+    # A top-level name the body assigns is each file's own, even with one initial value; so is a
+    # read that assigns one in its own file (a `random` with its own seed).
+    state = sorted({n for c in kept for n in c.writes} | {n for n in reads if any(STATE in d for d in values[n])})
+    if state:
         # A value parameter would drop the update: each file needs its own state.
         return text + (
-            f" Same body, but each file keeps its own {_names(written)}, which the body changes: "
+            f" Same body, but each file keeps its own state in {_names(state)}: "
             f"keep one that makes the state and the function together, and have each file make its own."
         )
+    if not reads:
+        return text + " Keep one and import it."
     it, them = ("it", "a parameter") if len(reads) == 1 else ("them", "parameters")
     differ = "differs" if len(reads) == 1 else "differ"
     return text + f" Same body, but {_names(reads)} {differ} per file: keep one that takes {it} as {them}, and pass {it} in."
@@ -651,23 +730,29 @@ def check_files(root: Path, files: list[str], tool_id: str, deadline: float) -> 
         checked.append(str(full))
         found.extend(helpers(rel, source))
 
-    defs: dict[str, dict[str, str]] = {}
+    mods: dict[str, Optional[_Module]] = {}
 
-    def resolve(importer: str, spec: str, name: str) -> Optional[str]:
-        """The tokens of what a relative import names, read from the file it points to."""
-        if not spec.startswith("."):
+    def resolve(importer: str, spec: str, name: str, depth: int = 0) -> Optional[str]:
+        """The tokens of what a relative import names, read from the file it points to, through re-exports."""
+        if not spec.startswith(".") or depth > 5:
             return None
         base = _EXT.sub("", posixpath.normpath(posixpath.join(posixpath.dirname(importer), spec)))
         for rel in (base + e for e in (*EXTENSIONS, *(f"/index{x}" for x in EXTENSIONS))):
-            if rel not in defs:
+            if rel not in mods:
                 full = (root / rel).resolve()
                 try:
                     ok = full.is_relative_to(root) and full.is_file() and full.stat().st_size <= MAX_ANALYZED_FILE_BYTES
-                    defs[rel] = definitions(rel, full.read_bytes()) if ok else {}
+                    mods[rel] = _module(rel, full.read_bytes()) if ok else None
                 except OSError:
-                    defs[rel] = {}
-            if defs[rel]:
-                return defs[rel].get(name)
+                    mods[rel] = None
+            m = mods[rel]
+            if m is None:
+                continue
+            if name in m.defs:
+                return m.defs[name]
+            if name in m.named:
+                return resolve(rel, *m.named[name], depth + 1)
+            return next((hit for s in m.star if (hit := resolve(rel, s, name, depth + 1)) is not None), None)
         return None
 
     # A drift (copies that differ) can give callers different answers: it ranks with bugs, a plain copy

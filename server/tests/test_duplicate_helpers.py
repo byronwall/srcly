@@ -112,21 +112,32 @@ def test_two_file_pairs_weak_names_and_file_local_reads(tmp_path: Path):
         'const COLLAPSED_KEY = "c.collapsed";\nconst readCollapsed = () => localStorage.getItem(COLLAPSED_KEY) === "1";\n',
         "d.ts": "function plural(n: number, w: string) { return n === 1 ? w : w + 's'; }\n",
         "e.ts": "function plural(n: number, w: string) { return n === 1 ? w : w + 's'; }\n",
-        # Same body, but the seed each file keeps changes on every call: a value parameter would drop that.
-        **{f"r{i}.ts": f"let seed = {i};\nexport function nextRandom() {{ seed = (seed * 48271) % 2147483647; return seed; }}\n" for i in range(3)},
+        # Same body, but the seed each file keeps changes on every call, even from one start value: a value
+        # parameter would drop that. A copy that calls such a function in its own file keeps state too.
+        **{f"r{i}.ts": "let seed = 1;\nexport function nextRandom() { seed = (seed * 48271) % 2147483647; return seed; }\n"
+           "export function noiseAt(x: number) { return nextRandom() * x; }\n" for i in range(3)},
         # Same body; KEY is local in k1.ts and imported from another module in k2.ts, from k1.ts itself in k3.ts.
         "k1.ts": 'export const KEY = "k1";\nexport function readKey() { return localStorage.getItem(KEY); }\n',
         "k2.ts": 'import { KEY } from "./keys";\nexport function readKey() { return localStorage.getItem(KEY); }\n',
         "k3.ts": 'import { KEY } from "./k1";\nexport function readKey() { return localStorage.getItem(KEY); }\n',
         "keys.ts": 'export const KEY = "other";\n',
+        # One KEY through two re-exports: the same.
+        "p1.ts": 'import { KEY } from "./star";\nexport function keyLabel() { return "key " + KEY; }\n',
+        "p2.ts": 'import { KEY } from "./named";\nexport function keyLabel() { return "key " + KEY; }\n',
+        "star.ts": 'export * from "./k1";\n',
+        "named.ts": 'export { KEY } from "./k1";\n',
     }
     for name, code in files.items():
         (tmp_path / name).write_text(code)
     found, _ = duplicate_helpers.check_files(tmp_path.resolve(), sorted(files), "t", float("inf"))
     assert {f.stakes for f in found} == {None}  # plain copies rank at the rule's level
     assert sorted(f.message for f in found) == [
+        "`keyLabel` is declared in 2 files with the same body: here and p2.ts:2. Keep one and import it.",
         "`nextRandom` is declared in 3 files with the same body: here and r1.ts:2, r2.ts:2. "
-        "Same body, but each file keeps its own `seed`, which the body changes: "
+        "Same body, but each file keeps its own state in `seed`: "
+        "keep one that makes the state and the function together, and have each file make its own.",
+        "`noiseAt` is declared in 3 files with the same body: here and r1.ts:3, r2.ts:3. "
+        "Same body, but each file keeps its own state in `nextRandom`: "
         "keep one that makes the state and the function together, and have each file make its own.",
         "`plural` is declared in 3 files with the same body: here and d.ts:1, e.ts:1. Keep one and import it.",
         "`readCollapsed` is declared in 3 files with the same body: here and b.ts:6, c.ts:3. "
