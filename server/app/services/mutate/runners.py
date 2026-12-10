@@ -6,8 +6,8 @@ Runners: run the listed tests once against what is on disk in the copy, and name
   parent and keep spinning.
 - ``WarmVitest`` keeps one Vitest loaded (``warm_vitest.mjs``); 0.04–0.09 s per mutant against
   0.8–1.8 s cold on Visual Notes.
-- ``WarmPytest`` is a fork server (``warm_pytest.py``) that preloads pytest and third-party modules,
-  never the code under test.
+- ``WarmSession`` is one collected pytest session (``warm_pytest.py``) that forks a child per mutant and swaps
+  the mutated functions' code objects in memory: only the tests that ran the mutated lines, up to ``jobs`` at once.
 
 A run returns ``(outcome, why, passed)``: outcome is killed, survived, timeout or not-a-kill. Each runner's
 ``failed`` then names the tests that failed, for every runner: a kill names its tests.
@@ -17,8 +17,8 @@ mutant is off the disk.
 
 from __future__ import annotations
 
-import ast
 import collections
+import itertools
 import json
 import os
 import queue
@@ -28,6 +28,7 @@ import shutil
 import signal
 import subprocess
 import threading
+import time
 from pathlib import Path
 from typing import Callable
 
@@ -659,12 +660,19 @@ class _Worker:
             self.start()
             self.restarts += 1
 
-    def ask(self, job: dict, timeout: float) -> dict | None:
-        """The answer, or None on a timeout (the worker is then killed)."""
+    def send(self, job: dict) -> None:
         if self.proc is None:
             raise WarmError("the warm worker was not restarted")
         self.proc.stdin.write(json.dumps(job) + "\n")
         self.proc.stdin.flush()
+
+    def next_answer(self, timeout: float) -> dict | None:
+        """The next ``@@`` answer, or None when none comes within ``timeout``."""
+        return self._next(timeout)
+
+    def ask(self, job: dict, timeout: float) -> dict | None:
+        """The answer, or None on a timeout (the worker is then killed)."""
+        self.send(job)
         answer = self._next(timeout)
         if answer is None:
             self.close()
@@ -730,100 +738,148 @@ def pytest_parts(cmd: list[str], cwd: Path) -> tuple[list[str], list[str]] | Non
     return None
 
 
-def preload_modules(tests: list[Path], roots: list[Path]) -> list[str]:
-    """
-    Third-party modules the tests reach, read with ``ast`` (nothing is imported here). A module is
-    the project's own when its file is under one of ``roots``; the walk follows those and collects
-    the rest by top-level name. The worker refuses to start if it still loads project code.
-    """
-    found: set[str] = set()
-    seen: set[Path] = set()
-    todo = list(tests)
+def _coverage_lib(scratch: Path) -> str | None:
+    """A folder that holds only a link to srcly's own coverage.py, for a test environment that has none."""
+    import importlib.util
 
-    def local(name: str, base: Path | None) -> Path | None:
-        parts = name.split(".")
-        for root in ([base] if base else []) + roots:
-            for cand in (root.joinpath(*parts).with_suffix(".py"), root.joinpath(*parts, "__init__.py")):
-                if cand.is_file():
-                    return cand
+    spec = importlib.util.find_spec("coverage")
+    if spec is None or not spec.submodule_search_locations:
         return None
-
-    while todo and len(seen) < 3000:
-        path = todo.pop()
-        if path in seen:
-            continue
-        seen.add(path)
-        try:
-            tree = ast.parse(path.read_bytes())
-        except (OSError, SyntaxError, ValueError):
-            continue
-        for node in ast.walk(tree):
-            names: list[tuple[str, Path | None]] = []
-            if isinstance(node, ast.Import):
-                names = [(a.name, None) for a in node.names]
-            elif isinstance(node, ast.ImportFrom):
-                if node.level:
-                    base = path.parent
-                    for _ in range(node.level - 1):
-                        base = base.parent
-                    mod = node.module or ""
-                    names = [(f"{mod}.{a.name}" if mod else a.name, base) for a in node.names] + ([(mod, base)] if mod else [])
-                elif node.module:
-                    names = [(node.module, None)] + [(f"{node.module}.{a.name}", None) for a in node.names]
-            for name, base in names:
-                hit = local(name, base)
-                if hit is not None:
-                    todo.append(hit)
-                    # A package's __init__ runs when anything below it is imported.
-                    for parent in hit.parents:
-                        if (parent / "__init__.py").is_file() and parent / "__init__.py" not in seen:
-                            todo.append(parent / "__init__.py")
-                        if parent in roots:
-                            break
-                elif base is None and local(name.split(".")[0], None) is None:
-                    found.add(name.split(".")[0])
-    return sorted(n for n in found if n not in ("__future__", "conftest"))
+    lib = scratch / "coverage-lib"
+    lib.mkdir(exist_ok=True)
+    link = lib / "coverage"
+    if not link.exists():
+        link.symlink_to(spec.submodule_search_locations[0], target_is_directory=True)
+    return str(lib)
 
 
-class WarmPytest:
+class WarmSession:
+    """
+    One collected pytest session (``warm_pytest.py``) that forks a child per mutant and swaps the mutated functions'
+    code objects in memory: nothing is written to disk, and conftest may import the project. The baseline records
+    which tests run each line of the target file, so a mutant runs only the tests that reach it, fastest first, and
+    stops at its first failure. Up to ``jobs`` children run at once. A cold baseline runs beside the warm one, in the
+    same copy, and the two must agree before a warm verdict counts.
+    """
+
     name = "warm pytest"
 
-    def __init__(self, cwd: Path, cmd: list[str], tests: list[str], roots: list[Path], scratch: Path, env: dict[str, str]):
+    def __init__(self, cwd: Path, cmd: list[str], tests: list[str], target: Path, scratch: Path, env: dict[str, str],
+                 jobs: int, cold: Cold | None = None):
         parts = pytest_parts(cmd, cwd)
         if parts is None:
             raise WarmError("could not find the Python interpreter in the pytest command")
-        interp, self.args = parts
-        self.tests, self.plugin, self.ran_file = tests, ran_plugin(cmd), scratch / "pytest-ran.txt"
-        self.failed_file = scratch / "pytest-failed.txt"
+        interp, args = parts
+        self.jobs = jobs
+        self.dir = scratch / "session"
+        self.dir.mkdir(exist_ok=True)
+        self.log = scratch / "session.log"
+        config = scratch / "session.json"
+        config.write_text(json.dumps({"args": [*args, *tests], "target": str(target), "jobs": jobs,
+                                      "dir": str(self.dir), "log": str(self.log), "coverage_lib": _coverage_lib(scratch)}))
         self.ran: list[Path] | None = None
         self.failed: list[str] = []
-        paths = [cwd, cwd / "src", *{(cwd / t.split("::")[0]).parent for t in tests}]
-        named = [cwd / t.split("::")[0] for t in tests]
-        files = [f for p in named for f in (sorted(p.rglob("test*.py")) if p.is_dir() else [p])]
-        preload = preload_modules(files, [p for p in paths if p.is_dir()])
-        argv = [*interp, str(HERE / "warm_pytest.py"), *map(str, roots), "--", *preload]
-        self.worker = _Worker(argv, cwd, start_timeout=120, env={**env, "SRCLY_RAN": str(self.ran_file), "SRCLY_FAILED": str(self.failed_file)})
-        self.worker.start()
+        self.covmap: dict[int, set[str]] | None = None
+        self.coverage_why = "no baseline yet"
+        self.secs: dict[str, float] = {}
+        self.order: dict[str, int] = {}
+        self.cold, self.cold_baseline, self.cold_secs = cold, None, None
+        self._cold_thread = None
+        if cold is not None:
+            def baseline() -> None:
+                t = time.perf_counter()
+                self.cold_baseline = cold.run(600.0)
+                self.cold_secs = time.perf_counter() - t
+
+            self._cold_thread = threading.Thread(target=baseline, daemon=True)
+            self._cold_thread.start()
+        self.ids = itertools.count(1)
+        self.worker = _Worker([*interp, str(HERE / "warm_pytest.py"), str(config)], cwd, start_timeout=600, env=env)
+        try:
+            self.info = self.worker.start()
+        except BaseException:
+            self.close()
+            raise
+
+    def _ask_all(self, jobs: list[dict], wait: float) -> list[dict]:
+        """Send every job, then read their answers in any order; a worker that dies or hangs answers the rest with an error."""
+        for job in jobs:
+            job["id"] = next(self.ids)
+        got: dict[int, dict] = {}
+        try:
+            if self.worker.proc is None:
+                raise WarmError("the warm session was not running")
+            for job in jobs:
+                self.worker.send(job)
+            while len(got) < len(jobs):
+                answer = self.worker.next_answer(wait)
+                if answer is None:
+                    self.worker.close()
+                    raise WarmError(f"the warm session gave no answer in {wait:.0f} s")
+                got[answer.get("id")] = answer
+        except (WarmError, OSError, ValueError) as e:
+            self.worker.close()
+            why = " ".join(str(e).split())
+            return [got.get(j["id"]) or {"error": why} for j in jobs]
+        return [got[j["id"]] for j in jobs]
 
     def run(self, timeout: float) -> tuple[str, str, int]:
-        # srcly times the job, so a timeout kills the worker through `_kill`, helpers and all (#719); the worker's
-        # own limit is a backstop. The worker starts again after the mutant is off the disk.
+        """The baseline: every test, with per-test coverage of the target file; then the cold baseline must agree."""
         self.ran, self.failed = None, []
-        self.ran_file.unlink(missing_ok=True)
-        self.failed_file.unlink(missing_ok=True)
-        answer = self.worker.ask({"args": self.args + self.tests + self.plugin, "timeout": timeout + 30}, timeout)
-        if answer is None or answer.get("timeout"):
+        answer = self._ask_all([{"op": "baseline", "timeout": timeout}], timeout + 60)[0]
+        if self._cold_thread is not None:
+            self._cold_thread.join()
+        if answer.get("timeout"):
             return "timeout", f"ran past {timeout:.0f} s", 0
-        if "code" not in answer:
-            return "not-a-kill", "the pytest child gave no result", 0
-        self.ran = pytest_ran(self.ran_file) if self.plugin else None
-        outcome = pytest_outcome(answer["code"], answer.get("out", ""))
-        if outcome[0] == "killed":
-            self.failed = pytest_failed(self.failed_file if self.plugin else None, answer.get("out", ""))
-        return outcome
+        if "error" in answer:
+            raise WarmError(answer["error"])
+        passed = answer.get("passed", 0)
+        if answer.get("failed"):
+            self.failed = answer["failed"]
+            return "killed", _short(answer.get("why") or answer["failed"][0], 200), passed
+        if not answer.get("ran"):
+            return "not-a-kill", "no test ran", 0
+        self.ran = [Path(f) for f in answer.get("files", [])]
+        self.secs = answer.get("secs_by_test", {})
+        cov = answer.get("coverage") or {}
+        if "lines" in cov:
+            tests = cov["tests"]
+            self.order = {t: i for i, t in enumerate(tests)}
+            self.covmap = {int(line): {tests[i] for i in idx} for line, idx in cov["lines"].items()}
+            self.coverage_why = ""
+        else:
+            self.coverage_why = cov.get("none", "no coverage map")
+        if self.cold_baseline is not None:
+            outcome, why, cold_passed = self.cold_baseline
+            if outcome != "survived":
+                return "not-a-kill", f"the cold baseline beside it did not pass ({outcome}: {_short(why)})", passed
+            if cold_passed and cold_passed != passed:
+                return "not-a-kill", f"the warm baseline passed {passed} tests and the cold one {cold_passed}", passed
+        return "survived", f"{passed} passed", passed
+
+    def select(self, span: tuple[int, int] | None, control: bool = False) -> list[str] | None:
+        """
+        The tests that ran any line of ``span`` in the baseline, fastest first; None runs every test (no coverage map,
+        or a mutant srcly cannot place). A control with no covering test runs every test, so it survives as cold does.
+        """
+        if self.covmap is None or span is None:
+            return None
+        hit: set[str] = set()
+        for line in range(span[0], span[1] + 1):
+            hit |= self.covmap.get(line, set())
+        if not hit and control:
+            return None
+        return sorted(hit, key=lambda t: (self.secs.get(t, 0.0), self.order.get(t, 0)))
+
+    def mutants(self, jobs: list[tuple[str, list[str] | None]], timeout: float) -> list[dict]:
+        """One answer per (mutated source, tests): failed/why/passed/ran/tests_run, or refused, timeout or error."""
+        return self._ask_all([{"op": "mutant", "src": src, "tests": tests, "stop": True, "timeout": timeout}
+                              for src, tests in jobs], timeout + 60)
 
     def restored(self) -> None:
-        self.worker.restart()
+        pass
 
     def close(self) -> None:
         self.worker.close()
+        if self.cold is not None:
+            self.cold.close()
