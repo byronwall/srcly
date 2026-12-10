@@ -247,7 +247,7 @@ export const LENS_BAR_CSS = `
 .cap-lens-pick:focus-visible { outline: 2px solid var(--plc-border-focus); outline-offset: 1px; }
 .cap-lens-says { min-width: 0; flex: 1 1 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 12px; color: var(--plc-on-subtle); }
 .cap-lens-end { display: inline-flex; flex: none; align-items: center; gap: 4px; margin-left: auto; }
-.cap-lens-menu { width: 440px; max-height: min(640px, calc(100vh - 140px)); overflow-y: auto; padding: 6px; border-radius: 8px; font-size: 12px; }
+.cap-lens-menu { width: 440px; max-height: min(680px, calc(100vh - 132px)); overflow-y: auto; padding: 6px; border-radius: 8px; font-size: 12px; }
 .cap-lens-group + .cap-lens-group { margin-top: 4px; padding-top: 4px; border-top: 1px solid var(--plc-divider); }
 .cap-lens-group-title { padding: 4px 8px 2px 28px; font-size: 11px; font-weight: 600; color: var(--plc-on-subtle); }
 .cap-lens-row { display: grid; grid-template-columns: 14px minmax(0, 1fr) auto; column-gap: 6px; row-gap: 1px; width: 100%; padding: 3px 8px; border-radius: 6px; text-align: left; color: var(--plc-on-surface); cursor: pointer; }
