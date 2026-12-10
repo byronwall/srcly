@@ -6,7 +6,16 @@
 
 A ``reach`` rule walks the value imports from each ``from`` file and reports the first import that
 lands on a target: a package name (``react``, ``@radix-ui/*``) or a glob of files. A ``import`` rule
-reports each import in a ``from`` file that lands on a target. Globs are relative to the Git root.
+reports each import in a ``from`` file that lands on a target. Globs are relative to the Git root;
+``layer:<name>`` stands for the files ``[layers]`` puts in that layer, and ``except`` leaves files or
+packages out (not a from file, not a target). Test files are never from files.
+
+A break is reported on its leaving import: the first import on the path that lands on a target, since
+a target behind it (``pg`` behind ``db.ts``) goes when that import goes. Breaks whose leaving imports
+name one file (the barrel an import goes through, else the file) fold into one finding that lists
+every importer: the fix is to move that file. Each
+import of a package stays its own finding. A target that no file matches, no file imports and no
+``package.json`` declares (``fastapii``) marks the rule not fully checked.
 
 The edges are ``services/deps``' graph (``collect_edges``): tsconfig paths, workspace packages and
 barrels resolved, and an import whose names are used only as types is a type edge, which the rule
@@ -381,6 +390,45 @@ def _chain(g: _Graph, path: list[DepEdge]) -> str:
     return " → ".join(steps)
 
 
+class _Group:
+    """The breaks of one rule whose leaving imports name one file, or one import of a package: one fix."""
+
+    def __init__(self, name: str) -> None:
+        self.name = name  # the file the imports name, or the package
+        self.targets: set[str] = set()
+        self.froms: set[Path] = set()
+        self.paths: dict[tuple[Path, int], tuple[Path, list[DepEdge]]] = {}  # leaving import → (from file, path)
+
+
+_LISTED = 10
+
+
+def _finding(g: _Graph, rule: srcly_config.Boundary, group: _Group, inside: Callable[[Path], bool], tool_id: str) -> Finding:
+    """One finding for a group, on its first leaving import inside the scan, listing the others."""
+    sites = sorted(group.paths, key=lambda k: (g.rel(k[0]), k[1]))
+    at = next((k for k in sites if inside(k[0])), sites[0])
+    src, path = group.paths[at]
+    last = path[-1]
+    targets = ", ".join(sorted(group.targets))
+    name = group.name
+    listed = ", ".join(f"{g.rel(f)}:{line}" for f, line in sites[:_LISTED]) + (f" and {len(sites) - _LISTED} more" if len(sites) > _LISTED else "")
+    files = len({f for f, _ in sites})
+    who = f"{files} files import" if files == len(sites) else f"{len(sites)} imports in {files} files name"
+    if rule.kind == "import":
+        if len(sites) == 1:
+            text = f'"{rule.name}": {g.rel(last.source)}:{last.line} imports {_landing(g, last)[1:-1]}, which matches {targets}'
+        else:
+            text = f'"{rule.name}": {who} {name}, which matches {targets}: {listed}'
+    else:
+        text = f'"{rule.name}": {g.rel(src)} reaches {targets}: {_chain(g, path)}'
+        if len(sites) > 1:
+            text += f"; {who} {name}: {listed}"
+        others = len(group.froms) - 1
+        if others:
+            text += f" (also from {others} other from file{'s' if others > 1 else ''})"
+    return Finding(str(last.source), last.line, last.line, 1, RULE, text, "error", tool_id)
+
+
 def _not_checked(g: _Graph, name: str, sources: set[Path], imports: list[DepEdge]) -> str:
     shown = ", ".join(f'{g.rel(e.source)}:{e.line} imports "{e.spec}"' for e in imports[:3])
     more = f" and {len(imports) - 3} more" if len(imports) > 3 else ""
@@ -403,11 +451,13 @@ def analyze(
     tool_id: str = RULE,
     deadline: float = float("inf"),
     layer: Layer = lambda rel: None,
+    inside: Callable[[Path], bool] = lambda path: True,
 ):
     """``(findings, reasons, files checked)`` for every rule over the import graph of ``repo``.
 
     ``reasons``: rule name → (why it is not fully checked, its from files). ``layer``: a Git-root path's
-    ``[layers]`` name, for ``layer:<name>`` patterns.
+    ``[layers]`` name, for ``layer:<name>`` patterns. ``inside``: whether a file is in the scan, so a
+    folded finding sits on an import the scan shows.
     """
     g = _Graph(repo, deadline)
     findings: list[Finding] = []
@@ -418,31 +468,38 @@ def analyze(
     present = (rels, imported | g.declared())
     for rule in rules:
         whys = [why] if (why := _no_such_target(g, rule, layer, present)) else []
-        # A test is not a source: it may import what its subject may not (a fixture, the database).
-        sources = [
-            f
-            for f, rel in zip(g.files, rels)
-            if not is_test_path(rel) and _matches(rel, True, rule.sources, layer) and not _matches(rel, True, rule.exceptions, layer)
+        matched = [
+            (f, rel) for f, rel in zip(g.files, rels) if _matches(rel, True, rule.sources, layer) and not _matches(rel, True, rule.exceptions, layer)
         ]
+        # A test is not a source: it may import what its subject may not (a fixture, the database).
+        sources = [f for f, rel in matched if not is_test_path(rel)]
         if not sources:
-            reasons[rule.name] = ("; ".join([f'"{rule.name}": from matches no file ({", ".join(rule.sources)})', *whys]), [])
+            what = "only test files, which are never from files" if matched else "no file"
+            reasons[rule.name] = ("; ".join([f'"{rule.name}": from matches {what} ({", ".join(rule.sources)})', *whys]), [])
             continue
         blocked: dict[tuple, DepEdge] = {}
         blocked_from: set[Path] = set()
-        # (file, line, target) → the finding and every from file that hits it
-        hits: dict[tuple, tuple[Finding, list[Path]]] = {}
+        # The file or package the leaving import lands on → its breaks: one fix, so one finding.
+        hits: dict[tuple, _Group] = {}
 
         def hit(src: Path, path: list[DepEdge], target: str) -> None:
-            last = path[-1]
-            key = (last.source, last.line, target)
-            if key in hits:
-                hits[key][1].append(src)
-                return
-            if rule.kind == "import":
-                text = f'"{rule.name}": {g.rel(last.source)}:{last.line} imports {_landing(g, last)[1:-1]}, which matches {target}'
+            # The leaving import: the first on the path that lands on a target. A target behind it
+            # (`pg` behind `db.ts`) is the same break, cut at the same import.
+            lead = next(i for i, e in enumerate(path) if i == len(path) - 1 or g.match(e, rule, layer))
+            path = path[: lead + 1]
+            # The file an import names (a barrel, else the file) is one fix however many import it: move
+            # it. One import line names one file. A package is not a file: each import of it is its own fix.
+            leave = path[-1]
+            if isinstance(leave.target, Path):
+                named = leave.through[0] if leave.through else leave.target
+                key: tuple = ("file", named)
+                name = g.rel(named)
             else:
-                text = f'"{rule.name}": {g.rel(src)} reaches {target}: {_chain(g, path)}'
-            hits[key] = (Finding(str(last.source), last.line, last.line, 1, RULE, text, "error", tool_id), [src])
+                key, name = ("import", leave.source, leave.line, leave.target), leave.target
+            group = hits.setdefault(key, _Group(name))
+            group.targets.add(target)
+            group.froms.add(src)
+            group.paths.setdefault((leave.source, leave.line), (src, path))
 
         for src in sources:
             if time.monotonic() > deadline:
@@ -481,11 +538,8 @@ def analyze(
                     if isinstance(e.target, Path) and e.target not in prev:
                         prev[e.target] = e
                         queue.append(e.target)
-        for finding, froms in hits.values():
-            others = len(set(froms)) - 1
-            if others:
-                finding.message += f" (also from {others} other from file{'s' if others > 1 else ''})"
-            findings.append(finding)
+        for group in hits.values():
+            findings.append(_finding(g, rule, group, inside, tool_id))
         if blocked:
             imports = sorted(blocked.values(), key=lambda e: (g.rel(e.source), e.line))
             whys.append(_not_checked(g, rule.name, blocked_from, imports))
@@ -517,8 +571,8 @@ class BoundaryTool(RepoTool):
 
     def check(self):
         deadline = time.monotonic() + self.timeout
-        findings, reasons, checked = analyze(self.repo, self.config.boundaries, self.id, deadline, self.config.repo_layer)
         inside = self.inside
+        findings, reasons, checked = analyze(self.repo, self.config.boundaries, self.id, deadline, self.config.repo_layer, inside)
         # A scan of a subfolder lists what the repo's rules find in it.
         findings = [f for f in findings if inside(f.path)]
         errors = [e for e in self.config.errors if "[boundaries]" in e]

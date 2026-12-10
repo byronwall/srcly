@@ -9,7 +9,7 @@ ui = ["src/ui/**"]
 "queries keep the database on the server" = { from = ["src/data/notes.queries.ts"], reach = ["src/db.ts", "react"] }
 "queries import no database module" = { from = ["src/data/notes.queries.ts"], import = ["src/db.ts"] }
 "the host starts no table worker" = { from = ["src/worker-host.ts"], reach = ["src/workers/table.worker.ts"] }
-"jobs never touch the database" = { from = ["src/job.ts"], reach = ["src/db.ts", "pg"] }
+"jobs never touch the database" = { from = ["src/job.ts", "src/jobs/*.ts"], reach = ["src/db.ts", "pg"] }
 "unknown stays unknown" = { from = ["src/unknown.ts"], reach = ["react"] }
 "the core layer never imports the ui layer" = { from = ["layer:core"], import = ["layer:ui"], except = ["src/ui/tokens.ts", "src/core/legacy.ts"] }
 "jobs reach no misspelled package" = { from = ["src/job.ts"], reach = ["pgg", "pg"] }
