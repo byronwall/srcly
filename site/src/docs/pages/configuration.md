@@ -63,6 +63,8 @@ Each rule has `from`, globs of the files it covers, and one of two kinds:
 "transforms never import UI" = { from = ["layer:transforms"], import = ["layer:ui"], except = ["src/ui/format.ts"] }
 ```
 
+A rule may set `stakes = "bug"` when a break throws or does the wrong thing at run time, such as React in a headless bundle; the default is `"style"`, since a misplaced module usually does neither. Stakes decide where the rule's findings rank in `srcly findings` and the report.
+
 Layer order is not a rule by itself: `[layers]` order only says which glob wins, and two layers may import each other by design. Write each direction you want checked as a rule. Test files (`*.test.ts`, `__tests__/`, `tests/`) are never `from` files, because a test may import what its subject may not.
 
 A target that matches no file, that no file imports and that no `package.json` declares is likely a typo (`fastapii`), so Srcly names the rule as not fully checked instead of clean. So does a `layer:<name>` that `[layers]` does not have.

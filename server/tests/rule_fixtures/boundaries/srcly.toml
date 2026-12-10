@@ -3,7 +3,7 @@ core = ["src/core/**"]
 ui = ["src/ui/**"]
 
 [boundaries]
-"headless entries never load React" = { from = ["src/headless.ts", "src/types-only.ts", "src/server-call.ts", "src/data/query.ts", "src/worker-host.ts"], reach = ["react"] }
+"headless entries never load React" = { from = ["src/headless.ts", "src/types-only.ts", "src/server-call.ts", "src/data/query.ts", "src/worker-host.ts"], reach = ["react"], stakes = "bug" }
 "core never imports UI" = { from = ["src/core/**"], import = ["src/ui/**"] }
 "the app goes through no core barrel" = { from = ["src/app.ts"], import = ["src/core/index.ts", "src/core/compile.ts"] }
 "queries keep the database on the server" = { from = ["src/data/notes.queries.ts"], reach = ["src/db.ts", "react"] }

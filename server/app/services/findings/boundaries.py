@@ -426,7 +426,8 @@ def _finding(g: _Graph, rule: srcly_config.Boundary, group: _Group, inside: Call
         others = len(group.froms) - 1
         if others:
             text += f" (also from {others} other from file{'s' if others > 1 else ''})"
-    return Finding(str(last.source), last.line, last.line, 1, RULE, text, "error", tool_id)
+    # A broken promise is a style break unless the rule says it throws or does the wrong thing at run time.
+    return Finding(str(last.source), last.line, last.line, 1, RULE, text, "error", tool_id, stakes=rule.stakes)
 
 
 def _not_checked(g: _Graph, name: str, sources: set[Path], imports: list[DepEdge]) -> str:

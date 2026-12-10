@@ -67,6 +67,10 @@ def test_boundaries_find_value_paths_and_skip_types_and_server_files(tmp_path: P
         ("src/worker-host.ts", 4, '"the host starts no table worker": src/worker-host.ts reaches src/workers/table.worker.ts: worker-host.ts:4 ("./workers/table.worker.ts" → src/workers/table.worker.ts)'),
         ("src/workers/chart.worker.ts", 1, '"headless entries never load React": src/worker-host.ts reaches react: worker-host.ts → workers/chart.worker.ts:1 (react)'),
     ]
+    # A rule's stakes rank its findings: style unless the rule says a break is a bug (React in a headless bundle).
+    assert {f.message.split('"')[1]: f.stakes for f in found}["headless entries never load React"] == "bug"
+    assert {f.stakes for f in found if not f.message.startswith('"headless')} == {"style"}
+
     # "~/missing" could lead anywhere: the rule names the file it could not check, never calls it clean.
     assert set(tool_run.unchecked) == {"boundary"}
     assert '"unknown stays unknown"' in tool_run.unchecked["boundary"]
@@ -92,6 +96,11 @@ def test_boundaries_find_value_paths_and_skip_types_and_server_files(tmp_path: P
     tool_run, found = run(tool)
     assert found == []
     assert tool_run.unchecked["boundary"] == 'srcly.toml [boundaries] "x" names layer:core, but [layers] has no such layer'
+
+    # Stakes other than bug or style drop the rule and name it.
+    (root / "srcly.toml").write_text('[boundaries]\n"y" = { from = ["src/app.ts"], import = ["react"], stakes = "high" }\n', encoding="utf-8")
+    [tool] = boundaries.plan(root)
+    assert run(tool)[0].unchecked["boundary"] == 'srcly.toml [boundaries] "y" stakes must be "bug" or "style", not \'high\''
 
     # No [boundaries] table: no tool, so no finding and no change for the project.
     (root / "srcly.toml").write_text('[layers]\nui = ["src/ui/**"]\n', encoding="utf-8")

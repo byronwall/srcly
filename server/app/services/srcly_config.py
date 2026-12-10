@@ -25,6 +25,8 @@ A ``reach`` rule: nothing a ``from`` file reaches over value imports may be one 
 name or a glob of files). An ``import`` rule: a ``from`` file must not import a target directly.
 ``layer:<name>`` in ``from``, ``reach``, ``import`` or ``except`` stands for the files ``[layers]`` puts in
 that layer. ``except`` lists files (or packages) the rule leaves out: not a from file, and not a target.
+``stakes`` ranks the rule's findings: ``"style"`` by default (a misplaced module neither throws nor
+does the wrong thing), ``"bug"`` when a break does (React in a headless bundle).
 
 Globs are relative to the file (the Git root) and use ``pathlib`` rules: ``*`` stays inside one
 folder, ``**`` spans folders. Callers pass paths relative to the folder they scan; ``Config.rel``
@@ -49,6 +51,7 @@ class Boundary:
     kind: str  # "reach" | "import"
     targets: Tuple[str, ...]  # package names, file globs or `layer:<name>`
     exceptions: Tuple[str, ...] = ()  # `except`: files or packages the rule leaves out
+    stakes: str = "style"  # `stakes`: "bug" when a break throws or does the wrong thing at run time
 
 
 @dataclass(frozen=True)
@@ -191,10 +194,10 @@ def load(root: Path) -> Config:
     boundaries: List[Boundary] = []
     for name, value in _table(data, "boundaries", errs).items():
         kinds = [k for k in ("reach", "import") if isinstance(value, dict) and k in value]
-        if not isinstance(value, dict) or set(value) - {"from", "reach", "import", "except"} or len(kinds) != 1:
+        if not isinstance(value, dict) or set(value) - {"from", "reach", "import", "except", "stakes"} or len(kinds) != 1:
             errs.append(
                 f'{FILE_NAME} [boundaries] "{name}" must be {{ from = [globs], reach = [targets] }} or {{ from = [globs], import = [globs] }}'
-                ", with an optional except = [globs]"
+                ', with an optional except = [globs] and stakes = "bug" | "style"'
             )
             continue
         sources, targets, exceptions = _globs(value.get("from")), _globs(value[kinds[0]]), _globs(value.get("except"))
@@ -205,7 +208,11 @@ def load(root: Path) -> Config:
         if missing:
             errs.append(f'{FILE_NAME} [boundaries] "{name}" names {", ".join(missing)}, but [layers] has no such layer')
             continue
-        boundaries.append(Boundary(str(name), sources, kinds[0], targets, exceptions))
+        stakes = value.get("stakes", "style")
+        if stakes not in ("bug", "style"):
+            errs.append(f'{FILE_NAME} [boundaries] "{name}" stakes must be "bug" or "style", not {stakes!r}')
+            continue
+        boundaries.append(Boundary(str(name), sources, kinds[0], targets, exceptions, stakes))
     return Config(
         repo=repo,
         prefix=prefix,
