@@ -10,11 +10,13 @@ reports each import in a ``from`` file that lands on a target. Globs are relativ
 
 The edges are ``services/deps``' graph (``collect_edges``): tsconfig paths, workspace packages and
 barrels resolved, and an import whose names are used only as types is a type edge, which the rule
-does not follow. A worker a file starts with ``new URL("./x.worker.ts", import.meta.url)`` is an
-edge too: the build ships it. A file that starts with ``"use server"`` is a stop (a ``from`` file too):
+does not follow. A ``new URL("./x.worker.ts", import.meta.url)`` that names a code file is an edge
+too (a worker, also when the URL is kept in a variable first): the build ships it. A URL of a folder
+or a data file is not. A file that starts with ``"use server"`` is a stop (a ``from`` file too):
 its imports run on the server only. In a file whose functions say ``"use server"`` (SolidStart's
-``query(async () => { "use server"; ... })``), an import used only inside those functions is left
-out, and every other import is followed. A target matches the file an import names (a barrel, a
+``query(async () => { "use server"; ... })``), a ``reach`` rule does not follow an import used only
+inside those functions, and follows every other import. An ``import`` rule still reports it: the
+file imports it. A target matches the file an import names (a barrel, a
 package entry) as well as the file that declares the name.
 A target is judged by what the import resolves to (a workspace package name resolves to its source
 files); the message shows the specifier as written.
@@ -58,7 +60,7 @@ from app.services.findings.tools import Tool, ToolTimeout, timeout_for
 
 RULE = "boundary"
 _USE_SERVER = re.compile(r"""^\s*["']use server["']""", re.M)
-_NEW_WORKER = re.compile(r"""new\s+(?:Shared)?Worker\(\s*new\s+URL\(\s*["'`](\.{1,2}/[^"'`]+)["'`]\s*,\s*import\.meta\.url""")
+_NEW_URL = re.compile(r"""new\s+URL\(\s*["'`](\.{1,2}/[^"'`]+)["'`]\s*,\s*import\.meta\.url""")
 _JS_TO_TS = {".js": (".ts", ".tsx"), ".jsx": (".tsx",), ".mjs": (".mts",), ".cjs": (".cts",)}
 _PACKAGE_NAME = re.compile(r"^(@[\w][\w.-]*/)?[\w][\w.-]*$")
 _CODE = {".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".mts", ".cts", ".py"}
@@ -152,6 +154,8 @@ class _Graph:
                 self.unresolved.setdefault(e.source, []).append(e)
         self.files = sorted(files)
         self._stops: set[Path] = set()
+        # file → import lines used only by its "use server" functions: the bundle leaves them on the server.
+        self._server_lines: dict[Path, set[int]] = {}
         known = set(files)
         resolver = TsModuleResolver(repo, known)
         for f in self.files:
@@ -166,10 +170,9 @@ class _Graph:
                 if whole:
                     self._stops.add(f)
                 elif dead:
-                    for out in (self.out, self.unresolved):
-                        if f in out:
-                            out[f] = [e for e in out[f] if e.line not in dead]
-            for m in _NEW_WORKER.finditer(text):
+                    self._server_lines[f] = dead
+            # A worker or asset URL: `new Worker(new URL("./x.worker.ts", import.meta.url))`, or the URL in a variable.
+            for m in _NEW_URL.finditer(text):
                 head = text[text.rfind("\n", 0, m.start()) + 1 : m.start()]
                 if "//" in head or head.lstrip().startswith(("*", "/*")):
                     continue  # a comment that shows the syntax
@@ -178,7 +181,7 @@ class _Graph:
                 target = _worker_file(f, spec, known, resolver)
                 if target is not None:
                     self.out.setdefault(f, []).append(DepEdge(source=f, target=target, line=line, spec=spec))
-                elif not _asset(spec, f):
+                elif PurePosixPath(spec).suffix in _CODE:  # a folder or a data file is not code the bundle loads
                     self.unresolved.setdefault(f, []).append(DepEdge(source=f, target=spec, line=line, spec=spec))
         for out in (self.out, self.unresolved):
             for v in out.values():
@@ -203,6 +206,11 @@ class _Graph:
 
     def rel(self, path: Path) -> str:
         return path.relative_to(self.repo).as_posix()
+
+    def reach(self, f: Path, edges: dict[Path, list[DepEdge]]) -> list[DepEdge]:
+        """``f``'s edges the bundle follows: not the imports only its "use server" functions use."""
+        dead = self._server_lines.get(f)
+        return [e for e in edges.get(f, []) if e.line not in dead] if dead else edges.get(f, [])
 
     def stop(self, path: Path) -> bool:
         """A ``"use server"`` file: the bundler leaves its imports on the server."""
@@ -399,10 +407,10 @@ def analyze(repo: Path, rules: tuple[srcly_config.Boundary, ...], tool_id: str =
                 checked.add(f)
                 if g.stop(f):
                     continue
-                for e in g.unresolved.get(f, []):
+                for e in g.reach(f, g.unresolved):
                     blocked[(e.source, e.line, e.spec)] = e
                     blocked_from.add(src)
-                for e in g.out.get(f, []):
+                for e in g.reach(f, g.out):
                     for target in g.match(e, rule.targets):
                         if target in found:
                             continue

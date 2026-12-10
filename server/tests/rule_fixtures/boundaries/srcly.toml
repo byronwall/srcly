@@ -3,5 +3,7 @@
 "core never imports UI" = { from = ["src/core/**"], import = ["src/ui/**"] }
 "the app goes through no core barrel" = { from = ["src/app.ts"], import = ["src/core/index.ts", "src/core/compile.ts"] }
 "queries keep the database on the server" = { from = ["src/data/notes.queries.ts"], reach = ["src/db.ts", "react"] }
+"queries import no database module" = { from = ["src/data/notes.queries.ts"], import = ["src/db.ts"] }
+"the host starts no table worker" = { from = ["src/worker-host.ts"], reach = ["src/workers/table.worker.ts"] }
 "jobs never touch the database" = { from = ["src/job.ts"], reach = ["src/db.ts", "pg"] }
 "unknown stays unknown" = { from = ["src/unknown.ts"], reach = ["react"] }

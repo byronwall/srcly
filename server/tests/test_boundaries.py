@@ -36,8 +36,12 @@ def test_boundaries_find_value_paths_and_skip_types_and_server_files(tmp_path: P
         # pg sits behind a forbidden file, and is reported too.
         # In a file whose functions say "use server", an import used outside them is followed; db.ts is not.
         ("src/data/notes.queries.ts", 2, '"queries keep the database on the server": src/data/notes.queries.ts reaches react: notes.queries.ts:2 (react)'),
+        # An import rule still sees the direct import, though only server code uses it.
+        ("src/data/notes.queries.ts", 3, '"queries import no database module": src/data/notes.queries.ts:3 imports "../db" → src/db.ts, which matches src/db.ts'),
         ("src/db.ts", 1, '"jobs never touch the database": src/job.ts reaches pg: job.ts → db.ts:1 (pg)'),
         ("src/job.ts", 2, '"jobs never touch the database": src/job.ts reaches src/db.ts: job.ts:2 ("./db" → src/db.ts)'),
+        # A worker URL kept in a variable is followed too.
+        ("src/worker-host.ts", 4, '"the host starts no table worker": src/worker-host.ts reaches src/workers/table.worker.ts: worker-host.ts:4 ("./workers/table.worker.ts" → src/workers/table.worker.ts)'),
         ("src/workers/chart.worker.ts", 1, '"headless entries never load React": src/worker-host.ts reaches react: worker-host.ts → workers/chart.worker.ts:1 (react)'),
     ]
     # "~/missing" could lead anywhere: the rule names the file it could not check, never calls it clean.
