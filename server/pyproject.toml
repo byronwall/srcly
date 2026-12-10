@@ -21,6 +21,7 @@ dependencies = [
     "ruff>=0.17.1",
     "mypy>=1.18",
     "pyyaml>=6.0.4",
+    "coverage>=7.6",
 ]
 
 [project.scripts]

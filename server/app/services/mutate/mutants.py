@@ -100,6 +100,7 @@ class Mutant:
     end: int
     old: str
     new: str
+    body: tuple[int, int] | None = None  # a drop-guard's body lines: only a test that runs them can tell it apart
 
     def apply(self, src: bytes) -> bytes:
         return src[: self.start] + self.new.encode() + src[self.end :]
@@ -789,11 +790,11 @@ def plan(path: Path, symbol: str, shown: str | None = None, start: int | None = 
     seen: set[tuple[int, int, str]] = set()
     skipped: dict[str, int] = {}
 
-    def add(kind: str, start: int, end: int, new: str, line: int) -> None:
+    def add(kind: str, start: int, end: int, new: str, line: int, body: tuple[int, int] | None = None) -> None:
         if (start, end, new) in seen:
             return
         seen.add((start, end, new))
-        out.append(Mutant(kind, line, start, end, src[start:end].decode("utf-8", errors="replace"), new))
+        out.append(Mutant(kind, line, start, end, src[start:end].decode("utf-8", errors="replace"), new, body))
 
     conds = [c for _, n in own if n.type in CONDITIONS and (c := _condition(n)) is not None]
     conditions = {(c.start_byte, c.end_byte) for c in conds}
@@ -823,7 +824,7 @@ def plan(path: Path, symbol: str, shown: str | None = None, start: int | None = 
             text = _text(cond)
             add("negate", cond.start_byte, cond.end_byte, f"not ({text})" if py else f"!({text})", line)
             if _is_guard(node, py):
-                add("drop-guard", cond.start_byte, cond.end_byte, "False" if py else "false", line)
+                add("drop-guard", cond.start_byte, cond.end_byte, "False" if py else "false", line, _guard_body(node))
             for op in _comparisons(cond):
                 add("off-by-one", op.start_byte, op.end_byte, CMP[op.type], op.start_point.row + 1)
         else:
@@ -861,6 +862,22 @@ def enclosing(path: Path, src: bytes, offset: int) -> tuple[str, int] | None:
             return f"{'.'.join(_qual(node))}@{node.start_point.row + 1}", node.start_byte
         node = node.parent
     return None
+
+
+def _guard_body(node) -> tuple[int, int] | None:
+    """The lines of a guard's body, from its first statement to its end: they run only when the condition holds."""
+    body = node.child_by_field_name("consequence")
+    if body is None:
+        return None
+    stmts = [s for s in (body.named_children if body.type in ("statement_block", "block") else [body]) if s.type != "comment"]
+    return (stmts[0].start_point.row + 1, body.end_point.row + 1) if stmts else None
+
+
+def fn_lines(path: Path, src: bytes, start: int) -> tuple[int, int] | None:
+    """The first and last line of the function that starts at byte ``start``."""
+    lang = language(path)
+    node = _at_byte(_parse(path, src, lang), start) if lang else None
+    return (node.start_point.row + 1, node.end_point.row + 1) if node is not None else None
 
 
 def _at_byte(root, start: int):

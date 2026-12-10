@@ -480,13 +480,16 @@ def test_runner_options_are_not_a_pick(cmd, kind):
     assert picks_tests(cmd) == []
 
 
+# The control hangs: found by what it does, since the warm session changes the function in memory, not on disk.
 SLOW = '''\
-import inspect, os, time
+import os, time
 import mod
 
 
 def test_slow():
-    if "srcly mutate control" in inspect.getsource(mod):
+    try:
+        mod.clamp(5, 0, 10)
+    except RuntimeError:
         with open(os.environ["MARK"], "w") as f:
             f.write(str(os.getpid()))
         time.sleep(60)
@@ -756,13 +759,13 @@ def test_warm_pytest_starts_in_the_copys_venv_folder(repo, capsys, monkeypatch):
                        tests=["test_mod.py", "test_dep.py"], fmt="json")
     res = json.loads(capsys.readouterr().out)
     assert code == 0 and res["runner"] == "warm pytest", res
-    # Project code that a package in the venv imports is still project code: the parent refuses it.
+    # A package in the venv that imports project code is fine: the session swaps the loaded functions in memory.
     (site / "srcly_dep.py").write_text("import mod  # noqa: F401\nHI = 10\n")
     code = command.run("mod.py:clamp", ["uv", "run", "pytest", "-q", "-p", "no:cacheprovider"],
                        tests=["test_mod.py", "test_dep.py"], fmt="json")
     res = json.loads(capsys.readouterr().out)
-    assert code == 0 and res["runner"] == "cold", res
-    assert any("imported code from the project: mod" in n for n in res["notes"]), res["notes"]
+    assert code == 0 and res["runner"] == "warm pytest", res
+    assert not [r for r in res["rows"] if r.get("went_cold")], res["rows"]
 
 
 def test_a_named_venv_the_copy_cannot_hold_stops_the_run(repo, tmp_path, monkeypatch):
@@ -894,8 +897,7 @@ def test_pytest_rootdir_that_does_not_hold_the_listed_tests(repo, capsys, cold):
     assert res["counts"] == {"killed": 7, "survived": 2, "timeout": 0, "not-a-kill": 0}
 
 
-HELPER = '''import inspect
-import os
+HELPER = '''import os
 import subprocess
 import sys
 import time
@@ -904,7 +906,9 @@ import mod
 
 
 def test_slow():
-    if "srcly mutate control" in inspect.getsource(mod):
+    try:
+        mod.clamp(5, 0, 10)
+    except RuntimeError:  # the control
         helper = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"], start_new_session=True)
         with open(os.environ["MARK"], "w") as f:
             f.write(str(helper.pid))
@@ -931,6 +935,203 @@ def test_a_helper_that_leaves_the_process_group_dies_on_a_timeout(repo, tmp_path
     else:
         os.kill(pid, signal.SIGKILL)
         pytest.fail("the test's helper outlived the timeout")
+
+
+# --- the warm pytest session ------------------------------------------------------------------------
+
+SESSION_MOD = '''\
+LIMIT = 3
+
+
+def pick(x):
+    if x is None:
+        return 0
+    if x > LIMIT:
+        return LIMIT
+    return x + 1
+
+
+def ready():
+    return 1
+
+
+try:
+    READY = ready()
+except RuntimeError:  # srcly's control of ready() raises here, at import
+    READY = 0
+
+
+def gate(x):
+    if x > READY:
+        return 1
+    return 0
+'''
+
+SESSION_TEST = '''\
+from session_mod import gate, pick, ready
+
+
+def test_pick():
+    assert pick(1) == 2
+    assert pick(9) == 3
+
+
+def test_gate():
+    assert gate(5) == 1
+
+
+def test_ready():
+    assert ready() == 1
+'''
+
+
+def _cmp(rows):
+    return {(r["kind"], r["line"], r["old"], r["new"]): r["outcome"] for r in rows}
+
+
+@pytest.fixture
+def session_repo(repo):
+    # conftest imports the project: the fork server refused this parent; the session collects through it.
+    (repo / "session_mod.py").write_text(SESSION_MOD)
+    (repo / "test_session.py").write_text(SESSION_TEST)
+    (repo / "conftest.py").write_text("import session_mod  # noqa: F401\n")
+    subprocess.run(["git", "add", "-A"], cwd=repo, check=True)
+    return repo
+
+
+@pytest.mark.parametrize("jobs", [1, 3])
+def test_session_runs_when_conftest_imports_the_project_and_matches_cold(session_repo, capsys, jobs):
+    code, warm = _run(capsys, "session_mod.py:pick", tests=["test_session.py"], jobs=jobs)
+    assert code == 0 and warm["runner"] == "warm pytest", warm
+    assert warm["jobs"] == jobs and warm["selection"] == "covering tests"
+    code, cold = _run(capsys, "session_mod.py:pick", tests=["test_session.py"], cold=True)
+    assert code == 0 and cold["runner"] == "cold"
+    assert _cmp(warm["rows"]) == _cmp(cold["rows"])
+    rows = {(r["kind"], r["line"]): r for r in warm["rows"]}
+    # No test passes None: the guard's body never runs, so its drop-guard survives with no test run.
+    assert rows[("drop-guard", 5)]["outcome"] == "survived" and rows[("drop-guard", 5)]["coverage"] == "none"
+    assert rows[("drop-guard", 5)]["tests_run"] == 0 and "no coverage" in rows[("drop-guard", 5)]["why"]
+    # Killed in memory: only test_pick runs pick, and the kill names it.
+    assert rows[("negate", 7)]["runner"] == "warm" and rows[("negate", 7)]["tests_run"] == 1
+    assert rows[("negate", 7)]["failed"] == ["test_session.py::test_pick"]
+    # `x > LIMIT` → `>=`: pick(3) is never asked, so it survives warm and is confirmed cold.
+    assert rows[("off-by-one", 7)]["warm"] == "survived" and rows[("off-by-one", 7)]["cold"]["outcome"] == "survived"
+    assert rows[("off-by-one", 7)]["runner"] == "cold"
+    assert (session_repo / "session_mod.py").read_text() == SESSION_MOD
+
+
+def test_session_goes_cold_for_module_level_code_and_a_function_that_ran_at_import(session_repo, capsys):
+    # LIMIT is read at call time, but the session cannot change a value the module computed at import.
+    code, res = _run(capsys, None, tests=["test_session.py"], replaces=["session_mod.py:LIMIT = 3::LIMIT = 4"])
+    assert code == 0 and res["runner"] == "warm pytest", res
+    (r,) = [r for r in res["rows"] if r["kind"] == "replace"]
+    assert r["outcome"] == "killed" and r["runner"] == "cold" and "outside any function" in r["went_cold"], r
+    # ready() ran at import, so READY holds its old value: a swap would not be the mutant.
+    code, res = _run(capsys, None, tests=["test_session.py"],
+                     replaces=["session_mod.py:def ready():\n    return 1::def ready():\n    return 9"])
+    assert code == 0, res
+    (r,) = [r for r in res["rows"] if r["kind"] == "replace"]
+    assert r["runner"] == "cold" and "ran before the tests" in r["went_cold"], r
+    assert r["outcome"] == "killed"  # gate(5) == 1 fails once READY is 9
+    assert any("ran cold" in n for n in res["notes"]), res["notes"]
+    # A default argument is evaluated at import: the session refuses the swap, and the cold run decides.
+    code, res = _run(capsys, None, tests=["test_session.py"], replaces=["session_mod.py:def gate(x):::def gate(x=0):"])
+    (r,) = [r for r in res["rows"] if r["kind"] == "replace"]
+    assert r["runner"] == "cold" and "module-level or class-level" in r["went_cold"] and r["outcome"] == "survived", r
+    # A function the tests reach only after import swaps in memory.
+    code, res = _run(capsys, None, tests=["test_session.py"],
+                     replaces=["session_mod.py:    return x + 1::    return x + 2"])
+    (r,) = [r for r in res["rows"] if r["kind"] == "replace"]
+    assert r["outcome"] == "killed" and r["runner"] == "warm" and not r.get("went_cold"), r
+    assert (session_repo / "session_mod.py").read_text() == SESSION_MOD
+
+
+ORDERED_MOD = '''\
+STATE = []
+
+
+def seed():
+    STATE.append(0)
+
+
+def remember(x):
+    if x > 0:
+        STATE.append(x)
+    return len(STATE)
+'''
+
+ORDERED_TEST = '''\
+from ordered_mod import remember, seed
+
+
+def test_first():
+    seed()
+
+
+def test_second():
+    assert remember(-1) == 1  # passes only after test_first
+'''
+
+
+def test_a_kill_that_leans_on_a_test_that_did_not_run_goes_cold(repo, capsys):
+    # Only test_second runs remember, and alone it fails unmutated: a warm kill must not count.
+    (repo / "ordered_mod.py").write_text(ORDERED_MOD)
+    (repo / "test_ordered.py").write_text(ORDERED_TEST)
+    subprocess.run(["git", "add", "-A"], cwd=repo, check=True)
+    code, warm = _run(capsys, "ordered_mod.py:remember", tests=["test_ordered.py"])
+    code, cold = _run(capsys, "ordered_mod.py:remember", tests=["test_ordered.py"], cold=True)
+    assert _cmp(warm["rows"]) == _cmp(cold["rows"]), (warm["rows"], cold["rows"])
+    assert any("fails without the mutant too" in (r.get("went_cold") or "") for r in warm["rows"]), warm["rows"]
+
+
+CLASH_TEST = '''\
+import os
+import time
+
+from session_mod import pick
+
+
+def test_pick():
+    fd = os.open("busy.lock", os.O_CREAT | os.O_EXCL)  # one at a time, like a fixed port or database
+    try:
+        time.sleep(0.5)
+        assert pick(1) == 2
+        assert pick(9) == 3
+    finally:
+        os.close(fd)
+        os.unlink("busy.lock")
+'''
+
+
+def test_tests_that_clash_side_by_side_run_one_at_a_time(session_repo, capsys):
+    (session_repo / "test_session.py").write_text(CLASH_TEST)
+    code, warm = _run(capsys, "session_mod.py:pick", tests=["test_session.py"], jobs=3)
+    assert code == 0 and warm["runner"] == "warm pytest", warm
+    assert any("copies run at once" in n for n in warm["notes"]), warm["notes"]
+    code, cold = _run(capsys, "session_mod.py:pick", tests=["test_session.py"], cold=True)
+    assert _cmp(warm["rows"]) == _cmp(cold["rows"])
+
+
+SUB_TEST = '''\
+import subprocess
+import sys
+
+
+def test_label():
+    out = subprocess.run([sys.executable, "-c", "import session_mod; print(session_mod.pick(1))"],
+                         capture_output=True, text=True, check=True).stdout
+    assert out.strip() == "2"
+'''
+
+
+def test_code_the_tests_run_in_a_subprocess_goes_cold_not_no_coverage(session_repo, capsys):
+    # Coverage in the session sees no line of pick, and the swap cannot reach the subprocess: the control proves it.
+    (session_repo / "test_session.py").write_text(SUB_TEST)
+    code, warm = _run(capsys, "session_mod.py:pick", tests=["test_session.py"])
+    assert code == 0, warm
+    assert not [r for r in warm["rows"] if r.get("coverage") == "none"], warm["rows"]
+    code, cold = _run(capsys, "session_mod.py:pick", tests=["test_session.py"], cold=True)
+    assert _cmp(warm["rows"]) == _cmp(cold["rows"])
 
 
 # --- caller-written mutants: --patch, --replace, --replay ------------------------------------
