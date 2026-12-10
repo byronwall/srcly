@@ -1,7 +1,7 @@
 // Browser smoke for the Capabilities view: a repo with docs/capabilities/*.yaml opens on its
 // capability treemap, a capability with no linked test is marked, a click shows its promise and
 // files, and a repo with no map keeps normal Srcly (no Capabilities switch).
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
@@ -10,6 +10,20 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
+
+/** Opens the lens picker when it is closed, and returns one lens's row in it. */
+async function lensRow(page: Page, id: string) {
+  const menu = page.locator("[data-cap-lens-menu]");
+  if (!(await menu.isVisible())) await page.locator("[data-cap-lens-picker]").click();
+  return menu.locator(`[data-cap-lens-option="${id}"]`);
+}
+/** Picks a lens; the picker closes. */
+async function pickLens(page: Page, id: string) {
+  await (await lensRow(page, id)).click();
+  await expect(page.locator("[data-cap-lens-menu]")).toHaveCount(0);
+}
+/** The active lens's count, on the picker. */
+const activeCount = (page: Page) => page.locator("[data-cap-lens-active-count]");
 const SHOTS = path.resolve(here, "../../tmp/e2e");
 fs.mkdirSync(SHOTS, { recursive: true });
 
@@ -89,8 +103,11 @@ test("a repo with a map opens on its capabilities; one without keeps the treemap
   await expect(page.locator('[data-capability="note-export"]')).toHaveAttribute("data-test-level", "none");
   await expect(page.locator('[data-cap-area="__unclaimed"]')).toBeVisible();
   await expect(page.locator("[data-cap-errors]")).toContainText("note-export");
-  // No [layers] rules in srcly.toml: no Layer lens.
-  await expect(page.locator('[data-cap-lens-option="layer"]')).toHaveCount(0);
+  // No [layers] rules in srcly.toml: Layer counts nothing and says how to turn it on.
+  const layer = await lensRow(page, "layer");
+  await expect(layer).toContainText("has no [layers] rules");
+  await expect(layer.locator("[data-cap-lens-count]")).toHaveText("n/a");
+  await page.locator("[data-cap-lens-picker]").click();
 
   await page.locator('[data-capability="note-export"]').click();
   const detail = page.locator('[data-cap-detail="note-export"]');
@@ -219,8 +236,8 @@ test("Color by Changes marks what changed since the main branch, and says so whe
   await expect(page.locator('[data-view="capabilities"]')).toHaveAttribute("data-cap-status", "checked", { timeout: 60_000 });
 
   // The switch counts each lens before it is picked. Nothing changed yet: the lens says so by name.
-  await expect(page.locator('[data-cap-lens-option="changed"]')).toContainText("0");
-  await page.locator('[data-cap-lens-option="changed"]').click();
+  await expect((await lensRow(page, "changed")).locator("[data-cap-lens-count]")).toHaveText("0 changed");
+  await pickLens(page, "changed");
   await expect(page).toHaveURL(/color=changed/);
   await expect(page.locator("[data-cap-changed-summary]")).toContainText("No mapped code changed");
   await expect(page.locator("[data-change]")).toHaveCount(0);
@@ -229,7 +246,7 @@ test("Color by Changes marks what changed since the main branch, and says so whe
   fs.appendFileSync(path.join(mapped, "src/export.ts"), Array.from({ length: 40 }, (_, i) => `export const y${i} = ${i};`).join("\n") + "\n");
   await page.reload();
   await expect(page.locator('[data-capability="note-export"]')).toHaveAttribute("data-change", "rewritten", { timeout: 60_000 });
-  await expect(page.locator('[data-cap-lens-option="changed"]')).toContainText("1");
+  await expect(activeCount(page)).toHaveText("1 changed");
   await expect(page.locator('[data-capability="note-editor"]')).not.toHaveAttribute("data-change", /.+/);
   await expect(page.locator("[data-cap-changed]")).toContainText("Export a note");
   await page.locator('[data-capability="note-export"]').click();
@@ -237,7 +254,7 @@ test("Color by Changes marks what changed since the main branch, and says so whe
   await expect(page.locator('[data-cap-detail="note-export"] [data-file-badge]')).toHaveText("+40 −0");
 
   // Weak tests is one click back, and the default lens leaves no trace in the URL.
-  await page.locator('[data-cap-lens-option="weak"]').click();
+  await pickLens(page, "weak");
   await expect(page).not.toHaveURL(/color=/);
   await expect(page.locator("[data-change]")).toHaveCount(0);
 });
@@ -311,16 +328,16 @@ test("the inspector lists what a capability uses and what uses it, from the impo
   await expect(page.locator('[data-cap-detail="note-export"] [data-cap-links="uses"] [data-cap-link="note-editor"]')).toBeVisible();
 
   // Blast radius counts importers; two is under the mark, and the inspector says how many and from where.
-  await expect(page.locator('[data-cap-lens-option="blast"] [data-cap-lens-count]')).toHaveText("0 wide");
-  await page.locator('[data-cap-lens-option="blast"]').click();
+  await expect((await lensRow(page, "blast")).locator("[data-cap-lens-count]")).toHaveText("0 wide");
+  await pickLens(page, "blast");
   await expect(page).toHaveURL(/color=blast/);
   await expect(page.locator("[data-lens-level]")).toHaveCount(0);
   await page.locator('[data-capability="note-editor"]').click();
   await expect(page.locator('[data-cap-detail="note-editor"] [data-cap-lead]')).toContainText("2 other capabilities import its code (marked from 10)");
 
   // Risk reads the scan: small, simple fixtures are low risk, and the lead says why.
-  await page.locator('[data-cap-lens-option="risk"]').click();
-  await expect(page.locator('[data-cap-lens-option="risk"] [data-cap-lens-count]')).toHaveText("0 risky");
+  await pickLens(page, "risk");
+  await expect(activeCount(page)).toHaveText("0 risky");
   await expect(page.locator('[data-cap-detail="note-editor"] [data-cap-lead]')).toContainText("Low risk");
 
   // Blast on a selected file counts that file's importers only: Export a note and Tick a task import the editor.
@@ -366,22 +383,22 @@ test("Changes with follows the selection and ranks what changed in the same comm
   await expect(page.locator('[data-view="capabilities"]')).toHaveAttribute("data-cap-status", "checked", { timeout: 60_000 });
   // Nothing selected: the lens asks for a pick by name, and the switch counts nothing.
   await expect(page.locator("[data-cap-lens-note]")).toContainText("Select a capability");
-  await expect(page.locator('[data-cap-lens-option="together"] [data-cap-lens-count]')).toHaveText("–");
+  await expect(activeCount(page)).toHaveText("–");
 
   // Tick a task has 2 commits: too little history, said the same way on the switch, the note and the rail.
   await page.locator('[data-capability="task-tick"]').click();
   await expect(page.locator("[data-cap-lens-note]")).toContainText("too little history (2 commits)", { timeout: 30_000 });
-  await expect(page.locator('[data-cap-lens-option="together"] [data-cap-lens-count]')).toHaveText("–");
+  await expect(activeCount(page)).toHaveText("–");
   await expect(page.locator("[data-cap-ranked]")).toHaveCount(0);
   await page.locator('[data-capability="note-editor"]').click();
   await expect(page.locator('[data-capability="note-export"]')).toHaveAttribute("data-lens-level", "often", { timeout: 30_000 });
   await expect(page.locator('[data-capability="task-tick"]')).not.toHaveAttribute("data-lens-level", /.+/);
-  await expect(page.locator('[data-cap-lens-option="together"] [data-cap-lens-count]')).toHaveText("1 partner · 1 unclaimed");
+  await expect(activeCount(page)).toHaveText("1 partner · 1 unclaimed");
   await expect(page.locator('[data-cap-detail="note-editor"] [data-cap-ranked]')).toContainText("Export a note");
   await expect(page.locator('[data-cap-ranked-file="src/legacy.ts"]')).toContainText("unclaimed: legacy.ts");
 
   // Tests: unclaimed code is counted beside the weak levels and ranked as having no linked tests.
-  await page.locator('[data-cap-lens-option="weak"]').click();
+  await pickLens(page, "weak");
   await expect(page.locator('[data-cap-level="unclaimed"]')).toContainText("unclaimed ·");
   await page.keyboard.press("Escape");
   await expect(page.locator("[data-cap-weakest-unclaimed]")).toContainText("no linked tests");
@@ -583,8 +600,8 @@ test("lens round 2: untested and inherited tests, Map quality, Layer, Ownership,
 
   // Map quality: the long promise is the one warning, and the rail lists it as the next fix.
   await page.keyboard.press("Escape");
-  await page.locator('[data-cap-lens-option="quality"]').click();
-  await expect(page.locator('[data-cap-lens-option="quality"] [data-cap-lens-count]')).toHaveText("1 to fix");
+  await pickLens(page, "quality");
+  await expect(activeCount(page)).toHaveText("1 to fix");
   await expect(page.locator('[data-capability="app-api"]')).toHaveAttribute("data-lens-level", "some");
   await expect(page.locator("[data-cap-ranked]")).toContainText("long-promise");
   await page.locator('[data-capability="app-api"]').click();
@@ -593,15 +610,15 @@ test("lens round 2: untested and inherited tests, Map quality, Layer, Ownership,
   // Layer (#538): each capability takes its largest layer's color, and App spans both layers.
   await page.keyboard.press("Escape");
   await expect(page.locator("[data-cap-config-errors]")).toContainText("thirdparty is not a class");
-  await page.locator('[data-cap-lens-option="layer"]').click();
-  await expect(page.locator('[data-cap-lens-option="layer"] [data-cap-lens-count]')).toHaveText("1 mixed");
+  await pickLens(page, "layer");
+  await expect(activeCount(page)).toHaveText("1 mixed");
   await expect(page.locator('[data-capability="app-ui"]')).toHaveAttribute("data-lens-level", "client");
   await expect(page.locator('[data-capability="app-api"]')).toHaveAttribute("data-lens-level", "server");
   await expect(page.locator('[data-capability="seed-script"]')).not.toHaveAttribute("data-lens-level", /./);
   await expect(page.locator("[data-cap-ranked]")).toContainText("App");
 
   // Ownership (#539): Ana wrote all of the UI; Ben made 280 of the API's 420 changed lines, and CODEOWNERS names him.
-  await page.locator('[data-cap-lens-option="owner"]').click();
+  await pickLens(page, "owner");
   await expect(page.locator('[data-capability="app-ui"]')).toHaveAttribute("data-lens-level", "one");
   await expect(page.locator('[data-capability="app-api"]')).toHaveAttribute("data-lens-level", "most");
   await page.locator('[data-capability="app-api"]').hover();
@@ -614,9 +631,9 @@ test("lens round 2: untested and inherited tests, Map quality, Layer, Ownership,
   await expect(page.locator('[data-capability="app-ui"]')).toHaveAttribute("data-lens-level", "one");
 
   // Changes over a window (#537): every commit in the last 90 days, not a diff against one base.
-  await page.locator('[data-cap-lens-option="changed"]').click();
+  await pickLens(page, "changed");
   await page.locator("[data-cap-since]").selectOption("d90");
-  await expect(page.locator('[data-cap-lens-option="changed"] [data-cap-lens-count]')).toHaveText("3 changed");
+  await expect(activeCount(page)).toHaveText("3 changed");
   await expect(page.locator("[data-cap-changed-summary]")).toContainText("in the last 90 days");
 
   // Test gaps (#537): both coded capabilities churn and link few test lines; the untested script stays off the plot.

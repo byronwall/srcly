@@ -79,6 +79,8 @@ export default function LensBar(props: {
   };
   /** Arrow keys walk the lenses; the menu opens on the active one. */
   const onMenuKey = (e: KeyboardEvent) => {
+    // Escape closes the menu only: the map keeps its selection (the view's own Escape skips a handled key).
+    if (e.key === "Escape") e.preventDefault();
     const rows = [...(e.currentTarget as HTMLElement).querySelectorAll<HTMLButtonElement>("[data-cap-lens-option]")];
     const at = rows.indexOf(document.activeElement as HTMLButtonElement);
     const to = e.key === "ArrowDown" ? at + 1 : e.key === "ArrowUp" ? at - 1 : e.key === "Home" ? 0 : e.key === "End" ? rows.length - 1 : null;
