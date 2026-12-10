@@ -1,13 +1,7 @@
-export function formatBytes(bytes: number): string {
-  if (bytes < 1024) return `${bytes} B`;
+// formatBytes: the same body as archive.ts. Line breaks and a missing return annotation do not count.
+export function formatBytes(bytes: number) {
+  if (bytes < 1024)
+    return `${bytes} B`;
   // KB is enough for uploads.
   return `${(bytes / 1024).toFixed(1)} KB`;
-}
-
-export const keyOf = (scene: Scene) => scene.nodes.map((n) => n.id).sort().join("|");
-
-type Scene = { nodes: { id: string }[] };
-
-export function getLabel(id: string) {
-  return id.toUpperCase();
 }

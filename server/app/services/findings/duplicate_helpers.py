@@ -17,7 +17,8 @@ A group is reported when all of these hold:
   share no word: one type has many spellings (``SourceLocation``, ``FieldTransferElement["location"]``),
   and a drifted copy is the one worth finding.
 
-Bodies are compared token by token, with comments and parameter names taken out. On srcly,
+Bodies are compared token by token; line breaks, comments, parameter names and the return
+annotation do not count. On srcly,
 explorEDA, draftably and Visual Notes (TASK-0136), 53 of 63 name groups were real copies; this rule
 keeps all 53 and drops 5 of the 10 name-only groups.
 """
@@ -58,7 +59,7 @@ class Helper:
     path: str
     line: int
     body: str
-    """Return type and body, comments and whitespace removed, parameters named by position (`$0`)."""
+    """The body's tokens, comments removed, parameters named by position (`$0`)."""
     params: tuple[Optional[str], ...]
     """Each parameter's declared type, or None when it has none."""
 
@@ -116,11 +117,10 @@ def helpers(path: str, source: bytes) -> list[Helper]:
         if not NAME.match(name) or ROLE.match(name):
             continue
         params = _params(node.child_by_field_name("parameters") or node.child_by_field_name("parameter"))
-        parts = [node.child_by_field_name("return_type"), node.child_by_field_name("body")]
-        body = _squash(_COMMENT.sub("", " ".join(_text(p) for p in parts if p is not None)))
-        for i, (param, _type) in enumerate(params):
-            if param:
-                body = re.sub(rf"(?<![\w$.]){re.escape(param)}(?![\w$])", f"${i}", body)
+        # Tokens, so line breaks and spacing do not count; the return annotation is left out (`: string | null`).
+        tokens = _TOKEN.findall(_COMMENT.sub("", _text(node.child_by_field_name("body"))))
+        names = {param: f"${i}" for i, (param, _type) in enumerate(params) if param}
+        body = " ".join(names.get(t, t) if i == 0 or tokens[i - 1] != "." else t for i, t in enumerate(tokens))
         out.append(Helper(name, path, node.start_point.row + 1, body, tuple(t for _n, t in params)))
     return out
 
@@ -146,7 +146,7 @@ _TOKEN = re.compile(r"[\w$]+|\S")
 def _ratio(x: str, y: str) -> float:
     if x == y:
         return 1.0
-    return difflib.SequenceMatcher(None, _TOKEN.findall(x), _TOKEN.findall(y), autojunk=False).ratio()
+    return difflib.SequenceMatcher(None, x.split(" "), y.split(" "), autojunk=False).ratio()
 
 
 def _similarity(a: Helper, b: Helper) -> float:
@@ -221,7 +221,7 @@ def groups(found: list[Helper], package_of) -> list[tuple[Helper, str]]:
                 f"Compare them: callers in different files may get different answers for one input."
             )
         if left:
-            text += f" Left out, with other parameter types: {', '.join(_where(c) for c in left)}."
+            text += f" Left out, as unlike some copies in both parameter types and body: {', '.join(_where(c) for c in left)}."
         out.append((at, text))
     return out
 

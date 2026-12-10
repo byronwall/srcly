@@ -20,7 +20,7 @@ def test_a_helper_copied_into_three_files_names_the_copy_that_differs():
         (
             "admin.ts",
             2,
-            "`formatBytes` is declared in 3 files. 2 have the same body (src/archive.ts:2, src/uploads.ts:1); "
+            "`formatBytes` is declared in 3 files. 2 have the same body (src/archive.ts:2, src/uploads.ts:2); "
             "this copy differs. Check which is right, then keep one and import it.",
         )
     ]
@@ -35,4 +35,4 @@ def test_a_folder_scan_counts_copies_outside_the_folder(tmp_path: Path):
     tool_run, found = run(duplicate_helpers.DuplicateHelperTool(repo / "src" / "admin"))
     assert tool_run.ok, tool_run.reason
     assert [(Path(f.path).name, f.line) for f in found] == [("admin.ts", 2)]
-    assert "(src/archive.ts:2, src/uploads.ts:1)" in found[0].message
+    assert "(src/archive.ts:2, src/uploads.ts:2)" in found[0].message
