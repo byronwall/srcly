@@ -79,3 +79,35 @@ def test_only_what_runs_counts():
     ]
     for a, b in differ:
         assert body(a) != body(b), (a, b)
+
+
+def test_two_file_pairs_weak_names_and_file_local_reads(tmp_path: Path):
+    files = {
+        # A name in exactly 2 files: a group when the bodies match (digits in a name are fine) ...
+        "a.ts": "export function sha256Hex(s: string) { return hash(s).hex(); }\n"
+        # ... not when they are only somewhat alike.
+        "export function labelFor(n: Node) { return n.kind + ':' + n.name; }\n"
+        # A one-word name: 2 files with one body are not enough.
+        "const clamp = (x: number) => Math.min(1, Math.max(0, x));\n"
+        # Same body, but each file has its own key.
+        'const COLLAPSED_KEY = "a.collapsed";\nfunction readCollapsed() { return localStorage.getItem(COLLAPSED_KEY) === "1"; }\n',
+        "b.ts": "export function sha256Hex(s: string) { return hash(s).hex(); }\n"
+        "export function labelFor(n: Node) { return `${n.name}`; }\n"
+        "const clamp = (x: number) => Math.min(1, Math.max(0, x));\n"
+        "function plural(n: number, w: string) { return n === 1 ? w : w + 's'; }\n"
+        'const COLLAPSED_KEY = "b.collapsed";\nfunction readCollapsed() { return localStorage.getItem(COLLAPSED_KEY) === "1"; }\n',
+        # A one-word name with one body in 3 files is a group.
+        "c.ts": "function plural(count: number, word: string) { return count === 1 ? word : `${word}s`; }\n"
+        'const COLLAPSED_KEY = "c.collapsed";\nconst readCollapsed = () => localStorage.getItem(COLLAPSED_KEY) === "1";\n',
+        "d.ts": "function plural(n: number, w: string) { return n === 1 ? w : w + 's'; }\n",
+        "e.ts": "function plural(n: number, w: string) { return n === 1 ? w : w + 's'; }\n",
+    }
+    for name, code in files.items():
+        (tmp_path / name).write_text(code)
+    found, _ = duplicate_helpers.check_files(tmp_path.resolve(), sorted(files), "t", float("inf"))
+    assert sorted(f.message for f in found) == [
+        "`plural` is declared in 3 files with the same body: here and d.ts:1, e.ts:1. Keep one and import it.",
+        "`readCollapsed` is declared in 3 files with the same body: here and b.ts:6, c.ts:3. "
+        "Same body, but `COLLAPSED_KEY` differs per file: keep one that takes it as a parameter, and pass it in.",
+        "`sha256Hex` is declared in 2 files with the same body: here and b.ts:1. Keep one and import it.",
+    ]

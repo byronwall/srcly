@@ -1,21 +1,28 @@
-"""srcly's ``duplicate-helper`` rule: one helper function copied into 3 or more files of a package.
+"""srcly's ``duplicate-helper`` rule: one helper function copied into 2 or more files of a package.
 
 A small helper (``sameLocation``, ``formatBytes``) gets copied instead of imported. The copies drift:
 one handles a case the others miss, and callers in different files get different answers for the
 same input. semguard's ``structure/duplicate-helpers`` rule finds them by name; srcly also compares the
 bodies, so a finding says whether the copies match or which ones differ.
 
-A group is reported when all of these hold:
+A group is the same top-level free function (``function f``, ``const f = () =>``) declared in 2 or
+more non-test TypeScript files of one package (the nearest ``package.json``), when one of these holds:
 
-- the same top-level free function (``function f``, ``const f = () =>``) is declared in 3 or more
-  non-test TypeScript files of one package (the nearest ``package.json``);
-- its name has 2 or more words (``formatBytes``) and does not start with a word that
-  names a role rather than a job (``get``, ``set``, ``is``, ``handle``, ``on``, ``to``, ...);
-- 2 or more of the copies do one job (and when only 2 do, their bodies are alike). A copy whose declared parameter types differ from the others
-  and whose body is unlike theirs is a different function with the same name, and is left out
+- its name has 2 or more words (``formatBytes``, ``sha256Hex``), does not start with a word that names
+  a role rather than a job (``get``, ``set``, ``is``, ``handle``, ``on``, ``to``, ...), and 2 or more
+  of the copies do one job. A copy whose declared parameter types differ from the others and whose
+  body is unlike theirs is a different function with the same name, and is left out
   (``kindOf(driver: Driver)`` vs ``kindOf(account: Account)``). Two types differ when their names
   share no word: one type has many spellings (``SourceLocation``, ``FieldTransferElement["location"]``),
-  and a drifted copy is the one worth finding.
+  and a drifted copy is the one worth finding. When only 2 copies are left, their bodies must be
+  alike: 60% when the name is in 3 or more files, 85% when it is in only 2 (most 2-file names are
+  namesakes);
+- any other name (``plural``, ``isInside``) has the same body in 3 or more files. Such names are too
+  common to group by name alone.
+
+A same-body group whose copies read a top-level name that each file defines differently
+(``readCollapsed`` and its file's ``COLLAPSED_KEY``) does more than one job: the finding says to pass
+that name in, not to import one copy.
 
 Bodies are compared token by token, and only what runs counts: line breaks, spacing outside
 strings, semicolons, comments, trailing commas, types (`: T`, `as T`, `<T>`, `x!`), the braces of
@@ -44,15 +51,21 @@ from app.services.findings.tools import RepoTool, Tool, ToolFailed, ToolTimeout,
 
 RULE = "duplicate-helper"
 EXTENSIONS = (".ts", ".tsx", ".mts", ".cts")
-MIN_FILES = 3
-NAME = re.compile(r"^_?[a-z]+([A-Z][a-z0-9]+|_[a-z0-9]+)+$")
+NAME = re.compile(r"^_?[a-z][a-z0-9]*([A-Z][a-z0-9]*|_[a-z0-9]+)+$")
+# Any free function a helper can be: a one-word or role-word name is a group only when 3 or more files have its body.
+HELPER = re.compile(r"^_?[a-z][A-Za-z0-9_]*$")
 ROLE = re.compile(r"^_?(test|setup|teardown|main|init|handle|on|get|set|is|has|to|from|new|make|run)([A-Z_]|$)")
-# Example, fixture and story files hold copies on purpose.
-SAMPLES = re.compile(r"(^|/)(examples?|fixtures?|__fixtures__|e2e|specs?)/|[.]stories[.]")
+# Example, fixture and story files hold copies on purpose, and so does a repo's top-level docs/ (research snapshots).
+SAMPLES = re.compile(r"(^|/)(examples?|fixtures?|__fixtures__|e2e|specs?)/|[.]stories[.]|^docs/")
 _PACKAGE_FILES = ("package.json",)
 _TS_PARAMS = frozenset({"required_parameter", "optional_parameter"})
 # A body at least this similar (difflib ratio) to another copy's is the same job, whatever its types say.
 SIMILAR = 0.6
+# A name in exactly 2 files is a group only when the bodies are at least this alike: by name alone, most
+# such pairs are namesakes (21 of 35 two-file names in Visual Notes are under 0.5).
+ALIKE = 0.85
+# A role or one-word name (`plural`, `isInside`) is a group only when this many files have one body.
+WEAK_FILES = 3
 
 
 @dataclass(frozen=True)
@@ -64,6 +77,8 @@ class Helper:
     """The body's tokens, comments removed, parameters named by position (`$0`)."""
     params: tuple[Optional[str], ...]
     """Each parameter's declared type, or None when it has none."""
+    reads: tuple[tuple[str, str], ...] = ()
+    """(name, its definition's tokens) for each name the body reads that its file declares at the top level."""
 
 
 def _parser(path: str):
@@ -97,30 +112,49 @@ def _params(params) -> list[tuple[str, Optional[str]]]:
     return out
 
 
-def _functions(root):
-    """(name, function node) for each top-level free function."""
+_FUNCTIONS = frozenset({"function_declaration", "arrow_function", "function_expression", "function"})
+
+
+def _top(root):
+    """(name, node) for each top-level declaration: the function, or a variable's value."""
     for top in root.named_children:
         node = top
         if node.type == "export_statement":
             node = node.child_by_field_name("declaration") or node
         if node.type == "function_declaration":
             yield _text(node.child_by_field_name("name")), node
-        elif node.type == "lexical_declaration":
+        elif node.type in ("lexical_declaration", "variable_declaration"):
             for d in node.named_children:
                 value = d.child_by_field_name("value") if d.type == "variable_declarator" else None
-                if value is not None and value.type in ("arrow_function", "function_expression", "function"):
-                    yield _text(d.child_by_field_name("name")), value
+                name = d.child_by_field_name("name") if d.type == "variable_declarator" else None
+                if value is not None and name is not None and name.type == "identifier":
+                    yield _text(name), value
 
 
 def helpers(path: str, source: bytes) -> list[Helper]:
     root = _parser(path).parse(source).root_node
+    defs: dict[str, str] = {}
+    fns = []
+    for name, node in _top(root):
+        if node.type in _FUNCTIONS:
+            body, free = _body(node)
+            defs[name] = body
+            fns.append((name, node, body, free))
+        else:
+            defs[name] = " ".join(_tokens(node, {}))
     out = []
-    for name, node in _functions(root):
-        if not NAME.match(name) or ROLE.match(name):
+    for name, node, body, free in fns:
+        if not HELPER.match(name):
             continue
         params = _params(node.child_by_field_name("parameters") or node.child_by_field_name("parameter"))
-        out.append(Helper(name, path, node.start_point.row + 1, _body(node), tuple(t for _n, t in params)))
+        reads = tuple(sorted((n, defs[n]) for n in free if n in defs and n != name))
+        out.append(Helper(name, path, node.start_point.row + 1, body, tuple(t for _n, t in params), reads))
     return out
+
+
+def _strong(name: str) -> bool:
+    """A name that says what the helper does (`formatBytes`), not only a role (`isInside`) or one word (`plural`)."""
+    return bool(NAME.match(name)) and not ROLE.match(name)
 
 
 _WORD = re.compile(r"[A-Z]?[a-z]+|[A-Z]+(?![a-z])|\d+")
@@ -190,14 +224,15 @@ def _locals(node, names: dict[str, str]) -> dict[str, str]:
     return names
 
 
-def _tokens(body: Node, names: dict[str, str]) -> list[str]:
+def _tokens(body: Node, names: dict[str, str], free: Optional[set[str]] = None) -> list[str]:
     """A function body's tokens from its syntax tree.
 
     Only what runs counts. Line breaks, spacing, comments, statement semicolons, trailing commas,
     types (`: T`, `as T`, `<T>`, `!`) and the braces of a one-statement body (`=> x` is
     `{ return x }`) do not; the text of a string, a template or a regex counts exactly (`"17 B"` is
     not `"17B"`), and code in `${...}` is code. Parameters and locals are renamed by position
-    (`$0`, `$1`), so their names do not count either; a shorthand property keeps its key.
+    (`$0`, `$1`), so their names do not count either; a shorthand property keeps its key. Any other
+    name the body reads goes into ``free``.
     """
     out: list[str] = []
     stack: list = [body]
@@ -225,8 +260,11 @@ def _tokens(body: Node, names: dict[str, str]) -> list[str]:
             continue
         if t in _TEXT or n.child_count == 0:
             text = _text(n)
-            if t == "identifier":
-                text = names.get(text, text)
+            if t == "identifier" or t == "shorthand_property_identifier":
+                if text in names:
+                    text = names[text]
+                elif free is not None:
+                    free.add(text)
             out.append(text.replace(" ", "\u2423") if t in _TEXT else text)
             continue
         if t == "arrow_function":
@@ -263,13 +301,14 @@ def _unparen(n):
     return n
 
 
-def _body(fn) -> str:
-    """A function's body as tokens: an expression body reads as `{ return e }`."""
+def _body(fn) -> tuple[str, set[str]]:
+    """A function's body as tokens (an expression body reads as `{ return e }`), and the free names it reads."""
     names = _locals(fn, {})
+    free: set[str] = set()
     body = fn.child_by_field_name("body")
     if body is not None and body.type != "statement_block":
-        return " ".join(["{", "return", *_tokens(_unparen(body), names), "}"])
-    return " ".join(_tokens(body, names))
+        return " ".join(["{", "return", *_tokens(_unparen(body), names, free), "}"]), free
+    return " ".join(_tokens(body, names, free)), free
 
 
 @functools.lru_cache(maxsize=65536)
@@ -313,6 +352,41 @@ def _where(c: Helper) -> str:
     return f"{c.path}:{c.line}"
 
 
+def _files(copies: list[Helper]) -> int:
+    return len({c.path for c in copies})
+
+
+def _differing_reads(copies: list[Helper]) -> list[str]:
+    """Names the copies read whose file-local definitions differ: one body, more than one job."""
+    defs: dict[str, set[str]] = defaultdict(set)
+    for c in copies:
+        for n, d in c.reads:
+            defs[n].add(d)
+    return sorted(n for n, ds in defs.items() if len(ds) > 1)
+
+
+def _names(names: list[str]) -> str:
+    quoted = [f"`{n}`" for n in names]
+    return quoted[0] if len(quoted) == 1 else f"{', '.join(quoted[:-1])} and {quoted[-1]}"
+
+
+def _kept(name: str, copies: list[Helper]) -> list[Helper]:
+    """The copies a finding is about, or none when the name is not a group."""
+    if not _strong(name):
+        # A role or one-word name is too common to group by: only a body copied into 3+ files counts.
+        top = Counter(c.body for c in copies).most_common(1)[0][0]
+        same = [c for c in copies if c.body == top]
+        return same if _files(same) >= WEAK_FILES else []
+    kept = _same_job(copies)
+    files = _files(kept)
+    # Two copies: a shared name, unless their bodies are alike. A name in only 2 files needs more alike
+    # bodies than a pair left over from 3 or more files.
+    need = ALIKE if _files(copies) == 2 else SIMILAR
+    if files < 2 or (files == 2 and _similarity(kept[0], kept[-1]) < need):
+        return []
+    return kept
+
+
 def groups(found: list[Helper], package_of) -> list[tuple[Helper, str]]:
     """(the copy to place the finding on, its message) for each group."""
     by_key: dict[tuple[str, str], list[Helper]] = defaultdict(list)
@@ -320,21 +394,27 @@ def groups(found: list[Helper], package_of) -> list[tuple[Helper, str]]:
         by_key[(package_of(h.path), h.name)].append(h)
     out = []
     for (pkg, name), copies in sorted(by_key.items()):
-        if len({c.path for c in copies}) < MIN_FILES:
+        if _files(copies) < 2:
             continue
-        kept = _same_job(copies)
-        files = len({c.path for c in kept})
-        # Two copies left after leaving out the others: a shared name, unless their bodies are alike.
-        if files < 2 or (files == 2 and _similarity(kept[0], kept[-1]) < SIMILAR):
+        kept = _kept(name, copies)
+        if not kept:
             continue
-        left = sorted(set(copies) - set(kept), key=lambda c: (c.path, c.line))
+        # A role or one-word name's other copies are namesakes, not worth listing.
+        left = sorted(set(copies) - set(kept), key=lambda c: (c.path, c.line)) if _strong(name) else []
         where = f" of {pkg}" if pkg else ""
         classes = Counter(c.body for c in kept).most_common()
         top, top_n = classes[0]
         if len(classes) == 1:
             at = kept[0]
             others = ", ".join(_where(c) for c in kept if c is not at)
-            text = f"`{name}` is declared in {len(kept)} files{where} with the same body: here and {others}. Keep one and import it."
+            text = f"`{name}` is declared in {len(kept)} files{where} with the same body: here and {others}."
+            reads = _differing_reads(kept)
+            if reads:
+                it, them = ("it", "a parameter") if len(reads) == 1 else ("them", "parameters")
+                differ = "differs" if len(reads) == 1 else "differ"
+                text += f" Same body, but {_names(reads)} {differ} per file: keep one that takes {it} as {them}, and pass {it} in."
+            else:
+                text += " Keep one and import it."
         elif top_n >= 2:
             odd = [c for c in kept if c.body != top]
             at = odd[0]
@@ -345,6 +425,10 @@ def groups(found: list[Helper], package_of) -> list[tuple[Helper, str]]:
                 f"`{name}` is declared in {len(kept)} files{where}. {top_n} have the same body ({same}); "
                 f"{differ}. Check which is right, then keep one and import it."
             )
+            reads = sorted({n for body, k in classes if k >= 2 for n in _differing_reads([c for c in kept if c.body == body])})
+            if reads:
+                differ = "differs" if len(reads) == 1 else "differ"
+                text += f" Copies with the same body read {_names(reads)}, which {differ} per file, so they may not agree either."
         else:
             at = kept[0]
             others = ", ".join(_where(c) for c in kept if c is not at)
