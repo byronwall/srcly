@@ -491,6 +491,16 @@ def test_report_lists_the_checks_that_ran(plain_repo: Path, tmp_path: Path, monk
     first = payload["findings_top"]["rule_findings"][0]
     assert f"| {first['rule']} | `{first['path']}:{first['line']}` |" in payload["report_markdown"]
     assert f"`{first['path']}:{first['line']}` {first['rule']}" in payload["action_plan_markdown"]
+    # The report ranks as `srcly findings` does: the same first rows, in the same order.
+    from app.services.findings import listing
+
+    listed = json.loads(listing.run(plain_repo, fmt="json", top=20))["findings"]
+    assert [(r["path"], r["line"], r["rule"]) for r in listed] == [
+        (r["path"], r["line"], r["rule"]) for r in payload["findings_top"]["rule_findings"]
+    ]
+    # With no rows, the action plan still names what was not checked.
+    plan = reporting.render_action_plan(findings=[], profile="general", rule_rows=[], not_checked=["tsc: not run", listing.NOT_IN_REPORT])
+    assert "None from the checkers that ran. report.md names 1 gap" in plan
 
     # `srcly explain --at <file>` names the file's findings.
     from app.services import scopes
