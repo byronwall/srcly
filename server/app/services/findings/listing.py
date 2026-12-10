@@ -302,7 +302,10 @@ def report_section(rows: list[dict], result: Optional[FindingsResult], n: int = 
         reason = result.reason or result.status if result else "checks did not run"
         return "\n".join([*head, f"Not checked: {reason}.", ""])
     missing = not_checked(result)[:-1]
-    gaps = [f"Not checked: {why}" for why in [*missing, NOT_IN_REPORT]]
+    # A note (a boundary target that matches nothing) leaves the count whole, but a reader of the report must see it too.
+    gaps = [f"Not checked: {why}" for why in [*missing, NOT_IN_REPORT]] + [
+        f"Note on {rule}: {note}" for t in result.tools if t.ok for rule, note in t.notes.items()
+    ]
     if not rows:
         found = "No rule findings from the checkers that ran." if missing else "No rule findings: every checker that ran passed."
         return "\n".join([*head, found, "", *gaps, ""])

@@ -7,7 +7,8 @@ import shutil
 import subprocess
 from pathlib import Path
 
-from app.services.findings import boundaries
+from app.services.findings import boundaries, listing, overlay
+from app.services.findings.model import FindingsResult
 from app.services.findings.tools import run
 
 FIXTURE = Path(__file__).parent / "rule_fixtures" / "boundaries"
@@ -75,6 +76,14 @@ def test_boundaries_find_value_paths_and_skip_types_and_server_files(tmp_path: P
         at = {(Path(s["path"]).relative_to(root).as_posix(), s["line"]) for s in [{"path": f.path, "line": f.line}, *f.sites]}
         assert all(any(a.endswith(p) and n == line for a, line in at) for p, n in named), f.message
         assert all(f.on(s["path"]).line == s["line"] for s in f.sites if (s["path"], s["line"]) != (f.path, f.line))
+    # The tree's finding_count and the file API count each finding on every file its message names.
+    result = FindingsResult(root=str(root), status="ok", tools=[tool_run], findings=found)
+    for rel in ("src/core/legacy.ts", "src/lazy.ts"):
+        path = str(root / rel)
+        named = [f for f in found if re.search(rf"(?<![\w/]){re.escape(rel)}:\d", f.message) or f.path == path]
+        tree = overlay.apply_to_tree({"type": "folder", "children": [{"type": "file", "path": path}]}, result)
+        assert tree["children"][0]["metrics"]["finding_count"] == len(named) > 0, rel
+        assert sorted(x["message"] for x in overlay.file_findings(path, result)["findings"]) == sorted(f.message for f in named)
     assert {f.message.split('"')[1]: f.stakes for f in found}["headless entries never load React"] == "bug"
     assert {f.stakes for f in found if not f.message.startswith('"headless')} == {"style"}
 
@@ -86,6 +95,8 @@ def test_boundaries_find_value_paths_and_skip_types_and_server_files(tmp_path: P
     # A target nothing matches, imports or declares would read as clean: the rule names it. Its other
     # targets ran, so it is a note, not a gap in the count; a path is no package, so it says no package.json.
     assert "misspelled" not in tool_run.unchecked["boundary"]
+    report = listing.report_section([], FindingsResult(root=str(root), status="ok", tools=[tool_run], findings=[]))
+    assert 'Note on boundary: "jobs reach no misspelled package": src/nope/** matches no file' in report
     assert tool_run.notes == {
         "boundary": '"jobs reach no misspelled package": src/nope/** matches no file; '
         "pgg is imported by no file and declared in no package.json, so those targets check nothing"

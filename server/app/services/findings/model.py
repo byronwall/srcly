@@ -54,12 +54,18 @@ class Finding:
         """Every file this finding counts on: its own and its sites'."""
         return {self.path, *(s["path"] for s in self.sites)}
 
+    def lines(self, path: str) -> list[int]:
+        """Every line of ``path`` this finding names (the line marks)."""
+        own = [self.line] if path == self.path else []
+        return sorted({*own, *(s["line"] for s in self.sites if s["path"] == path)})
+
     def on(self, path: str) -> Optional["Finding"]:
-        """This finding as ``path`` shows it: itself on its own file, else placed on its first site there."""
+        """This finding as ``path`` shows it: itself on its own file, else placed on its first site there.
+        Its message names every place by file, so it reads the same on each."""
         if path == self.path:
             return self
-        line = min((s["line"] for s in self.sites if s["path"] == path), default=None)
-        return None if line is None else replace(self, path=path, line=line, end_line=line, column=1)
+        lines = self.lines(path)
+        return replace(self, path=path, line=lines[0], end_line=lines[0], column=1) if lines else None
 
     def as_dict(self) -> dict[str, Any]:
         return asdict(self)

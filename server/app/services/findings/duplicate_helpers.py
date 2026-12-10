@@ -635,7 +635,7 @@ class Group:
 def _same_body(name: str, kept: list[Helper], where: str, resolve: Optional[Resolve]) -> str:
     at = kept[0]
     others = ", ".join(_where(c) for c in kept if c is not at)
-    text = f"`{name}` is declared in {len(kept)} files{where} with the same body: here and {others}."
+    text = f"`{name}` is declared in {len(kept)} files{where} with the same body: {_where(at)}, {others}."
     values = _read_values(kept, resolve)
     reads = sorted(n for n, ds in values.items() if len(ds) > 1)
     # A top-level name the body assigns is each file's own, even with one initial value; so is a
@@ -677,7 +677,8 @@ def groups(found: list[Helper], package_of, resolve: Optional[Resolve] = None) -
                 at = odd[0]
                 same = ", ".join(_where(c) for c in kept if c.body == top)
                 rest = "".join(f", {_where(c)}" for c in odd[1:])
-                differ = f"this copy and {rest[2:]} differ" if rest else "this copy differs"
+                # By name, not "this copy": the finding also shows on each copy it names.
+                differ = f"{_where(at)} and {rest[2:]} differ" if rest else f"{_where(at)} differs"
                 text = (
                     f"`{name}` is declared in {len(kept)} files{where}. {top_n} have the same body ({same}); "
                     f"{differ}. Check which is right, then keep one and import it."
@@ -690,7 +691,7 @@ def groups(found: list[Helper], package_of, resolve: Optional[Resolve] = None) -
                 at = kept[0]
                 others = ", ".join(_where(c) for c in kept if c is not at)
                 text = (
-                    f"`{name}` is declared in {len(kept)} files{where} and no two bodies match: here and {others}. "
+                    f"`{name}` is declared in {len(kept)} files{where} and no two bodies match: {_where(at)}, {others}. "
                     f"Compare them: callers in different files may get different answers for one input."
                 )
             if left:

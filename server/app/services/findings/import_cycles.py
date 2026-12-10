@@ -494,7 +494,7 @@ def analyze(repo: Path, deadline: float = float("inf"), tool_id: str = RULE) -> 
             head, *more = g[first[0]][first[1]]
             also = f" (and the one{'s' if len(more) > 1 else ''} on line{'s' if len(more) > 1 else ''} {', '.join(str(e.line) for e in more)})" if more else ""
             f, reader = fact[first], rel(first[0])
-            text += f'Removing this import of "{head.spec}"{also} {after}. '
+            text += f'Removing the import of "{head.spec}" at {rel(head.source)}:{head.line}{also} {after}. '
             if f.later:
                 text += f"It brings in {_names(names)}, which {reader} reads only inside functions. "
             elif f.load:
@@ -527,6 +527,8 @@ def analyze(repo: Path, deadline: float = float("inf"), tool_id: str = RULE) -> 
         text += f"Files: {shown}."
         # The finding counts on every import the text names: the loop drawn and the cut.
         named = {(e.source, e.line) for e in imports} | {(v, g[v][w][0].line) for v, w in zip(loop, loop[1:])}
+        if risks:
+            named.add((repo / reader, line))  # the load-time read the text names
         sites = [{"path": str(p), "line": n} for p, n in sorted(named - {(at.source, at.line)}, key=lambda s: (rel(s[0]), s[1]))]
         findings.append(Finding(str(at.source), at.line, at.line, 1, RULE, text, "warning", tool_id, stakes="bug" if risks else None, sites=sites))
     findings.sort(key=lambda f: (f.path, f.line))

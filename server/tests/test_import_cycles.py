@@ -6,7 +6,8 @@ import shutil
 import subprocess
 from pathlib import Path
 
-from app.services.findings import import_cycles
+from app.services.findings import import_cycles, overlay
+from app.services.findings.model import FindingsResult
 from app.services.findings.tools import run
 
 FIXTURE = Path(__file__).parent / "rule_fixtures" / "import_cycles"
@@ -23,39 +24,39 @@ def test_one_finding_per_cycle_on_the_import_that_breaks_it(tmp_path: Path):
             "py/kit/alpha.py",
             2,
             "2 files import each other in a cycle: py/kit/alpha.py → py/kit/beta.py → py/kit/alpha.py. "
-            'Removing this import of "kit" breaks it. Files: py/kit/alpha.py, py/kit/beta.py.',
+            'Removing the import of "kit" at py/kit/alpha.py:2 breaks it. Files: py/kit/alpha.py, py/kit/beta.py.',
         ),
         (
             "py/shapes/area.py",
             3,
             "2 files import each other in a cycle: py/shapes/area.py → py/shapes/units.py → py/shapes/area.py. "
-            'Removing this import of "shapes.units" breaks it. Files: py/shapes/area.py, py/shapes/units.py.',
+            'Removing the import of "shapes.units" at py/shapes/area.py:3 breaks it. Files: py/shapes/area.py, py/shapes/units.py.',
         ),
         (
             # One statement loads three files of the cycle; removing it beats any single pair.
             "py/shop/cart.py",
             2,
             "A 2-file loop inside a 4-file import cycle: py/shop/cart.py → py/shop/__init__.py → py/shop/cart.py. "
-            'Removing this import of "shop" breaks it. Files: py/shop/__init__.py, py/shop/cart.py, py/shop/pricing.py, py/shop/tax.py.',
+            'Removing the import of "shop" at py/shop/cart.py:2 breaks it. Files: py/shop/__init__.py, py/shop/cart.py, py/shop/pricing.py, py/shop/tax.py.',
         ),
         (
             "py/tools/__init__.py",
             3,
             "2 files import each other in a cycle: py/tools/__init__.py → py/tools/paint.py → py/tools/__init__.py. "
-            'Removing this import of "tools.paint" breaks it. Files: py/tools/__init__.py, py/tools/paint.py.',
+            'Removing the import of "tools.paint" at py/tools/__init__.py:3 breaks it. Files: py/tools/__init__.py, py/tools/paint.py.',
         ),
         (
             "src/a.ts",
             2,
             "A 2-file loop inside a 3-file import cycle: src/a.ts → src/b.ts → src/a.ts. "
-            'Removing this import of "./b" (and the one on line 3) breaks it. '
+            'Removing the import of "./b" at src/a.ts:2 (and the one on line 3) breaks it. '
             "It brings in b and both, which src/a.ts reads only inside functions. Files: src/a.ts, src/b.ts, src/c.ts.",
         ),
         (
             "src/app-shell.ts",
             1,
             "2 files import each other in a cycle: src/app-shell.ts → src/boot.ts → src/app-shell.ts. "
-            'Removing this import of "./boot" breaks it. '
+            'Removing the import of "./boot" at src/app-shell.ts:1 breaks it. '
             "It brings in ready, which src/app-shell.ts reads only inside functions. Files: src/app-shell.ts, src/boot.ts.",
         ),
         (
@@ -63,7 +64,7 @@ def test_one_finding_per_cycle_on_the_import_that_breaks_it(tmp_path: Path):
             "src/barrel/b-panel.ts",
             1,
             "A 2-file loop inside a 3-file import cycle: src/barrel/b-panel.ts → src/barrel/a-registry.ts → src/barrel/b-panel.ts. "
-            'Removing this import of "./a-registry" breaks it. '
+            'Removing the import of "./a-registry" at src/barrel/b-panel.ts:1 breaks it. '
             "It brings in SIZE, which src/barrel/b-panel.ts reads only inside functions. "
             "Files: src/barrel/a-registry.ts, src/barrel/b-panel.ts, src/barrel/index.ts.",
         ),
@@ -71,7 +72,7 @@ def test_one_finding_per_cycle_on_the_import_that_breaks_it(tmp_path: Path):
             "src/board.ts",
             2,
             "3 files import each other in a cycle: src/board.ts → src/panel/index.ts → src/panel/chart.ts → src/board.ts. "
-            'Removing this import of "./panel" breaks it. '
+            'Removing the import of "./panel" at src/board.ts:2 breaks it. '
             "It brings in table, which src/board.ts reads only inside functions. Files: src/board.ts, src/panel/chart.ts, src/panel/index.ts.",
         ),
         (
@@ -79,14 +80,14 @@ def test_one_finding_per_cycle_on_the_import_that_breaks_it(tmp_path: Path):
             "src/chart/view.ts",
             2,
             "2 files import each other in a cycle: src/chart/view.ts → src/chart/definition.ts → src/chart/view.ts. "
-            'Removing this import of "./definition" breaks it. '
+            'Removing the import of "./definition" at src/chart/view.ts:2 breaks it. '
             "It brings in LIMIT, which src/chart/view.ts reads only inside functions. Files: src/chart/definition.ts, src/chart/view.ts.",
         ),
         (
             "src/dexport/z-panel.ts",
             2,
             "2 files import each other in a cycle: src/dexport/z-panel.ts → src/dexport/a-setup.ts → src/dexport/z-panel.ts. "
-            'Removing this import of "./a-setup" breaks it. '
+            'Removing the import of "./a-setup" at src/dexport/z-panel.ts:2 breaks it. '
             "It brings in registry, which src/dexport/z-panel.ts reads only inside functions. "
             "Load-order risk: src/dexport/a-setup.ts reads the default export of src/dexport/z-panel.ts while it loads (line 2). "
             "If src/dexport/z-panel.ts loads first, it is not set yet: native ESM throws, and a bundle reads undefined. "
@@ -97,7 +98,7 @@ def test_one_finding_per_cycle_on_the_import_that_breaks_it(tmp_path: Path):
             "src/entry/project.ts",
             2,
             "2 files import each other in a cycle: src/entry/project.ts → src/entry/index.ts → src/entry/project.ts. "
-            'Removing this import of "./index" breaks it. '
+            'Removing the import of "./index" at src/entry/project.ts:2 breaks it. '
             "It brings in Entry, which src/entry/project.ts reads only inside functions. Files: src/entry/index.ts, src/entry/project.ts.",
         ),
         (
@@ -105,7 +106,7 @@ def test_one_finding_per_cycle_on_the_import_that_breaks_it(tmp_path: Path):
             "src/flag/z-provider.ts",
             1,
             "2 files import each other in a cycle: src/flag/z-provider.ts → src/flag/a-reader.ts → src/flag/z-provider.ts. "
-            'Removing this import of "./a-reader" breaks it. '
+            'Removing the import of "./a-reader" at src/flag/z-provider.ts:1 breaks it. '
             "It brings in LIMIT, which src/flag/z-provider.ts reads only inside functions. "
             "Load-order risk: src/flag/a-reader.ts reads value, a const of src/flag/z-provider.ts, while it loads (line 8). "
             "If src/flag/z-provider.ts loads first, value is not set yet: native ESM throws, and a bundle reads undefined. "
@@ -125,7 +126,7 @@ def test_one_finding_per_cycle_on_the_import_that_breaks_it(tmp_path: Path):
             "src/guard/a-reader.ts",
             4,
             "2 files import each other in a cycle: src/guard/a-reader.ts → src/guard/z-provider.ts → src/guard/a-reader.ts. "
-            'Removing this import of "./z-provider" breaks it. '
+            'Removing the import of "./z-provider" at src/guard/a-reader.ts:4 breaks it. '
             "It brings in value, which src/guard/a-reader.ts reads only inside functions. "
             "Files: src/guard/a-reader.ts, src/guard/z-provider.ts.",
         ),
@@ -133,7 +134,7 @@ def test_one_finding_per_cycle_on_the_import_that_breaks_it(tmp_path: Path):
             "src/helper/z-panel.ts",
             1,
             "2 files import each other in a cycle: src/helper/z-panel.ts → src/helper/a-registry.ts → src/helper/z-panel.ts. "
-            'Removing this import of "./a-registry" breaks it. '
+            'Removing the import of "./a-registry" at src/helper/z-panel.ts:1 breaks it. '
             "It brings in registry, which src/helper/z-panel.ts reads only inside functions. "
             "Load-order risk: src/helper/a-registry.ts reads Panel, a const of src/helper/z-panel.ts, while it loads (line 4). "
             "If src/helper/z-panel.ts loads first, Panel is not set yet: native ESM throws, and a bundle reads undefined. "
@@ -151,7 +152,7 @@ def test_one_finding_per_cycle_on_the_import_that_breaks_it(tmp_path: Path):
             "src/iife/thing.ts",
             1,
             "2 files import each other in a cycle: src/iife/thing.ts → src/iife/def.ts → src/iife/thing.ts. "
-            'Removing this import of "./def" breaks it. '
+            'Removing the import of "./def" at src/iife/thing.ts:1 breaks it. '
             "It brings in SIZE, which src/iife/thing.ts reads only inside functions. "
             "Load-order risk: src/iife/def.ts reads Thing, a const of src/iife/thing.ts, while it loads (line 5). "
             "If src/iife/thing.ts loads first, Thing is not set yet: native ESM throws, and a bundle reads undefined. "
@@ -171,7 +172,7 @@ def test_one_finding_per_cycle_on_the_import_that_breaks_it(tmp_path: Path):
             "src/move/cells.ts",
             3,
             "A 2-file loop inside a 3-file import cycle: src/move/cells.ts → src/move/flows.ts → src/move/cells.ts. "
-            'Removing this import of "./flows" leaves 2 of them in cycles. '
+            'Removing the import of "./flows" at src/move/cells.ts:3 leaves 2 of them in cycles. '
             "It brings in flow, which src/move/cells.ts reads only inside functions. "
             "Files: src/move/cells.ts, src/move/flows.ts, src/move/support.ts.",
         ),
@@ -180,7 +181,7 @@ def test_one_finding_per_cycle_on_the_import_that_breaks_it(tmp_path: Path):
             "src/public/a-panel.ts",
             1,
             "2 files import each other in a cycle: src/public/a-panel.ts → src/public/z-entry.ts → src/public/a-panel.ts. "
-            'Removing this import of "./z-entry" breaks it. '
+            'Removing the import of "./z-entry" at src/public/a-panel.ts:1 breaks it. '
             "It brings in panelFactory, which src/public/a-panel.ts reads only inside functions. "
             "Files: src/public/a-panel.ts, src/public/z-entry.ts.",
         ),
@@ -197,7 +198,7 @@ def test_one_finding_per_cycle_on_the_import_that_breaks_it(tmp_path: Path):
             "src/tdz/widget.ts",
             2,
             "2 files import each other in a cycle: src/tdz/widget.ts → src/tdz/definition.ts → src/tdz/widget.ts. "
-            'Removing this import of "./definition" breaks it. '
+            'Removing the import of "./definition" at src/tdz/widget.ts:2 breaks it. '
             "It brings in SIZE, which src/tdz/widget.ts reads only inside functions. "
             "Load-order risk: src/tdz/definition.ts reads Widget, a const of src/tdz/widget.ts, while it loads (line 6). "
             "If src/tdz/widget.ts loads first, Widget is not set yet: native ESM throws, and a bundle reads undefined. "
@@ -209,6 +210,11 @@ def test_one_finding_per_cycle_on_the_import_that_breaks_it(tmp_path: Path):
         drawn = f.message.split(": ", 1)[1].split(". ", 1)[0].split(" → ")
         assert drawn[0] == Path(f.path).relative_to(repo).as_posix()
         assert {(repo / p).as_posix() for p in drawn} <= f.files(), f.message
+    # Both imports the src/a.ts cut removes get a line mark; the read a load-order risk names is a place too.
+    result = FindingsResult(root=str(repo), status="ok", tools=[tool_run], findings=found)
+    assert [m["line"] for m in overlay.markers_for(str(repo / "src/a.ts"), result)["finding_count"]] == [2, 3]
+    [tdz] = [f for f in found if f.path.endswith("src/tdz/widget.ts")]
+    assert tdz.lines(str(repo / "src/tdz/definition.ts")) == [3, 6]
     # Only the loops that read a `const` while a file loads are bugs; src/chart/ reads a hoisted `function`.
     assert {Path(f.path).relative_to(repo).as_posix(): f.stakes for f in found if f.stakes} == {
         "src/dexport/z-panel.ts": "bug",

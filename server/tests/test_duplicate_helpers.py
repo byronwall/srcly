@@ -21,7 +21,7 @@ def test_a_helper_copied_into_three_files_names_the_copy_that_differs():
             "admin.ts",
             2,
             "`formatBytes` is declared in 3 files. 2 have the same body (src/archive.ts:2, src/uploads.ts:2); "
-            "this copy differs. Check which is right, then keep one and import it.",
+            "src/admin.ts:2 differs. Check which is right, then keep one and import it.",
             "bug",  # a drift: callers in different files may get different answers,
             "low",  # but srcly cannot run the copies to prove it
         )
@@ -134,17 +134,17 @@ def test_two_file_pairs_weak_names_and_file_local_reads(tmp_path: Path):
     found, _ = duplicate_helpers.check_files(tmp_path.resolve(), sorted(files), "t", float("inf"))
     assert {f.stakes for f in found} == {None}  # plain copies rank at the rule's level
     assert sorted(f.message for f in found) == [
-        "`keyLabel` is declared in 2 files with the same body: here and p2.ts:2. Keep one and import it.",
-        "`nextRandom` is declared in 3 files with the same body: here and r1.ts:2, r2.ts:2. "
+        "`keyLabel` is declared in 2 files with the same body: p1.ts:2, p2.ts:2. Keep one and import it.",
+        "`nextRandom` is declared in 3 files with the same body: r0.ts:2, r1.ts:2, r2.ts:2. "
         "Same body, but each file keeps its own state in `seed`: "
         "keep one that makes the state and the function together, and have each file make its own.",
-        "`noiseAt` is declared in 3 files with the same body: here and r1.ts:3, r2.ts:3. "
+        "`noiseAt` is declared in 3 files with the same body: r0.ts:3, r1.ts:3, r2.ts:3. "
         "Same body, but each file keeps its own state in `nextRandom`: "
         "keep one that makes the state and the function together, and have each file make its own.",
-        "`plural` is declared in 3 files with the same body: here and d.ts:1, e.ts:1. Keep one and import it.",
-        "`readCollapsed` is declared in 3 files with the same body: here and b.ts:6, c.ts:3. "
+        "`plural` is declared in 3 files with the same body: b.ts:4, d.ts:1, e.ts:1. Keep one and import it.",
+        "`readCollapsed` is declared in 3 files with the same body: a.ts:5, b.ts:6, c.ts:3. "
         "Same body, but `COLLAPSED_KEY` differs per file: keep one that takes it as a parameter, and pass it in.",
-        "`readKey` is declared in 3 files with the same body: here and k2.ts:2, k3.ts:2. "
+        "`readKey` is declared in 3 files with the same body: k1.ts:2, k2.ts:2, k3.ts:2. "
         "Same body, but `KEY` differs per file: keep one that takes it as a parameter, and pass it in.",
-        "`sha256Hex` is declared in 2 files with the same body: here and b.ts:1. Keep one and import it.",
+        "`sha256Hex` is declared in 2 files with the same body: a.ts:1, b.ts:1. Keep one and import it.",
     ]

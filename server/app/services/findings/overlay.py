@@ -122,12 +122,15 @@ def markers_for(path: str, result: Optional[FindingsResult]) -> dict[str, list[d
     data = file_findings(path, result)
     labels = {t["id"]: t["tool"] for t in data["tools"]}
     out: dict[str, list[dict]] = {}
-    for f in data["findings"]:
-        tool = labels.get(f["tool"], f["tool"].split(":", 1)[0])
-        marker = {"line": f["line"], "end_line": f["line"], "note": f"{tool} {f['rule']}: {f['message'].splitlines()[0]}"}
-        out.setdefault("finding_count", []).append(marker)
-        if f["severity"] == "error":
-            out.setdefault("error_count", []).append(marker)
+    real = os.path.realpath(path)
+    # Every line of this file a finding names: a cycle cut's two imports here are two marks.
+    for f in result.findings if result is not None else []:
+        tool = labels.get(f.tool, f.tool.split(":", 1)[0])
+        for line in f.lines(real):
+            marker = {"line": line, "end_line": line, "note": f"{tool} {f.rule}: {f.message.splitlines()[0]}"}
+            out.setdefault("finding_count", []).append(marker)
+            if f.severity == "error":
+                out.setdefault("error_count", []).append(marker)
     for markers in out.values():
         markers.sort(key=lambda m: m["line"])
     return out
