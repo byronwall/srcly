@@ -7,9 +7,11 @@ them. srcly's built-in rules (``builtin_ts.py``) run beside them.
 
 from __future__ import annotations
 
+import functools
 import json
 import os
 import re
+import subprocess
 from pathlib import Path
 from typing import Any, Optional
 
@@ -131,6 +133,72 @@ def parse_tsc(stdout: str, cwd: Path, tool_id: str) -> tuple[list[Finding], list
 
 # The resolved TypeScript does not know an option (TS5023, TS5025) or an option's value (TS6046).
 UNKNOWN_OPTION_CODES = frozenset({"TS5023", "TS5025", "TS6046"})
+_UNKNOWN_OPTION = re.compile(r"Unknown compiler option '([^']+)'")
+_BAD_VALUE = re.compile(r"Argument for '--([^']+)' option must be")
+# Prints each compiler option of a TypeScript, with the values it takes when it takes a fixed set.
+_OPTIONS_JS = """
+const ts = require(process.argv[1]);
+const values = (t) => (t instanceof Map ? [...t.keys()] : null);
+const out = {};
+for (const o of ts.optionDeclarations) out[o.name.toLowerCase()] = values(o.type) ?? (o.element ? values(o.element.type) : null);
+console.log(JSON.stringify({ version: ts.version, options: out }));
+"""
+
+
+@functools.lru_cache(maxsize=1)
+def srcly_options() -> Optional[tuple[str, dict[str, Optional[list[str]]]]]:
+    """
+    (version, option → the values it takes, or None for any value) of the TypeScript that srcly ships with its
+    engine; None without Node or that TypeScript. It stands in for a newer checker (``tsgo``) that srcly
+    cannot ask: an option it knows may be newer than the package's TypeScript; one it does not know is a typo.
+    """
+    from importlib import resources
+
+    from app.services.dataflow.availability import ENGINE_DIR, locate_node
+
+    node = locate_node()
+    candidates = [ENGINE_DIR / "node_modules" / "typescript" / "lib" / "typescript.js"]
+    try:
+        candidates.insert(0, Path(os.fspath(resources.files("app") / "engine" / "node_modules" / "typescript" / "lib" / "typescript.js")))
+    except (ModuleNotFoundError, TypeError):
+        pass
+    script = next((c for c in candidates if c.is_file()), None)
+    if node is None or script is None:
+        return None
+    try:
+        out = subprocess.run([node, "-e", _OPTIONS_JS, str(script)], capture_output=True, text=True, timeout=30, check=True)
+        data = json.loads(out.stdout)
+        return str(data["version"]), dict(data["options"])
+    except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError):
+        return None
+
+
+def _newer_option(f: Finding) -> Optional[str]:
+    """
+    For a TS5023, TS5025 or TS6046 finding in a tsconfig: None when the option (and value) is one srcly's newer
+    TypeScript knows, so the package's own checker may know it too; else a note that keeps it (a typo).
+    """
+    known = srcly_options()
+    if known is None:
+        return "srcly cannot tell a newer option from a typo here: no Node or bundled TypeScript to ask"
+    version, options = known
+    name = _UNKNOWN_OPTION.search(f.message) or _BAD_VALUE.search(f.message)
+    if name is None:
+        return f"TypeScript {version}, newer than the package's, does not know it either"
+    option = name.group(1).lower()
+    if option not in options:
+        return f"TypeScript {version}, newer than the package's, does not know `{name.group(1)}` either: check the spelling"
+    if f.rule != "TS6046":
+        return None
+    try:
+        line = Path(f.path).read_text(encoding="utf-8", errors="replace").splitlines()[f.line - 1]
+    except (OSError, IndexError):
+        return None
+    value = re.match(r"\s*[\"']([^\"']*)", line[f.column - 1 :])
+    allowed = options[option]
+    if value is None or allowed is None or value.group(1).lower() in allowed:
+        return None
+    return f"TypeScript {version}, newer than the package's, does not take `{value.group(1)}` for `{name.group(1)}` either: check the spelling"
 
 
 def package_gate(config: Path, stop: Optional[Path]) -> tuple[str, bool]:
@@ -180,8 +248,17 @@ class TscTool(Tool):
         out = run_process(cmd, cwd, self.timeout)
         findings, listed, global_errors = parse_tsc(out.stdout, cwd, self.id)
         if self.newer_options:
-            # tsc checks the files without the option; the package's own checker knows it.
-            findings = [f for f in findings if not (f.rule in UNKNOWN_OPTION_CODES and f.path.endswith(".json"))]
+            # tsc checks the files without the option. The package's own checker may know it: hide it when srcly's
+            # newer TypeScript knows it too; a name that one does not know either is a typo, kept with a note.
+            kept = []
+            for f in findings:
+                if f.rule in UNKNOWN_OPTION_CODES and f.path.endswith(".json"):
+                    note = _newer_option(f)
+                    if note is None:
+                        continue
+                    f.message = f"{f.message} ({note})"
+                kept.append(f)
+            findings = kept
             global_errors = [e for e in global_errors if e.split(":", 1)[0] not in UNKNOWN_OPTION_CODES]
         if out.returncode not in (0, 1, 2) or (not listed and (global_errors or out.returncode)):
             detail = global_errors[0] if global_errors else first_line(out.stderr or out.stdout)

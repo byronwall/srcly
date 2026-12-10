@@ -55,6 +55,46 @@ def monorepo(root: Path) -> Path:
     return root
 
 
+
+def test_a_command_line_tsup_build_and_a_root_declaration_dir_map_entries(tmp_path: Path):
+    """#720: tsup configured only by its command, and declarations a workspace-root tsconfig writes into a package (Draftably)."""
+    root = tmp_path.resolve()
+    (root / ".git").mkdir()
+    write(root, "package.json", json.dumps({"name": "repo", "private": True, "workspaces": ["packages/*"]}))
+    cli = {
+        "name": "cli",
+        "bin": {"cli": "./dist/main.js"},
+        "exports": {".": {"types": "./dist/index.d.ts", "import": "./dist/index.js"}, "./node": "./out/node.mjs", "./raw": "./dist/raw.js"},
+        "scripts": {"build": "tsup src/index.ts src/main.ts --format esm --dts && pnpm tsup --entry.node src/node/entry.ts -d out --format esm"},
+    }
+    write(root, "packages/cli/package.json", json.dumps(cli))
+    for name in ("index", "main", "node/entry", "raw"):
+        write(root, f"packages/cli/src/{name}.ts", "export const x = 1;\n")
+    editor = {"name": "@draftably/editor", "exports": {".": {"types": "./dist/types/src/editor/mount.d.ts", "import": "./dist/index.js"}, "./types-js": "./dist/types/src/editor/mount.js"}}
+    write(root, "packages/editor/package.json", json.dumps(editor))
+    write(root, "tsconfig.json", '{ "compilerOptions": { "strict": true, "noEmit": true } }\n')
+    write(
+        root,
+        "tsconfig.editor.json",
+        '{ "extends": "./tsconfig.json", "compilerOptions": { "noEmit": false, "declaration": true, "emitDeclarationOnly": true,'
+        ' "declarationDir": "packages/editor/dist/types", "rootDir": "." }, "include": ["src/editor/mount.tsx"] }\n',
+    )
+    write(root, "src/editor/mount.tsx", "export const mount = 1;\n")
+
+    found = {p.path: p for p in packages.find_packages(root)}
+    assert [(e.key, e.source, e.via) for e in found["packages/cli"].entries] == [
+        (".", "packages/cli/src/index.ts", "package.json scripts tsup"),
+        ("./node", "packages/cli/src/node/entry.ts", "package.json scripts tsup"),
+        # The command names no `raw` entry: nothing builds it.
+        ("./raw", None, ""),
+        ("bin:cli", "packages/cli/src/main.ts", "package.json scripts tsup"),
+    ]
+    assert [(e.key, e.source, e.via) for e in found["packages/editor"].entries] == [
+        (".", "src/editor/mount.tsx", "tsconfig.editor.json declarationDir"),
+        # declarationDir holds declarations only.
+        ("./types-js", None, ""),
+    ]
+
 def test_the_package_model_maps_entries_to_source_and_names_what_is_not_installed(tmp_path: Path, capsys):
     root = monorepo(tmp_path.resolve())
     found = {p.path: p for p in packages.find_packages(root)}

@@ -436,7 +436,93 @@ def _entry_value(text: str, imports: dict[str, tuple[Any, str]]) -> tuple[dict[s
     return names, used, unknown
 
 
+# tsup flags whose next word is their value, not an entry file.
+_TSUP_VALUE_FLAGS = frozenset({
+    "--format", "--target", "--platform", "--tsconfig", "--external", "--noExternal", "--no-external", "--loader",
+    "--inject", "--config", "-c", "--onSuccess", "--on-success", "--global-name", "--metafile", "--public-dir",
+    "--publicDir", "--ignore-watch", "--killSignal", "--name", "--env", "--define", "--banner", "--footer",
+})
+
+
+@dataclass
+class _Command:
+    """One ``tsup`` command in a package script: its own entries (none: it builds what the config says)."""
+
+    names: dict[str, str]
+    out_dir: Optional[str]
+    dts: bool
+
+
+def _tsup_commands(folder: Path, manifest: dict) -> list[_Command]:
+    """
+    Each ``tsup`` command in the package's scripts: ``tsup src/index.ts src/cli.ts --dts``, ``tsup --entry.node
+    src/node.ts -d out``. A positional entry is a source file or a glob of them; tsup names it by its path from
+    the entries' common folder, as for an ``entry`` array.
+    """
+    out = []
+    for cmd in _dict(manifest.get("scripts")).values():
+        if not isinstance(cmd, str):
+            continue
+        for part in re.split(r"&&|\|\||[;|]", cmd):
+            words = part.split()
+            at = next((i for i, w in enumerate(words) if w == "tsup" or w.endswith("/tsup")), None)
+            if at is None:
+                continue
+            names: dict[str, str] = {}
+            files: list[str] = []
+            out_dir, dts = None, False
+            rest = words[at + 1:]
+            i = 0
+            while i < len(rest):
+                word = rest[i]
+                flag, eq, value = word.partition("=")
+                takes = not eq and i + 1 < len(rest)
+                if not eq and takes:
+                    value = rest[i + 1]
+                if flag.startswith("--entry."):
+                    names[flag[len("--entry."):]] = value.removeprefix("./")
+                elif flag == "--entry":
+                    files.append(value.removeprefix("./"))
+                elif flag in ("-d", "--out-dir", "--outDir"):
+                    out_dir = value.removeprefix("./").rstrip("/")
+                elif re.fullmatch(r"--(?:experimental-)?dts(?:-resolve|-only)?", flag):
+                    dts = True
+                    i += 1
+                    continue
+                elif flag in _TSUP_VALUE_FLAGS or flag.startswith(("--env.", "--define.")):
+                    pass
+                else:
+                    if not word.startswith("-"):
+                        # A source file or a glob of them; anything else (a quoted command's word) is no entry.
+                        if "*" in word:
+                            files += sorted(f.relative_to(folder).as_posix() for f in folder.glob(word.removeprefix("./")) if f.is_file())
+                        elif word.endswith(SOURCE_EXTS) and (folder / word).is_file():
+                            files.append(word.removeprefix("./"))
+                    i += 1
+                    continue
+                i += 1 if eq else 2
+            out.append(_Command({**_array_names(files), **names}, out_dir, dts))
+    return out
+
+
 def _tsup_builds(folder: Path, manifest: dict) -> list[_Build]:
+    """
+    The package's tsup builds: each script command that names its entries, then the blocks of its tsup config
+    (``tsup.config.*`` or ``package.json`` ``tsup``). A command with no entries builds the config, with the
+    command's ``--dts`` and ``--out-dir``.
+    """
+    commands = _tsup_commands(folder, manifest)
+    own = [_Build(c.out_dir or "dist", c.names, c.dts, "package.json scripts tsup", []) for c in commands if c.names]
+    builds = _tsup_config_builds(folder, manifest)
+    for c in commands:
+        if not c.names:
+            for b in builds:
+                b.dts = b.dts or c.dts
+                b.out_dir = c.out_dir or b.out_dir
+    return own + builds
+
+
+def _tsup_config_builds(folder: Path, manifest: dict) -> list[_Build]:
     """The build blocks of the package's tsup config (``tsup.config.*`` or ``package.json`` ``tsup``)."""
     config = next((folder / n for n in _TSUP_CONFIGS if (folder / n).is_file()), None)
     if config is None:
@@ -481,18 +567,21 @@ def _tsup_builds(folder: Path, manifest: dict) -> list[_Build]:
         dts = re.search(r"(?<![\w$])dts\s*:\s*(true|false|\{)", block)
         via = " + ".join([config.name, *dict.fromkeys(used)])
         builds.append(_Build((out.group(2) if out else "dist").removeprefix("./").rstrip("/"), names, bool(dts and dts.group(1) != "false"), via, unknown))
-    # `tsup --dts` in a script turns declarations on for every block of the config.
-    scripts = _dict(manifest.get("scripts"))
-    if any(isinstance(v, str) and re.search(r"\btsup\b[^&|;]*\s--(?:experimental-)?dts(?:-resolve)?\b", v) for v in scripts.values()):
-        for b in builds:
-            b.dts = True
     return builds
 
 
-def _tsconfig_dirs(folder: Path) -> list[tuple[str, str, str]]:
-    """(outDir, rootDir, config name) of each local tsconfig that sets ``outDir``, relative to the package."""
+def _tsconfig_dirs(folder: Path, repo: Path) -> list[tuple[str, str, str, str]]:
+    """
+    (output folder, rootDir, config name, ``outDir`` or ``declarationDir``) of each tsconfig that writes into the
+    package, relative to the package: its own configs, and a config above it up to the repository root whose
+    output folder is inside it (``declarationDir: "packages/editor/dist/types"`` at the root, Draftably). A
+    ``declarationDir`` holds declarations only. rootDir may be above the package (``../..``).
+    """
     out = []
-    for config in sorted(folder.glob("tsconfig*.json")):
+    above = [d for d in folder.parents if d == repo or repo in d.parents]
+    for config in [*sorted(folder.glob("tsconfig*.json")), *(c for d in above for c in sorted(d.glob("tsconfig*.json")))]:
+        own = config.parent == folder
+        home = config.parent
         options: dict[str, Any] = {}
         include: list = []
         current, seen = config, set()
@@ -506,7 +595,7 @@ def _tsconfig_dirs(folder: Path) -> list[tuple[str, str, str]]:
             except (OSError, ValueError):
                 break
             for key, value in _dict(data.get("compilerOptions")).items():
-                if key in ("outDir", "rootDir") and key not in options and isinstance(value, str):
+                if key in ("outDir", "rootDir", "declarationDir") and key not in options and isinstance(value, str):
                     options[key] = (current.parent / value).resolve()
             if not include and isinstance(data.get("include"), list):
                 include = [current.parent / str(i) for i in data["include"]]
@@ -514,20 +603,24 @@ def _tsconfig_dirs(folder: Path) -> list[tuple[str, str, str]]:
             current = (current.parent / ext).resolve() if isinstance(ext, str) and ext.startswith(".") else None
             if current is not None and current.suffix != ".json":
                 current = current.with_suffix(".json")
-        if "outDir" not in options:
+        # Only output inside the package maps its entries; a config above it counts only then.
+        dirs = [(k, options[k]) for k in ("outDir", "declarationDir") if k in options and (own or folder in options[k].parents)]
+        if not dirs:
             continue
         root_dir = options.get("rootDir")
         if root_dir is None:
             # tsc's default rootDir is the inputs' common folder; read it only when every include is one folder.
-            tops = {Path(os.path.relpath(i, folder)).parts[0] for i in include if Path(os.path.relpath(i, folder)).parts}
-            if len(tops) == 1 and (folder / next(iter(tops))).is_dir() and not any(c in next(iter(tops)) for c in "*?"):
-                root_dir = (folder / next(iter(tops))).resolve()
+            tops = {Path(os.path.relpath(i, home)).parts[0] for i in include if Path(os.path.relpath(i, home)).parts}
+            if len(tops) == 1 and (home / next(iter(tops))).is_dir() and not any(c in next(iter(tops)) for c in "*?"):
+                root_dir = (home / next(iter(tops))).resolve()
         if root_dir is None:
             continue
-        try:
-            out.append((Path(os.path.relpath(options["outDir"], folder)).as_posix(), Path(os.path.relpath(root_dir, folder)).as_posix(), config.name))
-        except ValueError:
-            continue
+        name = config.name if own else config.relative_to(repo).as_posix()
+        for key, path in dirs:
+            try:
+                out.append((Path(os.path.relpath(path, folder)).as_posix(), Path(os.path.relpath(root_dir, folder)).as_posix(), name, key))
+            except ValueError:
+                continue
     return out
 
 
@@ -557,8 +650,8 @@ class _Mapper:
         self.repo = repo
         self.folder = folder
         self.builds = _tsup_builds(folder, manifest)
-        self.tsconfigs = _tsconfig_dirs(folder)
-        self.out_dirs = [b.out_dir for b in self.builds] + [o for o, _, _ in self.tsconfigs]
+        self.tsconfigs = _tsconfig_dirs(folder, repo)
+        self.out_dirs = [b.out_dir for b in self.builds] + [o for o, _, _, _ in self.tsconfigs]
 
     def rel(self, file: str) -> str:
         return ((self.folder / file).resolve().relative_to(self.repo.resolve())).as_posix() if (self.folder / file).exists() else (Path(os.path.relpath(self.folder, self.repo)) / file).as_posix()
@@ -578,14 +671,14 @@ class _Mapper:
             ignored = False
         return not ignored
 
-    def _tsc_dirs(self, rel: str) -> list[tuple[str, str, str]]:
+    def _tsc_dirs(self, rel: str, dts: bool) -> list[tuple[str, str, str, str]]:
         """
-        The tsconfig outDirs that may build ``rel``: none inside a tsup
-        outDir, where tsup (or a script that overrides ``--outDir``) writes.
+        The tsconfig output folders that may build ``rel``: none inside a tsup outDir, where tsup (or a script
+        that overrides ``--outDir``) writes, and a ``declarationDir`` only for a declaration file.
         """
         if any(rel == b.out_dir or _under(rel, b.out_dir) is not None for b in self.builds):
             return []
-        return self.tsconfigs
+        return [t for t in self.tsconfigs if dts or t[3] != "declarationDir"]
 
     def candidates(self, target: str) -> list[tuple[str, str]]:
         """Names a ``*`` target can stand for: (built path relative to the package, what ``*`` matched)."""
@@ -595,7 +688,7 @@ class _Mapper:
         built: set[str] = set()
         for b in self.builds:
             built |= {f"{b.out_dir}/{name}{ext}" for name in b.names}
-        for out_dir, root_dir, _ in self._tsc_dirs(rel.split("*")[0].rstrip("/")):
+        for out_dir, root_dir, _, _ in self._tsc_dirs(rel.split("*")[0].rstrip("/"), ext.startswith(".d.")):
             base = self.folder / root_dir
             if base.is_dir():
                 for path in base.rglob("*"):
@@ -623,14 +716,14 @@ class _Mapper:
                 continue
             if name in b.names and (self.folder / b.names[name]).is_file():
                 return self.rel(b.names[name]), b.via, ""
-        for out_dir, root_dir, config in self._tsc_dirs(rel):
+        for out_dir, root_dir, config, key in self._tsc_dirs(rel, rel.endswith((".d.ts", ".d.mts", ".d.cts"))):
             name = _under(stem, out_dir)
             if name is None:
                 continue
             for ext in sources:
                 src = f"{root_dir}/{name}{ext}" if root_dir not in ("", ".") else f"{name}{ext}"
                 if (self.folder / src).is_file():
-                    return self.rel(src), f"{config} outDir", ""
+                    return self.rel(src), f"{config} {key}", ""
         if not sources:
             return None, "", f"{target} is not a script file"
         if not in_out and not self.builds and not self.tsconfigs:
@@ -847,7 +940,9 @@ def _signature(repo: Path, manifests: list[str]) -> tuple:
     parts = []
     for rel in manifests:
         folder = (repo / rel).parent
-        for path in [repo / rel, folder / "node_modules", folder / "pnpm-workspace.yaml", *(folder / n for n in _TSUP_CONFIGS), *folder.glob("tsconfig*.json"), *folder.glob("*.json")]:
+        # A tsconfig above the package can write into it (`declarationDir`).
+        above = [d for d in folder.parents if d == repo or repo in d.parents]
+        for path in [repo / rel, folder / "node_modules", folder / "pnpm-workspace.yaml", *(folder / n for n in _TSUP_CONFIGS), *folder.glob("tsconfig*.json"), *folder.glob("*.json"), *(c for d in above for c in d.glob("tsconfig*.json"))]:
             try:
                 parts.append((str(path), path.stat().st_mtime_ns))
             except OSError:

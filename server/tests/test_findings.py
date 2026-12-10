@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import stat
 import sys
 import textwrap
@@ -16,6 +17,7 @@ from fastapi.testclient import TestClient
 from app.main import app
 from app.models import Node
 from app.services import analysis, findings, quadrants
+from app.services.dataflow.availability import ENGINE_DIR
 from app.services.findings import builtin_ts, ruff, typescript
 from app.services.findings.model import Finding
 from app.services.findings.runner import FindingsCache, collect, plan_tools, run_tools
@@ -503,3 +505,34 @@ def test_run_process_kills_the_whole_group(tmp_path: Path) -> None:
     assert time.monotonic() - started < 5
     time.sleep(2.5)
     assert not marker.exists(), "the tool's child process outlived the timeout"
+
+
+@pytest.mark.skipif(shutil.which("node") is None or not (ENGINE_DIR / "node_modules" / "typescript").is_dir(), reason="needs Node and engine/node_modules")
+def test_a_tsgo_package_keeps_a_misspelled_compiler_option(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """#721: an option the package's TypeScript does not know is hidden only when a newer TypeScript knows it."""
+    root = tmp_path.resolve()
+    ts = ENGINE_DIR / "node_modules" / "typescript"
+    (root / "node_modules" / ".bin").mkdir(parents=True)
+    (root / "node_modules" / "typescript").symlink_to(ts.resolve())
+    (root / "node_modules" / ".bin" / "tsc").symlink_to((ts / "bin" / "tsc").resolve())
+    (root / "package.json").write_text('{"name": "app", "scripts": {"check-types": "tsgo --noEmit"}, "devDependencies": {"typescript": "5.9.3"}}', encoding="utf-8")
+    (root / "tsconfig.json").write_text(
+        '{\n  "compilerOptions": {\n    "strictt": true,\n    "futureFlag": true,\n    "module": "node30",\n    "lib": ["es2022", "es2099"]\n  },\n  "files": ["a.ts"]\n}\n',
+        encoding="utf-8",
+    )
+    (root / "a.ts").write_text("export const a = 1;\n", encoding="utf-8")
+
+    def options(newer: dict) -> dict[int, str]:
+        monkeypatch.setattr(typescript, "srcly_options", lambda: ("9.9.9", newer), raising=False)
+        tools = [t for t in typescript.plan(root, root) if t.id.startswith("tsc:")]
+        assert [t.newer_options for t in tools] == [True]
+        return {f.line: f.message for f in run_tools(root, tools).findings if f.path.endswith("tsconfig.json")}
+
+    # A newer TypeScript that knows `futureFlag`, `module: node30` and `lib: es2099`: only the typo is left.
+    newer = {"strict": None, "futureflag": None, "module": ["commonjs", "node30"], "lib": ["es2022", "es2099"]}
+    got = options(newer)
+    assert list(got) == [3]
+    assert got[3].startswith("Unknown compiler option 'strictt'.") and "check the spelling" in got[3]
+    # One that knows none of them keeps every finding, each with the note.
+    got = options({"strict": None, "module": ["commonjs"], "lib": ["es2022"]})
+    assert list(got) == [3, 4, 5, 6] and all("9.9.9" in m for m in got.values())
