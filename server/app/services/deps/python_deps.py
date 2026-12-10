@@ -29,6 +29,16 @@ class PyImport:
     is_from: bool = False
     line: int = 0
     top_level: bool = True
+    lazy: bool = False  # inside a function: runs when it is called, not when the file loads
+
+
+def _in_def(n: Node) -> bool:
+    p = n.parent
+    while p is not None:
+        if p.type in ("function_definition", "lambda"):
+            return True
+        p = p.parent
+    return False
 
 
 @dataclass
@@ -142,16 +152,16 @@ def parse_py_file(path: Path, module: str) -> PyFileInfo:
             for c in n.children_by_field_name("name"):
                 if c.type == "aliased_import":
                     name = _text(c.child_by_field_name("name"))
-                    info.imports.append(PyImport(module=name, local=_text(c.child_by_field_name("alias")), type_only=type_only, line=line, top_level=top_level))
+                    info.imports.append(PyImport(module=name, local=_text(c.child_by_field_name("alias")), type_only=type_only, line=line, top_level=top_level, lazy=_in_def(n)))
                 else:
-                    info.imports.append(PyImport(module=_text(c), type_only=type_only, line=line, top_level=top_level))
+                    info.imports.append(PyImport(module=_text(c), type_only=type_only, line=line, top_level=top_level, lazy=_in_def(n)))
             return
         if n.type == "import_from_statement":
             mod_node = n.child_by_field_name("module_name")
             if mod_node is None:
                 return
             mod = absolute(mod_node) if mod_node.type == "relative_import" else _text(mod_node)
-            imp = PyImport(module=mod, is_from=True, type_only=type_only, line=line, top_level=top_level)
+            imp = PyImport(module=mod, is_from=True, type_only=type_only, line=line, top_level=top_level, lazy=_in_def(n))
             if any(c.type == "wildcard_import" for c in n.children):
                 imp.star = True
             for c in n.children_by_field_name("name"):
@@ -252,7 +262,7 @@ def build_py_edges(root: Path, files: List[Path]) -> Tuple[List[DepEdge], Dict[s
                 target = index.resolve_prefix(imp.module)
                 if target is None:
                     if imp.module:
-                        edges.append(DepEdge(source=f, line=imp.line, spec=imp.module, lazy=not imp.top_level, target=_external(imp.module, stdlib), type_only=imp.type_only))
+                        edges.append(DepEdge(source=f, line=imp.line, spec=imp.module, lazy=imp.lazy, target=_external(imp.module, stdlib), type_only=imp.type_only))
                     continue
                 if target == f:
                     continue
@@ -265,9 +275,9 @@ def build_py_edges(root: Path, files: List[Path]) -> Tuple[List[DepEdge], Dict[s
                     ns_module[local] = dotted
                     if bound != target and not imp.local:
                         # Keep the explicitly imported submodule even if only `a` is used.
-                        edges.append(DepEdge(source=f, line=imp.line, spec=imp.module, lazy=not imp.top_level, target=target, type_only=imp.type_only))
+                        edges.append(DepEdge(source=f, line=imp.line, spec=imp.module, lazy=imp.lazy, target=target, type_only=imp.type_only))
                 else:
-                    edges.append(DepEdge(source=f, line=imp.line, spec=imp.module, lazy=not imp.top_level, target=target, type_only=imp.type_only))
+                    edges.append(DepEdge(source=f, line=imp.line, spec=imp.module, lazy=imp.lazy, target=target, type_only=imp.type_only))
                 continue
 
             base = index.resolve(imp.module)
@@ -283,16 +293,16 @@ def build_py_edges(root: Path, files: List[Path]) -> Tuple[List[DepEdge], Dict[s
                                 bindings[l] = ImportBinding(line=imp.line, spec=imp.module, target_file=h, target_symbol=None, display=n, type_only=imp.type_only, namespace=True)
                                 ns_module[l] = f"{imp.module}.{n}"
                             else:
-                                edges.append(DepEdge(source=f, line=imp.line, spec=imp.module, lazy=not imp.top_level, target=h, type_only=imp.type_only))
+                                edges.append(DepEdge(source=f, line=imp.line, spec=imp.module, lazy=imp.lazy, target=h, type_only=imp.type_only))
                         continue
                     if index.resolve_prefix(imp.module) is None:
                         edges.append(
-                            DepEdge(source=f, line=imp.line, spec=imp.module, lazy=not imp.top_level, target=_external(imp.module, stdlib), symbols=[n for n, _ in imp.names], type_only=imp.type_only)
+                            DepEdge(source=f, line=imp.line, spec=imp.module, lazy=imp.lazy, target=_external(imp.module, stdlib), symbols=[n for n, _ in imp.names], type_only=imp.type_only)
                         )
                 continue
             if imp.star or not imp.names:
                 if base != f:
-                    edges.append(DepEdge(source=f, line=imp.line, spec=imp.module, lazy=not imp.top_level, target=base, symbols=["*"] if imp.star else [], type_only=imp.type_only))
+                    edges.append(DepEdge(source=f, line=imp.line, spec=imp.module, lazy=imp.lazy, target=base, symbols=["*"] if imp.star else [], type_only=imp.type_only))
                 continue
             for name, local in imp.names:
                 sub = index.resolve(f"{imp.module}.{name}")
@@ -314,7 +324,7 @@ def build_py_edges(root: Path, files: List[Path]) -> Tuple[List[DepEdge], Dict[s
                     if is_ns:
                         ns_module[local] = ns_module_name
                 else:
-                    edges.append(DepEdge(source=f, line=imp.line, spec=imp.module, lazy=not imp.top_level, target=t, symbols=[name], type_only=imp.type_only, via_barrel=barrel_flag, through=[base] if t != base else []))
+                    edges.append(DepEdge(source=f, line=imp.line, spec=imp.module, lazy=imp.lazy, target=t, symbols=[name], type_only=imp.type_only, via_barrel=barrel_flag, through=[base] if t != base else []))
 
         if bindings:
             raw = collect_py_usages(info, set(bindings))

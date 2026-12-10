@@ -1,9 +1,7 @@
-from shapes.area import area
-
-
 def scale(x: float) -> float:
     return x
 
 
-def square(w: float) -> float:
-    return area(w, w)
+class Square:
+    # A class body runs when the file loads, so this import closes the loop with area.py.
+    from shapes.area import area
