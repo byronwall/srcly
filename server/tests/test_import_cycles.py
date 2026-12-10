@@ -100,8 +100,20 @@ def test_one_finding_per_cycle_on_the_import_that_breaks_it(tmp_path: Path):
             'src/layers/core/rows.ts ("transforms") importing src/layers/ui/status.ts ("ui") goes against [layers], which lists "ui" below "transforms". '
             "Files: src/layers/core/rows.ts, src/layers/ui/recover.ts, src/layers/ui/status.ts.",
         ),
+        (
+            "src/tdz/widget.ts",
+            2,
+            "2 files import each other in a cycle: src/tdz/widget.ts → src/tdz/definition.ts → src/tdz/widget.ts. "
+            'Removing this import of "./definition" breaks it. '
+            "It brings in SIZE, which src/tdz/widget.ts reads only inside functions. "
+            "Load-order risk: src/tdz/definition.ts reads Widget, a const of src/tdz/widget.ts, while it loads (line 6). "
+            "If src/tdz/widget.ts loads first, Widget is not set yet: native ESM throws, and a bundle reads undefined. "
+            "Files: src/tdz/definition.ts, src/tdz/widget.ts.",
+        ),
     ]
+    # Only the loop that reads a `const` while a file loads is a bug; src/chart/ reads a hoisted `function`.
+    assert {Path(f.path).relative_to(repo).as_posix(): f.stakes for f in found if f.stakes} == {"src/tdz/widget.ts": "bug"}
     # A test file is left out, so it is not listed as checked either.
     assert not any(p.endswith(".test.ts") for p in tool_run.files)
     # A folder scan lists what the repo scan lists inside it.
-    assert [Path(f.path).name for f in run(import_cycles.ImportCycleTool(repo / "src"))[1]] == ["a.ts", "app-shell.ts", "board.ts", "view.ts", "project.ts", "Gauge.ts", "rows.ts"]
+    assert [Path(f.path).name for f in run(import_cycles.ImportCycleTool(repo / "src"))[1]] == ["a.ts", "app-shell.ts", "board.ts", "view.ts", "project.ts", "Gauge.ts", "rows.ts", "widget.ts"]

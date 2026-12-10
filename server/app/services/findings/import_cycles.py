@@ -24,6 +24,12 @@ out of that file". Cuts rank by, in order:
    imports a file of that lower layer (``lib`` importing a UI file).
 3. Fewest files left in cycles, then one import before a file's imports, then the first by path and line.
 
+A cycle has bug stakes when one of its TypeScript files reads an imported name while it loads and a
+file of the cycle declares that name with ``const``, ``let``, ``var``, ``class`` or ``enum``: when the
+declaring file loads first, the name is not set yet (native ESM throws, a bundle reads ``undefined``).
+A ``function`` declaration is hoisted, so reading one is safe; a name whose declaration the rule
+cannot see claims nothing.
+
 Removing an import removes every statement of that file that loads the same module, and with them
 every other file those statements load. The message shows the shortest loop through the cut, the
 imported names it removes and where they are read, and lists the files. Python imports have no
@@ -250,6 +256,18 @@ def facts(edges: list[Edge], table: Optional[dict[tuple[int, str], Reads]]) -> F
     return out
 
 
+def late(info: TsFileInfo, name: Optional[str]) -> Optional[str]:
+    """``const``, ``let``, ``var``, ``class`` or ``enum`` when ``name`` is declared so in the file: not set
+    until its line runs. None for a hoisted ``function`` or a declaration the parser did not record."""
+    node = info.decl_nodes.get(name) if name else None
+    if node is None:
+        return None
+    if node.type == "variable_declarator":
+        keyword = _text(node.parent.children[0]) if node.parent is not None and node.parent.children else ""
+        return keyword if keyword in ("const", "let", "var") else None
+    return {"class_declaration": "class", "abstract_class_declaration": "class", "enum_declaration": "enum"}.get(node.type)
+
+
 # --- choosing the cut ------------------------------------------------------------------------------
 
 
@@ -315,7 +333,8 @@ def analyze(repo: Path, deadline: float = float("inf"), tool_id: str = RULE) -> 
     findings = []
     for comp in components(sorted(g), {v: sorted(ws) for v, ws in g.items()}):
         members = set(comp)
-        tables = {p: reads(parse_ts_file(p)) for p in comp if p.suffix in TS_EXTENSIONS}
+        infos = {p: parse_ts_file(p) for p in comp if p.suffix in TS_EXTENSIONS}
+        tables = {p: reads(info) for p, info in infos.items()}
         pairs = sorted(((v, w) for v in comp for w in g[v] if w in members), key=lambda c: (rel(c[0]), g[c[0]][c[1]][0].line, rel(c[1])))
         fact = {p: facts(g[p[0]][p[1]], tables.get(p[0])) for p in pairs}
 
@@ -372,11 +391,27 @@ def analyze(repo: Path, deadline: float = float("inf"), tool_id: str = RULE) -> 
         if wrong is not None:
             up, down = against(wrong)
             text += f'{rel(wrong[0])} ("{up}") importing {rel(wrong[1])} ("{down}") goes against [layers], which lists "{down}" below "{up}". '
+        risks = [
+            (rel(v), line, name, kind, rel(declarer))
+            for v, w in pairs
+            if v in tables
+            for e in g[v][w]
+            if (r := tables[v].get((e.line, e.spec)))
+            for name, (declarer, declared) in e.names.items()
+            if (line := r.load.get(name) or r.load.get("*")) and declarer in infos and (kind := late(infos[declarer], declared))
+        ]
+        if risks:
+            reader, line, name, kind, declarer = min(risks)
+            more = f"; {len(risks) - 1} more such read{'s' if len(risks) > 2 else ''}" if len(risks) > 1 else ""
+            text += (
+                f"Load-order risk: {reader} reads {name}, a {kind} of {declarer}, while it loads (line {line}{more}). "
+                f"If {declarer} loads first, {name} is not set yet: native ESM throws, and a bundle reads undefined. "
+            )
         shown = ", ".join(rel(p) for p in comp[:LISTED]) + (f" and {len(comp) - LISTED} more" if len(comp) > LISTED else "")
         text += f"Files: {shown}."
         # On the import against [layers] when there is one: that is the fault a person fixes.
         at = g[wrong[0]][wrong[1]][0] if wrong is not None else min(imports, key=lambda e: (rel(e.source), e.line))
-        findings.append(Finding(str(at.source), at.line, at.line, 1, RULE, text, "warning", tool_id))
+        findings.append(Finding(str(at.source), at.line, at.line, 1, RULE, text, "warning", tool_id, stakes="bug" if risks else None))
     findings.sort(key=lambda f: (f.path, f.line))
     return findings, files
 
