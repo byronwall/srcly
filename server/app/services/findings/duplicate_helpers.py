@@ -39,7 +39,7 @@ from tree_sitter import Node
 from app.config import MAX_ANALYZED_FILE_BYTES
 from app.services.deps.common import is_test_path
 from app.services.findings.model import Finding
-from app.services.findings.tools import Tool, ToolFailed, ToolTimeout, timeout_for
+from app.services.findings.tools import RepoTool, Tool, ToolFailed, ToolTimeout, timeout_for
 
 RULE = "duplicate-helper"
 EXTENSIONS = (".ts", ".tsx", ".mts", ".cts")
@@ -292,7 +292,7 @@ def check_files(root: Path, files: list[str], tool_id: str, deadline: float) -> 
     return findings, checked
 
 
-class DuplicateHelperTool(Tool):
+class DuplicateHelperTool(RepoTool):
     rules = (RULE,)
 
     def __init__(self, root: Path, files: Optional[list[str]] = None) -> None:
@@ -307,19 +307,9 @@ class DuplicateHelperTool(Tool):
         )
         self._files = files
 
-    def _repo(self) -> Path:
-        from app.services.analysis import find_repo_root
-
-        return find_repo_root(self.root)
-
     def signature(self) -> str:
-        # A scan of a subfolder reads the whole repo, whose changes its own fingerprint does not see.
-        repo = self._repo()
-        if self._files is not None or repo == self.root.resolve():
-            return super().signature()
-        from app.services import cache
-
-        return f"{super().signature()}|repo={cache.fingerprint(repo)}"
+        # Given files are the whole input: the repo's other files do not count.
+        return Tool.signature(self) if self._files is not None else super().signature()
 
     def check(self):
         deadline = time.monotonic() + self.timeout
@@ -329,8 +319,6 @@ class DuplicateHelperTool(Tool):
         from app.services.analysis import discover_files
 
         # A copy outside the scanned folder still counts: a folder scan lists what the repo scan lists.
-        repo = self._repo()
-        files = [f for f in discover_files(repo).files if f.endswith(EXTENSIONS)]
-        findings, checked = check_files(repo, files, self.id, deadline)
-        inside = lambda p: p == root or root in p.parents  # noqa: E731
-        return [f for f in findings if inside(Path(f.path))], [c for c in checked if inside(Path(c))]
+        files = [f for f in discover_files(self.repo).files if f.endswith(EXTENSIONS)]
+        findings, checked = check_files(self.repo, files, self.id, deadline)
+        return [f for f in findings if self.inside(f.path)], [c for c in checked if self.inside(c)]
