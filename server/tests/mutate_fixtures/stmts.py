@@ -19,6 +19,7 @@ async def save(store, key, items, log, span):
         store.commit()
     except KeyError:
         store.rollback()
+        raise
     except OSError:
         log.warning("ignored")
     if not _BARE.fullmatch(key) or len(items) > _LIMIT:

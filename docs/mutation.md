@@ -78,18 +78,17 @@ Two kinds of operator, each run one mutant at a time. Branch operators come from
 | regex | the pattern of `re.compile` and its kin, `new RegExp`, or a `/regex/` | drop a leading `^` or trailing `$`, drop one item of a class, a class to `[\w\W]`, an unnegated class, `+` ↔ `*`, drop a `?` |
 | control | the function body | a throw before the first statement |
 
-swap-constant, string-literal and regex also change a module-level constant the function reads by name, such as `_BARE_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_$]*")` read by `_login_name`. Its mutants run with that function's control and tests, and show the constant's line.
+swap-constant, string-literal and regex also change a module-level constant the function reads by name, such as `_BARE_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_$]*")` read by `_login_name`. A name counts when the function reads it free: not a parameter, not assigned in the function, not an attribute (`x.LIMIT`), and not only inside a log call or a raise. Its mutants run with that function's control and tests, and show the constant's line.
 
 srcly writes no mutant whose only effect is on what a person or a log reads, because such a survivor is noise (Google's "arid" nodes, the TASK-0267 benchmark's largest noise class):
 
-- nothing in a log or telemetry call: `print`, `console.*`, a call on a receiver named like `log`, `logger`, `span`, `tracer`, `metrics`, `telemetry`, `stats` or `warnings`, a log method (`info`, `warning`, ...) on a receiver whose name holds `log`, or a function whose name holds the word `log`, `telemetry` or `metric` (`emit_runtime_log`); and no assignment to such a receiver's field (`span.outcome = ...`);
-- nothing in a `raise`, `throw` or `assert`, or in an exception's constructor (`ValueError("...")`);
-- no string that is a sentence for a person: three or more words and no SQL keyword. A SQL string is not prose;
+- nothing in a log or telemetry call: `print`, a call on a receiver named `log`, `logger`, `logging`, `logfire`, `console`, `span`, `tracer`, `telemetry`, `statsd`, `warnings`, `stderr` or `stdout`; a telemetry method (`incr`, `gauge`, `timing`, `observe`, `set_attribute`, ...) on `metrics`, `stats` or `trace`; a log method (`info`, `warning`, ...) on a receiver with the word `log` in its name; or a function named with `log`, `telemetry` or `metric` and a verb such as `emit`, `record` or `event` (`emit_runtime_log`, not `log_in` or `math.log`). No assignment to a log or span field either (`span.outcome = ...`);
+- nothing in a `raise`, `throw` or `assert`, or in an exception's constructor (`ValueError("...")`, `new Error("...")`);
+- no string that is a sentence for a person: three or more words with a leading capital or punctuation, and no SQL;
 - no docstring, type, JSX, decorator, f-string or template string;
-- no swap-constant on a duration: a keyword argument or name that holds `timeout`, `sleep`, `delay`, `interval`, `ttl`, `wait`, `backoff` or `seconds`, or an argument to such a call;
-- no empty-except on a body that only passes or logs, and no swap-eq on a comparison that is a whole condition, since negate already makes it.
+- no swap-constant or drop-kwarg on a duration: a name with the word `timeout`, `sleep`, `delay`, `interval`, `ttl`, `wait`, `backoff`, `seconds` or `ms`, or an argument to such a call.
 
-A Python regex in a plain string with a backslash gets no regex mutant: its text is not the pattern. `for`, `case`, `with`, `match` and `??` get no mutant; an `except` or `catch` without an empty-except mutant is counted with them in the report's "no mutant for" list.
+Nor does srcly write a mutant another operator already makes: no swap-eq on a comparison that is a whole condition (negate), no swap-constant `n` → `n + 1` after `<` or `>=` in a condition (off-by-one), no empty-except on a body that is one call (delete-call) or that only passes or logs, no drop-await in Python on a whole statement (delete-call). A TypeScript `await (f)()` keeps its `await`, since without it the line can join the one above. A regex mutant must compile when the original does, and a pattern in a plain string with a backslash gets none: its text is not the pattern. `for`, `case`, `with`, `match` and `??` get no mutant; an `except` or `catch` without one is counted with them in the report's "no mutant for" list.
 
 The run order is the control, then the operators in the table's order: the ones that survived most often on the TASK-0267 benchmark come first. `--limit N` runs the control and the first N.
 

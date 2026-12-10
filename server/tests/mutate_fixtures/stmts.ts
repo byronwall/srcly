@@ -10,6 +10,7 @@ export async function save(store: Store, key: string, items: Item[]): Promise<st
     store.commit();
   } catch (e) {
     store.rollback();
+    throw e;
   }
   if (!BARE.test(key) || items.length > LIMIT) {
     throw new Error(`bad key ${key}`);

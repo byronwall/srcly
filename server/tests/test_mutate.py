@@ -3,6 +3,7 @@
 import collections
 import json
 import os
+import re
 import shutil
 import signal
 import subprocess
@@ -47,8 +48,7 @@ def test_typescript_operators_in_run_order():
         ("return-value", 5, "a", "undefined"),
         ("return-value", 14, "c + d + inner()", "undefined"),
         ("swap-eq", 10, "===", "!=="),  # inside `flag || a === b`: not the whole condition, so not negate's twin
-        ("swap-constant", 3, "0", "1"),
-        ("swap-constant", 3, "1", "0"),
+        ("swap-constant", 3, "1", "0"),  # `a < 0` → `a < 1` is off-by-one's `a <= 0`: left out
         ("swap-constant", 10, "1", "0"),
         ("swap-constant", 10, "2", "3"),
         ("swap-constant", 12, "0", "1"),
@@ -78,8 +78,7 @@ def test_python_operators_in_run_order():
         ("return-value", 7, "a", "None"),
         ("return-value", 20, "(flag or a == b) + nested()", "None"),
         ("swap-eq", 20, "==", "!="),
-        ("swap-constant", 4, "0", "1"),
-        ("swap-constant", 5, "1", "0"),
+        ("swap-constant", 5, "1", "0"),  # `a < 1` would be off-by-one's twin
         ("swap-constant", 11, "1", "0"),
     ]
     assert plan.skipped == {"for": 1}
@@ -104,6 +103,9 @@ def test_every_mutant_still_parses():
         src = (FIXTURES / file).read_bytes()
         for m in mutants.plan(FIXTURES / file, symbol).mutants:
             assert not _parse(FIXTURES / file, m.apply(src), mutants.language(FIXTURES / file)).has_error, (file, m)
+            assert mutants.still_parses(FIXTURES / file, src, m.apply(src)) is None, (file, m)
+            if m.kind == "regex" and file.endswith(".py"):
+                re.compile(m.new)
 
 
 STATEMENT_KINDS = ("delete-call", "return-value", "swap-eq", "swap-quantifier", "drop-await", "empty-except", "drop-kwarg",
@@ -122,19 +124,19 @@ def test_python_statement_operators():
         ("delete-call", 15, "await store.flush()", "pass"),  # a whole-statement await: delete-call, not drop-await
         ("delete-call", 17, "store.write(key, items, overwrite=True, timeout=30)", "pass"),
         ("delete-call", 19, "store.commit()", "pass"),
-        ("return-value", 25, '"bad"', "None"),
-        ("return-value", 26, 'any(i.ok for i in items) and fresh != "" and key not in store', "None"),
-        ("swap-eq", 26, "!=", "=="),  # `key is None` is a whole condition: negate already gives `is not`
-        ("swap-eq", 26, "not in", "in"),
-        ("swap-quantifier", 26, "any", "all"),
+        ("delete-call", 21, "store.rollback()", "pass"),
+        ("return-value", 26, '"bad"', "None"),
+        ("return-value", 27, 'any(i.ok for i in items) and fresh != "" and key not in store', "None"),
+        ("swap-eq", 27, "!=", "=="),  # `key is None` is a whole condition: negate already gives `is not`
+        ("swap-eq", 27, "not in", "in"),
+        ("swap-quantifier", 27, "any", "all"),
         ("drop-await", 16, "await store.read(key)", "store.read(key)"),
-        ("empty-except", 20, "store.rollback()", "pass"),  # the same change as deleting its one call: one mutant
-        ("drop-kwarg", 17, "overwrite=True, ", ""),
-        ("drop-kwarg", 17, ", timeout=30", ""),
+        ("empty-except", 20, "store.rollback()\n        raise", "pass"),
+        ("drop-kwarg", 17, "overwrite=True, ", ""),  # timeout=30 is a duration: neither dropped nor swapped
         ("swap-constant", 5, "3", "4"),  # _LIMIT, a module constant save reads; _UNUSED is not read
-        ("swap-constant", 17, "True", "False"),  # timeout=30 is a duration: no swap-constant
-        ("string-literal", 25, "bad", ""),
-        ("string-literal", 26, "", "srcly"),
+        ("swap-constant", 17, "True", "False"),
+        ("string-literal", 26, "bad", ""),
+        ("string-literal", 27, "", "srcly"),
     ]
     # Nothing in log.info, span.outcome = ..., raise ValueError("no key") or the docstring; the except whose body only
     # logs is not emptied and stays a skipped decision point.
@@ -150,14 +152,14 @@ def test_typescript_statement_operators():
         ("delete-call", 8, "store.write(key, items);", ";"),
         ("delete-call", 10, "store.commit();", ";"),
         ("delete-call", 12, "store.rollback();", ";"),
-        ("return-value", 17, 'items.some((i) => i.ok) && key !== "" && true', "undefined"),
-        ("swap-eq", 17, "!==", "==="),
-        ("swap-quantifier", 17, "some", "every"),
+        ("return-value", 18, 'items.some((i) => i.ok) && key !== "" && true', "undefined"),
+        ("swap-eq", 18, "!==", "==="),
+        ("swap-quantifier", 18, "some", "every"),
         ("drop-await", 7, "await store.flush()", "store.flush()"),  # TypeScript: the promise still runs, unordered
-        ("empty-except", 11, "{\n    store.rollback();\n  }", "{}"),
+        ("empty-except", 11, "{\n    store.rollback();\n    throw e;\n  }", "{}"),
         ("swap-constant", 3, "3", "4"),
-        ("swap-constant", 17, "true", "false"),
-        ("string-literal", 17, "", "srcly"),
+        ("swap-constant", 18, "true", "false"),
+        ("string-literal", 18, "", "srcly"),
         ("regex", 2, "^[a-z0-9]+$", "[a-z0-9]+$"),
         ("regex", 2, "^[a-z0-9]+$", "^[0-9]+$"),
         ("regex", 2, "^[a-z0-9]+$", "^[\\w\\W]+$"),
@@ -181,33 +183,78 @@ def test_regex_operator():
                                                           r"^\d+(?:\.\d+)$", r"^\d+(?:\.\d+)?"]
     assert mutants._regex_mutants("[^,]+?") == ["[,]+?"]  # a lazy quantifier keeps its +
     assert mutants._regex_mutants("[abc") == []  # not a pattern srcly reads
+    # Escapes stay whole, and every candidate compiles.
+    assert mutants._regex_mutants(r"[\x00-\x1f]+") == [r"[\w\W]+", r"[\x00-\x1f]*"]
+    assert mutants._regex_mutants(r"[\p{L}\d]+", py=False) == [r"[\d]+", r"[\p{L}]+", r"[\w\W]+", r"[\p{L}\d]*"]
+    assert mutants._regex_mutants("x++") == []  # possessive: `x+*` would not compile
+    assert mutants._regex_mutants("[^]*x[ab]", py=False) == ["[^]+x[ab]", "[^]*x[b]", "[^]*x[a]", r"[^]*x[\w\W]"]
+    assert mutants._regex_mutants("[a-z]+", doubled=True) == [r"[\\w\\W]+", "[a-z]*"]  # a plain string's backslash
 
 
 def test_noise_filters(tmp_path):
     src = tmp_path / "quiet.py"
     src.write_text(
         "import re\n\n"
-        "PAT = re.compile('\\\\d+')\n\n\n"  # an escaped pattern in a plain string: its text is not the regex
-        "def f(x, logger, span):\n"
+        "PAT = re.compile('\\\\d+')\n"  # an escaped pattern in a plain string: its text is not the regex
+        "_ERR = 'missing'\nLIMIT = 5\nname = 'shadow'\n\n\n"
+        "def f(x, logger, span, name):\n"
         "    emit_runtime_log('saved', level='info', count=1)\n"
         "    logger.warning('x %s', x)\n"
         "    span.status = 'error'\n"
         "    time.sleep(2)\n"
         "    set_error(x, 'Changes are not saved. Try again.')\n"
         "    run(x, 'SELECT name FROM models WHERE id = ?')\n"
-        "    if PAT.match(x):\n"
-        "        raise NotFoundError('no such model', code=7)\n"
+        "    sys.stderr.write('oops')\n"
+        "    if PAT.match(x) or x.LIMIT:\n"
+        "        raise NotFoundError(_ERR, code=7)\n"
         "    err = ValueError('bad value given here')\n"
         "    return err\n"
     )
     got = [(m.kind, m.line, m.old) for m in mutants.plan(src, "f").mutants if m.kind in STATEMENT_KINDS]
     assert got == [
-        ("delete-call", 10, "time.sleep(2)"),
-        ("delete-call", 11, "set_error(x, 'Changes are not saved. Try again.')"),  # the call, but not its prose
-        ("delete-call", 12, "run(x, 'SELECT name FROM models WHERE id = ?')"),
-        ("return-value", 16, "err"),
-        ("string-literal", 12, "SELECT name FROM models WHERE id = ?"),  # SQL is not prose
-    ]
+        ("delete-call", 13, "time.sleep(2)"),
+        ("delete-call", 14, "set_error(x, 'Changes are not saved. Try again.')"),  # the call, but not its prose
+        ("delete-call", 15, "run(x, 'SELECT name FROM models WHERE id = ?')"),
+        ("return-value", 20, "err"),
+        ("string-literal", 15, "SELECT name FROM models WHERE id = ?"),  # SQL is not prose
+    ]  # _ERR is read only in a raise, LIMIT only as x.LIMIT, and name is a parameter: no constant mutant
+
+
+def test_noise_filters_keep_real_logic(tmp_path):
+    src = tmp_path / "real.py"
+    src.write_text(
+        "def f(user, stats, logs, catalog, x):\n"
+        "    log_in(user)\n"
+        "    y = math.log(x)\n"
+        "    stats['wins'] = 0\n"
+        "    logs.append(x)\n"
+        "    catalog.info(x)\n"
+        "    handle_error(x)\n"
+        "    settle(6)\n"
+        "    return run('git rev-parse HEAD')\n"
+    )
+    got = {(m.kind, m.old) for m in mutants.plan(src, "f").mutants if m.kind in STATEMENT_KINDS}
+    for want in (("delete-call", "log_in(user)"), ("delete-call", "logs.append(x)"), ("delete-call", "catalog.info(x)"),
+                 ("delete-call", "handle_error(x)"), ("swap-constant", "6"), ("string-literal", "wins"),
+                 ("string-literal", "git rev-parse HEAD")):
+        assert want in got, want
+
+
+def test_duplicates_and_risky_rewrites_are_left_out(tmp_path):
+    py = tmp_path / "d.py"
+    py.write_text("def f(x):\n    g(b=1  # c\n      , c=2)\n    if x < 5:\n        return (None)\n    return x\n")
+    got = [(m.kind, m.old, m.new) for m in mutants.plan(py, "f").mutants]
+    assert ("drop-kwarg", "b=1  # c\n      , ", "") in got  # the comma past the comment goes too
+    assert not any(k == "return-value" and o == "(None)" for k, o, _ in got)
+    assert not any(k == "swap-constant" and o == "5" for k, o, _ in got)  # `x < 6` is off-by-one's `x <= 5`
+    ts = tmp_path / "d.ts"
+    ts.write_text("export async function f(a: any, b: any) {\n  const x = b\n  await (a)()\n  if ((a === b)) {\n"
+                  "    return 1\n  }\n  try { g() } catch (e) { h() }\n  reject(new Error('timeout'))\n}\n")
+    got = [(m.kind, m.old) for m in mutants.plan(ts, "f").mutants]
+    assert not any(k == "drop-await" for k, _ in got)  # `(a)()` would join `b` above
+    assert not any(k == "swap-eq" for k, _ in got)  # the whole condition, in two parentheses
+    assert not any(k == "empty-except" for k, _ in got)  # the same change as deleting h()
+    assert not any(k == "string-literal" and o == "timeout" for k, o in got)  # an Error's message
 
 
 def test_typescript_in_is_not_swapped(tmp_path):
