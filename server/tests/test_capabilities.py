@@ -516,6 +516,9 @@ def test_shape_labels_each_commit_from_its_area_by_layer_cells(tmp_path, capsys)
     assert "src/ui/new.ts" not in changed_files(root, side)["files"]
     _write(root, {"src/ui/new.ts": "export const n = 1;\nexport const m = 3;\n"})
     assert changed_files(root, side)["files"]["src/ui/new.ts"] == [1, 1]
+    _git(root, "add", "src/ui/new.ts")  # staged, Git's own diff gives the same count
+    assert changed_files(root, side)["files"]["src/ui/new.ts"] == [1, 1]
+    _git(root, "reset", "-q", "--", "src/ui/new.ts")
     # A layer: the check rejects is named as a map error; its file reads as the globs' layer.
     area_file.write_text(area_file.read_text().replace("src/ui/new.ts]", "{path: src/ui/new.ts, layer: dta}]"))
     typo = change_shape(root, changed_files(root, "HEAD"), check(root, None, graph_rules=False))
@@ -533,6 +536,16 @@ def test_shape_labels_each_commit_from_its_area_by_layer_cells(tmp_path, capsys)
     (root / "srcly.toml").write_text("")
     bare = change_shape(root, changed_files(root, "HEAD~5", "HEAD~4"), check(root, None, graph_rules=False))
     assert bare["label"] is None and bare["reason"].startswith("no layers yet") and bare["cells"]
+    # Code a change deletes, with its claim, counts in the area and layer the base map gave it.
+    _git(root, "checkout", "-q", "--", "srcly.toml")
+    area_file.write_text(area_file.read_text().replace("src/logic/c.ts, src/ui/c.ts]", "src/logic/c.ts]"))
+    _git(root, "rm", "-q", "src/ui/c.ts")
+    _git(root, "commit", "-qam", "drop c's ui")
+    with pytest.raises(SystemExit):
+        main(["capabilities", "shape", str(root), "--base", "HEAD~1", "--head", "HEAD", "--format", "json"])
+    gone = json.loads(capsys.readouterr().out)
+    assert [(c["area"], c["layer"], c["deleted"]) for c in gone["cells"]] == [("c", "ui", 20)]
+    assert "src/ui/c.ts" not in gone["outside"]["unmapped"]["files"]
 
 
 def test_serialized_shares_add_up(repo):
