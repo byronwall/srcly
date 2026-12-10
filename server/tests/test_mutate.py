@@ -1489,3 +1489,249 @@ def test_at_takes_a_line_and_a_git_root_path(repo, capsys, monkeypatch):
     assert [p["id"] for p in by_line["planned"]] == [p["id"] for p in _planned_caller(capsys, at="mod.py:count_down")["planned"]]
     with pytest.raises(SystemExit, match="line 8 of mod.py is in no named function"):
         command.run("mod.py@8", [], list_only=True)
+
+
+# --- kill strength, low-signal tags and ranking (M4) ---------------------------------------------------
+
+KILL_MOD = '''\
+from fmt import pad
+
+
+def scale(x):
+    return x * 2
+
+
+def half(x):
+    return x // 2
+
+
+def ratio(a, b):
+    if b == 0:
+        return 0
+    return a / b
+'''
+
+KILL_FMT = '''\
+def pad(n):
+    return "%03d" % n
+'''
+
+KILL_TEST = '''\
+from fmt import pad
+from kill_mod import half, ratio, scale
+
+
+def test_scale_report():
+    assert pad(scale(2)) == "004"
+
+
+def test_half_report():
+    assert pad(half(8)) == "004"
+
+
+def test_half():
+    assert half(8) == 4
+
+
+def test_ratio():
+    assert ratio(1, 0) == 0
+    assert ratio(4, 2) == 2
+'''
+
+
+@pytest.fixture
+def kill_repo(repo):
+    (repo / "kill_mod.py").write_text(KILL_MOD)
+    (repo / "fmt.py").write_text(KILL_FMT)
+    (repo / "test_kill.py").write_text(KILL_TEST)
+    subprocess.run(["git", "add", "-A"], cwd=repo, check=True)
+    return repo
+
+
+def _row(res, kind, old, new):
+    return next(r for r in res["rows"] if (r["kind"], r["old"], r["new"]) == (kind, old, new))
+
+
+@pytest.mark.parametrize("cold", [True, False], ids=["cold", "warm"])
+def test_a_kill_only_a_later_error_sees_is_weak(kill_repo, capsys, cold):
+    code, res = _run(capsys, "kill_mod.py:scale", tests=["test_kill.py"], cold=cold)
+    assert code == 0, res
+    # scale() → None: only pad() chokes on it, in a frame that is neither the test nor scale(). Coverage, not a check.
+    weak = _row(res, "return-value", "x * 2", "None")
+    assert weak["outcome"] == "killed" and weak["strength"] == "weak", weak
+    assert [e["kind"] for e in weak["evidence"] if not e.get("after_failure")] == ["downstream"]
+    assert weak["evidence"][0]["where"].endswith("fmt.py:2")
+    # `2` → `3`: the test's own assertion fails.
+    strong = _row(res, "swap-constant", "2", "3")
+    assert strong["strength"] == "strong" and strong["evidence"][0]["kind"] == "assert"
+    assert res["weak_kills"] == 1
+    assert "claimed" not in weak  # no --base: no change to claim it
+    md = command._format(res)
+    assert "(weak kill: downstream)" in md and "1 weak kill" in md
+
+
+@pytest.mark.parametrize("cold", [True, False], ids=["cold", "warm"])
+def test_an_error_raised_through_the_function_is_strong(kill_repo, capsys, cold):
+    code, res = _run(capsys, "kill_mod.py:ratio", tests=["test_kill.py"], cold=cold)
+    assert code == 0, res
+    r = _row(res, "drop-guard", "b == 0", "False")
+    assert r["outcome"] == "killed" and r["strength"] == "strong"
+    assert r["evidence"][0]["kind"] == "through" and r["evidence"][0]["exc"] == "ZeroDivisionError"
+
+
+def test_the_warm_session_looks_past_a_weak_first_failure(kill_repo, capsys):
+    code, res = _run(capsys, "kill_mod.py:half", tests=["test_kill.py"])
+    assert code == 0 and res["runner"] == "warm pytest", res
+    r = _row(res, "return-value", "x // 2", "None")
+    # The verdict is the first failure's (test_half_report, downstream), as M3; a fresh child then ran test_half,
+    # whose assertion fails, and test_half passes without the mutant: strong.
+    assert r["failed"] == ["test_kill.py::test_half_report"] and r["tests_run"] == 1
+    assert [(e["test"].split("::")[1], e["kind"], e.get("probe", False)) for e in r["evidence"]] == [
+        ("test_half_report", "downstream", False), ("test_half", "assert", True)]
+    assert r["strength"] == "strong"
+    assert res["evidence_s"] >= 0 and "Kill evidence:" in command._format(res)
+    code, cold = _run(capsys, "kill_mod.py:half", tests=["test_kill.py"], cold=True)
+    assert _cmp(cold["rows"]) == _cmp(res["rows"])  # the evidence runs never change a verdict
+
+
+def test_uncovered_evidence_and_failures_after_the_first_never_count():
+    rows = [
+        {"kind": "return-value", "outcome": "killed", "id": "a", "function": "f",
+         "evidence": [{"test": "t::other", "kind": "assert"}]},
+        {"kind": "return-value", "outcome": "killed", "id": "b", "function": "f",
+         "evidence": [{"test": "t::cov", "kind": "downstream"}, {"test": "t::cov2", "kind": "assert", "after_failure": True}]},
+        {"kind": "return-value", "outcome": "killed", "id": "c", "function": "f",
+         "evidence": [{"test": "t::cov", "kind": "assert", "touched": True}]},
+        {"kind": "return-value", "outcome": "killed", "id": "e", "function": "f",  # #2483's m2: the test's own code
+         "evidence": [{"test": "t::cov", "kind": "in-test", "touched": True}]},
+        {"kind": "return-value", "outcome": "killed", "id": "d", "function": "f"},  # Vitest: no evidence, no strength
+    ]
+    command._judge(rows, lambda r: {"t::cov", "t::cov2"}, True)
+    assert rows[0]["strength"] == "weak" and rows[0]["evidence"][0] == {"test": "t::other", "kind": "uncovered",
+                                                                         "seen": "assert"}
+    assert rows[1]["strength"] == "weak" and rows[1]["claimed"] is False
+    assert rows[2]["strength"] == "strong" and rows[2]["claimed"] is True
+    assert rows[3]["strength"] == "weak" and rows[3]["claimed"] is False
+    assert "strength" not in rows[4]
+
+
+TAG_MOD = '''\
+import logging
+
+log = logging.getLogger(__name__)
+
+
+def handle(x, seen, span, hint=None):
+    if id(x) in seen:
+        return None
+    seen.add(id(x))
+    log.debug("handling %s", x)
+    span.set_attribute("size", len(x))
+    name = x.get("name") or "unknown"
+    if not x:
+        raise ValueError("empty input")
+    if hint:
+        log.info(hint)
+    return name, x[:40]
+'''
+
+
+def test_low_signal_tags_mark_logs_messages_fallbacks_and_cycle_guards(tmp_path):
+    f = tmp_path / "tagged.py"
+    notify = "\n\ndef notify(x, message):\n    log.info(message)\n    return x\n"  # reads message only to log it
+    f.write_text(TAG_MOD.replace("    return name, x[:40]\n", "    notify(x, message=\"done\")\n    return name, x[:40]\n")
+                 + notify)
+    got = {(m.kind, m.old, m.new): (m.tags, m.guard) for m in mutants.plan(f, "handle").mutants}
+    assert got == {
+        ("control", "", 'raise RuntimeError("srcly mutate control")\n    '): ((), False),
+        # The guards that return or raise stay leads and rank as guards.
+        ("drop-guard", "id(x) in seen", "False"): ((), True),
+        ("drop-guard", "not x", "False"): ((), True),
+        ("negate", "id(x) in seen", "not (id(x) in seen)"): ((), True),
+        ("negate", "not x", "not (not x)"): ((), True),
+        ("return-value", "name, x[:40]", "None"): ((), False),
+        ("string-literal", "name", ""): ((), False),
+        ("swap-logic", "or", "and"): ((), False),
+        ("delete-call", 'notify(x, message="done")', "pass"): ((), False),
+        # Low signal: ranked below every lead, never dropped.
+        ("string-literal", "unknown", ""): (("fallback",), False),
+        ("string-literal", "done", ""): (("message", "observability"), False),
+        ("drop-kwarg", ', message="done"', ""): (("message", "observability"), False),
+        ("delete-call", "seen.add(id(x))", "pass"): (("cycle-guard",), False),
+        ("swap-constant", "40", "41"): (("threshold",), False),
+        ("negate", "hint", "not (hint)"): (("observability",), False),  # its only branch logs
+    }
+
+
+BASE_MOD = '''\
+def clamp(x, lo, hi):
+    if x < lo:
+        return lo
+    if x > hi:
+        return hi
+    return x
+'''
+
+BASE_TEST = '''\
+from mod import clamp
+
+
+def test_low():
+    assert clamp(-5, 0, 10) == 0
+
+
+def test_mid():
+    assert clamp(5, 0, 10) == 5
+'''
+
+
+def test_base_ranks_the_changes_lines_first_and_claims_its_tests_kills(repo, capsys):
+    git = ["git", "-c", "user.email=t@example.com", "-c", "user.name=t"]
+    (repo / "mod.py").write_text(BASE_MOD.replace("    if x > hi:\n        return hi\n", ""))
+    (repo / "test_mod.py").write_text(BASE_TEST)
+    subprocess.run([*git, "add", "-A"], cwd=repo, check=True)
+    subprocess.run([*git, "commit", "-qm", "base"], cwd=repo, check=True)
+    subprocess.run([*git, "checkout", "-qb", "change"], cwd=repo, check=True)
+    (repo / "mod.py").write_text(BASE_MOD)  # the change adds the `x > hi` guard
+    (repo / "test_mod.py").write_text(BASE_TEST + "\n\ndef test_high():\n    assert clamp(50, 0, 10) == 10\n")
+    code, res = _run(capsys, "mod.py:clamp", tests=["test_mod.py"], base="HEAD")
+    assert code == 0, res
+    assert res["base"] == "HEAD" and res["changed_lines"] == [[4, 5]]
+    assert res["touched_tests"] == ["test_mod.py::test_high"]
+    # The new guard's return is killed by the new test's assertion: claimed. The old guard's is not the change's.
+    assert _row(res, "return-value", "hi", "None")["claimed"] is True
+    assert _row(res, "return-value", "lo", "None")["claimed"] is False
+    surv = sorted((r for r in res["rows"] if r["outcome"] == "survived"), key=lambda r: r["rank"])
+    # `x > hi` → `>=` (on the change's line) ranks above `x < lo` → `<=` (old code).
+    assert [(r["line"], r["old"]) for r in surv] == [(4, ">"), (2, "<")]
+    assert surv[0]["rank_reasons"][0] == "on a line the change added or changed"
+    assert all(r["lead"] for r in surv) and res["leads"] == 2
+
+
+UNTAGGED_MOD = '''\
+def handle(df, user, items, line, buf, args, status):
+    df.groupby(level=0)
+    send(user, message=build(items, 1))
+    s = Span(3, len(line) - 1)
+    if args.fmt == "json":
+        print("{}")
+    else:
+        print("text")
+    if line == "[DONE]":
+        return None
+    port = args.port or 8080
+    fail(status=404)
+    return buf[12:16], s, port
+
+
+def fail(status):
+    raise HTTPError(status_code=status)
+'''
+
+
+def test_low_signal_tags_leave_behaviour_alone(tmp_path):
+    # Each line looks like a log, a message, a span, a cap or a default, and is behaviour (the soundness review's cases).
+    f = tmp_path / "untagged.py"
+    f.write_text(UNTAGGED_MOD)
+    tagged = [(m.kind, m.old, m.tags) for m in mutants.plan(f, "handle").mutants if m.tags]
+    assert tagged == []

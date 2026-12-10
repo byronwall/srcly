@@ -591,6 +591,7 @@ def _headless_parser() -> argparse.ArgumentParser:
     mutate_parser.add_argument("--replay", metavar="ID", help="Run one recorded mutant again by its ID, from the folder it ran in, with its command and tests unless given.")
     mutate_parser.add_argument("--receipt", metavar="FILE", help="Also write the JSON receipt (every field --format json prints) to FILE.")
     mutate_parser.add_argument("--tests", nargs="+", help="Test files to run. Default: the test files that import the file (srcly refs), else those of its callers one and then two hops up, until the control mutant dies. srcly picks the tests: the command must not.")
+    mutate_parser.add_argument("--base", metavar="REF", help="The change's base (a branch or commit; srcly diffs from its merge base): survivors on lines the change added or changed rank first, and a kill by a test the change touched is claimed.")
     mutate_parser.add_argument("--cold", action="store_true", help="Run the command once per mutant; no warm Vitest or pytest worker.")
     mutate_parser.add_argument("--jobs", type=_positive_int, help="Mutants run at once by the warm pytest session, and cold runs at once (each in its own copy). Default: half the cores, at most 8.")
     mutate_parser.add_argument("--timeout", type=float, help="Seconds per mutant. Default: max(5, 10 x the unmutated run).")
@@ -734,7 +735,7 @@ def _dispatch(args) -> None:
         raise SystemExit(mutate.run(
             args.at, args.command_words, tests=args.tests, cold=args.cold, timeout=args.timeout,
             limit=args.limit, fmt=args.format, list_only=args.list, patches=args.patch, replaces=args.replace,
-            replay=args.replay, receipt=args.receipt, jobs=args.jobs,
+            replay=args.replay, receipt=args.receipt, jobs=args.jobs, base=args.base,
         ))
     if args.command == "refs":
         from app.services.symbols import refs

@@ -34,7 +34,7 @@ an exception's message, a docstring, a type, JSX, an f-string or a template stri
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from app.services.markers import MarkerSink
@@ -103,6 +103,11 @@ class Mutant:
     old: str
     new: str
     body: tuple[int, int] | None = None  # a drop-guard's body lines: only a test that runs them can tell it apart
+    # Low-signal tags (`tags`): what a survivor here most likely is when it is not a gap, and why; they rank a
+    # survivor below the leads and never drop the mutant.
+    tags: tuple[str, ...] = ()
+    tag_why: str = ""
+    guard: bool = False  # in the condition of a guard that returns, raises, continues or breaks
 
     def apply(self, src: bytes) -> bytes:
         return src[: self.start] + self.new.encode() + src[self.end :]
@@ -833,6 +838,8 @@ def plan(path: Path, symbol: str, shown: str | None = None, start: int | None = 
             skipped[note] = skipped.get(note, 0) + 1
 
     out.sort(key=lambda m: (ORDER[m.kind], m.start, m.new))
+    defs = _defs(root, py)
+    out = [_tagged(m, root, py, defs) for m in out]
     control = _control(fn, src, py)
     return Plan(
         path=shown,
@@ -846,6 +853,320 @@ def plan(path: Path, symbol: str, shown: str | None = None, start: int | None = 
         skipped=skipped,
         start=fn.start_byte,
     )
+
+
+# --- low-signal tags ----------------------------------------------------------------------------------------------
+# A survivor here is most often noise on the TASK-0267 benchmark: its only effect is on telemetry or on what a person
+# reads, or it moves an exact limit. The tag ranks it below the leads; the mutant still runs, because some suites
+# assert exactly these (#2483's span outcomes: 4 of the 5 span-only mutants were killed).
+
+SPAN_WORDS = frozenset({"span", "spans", "trace", "tracer", "telemetry", "metric", "metrics"})
+LEVEL_KWARG = re.compile(r"^(?:log_?)?level$|^severity$", re.I)
+LEVEL_VALUE = re.compile(r"\bLogLevel\.|\blogging\.(?:DEBUG|INFO|WARN|WARNING|ERROR|CRITICAL)\b")
+MESSAGE_KWARG = re.compile(r"(?:^|_)(?:hint|message|msg|description|help|notes?)$", re.I)  # not detail or reason: often a contract
+# A placeholder that stands in for hidden text ("[redacted SQL]"), not a sentinel the code compares ("[DONE]", "<pad>").
+PLACEHOLDER = re.compile(r"\[(?:[A-Za-z ]*\s)?(?:redacted|omitted|truncated|elided|hidden)(?:\s[A-Za-z ]*)?\]"
+                         r"|<(?:redacted|omitted|truncated|elided|hidden)>", re.I)
+SPAN_CALLS = frozenset({"start_span", "start_as_current_span", "start_active_span"})
+CYCLE_SETS = frozenset({"seen", "visited"})
+THRESHOLD = 10  # the end of `text[:500]` from here up is a display cap: n → n + 1 moves it, not a case
+SUB_ONLY = frozenset({"sub", "subn"})
+
+
+def _defs(root, py: bool) -> dict[str, list]:
+    """Every Python function in the file by name, for reading what a same-file callee does with a keyword argument."""
+    out: dict[str, list] = {}
+    if not py:
+        return out
+    stack = [root]
+    while stack:
+        n = stack.pop()
+        if n.type == "function_definition":
+            name = n.child_by_field_name("name")
+            if name is not None:
+                out.setdefault(_text(name), []).append(n)
+        stack.extend(n.children)
+    return out
+
+
+def _covers(node, start: int, end: int) -> bool:
+    return node is not None and node.start_byte <= start and end <= node.end_byte
+
+
+def _quiet_statement(stmt) -> bool:
+    """A statement that only logs or records telemetry: a log call, ``span.x = ...``, ``pass``."""
+    t = stmt.type
+    if t in ("comment", "pass_statement", "empty_statement"):
+        return True
+    if t == "expression_statement" and len(stmt.named_children) == 1:
+        inner = stmt.named_children[0]
+        if inner.type in ("await", "await_expression") and inner.named_children:
+            inner = inner.named_children[-1]
+        if inner.type in ("call", "call_expression"):
+            return _telemetry_call(inner)
+        if inner.type in ("assignment", "augmented_assignment", "assignment_expression", "augmented_assignment_expression"):
+            return _quiet_receiver_field(inner.child_by_field_name("left"))
+    return False
+
+
+def _telemetry_call(call) -> bool:
+    """A log or telemetry call, not output: ``print`` and ``sys.stdout.write`` are what a CLI prints, often its
+    contract."""
+    receiver, name = _callee_parts(call)
+    if not receiver and name in QUIET_FUNCTIONS:
+        return False
+    if re.search(r"(?:^|\.)(?:stdout|console)$", receiver) and name not in LOG_METHODS:
+        return False
+    return _is_quiet_call(call)
+
+
+def _span_call(call) -> bool:
+    """A call that opens a trace span: ``with Span(name=...)``, ``tracer.start_span(...)``, ``start_as_current_span``.
+    A bare ``Span(3, 9)`` outside a ``with`` is more often a text span."""
+    receiver, name = _callee_parts(call)
+    if name in SPAN_CALLS or (receiver and QUIET_RECEIVER.search(receiver.split(".")[-1]) and _words(name) & SPAN_WORDS):
+        return True
+    parent = call.parent
+    return (_words(name) & SPAN_WORDS != set() and parent is not None
+            and parent.type in ("with_item", "as_pattern", "with_clause"))
+
+
+def _message_arg(call, arg) -> bool:
+    """Whether ``arg`` (a node in ``call``'s argument list) is where an exception takes its message: the first
+    positional argument, or a message keyword."""
+    if arg.type == "keyword_argument":
+        name = arg.child_by_field_name("name")
+        return name is not None and bool(MESSAGE_KWARG.search(_text(name)))
+    args = call.child_by_field_name("arguments")
+    positional = [a for a in (args.named_children if args is not None else []) if a.type != "keyword_argument"
+                  and a.type != "comment"]
+    return bool(positional) and _same(positional[0], arg)
+
+
+def _blocks(if_node) -> list:
+    """The statement lists of an ``if``: its body, each ``elif``'s and the ``else``'s."""
+    out = []
+    for ch in if_node.children:
+        if ch.type in ("block", "statement_block"):
+            out.append(ch)
+        elif ch.type in ("elif_clause", "else_clause"):
+            out += [c for c in ch.children if c.type in ("block", "statement_block")]
+            out += [c for c in ch.children if c.type == "if_statement"]  # TypeScript `else if`
+    body = if_node.child_by_field_name("consequence")
+    if body is not None and body not in out:
+        out.append(body)
+    alt = if_node.child_by_field_name("alternative")
+    if alt is not None and alt.type == "else_clause":
+        out += [c for c in alt.named_children if c.type in ("statement_block", "if_statement", "expression_statement")]
+    return out
+
+
+def _all_quiet(block) -> bool:
+    if block.type == "if_statement":
+        cond = block.child_by_field_name("condition")
+        return all(_all_quiet(b) for b in _blocks(block)) and cond is not None
+    stmts = block.named_children if block.type in ("block", "statement_block") else [block]
+    return bool(stmts) and all(_quiet_statement(s) for s in stmts)
+
+
+def _arid_param(call, name: str, defs: dict[str, list]) -> str | None:
+    """
+    The callee, when ``call`` calls a function of this file (``f(...)``, ``self.f(...)``) whose parameter ``name`` is
+    read only in log calls, raises or exception messages, or not at all: the argument changes only what a log says.
+    """
+    receiver, callee = _callee_parts(call)
+    if receiver not in ("", "self", "cls") or not callee:
+        return None
+    found = defs.get(callee) or []
+    if not found:
+        return None
+    for fn in found:
+        params = fn.child_by_field_name("parameters")
+        names = set()
+        for p in (params.named_children if params is not None else []):
+            ident = p if p.type == "identifier" else (p.child_by_field_name("name") or
+                                                      next((c for c in p.named_children if c.type == "identifier"), None))
+            if ident is not None:
+                names.add(_text(ident))
+        if name not in names:
+            return None
+        body = fn.child_by_field_name("body")
+        stack = [body] if body is not None else []
+        while stack:
+            n = stack.pop()
+            if n.type in QUIET_NODES and n.type not in ("raise_statement", "throw_statement"):
+                continue
+            if n.type in ("call", "call_expression") and _is_quiet_call(n):
+                continue
+            if n.type in ("call", "call_expression", "new_expression") and _is_exception_call(n):
+                args = n.child_by_field_name("arguments")
+                # Only the message is read by a person; `HTTPError(status_code=status)` is behaviour.
+                stack.extend(a for a in (args.named_children if args is not None else []) if not _message_arg(n, a))
+                continue
+            if n.type == "identifier" and _text(n) == name:
+                parent = n.parent
+                if not (parent is not None and parent.type == "attribute" and _same(parent.child_by_field_name("attribute"), n)):
+                    return None  # read where it can change behaviour
+            stack.extend(n.children)
+    return callee
+
+
+def _tags(m: Mutant, root, py: bool, defs: dict[str, list]) -> tuple[tuple[str, ...], str, bool]:
+    """``(tags, why, guard)`` for one mutant: see the module's low-signal rules above."""
+    start, end = m.start, max(m.start, m.end)
+    if m.kind == "drop-kwarg":  # `, name=value`: start at the name, so the walk meets the keyword argument
+        start += len(m.old) - len(m.old.lstrip(", \t\r\n"))
+        end = m.end - (len(m.old) - len(m.old.rstrip(", \t\r\n")))
+    node = root.descendant_for_byte_range(start, max(start, end - 1))
+    tags: list[str] = []
+    why = ""
+    guard = False
+
+    def tag(name: str, reason: str) -> None:
+        nonlocal why
+        if name not in tags:
+            tags.append(name)
+            why = why or reason
+
+    if (m.kind == "swap-constant" and m.old.isdigit() and int(m.old) >= THRESHOLD and node is not None
+            and node.parent is not None and node.parent.type == "slice"
+            and [c.type for c in node.parent.children] == [":", node.type]):
+        tag("threshold", f"moves the end of [:{m.old}] by one")
+    if m.kind == "regex":
+        i = next((k for k, (a, b) in enumerate(zip(m.old, m.new)) if a != b), min(len(m.old), len(m.new)))
+        if (m.old[i - 1 : i] == "." and {m.old[i:].rstrip("$"), m.new[i:].rstrip("$")} == {"+", "*"}
+                and m.old.endswith("$") == m.new.endswith("$") and _sub_only(node, root)):
+            tag("empty-match", "a trailing .+ and .* differ only when nothing follows, in a pattern used only to replace")
+    if m.kind == "string-literal" and node is not None:  # not a number: `args.port or 8080` is a default worth a test
+        lit = node if node.type == "string" else node.parent
+        op = lit.parent if lit is not None else None
+        if (op is not None and op.type in ("boolean_operator", "binary_expression")
+                and _same(op.child_by_field_name("right"), lit)
+                and _text(op.child_by_field_name("operator") or op) in ("or", "||", "??")):
+            tag("fallback", "the text after or: used only when the left side is empty")
+    if m.kind == "string-literal" and PLACEHOLDER.search(m.old) and len(m.old.split()) <= 4 and not _compared(node):
+        tag("message", f'"{m.old}" is a placeholder a person reads')
+    n = node
+    while n is not None:
+        t = n.type
+        if t in FN or t in CONTAINERS:
+            if t == "function_definition" and _text(n.child_by_field_name("name") or n) == "__init__":
+                cls = n.parent
+                while cls is not None and cls.type in ("block", "decorated_definition"):
+                    cls = cls.parent
+                if (cls is not None and cls.type == "class_definition"
+                        and EXCEPTION_NAME.search(_text(cls.child_by_field_name("name") or cls))
+                        and m.kind == "string-literal" and _stmt_text(node, n).startswith("super().__init__(")):
+                    tag("message", "the exception's own message, passed to super().__init__")
+            break
+        if t == "if_statement" and _covers(_condition(n), start, end):
+            if _is_guard(n, py):
+                guard = True
+            if all(_all_quiet(b) for b in _blocks(n)) and _blocks(n):
+                tag("observability", "every branch of this if only logs or sets span fields")
+        elif t in ("assignment", "augmented_assignment", "assignment_expression"):
+            left, right = n.child_by_field_name("left"), n.child_by_field_name("right")
+            if _covers(right, start, end) and _quiet_receiver_field(left):
+                tag("observability", f"the value reaches only {_text(left)}")
+        elif t == "keyword_argument" and py:
+            name = n.child_by_field_name("name")
+            value = n.child_by_field_name("value")
+            kw = _text(name) if name is not None else ""
+            args = n.parent
+            call = args.parent if args is not None and args.type == "argument_list" else None
+            quiet = call is not None and call.type == "call" and _is_quiet_call(call)
+            whole = m.kind == "drop-kwarg" or (value is not None and _covers(value, start, end) and m.kind == "string-literal"
+                                               and value.type == "string")
+            if (value is not None and LEVEL_VALUE.search(_text(value))) or (LEVEL_KWARG.search(kw) and quiet):
+                tag("observability", f"{kw}= sets a log level")
+            elif (MESSAGE_KWARG.search(kw) and whole and call is not None
+                  and (quiet or _is_exception_call(call) or _arid_param(call, kw, defs))):
+                tag("message", f"{kw}= is text a person reads")
+            if call is not None and call.type == "call" and (callee := _arid_param(call, kw, defs)):
+                tag("observability", f"{callee} reads {kw} only in log calls or messages")
+        elif t in ("call", "call_expression", "new_expression"):
+            fn_node = n.child_by_field_name("function") or n.child_by_field_name("constructor")
+            name = _callee_parts(n)[1] if t != "new_expression" else (_text(fn_node).split(".")[-1] if fn_node else "")
+            args = n.child_by_field_name("arguments")
+            if t != "new_expression" and _span_call(n) and _covers(args, start, end):
+                tag("observability", f"inside the arguments of {name}(), a trace span")
+        n = n.parent
+    if m.kind == "delete-call":
+        stmt = node
+        while stmt is not None and stmt.type != "expression_statement":
+            stmt = stmt.parent
+        call = stmt.named_children[0] if stmt is not None and stmt.named_children else None
+        if call is not None and call.type in ("call", "call_expression"):
+            receiver, name = _callee_parts(call)
+            args = call.child_by_field_name("arguments")
+            first = args.named_children[0] if args is not None and args.named_children else None
+            by_id = first is not None and first.type == "call" and _callee_parts(first) == ("", "id")
+            if name == "add" and by_id and _words(receiver.split(".")[-1]) & CYCLE_SETS:
+                tag("cycle-guard", f"{receiver}.{name}() skips an object already visited: it matters only on a "
+                                   "cycle or a shared reference")
+    return tuple(tags), why, guard
+
+
+def _compared(node) -> bool:
+    """A literal the code compares against (``x == "[DONE]"``, ``in``, ``startswith``): a sentinel, not a message."""
+    n = node
+    for _ in range(3):
+        if n is None:
+            return False
+        if n.type in ("comparison_operator", "binary_expression") and n.type != "binary_expression" or (
+                n.type == "binary_expression" and _text(n.child_by_field_name("operator") or n) in ("==", "===", "!=", "!==")):
+            return True
+        if n.type in ("call", "call_expression") and _callee_parts(n)[1] in ("startswith", "endswith", "startsWith",
+                                                                              "endsWith", "includes", "index", "find"):
+            return True
+        n = n.parent
+    return False
+
+
+def _sub_only(node, root) -> bool:
+    """A pattern used only to replace text: inside ``re.sub(...)``, or a module constant ``X = re.compile(...)`` read
+    only as ``X.sub(...)``."""
+    n = node
+    while n is not None and n.type not in ("call", "assignment", "module"):
+        n = n.parent
+    if n is None:
+        return False
+    if n.type == "call":
+        receiver, name = _callee_parts(n)
+        if receiver == "re" and name in SUB_ONLY:
+            return True
+        while n is not None and n.type != "assignment":
+            n = n.parent
+    if n is None or n.type != "assignment":
+        return False
+    left = n.child_by_field_name("left")
+    if left is None or left.type != "identifier":
+        return False
+    name, uses = _text(left), 0
+    stack = [root]
+    while stack:
+        x = stack.pop()
+        if x.type == "identifier" and _text(x) == name and not _same(x, left):
+            parent = x.parent
+            attr = parent.child_by_field_name("attribute") if parent is not None and parent.type == "attribute" else None
+            if attr is None or _text(attr) not in SUB_ONLY:
+                return False
+            uses += 1
+        stack.extend(x.children)
+    return uses > 0
+
+
+def _stmt_text(node, fn) -> str:
+    """The text of the statement that holds ``node``, inside ``fn``."""
+    n = node
+    while n is not None and n.parent is not None and not _same(n.parent, fn) and n.parent.type != "block":
+        n = n.parent
+    return _text(n).strip() if n is not None else ""
+
+
+def _tagged(m: Mutant, root, py: bool, defs: dict[str, list]) -> Mutant:
+    tags, why, guard = _tags(m, root, py, defs)
+    return replace(m, tags=tags, tag_why=why, guard=guard) if (tags or guard) else m
 
 
 def enclosing(path: Path, src: bytes, offset: int) -> tuple[str, int] | None:

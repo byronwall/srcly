@@ -1,0 +1,15 @@
+{
+  "id": "a4b4a396-f76e-462f-bd61-90ae7bf8bc4f",
+  "kind": "node.created",
+  "actor": {
+    "kind": "agent",
+    "id": "token:66ad05",
+    "label": "Agent token ...66ad05"
+  },
+  "createdAt": "2026-12-10T21:41:56.347Z",
+  "summary": "Created \"M4b: noise only callers and writers can tell\" under \"Mutate: one engine for break-it\".",
+  "nodeIds": [
+    "task-m4b-noise-only-callers-and-writers-can-tell",
+    "area-mutate-one-engine-for-break-it"
+  ]
+}

@@ -421,7 +421,7 @@ class Candidate:
 def run(at: str | None, cmd: list[str], *, tests: list[str] | None = None, cold: bool = False,
         timeout: float | None = None, limit: int | None = None, fmt: str = "md", list_only: bool = False,
         patches: list[str] | None = None, replaces: list[str] | None = None, replay: str | None = None,
-        receipt: str | None = None, jobs: int | None = None) -> int:
+        receipt: str | None = None, jobs: int | None = None, base: str | None = None) -> int:
     """
     One run: ``--at``'s own mutants, the caller-written ``--patch`` and ``--replace`` mutants, or both, on one file;
     or ``--replay`` one recorded mutant. Every run prints its report (or JSON receipt), writes the receipt to
@@ -449,7 +449,8 @@ def run(at: str | None, cmd: list[str], *, tests: list[str] | None = None, cold:
             at = f"{record['file_shown']}:{record['symbol']}"
     result: dict = {"schema": SCHEMA}
     jobs = jobs or default_jobs()
-    code = _run(result, at, cmd, tests, cold, timeout, limit, fmt, list_only, patches or [], replaces or [], record, jobs)
+    code = _run(result, at, cmd, tests, cold, timeout, limit, fmt, list_only, patches or [], replaces or [], record, jobs,
+                base)
     result["started"] = time.strftime("%Y-%m-%dT%H:%M:%S%z", time.localtime(started))
     result["total_s"] = round(time.time() - started, 2)
     caller.save(result.pop("_records", []))
@@ -507,7 +508,41 @@ def _innermost(stmts: list[tuple[int, int]], line: int) -> tuple[int, int]:
     return min(holding, key=lambda s: s[1] - s[0]) if holding else (line, line)
 
 
-def _run(result: dict, at, cmd, tests, cold, timeout, limit, fmt, list_only, patches, replaces, record, jobs) -> int:
+def _changed_lines(top: Path, merge_base: str, rel: str) -> set[int]:
+    """The lines of ``rel`` (as it is now, uncommitted edits included) that the change added or changed since
+    ``merge_base``; every line of a file Git does not track yet."""
+    try:
+        if not _git(top, "ls-files", "--", rel).strip():
+            return set(range(1, (top / rel).read_bytes().count(b"\n") + 2))
+        # A renamed file diffs against its old path, or every line would read as new.
+        paths = [rel]
+        for line in _git(top, "diff", "-M", "--name-status", "--no-ext-diff", merge_base).splitlines():
+            parts = line.split("\t")
+            if len(parts) == 3 and parts[0].startswith("R") and parts[2] == rel:
+                paths = [parts[1], rel]
+        out = _git(top, "diff", "-M", "-U0", "--no-color", "--no-ext-diff", merge_base, "--", *paths)
+    except (subprocess.CalledProcessError, OSError):
+        return set()
+    lines: set[int] = set()
+    for m in re.finditer(r"^@@ -\S+ \+(\d+)(?:,(\d+))? @@", out, re.M):
+        a, n = int(m.group(1)), int(m.group(2) if m.group(2) is not None else 1)
+        lines.update(range(a, a + n))
+    return lines
+
+
+def _ranges(lines: set[int]) -> list[list[int]]:
+    """``{3, 4, 5, 9}`` → ``[[3, 5], [9, 9]]``."""
+    out: list[list[int]] = []
+    for n in sorted(lines):
+        if out and n == out[-1][1] + 1:
+            out[-1][1] = n
+        else:
+            out.append([n, n])
+    return out
+
+
+def _run(result: dict, at, cmd, tests, cold, timeout, limit, fmt, list_only, patches, replaces, record, jobs,
+         base=None) -> int:
     cwd = Path.cwd().resolve()
     top = git_top(cwd)
     if not cwd.is_relative_to(top):
@@ -606,6 +641,9 @@ def _run(result: dict, at, cmd, tests, cold, timeout, limit, fmt, list_only, pat
     # Coverage credits a statement that spans lines to the lines its bytecode names, so a mutant inside a
     # multi-line string or call widens to the whole statement: more tests, never fewer.
     spans: dict[int, tuple[int, int] | None] = {}
+    # The first byte of the function whose control covers each mutant, in the file as planned: the cold runs find the
+    # mutated function's lines from it, for the kill evidence.
+    fn_start: dict[int, int] = {}
     body = (own[0].line, plan.lines[1]) if own and own[0].kind == "control" else None
     stmts = _statements(path, src)
     for m in own:
@@ -630,6 +668,7 @@ def _run(result: dict, at, cmd, tests, cold, timeout, limit, fmt, list_only, pat
                 controls[f[0]] = gen.control_for(path, src, f[1])
                 if controls[f[0]] is not None:
                     spans[id(controls[f[0]])] = gen.fn_lines(path, src, f[1])
+                    fn_start[id(controls[f[0]])] = f[1]
         if f is not None:
             spans[id(cm)] = gen.fn_lines(path, src, f[1])
     if cms and fn_name and not (own and own[0].kind == "control"):
@@ -643,6 +682,20 @@ def _run(result: dict, at, cmd, tests, cold, timeout, limit, fmt, list_only, pat
         result["caller_mutants"] = len(cms)
     if record is not None:
         result["replay"] = record["id"]
+    changed: set[int] = set()
+    if base:
+        try:
+            merge_base = _git(top, "merge-base", "--end-of-options", base, "HEAD").strip()
+        except subprocess.CalledProcessError:
+            raise SystemExit(f"srcly mutate: --base {base}: no merge base with HEAD (is it a branch or commit here?)")
+        changed = _changed_lines(top, merge_base, rel_top)
+        result.update(base=base, merge_base=merge_base, changed_lines=_ranges(changed))
+    for m in own:
+        if plan.start >= 0:
+            fn_start[id(m)] = plan.start
+    for cm in cms:
+        if found[cm.id]:
+            fn_start[id(cm)] = found[cm.id][1]
 
     def records(rows: list[dict]) -> list[dict]:
         by = {sid(m) if not isinstance(m, caller.CallerMutant) else m.id: m for m in ms}
@@ -668,6 +721,8 @@ def _run(result: dict, at, cmd, tests, cold, timeout, limit, fmt, list_only, pat
         if cm:
             # Each edit's smallest change: a mutant of several hunks shows its first in line, old and new.
             out["edits"] = [dict(zip(("line", "col", "old", "new"), e.key)) for e in m.edits]
+        if getattr(m, "tags", ()):
+            out["tags"], out["tag_why"] = list(m.tags), m.tag_why
         return out
 
     if list_only:
@@ -739,8 +794,12 @@ def _run(result: dict, at, cmd, tests, cold, timeout, limit, fmt, list_only, pat
     held, guard = _Held(), Integrity()
     try:
         with _terminate_as_exit():
+            by_id = {(m.id if isinstance(m, caller.CallerMutant) else sid(m)): m
+                     for m in [*ms, *(c for c in controls.values() if c is not None)]}
+            info = {"fn_start": fn_start, "changed": changed, "by_id": by_id}
             return _run_in_copy(top, cwd, run_dir, path, rel_top, scratch, plan, ms, cmd, itertools.chain([first], cands),
-                                cold, timeout, result, notes, fmt, held.set, guard, row, controls, records, spans, jobs)
+                                cold, timeout, result, notes, fmt, held.set, guard, row, controls, records, spans, jobs,
+                                info)
     finally:
         held.set(None)
         shutil.rmtree(scratch, ignore_errors=True)
@@ -795,8 +854,21 @@ class _Slot:
     scratch: Path
 
 
+def _test_files(top: Path, tests: list[str]) -> list[str]:
+    """The Python test files a test list names (a folder: the test files under it), Git-root-relative."""
+    out = []
+    for t in tests:
+        p = top / t
+        if p.is_dir():
+            out += sorted(f.relative_to(top).as_posix() for f in p.rglob("*.py")
+                          if f.name.startswith("test_") or f.name.endswith("_test.py") or f.name == "conftest.py")
+        elif t.endswith(".py"):
+            out.append(t)
+    return out
+
+
 def _run_in_copy(top, cwd, run_dir, path, rel_top, scratch, plan, ms, cmd, cands, cold, timeout, result, notes, fmt,
-                 set_runner, guard, row, controls, records, spans, jobs) -> int:
+                 set_runner, guard, row, controls, records, spans, jobs, info) -> int:
     t0 = time.perf_counter()
     copy = scratch / "repo"
     linked = copy_checkout(top, copy)
@@ -811,6 +883,7 @@ def _run_in_copy(top, cwd, run_dir, path, rel_top, scratch, plan, ms, cmd, cands
         raise SystemExit(f"srcly mutate: the copy of {rel_top} is not a plain copy of the checkout's file")
     ccwd = copy / run_dir.relative_to(top)
     env = runners.copy_env(top, copy)
+    env["SRCLY_ROOT"] = str(copy)  # the kill evidence's project root; a parallel cold copy sets its own
     given_cmd, cmd = cmd, runners.copy_cmd(top, copy, cmd)
     if runners.kind_of(cmd) == "pytest":
         env = runners.pytest_temp(env, scratch)
@@ -823,6 +896,39 @@ def _run_in_copy(top, cwd, run_dir, path, rel_top, scratch, plan, ms, cmd, cands
         notes.append(f"the warm Vitest worker does not read {' '.join(flags)}; ran cold")
         cold = True
     runner = None
+    fn_start, changed_lines, by_id = info["fn_start"], info["changed"], info["by_id"]
+    merge_base = result.get("merge_base")
+    touched: dict[str, list[int]] = {}  # Git-root-relative test file -> lines the change touched (--base)
+    touched_files: dict[Path, Path] = {}
+
+    def touched_file(root: Path, where: Path) -> Path | None:
+        """The JSON file of the touched test lines, keyed by their real paths in the copy ``root``."""
+        if not touched:
+            return None
+        if root not in touched_files:
+            where.mkdir(parents=True, exist_ok=True)
+            f = where / "touched.json"
+            f.write_text(json.dumps({os.path.realpath(root / t): lines for t, lines in touched.items()}))
+            touched_files[root] = f
+        return touched_files[root]
+
+    def fspan(m, data: bytes) -> tuple[int, int] | None:
+        """The lines of the function the mutant belongs to, in the mutated file: what the kill evidence calls the
+        mutated function on a cold run."""
+        fs = fn_start.get(id(m))
+        if fs is None:
+            return None
+        edits = m.edits if isinstance(m, caller.CallerMutant) else [m]
+        shift = sum(len(e.new.encode()) - (e.end - e.start) for e in edits if e.end <= fs)
+        return gen.fn_lines(path, data, fs + shift)
+
+    def cold_evidence(r: dict, c) -> None:
+        """A cold run's evidence: every failing test, in the order they failed. Only the first ran in a clean state; a
+        later one may fail because an earlier failure left state behind, so it is kept but never counts."""
+        if r["outcome"] == "killed" and c.plugin and c.focus is not None:
+            r["evidence"] = [dict(e, after_failure=i > 0) for i, e in enumerate(c.evidence)]
+        else:
+            r.pop("evidence", None)
 
     def use(new):
         nonlocal runner
@@ -847,6 +953,10 @@ def _run_in_copy(top, cwd, run_dir, path, rel_top, scratch, plan, ms, cmd, cands
             # A mutant that does not load can only fail every test: it says nothing about them.
             return r | {"outcome": "not-a-kill", "why": broken, "failed": []}
         clock.write(target, data)
+        if isinstance(runner, runners.Cold):
+            runner.focus, runner.touched_file = (target, fspan(m, data)), touched_file(copy, scratch)
+            if runner.focus[1] is None:
+                runner.focus = None
         try:
             try:
                 outcome, why, _, secs = timed(limit)
@@ -863,7 +973,11 @@ def _run_in_copy(top, cwd, run_dir, path, rel_top, scratch, plan, ms, cmd, cands
             outcome, why = "not-a-kill", "no test ran"  # every listed test skipped or was left out
         if outcome == "timeout":
             runner.restored()
-        return r | {"outcome": outcome, "why": why, "secs": round(secs, 3), "failed": failed}
+        r |= {"outcome": outcome, "why": why, "secs": round(secs, 3), "failed": failed}
+        if isinstance(runner, runners.Cold):
+            cold_evidence(r, runner)
+            runner.focus = None
+        return r
 
     # --- the warm pytest session: every mutant in memory, then the cold runs ------------------------------------
     slots: list[_Slot] = []
@@ -884,7 +998,7 @@ def _run_in_copy(top, cwd, run_dir, path, rel_top, scratch, plan, ms, cmd, cands
                 if (other / rel_top).read_bytes() != orig:
                     raise SystemExit(f"srcly mutate: {rel_top} changed while srcly copied the checkout; run it again")
                 slots.append(_Slot(other, other / run_dir.relative_to(top), other / rel_top,
-                                   runners.pytest_temp(runners.copy_env(top, other), scratch),
+                                   runners.pytest_temp(runners.copy_env(top, other) | {"SRCLY_ROOT": str(other)}, scratch),
                                    runners.copy_cmd(top, other, given_cmd), scratch / f"cold-{n}"))
             slots[-1].scratch.mkdir(exist_ok=True)
         return slots[i]
@@ -904,6 +1018,7 @@ def _run_in_copy(top, cwd, run_dir, path, rel_top, scratch, plan, ms, cmd, cands
 
         def worker(s: _Slot) -> None:
             c = runners.Cold(s.ccwd, s.cmd, run_tests, s.scratch, s.env)
+            c.touched_file = touched_file(s.copy, s.scratch)
             clock_ = Clock()
             with lock:
                 live.append(c)
@@ -916,6 +1031,9 @@ def _run_in_copy(top, cwd, run_dir, path, rel_top, scratch, plan, ms, cmd, cands
                     if s.target.read_bytes() != orig or path.read_bytes() != orig:
                         raise SystemExit(f"srcly mutate: {rel_top} changed in a copy or the checkout during the run; stopped")
                     clock_.write(s.target, data)
+                    m = by_id.get(r["id"])
+                    span = fspan(m, data) if m is not None else None
+                    c.focus = (s.target, span) if span is not None else None
                     t = time.perf_counter()
                     try:
                         outcome, why, _ = c.run(cold_limit[0])
@@ -927,6 +1045,7 @@ def _run_in_copy(top, cwd, run_dir, path, rel_top, scratch, plan, ms, cmd, cands
                     r["cold"] = {"outcome": outcome, "why": why, "secs": round(secs, 3)}
                     r["secs"] = round(r.get("secs", 0.0) + secs, 3)
                     r.update(outcome=outcome, why=why, failed=list(c.failed) if outcome == "killed" else [], runner="cold")
+                    cold_evidence(r, c)
                 except BaseException as e:  # noqa: BLE001 - raised again on the main thread
                     with lock:
                         errors.append(e)
@@ -951,6 +1070,61 @@ def _run_in_copy(top, cwd, run_dir, path, rel_top, scratch, plan, ms, cmd, cands
         if errors:
             raise errors[0]
 
+    def evidence_rounds(items: list[tuple[dict, str, list[str]]], limit: float) -> int:
+        """
+        More evidence for warm kills, never a verdict. A kill's own child stops at its first failure (M3's verdict,
+        unchanged). When that failure is not strong (assert, through), or --base named tests the change
+        touched and none of them has checked the result yet, a fresh child runs the covering tests after that failure
+        (the touched ones first), with the mutant, and stops at its first failure; up to three rounds. A fresh child
+        each time, so no failure's leftover state reaches the next test. A strong failure found this way counts only
+        when the same tests pass without the mutant. Returns the number of children run.
+        """
+        if not isinstance(runner, runners.WarmSession):
+            return 0
+        touched_ids = runner.touched if merge_base else set()
+        state = []
+        for r, text, tests in items:
+            first = (r.get("failed") or [None])[0]
+            if first not in tests:
+                continue
+            rest = tests[tests.index(first) + 1 :]
+            state.append({"r": r, "text": text, "rest": rest, "touched": [t for t in rest if t in touched_ids]})
+        n = 0
+        for _ in range(3):
+            todo = []
+            for st in state:
+                ev = st["r"].get("evidence") or []
+                strong = any(e["kind"] in STRONG for e in ev)
+                claim = any(e.get("touched") and e["kind"] in CLAIM for e in ev)
+                if touched_ids and not claim and st["touched"]:
+                    todo.append((st, st["touched"]))
+                elif not strong and st["rest"]:
+                    todo.append((st, st["rest"]))
+            if not todo:
+                break
+            n += len(todo)
+            checks = []
+            for (st, tests), a in zip(todo, runner.mutants([(st["text"], tests) for st, tests in todo], limit)):
+                if a.get("timeout") or "error" in a or "refused" in a:
+                    st["rest"] = st["touched"] = []  # a hang or a crash here is not worth chasing
+                    continue
+                f = (a.get("failed") or [None])[0]
+                ran = tests[: tests.index(f) + 1] if f in tests else tests
+                st["rest"] = [t for t in st["rest"] if t not in ran]
+                st["touched"] = [t for t in st["touched"] if t not in ran]
+                for e in a.get("evidence") or []:
+                    e = dict(e, probe=True)
+                    if e["kind"] in STRONG:
+                        checks.append((st, e, ran))
+                    else:
+                        st["r"].setdefault("evidence", []).append(e)
+            if checks:
+                n += len(checks)
+                for (st, e, _), a in zip(checks, runner.checks([ran for _, _, ran in checks], limit)):
+                    if not (a.get("failed") or a.get("timeout") or "error" in a or "refused" in a):
+                        st["r"].setdefault("evidence", []).append(e)
+        return n
+
     def batch(items: list[tuple], limit: float, run_tests: list[str]) -> list[dict]:
         """
         Run (mutant, function) pairs in the warm session: each with the tests that ran its lines, stopping at its first
@@ -958,6 +1132,7 @@ def _run_in_copy(top, cwd, run_dir, path, rel_top, scratch, plan, ms, cmd, cands
         swap then run cold (the cold verdict stands), several at once.
         """
         rows, jobs_, later = [], [], []
+        texts: dict[int, tuple[str, list[str]]] = {}  # a warm kill's mutated source and the tests it could run
         for m, function in items:
             r = row(m)
             if function is not None:
@@ -994,7 +1169,7 @@ def _run_in_copy(top, cwd, run_dir, path, rel_top, scratch, plan, ms, cmd, cands
         t = time.perf_counter()
         answers = runner.mutants([(text, tests) for _, _, text, tests in jobs_], limit) if jobs_ else []
         result["mutants_s"] = round(result.get("mutants_s", 0.0) + time.perf_counter() - t, 2)
-        for (r, data, _, tests), a in zip(jobs_, answers):
+        for (r, data, text, tests), a in zip(jobs_, answers):
             r["tests_run"] = a.get("tests_run")
             if "refused" in a:
                 r["went_cold"] = a["refused"]
@@ -1008,9 +1183,12 @@ def _run_in_copy(top, cwd, run_dir, path, rel_top, scratch, plan, ms, cmd, cands
             elif a.get("failed"):
                 r.update(outcome="killed", why=runners._short(a.get("why") or a["failed"][0], 200), failed=a["failed"],
                          secs=a.get("secs", 0.0), runner="warm")
+                if "evidence" in a:
+                    r["evidence"] = a["evidence"]
                 ran = tests if tests is not None else runner.all_tests()
                 first = a["failed"][0]
                 kills.append((r, data, ran[: ran.index(first) + 1] if first in ran else None))
+                texts[id(r)] = (text, ran)
             elif not a.get("ran"):
                 r["went_cold"] = "the tests that ran its lines all skipped"
                 later.append((r, data))
@@ -1028,11 +1206,18 @@ def _run_in_copy(top, cwd, run_dir, path, rel_top, scratch, plan, ms, cmd, cands
             t = time.perf_counter()
             for (r, data, _), a in zip(checked, runner.checks([p for _, _, p in checked], limit)):
                 if a.get("failed") or a.get("timeout") or "error" in a or "refused" in a:
+                    r.pop("evidence", None)
                     r.update(outcome="", runner=None, failed=[], warm="killed",
                              went_cold="its failing test fails without the mutant too (it leans on other tests, or on "
                                        "running alone)")
                     later.append((r, data))
             result["checks_s"] = round(result.get("checks_s", 0.0) + time.perf_counter() - t, 2)
+        t = time.perf_counter()
+        probed = evidence_rounds([(r, *texts[id(r)]) for r, _, _ in kills
+                                  if r.get("outcome") == "killed" and r.get("runner") == "warm" and id(r) in texts
+                                  and r.get("kind") != "control"], limit)
+        if probed:
+            result["evidence_s"] = round(result.get("evidence_s", 0.0) + time.perf_counter() - t, 2)
         for r in rows:
             if r.get("kind") == "control" and r.get("runner") == "warm" and r.get("outcome") == "killed":
                 proven.add(r.get("function"))
@@ -1057,6 +1242,12 @@ def _run_in_copy(top, cwd, run_dir, path, rel_top, scratch, plan, ms, cmd, cands
     for cand in cands:
         run_tests = callers.rel_to(cand.tests, top, run_dir)
         result.update(tests=[os.path.relpath(top / t, cwd) for t in cand.tests], tests_from=cand.source)
+        touched.clear()
+        touched_files.clear()
+        if merge_base:
+            for t in _test_files(top, cand.tests):
+                if lines := _changed_lines(top, merge_base, t):
+                    touched[t] = sorted(lines)
         if cand.callers:
             result["callers"] = cand.callers
         t0 = time.perf_counter()
@@ -1068,7 +1259,8 @@ def _run_in_copy(top, cwd, run_dir, path, rel_top, scratch, plan, ms, cmd, cands
                 else:
                     (scratch / "cold-baseline").mkdir(exist_ok=True)
                     use(runners.WarmSession(ccwd, cmd, run_tests, target, scratch, env, jobs,
-                                            runners.Cold(ccwd, cmd, run_tests, scratch / "cold-baseline", env)))
+                                            runners.Cold(ccwd, cmd, run_tests, scratch / "cold-baseline", env),
+                                            touched={os.path.realpath(copy / t): v for t, v in touched.items()}))
             except (runners.WarmError, OSError) as e:
                 notes.append(f"warm {kind} did not start ({' '.join(str(e).split())}); ran cold")
         if runner is None:
@@ -1163,6 +1355,21 @@ def _run_in_copy(top, cwd, run_dir, path, rel_top, scratch, plan, ms, cmd, cands
                         else mutant(m, limit, run_tests))
     result["rows"] = rows
     result["_records"] = records(rows)
+    covering = None
+    if isinstance(runner, runners.WarmSession) and runner.covmap is not None:
+        def covering(r: dict) -> set[str] | None:
+            m = by_id.get(r["id"])
+            span = spans.get(id(m)) if m is not None else None
+            if span is None or r.get("function") not in proven:
+                return None
+            if any(not span[0] <= e["line"] <= span[1] for e in r.get("edits") or []):
+                return None  # an edit outside the function: its tests are not this function's
+            return set(runner.select(span) or [])
+        result["stop"] = "first failure; evidence children for weak or unclaimed kills"
+        if merge_base:
+            result["touched_tests"] = sorted(runner.touched)
+    _judge(rows, covering, bool(merge_base))
+    _rank(rows, by_id, spans, changed_lines)
     return _finish(result, fmt)
 
 
@@ -1186,6 +1393,68 @@ def _ran(result, notes, cand, run_tests, ran, ccwd, copy, top, cwd, outcome, why
     return outcome, why
 
 
+STRONG = ("assert", "through")  # as pytest_plugin/srcly_ran.py: a test checked, or the function raised
+CLAIM = ("assert",)  # a test asserted on the result
+
+
+def _judge(rows: list[dict], covering, claims: bool) -> None:
+    """
+    Each kill's strength from its evidence: strong when a test that ran the mutant's lines failed on an assertion or
+    saw an error raised through the mutated function; weak when only later errors (in the test's own code too),
+    timeouts or tests that never ran the lines failed. Claimed (with --base): a test the change touched asserted on
+    the result. A failure that came after another one in the same run never counts. A kill with no evidence (Vitest,
+    node --test, a hidden plugin) gets no strength.
+    """
+    for r in rows:
+        if r["kind"] == "control" or r["outcome"] != "killed" or "evidence" not in r:
+            continue
+        cov = covering(r) if covering is not None else None
+        for e in r["evidence"]:
+            if cov is not None and e["test"] not in cov:
+                e["seen"], e["kind"] = e["kind"], "uncovered"  # it never ran these lines: a flake or an order effect
+        clean = [e for e in r["evidence"] if not e.get("after_failure")]
+        if not clean:
+            continue
+        r["strength"] = "strong" if any(e["kind"] in STRONG for e in clean) else "weak"
+        if claims:
+            # A touched test's own assertion, not its fixtures': a conftest assert fails every test that uses it.
+            r["claimed"] = any(e.get("touched") and e["kind"] in CLAIM and e.get("when", "call") == "call" for e in clean)
+
+
+GUARD = "a guard that returns or raises"
+
+
+def _rank(rows: list[dict], by_id: dict, spans: dict, changed: set[int]) -> None:
+    """
+    Order the survivors by stated reasons, no score (R15): leads (untagged) before low-signal ones (tagged); within
+    each, on a line the change added or changed, then a mutant the caller wrote (a defense the change claims), then
+    one in a guard that returns or raises; ties keep the plan's order.
+    """
+    surv = [r for r in rows if r["kind"] != "control" and r["outcome"] == "survived"]
+    keys = []
+    for i, r in enumerate(surv):
+        m = by_id.get(r["id"])
+        # The mutant's own lines (each edit's, for one you wrote), not the statement coverage widens it to: a mutant on
+        # an `if` line is not on the change because the change edited the block under it.
+        own = [(e["line"], e["line"] + e["old"].count("\n")) for e in r.get("edits") or []] or [
+            (r["line"], r["line"] + r["old"].count("\n"))]
+        reasons = []
+        on = bool(changed) and any(a in changed for lo, hi in own for a in range(lo, hi + 1))
+        if on:
+            reasons.append("on a line the change added or changed")
+        if r["source"] != "srcly":
+            reasons.append("a mutant you wrote: a defense the change claims")
+        guard = getattr(m, "guard", False) or r["kind"] == "drop-guard"
+        if guard:
+            reasons.append(GUARD + ("; no test enters its body" if r.get("coverage") == "none" and r["kind"] == "drop-guard"
+                                    else ""))
+        r["rank_reasons"] = reasons
+        r["lead"] = not r.get("tags")
+        keys.append((not r["lead"], not on, r["source"] == "srcly", not guard, i))
+    for k, (_, r) in enumerate(sorted(zip(keys, surv), key=lambda kr: kr[0]), 1):
+        r["rank"] = k
+
+
 def _where(folder: Path, top: Path) -> str:
     return "the checkout root" if folder == top else os.path.relpath(folder, top)
 
@@ -1199,6 +1468,16 @@ def _finish(result: dict, fmt: str, na: str | None = None) -> int:
         result["na"] = na
     rows = [r for r in result.get("rows", []) if r["kind"] != "control"]
     result["counts"] = {o: sum(1 for r in rows if r["outcome"] == o) for o in ("killed", "survived", "timeout", "not-a-kill")}
+    if rows and not na:
+        result["leads"] = sum(1 for r in rows if r["outcome"] == "survived" and r.get("lead", True))
+        result["weak_kills"] = sum(1 for r in rows if r.get("strength") == "weak")
+        tags: dict[str, dict[str, int]] = {}
+        for r in rows:
+            for t in r.get("tags") or []:
+                c = tags.setdefault(t, {"killed": 0, "survived": 0, "other": 0})
+                c[r["outcome"] if r["outcome"] in ("killed", "survived") else "other"] += 1
+        if tags:
+            result["tag_counts"] = tags
     return NA_EXIT if na else 0
 
 
@@ -1213,8 +1492,9 @@ def _format_plan(res: dict) -> str:
     out = [_head(res), ""]
     for m in res["planned"]:
         name = f" {m['name']}" if m.get("name") else ""
+        tags = f" (low signal: {', '.join(m['tags'])})" if m.get("tags") else ""
         out.append(f'{res["file"]}:{m["line"]} {m["kind"]}{name} "{_one_line(m["old"])}" → "{_one_line(m["new"])}" '
-                   f'[{m["id"]}]')
+                   f'[{m["id"]}]{tags}')
     return "\n".join(out)
 
 
@@ -1256,6 +1536,14 @@ def _format(res: dict) -> str:
         out.append(f"Warm session: {res['jobs']} at once, {res['selection']} per mutant, stops at the first failure; "
                    f"mutants {res.get('mutants_s', 0)} s in memory, cold runs {res.get('confirm_s', 0)} s "
                    f"(cold baseline {res['cold_baseline_s']} s, timeout {res['cold_timeout_s']:.0f} s)")
+    if "evidence_s" in res:
+        out.append(f"Kill evidence: {res['evidence_s']} s more for weak or unclaimed kills (fresh runs past the first "
+                   f"failure; the verdicts stay the first run's)")
+    if "base" in res:
+        touched = res.get("touched_tests")
+        out.append(f"Change: since {res['base']} ({res['merge_base'][:12]}), lines "
+                   f"{', '.join(f'{a}–{b}' if a != b else str(a) for a, b in res['changed_lines']) or 'none'} of this file"
+                   + (f"; {_n(len(touched), 'test')} it touched" if touched is not None else ""))
     for note in res.get("notes", []):
         out.append(f"Note: {note}")
     if "na" in res:
@@ -1271,6 +1559,10 @@ def _format(res: dict) -> str:
     c = res["counts"]
     out += ["", f"{_n(sum(c.values()), 'mutant')}: {c['killed']} killed, {c['survived']} survived, {c['timeout']} timed out, "
                 f"{c['not-a-kill']} not a kill."]
+    if res.get("weak_kills") or "leads" in res and res["leads"] != c["survived"]:
+        out.append(f"{_n(res.get('leads', c['survived']), 'lead')} ({c['survived'] - res.get('leads', c['survived'])} "
+                   f"low-signal survivors listed last); {_n(res.get('weak_kills', 0), 'weak kill')} (no test that runs "
+                   f"the line checked the result: coverage, not a check).")
     groups = [
         ("killed", "Killed (the tests that failed):"),
         ("survived", "Survivors: leads, not bugs. A survivor can be equivalent (no caller tells it apart) or move only an exact threshold."),
@@ -1279,6 +1571,14 @@ def _format(res: dict) -> str:
     ]
     for outcome, title in groups:
         hits = [r for r in rows if r["outcome"] == outcome and r["kind"] != "control"]
+        if outcome == "survived" and any("rank" in r for r in hits):
+            hits.sort(key=lambda r: r.get("rank", 0))
+            low = [r for r in hits if not r.get("lead", True)]
+            hits = [r for r in hits if r.get("lead", True)]
+            if not hits and low:
+                out += ["", title, "(none untagged)"]
+        else:
+            low = []
         if hits:
             out += ["", title]
             for r in hits:
@@ -1286,11 +1586,26 @@ def _format(res: dict) -> str:
                     failed = r.get("failed") or []
                     why = (f": {', '.join(failed[:3])}" + (f" and {len(failed) - 3} more" if len(failed) > 3 else "")
                            if failed else f" ({_one_line(r['why'], 80)})")
+                    if r.get("strength") == "weak":
+                        why += " (weak kill: " + ", ".join(sorted({e["kind"] for e in r["evidence"]
+                                                                    if not e.get("after_failure")})) + ")"
+                    elif r.get("claimed"):
+                        why += " (claimed: a test the change touched checked it)"
                 elif outcome == "survived" and r.get("coverage") == "none":
                     why = f" ({_one_line(r['why'], 80)})"
                 elif outcome == "survived" and r.get("warm") == "survived":
                     why = f" (warm and cold: {_one_line(r['why'], 60)})"
                 else:
                     why = f" ({_one_line(r['why'], 80)})" if outcome != "timeout" else ""
+                if r.get("rank_reasons"):
+                    why += f"; ranked: {'; '.join(r['rank_reasons'])}"
                 out.append(_lead(res["file"], r) + why)
+        if low:
+            counts = res.get("tag_counts", {})
+            out += ["", "Low signal (tagged: a log, a message, a fallback; ranked below every lead, never dropped; "
+                        "k of n is how many mutants of that tag the tests killed):"]
+            for r in low:
+                tagged = ", ".join(f"{t} {counts[t]['killed']} of {sum(counts[t].values())} killed" if t in counts else t
+                                   for t in r["tags"])
+                out.append(_lead(res["file"], r) + f" ({tagged}: {_one_line(r.get('tag_why', ''), 80)})")
     return "\n".join(out)
