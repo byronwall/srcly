@@ -632,7 +632,7 @@ def _headless_parser() -> argparse.ArgumentParser:
     cap_check.add_argument("--out", default=None, help="Write the output to this file instead of stdout.")
     cap_shape = cap_sub.add_parser(
         "shape",
-        help="Label a change vertical, horizontal or mixed from the area × layer cells it touches (needs [layers] in srcly.toml).",
+        help="Label a change vertical, horizontal, local or mixed from the area × layer cells it touches (needs [layers] in srcly.toml).",
     )
     cap_shape.add_argument("path", nargs="?", help="Repository root. Defaults to the enclosing Git repo root.")
     cap_shape.add_argument(

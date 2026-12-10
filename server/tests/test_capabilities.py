@@ -493,11 +493,17 @@ def test_shape_labels_each_commit_from_its_area_by_layer_cells(tmp_path, capsys)
     h = commit({"src/ui/a.ts": 20, "src/ui/b.ts": 20, "src/ui/c.ts": 20, "README.md": 40})
     assert h["label"] == "horizontal" and h["shares"]["layer"]["name"] == "ui" and h["shares"]["layer"]["areas"] == 3
     assert h["outside"]["docs"]["files"] == ["README.md"]
-    # Two cells: neither rule holds.
+    # Two areas in two layers, neither with 80%: no rule holds.
     m = commit({"src/data/b.ts": 20, "src/logic/c.ts": 20})
     assert (m["label"], m["areas"], m["layers_touched"]) == ("mixed", 2, 2)
-    # One area at 80% or more but in only two layers is mixed too: the span is part of the rule.
-    assert commit({"src/data/c.ts": 40, "src/logic/c.ts": 40, "src/ui/a.ts": 2})["label"] == "mixed"
+    # One area at 80% or more in one or two layers is local, not vertical: the span is part of that rule.
+    two = commit({"src/data/c.ts": 40, "src/logic/c.ts": 60, "src/ui/a.ts": 31})
+    assert two["label"] == "local" and two["shares"]["area"]["layers"] == 2 and two["shares"]["area"]["share"] >= 0.8, two
+    one = commit({"src/logic/a.ts": 15})
+    assert (one["label"], one["areas"], one["layers_touched"]) == ("local", 1, 1)
+    # One layer across the areas stays horizontal, even when one of them holds 80%.
+    flat = commit({"src/logic/a.ts": 300, "src/logic/b.ts": 5, "src/logic/c.ts": 41})
+    assert flat["label"] == "horizontal" and flat["shares"]["area"]["share"] >= 0.8, flat
     # Cells add up to the changed lines in the map; a file two areas claim splits between them.
     assert sum(c["added"] + c["deleted"] for c in v["cells"]) == v["lines"]
     shared = commit({"src/ui/shared.ts": 20})
@@ -527,14 +533,14 @@ def test_shape_labels_each_commit_from_its_area_by_layer_cells(tmp_path, capsys)
     _git(root, "checkout", "-q", "--", "docs/capabilities/app.yaml")
     # The CLI prints the same label, and its JSON is the same answer.
     with pytest.raises(SystemExit):
-        main(["capabilities", "shape", str(root), "--base", "HEAD~4", "--head", "HEAD~3", "--format", "json"])
+        main(["capabilities", "shape", str(root), "--base", "HEAD~6", "--head", "HEAD~5", "--format", "json"])
     assert json.loads(capsys.readouterr().out)["label"] == "horizontal"
     with pytest.raises(SystemExit) as done:
-        main(["capabilities", "shape", str(root), "--base", "HEAD~5", "--head", "HEAD~4"])
+        main(["capabilities", "shape", str(root), "--base", "HEAD~7", "--head", "HEAD~6"])
     assert done.value.code == 0 and ": vertical" in capsys.readouterr().out
     # With no [layers], the cells stay and the label says why it is missing.
     (root / "srcly.toml").write_text("")
-    bare = change_shape(root, changed_files(root, "HEAD~5", "HEAD~4"), check(root, None, graph_rules=False))
+    bare = change_shape(root, changed_files(root, "HEAD~7", "HEAD~6"), check(root, None, graph_rules=False))
     assert bare["label"] is None and bare["reason"].startswith("no layers yet") and bare["cells"]
     # Code a change deletes, with its claim, counts in the area and layer the base map gave it.
     _git(root, "checkout", "-q", "--", "srcly.toml")

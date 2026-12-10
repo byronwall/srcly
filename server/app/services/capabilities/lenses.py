@@ -4,7 +4,7 @@ Inputs for the Capabilities view's server-side lenses, each from the map ``check
 Changed since: the lines changed per file between a base and a head (the working tree by default).
 The view turns it into a share of each capability's allocated code, from the map it already has,
 so a lens never runs the map check again.
-Shape: the same lines as area × layer cells, labelled vertical, horizontal or mixed (``change_shape``).
+Shape: the same lines as area × layer cells, labelled vertical, horizontal, local or mixed (``change_shape``).
 Edges: the file import graph collapsed to capabilities, which Blast radius and the inspector read.
 """
 
@@ -101,10 +101,11 @@ def _untracked_against_base(root: Path, sha: str, path: str) -> Optional[list]:
 
 # The shape rule, written once: every surface (the CLI, the matrix, the map) reads change_shape()'s label.
 SHAPE_SHARE = Fraction(4, 5)  # one area (or layer) holds this share of the changed lines in the map...
-SHAPE_SPAN = 3  # ...across this many layers (or areas)
+SHAPE_SPAN = 3  # ...across this many layers (or areas); an area that spans fewer is local
 SHAPE_RULE = (
     f"vertical: one area holds {SHAPE_SHARE:.0%} or more of the changed lines in the map, across {SHAPE_SPAN} or more layers; "
-    f"horizontal: one layer holds {SHAPE_SHARE:.0%} or more, across {SHAPE_SPAN} or more areas; mixed: anything else"
+    f"horizontal: one layer holds {SHAPE_SHARE:.0%} or more, across {SHAPE_SPAN} or more areas; "
+    f"local: one area holds {SHAPE_SHARE:.0%} or more, across fewer than {SHAPE_SPAN} layers; mixed: anything else"
 )
 OUTSIDE = ("tests", "docs", "unmapped")
 
@@ -233,7 +234,8 @@ def _shape_label(lines: Dict[Tuple[str, Optional[str]], Fraction], result: Dict[
     top_area = min(by_area, key=lambda a: (-by_area[a], a))
     area_span = sum(1 for (a, l), v in lines.items() if a == top_area and l is not None and v)
     shares: Dict[str, Any] = {"area": {"name": top_area, "share": float(by_area[top_area] / total), "layers": area_span}, "layer": None}
-    vertical = by_area[top_area] / total >= SHAPE_SHARE and area_span >= SHAPE_SPAN
+    one_area = by_area[top_area] / total >= SHAPE_SHARE
+    vertical = one_area and area_span >= SHAPE_SPAN
     horizontal = False
     if by_layer:
         top_layer = min(by_layer, key=lambda l: (-by_layer[l], l))
@@ -243,7 +245,8 @@ def _shape_label(lines: Dict[Tuple[str, Optional[str]], Fraction], result: Dict[
     if vertical and horizontal:  # only when one cell is nearly all of it: the larger share wins, vertical on a tie
         horizontal = by_layer[top_layer] > by_area[top_area]
         vertical = not horizontal
-    label = "vertical" if vertical else "horizontal" if horizontal else "mixed"
+    # An area that holds the share but is not vertical spans too few layers: local, unless one layer runs across the areas.
+    label = "vertical" if vertical else "horizontal" if horizontal else "local" if one_area else "mixed"
     return {**out, "label": label, "shares": shares, "reason": None}
 
 
