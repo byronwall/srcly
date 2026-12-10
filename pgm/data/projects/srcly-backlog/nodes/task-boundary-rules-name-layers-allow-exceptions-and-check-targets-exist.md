@@ -2,7 +2,7 @@
 id: task-boundary-rules-name-layers-allow-exceptions-and-check-targets-exist
 label: Boundary rules name layers, allow exceptions, and check targets exist
 type: task
-status: planned
+status: implemented
 parent: area-findings-structure-rules-eval-2026-12
 ---
 Drafted rules had to repeat `[layers]` globs. Visual Notes "nothing imports ui" and explorEDA "transforms never imports ui" (9 real edges vs 21 from the folder rule) are layer rules. srcly needed "analysis never imports srcly, except `kinds.ts`". `reach = ["fastapii"]` is silent and reads as clean. Also: `--rule boundary` with no `[boundaries]` says "not a known rule".

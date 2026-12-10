@@ -1,0 +1,17 @@
+{
+  "id": "82511306-512c-47dd-84c7-56c0aea871fe",
+  "kind": "node.updated",
+  "actor": {
+    "kind": "agent",
+    "id": "token:ab89be",
+    "label": "Agent token ...ab89be"
+  },
+  "createdAt": "2026-12-10T17:27:20.202Z",
+  "summary": "Updated status on \"Boundary leaves tests out of from globs\".",
+  "nodeIds": [
+    "task-boundary-leaves-tests-out-of-from-globs"
+  ],
+  "metadata": {
+    "fields": "status"
+  }
+}

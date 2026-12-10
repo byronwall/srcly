@@ -1,0 +1,17 @@
+{
+  "id": "4b8e89b1-231b-42af-9363-527199751264",
+  "kind": "node.updated",
+  "actor": {
+    "kind": "agent",
+    "id": "token:f43859",
+    "label": "Agent token ...f43859"
+  },
+  "createdAt": "2026-12-10T17:27:21.124Z",
+  "summary": "Updated status on \"Boundary rules name layers, allow exceptions, and check targets exist\".",
+  "nodeIds": [
+    "task-boundary-rules-name-layers-allow-exceptions-and-check-targets-exist"
+  ],
+  "metadata": {
+    "fields": "status"
+  }
+}
