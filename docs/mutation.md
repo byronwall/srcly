@@ -60,23 +60,23 @@ The rest of R15 stays: srcly accepts no imported mutation report, and nothing el
 
 Two kinds of operator, each run one mutant at a time. Branch operators come from the complexity markers that the analyzers already record (the decision points behind `explain`'s branch line). Statement operators come from the function's syntax tree. Both follow the rule srcly uses for CCN: only the function's own code counts, not a nested function's.
 
-| Operator | Where | Mutant |
-| --- | --- | --- |
-| off-by-one | `<`, `<=`, `>`, `>=` in a condition | `<` ↔ `<=`, `>` ↔ `>=` |
-| drop-guard | an `if` with no `else` whose body ends in `return`, `throw`, `continue` or `break` | the condition becomes `false` |
-| swap-logic | `&&`, `\|\|`, `and`, `or` | swapped |
-| negate | `if`, `while`, `?:` | the condition becomes `!(c)` or `not (c)` |
-| delete-call | a call statement (`f(x)`, `await f(x)`) | `pass` or `;` |
-| return-value | `return x` | `None` or `undefined`; `True` ↔ `False` |
-| swap-eq | `==`, `!=`, `===`, `!==`; Python `is`, `in` | `==` ↔ `!=`, `===` ↔ `!==`, `is` ↔ `is not`, `in` ↔ `not in` |
-| swap-quantifier | Python `any(`, `all(`; `.some(`, `.every(` | swapped |
-| drop-await | `await x` | `x` (Python: not a whole statement, which delete-call covers) |
-| empty-except | an `except` or `catch` body | `pass` or `{}` |
-| drop-kwarg | a Python keyword argument | removed |
-| swap-constant | an integer or boolean | 0 → 1, 1 → 0, n → n + 1, `True` ↔ `False` |
-| string-literal | a string | `"abc"` → `""`, `""` → `"srcly"` |
-| regex | the pattern of `re.compile` and its kin, `new RegExp`, or a `/regex/` | drop a leading `^` or trailing `$`, drop one item of a class, a class to `[\w\W]`, an unnegated class, `+` ↔ `*`, drop a `?` |
-| control | the function body | a throw before the first statement |
+| Operator | Where | Mutant | Real gaps on the benchmark |
+| --- | --- | --- | --- |
+| control | the function body | a throw before the first statement | — |
+| regex | the pattern of `re.compile` and its kin, `new RegExp`, or a `/regex/` | drop a leading `^` or trailing `$`, drop one item of a class, a class to `[\w\W]`, an unnegated class, `+` ↔ `*`, drop a `?` | 12 of 20 |
+| drop-guard | an `if` with no `else` whose body ends in `return`, `throw`, `continue` or `break` | the condition becomes `false` | 15 of 49 |
+| return-value | `return x` | `None` or `undefined`; `True` ↔ `False` | 10 of 47 |
+| drop-kwarg | a Python keyword argument | removed | 22 of 115 |
+| string-literal | a string | `"abc"` → `""`, `""` → `"srcly"` | 16 of 87 |
+| empty-except | an `except` or `catch` body | `pass` or `{}` | 2 of 13 |
+| delete-call | a call statement (`f(x)`, `await f(x)`) | `pass` or `;` | 6 of 41 |
+| swap-constant | an integer or boolean | 0 → 1, 1 → 0, n → n + 1, `True` ↔ `False` | 5 of 37 |
+| off-by-one | `<`, `<=`, `>`, `>=` in a condition | `<` ↔ `<=`, `>` ↔ `>=` | none planned |
+| swap-logic | `&&`, `\|\|`, `and`, `or` | swapped | 5 of 55 |
+| swap-eq | `==`, `!=`, `===`, `!==`; Python `is`, `in` | `==` ↔ `!=`, `===` ↔ `!==`, `is` ↔ `is not`, `in` ↔ `not in` | 3 of 38 |
+| swap-quantifier | Python `any(`, `all(`; `.some(`, `.every(` | swapped | 0 of 2 |
+| negate | `if`, `while`, `?:` | the condition becomes `!(c)` or `not (c)` | 0 of 90 |
+| drop-await | `await x` | `x` (Python: not a whole statement, which delete-call covers) | 0 of 19 |
 
 swap-constant, string-literal and regex also change a module-level constant the function reads by name, such as `_BARE_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_$]*")` read by `_login_name`. A name counts when the function reads it free: not a parameter, not assigned in the function, not an attribute (`x.LIMIT`), and not only inside a log call or a raise. Its mutants run with that function's control and tests, and show the constant's line.
 
@@ -90,7 +90,7 @@ srcly writes no mutant whose only effect is on what a person or a log reads, bec
 
 Nor does srcly write a mutant another operator already makes: no swap-eq on a comparison that is a whole condition (negate), no swap-constant `n` → `n + 1` after `<` or `>=` in a condition (off-by-one), no empty-except on a body that is one call (delete-call) or that only passes or logs, no drop-await in Python on a whole statement (delete-call). A TypeScript `await (f)()` keeps its `await`, since without it the line can join the one above. A regex mutant must compile when the original does, and a pattern in a plain string with a backslash gets none: its text is not the pattern. `for`, `case`, `with`, `match` and `??` get no mutant; an `except` or `catch` without one is counted with them in the report's "no mutant for" list.
 
-The run order is the control, then the operators in the table's order: the ones that survived most often on the TASK-0267 benchmark come first. `--limit N` runs the control and the first N.
+The run order is the table's order: the control, then the operators whose survivors were most often real gaps on the TASK-0267 benchmark (the last column: survivors judged real, out of mutants run, over 35 changed functions in six Rel app PRs at srcly 2f9dd90e). Raw survival ranks a little differently, since string-literal and swap-constant survivors are often noise or equivalent. off-by-one had no mutant there and sits by swap-constant, its literal twin; swap-quantifier had two and sits by swap-eq. `--limit N` runs the control and the first N.
 
 ## Mutants you write
 
