@@ -15,3 +15,5 @@ ui = ["src/ui/**"]
 "jobs reach no misspelled package" = { from = ["src/job.ts"], reach = ["pgg", "pg"] }
 "entries use no core internals" = { from = ["src/entry-*.ts"], import = ["src/core/compile.ts", "src/core/registry.ts"] }
 "entries may use the core api" = { from = ["src/entry-*.ts"], import = ["src/core/compile.ts", "src/core/registry.ts"], except = ["src/core/api.ts"] }
+"nothing loads the core barrel" = { from = ["src/app.ts", "src/lazy.ts"], import = ["src/core/index.ts"] }
+"scripts import no json or sys" = { from = ["src/*.py"], import = ["json", "sys"] }

@@ -11,9 +11,10 @@ reports each import in a ``from`` file that lands on a target. Globs are relativ
 packages out (not a from file, not a target). Test files are never from files.
 
 A break is reported on its leaving import: the first import on the path that lands on a target, since
-a target behind it (``pg`` behind ``db.ts``) goes when that import goes. Leaving imports that are one fix fold into one finding that lists every
-importer (``_fold``): imports that resolve to the same files, or imports of a barrel that is itself a
-target. Each import of a package stays its own finding. A target that no file matches, no file imports and no
+a target behind it (``pg`` behind ``db.ts``) goes when that import goes. The fix is to move the first forbidden file on the leaving import (a
+barrel before the files it passes through), so the breaks at one such file fold into one finding that
+lists every importer; an import of two forbidden files is in both. A match on a package name or a
+written specifier only is cut at each import: its own finding. A target that no file matches, no file imports and no
 ``package.json`` declares (``fastapii``) marks the rule not fully checked.
 
 The edges are ``services/deps``' graph (``collect_edges``): tsconfig paths, workspace packages and
@@ -393,45 +394,13 @@ def _chain(g: _Graph, path: list[DepEdge]) -> str:
 
 
 class _Group:
-    """The breaks of one rule at one leaving import, or at several that are one fix (``_fold``)."""
+    """The breaks of one rule that are one fix: imports of one forbidden file, or one import of a package."""
 
-    def __init__(self) -> None:
-        self.name = ""  # what the imports land on, for the message
+    def __init__(self, name: str) -> None:
+        self.name = name  # the file to move, or the package or specifier the import names
         self.targets: set[str] = set()
         self.froms: set[Path] = set()
-        self.landings: set[Path | str] = set()  # the files or package the leaving imports resolve to
-        self.barrel: Optional[Path] = None  # the barrel or package entry a leaving import names
         self.paths: dict[tuple[Path, int], tuple[Path, list[DepEdge]]] = {}  # leaving import → (from file, path)
-
-    def absorb(self, other: _Group) -> None:
-        self.targets |= other.targets
-        self.froms |= other.froms
-        self.landings |= other.landings
-        for k, v in other.paths.items():
-            self.paths.setdefault(k, v)
-
-
-def _fold(g: _Graph, rule: srcly_config.Boundary, layer: Layer, lines: dict[tuple[Path, int], _Group]) -> list[_Group]:
-    """The leaving imports that are one fix, as one group each.
-
-    Imports that resolve to the same files are one fix: move those files. So are imports of a barrel that is
-    itself a target, whatever they resolve to through it: move the barrel. A package is not a file, so each
-    import of one is its own fix.
-    """
-    out: dict[tuple, _Group] = {}
-    for site, line in lines.items():
-        if any(isinstance(t, str) for t in line.landings):
-            key: tuple = ("import", *site)
-            name = ", ".join(sorted(str(t) for t in line.landings))
-        elif line.barrel is not None and _matches(g.rel(line.barrel), True, rule.targets, layer):
-            key, name = ("file", line.barrel), g.rel(line.barrel)
-        else:
-            key = ("files", frozenset(line.landings))
-            name = ", ".join(sorted(g.rel(t) for t in line.landings if isinstance(t, Path)))
-        group = out.setdefault(key, _Group())
-        group.name = name
-        group.absorb(line)
-    return list(out.values())
 
 
 def _finding(g: _Graph, rule: srcly_config.Boundary, group: _Group, inside: Callable[[Path], bool], tool_id: str) -> Finding:
@@ -511,7 +480,7 @@ def analyze(
         blocked: dict[tuple, DepEdge] = {}
         blocked_from: set[Path] = set()
         # The file or package the leaving import lands on → its breaks: one fix, so one finding.
-        lines: dict[tuple[Path, int], _Group] = {}  # leaving import → its breaks
+        hits: dict[tuple, _Group] = {}  # the fix → its breaks
 
         def hit(src: Path, path: list[DepEdge], target: str) -> None:
             # The leaving import: the first on the path that lands on a target. A target behind it
@@ -519,13 +488,20 @@ def analyze(
             lead = next(i for i, e in enumerate(path) if i == len(path) - 1 or g.match(e, rule, layer))
             path = path[: lead + 1]
             leave = path[-1]
-            line = lines.setdefault((leave.source, leave.line), _Group())
-            line.targets.add(target)
-            line.froms.add(src)
-            line.landings.add(leave.target)
-            if leave.through:
-                line.barrel = leave.through[0]
-            line.paths.setdefault((leave.source, leave.line), (src, path))
+            # The fix is to move the first file on the import that is forbidden (a barrel before what it passes
+            # through), so imports of one such file are one fix. A match on a package name or a written
+            # specifier only (`react`, `exploreda/analysis`) is cut at each import.
+            files = [t for t in (*leave.through, leave.target) if isinstance(t, Path) and _matches(g.rel(t), True, rule.targets, layer)]
+            if files:
+                key: tuple = ("file", files[0])
+                name = g.rel(files[0])
+            else:
+                name = leave.target if isinstance(leave.target, str) else leave.spec
+                key = ("import", leave.source, leave.line, name)
+            group = hits.setdefault(key, _Group(name))
+            group.targets.add(target)
+            group.froms.add(src)
+            group.paths.setdefault((leave.source, leave.line), (src, path))
 
         for src in sources:
             if time.monotonic() > deadline:
@@ -564,7 +540,7 @@ def analyze(
                     if isinstance(e.target, Path) and e.target not in prev:
                         prev[e.target] = e
                         queue.append(e.target)
-        for group in _fold(g, rule, layer, lines):
+        for group in hits.values():
             findings.append(_finding(g, rule, group, inside, tool_id))
         if blocked:
             imports = sorted(blocked.values(), key=lambda e: (g.rel(e.source), e.line))

@@ -28,6 +28,8 @@ def test_boundaries_find_value_paths_and_skip_types_and_server_files(tmp_path: P
     assert tool_run.ok, tool_run.reason
     got = sorted((Path(f.path).relative_to(root).as_posix(), f.line, f.message) for f in found)
     assert got == [
+        # A lazy import of the barrel and an import through it are one fix: move src/core/index.ts.
+        ("src/app.ts", 2, '"nothing loads the core barrel": 2 files import src/core/index.ts, which matches src/core/index.ts: src/app.ts:2, src/lazy.ts:2'),
         # One import that matches two targets is one finding: one fix.
         ("src/app.ts", 2, '"the app goes through no core barrel": src/app.ts:2 imports "./core" → src/core/index.ts → src/core/compile.ts, which matches src/core/compile.ts, src/core/index.ts'),
         # Imports of one file are one finding (move the file), on the first importer, listing every importer.
@@ -45,10 +47,11 @@ def test_boundaries_find_value_paths_and_skip_types_and_server_files(tmp_path: P
         ("src/data/notes.queries.ts", 3, '"queries import no database module": src/data/notes.queries.ts:3 imports "../db" → src/db.ts, which matches src/db.ts'),
         # Each import of a package is its own fix.
         ("src/db.ts", 1, '"jobs reach no misspelled package": src/job.ts reaches pg: job.ts → db.ts:1 (pg)'),
-        # Imports of one entry fold only when they resolve to the same files: compile.ts and registry.ts are
-        # two fixes. An except on the entry allows all three ("entries may use the core api").
-        ("src/entry-a.ts", 2, '"entries use no core internals": 2 files import src/core/compile.ts, which matches src/core/compile.ts: src/entry-a.ts:2, src/entry-c.ts:1'),
-        ("src/entry-b.ts", 2, '"entries use no core internals": src/entry-b.ts:2 imports "./core/api" → src/core/api.ts → src/core/registry.ts, which matches src/core/registry.ts'),
+        # Imports through an allowed entry fold by the internal file to move: compile.ts and registry.ts are two
+        # fixes, and entry-d.ts, which imports both, is in each. An except on the entry allows them all
+        # ("entries may use the core api").
+        ("src/entry-a.ts", 2, '"entries use no core internals": 3 files import src/core/compile.ts, which matches src/core/compile.ts: src/entry-a.ts:2, src/entry-c.ts:1, src/entry-d.ts:2'),
+        ("src/entry-b.ts", 2, '"entries use no core internals": 2 files import src/core/registry.ts, which matches src/core/registry.ts: src/entry-b.ts:2, src/entry-d.ts:2'),
         # pg sits behind a forbidden file: the same break, cut at the import that leaves for db.ts.
         # cron.ts's import of db.ts is the same fix too.
         (
@@ -57,6 +60,9 @@ def test_boundaries_find_value_paths_and_skip_types_and_server_files(tmp_path: P
             '"jobs never touch the database": src/job.ts reaches pg, src/db.ts: job.ts:2 ("./db" → src/db.ts); '
             "2 files import src/db.ts: src/job.ts:2, src/jobs/cron.ts:2 (also from 1 other from file)",
         ),
+        # Two packages on one line are two cuts.
+        ("src/tool.py", 1, '"scripts import no json or sys": src/tool.py:1 imports json, which matches json'),
+        ("src/tool.py", 1, '"scripts import no json or sys": src/tool.py:1 imports sys, which matches sys'),
         # A worker URL kept in a variable is followed too.
         ("src/worker-host.ts", 4, '"the host starts no table worker": src/worker-host.ts reaches src/workers/table.worker.ts: worker-host.ts:4 ("./workers/table.worker.ts" → src/workers/table.worker.ts)'),
         ("src/workers/chart.worker.ts", 1, '"headless entries never load React": src/worker-host.ts reaches react: worker-host.ts → workers/chart.worker.ts:1 (react)'),
