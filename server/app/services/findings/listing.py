@@ -268,11 +268,23 @@ REPORT_TOP = 20
 """Rule findings ``report.md`` and ``findings.top.json`` list, as ``srcly findings`` lists them."""
 
 
+NOT_IN_REPORT = f"{property_targets.RULE}: not run by `srcly report` (it needs the data-flow engine); `srcly findings` runs it"
+
+
 def not_checked(result: FindingsResult) -> list[str]:
-    """Each checker that did not run, or ran without checking a rule: ``label: reason``."""
-    return [f"{t.label}: {t.reason}" for t in result.tools if not t.ok] + [
+    """
+    What the report's rule findings lack, ``label: reason``: each checker that
+    did not run or ran without checking a rule, and the rule only ``srcly
+    findings`` runs. An empty list never reads as "every checker passed" when
+    no checker read a file.
+    """
+    gaps = [f"{t.label}: {t.reason}" for t in result.tools if not t.ok] + [
         f"{t.label}: {rule}: {why}" for t in result.tools if t.ok for rule, why in t.unchecked.items()
     ]
+    # ``files`` is None when a tool does not say what it checked.
+    if not any(t.files != [] for t in result.tools if t.ok):
+        gaps.append("no checker read a file here")
+    return gaps + [NOT_IN_REPORT]
 
 
 def report_section(rows: list[dict], result: Optional[FindingsResult], n: int = REPORT_TOP) -> str:
@@ -281,13 +293,10 @@ def report_section(rows: list[dict], result: Optional[FindingsResult], n: int = 
     if result is None or result.status != "ok":
         reason = result.reason or result.status if result else "checks did not run"
         return "\n".join([*head, f"Not checked: {reason}.", ""])
-    missing = not_checked(result)
-    # The report does not start the data-flow engine; `srcly findings` does (property_targets.RULE).
-    gaps = [f"Not checked: {why}" for why in missing] + [
-        f"Not run here: {property_targets.RULE} (the data-flow engine). `srcly findings` runs it."
-    ]
+    missing = not_checked(result)[:-1]
+    gaps = [f"Not checked: {why}" for why in [*missing, NOT_IN_REPORT]]
     if not rows:
-        found = "No rule findings from the checkers that ran." if missing else "No rule findings: every checker passed."
+        found = "No rule findings from the checkers that ran." if missing else "No rule findings: every checker that ran passed."
         return "\n".join([*head, found, "", *gaps, ""])
     chosen = pick(rows, n)
     rules = len({r["rule"] for r in rows})
@@ -306,7 +315,7 @@ def report_section(rows: list[dict], result: Optional[FindingsResult], n: int = 
         lines.append(f"| {f['rule']} | `{f['path']}:{f['line']}` | {f['stakes']}, {f['confidence']}{last} | {message} |")
     if chosen["shown"] < len(rows):
         lines += ["", *more_lines(chosen, len(rows))[:-1]]
-        lines.append("`srcly findings` lists every finding, `--rule <rule>` one rule.")
+        lines.append("`srcly findings --all` lists every finding, `--rule <rule>` one rule.")
     return "\n".join([*lines, "", *gaps, ""])
 
 

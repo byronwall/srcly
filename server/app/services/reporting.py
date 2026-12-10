@@ -975,13 +975,16 @@ def render_action_plan(
         lines.append("No findings were generated for this scan.")
         lines.append("")
     chosen = rule_listing.pick(list(rule_rows), ACTION_PLAN_RULE_FINDINGS)
+    # The last entry is always the rule the report does not run; the ones before it are checkers that did not run.
+    if not chosen["findings"] and len(not_checked) > 1:
+        lines += ["## Rule Findings to Fix", "", f"None from the checkers that ran. report.md names {_gaps(len(not_checked) - 1)} in what was checked.", ""]
     if chosen["findings"]:
         lines += [
             "## Rule Findings to Fix",
             "",
             f"The first {chosen['shown']} of {len(rule_rows):,} lint and rule findings, as `srcly findings` ranks them "
             f"(at most {chosen['cap']} per rule; `srcly findings --rule <rule>` lists one rule)"
-            + (f". {len(not_checked)} checkers did not run; report.md names them:" if not_checked else ":"),
+            + (f". report.md names {_gaps(len(not_checked) - 1)} in what was checked:" if len(not_checked) > 1 else ":"),
             "",
             *(f"- `{f['path']}:{f['line']}` {f['rule']} [{f['stakes']}, {f['confidence']}]: {f['message']}" for f in chosen["findings"]),
             "",
@@ -990,6 +993,10 @@ def render_action_plan(
 
 
 ACTION_PLAN_RULE_FINDINGS = 5
+
+
+def _gaps(n: int) -> str:
+    return f"{n} gap" if n == 1 else f"{n} gaps"
 
 
 def render_tree_lines(summary_tree: dict[str, Any], *, indent: int = 0) -> list[str]:

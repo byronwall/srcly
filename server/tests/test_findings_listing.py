@@ -161,4 +161,10 @@ def test_the_report_section_names_the_checkers_that_did_not_run(tmp_path):
     # 1 finding is what the checkers that ran found, not the repo's count.
     assert "1 findings from the checkers that ran (1 not checked, below)" in text
     assert "Not checked: srcly-boundaries: timed out after 120s" in text and "| explicit-any | `a.ts:3` |" in text
-    assert "Not run here: untested-property-target" in text
+    assert "Not checked: untested-property-target: not run by `srcly report`" in text
+    assert "`srcly findings --all` lists every finding" in text or "Capped" not in text
+
+    # A folder no checker reads (docs only) is not "every checker passed" (TASK-0139 X9).
+    docs = FindingsResult(root=str(tmp_path), status="ok", tools=[run("srcly-ts", files=[])], findings=[])
+    text = listing.report_section([], docs)
+    assert "No rule findings from the checkers that ran." in text and "Not checked: no checker read a file here" in text
