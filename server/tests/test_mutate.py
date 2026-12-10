@@ -3,6 +3,7 @@
 import collections
 import json
 import os
+import re
 import shutil
 import signal
 import subprocess
@@ -42,6 +43,16 @@ def test_typescript_operators_in_run_order():
         ("negate", 4, "a >= b && flag", "!(a >= b && flag)"),  # has an else: no drop-guard
         ("negate", 9, "b > a", "!(b > a)"),
         ("negate", 10, "flag || a === b", "!(flag || a === b)"),
+        ("delete-call", 7, "xs.push(a);", ";"),
+        ("return-value", 3, "-1", "undefined"),
+        ("return-value", 5, "a", "undefined"),
+        ("return-value", 14, "c + d + inner()", "undefined"),
+        ("swap-eq", 10, "===", "!=="),  # inside `flag || a === b`: not the whole condition, so not negate's twin
+        ("swap-constant", 3, "1", "0"),  # `a < 0` → `a < 1` is off-by-one's `a <= 0`: left out
+        ("swap-constant", 10, "1", "0"),
+        ("swap-constant", 10, "2", "3"),
+        ("swap-constant", 12, "0", "1"),
+        ("swap-constant", 12, "0", "1"),
     ]
     # `for` and `??` count as decision points but get no mutant; the arrow's `?:` is its own.
     assert plan.decision_points == 8
@@ -62,6 +73,13 @@ def test_python_operators_in_run_order():
         ("negate", 4, "a < 0", "not (a < 0)"),
         ("negate", 6, "a >= b and flag", "not (a >= b and flag)"),
         ("negate", 10, "b > a", "not (b > a)"),
+        ("delete-call", 9, "xs.append(a)", "pass"),
+        ("return-value", 5, "-1", "None"),
+        ("return-value", 7, "a", "None"),
+        ("return-value", 20, "(flag or a == b) + nested()", "None"),
+        ("swap-eq", 20, "==", "!="),
+        ("swap-constant", 5, "1", "0"),  # `a < 1` would be off-by-one's twin
+        ("swap-constant", 11, "1", "0"),
     ]
     assert plan.skipped == {"for": 1}
     assert plan.nested_functions == 1
@@ -70,7 +88,7 @@ def test_python_operators_in_run_order():
 def test_expression_body_control_and_symbol_forms():
     _, got = _planned("ops.ts", "shout")
     assert got[0] == ("control", 17, "(s.length > 3 ? s.toUpperCase() : s)", '(() => { throw new Error("srcly mutate control"); })()')
-    assert [g[0] for g in got[1:]] == ["off-by-one", "negate"]
+    assert [g[0] for g in got[1:]] == ["off-by-one", "negate", "swap-constant"]
     assert _planned("ops.ts", "Box.pick")[0].lines == (20, 22)
     with pytest.raises(mutants.SymbolError, match="2 functions match.*pick@2.*Box.pick@20"):
         mutants.plan(FIXTURES / "ops.ts", "pick")
@@ -81,10 +99,168 @@ def test_expression_body_control_and_symbol_forms():
 def test_every_mutant_still_parses():
     from app.services.mutate.mutants import _parse
 
-    for file, symbol in (("ops.ts", "pick@2"), ("ops.ts", "shout"), ("ops.py", "pick")):
+    for file, symbol in (("ops.ts", "pick@2"), ("ops.ts", "shout"), ("ops.py", "pick"), ("stmts.py", "save"), ("stmts.ts", "save")):
         src = (FIXTURES / file).read_bytes()
         for m in mutants.plan(FIXTURES / file, symbol).mutants:
             assert not _parse(FIXTURES / file, m.apply(src), mutants.language(FIXTURES / file)).has_error, (file, m)
+            assert mutants.still_parses(FIXTURES / file, src, m.apply(src)) is None, (file, m)
+            if m.kind == "regex" and file.endswith(".py"):
+                re.compile(m.new)
+
+
+STATEMENT_KINDS = ("delete-call", "return-value", "swap-eq", "swap-quantifier", "drop-await", "empty-except", "drop-kwarg",
+                   "swap-constant", "string-literal", "regex")
+
+
+def _statements(file: str, symbol: str):
+    plan, got = _planned(file, symbol)
+    return plan, [g for g in got if g[0] in STATEMENT_KINDS]
+
+
+def test_python_statement_operators():
+    plan, got = _statements("stmts.py", "save")
+    regex = [g for g in got if g[0] == "regex"]
+    assert [g for g in got if g[0] != "regex"] == [
+        ("delete-call", 15, "await store.flush()", "pass"),  # a whole-statement await: delete-call, not drop-await
+        ("delete-call", 17, "store.write(key, items, overwrite=True, timeout=30)", "pass"),
+        ("delete-call", 19, "store.commit()", "pass"),
+        ("delete-call", 21, "store.rollback()", "pass"),
+        ("return-value", 26, '"bad"', "None"),
+        ("return-value", 27, 'any(i.ok for i in items) and fresh != "" and key not in store', "None"),
+        ("swap-eq", 27, "!=", "=="),  # `key is None` is a whole condition: negate already gives `is not`
+        ("swap-eq", 27, "not in", "in"),
+        ("swap-quantifier", 27, "any", "all"),
+        ("drop-await", 16, "await store.read(key)", "store.read(key)"),
+        ("empty-except", 20, "store.rollback()\n        raise", "pass"),
+        ("drop-kwarg", 17, "overwrite=True, ", ""),  # timeout=30 is a duration: neither dropped nor swapped
+        ("swap-constant", 5, "3", "4"),  # _LIMIT, a module constant save reads; _UNUSED is not read
+        ("swap-constant", 17, "True", "False"),
+        ("string-literal", 26, "bad", ""),
+        ("string-literal", 27, "", "srcly"),
+    ]
+    # Nothing in log.info, span.outcome = ..., raise ValueError("no key") or the docstring; the except whose body only
+    # logs is not emptied and stays a skipped decision point.
+    assert plan.skipped == {"except": 1}
+    assert {g[1] for g in regex} == {4} and ("regex", 4, "^[A-Za-z_][A-Za-z0-9_$]*", "^[A-Za-z_][A-Za-z0-9_]*") in regex
+    assert len(regex) == 12
+
+
+def test_typescript_statement_operators():
+    plan, got = _statements("stmts.ts", "save")
+    assert got == [
+        ("delete-call", 7, "await store.flush();", ";"),
+        ("delete-call", 8, "store.write(key, items);", ";"),
+        ("delete-call", 10, "store.commit();", ";"),
+        ("delete-call", 12, "store.rollback();", ";"),
+        ("return-value", 18, 'items.some((i) => i.ok) && key !== "" && true', "undefined"),
+        ("swap-eq", 18, "!==", "==="),
+        ("swap-quantifier", 18, "some", "every"),
+        ("drop-await", 7, "await store.flush()", "store.flush()"),  # TypeScript: the promise still runs, unordered
+        ("empty-except", 11, "{\n    store.rollback();\n    throw e;\n  }", "{}"),
+        ("swap-constant", 3, "3", "4"),
+        ("swap-constant", 18, "true", "false"),
+        ("string-literal", 18, "", "srcly"),
+        ("regex", 2, "^[a-z0-9]+$", "[a-z0-9]+$"),
+        ("regex", 2, "^[a-z0-9]+$", "^[0-9]+$"),
+        ("regex", 2, "^[a-z0-9]+$", "^[\\w\\W]+$"),
+        ("regex", 2, "^[a-z0-9]+$", "^[a-z0-9]*$"),
+        ("regex", 2, "^[a-z0-9]+$", "^[a-z0-9]+"),
+        ("regex", 2, "^[a-z0-9]+$", "^[a-z]+$"),
+    ]
+    # console.log and the throw's template message get none; the catch was emptied, so it is not skipped.
+    assert plan.skipped == {}
+
+
+def test_regex_operator():
+    assert mutants._regex_mutants(r"[A-Za-z_][A-Za-z0-9_$]*") == [
+        "[a-z_][A-Za-z0-9_$]*", "[A-Z_][A-Za-z0-9_$]*", "[A-Za-z][A-Za-z0-9_$]*",
+        r"[\w\W][A-Za-z0-9_$]*",  # 2482's digit-first gap
+        "[A-Za-z_][a-z0-9_$]*", "[A-Za-z_][A-Z0-9_$]*", "[A-Za-z_][A-Za-z_$]*", "[A-Za-z_][A-Za-z0-9$]*",
+        "[A-Za-z_][A-Za-z0-9_]*",  # 2482's dollar gap
+        r"[A-Za-z_][\w\W]*", "[A-Za-z_][A-Za-z0-9_$]+",
+    ]
+    assert mutants._regex_mutants(r"^\d+(?:\.\d+)?$") == [r"\d+(?:\.\d+)?$", r"^\d*(?:\.\d+)?$", r"^\d+(?:\.\d*)?$",
+                                                          r"^\d+(?:\.\d+)$", r"^\d+(?:\.\d+)?"]
+    assert mutants._regex_mutants("[^,]+?") == ["[,]+?"]  # a lazy quantifier keeps its +
+    assert mutants._regex_mutants("[abc") == []  # not a pattern srcly reads
+    # Escapes stay whole, and every candidate compiles.
+    assert mutants._regex_mutants(r"[\x00-\x1f]+") == [r"[\w\W]+", r"[\x00-\x1f]*"]
+    assert mutants._regex_mutants(r"[\p{L}\d]+", py=False) == [r"[\d]+", r"[\p{L}]+", r"[\w\W]+", r"[\p{L}\d]*"]
+    assert mutants._regex_mutants("x++") == []  # possessive: `x+*` would not compile
+    assert mutants._regex_mutants("[^]*x[ab]", py=False) == ["[^]+x[ab]", "[^]*x[b]", "[^]*x[a]", r"[^]*x[\w\W]"]
+    assert mutants._regex_mutants("[a-z]+", doubled=True) == [r"[\\w\\W]+", "[a-z]*"]  # a plain string's backslash
+
+
+def test_noise_filters(tmp_path):
+    src = tmp_path / "quiet.py"
+    src.write_text(
+        "import re\n\n"
+        "PAT = re.compile('\\\\d+')\n"  # an escaped pattern in a plain string: its text is not the regex
+        "_ERR = 'missing'\nLIMIT = 5\nname = 'shadow'\n\n\n"
+        "def f(x, logger, span, name):\n"
+        "    emit_runtime_log('saved', level='info', count=1)\n"
+        "    logger.warning('x %s', x)\n"
+        "    span.status = 'error'\n"
+        "    time.sleep(2)\n"
+        "    set_error(x, 'Changes are not saved. Try again.')\n"
+        "    run(x, 'SELECT name FROM models WHERE id = ?')\n"
+        "    sys.stderr.write('oops')\n"
+        "    if PAT.match(x) or x.LIMIT:\n"
+        "        raise NotFoundError(_ERR, code=7)\n"
+        "    err = ValueError('bad value given here')\n"
+        "    return err\n"
+    )
+    got = [(m.kind, m.line, m.old) for m in mutants.plan(src, "f").mutants if m.kind in STATEMENT_KINDS]
+    assert got == [
+        ("delete-call", 13, "time.sleep(2)"),
+        ("delete-call", 14, "set_error(x, 'Changes are not saved. Try again.')"),  # the call, but not its prose
+        ("delete-call", 15, "run(x, 'SELECT name FROM models WHERE id = ?')"),
+        ("return-value", 20, "err"),
+        ("string-literal", 15, "SELECT name FROM models WHERE id = ?"),  # SQL is not prose
+    ]  # _ERR is read only in a raise, LIMIT only as x.LIMIT, and name is a parameter: no constant mutant
+
+
+def test_noise_filters_keep_real_logic(tmp_path):
+    src = tmp_path / "real.py"
+    src.write_text(
+        "def f(user, stats, logs, catalog, x):\n"
+        "    log_in(user)\n"
+        "    y = math.log(x)\n"
+        "    stats['wins'] = 0\n"
+        "    logs.append(x)\n"
+        "    catalog.info(x)\n"
+        "    handle_error(x)\n"
+        "    settle(6)\n"
+        "    return run('git rev-parse HEAD')\n"
+    )
+    got = {(m.kind, m.old) for m in mutants.plan(src, "f").mutants if m.kind in STATEMENT_KINDS}
+    for want in (("delete-call", "log_in(user)"), ("delete-call", "logs.append(x)"), ("delete-call", "catalog.info(x)"),
+                 ("delete-call", "handle_error(x)"), ("swap-constant", "6"), ("string-literal", "wins"),
+                 ("string-literal", "git rev-parse HEAD")):
+        assert want in got, want
+
+
+def test_duplicates_and_risky_rewrites_are_left_out(tmp_path):
+    py = tmp_path / "d.py"
+    py.write_text("def f(x):\n    g(b=1  # c\n      , c=2)\n    if x < 5:\n        return (None)\n    return x\n")
+    got = [(m.kind, m.old, m.new) for m in mutants.plan(py, "f").mutants]
+    assert ("drop-kwarg", "b=1  # c\n      , ", "") in got  # the comma past the comment goes too
+    assert not any(k == "return-value" and o == "(None)" for k, o, _ in got)
+    assert not any(k == "swap-constant" and o == "5" for k, o, _ in got)  # `x < 6` is off-by-one's `x <= 5`
+    ts = tmp_path / "d.ts"
+    ts.write_text("export async function f(a: any, b: any) {\n  const x = b\n  await (a)()\n  if ((a === b)) {\n"
+                  "    return 1\n  }\n  try { g() } catch (e) { h() }\n  reject(new Error('timeout'))\n}\n")
+    got = [(m.kind, m.old) for m in mutants.plan(ts, "f").mutants]
+    assert not any(k == "drop-await" for k, _ in got)  # `(a)()` would join `b` above
+    assert not any(k == "swap-eq" for k, _ in got)  # the whole condition, in two parentheses
+    assert not any(k == "empty-except" for k, _ in got)  # the same change as deleting h()
+    assert not any(k == "string-literal" and o == "timeout" for k, o in got)  # an Error's message
+
+
+def test_typescript_in_is_not_swapped(tmp_path):
+    ts = tmp_path / "x.ts"
+    ts.write_text("export function f(o: object, k: string) {\n  const has = k in o && k == 'a';\n  return has;\n}\n")
+    assert [(m.kind, m.old, m.new) for m in mutants.plan(ts, "f").mutants if m.kind == "swap-eq"] == [("swap-eq", "==", "!=")]
 
 
 # --- whole runs ---------------------------------------------------------------------------------
@@ -160,8 +336,29 @@ def test_run_outcomes_and_the_checkout_is_untouched(repo, capsys, cold):
     # `x < lo` → `<=` returns lo either way: an equivalent mutant survives. So does `x > hi` → `>=`.
     assert rows[("off-by-one", "<", "<=")] == "survived"
     assert rows[("off-by-one", ">", ">=")] == "survived"
-    assert res["counts"] == {"killed": 4, "survived": 2, "timeout": 0, "not-a-kill": 0}
+    assert rows[("return-value", "lo", "None")] == "killed"
+    assert res["counts"] == {"killed": 7, "survived": 2, "timeout": 0, "not-a-kill": 0}
     assert (repo / "mod.py").read_text() == MOD
+
+
+@pytest.mark.parametrize("cold", [True, False], ids=["cold", "warm"])
+def test_a_module_regex_the_function_reads_runs_through_the_guarded_path(repo, capsys, cold):
+    # #2482's shape: the tests fold a bare name and keep a quoted one, but never try `$` or a leading digit.
+    names = 'import re\n\n_BARE = re.compile(r"[A-Za-z_][A-Za-z0-9_$]*")\n\n\ndef login(raw):\n' \
+            '    return raw.upper() if _BARE.fullmatch(raw) else raw\n'
+    (repo / "names.py").write_text(names)
+    (repo / "test_names.py").write_text("from names import login\n\n\ndef test_login():\n"
+                                        "    assert login('rel_service') == 'REL_SERVICE'\n    assert login('a-b') == 'a-b'\n")
+    subprocess.run(["git", "add", "-A"], cwd=repo, check=True)
+    code, res = _run(capsys, "names.py:login", cold=cold)
+    assert code == 0, res
+    rows = {(r["kind"], r["new"]): r["outcome"] for r in res["rows"]}
+    assert rows[("regex", "[A-Za-z_][A-Za-z0-9_]*")] == "survived"  # the dollar gap
+    assert rows[("regex", "[\\w\\W][A-Za-z0-9_$]*")] == "survived"  # the digit-first gap
+    assert rows[("regex", "[A-Za-z_][A-Z0-9_$]*")] == "killed"  # `rel_service` no longer folds
+    assert {r["line"] for r in res["rows"] if r["kind"] == "regex"} == {3}
+    assert all(r["function"] == "login" for r in res["rows"] if r["kind"] != "control")
+    assert (repo / "names.py").read_text() == names
 
 
 @pytest.mark.parametrize("cold", [True, False], ids=["cold", "warm"])
@@ -171,7 +368,8 @@ def test_endless_loop_times_out_and_the_run_goes_on(repo, capsys, cold):
     rows = {(r["kind"], r["old"]): r["outcome"] for r in res["rows"]}
     assert rows[("negate", "x > 0")] == "timeout"  # count_down(0) never ends
     assert rows[("off-by-one", ">")] == "killed"  # the run after the timeout still works
-    assert res["counts"]["timeout"] == 1
+    assert [r["outcome"] for r in res["rows"] if (r["kind"], r["line"]) == ("swap-constant", 12)] == ["timeout"]  # x -= 0
+    assert res["counts"]["timeout"] == 2
 
 
 def test_na_when_the_tests_do_not_run_the_function(repo, capsys):
@@ -499,7 +697,7 @@ def test_plain_pytest_runs_from_a_direnv_venv(repo, tmp_path, capsys, monkeypatc
     code = command.run("mod.py:clamp", ["pytest", "-q", "-p", "no:cacheprovider"], tests=["test_mod.py"], cold=True, fmt="json")
     res = json.loads(capsys.readouterr().out)
     assert code == 0, res
-    assert collections.Counter(r["outcome"] for r in res["rows"] if r["kind"] != "control") == {"killed": 4, "survived": 2}
+    assert collections.Counter(r["outcome"] for r in res["rows"] if r["kind"] != "control") == {"killed": 7, "survived": 2}
 
 
 def test_environment_paths_into_the_checkout_name_the_copy(tmp_path, monkeypatch):
@@ -676,7 +874,7 @@ def test_pytest_config_that_skips_a_listed_test_is_reported(repo, capsys, cold):
     assert res["tests"] == ["test_mod.py", "test_inherit.py", "test_xfail.py"]
     assert any("ran no test in 2 listed test files" in n and "test_other.py, test_skip.py" in n
                for n in res["notes"]), res["notes"]
-    assert res["counts"] == {"killed": 4, "survived": 2, "timeout": 0, "not-a-kill": 0}
+    assert res["counts"] == {"killed": 7, "survived": 2, "timeout": 0, "not-a-kill": 0}
 
 
 @pytest.mark.parametrize("cold", [True, False], ids=["cold", "warm"])
@@ -693,7 +891,7 @@ def test_pytest_rootdir_that_does_not_hold_the_listed_tests(repo, capsys, cold):
     res = json.loads(capsys.readouterr().out)
     assert code == 0, res
     assert res["tests"] == ["test_mod.py", "test_inherit.py"]
-    assert res["counts"] == {"killed": 4, "survived": 2, "timeout": 0, "not-a-kill": 0}
+    assert res["counts"] == {"killed": 7, "survived": 2, "timeout": 0, "not-a-kill": 0}
 
 
 HELPER = '''import inspect
@@ -857,7 +1055,7 @@ def test_the_receipt_is_complete(repo, tmp_path, capsys):
     code = command.run("mod.py:clamp", PYTEST, cold=True, fmt="md", receipt=str(receipt), replaces=["mod.py:return lo::return hi"])
     assert code == 0
     md = capsys.readouterr().out
-    assert "1 caller-written mutant and 6 of its own" in md
+    assert "1 caller-written mutant and 9 of its own" in md
     assert "Killed (the tests that failed):" in md and "test_mod.py::test_clamp" in md
     res = json.loads(receipt.read_text())
     head = subprocess.run(["git", "rev-parse", "HEAD"], cwd=repo, capture_output=True, text=True).stdout.strip()
