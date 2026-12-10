@@ -13,7 +13,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Optional, Sequence
 
-from app.services.findings import astgrep, async_loops, boundaries, builtin_ts, copied_type_casts, duplicate_types, effects, reachability, ruff, solid, typescript
+from app.services.findings import astgrep, async_loops, boundaries, builtin_ts, copied_type_casts, duplicate_helpers, duplicate_types, effects, reachability, ruff, solid, typescript
 from app.services.findings.model import Finding, FindingsResult, ToolRun
 from app.services.findings.tools import SkippedTool, Tool, run
 
@@ -38,6 +38,7 @@ def plan_tools(root: Path, *, portable: bool = False, stop: Optional[Path] = Non
       await-in-loop and effect rules on every non-test JS/TS file, and its duplicate-type
       rule over every non-test TS file, and its copied-type-cast rule (a
       type-checked Node script) per project tsconfig;
+    - its ``duplicate-helper`` rule over every non-test TS file;
     - the ``boundary`` rule, when ``srcly.toml`` has a ``[boundaries]`` table;
     - the project's ast-grep rule pack in ``.srcly/rules/``, when it has one.
     """
@@ -57,6 +58,7 @@ def plan_tools(root: Path, *, portable: bool = False, stop: Optional[Path] = Non
         async_loops.AwaitInLoopTool(root),
         effects.EffectsTool(root),
         duplicate_types.DuplicateTypeTool(root),
+        duplicate_helpers.DuplicateHelperTool(root),
         *boundaries.plan(root),
         *([] if portable else copied_type_casts.plan(root, stop)),
     ]
