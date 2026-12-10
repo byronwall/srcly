@@ -34,7 +34,7 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Iterator
 
-from app.services.mutate import callers
+from app.services.mutate import caller, callers
 from app.services.mutate import mutants as gen
 from app.services.mutate import runners
 
@@ -42,6 +42,7 @@ LINKED = {"node_modules", ".venv", "venv"}
 BASELINE_LIMIT = 600.0  # seconds for the unmutated run
 MIN_LIMIT = 5.0
 NA_EXIT = 3
+SCHEMA = 1  # the receipt's version: a new field keeps it, a changed or removed one raises it
 
 
 @dataclass
@@ -53,6 +54,11 @@ class Row:
     outcome: str
     why: str
     secs: float
+    id: str = ""
+    failed: list[str] | None = None  # the tests that failed: every kill names them
+    source: str = "srcly"  # srcly (its own operators), patch or replace
+    name: str = ""  # the patch file, or the --replace text cut short
+    function: str | None = None  # the function whose control covers it; None outside any function
 
 
 def _git(cwd: Path, *args: str) -> str:
@@ -401,28 +407,205 @@ class Candidate:
     callers: list[str]
 
 
-def run(at: str, cmd: list[str], *, tests: list[str] | None = None, cold: bool = False, timeout: float | None = None,
-        limit: int | None = None, fmt: str = "md", list_only: bool = False) -> int:
+def run(at: str | None, cmd: list[str], *, tests: list[str] | None = None, cold: bool = False,
+        timeout: float | None = None, limit: int | None = None, fmt: str = "md", list_only: bool = False,
+        patches: list[str] | None = None, replaces: list[str] | None = None, replay: str | None = None,
+        receipt: str | None = None) -> int:
+    """
+    One run: ``--at``'s own mutants, the caller-written ``--patch`` and ``--replace`` mutants, or both, on one file;
+    or ``--replay`` one recorded mutant. Every run prints its report (or JSON receipt), writes the receipt to
+    ``receipt`` when given, and records each mutant it planned for ``--replay``.
+    """
+    started = time.time()
+    here = Path.cwd().resolve()
+    # Paths the caller gave are the caller's, also when --replay runs from the recorded folder.
+    if receipt:
+        receipt = str(here / receipt)
+    if tests:
+        tests = [str(here / t) for t in tests]
+    record = None
+    if replay:
+        if at or patches or replaces:
+            raise SystemExit("srcly mutate: --replay runs one recorded mutant; give no --at, --patch or --replace with it")
+        record = caller.load(replay, here)
+        folder = Path(record["cwd"])
+        if not folder.is_dir():
+            raise SystemExit(f"srcly mutate: --replay {replay}: the folder it ran from is gone: {folder}")
+        os.chdir(folder)
+        cmd = cmd or record.get("command") or []
+        tests = tests or record.get("tests") or None
+        if record["source"] == "srcly":
+            at = f"{record['file_shown']}:{record['symbol']}"
+    result: dict = {"schema": SCHEMA}
+    code = _run(result, at, cmd, tests, cold, timeout, limit, fmt, list_only, patches or [], replaces or [], record)
+    result["started"] = time.strftime("%Y-%m-%dT%H:%M:%S%z", time.localtime(started))
+    result["total_s"] = round(time.time() - started, 2)
+    caller.save(result.pop("_records", []))
+    planned = result.pop("_list", False)
+    if fmt == "json":
+        print(json.dumps(result, indent=1))
+    else:
+        print(_format_plan(result) if planned else _format(result))
+    if receipt:
+        Path(receipt).write_text(json.dumps(result, indent=1))
+    return code
+
+
+def _checkout(top: Path) -> dict:
+    """The checkout the run read: its HEAD (None before the first commit) and whether it had uncommitted changes."""
+    try:
+        head = _git(top, "rev-parse", "HEAD").strip()
+    except subprocess.CalledProcessError:
+        head = None
+    try:
+        dirty = bool(_git(top, "status", "--porcelain").strip())
+    except subprocess.CalledProcessError:
+        dirty = None
+    return {"top": str(top), "head": head, "dirty": dirty}
+
+
+def _version() -> str:
+    from importlib.metadata import PackageNotFoundError, version
+
+    try:
+        return version("srcly")
+    except PackageNotFoundError:
+        return "dev"
+
+
+def _run(result: dict, at, cmd, tests, cold, timeout, limit, fmt, list_only, patches, replaces, record) -> int:
     cwd = Path.cwd().resolve()
-    path, symbol = parse_at(at, cwd)
     top = git_top(cwd)
-    if not path.is_relative_to(top) or not cwd.is_relative_to(top):
+    if not cwd.is_relative_to(top):
+        raise SystemExit("srcly mutate: run it inside a Git checkout")
+    specs = caller.from_args(patches, replaces, cwd, top)
+    if record is not None and record["source"] != "srcly":
+        specs = [(top / record["file"], record["source"], record["name"],
+                  [(e["find"].encode(), e["put"].encode(), e["at_line"]) for e in record["edits"]],
+                  f"--replay {record['id']}")]
+    if not at and not specs:
+        raise SystemExit("srcly mutate: give --at <file>:<symbol>, --patch <diff> or --replace <file>:<old>::<new>")
+    files = {p for p, *_ in specs}
+    symbol = None
+    if at:
+        path, symbol = parse_at(at, cwd)
+        files.add(path)
+    if len(files) > 1:
+        names = ", ".join(sorted(os.path.relpath(f, cwd) for f in files))
+        raise SystemExit(f"srcly mutate: one file per run, and these mutants change {len(files)} ({names}); "
+                         "run srcly mutate once per file")
+    path = next(iter(files))
+    if not path.is_relative_to(top):
         raise SystemExit(f"srcly mutate: run it inside the checkout that holds {path}")
     rel_top = path.relative_to(top).as_posix()
     shown = os.path.relpath(path, cwd)
-    plan = gen.plan(path, symbol, shown)
-    ms = plan.mutants
-    if limit is not None:
-        ms = [m for m in ms if m.kind == "control"] + [m for m in ms if m.kind != "control"][:limit]
-    result: dict = {
-        "file": shown, "symbol": symbol, "lines": list(plan.lines), "decision_points": plan.decision_points,
-        "nested_functions": plan.nested_functions, "skipped_markers": plan.skipped, "mutants": len(plan.mutants) - 1,
-    }
+    if specs and gen.language(path) is None:
+        raise SystemExit(f"srcly mutate: {shown}: srcly mutate reads TypeScript, JavaScript and Python files only")
+    src = path.read_bytes()
+    cms = [caller.build(kind, name, p, top, src, hunks, what) for p, kind, name, hunks, what in specs]
+    notes: list[str] = []
+    file_sha = hashlib.sha256(src).hexdigest()
+    if record is not None and record["source"] != "srcly" and record.get("file_sha") != file_sha:
+        # The file changed since the run. An old text that occurs more than once was placed by its line, which may now
+        # hold the other one: same line, same text, so the same ID, and another mutant. Only a unique one is safe.
+        if any(e.by_line for e in cms[0].edits):
+            raise SystemExit(f"srcly mutate: --replay {record['id']}: its old text occurs more than once and the file "
+                             "changed since it ran, so the recorded line no longer picks the same one for certain; run "
+                             "it again with --patch or --replace")
+        if cms[0].id != record["id"]:
+            notes.append(f"the file changed since {record['id']} ran: it is now at line {cms[0].line}, as {cms[0].id}")
+            result["replayed_as"] = cms[0].id
+    # The function around each caller-written mutant (its name and first byte): its control proves the tests run it.
+    found = {cm.id: gen.enclosing(path, *cm.where(src)) for cm in cms}
+    first = next((f for f in found.values() if f), None)
+    if symbol is not None:
+        plan = gen.plan(path, symbol, shown)
+    elif first is not None:
+        plan = gen.plan(path, first[0], shown, start=first[1])
+    else:
+        plan = gen.module_plan(path, src, shown)
+    if plan.src != src:
+        raise SystemExit(f"srcly mutate: {shown} changed while srcly planned the mutants; run it again")
+    fn_name = plan.symbol if plan.start >= 0 else None
+
+    def sid(m) -> str:
+        # Not the symbol (`--at f:clamp` and `--at f:clamp@1` name the same mutants); the column tells two
+        # comparisons on one line apart.
+        col = m.start - (src.rfind(b"\n", 0, m.start) + 1)
+        return caller.mutant_id(rel_top, m.kind, [m.line, col, m.old, m.new])
+
+    own = plan.mutants
+    if specs and not at:
+        own = own[:1]  # the control only: the caller named the mutants
+    elif limit is not None:
+        own = [m for m in own if m.kind == "control"] + [m for m in own if m.kind != "control"][:limit]
+    if record is not None and record["source"] == "srcly":
+        hit = [m for m in own if m.kind != "control" and sid(m) == record["id"]]
+        if not hit:
+            # Lines moved: the same operator on the same text, once in the function, is the same mutant.
+            hit = [m for m in own if (m.kind, m.old, m.new) == (record["kind"], record["old"], record["new"])]
+            if len(hit) != 1:
+                raise SystemExit(f"srcly mutate: --replay {record['id']}: {shown}:{plan.symbol} no longer has that "
+                                 f"mutant ({record['kind']} at line {record['line']}) once; run it again with --at")
+            notes.append(f"the file changed since {record['id']} ran: it is now at line {hit[0].line}, as {sid(hit[0])}")
+            result["replayed_as"] = sid(hit[0])
+        own = [m for m in own if m.kind == "control"] + hit
+    ms = own + cms
+    groups = {sid(m): fn_name for m in own}
+    controls: dict[str, gen.Mutant | None] = {}
+    for cm in cms:
+        f = found[cm.id]
+        if f is None:
+            groups[cm.id] = None
+        elif f[1] == plan.start:
+            groups[cm.id] = fn_name  # the plan's own function: one control covers it
+        else:
+            groups[cm.id] = f[0]
+            if f[0] not in controls:
+                controls[f[0]] = gen.control_for(path, src, f[1])
+    if cms and fn_name and not (own and own[0].kind == "control"):
+        notes.append(f"{fn_name} has no statement for a control: its mutants ran with nothing to prove the tests run it")
+    result.update({
+        "srcly": _version(), "checkout": _checkout(top), "file": shown, "symbol": plan.symbol, "lines": list(plan.lines),
+        "decision_points": plan.decision_points, "nested_functions": plan.nested_functions,
+        "skipped_markers": plan.skipped, "mutants": sum(1 for m in ms if m.kind != "control"),
+    })
+    if cms:
+        result["caller_mutants"] = len(cms)
+    if record is not None:
+        result["replay"] = record["id"]
+
+    def records(rows: list[dict]) -> list[dict]:
+        by = {sid(m) if not isinstance(m, caller.CallerMutant) else m.id: m for m in ms}
+        out = []
+        for r in rows:
+            m = by.get(r["id"])
+            if m is None or r["kind"] == "control":
+                continue
+            rec = {"id": r["id"], "source": r["source"], "kind": r["kind"], "name": r["name"], "cwd": str(cwd),
+                   "top": str(top), "file": rel_top, "file_shown": shown, "symbol": plan.symbol, "line": r["line"],
+                   "old": r["old"], "new": r["new"], "command": cmd, "tests": result.get("tests") or None,
+                   "file_sha": file_sha}
+            if isinstance(m, caller.CallerMutant):
+                rec["edits"] = [{"find": e.find, "put": e.put, "at_line": e.at_line} for e in m.edits]
+            out.append(rec)
+        return out
+
+    def row(m) -> dict:
+        cm = isinstance(m, caller.CallerMutant)
+        mid = m.id if cm else sid(m)
+        out = asdict(Row(m.kind, m.line, m.old, m.new, "", "", 0.0, mid, None, m.kind if cm else "srcly",
+                         m.name if cm else "", groups.get(mid)))
+        if cm:
+            # Each edit's smallest change: a mutant of several hunks shows its first in line, old and new.
+            out["edits"] = [dict(zip(("line", "col", "old", "new"), e.key)) for e in m.edits]
+        return out
+
     if list_only:
-        result["planned"] = [asdict(m) | {"start": None, "end": None} for m in ms]
-        for p in result["planned"]:
-            del p["start"], p["end"]
-        print(json.dumps(result, indent=1) if fmt == "json" else _format_plan(result))
+        # Planned only: no record, so a listing never replaces the command and tests a run recorded.
+        result["planned"] = [{k: v for k, v in row(m).items() if k not in ("outcome", "why", "secs", "failed")}
+                             for m in [*own[:1], *controls.values(), *own[1:], *cms] if m is not None]
+        result["_list"] = True
         return 0
     if not cmd:
         raise SystemExit("srcly mutate: give the test command after --, such as -- pnpm vitest run")
@@ -451,12 +634,13 @@ def run(at: str, cmd: list[str], *, tests: list[str] | None = None, cold: bool =
     result.update(command=given)
     if cmd != given:
         result["ran_as"] = cmd
-    notes: list[str] = []
     if run_dir != cwd:
         result["run_from"] = os.path.relpath(run_dir, cwd)
         notes.append(f"{_where(cwd, top)} has no "
                      f"{runners.kind_of(cmd)} config; ran from {result['run_from']}, the nearest folder above the file "
                      "that has one")
+    if cms and not any(found.values()):
+        notes.append("the mutants are outside any function, so no control proves the tests run them")
 
     if tests:
         listed = [(cwd / t).resolve() for t in tests]
@@ -464,14 +648,16 @@ def run(at: str, cmd: list[str], *, tests: list[str] | None = None, cold: bool =
         if missing:
             raise SystemExit(f"srcly mutate: --tests: {', '.join(missing)} not found")
         cands = iter([Candidate("--tests", [f.relative_to(top).as_posix() for f in listed], [])])
+    elif plan.symbol == "<module>":
+        cands = _from_refs(top, run_dir, path, rel_top, plan, notes, cwd, hops=False)
     else:
         cands = _from_refs(top, run_dir, path, rel_top, plan, notes, cwd)
 
-    if len(ms) <= 1:
+    if not any(m.kind != "control" for m in ms):
         nested = plan.nested_functions
         where = f"; its branches are in {nested} nested function{'s' if nested != 1 else ''}, mutate one by name" if nested else ""
         result.update(tests=[], tests_from="refs", notes=notes)
-        return _finish(result, fmt, na=f"{symbol} has 0 decision points of its own{where}")
+        return _finish(result, fmt, na=f"{plan.symbol} has 0 decision points of its own{where}")
     first = next(cands, None)
     if first is None:
         result.update(tests=[], tests_from="refs", notes=notes)
@@ -485,15 +671,19 @@ def run(at: str, cmd: list[str], *, tests: list[str] | None = None, cold: bool =
     try:
         with _terminate_as_exit():
             return _run_in_copy(top, cwd, run_dir, path, rel_top, scratch, plan, ms, cmd, itertools.chain([first], cands),
-                                cold, timeout, result, notes, fmt, held.set, guard)
+                                cold, timeout, result, notes, fmt, held.set, guard, row, controls, records)
     finally:
         held.set(None)
         shutil.rmtree(scratch, ignore_errors=True)
         guard.check()  # after the processes are gone; replaces the result or error with the damage report
 
 
-def _from_refs(top: Path, run_dir: Path, path: Path, rel_top: str, plan, notes: list[str], cwd: Path) -> Iterator[Candidate]:
-    """The tests that import the file, then each hop of its callers' tests: the next one comes when the control survives."""
+def _from_refs(top: Path, run_dir: Path, path: Path, rel_top: str, plan, notes: list[str], cwd: Path,
+               hops: bool = True) -> Iterator[Candidate]:
+    """
+    The tests that import the file, then each hop of its callers' tests: the next one comes when the control survives.
+    ``hops=False`` (mutants outside any function, which have no callers) gives the first list only.
+    """
     from app.services import affected
 
     imported = sorted(affected.importers(top, [rel_top]))
@@ -503,6 +693,8 @@ def _from_refs(top: Path, run_dir: Path, path: Path, rel_top: str, plan, notes: 
                      f"need their own package's runner: {', '.join(os.path.relpath(top / t, cwd) for t in outside)}")
     if inside:
         yield Candidate("refs", inside, [])
+    if not hops:
+        return
     t0 = time.perf_counter()
     for hop in callers.hops(top, run_dir, path, plan.symbol, plan.lines, set(imported)):
         if hop.n == 1:
@@ -524,7 +716,7 @@ class _Held:
 
 
 def _run_in_copy(top, cwd, run_dir, path, rel_top, scratch, plan, ms, cmd, cands, cold, timeout, result, notes, fmt,
-                 set_runner, guard) -> int:
+                 set_runner, guard, row, controls, records) -> int:
     t0 = time.perf_counter()
     copy = scratch / "repo"
     linked = copy_checkout(top, copy)
@@ -560,10 +752,17 @@ def _run_in_copy(top, cwd, run_dir, path, rel_top, scratch, plan, ms, cmd, cands
         outcome, why, passed = runner.run(limit)
         return outcome, why, passed, time.perf_counter() - t
 
-    def mutant(m, limit: float, run_tests: list[str]) -> Row:
+    def mutant(m, limit: float, run_tests: list[str], function: str | None = None) -> dict:
+        r = row(m)
+        if function is not None:
+            r["function"] = function
         if target.read_bytes() != orig or path.read_bytes() != orig:
             raise SystemExit(f"srcly mutate: {rel_top} changed in the copy or the checkout during the run; stopped")
-        clock.write(target, m.apply(orig))
+        data = m.apply(orig)
+        if m.kind != "control" and (broken := gen.still_parses(path, orig, data)):
+            # A mutant that does not load can only fail every test: it says nothing about them.
+            return r | {"outcome": "not-a-kill", "why": broken, "failed": []}
+        clock.write(target, data)
         try:
             try:
                 outcome, why, _, secs = timed(limit)
@@ -575,9 +774,12 @@ def _run_in_copy(top, cwd, run_dir, path, rel_top, scratch, plan, ms, cmd, cands
                 outcome, why, _, secs = timed(limit)
         finally:
             clock.write(target, orig)
+        failed = list(getattr(runner, "failed", []) or []) if outcome == "killed" else []
+        if outcome == "survived" and getattr(runner, "ran", None) == []:
+            outcome, why = "not-a-kill", "no test ran"  # every listed test skipped or was left out
         if outcome == "timeout":
             runner.restored()
-        return Row(m.kind, m.line, m.old, m.new, outcome, why, round(secs, 3))
+        return r | {"outcome": outcome, "why": why, "secs": round(secs, 3), "failed": failed}
 
     tried: list[dict] = []
     for cand in cands:
@@ -619,15 +821,20 @@ def _run_in_copy(top, cwd, run_dir, path, rel_top, scratch, plan, ms, cmd, cands
                 f"the tests fail before any mutant ({outcome}: {_one_line(why, 160)}); fix them or narrow --tests{detail}"))
         limit = timeout if timeout is not None else max(MIN_LIMIT, 10 * secs)
         result["timeout_s"] = round(limit, 2)
+        if ms[0].kind != "control":
+            control = None  # mutants outside any function: nothing to prove, the first list runs them
+            break
         control = mutant(ms[0], limit, run_tests)
-        if control.outcome == "killed":
+        if control["outcome"] == "killed":
             break
         # These tests never call the function, so they can kill no mutant: the next hop does not carry them.
-        tried.append({"tests_from": cand.source, "tests": result["tests"], "control": control.outcome, "why": control.why})
+        tried.append({"tests_from": cand.source, "tests": result["tests"], "control": control["outcome"],
+                      "why": control["why"]})
         result.pop("callers", None)
     else:
         result["tried"] = tried
-        result["rows"] = [asdict(control)]
+        result["control"] = control
+        result["rows"] = [control]
         hint = (" If the project is installed in its .venv as editable, the tests may import the checkout's copy."
                 if plan.language == "python" else "")
         last = tried[-1]
@@ -637,8 +844,28 @@ def _run_in_copy(top, cwd, run_dir, path, rel_top, scratch, plan, ms, cmd, cands
             f"the control mutant {last['control']} ({_one_line(last['why'], 100)}): with a throw at its first line, "
             f"{where} still pass, so they do not run {plan.symbol}. Pass --tests with a test that calls it.{hint}"))
     result["tried"] = tried
-    rows = [control] + [mutant(m, limit, run_tests) for m in ms[1:]]
-    result["rows"] = [asdict(r) for r in rows]
+    result["control"] = control
+    # Each other function a caller-written mutant is in gets its own control: a mutant whose function the tests do not
+    # run cannot be killed, so it is not a kill, not a survivor.
+    extra, dead = [], {}
+    for fn, c in controls.items():
+        if c is None:
+            dead[fn] = f"{fn} has no statement for a control"
+            continue
+        extra.append(r := mutant(c, limit, run_tests, function=fn))
+        if r["outcome"] == "timeout":
+            dead[fn] = f"the control of {fn} timed out, so srcly cannot tell whether the tests run it"
+        elif r["outcome"] != "killed":
+            dead[fn] = (f"the control of {fn} {r['outcome']} ({_one_line(r['why'], 80)}): the tests do not run it")
+    result["controls"] = extra
+    rest = ms[1:] if control is not None else ms
+    rows = [r for r in [control, *extra] if r is not None]
+    for m in rest:
+        fn = row(m)["function"]
+        rows.append(row(m) | {"outcome": "not-a-kill", "why": dead[fn], "failed": []} if fn in dead
+                    else mutant(m, limit, run_tests))
+    result["rows"] = rows
+    result["_records"] = records(rows)
     return _finish(result, fmt)
 
 
@@ -675,18 +902,22 @@ def _finish(result: dict, fmt: str, na: str | None = None) -> int:
         result["na"] = na
     rows = [r for r in result.get("rows", []) if r["kind"] != "control"]
     result["counts"] = {o: sum(1 for r in rows if r["outcome"] == o) for o in ("killed", "survived", "timeout", "not-a-kill")}
-    print(json.dumps(result, indent=1) if fmt == "json" else _format(result))
     return NA_EXIT if na else 0
 
 
 def _lead(file: str, r: dict) -> str:
-    return f'{file}:{r["line"]} {r["outcome"]} {r["kind"]} "{_one_line(r["old"])}" → "{_one_line(r["new"])}"'
+    name = f" {r['name']}" if r.get("name") else ""
+    ident = f" [{r['id']}]" if r.get("id") else ""
+    return (f'{file}:{r["line"]} {r["outcome"]} {r["kind"]}{name} "{_one_line(r["old"])}" → "{_one_line(r["new"])}"'
+            f"{ident}")
 
 
 def _format_plan(res: dict) -> str:
     out = [_head(res), ""]
     for m in res["planned"]:
-        out.append(f'{res["file"]}:{m["line"]} {m["kind"]} "{_one_line(m["old"])}" → "{_one_line(m["new"])}"')
+        name = f" {m['name']}" if m.get("name") else ""
+        out.append(f'{res["file"]}:{m["line"]} {m["kind"]}{name} "{_one_line(m["old"])}" → "{_one_line(m["new"])}" '
+                   f'[{m["id"]}]')
     return "\n".join(out)
 
 
@@ -696,8 +927,15 @@ def _head(res: dict) -> str:
     skipped = ", ".join(f"{n} {k}" for k, n in sorted(res["skipped_markers"].items()))
     skip = f"; no mutant for {skipped}" if skipped else ""
     a, b = res["lines"]
+    if res.get("caller_mutants"):
+        theirs = res["caller_mutants"]
+        own = res["mutants"] - theirs
+        replay = f" (replay of {res['replay']})" if res.get("replay") else ""
+        return (f"srcly mutate {res['file']}:{res['symbol']} (lines {a}–{b}): {theirs} caller-written mutant"
+                f"{'s' if theirs != 1 else ''}{f' and {own} of its own' if own else ''}{replay}")
+    replay = f" (replay of {res['replay']})" if res.get("replay") else ""
     return (f"srcly mutate {res['file']}:{res['symbol']} (lines {a}–{b}): {res['decision_points']} decision points, "
-            f"{res['mutants']} mutants{extra}{skip}")
+            f"{res['mutants']} mutants{extra}{skip}{replay}")
 
 
 def _format(res: dict) -> str:
@@ -723,13 +961,17 @@ def _format(res: dict) -> str:
         out += ["", f"N/A: {res['na']}"]
         return "\n".join(out)
     rows = res["rows"]
-    control = next((r for r in rows if r["kind"] == "control"), None)
+    control = res.get("control")
     if control:
         out.append(f"Control: killed ({_one_line(control['why'], 100)}); the tests run this function.")
+    for c in res.get("controls", []):
+        ran = "the tests run it" if c["outcome"] == "killed" else "the tests do not run it: its mutants are not a kill"
+        out.append(f"Control of {c['function']}: {c['outcome']} ({_one_line(c['why'], 80)}); {ran}.")
     c = res["counts"]
-    out += ["", f"{sum(c.values())} mutants: {c['killed']} killed, {c['survived']} survived, {c['timeout']} timed out, "
+    out += ["", f"{_n(sum(c.values()), 'mutant')}: {c['killed']} killed, {c['survived']} survived, {c['timeout']} timed out, "
                 f"{c['not-a-kill']} not a kill."]
     groups = [
+        ("killed", "Killed (the tests that failed):"),
         ("survived", "Survivors: leads, not bugs. A survivor can be equivalent (no caller tells it apart) or move only an exact threshold."),
         ("timeout", "Timed out (detected, listed apart):"),
         ("not-a-kill", "Not a kill (the tests did not load or did not run):"),
@@ -739,6 +981,11 @@ def _format(res: dict) -> str:
         if hits:
             out += ["", title]
             for r in hits:
-                why = f" ({_one_line(r['why'], 80)})" if outcome != "timeout" else ""
+                if outcome == "killed":
+                    failed = r.get("failed") or []
+                    why = (f": {', '.join(failed[:3])}" + (f" and {len(failed) - 3} more" if len(failed) > 3 else "")
+                           if failed else f" ({_one_line(r['why'], 80)})")
+                else:
+                    why = f" ({_one_line(r['why'], 80)})" if outcome != "timeout" else ""
                 out.append(_lead(res["file"], r) + why)
     return "\n".join(out)

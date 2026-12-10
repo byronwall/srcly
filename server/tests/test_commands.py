@@ -33,4 +33,7 @@ def test_help_and_commands_json_list_every_subcommand(capsys):
     assert [c["command"] for c in payload["commands"]] == [f"srcly {c}" for c in expected]
     assert payload["install"]["source"] == "PyPI"
     mutate = next(c for c in payload["commands"] if c["command"] == "srcly mutate")
-    assert any(f["name"] == "--at" and f["required"] for f in mutate["flags"])
+    # --at, or the mutants a caller writes (--patch, --replace), or one recorded mutant (--replay).
+    flags = {f["name"]: f for f in mutate["flags"]}
+    assert {"--at", "--patch", "--replace", "--replay", "--receipt"} <= set(flags)
+    assert not flags["--at"]["required"]
