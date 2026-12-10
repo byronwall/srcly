@@ -482,7 +482,24 @@ def test_report_lists_the_checks_that_ran(plain_repo: Path, tmp_path: Path, monk
     assert [(Path(r["path"]).name, r["value"]) for r in ranked[:3]] == [("app.ts", 4), ("util.py", 3), ("clean.py", 0)]
     assert payload["manifest"]["checks"]["status"] == "ok"
     line = reporting._checks_line(payload["manifest"]["checks"])
-    assert line.startswith("- Lint/type checks: ruff (srcly defaults): 3 findings, 1 errors")
+    # "1 errors" read as a tool failure (TASK-0139).
+    assert line.startswith("- Lint/type checks: ruff (srcly defaults): 3 findings (1 at error severity)")
+
+    # The report lists the rule findings by line, as `srcly findings` ranks them, not only their count.
+    rows = payload["findings"]["rule_findings"]
+    assert sorted(Path(r["path"]).name for r in rows) == ["app.ts"] * 4 + ["util.py"] * 3
+    first = payload["findings_top"]["rule_findings"][0]
+    assert f"| {first['rule']} | `{first['path']}:{first['line']}` |" in payload["report_markdown"]
+    assert f"`{first['path']}:{first['line']}` {first['rule']}" in payload["action_plan_markdown"]
+
+    # `srcly explain --at <file>` names the file's findings.
+    from app.services import scopes
+
+    tree = reporting.scan_tree(plain_repo)
+    explained = scopes.explain(tree, plain_repo, "web/app.ts", {})
+    assert explained["rule_findings"]["count"] == explained["metrics"]["values"]["finding_count"] == 4
+    text = scopes.render_markdown(explained)
+    assert "## Rule findings, 4" in text and f"- web/app.ts:{explained['rule_findings']['findings'][0]['line']} " in text
 
 
 def test_findings_metrics_are_in_the_catalog() -> None:

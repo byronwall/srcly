@@ -15,6 +15,7 @@ from typing import Any, Iterable, Literal, Optional
 from app.models import AnalysisInfo, Metrics, Node
 from app.services import activity, analysis, findings as lint_findings, metric_catalog, quadrants, scopes
 from app.services.capabilities import facts as capability_facts
+from app.services.findings import listing as rule_listing
 from app.services.file_classes import classify
 
 ARTIFACT_VERSION = 1
@@ -75,7 +76,8 @@ def scan_tree(
         )
         data, entry, scanned_at, scan_seconds = load_or_scan(root, fingerprint, refresh=refresh, verbose=verbose)
         data = activity.apply_to_scan(data, root, activity_window)
-        lint_findings.apply_to_tree(data, checks.result())
+        checked = checks.result()
+        lint_findings.apply_to_tree(data, checked)
         signals = flow.result() if flow else None
         if signals is not None:
             dataflow_signals.apply_to_tree(data, signals)
@@ -84,6 +86,7 @@ def scan_tree(
             dataflow_state.apply_to_tree(data, state_report)
     tree = Node.model_validate(data)
     tree._dataflow = signals
+    tree._checks = checked
     tree._state = state_report
     tree._scan = data
     tree._analysis = AnalysisInfo(
@@ -215,8 +218,14 @@ def build_report_payload(
     manifest["cache_used"] = bool(tree._analysis and tree._analysis.reused)
     metrics_schema = build_metrics_schema()
     top_findings_limit = min(limit, 20 if agent_compact else 10)
-    top_findings = {"findings": findings[:top_findings_limit]}
-    action_plan_markdown = render_action_plan(findings=findings, profile=profile)
+    checks = tree._checks
+    # Rule findings (lint, type and srcly's rules), ranked as `srcly findings` ranks them.
+    rule_rows = rule_listing.ranked(root_path.resolve(), checks.findings) if checks else []
+    top_findings = {
+        "findings": findings[:top_findings_limit],
+        "rule_findings": rule_listing.pick(rule_rows, rule_listing.REPORT_TOP)["findings"],
+    }
+    action_plan_markdown = render_action_plan(findings=findings, profile=profile, rule_rows=rule_rows)
     payload = {
         "manifest": manifest,
         "tree_summary": summary_tree,
@@ -227,7 +236,7 @@ def build_report_payload(
             "function_rankings": by_metric["function"]["ranked"][:limit],
             "na_count": {cohort: result["na_count"] for cohort, result in by_metric.items()},
         },
-        "findings": {"findings": findings},
+        "findings": {"findings": findings, "rule_findings": rule_rows},
         "findings_top": top_findings,
         "metrics_schema": metrics_schema,
         "report_markdown": render_markdown_report(
@@ -239,6 +248,9 @@ def build_report_payload(
             focus_paths=focus_paths,
             deprioritize_paths=deprioritize_paths,
             capabilities=capabilities_section,
+            rule_findings=rule_listing.report_section(
+                rule_rows, checks.status if checks else "na", checks.reason if checks else "checks did not run"
+            ),
         )
         + (f"\n{quadrants.render_markdown(quadrant_result)}" if quadrant_result else "")
         + (f"\n{render_dataflow_section(signals, root_path)}" if signals else "")
@@ -665,6 +677,7 @@ def render_markdown_report(
     focus_paths: Iterable[str] | None = None,
     deprioritize_paths: Iterable[str] | None = DEFAULT_DEPRIORITIZED_PATHS,
     capabilities: str = "",
+    rule_findings: str = "",
 ) -> str:
     high_count = sum(1 for finding in findings if finding["priority"] == "high")
     medium_count = sum(1 for finding in findings if finding["priority"] == "medium")
@@ -680,7 +693,8 @@ def render_markdown_report(
         f"- Findings profile: `{profile}`",
         _activity_line(manifest.get("activity")),
         _checks_line(manifest.get("checks")),
-        f"- Findings: {len(findings)} total, {high_count} high, {medium_count} medium.",
+        f"- Findings: {len(findings)} total, {high_count} high, {medium_count} medium (files ranked by metrics; "
+        "the lint and rule findings by line are under Rule findings).",
         f"- Focus paths: `{', '.join(focus_paths or []) or 'none'}`",
         f"- Deprioritized paths: `{', '.join(deprioritize_paths or []) or 'none'}`",
         "",
@@ -727,6 +741,8 @@ def render_markdown_report(
             f"| {finding['id']} | {finding['priority']} | `{finding['path']}` | {finding['reason']}{lowered} | {start} |"
         )
     lines.extend(["", *scopes.left_out_lines(folders["left_out"])])
+    if rule_findings:
+        lines.extend(["", rule_findings.rstrip("\n")])
     if capabilities:
         lines.extend(["", capabilities.rstrip("\n")])
 
@@ -887,7 +903,9 @@ def _checks_line(info: dict[str, Any] | None) -> str:
         if tool["status"] != "ok":
             parts.append(f"{tool['label']} N/A ({tool['reason']})")
         elif tool.get("files_checked") != 0:
-            parts.append(f"{tool['label']}: {tool['finding_count']} findings, {tool['error_count']} errors")
+            # "15 errors" read as 15 tool failures: say it is the findings' severity.
+            severe = f" ({tool['error_count']} at error severity)" if tool["error_count"] else ""
+            parts.append(f"{tool['label']}: {tool['finding_count']} findings{severe}")
     return f"- Lint/type checks: {'; '.join(parts) or 'no checkable files'}"
 
 
@@ -925,7 +943,7 @@ When reporting back, include:
 """
 
 
-def render_action_plan(*, findings: list[dict[str, Any]], profile: str) -> str:
+def render_action_plan(*, findings: list[dict[str, Any]], profile: str, rule_rows: list[dict[str, Any]] = ()) -> str:
     lines = [
         "# Srcly Action Plan",
         "",
@@ -949,7 +967,21 @@ def render_action_plan(*, findings: list[dict[str, Any]], profile: str) -> str:
     if not findings:
         lines.append("No findings were generated for this scan.")
         lines.append("")
+    chosen = rule_listing.pick(list(rule_rows), ACTION_PLAN_RULE_FINDINGS)
+    if chosen["findings"]:
+        lines += [
+            "## Rule Findings to Fix",
+            "",
+            f"The first {chosen['shown']} of {len(rule_rows):,} lint and rule findings, as `srcly findings` ranks them "
+            f"(at most {chosen['cap']} per rule; `srcly findings --rule <rule>` lists one rule):",
+            "",
+            *(f"- `{f['path']}:{f['line']}` {f['rule']} [{f['stakes']}, {f['confidence']}]: {f['message']}" for f in chosen["findings"]),
+            "",
+        ]
     return "\n".join(lines)
+
+
+ACTION_PLAN_RULE_FINDINGS = 5
 
 
 def render_tree_lines(summary_tree: dict[str, Any], *, indent: int = 0) -> list[str]:

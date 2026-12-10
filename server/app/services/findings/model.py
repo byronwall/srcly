@@ -9,6 +9,8 @@ from typing import Any, Literal, Optional
 
 Severity = Literal["error", "warning"]
 Confidence = Literal["high", "medium", "low"]
+Stakes = Literal["bug", "dead", "style"]
+"""How much a finding costs when it is right (``stakes.py`` defines each level)."""
 Source = Literal["project", "srcly defaults"]
 
 
@@ -35,6 +37,12 @@ class Finding:
     finding. ``medium``: the rule has no second check yet."""
     why: str = ""
     """What the second check found."""
+    stakes: Optional[Stakes] = None
+    """This finding's own stakes, when they differ from its rule's level in
+    ``stakes.RULES``: an ``import-cycle`` that reads a ``const`` at load time is
+    ``bug``, though the rule is ``style``. ``None``: the rule's level. Every
+    ranked list (``srcly findings``, the report, ``explain``) reads it through
+    ``stakes.of``. Set it where the rule builds the finding, nowhere else."""
 
     def as_dict(self) -> dict[str, Any]:
         return asdict(self)

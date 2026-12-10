@@ -122,3 +122,24 @@ def test_findings_rank_by_stakes_then_confidence_and_the_act_first_list_keeps_ro
     top = stakes.act_first(many, 4)
     assert [r["rule"] for r in top] == ["untested-property-target", "untested-property-target", "unreachable-file", "unused-export"]
     assert [r["stakes"] for r in stakes.act_first(ranked, 5)] == ["bug", "bug", "dead", "dead", "dead"]
+
+    # One rule takes at most `cap` places: 121 boundary hits took 10 of 10 on explorEDA (TASK-0139).
+    flood = sorted([row(f"src/b{i}.ts", "boundary") for i in range(12)] + rows, key=stakes.rank_key)
+    top = stakes.act_first(flood, 6, cap=2)
+    assert [r["rule"] for r in top].count("boundary") == 2
+    assert [r["rule"] for r in top] == ["boundary", "boundary", "untested-property-target", "unreachable-file", "unused-export", "unused-export"]
+    picked = listing.pick(flood, 6, cap=2)
+    assert picked["more"]["boundary"] == 10 and "Capped at 2 per rule: boundary 2 of 12." in listing.more_lines(picked, len(flood))
+
+
+def test_a_findings_own_stakes_rank_it_above_its_rules_level(tmp_path):
+    from app.services.findings import stakes
+    from app.services.findings.model import Finding
+
+    def finding(name, rule, own=None):
+        return Finding(path=str(tmp_path / name), line=1, end_line=1, column=1, rule=rule, message="m",
+                       severity="warning", tool="t", stakes=own)
+
+    rows = listing.ranked(tmp_path, [finding("a.ts", "import-cycle"), finding("b.ts", "unused-export"), finding("c.ts", "import-cycle", "bug")])
+    assert [(r["path"], r["stakes"]) for r in rows] == [("c.ts", "bug"), ("b.ts", "dead"), ("a.ts", "style")]
+    assert stakes.level("import-cycle") == "style"
