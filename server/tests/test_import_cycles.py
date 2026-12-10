@@ -110,6 +110,15 @@ def test_one_finding_per_cycle_on_the_import_that_breaks_it(tmp_path: Path):
             "Files: src/gauge/Gauge.ts, src/gauge/GaugePanel.ts, src/gauge/definition.ts.",
         ),
         (
+            # The read sits under an entry-point check, so it never runs while z-provider.ts waits on this file.
+            "src/guard/a-reader.ts",
+            4,
+            "2 files import each other in a cycle: src/guard/a-reader.ts → src/guard/z-provider.ts → src/guard/a-reader.ts. "
+            'Removing this import of "./z-provider" breaks it. '
+            "It brings in value, which src/guard/a-reader.ts reads only inside functions. "
+            "Files: src/guard/a-reader.ts, src/guard/z-provider.ts.",
+        ),
+        (
             "src/helper/z-panel.ts",
             1,
             "2 files import each other in a cycle: src/helper/z-panel.ts → src/helper/a-registry.ts → src/helper/z-panel.ts. "
@@ -165,6 +174,15 @@ def test_one_finding_per_cycle_on_the_import_that_breaks_it(tmp_path: Path):
             "Files: src/public/a-panel.ts, src/public/z-entry.ts.",
         ),
         (
+            # Moving BETA and BETA_EXTRA touches 2 files but 4 import statements; moving ALPHA touches 3.
+            "src/split/beta.ts",
+            1,
+            "5 files import each other in a cycle: src/split/beta.ts → src/split/alpha.ts → src/split/beta.ts. "
+            "Moving ALPHA out of src/split/alpha.ts to a file of its own breaks it: "
+            "3 files import it back (src/split/beta.ts:1, src/split/delta.ts:1, src/split/epsilon.ts:1), and read it only inside functions. "
+            "Files: src/split/alpha.ts, src/split/beta.ts, src/split/delta.ts, src/split/epsilon.ts, src/split/gamma.ts.",
+        ),
+        (
             "src/tdz/widget.ts",
             2,
             "2 files import each other in a cycle: src/tdz/widget.ts → src/tdz/definition.ts → src/tdz/widget.ts. "
@@ -194,11 +212,13 @@ def test_one_finding_per_cycle_on_the_import_that_breaks_it(tmp_path: Path):
         "z-panel.ts",
         "project.ts",
         "Gauge.ts",
+        "a-reader.ts",
         "z-panel.ts",
         "alpha.ts",
         "thing.ts",
         "rows.ts",
         "cells.ts",
         "a-panel.ts",
+        "beta.ts",
         "widget.ts",
     ]

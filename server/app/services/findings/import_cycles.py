@@ -22,13 +22,15 @@ out of that file". Cuts rank by, in order:
    of an import) and a side-effect or awaited ``import()``. These are the file's structure.
 2. An import against ``[layers]`` first: a file of a layer that ``srcly.toml`` lists above another's
    imports a file of that lower layer (``lib`` importing a UI file).
-3. Fewest files left in cycles, then fewest imports removed, then the first by path and line.
+3. Fewest files left in cycles, then fewest import statements removed, then the first by path and line.
 
 A cycle has bug stakes when one of its TypeScript files reads an imported name while it loads and a
 file of the cycle declares that name with ``const``, ``let``, ``var``, ``class`` or ``enum``: when the
 declaring file loads first, the name is not set yet (native ESM throws, a bundle reads ``undefined``).
 A ``function`` declaration is hoisted, so reading one is safe; a name whose declaration the rule
-cannot see claims nothing.
+cannot see claims nothing. Code under an entry-point check (``if (import.meta.url === …)``,
+``require.main === module``) runs only when the file is the entry point, after its imports load, so
+its reads count as later.
 
 Removing an import removes every statement of that file that loads the same module, and with them
 every other file those statements load. The message shows the shortest loop through the cut, the
@@ -155,6 +157,8 @@ _FUNCTIONS = {
     "arrow_function",
     "method_definition",
 }
+# A condition true only when the file is the program's entry point.
+_ENTRY_GUARD = re.compile(r"import\.meta\.(url|main)\b|require\.main\b|process\.argv\b")
 _KEPT_KINDS = {"side_effect": "a side-effect import", "dynamic": "an import() or require() that runs while the file loads", "reexport": "a re-export", "reexport_ns": "a re-export", "reexport_all": "a re-export"}
 
 
@@ -207,6 +211,10 @@ def reads(info: TsFileInfo) -> dict[tuple[int, str], Reads]:
         in_type = in_type or t in _TYPE_NODES
         if t in _FUNCTIONS and not _called_here(node):
             ctx = node.id
+        elif t == "if_statement" and _ENTRY_GUARD.search(_text(node.child_by_field_name("condition"))):
+            then = node.child_by_field_name("consequence")  # runs only when the file is the entry point
+            stack.extend((c, in_type, then.id if then is not None and c.id == then.id else ctx) for c in node.children)
+            continue
         elif t in ("public_field_definition", "field_definition") and not any(c.type == "static" for c in node.children):
             ctx = -1
         if t == "call_expression" and not in_type and (callee := node.child_by_field_name("function")) is not None and callee.type == "identifier":
@@ -453,7 +461,7 @@ def analyze(repo: Path, deadline: float = float("inf"), tool_id: str = RULE) -> 
             if time.monotonic() > deadline:
                 raise ToolTimeout("while choosing where to break a cycle")
             left = _left(comp, g, cut)
-            key = (any(fact[p].kept for p in cut), not any(against(p) for p in cut), left, len(cut), i)
+            key = (any(fact[p].kept for p in cut), not any(against(p) for p in cut), left, sum(len(g[v][w]) for v, w in cut), i)
             if not best or key < best[0]:
                 best = (key, cut, left)
         _key, cut, left = best
