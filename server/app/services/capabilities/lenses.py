@@ -105,7 +105,7 @@ SHAPE_SPAN = 3  # ...across this many layers (or areas); an area that spans fewe
 SHAPE_RULE = (
     f"vertical: one area holds {SHAPE_SHARE:.0%} or more of the changed lines in the map, across {SHAPE_SPAN} or more layers; "
     f"horizontal: one layer holds {SHAPE_SHARE:.0%} or more, across {SHAPE_SPAN} or more areas; "
-    f"local: one area holds {SHAPE_SHARE:.0%} or more, across fewer than {SHAPE_SPAN} layers; mixed: anything else"
+    f"local: neither of those, and one area holds {SHAPE_SHARE:.0%} or more, across fewer than {SHAPE_SPAN} layers; mixed: anything else"
 )
 OUTSIDE = ("tests", "docs", "unmapped")
 
@@ -254,6 +254,12 @@ def _n(count: int, word: str) -> str:
     return f"{count} {word}" if count == 1 else f"{count} {word}s"
 
 
+def _pct(share: float) -> str:
+    """A whole percent that never rounds a share under the cutoff up to it: "80%" under "mixed" reads as a broken rule."""
+    shown = round(share * 100)
+    return f"{min(shown, int(SHAPE_SHARE * 100) - 1) if share < SHAPE_SHARE else shown}%"
+
+
 def render_shape(shape: Dict[str, Any]) -> str:
     if shape["status"] != "ok":
         return f"Shape not available: {shape.get('reason')}"
@@ -266,9 +272,9 @@ def render_shape(shape: Dict[str, Any]) -> str:
         lines.append(f"  the map has {_n(shape['map_errors'], 'error')}: run srcly capabilities check; a layer: it rejects reads as the globs' layer")
     s = shape["shares"]
     if s:
-        lines.append(f"  area  {s['area']['name']}: {s['area']['share']:.0%} of {shape['lines']:,.0f} changed lines in the map, across {_n(s['area']['layers'], 'layer')}")
+        lines.append(f"  area  {s['area']['name']}: {_pct(s['area']['share'])} of {shape['lines']:,.0f} changed lines in the map, across {_n(s['area']['layers'], 'layer')}")
         if s["layer"]:
-            lines.append(f"  layer {s['layer']['name']}: {s['layer']['share']:.0%}, across {_n(s['layer']['areas'], 'area')}")
+            lines.append(f"  layer {s['layer']['name']}: {_pct(s['layer']['share'])}, across {_n(s['layer']['areas'], 'area')}")
         lines.append(f"  {_n(shape['areas'], 'area')} × {_n(shape['layers_touched'], 'layer')}")
         lines.append(f"  rule: {shape['rule']}")
     if shape["cells"]:

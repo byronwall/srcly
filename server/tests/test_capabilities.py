@@ -460,7 +460,7 @@ def test_layer_rules_split_each_total_and_class_globs_reach_the_map(repo):
 
 
 def test_shape_labels_each_commit_from_its_area_by_layer_cells(tmp_path, capsys):
-    from app.services.capabilities.lenses import change_shape, changed_files
+    from app.services.capabilities.lenses import change_shape, changed_files, render_shape
 
     root = tmp_path / "shape"
     root.mkdir()
@@ -496,6 +496,9 @@ def test_shape_labels_each_commit_from_its_area_by_layer_cells(tmp_path, capsys)
     # Two areas in two layers, neither with 80%: no rule holds.
     m = commit({"src/data/b.ts": 20, "src/logic/c.ts": 20})
     assert (m["label"], m["areas"], m["layers_touched"]) == ("mixed", 2, 2)
+    # The text never rounds a share under the 80% cutoff up to it.
+    near = {**m, "shares": {"area": {"name": "a", "share": 130 / 163, "layers": 1}, "layer": None}}
+    assert "area  a: 79% of" in render_shape(near)
     # One area at 80% or more in one or two layers is local, not vertical: the span is part of that rule.
     two = commit({"src/data/c.ts": 40, "src/logic/c.ts": 60, "src/ui/a.ts": 31})
     assert two["label"] == "local" and two["shares"]["area"]["layers"] == 2 and two["shares"]["area"]["share"] >= 0.8, two
