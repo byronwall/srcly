@@ -42,6 +42,23 @@ fixture = ["demo/**"]
 
 Globs are relative to the Git root. `*` matches inside one folder and `**` matches across folders. A matching glob wins over the built-in rules, and the first match in file order wins. The reason Srcly shows for the file names the glob, for example `srcly.toml [classes] config = "tools/**"`. The override applies in reports, findings, the size budget, the Change lens and the capabilities check.
 
+## Declare import boundaries
+
+A README or AGENTS.md often promises a structure, such as "the analysis entry runs without React" or "core code never imports UI". Write the promise in `srcly.toml`, and the `boundary` finding reports each import that breaks it:
+
+```toml
+[boundaries]
+"analysis runs without React" = { from = ["src/analysis.ts"], reach = ["react", "react-dom", "@radix-ui/*"] }
+"core never imports UI" = { from = ["src/lib/**"], import = ["src/components/**"] }
+```
+
+Each rule has `from`, globs of the files it covers, and one of two kinds:
+
+- `reach`: no file that a `from` file reaches over value imports may import a target. A target is a package name (`react`, `@radix-ui/*`) or a glob of files.
+- `import`: a `from` file must not import a target directly.
+
+Srcly follows its import graph, so tsconfig paths, workspace packages and barrels resolve as in the Imports view. An import whose names are used only as types is not followed, with or without the `type` keyword, because the build drops it. A file that starts with `"use server"` is not followed either: its imports stay on the server. In a file whose functions say `"use server"`, such as SolidStart's `query(async () => { "use server"; ... })`, a `reach` rule does not follow an import that only those functions (and helpers only they call) use; the other imports are followed. An `import` rule still reports such an import, because the file imports it. A worker URL, `new URL("./x.worker.ts", import.meta.url)`, is followed when it names a code file. A reach finding sits on the import where the path leaves the allowed files and names the whole path, for example `analysis.ts → lib/dsl/compile.ts → charts/registry.ts:8 (react)`. An import that Srcly cannot resolve could lead anywhere, so the rule is named as not fully checked, with the import, instead of clean. Srcly never guesses boundaries: without a `[boundaries]` table there are no `boundary` findings.
+
 ## Add ast-grep rules
 
 Put ast-grep YAML rules under `.srcly/rules/` in the project. Srcly discovers `.yml` and `.yaml` files there. Install ast-grep in the project or on `PATH`, or select it with `SRCLY_AST_GREP`. If the binary is unavailable, Srcly reports the check as unavailable rather than reporting zero matches.

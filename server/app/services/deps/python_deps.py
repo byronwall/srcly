@@ -252,7 +252,7 @@ def build_py_edges(root: Path, files: List[Path]) -> Tuple[List[DepEdge], Dict[s
                 target = index.resolve_prefix(imp.module)
                 if target is None:
                     if imp.module:
-                        edges.append(DepEdge(source=f, target=_external(imp.module, stdlib), type_only=imp.type_only))
+                        edges.append(DepEdge(source=f, line=imp.line, spec=imp.module, target=_external(imp.module, stdlib), type_only=imp.type_only))
                     continue
                 if target == f:
                     continue
@@ -261,13 +261,13 @@ def build_py_edges(root: Path, files: List[Path]) -> Tuple[List[DepEdge], Dict[s
                     local = imp.local or imp.module.split(".")[0]
                     dotted = imp.module if imp.local else imp.module.split(".")[0]
                     bound = index.resolve(dotted) or target
-                    bindings[local] = ImportBinding(target_file=bound, target_symbol=None, display=imp.module, type_only=imp.type_only, namespace=True)
+                    bindings[local] = ImportBinding(line=imp.line, spec=imp.module, target_file=bound, target_symbol=None, display=imp.module, type_only=imp.type_only, namespace=True)
                     ns_module[local] = dotted
                     if bound != target and not imp.local:
                         # Keep the explicitly imported submodule even if only `a` is used.
-                        edges.append(DepEdge(source=f, target=target, type_only=imp.type_only))
+                        edges.append(DepEdge(source=f, line=imp.line, spec=imp.module, target=target, type_only=imp.type_only))
                 else:
-                    edges.append(DepEdge(source=f, target=target, type_only=imp.type_only))
+                    edges.append(DepEdge(source=f, line=imp.line, spec=imp.module, target=target, type_only=imp.type_only))
                 continue
 
             base = index.resolve(imp.module)
@@ -280,19 +280,19 @@ def build_py_edges(root: Path, files: List[Path]) -> Tuple[List[DepEdge], Dict[s
                             if h == f:
                                 continue
                             if imp.top_level:
-                                bindings[l] = ImportBinding(target_file=h, target_symbol=None, display=n, type_only=imp.type_only, namespace=True)
+                                bindings[l] = ImportBinding(line=imp.line, spec=imp.module, target_file=h, target_symbol=None, display=n, type_only=imp.type_only, namespace=True)
                                 ns_module[l] = f"{imp.module}.{n}"
                             else:
-                                edges.append(DepEdge(source=f, target=h, type_only=imp.type_only))
+                                edges.append(DepEdge(source=f, line=imp.line, spec=imp.module, target=h, type_only=imp.type_only))
                         continue
                     if index.resolve_prefix(imp.module) is None:
                         edges.append(
-                            DepEdge(source=f, target=_external(imp.module, stdlib), symbols=[n for n, _ in imp.names], type_only=imp.type_only)
+                            DepEdge(source=f, line=imp.line, spec=imp.module, target=_external(imp.module, stdlib), symbols=[n for n, _ in imp.names], type_only=imp.type_only)
                         )
                 continue
             if imp.star or not imp.names:
                 if base != f:
-                    edges.append(DepEdge(source=f, target=base, symbols=["*"] if imp.star else [], type_only=imp.type_only))
+                    edges.append(DepEdge(source=f, line=imp.line, spec=imp.module, target=base, symbols=["*"] if imp.star else [], type_only=imp.type_only))
                 continue
             for name, local in imp.names:
                 sub = index.resolve(f"{imp.module}.{name}")
@@ -306,7 +306,7 @@ def build_py_edges(root: Path, files: List[Path]) -> Tuple[List[DepEdge], Dict[s
                 if t == f:
                     continue
                 if imp.top_level:
-                    bindings[local] = ImportBinding(
+                    bindings[local] = ImportBinding(line=imp.line, spec=imp.module,
                         target_file=t, target_symbol=t_sym or None, display=name,
                         type_only=imp.type_only, via_barrel=barrel_flag, namespace=is_ns,
                         through=base if t != base else None,
@@ -314,7 +314,7 @@ def build_py_edges(root: Path, files: List[Path]) -> Tuple[List[DepEdge], Dict[s
                     if is_ns:
                         ns_module[local] = ns_module_name
                 else:
-                    edges.append(DepEdge(source=f, target=t, symbols=[name], type_only=imp.type_only, via_barrel=barrel_flag, through=[base] if t != base else []))
+                    edges.append(DepEdge(source=f, line=imp.line, spec=imp.module, target=t, symbols=[name], type_only=imp.type_only, via_barrel=barrel_flag, through=[base] if t != base else []))
 
         if bindings:
             raw = collect_py_usages(info, set(bindings))
@@ -337,7 +337,7 @@ def build_py_edges(root: Path, files: List[Path]) -> Tuple[List[DepEdge], Dict[s
                             break
                     key = local if k == 0 else f"{local}.{'.'.join(parts[:k])}"
                     if key not in bindings:
-                        bindings[key] = ImportBinding(target_file=file_k, target_symbol=None, display=key, type_only=b.type_only, namespace=True, through=b.through)
+                        bindings[key] = ImportBinding(target_file=file_k, target_symbol=None, display=key, type_only=b.type_only, namespace=True, through=b.through, line=b.line, spec=b.spec)
                     usages.setdefault(user, set()).add((key, parts[k] if k < len(parts) else None))
             # A module binding reached only through deeper chains (`a.b.f`) is
             # represented by the deeper key; drop the bare one so it does not
