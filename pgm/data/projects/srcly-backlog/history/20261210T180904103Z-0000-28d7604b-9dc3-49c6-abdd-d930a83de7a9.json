@@ -1,0 +1,14 @@
+{
+  "id": "28d7604b-9dc3-49c6-abdd-d930a83de7a9",
+  "kind": "node.deleted",
+  "actor": {
+    "kind": "agent",
+    "id": "token:aa3dcb",
+    "label": "Agent token ...aa3dcb"
+  },
+  "createdAt": "2026-12-10T18:09:04.103Z",
+  "summary": "Deleted \"M2: diff scope and statement operators\".",
+  "nodeIds": [
+    "task-m2-diff-scope-and-statement-operators"
+  ]
+}

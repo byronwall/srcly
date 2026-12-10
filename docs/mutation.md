@@ -58,17 +58,40 @@ The rest of R15 stays: srcly accepts no imported mutation report, and nothing el
 
 ## Mutants
 
-The mutants come from the complexity markers that the analyzers already record (the decision points behind `explain`'s branch line). Only markers in the function count, not markers in a nested function: the rule srcly uses for CCN.
+Two kinds of operator, each run one mutant at a time. Branch operators come from the complexity markers that the analyzers already record (the decision points behind `explain`'s branch line). Statement operators come from the function's syntax tree. Both follow the rule srcly uses for CCN: only the function's own code counts, not a nested function's.
 
-| Marker | Mutant |
-| --- | --- |
-| `if`, `while`, `?:` | negate: the condition becomes `!(c)` or `not (c)` |
-| `if` with no `else` whose body ends in `return`, `throw`, `continue` or `break` | drop-guard: the condition becomes `false` |
-| `<`, `<=`, `>`, `>=` in such a condition | off-by-one: `<` ↔ `<=`, `>` ↔ `>=` |
-| `&&`, `\|\|`, `and`, `or` | swap-logic |
-| the function body | control: a throw before the first statement |
+| Operator | Where | Mutant |
+| --- | --- | --- |
+| off-by-one | `<`, `<=`, `>`, `>=` in a condition | `<` ↔ `<=`, `>` ↔ `>=` |
+| drop-guard | an `if` with no `else` whose body ends in `return`, `throw`, `continue` or `break` | the condition becomes `false` |
+| swap-logic | `&&`, `\|\|`, `and`, `or` | swapped |
+| negate | `if`, `while`, `?:` | the condition becomes `!(c)` or `not (c)` |
+| delete-call | a call statement (`f(x)`, `await f(x)`) | `pass` or `;` |
+| return-value | `return x` | `None` or `undefined`; `True` ↔ `False` |
+| swap-eq | `==`, `!=`, `===`, `!==`; Python `is`, `in` | `==` ↔ `!=`, `===` ↔ `!==`, `is` ↔ `is not`, `in` ↔ `not in` |
+| swap-quantifier | Python `any(`, `all(`; `.some(`, `.every(` | swapped |
+| drop-await | `await x` | `x` (Python: not a whole statement, which delete-call covers) |
+| empty-except | an `except` or `catch` body | `pass` or `{}` |
+| drop-kwarg | a Python keyword argument | removed |
+| swap-constant | an integer or boolean | 0 → 1, 1 → 0, n → n + 1, `True` ↔ `False` |
+| string-literal | a string | `"abc"` → `""`, `""` → `"srcly"` |
+| regex | the pattern of `re.compile` and its kin, `new RegExp`, or a `/regex/` | drop a leading `^` or trailing `$`, drop one item of a class, a class to `[\w\W]`, an unnegated class, `+` ↔ `*`, drop a `?` |
+| control | the function body | a throw before the first statement |
 
-`for`, `case`, `catch`, `except`, `with`, `match` and `??` get no mutant. The run order is the control, then off-by-one, drop-guard, swap-logic and negate: off-by-one survives most often and negate least. `--limit N` runs the control and the first N.
+swap-constant, string-literal and regex also change a module-level constant the function reads by name, such as `_BARE_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_$]*")` read by `_login_name`. Its mutants run with that function's control and tests, and show the constant's line.
+
+srcly writes no mutant whose only effect is on what a person or a log reads, because such a survivor is noise (Google's "arid" nodes, the TASK-0267 benchmark's largest noise class):
+
+- nothing in a log or telemetry call: `print`, `console.*`, a call on a receiver named like `log`, `logger`, `span`, `tracer`, `metrics`, `telemetry`, `stats` or `warnings`, a log method (`info`, `warning`, ...) on a receiver whose name holds `log`, or a function whose name holds the word `log`, `telemetry` or `metric` (`emit_runtime_log`); and no assignment to such a receiver's field (`span.outcome = ...`);
+- nothing in a `raise`, `throw` or `assert`, or in an exception's constructor (`ValueError("...")`);
+- no string that is a sentence for a person: three or more words and no SQL keyword. A SQL string is not prose;
+- no docstring, type, JSX, decorator, f-string or template string;
+- no swap-constant on a duration: a keyword argument or name that holds `timeout`, `sleep`, `delay`, `interval`, `ttl`, `wait`, `backoff` or `seconds`, or an argument to such a call;
+- no empty-except on a body that only passes or logs, and no swap-eq on a comparison that is a whole condition, since negate already makes it.
+
+A Python regex in a plain string with a backslash gets no regex mutant: its text is not the pattern. `for`, `case`, `with`, `match` and `??` get no mutant; an `except` or `catch` without an empty-except mutant is counted with them in the report's "no mutant for" list.
+
+The run order is the control, then the operators in the table's order: the ones that survived most often on the TASK-0267 benchmark come first. `--limit N` runs the control and the first N.
 
 ## Mutants you write
 
@@ -109,7 +132,7 @@ When the file changed since the run:
 3. The control runs next. If the tests pass with a throw at the function's first line, they do not run the function. srcly then tries the next test list (steps 2 and 3 again), and the run is N/A when no list is left.
 4. Each mutant is written into the copy, the tests run, and the file is restored. Before each mutant, the copy's file must equal the checkout's, or the run stops. Ctrl+C and SIGTERM restore the file, kill the tests (SIGTERM, then SIGKILL, to the whole process group and to every descendant that left it, such as a test's helper that called `setsid`; #719) and remove the copy. A helper that forked away from its parent before the kill (a daemon) is not found. SIGKILL of srcly itself leaves them.
 
-A run is N/A, with the reason, never "0 survivors", when no test file imports the file or a file of its callers up to two hops (pass `--tests`), when the baseline of a list fails, or when the control survives every list. A function with no decision points of its own has no mutants; the output names its nested functions.
+A run is N/A, with the reason, never "0 survivors", when no test file imports the file or a file of its callers up to two hops (pass `--tests`), when the baseline of a list fails, or when the control survives every list. A function with no statement an operator can change has no mutants; the output names its nested functions.
 
 A package script runs as its own command (see above), so srcly can read Vitest's report and turn its cache off. A package script (`pnpm`, `npm`, `yarn` or `bun`) runs only from the folder that holds its `package.json`: from a subfolder, the package manager runs it from that other folder, so srcly stops.
 
