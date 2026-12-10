@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import json
 import subprocess
+import tempfile
 from fractions import Fraction
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Set, Tuple
@@ -43,7 +44,8 @@ def changed_files(root: Path, base: str = "pr", head: Optional[str] = None) -> D
 
     Binary files are left out. Renames count as a delete and an add, so a moved file reads as
     rewritten. Against the working tree, an untracked file that Git does not ignore counts as all
-    added lines, as the map check reads it: a new file is part of the change before ``git add``.
+    added lines, as the map check reads it: a new file is part of the change before ``git add``. If the
+    base tracks the same path, only the lines that differ from the base count.
     """
     try:
         sha, label = _resolve_base(root, base, head)
@@ -65,7 +67,14 @@ def changed_files(root: Path, base: str = "pr", head: Optional[str] = None) -> D
             untracked = []
         for p in untracked:
             f = root / p
-            if not p or p in files or f.is_symlink() or not f.is_file():
+            if not p or f.is_symlink() or not f.is_file():
+                continue
+            if p in files:  # the base tracks it, so Git read the untracked copy as deleted
+                edit = _untracked_against_base(root, sha, p)
+                if edit:
+                    files[p] = edit
+                else:
+                    del files[p]
                 continue
             data = f.read_bytes()
             if b"\0" not in data[:8000]:  # Git's binary test
@@ -77,6 +86,17 @@ def changed_files(root: Path, base: str = "pr", head: Optional[str] = None) -> D
         "head": head,
         "files": files,
     }
+
+
+def _untracked_against_base(root: Path, sha: str, path: str) -> Optional[list]:
+    """``[added, deleted]`` from the base's blob at ``path`` to the untracked file there; None when they match."""
+    old = subprocess.run(["git", "cat-file", "blob", f"{sha}:{path}"], cwd=root, capture_output=True, check=True).stdout
+    with tempfile.NamedTemporaryFile() as tmp:
+        tmp.write(old)
+        tmp.flush()
+        out = subprocess.run(["git", "diff", "--no-index", "--numstat", tmp.name, str(root / path)], cwd=root, capture_output=True, text=True).stdout
+    parts = out.split("\t")
+    return [int(parts[0]), int(parts[1])] if len(parts) == 3 and parts[0] != "-" else None
 
 
 # The shape rule, written once: every surface (the CLI, the matrix, the map) reads change_shape()'s label.

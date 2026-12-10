@@ -508,6 +508,14 @@ def test_shape_labels_each_commit_from_its_area_by_layer_cells(tmp_path, capsys)
     area_file.write_text(area_file.read_text().replace("src/ui/a.ts]", "src/ui/a.ts, src/ui/new.ts]"))
     wip = change_shape(root, changed_files(root, "HEAD"), check(root, None, graph_rules=False))
     assert [(c["area"], c["layer"], c["added"]) for c in wip["cells"]] == [("a", "ui", 2)]
+    # Against a ref that tracks the same file, Git reads the untracked copy as deleted: only real edits count.
+    _git(root, "add", "src/ui/new.ts")
+    _git(root, "commit", "-q", "-m", "side")
+    side = subprocess.run(["git", "-C", str(root), "rev-parse", "HEAD"], capture_output=True, text=True, check=True).stdout.strip()
+    _git(root, "reset", "-q", "HEAD~1")
+    assert "src/ui/new.ts" not in changed_files(root, side)["files"]
+    _write(root, {"src/ui/new.ts": "export const n = 1;\nexport const m = 3;\n"})
+    assert changed_files(root, side)["files"]["src/ui/new.ts"] == [1, 1]
     # A layer: the check rejects is named as a map error; its file reads as the globs' layer.
     area_file.write_text(area_file.read_text().replace("src/ui/new.ts]", "{path: src/ui/new.ts, layer: dta}]"))
     typo = change_shape(root, changed_files(root, "HEAD"), check(root, None, graph_rules=False))
