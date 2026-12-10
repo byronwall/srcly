@@ -45,6 +45,10 @@ def test_boundaries_find_value_paths_and_skip_types_and_server_files(tmp_path: P
         ("src/data/notes.queries.ts", 3, '"queries import no database module": src/data/notes.queries.ts:3 imports "../db" → src/db.ts, which matches src/db.ts'),
         # Each import of a package is its own fix.
         ("src/db.ts", 1, '"jobs reach no misspelled package": src/job.ts reaches pg: job.ts → db.ts:1 (pg)'),
+        # Imports of one entry fold only when they resolve to the same files: compile.ts and registry.ts are
+        # two fixes. An except on the entry allows all three ("entries may use the core api").
+        ("src/entry-a.ts", 2, '"entries use no core internals": 2 files import src/core/compile.ts, which matches src/core/compile.ts: src/entry-a.ts:2, src/entry-c.ts:1'),
+        ("src/entry-b.ts", 2, '"entries use no core internals": src/entry-b.ts:2 imports "./core/api" → src/core/api.ts → src/core/registry.ts, which matches src/core/registry.ts'),
         # pg sits behind a forbidden file: the same break, cut at the import that leaves for db.ts.
         # cron.ts's import of db.ts is the same fix too.
         (

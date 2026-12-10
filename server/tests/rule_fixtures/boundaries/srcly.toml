@@ -13,3 +13,5 @@ ui = ["src/ui/**"]
 "unknown stays unknown" = { from = ["src/unknown.ts"], reach = ["react"] }
 "the core layer never imports the ui layer" = { from = ["layer:core"], import = ["layer:ui"], except = ["src/ui/tokens.ts", "src/core/legacy.ts"] }
 "jobs reach no misspelled package" = { from = ["src/job.ts"], reach = ["pgg", "pg"] }
+"entries use no core internals" = { from = ["src/entry-*.ts"], import = ["src/core/compile.ts", "src/core/registry.ts"] }
+"entries may use the core api" = { from = ["src/entry-*.ts"], import = ["src/core/compile.ts", "src/core/registry.ts"], except = ["src/core/api.ts"] }
