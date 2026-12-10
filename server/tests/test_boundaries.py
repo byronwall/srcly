@@ -95,6 +95,7 @@ def test_boundaries_find_value_paths_and_skip_types_and_server_files(tmp_path: P
     # A target nothing matches, imports or declares would read as clean: the rule names it. Its other
     # targets ran, so it is a note, not a gap in the count; a path is no package, so it says no package.json.
     assert "misspelled" not in tool_run.unchecked["boundary"]
+    assert listing.not_checked(FindingsResult(root=str(root), status="ok", tools=[tool_run], findings=[]))[0].startswith('srcly boundaries: "')
     report = listing.report_section([], FindingsResult(root=str(root), status="ok", tools=[tool_run], findings=[]))
     assert 'Note on boundary: "jobs reach no misspelled package": src/nope/** matches no file' in report
     assert tool_run.notes == {

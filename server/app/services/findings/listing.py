@@ -161,7 +161,7 @@ def build(
         "shown": len(rows),
         "not_checked": [{"checker": r.label, "reason": r.reason} for r in result.tools if not r.ok]
         + [{"checker": label, "reason": reason} for _, label, reason in skipped]
-        + [{"checker": r.label, "reason": f"{rule}: {why}"} for r in result.tools if r.ok for rule, why in r.unchecked.items()],
+        + [{"checker": r.label, "reason": _unchecked(rule, why)} for r in result.tools if r.ok for rule, why in r.unchecked.items()],
         # Checked in full, with something to know: the count above stands.
         "notes": [{"rule": rule, "note": note} for r in result.tools if r.ok for rule, note in r.notes.items() if not wanted or rule in wanted],
     }
@@ -279,6 +279,11 @@ REPORT_TOP = 20
 NOT_IN_REPORT = f"{property_targets.RULE}: not run by `srcly report` (it needs the data-flow engine); `srcly findings` runs it"
 
 
+def _unchecked(rule: str, why: str) -> str:
+    """``rule: why``; a boundary reason starts with its own rule's quoted name, so "boundary:" would say it twice."""
+    return why if rule == boundaries.RULE else f"{rule}: {why}"
+
+
 def not_checked(result: FindingsResult) -> list[str]:
     """
     What the report's rule findings lack, ``label: reason``: each checker that
@@ -287,7 +292,7 @@ def not_checked(result: FindingsResult) -> list[str]:
     no checker read a file.
     """
     gaps = [f"{t.label}: {t.reason}" for t in result.tools if not t.ok] + [
-        f"{t.label}: {rule}: {why}" for t in result.tools if t.ok for rule, why in t.unchecked.items()
+        f"{t.label}: {_unchecked(rule, why)}" for t in result.tools if t.ok for rule, why in t.unchecked.items()
     ]
     # ``files`` is None when a tool does not say what it checked.
     if not any(t.files != [] for t in result.tools if t.ok):
