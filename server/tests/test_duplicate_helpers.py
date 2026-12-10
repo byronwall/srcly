@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+import shutil
+import subprocess
 from pathlib import Path
 
 from app.services.findings import duplicate_helpers
+from app.services.findings.tools import run
 
 FIXTURE = Path(__file__).parent / "rule_fixtures" / "duplicate_helpers"
 
@@ -21,3 +24,15 @@ def test_a_helper_copied_into_three_files_names_the_copy_that_differs():
             "this copy differs. Check which is right, then keep one and import it.",
         )
     ]
+
+
+def test_a_folder_scan_counts_copies_outside_the_folder(tmp_path: Path):
+    repo = tmp_path.resolve() / "repo"
+    shutil.copytree(FIXTURE, repo)
+    (repo / "src" / "admin").mkdir()
+    (repo / "src" / "admin.ts").rename(repo / "src" / "admin" / "admin.ts")
+    subprocess.run(["git", "init", "-q", str(repo)], check=True)
+    tool_run, found = run(duplicate_helpers.DuplicateHelperTool(repo / "src" / "admin"))
+    assert tool_run.ok, tool_run.reason
+    assert [(Path(f.path).name, f.line) for f in found] == [("admin.ts", 2)]
+    assert "(src/archive.ts:2, src/uploads.ts:1)" in found[0].message

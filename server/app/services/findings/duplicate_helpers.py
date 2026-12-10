@@ -17,7 +17,7 @@ A group is reported when all of these hold:
   share no word: one type has many spellings (``SourceLocation``, ``FieldTransferElement["location"]``),
   and a drifted copy is the one worth finding.
 
-Bodies are compared as text with comments, whitespace and parameter names taken out. On srcly,
+Bodies are compared token by token, with comments and parameter names taken out. On srcly,
 explorEDA, draftably and Visual Notes (TASK-0136), 53 of 63 name groups were real copies; this rule
 keeps all 53 and drops 5 of the 10 name-only groups.
 """
@@ -25,6 +25,7 @@ keeps all 53 and drops 5 of the 10 name-only groups.
 from __future__ import annotations
 
 import difflib
+import functools
 import re
 import time
 from collections import Counter, defaultdict
@@ -138,8 +139,19 @@ def _same_type(x: Optional[str], y: Optional[str]) -> bool:
     return x is None or y is None or x == y or bool(_words(x) & _words(y))
 
 
+_TOKEN = re.compile(r"[\w$]+|\S")
+
+
+@functools.lru_cache(maxsize=65536)
+def _ratio(x: str, y: str) -> float:
+    if x == y:
+        return 1.0
+    return difflib.SequenceMatcher(None, _TOKEN.findall(x), _TOKEN.findall(y), autojunk=False).ratio()
+
+
 def _similarity(a: Helper, b: Helper) -> float:
-    return difflib.SequenceMatcher(None, a.body, b.body, autojunk=False).ratio()
+    """difflib's ratio of the two bodies' tokens, once per pair: a big group compares each pair many times."""
+    return _ratio(*sorted((a.body, b.body)))
 
 
 def _typed_alike(a: Helper, b: Helper) -> bool:
@@ -271,13 +283,30 @@ class DuplicateHelperTool(Tool):
         )
         self._files = files
 
+    def _repo(self) -> Path:
+        from app.services.analysis import find_repo_root
+
+        return find_repo_root(self.root)
+
+    def signature(self) -> str:
+        # A scan of a subfolder reads the whole repo, whose changes its own fingerprint does not see.
+        repo = self._repo()
+        if self._files is not None or repo == self.root.resolve():
+            return super().signature()
+        from app.services import cache
+
+        return f"{super().signature()}|repo={cache.fingerprint(repo)}"
+
     def check(self):
         deadline = time.monotonic() + self.timeout
         root = self.root.resolve()
         if self._files is not None:
-            files = self._files
-        else:
-            from app.services.analysis import discover_files
+            return check_files(root, self._files, self.id, deadline)
+        from app.services.analysis import discover_files
 
-            files = [f for f in discover_files(root).files if f.endswith(EXTENSIONS)]
-        return check_files(root, files, self.id, deadline)
+        # A copy outside the scanned folder still counts: a folder scan lists what the repo scan lists.
+        repo = self._repo()
+        files = [f for f in discover_files(repo).files if f.endswith(EXTENSIONS)]
+        findings, checked = check_files(repo, files, self.id, deadline)
+        inside = lambda p: p == root or root in p.parents  # noqa: E731
+        return [f for f in findings if inside(Path(f.path))], [c for c in checked if inside(Path(c))]
