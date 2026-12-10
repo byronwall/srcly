@@ -1,4 +1,5 @@
 import json
+import re
 from pathlib import Path
 
 from app.run import main
@@ -63,9 +64,11 @@ def test_findings_lists_one_rule_with_a_count_and_never_reads_a_failed_checker_a
     assert (got["count"], got["partial"], got["found"]) == (None, True, 1)
     main(["findings", str(root), "--summary"])
     out = capsys.readouterr().out
-    assert "TS2322" not in out.split("Total: ")[0]
-    total = next(line for line in out.splitlines() if line.startswith("Total: "))
-    assert total.startswith("Total: 2 (partial, from the checkers that ran; not counted: ") and "tsc (tsconfig.json) not run" in total
+    assert "TS2322" not in out.split("Total")[0]
+    # #722: a script that matches `Total: <number>` (or `<rule>: <number>`) must not read a partial count as complete.
+    assert not re.search(r"^Total: \d", out, re.M)
+    total = next(line for line in out.splitlines() if line.startswith("Total"))
+    assert total.startswith("Total (partial): 2 (from the checkers that ran; not counted: ") and "tsc (tsconfig.json) not run" in total
 
     # ruff ran, but its settings may leave the rule off: no finding is N/A, not 0.
     (root / "ok.py").write_text("x = 1\n", encoding="utf-8")

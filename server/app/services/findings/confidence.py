@@ -10,8 +10,10 @@ file that another file names (a ``package.json`` script, a README command, a
 not see. On explorEDA this demoted 43 of 51 live hits and 0 of 10 dead files
 (TASK-0123). A file is ``low`` when:
 
-- a file outside a ``docs`` folder that is not itself unreachable names it
-  (its file name, with the extension);
+- a file that is not itself unreachable names it (its file name, with the
+  extension). In a ``docs`` folder only code counts (``docs/site/build.ts``): a
+  docs page names dead files as often as live ones, and the graph skips
+  ``docs/`` code as sample data, so it cannot see that code's imports;
 - a file that is ``low`` this way names it, or imports it (its module as a
   path, ``"./prepare/shared"``): the files run together;
 - git holds no copy of its bytes: it is untracked, or its index entry
@@ -56,6 +58,8 @@ _DOCS = re.compile(r"(^|/)docs/")
 # Files that name every file by accident, not because something runs it.
 _SKIP_NAMES = frozenset({"pnpm-lock.yaml", "package-lock.json", "yarn.lock", "bun.lockb", "npm-shrinkwrap.json"})
 _PROSE = re.compile(r"\.(md|mdx|markdown|txt|rst|csv|tsv)$", re.I)
+# What counts in a ``docs`` folder: code that can run, import or load a file.
+_CODE = re.compile(r"\.([cm]?[jt]sx?|vue|svelte|astro|py|sh)$", re.I)
 _WORD = re.compile(r"[A-Za-z_$][\w$]*")
 # A run of file-name characters; ``.rstrip(".")`` drops a sentence's full stop. No backtracking: minified files are long.
 _FILE_TOKEN = re.compile(r"[\w$.-]+")
@@ -176,7 +180,7 @@ def _read(path: Path) -> Optional[str]:
 
 def names_by_file(repo: Path, listed: list[str], files: Iterable[str], idents: Iterable[str]) -> dict[str, set[str]]:
     """
-    For each of ``listed`` outside ``docs`` folders (relative to ``repo``), which of
+    For each of ``listed`` (relative to ``repo``; in a ``docs`` folder, its code files only), which of
     ``files`` (file names such as ``use-mobile.ts``, matched as a whole
     file-name token, so ``my-use-mobile.ts`` is another file) and ``idents``
     (whole words, in code files only) it holds. One read of each file.
@@ -184,7 +188,7 @@ def names_by_file(repo: Path, listed: list[str], files: Iterable[str], idents: I
     files, wanted = set(files), set(idents)
     out: dict[str, set[str]] = {}
     for rel in listed:
-        if _DOCS.search(rel) or rel.rsplit("/", 1)[-1] in _SKIP_NAMES or rel.endswith(".map"):
+        if _DOCS.search(rel) and not _CODE.search(rel) or rel.rsplit("/", 1)[-1] in _SKIP_NAMES or rel.endswith(".map"):
             continue
         prose = _PROSE.search(rel) is not None
         if prose and not files:
@@ -354,4 +358,4 @@ def _tier_unreachable(
         if r in why:
             f.confidence, f.why = "low", why[r]
         else:
-            f.confidence, f.why = "high", "no file outside docs/ names it"
+            f.confidence, f.why = "high", "no file names it, other than docs/ pages"

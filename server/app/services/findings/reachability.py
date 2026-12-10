@@ -88,6 +88,10 @@ _INJECTORS = {"executeScript", "insertCSS", "registerContentScripts"}
 _RUNNERS = {"node", "tsx", "bun", "deno", "ts-node", "vite-node"}
 _WRAPPERS = {"$", "npx", "pnpx", "bunx", "pnpm", "yarn", "npm", "exec", "dlx", "env", "time"}
 _TAKES_VALUE = {"--filter", "-F", "--dir", "-C", "--prefix", "workspace"}
+# A runner's flags whose value is a module it loads before the script (Node's `--import`, Bun's `--preload`): it runs too.
+_PRELOAD_FLAGS = {"--import", "--require", "-r", "--loader", "--experimental-loader", "--preload"}
+# Flags whose value is code, not a file: the command runs no script file.
+_EVAL_FLAGS = {"-e", "--eval", "-p", "--print"}
 _COMMENT = re.compile(r"^\s*(?://+|/?\*+|#+)?\s*")
 _SCRIPT = re.compile(r"\.[cm]?[jt]sx?$")
 # `vitest bench` runs these the way `vitest` runs tests.
@@ -125,6 +129,9 @@ class Graph:
             except Exception:  # noqa: BLE001 - an unparsable file is skipped
                 continue
         self.resolver = TsModuleResolver(root, self.files)
+        self.deadline = deadline
+        self.vite_roots = _vite_roots(self)
+        """Folders a Vite dev server or build serves: each package folder, and each ``root`` its configs or scripts name."""
         self._resolved: dict[tuple[Path, str], Optional[Path]] = {}
         self.edges: dict[Path, set[Path]] = {f: set() for f in self.infos}
         # (declaring file, local name) -> files that import it
@@ -209,8 +216,11 @@ class Graph:
         for spec in _NEW_URL.findall(source):
             info.imports.append(TsImport(source=spec, kind="url"))
         for spec in _SSR_LOAD.findall(source):
+            # The path is from the server's root: the package folder, or a `root` a Vite config sets. Each one that
+            # holds the file counts: keeping one too many is the safe side.
             pkg = next((d for d in f.parents if d == self.root or (d / "package.json").is_file()), self.root)
-            info.imports.append(TsImport(source="./" + os.path.relpath(pkg / spec.lstrip("/"), f.parent), kind="url"))
+            for base in [pkg, *sorted(self.vite_roots - {pkg})]:
+                info.imports.append(TsImport(source="./" + os.path.relpath(base / spec.lstrip("/"), f.parent), kind="url"))
         for imp in info.imports:
             # `./x.tsx?raw` (Vite) imports the file as text or a URL: the file is used, not its exports.
             spec, _, query = imp.source.partition("?")
@@ -350,6 +360,80 @@ def _extension_entries(folder: Path, graph: Graph) -> set[Path]:
     return out
 
 
+_VITE_CONFIG = re.compile(r"^vite(?:st)?(?:\.[\w-]+)?\.config\.[cm]?[jt]s$")
+# `root: "site"`, `root: path.resolve(__dirname, "site")`: the expression up to the next option.
+_VITE_ROOT = re.compile(r"""(?<![\w$.])root\s*:\s*([^,\n}]+(?:\([^)]*\))?)""")
+_QUOTED = re.compile(r"""["'`]([^"'`]+)["'`]""")
+_HTML = re.compile(r"""["'`]([^"'`\s]+\.html?)["'`]""")
+
+
+def _vite_roots(graph: Graph) -> set[Path]:
+    """
+    The folders Vite serves pages from: each package folder (Vite's default root), each ``root`` a Vite config
+    sets (``root: 'site'``, relative to the config), and each folder a package script gives ``vite`` on the
+    command line (``vite build site``). A folder with no ``package.json`` is served too.
+    """
+    out = set(graph.resolver.packages) | {graph.root}
+    for f in graph.infos:
+        if not _VITE_CONFIG.match(f.name):
+            continue
+        try:
+            text = f.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        for expr in _VITE_ROOT.findall(text):
+            names = _QUOTED.findall(expr)
+            folder = (f.parent / names[-1]).resolve() if names else None
+            if folder is not None and folder.is_dir():
+                out.add(folder)
+    for pkg in graph.resolver.packages:
+        scripts = graph.resolver._package_json(pkg).get("scripts")
+        for cmd in scripts.values() if isinstance(scripts, dict) else ():
+            if not isinstance(cmd, str):
+                continue
+            for part in re.split(r"&&|\|\||[;|]", cmd):
+                words = part.split()
+                if "vite" not in words:
+                    continue
+                # Any word after `vite` that is a folder of the package: `vite build site`, `vite --port 5174 docs`.
+                for word in words[words.index("vite") + 1 :]:
+                    if not word.startswith("-") and (pkg / word).is_dir():
+                        out.add((pkg / word).resolve())
+    return out
+
+
+def _page_entries(graph: Graph) -> set[Path]:
+    """
+    The script sources of the pages Vite serves: ``index.html`` in each Vite root, and each ``.html`` page a
+    Vite config names (``rollupOptions.input``). A ``/`` path is from the Vite root, as Vite reads it.
+    """
+    pages: dict[Path, Path] = {}
+    for base in graph.vite_roots:
+        pages[base / "index.html"] = base
+    for f in graph.infos:
+        if _VITE_CONFIG.match(f.name):
+            try:
+                text = f.read_text(encoding="utf-8", errors="replace")
+            except OSError:
+                continue
+            for name in _HTML.findall(text):
+                for base in graph.vite_roots:
+                    if base == f.parent or f.parent in base.parents:
+                        pages.setdefault((base / name).resolve(), base)
+                pages.setdefault((f.parent / name).resolve(), f.parent)
+    out: set[Path] = set()
+    for page, base in pages.items():
+        try:
+            html = page.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        for src in _script_sources(html):
+            hit = graph.resolver._try_module(base / src.lstrip("/") if src.startswith("/") else page.parent / src)
+            if hit is not None:
+                out.add(hit)
+    return out
+
+
 def _script_sources(html: str) -> list[str]:
     """The local ``src`` paths of a page's ``<script>`` tags, with no query or fragment."""
     found: list[str] = []
@@ -384,9 +468,10 @@ def _injected_files(root) -> list[str]:
 
 def _run_tokens(command: str) -> set[str]:
     """
-    The JS or TS file that a shell ``command`` runs: the script a runner (``node``, ``tsx`` ...) runs, when the
+    The JS or TS files that a shell ``command`` runs: the script a runner (``node``, ``tsx`` ...) runs, when the
     runner is the command's first word past wrappers such as ``$``, ``VAR=1``, ``pnpm --filter app exec`` or
-    ``npx``. The script's own arguments name no script: ``node pnpm.cjs exec eslint a.tsx`` runs ``pnpm.cjs``.
+    ``npx``, and the local modules it preloads (``node --import ./deny-network.mjs --import tsx probe.mts``).
+    The script's own arguments name no script: ``node pnpm.cjs exec eslint a.tsx`` runs ``pnpm.cjs``.
     """
     out: set[str] = set()
     for part in re.split(r"&&|\|\||[;|]", command):
@@ -395,16 +480,29 @@ def _run_tokens(command: str) -> set[str]:
         while i < len(words) and (words[i] in _WRAPPERS or "=" in words[i] or words[i].startswith("-")):
             i += 2 if words[i] in _TAKES_VALUE else 1
         if i < len(words) and words[i] in _RUNNERS:
-            flag = False
+            flag = ""  # the flag just before this word, when the word can be its value
             for word in words[i + 1 :]:
                 word = word.strip("`'\"()<>,").rstrip(".:").removeprefix("./")
+                if flag in _PRELOAD_FLAGS:
+                    # A preload runs before the script, and the script still follows.
+                    if _SCRIPT.search(word):
+                        out.add(word)
+                    flag = ""
+                    continue
+                name, eq, value = word.partition("=")
+                if name in _EVAL_FLAGS:
+                    break  # `node -e "..."`: the code is the program, no file runs
+                if name in _PRELOAD_FLAGS and eq:
+                    if _SCRIPT.search(value):
+                        out.add(value.removeprefix("./"))
+                    continue
                 if _SCRIPT.search(word):
                     out.add(word)
                     break
                 if not (word.startswith("-") or word in ("run", "watch") or flag):
                     break  # a program, not a script: its arguments are its own
-                # `node --import tsx x.ts`: a word after a flag can be the flag's value.
-                flag = word.startswith("-")
+                # `node --stack-size 999 x.ts`: a word after another flag can be that flag's value.
+                flag = name if word.startswith("-") and not eq else ""
     return out
 
 
@@ -507,12 +605,7 @@ def find_entries(graph: Graph, extra_globs: Iterable[str] = ()) -> tuple[set[Pat
         for rc in pkg.glob(".*rc*"):
             if rc.is_file():
                 prod |= _strings_to_files(rc.read_text(encoding="utf-8", errors="replace"), pkg, graph)
-        html = pkg / "index.html"
-        if html.is_file():
-            for src in _script_sources(html.read_text(encoding="utf-8", errors="replace")):
-                hit = graph.resolver._try_module(pkg / src.lstrip("/"))
-                if hit is not None:
-                    prod.add(hit)
+    prod |= _page_entries(graph)
     # A manifest can sit above every source file (`extension/manifest.json` over `extension/src/`).
     folders = {d for f in graph.infos for d in f.parents if d == root or root in d.parents}
     for folder in folders:
@@ -755,9 +848,33 @@ def _drop_export_fix(info: TsFileInfo, local: str) -> Optional[dict]:
     return {"title": f"drop `export` from `{local}`", "edits": sorted(edits, key=lambda e: e["start"]), "sha256": info.digest}
 
 
+def _as_on_disk(path: Path, top: Path) -> Path:
+    """``path``, inside ``top``, with each name below ``top`` spelled as on disk (``SRC`` is ``src`` on macOS)."""
+    out = top
+    for part in path.relative_to(top).parts:
+        names = os.listdir(out)
+        out = out / (part if part in names else next((n for n in names if os.path.samefile(out / n, out / part)), part))
+    return out
+
+
 def analyze(root: Path, files: Optional[list[Path]] = None, tool_id: str = "srcly-reach", deadline: float = float("inf")) -> Optional[list[Finding]]:
-    """Findings for ``root``, or ``None`` when it has no production entry to walk from."""
+    """
+    Findings for ``root``, or ``None`` when it has no production entry to walk from. A scan of a folder inside a Git
+    repository lists what the scan of the repository lists there: the entries, importers and tests outside the folder
+    decide what is used inside it.
+    """
     root = root.resolve()
+    from app.services.analysis import find_repo_root
+
+    repo = find_repo_root(root)
+    if repo != root and root.is_dir():
+        found = analyze(repo, None, tool_id, deadline)
+        if found is None:
+            return None
+        # The repo scan spells each path as on disk; on a case-insensitive volume the folder can be typed `SRC`.
+        folder = _as_on_disk(root, repo)
+        keep = {folder / Path(f).resolve().relative_to(root) for f in files} if files is not None else None
+        return [f for f in found if folder in Path(f.path).parents and (keep is None or Path(f.path) in keep)]
     files = files if files is not None else walk_source_files(root, TS_EXTENSIONS)
     files = [f for f in files if not _sample_data(_rel(f, root)) and not re.search(r"\.d\.[cm]?ts$", f.name)]
     graph = Graph(root, files, deadline)
