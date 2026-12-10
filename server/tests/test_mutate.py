@@ -1044,3 +1044,19 @@ def test_a_function_named_by_a_dotted_key_gets_its_control():
         assert name.endswith("a.b@2")
         assert mutants.control_for(f, src, start).kind == "control"
         assert mutants.plan(f, name, start=start).lines == (2, 4)
+
+
+def test_at_takes_a_line_and_a_git_root_path(repo, capsys, monkeypatch):
+    # `srcly changes` prints Git-root paths and a start line: break-it feeds them to --at as they are.
+    sub = repo / "pkg"
+    sub.mkdir()
+    (sub / "conftest.py").write_text("")
+    monkeypatch.chdir(sub)
+    by_root = _planned_caller(capsys, at="mod.py:clamp")
+    assert (by_root["file"], by_root["symbol"]) == ("../mod.py", "clamp")
+    monkeypatch.chdir(repo)
+    by_line = _planned_caller(capsys, at="mod.py@11")  # inside count_down's while
+    assert (by_line["symbol"], by_line["lines"]) == ("count_down@9", [9, 14])
+    assert [p["id"] for p in by_line["planned"]] == [p["id"] for p in _planned_caller(capsys, at="mod.py:count_down")["planned"]]
+    with pytest.raises(SystemExit, match="line 8 of mod.py is in no named function"):
+        command.run("mod.py@8", [], list_only=True)

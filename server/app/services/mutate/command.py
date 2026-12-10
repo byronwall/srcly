@@ -72,17 +72,25 @@ def git_top(cwd: Path) -> Path:
         raise SystemExit("srcly mutate: run it inside a Git checkout (it copies the files Git lists)")
 
 
-def parse_at(at: str, cwd: Path) -> tuple[Path, str]:
-    """``file::symbol`` or ``file:symbol``, the file relative to the current folder."""
+def parse_at(at: str, cwd: Path, top: Path | None = None) -> tuple[Path, str]:
+    """
+    ``file::symbol``, ``file:symbol`` or ``file@line`` (the innermost function around that line; the symbol is then
+    ``@<line>``). The file is relative to the current folder, else to the Git root ``top``, as ``srcly changes`` and
+    ``git diff`` print it.
+    """
     file, sep, symbol = at.partition("::")
     if not sep:
         file, sep, symbol = at.rpartition(":")
+    if not sep and (m := re.fullmatch(r"(.+)@(\d+)", at)):
+        file, sep, symbol = m.group(1), "@", "@" + m.group(2)
     if not sep or not file or not symbol:
-        raise SystemExit(f"srcly mutate: --at {at}: give <file>:<symbol>, such as src/query.ts:compareKeys")
-    path = (cwd / file).resolve()
-    if not path.is_file():
-        raise SystemExit(f"srcly mutate: --at {at}: {file} is not a file")
-    return path, symbol
+        raise SystemExit(f"srcly mutate: --at {at}: give <file>:<symbol> or <file>@<line>, such as "
+                         "src/query.ts:compareKeys")
+    for base in (cwd, top) if top is not None else (cwd,):
+        path = (base / file).resolve()
+        if path.is_file():
+            return path, symbol
+    raise SystemExit(f"srcly mutate: --at {at}: {file} is not a file")
 
 
 def _venvs(src: Path) -> list[Path]:
@@ -488,7 +496,7 @@ def _run(result: dict, at, cmd, tests, cold, timeout, limit, fmt, list_only, pat
     files = {p for p, *_ in specs}
     symbol = None
     if at:
-        path, symbol = parse_at(at, cwd)
+        path, symbol = parse_at(at, cwd, top)
         files.add(path)
     if len(files) > 1:
         names = ", ".join(sorted(os.path.relpath(f, cwd) for f in files))
@@ -518,7 +526,19 @@ def _run(result: dict, at, cmd, tests, cold, timeout, limit, fmt, list_only, pat
     # The function around each caller-written mutant (its name and first byte): its control proves the tests run it.
     found = {cm.id: gen.enclosing(path, *cm.where(src)) for cm in cms}
     first = next((f for f in found.values() if f), None)
-    if symbol is not None:
+    if symbol is not None and symbol.startswith("@"):
+        # `--at file@line`: the innermost named function around the line's first character.
+        line = int(symbol[1:])
+        starts = [0] + [i + 1 for i, b in enumerate(src) if b == 10]
+        if not 1 <= line <= len(starts):
+            raise SystemExit(f"srcly mutate: --at {at}: {shown} has {len(starts)} lines")
+        text = src[starts[line - 1] :].split(b"\n", 1)[0]
+        off = starts[line - 1] + len(text) - len(text.lstrip())
+        f = gen.enclosing(path, src, off)
+        if f is None:
+            raise SystemExit(f"srcly mutate: --at {at}: line {line} of {shown} is in no named function")
+        plan = gen.plan(path, f[0], shown, start=f[1])
+    elif symbol is not None:
         plan = gen.plan(path, symbol, shown)
     elif first is not None:
         plan = gen.plan(path, first[0], shown, start=first[1])
