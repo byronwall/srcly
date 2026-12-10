@@ -131,6 +131,10 @@ def test_findings_rank_by_stakes_then_confidence_and_the_act_first_list_keeps_ro
     picked = listing.pick(flood, 6, cap=2)
     assert picked["more"]["boundary"] == 10 and "Capped at 2 per rule: boundary 2 of 12." in listing.more_lines(picked, len(flood))
 
+    # One file's list (`srcly explain --at`) names every rule in it, even past `n`.
+    named = listing.spread(flood, 3)
+    assert {r["rule"] for r in named} == {r["rule"] for r in flood} and named == [r for r in flood if r in named]
+
 
 def test_a_findings_own_stakes_rank_it_above_its_rules_level(tmp_path):
     from app.services.findings import stakes

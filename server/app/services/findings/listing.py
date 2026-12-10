@@ -183,6 +183,18 @@ def pick(rows: list[dict], n: int, cap: Optional[int] = None) -> dict:
     return {"findings": chosen, "shown": len(chosen), "cap": cap, "more": more}
 
 
+def spread(rows: list[dict], n: int) -> list[dict]:
+    """
+    At least ``n`` of ranked ``rows``, in rank order: each rule's first row,
+    then the next rows by rank. One file's list names every rule in it: on
+    Visual Notes, 39 tsc errors hid the file's one import cycle.
+    """
+    firsts = {id(r) for r in {r["rule"]: r for r in reversed(rows)}.values()}
+    rest = [r for r in rows if id(r) not in firsts][: max(0, n - len(firsts))]
+    chosen = firsts | {id(r) for r in rest}
+    return [r for r in rows if id(r) in chosen]
+
+
 def line(f: dict) -> str:
     """One finding: ``path:line rule [stakes, confidence (why)] message``."""
     why = f" ({f['why']})" if f["why"] else ""

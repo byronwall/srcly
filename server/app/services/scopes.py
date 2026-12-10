@@ -165,8 +165,9 @@ def explain(
 def _rule_findings(tree: Node, root: Path, file: str, lines: list[int] | None, limit: int) -> dict[str, Any] | None:
     """
     The lint and rule findings in ``file`` (within ``lines`` for a symbol),
-    ranked and capped as ``srcly findings`` ranks them. ``None`` when no checks
-    ran; the file's ``finding_count`` then says why.
+    ranked as ``srcly findings`` ranks them: each rule's first, then the next
+    by rank, ``limit`` in all unless more rules are here. ``None`` when no
+    checks ran; the file's ``finding_count`` then says why.
     """
     from app.services.findings import listing
 
@@ -176,7 +177,8 @@ def _rule_findings(tree: Node, root: Path, file: str, lines: list[int] | None, l
     path = os.path.realpath(root / file)
     found = [f for f in checks.findings if f.path == path and (lines is None or lines[0] <= f.line <= lines[1])]
     rows = listing.ranked(root, found)
-    return {**listing.pick(rows, limit), "count": len(rows), "rules": dict(Counter(r["rule"] for r in rows))}
+    shown = listing.spread(rows, limit)
+    return {"findings": shown, "shown": len(shown), "count": len(rows), "rules": dict(Counter(r["rule"] for r in rows))}
 
 
 def provenance(tree: Node, root: Path) -> dict[str, Any]:
@@ -585,7 +587,7 @@ def _rule_finding_lines(found: dict[str, Any] | None, counted: Any) -> list[str]
     head = f"## Rule findings, {found['count']} ({rules})"
     lines = ["", head, ""]
     if found["shown"] < found["count"]:
-        lines += [f"The first {found['shown']}, ranked as `srcly findings` ranks them, at most {found['cap']} per rule. `--limit N` lists more.", ""]
+        lines += [f"{found['shown']} of them, ranked as `srcly findings` ranks them, with each rule's first. `--limit N` lists more.", ""]
     return lines + [f"- {listing.line(f)}" for f in found["findings"]]
 
 
