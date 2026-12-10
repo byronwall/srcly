@@ -36,3 +36,8 @@ def test_a_folder_scan_counts_copies_outside_the_folder(tmp_path: Path):
     assert tool_run.ok, tool_run.reason
     assert [(Path(f.path).name, f.line) for f in found] == [("admin.ts", 2)]
     assert "(src/archive.ts:2, src/uploads.ts:2)" in found[0].message
+
+
+def test_a_space_inside_a_string_is_part_of_the_body():
+    spaced, tight = (duplicate_helpers.helpers("a.ts", f"export function formatBytes(n: number) {{ return `${{n}}{gap}B`; }}".encode())[0] for gap in (" ", ""))
+    assert spaced.body != tight.body

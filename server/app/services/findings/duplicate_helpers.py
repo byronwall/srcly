@@ -17,8 +17,8 @@ A group is reported when all of these hold:
   share no word: one type has many spellings (``SourceLocation``, ``FieldTransferElement["location"]``),
   and a drifted copy is the one worth finding.
 
-Bodies are compared token by token; line breaks, comments, parameter names and the return
-annotation do not count. On srcly,
+Bodies are compared token by token; line breaks, spacing outside strings, semicolons, comments,
+parameter names and the return annotation do not count. On srcly,
 explorEDA, draftably and Visual Notes (TASK-0136), 53 of 63 name groups were real copies; this rule
 keeps all 53 and drops 5 of the 10 name-only groups.
 """
@@ -117,10 +117,11 @@ def helpers(path: str, source: bytes) -> list[Helper]:
         if not NAME.match(name) or ROLE.match(name):
             continue
         params = _params(node.child_by_field_name("parameters") or node.child_by_field_name("parameter"))
-        # Tokens, so line breaks and spacing do not count; the return annotation is left out (`: string | null`).
-        tokens = _TOKEN.findall(_COMMENT.sub("", _text(node.child_by_field_name("body"))))
+        # Tokens, so line breaks, spacing outside strings and semicolons do not count; nor does the return
+        # annotation (`: string | null`).
+        tokens = _TOKEN.findall(_STRING.sub(_keep_spaces, _COMMENT.sub("", _text(node.child_by_field_name("body")))))
         names = {param: f"${i}" for i, (param, _type) in enumerate(params) if param}
-        body = " ".join(names.get(t, t) if i == 0 or tokens[i - 1] != "." else t for i, t in enumerate(tokens))
+        body = " ".join(names.get(t, t) if i == 0 or tokens[i - 1] != "." else t for i, t in enumerate(tokens) if t != ";")
         out.append(Helper(name, path, node.start_point.row + 1, body, tuple(t for _n, t in params)))
     return out
 
@@ -140,6 +141,12 @@ def _same_type(x: Optional[str], y: Optional[str]) -> bool:
 
 
 _TOKEN = re.compile(r"[\w$]+|\S")
+_STRING = re.compile(r"""(["'`])(?:\\.|(?!\1).)*\1""", re.S)
+
+
+def _keep_spaces(m: re.Match) -> str:
+    """A space inside a string is output (`"17 B"` vs `"17B"`): mark it so it stays a token."""
+    return re.sub(r"\s+", "\u2423", m.group(0))
 
 
 @functools.lru_cache(maxsize=65536)
@@ -174,7 +181,9 @@ def _same_job(copies: list[Helper]) -> list[Helper]:
         score = (len(kept), typed, sum(_similarity(seed, k) for k in kept) / len(kept), kept)
         if score[:3] > best[:3]:
             best = score
-    return sorted(best[3], key=lambda c: (c.path, c.line))
+    # A copy with the same body as a kept copy is a copy, whatever the others look like.
+    bodies = {c.body for c in best[3]}
+    return sorted(best[3] + [c for c in copies if c not in best[3] and c.body in bodies], key=lambda c: (c.path, c.line))
 
 
 def _where(c: Helper) -> str:
