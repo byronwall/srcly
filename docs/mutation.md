@@ -8,7 +8,7 @@ cd server && srcly mutate --at app/services/file_classes.py:classify -- uv run p
 srcly mutate --at cli.ts:parseArgs --tests cli.test.ts -- node --experimental-strip-types --test
 ```
 
-`--at` takes `<file>:<symbol>` (or `file::symbol`), relative to the current folder. `Outer.name` picks a method, and `name@line` picks one of several functions with the same name. The command after `--` runs in the copy's version of the current folder, with the test files appended.
+`--at` takes `<file>:<symbol>` (or `file::symbol`), or `<file>@<line>` for the innermost named function around that line. The file is relative to the current folder, else to the Git root, so the paths `srcly changes --json` and `git diff` print work as they are. [Mutants you write](#mutants-you-write) (`--patch`, `--replace`) run through the same checks, and `--replay <id>` runs one mutant again. `Outer.name` picks a method, and `name@line` picks one of several functions with the same name. The command after `--` runs in the copy's version of the current folder, with the test files appended.
 
 When the command names the runner (not a package script) and the current folder holds no config for it, the command runs from the nearest folder between the current folder and the file that does: `vitest.config.*`, `vite.config.*` or `vitest.workspace.*` for Vitest; `pytest.ini`, `pyproject.toml`, `setup.cfg`, `tox.ini` or `conftest.py` for pytest; `package.json` for `node --test`. So `srcly mutate --at packages/explorEDA/src/x.ts:f -- pnpm vitest run` from a monorepo root with no Vitest config runs from `packages/explorEDA`. The report's `Ran from` line and a note say so.
 
@@ -70,6 +70,38 @@ The mutants come from the complexity markers that the analyzers already record (
 
 `for`, `case`, `catch`, `except`, `with`, `match` and `??` get no mutant. The run order is the control, then off-by-one, drop-guard, swap-logic and negate: off-by-one survives most often and negate least. `--limit N` runs the control and the first N.
 
+## Mutants you write
+
+```bash
+cd server/model-server-new && srcly mutate --patch no-restate.diff --patch first-epoch.diff --tests tests/test_adapter.py -- ../.venv/bin/python -m pytest -q
+srcly mutate --replace 'src/query.ts:a >= b && flag::a >= b' -- pnpm vitest run
+srcly mutate --at src/query.ts:compareKeys --replace 'src/query.ts:return 0;::return 1;' -- pnpm vitest run
+```
+
+A reviewer (break-it, the review gate's skill) writes the mutants a branch operator cannot: drop a call, pass another argument, restate a value. srcly runs them with the same copy, baseline, control, timeout and checkout checks as its own, so no hand harness has to.
+
+- `--patch <diff>` is one mutant: a unified diff of one file (`git diff` or `diff -u` output; paths relative to the current folder or the Git root, `a/` and `b/` allowed). Each hunk's old side (context and `-` lines) must occur once in the file; when it occurs more than once, the hunk's `@@ -<line>` picks the one that starts on that line, and srcly stops when none does.
+- `--replace <file>:<old>::<new>` is one mutant: `old` must occur exactly once. The file ends at the first `:`, and `old` at the next `::` that no third `:` follows, so `if x:::if y:` replaces `if x:` with `if y:`. Text that holds `::` itself (a slice, a C++ name) needs `--patch`.
+- Repeat either flag for more mutants. Every mutant in one run changes one file; with `--at`, that file is `--at`'s, and the run has both srcly's mutants and yours.
+- The control is a throw at the first statement of the named function around each mutant (an anonymous callback gives way to the named function around it). srcly places a mutant by its smallest change, read in the mutated file: a line added at the end of a body is in that function, a line added above `def` is not, and a change to the `def` line itself is. The first one picks the test list, as `--at`'s does. Each other function gets its own control with that list: when its control survives, the tests do not run that function, and its mutants are not a kill, without a run. A mutant outside any function has no control, and the report says so.
+- A mutant that does not compile (Python) or parse (TypeScript, JavaScript) is not a kill, and does not run: it can only fail every test.
+
+## Mutant IDs and --replay
+
+Every mutant has an ID, `m` and 11 hex digits: a hash of the file, the operator, the line, the column and the text it changes for srcly's own; for yours, the smallest change each edit makes (line, column, old text, new text). The same mutant gets the same ID on any machine, and a `--patch` and a `--replace` that make the same change share one. An ID holds a line, so it lasts while the file above the mutant does not change.
+
+Each run records each mutant it ran under `$SRCLY_CACHE_DIR/mutants/<id>/` (default `~/.cache/srcly/mutants/`), one record per checkout: the folder it ran from, the file and its hash, the edits with their context and line, the command and the tests. `--list` records nothing. `srcly mutate --replay <id>` runs that one mutant again, with its function's control, from that folder, with the recorded command and tests unless the call gives others (`srcly mutate --replay m3f2a9c01b7d --tests tests/test_new.py`, to check that a new test kills it). `--tests` and `--receipt` paths are relative to the folder you call from. When the mutant ran in several checkouts (worktrees of one repo), replay picks the one you call from inside, and stops when you are in none of them.
+
+When the file changed since the run:
+
+- srcly's own mutant is found again by its operator and text when they occur once in the function; else srcly stops.
+- your mutant is found again by its context. When its old text occurs more than once (the hunk's line picked one), srcly stops: the line may now hold the other one.
+- a mutant found at another line gets a new ID; the receipt keeps `replay` (the old ID) and adds `replayed_as` (the new one), and a note says so.
+
+## The receipt
+
+`--format json` prints the receipt, and `--receipt <file>` writes it as well as the report. It holds `schema` (1: a new field keeps it, a changed or removed one raises it), the srcly version, the checkout (`top`, `head`, `dirty`), when the run started and how long it took, the command and how it ran (`ran_as`, `run_from`), the tests and where they came from, every test list tried, the runner, the copy, start and baseline times, the timeout, the control (`control`) and the other functions' controls (`controls`), and per mutant: `id`, `kind`, `source` (`srcly`, `patch` or `replace`), `name`, `function`, `line`, `old`, `new`, `outcome`, `why`, `secs` and `failed`, the tests that failed, in each runner's own words (pytest node ids, Vitest `<file> > <test>`, node --test names). A mutant you wrote also has `edits`, each edit's smallest change (`line`, `col`, `old`, `new`): a mutant of several hunks shows only its first in `line`, `old` and `new`.
+
 ## The run
 
 1. srcly copies the Git checkout (tracked and untracked files, not ignored ones) to a temporary folder. It links each `node_modules` to the checkout. Each `.venv` and `venv` in the copy is a folder of its own that links to each entry of the checkout's venv, so a tool that removes and recreates the venv (`uv run` does this when the venv's Python is gone, even with `UV_NO_SYNC=1`; #712) removes only the copy's links. So is any ignored venv one level down (direnv's `.direnv/python-3.x`, #732), and any venv in the checkout, at any depth, that a path in srcly's environment or a leading `env` word of the test command names (`.cache/envs/py314`, #739). If the copy can reach such a venv only through a link into the checkout (a submodule), srcly stops before it runs anything. srcly writes mutants only in the copy, and it plans from one read of the file: if the checkout changes before the copy is done, the run stops. A tool that caches into a linked `node_modules` or `.venv` can still write there. srcly turns off Vitest's results cache for this reason. Before the first test command, srcly reads the checkout's state: the links two levels down in each linked folder, the links in pnpm's `.pnpm/<id>/node_modules`, the bytes of each linked folder's top files, and `git status` (with each listed file's size and mtime). This takes about 0.1 s for 3,050 links on explorEDA. If a link already points into a `srcly-mutate-*` folder (an earlier run removed it), srcly stops before it runs anything. After the baseline and at the end, srcly reads the state again. If a link points into srcly's copy, or the links, top files or `git status` changed, srcly stops with an error. The error names what changed and prints the repair command from the folder that holds the lockfile, such as `pnpm install --offline --config.confirmModulesPurge=false`, `npm install --prefer-offline`, `yarn install --offline`, `bun install` or `uv sync`. A `git status` change can also come from your own edits during the run; the error says so.
@@ -85,12 +117,14 @@ A package script runs as its own command (see above), so srcly can read Vitest's
 
 | Outcome | Rule |
 | --- | --- |
-| killed | A test failed. The output names the first one. A Vitest run that fails with every test passing (an unhandled rejection) is killed too. |
+| killed | A test failed. The report names every test that failed (`failed` in the receipt): pytest's node ids (failures and errors), Vitest's `<file> > <describe> > <test>`, node --test's test names. A Vitest run that fails with every test passing (an unhandled rejection) is killed too. |
 | survived | Every listed test passed. |
 | timeout | The run passed max(5 s, 10 × the baseline), or `--timeout`. srcly kills the whole process group and its descendants. It counts as detected but is listed apart. |
-| not a kill | The test files did not load, no test ran, or pytest exited with 2 to 5. |
+| not a kill | The test files did not load, no test ran, pytest exited with 2 to 5, the mutant does not compile or parse, or the control of its function survived. |
 
-`node --test` has two outcomes: exit 0 is survived, any other exit is killed.
+`node --test` reports a test file with no test in it as one passing test named after the file, and a file that does not load (a syntax error, a missing import, a throw at the top) as one failing test named after it, so its exit code alone would count a file that did not load as a kill. srcly reads its default reporters (spec, and TAP before Node 23): a failing test that is not a file is killed; a failing file is not a kill ("a test file failed to load"); a run in which no test passed or failed (only files, or every test skipped or todo) is not a kill ("no test ran"). With a reporter srcly cannot read (`--test-reporter=dot`), exit 0 is survived and any other exit is killed.
+
+For every runner, a mutant whose run passes with no test run (each listed test skipped) is not a kill.
 
 ## Runners
 

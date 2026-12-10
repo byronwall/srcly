@@ -1,0 +1,15 @@
+{
+  "id": "29c0da38-03b8-414f-9d74-ae0da227953e",
+  "kind": "node.created",
+  "actor": {
+    "kind": "agent",
+    "id": "token:f3aa49",
+    "label": "Agent token ...f3aa49"
+  },
+  "createdAt": "2026-12-10T16:53:49.730Z",
+  "summary": "Created \"M2: diff scope and statement operators\" under \"Mutate: one engine for break-it\".",
+  "nodeIds": [
+    "task-m2-diff-scope-and-statement-operators",
+    "area-mutate-one-engine-for-break-it"
+  ]
+}

@@ -64,6 +64,7 @@ class Plan:
     mutants: list[Mutant]  # the control first
     src: bytes  # the bytes the offsets point into
     skipped: dict[str, int] = field(default_factory=dict)
+    start: int = -1  # the function's first byte; -1 for a module plan
 
 
 class NodeSink(MarkerSink):
@@ -267,15 +268,20 @@ def _control(fn, src: bytes, py: bool):
     return Mutant("control", first.start_point.row + 1, first.start_byte, first.start_byte, "", f"{stmt}\n{indent}")
 
 
-def plan(path: Path, symbol: str, shown: str | None = None) -> Plan:
-    """Every mutant for ``symbol`` in ``path``, the control first. ``shown`` is the path to print."""
+def plan(path: Path, symbol: str, shown: str | None = None, start: int | None = None) -> Plan:
+    """
+    Every mutant for ``symbol`` in ``path``, the control first. ``shown`` is the path to print. ``start``, the
+    function's first byte, finds it in place of the name (the function around a caller-written mutant).
+    """
     shown = shown or str(path)
     lang = language(path)
     if lang is None:
         raise SymbolError(f"--at {shown}: srcly mutate reads TypeScript, JavaScript and Python files only")
     src = path.read_bytes()
     py = lang == "python"
-    fn = find_function(_parse(path, src, lang), symbol, shown)
+    fn = _at_byte(_parse(path, src, lang), start) if start is not None else find_function(_parse(path, src, lang), symbol, shown)
+    if fn is None:
+        raise SymbolError(f"{shown}: no function starts at byte {start}")
     markers = _analyze(path, src, lang)
     in_fn = [(note, n) for note, n in markers if fn.start_byte <= n.start_byte < fn.end_byte]
     own = [(note, n) for note, n in in_fn if _same(_owner(n), fn)]
@@ -325,4 +331,68 @@ def plan(path: Path, symbol: str, shown: str | None = None) -> Plan:
         mutants=([control] if control else []) + out,
         src=src,
         skipped=skipped,
+        start=fn.start_byte,
     )
+
+
+def enclosing(path: Path, src: bytes, offset: int) -> tuple[str, int] | None:
+    """
+    The innermost named function around byte ``offset`` of ``src``: its name for the report (``Outer.name@line``) and
+    its first byte, which finds it again (a name can hold a dot or an @). None at module level. An anonymous function
+    (a callback) gives way to the named one around it. ``src`` may be the mutated file: its first byte is the same as
+    long as the change is inside it.
+    """
+    lang = language(path)
+    if lang is None:
+        return None
+    node = _parse(path, src, lang).descendant_for_byte_range(offset, offset)
+    while node is not None:
+        if node.type in FN and node.type != "lambda" and node.start_byte <= offset < node.end_byte and _qual(node)[-1] != "<anonymous>":
+            return f"{'.'.join(_qual(node))}@{node.start_point.row + 1}", node.start_byte
+        node = node.parent
+    return None
+
+
+def _at_byte(root, start: int):
+    stack = [root]
+    while stack:
+        n = stack.pop()
+        if n.type in FN and n.start_byte == start:
+            return n
+        stack.extend(c for c in n.children if c.start_byte <= start < c.end_byte)
+    return None
+
+
+def control_for(path: Path, src: bytes, start: int) -> Mutant | None:
+    """The control mutant of the function that starts at byte ``start``: a throw at its first statement."""
+    lang = language(path)
+    fn = _at_byte(_parse(path, src, lang), start)
+    return _control(fn, src, lang == "python") if fn is not None else None
+
+
+def module_plan(path: Path, src: bytes, shown: str) -> Plan:
+    """A plan with no function: for caller-written mutants outside any function, which get no control."""
+    return Plan(path=shown, symbol="<module>", language=language(path) or "", lines=(1, src.count(b"\n") + 1),
+                decision_points=0, nested_functions=0, mutants=[], src=src)
+
+
+def still_parses(path: Path, before: bytes, after: bytes) -> str | None:
+    """None when the mutated file still parses, else why not; a file that did not parse before is not checked."""
+    lang = language(path)
+    if lang == "python":
+        try:
+            compile(after, str(path), "exec", dont_inherit=True)
+        except SyntaxError as e:
+            try:
+                compile(before, str(path), "exec", dont_inherit=True)
+            except SyntaxError:
+                return None
+            return f"the mutant does not compile: {e.msg} (line {e.lineno})"
+        except ValueError:
+            return None
+        return None
+    if lang is None:
+        return None
+    if _parse(path, after, lang).has_error and not _parse(path, before, lang).has_error:
+        return "the mutant does not parse"
+    return None

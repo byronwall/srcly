@@ -580,11 +580,16 @@ def _headless_parser() -> argparse.ArgumentParser:
             "Mutate one function's branches (negate, drop a guard, off-by-one, swap && and ||) in a scratch copy and "
             "run its tests on each. Survivors are leads: behavior no listed test checks. "
             "srcly picks the tests (srcly refs, or --tests); the command after -- names the runner (vitest, pytest or node --test) "
-            "and its options only. "
+            "and its options only. --patch and --replace run mutants you write through the same checks; --replay "
+            "runs one again by its ID. "
             "Example: srcly mutate --at src/lib/query.ts:compareKeys -- pnpm vitest run"
         ),
     )
-    mutate_parser.add_argument("--at", required=True, help="<file>:<symbol> (or file::symbol); Outer.name or name@line for one of several.")
+    mutate_parser.add_argument("--at", help="<file>:<symbol> (or file::symbol), or <file>@<line> for the innermost function around that line; Outer.name or name@line for one of several. The file is relative to the current folder, else the Git root. Needed unless --patch, --replace or --replay names the mutants.")
+    mutate_parser.add_argument("--patch", action="append", default=[], metavar="DIFF", help="A unified diff of one file: one mutant you wrote. Each hunk's old side must occur once in the file (its @@ line picks one of several). Repeat for more mutants, all in one file.")
+    mutate_parser.add_argument("--replace", action="append", default=[], metavar="FILE:OLD::NEW", help="One mutant: OLD (exactly once in FILE) becomes NEW. FILE ends at the first ':', OLD at the next '::' that no third ':' follows (so 'if x:' reads as if x:::NEW); text holding '::' needs --patch. Repeat for more, all in one file.")
+    mutate_parser.add_argument("--replay", metavar="ID", help="Run one recorded mutant again by its ID, from the folder it ran in, with its command and tests unless given.")
+    mutate_parser.add_argument("--receipt", metavar="FILE", help="Also write the JSON receipt (every field --format json prints) to FILE.")
     mutate_parser.add_argument("--tests", nargs="+", help="Test files to run. Default: the test files that import the file (srcly refs), else those of its callers one and then two hops up, until the control mutant dies. srcly picks the tests: the command must not.")
     mutate_parser.add_argument("--cold", action="store_true", help="Run the command once per mutant; no warm Vitest or pytest worker.")
     mutate_parser.add_argument("--timeout", type=float, help="Seconds per mutant. Default: max(5, 10 x the unmutated run).")
@@ -727,7 +732,8 @@ def _dispatch(args) -> None:
 
         raise SystemExit(mutate.run(
             args.at, args.command_words, tests=args.tests, cold=args.cold, timeout=args.timeout,
-            limit=args.limit, fmt=args.format, list_only=args.list,
+            limit=args.limit, fmt=args.format, list_only=args.list, patches=args.patch, replaces=args.replace,
+            replay=args.replay, receipt=args.receipt,
         ))
     if args.command == "refs":
         from app.services.symbols import refs

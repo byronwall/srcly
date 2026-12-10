@@ -17,6 +17,12 @@ from app.services.mutate import command, mutants, runners
 FIXTURES = Path(__file__).parent / "mutate_fixtures"  # outside fixtures/: the snapshot tests scan that
 
 
+@pytest.fixture(autouse=True)
+def _mutant_records(tmp_path, monkeypatch):
+    # Each run records its mutants for --replay; keep them out of the user's cache.
+    monkeypatch.setenv("SRCLY_CACHE_DIR", str(tmp_path / "cache"))
+
+
 def _planned(file: str, symbol: str):
     plan = mutants.plan(FIXTURES / file, symbol)
     return plan, [(m.kind, m.line, m.old, m.new) for m in plan.mutants]
@@ -727,3 +733,330 @@ def test_a_helper_that_leaves_the_process_group_dies_on_a_timeout(repo, tmp_path
     else:
         os.kill(pid, signal.SIGKILL)
         pytest.fail("the test's helper outlived the timeout")
+
+
+# --- caller-written mutants: --patch, --replace, --replay ------------------------------------
+
+RETURN_HI = '''\
+--- a/mod.py
++++ b/mod.py
+@@ -1,4 +1,4 @@
+ def clamp(x, lo, hi):
+     if x < lo:
+-        return lo
++        return hi
+     if x > hi:
+'''
+
+
+def _caller(capsys, cmd=PYTEST, **kw) -> tuple[int, dict]:
+    code = command.run(kw.pop("at", None), cmd, fmt="json", **kw)
+    return code, json.loads(capsys.readouterr().out)
+
+
+@pytest.mark.parametrize("cold", [True, False], ids=["cold", "warm"])
+def test_patch_and_replace_run_through_the_guarded_path(repo, tmp_path, capsys, cold):
+    (tmp_path / "hi.diff").write_text(RETURN_HI)
+    code, res = _caller(capsys, cold=cold, patches=[str(tmp_path / "hi.diff")],
+                        replaces=["mod.py:if x < lo::if x <= lo", "mod.py:return x\n::return x + 0\n"])
+    assert code == 0, res
+    assert (res["symbol"], res["caller_mutants"], res["mutants"]) == ("clamp@1", 3, 3)  # the function around them
+    assert res["control"]["outcome"] == "killed" and res["control"]["failed"] == ["test_mod.py::test_clamp"]
+    rows = {r["name"]: r for r in res["rows"] if r["kind"] != "control"}
+    assert list(rows) == ["hi.diff", "if x < lo::if x <= lo", "return x ::return x + 0"]  # --replace shown cut short
+    hi = rows["hi.diff"]
+    assert (hi["source"], hi["outcome"], hi["line"], hi["function"]) == ("patch", "killed", 3, "clamp@1")
+    assert hi["failed"] == ["test_mod.py::test_clamp"]  # a kill names its tests
+    assert rows["if x < lo::if x <= lo"]["outcome"] == "survived"  # equivalent: clamp(lo) returns lo either way
+    assert rows["return x ::return x + 0"]["outcome"] == "survived"
+    assert len({r["id"] for r in res["rows"]}) == len(res["rows"])
+    assert (repo / "mod.py").read_text() == MOD
+
+
+def test_a_patch_and_a_replace_of_the_same_change_share_an_id(repo, tmp_path, capsys):
+    (tmp_path / "hi.diff").write_text(RETURN_HI)
+    command.run(None, [], fmt="json", list_only=True, patches=[str(tmp_path / "hi.diff")])
+    patch = json.loads(capsys.readouterr().out)["planned"][-1]
+    command.run(None, [], fmt="json", list_only=True, replaces=["mod.py:return lo::return hi"])
+    replace = json.loads(capsys.readouterr().out)["planned"][-1]
+    assert patch["id"] == replace["id"] and patch["id"].startswith("m")
+    command.run(None, [], fmt="json", list_only=True, replaces=["mod.py:return lo::return hi"])
+    assert json.loads(capsys.readouterr().out)["planned"][-1]["id"] == patch["id"]  # stable across runs
+
+
+def test_a_mutant_in_a_function_the_tests_do_not_run_is_not_a_kill(repo, capsys):
+    code, res = _caller(capsys, cold=True, replaces=["mod.py:return lo::return hi", "mod.py:return 1::return 2"])
+    assert code == 0, res
+    assert [(c["function"], c["outcome"]) for c in res["controls"]] == [("unused@17", "survived")]
+    unused = next(r for r in res["rows"] if r["kind"] == "replace" and r["function"] == "unused@17")
+    assert unused["outcome"] == "not-a-kill" and "control of unused@17 survived" in unused["why"]
+    assert res["counts"] == {"killed": 1, "survived": 0, "timeout": 0, "not-a-kill": 1}
+
+
+def test_a_mutant_that_does_not_load_is_not_a_kill(repo, capsys):
+    # A syntax error never runs; a throw at module level stops pytest's collection (exit 2): neither is a kill.
+    code, res = _caller(capsys, cold=True, tests=["test_mod.py"],
+                        replaces=["mod.py:return lo::return lo +", "mod.py:def unused(x):::raise ImportError('boom')\ndef unused(x):"])
+    assert code == 0, res
+    rows = [r for r in res["rows"] if r["kind"] != "control"]
+    assert [(r["outcome"], r["why"].split(":")[0]) for r in rows] == [
+        ("not-a-kill", "the mutant does not compile"), ("not-a-kill", "pytest exit 2")]
+    assert rows[1]["function"] is None  # module level: no control of its own
+
+
+def test_caller_mutants_that_do_not_place_exactly_stop_the_run(repo, tmp_path, capsys):
+    with pytest.raises(SystemExit, match="not in the file"):
+        command.run(None, PYTEST, replaces=["mod.py:return lo ::return hi"])
+    with pytest.raises(SystemExit, match=r"occurs 3 times \(lines 3, 5, 19\)"):
+        command.run(None, PYTEST, replaces=["mod.py:        return::        yield"])
+    with pytest.raises(SystemExit, match="give <file>:<old>::<new>"):
+        command.run(None, PYTEST, replaces=["mod.py:return lo"])
+    with pytest.raises(SystemExit, match="one file per run"):
+        command.run(None, PYTEST, replaces=["mod.py:return lo::return hi", "other.py:X = 1::X = 2"])
+    two = RETURN_HI + RETURN_HI.replace("mod.py", "other.py")
+    (tmp_path / "two.diff").write_text(two)
+    with pytest.raises(SystemExit, match="a patch changes one file"):
+        command.run(None, PYTEST, patches=[str(tmp_path / "two.diff")])
+    assert capsys.readouterr().out == ""
+
+
+def test_a_hunk_header_picks_one_of_several_matches():
+    from app.services.mutate import caller
+
+    src = b"a\n    return 1\nb\n    return 1\n"
+    edit = caller.locate(src, b"    return 1\n", b"    return 2\n", 4, "--patch x")
+    assert (edit.line, edit.start, edit.key) == (4, src.rindex(b"    return 1"), (4, 11, "1", "2"))
+    with pytest.raises(SystemExit, match="occurs 2 times"):
+        caller.locate(src, b"    return 1\n", b"    return 2\n", 9, "--patch x")
+
+
+def test_replay_runs_one_mutant_again_by_its_id(repo, tmp_path, capsys, monkeypatch):
+    code, res = _caller(capsys, cold=True, replaces=["mod.py:return lo::return hi", "mod.py:if x < lo::if x <= lo"])
+    killed = next(r for r in res["rows"] if r["outcome"] == "killed" and r["kind"] == "replace")
+    monkeypatch.chdir(tmp_path)  # replay runs from the folder the mutant ran in
+    receipt = tmp_path / "receipt.json"
+    code, again = _caller(capsys, cmd=[], cold=True, replay=killed["id"], receipt=str(receipt))
+    assert code == 0, again
+    assert again["replay"] == killed["id"] and again["tests"] == ["test_mod.py"]
+    assert [(r["id"], r["outcome"], r["failed"]) for r in again["rows"] if r["kind"] != "control"] == [
+        (killed["id"], "killed", ["test_mod.py::test_clamp"])]
+    assert json.loads(receipt.read_text())["rows"] == again["rows"]
+    # srcly's own mutants replay too.
+    monkeypatch.chdir(repo)
+    _, own = _caller(capsys, at="mod.py:clamp", cold=True, limit=1)
+    first = own["rows"][1]
+    _, again = _caller(capsys, cmd=[], cold=True, replay=first["id"])
+    assert [(r["kind"], r["outcome"]) for r in again["rows"]] == [("control", "killed"), (first["kind"], first["outcome"])]
+    with pytest.raises(SystemExit, match="no record of that mutant"):
+        command.run(None, [], replay="m0123456789a")
+
+
+def test_the_receipt_is_complete(repo, tmp_path, capsys):
+    subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "init"], cwd=repo, check=True)
+    receipt = tmp_path / "r.json"
+    code = command.run("mod.py:clamp", PYTEST, cold=True, fmt="md", receipt=str(receipt), replaces=["mod.py:return lo::return hi"])
+    assert code == 0
+    md = capsys.readouterr().out
+    assert "1 caller-written mutant and 6 of its own" in md
+    assert "Killed (the tests that failed):" in md and "test_mod.py::test_clamp" in md
+    res = json.loads(receipt.read_text())
+    head = subprocess.run(["git", "rev-parse", "HEAD"], cwd=repo, capture_output=True, text=True).stdout.strip()
+    assert res["checkout"] == {"top": str(repo.resolve()), "head": head, "dirty": False}
+    for key in ("srcly", "started", "total_s", "command", "tests", "runner", "baseline_s", "timeout_s", "control", "rows", "counts"):
+        assert key in res, key
+    assert all(r["id"] and r["failed"] is not None for r in res["rows"])
+    assert all(r["failed"] for r in res["rows"] if r["outcome"] == "killed")
+
+
+# --- every runner: no test ran and a file that does not load are not a kill ------------------
+
+def _node_summary(mark: str, tests: int, passed: int, fail: int, skipped: int = 0) -> str:
+    # Node 24's whole summary, suites and duration included.
+    return "".join(f"{mark} {k} {v}\n" for k, v in (("tests", tests), ("suites", 0), ("pass", passed), ("fail", fail),
+                   ("cancelled", 0), ("skipped", skipped), ("todo", 0), ("duration_ms", "93.1")))
+
+
+NODE_SPEC = {  # captured from Node 24.10 (spec, the default off a TTY) and its TAP reporter
+    "fails": "✔ adds (0.3ms)\n✖ breaks (0.5ms)\n" + _node_summary("ℹ", 2, 1, 1)
+             + "\n✖ failing tests:\n\ntest at a.test.mjs:3:1\n✖ breaks (0.5ms)\n  AssertionError: 2 == 3\n",
+    "passes": "✔ ok (0.29ms)\n" + _node_summary("ℹ", 1, 1, 0),
+    "empty": "✔ empty.test.mjs (63ms)\n" + _node_summary("ℹ", 1, 1, 0),
+    "skipped": "﹣ a (0.28ms) # SKIP\n" + _node_summary("ℹ", 1, 0, 0, 1),
+    "load": "SyntaxError: Unexpected identifier 'error'\n✖ load.test.mjs (69ms)\n" + _node_summary("ℹ", 1, 0, 1),
+    "tap": "TAP version 13\n# Subtest: adds\nok 1 - adds\n# Subtest: breaks\nnot ok 2 - breaks\n# Subtest: load.test.mjs\n"
+           "not ok 3 - load.test.mjs\n1..3\n" + _node_summary("#", 3, 1, 2),
+    "tap-load": "TAP version 13\n# Subtest: load.test.mjs\nnot ok 1 - load.test.mjs\n1..1\n" + _node_summary("#", 1, 0, 1),
+    "tap-skipped": "TAP version 13\n# Subtest: a\nok 1 - a # SKIP\n1..1\n" + _node_summary("#", 1, 0, 0, 1),
+    "dot": "..X\n",
+}
+
+
+@pytest.mark.parametrize("out, code, want", [
+    ("fails", 1, ("killed", "breaks", ["breaks"])),
+    ("passes", 0, ("survived", "1 tests passed", [])),
+    ("empty", 0, ("not-a-kill", "no test ran", [])),
+    ("skipped", 0, ("not-a-kill", "no test ran", [])),
+    ("tap-skipped", 0, ("not-a-kill", "no test ran", [])),
+    ("load", 1, ("not-a-kill", "a test file failed to load: load.test.mjs", [])),
+    ("tap", 1, ("killed", "breaks", ["breaks"])),
+    ("tap-load", 1, ("not-a-kill", "a test file failed to load: load.test.mjs", [])),
+    ("dot", 1, ("killed", "exit 1: ..X", [])),  # a reporter srcly cannot read: the exit code, as before
+])
+def test_node_test_rows_decide_the_outcome(tmp_path, out, code, want):
+    outcome, why, _, failed = runners.node_outcome(code, NODE_SPEC[out], ["a.test.mjs", "empty.test.mjs", "load.test.mjs"], tmp_path)
+    assert (outcome, why, failed) == want
+
+
+def test_failing_tests_are_named_for_vitest_and_pytest(tmp_path):
+    report = {"testResults": [{"name": str(tmp_path / "src/a.test.ts"), "assertionResults": [
+        {"status": "passed", "fullName": "a ok"}, {"status": "failed", "fullName": "a > breaks"}]}]}
+    assert runners.vitest_failed(report, tmp_path) == ["src/a.test.ts > a > breaks"]
+    out = "FAILED tests/t.py::test_a[x y] - AssertionError: no\nERROR tests/t.py::test_b - boom\n1 failed, 1 error"
+    assert runners.pytest_failed(None, out) == ["tests/t.py::test_a[x y]", "tests/t.py::test_b"]
+    (tmp_path / "f.txt").write_text("t.py::a\nt.py::a\nt.py::b\n")
+    assert runners.pytest_failed(tmp_path / "f.txt", "") == ["t.py::a", "t.py::b"]
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="needs node")
+def test_node_test_load_failure_is_not_a_kill_and_a_kill_names_its_test(tmp_path, capsys, monkeypatch):
+    root = tmp_path / "nrepo"
+    root.mkdir()
+    (root / "package.json").write_text('{"type": "module"}')
+    (root / "clamp.mjs").write_text("export function clamp(x, lo) {\n  if (x < lo) {\n    return lo;\n  }\n  return x;\n}\n")
+    (root / "clamp.test.mjs").write_text(
+        "import test from 'node:test';\nimport assert from 'node:assert';\nimport { clamp } from './clamp.mjs';\n"
+        "test('clamps low', () => assert.equal(clamp(-1, 0), 0));\n")
+    subprocess.run(["git", "init", "-q"], cwd=root, check=True)
+    subprocess.run(["git", "add", "-A"], cwd=root, check=True)
+    monkeypatch.chdir(root)
+    code, res = _caller(capsys, cmd=["node", "--test"], tests=["clamp.test.mjs"], replaces=[
+        "clamp.mjs:return lo;::return x;",  # a kill
+        "clamp.mjs:export function clamp::throw new Error('load');\nexport function clamp",  # the test file cannot load
+    ])
+    assert code == 0, res
+    rows = [r for r in res["rows"] if r["kind"] != "control"]
+    assert [(r["outcome"], r["failed"]) for r in rows] == [("killed", ["clamps low"]), ("not-a-kill", [])]
+    assert rows[1]["why"] == "a test file failed to load: clamp.test.mjs"
+
+
+# --- review regressions ---------------------------------------------------------------------------
+
+
+def _planned_caller(capsys, **kw) -> dict:
+    command.run(kw.pop("at", None), [], fmt="json", list_only=True, **kw)
+    return json.loads(capsys.readouterr().out)
+
+
+def test_a_def_line_or_an_appended_line_belongs_to_its_function(repo, tmp_path, capsys):
+    (repo / "mod.py").write_text(MOD.replace("def count_down(x):", "def count_down(x, step=1):"))
+    for replace in ("mod.py:def count_down(x, step=1)::def count_down(x, step=2)", "mod.py:step=1::step=2"):
+        assert _planned_caller(capsys, replaces=[replace])["planned"][-1]["function"] == "count_down@9"
+    tail = "--- a/mod.py\n+++ b/mod.py\n@@ -21,3 +21,4 @@\n     if x:\n         return 1\n     return 0\n+    return 2\n"
+    (tmp_path / "tail.diff").write_text(tail)
+    assert _planned_caller(capsys, patches=[str(tmp_path / "tail.diff")])["planned"][-1]["function"] == "unused@17"
+
+
+def test_srclys_own_mutants_on_one_line_have_their_own_ids(repo, capsys):
+    (repo / "mod.py").write_text("def both(a, b, c, d):\n    if a < b and c < d:\n        return 1\n    return 0\n")
+    planned = _planned_caller(capsys, at="mod.py:both")["planned"]
+    off = [p["id"] for p in planned if p["kind"] == "off-by-one"]
+    assert len(off) == 2 and len(set(off)) == 2
+
+
+def test_a_listing_does_not_replace_a_runs_record(repo, capsys, monkeypatch, tmp_path):
+    _, res = _caller(capsys, cold=True, replaces=["mod.py:return lo::return hi"])
+    mid = res["rows"][-1]["id"]
+    _planned_caller(capsys, replaces=["mod.py:return lo::return hi"])
+    receipt = tmp_path / "out" / "r.json"
+    receipt.parent.mkdir()
+    monkeypatch.chdir(receipt.parent)
+    code, again = _caller(capsys, cmd=[], cold=True, replay=mid, receipt="r.json")  # relative to the caller's folder
+    assert code == 0 and again["rows"][-1]["outcome"] == "killed"
+    assert receipt.exists() and not (repo / "r.json").exists()
+    assert {"started", "total_s", "schema"} <= set(again)  # stdout's JSON is the whole receipt
+
+
+def test_replay_picks_the_record_of_the_checkout_it_runs_in(repo, tmp_path, capsys, monkeypatch):
+    other = tmp_path / "other"
+    shutil.copytree(repo, other)
+    _, a = _caller(capsys, cold=True, replaces=["mod.py:return lo::return hi"])
+    monkeypatch.chdir(other)
+    _, b = _caller(capsys, cold=True, replaces=["mod.py:return lo::return hi"])
+    assert a["rows"][-1]["id"] == b["rows"][-1]["id"]
+    _, again = _caller(capsys, cmd=[], cold=True, replay=a["rows"][-1]["id"])
+    assert again["checkout"]["top"] == str(other.resolve())
+    monkeypatch.chdir(tmp_path)
+    with pytest.raises(SystemExit, match="ran in 2 checkouts"):
+        command.run(None, [], replay=a["rows"][-1]["id"])
+
+
+def test_replay_after_the_file_moves(repo, capsys):
+    _, res = _caller(capsys, cold=True, replaces=["mod.py:return lo::return hi"])
+    mid = res["rows"][-1]["id"]
+    (repo / "mod.py").write_text("import os\n\n" + MOD)
+    _, again = _caller(capsys, cmd=[], cold=True, replay=mid)
+    assert again["replay"] == mid and again["replayed_as"] != mid
+    assert again["rows"][-1]["line"] == 5 and again["rows"][-1]["outcome"] == "killed"
+    # srcly's own mutants are found again by operator and text.
+    _, own = _caller(capsys, at="mod.py:clamp", cold=True, limit=1)
+    first = own["rows"][1]
+    (repo / "mod.py").write_text("import sys\n" + (repo / "mod.py").read_text())
+    _, again = _caller(capsys, cmd=[], cold=True, replay=first["id"])
+    assert again["rows"][-1]["kind"] == first["kind"] and again["rows"][-1]["line"] == first["line"] + 1
+
+
+def test_replay_stops_when_the_recorded_line_picks_another_match(repo, tmp_path, capsys):
+    # `return 9` sits on lines 3 and 5; the hunk's header picks line 5. Two lines added above move the other one to 5.
+    (repo / "f.py").write_text("def f(x):\n    if x > 1:\n        return 9\n    if x > 0:\n        return 9\n    return 0\n")
+    (repo / "test_f.py").write_text("from f import f\n\n\ndef test_f():\n    assert f(1) == 9\n    assert f(2) == 9\n")
+    subprocess.run(["git", "add", "-A"], cwd=repo, check=True)
+    (tmp_path / "d.diff").write_text("--- a/f.py\n+++ b/f.py\n@@ -5,1 +5,1 @@\n-        return 9\n+        return 8\n")
+    _, res = _caller(capsys, cold=True, tests=["test_f.py"], patches=[str(tmp_path / "d.diff")])
+    assert (res["rows"][-1]["line"], res["rows"][-1]["outcome"]) == (5, "killed")
+    (repo / "f.py").write_text("\n\n" + (repo / "f.py").read_text())
+    with pytest.raises(SystemExit, match="recorded line no longer picks the same one"):
+        command.run(None, [], replay=res["rows"][-1]["id"])
+
+
+def test_a_hunk_is_read_by_its_line_counts(repo, tmp_path):
+    from app.services.mutate import caller
+
+    src = b"a = 1\n-- note\nb = 2\n"
+    diff = b"--- a/x.py\n+++ b/x.py\n@@ -1,3 +1,2 @@\n a = 1\n--- note\n-b = 2\n+b = 3\n"
+    (tmp_path / "x.py").write_bytes(src)
+    _, hunks = caller.parse_patch(diff, tmp_path, tmp_path, "--patch d")
+    assert hunks == [(src, b"a = 1\nb = 3\n", 1)]
+    with pytest.raises(SystemExit, match="ends before its header's line counts"):
+        caller.parse_patch(b"--- a/x.py\n+++ b/x.py\n@@ -1,3 +1,3 @@\n a = 1\n", tmp_path, tmp_path, "--patch d")
+
+
+def test_a_function_named_by_a_dotted_key_gets_its_control():
+    import tempfile
+
+    from app.services.mutate import caller
+
+    src = b'export const routes = {\n  "a.b": function (x) {\n    return x + 1;\n  },\n};\n'
+    with tempfile.TemporaryDirectory() as d:
+        f = Path(d) / "x.ts"
+        f.write_bytes(src)
+        cm = caller.build("replace", "r", f, Path(d), src, [(b"x + 1", b"x + 2", None)], "--replace x.ts")
+        name, start = mutants.enclosing(f, *cm.where(src))
+        assert name.endswith("a.b@2")
+        assert mutants.control_for(f, src, start).kind == "control"
+        assert mutants.plan(f, name, start=start).lines == (2, 4)
+
+
+def test_at_takes_a_line_and_a_git_root_path(repo, capsys, monkeypatch):
+    # `srcly changes` prints Git-root paths and a start line: break-it feeds them to --at as they are.
+    sub = repo / "pkg"
+    sub.mkdir()
+    (sub / "conftest.py").write_text("")
+    monkeypatch.chdir(sub)
+    by_root = _planned_caller(capsys, at="mod.py:clamp")
+    assert (by_root["file"], by_root["symbol"]) == ("../mod.py", "clamp")
+    monkeypatch.chdir(repo)
+    by_line = _planned_caller(capsys, at="mod.py@11")  # inside count_down's while
+    assert (by_line["symbol"], by_line["lines"]) == ("count_down@9", [9, 14])
+    assert [p["id"] for p in by_line["planned"]] == [p["id"] for p in _planned_caller(capsys, at="mod.py:count_down")["planned"]]
+    with pytest.raises(SystemExit, match="line 8 of mod.py is in no named function"):
+        command.run("mod.py@8", [], list_only=True)
