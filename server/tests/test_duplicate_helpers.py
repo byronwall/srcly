@@ -38,6 +38,13 @@ def test_a_folder_scan_counts_copies_outside_the_folder(tmp_path: Path):
     assert "(src/archive.ts:2, src/uploads.ts:2)" in found[0].message
 
 
-def test_a_space_inside_a_string_is_part_of_the_body():
-    spaced, tight = (duplicate_helpers.helpers("a.ts", f"export function formatBytes(n: number) {{ return `${{n}}{gap}B`; }}".encode())[0] for gap in (" ", ""))
-    assert spaced.body != tight.body
+def test_string_text_counts_exactly_and_template_code_is_code():
+    def body(code: str) -> str:
+        return duplicate_helpers.helpers("a.ts", f"export function formatBytes(n: number) {{ {code} }}".encode())[0].body
+
+    # Text is output: a space, a second space, an entity's `;` each change it.
+    assert body("return `${n} B`;") != body("return `${n}B`;")
+    assert body("return `${n}  B`;") != body("return `${n} B`;")
+    assert body('return String(n).replace(/&/g, "&amp;");') != body('return String(n).replace(/&/g, "&amp");')
+    # Code inside ${...} is code: its spacing does not count.
+    assert body("return `${n / 1024} KB`;") == body("return `${n/1024} KB`")

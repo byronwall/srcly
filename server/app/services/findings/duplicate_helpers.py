@@ -34,6 +34,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional
 
+from tree_sitter import Node
+
 from app.config import MAX_ANALYZED_FILE_BYTES
 from app.services.deps.common import is_test_path
 from app.services.findings.model import Finding
@@ -47,7 +49,6 @@ ROLE = re.compile(r"^_?(test|setup|teardown|main|init|handle|on|get|set|is|has|t
 # Example, fixture and story files hold copies on purpose.
 SAMPLES = re.compile(r"(^|/)(examples?|fixtures?|__fixtures__|e2e|specs?)/|[.]stories[.]")
 _PACKAGE_FILES = ("package.json",)
-_COMMENT = re.compile(r"//[^\n]*|/\*.*?\*/", re.S)
 _TS_PARAMS = frozenset({"required_parameter", "optional_parameter"})
 # A body at least this similar (difflib ratio) to another copy's is the same job, whatever its types say.
 SIMILAR = 0.6
@@ -117,11 +118,8 @@ def helpers(path: str, source: bytes) -> list[Helper]:
         if not NAME.match(name) or ROLE.match(name):
             continue
         params = _params(node.child_by_field_name("parameters") or node.child_by_field_name("parameter"))
-        # Tokens, so line breaks, spacing outside strings and semicolons do not count; nor does the return
-        # annotation (`: string | null`).
-        tokens = _TOKEN.findall(_STRING.sub(_keep_spaces, _COMMENT.sub("", _text(node.child_by_field_name("body")))))
         names = {param: f"${i}" for i, (param, _type) in enumerate(params) if param}
-        body = " ".join(names.get(t, t) if i == 0 or tokens[i - 1] != "." else t for i, t in enumerate(tokens) if t != ";")
+        body = " ".join(_tokens(node.child_by_field_name("body"), names))
         out.append(Helper(name, path, node.start_point.row + 1, body, tuple(t for _n, t in params)))
     return out
 
@@ -140,13 +138,30 @@ def _same_type(x: Optional[str], y: Optional[str]) -> bool:
     return x is None or y is None or x == y or bool(_words(x) & _words(y))
 
 
-_TOKEN = re.compile(r"[\w$]+|\S")
-_STRING = re.compile(r"""(["'`])(?:\\.|(?!\1).)*\1""", re.S)
+_TEXT = {"string_fragment", "escape_sequence", "regex", "jsx_text"}  # literal text: kept exactly, as one token
 
 
-def _keep_spaces(m: re.Match) -> str:
-    """A space inside a string is output (`"17 B"` vs `"17B"`): mark it so it stays a token."""
-    return re.sub(r"\s+", "\u2423", m.group(0))
+def _tokens(body: Node, names: dict[str, str]) -> list[str]:
+    """A function body's tokens from its syntax tree.
+
+    Line breaks, spacing, comments and statement semicolons do not count; the text of a string, a
+    template or a regex counts exactly (`"17 B"` is not `"17B"`), and code in `${...}` is code.
+    Parameters are renamed by position (`$0`, `$1`), so their names do not count either.
+    """
+    out: list[str] = []
+    stack = [body]
+    while stack:
+        n = stack.pop()
+        if n.type == "comment" or n.type == ";":
+            continue
+        if n.type in _TEXT or n.child_count == 0:
+            text = _text(n)
+            if n.type in ("identifier", "shorthand_property_identifier"):
+                text = names.get(text, text)
+            out.append(text.replace(" ", "\u2423") if n.type in _TEXT else text)
+            continue
+        stack.extend(reversed(n.children))
+    return out
 
 
 @functools.lru_cache(maxsize=65536)
