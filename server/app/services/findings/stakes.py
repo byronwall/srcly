@@ -44,6 +44,7 @@ RULES: dict[str, Stakes] = {
     "dead-nullish-fallback": "dead",
     "duplicate-type": "style",
     "duplicate-helper": "style",
+    "import-cycle": "style",
     "comment-restates-code": "style",
     "copied-type-cast": "style",
     "await-in-loop": "style",

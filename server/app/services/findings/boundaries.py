@@ -56,7 +56,7 @@ from app.services.deps.typescript_deps import (
     external_package,
 )
 from app.services.findings.model import Finding
-from app.services.findings.tools import Tool, ToolTimeout, timeout_for
+from app.services.findings.tools import RepoTool, Tool, ToolTimeout, timeout_for
 
 RULE = "boundary"
 _USE_SERVER = re.compile(r"""^\s*["']use server["']""", re.M)
@@ -435,17 +435,12 @@ def analyze(repo: Path, rules: tuple[srcly_config.Boundary, ...], tool_id: str =
     return findings, reasons, sorted(checked)
 
 
-class BoundaryTool(Tool):
+class BoundaryTool(RepoTool):
     rules = (RULE,)
 
-    def signature(self) -> str:
-        # A scan of a subfolder reads the whole repo's graph, whose changes its own fingerprint does not see.
-        root = self.root.resolve()
-        if root == self.config.repo:
-            return super().signature()
-        from app.services import cache
-
-        return f"{super().signature()}|repo={cache.fingerprint(self.config.repo)}"
+    @property
+    def repo(self) -> Path:
+        return self.config.repo  # where srcly.toml is
 
     def __init__(self, root: Path, config: srcly_config.Config) -> None:
         super().__init__(
@@ -462,11 +457,10 @@ class BoundaryTool(Tool):
 
     def check(self):
         deadline = time.monotonic() + self.timeout
-        root = self.root.resolve()
-        findings, reasons, checked = analyze(self.config.repo, self.config.boundaries, self.id, deadline)
-        inside = lambda p: p == root or root in p.parents  # noqa: E731
+        findings, reasons, checked = analyze(self.repo, self.config.boundaries, self.id, deadline)
+        inside = self.inside
         # A scan of a subfolder lists what the repo's rules find in it.
-        findings = [f for f in findings if inside(Path(f.path))]
+        findings = [f for f in findings if inside(f.path)]
         errors = [e for e in self.config.errors if "[boundaries]" in e]
         relevant = [why for why, sources in reasons.values() if not sources or any(inside(s) for s in sources)]
         if errors or relevant:

@@ -43,7 +43,7 @@ def _env_timeout(name: str, default: float) -> float:
 
 # Generous: these run in the background, never in front of the treemap.
 # ``SRCLY_FINDINGS_TIMEOUT`` overrides every tool's limit.
-DEFAULT_TIMEOUTS = {"tsc": 120.0, "eslint": 120.0, "ruff": 60.0, "srcly-ts": 60.0, "srcly-reach": 60.0, "srcly-solid": 60.0, "srcly-async": 60.0, "srcly-effects": 60.0, "srcly-dup-types": 60.0, "srcly-dup-helpers": 60.0, "srcly-boundaries": 120.0, "srcly-casts": 120.0, "ast-grep": 60.0, "srcly-props": 900.0}
+DEFAULT_TIMEOUTS = {"tsc": 120.0, "eslint": 120.0, "ruff": 60.0, "srcly-ts": 60.0, "srcly-reach": 60.0, "srcly-solid": 60.0, "srcly-async": 60.0, "srcly-effects": 60.0, "srcly-dup-types": 60.0, "srcly-dup-helpers": 60.0, "srcly-import-cycles": 120.0, "srcly-boundaries": 120.0, "srcly-casts": 120.0, "ast-grep": 60.0, "srcly-props": 900.0}
 
 
 def timeout_for(tool: str) -> float:
@@ -94,6 +94,32 @@ class Tool:
             extensions=list(self.extensions),
             exclude_dirs=[str(d) for d in self.exclude_dirs],
         )
+
+
+class RepoTool(Tool):
+    """A tool whose answer reads the whole Git repo (an import graph, copies across folders).
+
+    A scan of a folder lists what the repo scan lists inside it: ``check`` reads ``repo`` and keeps
+    what ``inside`` accepts, and the cache key adds the repo's fingerprint, since an edit outside the
+    folder can change the answer.
+    """
+
+    @property
+    def repo(self) -> Path:
+        from app.services.analysis import find_repo_root
+
+        return find_repo_root(self.root)
+
+    def signature(self) -> str:
+        if self.repo == self.root.resolve():
+            return super().signature()
+        from app.services import cache
+
+        return f"{super().signature()}|repo={cache.fingerprint(self.repo)}"
+
+    def inside(self, path: Path | str) -> bool:
+        root, path = self.root.resolve(), Path(path)
+        return path == root or root in path.parents
 
 
 class SkippedTool(Tool):
