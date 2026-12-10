@@ -17,16 +17,26 @@ more non-test TypeScript files of one package (the nearest ``package.json``), wh
   and a drifted copy is the one worth finding. When only 2 copies are left, their bodies must be
   alike: 60% when the name is in 3 or more files, 85% when it is in only 2 (most 2-file names are
   namesakes);
-- any other name (``plural``, ``isInside``) has the same body in 3 or more files. Such names are too
-  common to group by name alone.
+- any other name (``plural``, ``isInside``) has the same body in 3 or more files; each such body is
+  its own group. Such names are too common to group by name alone.
 
 A same-body group whose copies read a top-level name that each file defines differently
 (``readCollapsed`` and its file's ``COLLAPSED_KEY``) does more than one job: the finding says to pass
-that name in, not to import one copy.
+that name in, not to import one copy. An imported name counts as its definition when a relative
+import resolves, else as where it comes from; ``import.meta`` and ``__dirname`` count as the file's
+folder. When the body also assigns the name (a seed), each file needs its own state, and the
+finding says so.
 
-Bodies are compared token by token, and only what runs counts: line breaks, spacing outside
-strings, semicolons, comments, trailing commas, types (`: T`, `as T`, `<T>`, `x!`), the braces of
-a one-statement body (`=> x` is `{ return x }`) and the names of parameters and locals do not. On srcly,
+A group whose bodies differ (a drift) carries ``bug`` stakes with ``low`` confidence, so it ranks
+above a plain copy: its callers in different files may get different answers for one input, but a
+person must check, since some drifts only read differently (on Visual Notes, 8 of 13 gave different
+answers).
+
+Parameters and bodies are compared token by token, and only what runs counts: line breaks, spacing
+outside strings, semicolons, comments, trailing commas, types (`: T`, `as T`, `<T>`, `x!`), the
+braces of a one-statement body (`=> x` is `{ return x }`), parentheses that change nothing and the
+names of parameters and locals (renamed by position within their scope) do not; a parameter's
+default does. On srcly,
 explorEDA, draftably and Visual Notes (TASK-0136), 53 of 63 name groups were real copies; this rule
 keeps all 53 and drops 5 of the 10 name-only groups.
 """
@@ -35,12 +45,13 @@ from __future__ import annotations
 
 import difflib
 import functools
+import posixpath
 import re
 import time
 from collections import Counter, defaultdict
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Optional
+from typing import Callable, Optional
 
 from tree_sitter import Node
 
@@ -66,6 +77,10 @@ SIMILAR = 0.6
 ALIKE = 0.85
 # A role or one-word name (`plural`, `isInside`) is a group only when this many files have one body.
 WEAK_FILES = 3
+DRIFT_WHY = (
+    "The copies' bodies differ, but srcly cannot run them to tell whether they give different answers: "
+    "check which copy is right."
+)
 
 
 @dataclass(frozen=True)
@@ -78,7 +93,12 @@ class Helper:
     params: tuple[Optional[str], ...]
     """Each parameter's declared type, or None when it has none."""
     reads: tuple[tuple[str, str], ...] = ()
-    """(name, its definition's tokens) for each name the body reads that its file declares at the top level."""
+    """(name, its definition's tokens) for each name the body reads that its file declares at the top level;
+    `import.meta`, `__dirname` and `__filename` read as the file's folder or path."""
+    imports: tuple[tuple[str, str, str], ...] = ()
+    """(name, module specifier, exported name) for each name the body reads that its file imports."""
+    writes: tuple[str, ...] = ()
+    """Names declared outside the function that the body assigns (`state = ...`)."""
 
 
 def _parser(path: str):
@@ -131,24 +151,64 @@ def _top(root):
                     yield _text(name), value
 
 
+def _imports(root) -> dict[str, tuple[str, str]]:
+    """{local name: (module specifier, exported name)}; a default import is `default`, a namespace `*`."""
+    out: dict[str, tuple[str, str]] = {}
+    for top in root.named_children:
+        source = top.child_by_field_name("source") if top.type == "import_statement" else None
+        if source is None:
+            continue
+        spec = _text(source)[1:-1]
+        for clause in (c for c in top.named_children if c.type == "import_clause"):
+            for part in clause.named_children:
+                if part.type == "identifier":
+                    out[_text(part)] = (spec, "default")
+                elif part.type == "namespace_import":
+                    out[_text(part.named_children[-1])] = (spec, "*")
+                elif part.type == "named_imports":
+                    for sp in (c for c in part.named_children if c.type == "import_specifier"):
+                        name, alias = sp.child_by_field_name("name"), sp.child_by_field_name("alias")
+                        out[_text(alias or name)] = (spec, _text(name))
+    return out
+
+
+def definitions(path: str, source: bytes) -> dict[str, str]:
+    """Each top-level declaration's tokens, by name: what another file's import of it reads."""
+    return {name: _shape(node) for name, node in _top(_parser(path).parse(source).root_node)}
+
+
+def _shape(node) -> str:
+    return _body(node).tokens if node.type in _FUNCTIONS else " ".join(_tokens(node, {}))
+
+
 def helpers(path: str, source: bytes) -> list[Helper]:
     root = _parser(path).parse(source).root_node
     defs: dict[str, str] = {}
     fns = []
     for name, node in _top(root):
         if node.type in _FUNCTIONS:
-            body, free = _body(node)
-            defs[name] = body
-            fns.append((name, node, body, free))
+            body = _body(node)
+            defs[name] = body.tokens
+            fns.append((name, node, body))
         else:
-            defs[name] = " ".join(_tokens(node, {}))
+            defs[name] = _shape(node)
+    imports = _imports(root)
+    folder = posixpath.dirname(path)
+    # Module-relative values: the same text reads another folder in another file.
+    where = {"import.meta": folder, "__dirname": folder, "__filename": path}
     out = []
-    for name, node, body, free in fns:
+    for name, node, body in fns:
         if not HELPER.match(name):
             continue
         params = _params(node.child_by_field_name("parameters") or node.child_by_field_name("parameter"))
-        reads = tuple(sorted((n, defs[n]) for n in free if n in defs and n != name))
-        out.append(Helper(name, path, node.start_point.row + 1, body, tuple(t for _n, t in params), reads))
+        reads = {n: defs[n] for n in body.free if n in defs and n != name}
+        reads |= {n: f"<{v}>" for n, v in where.items() if n in body.free or (n == "import.meta" and "import . meta" in body.tokens)}
+        out.append(Helper(
+            name, path, node.start_point.row + 1, body.tokens, tuple(t for _n, t in params),
+            tuple(sorted(reads.items())),
+            tuple(sorted((n, *imports[n]) for n in body.free if n in imports and n not in defs)),
+            tuple(sorted(n for n in body.writes if n in defs or n in imports)),
+        ))
     return out
 
 
@@ -183,61 +243,115 @@ _CLOSE = frozenset({"}", "]", ")"})
 # Statement bodies that may go without braces: `if (x) return y` is `if (x) { return y }`.
 _BODIES = {"if_statement": "consequence", "for_statement": "body", "for_in_statement": "body", "while_statement": "body", "do_statement": "body"}
 _SHORTHAND = frozenset({"shorthand_property_identifier", "shorthand_property_identifier_pattern"})
+# Parentheses around these never change what runs (`(s.trim() as string).x` is `s.trim().x`), unless `?.` is inside.
+_PRIMARY = frozenset({
+    "identifier", "member_expression", "subscript_expression", "call_expression", "parenthesized_expression",
+    "this", "string", "number", "template_string", "true", "false", "null", "undefined", "array",
+})
+# Where bindings live: a function holds its parameters and `var`s; a block, a loop head, a catch
+# or a switch body holds its `let`, `const`, `class` and inner `function` declarations.
+_FUNCTION_SCOPES = _FUNCTIONS | {"method_definition", "generator_function", "generator_function_declaration"}
+_BLOCK_SCOPES = frozenset({"statement_block", "for_statement", "for_in_statement", "catch_clause", "switch_body", "class_body"})
+_WRITES = {"assignment_expression": "left", "augmented_assignment_expression": "left", "update_expression": "argument"}
+
+Chain = tuple  # ((scope node id, is a function), ...), innermost last
 
 
-def _bind(pattern, names: dict[str, str]) -> None:
-    """Name each binding in a pattern (`x`, `{ a, b: c }`, `[d, ...e]`) by position, the first time it is seen."""
+def _enter(n, chain: Chain) -> Chain:
+    if n.type in _FUNCTION_SCOPES:
+        return (*chain, (n.id, True))
+    if n.type in _BLOCK_SCOPES:
+        return (*chain, (n.id, False))
+    return chain
+
+
+def _patterns(pattern):
+    """The binding identifiers of a pattern (`x`, `{ a, b: c }`, `[d, ...e = 1]`), in source order."""
     if pattern is None:
         return
     if pattern.type in ("identifier", "shorthand_property_identifier_pattern"):
-        names.setdefault(_text(pattern), f"${len(names)}")
+        yield pattern
     elif pattern.type == "pair_pattern":
-        _bind(pattern.child_by_field_name("value"), names)
+        yield from _patterns(pattern.child_by_field_name("value"))
     elif pattern.type in ("object_assignment_pattern", "assignment_pattern"):
-        _bind(pattern.child_by_field_name("left"), names)
+        yield from _patterns(pattern.child_by_field_name("left"))
     elif pattern.type in ("object_pattern", "array_pattern", "rest_pattern"):
         for c in pattern.named_children:
-            _bind(c, names)
+            yield from _patterns(c)
 
 
-def _locals(node, names: dict[str, str]) -> dict[str, str]:
-    """Every name a function declares, in source order: its parameters, then the variables, inner
-    parameters, catch bindings and inner functions of its body."""
-    stack = [node]
+def _scopes(fn) -> dict[tuple[int, str], str]:
+    """Each binding in a function, keyed by (the scope that holds it, its name), named by position (`$0`, `$1`).
+
+    A name means the innermost binding whose scope encloses it, so an inner `g` and an outer `g`
+    are two names, and renaming one of them alone changes nothing.
+    """
+    names: dict[tuple[int, str], str] = {}
+
+    def bind(pattern, scope) -> None:
+        for p in _patterns(pattern):
+            names.setdefault((scope, _text(p)), f"${len(names)}")
+
+    def fn_of(chain: Chain) -> int:
+        return next(sid for sid, is_fn in reversed(chain) if is_fn)
+
+    stack: list = [(fn, ())]
     while stack:
-        n = stack.pop()
+        n, outer = stack.pop()
         t = n.type
+        if t in _TYPES:
+            continue
+        chain = _enter(n, outer)
         if t in ("required_parameter", "optional_parameter"):
-            _bind(n.child_by_field_name("pattern"), names)
-        elif t == "variable_declarator":
-            _bind(n.child_by_field_name("name"), names)
+            bind(n.child_by_field_name("pattern"), fn_of(chain))
         elif t == "arrow_function":
-            _bind(n.child_by_field_name("parameter"), names)
+            bind(n.child_by_field_name("parameter"), n.id)
+        elif t == "variable_declarator":
+            var = n.parent is not None and n.parent.type == "variable_declaration"
+            bind(n.child_by_field_name("name"), fn_of(chain) if var else chain[-1][0])
         elif t == "catch_clause":
-            _bind(n.child_by_field_name("parameter"), names)
+            bind(n.child_by_field_name("parameter"), n.id)
         elif t == "for_in_statement" and n.child_by_field_name("kind") is not None:
-            _bind(n.child_by_field_name("left"), names)
-        elif t in ("function_declaration", "class_declaration") and n is not node:
-            _bind(n.child_by_field_name("name"), names)
-        if t not in _TYPES:
-            stack.extend(reversed(n.named_children))
+            var = _text(n.child_by_field_name("kind")) == "var"
+            bind(n.child_by_field_name("left"), fn_of(chain) if var else n.id)
+        elif t in ("function_declaration", "generator_function_declaration", "class_declaration") and n is not fn:
+            bind(n.child_by_field_name("name"), outer[-1][0])
+        elif t in ("function_expression", "function", "generator_function") and n is not fn:
+            bind(n.child_by_field_name("name"), n.id)
+        stack.extend((c, chain) for c in reversed(n.named_children))
     return names
 
 
-def _tokens(body: Node, names: dict[str, str], free: Optional[set[str]] = None) -> list[str]:
+def _resolve(name: str, chain: Chain, names: dict[tuple[int, str], str]) -> Optional[str]:
+    for sid, _is_fn in reversed(chain):
+        hit = names.get((sid, name))
+        if hit is not None:
+            return hit
+    return None
+
+
+def _uncast(n):
+    while n.type in _CASTS:
+        n = n.named_children[-1] if n.type == "type_assertion" else n.named_children[0]
+    return n
+
+
+def _tokens(body: Node, names: dict[tuple[int, str], str], free: Optional[set[str]] = None,
+            writes: Optional[set[str]] = None, chain: Chain = ()) -> list[str]:
     """A function body's tokens from its syntax tree.
 
     Only what runs counts. Line breaks, spacing, comments, statement semicolons, trailing commas,
-    types (`: T`, `as T`, `<T>`, `!`) and the braces of a one-statement body (`=> x` is
-    `{ return x }`) do not; the text of a string, a template or a regex counts exactly (`"17 B"` is
-    not `"17B"`), and code in `${...}` is code. Parameters and locals are renamed by position
-    (`$0`, `$1`), so their names do not count either; a shorthand property keeps its key. Any other
-    name the body reads goes into ``free``.
+    types (`: T`, `as T`, `<T>`, `!`), the braces of a one-statement body (`=> x` is
+    `{ return x }`) and parentheses that change nothing do not; the text of a string, a template
+    or a regex counts exactly (`"17 B"` is not `"17B"`), and code in `${...}` is code. Bindings
+    are renamed by position in their scope (`$0`, `$1`), so their names do not count either; a
+    shorthand property keeps its key. Any other name the body reads goes into ``free``, and into
+    ``writes`` when the body assigns it.
     """
     out: list[str] = []
-    stack: list = [body]
+    stack: list = [(body, chain)]
     while stack:
-        n = stack.pop()
+        n, outer = stack.pop()
         if isinstance(n, str):
             out.append(n)
             continue
@@ -253,22 +367,30 @@ def _tokens(body: Node, names: dict[str, str], free: Optional[set[str]] = None) 
         if t == "?" and n.parent is not None and n.parent.type == "optional_parameter":
             continue
         if t in _CASTS:
-            stack.append(n.named_children[-1] if t == "type_assertion" else n.named_children[0])
+            stack.append((_uncast(n), outer))
             continue
-        if t in _SHORTHAND and _text(n) in names:
-            out += [_text(n), ":", names[_text(n)]]
-            continue
-        if t in _TEXT or n.child_count == 0:
+        if t == "parenthesized_expression" and n.named_child_count == 1:
+            inner = _uncast(n.named_children[0])
+            keep = n.parent is not None and n.parent.type == "new_expression"
+            if inner.type in _PRIMARY and "?." not in _text(inner) and not keep:
+                stack.append((inner, outer))
+                continue
+        chain = _enter(n, outer)
+        if t in _TEXT or n.child_count == 0 or t in _SHORTHAND:
             text = _text(n)
-            if t == "identifier" or t == "shorthand_property_identifier":
-                if text in names:
-                    text = names[text]
-                elif free is not None:
+            if t == "identifier" or t in _SHORTHAND:
+                hit = _resolve(text, chain, names)
+                if hit is not None:
+                    out += [text, ":", hit] if t in _SHORTHAND else [hit]
+                    continue
+                if free is not None:
                     free.add(text)
-            out.append(text.replace(" ", "\u2423") if t in _TEXT else text)
+                if writes is not None and n.parent is not None and n.parent.type in _WRITES and n.parent.child_by_field_name(_WRITES[n.parent.type]) == n:
+                    writes.add(text)
+            out.append(text.replace(" ", "␣") if t in _TEXT else text)
             continue
         if t == "arrow_function":
-            stack.extend(reversed(_arrow(n)))
+            stack.extend((p, chain) for p in reversed(_arrow(n)))
             continue
         kids: list = list(n.children)
         body_field = _BODIES.get(t)
@@ -278,7 +400,7 @@ def _tokens(body: Node, names: dict[str, str], free: Optional[set[str]] = None) 
                 at = kids.index(inner) if inner in kids else -1
                 if at >= 0:
                     kids[at : at + 1] = ["{", inner, "}"]
-        stack.extend(reversed(kids))
+        stack.extend((k, chain) for k in reversed(kids))
     return out
 
 
@@ -301,14 +423,30 @@ def _unparen(n):
     return n
 
 
-def _body(fn) -> tuple[str, set[str]]:
-    """A function's body as tokens (an expression body reads as `{ return e }`), and the free names it reads."""
-    names = _locals(fn, {})
+@dataclass
+class _Body:
+    tokens: str
+    free: set[str]
+    writes: set[str]
+
+
+def _body(fn) -> _Body:
+    """A function's parameters and body as tokens (an expression body reads as `{ return e }`; a
+    parameter's default and shape count, its name and type do not), and the free names it reads and writes."""
+    names = _scopes(fn)
     free: set[str] = set()
+    writes: set[str] = set()
+    chain = _enter(fn, ())
+    params = fn.child_by_field_name("parameters")
+    single = fn.child_by_field_name("parameter")
+    head = (["(", *_tokens(single, names, free, writes, chain), ")"] if single is not None
+            else _tokens(params, names, free, writes, chain) if params is not None else [])
     body = fn.child_by_field_name("body")
     if body is not None and body.type != "statement_block":
-        return " ".join(["{", "return", *_tokens(_unparen(body), names, free), "}"]), free
-    return " ".join(_tokens(body, names, free)), free
+        tail = ["{", "return", *_tokens(_unparen(body), names, free, writes, chain), "}"]
+    else:
+        tail = _tokens(body, names, free, writes, chain) if body is not None else []
+    return _Body(" ".join(head + tail), free, writes)
 
 
 @functools.lru_cache(maxsize=65536)
@@ -356,13 +494,32 @@ def _files(copies: list[Helper]) -> int:
     return len({c.path for c in copies})
 
 
-def _differing_reads(copies: list[Helper]) -> list[str]:
-    """Names the copies read whose file-local definitions differ: one body, more than one job."""
-    defs: dict[str, set[str]] = defaultdict(set)
+_EXT = re.compile(r"[.](m|c)?(t|j)sx?$")
+Resolve = Callable[[str, str, str], Optional[str]]
+
+
+def _source(c: Helper, spec: str, name: str, resolve: Optional[Resolve]) -> str:
+    """What an imported name is: its definition's tokens when ``resolve`` finds it, else where it comes from."""
+    found = resolve(c.path, spec, name) if resolve is not None else None
+    if found is not None:
+        return found
+    if spec.startswith("."):
+        return f"<import {_EXT.sub('', posixpath.normpath(posixpath.join(posixpath.dirname(c.path), spec)))} {name}>"
+    return f"<import {spec.removeprefix('node:')} {'*' if name == 'default' else name}>"
+
+
+def _differing_reads(copies: list[Helper], resolve: Optional[Resolve]) -> list[str]:
+    """Names the copies read whose definitions differ between files: one body, more than one job.
+
+    A name one file defines and another imports from elsewhere differs too, unless the import
+    resolves to the same definition (``resolve``)."""
+    seen: dict[str, set[str]] = defaultdict(set)
     for c in copies:
         for n, d in c.reads:
-            defs[n].add(d)
-    return sorted(n for n, ds in defs.items() if len(ds) > 1)
+            seen[n].add(d)
+        for n, spec, name in c.imports:
+            seen[n].add(_source(c, spec, name, resolve))
+    return sorted(n for n, ds in seen.items() if len(ds) > 1)
 
 
 def _names(names: list[str]) -> str:
@@ -370,13 +527,14 @@ def _names(names: list[str]) -> str:
     return quoted[0] if len(quoted) == 1 else f"{', '.join(quoted[:-1])} and {quoted[-1]}"
 
 
-def _kept(name: str, copies: list[Helper]) -> list[Helper]:
-    """The copies a finding is about, or none when the name is not a group."""
+def _kept(name: str, copies: list[Helper]) -> list[list[Helper]]:
+    """The copies each finding for one name is about: none when the name is not a group."""
     if not _strong(name):
         # A role or one-word name is too common to group by: only a body copied into 3+ files counts.
-        top = Counter(c.body for c in copies).most_common(1)[0][0]
-        same = [c for c in copies if c.body == top]
-        return same if _files(same) >= WEAK_FILES else []
+        by_body: dict[str, list[Helper]] = defaultdict(list)
+        for c in copies:
+            by_body[c.body].append(c)
+        return [same for same in by_body.values() if _files(same) >= WEAK_FILES]
     kept = _same_job(copies)
     files = _files(kept)
     # Two copies: a shared name, unless their bodies are alike. A name in only 2 files needs more alike
@@ -384,11 +542,39 @@ def _kept(name: str, copies: list[Helper]) -> list[Helper]:
     need = ALIKE if _files(copies) == 2 else SIMILAR
     if files < 2 or (files == 2 and _similarity(kept[0], kept[-1]) < need):
         return []
-    return kept
+    return [kept]
 
 
-def groups(found: list[Helper], package_of) -> list[tuple[Helper, str]]:
-    """(the copy to place the finding on, its message) for each group."""
+@dataclass(frozen=True)
+class Group:
+    at: Helper
+    """The copy the finding sits on: the one that differs, else the first."""
+    text: str
+    drift: bool
+    """Whether the copies' bodies differ, so callers in different files may get different answers."""
+
+
+def _same_body(name: str, kept: list[Helper], where: str, resolve: Optional[Resolve]) -> str:
+    at = kept[0]
+    others = ", ".join(_where(c) for c in kept if c is not at)
+    text = f"`{name}` is declared in {len(kept)} files{where} with the same body: here and {others}."
+    reads = _differing_reads(kept, resolve)
+    if not reads:
+        return text + " Keep one and import it."
+    written = [n for n in reads if any(n in c.writes for c in kept)]
+    if written:
+        # A value parameter would drop the update: each file needs its own state.
+        return text + (
+            f" Same body, but each file keeps its own {_names(written)}, which the body changes: "
+            f"keep one that makes the state and the function together, and have each file make its own."
+        )
+    it, them = ("it", "a parameter") if len(reads) == 1 else ("them", "parameters")
+    differ = "differs" if len(reads) == 1 else "differ"
+    return text + f" Same body, but {_names(reads)} {differ} per file: keep one that takes {it} as {them}, and pass {it} in."
+
+
+def groups(found: list[Helper], package_of, resolve: Optional[Resolve] = None) -> list[Group]:
+    """One finding per group. ``resolve(path, specifier, name)`` gives an imported name's definition tokens, or None."""
     by_key: dict[tuple[str, str], list[Helper]] = defaultdict(list)
     for h in found:
         by_key[(package_of(h.path), h.name)].append(h)
@@ -396,49 +582,39 @@ def groups(found: list[Helper], package_of) -> list[tuple[Helper, str]]:
     for (pkg, name), copies in sorted(by_key.items()):
         if _files(copies) < 2:
             continue
-        kept = _kept(name, copies)
-        if not kept:
-            continue
-        # A role or one-word name's other copies are namesakes, not worth listing.
-        left = sorted(set(copies) - set(kept), key=lambda c: (c.path, c.line)) if _strong(name) else []
-        where = f" of {pkg}" if pkg else ""
-        classes = Counter(c.body for c in kept).most_common()
-        top, top_n = classes[0]
-        if len(classes) == 1:
-            at = kept[0]
-            others = ", ".join(_where(c) for c in kept if c is not at)
-            text = f"`{name}` is declared in {len(kept)} files{where} with the same body: here and {others}."
-            reads = _differing_reads(kept)
-            if reads:
-                it, them = ("it", "a parameter") if len(reads) == 1 else ("them", "parameters")
-                differ = "differs" if len(reads) == 1 else "differ"
-                text += f" Same body, but {_names(reads)} {differ} per file: keep one that takes {it} as {them}, and pass {it} in."
+        for kept in _kept(name, copies):
+            # A role or one-word name's other copies are namesakes, not worth listing.
+            left = sorted(set(copies) - set(kept), key=lambda c: (c.path, c.line)) if _strong(name) else []
+            where = f" of {pkg}" if pkg else ""
+            classes = Counter(c.body for c in kept).most_common()
+            top, top_n = classes[0]
+            if len(classes) == 1:
+                at = kept[0]
+                text = _same_body(name, kept, where, resolve)
+            elif top_n >= 2:
+                odd = [c for c in kept if c.body != top]
+                at = odd[0]
+                same = ", ".join(_where(c) for c in kept if c.body == top)
+                rest = "".join(f", {_where(c)}" for c in odd[1:])
+                differ = f"this copy and {rest[2:]} differ" if rest else "this copy differs"
+                text = (
+                    f"`{name}` is declared in {len(kept)} files{where}. {top_n} have the same body ({same}); "
+                    f"{differ}. Check which is right, then keep one and import it."
+                )
+                reads = sorted({n for body, k in classes if k >= 2 for n in _differing_reads([c for c in kept if c.body == body], resolve)})
+                if reads:
+                    differ = "differs" if len(reads) == 1 else "differ"
+                    text += f" Copies with the same body read {_names(reads)}, which {differ} per file, so they may not agree either."
             else:
-                text += " Keep one and import it."
-        elif top_n >= 2:
-            odd = [c for c in kept if c.body != top]
-            at = odd[0]
-            same = ", ".join(_where(c) for c in kept if c.body == top)
-            rest = "".join(f", {_where(c)}" for c in odd[1:])
-            differ = f"this copy and {rest[2:]} differ" if rest else "this copy differs"
-            text = (
-                f"`{name}` is declared in {len(kept)} files{where}. {top_n} have the same body ({same}); "
-                f"{differ}. Check which is right, then keep one and import it."
-            )
-            reads = sorted({n for body, k in classes if k >= 2 for n in _differing_reads([c for c in kept if c.body == body])})
-            if reads:
-                differ = "differs" if len(reads) == 1 else "differ"
-                text += f" Copies with the same body read {_names(reads)}, which {differ} per file, so they may not agree either."
-        else:
-            at = kept[0]
-            others = ", ".join(_where(c) for c in kept if c is not at)
-            text = (
-                f"`{name}` is declared in {len(kept)} files{where} and no two bodies match: here and {others}. "
-                f"Compare them: callers in different files may get different answers for one input."
-            )
-        if left:
-            text += f" Left out, as unlike some copies in both parameter types and body: {', '.join(_where(c) for c in left)}."
-        out.append((at, text))
+                at = kept[0]
+                others = ", ".join(_where(c) for c in kept if c is not at)
+                text = (
+                    f"`{name}` is declared in {len(kept)} files{where} and no two bodies match: here and {others}. "
+                    f"Compare them: callers in different files may get different answers for one input."
+                )
+            if left:
+                text += f" Left out, as unlike some copies in both parameter types and body: {', '.join(_where(c) for c in left)}."
+            out.append(Group(at, text, len(classes) > 1))
     return out
 
 
@@ -474,9 +650,35 @@ def check_files(root: Path, files: list[str], tool_id: str, deadline: float) -> 
             continue
         checked.append(str(full))
         found.extend(helpers(rel, source))
+
+    defs: dict[str, dict[str, str]] = {}
+
+    def resolve(importer: str, spec: str, name: str) -> Optional[str]:
+        """The tokens of what a relative import names, read from the file it points to."""
+        if not spec.startswith("."):
+            return None
+        base = _EXT.sub("", posixpath.normpath(posixpath.join(posixpath.dirname(importer), spec)))
+        for rel in (base + e for e in (*EXTENSIONS, *(f"/index{x}" for x in EXTENSIONS))):
+            if rel not in defs:
+                full = (root / rel).resolve()
+                try:
+                    ok = full.is_relative_to(root) and full.is_file() and full.stat().st_size <= MAX_ANALYZED_FILE_BYTES
+                    defs[rel] = definitions(rel, full.read_bytes()) if ok else {}
+                except OSError:
+                    defs[rel] = {}
+            if defs[rel]:
+                return defs[rel].get(name)
+        return None
+
+    # A drift (copies that differ) can give callers different answers: it ranks with bugs, a plain copy
+    # with style. Its confidence is low: on Visual Notes 8 of 13 drifts gave different answers, the rest
+    # only read differently, and srcly cannot run them to tell which.
     findings = [
-        Finding(str(root / at.path), at.line, at.line, 1, RULE, text, "warning", tool_id)
-        for at, text in groups(found, package_of)
+        Finding(
+            str(root / g.at.path), g.at.line, g.at.line, 1, RULE, g.text, "warning", tool_id,
+            **({"stakes": "bug", "confidence": "low", "why": DRIFT_WHY} if g.drift else {}),
+        )
+        for g in groups(found, package_of, resolve)
     ]
     if unread:
         more = f" and {len(unread) - 3} more" if len(unread) > 3 else ""
