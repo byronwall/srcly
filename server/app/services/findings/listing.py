@@ -17,7 +17,7 @@ from collections import Counter
 from pathlib import Path
 from typing import Optional, Sequence
 
-from app.services.findings import copied_type_casts, property_targets, stakes, typescript
+from app.services.findings import boundaries, copied_type_casts, property_targets, stakes, typescript
 from app.services.findings.model import Finding, FindingsResult, ToolRun
 from app.services.findings.runner import collect, plan_tools
 from app.services.findings.tools import Tool, run as run_tool
@@ -138,6 +138,11 @@ def build(
         {"rule": rule, **entry([rule], found[rule]), "confidence": {t: tiers.get(rule, Counter())[t] for t in TIERS}}
         for rule in wanted or sorted(found, key=stakes.rule_key)
     ]
+    # `boundary` checks only what srcly.toml [boundaries] declares: without the table it is known, and its row says why.
+    unconfigured = {boundaries.RULE} - {r for t in tools for r in t.rules} if boundaries.RULE in wanted else set()
+    for e in per_rule:
+        if e["rule"] in unconfigured:
+            e.update(count=None, partial=False, reason="no [boundaries] table in srcly.toml: the boundary rule checks nothing until one exists")
     counted = {e["rule"] for e in per_rule if e["count"] is not None}
     return {
         "root": str(root),
@@ -147,7 +152,7 @@ def build(
         "rules": per_rule,
         # A misspelled rule would otherwise read as a clean 0. A tsc or ruff code (F401) whose tool did not run
         # needs no note: its count already says why it is N/A.
-        "unknown_rules": [r for r in wanted if r not in known and not found[r] and (_family(r) == "eslint" or r in counted)],
+        "unknown_rules": [r for r in wanted if r not in known and r not in unconfigured and not found[r] and (_family(r) == "eslint" or r in counted)],
         "known_rules": known,
         # Findings per stakes level. A finding's own stakes win over its rule's, so a rule may count in two levels.
         "levels": dict(Counter(row["stakes"] for row in rows)),
