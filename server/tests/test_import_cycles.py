@@ -59,6 +59,15 @@ def test_one_finding_per_cycle_on_the_import_that_breaks_it(tmp_path: Path):
             "It brings in ready, which src/app-shell.ts reads only inside functions. Files: src/app-shell.ts, src/boot.ts.",
         ),
         (
+            # a-registry.ts comes first by path, but its one barrel statement reads DEFAULT_SIZE while the file loads.
+            "src/barrel/b-panel.ts",
+            1,
+            "3 files import each other in a cycle: src/barrel/b-panel.ts → src/barrel/a-registry.ts → src/barrel/b-panel.ts. "
+            'Removing this import of "./a-registry" breaks it. '
+            "It brings in SIZE, which src/barrel/b-panel.ts reads only inside functions. "
+            "Files: src/barrel/a-registry.ts, src/barrel/b-panel.ts, src/barrel/index.ts.",
+        ),
+        (
             "src/board.ts",
             2,
             "3 files import each other in a cycle: src/board.ts → src/panel/index.ts → src/panel/chart.ts → src/board.ts. "
@@ -74,6 +83,16 @@ def test_one_finding_per_cycle_on_the_import_that_breaks_it(tmp_path: Path):
             "It brings in LIMIT, which src/chart/view.ts reads only inside functions. Files: src/chart/definition.ts, src/chart/view.ts.",
         ),
         (
+            "src/dexport/z-panel.ts",
+            2,
+            "2 files import each other in a cycle: src/dexport/z-panel.ts → src/dexport/a-setup.ts → src/dexport/z-panel.ts. "
+            'Removing this import of "./a-setup" breaks it. '
+            "It brings in registry, which src/dexport/z-panel.ts reads only inside functions. "
+            "Load-order risk: src/dexport/a-setup.ts reads the default export of src/dexport/z-panel.ts while it loads (line 2). "
+            "If src/dexport/z-panel.ts loads first, it is not set yet: native ESM throws, and a bundle reads undefined. "
+            "Files: src/dexport/a-setup.ts, src/dexport/z-panel.ts.",
+        ),
+        (
             # index.ts comes first by path, but its import is a re-export.
             "src/entry/project.ts",
             2,
@@ -86,15 +105,25 @@ def test_one_finding_per_cycle_on_the_import_that_breaks_it(tmp_path: Path):
             "src/gauge/Gauge.ts",
             2,
             "3 files import each other in a cycle: src/gauge/Gauge.ts → src/gauge/definition.ts → src/gauge/Gauge.ts. "
-            "Moving MIN_STEPS and MAX_STEPS out of src/gauge/definition.ts to a file of their own breaks it: "
+            "Moving MAX_STEPS and MIN_STEPS out of src/gauge/definition.ts to a file of their own breaks it: "
             "2 files import them back (src/gauge/Gauge.ts:2, src/gauge/GaugePanel.ts:1), and read them only inside functions. "
             "Files: src/gauge/Gauge.ts, src/gauge/GaugePanel.ts, src/gauge/definition.ts.",
+        ),
+        (
+            "src/helper/z-panel.ts",
+            1,
+            "2 files import each other in a cycle: src/helper/z-panel.ts → src/helper/a-registry.ts → src/helper/z-panel.ts. "
+            'Removing this import of "./a-registry" breaks it. '
+            "It brings in registry, which src/helper/z-panel.ts reads only inside functions. "
+            "Load-order risk: src/helper/a-registry.ts reads Panel, a const of src/helper/z-panel.ts, while it loads (line 4). "
+            "If src/helper/z-panel.ts loads first, Panel is not set yet: native ESM throws, and a bundle reads undefined. "
+            "Files: src/helper/a-registry.ts, src/helper/z-panel.ts.",
         ),
         (
             "src/hub/alpha.ts",
             3,
             "5 files import each other in a cycle: src/hub/alpha.ts → src/hub/beta.ts → src/hub/alpha.ts. "
-            "Moving beta out of src/hub/beta.ts to a file of its own breaks it: "
+            "Moving BETA out of src/hub/beta.ts to a file of its own breaks it: "
             "2 files import it back (src/hub/alpha.ts:3, src/hub/gamma.ts:1), and read it only inside functions. "
             "Files: src/hub/alpha.ts, src/hub/beta.ts, src/hub/delta.ts, src/hub/epsilon.ts, src/hub/gamma.ts.",
         ),
@@ -119,6 +148,23 @@ def test_one_finding_per_cycle_on_the_import_that_breaks_it(tmp_path: Path):
             "Files: src/layers/core/rows.ts, src/layers/ui/recover.ts, src/layers/ui/status.ts.",
         ),
         (
+            "src/move/cells.ts",
+            3,
+            "3 files import each other in a cycle: src/move/cells.ts → src/move/flows.ts → src/move/cells.ts. "
+            'Removing this import of "./flows" leaves 2 of them in cycles. '
+            "It brings in flow, which src/move/cells.ts reads only inside functions. "
+            "Files: src/move/cells.ts, src/move/flows.ts, src/move/support.ts.",
+        ),
+        (
+            # z-entry.ts's import goes against [layers], but it also feeds a public re-export.
+            "src/public/a-panel.ts",
+            1,
+            "2 files import each other in a cycle: src/public/a-panel.ts → src/public/z-entry.ts → src/public/a-panel.ts. "
+            'Removing this import of "./z-entry" breaks it. '
+            "It brings in panelFactory, which src/public/a-panel.ts reads only inside functions. "
+            "Files: src/public/a-panel.ts, src/public/z-entry.ts.",
+        ),
+        (
             "src/tdz/widget.ts",
             2,
             "2 files import each other in a cycle: src/tdz/widget.ts → src/tdz/definition.ts → src/tdz/widget.ts. "
@@ -130,8 +176,29 @@ def test_one_finding_per_cycle_on_the_import_that_breaks_it(tmp_path: Path):
         ),
     ]
     # Only the loops that read a `const` while a file loads are bugs; src/chart/ reads a hoisted `function`.
-    assert {Path(f.path).relative_to(repo).as_posix(): f.stakes for f in found if f.stakes} == {"src/iife/thing.ts": "bug", "src/tdz/widget.ts": "bug"}
+    assert {Path(f.path).relative_to(repo).as_posix(): f.stakes for f in found if f.stakes} == {
+        "src/dexport/z-panel.ts": "bug",
+        "src/helper/z-panel.ts": "bug",
+        "src/iife/thing.ts": "bug",
+        "src/tdz/widget.ts": "bug",
+    }
     # A test file is left out, so it is not listed as checked either.
     assert not any(p.endswith(".test.ts") for p in tool_run.files)
     # A folder scan lists what the repo scan lists inside it.
-    assert [Path(f.path).name for f in run(import_cycles.ImportCycleTool(repo / "src"))[1]] == ["a.ts", "app-shell.ts", "board.ts", "view.ts", "project.ts", "Gauge.ts", "alpha.ts", "thing.ts", "rows.ts", "widget.ts"]
+    assert [Path(f.path).name for f in run(import_cycles.ImportCycleTool(repo / "src"))[1]] == [
+        "a.ts",
+        "app-shell.ts",
+        "b-panel.ts",
+        "board.ts",
+        "view.ts",
+        "z-panel.ts",
+        "project.ts",
+        "Gauge.ts",
+        "z-panel.ts",
+        "alpha.ts",
+        "thing.ts",
+        "rows.ts",
+        "cells.ts",
+        "a-panel.ts",
+        "widget.ts",
+    ]

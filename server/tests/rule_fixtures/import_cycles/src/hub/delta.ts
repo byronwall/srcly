@@ -1,3 +1,4 @@
-import { alpha } from "./alpha";
+import { ALPHA } from "./alpha";
 
-export const delta = () => alpha();
+export const DELTA = 4;
+export const delta = () => ALPHA;

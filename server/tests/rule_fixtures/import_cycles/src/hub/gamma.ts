@@ -1,3 +1,4 @@
-import { beta } from "./beta";
+import { BETA } from "./beta";
 
-export const gamma = () => beta();
+export const GAMMA = 3;
+export const gamma = () => BETA;

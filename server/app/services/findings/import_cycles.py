@@ -171,8 +171,11 @@ class Reads:
 def reads(info: TsFileInfo) -> dict[tuple[int, str], Reads]:
     """Each import statement's reads: while the file loads, or only inside functions and instance fields.
 
-    A function called where it is written runs while the file loads. One passed to another call (``register(() => X)``)
-    counts as later, though that call may run it at once: the rule cannot see into it."""
+    Code runs while the file loads when it is at module level, in a function called where it is written
+    (``(() => X)()``), or in a top-level function of the file that such code calls by name (``const r =
+    entries()``), and so on through the functions those call. A function passed to another call
+    (``register(() => X)``) or called as a method counts as later, though it may run at once: the rule
+    cannot see into it."""
     out: dict[tuple[int, str], Reads] = {}
     owner: dict[str, tuple[Reads, str]] = {}  # local name → its statement, imported name
     for imp in info.imports:
@@ -186,10 +189,12 @@ def reads(info: TsFileInfo) -> dict[tuple[int, str], Reads]:
                     owner[n.local] = (r, n.imported)
     if not owner or info.tree_root is None:
         return out
-    # (node, under a type, run after the file loads)
-    stack: list[tuple[Node, bool, bool]] = [(info.tree_root, False, False)]
+    found: list[tuple[Reads, str, int, Optional[int]]] = []  # (statement, imported name, line, function it is in)
+    calls: dict[Optional[int], set[str]] = {}  # function (None: module level) → names it calls
+    # (node, under a type, the function the code runs in: None at module level, -1 in an instance field)
+    stack: list[tuple[Node, bool, Optional[int]]] = [(info.tree_root, False, None)]
     while stack:
-        node, in_type, later = stack.pop()
+        node, in_type, ctx = stack.pop()
         t = node.type
         if t == "import_statement" or (t == "export_statement" and node.child_by_field_name("source") is not None):
             continue
@@ -200,18 +205,45 @@ def reads(info: TsFileInfo) -> dict[tuple[int, str], Reads]:
                     hit[0].exported.add(hit[1])
             continue
         in_type = in_type or t in _TYPE_NODES
-        later = later or (t in _FUNCTIONS and not _called_here(node)) or (t in ("public_field_definition", "field_definition") and not any(c.type == "static" for c in node.children))
+        if t in _FUNCTIONS and not _called_here(node):
+            ctx = node.id
+        elif t in ("public_field_definition", "field_definition") and not any(c.type == "static" for c in node.children):
+            ctx = -1
+        if t == "call_expression" and not in_type and (callee := node.child_by_field_name("function")) is not None and callee.type == "identifier":
+            calls.setdefault(ctx, set()).add(_text(callee))
         if t in ("identifier", "shorthand_property_identifier") and not in_type and (hit := owner.get(_text(node))):
             r, name = hit
             parent = node.parent
             if name == "*" and parent is not None and parent.type == "member_expression" and parent.child_by_field_name("object") == node:
                 name = _text(parent.child_by_field_name("property")) or "*"  # `ns.attr` reads attr
-            if later:
-                r.later.add(name)
-            else:
-                r.load.setdefault(name, node.start_point[0] + 1)
+            found.append((r, name, node.start_point[0] + 1, ctx))
             continue
-        stack.extend((c, in_type, later) for c in node.children)
+        stack.extend((c, in_type, ctx) for c in node.children)
+    # The file's own top-level functions that run while it loads: called at module level, and so on.
+    body = {name: fn.id for name, fn in _top_functions(info).items()}
+    running: set[Optional[int]] = {None}
+    todo = [None]
+    while todo:
+        for name in calls.get(todo.pop(), ()):
+            if (fn := body.get(name)) is not None and fn not in running:
+                running.add(fn)
+                todo.append(fn)
+    for r, name, line, ctx in sorted(found, key=lambda f: f[2]):
+        if ctx in running:
+            r.load.setdefault(name, line)
+        else:
+            r.later.add(name)
+    return out
+
+
+def _top_functions(info: TsFileInfo) -> dict[str, Node]:
+    """The file's top-level functions by name: a function declaration, or a variable bound to a function."""
+    out = {}
+    for name, node in info.decl_nodes.items():
+        if node.type in ("function_declaration", "generator_function_declaration"):
+            out[name] = node
+        elif node.type == "variable_declarator" and (value := node.child_by_field_name("value")) is not None and value.type in _FUNCTIONS:
+            out[name] = value
     return out
 
 
@@ -260,27 +292,63 @@ def facts(edges: list[Edge], table: Optional[dict[tuple[int, str], Reads]]) -> F
                 out.load.setdefault(shown, line)
             elif name not in r.later and "*" not in r.later:
                 read_later = False
-        if e.names and not r.load and not r.later and all(n in r.exported for n in e.names):
+        if any(n in r.exported for n in e.names):  # `export { A }` of an import is public API, used here or not
             out.kept = out.kept or "a re-export"
     if out.load:
         out.kept = out.kept or "read while the file loads"
     out.later = read_later and bool(out.names) and not out.load and not out.kept
+    out.names.sort()  # the graph's names come from sets: their order changes from run to run
     return out
 
 
 def late(info: TsFileInfo, name: Optional[str]) -> Optional[str]:
-    """``const``, ``let``, ``var``, ``class`` or ``enum`` when ``name`` is declared so in the file: not set
-    until its line runs. None for a hoisted ``function`` or a declaration the parser did not record."""
+    """What ``name`` is ("a const", "the default export") when the file declares it so that it is not set
+    until its line runs: ``const``, ``let``, ``var``, ``class``, ``enum``, or ``export default <expression>``.
+    None for a hoisted ``function`` or a declaration the parser did not record."""
     node = info.decl_nodes.get(name) if name else None
     if node is None:
-        return None
+        default_value = name == "default" and any(d.name == "default" and d.kind == "value" for d in info.declarations)
+        return "the default export" if default_value else None
     if node.type == "variable_declarator":
         keyword = _text(node.parent.children[0]) if node.parent is not None and node.parent.children else ""
-        return keyword if keyword in ("const", "let", "var") else None
-    return {"class_declaration": "class", "abstract_class_declaration": "class", "enum_declaration": "enum"}.get(node.type)
+        return f"a {keyword}" if keyword in ("const", "let", "var") else None
+    return {"class_declaration": "a class", "abstract_class_declaration": "a class", "enum_declaration": "an enum"}.get(node.type)
+
+
+def moves_clean(info: TsFileInfo, names: list[str], cyclic: set[str]) -> bool:
+    """Whether the declarations ``names`` of a file, with the file's own declarations they use, read none of
+    ``cyclic`` (the locals of its imports that load the cycle): moved to a file of their own, they leave it."""
+    seen: set[str] = set()
+    todo = list(names)
+    while todo:
+        name = todo.pop()
+        if name in seen:
+            continue
+        seen.add(name)
+        node = info.decl_nodes.get(name)
+        if node is None:
+            return False  # not declared here (a barrel's name, an expression default): cannot say
+        stack = [(node, False)]
+        while stack:
+            n, in_type = stack.pop()
+            in_type = in_type or n.type in _TYPE_NODES
+            if n.type in ("identifier", "shorthand_property_identifier") and not in_type:
+                text = _text(n)
+                if text in cyclic:
+                    return False
+                if text in info.decl_nodes:
+                    todo.append(text)
+            stack.extend((c, in_type) for c in n.children)
+    return True
 
 
 # --- choosing the cut ------------------------------------------------------------------------------
+
+
+def _statements(g: Graph, v: Path, w: Path) -> list[Edge]:
+    """Every edge of the statements from ``v`` that load ``w``: one statement can load several files."""
+    lines = {e.line for e in g[v][w]}
+    return [e for es in g[v].values() for e in es if e.line in lines]
 
 
 def _dropped(g: Graph, cut: Pair) -> set[Pair]:
@@ -348,7 +416,24 @@ def analyze(repo: Path, deadline: float = float("inf"), tool_id: str = RULE) -> 
         infos = {p: parse_ts_file(p) for p in comp if p.suffix in TS_EXTENSIONS}
         tables = {p: reads(info) for p, info in infos.items()}
         pairs = sorted(((v, w) for v in comp for w in g[v] if w in members), key=lambda c: (rel(c[0]), g[c[0]][c[1]][0].line, rel(c[1])))
-        fact = {p: facts(g[p[0]][p[1]], tables.get(p[0])) for p in pairs}
+        # A cut removes whole statements, so its facts cover every file each statement loads (a barrel's too).
+        fact = {p: facts(_statements(g, *p), tables.get(p[0])) for p in pairs}
+
+        def moved(target: Path, into: tuple[Pair, ...]) -> Optional[list[str]]:
+            """The names a group cut moves out of ``target``; None when moving them would not leave the cycle:
+            a name declared in another file (``target`` is a barrel), or code that reads the cycle itself."""
+            if target not in infos or not all(p[0] in infos for p in into):
+                return []  # Python: no names, nothing to check
+            names: list[str] = []
+            for v, _ in into:
+                for e in g[v][target]:
+                    for declarer, declared in e.names.values():
+                        if declarer != target or declared is None:
+                            return None
+                        names.append(declared)
+            loads = {(e.line, e.spec) for x, es in g.get(target, {}).items() if x in members for e in es}
+            cyclic = {n.local for imp in infos[target].imports if (imp.line, imp.source) in loads for n in imp.names}
+            return sorted(set(names)) if moves_clean(infos[target], names, cyclic) else None
 
         def against(p: Pair) -> Optional[tuple[str, str]]:
             """The two layers, when ``p`` goes from a layer to one ``[layers]`` lists below it."""
@@ -357,10 +442,12 @@ def analyze(repo: Path, deadline: float = float("inf"), tool_id: str = RULE) -> 
 
         # One import, or every import of one file from inside the cycle ("move these names out"), in that order.
         cuts: list[tuple[Pair, ...]] = [(p,) for p in pairs]
+        moves: dict[tuple[Pair, ...], list[str]] = {}
         for target in comp:
             into = tuple(p for p in pairs if p[1] == target)
-            if len(into) > 1:
+            if len(into) > 1 and (names := moved(target, into)) is not None:
                 cuts.append(into)
+                moves[into] = names
         best: tuple = ()
         for i, cut in enumerate(cuts):
             if time.monotonic() > deadline:
@@ -375,8 +462,7 @@ def analyze(repo: Path, deadline: float = float("inf"), tool_id: str = RULE) -> 
         after = "breaks it" if left == 0 else f"leaves {left} of them in cycles"
         loop = " → ".join(rel(p) for p in _loop(comp, g, first))
         text = f"{len(comp)} files import each other in a cycle: {loop}. "
-        names = [n for p in cut for n in fact[p].names]
-        names = list(dict.fromkeys(names))
+        names = moves[cut] if len(cut) > 1 else fact[first].names
         later = all(fact[p].later for p in cut)
         if len(cut) > 1 and names:
             target = rel(first[1])
@@ -416,9 +502,10 @@ def analyze(repo: Path, deadline: float = float("inf"), tool_id: str = RULE) -> 
         if risks:
             reader, line, name, kind, declarer = min(risks)
             more = f"; {len(risks) - 1} more such read{'s' if len(risks) > 2 else ''}" if len(risks) > 1 else ""
+            what, it = (f"{kind} of {declarer}", "it") if name == "default" else (f"{name}, {kind} of {declarer},", name)
             text += (
-                f"Load-order risk: {reader} reads {name}, a {kind} of {declarer}, while it loads (line {line}{more}). "
-                f"If {declarer} loads first, {name} is not set yet: native ESM throws, and a bundle reads undefined. "
+                f"Load-order risk: {reader} reads {what} while it loads (line {line}{more}). "
+                f"If {declarer} loads first, {it} is not set yet: native ESM throws, and a bundle reads undefined. "
             )
         shown = ", ".join(rel(p) for p in comp[:LISTED]) + (f" and {len(comp) - LISTED} more" if len(comp) > LISTED else "")
         text += f"Files: {shown}."

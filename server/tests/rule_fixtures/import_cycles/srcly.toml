@@ -2,3 +2,5 @@
 [layers]
 transforms = ["src/layers/core/**"]
 ui = ["src/layers/ui/**"]
+entry = ["src/public/z-entry.ts"]
+components = ["src/public/a-panel.ts"]
