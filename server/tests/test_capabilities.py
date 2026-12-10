@@ -423,6 +423,29 @@ def test_layer_rules_split_each_total_and_class_globs_reach_the_map(repo):
         assert sum(loc["layers"].values()) + loc["unlayered"] == pytest.approx(loc["total"])
     # A [classes] glob takes legacy.ts out of the eligible code.
     assert r["unclaimed"] == [] and r["loc"]["eligible_files"] == 2
+    # Every ref names its file's layer; the tests file matches no glob.
+    assert {(x["path"], x["layer"]) for n in r["nodes"] for x in n["refs"]} == {("src/Board.tsx", "ui"), ("src/group.ts", "core"), ("src/group.test.ts", None)}
+    # A `layer:` on a code ref places the whole file ahead of the globs, for every claimant, and moves its lines.
+    area = repo / "docs/capabilities/collections.yaml"
+    plain = area.read_text()
+    claim = "    - path: src/group.ts\n      only: [moveDate]\n"
+    area.write_text(plain.replace(claim, claim + "      layer: ui\n"))
+    r = check(repo, "base")
+    assert r["ok"], r["diagnostics"]
+    nodes = {n["id"]: n for n in r["nodes"]}
+    assert nodes["board"]["loc"]["layers"] == {"ui": 8.5} and nodes["calendar"]["loc"]["layers"] == {"ui": 5.5}
+    assert {x["layer"] for n in r["nodes"] for x in n["refs"] if x["path"] == "src/group.ts"} == {"ui"}
+    # An unknown name, two layers for one file, and a layer on a tests ref are errors.
+    area.write_text(plain.replace(claim, claim + "      layer: nope\n"))
+    bad = [d for d in check(repo, "base")["diagnostics"] if d["rule"] == "invalid-data"]
+    assert [(d["node"], d["suggestion"]) for d in bad] == [("calendar", "use one of: ui, core")]
+    board = "    - path: src/group.ts\n      only: [groupRows, Board.rank]\n"
+    area.write_text(plain.replace(claim, claim + "      layer: ui\n").replace(board, board + "      layer: core\n"))
+    bad = [d for d in check(repo, "base")["diagnostics"] if d["rule"] == "invalid-data"]
+    assert [d["node"] for d in bad] == ["calendar"] and "a file has one layer" in bad[0]["message"]
+    tests = "    - path: src/group.test.ts\n      only: [calendar]\n"
+    assert "layer is only for entry and implementation" in model.load({"a.yaml": plain.replace(tests, tests + "      layer: ui\n")}).diagnostics[0].message
+    area.write_text(plain)
     # Exact shares add up exactly, through JSON, when a file splits three ways.
     import json
     from fractions import Fraction
@@ -434,6 +457,95 @@ def test_layer_rules_split_each_total_and_class_globs_reach_the_map(repo):
         loc = n["loc"]
         parts = [Fraction(*v) for v in loc["layers_exact"].values()] + [Fraction(*loc["unlayered_exact"])]
         assert sum(parts, Fraction(0)) == Fraction(*loc["total_exact"])
+
+
+def test_shape_labels_each_commit_from_its_area_by_layer_cells(tmp_path, capsys):
+    from app.services.capabilities.lenses import change_shape, changed_files
+
+    root = tmp_path / "shape"
+    root.mkdir()
+    _git(root, "init", "-q", "-b", "main")
+    files = {f"src/{layer}/{area}.ts": "export const v = 0;\n" for layer in ("data", "logic", "ui") for area in "abc"}
+    area_yaml = "".join(
+        f"{a}:\n  title: {a.upper()}\n  promise: P.\n  implementation: [src/data/{a}.ts, src/logic/{a}.ts, src/ui/{a}.ts]\n  tests: [src/{a}.test.ts]\n"
+        for a in "abc"
+    )
+    tests = {f"src/{a}.test.ts": f'test("{a}", () => {{}});\n' for a in "abc"}
+    files["src/ui/shared.ts"] = "export const s = 0;\n"
+    area_yaml += "b-shared:\n  parent: b\n  title: S\n  promise: P.\n  implementation: [src/ui/shared.ts]\n  tests: [src/b.test.ts]\n"
+    area_yaml += "c-shared:\n  parent: c\n  title: S\n  promise: P.\n  implementation: [src/ui/shared.ts]\n  tests: [src/c.test.ts]\n"
+    _write(root, {**files, **tests, "docs/capabilities/app.yaml": area_yaml, "README.md": "x\n", "srcly.toml": '[layers]\ndata = ["src/data/**"]\nlogic = ["src/logic/**"]\nui = ["src/ui/**"]\n'})
+    _git(root, "add", ".")
+    _git(root, "commit", "-q", "-m", "base")
+
+    def commit(edits: dict, lines: int = 10) -> dict:
+        _write(root, {p: "".join(f"export const v{i} = {i};\n" for i in range(n or lines)) for p, n in edits.items()})
+        _git(root, "commit", "-qam", "change")
+        return change_shape(root, changed_files(root, "HEAD~1", "HEAD"), check(root, None, graph_rules=False))
+
+    # One area through every layer, with a little of another area and a test: vertical.
+    v = commit({"src/data/a.ts": 30, "src/logic/a.ts": 30, "src/ui/a.ts": 30, "src/ui/b.ts": 5, "src/a.test.ts": 50})
+    assert v["label"] == "vertical", v
+    # Each rewrite also deletes the file's one old line: a has 3 × 31 lines, b has 6.
+    assert v["shares"]["area"] == {"name": "a", "share": pytest.approx(93 / 99), "layers": 3}
+    assert v["outside"]["tests"]["files"] == ["src/a.test.ts"]
+    # One layer across every area: horizontal.
+    h = commit({"src/ui/a.ts": 20, "src/ui/b.ts": 20, "src/ui/c.ts": 20, "README.md": 40})
+    assert h["label"] == "horizontal" and h["shares"]["layer"]["name"] == "ui" and h["shares"]["layer"]["areas"] == 3
+    assert h["outside"]["docs"]["files"] == ["README.md"]
+    # Two cells: neither rule holds.
+    m = commit({"src/data/b.ts": 20, "src/logic/c.ts": 20})
+    assert (m["label"], m["areas"], m["layers_touched"]) == ("mixed", 2, 2)
+    # One area at 80% or more but in only two layers is mixed too: the span is part of the rule.
+    assert commit({"src/data/c.ts": 40, "src/logic/c.ts": 40, "src/ui/a.ts": 2})["label"] == "mixed"
+    # Cells add up to the changed lines in the map; a file two areas claim splits between them.
+    assert sum(c["added"] + c["deleted"] for c in v["cells"]) == v["lines"]
+    shared = commit({"src/ui/shared.ts": 20})
+    assert {(c["area"], c["added"], c["deleted"]) for c in shared["cells"]} == {("b", 10, 0.5), ("c", 10, 0.5)}
+    # Against the working tree, a new file not added yet is part of the change, as the check reads it.
+    _write(root, {"src/ui/new.ts": "export const n = 1;\nexport const m = 2;\n"})
+    area_file = root / "docs/capabilities/app.yaml"
+    area_file.write_text(area_file.read_text().replace("src/ui/a.ts]", "src/ui/a.ts, src/ui/new.ts]"))
+    wip = change_shape(root, changed_files(root, "HEAD"), check(root, None, graph_rules=False))
+    assert [(c["area"], c["layer"], c["added"]) for c in wip["cells"]] == [("a", "ui", 2)]
+    # Against a ref that tracks the same file, Git reads the untracked copy as deleted: only real edits count.
+    _git(root, "add", "src/ui/new.ts")
+    _git(root, "commit", "-q", "-m", "side")
+    side = subprocess.run(["git", "-C", str(root), "rev-parse", "HEAD"], capture_output=True, text=True, check=True).stdout.strip()
+    _git(root, "reset", "-q", "HEAD~1")
+    assert "src/ui/new.ts" not in changed_files(root, side)["files"]
+    _write(root, {"src/ui/new.ts": "export const n = 1;\nexport const m = 3;\n"})
+    assert changed_files(root, side)["files"]["src/ui/new.ts"] == [1, 1]
+    _git(root, "add", "src/ui/new.ts")  # staged, Git's own diff gives the same count
+    assert changed_files(root, side)["files"]["src/ui/new.ts"] == [1, 1]
+    _git(root, "reset", "-q", "--", "src/ui/new.ts")
+    # A layer: the check rejects is named as a map error; its file reads as the globs' layer.
+    area_file.write_text(area_file.read_text().replace("src/ui/new.ts]", "{path: src/ui/new.ts, layer: dta}]"))
+    typo = change_shape(root, changed_files(root, "HEAD"), check(root, None, graph_rules=False))
+    assert typo["map_errors"] == 1 and typo["cells"][0]["layer"] == "ui"
+    (root / "src/ui/new.ts").unlink()
+    _git(root, "checkout", "-q", "--", "docs/capabilities/app.yaml")
+    # The CLI prints the same label, and its JSON is the same answer.
+    with pytest.raises(SystemExit):
+        main(["capabilities", "shape", str(root), "--base", "HEAD~4", "--head", "HEAD~3", "--format", "json"])
+    assert json.loads(capsys.readouterr().out)["label"] == "horizontal"
+    with pytest.raises(SystemExit) as done:
+        main(["capabilities", "shape", str(root), "--base", "HEAD~5", "--head", "HEAD~4"])
+    assert done.value.code == 0 and ": vertical" in capsys.readouterr().out
+    # With no [layers], the cells stay and the label says why it is missing.
+    (root / "srcly.toml").write_text("")
+    bare = change_shape(root, changed_files(root, "HEAD~5", "HEAD~4"), check(root, None, graph_rules=False))
+    assert bare["label"] is None and bare["reason"].startswith("no layers yet") and bare["cells"]
+    # Code a change deletes, with its claim, counts in the area and layer the base map gave it.
+    _git(root, "checkout", "-q", "--", "srcly.toml")
+    area_file.write_text(area_file.read_text().replace("src/logic/c.ts, src/ui/c.ts]", "src/logic/c.ts]"))
+    _git(root, "rm", "-q", "src/ui/c.ts")
+    _git(root, "commit", "-qam", "drop c's ui")
+    with pytest.raises(SystemExit):
+        main(["capabilities", "shape", str(root), "--base", "HEAD~1", "--head", "HEAD", "--format", "json"])
+    gone = json.loads(capsys.readouterr().out)
+    assert [(c["area"], c["layer"], c["deleted"]) for c in gone["cells"]] == [("c", "ui", 20)]
+    assert "src/ui/c.ts" not in gone["outside"]["unmapped"]["files"]
 
 
 def test_serialized_shares_add_up(repo):
