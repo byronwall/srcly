@@ -70,7 +70,7 @@ CO_OPTIMIZED = 0x0001  # a function's code; a module or class body has no CO_OPT
 ran_before: list[types.CodeType] = []
 MON = getattr(sys, "monitoring", None)
 TOOL = next((t for t in (4, 3, 5) if MON.get_tool(t) is None), None) if MON is not None else None
-WATCHED = TOOL is not None  # False: Python before 3.12, or no free sys.monitoring tool; nothing knows what ran
+WATCHED = "sys.monitoring" if TOOL is not None else "sys.setprofile"
 if TOOL is not None:
     MON.use_tool_id(TOOL, "srcly mutate")
 
@@ -81,15 +81,33 @@ if TOOL is not None:
 
     MON.register_callback(TOOL, MON.events.PY_START, _start)
     MON.set_events(TOOL, MON.events.PY_START)
+    PROFILE = False
+else:
+    # Before 3.12, or no free sys.monitoring tool: a profile hook sees every call until the tests are collected.
+    import threading
+
+    def _profile(frame, event, arg):
+        if event == "call" and is_target(frame.f_code.co_filename):
+            ran_before.append(frame.f_code)
+
+    sys.setprofile(_profile)
+    threading.setprofile(_profile)
+    PROFILE = True
 
 
 def _stop_watching():
-    global TOOL
+    global TOOL, PROFILE
     if TOOL is not None:
         MON.set_events(TOOL, 0)
         MON.register_callback(TOOL, MON.events.PY_START, None)
         MON.free_tool_id(TOOL)
         TOOL = None
+    if PROFILE:
+        import threading
+
+        sys.setprofile(None)
+        threading.setprofile(None)
+        PROFILE = False
 
 
 import pytest  # noqa: E402
@@ -279,11 +297,12 @@ def child(session, job):
             "secs_by_test": {k: round(v["s"], 4) for k, v in PROBE.rows.items()},
             "files": sorted({str(by_id[k].path) for k, v in PROBE.rows.items() if v["ran"] and k in by_id}),
         }
-    swaps, why = SWAP.plan(job["src"])
-    if swaps is None:
-        return {"refused": why}
-    for fn, code in swaps:
-        fn.__code__ = code
+    if job.get("src") is not None:  # no source: the same tests, unmutated (a check of a kill, or a parallel probe)
+        swaps, why = SWAP.plan(job["src"])
+        if swaps is None:
+            return {"refused": why}
+        for fn, code in swaps:
+            fn.__code__ = code
     items = list(session.items) if job.get("tests") is None else [by_id[t] for t in job["tests"] if t in by_id]
     _run_items(session, items, job.get("stop", True))
     return _answer(items)
@@ -392,6 +411,7 @@ def _reap(pid, status):
 
 
 def serve(session):
+    global JOBS
     signal.signal(signal.SIGTERM, _kill_children)
     pending, buf, open_in = collections.deque(), b"", True
     while open_in or running:
@@ -409,8 +429,14 @@ def serve(session):
                 buf += data
                 while b"\n" in buf:
                     line, buf = buf.split(b"\n", 1)
-                    if line.strip():
-                        pending.append(json.loads(line))
+                    if not line.strip():
+                        continue
+                    job = json.loads(line)
+                    if job.get("op") == "jobs":  # srcly found the tests unsafe to run side by side
+                        JOBS = max(1, int(job["n"]))
+                        say({"id": job["id"], "jobs": JOBS})
+                    else:
+                        pending.append(job)
         else:
             time.sleep(wait)
         while running:

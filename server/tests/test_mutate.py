@@ -1025,7 +1025,7 @@ def test_session_goes_cold_for_module_level_code_and_a_function_that_ran_at_impo
     code, res = _run(capsys, None, tests=["test_session.py"], replaces=["session_mod.py:LIMIT = 3::LIMIT = 4"])
     assert code == 0 and res["runner"] == "warm pytest", res
     (r,) = [r for r in res["rows"] if r["kind"] == "replace"]
-    assert r["outcome"] == "killed" and r["runner"] == "cold" and "module-level" in r["went_cold"], r
+    assert r["outcome"] == "killed" and r["runner"] == "cold" and "outside any function" in r["went_cold"], r
     # ready() ran at import, so READY holds its old value: a swap would not be the mutant.
     code, res = _run(capsys, None, tests=["test_session.py"],
                      replaces=["session_mod.py:def ready():\n    return 1::def ready():\n    return 9"])
@@ -1034,12 +1034,104 @@ def test_session_goes_cold_for_module_level_code_and_a_function_that_ran_at_impo
     assert r["runner"] == "cold" and "ran before the tests" in r["went_cold"], r
     assert r["outcome"] == "killed"  # gate(5) == 1 fails once READY is 9
     assert any("ran cold" in n for n in res["notes"]), res["notes"]
+    # A default argument is evaluated at import: the session refuses the swap, and the cold run decides.
+    code, res = _run(capsys, None, tests=["test_session.py"], replaces=["session_mod.py:def gate(x):::def gate(x=0):"])
+    (r,) = [r for r in res["rows"] if r["kind"] == "replace"]
+    assert r["runner"] == "cold" and "module-level or class-level" in r["went_cold"] and r["outcome"] == "survived", r
     # A function the tests reach only after import swaps in memory.
     code, res = _run(capsys, None, tests=["test_session.py"],
                      replaces=["session_mod.py:    return x + 1::    return x + 2"])
     (r,) = [r for r in res["rows"] if r["kind"] == "replace"]
     assert r["outcome"] == "killed" and r["runner"] == "warm" and not r.get("went_cold"), r
     assert (session_repo / "session_mod.py").read_text() == SESSION_MOD
+
+
+ORDERED_MOD = '''\
+STATE = []
+
+
+def seed():
+    STATE.append(0)
+
+
+def remember(x):
+    if x > 0:
+        STATE.append(x)
+    return len(STATE)
+'''
+
+ORDERED_TEST = '''\
+from ordered_mod import remember, seed
+
+
+def test_first():
+    seed()
+
+
+def test_second():
+    assert remember(-1) == 1  # passes only after test_first
+'''
+
+
+def test_a_kill_that_leans_on_a_test_that_did_not_run_goes_cold(repo, capsys):
+    # Only test_second runs remember, and alone it fails unmutated: a warm kill must not count.
+    (repo / "ordered_mod.py").write_text(ORDERED_MOD)
+    (repo / "test_ordered.py").write_text(ORDERED_TEST)
+    subprocess.run(["git", "add", "-A"], cwd=repo, check=True)
+    code, warm = _run(capsys, "ordered_mod.py:remember", tests=["test_ordered.py"])
+    code, cold = _run(capsys, "ordered_mod.py:remember", tests=["test_ordered.py"], cold=True)
+    assert _cmp(warm["rows"]) == _cmp(cold["rows"]), (warm["rows"], cold["rows"])
+    assert any("fails without the mutant too" in (r.get("went_cold") or "") for r in warm["rows"]), warm["rows"]
+
+
+CLASH_TEST = '''\
+import os
+import time
+
+from session_mod import pick
+
+
+def test_pick():
+    fd = os.open("busy.lock", os.O_CREAT | os.O_EXCL)  # one at a time, like a fixed port or database
+    try:
+        time.sleep(0.5)
+        assert pick(1) == 2
+        assert pick(9) == 3
+    finally:
+        os.close(fd)
+        os.unlink("busy.lock")
+'''
+
+
+def test_tests_that_clash_side_by_side_run_one_at_a_time(session_repo, capsys):
+    (session_repo / "test_session.py").write_text(CLASH_TEST)
+    code, warm = _run(capsys, "session_mod.py:pick", tests=["test_session.py"], jobs=3)
+    assert code == 0 and warm["runner"] == "warm pytest", warm
+    assert any("copies run at once" in n for n in warm["notes"]), warm["notes"]
+    code, cold = _run(capsys, "session_mod.py:pick", tests=["test_session.py"], cold=True)
+    assert _cmp(warm["rows"]) == _cmp(cold["rows"])
+
+
+SUB_TEST = '''\
+import subprocess
+import sys
+
+
+def test_label():
+    out = subprocess.run([sys.executable, "-c", "import session_mod; print(session_mod.pick(1))"],
+                         capture_output=True, text=True, check=True).stdout
+    assert out.strip() == "2"
+'''
+
+
+def test_code_the_tests_run_in_a_subprocess_goes_cold_not_no_coverage(session_repo, capsys):
+    # Coverage in the session sees no line of pick, and the swap cannot reach the subprocess: the control proves it.
+    (session_repo / "test_session.py").write_text(SUB_TEST)
+    code, warm = _run(capsys, "session_mod.py:pick", tests=["test_session.py"])
+    assert code == 0, warm
+    assert not [r for r in warm["rows"] if r.get("coverage") == "none"], warm["rows"]
+    code, cold = _run(capsys, "session_mod.py:pick", tests=["test_session.py"], cold=True)
+    assert _cmp(warm["rows"]) == _cmp(cold["rows"])
 
 
 # --- caller-written mutants: --patch, --replace, --replay ------------------------------------

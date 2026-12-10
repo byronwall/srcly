@@ -738,6 +738,18 @@ def pytest_parts(cmd: list[str], cwd: Path) -> tuple[list[str], list[str]] | Non
     return None
 
 
+def pytest_temp(env: dict[str, str], scratch: Path) -> dict[str, str]:
+    """
+    pytest's ``tmp_path`` folders under srcly's scratch folder, removed with it: a forked child exits without pytest's
+    clean-up, and every run would leave a ``pytest-of-<user>`` folder behind. A value the caller set stays.
+    """
+    if env.get("PYTEST_DEBUG_TEMPROOT"):
+        return env
+    root = scratch / "pt"
+    root.mkdir(exist_ok=True)
+    return {**env, "PYTEST_DEBUG_TEMPROOT": str(root)}
+
+
 def _coverage_lib(scratch: Path) -> str | None:
     """A folder that holds only a link to srcly's own coverage.py, for a test environment that has none."""
     import importlib.util
@@ -782,6 +794,7 @@ class WarmSession:
         self.covmap: dict[int, set[str]] | None = None
         self.coverage_why = "no baseline yet"
         self.secs: dict[str, float] = {}
+        self.all: list[str] = []
         self.order: dict[str, int] = {}
         self.cold, self.cold_baseline, self.cold_secs = cold, None, None
         self._cold_thread = None
@@ -793,8 +806,10 @@ class WarmSession:
 
             self._cold_thread = threading.Thread(target=baseline, daemon=True)
             self._cold_thread.start()
+        self.serial = ""  # why the tests must run one at a time, when they must
         self.ids = itertools.count(1)
-        self.worker = _Worker([*interp, str(HERE / "warm_pytest.py"), str(config)], cwd, start_timeout=600, env=env)
+        self.worker = _Worker([*interp, str(HERE / "warm_pytest.py"), str(config)], cwd, start_timeout=600,
+                              env=pytest_temp(env, scratch))
         try:
             self.info = self.worker.start()
         except BaseException:
@@ -824,9 +839,28 @@ class WarmSession:
         return [got[j["id"]] for j in jobs]
 
     def run(self, timeout: float) -> tuple[str, str, int]:
-        """The baseline: every test, with per-test coverage of the target file; then the cold baseline must agree."""
+        """
+        The baseline: every test, with per-test coverage of the target file; then the cold baseline must agree. Beside
+        it, ``jobs - 1`` children run every test unmutated at the same time: when one fails and the baseline passes,
+        the tests collide when they run side by side (a fixed port, a file, a database), so the session runs one
+        child at a time and the cold runs go one at a time too (``serial``).
+        """
         self.ran, self.failed = None, []
-        answer = self._ask_all([{"op": "baseline", "timeout": timeout}], timeout + 60)[0]
+        probes = [{"op": "mutant", "src": None, "tests": None, "stop": True, "timeout": timeout}
+                  for _ in range(self.jobs - 1)]
+        answer, *others = self._ask_all([{"op": "baseline", "timeout": timeout}, *probes], timeout + 60)
+        bad = lambda a: a.get("failed") or a.get("timeout") or "error" in a  # noqa: E731
+        clash = next((a for a in others if bad(a)), None)
+        if others and bad(answer) and "error" not in answer:
+            clash = answer  # the baseline may have lost the clash: run it once more alone
+            if self._cold_thread is not None:
+                self._cold_thread.join()
+            answer = self._ask_all([{"op": "baseline", "timeout": timeout}], timeout + 60)[0]
+        if clash is not None and not bad(answer):
+            what = clash.get("why") or ("a timeout" if clash.get("timeout") else clash.get("error", ""))
+            self.serial = f"the tests fail when {self.jobs} copies run at once ({_short(what, 160)})"
+            self._ask_all([{"op": "jobs", "n": 1}], 60)
+            self.jobs = 1
         if self._cold_thread is not None:
             self._cold_thread.join()
         if answer.get("timeout"):
@@ -841,6 +875,7 @@ class WarmSession:
             return "not-a-kill", "no test ran", 0
         self.ran = [Path(f) for f in answer.get("files", [])]
         self.secs = answer.get("secs_by_test", {})
+        self.all = list(self.secs)  # every test, in the order the baseline ran them: collection order
         cov = answer.get("coverage") or {}
         if "lines" in cov:
             tests = cov["tests"]
@@ -849,6 +884,11 @@ class WarmSession:
             self.coverage_why = ""
         else:
             self.coverage_why = cov.get("none", "no coverage map")
+        if self.cold_baseline is not None and self.cold_baseline[0] != "survived":
+            # It ran beside the warm start: run it once more alone before calling the two different.
+            t = time.perf_counter()
+            self.cold_baseline = self.cold.run(600.0)
+            self.cold_secs = time.perf_counter() - t
         if self.cold_baseline is not None:
             outcome, why, cold_passed = self.cold_baseline
             if outcome != "survived":
@@ -859,7 +899,8 @@ class WarmSession:
 
     def select(self, span: tuple[int, int] | None, control: bool = False) -> list[str] | None:
         """
-        The tests that ran any line of ``span`` in the baseline, fastest first; None runs every test (no coverage map,
+        The tests that ran any line of ``span`` in the baseline, in collection order (a test may lean on one before
+        it); None runs every test (no coverage map,
         or a mutant srcly cannot place). A control with no covering test runs every test, so it survives as cold does.
         """
         if self.covmap is None or span is None:
@@ -869,12 +910,20 @@ class WarmSession:
             hit |= self.covmap.get(line, set())
         if not hit and control:
             return None
-        return sorted(hit, key=lambda t: (self.secs.get(t, 0.0), self.order.get(t, 0)))
+        return sorted(hit, key=lambda t: self.order.get(t, 0))
 
     def mutants(self, jobs: list[tuple[str, list[str] | None]], timeout: float) -> list[dict]:
         """One answer per (mutated source, tests): failed/why/passed/ran/tests_run, or refused, timeout or error."""
         return self._ask_all([{"op": "mutant", "src": src, "tests": tests, "stop": True, "timeout": timeout}
                               for src, tests in jobs], timeout + 60)
+
+    def all_tests(self) -> list[str]:
+        return self.all
+
+    def checks(self, tests: list[list[str]], timeout: float) -> list[dict]:
+        """The same tests, unmutated and in the same order: a kill whose failing test fails here too is not the mutant's."""
+        return self._ask_all([{"op": "mutant", "src": None, "tests": t, "stop": True, "timeout": timeout} for t in tests],
+                             timeout + 60)
 
     def restored(self) -> None:
         pass
