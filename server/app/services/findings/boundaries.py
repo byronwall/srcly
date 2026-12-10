@@ -40,7 +40,7 @@ from typing import Optional
 from tree_sitter import Node, Parser
 
 from app.services import srcly_config
-from app.services.deps.common import DepEdge, _gitignore_spec, walk_source_files
+from app.services.deps.common import DepEdge, _gitignore_spec, is_test_path, walk_source_files
 from app.services.deps.graph import collect_edges
 from app.services.deps.tsconfig import TsConfigResolver
 from app.services.deps.typescript_deps import (
@@ -365,7 +365,8 @@ def analyze(repo: Path, rules: tuple[srcly_config.Boundary, ...], tool_id: str =
     reasons: dict[str, tuple[str, list[Path]]] = {}
     checked: set[Path] = set()
     for rule in rules:
-        sources = [f for f in g.files if any(PurePosixPath(g.rel(f)).full_match(glob) for glob in rule.sources)]
+        # A test is not a source: it may import what its subject may not (a fixture, the database).
+        sources = [f for f in g.files if not is_test_path(g.rel(f)) and any(PurePosixPath(g.rel(f)).full_match(glob) for glob in rule.sources)]
         if not sources:
             reasons[rule.name] = (f'"{rule.name}": from matches no file ({", ".join(rule.sources)})', [])
             continue
