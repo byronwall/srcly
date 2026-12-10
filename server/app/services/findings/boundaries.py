@@ -35,7 +35,7 @@ import re
 import time
 from collections import deque
 from pathlib import Path, PurePosixPath
-from typing import Optional
+from typing import Callable, Optional
 
 from tree_sitter import Node, Parser
 
@@ -134,7 +134,7 @@ class _Graph:
         edges, _ = collect_edges(repo, files, unresolved)
         if time.monotonic() > deadline:
             raise ToolTimeout("while building the import graph")
-        packages = _Packages(repo)
+        self.packages = packages = _Packages(repo)
         self._tsconfigs = TsConfigResolver(stop_at=repo)
         self._ignored = _gitignore_spec(repo)[1]
         self.out: dict[Path, list[DepEdge]] = {}
@@ -216,12 +216,45 @@ class _Graph:
         """A ``"use server"`` file: the bundler leaves its imports on the server."""
         return path in self._stops
 
-    def match(self, e: DepEdge, targets: tuple[str, ...]) -> list[str]:
-        names = [e.target] if isinstance(e.target, str) else [self.rel(e.target)]
-        names += [self.rel(t) for t in e.through]  # the barrel or package entry the import names
-        if isinstance(e.target, Path) and e.spec and not e.spec.startswith((".", "/")):
-            names.append(external_package(e.spec))  # a workspace package, resolved to its source
-        return [t for t in targets if any(PurePosixPath(n).full_match(t) for n in names)]
+    def names(self, e: DepEdge, through: bool = True) -> list[tuple[str, bool]]:
+        """``(name, is a file)`` for what an import lands on: the file or package, and the names it goes by."""
+        if isinstance(e.target, str):
+            out = [(e.target, False)]
+            if e.spec and e.spec != e.target:
+                out.append((e.spec, False))  # `solid-js/web`, for a `solid-js/*` target
+            return out
+        out = [(self.rel(e.target), True)]
+        if through:
+            out += [(self.rel(t), True) for t in e.through]  # the barrel or package entry the import names
+        if e.spec and not e.spec.startswith((".", "/")):
+            out.append((external_package(e.spec), False))  # a workspace package, resolved to its source
+        return out
+
+    def match(self, e: DepEdge, rule: srcly_config.Boundary, layer: Layer) -> list[str]:
+        """The rule's targets an import lands on; none when the file or package it resolves to is an ``except``."""
+        if rule.exceptions and any(_matches(n, f, rule.exceptions, layer) for n, f in self.names(e, through=False)):
+            return []
+        names = self.names(e)
+        return [t for t in rule.targets if any(_matches(n, f, (t,), layer) for n, f in names)]
+
+    def declared(self) -> set[str]:
+        """Every package a ``package.json`` above a source file declares."""
+        folders = {d for f in self.files for d in f.parents if d == self.repo or self.repo in d.parents}
+        return {n for d in folders for n in self.packages._declared(d)}
+
+
+Layer = Callable[[str], Optional[str]]
+
+
+def _matches(name: str, is_file: bool, patterns: tuple[str, ...], layer: Layer) -> bool:
+    """Whether a file (Git-root path) or package name matches a glob, a package name or ``layer:<name>``."""
+    for p in patterns:
+        if p.startswith("layer:"):
+            if is_file and layer(name) == p[6:]:
+                return True
+        elif PurePosixPath(name).full_match(p):
+            return True
+    return False
 
 
 _FUNCTIONS = {"function_declaration", "function_expression", "arrow_function", "method_definition", "function"}
@@ -355,20 +388,44 @@ def _not_checked(g: _Graph, name: str, sources: set[Path], imports: list[DepEdge
     return f'"{name}" is not checked past an import srcly cannot resolve ({shown}{more}), from {whom}'
 
 
-def analyze(repo: Path, rules: tuple[srcly_config.Boundary, ...], tool_id: str = RULE, deadline: float = float("inf")):
+def _no_such_target(g: _Graph, rule: srcly_config.Boundary, layer: Layer, present: tuple[list[str], set[str]]) -> Optional[str]:
+    """A target no file matches and no file imports or ``package.json`` declares: a typo reads as clean."""
+    files, packages = present
+    dead = [t for t in rule.targets if not any(_matches(r, True, (t,), layer) for r in files) and not any(_matches(p, False, (t,), layer) for p in packages)]
+    if not dead:
+        return None
+    return f'"{rule.name}": {", ".join(dead)} matches no file, and no file imports and no package.json declares {"it" if len(dead) == 1 else "them"}'
+
+
+def analyze(
+    repo: Path,
+    rules: tuple[srcly_config.Boundary, ...],
+    tool_id: str = RULE,
+    deadline: float = float("inf"),
+    layer: Layer = lambda rel: None,
+):
     """``(findings, reasons, files checked)`` for every rule over the import graph of ``repo``.
 
-    ``reasons``: rule name → (why it is not fully checked, its from files).
+    ``reasons``: rule name → (why it is not fully checked, its from files). ``layer``: a Git-root path's
+    ``[layers]`` name, for ``layer:<name>`` patterns.
     """
     g = _Graph(repo, deadline)
     findings: list[Finding] = []
     reasons: dict[str, tuple[str, list[Path]]] = {}
     checked: set[Path] = set()
+    rels = [g.rel(f) for f in g.files]
+    imported = {n for out in (g.out, g.unresolved) for es in out.values() for e in es for n, is_file in g.names(e) if not is_file}
+    present = (rels, imported | g.declared())
     for rule in rules:
+        whys = [why] if (why := _no_such_target(g, rule, layer, present)) else []
         # A test is not a source: it may import what its subject may not (a fixture, the database).
-        sources = [f for f in g.files if not is_test_path(g.rel(f)) and any(PurePosixPath(g.rel(f)).full_match(glob) for glob in rule.sources)]
+        sources = [
+            f
+            for f, rel in zip(g.files, rels)
+            if not is_test_path(rel) and _matches(rel, True, rule.sources, layer) and not _matches(rel, True, rule.exceptions, layer)
+        ]
         if not sources:
-            reasons[rule.name] = (f'"{rule.name}": from matches no file ({", ".join(rule.sources)})', [])
+            reasons[rule.name] = ("; ".join([f'"{rule.name}": from matches no file ({", ".join(rule.sources)})', *whys]), [])
             continue
         blocked: dict[tuple, DepEdge] = {}
         blocked_from: set[Path] = set()
@@ -393,7 +450,7 @@ def analyze(repo: Path, rules: tuple[srcly_config.Boundary, ...], tool_id: str =
             checked.add(src)
             if rule.kind == "import":
                 for e in g.out.get(src, []):
-                    for target in g.match(e, rule.targets):
+                    for target in g.match(e, rule, layer):
                         hit(src, [e], target)
                 for e in g.unresolved.get(src, []):
                     blocked[(e.source, e.line, e.spec)] = e
@@ -412,7 +469,7 @@ def analyze(repo: Path, rules: tuple[srcly_config.Boundary, ...], tool_id: str =
                     blocked[(e.source, e.line, e.spec)] = e
                     blocked_from.add(src)
                 for e in g.reach(f, g.out):
-                    for target in g.match(e, rule.targets):
+                    for target in g.match(e, rule, layer):
                         if target in found:
                             continue
                         found.add(target)
@@ -431,7 +488,9 @@ def analyze(repo: Path, rules: tuple[srcly_config.Boundary, ...], tool_id: str =
             findings.append(finding)
         if blocked:
             imports = sorted(blocked.values(), key=lambda e: (g.rel(e.source), e.line))
-            reasons[rule.name] = (_not_checked(g, rule.name, blocked_from, imports), sources)
+            whys.append(_not_checked(g, rule.name, blocked_from, imports))
+        if whys:
+            reasons[rule.name] = ("; ".join(whys), sources)
     findings.sort(key=lambda f: (f.path, f.line, f.message))
     return findings, reasons, sorted(checked)
 
@@ -458,7 +517,7 @@ class BoundaryTool(RepoTool):
 
     def check(self):
         deadline = time.monotonic() + self.timeout
-        findings, reasons, checked = analyze(self.repo, self.config.boundaries, self.id, deadline)
+        findings, reasons, checked = analyze(self.repo, self.config.boundaries, self.id, deadline, self.config.repo_layer)
         inside = self.inside
         # A scan of a subfolder lists what the repo's rules find in it.
         findings = [f for f in findings if inside(f.path)]

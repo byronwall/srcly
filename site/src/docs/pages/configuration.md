@@ -57,6 +57,16 @@ Each rule has `from`, globs of the files it covers, and one of two kinds:
 - `reach`: no file that a `from` file reaches over value imports may import a target. A target is a package name (`react`, `@radix-ui/*`) or a glob of files.
 - `import`: a `from` file must not import a target directly.
 
+`from`, `reach` and `import` also accept `layer:<name>`, the files your `[layers]` table puts in that layer, so a rule does not repeat its globs. An optional `except` lists files or packages the rule leaves out: a `from` file that matches it is not checked, and an import of a file or package that matches it is allowed:
+
+```toml
+"transforms never import UI" = { from = ["layer:transforms"], import = ["layer:ui"], except = ["src/ui/format.ts"] }
+```
+
+Layer order is not a rule by itself: `[layers]` order only says which glob wins, and two layers may import each other by design. Write each direction you want checked as a rule. Test files (`*.test.ts`, `__tests__/`, `tests/`) are never `from` files, because a test may import what its subject may not.
+
+A target that matches no file, that no file imports and that no `package.json` declares is likely a typo (`fastapii`), so Srcly names the rule as not fully checked instead of clean. So does a `layer:<name>` that `[layers]` does not have.
+
 Srcly follows its import graph, so tsconfig paths, workspace packages and barrels resolve as in the Imports view. An import whose names are used only as types is not followed, with or without the `type` keyword, because the build drops it. A file that starts with `"use server"` is not followed either: its imports stay on the server. In a file whose functions say `"use server"`, such as SolidStart's `query(async () => { "use server"; ... })`, a `reach` rule does not follow an import that only those functions (and helpers only they call) use; the other imports are followed. An `import` rule still reports such an import, because the file imports it. A worker URL, `new URL("./x.worker.ts", import.meta.url)`, is followed when it names a code file. A reach finding sits on the import where the path leaves the allowed files and names the whole path, for example `analysis.ts → lib/dsl/compile.ts → charts/registry.ts:8 (react)`. An import that Srcly cannot resolve could lead anywhere, so the rule is named as not fully checked, with the import, instead of clean. Srcly never guesses boundaries: without a `[boundaries]` table there are no `boundary` findings.
 
 ## Add ast-grep rules
