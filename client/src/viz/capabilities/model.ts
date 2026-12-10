@@ -394,17 +394,26 @@ export const counted = (n: number, unit: string) => `${n} ${n === 1 && unit.ends
 const caps = (n: number) => `${n} ${n === 1 ? "capability" : "capabilities"}`;
 /**
  * The lens switch. Each count names what it counts ("19 weak", never a bare "19" that reads as
- * "19 tests"), and `says` is the same count as a sentence for the tooltip and screen readers.
+ * "19 tests") and `says` is the same count as a sentence. `shows` defines a colored tile without a
+ * count (a thunk: the thresholds are defined further down), and `use` says what to do next.
  */
-export const LENSES: { id: Lens; label: string; short: string; unit: string; says: (n: number) => string }[] = [
-  { id: "weak", label: "Tests", short: "Tests", unit: "weak", says: (n) => `${caps(n)} with weak tests: no linked test, or under 5 test lines per 100 LOC` },
-  { id: "changed", label: "Changes", short: "Changes", unit: "changed", says: (n) => `${caps(n)} with changed code since the base` },
-  { id: "blast", label: "Blast radius", short: "Blast", unit: "wide", says: (n) => `${caps(n)} imported by ${WIDE} or more other capabilities` },
-  { id: "risk", label: "Risk", short: "Risk", unit: "risky", says: (n) => `${caps(n)} with a function at CCN ${RISK.elevated.ccn}+ or ${RISK.elevated.perK}+ findings per 1,000 LOC` },
-  { id: "together", label: "Changes with", short: "With", unit: "partners", says: (n) => `${caps(n)} often or sometimes change in the same commit as the selection` },
-  { id: "owner", label: "Ownership", short: "Owners", unit: "concentrated", says: (n) => `${caps(n)} where one author made ${OWNER.most * 100}% or more of the changed lines in the window` },
-  { id: "layer", label: "Layer", short: "Layer", unit: "mixed", says: (n) => `${caps(n)} with code in more than one layer; each is colored by its largest layer` },
-  { id: "quality", label: "Map quality", short: "Quality", unit: "to fix", says: (n) => `${caps(n)} with map-quality warnings: borrowed tests, oversized leaves, shared files or long promises` },
+export const LENSES: { id: Lens; label: string; short: string; unit: string; shows: () => string; use: string; says: (n: number) => string }[] = [
+  { id: "weak", label: "Tests", short: "Tests", unit: "weak", shows: () => "No linked test, or under 5 test lines per 100 LOC.", use: "Start with the large tiles.", says: (n) => `${caps(n)} with weak tests: no linked test, or under 5 test lines per 100 LOC` },
+  { id: "changed", label: "Changes", short: "Changes", unit: "changed", shows: () => "How much of each capability's code changed since the base.", use: "Pick the base beside the lens.", says: (n) => `${caps(n)} with changed code since the base` },
+  { id: "blast", label: "Blast radius", short: "Blast", unit: "wide", shows: () => `Imported by ${WIDE} or more other capabilities.`, use: "A change there reaches far. Pick one of its files to count only that file's importers.", says: (n) => `${caps(n)} imported by ${WIDE} or more other capabilities` },
+  { id: "risk", label: "Risk", short: "Risk", unit: "risky", shows: () => `A function at CCN ${RISK.elevated.ccn}+, or ${RISK.elevated.perK}+ findings per 1,000 LOC.`, use: "Good refactor targets.", says: (n) => `${caps(n)} with a function at CCN ${RISK.elevated.ccn}+ or ${RISK.elevated.perK}+ findings per 1,000 LOC` },
+  { id: "together", label: "Changes with", short: "With", unit: "partners", shows: () => "Changes in the same commits as the selected capability.", use: "Select a capability first. It finds coupling that imports do not show.", says: (n) => `${caps(n)} often or sometimes change in the same commit as the selection` },
+  { id: "owner", label: "Ownership", short: "Owners", unit: "concentrated", shows: () => `One author made ${OWNER.most * 100}%+ of the changed lines in the window.`, use: "These depend on one person.", says: (n) => `${caps(n)} where one author made ${OWNER.most * 100}% or more of the changed lines in the window` },
+  { id: "layer", label: "Layer", short: "Layer", unit: "mixed", shows: () => "Each capability in the color of its largest layer ([layers] in srcly.toml).", use: "Select a mixed one to see its layers by LOC.", says: (n) => `${caps(n)} with code in more than one layer; each is colored by its largest layer` },
+  { id: "quality", label: "Map quality", short: "Quality", unit: "to fix", shows: () => "Map warnings: borrowed tests, oversized leaves, shared files or long promises.", use: "Fix these first, so the other lenses count the right code.", says: (n) => `${caps(n)} with map-quality warnings: borrowed tests, oversized leaves, shared files or long promises` },
+];
+
+/** The lens picker's groups: each lens answers one question about the code. */
+export const LENS_GROUPS: { title: string; lenses: Lens[] }[] = [
+  { title: "Where is it weak?", lenses: ["weak", "risk"] },
+  { title: "How is it built?", lenses: ["layer", "blast"] },
+  { title: "How does it change?", lenses: ["changed", "together", "owner"] },
+  { title: "Is the map right?", lenses: ["quality"] },
 ];
 
 /**
