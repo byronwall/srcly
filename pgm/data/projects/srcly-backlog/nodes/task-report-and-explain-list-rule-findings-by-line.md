@@ -2,7 +2,7 @@
 id: task-report-and-explain-list-rule-findings-by-line
 label: Report and explain list rule findings by line
 type: task
-status: planned
+status: implemented
 parent: area-findings-structure-rules-eval-2026-12
 ---
 `srcly report` writes only a count line ("srcly boundaries: 15 findings, 15 errors"), and `srcly explain --at <file>` counts findings (`finding_count=40` on Visual Notes `research.edits.ts`) but names none. PR #775 says the report shows boundary findings.
