@@ -1046,6 +1046,36 @@ def test_session_goes_cold_for_module_level_code_and_a_function_that_ran_at_impo
     assert (session_repo / "session_mod.py").read_text() == SESSION_MOD
 
 
+SQL_MOD = '''\
+def run(sql):
+    return sql
+
+
+def query(n):
+    return run(
+        f"SELECT a FROM t WHERE n = {int(n)} "
+        "GROUP BY a "
+        "HAVING COUNT(*) = 2"
+    )
+'''
+
+
+def test_a_mutant_inside_a_multi_line_string_runs_the_tests_of_its_statement(repo, capsys):
+    # Coverage credits the call to its f-string line only; the plain string lines below it never show up.
+    (repo / "sql_mod.py").write_text(SQL_MOD)
+    (repo / "test_sql.py").write_text(
+        "from sql_mod import query\n\n\ndef test_query():\n"
+        "    assert query(1) == 'SELECT a FROM t WHERE n = 1 GROUP BY a HAVING COUNT(*) = 2'\n")
+    (repo / "conftest.py").write_text("import sql_mod  # noqa: F401\n")
+    subprocess.run(["git", "add", "-A"], cwd=repo, check=True)
+    code, res = _run(capsys, "sql_mod.py:query", tests=["test_sql.py"])
+    assert code == 0 and res["runner"] == "warm pytest", res
+    rows = [r for r in res["rows"] if r["kind"] == "string-literal" and r["line"] in (8, 9)]
+    assert len(rows) == 2, res["rows"]
+    for r in rows:
+        assert r["outcome"] == "killed" and r["runner"] == "warm" and r.get("coverage") != "none", r
+
+
 ORDERED_MOD = '''\
 STATE = []
 

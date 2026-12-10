@@ -19,6 +19,7 @@ before any mutant, or when the control survives (the tests do not run the functi
 
 from __future__ import annotations
 
+import ast
 import collections
 import hashlib
 import itertools
@@ -489,6 +490,23 @@ def default_jobs() -> int:
     return max(1, min(8, (os.cpu_count() or 2) // 2))
 
 
+def _statements(path: Path, src: bytes) -> list[tuple[int, int]]:
+    """Every Python statement's (first, last) line, for widening a mutant's lines to whole statements."""
+    if path.suffix != ".py":
+        return []
+    try:
+        tree = ast.parse(src)
+    except (SyntaxError, ValueError):
+        return []
+    return [(n.lineno, n.end_lineno or n.lineno) for n in ast.walk(tree) if isinstance(n, ast.stmt)]
+
+
+def _innermost(stmts: list[tuple[int, int]], line: int) -> tuple[int, int]:
+    """The shortest statement that holds `line`, or the line alone."""
+    holding = [s for s in stmts if s[0] <= line <= s[1]]
+    return min(holding, key=lambda s: s[1] - s[0]) if holding else (line, line)
+
+
 def _run(result: dict, at, cmd, tests, cold, timeout, limit, fmt, list_only, patches, replaces, record, jobs) -> int:
     cwd = Path.cwd().resolve()
     top = git_top(cwd)
@@ -585,14 +603,21 @@ def _run(result: dict, at, cmd, tests, cold, timeout, limit, fmt, list_only, pat
     # mutant's text (a drop-guard's body), the whole function for the control and for a mutant you wrote.
     # Only lines in the body count: the `def` line, decorators and module-level code run at import, before any test,
     # so the map never holds them, and a mutant there (a default, a constant the function reads) runs every test.
+    # Coverage credits a statement that spans lines to the lines its bytecode names, so a mutant inside a
+    # multi-line string or call widens to the whole statement: more tests, never fewer.
     spans: dict[int, tuple[int, int] | None] = {}
     body = (own[0].line, plan.lines[1]) if own and own[0].kind == "control" else None
+    stmts = _statements(path, src)
     for m in own:
         if m.kind == "control":
             spans[id(m)] = tuple(plan.lines)
             continue
         span = m.body if m.kind == "drop-guard" and m.body is not None else (m.line, m.line + m.old.count("\n"))
-        spans[id(m)] = span if body and body[0] <= span[0] and span[1] <= body[1] else None
+        if body and body[0] <= span[0] and span[1] <= body[1]:
+            wide = (_innermost(stmts, span[0])[0], _innermost(stmts, span[1])[1])
+            spans[id(m)] = wide if body[0] <= wide[0] and wide[1] <= body[1] else span
+        else:
+            spans[id(m)] = None
     for cm in cms:
         f = found[cm.id]
         if f is None:
