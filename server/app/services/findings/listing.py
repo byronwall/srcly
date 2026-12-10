@@ -268,17 +268,32 @@ REPORT_TOP = 20
 """Rule findings ``report.md`` and ``findings.top.json`` list, as ``srcly findings`` lists them."""
 
 
-def report_section(rows: list[dict], status: str, reason: str, n: int = REPORT_TOP) -> str:
-    """``report.md``'s rule findings: the first ``n`` to act on, by line, then how to see the rest."""
+def not_checked(result: FindingsResult) -> list[str]:
+    """Each checker that did not run, or ran without checking a rule: ``label: reason``."""
+    return [f"{t.label}: {t.reason}" for t in result.tools if not t.ok] + [
+        f"{t.label}: {rule}: {why}" for t in result.tools if t.ok for rule, why in t.unchecked.items()
+    ]
+
+
+def report_section(rows: list[dict], result: Optional[FindingsResult], n: int = REPORT_TOP) -> str:
+    """``report.md``'s rule findings: the first ``n`` to act on, by line, what was not checked, and how to see the rest."""
     head = ["## Rule findings", ""]
-    if status != "ok":
-        return "\n".join([*head, f"Not checked: {reason or status}.", ""])
+    if result is None or result.status != "ok":
+        reason = result.reason or result.status if result else "checks did not run"
+        return "\n".join([*head, f"Not checked: {reason}.", ""])
+    missing = not_checked(result)
+    # The report does not start the data-flow engine; `srcly findings` does (property_targets.RULE).
+    gaps = [f"Not checked: {why}" for why in missing] + [
+        f"Not run here: {property_targets.RULE} (the data-flow engine). `srcly findings` runs it."
+    ]
     if not rows:
-        return "\n".join([*head, "No rule findings: every checker that ran passed.", ""])
+        found = "No rule findings from the checkers that ran." if missing else "No rule findings: every checker passed."
+        return "\n".join([*head, found, "", *gaps, ""])
     chosen = pick(rows, n)
     rules = len({r["rule"] for r in rows})
+    partial = f" from the checkers that ran ({len(missing)} not checked, below)" if missing else ""
     lines = head + [
-        f"{len(rows):,} findings from {rules} {'rule' if rules == 1 else 'rules'} ({levels_text(rows)}). "
+        f"{len(rows):,} findings{partial} from {rules} {'rule' if rules == 1 else 'rules'} ({levels_text(rows)}). "
         f"The first {chosen['shown']} to act on, ranked as `srcly findings` ranks them: stakes, then confidence, "
         f"then file, at most {chosen['cap']} per rule. Tests, docs and vendored folders rank last.",
         "",
@@ -291,8 +306,8 @@ def report_section(rows: list[dict], status: str, reason: str, n: int = REPORT_T
         lines.append(f"| {f['rule']} | `{f['path']}:{f['line']}` | {f['stakes']}, {f['confidence']}{last} | {message} |")
     if chosen["shown"] < len(rows):
         lines += ["", *more_lines(chosen, len(rows))[:-1]]
-        lines.append("Every finding is in `findings.json` (`rule_findings`); `srcly findings` lists them, `--rule <rule>` one rule.")
-    return "\n".join([*lines, ""])
+        lines.append("`srcly findings` lists every finding, `--rule <rule>` one rule.")
+    return "\n".join([*lines, "", *gaps, ""])
 
 
 TEXT_TOP = 20

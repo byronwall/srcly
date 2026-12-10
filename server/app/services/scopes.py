@@ -167,9 +167,10 @@ def _rule_findings(tree: Node, root: Path, file: str, lines: list[int] | None, l
     The lint and rule findings in ``file`` (within ``lines`` for a symbol),
     ranked as ``srcly findings`` ranks them: each rule's first, then the next
     by rank, ``limit`` in all unless more rules are here. ``None`` when no
-    checks ran; the file's ``finding_count`` then says why.
+    checks ran. ``count`` is ``None`` (N/A, with ``reason``) when no checker
+    covered the file or one failed on it; the findings it has are still listed.
     """
-    from app.services.findings import listing
+    from app.services.findings import listing, overlay
 
     checks = tree._checks
     if checks is None:
@@ -178,7 +179,14 @@ def _rule_findings(tree: Node, root: Path, file: str, lines: list[int] | None, l
     found = [f for f in checks.findings if f.path == path and (lines is None or lines[0] <= f.line <= lines[1])]
     rows = listing.ranked(root, found)
     shown = listing.spread(rows, limit)
-    return {"findings": shown, "shown": len(shown), "count": len(rows), "rules": dict(Counter(r["rule"] for r in rows))}
+    counted, _errors, reason = overlay.file_counts(path, checks, {})
+    return {
+        "findings": shown,
+        "shown": len(shown),
+        "count": None if counted is None else len(rows),
+        "reason": reason,
+        "rules": dict(Counter(r["rule"] for r in rows)),
+    }
 
 
 def provenance(tree: Node, root: Path) -> dict[str, Any]:
@@ -548,7 +556,7 @@ def render_markdown(payload: dict[str, Any], *, command: str = "srcly explain") 
             lines += ["", scope_evidence.tests_line(payload["tests"])]
         if payload.get("property"):
             lines += ["", payload["property"]]
-        lines += _rule_finding_lines(payload.get("rule_findings"), payload["metrics"]["values"].get("finding_count"))
+        lines += _rule_finding_lines(payload.get("rule_findings"))
         if payload["symbols"]:
             lines += ["", "## Functions and classes, most complex first", "", "| Symbol | Lines | CCN | LOC | Nesting |", "| --- | --- | ---: | ---: | ---: |"]
             for s in payload["symbols"]:
@@ -575,18 +583,19 @@ def render_markdown(payload: dict[str, Any], *, command: str = "srcly explain") 
     return "\n".join(lines) + "\n"
 
 
-def _rule_finding_lines(found: dict[str, Any] | None, counted: Any) -> list[str]:
+def _rule_finding_lines(found: dict[str, Any] | None) -> list[str]:
     """The scope's rule findings by line. Nothing when no checks ran, or none found and the count is N/A."""
     from app.services.findings import listing
 
-    if found is None or (not found["count"] and counted is None):
+    if found is None or not (found["findings"] or found["count"] is not None):
         return []
-    if not found["count"]:
+    if not found["findings"]:
         return ["", "No lint or rule findings here."]
+    total = sum(found["rules"].values())
     rules = ", ".join(f"{rule} {n}" for rule, n in sorted(found["rules"].items(), key=lambda kv: (-kv[1], kv[0])))
-    head = f"## Rule findings, {found['count']} ({rules})"
-    lines = ["", head, ""]
-    if found["shown"] < found["count"]:
+    partial = f", partial: {found['reason']}" if found["count"] is None else ""
+    lines = ["", f"## Rule findings, {total} ({rules}{partial})", ""]
+    if found["shown"] < total:
         lines += [f"{found['shown']} of them, ranked as `srcly findings` ranks them, with each rule's first. `--limit N` lists more.", ""]
     return lines + [f"- {listing.line(f)}" for f in found["findings"]]
 

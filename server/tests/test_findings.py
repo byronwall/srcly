@@ -500,6 +500,9 @@ def test_report_lists_the_checks_that_ran(plain_repo: Path, tmp_path: Path, monk
     assert explained["rule_findings"]["count"] == explained["metrics"]["values"]["finding_count"] == 4
     text = scopes.render_markdown(explained)
     assert "## Rule findings, 4" in text and f"- web/app.ts:{explained['rule_findings']['findings'][0]['line']} " in text
+    # A file no checker covers has N/A findings, not 0 (TASK-0139 X3).
+    readme = scopes.explain(tree, plain_repo, "README.md", {})["rule_findings"]
+    assert readme["count"] is None and readme["reason"] == "No checker for .md files"
 
 
 def test_findings_metrics_are_in_the_catalog() -> None:

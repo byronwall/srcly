@@ -225,7 +225,9 @@ def build_report_payload(
         "findings": findings[:top_findings_limit],
         "rule_findings": rule_listing.pick(rule_rows, rule_listing.REPORT_TOP)["findings"],
     }
-    action_plan_markdown = render_action_plan(findings=findings, profile=profile, rule_rows=rule_rows)
+    action_plan_markdown = render_action_plan(
+        findings=findings, profile=profile, rule_rows=rule_rows, not_checked=rule_listing.not_checked(checks) if checks else []
+    )
     payload = {
         "manifest": manifest,
         "tree_summary": summary_tree,
@@ -236,7 +238,12 @@ def build_report_payload(
             "function_rankings": by_metric["function"]["ranked"][:limit],
             "na_count": {cohort: result["na_count"] for cohort, result in by_metric.items()},
         },
-        "findings": {"findings": findings, "rule_findings": rule_rows},
+        # `not_checked`: the checkers whose findings `rule_findings` lacks, so its length is not read as complete.
+        "findings": {
+            "findings": findings,
+            "rule_findings": rule_rows,
+            "not_checked": rule_listing.not_checked(checks) if checks else ["checks did not run"],
+        },
         "findings_top": top_findings,
         "metrics_schema": metrics_schema,
         "report_markdown": render_markdown_report(
@@ -248,9 +255,7 @@ def build_report_payload(
             focus_paths=focus_paths,
             deprioritize_paths=deprioritize_paths,
             capabilities=capabilities_section,
-            rule_findings=rule_listing.report_section(
-                rule_rows, checks.status if checks else "na", checks.reason if checks else "checks did not run"
-            ),
+            rule_findings=rule_listing.report_section(rule_rows, checks),
         )
         + (f"\n{quadrants.render_markdown(quadrant_result)}" if quadrant_result else "")
         + (f"\n{render_dataflow_section(signals, root_path)}" if signals else "")
@@ -943,7 +948,9 @@ When reporting back, include:
 """
 
 
-def render_action_plan(*, findings: list[dict[str, Any]], profile: str, rule_rows: list[dict[str, Any]] = ()) -> str:
+def render_action_plan(
+    *, findings: list[dict[str, Any]], profile: str, rule_rows: list[dict[str, Any]] = (), not_checked: list[str] = ()
+) -> str:
     lines = [
         "# Srcly Action Plan",
         "",
@@ -973,7 +980,8 @@ def render_action_plan(*, findings: list[dict[str, Any]], profile: str, rule_row
             "## Rule Findings to Fix",
             "",
             f"The first {chosen['shown']} of {len(rule_rows):,} lint and rule findings, as `srcly findings` ranks them "
-            f"(at most {chosen['cap']} per rule; `srcly findings --rule <rule>` lists one rule):",
+            f"(at most {chosen['cap']} per rule; `srcly findings --rule <rule>` lists one rule)"
+            + (f". {len(not_checked)} checkers did not run; report.md names them:" if not_checked else ":"),
             "",
             *(f"- `{f['path']}:{f['line']}` {f['rule']} [{f['stakes']}, {f['confidence']}]: {f['message']}" for f in chosen["findings"]),
             "",

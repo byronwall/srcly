@@ -147,3 +147,18 @@ def test_a_findings_own_stakes_rank_it_above_its_rules_level(tmp_path):
     rows = listing.ranked(tmp_path, [finding("a.ts", "import-cycle"), finding("b.ts", "unused-export"), finding("c.ts", "import-cycle", "bug")])
     assert [(r["path"], r["stakes"]) for r in rows] == [("c.ts", "bug"), ("b.ts", "dead"), ("a.ts", "style")]
     assert stakes.level("import-cycle") == "style"
+
+
+def test_the_report_section_names_the_checkers_that_did_not_run(tmp_path):
+    from app.services.findings.model import Finding, FindingsResult, ToolRun
+
+    def run(id, **kw):
+        return ToolRun(id=id, tool=id, label=id, source="srcly defaults", root=str(tmp_path), extensions=[".ts"], **kw)
+
+    found = Finding(path=str(tmp_path / "a.ts"), line=3, end_line=3, column=1, rule="explicit-any", message="m", severity="warning", tool="srcly-ts")
+    result = FindingsResult(root=str(tmp_path), status="ok", tools=[run("srcly-ts"), run("srcly-boundaries", status="na", reason="timed out after 120s")], findings=[found])
+    text = listing.report_section(listing.ranked(tmp_path, result.findings), result)
+    # 1 finding is what the checkers that ran found, not the repo's count.
+    assert "1 findings from the checkers that ran (1 not checked, below)" in text
+    assert "Not checked: srcly-boundaries: timed out after 120s" in text and "| explicit-any | `a.ts:3` |" in text
+    assert "Not run here: untested-property-target" in text
