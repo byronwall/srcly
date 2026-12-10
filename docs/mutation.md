@@ -62,21 +62,21 @@ Two kinds of operator, each run one mutant at a time. Branch operators come from
 
 | Operator | Where | Mutant |
 | --- | --- | --- |
-| off-by-one | `<`, `<=`, `>`, `>=` in a condition | `<` ↔ `<=`, `>` ↔ `>=` |
+| control | the function body | a throw before the first statement |
+| regex | the pattern of `re.compile` and its kin, `new RegExp`, or a `/regex/` | drop a leading `^` or trailing `$`, drop one item of a class, a class to `[\w\W]`, an unnegated class, `+` ↔ `*`, drop a `?` |
 | drop-guard | an `if` with no `else` whose body ends in `return`, `throw`, `continue` or `break` | the condition becomes `false` |
-| swap-logic | `&&`, `\|\|`, `and`, `or` | swapped |
-| negate | `if`, `while`, `?:` | the condition becomes `!(c)` or `not (c)` |
-| delete-call | a call statement (`f(x)`, `await f(x)`) | `pass` or `;` |
 | return-value | `return x` | `None` or `undefined`; `True` ↔ `False` |
+| drop-kwarg | a Python keyword argument | removed |
+| string-literal | a string | `"abc"` → `""`, `""` → `"srcly"` |
+| empty-except | an `except` or `catch` body | `pass` or `{}` |
+| delete-call | a call statement (`f(x)`, `await f(x)`) | `pass` or `;` |
+| swap-constant | an integer or boolean | 0 → 1, 1 → 0, n → n + 1, `True` ↔ `False` |
+| off-by-one | `<`, `<=`, `>`, `>=` in a condition | `<` ↔ `<=`, `>` ↔ `>=` |
+| swap-logic | `&&`, `\|\|`, `and`, `or` | swapped |
 | swap-eq | `==`, `!=`, `===`, `!==`; Python `is`, `in` | `==` ↔ `!=`, `===` ↔ `!==`, `is` ↔ `is not`, `in` ↔ `not in` |
 | swap-quantifier | Python `any(`, `all(`; `.some(`, `.every(` | swapped |
+| negate | `if`, `while`, `?:` | the condition becomes `!(c)` or `not (c)` |
 | drop-await | `await x` | `x` (Python: not a whole statement, which delete-call covers) |
-| empty-except | an `except` or `catch` body | `pass` or `{}` |
-| drop-kwarg | a Python keyword argument | removed |
-| swap-constant | an integer or boolean | 0 → 1, 1 → 0, n → n + 1, `True` ↔ `False` |
-| string-literal | a string | `"abc"` → `""`, `""` → `"srcly"` |
-| regex | the pattern of `re.compile` and its kin, `new RegExp`, or a `/regex/` | drop a leading `^` or trailing `$`, drop one item of a class, a class to `[\w\W]`, an unnegated class, `+` ↔ `*`, drop a `?` |
-| control | the function body | a throw before the first statement |
 
 swap-constant, string-literal and regex also change a module-level constant the function reads by name, such as `_BARE_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_$]*")` read by `_login_name`. A name counts when the function reads it free: not a parameter, not assigned in the function, not an attribute (`x.LIMIT`), and not only inside a log call or a raise. Its mutants run with that function's control and tests, and show the constant's line.
 

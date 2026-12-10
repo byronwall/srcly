@@ -33,26 +33,26 @@ def test_typescript_operators_in_run_order():
     plan, got = _planned("ops.ts", "pick@2")
     assert got == [
         ("control", 3, "", 'throw new Error("srcly mutate control");\n  '),
-        ("off-by-one", 3, "<", "<="),
-        ("off-by-one", 4, ">=", ">"),
-        ("off-by-one", 9, ">", ">="),
         ("drop-guard", 3, "a < 0", "false"),  # an if with no else whose body returns
-        ("swap-logic", 4, "&&", "||"),
-        ("swap-logic", 10, "||", "&&"),
-        ("negate", 3, "a < 0", "!(a < 0)"),
-        ("negate", 4, "a >= b && flag", "!(a >= b && flag)"),  # has an else: no drop-guard
-        ("negate", 9, "b > a", "!(b > a)"),
-        ("negate", 10, "flag || a === b", "!(flag || a === b)"),
-        ("delete-call", 7, "xs.push(a);", ";"),
         ("return-value", 3, "-1", "undefined"),
         ("return-value", 5, "a", "undefined"),
         ("return-value", 14, "c + d + inner()", "undefined"),
-        ("swap-eq", 10, "===", "!=="),  # inside `flag || a === b`: not the whole condition, so not negate's twin
+        ("delete-call", 7, "xs.push(a);", ";"),
         ("swap-constant", 3, "1", "0"),  # `a < 0` → `a < 1` is off-by-one's `a <= 0`: left out
         ("swap-constant", 10, "1", "0"),
         ("swap-constant", 10, "2", "3"),
         ("swap-constant", 12, "0", "1"),
         ("swap-constant", 12, "0", "1"),
+        ("off-by-one", 3, "<", "<="),
+        ("off-by-one", 4, ">=", ">"),
+        ("off-by-one", 9, ">", ">="),
+        ("swap-logic", 4, "&&", "||"),
+        ("swap-logic", 10, "||", "&&"),
+        ("swap-eq", 10, "===", "!=="),  # inside `flag || a === b`: not the whole condition, so not negate's twin
+        ("negate", 3, "a < 0", "!(a < 0)"),
+        ("negate", 4, "a >= b && flag", "!(a >= b && flag)"),  # has an else: no drop-guard
+        ("negate", 9, "b > a", "!(b > a)"),
+        ("negate", 10, "flag || a === b", "!(flag || a === b)"),
     ]
     # `for` and `??` count as decision points but get no mutant; the arrow's `?:` is its own.
     assert plan.decision_points == 8
@@ -64,22 +64,22 @@ def test_python_operators_in_run_order():
     plan, got = _planned("ops.py", "pick")
     assert got == [
         ("control", 4, "", 'raise RuntimeError("srcly mutate control")\n    '),  # after the docstring
-        ("off-by-one", 4, "<", "<="),
-        ("off-by-one", 6, ">=", ">"),
-        ("off-by-one", 10, ">", ">="),
         ("drop-guard", 4, "a < 0", "False"),
-        ("swap-logic", 6, "and", "or"),
-        ("swap-logic", 20, "or", "and"),
-        ("negate", 4, "a < 0", "not (a < 0)"),
-        ("negate", 6, "a >= b and flag", "not (a >= b and flag)"),
-        ("negate", 10, "b > a", "not (b > a)"),
-        ("delete-call", 9, "xs.append(a)", "pass"),
         ("return-value", 5, "-1", "None"),
         ("return-value", 7, "a", "None"),
         ("return-value", 20, "(flag or a == b) + nested()", "None"),
-        ("swap-eq", 20, "==", "!="),
+        ("delete-call", 9, "xs.append(a)", "pass"),
         ("swap-constant", 5, "1", "0"),  # `a < 1` would be off-by-one's twin
         ("swap-constant", 11, "1", "0"),
+        ("off-by-one", 4, "<", "<="),
+        ("off-by-one", 6, ">=", ">"),
+        ("off-by-one", 10, ">", ">="),
+        ("swap-logic", 6, "and", "or"),
+        ("swap-logic", 20, "or", "and"),
+        ("swap-eq", 20, "==", "!="),
+        ("negate", 4, "a < 0", "not (a < 0)"),
+        ("negate", 6, "a >= b and flag", "not (a >= b and flag)"),
+        ("negate", 10, "b > a", "not (b > a)"),
     ]
     assert plan.skipped == {"for": 1}
     assert plan.nested_functions == 1
@@ -88,7 +88,7 @@ def test_python_operators_in_run_order():
 def test_expression_body_control_and_symbol_forms():
     _, got = _planned("ops.ts", "shout")
     assert got[0] == ("control", 17, "(s.length > 3 ? s.toUpperCase() : s)", '(() => { throw new Error("srcly mutate control"); })()')
-    assert [g[0] for g in got[1:]] == ["off-by-one", "negate", "swap-constant"]
+    assert [g[0] for g in got[1:]] == ["swap-constant", "off-by-one", "negate"]
     assert _planned("ops.ts", "Box.pick")[0].lines == (20, 22)
     with pytest.raises(mutants.SymbolError, match="2 functions match.*pick@2.*Box.pick@20"):
         mutants.plan(FIXTURES / "ops.ts", "pick")
@@ -121,22 +121,22 @@ def test_python_statement_operators():
     plan, got = _statements("stmts.py", "save")
     regex = [g for g in got if g[0] == "regex"]
     assert [g for g in got if g[0] != "regex"] == [
+        ("return-value", 26, '"bad"', "None"),
+        ("return-value", 27, 'any(i.ok for i in items) and fresh != "" and key not in store', "None"),
+        ("drop-kwarg", 17, "overwrite=True, ", ""),  # timeout=30 is a duration: neither dropped nor swapped
+        ("string-literal", 26, "bad", ""),
+        ("string-literal", 27, "", "srcly"),
+        ("empty-except", 20, "store.rollback()\n        raise", "pass"),
         ("delete-call", 15, "await store.flush()", "pass"),  # a whole-statement await: delete-call, not drop-await
         ("delete-call", 17, "store.write(key, items, overwrite=True, timeout=30)", "pass"),
         ("delete-call", 19, "store.commit()", "pass"),
         ("delete-call", 21, "store.rollback()", "pass"),
-        ("return-value", 26, '"bad"', "None"),
-        ("return-value", 27, 'any(i.ok for i in items) and fresh != "" and key not in store', "None"),
+        ("swap-constant", 5, "3", "4"),  # _LIMIT, a module constant save reads; _UNUSED is not read
+        ("swap-constant", 17, "True", "False"),
         ("swap-eq", 27, "!=", "=="),  # `key is None` is a whole condition: negate already gives `is not`
         ("swap-eq", 27, "not in", "in"),
         ("swap-quantifier", 27, "any", "all"),
         ("drop-await", 16, "await store.read(key)", "store.read(key)"),
-        ("empty-except", 20, "store.rollback()\n        raise", "pass"),
-        ("drop-kwarg", 17, "overwrite=True, ", ""),  # timeout=30 is a duration: neither dropped nor swapped
-        ("swap-constant", 5, "3", "4"),  # _LIMIT, a module constant save reads; _UNUSED is not read
-        ("swap-constant", 17, "True", "False"),
-        ("string-literal", 26, "bad", ""),
-        ("string-literal", 27, "", "srcly"),
     ]
     # Nothing in log.info, span.outcome = ..., raise ValueError("no key") or the docstring; the except whose body only
     # logs is not emptied and stays a skipped decision point.
@@ -148,24 +148,24 @@ def test_python_statement_operators():
 def test_typescript_statement_operators():
     plan, got = _statements("stmts.ts", "save")
     assert got == [
-        ("delete-call", 7, "await store.flush();", ";"),
-        ("delete-call", 8, "store.write(key, items);", ";"),
-        ("delete-call", 10, "store.commit();", ";"),
-        ("delete-call", 12, "store.rollback();", ";"),
-        ("return-value", 18, 'items.some((i) => i.ok) && key !== "" && true', "undefined"),
-        ("swap-eq", 18, "!==", "==="),
-        ("swap-quantifier", 18, "some", "every"),
-        ("drop-await", 7, "await store.flush()", "store.flush()"),  # TypeScript: the promise still runs, unordered
-        ("empty-except", 11, "{\n    store.rollback();\n    throw e;\n  }", "{}"),
-        ("swap-constant", 3, "3", "4"),
-        ("swap-constant", 18, "true", "false"),
-        ("string-literal", 18, "", "srcly"),
         ("regex", 2, "^[a-z0-9]+$", "[a-z0-9]+$"),
         ("regex", 2, "^[a-z0-9]+$", "^[0-9]+$"),
         ("regex", 2, "^[a-z0-9]+$", "^[\\w\\W]+$"),
         ("regex", 2, "^[a-z0-9]+$", "^[a-z0-9]*$"),
         ("regex", 2, "^[a-z0-9]+$", "^[a-z0-9]+"),
         ("regex", 2, "^[a-z0-9]+$", "^[a-z]+$"),
+        ("return-value", 18, 'items.some((i) => i.ok) && key !== "" && true', "undefined"),
+        ("string-literal", 18, "", "srcly"),
+        ("empty-except", 11, "{\n    store.rollback();\n    throw e;\n  }", "{}"),
+        ("delete-call", 7, "await store.flush();", ";"),
+        ("delete-call", 8, "store.write(key, items);", ";"),
+        ("delete-call", 10, "store.commit();", ";"),
+        ("delete-call", 12, "store.rollback();", ";"),
+        ("swap-constant", 3, "3", "4"),
+        ("swap-constant", 18, "true", "false"),
+        ("swap-eq", 18, "!==", "==="),
+        ("swap-quantifier", 18, "some", "every"),
+        ("drop-await", 7, "await store.flush()", "store.flush()"),  # TypeScript: the promise still runs, unordered
     ]
     # console.log and the throw's template message get none; the catch was emptied, so it is not skipped.
     assert plan.skipped == {}
@@ -212,11 +212,11 @@ def test_noise_filters(tmp_path):
     )
     got = [(m.kind, m.line, m.old) for m in mutants.plan(src, "f").mutants if m.kind in STATEMENT_KINDS]
     assert got == [
+        ("return-value", 20, "err"),
+        ("string-literal", 15, "SELECT name FROM models WHERE id = ?"),  # SQL is not prose
         ("delete-call", 13, "time.sleep(2)"),
         ("delete-call", 14, "set_error(x, 'Changes are not saved. Try again.')"),  # the call, but not its prose
         ("delete-call", 15, "run(x, 'SELECT name FROM models WHERE id = ?')"),
-        ("return-value", 20, "err"),
-        ("string-literal", 15, "SELECT name FROM models WHERE id = ?"),  # SQL is not prose
     ]  # _ERR is read only in a raise, LIMIT only as x.LIMIT, and name is a parameter: no constant mutant
 
 
