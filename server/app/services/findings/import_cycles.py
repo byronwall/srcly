@@ -22,7 +22,7 @@ out of that file". Cuts rank by, in order:
    of an import) and a side-effect or awaited ``import()``. These are the file's structure.
 2. An import against ``[layers]`` first: a file of a layer that ``srcly.toml`` lists above another's
    imports a file of that lower layer (``lib`` importing a UI file).
-3. Fewest files left in cycles, then one import before a file's imports, then the first by path and line.
+3. Fewest files left in cycles, then fewest imports removed, then the first by path and line.
 
 A cycle has bug stakes when one of its TypeScript files reads an imported name while it loads and a
 file of the cycle declares that name with ``const``, ``let``, ``var``, ``class`` or ``enum``: when the
@@ -169,7 +169,10 @@ class Reads:
 
 
 def reads(info: TsFileInfo) -> dict[tuple[int, str], Reads]:
-    """Each import statement's reads: while the file loads, or only inside functions and instance fields."""
+    """Each import statement's reads: while the file loads, or only inside functions and instance fields.
+
+    A function called where it is written runs while the file loads. One passed to another call (``register(() => X)``)
+    counts as later, though that call may run it at once: the rule cannot see into it."""
     out: dict[tuple[int, str], Reads] = {}
     owner: dict[str, tuple[Reads, str]] = {}  # local name → its statement, imported name
     for imp in info.imports:
@@ -197,7 +200,7 @@ def reads(info: TsFileInfo) -> dict[tuple[int, str], Reads]:
                     hit[0].exported.add(hit[1])
             continue
         in_type = in_type or t in _TYPE_NODES
-        later = later or t in _FUNCTIONS or (t in ("public_field_definition", "field_definition") and not any(c.type == "static" for c in node.children))
+        later = later or (t in _FUNCTIONS and not _called_here(node)) or (t in ("public_field_definition", "field_definition") and not any(c.type == "static" for c in node.children))
         if t in ("identifier", "shorthand_property_identifier") and not in_type and (hit := owner.get(_text(node))):
             r, name = hit
             parent = node.parent
@@ -210,6 +213,15 @@ def reads(info: TsFileInfo) -> dict[tuple[int, str], Reads]:
             continue
         stack.extend((c, in_type, later) for c in node.children)
     return out
+
+
+def _called_here(fn: Node) -> bool:
+    """A function called where it is written (``(() => X)()``): its body runs when the line does."""
+    node, parent = fn, fn.parent
+    while parent is not None and parent.type == "parenthesized_expression":
+        node, parent = parent, parent.parent
+    callee = parent.child_by_field_name("function") if parent is not None and parent.type == "call_expression" else None
+    return callee is not None and callee.id == node.id
 
 
 def _text(n: Optional[Node]) -> str:
@@ -354,7 +366,7 @@ def analyze(repo: Path, deadline: float = float("inf"), tool_id: str = RULE) -> 
             if time.monotonic() > deadline:
                 raise ToolTimeout("while choosing where to break a cycle")
             left = _left(comp, g, cut)
-            key = (any(fact[p].kept for p in cut), not any(against(p) for p in cut), left, i)
+            key = (any(fact[p].kept for p in cut), not any(against(p) for p in cut), left, len(cut), i)
             if not best or key < best[0]:
                 best = (key, cut, left)
         _key, cut, left = best
@@ -369,8 +381,9 @@ def analyze(repo: Path, deadline: float = float("inf"), tool_id: str = RULE) -> 
         if len(cut) > 1 and names:
             target = rel(first[1])
             sites = ", ".join(f"{rel(p[0])}:{g[p[0]][p[1]][0].line}" for p in cut)
-            text += f"Moving {_names(names)} out of {target} to a file of their own {after}: {len(cut)} files import them back ({sites})"
-            text += ", and read them only inside functions. " if later else ". "
+            own, them = ("its", "it") if len(names) == 1 else ("their", "them")
+            text += f"Moving {_names(names)} out of {target} to a file of {own} own {after}: {len(cut)} files import {them} back ({sites})"
+            text += f", and read {them} only inside functions. " if later else ". "
         elif len(cut) > 1:
             sites = ", ".join(f"{rel(p[0])}:{g[p[0]][p[1]][0].line}" for p in cut)
             text += f"Removing the imports of {rel(first[1])} ({sites}) {after}. "

@@ -91,12 +91,30 @@ def test_one_finding_per_cycle_on_the_import_that_breaks_it(tmp_path: Path):
             "Files: src/gauge/Gauge.ts, src/gauge/GaugePanel.ts, src/gauge/definition.ts.",
         ),
         (
+            "src/hub/alpha.ts",
+            3,
+            "5 files import each other in a cycle: src/hub/alpha.ts → src/hub/beta.ts → src/hub/alpha.ts. "
+            "Moving beta out of src/hub/beta.ts to a file of its own breaks it: "
+            "2 files import it back (src/hub/alpha.ts:3, src/hub/gamma.ts:1), and read it only inside functions. "
+            "Files: src/hub/alpha.ts, src/hub/beta.ts, src/hub/delta.ts, src/hub/epsilon.ts, src/hub/gamma.ts.",
+        ),
+        (
+            "src/iife/thing.ts",
+            1,
+            "2 files import each other in a cycle: src/iife/thing.ts → src/iife/def.ts → src/iife/thing.ts. "
+            'Removing this import of "./def" breaks it. '
+            "It brings in SIZE, which src/iife/thing.ts reads only inside functions. "
+            "Load-order risk: src/iife/def.ts reads Thing, a const of src/iife/thing.ts, while it loads (line 5). "
+            "If src/iife/thing.ts loads first, Thing is not set yet: native ESM throws, and a bundle reads undefined. "
+            "Files: src/iife/def.ts, src/iife/thing.ts.",
+        ),
+        (
             # status.ts's import of recover.ts breaks it too, but the import against [layers] is the fault.
             "src/layers/core/rows.ts",
             3,
             "3 files import each other in a cycle: src/layers/core/rows.ts → src/layers/ui/status.ts → src/layers/ui/recover.ts → src/layers/core/rows.ts. "
-            "Moving isActive out of src/layers/ui/status.ts to a file of their own breaks it: "
-            "2 files import them back (src/layers/core/rows.ts:3, src/layers/ui/recover.ts:2), and read them only inside functions. "
+            "Moving isActive out of src/layers/ui/status.ts to a file of its own breaks it: "
+            "2 files import it back (src/layers/core/rows.ts:3, src/layers/ui/recover.ts:2), and read it only inside functions. "
             'src/layers/core/rows.ts ("transforms") importing src/layers/ui/status.ts ("ui") goes against [layers], which lists "ui" below "transforms". '
             "Files: src/layers/core/rows.ts, src/layers/ui/recover.ts, src/layers/ui/status.ts.",
         ),
@@ -111,9 +129,9 @@ def test_one_finding_per_cycle_on_the_import_that_breaks_it(tmp_path: Path):
             "Files: src/tdz/definition.ts, src/tdz/widget.ts.",
         ),
     ]
-    # Only the loop that reads a `const` while a file loads is a bug; src/chart/ reads a hoisted `function`.
-    assert {Path(f.path).relative_to(repo).as_posix(): f.stakes for f in found if f.stakes} == {"src/tdz/widget.ts": "bug"}
+    # Only the loops that read a `const` while a file loads are bugs; src/chart/ reads a hoisted `function`.
+    assert {Path(f.path).relative_to(repo).as_posix(): f.stakes for f in found if f.stakes} == {"src/iife/thing.ts": "bug", "src/tdz/widget.ts": "bug"}
     # A test file is left out, so it is not listed as checked either.
     assert not any(p.endswith(".test.ts") for p in tool_run.files)
     # A folder scan lists what the repo scan lists inside it.
-    assert [Path(f.path).name for f in run(import_cycles.ImportCycleTool(repo / "src"))[1]] == ["a.ts", "app-shell.ts", "board.ts", "view.ts", "project.ts", "Gauge.ts", "rows.ts", "widget.ts"]
+    assert [Path(f.path).name for f in run(import_cycles.ImportCycleTool(repo / "src"))[1]] == ["a.ts", "app-shell.ts", "board.ts", "view.ts", "project.ts", "Gauge.ts", "alpha.ts", "thing.ts", "rows.ts", "widget.ts"]
