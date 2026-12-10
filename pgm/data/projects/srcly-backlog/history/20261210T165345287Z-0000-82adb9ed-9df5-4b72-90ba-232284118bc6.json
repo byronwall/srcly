@@ -1,0 +1,15 @@
+{
+  "id": "82adb9ed-9df5-4b72-90ba-232284118bc6",
+  "kind": "node.created",
+  "actor": {
+    "kind": "agent",
+    "id": "token:3e8da4",
+    "label": "Agent token ...3e8da4"
+  },
+  "createdAt": "2026-12-10T16:53:45.287Z",
+  "summary": "Created \"M1: run agent-written mutants with srcly's guarantees\" under \"Mutate: one engine for break-it\".",
+  "nodeIds": [
+    "task-m1-run-agent-written-mutants-with-srcly-s-guarantees",
+    "area-mutate-one-engine-for-break-it"
+  ]
+}

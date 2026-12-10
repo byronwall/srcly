@@ -9,7 +9,8 @@ Runners: run the listed tests once against what is on disk in the copy, and name
 - ``WarmPytest`` is a fork server (``warm_pytest.py``) that preloads pytest and third-party modules,
   never the code under test.
 
-A run returns ``(outcome, why, passed)``: outcome is killed, survived, timeout or not-a-kill.
+A run returns ``(outcome, why, passed)``: outcome is killed, survived, timeout or not-a-kill. Each runner's
+``failed`` then names the tests that failed, for every runner: a kill names its tests.
 A warm runner that times out is killed; it starts again on the next run, which comes after the
 mutant is off the disk.
 """
@@ -434,6 +435,96 @@ def other_outcome(code: int, out: str) -> tuple[str, str, int]:
     return "killed", f"exit {code}: {_short(m.group(0) if m else tail)}", 0
 
 
+# node --test's spec reporter (the default since Node 23 off a TTY, and on one before) and its TAP reporter (the
+# default off a TTY before Node 23): a test row, and the summary's counts.
+NODE_SPEC_ROW = re.compile(r"^(\s*)(✔|✖|﹣)\s+(.*?)(?:\s+\([\d.]+m?s\))?(\s+#.*)?\s*$")
+NODE_TAP_ROW = re.compile(r"^(\s*)(ok|not ok)\s+\d+\s+-\s+(.*?)(\s+#\s.*)?\s*$")
+# Every summary line: tests, suites, pass, fail, cancelled, skipped, todo, duration_ms.
+NODE_SUMMARY = re.compile(r"^(?:ℹ|#) ([a-z_]+) ([\d.]+)\s*$")
+
+
+def node_rows(out: str) -> tuple[list[tuple[int, str, str]], dict[str, int]]:
+    """
+    ``(depth, state, name)`` for each test row before the summary (state passed, failed or skipped: a ``# SKIP`` or
+    ``# TODO`` row did not run), and the summary's counts.
+    """
+    rows: list[tuple[int, str, str]] = []
+    counts: dict[str, int] = {}
+    for line in out.splitlines():
+        if m := NODE_SUMMARY.match(line):
+            counts[m.group(1)] = int(float(m.group(2)))
+            continue
+        if counts:
+            if line.strip():
+                break  # the spec reporter lists the failing tests again after the summary
+            continue
+        if m := NODE_SPEC_ROW.match(line) or NODE_TAP_ROW.match(line):
+            note = (m.group(4) or "").upper()
+            state = ("skipped" if m.group(2) == "﹣" or "# SKIP" in note or "# TODO" in note
+                     else "failed" if m.group(2) in ("✖", "not ok") else "passed")
+            rows.append((len(m.group(1)), state, m.group(3)))
+    return rows, counts
+
+
+def node_outcome(code: int, out: str, tests: list[str], cwd: Path) -> tuple[str, str, int, list[str]]:
+    """
+    node --test lists a test file with no test in it as one passing row named after the file, and a file that does not
+    load (a syntax error, a missing import, a throw at the top) as one failing row named after it. So the exit code
+    alone counts a file that did not load as a kill and a file with no test as a pass: srcly reads the rows. A reporter
+    srcly cannot read (``--test-reporter=dot``) leaves only the exit code, as before.
+    """
+    rows, counts = node_rows(out)
+    if "tests" not in counts:
+        outcome, why, passed = other_outcome(code, out)
+        return outcome, why, passed, []
+    listed = set(tests)
+
+    def is_file(depth: int, name: str) -> bool:
+        return depth == 0 and (name in listed or (cwd / name).is_file())
+
+    failed = list(dict.fromkeys(n for d, st, n in rows if st == "failed" and not is_file(d, n)))
+    # A file with no test in it counts as one passing test: not a test that ran.
+    passed = counts.get("pass", 0) - sum(1 for d, st, n in rows if st == "passed" and is_file(d, n))
+    if failed:
+        return "killed", failed[0], max(passed, 0), failed
+    loads = [n for d, st, n in rows if st == "failed" and is_file(d, n)]
+    if loads:
+        return "not-a-kill", "a test file failed to load: " + ", ".join(loads), max(passed, 0), []
+    if passed <= 0 and not counts.get("fail"):
+        return "not-a-kill", "no test ran", 0, []
+    if counts.get("fail") or code:
+        outcome, why, _ = other_outcome(code or 1, out)
+        return outcome, why, passed, []
+    return "survived", f"{passed} tests passed", passed, []
+
+
+def vitest_failed(report: dict | None, cwd: Path) -> list[str]:
+    """``<test file> > <describe> > <test>`` for each failed test in a Vitest report."""
+    out: list[str] = []
+    for r in (report or {}).get("testResults", []):
+        name = r.get("name") or ""
+        rel = os.path.relpath(name, cwd) if os.path.isabs(name) else name
+        out += [f"{rel} > {a.get('fullName') or a.get('title', '')}" for a in r.get("assertionResults", [])
+                if a.get("status") == "failed"]
+    return out
+
+
+PYTEST_FAILED = re.compile(r"^(?:FAILED|ERROR) (.+?)(?: - .*)?$", re.M)
+
+
+def pytest_failed(file: Path | None, out: str) -> list[str]:
+    """
+    The node ids that failed or errored: the plugin's file (``SRCLY_FAILED``), else pytest's short summary in the
+    output (``FAILED <id> - <message>``), which ``-rN`` or a long run's cut output can leave out.
+    """
+    if file is not None:
+        try:
+            return list(dict.fromkeys(line for line in file.read_text().splitlines() if line))
+        except OSError:
+            pass
+    return list(dict.fromkeys(PYTEST_FAILED.findall(out)))
+
+
 # --- cold -------------------------------------------------------------------------------------
 
 
@@ -445,15 +536,18 @@ class Cold:
         self.kind = kind_of(cmd)
         self.report = scratch / "vitest-report.json"
         self.ran_file = scratch / "pytest-ran.txt"
+        self.failed_file = scratch / "pytest-failed.txt"
         self.plugin = ran_plugin(cmd)
         self.proc: subprocess.Popen | None = None
         # The test files the last run ran, or None when srcly cannot tell (node --test, or no report).
         self.ran: list[Path] | None = None
+        self.failed: list[str] = []  # the tests the last run failed
 
     def run(self, timeout: float) -> tuple[str, str, int]:
         full = self.cmd + self.tests + self.plugin
-        self.ran = None
+        self.ran, self.failed = None, []
         self.ran_file.unlink(missing_ok=True)
+        self.failed_file.unlink(missing_ok=True)
         if self.kind == "vitest":
             self.report.unlink(missing_ok=True)
             # No results cache: it lives in node_modules, which is the checkout's own (linked).
@@ -461,7 +555,8 @@ class Cold:
         try:
             self.proc = subprocess.Popen(
                 full, cwd=self.cwd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
-                text=True, errors="replace", env=_env(self.cwd, {**self.env, "SRCLY_RAN": str(self.ran_file)}),
+                text=True, errors="replace",
+                env=_env(self.cwd, {**self.env, "SRCLY_RAN": str(self.ran_file), "SRCLY_FAILED": str(self.failed_file)}),
                 start_new_session=True,
             )
         except OSError as e:
@@ -477,12 +572,16 @@ class Cold:
         self.last_output = out
         if self.kind == "vitest":
             report = json.loads(self.report.read_text()) if self.report.exists() else None
-            self.ran = vitest_ran(report)
+            self.ran, self.failed = vitest_ran(report), vitest_failed(report, self.cwd)
             return vitest_outcome(report, code)
         if self.kind == "pytest":
             self.ran = pytest_ran(self.ran_file) if self.plugin else None
-            return pytest_outcome(code, out)
-        return other_outcome(code, out)
+            outcome = pytest_outcome(code, out)
+            if outcome[0] == "killed":
+                self.failed = pytest_failed(self.failed_file if self.plugin else None, out)
+            return outcome
+        outcome, why, passed, self.failed = node_outcome(code, out, self.tests, self.cwd)
+        return outcome, why, passed
 
     def restored(self) -> None:
         pass
@@ -592,14 +691,16 @@ class WarmVitest:
         argv = [*cmd[: env_words(cmd)], node, str(HERE / "warm_vitest.mjs"), *tests]
         self.worker = _Worker(argv, cwd, start_timeout=600, env=env)
         self.first = self.worker.start()
+        self.cwd = cwd
         self.ran: list[Path] | None = None
+        self.failed: list[str] = []
 
     def run(self, timeout: float) -> tuple[str, str, int]:
-        self.ran = None
+        self.ran, self.failed = None, []
         answer = self.worker.ask({"file": str(self.target)}, timeout)
         if answer is None:
             return "timeout", f"ran past {timeout:.0f} s", 0
-        self.ran = vitest_ran(answer.get("report"))
+        self.ran, self.failed = vitest_ran(answer.get("report")), vitest_failed(answer.get("report"), self.cwd)
         return vitest_outcome(answer.get("report"), 0)
 
     def restored(self) -> None:
@@ -693,27 +794,33 @@ class WarmPytest:
             raise WarmError("could not find the Python interpreter in the pytest command")
         interp, self.args = parts
         self.tests, self.plugin, self.ran_file = tests, ran_plugin(cmd), scratch / "pytest-ran.txt"
+        self.failed_file = scratch / "pytest-failed.txt"
         self.ran: list[Path] | None = None
+        self.failed: list[str] = []
         paths = [cwd, cwd / "src", *{(cwd / t.split("::")[0]).parent for t in tests}]
         named = [cwd / t.split("::")[0] for t in tests]
         files = [f for p in named for f in (sorted(p.rglob("test*.py")) if p.is_dir() else [p])]
         preload = preload_modules(files, [p for p in paths if p.is_dir()])
         argv = [*interp, str(HERE / "warm_pytest.py"), *map(str, roots), "--", *preload]
-        self.worker = _Worker(argv, cwd, start_timeout=120, env={**env, "SRCLY_RAN": str(self.ran_file)})
+        self.worker = _Worker(argv, cwd, start_timeout=120, env={**env, "SRCLY_RAN": str(self.ran_file), "SRCLY_FAILED": str(self.failed_file)})
         self.worker.start()
 
     def run(self, timeout: float) -> tuple[str, str, int]:
         # srcly times the job, so a timeout kills the worker through `_kill`, helpers and all (#719); the worker's
         # own limit is a backstop. The worker starts again after the mutant is off the disk.
-        self.ran = None
+        self.ran, self.failed = None, []
         self.ran_file.unlink(missing_ok=True)
+        self.failed_file.unlink(missing_ok=True)
         answer = self.worker.ask({"args": self.args + self.tests + self.plugin, "timeout": timeout + 30}, timeout)
         if answer is None or answer.get("timeout"):
             return "timeout", f"ran past {timeout:.0f} s", 0
         if "code" not in answer:
             return "not-a-kill", "the pytest child gave no result", 0
         self.ran = pytest_ran(self.ran_file) if self.plugin else None
-        return pytest_outcome(answer["code"], answer.get("out", ""))
+        outcome = pytest_outcome(answer["code"], answer.get("out", ""))
+        if outcome[0] == "killed":
+            self.failed = pytest_failed(self.failed_file if self.plugin else None, answer.get("out", ""))
+        return outcome
 
     def restored(self) -> None:
         self.worker.restart()
