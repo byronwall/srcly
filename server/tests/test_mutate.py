@@ -417,17 +417,32 @@ def test_pnpm_installs_nothing_into_the_checkouts_node_modules(tmp_path, capsys,
 
 
 @pytest.mark.skipif(shutil.which("uv") is None, reason="needs uv")
-@pytest.mark.parametrize("active,where", [("", ".venv"), ("--active", ".venv"), ("--active", ".direnv/python-3.14"), ("env", ".venv")],
-                         ids=["uv-run", "uv-run-active", "direnv-active", "env-word"])
-def test_uv_recreating_the_venv_in_the_copy_leaves_the_checkouts(repo, tmp_path, capsys, monkeypatch, active, where):
+@pytest.mark.parametrize("active,where,via", [
+    ("", ".venv", ""), ("--active", ".venv", ""), ("--active", ".direnv/python-3.14", ""), ("env", ".venv", ""),
+    ("--active", ".venv", "case"), ("--active", ".venv", ".."), ("--active", ".cache/envs/py314", ""),
+    ("env", ".cache/envs/py314", ""),
+], ids=["uv-run", "uv-run-active", "direnv-active", "env-word", "case-link-active", "dotdot-active", "deep-active", "deep-env-word"])
+def test_uv_recreating_the_venv_in_the_copy_leaves_the_checkouts(repo, tmp_path, capsys, monkeypatch, active, where, via):
     # #712: with the venv's interpreter gone, `uv run` removes and recreates the copy's `.venv`, even with
     # UV_NO_SYNC. Through a link to the checkout's `.venv`, that emptied the checkout's.
     # #728: `uv run --active` targets the venv VIRTUAL_ENV names, here the checkout's through another path to it.
     # #732: direnv's venv is in an ignored folder by another name; the copy must hold its own folder of links there too.
     # #733: the test command names the venv itself, in a leading `env UV_PROJECT_ENVIRONMENT=` word.
+    # #738: a link whose target spells the checkout in another case (macOS) and enters below its root, or a `..`.
+    # #739: a venv two levels below an ignored folder, active or pinned in an env word.
+    alias = tmp_path / "alias"
+    if via == "case":
+        if not (tmp_path / repo.name.upper()).exists():
+            pytest.skip("needs a case-insensitive file system")
+        alias.symlink_to(tmp_path / repo.name.upper() / where)
+        named = alias
+    elif via == "..":
+        named = repo / ".." / ".." / tmp_path.name / repo.name / where
+    elif active:
+        alias.symlink_to(repo)
+        named = alias / where
     if active:
-        (tmp_path / "alias").symlink_to(repo)
-        monkeypatch.setenv("VIRTUAL_ENV", str(tmp_path / "alias" / where))
+        monkeypatch.setenv("VIRTUAL_ENV", str(named))
     (repo / "pyproject.toml").write_text('[project]\nname = "p"\nversion = "0.1.0"\nrequires-python = ">=3.9"\n')
     (repo / ".gitignore").write_text(f"{where.split('/')[0]}\n")
     subprocess.run(["git", "add", "-A"], cwd=repo, check=True)
@@ -441,7 +456,9 @@ def test_uv_recreating_the_venv_in_the_copy_leaves_the_checkouts(repo, tmp_path,
     monkeypatch.setenv("UV_OFFLINE", "1")
     cmd = ["uv", "run", *([active] if active == "--active" else []), "pytest", "-q"]
     if active == "env":
-        cmd = ["env", f"UV_PROJECT_ENVIRONMENT={tmp_path / 'alias' / where}", *cmd]
+        if where != ".venv":  # only the word names the deep venv, so the copy must find it there
+            monkeypatch.delenv("VIRTUAL_ENV")
+        cmd = ["env", f"UV_PROJECT_ENVIRONMENT={named}", *cmd]
     code = command.run("mod.py:clamp", cmd, tests=["test_mod.py"], cold=True, fmt="json")
     # The recreated venv is empty: the run is N/A, or finds `pytest` on PATH. Either way the checkout's is whole.
     assert code in (0, command.NA_EXIT), capsys.readouterr().out
@@ -494,9 +511,14 @@ def test_environment_paths_into_the_checkout_name_the_copy(tmp_path, monkeypatch
         "PWD": str(top),
         "DATABASE_URL": "postgres://u@host:5432/db",
     }
+    if case.exists():  # #738: a link outside the checkout to the checkout in another case, below its root
+        (tmp_path / "case-link").symlink_to(case / "pkg")
+        env["UV_PROJECT_ENVIRONMENT"] = str(tmp_path / "case-link" / ".venv")
+    env["PYENV_DIR"] = str(top / "pkg" / ".." / "pkg" / ".venv")  # a `..` that climbs back in
     monkeypatch.setattr(os, "environ", env)
     got = runners.copy_env(top, copy)
-    assert got["VIRTUAL_ENV"] == got["CONDA_PREFIX"] == str(copy / "pkg" / ".venv")
+    assert got["VIRTUAL_ENV"] == got["CONDA_PREFIX"] == got["PYENV_DIR"] == str(copy / "pkg" / ".venv")
+    assert got.get("UV_PROJECT_ENVIRONMENT", str(copy / "pkg" / ".venv")) == str(copy / "pkg" / ".venv")
     assert got["PATH"] == env["PATH"]
     assert got["PWD"] == str(copy)
     assert got["DATABASE_URL"] == env["DATABASE_URL"]
@@ -537,3 +559,171 @@ def test_warm_pytest_starts_in_the_copys_venv_folder(repo, capsys, monkeypatch):
     res = json.loads(capsys.readouterr().out)
     assert code == 0 and res["runner"] == "cold", res
     assert any("imported code from the project: mod" in n for n in res["notes"]), res["notes"]
+
+
+def test_a_named_venv_the_copy_cannot_hold_stops_the_run(repo, tmp_path, monkeypatch):
+    # #739: a venv in a submodule is behind the copy's link to the submodule, so the copy cannot have its own.
+    sub = tmp_path / "sub"
+    sub.mkdir()
+    (sub / "s.py").write_text("S = 1\n")
+    (sub / ".gitignore").write_text(".venv\n")
+    for args in (["init", "-q"], ["add", "-A"], ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "s"]):
+        subprocess.run(["git", *args], cwd=sub, check=True)
+    subprocess.run(["git", "-c", "protocol.file.allow=always", "submodule", "add", "-q", str(sub), "sub"], cwd=repo, check=True,
+                   capture_output=True)
+    (repo / "sub" / ".venv" / "bin").mkdir(parents=True)
+    (repo / "sub" / ".venv" / "pyvenv.cfg").write_text("home = /gone\n")
+    monkeypatch.setenv("VIRTUAL_ENV", str(repo / "sub" / ".venv"))
+    with pytest.raises(SystemExit, match=r"VIRTUAL_ENV names the venv sub/\.venv.*cannot give the copy its own"):
+        command.run("mod.py:clamp", PYTEST, tests=["test_mod.py"], cold=True, fmt="json")
+    assert (repo / "sub" / ".venv" / "pyvenv.cfg").exists()
+
+
+CLIENT_VITEST = Path(__file__).parents[2] / "client" / "node_modules" / "vitest"
+needs_vitest = pytest.mark.skipif(not CLIENT_VITEST.exists() or shutil.which("node") is None,
+                                  reason="needs node and the client's vitest (cd client && pnpm install)")
+CLAMP_JS = "export function clamp(x, lo, hi) {\n  if (x < lo) return lo;\n  if (x > hi) return hi;\n  return x;\n}\n"
+
+
+def _clamp_test_js(gate: str = "") -> str:
+    skip = f'.skipIf(process.env.{gate} !== "1")' if gate else ""
+    return ('import { test, expect } from "vitest";\nimport { clamp } from "./mod.js";\n'
+            f'test{skip}("clamp", () => {{\n  expect(clamp(-5, 0, 10)).toBe(0);\n  expect(clamp(50, 0, 10)).toBe(10);\n'
+            '  expect(clamp(5, 0, 10)).toBe(5);\n});\n')
+
+
+@pytest.fixture
+def vrepo(tmp_path, monkeypatch):
+    # A Vitest project whose node_modules holds only a link to the client's Vitest (which keeps its own deps).
+    root = tmp_path / "vrepo"
+    (root / "node_modules" / ".bin").mkdir(parents=True)
+    (root / "node_modules" / "vitest").symlink_to(CLIENT_VITEST.resolve())
+    (root / "node_modules" / ".bin" / "vitest").symlink_to(CLIENT_VITEST.resolve() / "vitest.mjs")
+    (root / "package.json").write_text('{"name": "v", "private": true, "type": "module"}')
+    (root / ".gitignore").write_text("node_modules\n")
+    (root / "mod.js").write_text(CLAMP_JS)
+    (root / "mod.test.js").write_text(_clamp_test_js())
+    subprocess.run(["git", "init", "-q"], cwd=root, check=True)
+    subprocess.run(["git", "add", "-A"], cwd=root, check=True)
+    monkeypatch.chdir(root)
+    return root
+
+
+@needs_vitest
+@pytest.mark.parametrize("cold", [True, False], ids=["cold", "warm"])
+def test_vitest_gets_the_commands_env_words(vrepo, capsys, cold):
+    # #744: the warm worker ran without the command's leading `env A=b` words, so an env-gated test was skipped
+    # and the control survived, while the cold run killed it. Its Node must come from the words' PATH too: here a
+    # `node` shim there opens the second gate.
+    # The shim's folder is relative: to the folder the tests run in, as `env` reads it for the cold command.
+    (vrepo / "bin").mkdir()
+    (vrepo / "bin" / "node").write_text(f'#!/bin/sh\nSRCLY_SHIM=1 exec "{shutil.which("node")}" "$@"\n')
+    (vrepo / "bin" / "node").chmod(0o755)
+    (vrepo / "mod.test.js").write_text(_clamp_test_js("SRCLY_GATE").replace(
+        '!== "1")', '!== "1" || process.env.SRCLY_SHIM !== "1")'))
+    subprocess.run(["git", "add", "-A"], cwd=vrepo, check=True)
+    code = command.run("mod.js:clamp", ["env", "SRCLY_GATE=1", f"PATH=bin{os.pathsep}{os.environ['PATH']}",
+                                        "node_modules/.bin/vitest", "run"], tests=["mod.test.js"],
+                       cold=cold, limit=1, fmt="json")
+    res = json.loads(capsys.readouterr().out)
+    assert code == 0, res
+    assert res["runner"] == ("cold" if cold else "warm vitest")
+    assert res["rows"][0]["kind"] == "control" and res["rows"][0]["outcome"] == "killed"
+
+
+@needs_vitest
+@pytest.mark.parametrize("cold", [True, False], ids=["cold", "warm"])
+def test_vitest_config_that_skips_a_listed_test_is_reported(vrepo, capsys, cold):
+    # #718: the config's `include` leaves other.test.js out, and every test in skip.test.js skips, so the report
+    # must not name either as run.
+    (vrepo / "other.test.js").write_text(_clamp_test_js())
+    (vrepo / "skip.test.js").write_text(_clamp_test_js().replace("test(", "test.skip("))
+    (vrepo / "vitest.config.js").write_text('export default { test: { include: ["mod.test.js", "skip.test.js"] } };\n')
+    subprocess.run(["git", "add", "-A"], cwd=vrepo, check=True)
+    code = command.run("mod.js:clamp", ["node_modules/.bin/vitest", "run"],
+                       tests=["mod.test.js", "other.test.js", "skip.test.js"], cold=cold, limit=1, fmt="json")
+    res = json.loads(capsys.readouterr().out)
+    assert code == 0, res
+    assert res["runner"] == ("cold" if cold else "warm vitest")
+    assert res["tests"] == ["mod.test.js"]
+    assert any("ran no test in 2 listed test files" in n and "other.test.js, skip.test.js" in n
+               for n in res["notes"]), res["notes"]
+
+
+@pytest.mark.parametrize("cold", [True, False], ids=["cold", "warm"])
+def test_pytest_config_that_skips_a_listed_test_is_reported(repo, capsys, cold):
+    # #718: addopts deselects test_other.py, and a skip mark skips every test in test_skip.py, so the report must
+    # not name either as run. test_inherit.py runs a method defined in base_cases.py, and test_xfail.py an expected
+    # failure: both ran.
+    (repo / "test_other.py").write_text("from mod import clamp\n\n\ndef test_other():\n    assert clamp(5, 0, 10) == 5\n")
+    (repo / "test_skip.py").write_text("import pytest\nfrom mod import clamp\n\n\n@pytest.mark.skip('no GPU')\ndef test_mark():\n"
+                                       "    assert clamp(5, 0, 10) == 5\n\n\ndef test_body():\n    pytest.skip('no GPU')\n")
+    (repo / "base_cases.py").write_text("from mod import clamp\n\n\nclass Cases:\n    def test_mid(self):\n"
+                                        "        assert clamp(5, 0, 10) == 5\n")
+    (repo / "test_inherit.py").write_text("from base_cases import Cases\n\n\nclass TestInherit(Cases):\n    pass\n")
+    (repo / "test_xfail.py").write_text("import pytest\nfrom mod import clamp\n\n\n@pytest.mark.xfail(reason='bug')\n"
+                                        "def test_x():\n    assert clamp(5, 0, 10) == 6\n")
+    (repo / "pytest.ini").write_text('[pytest]\naddopts = -k "not other"\n')
+    code, res = _run(capsys, "mod.py:clamp", cold=cold,
+                     tests=["test_mod.py", "test_other.py", "test_skip.py", "test_inherit.py", "test_xfail.py"])
+    assert code == 0, res
+    assert res["tests"] == ["test_mod.py", "test_inherit.py", "test_xfail.py"]
+    assert any("ran no test in 2 listed test files" in n and "test_other.py, test_skip.py" in n
+               for n in res["notes"]), res["notes"]
+    assert res["counts"] == {"killed": 4, "survived": 2, "timeout": 0, "not-a-kill": 0}
+
+
+@pytest.mark.parametrize("cold", [True, False], ids=["cold", "warm"])
+def test_pytest_rootdir_that_does_not_hold_the_listed_tests(repo, capsys, cold):
+    # X10: the config in qa/ makes qa pytest's rootdir, so the listed tests sit outside it and their node ids have no
+    # file part. Both still ran, the inherited method for the file that collected it.
+    (repo / "qa").mkdir()
+    (repo / "qa" / "pytest.ini").write_text("[pytest]\npythonpath = ..\n")
+    (repo / "base_cases.py").write_text("from mod import clamp\n\n\nclass Cases:\n    def test_mid(self):\n"
+                                        "        assert clamp(5, 0, 10) == 5\n")
+    (repo / "test_inherit.py").write_text("from base_cases import Cases\n\n\nclass TestInherit(Cases):\n    pass\n")
+    code = command.run("mod.py:clamp", [*PYTEST, "--config-file=qa/pytest.ini"], fmt="json", cold=cold,
+                       tests=["test_mod.py", "test_inherit.py"])
+    res = json.loads(capsys.readouterr().out)
+    assert code == 0, res
+    assert res["tests"] == ["test_mod.py", "test_inherit.py"]
+    assert res["counts"] == {"killed": 4, "survived": 2, "timeout": 0, "not-a-kill": 0}
+
+
+HELPER = '''import inspect
+import os
+import subprocess
+import sys
+import time
+
+import mod
+
+
+def test_slow():
+    if "srcly mutate control" in inspect.getsource(mod):
+        helper = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"], start_new_session=True)
+        with open(os.environ["MARK"], "w") as f:
+            f.write(str(helper.pid))
+        time.sleep(60)
+    assert mod.clamp(5, 0, 10) == 5
+'''
+
+
+@pytest.mark.parametrize("cold", [True, False], ids=["cold", "warm"])
+def test_a_helper_that_leaves_the_process_group_dies_on_a_timeout(repo, tmp_path, capsys, monkeypatch, cold):
+    # #719: a test's helper in its own session outlived the timeout that killed the test's process group.
+    (repo / "test_mod.py").write_text(HELPER)
+    mark = tmp_path / "pid"
+    monkeypatch.setenv("MARK", str(mark))
+    code, res = _run(capsys, "mod.py:clamp", cold=cold, timeout=3.0)
+    assert code == command.NA_EXIT and res["rows"][0]["outcome"] == "timeout", res
+    pid = int(mark.read_text())
+    for _ in range(50):  # a killed orphan is reaped by init shortly after
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            break
+        time.sleep(0.1)
+    else:
+        os.kill(pid, signal.SIGKILL)
+        pytest.fail("the test's helper outlived the timeout")
