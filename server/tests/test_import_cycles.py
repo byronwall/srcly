@@ -20,6 +20,12 @@ def test_one_finding_per_cycle_on_the_import_that_breaks_it(tmp_path: Path):
     assert tool_run.ok, tool_run.reason
     assert [(Path(f.path).relative_to(repo).as_posix(), f.line, f.message) for f in found] == [
         (
+            "py/kit/alpha.py",
+            2,
+            "2 files import each other in a cycle: py/kit/alpha.py → py/kit/beta.py → py/kit/alpha.py. "
+            'Removing this import of "kit" breaks it. Files: py/kit/alpha.py, py/kit/beta.py.',
+        ),
+        (
             "py/shapes/area.py",
             3,
             "2 files import each other in a cycle: py/shapes/area.py → py/shapes/units.py → py/shapes/area.py. "

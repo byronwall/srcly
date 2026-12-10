@@ -6,12 +6,12 @@ tested alone. The rule takes the value imports of ``services/deps``' graph (``co
 finds each strongly connected component of 2 or more files (Tarjan). It leaves out:
 
 - type imports (``import type``, or names used only as types): the build drops them;
-- lazy imports (an ``import()``, ``require`` or Python ``import`` inside a function): they load when the
-  function runs, which is how a cycle is broken on purpose;
+- lazy imports (an ``import()``, ``require`` or Python ``import`` inside a function, or an ``import()``
+  the file does not await): they load after the file, which is how a cycle is broken on purpose;
 - test and fixture files, and packages outside the repo.
 
-An import through a barrel (``index.ts``, a Python package's ``__init__``) loads the barrel first, so
-the edge goes to the file the import names, not to the file that declares the name.
+An import through a barrel (``index.ts``, a Python package's ``__init__``) loads the barrel and then
+the file that declares the name: it is an edge to each.
 
 One finding per cycle, on the import whose removal leaves the fewest files in cycles (of several, the
 first by path and line). The message shows the shortest loop through that import and lists the files.
@@ -50,12 +50,12 @@ def graph(repo: Path, files: list[Path]) -> Graph:
     edges, _ = collect_edges(repo, files)
     g: Graph = {}
     for e in edges:
-        target = e.through[0] if e.through else e.target  # the barrel the import names loads first
-        if e.type_only or e.lazy or not isinstance(target, Path) or target == e.source:
+        if e.type_only or e.lazy or not isinstance(e.target, Path):
             continue
-        if not kept(repo, e.source) or not kept(repo, target):
-            continue
-        g.setdefault(e.source, {}).setdefault(target, []).append(e)
+        # The barrel the import names (`index.ts`, a package's `__init__.py`) loads first, then the file.
+        for target in [*e.through[:1], e.target]:
+            if target != e.source and kept(repo, e.source) and kept(repo, target):
+                g.setdefault(e.source, {}).setdefault(target, []).append(e)
     for out in g.values():
         for target, es in out.items():
             out[target] = sorted({e.line: e for e in es}.values(), key=lambda e: e.line)

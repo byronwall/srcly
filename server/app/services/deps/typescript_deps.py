@@ -53,10 +53,19 @@ class TsImport:
     names: List[ImportedName] = field(default_factory=list)
     type_only: bool = False
     line: int = 0
-    lazy: bool = False  # `import()` or `require()` inside a function
+    lazy: bool = False  # `import()` or `require()` inside a function, or an `import()` not awaited
 
 
 _FUNCTION_NODES = {"function_declaration", "function_expression", "arrow_function", "method_definition", "function", "generator_function_declaration"}
+
+
+def _in_type(n: Node) -> bool:
+    p = n.parent
+    while p is not None:
+        if p.type in _TYPE_NODES:
+            return True
+        p = p.parent
+    return False
 
 
 def _in_function(n: Node) -> bool:
@@ -135,8 +144,11 @@ def parse_ts_file(path: Path) -> TsFileInfo:
                 first = next((a for a in args.named_children), None)
                 spec = _string_value(first)
                 if spec:
-                    lazy = _in_function(n)  # a module-level `await import()` loads while the file loads
-                    info.imports.append(TsImport(source=spec, kind="dynamic", line=n.start_point[0] + 1, lazy=lazy))
+                    # A module-level `await import()` loads while the file loads; one not awaited does not wait.
+                    awaited = n.parent is not None and n.parent.type == "await_expression"
+                    lazy = _in_function(n) or (fn.type == "import" and not awaited)
+                    type_only = _in_type(n)  # `typeof import("./x")`, `import("./x").Foo` in an annotation
+                    info.imports.append(TsImport(source=spec, kind="dynamic", line=n.start_point[0] + 1, lazy=lazy, type_only=type_only))
         stack.extend(n.children)
     return info
 
