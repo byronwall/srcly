@@ -35,7 +35,7 @@ def test_one_finding_per_cycle_on_the_import_that_breaks_it(tmp_path: Path):
             # One statement loads three files of the cycle; removing it beats any single pair.
             "py/shop/cart.py",
             2,
-            "4 files import each other in a cycle: py/shop/cart.py → py/shop/__init__.py → py/shop/cart.py. "
+            "A 2-file loop inside a 4-file import cycle: py/shop/cart.py → py/shop/__init__.py → py/shop/cart.py. "
             'Removing this import of "shop" breaks it. Files: py/shop/__init__.py, py/shop/cart.py, py/shop/pricing.py, py/shop/tax.py.',
         ),
         (
@@ -47,7 +47,7 @@ def test_one_finding_per_cycle_on_the_import_that_breaks_it(tmp_path: Path):
         (
             "src/a.ts",
             2,
-            "3 files import each other in a cycle: src/a.ts → src/b.ts → src/a.ts. "
+            "A 2-file loop inside a 3-file import cycle: src/a.ts → src/b.ts → src/a.ts. "
             'Removing this import of "./b" (and the one on line 3) breaks it. '
             "It brings in b and both, which src/a.ts reads only inside functions. Files: src/a.ts, src/b.ts, src/c.ts.",
         ),
@@ -62,7 +62,7 @@ def test_one_finding_per_cycle_on_the_import_that_breaks_it(tmp_path: Path):
             # a-registry.ts comes first by path, but its one barrel statement reads DEFAULT_SIZE while the file loads.
             "src/barrel/b-panel.ts",
             1,
-            "3 files import each other in a cycle: src/barrel/b-panel.ts → src/barrel/a-registry.ts → src/barrel/b-panel.ts. "
+            "A 2-file loop inside a 3-file import cycle: src/barrel/b-panel.ts → src/barrel/a-registry.ts → src/barrel/b-panel.ts. "
             'Removing this import of "./a-registry" breaks it. '
             "It brings in SIZE, which src/barrel/b-panel.ts reads only inside functions. "
             "Files: src/barrel/a-registry.ts, src/barrel/b-panel.ts, src/barrel/index.ts.",
@@ -115,7 +115,7 @@ def test_one_finding_per_cycle_on_the_import_that_breaks_it(tmp_path: Path):
             # No one import breaks it without one the definition reads while it loads: move the names both files import.
             "src/gauge/Gauge.ts",
             2,
-            "3 files import each other in a cycle: src/gauge/Gauge.ts → src/gauge/definition.ts → src/gauge/Gauge.ts. "
+            "A 2-file loop inside a 3-file import cycle: src/gauge/Gauge.ts → src/gauge/definition.ts → src/gauge/Gauge.ts. "
             "Moving MAX_STEPS and MIN_STEPS out of src/gauge/definition.ts to a file of their own breaks it: "
             "2 files import them back (src/gauge/Gauge.ts:2, src/gauge/GaugePanel.ts:1), and read them only inside functions. "
             "Files: src/gauge/Gauge.ts, src/gauge/GaugePanel.ts, src/gauge/definition.ts.",
@@ -142,7 +142,7 @@ def test_one_finding_per_cycle_on_the_import_that_breaks_it(tmp_path: Path):
         (
             "src/hub/alpha.ts",
             3,
-            "5 files import each other in a cycle: src/hub/alpha.ts → src/hub/beta.ts → src/hub/alpha.ts. "
+            "A 2-file loop inside a 5-file import cycle: src/hub/alpha.ts → src/hub/beta.ts → src/hub/alpha.ts. "
             "Moving BETA out of src/hub/beta.ts to a file of its own breaks it: "
             "2 files import it back (src/hub/alpha.ts:3, src/hub/gamma.ts:1), and read it only inside functions. "
             "Files: src/hub/alpha.ts, src/hub/beta.ts, src/hub/delta.ts, src/hub/epsilon.ts, src/hub/gamma.ts.",
@@ -170,7 +170,7 @@ def test_one_finding_per_cycle_on_the_import_that_breaks_it(tmp_path: Path):
         (
             "src/move/cells.ts",
             3,
-            "3 files import each other in a cycle: src/move/cells.ts → src/move/flows.ts → src/move/cells.ts. "
+            "A 2-file loop inside a 3-file import cycle: src/move/cells.ts → src/move/flows.ts → src/move/cells.ts. "
             'Removing this import of "./flows" leaves 2 of them in cycles. '
             "It brings in flow, which src/move/cells.ts reads only inside functions. "
             "Files: src/move/cells.ts, src/move/flows.ts, src/move/support.ts.",
@@ -188,7 +188,7 @@ def test_one_finding_per_cycle_on_the_import_that_breaks_it(tmp_path: Path):
             # Moving BETA and BETA_EXTRA touches 2 files but 4 import statements; moving ALPHA touches 3.
             "src/split/beta.ts",
             1,
-            "5 files import each other in a cycle: src/split/beta.ts → src/split/alpha.ts → src/split/beta.ts. "
+            "A 2-file loop inside a 5-file import cycle: src/split/beta.ts → src/split/alpha.ts → src/split/beta.ts. "
             "Moving ALPHA out of src/split/alpha.ts to a file of its own breaks it: "
             "3 files import it back (src/split/beta.ts:1, src/split/delta.ts:1, src/split/epsilon.ts:1), and read it only inside functions. "
             "Files: src/split/alpha.ts, src/split/beta.ts, src/split/delta.ts, src/split/epsilon.ts, src/split/gamma.ts.",
@@ -204,6 +204,11 @@ def test_one_finding_per_cycle_on_the_import_that_breaks_it(tmp_path: Path):
             "Files: src/tdz/definition.ts, src/tdz/widget.ts.",
         ),
     ]
+    # The loop drawn runs through the file the finding sits on, and the finding counts on every file in it.
+    for f in found:
+        drawn = f.message.split(": ", 1)[1].split(". ", 1)[0].split(" → ")
+        assert drawn[0] == Path(f.path).relative_to(repo).as_posix()
+        assert {(repo / p).as_posix() for p in drawn} <= f.files(), f.message
     # Only the loops that read a `const` while a file loads are bugs; src/chart/ reads a hoisted `function`.
     assert {Path(f.path).relative_to(repo).as_posix(): f.stakes for f in found if f.stakes} == {
         "src/dexport/z-panel.ts": "bug",

@@ -628,6 +628,8 @@ class Group:
     text: str
     drift: bool
     """Whether the copies' bodies differ, so callers in different files may get different answers."""
+    copies: tuple[Helper, ...] = ()
+    """Every copy the finding is about, ``at`` included (not the ones it leaves out)."""
 
 
 def _same_body(name: str, kept: list[Helper], where: str, resolve: Optional[Resolve]) -> str:
@@ -693,7 +695,7 @@ def groups(found: list[Helper], package_of, resolve: Optional[Resolve] = None) -
                 )
             if left:
                 text += f" Left out, as unlike some copies in both parameter types and body: {', '.join(_where(c) for c in left)}."
-            out.append(Group(at, text, len(classes) > 1))
+            out.append(Group(at, text, len(classes) > 1, tuple(kept)))
     return out
 
 
@@ -761,6 +763,7 @@ def check_files(root: Path, files: list[str], tool_id: str, deadline: float) -> 
     findings = [
         Finding(
             str(root / g.at.path), g.at.line, g.at.line, 1, RULE, g.text, "warning", tool_id,
+            sites=[{"path": str(root / c.path), "line": c.line} for c in g.copies if c is not g.at],
             **({"stakes": "bug", "confidence": "low", "why": DRIFT_WHY} if g.drift else {}),
         )
         for g in groups(found, package_of, resolve)

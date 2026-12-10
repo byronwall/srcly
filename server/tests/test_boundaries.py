@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import shutil
 import subprocess
 from pathlib import Path
@@ -68,6 +69,12 @@ def test_boundaries_find_value_paths_and_skip_types_and_server_files(tmp_path: P
         ("src/workers/chart.worker.ts", 1, '"headless entries never load React": src/worker-host.ts reaches react: worker-host.ts → workers/chart.worker.ts:1 (react)'),
     ]
     # A rule's stakes rank its findings: style unless the rule says a break is a bug (React in a headless bundle).
+    # A finding counts on every importer it names: explain, finding_count and the file rail place it there.
+    for f in found:
+        named = {(p, int(n)) for p, n in re.findall(r"([\w./-]+\.\w+):(\d+)", f.message)}
+        at = {(Path(s["path"]).relative_to(root).as_posix(), s["line"]) for s in [{"path": f.path, "line": f.line}, *f.sites]}
+        assert all(any(a.endswith(p) and n == line for a, line in at) for p, n in named), f.message
+        assert all(f.on(s["path"]).line == s["line"] for s in f.sites if (s["path"], s["line"]) != (f.path, f.line))
     assert {f.message.split('"')[1]: f.stakes for f in found}["headless entries never load React"] == "bug"
     assert {f.stakes for f in found if not f.message.startswith('"headless')} == {"style"}
 
@@ -76,8 +83,13 @@ def test_boundaries_find_value_paths_and_skip_types_and_server_files(tmp_path: P
     assert '"unknown stays unknown"' in tool_run.unchecked["boundary"]
     assert 'src/unknown.ts:2 imports "~/missing"' in tool_run.unchecked["boundary"]
     assert "headless entries" not in tool_run.unchecked["boundary"]
-    # A target nothing matches, imports or declares would read as clean: the rule names it.
-    assert '"jobs reach no misspelled package": pgg matches no file' in tool_run.unchecked["boundary"]
+    # A target nothing matches, imports or declares would read as clean: the rule names it. Its other
+    # targets ran, so it is a note, not a gap in the count; a path is no package, so it says no package.json.
+    assert "misspelled" not in tool_run.unchecked["boundary"]
+    assert tool_run.notes == {
+        "boundary": '"jobs reach no misspelled package": src/nope/** matches no file; '
+        "pgg is imported by no file and declared in no package.json, so those targets check nothing"
+    }
 
     # A scan of a subfolder lists what the repo's rules find in it.
     [sub] = boundaries.plan(root / "src" / "core")

@@ -162,6 +162,8 @@ def build(
         "not_checked": [{"checker": r.label, "reason": r.reason} for r in result.tools if not r.ok]
         + [{"checker": label, "reason": reason} for _, label, reason in skipped]
         + [{"checker": r.label, "reason": f"{rule}: {why}"} for r in result.tools if r.ok for rule, why in r.unchecked.items()],
+        # Checked in full, with something to know: the count above stands.
+        "notes": [{"rule": rule, "note": note} for r in result.tools if r.ok for rule, note in r.notes.items() if not wanted or rule in wanted],
     }
 
 
@@ -250,6 +252,7 @@ def render(payload: dict, summary: bool = False, total: Optional[int] = None) ->
     if len(payload["filter"]) != 1:
         lines.append(f"{label('Total', payload)}: {count(payload)}")
     lines += [f"Not checked: {t['checker']}: {t['reason']}" for t in payload["not_checked"]]
+    lines += [f"Note on {n['rule']}: {n['note']}" for n in payload["notes"]]
     if payload["unknown_rules"]:
         lines.append(
             f"No finding and not a known rule: {', '.join(payload['unknown_rules'])}. Check the spelling. "

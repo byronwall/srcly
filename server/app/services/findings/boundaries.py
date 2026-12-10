@@ -427,7 +427,8 @@ def _finding(g: _Graph, rule: srcly_config.Boundary, group: _Group, inside: Call
         if others:
             text += f" (also from {others} other from file{'s' if others > 1 else ''})"
     # A broken promise is a style break unless the rule says it throws or does the wrong thing at run time.
-    return Finding(str(last.source), last.line, last.line, 1, RULE, text, "error", tool_id, stakes=rule.stakes)
+    others = [{"path": str(f), "line": line} for f, line in sites if (f, line) != at]
+    return Finding(str(last.source), last.line, last.line, 1, RULE, text, "error", tool_id, stakes=rule.stakes, sites=others)
 
 
 def _not_checked(g: _Graph, name: str, sources: set[Path], imports: list[DepEdge]) -> str:
@@ -437,13 +438,23 @@ def _not_checked(g: _Graph, name: str, sources: set[Path], imports: list[DepEdge
     return f'"{name}" is not checked past an import srcly cannot resolve ({shown}{more}), from {whom}'
 
 
-def _no_such_target(g: _Graph, rule: srcly_config.Boundary, layer: Layer, present: tuple[list[str], set[str]]) -> Optional[str]:
-    """A target no file matches and no file imports or ``package.json`` declares: a typo reads as clean."""
+def _no_such_target(repo: Path, rule: srcly_config.Boundary, layer: Layer, present: tuple[list[str], set[str]]) -> Optional[str]:
+    """A target no file matches and no file imports or ``package.json`` declares: a typo reads as clean.
+
+    The rule still checks its other targets, so this is a note, not a gap in the count."""
     files, packages = present
     dead = [t for t in rule.targets if not any(_matches(r, True, (t,), layer) for r in files) and not any(_matches(p, False, (t,), layer) for p in packages)]
     if not dead:
         return None
-    return f'"{rule.name}": {", ".join(dead)} matches no file, and no file imports and no package.json declares {"it" if len(dead) == 1 else "them"}'
+    # A target under a folder of the repo is a path; anything else is a package name.
+    paths = [t for t in dead if t.startswith("layer:") or (not t.startswith("@") and (repo / t.split("/")[0]).is_dir())]
+    names = [t for t in dead if t not in paths]
+    parts = []
+    if paths:
+        parts.append(f"{', '.join(paths)} {'matches' if len(paths) == 1 else 'match'} no file")
+    if names:
+        parts.append(f"{', '.join(names)} {'is' if len(names) == 1 else 'are'} imported by no file and declared in no package.json")
+    return f'"{rule.name}": {"; ".join(parts)}, so {"that target checks" if len(dead) == 1 else "those targets check"} nothing'
 
 
 def analyze(
@@ -463,12 +474,15 @@ def analyze(
     g = _Graph(repo, deadline)
     findings: list[Finding] = []
     reasons: dict[str, tuple[str, list[Path]]] = {}
+    notes: dict[str, str] = {}
     checked: set[Path] = set()
     rels = [g.rel(f) for f in g.files]
     imported = {n for out in (g.out, g.unresolved) for es in out.values() for e in es for n, is_file in g.names(e) if not is_file}
     present = (rels, imported | g.declared())
     for rule in rules:
-        whys = [why] if (why := _no_such_target(g, rule, layer, present)) else []
+        if note := _no_such_target(repo, rule, layer, present):
+            notes[rule.name] = note
+        whys: list[str] = []
         matched = [
             (f, rel) for f, rel in zip(g.files, rels) if _matches(rel, True, rule.sources, layer) and not _matches(rel, True, rule.exceptions, layer)
         ]
@@ -476,7 +490,7 @@ def analyze(
         sources = [f for f, rel in matched if not is_test_path(rel)]
         if not sources:
             what = "only test files, which are never from files" if matched else "no file"
-            reasons[rule.name] = ("; ".join([f'"{rule.name}": from matches {what} ({", ".join(rule.sources)})', *whys]), [])
+            reasons[rule.name] = (f'"{rule.name}": from matches {what} ({", ".join(rule.sources)})', [])
             continue
         blocked: dict[tuple, DepEdge] = {}
         blocked_from: set[Path] = set()
@@ -549,7 +563,7 @@ def analyze(
         if whys:
             reasons[rule.name] = ("; ".join(whys), sources)
     findings.sort(key=lambda f: (f.path, f.line, f.message))
-    return findings, reasons, sorted(checked)
+    return findings, reasons, notes, sorted(checked)
 
 
 class BoundaryTool(RepoTool):
@@ -575,13 +589,14 @@ class BoundaryTool(RepoTool):
     def check(self):
         deadline = time.monotonic() + self.timeout
         inside = self.inside
-        findings, reasons, checked = analyze(self.repo, self.config.boundaries, self.id, deadline, self.config.repo_layer, inside)
+        findings, reasons, notes, checked = analyze(self.repo, self.config.boundaries, self.id, deadline, self.config.repo_layer, inside)
         # A scan of a subfolder lists what the repo's rules find in it.
         findings = [f for f in findings if inside(f.path)]
         errors = [e for e in self.config.errors if "[boundaries]" in e]
         relevant = [why for why, sources in reasons.values() if not sources or any(inside(s) for s in sources)]
         if errors or relevant:
             self.unchecked = {RULE: "; ".join(errors + relevant)}
+        self.notes = {RULE: "; ".join(notes.values())} if notes else {}
         return findings, [str(p) for p in checked if inside(p)]
 
 

@@ -38,6 +38,8 @@ def test_a_folder_scan_counts_copies_outside_the_folder(tmp_path: Path):
     assert tool_run.ok, tool_run.reason
     assert [(Path(f.path).name, f.line) for f in found] == [("admin.ts", 2)]
     assert "(src/archive.ts:2, src/uploads.ts:2)" in found[0].message
+    # The other copies count it too, though they are outside the scanned folder.
+    assert [(Path(s["path"]).relative_to(repo).as_posix(), s["line"]) for s in found[0].sites] == [("src/archive.ts", 2), ("src/uploads.ts", 2)]
 
 
 def test_string_text_counts_exactly_and_template_code_is_code():

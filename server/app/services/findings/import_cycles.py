@@ -469,8 +469,16 @@ def analyze(repo: Path, deadline: float = float("inf"), tool_id: str = RULE) -> 
         first = cut[0]
         imports = [e for p in cut for e in g[p[0]][p[1]]]
         after = "breaks it" if left == 0 else f"leaves {left} of them in cycles"
-        loop = " → ".join(rel(p) for p in _loop(comp, g, first))
-        text = f"{len(comp)} files import each other in a cycle: {loop}. "
+        # On the import against [layers] when there is one: that is the fault a person fixes.
+        wrong = next((p for p in cut if against(p)), None)
+        at = g[wrong[0]][wrong[1]][0] if wrong is not None else min(imports, key=lambda e: (rel(e.source), e.line))
+        # The loop drawn runs through the import the finding sits on, so its file is in the text.
+        loop = _loop(comp, g, next(p for p in cut if at in g[p[0]][p[1]]))
+        drawn = " → ".join(rel(p) for p in loop)
+        if len(loop) - 1 < len(comp):
+            text = f"A {len(loop) - 1}-file loop inside a {len(comp)}-file import cycle: {drawn}. "
+        else:
+            text = f"{len(comp)} files import each other in a cycle: {drawn}. "
         names = moves[cut] if len(cut) > 1 else fact[first].names
         later = all(fact[p].later for p in cut)
         if len(cut) > 1 and names:
@@ -495,7 +503,6 @@ def analyze(repo: Path, deadline: float = float("inf"), tool_id: str = RULE) -> 
                 text += f"It is {f.kept}. "
             elif names:
                 text += f"It brings in {_names(names)}. "
-        wrong = next((p for p in cut if against(p)), None)
         if wrong is not None:
             up, down = against(wrong)
             text += f'{rel(wrong[0])} ("{up}") importing {rel(wrong[1])} ("{down}") goes against [layers], which lists "{down}" below "{up}". '
@@ -518,9 +525,10 @@ def analyze(repo: Path, deadline: float = float("inf"), tool_id: str = RULE) -> 
             )
         shown = ", ".join(rel(p) for p in comp[:LISTED]) + (f" and {len(comp) - LISTED} more" if len(comp) > LISTED else "")
         text += f"Files: {shown}."
-        # On the import against [layers] when there is one: that is the fault a person fixes.
-        at = g[wrong[0]][wrong[1]][0] if wrong is not None else min(imports, key=lambda e: (rel(e.source), e.line))
-        findings.append(Finding(str(at.source), at.line, at.line, 1, RULE, text, "warning", tool_id, stakes="bug" if risks else None))
+        # The finding counts on every import the text names: the loop drawn and the cut.
+        named = {(e.source, e.line) for e in imports} | {(v, g[v][w][0].line) for v, w in zip(loop, loop[1:])}
+        sites = [{"path": str(p), "line": n} for p, n in sorted(named - {(at.source, at.line)}, key=lambda s: (rel(s[0]), s[1]))]
+        findings.append(Finding(str(at.source), at.line, at.line, 1, RULE, text, "warning", tool_id, stakes="bug" if risks else None, sites=sites))
     findings.sort(key=lambda f: (f.path, f.line))
     return findings, files
 
