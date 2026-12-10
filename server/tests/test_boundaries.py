@@ -28,10 +28,14 @@ def test_boundaries_find_value_paths_and_skip_types_and_server_files(tmp_path: P
     assert tool_run.ok, tool_run.reason
     got = sorted((Path(f.path).relative_to(root).as_posix(), f.line, f.message) for f in found)
     assert got == [
+        # One import that matches two targets is a finding for each.
+        ("src/app.ts", 2, '"the app goes through no core barrel": src/app.ts:2 imports "./core" → src/core/index.ts → src/core/compile.ts, which matches src/core/compile.ts'),
         ("src/app.ts", 2, '"the app goes through no core barrel": src/app.ts:2 imports "./core" → src/core/index.ts → src/core/compile.ts, which matches src/core/index.ts'),
         ("src/core/bad.ts", 2, '"core never imports UI": src/core/bad.ts:2 imports "../ui/button" → src/ui/button.tsx, which matches src/ui/**'),
         ("src/core/registry.ts", 1, '"headless entries never load React": src/headless.ts reaches react: headless.ts → core/compile.ts → core/registry.ts:1 (react)'),
         # pg sits behind a forbidden file, and is reported too.
+        # In a file whose functions say "use server", an import used outside them is followed; db.ts is not.
+        ("src/data/notes.queries.ts", 2, '"queries keep the database on the server": src/data/notes.queries.ts reaches react: notes.queries.ts:2 (react)'),
         ("src/db.ts", 1, '"jobs never touch the database": src/job.ts reaches pg: job.ts → db.ts:1 (pg)'),
         ("src/job.ts", 2, '"jobs never touch the database": src/job.ts reaches src/db.ts: job.ts:2 ("./db" → src/db.ts)'),
         ("src/workers/chart.worker.ts", 1, '"headless entries never load React": src/worker-host.ts reaches react: worker-host.ts → workers/chart.worker.ts:1 (react)'),

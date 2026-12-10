@@ -11,9 +11,11 @@ reports each import in a ``from`` file that lands on a target. Globs are relativ
 The edges are ``services/deps``' graph (``collect_edges``): tsconfig paths, workspace packages and
 barrels resolved, and an import whose names are used only as types is a type edge, which the rule
 does not follow. A worker a file starts with ``new URL("./x.worker.ts", import.meta.url)`` is an
-edge too: the build ships it. A file that holds ``"use server"`` is a stop (a ``from`` file too): its
-imports run on the server only. A target matches the file an import names (a barrel, a package
-entry) as well as the file that declares the name.
+edge too: the build ships it. A file that starts with ``"use server"`` is a stop (a ``from`` file too):
+its imports run on the server only. In a file whose functions say ``"use server"`` (SolidStart's
+``query(async () => { "use server"; ... })``), an import used only inside those functions is left
+out, and every other import is followed. A target matches the file an import names (a barrel, a
+package entry) as well as the file that declares the name.
 A target is judged by what the import resolves to (a workspace package name resolves to its source
 files); the message shows the specifier as written.
 
@@ -33,17 +35,30 @@ from collections import deque
 from pathlib import Path, PurePosixPath
 from typing import Optional
 
+from tree_sitter import Node, Parser
+
 from app.services import srcly_config
 from app.services.deps.common import DepEdge, _gitignore_spec, walk_source_files
 from app.services.deps.graph import collect_edges
 from app.services.deps.tsconfig import TsConfigResolver
-from app.services.deps.typescript_deps import _OUTPUT_EXT, TS_EXTENSIONS, TsModuleResolver, external_package
+from app.services.deps.typescript_deps import (
+    _OUTPUT_EXT,
+    _TS,
+    _TYPE_NODES,
+    _has_type_keyword,
+    _TSX,
+    TS_EXTENSIONS,
+    TsModuleResolver,
+    _string_value,
+    _text,
+    external_package,
+)
 from app.services.findings.model import Finding
 from app.services.findings.tools import Tool, ToolTimeout, timeout_for
 
 RULE = "boundary"
 _USE_SERVER = re.compile(r"""^\s*["']use server["']""", re.M)
-_NEW_URL = re.compile(r"""new\s+URL\(\s*["'`](\.{1,2}/[^"'`]+)["'`]\s*,\s*import\.meta\.url""")
+_NEW_WORKER = re.compile(r"""new\s+(?:Shared)?Worker\(\s*new\s+URL\(\s*["'`](\.{1,2}/[^"'`]+)["'`]\s*,\s*import\.meta\.url""")
 _JS_TO_TS = {".js": (".ts", ".tsx"), ".jsx": (".tsx",), ".mjs": (".mts",), ".cjs": (".cts",)}
 _PACKAGE_NAME = re.compile(r"^(@[\w][\w.-]*/)?[\w][\w.-]*$")
 _CODE = {".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".mts", ".cts", ".py"}
@@ -147,8 +162,17 @@ class _Graph:
             except OSError:
                 continue
             if _USE_SERVER.search(text):
-                self._stops.add(f)
-            for m in _NEW_URL.finditer(text):
+                whole, dead = _server_only(f, text)
+                if whole:
+                    self._stops.add(f)
+                elif dead:
+                    for out in (self.out, self.unresolved):
+                        if f in out:
+                            out[f] = [e for e in out[f] if e.line not in dead]
+            for m in _NEW_WORKER.finditer(text):
+                head = text[text.rfind("\n", 0, m.start()) + 1 : m.start()]
+                if "//" in head or head.lstrip().startswith(("*", "/*")):
+                    continue  # a comment that shows the syntax
                 line = text.count("\n", 0, m.start()) + 1
                 spec = m.group(1)
                 target = _worker_file(f, spec, known, resolver)
@@ -184,12 +208,102 @@ class _Graph:
         """A ``"use server"`` file: the bundler leaves its imports on the server."""
         return path in self._stops
 
-    def match(self, e: DepEdge, targets: tuple[str, ...]) -> Optional[str]:
+    def match(self, e: DepEdge, targets: tuple[str, ...]) -> list[str]:
         names = [e.target] if isinstance(e.target, str) else [self.rel(e.target)]
         names += [self.rel(t) for t in e.through]  # the barrel or package entry the import names
         if isinstance(e.target, Path) and e.spec and not e.spec.startswith((".", "/")):
             names.append(external_package(e.spec))  # a workspace package, resolved to its source
-        return next((t for t in targets if any(PurePosixPath(n).full_match(t) for n in names)), None)
+        return [t for t in targets if any(PurePosixPath(n).full_match(t) for n in names)]
+
+
+_FUNCTIONS = {"function_declaration", "function_expression", "arrow_function", "method_definition", "function"}
+
+
+def _directives(block: Node) -> list[str]:
+    """The string statements a program or function body starts with: ``"use server"``, ``"use strict"``."""
+    out = []
+    for stmt in block.named_children:
+        if stmt.type == "comment":
+            continue
+        if stmt.type != "expression_statement" or (value := _string_value(stmt.named_children[0] if stmt.named_children else None)) is None:
+            break
+        out.append(value)
+    return out
+
+
+def _server_only(path: Path, text: str) -> tuple[bool, set[int]]:
+    """``(whole file, import lines)``: a module ``"use server"``, or the imports only server code uses.
+
+    Server code is a function whose body starts with ``"use server"``, and a top-level declaration the
+    file does not export that only server code uses (the bundler drops both from the client). An import
+    line is server-only when every use of its names is server code; so is a dynamic import inside it.
+    Names are matched by text, so a local that shadows an import name keeps the import followed.
+    """
+    root = Parser(_TSX if path.suffix in (".tsx", ".jsx", ".js", ".mjs", ".cjs") else _TS).parse(text.encode()).root_node
+    if "use server" in _directives(root):
+        return True, set()
+    spans: list[tuple[int, int]] = []
+    imports: dict[int, set[str]] = {}  # import line → its local names
+    uses: list[tuple[str, int, int]] = []  # every identifier outside the imports: (name, start, end)
+    calls: list[Node] = []  # dynamic imports
+    stack = [root]
+    while stack:
+        n = stack.pop()
+        if n.type in _TYPE_NODES or (n.type == "export_statement" and n.child_by_field_name("source") is not None):
+            continue  # a type loads nothing; `export { x } from "./y"` names y's binding, not a local
+        if n.type == "import_statement":
+            if names := {_text(i) for i in _import_locals(n)}:
+                imports[n.start_point[0] + 1] = names
+            continue
+        if n.type == "statement_block" and n.parent is not None and n.parent.type in _FUNCTIONS and "use server" in _directives(n):
+            spans.append((n.start_byte, n.end_byte))
+        elif n.type in ("identifier", "shorthand_property_identifier"):
+            uses.append((_text(n), n.start_byte, n.end_byte))
+        elif n.type == "call_expression" and (fn := n.child_by_field_name("function")) is not None and fn.type == "import":
+            calls.append(n)
+        stack.extend(n.children)
+    if not spans:
+        return False, set()
+    helpers: dict[str, tuple[int, int]] = {}  # top-level, not exported: name → its span
+    for stmt in root.named_children:
+        if stmt.type == "function_declaration" and (name := stmt.child_by_field_name("name")) is not None:
+            helpers[_text(name)] = (stmt.start_byte, stmt.end_byte)
+        elif stmt.type in ("lexical_declaration", "variable_declaration") and len(stmt.named_children) == 1:
+            name = stmt.named_children[0].child_by_field_name("name")
+            if name is not None and name.type == "identifier":
+                helpers[_text(name)] = (stmt.start_byte, stmt.end_byte)
+    within = lambda a, b: any(x <= a and b <= y for x, y in spans)  # noqa: E731
+    changed = True
+    while changed:  # a helper whose every use is server code is server code too
+        changed = False
+        for name, (a, b) in list(helpers.items()):
+            if not any(u == name and not within(s, e) and not (a <= s and e <= b) for u, s, e in uses):
+                spans.append((a, b))
+                del helpers[name]
+                changed = True
+    live = {u for u, s, e in uses if not within(s, e)}
+    dead = {line for line, names in imports.items() if not names & live}
+    dead.update(c.start_point[0] + 1 for c in calls if within(c.start_byte, c.end_byte))
+    return False, dead
+
+
+def _import_locals(stmt: Node) -> list[Node]:
+    clause = next((c for c in stmt.named_children if c.type == "import_clause"), None)
+    if clause is None:
+        return []  # `import "./polyfill"` runs for its effect
+    out = []
+    for c in clause.named_children:
+        if c.type == "identifier":
+            out.append(c)
+        elif c.type == "namespace_import":
+            out += [i for i in c.named_children if i.type == "identifier"]
+        elif c.type == "named_imports":
+            for spec in c.named_children:
+                if spec.type == "import_specifier" and not _has_type_keyword(spec):
+                    local = spec.child_by_field_name("alias") or spec.child_by_field_name("name")
+                    if local is not None:
+                        out.append(local)
+    return out
 
 
 def _worker_file(source: Path, spec: str, known: set[Path], resolver: TsModuleResolver) -> Optional[Path]:
@@ -270,7 +384,7 @@ def analyze(repo: Path, rules: tuple[srcly_config.Boundary, ...], tool_id: str =
             checked.add(src)
             if rule.kind == "import":
                 for e in g.out.get(src, []):
-                    if target := g.match(e, rule.targets):
+                    for target in g.match(e, rule.targets):
                         hit(src, [e], target)
                 for e in g.unresolved.get(src, []):
                     blocked[(e.source, e.line, e.spec)] = e
@@ -289,8 +403,9 @@ def analyze(repo: Path, rules: tuple[srcly_config.Boundary, ...], tool_id: str =
                     blocked[(e.source, e.line, e.spec)] = e
                     blocked_from.add(src)
                 for e in g.out.get(f, []):
-                    target = g.match(e, rule.targets)
-                    if target is not None and target not in found:
+                    for target in g.match(e, rule.targets):
+                        if target in found:
+                            continue
                         found.add(target)
                         path = [e]
                         while (p := prev[path[0].source]) is not None:
