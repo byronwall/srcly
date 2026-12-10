@@ -48,22 +48,60 @@ def test_one_finding_per_cycle_on_the_import_that_breaks_it(tmp_path: Path):
             "src/a.ts",
             2,
             "3 files import each other in a cycle: src/a.ts → src/b.ts → src/a.ts. "
-            'Removing this import of "./b" (and the one on line 3) breaks it. Files: src/a.ts, src/b.ts, src/c.ts.',
+            'Removing this import of "./b" (and the one on line 3) breaks it. '
+            "It brings in b and both, which src/a.ts reads only inside functions. Files: src/a.ts, src/b.ts, src/c.ts.",
         ),
         (
             "src/app-shell.ts",
             1,
             "2 files import each other in a cycle: src/app-shell.ts → src/boot.ts → src/app-shell.ts. "
-            'Removing this import of "./boot" breaks it. Files: src/app-shell.ts, src/boot.ts.',
+            'Removing this import of "./boot" breaks it. '
+            "It brings in ready, which src/app-shell.ts reads only inside functions. Files: src/app-shell.ts, src/boot.ts.",
         ),
         (
             "src/board.ts",
             2,
             "3 files import each other in a cycle: src/board.ts → src/panel/index.ts → src/panel/chart.ts → src/board.ts. "
-            'Removing this import of "./panel" breaks it. Files: src/board.ts, src/panel/chart.ts, src/panel/index.ts.',
+            'Removing this import of "./panel" breaks it. '
+            "It brings in table, which src/board.ts reads only inside functions. Files: src/board.ts, src/panel/chart.ts, src/panel/index.ts.",
+        ),
+        (
+            # definition.ts comes first by path, but it reads view.ts's export while it loads: the import stays.
+            "src/chart/view.ts",
+            2,
+            "2 files import each other in a cycle: src/chart/view.ts → src/chart/definition.ts → src/chart/view.ts. "
+            'Removing this import of "./definition" breaks it. '
+            "It brings in LIMIT, which src/chart/view.ts reads only inside functions. Files: src/chart/definition.ts, src/chart/view.ts.",
+        ),
+        (
+            # index.ts comes first by path, but its import is a re-export.
+            "src/entry/project.ts",
+            2,
+            "2 files import each other in a cycle: src/entry/project.ts → src/entry/index.ts → src/entry/project.ts. "
+            'Removing this import of "./index" breaks it. '
+            "It brings in Entry, which src/entry/project.ts reads only inside functions. Files: src/entry/index.ts, src/entry/project.ts.",
+        ),
+        (
+            # No one import breaks it without one the definition reads while it loads: move the names both files import.
+            "src/gauge/Gauge.ts",
+            2,
+            "3 files import each other in a cycle: src/gauge/Gauge.ts → src/gauge/definition.ts → src/gauge/Gauge.ts. "
+            "Moving MIN_STEPS and MAX_STEPS out of src/gauge/definition.ts to a file of their own breaks it: "
+            "2 files import them back (src/gauge/Gauge.ts:2, src/gauge/GaugePanel.ts:1), and read them only inside functions. "
+            "Files: src/gauge/Gauge.ts, src/gauge/GaugePanel.ts, src/gauge/definition.ts.",
+        ),
+        (
+            # status.ts's import of recover.ts breaks it too, but the import against [layers] is the fault.
+            "src/layers/core/rows.ts",
+            3,
+            "3 files import each other in a cycle: src/layers/core/rows.ts → src/layers/ui/status.ts → src/layers/ui/recover.ts → src/layers/core/rows.ts. "
+            "Moving isActive out of src/layers/ui/status.ts to a file of their own breaks it: "
+            "2 files import them back (src/layers/core/rows.ts:3, src/layers/ui/recover.ts:2), and read them only inside functions. "
+            'src/layers/core/rows.ts ("transforms") importing src/layers/ui/status.ts ("ui") goes against [layers], which lists "ui" below "transforms". '
+            "Files: src/layers/core/rows.ts, src/layers/ui/recover.ts, src/layers/ui/status.ts.",
         ),
     ]
     # A test file is left out, so it is not listed as checked either.
     assert not any(p.endswith(".test.ts") for p in tool_run.files)
     # A folder scan lists what the repo scan lists inside it.
-    assert [Path(f.path).name for f in run(import_cycles.ImportCycleTool(repo / "src"))[1]] == ["a.ts", "app-shell.ts", "board.ts"]
+    assert [Path(f.path).name for f in run(import_cycles.ImportCycleTool(repo / "src"))[1]] == ["a.ts", "app-shell.ts", "board.ts", "view.ts", "project.ts", "Gauge.ts", "rows.ts"]

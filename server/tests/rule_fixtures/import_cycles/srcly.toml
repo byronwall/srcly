@@ -1,0 +1,4 @@
+# Upper layers first: a file of an upper layer that imports a lower one goes against the order.
+[layers]
+transforms = ["src/layers/core/**"]
+ui = ["src/layers/ui/**"]
