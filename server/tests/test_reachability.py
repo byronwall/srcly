@@ -223,6 +223,10 @@ def test_a_subfolder_scan_reads_the_evidence_outside_it(tmp_path: Path) -> None:
     assert ("site/highlight.ts", 1, "export-used-in-file-only") in whole
     for sub in ("src", "src/runtime", "src/editor", "site", "site/docs", "apps/data-samples", "scripts"):
         assert found(root / sub) == [hit for hit in whole if hit[0].startswith(sub + "/")], sub
+    if (root / "SRC").is_dir():
+        # A case-insensitive volume (macOS): `srcly findings SRC/Runtime` is the folder src/runtime.
+        got = sorted((Path(f.path).relative_to(root).as_posix(), f.line, f.rule) for f in analyze(root / "SRC" / "Runtime") or [])
+        assert got == [hit for hit in whole if hit[0].startswith("src/runtime/")]
 
 def test_messages_name_the_right_action(tmp_path: Path) -> None:
     """A re-export clause has no `export` to drop, and a test-only export says whether its file still needs the code."""

@@ -848,6 +848,15 @@ def _drop_export_fix(info: TsFileInfo, local: str) -> Optional[dict]:
     return {"title": f"drop `export` from `{local}`", "edits": sorted(edits, key=lambda e: e["start"]), "sha256": info.digest}
 
 
+def _as_on_disk(path: Path, top: Path) -> Path:
+    """``path``, inside ``top``, with each name below ``top`` spelled as on disk (``SRC`` is ``src`` on macOS)."""
+    out = top
+    for part in path.relative_to(top).parts:
+        names = os.listdir(out)
+        out = out / (part if part in names else next((n for n in names if os.path.samefile(out / n, out / part)), part))
+    return out
+
+
 def analyze(root: Path, files: Optional[list[Path]] = None, tool_id: str = "srcly-reach", deadline: float = float("inf")) -> Optional[list[Finding]]:
     """
     Findings for ``root``, or ``None`` when it has no production entry to walk from. A scan of a folder inside a Git
@@ -862,8 +871,10 @@ def analyze(root: Path, files: Optional[list[Path]] = None, tool_id: str = "srcl
         found = analyze(repo, None, tool_id, deadline)
         if found is None:
             return None
-        keep = {Path(f).resolve() for f in files} if files is not None else None
-        return [f for f in found if root in Path(f.path).parents and (keep is None or Path(f.path) in keep)]
+        # The repo scan spells each path as on disk; on a case-insensitive volume the folder can be typed `SRC`.
+        folder = _as_on_disk(root, repo)
+        keep = {folder / Path(f).resolve().relative_to(root) for f in files} if files is not None else None
+        return [f for f in found if folder in Path(f.path).parents and (keep is None or Path(f.path) in keep)]
     files = files if files is not None else walk_source_files(root, TS_EXTENSIONS)
     files = [f for f in files if not _sample_data(_rel(f, root)) and not re.search(r"\.d\.[cm]?ts$", f.name)]
     graph = Graph(root, files, deadline)
