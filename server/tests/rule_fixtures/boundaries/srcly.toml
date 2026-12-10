@@ -1,0 +1,4 @@
+[boundaries]
+"headless entries never load React" = { from = ["src/headless.ts", "src/types-only.ts", "src/server-call.ts"], reach = ["react", "src/db.ts"] }
+"lib never imports UI" = { from = ["src/lib/**"], import = ["src/ui/**"] }
+"unknown stays unknown" = { from = ["src/unknown.ts"], reach = ["react"] }

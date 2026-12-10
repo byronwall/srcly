@@ -148,6 +148,9 @@ class DepEdge:
     # Symbol-level refinement: (using symbol in source or None, symbol in target or None).
     source_symbol: Optional[str] = None
     target_symbol: Optional[str] = None
+    # Where the import is written: its first line in `source` and the specifier as written (`react`, `./a`).
+    line: int = 0
+    spec: str = ""
 
 
 def unique(items: Iterable[str]) -> List[str]:
@@ -174,6 +177,8 @@ class ImportBinding:
     through: Optional[Path] = None
     # Namespace / module binding: `ns.attr` picks a symbol in target_file.
     namespace: bool = False
+    line: int = 0
+    spec: str = ""
 
 
 def emit_symbol_edges(
@@ -208,10 +213,15 @@ def emit_symbol_edges(
                 through=[b.through] if b.through else [],
                 source_symbol=user,
                 target_symbol=target_symbol,
+                line=b.line,
+                spec=b.spec,
             )
         else:
             if name not in e.symbols:
                 e.symbols.append(name)
+            # The line of the first value import, so a value edge names an import that loads the module.
+            if b.line and ((e.type_only and not b.type_only) or (e.type_only == b.type_only and b.line < e.line)):
+                e.line, e.spec = b.line, b.spec
             e.type_only = e.type_only and b.type_only
             e.via_barrel = e.via_barrel or b.via_barrel
             if b.through and b.through not in e.through:
