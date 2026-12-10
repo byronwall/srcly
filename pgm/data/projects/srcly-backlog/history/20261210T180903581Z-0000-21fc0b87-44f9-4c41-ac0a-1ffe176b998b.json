@@ -1,0 +1,15 @@
+{
+  "id": "21fc0b87-44f9-4c41-ac0a-1ffe176b998b",
+  "kind": "node.created",
+  "actor": {
+    "kind": "agent",
+    "id": "token:1c0aab",
+    "label": "Agent token ...1c0aab"
+  },
+  "createdAt": "2026-12-10T18:09:03.581Z",
+  "summary": "Created \"M2: --changed, one warm session per diff (after M3)\" under \"Mutate: one engine for break-it\".",
+  "nodeIds": [
+    "task-m2-changed-one-warm-session-per-diff-after-m3",
+    "area-mutate-one-engine-for-break-it"
+  ]
+}
