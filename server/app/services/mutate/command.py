@@ -583,14 +583,16 @@ def _run(result: dict, at, cmd, tests, cold, timeout, limit, fmt, list_only, pat
     controls: dict[str, gen.Mutant | None] = {}
     # The lines whose tests can tell each mutant apart (the warm pytest session runs only those tests): its own
     # mutant's text (a drop-guard's body), the whole function for the control and for a mutant you wrote.
+    # Only lines in the body count: the `def` line, decorators and module-level code run at import, before any test,
+    # so the map never holds them, and a mutant there (a default, a constant the function reads) runs every test.
     spans: dict[int, tuple[int, int] | None] = {}
+    body = (own[0].line, plan.lines[1]) if own and own[0].kind == "control" else None
     for m in own:
         if m.kind == "control":
             spans[id(m)] = tuple(plan.lines)
-        elif m.kind == "drop-guard" and m.body is not None:
-            spans[id(m)] = m.body
-        else:
-            spans[id(m)] = (m.line, m.line + m.old.count("\n"))
+            continue
+        span = m.body if m.kind == "drop-guard" and m.body is not None else (m.line, m.line + m.old.count("\n"))
+        spans[id(m)] = span if body and body[0] <= span[0] and span[1] <= body[1] else None
     for cm in cms:
         f = found[cm.id]
         if f is None:
