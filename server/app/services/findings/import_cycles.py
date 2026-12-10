@@ -6,9 +6,12 @@ tested alone. The rule takes the value imports of ``services/deps``' graph (``co
 finds each strongly connected component of 2 or more files (Tarjan). It leaves out:
 
 - type imports (``import type``, or names used only as types): the build drops them;
-- lazy imports (``import()``, a ``require`` or Python ``import`` inside a function): they load when the
-  code runs, which is how a cycle is broken on purpose;
+- lazy imports (an ``import()``, ``require`` or Python ``import`` inside a function): they load when the
+  function runs, which is how a cycle is broken on purpose;
 - test and fixture files, and packages outside the repo.
+
+An import through a barrel (``index.ts``, a Python package's ``__init__``) loads the barrel first, so
+the edge goes to the file the import names, not to the file that declares the name.
 
 One finding per cycle, on the import whose removal leaves the fewest files in cycles (of several, the
 first by path and line). The message shows the shortest loop through that import and lists the files.
@@ -33,26 +36,29 @@ _FIXTURES = re.compile(r"(^|/)(fixtures?|__fixtures__)/")
 LISTED = 12  # files named in a message; a bigger cycle says how many more
 
 
-Graph = dict[Path, dict[Path, DepEdge]]
+Graph = dict[Path, dict[Path, list[DepEdge]]]  # file → file it loads → the imports that load it, by line
+
+
+def kept(repo: Path, p: Path) -> bool:
+    """Not a test or fixture file."""
+    rel = p.relative_to(repo).as_posix()
+    return not is_test_path(rel) and not _FIXTURES.search(rel)
 
 
 def graph(repo: Path, files: list[Path]) -> Graph:
-    """Value imports between repo files, one edge (the first line) per pair, tests left out."""
+    """Value imports between repo files, tests left out."""
     edges, _ = collect_edges(repo, files)
-
-    def kept(p: Path) -> bool:
-        rel = p.relative_to(repo).as_posix()
-        return not is_test_path(rel) and not _FIXTURES.search(rel)
-
     g: Graph = {}
     for e in edges:
-        if e.type_only or e.lazy or not isinstance(e.target, Path) or e.target == e.source:
+        target = e.through[0] if e.through else e.target  # the barrel the import names loads first
+        if e.type_only or e.lazy or not isinstance(target, Path) or target == e.source:
             continue
-        if not kept(e.source) or not kept(e.target):
+        if not kept(repo, e.source) or not kept(repo, target):
             continue
-        out = g.setdefault(e.source, {})
-        if e.target not in out or e.line < out[e.target].line:
-            out[e.target] = e
+        g.setdefault(e.source, {}).setdefault(target, []).append(e)
+    for out in g.values():
+        for target, es in out.items():
+            out[target] = sorted({e.line: e for e in es}.values(), key=lambda e: e.line)
     return g
 
 
@@ -98,32 +104,33 @@ def components(nodes: list[Path], out: dict[Path, list[Path]]) -> list[list[Path
     return found
 
 
-def _left(comp: list[Path], g: Graph, cut: DepEdge) -> int:
-    """Files still in cycles once ``cut`` is removed."""
+def _left(comp: list[Path], g: Graph, cut: tuple[Path, Path]) -> int:
+    """Files still in cycles once the imports from ``cut[0]`` of ``cut[1]`` are removed."""
     members = set(comp)
-    out = {v: [w for w in g[v] if w in members and not (v == cut.source and w == cut.target)] for v in comp}
+    out = {v: [w for w in g[v] if w in members and (v, w) != cut] for v in comp}
     return sum(len(c) for c in components(comp, out))
 
 
-def _loop(comp: list[Path], g: Graph, cut: DepEdge) -> list[Path]:
+def _loop(comp: list[Path], g: Graph, cut: tuple[Path, Path]) -> list[Path]:
     """The shortest loop through ``cut``: its source, its target, ..., back to its source."""
+    source, target = cut
     members = set(comp)
-    prev = {cut.target: None}
-    queue = deque([cut.target])
+    prev = {target: None}
+    queue = deque([target])
     while queue:
         v = queue.popleft()
-        if v == cut.source:
+        if v == source:
             break
         for w in sorted(g[v]):
             if w in members and w not in prev:
                 prev[w] = v
                 queue.append(w)
-    path = [cut.source]
-    v = prev[cut.source]
+    path = [source]
+    v = prev[source]
     while v is not None:
         path.append(v)
         v = prev[v]
-    return [cut.source, *reversed(path[1:]), cut.source]
+    return [source, *reversed(path[1:]), source]
 
 
 def analyze(repo: Path, deadline: float = float("inf"), tool_id: str = RULE) -> tuple[list[Finding], list[Path]]:
@@ -137,21 +144,23 @@ def analyze(repo: Path, deadline: float = float("inf"), tool_id: str = RULE) -> 
     findings = []
     for comp in components(sorted(g), {v: sorted(ws) for v, ws in g.items()}):
         members = set(comp)
-        cuts = sorted((e for v in comp for w, e in g[v].items() if w in members), key=lambda e: (rel(e.source), e.line, rel(e.target)))
+        cuts = sorted(((v, w) for v in comp for w in g[v] if w in members), key=lambda c: (rel(c[0]), g[c[0]][c[1]][0].line, rel(c[1])))
         best, left = cuts[0], len(comp)
-        for e in cuts:
+        for cut in cuts:
             if time.monotonic() > deadline:
                 raise ToolTimeout("while choosing where to break a cycle")
-            n = _left(comp, g, e)
+            n = _left(comp, g, cut)
             if n < left:
-                best, left = e, n
+                best, left = cut, n
             if n == 0:
                 break
         loop = " → ".join(rel(p) for p in _loop(comp, g, best))
         after = "breaks it" if left == 0 else f"leaves {left} of them in cycles"
         shown = ", ".join(rel(p) for p in comp[:LISTED]) + (f" and {len(comp) - LISTED} more" if len(comp) > LISTED else "")
-        text = f'{len(comp)} files import each other in a cycle: {loop}. Removing this import of "{best.spec}" {after}. Files: {shown}.'
-        findings.append(Finding(str(best.source), best.line, best.line, 1, RULE, text, "warning", tool_id))
+        first, *more = g[best[0]][best[1]]
+        also = f" (and the one{'s' if len(more) > 1 else ''} on line{'s' if len(more) > 1 else ''} {', '.join(str(e.line) for e in more)})" if more else ""
+        text = f'{len(comp)} files import each other in a cycle: {loop}. Removing this import of "{first.spec}"{also} {after}. Files: {shown}.'
+        findings.append(Finding(str(first.source), first.line, first.line, 1, RULE, text, "warning", tool_id))
     findings.sort(key=lambda f: (f.path, f.line))
     return findings, files
 
@@ -174,4 +183,5 @@ class ImportCycleTool(RepoTool):
         deadline = time.monotonic() + self.timeout
         findings, files = analyze(self.repo, deadline, self.id)
         # A cycle that crosses the folder is listed when its finding's import sits inside it.
-        return [f for f in findings if self.inside(f.path)], [str(p) for p in files if self.inside(p)]
+        checked = [str(p) for p in files if self.inside(p) and kept(self.repo, p)]
+        return [f for f in findings if self.inside(f.path)], checked

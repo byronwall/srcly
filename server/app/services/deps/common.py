@@ -151,7 +151,7 @@ class DepEdge:
     # Where the import is written: its first line in `source` and the specifier as written (`react`, `./a`).
     line: int = 0
     spec: str = ""
-    # Loaded when code runs, not when the file loads: `import()`, or a `require`/Python import inside a function.
+    # Loaded when a function runs, not when the file loads: an `import()`, `require` or Python import inside a function.
     lazy: bool = False
 
 

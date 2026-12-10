@@ -53,7 +53,7 @@ class TsImport:
     names: List[ImportedName] = field(default_factory=list)
     type_only: bool = False
     line: int = 0
-    lazy: bool = False  # `import()`, or `require()` inside a function
+    lazy: bool = False  # `import()` or `require()` inside a function
 
 
 _FUNCTION_NODES = {"function_declaration", "function_expression", "arrow_function", "method_definition", "function", "generator_function_declaration"}
@@ -135,7 +135,7 @@ def parse_ts_file(path: Path) -> TsFileInfo:
                 first = next((a for a in args.named_children), None)
                 spec = _string_value(first)
                 if spec:
-                    lazy = fn.type == "import" or _in_function(n)
+                    lazy = _in_function(n)  # a module-level `await import()` loads while the file loads
                     info.imports.append(TsImport(source=spec, kind="dynamic", line=n.start_point[0] + 1, lazy=lazy))
         stack.extend(n.children)
     return info

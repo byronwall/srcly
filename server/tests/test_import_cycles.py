@@ -22,15 +22,35 @@ def test_one_finding_per_cycle_on_the_import_that_breaks_it(tmp_path: Path):
         (
             "py/shapes/area.py",
             3,
-            '2 files import each other in a cycle: py/shapes/area.py → py/shapes/units.py → py/shapes/area.py. '
+            "2 files import each other in a cycle: py/shapes/area.py → py/shapes/units.py → py/shapes/area.py. "
             'Removing this import of "shapes.units" breaks it. Files: py/shapes/area.py, py/shapes/units.py.',
+        ),
+        (
+            "py/tools/__init__.py",
+            3,
+            "2 files import each other in a cycle: py/tools/__init__.py → py/tools/paint.py → py/tools/__init__.py. "
+            'Removing this import of "tools.paint" breaks it. Files: py/tools/__init__.py, py/tools/paint.py.',
         ),
         (
             "src/a.ts",
             2,
-            '3 files import each other in a cycle: src/a.ts → src/b.ts → src/a.ts. '
-            'Removing this import of "./b" breaks it. Files: src/a.ts, src/b.ts, src/c.ts.',
+            "3 files import each other in a cycle: src/a.ts → src/b.ts → src/a.ts. "
+            'Removing this import of "./b" (and the one on line 3) breaks it. Files: src/a.ts, src/b.ts, src/c.ts.',
+        ),
+        (
+            "src/app-shell.ts",
+            1,
+            "2 files import each other in a cycle: src/app-shell.ts → src/boot.ts → src/app-shell.ts. "
+            'Removing this import of "./boot" breaks it. Files: src/app-shell.ts, src/boot.ts.',
+        ),
+        (
+            "src/board.ts",
+            2,
+            "3 files import each other in a cycle: src/board.ts → src/panel/index.ts → src/panel/chart.ts → src/board.ts. "
+            'Removing this import of "./panel" breaks it. Files: src/board.ts, src/panel/chart.ts, src/panel/index.ts.',
         ),
     ]
+    # A test file is left out, so it is not listed as checked either.
+    assert not any(p.endswith(".test.ts") for p in tool_run.files)
     # A folder scan lists what the repo scan lists inside it.
-    assert [Path(f.path).name for f in run(import_cycles.ImportCycleTool(repo / "src"))[1]] == ["a.ts"]
+    assert [Path(f.path).name for f in run(import_cycles.ImportCycleTool(repo / "src"))[1]] == ["a.ts", "app-shell.ts", "board.ts"]
