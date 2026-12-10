@@ -101,6 +101,17 @@ def test_one_finding_per_cycle_on_the_import_that_breaks_it(tmp_path: Path):
             "It brings in Entry, which src/entry/project.ts reads only inside functions. Files: src/entry/index.ts, src/entry/project.ts.",
         ),
         (
+            # A flag test is no entry check: register() runs while a-reader.ts loads, so value is read too early.
+            "src/flag/z-provider.ts",
+            1,
+            "2 files import each other in a cycle: src/flag/z-provider.ts → src/flag/a-reader.ts → src/flag/z-provider.ts. "
+            'Removing this import of "./a-reader" breaks it. '
+            "It brings in LIMIT, which src/flag/z-provider.ts reads only inside functions. "
+            "Load-order risk: src/flag/a-reader.ts reads value, a const of src/flag/z-provider.ts, while it loads (line 8). "
+            "If src/flag/z-provider.ts loads first, value is not set yet: native ESM throws, and a bundle reads undefined. "
+            "Files: src/flag/a-reader.ts, src/flag/z-provider.ts.",
+        ),
+        (
             # No one import breaks it without one the definition reads while it loads: move the names both files import.
             "src/gauge/Gauge.ts",
             2,
@@ -196,6 +207,7 @@ def test_one_finding_per_cycle_on_the_import_that_breaks_it(tmp_path: Path):
     # Only the loops that read a `const` while a file loads are bugs; src/chart/ reads a hoisted `function`.
     assert {Path(f.path).relative_to(repo).as_posix(): f.stakes for f in found if f.stakes} == {
         "src/dexport/z-panel.ts": "bug",
+        "src/flag/z-provider.ts": "bug",
         "src/helper/z-panel.ts": "bug",
         "src/iife/thing.ts": "bug",
         "src/tdz/widget.ts": "bug",
@@ -211,6 +223,7 @@ def test_one_finding_per_cycle_on_the_import_that_breaks_it(tmp_path: Path):
         "view.ts",
         "z-panel.ts",
         "project.ts",
+        "z-provider.ts",
         "Gauge.ts",
         "a-reader.ts",
         "z-panel.ts",

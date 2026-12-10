@@ -30,7 +30,8 @@ declaring file loads first, the name is not set yet (native ESM throws, a bundle
 A ``function`` declaration is hoisted, so reading one is safe; a name whose declaration the rule
 cannot see claims nothing. Code under an entry-point check (``if (import.meta.url === …)``,
 ``require.main === module``) runs only when the file is the entry point, after its imports load, so
-its reads count as later.
+its reads count as later. A plain flag test (``process.argv.includes(…)``) can pass in an imported
+file, so its body still runs while the file loads.
 
 Removing an import removes every statement of that file that loads the same module, and with them
 every other file those statements load. The message shows the shortest loop through the cut, the
@@ -158,7 +159,7 @@ _FUNCTIONS = {
     "method_definition",
 }
 # A condition true only when the file is the program's entry point.
-_ENTRY_GUARD = re.compile(r"import\.meta\.(url|main)\b|require\.main\b|process\.argv\b")
+_ENTRY_GUARD = re.compile(r"import\.meta\.(url|main)\b|require\.main\b")  # not a bare process.argv flag test
 _KEPT_KINDS = {"side_effect": "a side-effect import", "dynamic": "an import() or require() that runs while the file loads", "reexport": "a re-export", "reexport_ns": "a re-export", "reexport_all": "a re-export"}
 
 
