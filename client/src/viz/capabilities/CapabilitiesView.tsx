@@ -4,6 +4,7 @@ import { PanelRight, Search, ZoomIn, ZoomOut } from "lucide-solid";
 import { ViewTools } from "../viewToolbar";
 import { setCapTrail } from "./trail";
 import Neighborhood, { NEIGHBORHOOD_CSS } from "./Neighborhood";
+import LensBar, { LENS_BAR_CSS, type LensCount } from "./LensBar";
 import ScatterPlot from "../scatter/ScatterPlot";
 import { QUADRANT_GRID, QUADRANT_COLORS } from "../scatter/scatterStyle";
 import { assignQuadrant, type QuadrantId } from "../scatter/quadrants";
@@ -47,7 +48,6 @@ import {
   CHANGE_LEVELS,
   LENSES,
   mapHealth,
-  counted,
   CHANGE_STYLE,
   LEVEL_STYLE,
   changeFill,
@@ -248,9 +248,8 @@ export default function CapabilitiesView(props: {
     });
     if (canvas) ro.observe(canvas);
     if (root) ro.observe(root);
-    const bar = lensBar?.closest<HTMLElement>(".plc-view-toolbar");
     const barRo = new ResizeObserver(fitToolbar);
-    if (bar) barRo.observe(bar);
+    if (lensBar) barRo.observe(lensBar);
     onCleanup(() => barRo.disconnect());
     const onKey = (e: KeyboardEvent) => {
       const typing = e.target instanceof HTMLElement && e.target.closest("input, textarea, [contenteditable]");
@@ -302,15 +301,15 @@ export default function CapabilitiesView(props: {
   });
   const narrow = () => viewWidth() < NARROW_PX;
   /**
-   * The toolbar row is shared with the view switcher and scrolls sideways when full, which hides the
-   * legend. Compact (chip names off, short lens labels) whenever the full row does not fit; leave it
-   * once the row is as wide as the full controls needed.
+   * The lens strip never scrolls sideways: its sentence gives way first, then the row goes compact
+   * (short key labels, a narrower picker) whenever the full row does not fit; it leaves compact once
+   * the strip is as wide as the full controls needed.
    */
   const [compact, setCompact] = createSignal(false);
   let lensBar: HTMLDivElement | undefined;
   let fullNeed = 0;
   const fitToolbar = () => {
-    const bar = lensBar?.closest<HTMLElement>(".plc-view-toolbar");
+    const bar = lensBar;
     if (!bar) return;
     if (!compact() && bar.scrollWidth > bar.clientWidth + 1) {
       fullNeed = bar.scrollWidth;
@@ -591,8 +590,6 @@ export default function CapabilitiesView(props: {
     return h?.status === "ok" && props.map?.status === "checked" ? ownership(props.map, h) : null;
   });
   const layers = createMemo(() => (props.map?.status === "checked" && props.map.layers ? layerScores(props.map) : null));
-  /** The lenses this map can answer: Layer only with `[layers]` rules in srcly.toml. */
-  const lenses = () => LENSES.filter((l) => l.id !== "layer" || layers());
   /** The active scored lens with its hue and levels; null under Weak tests and Changes. */
   const scored = createMemo((): (Scored & { hue: string; levels: LevelDef[] }) | null => {
     if (lens() === "quality" && quality()) return { ...quality()!, hue: QUALITY_HUE, levels: QUALITY_LEVELS };
@@ -635,7 +632,7 @@ export default function CapabilitiesView(props: {
     return null;
   };
   /** A lens's count for the switch, or why there is none: still reading, or no data (never a 0 that means "unknown"). */
-  const lensCount = (id: Lens): number | "reading" | "n/a" | "select" | "few" => {
+  const lensCount = (id: Lens): LensCount => {
     if (id === "weak") return weakTotal();
     if (id === "changed") {
       const r = changedNow();
@@ -952,7 +949,7 @@ export default function CapabilitiesView(props: {
     hoverTimer = window.setTimeout(() => setHover(null), 120);
   };
 
-  // A lens or a base changes the toolbar's controls: check the fit after they render.
+  // A lens or a base changes the lens strip's controls: check the fit after they render.
   // Measure the full row again first: both steps run before the next paint, so nothing flickers.
   createEffect(
     on([lens, since, win, () => changedNow()], () =>
@@ -984,8 +981,8 @@ export default function CapabilitiesView(props: {
   const railOpen = () => !noMap() && (!narrow() || selected() !== null || railShown());
 
   return (
-    <div ref={root} class="cap-view relative flex h-full min-h-0 w-full" data-view="capabilities" data-cap-status={props.map?.status ?? "loading"} data-cap-guide={guide()?.id}>
-      <style>{CSS + NEIGHBORHOOD_CSS}</style>
+    <div ref={root} class="cap-view relative flex h-full min-h-0 w-full flex-col" data-view="capabilities" data-cap-status={props.map?.status ?? "loading"} data-cap-guide={guide()?.id}>
+      <style>{CSS + NEIGHBORHOOD_CSS + LENS_BAR_CSS}</style>
       <Show when={!noMap()}>
         <ViewTools>
         <label class="cap-search" data-cap-search>
@@ -1017,38 +1014,44 @@ export default function CapabilitiesView(props: {
             )}
           </For>
         </select>
-        <div ref={lensBar} class="cap-seg" role="radiogroup" aria-label="Color by" data-cap-lens={lens()}>
-          <For each={lenses()}>
-            {(l) => {
-              /** The count, or why there is none: still reading, or the lens has no data (never a 0 that means "unknown"). */
-              const count = () => lensCount(l.id);
-              const says = () => {
-                const c = count();
-                if (l.id === "weak" && typeof c === "number" && loose()) return `${l.says(c)}. ${fmt(loose()!.files)} unclaimed ${filesWord(loose()!.files)} (${fmt(loose()!.loc)} LOC) have no linked tests`;
-                return typeof c === "number" ? l.says(c) : c === "reading" ? `${l.label}: reading` : c === "select" ? `${l.label}: select a capability to count its partners` : c === "few" ? `${l.label}: too little history for the selection` : `${l.label}: no data`;
-              };
-              return (
-                <button type="button" role="radio" aria-checked={lens() === l.id} aria-label={says()} title={says()} data-cap-lens-option={l.id} onClick={() => setLens(l.id)}>
-                  {compact() || narrow() ? l.short : l.label}
-                  <span class="cap-seg-count" data-cap-lens-count>
-                    {(() => {
-                      const c = count();
-                      // Every width keeps the unit: a bare number reads as "0 tests" (#548). Compact rows shorten the name instead.
-                      if (c === "reading") return "…";
-                      if (c === "n/a") return "n/a";
-                      if (c === "select" || c === "few") return "–";
-                      const files = l.id === "together" ? (partners()?.loose.length ?? 0) : 0;
-                      return files ? `${counted(c, l.unit)} · ${files} unclaimed` : counted(c, l.unit);
-                    })()}
-                  </span>
-                </button>
-              );
-            }}
-          </For>
-        </div>
-        <button type="button" class="cap-weak" aria-pressed={gaps()} title={TEST_GAPS.description} onClick={() => setGaps(!gaps())} data-cap-gaps-toggle>
-          Test gaps 2x2
-        </button>
+        <Show when={narrow()}>
+          <button type="button" class="cap-weak" aria-pressed={railOpen()} data-cap-rail-toggle onClick={() => (railOpen() ? select(null) : setRailShown(true))}>
+            <PanelRight size={13} aria-hidden="true" />
+            Overview
+            <Show when={errors().length}>
+              <span class="tabular-nums text-[var(--plc-error)]">
+                {errors().length} {errors().length === 1 ? "error" : "errors"}
+              </span>
+            </Show>
+          </button>
+        </Show>
+        </ViewTools>
+      </Show>
+      <Show when={!noMap()}>
+        <LensBar
+          ref={(el) => (lensBar = el)}
+          lens={lens()}
+          onLens={setLens}
+          count={lensCount}
+          togetherLoose={partners()?.loose.length ?? 0}
+          loose={loose()}
+          layers={props.map?.layers ? layerLevels(props.map) : null}
+          hue={lensHue()}
+          compact={compact() || narrow()}
+          note={lensWait()}
+          reachFile={reachFile() ? baseName(reachFile()!) : null}
+          onWholeCapability={() => setFileSel(null)}
+          legend={legend()}
+          levelCounts={levelCounts()}
+          levelOnly={levelOnly()}
+          onLevelOnly={setLevelOnly}
+          looseId={LOOSE}
+          end={
+            <button type="button" class="cap-weak" aria-pressed={gaps()} title={TEST_GAPS.description} onClick={() => setGaps(!gaps())} data-cap-gaps-toggle>
+              Test gaps 2x2
+            </button>
+          }
+        >
         <Show when={lens() === "owner" || gaps()}>
           <select class="cap-since" aria-label="History window" onChange={(e) => setWin(Number(e.currentTarget.value))} data-cap-window>
             <For each={WINDOWS}>
@@ -1085,75 +1088,9 @@ export default function CapabilitiesView(props: {
             </Show>
           </select>
         </Show>
-        <Show
-          when={!lensWait() && !reachFile()}
-          fallback={
-            <Show
-              when={!lensWait()}
-              fallback={
-                <span class="cap-lens-note" data-cap-lens-note>
-                  {lensWait()}
-                </span>
-              }
-            >
-              <button type="button" class="cap-weak" aria-pressed="true" title="Count the whole capability" onClick={() => setFileSel(null)} data-cap-reach-file>
-                Importers of {baseName(reachFile()!)} only ×
-              </button>
-            </Show>
-          }
-        >
-          <div class="flex shrink-0 items-center gap-1" role="group" aria-label="Show one color">
-            <For each={legend()}>
-              {(l) => (
-                <button
-                  type="button"
-                  class="cap-weak"
-                  disabled={!levelCounts()[l.id]}
-                  aria-pressed={levelOnly() === l.id}
-                  title={l.hint}
-                  aria-label={`${l.label}: ${levelCounts()[l.id] ?? 0}`}
-                  data-cap-level={l.id}
-                  onClick={() => setLevelOnly(levelOnly() === l.id ? null : l.id)}
-                >
-                  <i style={{ background: l.mark }} aria-hidden="true" />
-                  {/* The count first, then what it counts, in every width: a dot and a bare number read as "0 tests". */}
-                  <span class="tabular-nums">{levelCounts()[l.id] ?? 0}</span>
-                  <span class="opacity-80">{compact() || narrow() ? l.short : l.label.toLowerCase()}</span>
-                </button>
-              )}
-            </For>
-            <Show when={lens() === "weak" && loose()}>
-              {(l) => (
-                <button
-                  type="button"
-                  class="cap-weak"
-                  aria-pressed={levelOnly() === LOOSE}
-                  title={`No linked tests: ${fmt(l().loc)} LOC in ${fmt(l().files)} ${filesWord(l().files)} that no capability claims`}
-                  aria-label={`Unclaimed code with no linked tests: ${fmt(l().loc)} LOC in ${fmt(l().files)} ${filesWord(l().files)}`}
-                  data-cap-level={LOOSE}
-                  onClick={() => setLevelOnly(levelOnly() === LOOSE ? null : LOOSE)}
-                >
-                  <i class="cap-loose-mark" aria-hidden="true" />
-                  <span class="tabular-nums">{fmt(l().files)}</span>
-                  <span class="opacity-80">unclaimed · {fmt(l().loc)} LOC</span>
-                </button>
-              )}
-            </Show>
-          </div>
-        </Show>
-        <Show when={narrow()}>
-          <button type="button" class="cap-weak" aria-pressed={railOpen()} data-cap-rail-toggle onClick={() => (railOpen() ? select(null) : setRailShown(true))}>
-            <PanelRight size={13} aria-hidden="true" />
-            Overview
-            <Show when={errors().length}>
-              <span class="tabular-nums text-[var(--plc-error)]">
-                {errors().length} {errors().length === 1 ? "error" : "errors"}
-              </span>
-            </Show>
-          </button>
-        </Show>
-        </ViewTools>
+        </LensBar>
       </Show>
+      <div class="relative flex min-h-0 w-full flex-1">
 
       <div ref={canvas} class="cap-canvas relative min-w-0 flex-1 overflow-hidden" classList={{ "cap-filtering": filtering() }}>
         <Show when={props.map === undefined}>
@@ -1575,6 +1512,7 @@ export default function CapabilitiesView(props: {
       <Show when={hover() && !hover()!.file && byId().get(hover()!.id)}>
         <CapCard node={byId().get(hover()!.id)!} el={hover()!.el} crumb={crumb(hover()!.id)} change={lensChange(hover()!.id)} lead={leadOf(hover()!.id)} />
       </Show>
+      </div>
     </div>
   );
 }

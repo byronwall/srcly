@@ -1,0 +1,17 @@
+{
+  "id": "84a781c2-18ad-474b-b064-df602137354a",
+  "kind": "node.updated",
+  "actor": {
+    "kind": "agent",
+    "id": "token:0d35aa",
+    "label": "Agent token ...0d35aa"
+  },
+  "createdAt": "2026-12-10T19:32:03.232Z",
+  "summary": "Updated status on \"Shape labels a one-area change local\".",
+  "nodeIds": [
+    "task-shape-labels-a-one-area-change-local"
+  ],
+  "metadata": {
+    "fields": "status"
+  }
+}

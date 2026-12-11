@@ -101,7 +101,7 @@ Read the pack and write `tmp/describe-answers.json`: one `{path, hash, summary}`
 
 ### 8. Draft layers (optional)
 
-Layers cross the areas: data at the top, UI at the bottom, where a user comes in. With them, `srcly capabilities shape` reads a change as area × layer cells and labels it vertical, horizontal or mixed. They live in `srcly.toml` at the Git root, not in the area files.
+Layers cross the areas: data at the top, UI at the bottom, where a user comes in. With them, `srcly capabilities shape` reads a change as area × layer cells and labels it vertical, horizontal, local or mixed. They live in `srcly.toml` at the Git root, not in the area files.
 
 1. Pick 3 to 6 layers that the repo's own folders and file names already show. A web app often has `data` (schema, store and DB modules), `surface` (API routes, server functions, MCP tools, CLI scripts, sockets), `transforms` (server and shared logic), `helpers` (hooks, utils, client stores, theme) and `ui` (routes, components, layout). Name each for what its files do, not for a folder.
 2. Write `[layers]` in order, top (data) to bottom (UI). The order is also the match order: a file goes to the first layer with a glob that matches it. So put a layer of narrow globs (file suffixes such as `**/*.queries.ts`, one named file, a named folder) above a layer of broad folder globs (`app/src/server/**`). If a broad glob in an upper layer would swallow a lower layer's files, move the narrow layer up, or name the upper layer's folders one by one.
@@ -121,7 +121,7 @@ Layers cross the areas: data at the top, UI at the bottom, where a user comes in
    ```
 
 5. Stop when claimed code has no `unlayered` LOC and you disagree with only a handful of files. Say in the PR how many you disagree with and which layer each one should be in. Mark the table as an agent draft in a comment, so a person knows to edit it.
-6. Try the label on a recent merge: `uvx srcly capabilities shape . --base <sha>^1 --head <sha>`. A feature PR should read vertical, and a sweep across features (a rename, a shared fix) should read horizontal. If one does not, read its cells: a wrong layer is usually a glob in the wrong order.
+6. Try the label on a recent merge: `uvx srcly capabilities shape . --base <sha>^1 --head <sha>`. A feature PR that crosses 3 or more layers should read vertical, a fix inside one feature local, and a sweep across features (a rename, a shared fix) horizontal. If one does not, read its cells: a wrong layer is usually a glob in the wrong order.
 
 ### 9. Hand it to a person
 
