@@ -6,18 +6,182 @@ them. The file is ``item.path``, the one pytest collected the test from: not whe
 and not parsed from the node id, which has no file part for a test outside the rootdir. One line per test, appended,
 so pytest-xdist's workers do not overwrite each other; srcly reads the lines as a set. It also appends the node id of
 each test that failed or errored (in setup, call or teardown) to the file ``$SRCLY_FAILED`` names, so a kill names its
-tests. This file imports nothing from srcly.
+tests.
+
+Kill evidence: when ``$SRCLY_EVIDENCE`` names a file, each failing test's first failure is appended to it as one JSON
+line, ``{"test", "when", "kind", "exc", "where", "msg", "touched"}``, in the order the tests failed, where ``kind`` is
+what `evidence` decides (``xpass`` for a strict xfail that passed: no exception to read). The
+mutated function is the lines ``$SRCLY_SPAN`` (``a-b``) of the file ``$SRCLY_TARGET``, in the mutated file; the tests
+the change touched come from the JSON file ``$SRCLY_TOUCHED`` names (``{real path: [changed lines]}``). The warm pytest
+session imports `evidence` and `touched` from here. This file imports nothing from srcly.
 """
 
+import inspect
+import json
 import os
+import re
 
 import pytest
+
+# A test checked the result, or saw the mutated function raise: a kill with one of these is strong. "in-test" (the
+# test choked on the result in its own code) is an error raised after the function returned, so it stays weak: a test
+# that unpacks rows can crash on an extra row that no assertion checks (#2483's m2).
+STRONG = ("assert", "through")
+CLAIM = ("assert",)  # a test asserted on the result: a touched test with this claims the kill
+TIMEOUT = re.compile(r"^Timeout \(>[\d.]+s\) from pytest-timeout")
+LIBRARY = re.compile(r"[\\/](?:site-packages|dist-packages|\.venv|venv)[\\/]")
+
+
+def _in_repo(path, root):
+    """A file of the project under pytest's rootdir: not the standard library, not an installed package."""
+    real = os.path.realpath(path)
+    return not os.path.relpath(real, root).startswith("..") and not LIBRARY.search(real)
+
+
+def _test_file(path, item):
+    """A file of the tests: the item's own, a conftest.py, a test_*.py or *_test.py, or one under a tests/ or test/
+    folder of pytest's rootdir."""
+    real = os.path.realpath(path)
+    if real == os.path.realpath(str(item.path)):
+        return True
+    base = os.path.basename(real)
+    if base == "conftest.py" or (base.startswith("test_") and base.endswith(".py")) or base.endswith("_test.py"):
+        return True
+    rel = os.path.relpath(real, os.path.realpath(str(item.config.rootpath)))
+    return not rel.startswith("..") and any(p in ("tests", "test") for p in rel.split(os.sep)[:-1])
+
+
+def _frames(tb):
+    while tb is not None:
+        yield tb.tb_frame.f_code, tb.tb_lineno
+        tb = tb.tb_next
+
+
+def _through(value, tb, changed, seen):
+    """Whether ``value``'s traceback, the one it was raised from (``raise X from e``) or a member of an exception
+    group passes through a changed function. The implicit ``__context__`` is not followed: an error raised while
+    another was handled is not caused by it."""
+    if value is None or id(value) in seen or len(seen) > 20:
+        return False
+    seen.add(id(value))
+    if any(changed(c, ln) for c, ln in _frames(tb)):
+        return True
+    if _through(value.__cause__, getattr(value.__cause__, "__traceback__", None), changed, seen):
+        return True
+    return any(_through(e, e.__traceback__, changed, seen) for e in getattr(value, "exceptions", ()) or ()
+               if isinstance(e, BaseException))
+
+
+def evidence(item, excinfo, changed):
+    """
+    What one failure says about the mutant: ``(kind, exc, where, msg)``. ``changed(code, line)`` says whether a frame
+    runs a function the mutant changed. The innermost project frame is the deepest frame in a file under pytest's
+    rootdir that is not an installed package (so ``unittest``'s ``assertEqual``, a mock's ``assert_called_with``,
+    ``pytest.raises`` and ``numpy.testing`` count as the test that called them).
+
+    - ``assert``: an ``AssertionError`` or pytest's ``Failed`` (``pytest.fail``, "DID NOT RAISE") whose innermost
+      project frame is a file of the tests: the test checked a value and it was wrong.
+    - ``through``: another exception whose traceback (or one it was raised from, or a member of an exception group)
+      passes through a changed function: the mutant crashed, or let an error out, under a test that expected none.
+    - ``in-test``: another exception whose innermost project frame is a file of the tests: the test itself choked on
+      the result (``None.deployment``). Weak: an error after the function returned.
+    - ``timeout``: pytest-timeout stopped the test.
+    - ``downstream``: an error raised by other product code after the changed function returned.
+    """
+    value = excinfo.value
+    exc = type(value).__name__
+    msg = " ".join(str(value).split())[:160]
+    frames = list(_frames(excinfo.tb))
+    # The copy's Git root when srcly gave it: pytest's rootdir can be a sub-project, which would make sibling product
+    # code look installed.
+    root = os.path.realpath(os.environ.get("SRCLY_ROOT") or str(item.config.rootpath))
+    repo = [(c, ln) for c, ln in frames if _in_repo(c.co_filename, root)]
+    inner = repo[-1] if repo else (frames[-1] if frames else None)
+    where = f"{os.path.basename(inner[0].co_filename)}:{inner[1]}" if inner else ""
+    raised = frames[-1][0].co_filename if frames else ""
+    if exc == "Failed" and (TIMEOUT.match(msg) or os.path.basename(raised) == "pytest_timeout.py"):
+        return "timeout", exc, where, msg
+    in_test = bool(repo) and _test_file(repo[-1][0].co_filename, item)
+    asserted = isinstance(value, AssertionError) or (exc == "Failed" and type(value).__module__.startswith("_pytest"))
+    if asserted and in_test:
+        return "assert", exc, where, msg
+    if _through(value, excinfo.tb, changed, set()):
+        return "through", exc, where, msg
+    if in_test:
+        return "in-test", exc, where, msg
+    return "downstream", exc, where, msg
+
+
+def _span(item):
+    """The real path and lines of the test's function, decorators included; None when it has no source."""
+    obj = getattr(item, "obj", None)
+    obj = getattr(obj, "__func__", obj)
+    try:
+        lines, start = inspect.getsourcelines(obj)
+        path = inspect.getsourcefile(obj)
+    except Exception:  # noqa: BLE001 - no source (OSError, TypeError, IndexError): not a touched test
+        return None
+    if not path:
+        return None
+    return os.path.realpath(path), start, start + len(lines) - 1
+
+
+def touched(item, changes):
+    """Whether the change touched the test: ``changes`` maps a real path to its changed lines."""
+    if not changes:
+        return False
+    span = _span(item)
+    if span is None:
+        return False
+    path, a, b = span
+    return any(a <= ln <= b for ln in changes.get(path, ()))
+
+
+_CHANGES = None
+
+
+def _changes():
+    global _CHANGES
+    if _CHANGES is None:
+        _CHANGES = {}
+        name = os.environ.get("SRCLY_TOUCHED")
+        if name:
+            try:
+                with open(name) as f:
+                    _CHANGES = {k: set(v) for k, v in json.load(f).items()}
+            except (OSError, ValueError):
+                pass
+    return _CHANGES
+
+
+def _cold_changed():
+    target = os.environ.get("SRCLY_TARGET")
+    span = os.environ.get("SRCLY_SPAN", "")
+    try:
+        a, b = (int(x) for x in span.split("-"))
+    except ValueError:
+        a = b = None
+    real = os.path.realpath(target) if target else None
+    names = {}
+
+    def changed(code, line):
+        if real is None or a is None:
+            return False
+        hit = names.get(code.co_filename)
+        if hit is None:
+            hit = names[code.co_filename] = os.path.realpath(code.co_filename) == real
+        return hit and a <= line <= b
+
+    return changed
 
 
 def pytest_configure(config):
     for name in ("SRCLY_RAN", "SRCLY_FAILED"):
         if out := os.environ.get(name):
             open(out, "a").close()  # the plugin loaded: an empty file means no test ran, or none failed
+
+
+_reported = set()
 
 
 @pytest.hookimpl(hookwrapper=True)
@@ -31,3 +195,16 @@ def pytest_runtest_makereport(item, call):
     if failed and report.failed:
         with open(failed, "a") as f:
             f.write(f"{report.nodeid}\n")
+    ev = os.environ.get("SRCLY_EVIDENCE")
+    if ev and report.failed and report.nodeid not in _reported:
+        _reported.add(report.nodeid)
+        try:
+            kind, exc, where, msg = (evidence(item, call.excinfo, _cold_changed()) if call.excinfo is not None
+                                     else ("xpass", "", "", "a strict xfail passed"))
+            row = {"test": report.nodeid, "when": report.when, "kind": kind, "exc": exc, "where": where, "msg": msg,
+                   "touched": touched(item, _changes())}
+        except Exception as e:  # noqa: BLE001 - evidence never breaks the run
+            row = {"test": report.nodeid, "when": report.when, "kind": "unknown", "exc": type(e).__name__,
+                   "where": "", "msg": str(e)[:160], "touched": False}
+        with open(ev, "a") as f:
+            f.write(json.dumps(row) + "\n")

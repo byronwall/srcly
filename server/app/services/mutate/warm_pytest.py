@@ -15,7 +15,8 @@ with the job's ``id``, in the order the jobs finish:
   instead when the swap would not give the mutant's behaviour: module-level or class-level code differs, a changed
   function ran before the tests (at import or collection, so values it computed then would not change), a changed
   function has no live object or was rewritten at import (its code differs from a fresh compile of the file), or
-  the target file was not imported before the tests ran.
+  the target file was not imported before the tests ran. Each failing test's ``evidence`` (what kind of failure it
+  was: see ``pytest_plugin/srcly_ran.py``) comes back with it.
 
 At most ``jobs`` children run at once, each in its own process group, killed at its timeout (``{"timeout": true}``).
 Prints ``{ready}`` or ``{error}`` once, after collection. This file imports nothing from srcly.
@@ -33,6 +34,13 @@ import time
 import types
 
 CONFIG = json.load(open(sys.argv[1]))
+# The kill evidence rule is shared with the cold runs' plugin, which sits beside this file.
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "pytest_plugin"))
+from srcly_ran import evidence, touched  # noqa: E402
+
+CHANGES = {k: set(v) for k, v in (CONFIG.get("touched") or {}).items()}  # real path -> lines the change touched
+TOUCHED: set[str] = set()  # node ids of the collected tests the change touched
+CHANGED: set = set()  # in a mutant's child: the code objects whose behaviour the mutant changed
 TARGET = os.path.realpath(CONFIG["target"])
 JOBS = max(1, int(CONFIG.get("jobs") or 1))
 DIR = CONFIG["dir"]
@@ -211,11 +219,31 @@ class Swap:
 # --- one child -----------------------------------------------------------------------------------------------------
 
 
+def _changed(code, line):
+    return code in CHANGED
+
+
 class Probe:
-    """Per-test rows in a child: outcome, seconds, the first failure's message, whether the test's body ran."""
+    """Per-test rows in a child: outcome, seconds, the first failure's message and evidence, whether the body ran."""
 
     def __init__(self):
         self.rows = {}
+
+    @pytest.hookimpl(hookwrapper=True)
+    def pytest_runtest_makereport(self, item, call):
+        report = (yield).get_result()
+        if report.failed and CHANGED:
+            r = self.rows.setdefault(report.nodeid, {"o": "passed", "s": 0.0, "ran": False})
+            if "e" not in r:
+                if call.excinfo is None:  # a strict xfail that passed, as the cold plugin reports it
+                    kind, exc, where, msg = "xpass", "", "", "a strict xfail passed"
+                else:
+                    try:
+                        kind, exc, where, msg = evidence(item, call.excinfo, _changed)
+                    except Exception as e:  # noqa: BLE001 - evidence never breaks the run
+                        kind, exc, where, msg = "unknown", type(e).__name__, "", str(e)[:160]
+                r["e"] = {"test": report.nodeid, "when": report.when, "kind": kind, "exc": exc, "where": where,
+                          "msg": msg, "touched": item.nodeid in TOUCHED}
 
     @pytest.hookimpl
     def pytest_runtest_logreport(self, report):
@@ -302,6 +330,9 @@ def child(session, job):
         if swaps is None:
             return {"refused": why}
         for fn, code in swaps:
+            if _body(fn.__code__) != _body(code):  # not a function the mutant only moved down a line
+                CHANGED.update([code, *_codes(code).values()])
+        for fn, code in swaps:
             fn.__code__ = code
     items = list(session.items) if job.get("tests") is None else [by_id[t] for t in job["tests"] if t in by_id]
     _run_items(session, items, job.get("stop", True))
@@ -311,9 +342,12 @@ def child(session, job):
 def _answer(items):
     rows = PROBE.rows
     failed = [k for k, v in rows.items() if v["o"] == "failed"]
-    return {"failed": failed, "why": rows[failed[0]].get("m", failed[0]) if failed else "",
-            "passed": sum(1 for v in rows.values() if v["o"] == "passed" and v["ran"]),
-            "ran": sum(1 for v in rows.values() if v["ran"]), "tests_run": len(rows), "listed": len(items)}
+    out = {"failed": failed, "why": rows[failed[0]].get("m", failed[0]) if failed else "",
+           "passed": sum(1 for v in rows.values() if v["o"] == "passed" and v["ran"]),
+           "ran": sum(1 for v in rows.values() if v["ran"]), "tests_run": len(rows), "listed": len(items)}
+    if CHANGED and failed:
+        out["evidence"] = [rows[k]["e"] for k in failed if "e" in rows[k]]
+    return out
 
 
 # --- the loop ------------------------------------------------------------------------------------------------------
@@ -471,9 +505,11 @@ class Session:
             say({"error": f"{session.testsfailed} errors while pytest collected the tests: " + text.strip()[-1500:]})
             return True
         SWAP = Swap()
+        if CHANGES:
+            TOUCHED.update(it.nodeid for it in session.items if touched(it, CHANGES))
         say({"ready": True, "collected": len(session.items), "live": SWAP.count, "imported": SWAP.filename is not None,
              "ran_before": sorted({k[0] for k in SWAP.ran}), "rewritten": sorted(SWAP.rewritten),
-             "watched": WATCHED, "python": sys.version.split()[0]})
+             "watched": WATCHED, "python": sys.version.split()[0], "touched": sorted(TOUCHED)})
         serve(session)
         return True
 
