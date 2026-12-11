@@ -1822,6 +1822,28 @@ def test_changed_with_base_judges_and_ranks_each_function_as_its_own_run(kill_re
             [{k: r.get(k) for k in keys} for r in one["rows"]], name
 
 
+def test_changed_one_function_with_base_prints_the_text_receipt_and_writes_the_receipt_file(repo, capsys, tmp_path):
+    # A diff of one function ran as a one-function run (its rows landed in the session, not the function: KeyError
+    # 'rows' in the text report), and the session's own lines went through the one-function formatter, which reads
+    # changed_lines whenever `base` is set (KeyError 'changed_lines'). Both crashed before the receipt was written.
+    _commit(repo, "base")
+    (repo / "mod.py").write_text(MOD.replace("    if x > hi:\n        return hi\n", "    if x > hi:\n        return hi  # top\n"))
+    _commit(repo, "change")
+    receipt = tmp_path / "receipt.json"
+    code = command.run(None, PYTEST, changed=True, base="HEAD~1", tests=["test_mod.py"], receipt=str(receipt))
+    out = capsys.readouterr().out
+    assert code == 0, out
+    assert out.startswith("srcly mutate --changed against HEAD~1: 1 function, 1 ran, 0 N/A"), out
+    assert "Tests (1, from --tests): test_mod.py" in out and "killed" in out
+    saved = json.loads(receipt.read_text())
+    assert saved["base"] == "HEAD~1" and saved["merge_base"] and saved["counts"]
+    fn = _by_function(saved)["clamp"]
+    assert fn["changed_lines"] and fn["base"] == "HEAD~1"
+    # One changed function is still a whole-diff run: its rows are the function's, not the session's.
+    assert fn["rows"] and fn["control"]["outcome"] == "killed" and "rows" not in saved and "control" not in saved
+    assert fn["counts"] == saved["counts"] and sum(saved["counts"].values()) == len(fn["rows"]) - 1
+
+
 def test_several_at_share_a_session_and_a_function_the_tests_skip_is_na(repo, capsys):
     tests = ["test_mod.py"]
     code = command.run(["mod.py:clamp", "mod.py:count_down", "mod.py:unused"], PYTEST, tests=tests, fmt="json")
