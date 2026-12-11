@@ -6,11 +6,12 @@
 cd app && srcly mutate --at src/lib/collections/query.ts:compareKeys -- pnpm vitest run
 cd server && srcly mutate --at app/services/file_classes.py:classify -- uv run pytest -q
 srcly mutate --at cli.ts:parseArgs --tests cli.test.ts -- node --experimental-strip-types --test
+cd tools && srcly mutate --at src/slug.ts:slugify -- bun test
 ```
 
 `--base main` tells srcly what the change is: survivors on lines it added or changed rank first, and a kill by a test it touched is claimed ([kill strength](#kill-strength-low-signal-survivors-and-ranking)). `--at` takes `<file>:<symbol>` (or `file::symbol`), or `<file>@<line>` for the innermost named function around that line (on `export function f() {`, the function the line opens). The file is relative to the current folder, else to the Git root, so the paths `srcly changes --json` and `git diff` print work as they are. [Mutants you write](#mutants-you-write) (`--patch`, `--replace`) run through the same checks, and `--replay <id>` runs one mutant again. `Outer.name` picks a method, and `name@line` picks one of several functions with the same name. The command after `--` runs in the copy's version of the current folder, with the test files appended.
 
-When the command names the runner (not a package script) and the current folder holds no config for it, the command runs from the nearest folder between the current folder and the file that does: `vitest.config.*`, `vite.config.*` or `vitest.workspace.*` for Vitest; `pytest.ini`, `pyproject.toml`, `setup.cfg`, `tox.ini` or `conftest.py` for pytest; `package.json` for `node --test`. So `srcly mutate --at packages/explorEDA/src/x.ts:f -- pnpm vitest run` from a monorepo root with no Vitest config runs from `packages/explorEDA`. The report's `Ran from` line and a note say so.
+When the command names the runner (not a package script) and the current folder holds no config for it, the command runs from the nearest folder between the current folder and the file that does: `vitest.config.*`, `vite.config.*` or `vitest.workspace.*` for Vitest; `pytest.ini`, `pyproject.toml`, `setup.cfg`, `tox.ini` or `conftest.py` for pytest; `package.json` for `node --test`; `bunfig.toml` or `package.json` for `bun test`. So `srcly mutate --at packages/explorEDA/src/x.ts:f -- pnpm vitest run` from a monorepo root with no Vitest config runs from `packages/explorEDA`. The report's `Ran from` line and a note say so.
 
 ## A whole diff in one session
 
@@ -37,23 +38,24 @@ A list whose control survives never calls the function, so its tests can kill no
 
 The command after `--` names the runner and its options only.
 
-srcly runs three runners, because it must read the command to know which tests run:
+srcly runs four runners, because it must read the command to know which tests run:
 
 | Runner | Forms srcly reads |
 | --- | --- |
 | Vitest | `vitest`, `vitest run` |
 | pytest | `pytest`, `python -m pytest` |
 | node:test | `node --test` (node's own flags may come first, such as `--experimental-strip-types`) |
+| Bun | `bun test` (Bun's own flags may come first, such as `--smol`; not `--cwd`, which would run the tests in another folder) |
 
-The runner can come after `env A=b`, `corepack`, `pnpm` or `pnpm exec`, `npm exec --`, `npx` or `uv run` (not `uv run --directory`: the tests would run in another folder from the one srcly's paths start in). A package script runs as its own command: `pnpm test`, `pnpm run <name>`, `npm test` or `npm run <name>` (also after `corepack`) whose script is one plain command (no `&&`, `|`, `;` or `$`) runs as `pnpm exec <script>` or `npm exec -- <script>`, with leading `A=b` words as `env A=b`. The report's `Ran as` line shows it.
+The runner can come after `env A=b`, `corepack`, `pnpm` or `pnpm exec`, `npm exec --`, `npx`, `bunx` or `uv run` (not `uv run --directory`: the tests would run in another folder from the one srcly's paths start in). A package script runs as its own command: `pnpm test`, `pnpm run <name>`, `npm test` or `npm run <name>` (also after `corepack`) whose script is one plain command (no `&&`, `|`, `;` or `$`) runs as `pnpm exec <script>` or `npm exec -- <script>`, with leading `A=b` words as `env A=b`. `bun run <name>` runs as `bunx <script>`, or as the script itself when it starts with `bun` or `bunx`. `bun test` is Bun's test runner, never the package's `test` script. The report's `Ran as` line shows it.
 
 srcly stops before it runs anything when it cannot read the command ("srcly runs Vitest, pytest or node --test"), or when the command picks tests itself ("the command picks tests itself ... Name the tests with --tests"). These words pick tests:
 
 - a path, glob or name filter after the runner (`vitest run src/zz/a`, `pytest tests/x.py::t`, a script's `node --test '*.test.*'`), and a Vitest mode other than `run` (`vitest related`);
 - `--` after the runner (`pnpm test -- <file>`, which runs `vitest run -- <file>`);
-- `-t`, `--testNamePattern`, `--exclude`, `--dir`, `--project`, `--shard`, `--changed` (Vitest); `-k`, `-m`, `--deselect`, `--ignore`, `--lf`, `--sw` (pytest); `--test-name-pattern`, `--test-skip-pattern`, `--test-only`, `--test-shard` (node:test).
+- `-t`, `--testNamePattern`, `--exclude`, `--dir`, `--project`, `--shard`, `--changed` (Vitest); `-k`, `-m`, `--deselect`, `--ignore`, `--lf`, `--sw` (pytest); `--test-name-pattern`, `--test-skip-pattern`, `--test-only`, `--test-shard` (node:test); `-t`, `--test-name-pattern`, `--only`, `--todo`, `--path-ignore-patterns` (Bun).
 
-Another runner (Playwright, `bun test`, `go test`, a shell script) needs support in srcly first: a reader for its words in `server/app/services/mutate/runners.py` (`runner_of`, `PICK_FLAGS`).
+Another runner (Playwright, `go test`, a shell script) needs support in srcly first: a reader for its words in `server/app/services/mutate/runners.py` (`runner_of`, `PICK_FLAGS`).
 
 A flag's value that srcly does not know as one (`--maxWorkers 2`) reads as a path: write it as `--maxWorkers=2`.
 
@@ -202,7 +204,8 @@ A kill is `strong` when one of its counted failures is strong, else `weak`. With
 
 ## Runners
 
-- **Cold** runs the command once per mutant. It is the only runner for `node --test`. `--cold` forces it.
+- **Cold** runs the command once per mutant. It is the only runner for `node --test` and `bun test`. `--cold` forces it.
+- **`bun test`** gets each test file as `./<path>`: Bun reads a bare word as a substring filter on every test path, so `a.test.ts` would also run `lib/a.test.ts`. srcly adds `--reporter=junit --reporter-outfile=<scratch file>` and reads each test's result from it, with Bun's summary (`N pass`, `N fail`, `N error`). Bun counts a test file that does not load as one failed test and one error, and leaves it out of the report (with no report at all when it is the only file): srcly reads that run as not a kill, as for the other runners. A filter that matches no file also exits 1, and a run that stops before Bun prints its summary (the code under test calls `process.exit` while loading) writes neither: both are not a kill. An error with every listed file loaded and every test passing (an error between tests) is a kill, as Vitest's unhandled errors are. Bun starts in about 0.1 s, so there is no warm Bun runner.
 - **Warm Vitest**, when the command names `vitest` with no flag other than `run`: one Vitest instance loads once (Vitest 2, 3 or 4). For each mutant srcly writes it into the copy, invalidates every module in Vitest's module graphs (so each plugin's `resolveId`, `load` and `transform` run again, as in a cold run, and a module a plugin builds from a mutated file is built again), clears the last run's results and runs the test files again; the report holds only this run's files. On Visual Notes a mutant takes 0.04–0.09 s, against 0.8–1.8 s cold; on a larger React client whose tests start jsdom per file, about 0.6 s against 0.85 s.
 - **Warm pytest**, when the command names `pytest`: one pytest session, started with the command's own interpreter and arguments, collects the tests once, `conftest.py` and the project's imports included. Then it forks a child per mutant, and the child swaps the code object of each function the mutant changes, in memory: nothing is written to disk. On a 300-line write-path method (143 tests, about 7 s of imports before the first test) a mutant takes 0.3–0.8 s, against about 11 s cold.
 
@@ -226,7 +229,7 @@ The warm Vitest worker's verdicts count as cold ones would only where the two ca
 4. **Kills.** After the controls, and again after the mutants, one unmutated warm run must pass the baseline's tests; when it does not, every warm kill since the last such run runs cold, and so does a kill made before the worker restarted (after a timeout). A control's verdict is final before its function's mutants run. A kill does not need its own check: each test file runs in a fresh worker with fresh modules, so a kill cannot lean on another mutant's state.
 5. **Everything else is confirmed cold**: every warm survivor, timeout and not-a-kill runs cold, up to `--jobs` at once, each in its own copy, and the cold verdict stands. Before the first parallel cold runs, every copy runs the tests unmutated at once; when one fails, the tests collide side by side (a fixed port, a file) and the cold runs go one at a time.
 
-The warm Vitest worker reads none of the command's flags, so a flag such as `--config` sends the run cold, with a note. It runs under the command's leading `env A=b` words, and finds `node` on the `PATH` they give, as the cold command does (#744). A warm Vitest worker that times out is killed, and starts again after the mutant is off the disk. If a warm worker does not start, or fails the baseline, the run goes on cold and says so, with the worker's whole error and its last stderr lines (40 at most). The pytest session does not start under pytest-xdist (`-n`), or when collection fails.
+The warm Vitest worker reads none of the command's flags, so a flag such as `--config` sends the run cold, with a note. It runs on Node, so `bunx --bun vitest run`, which runs Vitest on Bun, runs cold too. It runs under the command's leading `env A=b` words, and finds `node` on the `PATH` they give, as the cold command does (#744). A warm Vitest worker that times out is killed, and starts again after the mutant is off the disk. If a warm worker does not start, or fails the baseline, the run goes on cold and says so, with the worker's whole error and its last stderr lines (40 at most). The pytest session does not start under pytest-xdist (`-n`), or when collection fails.
 
 The run sets `CI=1`, `UV_NO_SYNC=1` (so `uv run` does not reinstall the project into the linked `.venv`), `pnpm_config_verify_deps_before_run=false` (pnpm 11 checks the deps before `pnpm exec` or `pnpm vitest`, finds them out of date under `CI=1`, and installs in the copy, which re-points every link in the checkout's `node_modules` at the copy; #692), `PYTHONDONTWRITEBYTECODE=1`, and puts the copy's folder first on `PYTHONPATH` (an editable install points at the checkout). Each path in the environment that names a place in the checkout (a whole value, or one entry of a list such as `PATH`) names the same place in the copy, also when it reaches the checkout through a link. A `..`, or a link whose target spells the checkout in another case (macOS), counts too: srcly matches the checkout's folder by file identity (#738). So `VIRTUAL_ENV`, `CONDA_PREFIX` or `UV_PROJECT_ENVIRONMENT` that names the checkout's venv names the copy's, and `uv run --active` recreates only the copy's (#728). Each write gets a later mtime, so a cache keyed on mtime and size cannot mistake one mutant for another.
 

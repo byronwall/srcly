@@ -386,6 +386,7 @@ RUNNER_CONFIG = {
     "vitest": ("vitest.config.", "vite.config.", "vitest.workspace."),
     "pytest": ("pytest.ini", "pyproject.toml", "setup.cfg", "tox.ini", "conftest.py"),
     "node": ("package.json",),
+    "bun": ("bunfig.toml", "package.json"),
 }
 
 
@@ -840,9 +841,9 @@ def _prepare_command(cmd: list[str], cwd: Path, top: Path, paths: list[Path], re
     # runners whose words it reads, and refuses a command that picks tests itself.
     if runners.runner_of(cmd) is None:
         raise SystemExit(
-            f"srcly mutate: srcly runs Vitest, pytest or node --test, so that it knows which tests run; it cannot read "
-            f"{' '.join(given)}{script}. Name the runner after --, such as -- pnpm vitest run, -- uv run pytest or "
-            "-- node --test. Another runner needs support in srcly first (docs/mutation.md).")
+            f"srcly mutate: srcly runs Vitest, pytest, node --test or bun test, so that it knows which tests run; it cannot read "
+            f"{' '.join(given)}{script}. Name the runner after --, such as -- pnpm vitest run, -- uv run pytest, "
+            "-- node --test or -- bun test. Another runner needs support in srcly first (docs/mutation.md).")
     picked = runners.picks_tests(cmd)
     if picked:
         raise SystemExit(
@@ -1215,6 +1216,9 @@ def _run_in_copy(top, cwd, run_dir, targets, scratch, cmd, cands, cold, timeout,
     flags = runners.vitest_flags(cmd) if kind == "vitest" else []
     if flags and not cold:
         notes.append(f"the warm Vitest worker does not read {' '.join(flags)}; ran cold")
+        cold = True
+    if runners.bun_runtime(cmd) and not cold:
+        notes.append("the command runs Vitest on Bun (--bun) and the warm Vitest worker runs on Node; ran cold")
         cold = True
     runner = None
     merge_base = result.get("merge_base")

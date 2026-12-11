@@ -432,7 +432,7 @@ SCRIPTS = (
     '{"scripts": {"test": "vitest run", "glob": "node --test \'*.test.mjs\'", "e2e": "playwright test", '
     '"people": "vitest run src/lib/people", "chain": "vitest run && tsc"}}'
 )
-PICKS, UNREAD = "the command picks tests itself", "srcly runs Vitest, pytest or node --test"
+PICKS, UNREAD = "the command picks tests itself", "srcly runs Vitest, pytest, node --test or bun test"
 
 
 # srcly owns the test list: a command that picks tests itself, or that srcly cannot read, stops before anything runs.
@@ -456,6 +456,11 @@ PICKS, UNREAD = "the command picks tests itself", "srcly runs Vitest, pytest or 
     (["bash", "run-tests.sh"], UNREAD),
     (["uv", "run", "--directory=server", "pytest"], UNREAD),  # uv would run pytest in another folder (X26)
     (["node", "test_mod.py"], UNREAD),  # node without --test
+    (["bun", "test", "src/a"], PICKS),  # a substring filter on test paths
+    (["bun", "test", "-t", "clamps"], PICKS),
+    (["bun", "test", "--path-ignore-patterns=**/slow/**"], PICKS),
+    (["bun", "--cwd=pkgs/a", "test"], UNREAD),  # Bun would run the tests in another folder
+    (["bun", "mod.ts"], UNREAD),  # bun without test
 ])
 def test_a_command_that_picks_tests_or_is_not_read_is_refused(repo, capsys, cmd, why):
     (repo / "package.json").write_text(SCRIPTS)
@@ -474,6 +479,10 @@ def test_a_command_that_picks_tests_or_is_not_read_is_refused(repo, capsys, cmd,
     (["npm", "exec", "--", "node", "--test"], "node"),
     (["uv", "run", "--python", "3.14", "--with", "hypothesis", "pytest"], "pytest"),  # X25
     (["uv", "run", "--python=3.14", "pytest"], "pytest"),
+    (["bun", "test", "--timeout", "5000", "--preload", "./setup.ts"], "bun"),
+    (["bun", "--smol", "test", "--rerun-each=2"], "bun"),
+    (["env", "CI=1", "bun", "test"], "bun"),
+    (["bunx", "--bun", "vitest", "run"], "vitest"),
 ])
 def test_runner_options_are_not_a_pick(cmd, kind):
     from app.services.mutate.runners import picks_tests, runner_of
@@ -574,6 +583,28 @@ def test_pnpm_script_that_runs_vitest_becomes_pnpm_exec(tmp_path):
     # npm's own `--` goes; leading VAR=value words become env.
     assert expand_script(["npm", "run", "node", "--", "--test-reporter=dot"], tmp_path) == [
         "env", "ROOT=fx", "npm", "exec", "--", "node", "--test", "--test-reporter=dot"]
+
+
+def test_bun_scripts_expand_and_bun_test_is_not_a_script(tmp_path):
+    from app.services.mutate.runners import expand_script, runner_of, script_folder
+
+    (tmp_path / "package.json").write_text('{"scripts": {"test": "vitest run", "unit": "bun test --timeout=9000"}}')
+    assert expand_script(["bun", "run", "test"], tmp_path) == ["bunx", "vitest", "run"]
+    assert expand_script(["bun", "run", "unit"], tmp_path) == ["bun", "test", "--timeout=9000"]
+    assert expand_script(["bun", "test"], tmp_path) == ["bun", "test"]  # Bun's runner, not the test script
+    assert runner_of(expand_script(["bun", "run", "unit"], tmp_path)) == ("bun", 1)
+    (tmp_path / "sub").mkdir()
+    assert not script_folder(["bun", "test"], tmp_path / "sub")
+    assert script_folder(["bun", "run", "test"], tmp_path / "sub")
+
+
+def test_bun_test_files_are_paths_not_filters():
+    # `bun test a.test.ts` also runs lib/a.test.ts: a bare word is a substring filter on every test path.
+    assert runners.bun_paths(["a.test.ts", "./b.test.ts", "../c.test.ts", "/abs/d.test.ts"]) == [
+        "./a.test.ts", "./b.test.ts", "../c.test.ts", "/abs/d.test.ts"]
+    # The warm Vitest worker runs on Node: Vitest on Bun runs cold.
+    assert runners.bun_runtime(["bunx", "--bun", "vitest", "run"])
+    assert not runners.bun_runtime(["bunx", "vitest", "run"]) and not runners.bun_runtime(["bun", "test"])
 
 
 def _pnpm_major() -> int:
@@ -1338,6 +1369,60 @@ def test_node_test_rows_decide_the_outcome(tmp_path, out, code, want):
     assert (outcome, why, failed) == want
 
 
+def _bun_summary(passed: int, fail: int, error: int = 0, skip: int = 0) -> str:
+    rows = [(passed, "pass"), (skip, "skip"), (fail, "fail"), (error, "error")]
+    return "".join(f" {n} {k}\n" for n, k in rows if n or k in ("pass", "fail")) + "Ran 2 tests across 2 files. [7.00ms]\n"
+
+
+def _junit(*cases: tuple[str, str, str, str]) -> str:
+    # captured from Bun 1.3.6's --reporter=junit: one testsuite per file, a describe nests another
+    body = "".join(f'<testsuite name="{f}" file="{f}"><testcase name="{n}" classname="{c}" file="{f}">'
+                   + {"failed": '<failure type="AssertionError" />', "skipped": "<skipped />", "passed": ""}[st]
+                   + "</testcase></testsuite>" for f, c, n, st in cases)
+    return f'<?xml version="1.0" encoding="UTF-8"?><testsuites name="bun test">{body}</testsuites>'
+
+
+BUN = {  # (JUnit file or None, the summary Bun prints)
+    "fails": (_junit(("a.test.ts", "clamp", "clamps low", "passed"), ("a.test.ts", "", "breaks", "failed")),
+              "(fail) breaks\n" + _bun_summary(1, 1)),
+    "passes": (_junit(("a.test.ts", "clamp", "clamps low", "passed")), _bun_summary(1, 0)),
+    # a file that does not load: one fail and one error, and no report when it is the only file
+    "load": (None, "error: Cannot find module './nope' from 'load.test.ts'\n" + _bun_summary(0, 1, 1)),
+    "load-and-pass": (_junit(("a.test.ts", "clamp", "clamps low", "passed")),
+                      "error: Cannot find module './nope'\n" + _bun_summary(1, 1, 1)),
+    "skipped": (_junit(("a.test.ts", "", "s", "skipped")), _bun_summary(0, 0, skip=1)),
+    "empty": (None, _bun_summary(0, 0)),  # a test file with no test in it
+    "between": (_junit(("a.test.ts", "clamp", "clamps low", "passed")),
+                "error: late\n# Unhandled error between tests\n" + _bun_summary(1, 0, 1)),
+    "no-match": (None, 'Test filter "./zz.test.ts" had no matches in --cwd="/r"\n'),
+    "exited": (None, "a.test.ts:\nfatal: config file not found\n"),  # the code under test called process.exit
+}
+
+
+@pytest.mark.parametrize("case, code, want", [
+    ("fails", 1, ("killed", "a.test.ts > breaks", ["a.test.ts > breaks"], 1)),
+    ("passes", 0, ("survived", "1 tests passed", [], 1)),
+    ("load", 1, ("not-a-kill", "a test file failed to load: a.test.ts, load.test.ts", [], 0)),
+    ("load-and-pass", 1, ("not-a-kill", "a test file failed to load: load.test.ts", [], 1)),
+    ("skipped", 0, ("not-a-kill", "no test ran", [], 0)),
+    ("empty", 0, ("not-a-kill", "no test ran", [], 0)),
+    ("between", 1, ("killed", "bun failed the run with every test passing: error: late", [], 1)),
+    ("no-match", 1, ("not-a-kill", 'Test filter "./zz.test.ts" had no matches in --cwd="/r"', [], 0)),
+    ("exited", 2, ("not-a-kill", "bun stopped before its summary (exit 2): fatal: config file not found", [], 0)),
+])
+def test_bun_test_report_and_summary_decide_the_outcome(tmp_path, case, code, want):
+    xml, out = BUN[case]
+    report = None
+    if xml is not None:
+        (tmp_path / "r.xml").write_text(xml)
+        report = runners.bun_report(tmp_path / "r.xml", tmp_path)
+    listed = ["a.test.ts"] if case == "between" else ["a.test.ts", "load.test.ts"]  # every listed file loaded
+    outcome, why, passed, failed, ran = runners.bun_outcome(code, out, report, listed, tmp_path)
+    assert (outcome, why, failed, passed) == want
+    if case == "passes":
+        assert ran == [Path(os.path.realpath(tmp_path / "a.test.ts"))]
+
+
 def test_failing_tests_are_named_for_vitest_and_pytest(tmp_path):
     report = {"testResults": [{"name": str(tmp_path / "src/a.test.ts"), "assertionResults": [
         {"status": "passed", "fullName": "a ok"}, {"status": "failed", "fullName": "a > breaks"}]}]}
@@ -1368,6 +1453,34 @@ def test_node_test_load_failure_is_not_a_kill_and_a_kill_names_its_test(tmp_path
     rows = [r for r in res["rows"] if r["kind"] != "control"]
     assert [(r["outcome"], r["failed"]) for r in rows] == [("killed", ["clamps low"]), ("not-a-kill", [])]
     assert rows[1]["why"] == "a test file failed to load: clamp.test.mjs"
+
+
+@pytest.mark.skipif(shutil.which("bun") is None, reason="needs bun")
+def test_bun_test_runs_only_the_listed_files_and_a_load_failure_is_not_a_kill(tmp_path, capsys, monkeypatch):
+    root = tmp_path / "brepo"
+    (root / "nested").mkdir(parents=True)
+    (root / "package.json").write_text('{"type": "module"}')
+    (root / "clamp.ts").write_text(
+        "export function clamp(x: number, lo: number): number {\n  if (x < lo) {\n    return lo;\n  }\n  return x;\n}\n")
+    (root / "clamp.test.ts").write_text(
+        'import { describe, expect, test } from "bun:test";\nimport { clamp } from "./clamp";\n'
+        'describe("clamp", () => {\n  test("clamps low", () => expect(clamp(-1, 0)).toBe(0));\n'
+        '  test("keeps in range", () => expect(clamp(3, 0)).toBe(3));\n});\n')
+    # Same file name one folder down, and it always fails: a bare `clamp.test.ts` filter would run it too.
+    (root / "nested" / "clamp.test.ts").write_text('import { expect, test } from "bun:test";\ntest("other", () => expect(1).toBe(2));\n')
+    subprocess.run(["git", "init", "-q"], cwd=root, check=True)
+    subprocess.run(["git", "add", "-A"], cwd=root, check=True)
+    monkeypatch.chdir(root)
+    code, res = _caller(capsys, cmd=["bun", "test"], at="clamp.ts:clamp", tests=["clamp.test.ts"], replaces=[
+        "clamp.ts:export function clamp::throw new Error('load');\nexport function clamp",  # the test file cannot load
+    ])
+    assert code == 0, res
+    assert res["control"]["outcome"] == "killed" and res["control"]["failed"][0].startswith("clamp.test.ts > clamp > ")
+    rows = [r for r in res["rows"] if r["kind"] != "control"]
+    kills = [r for r in rows if r["source"] == "srcly" and r["outcome"] == "killed"]
+    assert kills and all(f.startswith("clamp.test.ts > clamp > ") for r in kills for f in r["failed"])
+    load = next(r for r in rows if r["source"] != "srcly")
+    assert (load["outcome"], load["why"]) == ("not-a-kill", "a test file failed to load: clamp.test.ts")
 
 
 # --- review regressions ---------------------------------------------------------------------------
