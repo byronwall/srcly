@@ -1,6 +1,6 @@
 # Data-flow coverage: what landed
 
-This file records the data-flow coverage work that is in `main`. Open work is in the backlog grid (`pgm/data`, see `AGENTS.md` → Backlog), not here.
+This file records the data-flow coverage work that is in `main`. Open work is in GitHub issues (see `AGENTS.md` → Backlog), not here.
 
 The work came from the data-flow experience audit (October 2026). The audit traced about 120 exports per repo on six repos and ranked where traces stop. Each PR below removes one cause of a false stop, or names a stop that was silent.
 

@@ -8,7 +8,7 @@ last_updated: "2026-11-22"
 
 # Implementation intake
 
-This is a handoff and evidence crosswalk, not a parallel backlog. Use the linked GitHub issues for acceptance/discussion and Product Grid (`pgm/data`, `srcly-backlog`) for open execution tasks when shaped. Follow the existing field-lineage, proof-strength, trace controls, batch-run and alias-resolution nodes rather than recreating them. Update actual PR/issue evidence as it lands; retire planning documents using repo conventions once the work is absorbed.
+This is a handoff and evidence crosswalk, not a parallel backlog. Use the linked GitHub issues for acceptance, discussion and open execution tasks. Update actual PR/issue evidence as it lands; retire planning documents using repo conventions once the work is absorbed.
 
 | Study finding | Disposition and proof |
 | --- | --- |

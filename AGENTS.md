@@ -35,13 +35,10 @@ Start with `docs/CODE_MAP.md`: a feature → file index for the backend, API, an
 
 ## Backlog
 
-Open work lives in a Product Grid project in `pgm/data` (project `srcly-backlog`). Each area is a workstream; each task's context holds its evidence, files and done condition.
+Open work lives in GitHub issues (`gh issue list`). Do not track backlog in a PGM grid, `pgm/data`, scratchpad or `tmp/` files.
 
-- A task's evidence names the command that recomputes its numbers (a frozen "9 of 137" was 13 of 243 when the work started). Its done condition names the check that proves it at product scope, not only on fixtures.
-- Read it: `pgm --local pgm/data --project srcly-backlog node list --preset status --json`, then `node view <id> --with-context --json`. `pgm viewer` from the repo root opens it in a browser.
-- Change it with `pgm --local pgm/data --project srcly-backlog node create|update ...`, and commit `pgm/data` with the change it tracks.
-- The grid holds open work only. When a task lands, record it in the docs (for data flow, `docs/dataflow-coverage.md` or the initiative's plan), then delete the node. Do not keep `implemented` nodes.
-- Do not track backlogs in scratchpad or `tmp/` files.
+- An issue's evidence names the command that recomputes its numbers (a frozen "9 of 137" was 13 of 243 when the work started). Its done condition names the check that proves it at product scope, not only on fixtures.
+- When the work lands, record it in the docs (for data flow, `docs/dataflow-coverage.md` or the initiative's plan) and close the issue from the PR.
 
 ## Engine
 

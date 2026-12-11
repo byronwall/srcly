@@ -165,7 +165,7 @@
     ],
     "revision": "0bfb05ba",
     "follow_ups": [
-      "Re-resolve name and typed edges with the data-flow engine's checker. The backlog area area-symbol-graph in pgm/data holds any open work."
+      "Re-resolve name and typed edges with the data-flow engine's checker."
     ]
   },
   {
@@ -182,7 +182,7 @@
     "revision": "0bfb05ba",
     "follow_ups": [
       "Not built: a model passed to a serializer (model_validate, jsonable_encoder) as a use of its class. Nothing tracks it.",
-      "Not built for Python: following values across methods through instance state (self.x = ...). Partly tracked as pgm task-writers-of-a-model-field."
+      "Not built for Python: following values across methods through instance state (self.x = ...)."
     ]
   },
   {
@@ -198,7 +198,7 @@
     "revision": "0bfb05ba",
     "follow_ups": [
       "Run audit round 3 on visual-notes against the symbol view. Nothing tracks it.",
-      "Below the cut line and not built: a types overlay, the symbol view in the Components lens, Python frame roles. Hub summaries are tracked as pgm task-hub-summaries-for-size-limited-slices."
+      "Below the cut line and not built: a types overlay, the symbol view in the Components lens, Python frame roles. Hub summaries for size-limited slices are not built either."
     ]
   },
   {
@@ -230,7 +230,7 @@
     ],
     "revision": "4727bd56",
     "follow_ups": [
-      "pgm task-start-the-data-flow-batch-run-from-the-app: start the tier-2 run from the app. Today only the CLI starts it.",
+      "Not built: starting the tier-2 run from the app. Today only the CLI starts it.",
       "Dropped: dataflow_defensive_ops (a per-sink count double-counts shared guards) and a findings/dataflow.py tool (findings reach report.md and marks from the saved result)."
     ]
   },
