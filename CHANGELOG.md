@@ -1,5 +1,23 @@
 # Changelog
 
+## [1.22.0](https://github.com/byronwall/srcly/compare/v1.21.0...v1.22.0) (2026-12-11)
+
+
+### Features
+
+* **mutate:** run bun test as a cold runner ([#812](https://github.com/byronwall/srcly/issues/812)) ([e547495](https://github.com/byronwall/srcly/commit/e547495c6004dc05923632cc395b715e10a066b5))
+
+
+### Bug Fixes
+
+* **mutate:** --changed on a one-function diff no longer crashes the text report ([#811](https://github.com/byronwall/srcly/issues/811)) ([8f07512](https://github.com/byronwall/srcly/commit/8f075128d67c64b8c2a7d938a3d5df2c5d57637f))
+* **mutate:** map every test that ran a line on Python 3.14 ([#790](https://github.com/byronwall/srcly/issues/790)) ([b79c0f0](https://github.com/byronwall/srcly/commit/b79c0f0ad5152add97c950cf1780f3e6e986b179))
+
+
+### Documentation
+
+* **mutate:** use generic examples in the mutation docs, comments and tests ([#809](https://github.com/byronwall/srcly/issues/809)) ([fcd1ef3](https://github.com/byronwall/srcly/commit/fcd1ef3b2c728e9060396b7acf23c1c99887a269))
+
 ## [1.21.0](https://github.com/byronwall/srcly/compare/v1.20.0...v1.21.0) (2026-12-11)
 
 
