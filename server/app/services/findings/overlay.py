@@ -64,9 +64,10 @@ def apply_to_tree(
     """
     per_file: dict[str, list[int]] = {}
     for f in result.findings:
-        entry = per_file.setdefault(f.path, [0, 0])
-        entry[0] += 1
-        entry[1] += f.severity == "error"
+        for path in f.files():  # once on each file it names, so a folder sums a shared finding per file
+            entry = per_file.setdefault(path, [0, 0])
+            entry[0] += 1
+            entry[1] += f.severity == "error"
 
     def visit(node: dict[str, Any]) -> tuple[Optional[int], Optional[int]]:
         metrics = node.setdefault("metrics", {})
@@ -109,7 +110,7 @@ def file_findings(path: str, result: Optional[FindingsResult]) -> dict[str, Any]
     count, _errors, reason = file_counts(path, result, {})
     tools = [t.summary() for t in result.covering(path)] if result.status == "ok" else []
     # A tool that failed partway keeps what it found in the files it read: shown, but the count stays N/A.
-    findings = [f.as_dict() for f in result.findings if f.path == path]
+    findings = [here.as_dict() for f in result.findings if (here := f.on(path)) is not None]
     if count is None:
         status = "running" if result.status == "running" else "na"
         return {"status": status, "reason": reason, "tools": tools, "findings": findings}
@@ -121,12 +122,15 @@ def markers_for(path: str, result: Optional[FindingsResult]) -> dict[str, list[d
     data = file_findings(path, result)
     labels = {t["id"]: t["tool"] for t in data["tools"]}
     out: dict[str, list[dict]] = {}
-    for f in data["findings"]:
-        tool = labels.get(f["tool"], f["tool"].split(":", 1)[0])
-        marker = {"line": f["line"], "end_line": f["line"], "note": f"{tool} {f['rule']}: {f['message'].splitlines()[0]}"}
-        out.setdefault("finding_count", []).append(marker)
-        if f["severity"] == "error":
-            out.setdefault("error_count", []).append(marker)
+    real = os.path.realpath(path)
+    # Every line of this file a finding names: a cycle cut's two imports here are two marks.
+    for f in result.findings if result is not None else []:
+        tool = labels.get(f.tool, f.tool.split(":", 1)[0])
+        for line in f.lines(real):
+            marker = {"line": line, "end_line": line, "note": f"{tool} {f.rule}: {f.message.splitlines()[0]}"}
+            out.setdefault("finding_count", []).append(marker)
+            if f.severity == "error":
+                out.setdefault("error_count", []).append(marker)
     for markers in out.values():
         markers.sort(key=lambda m: m["line"])
     return out

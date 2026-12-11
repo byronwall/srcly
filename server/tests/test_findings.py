@@ -482,8 +482,8 @@ def test_report_lists_the_checks_that_ran(plain_repo: Path, tmp_path: Path, monk
     assert [(Path(r["path"]).name, r["value"]) for r in ranked[:3]] == [("app.ts", 4), ("util.py", 3), ("clean.py", 0)]
     assert payload["manifest"]["checks"]["status"] == "ok"
     line = reporting._checks_line(payload["manifest"]["checks"])
-    # "1 errors" read as a tool failure (TASK-0139).
-    assert line.startswith("- Lint/type checks: ruff (srcly defaults): 3 findings (1 at error severity)")
+    # By stakes, as the ranked lists count them: "at error severity" read as bugs for style findings (TASK-0139).
+    assert line.startswith("- Lint/type checks: ruff (srcly defaults): 3 findings (2 bug, 1 dead); srcly TS rules: 4 findings (4 style)")
 
     # The report lists the rule findings by line, as `srcly findings` ranks them, not only their count.
     rows = payload["findings"]["rule_findings"]

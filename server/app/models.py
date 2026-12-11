@@ -149,6 +149,7 @@ class FindingsTool(BaseModel):
     seconds: float = 0.0
     finding_count: int = 0
     error_count: int = 0
+    levels: Dict[str, int] = Field(default_factory=dict)  # findings per stakes level: {"bug": 3, "style": 12}
     files_checked: int | None = None
 
 

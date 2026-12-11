@@ -2,7 +2,7 @@
 id: task-boundary-stakes-per-rule-and-one-finding-per-shared-fix
 label: "Boundary: stakes per rule and one finding per shared fix"
 type: task
-status: planned
+status: implemented
 parent: area-findings-structure-rules-eval-2026-12
 ---
 Every boundary finding is `[bug, medium]`; a misplaced pure module neither throws nor does the wrong thing. 9 Visual Notes findings are one fix (move `server/lib/markdown.ts`), as are 11 srcly findings (`engine/src/reports/format-helpers.ts`).

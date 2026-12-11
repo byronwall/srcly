@@ -8,16 +8,16 @@ import json
 import os
 import sys
 import threading
-from collections import OrderedDict
+from collections import Counter, OrderedDict
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Optional, Sequence
 
-from app.services.findings import astgrep, async_loops, boundaries, builtin_ts, copied_type_casts, duplicate_helpers, duplicate_types, effects, import_cycles, reachability, ruff, solid, typescript
+from app.services.findings import astgrep, async_loops, boundaries, builtin_ts, stakes, copied_type_casts, duplicate_helpers, duplicate_types, effects, import_cycles, reachability, ruff, solid, typescript
 from app.services.findings.model import Finding, FindingsResult, ToolRun
 from app.services.findings.tools import SkippedTool, Tool, run
 
-FINDINGS_FORMAT = 4
+FINDINGS_FORMAT = 5  # 5: Finding.sites
 MAX_MEMORY_ENTRIES = 8
 MAX_DISK_ENTRIES = 40
 # A thread that outlives its tool's own timeout by this much is abandoned.
@@ -97,13 +97,16 @@ def run_tools(root: Path, tools: Sequence[Tool]) -> FindingsResult:
         pool.shutdown(wait=False)
     findings = _dedupe(findings)
     counts: dict[str, list[int]] = {}
+    levels: dict[str, Counter] = {}
     for f in findings:
         c = counts.setdefault(f.tool, [0, 0])
         c[0] += 1
         c[1] += f.severity == "error"
+        levels.setdefault(f.tool, Counter())[stakes.of(f)] += 1
     for tool_run in runs:
         if tool_run.ok:
             tool_run.finding_count, tool_run.error_count = counts.get(tool_run.id, (0, 0))
+            tool_run.levels = dict(levels.get(tool_run.id, {}))
     findings.sort(key=lambda f: (f.path, f.line, f.column, f.tool, f.rule))
     return FindingsResult(root=str(root.resolve()), status="ok", tools=runs, findings=findings)
 

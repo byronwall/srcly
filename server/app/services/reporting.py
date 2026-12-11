@@ -15,7 +15,7 @@ from typing import Any, Iterable, Literal, Optional
 from app.models import AnalysisInfo, Metrics, Node
 from app.services import activity, analysis, findings as lint_findings, metric_catalog, quadrants, scopes
 from app.services.capabilities import facts as capability_facts
-from app.services.findings import listing as rule_listing
+from app.services.findings import listing as rule_listing, stakes
 from app.services.file_classes import classify
 
 ARTIFACT_VERSION = 1
@@ -908,9 +908,10 @@ def _checks_line(info: dict[str, Any] | None) -> str:
         if tool["status"] != "ok":
             parts.append(f"{tool['label']} N/A ({tool['reason']})")
         elif tool.get("files_checked") != 0:
-            # "15 errors" read as 15 tool failures: say it is the findings' severity.
-            severe = f" ({tool['error_count']} at error severity)" if tool["error_count"] else ""
-            parts.append(f"{tool['label']}: {tool['finding_count']} findings{severe}")
+            # By stakes, as every ranked list counts them: "15 at error severity" read as 15 bugs for style findings.
+            levels = tool.get("levels") or {}
+            by = ", ".join(f"{levels[s]:,} {s}" for s in stakes.LEVELS if levels.get(s))
+            parts.append(f"{tool['label']}: {tool['finding_count']} findings" + (f" ({by})" if by else ""))
     return f"- Lint/type checks: {'; '.join(parts) or 'no checkable files'}"
 
 

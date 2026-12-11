@@ -176,7 +176,8 @@ def _rule_findings(tree: Node, root: Path, file: str, lines: list[int] | None, l
     if checks is None:
         return None
     path = os.path.realpath(root / file)
-    found = [f for f in checks.findings if f.path == path and (lines is None or lines[0] <= f.line <= lines[1])]
+    here = [h for f in checks.findings if (h := f.on(path)) is not None]
+    found = [f for f in here if lines is None or lines[0] <= f.line <= lines[1]]
     rows = listing.ranked(root, found)
     shown = listing.spread(rows, limit)
     counted, _errors, reason = overlay.file_counts(path, checks, {})
