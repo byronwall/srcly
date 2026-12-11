@@ -28,7 +28,7 @@ Literal operators (swap-constant, string-literal, regex) also change a module-le
 reads by name (``_BARE_NAME = re.compile(...)``). No operator touches a log or telemetry call, a raise or throw,
 an exception's message, a docstring, a type, JSX, an f-string or a template string: a survivor there is noise.
 ``for``, ``case``, ``with``, ``match`` and ``??`` get no branch mutant; they are counted in ``skipped``.
-``ORDER`` runs first the operators whose survivors were most often real gaps on the TASK-0267 benchmark (docs/mutation.md).
+``ORDER`` runs first the operators whose survivors were most often real gaps on the replay benchmark (docs/mutation.md).
 """
 
 from __future__ import annotations
@@ -54,7 +54,7 @@ LOGIC = {"&&": "||", "||": "&&", "and": "or", "or": "and"}
 EQ = {"==": "!=", "!=": "==", "===": "!==", "!==": "===", "is": "is not", "is not": "is", "in": "not in", "not in": "in"}
 QUANTIFIERS = {"any": "all", "all": "any", "some": "every", "every": "some"}
 # The run order: the operators whose survivors were most often real gaps first, so `--limit N` spends its runs where
-# the gaps are (real survivors per mutant on the TASK-0267 benchmark, docs/mutation.md). off-by-one had no mutant there
+# the gaps are (real survivors per mutant on the replay benchmark, docs/mutation.md). off-by-one had no mutant there
 # and sits by swap-constant, its literal twin; swap-quantifier had two and sits by swap-eq.
 ORDER = {
     "control": 0, "regex": 1, "drop-guard": 2, "return-value": 3, "drop-kwarg": 4, "string-literal": 5,
@@ -856,9 +856,9 @@ def plan(path: Path, symbol: str, shown: str | None = None, start: int | None = 
 
 
 # --- low-signal tags ----------------------------------------------------------------------------------------------
-# A survivor here is most often noise on the TASK-0267 benchmark: its only effect is on telemetry or on what a person
+# A survivor here is most often noise on the replay benchmark: its only effect is on telemetry or on what a person
 # reads, or it moves an exact limit. The tag ranks it below the leads; the mutant still runs, because some suites
-# assert exactly these (#2483's span outcomes: 4 of the 5 span-only mutants were killed).
+# assert exactly these (in one benchmark case, 4 of the 5 span-only mutants were killed).
 
 SPAN_WORDS = frozenset({"span", "spans", "trace", "tracer", "telemetry", "metric", "metrics"})
 LEVEL_KWARG = re.compile(r"^(?:log_?)?level$|^severity$", re.I)

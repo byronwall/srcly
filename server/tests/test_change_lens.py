@@ -370,20 +370,20 @@ def test_doc_comment_and_decorator_above_a_method_belong_to_the_method(tmp_path)
 
 
 def test_an_async_method_with_a_multi_line_signature_keeps_its_name(tmp_path):
-    # TASK-0267: #2483's `async def _commit_model_locked(\n self, ...\n) -> None:` was reported as named after its
+    # An `async def _commit_locked(\n self, ...\n) -> None:` method was reported as named after its
     # class. It is `Class.method`, which `srcly mutate --at <file>:<name>` takes as it is; a non-ASCII line above it
     # moves no offset.
-    src = ('"""Adapter — the oplog write path."""\n\n\nclass SnowflakeOplogPersistenceAdapter:\n'
-           '    async def _commit_model_locked(\n        self, model: "Model", span: object\n    ) -> None:\n'
+    src = ('"""Adapter — the write path."""\n\n\nclass StoreAdapter:\n'
+           '    async def _commit_locked(\n        self, model: "Model", span: object\n    ) -> None:\n'
            '        """Append — once."""\n        if model:\n            return None\n        return None\n')
     repo = Mini(tmp_path / "r")
     repo.commit("base", {"adapter.py": src})
     repo.git("checkout", "--quiet", "-b", "feature")
     repo.commit("edit", {"adapter.py": src.replace("if model:", "if model and span:")})
     chunks = by_id(repo.lens())
-    key = "adapter.py::SnowflakeOplogPersistenceAdapter._commit_model_locked"
+    key = "adapter.py::StoreAdapter._commit_locked"
     assert set(chunks) == {key}
-    assert chunks[key]["name"] == "SnowflakeOplogPersistenceAdapter._commit_model_locked"
+    assert chunks[key]["name"] == "StoreAdapter._commit_locked"
     assert chunks[key]["startLine"] == 5
 
 
