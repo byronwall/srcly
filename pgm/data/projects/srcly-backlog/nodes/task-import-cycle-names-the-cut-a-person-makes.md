@@ -2,7 +2,7 @@
 id: task-import-cycle-names-the-cut-a-person-makes
 label: Import-cycle names the cut a person makes
 type: task
-status: planned
+status: implemented
 parent: area-findings-structure-rules-eval-2026-12
 ---
 4 of 13 explorEDA cuts are wrong: registration edges in chart `definition.ts`, a package-entry re-export (`ExplorEda.tsx:359`), a UI composition edge where `lib/recovery/recoverRows.ts` imports a UI file. srcly: the Explorer cut drops a rendered child; the findings-package cut is a spelling change.

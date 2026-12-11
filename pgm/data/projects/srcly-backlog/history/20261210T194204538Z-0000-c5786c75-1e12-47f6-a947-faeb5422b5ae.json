@@ -1,0 +1,17 @@
+{
+  "id": "c5786c75-1e12-47f6-a947-faeb5422b5ae",
+  "kind": "node.updated",
+  "actor": {
+    "kind": "agent",
+    "id": "token:868e8d",
+    "label": "Agent token ...868e8d"
+  },
+  "createdAt": "2026-12-10T19:42:04.538Z",
+  "summary": "Updated status on \"Import-cycle raises stakes for a load-order risk\".",
+  "nodeIds": [
+    "task-import-cycle-raises-stakes-for-a-load-order-risk"
+  ],
+  "metadata": {
+    "fields": "status"
+  }
+}

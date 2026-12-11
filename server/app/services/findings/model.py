@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import os
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 from typing import Any, Literal, Optional
 
@@ -43,6 +43,29 @@ class Finding:
     ``bug``, though the rule is ``style``. ``None``: the rule's level. Every
     ranked list (``srcly findings``, the report, ``explain``) reads it through
     ``stakes.of``. Set it where the rule builds the finding, nowhere else."""
+    sites: list[dict[str, Any]] = field(default_factory=list)
+    """The other ``file:line`` places the message names as part of this one
+    finding, ``{"path": absolute, "line": n}``: a folded boundary's other
+    importers, a duplicate helper's other copies, a cycle's loop imports. The
+    finding counts once on each of their files too (``on``), so a file it names
+    never reads as clean."""
+
+    def files(self) -> set[str]:
+        """Every file this finding counts on: its own and its sites'."""
+        return {self.path, *(s["path"] for s in self.sites)}
+
+    def lines(self, path: str) -> list[int]:
+        """Every line of ``path`` this finding names (the line marks)."""
+        own = [self.line] if path == self.path else []
+        return sorted({*own, *(s["line"] for s in self.sites if s["path"] == path)})
+
+    def on(self, path: str) -> Optional["Finding"]:
+        """This finding as ``path`` shows it: itself on its own file, else placed on its first site there.
+        Its message names every place by file, so it reads the same on each."""
+        if path == self.path:
+            return self
+        lines = self.lines(path)
+        return replace(self, path=path, line=lines[0], end_line=lines[0], column=1) if lines else None
 
     def as_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -70,6 +93,8 @@ class ToolRun:
     seconds: float = 0.0
     finding_count: int = 0
     error_count: int = 0
+    levels: dict[str, int] = field(default_factory=dict)
+    """Its findings per stakes level (``stakes.of``): what a count means, where severity only says how the tool reports it."""
     files: Optional[list[str]] = None
     """Files it checked, when the tool says. ``None``: every file with one of
     ``extensions`` under ``root``."""
@@ -77,6 +102,9 @@ class ToolRun:
     """Folders it leaves to other tools (srcly's TS rules skip tsc projects)."""
     unchecked: dict[str, str] = field(default_factory=dict)
     """Rules this run did not check although it ran, with why (``dead-nullish-fallback`` without strictNullChecks)."""
+    notes: dict[str, str] = field(default_factory=dict)
+    """Rules this run checked in full, with what the user should still know: the count stands
+    (a ``boundary`` target that matches nothing checks nothing, but the rule's other targets ran)."""
 
     @property
     def ok(self) -> bool:
@@ -112,6 +140,7 @@ class ToolRun:
             "seconds": round(self.seconds, 2),
             "finding_count": self.finding_count,
             "error_count": self.error_count,
+            "levels": self.levels,
             "files_checked": len(self.files) if self.files is not None else None,
         }
 

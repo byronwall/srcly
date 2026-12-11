@@ -1,9 +1,19 @@
+[layers]
+core = ["src/core/**"]
+ui = ["src/ui/**"]
+
 [boundaries]
-"headless entries never load React" = { from = ["src/headless.ts", "src/types-only.ts", "src/server-call.ts", "src/data/query.ts", "src/worker-host.ts"], reach = ["react"] }
+"headless entries never load React" = { from = ["src/headless.ts", "src/types-only.ts", "src/server-call.ts", "src/data/query.ts", "src/worker-host.ts"], reach = ["react"], stakes = "bug" }
 "core never imports UI" = { from = ["src/core/**"], import = ["src/ui/**"] }
 "the app goes through no core barrel" = { from = ["src/app.ts"], import = ["src/core/index.ts", "src/core/compile.ts"] }
 "queries keep the database on the server" = { from = ["src/data/notes.queries.ts"], reach = ["src/db.ts", "react"] }
 "queries import no database module" = { from = ["src/data/notes.queries.ts"], import = ["src/db.ts"] }
 "the host starts no table worker" = { from = ["src/worker-host.ts"], reach = ["src/workers/table.worker.ts"] }
-"jobs never touch the database" = { from = ["src/job.ts"], reach = ["src/db.ts", "pg"] }
+"jobs never touch the database" = { from = ["src/job.ts", "src/jobs/*.ts"], reach = ["src/db.ts", "pg"] }
 "unknown stays unknown" = { from = ["src/unknown.ts"], reach = ["react"] }
+"the core layer never imports the ui layer" = { from = ["layer:core"], import = ["layer:ui"], except = ["src/ui/tokens.ts", "src/core/legacy.ts"] }
+"jobs reach no misspelled package" = { from = ["src/job.ts"], reach = ["pgg", "pg", "src/nope/**"] }
+"entries use no core internals" = { from = ["src/entry-*.ts"], import = ["src/core/compile.ts", "src/core/registry.ts"] }
+"entries may use the core api" = { from = ["src/entry-*.ts"], import = ["src/core/compile.ts", "src/core/registry.ts"], except = ["src/core/api.ts"] }
+"nothing loads the core barrel" = { from = ["src/app.ts", "src/lazy.ts"], import = ["src/core/index.ts"] }
+"scripts import no json or sys" = { from = ["src/*.py"], import = ["json", "sys"] }

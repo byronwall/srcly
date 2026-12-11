@@ -17,7 +17,7 @@ from collections import Counter
 from pathlib import Path
 from typing import Optional, Sequence
 
-from app.services.findings import copied_type_casts, property_targets, stakes, typescript
+from app.services.findings import boundaries, copied_type_casts, property_targets, stakes, typescript
 from app.services.findings.model import Finding, FindingsResult, ToolRun
 from app.services.findings.runner import collect, plan_tools
 from app.services.findings.tools import Tool, run as run_tool
@@ -138,6 +138,11 @@ def build(
         {"rule": rule, **entry([rule], found[rule]), "confidence": {t: tiers.get(rule, Counter())[t] for t in TIERS}}
         for rule in wanted or sorted(found, key=stakes.rule_key)
     ]
+    # `boundary` checks only what srcly.toml [boundaries] declares: without the table it is known, and its row says why.
+    unconfigured = {boundaries.RULE} - {r for t in tools for r in t.rules} if boundaries.RULE in wanted else set()
+    for e in per_rule:
+        if e["rule"] in unconfigured:
+            e.update(count=None, partial=False, reason="no [boundaries] table in srcly.toml: the boundary rule checks nothing until one exists")
     counted = {e["rule"] for e in per_rule if e["count"] is not None}
     return {
         "root": str(root),
@@ -147,7 +152,7 @@ def build(
         "rules": per_rule,
         # A misspelled rule would otherwise read as a clean 0. A tsc or ruff code (F401) whose tool did not run
         # needs no note: its count already says why it is N/A.
-        "unknown_rules": [r for r in wanted if r not in known and not found[r] and (_family(r) == "eslint" or r in counted)],
+        "unknown_rules": [r for r in wanted if r not in known and r not in unconfigured and not found[r] and (_family(r) == "eslint" or r in counted)],
         "known_rules": known,
         # Findings per stakes level. A finding's own stakes win over its rule's, so a rule may count in two levels.
         "levels": dict(Counter(row["stakes"] for row in rows)),
@@ -156,7 +161,9 @@ def build(
         "shown": len(rows),
         "not_checked": [{"checker": r.label, "reason": r.reason} for r in result.tools if not r.ok]
         + [{"checker": label, "reason": reason} for _, label, reason in skipped]
-        + [{"checker": r.label, "reason": f"{rule}: {why}"} for r in result.tools if r.ok for rule, why in r.unchecked.items()],
+        + [{"checker": r.label, "reason": _unchecked(rule, why)} for r in result.tools if r.ok for rule, why in r.unchecked.items()],
+        # Checked in full, with something to know: the count above stands.
+        "notes": [{"rule": rule, "note": note} for r in result.tools if r.ok for rule, note in r.notes.items() if not wanted or rule in wanted],
     }
 
 
@@ -245,6 +252,7 @@ def render(payload: dict, summary: bool = False, total: Optional[int] = None) ->
     if len(payload["filter"]) != 1:
         lines.append(f"{label('Total', payload)}: {count(payload)}")
     lines += [f"Not checked: {t['checker']}: {t['reason']}" for t in payload["not_checked"]]
+    lines += [f"Note on {n['rule']}: {n['note']}" for n in payload["notes"]]
     if payload["unknown_rules"]:
         lines.append(
             f"No finding and not a known rule: {', '.join(payload['unknown_rules'])}. Check the spelling. "
@@ -271,6 +279,11 @@ REPORT_TOP = 20
 NOT_IN_REPORT = f"{property_targets.RULE}: not run by `srcly report` (it needs the data-flow engine); `srcly findings` runs it"
 
 
+def _unchecked(rule: str, why: str) -> str:
+    """``rule: why``; a boundary reason starts with its own rule's quoted name, so "boundary:" would say it twice."""
+    return why if rule == boundaries.RULE else f"{rule}: {why}"
+
+
 def not_checked(result: FindingsResult) -> list[str]:
     """
     What the report's rule findings lack, ``label: reason``: each checker that
@@ -279,7 +292,7 @@ def not_checked(result: FindingsResult) -> list[str]:
     no checker read a file.
     """
     gaps = [f"{t.label}: {t.reason}" for t in result.tools if not t.ok] + [
-        f"{t.label}: {rule}: {why}" for t in result.tools if t.ok for rule, why in t.unchecked.items()
+        f"{t.label}: {_unchecked(rule, why)}" for t in result.tools if t.ok for rule, why in t.unchecked.items()
     ]
     # ``files`` is None when a tool does not say what it checked.
     if not any(t.files != [] for t in result.tools if t.ok):
@@ -294,7 +307,10 @@ def report_section(rows: list[dict], result: Optional[FindingsResult], n: int = 
         reason = result.reason or result.status if result else "checks did not run"
         return "\n".join([*head, f"Not checked: {reason}.", ""])
     missing = not_checked(result)[:-1]
-    gaps = [f"Not checked: {why}" for why in [*missing, NOT_IN_REPORT]]
+    # A note (a boundary target that matches nothing) leaves the count whole, but a reader of the report must see it too.
+    gaps = [f"Not checked: {why}" for why in [*missing, NOT_IN_REPORT]] + [
+        f"Note on {rule}: {note}" for t in result.tools if t.ok for rule, note in t.notes.items()
+    ]
     if not rows:
         found = "No rule findings from the checkers that ran." if missing else "No rule findings: every checker that ran passed."
         return "\n".join([*head, found, "", *gaps, ""])

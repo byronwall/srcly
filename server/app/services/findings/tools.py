@@ -70,6 +70,8 @@ class Tool:
     the ast-grep pack). Empty for tsc, eslint and ruff."""
     unchecked: dict[str, str] = field(default_factory=dict)
     """Rules the last ``check`` could not check, with the reason (set by ``check``)."""
+    notes: dict[str, str] = field(default_factory=dict)
+    """Rules the last ``check`` checked in full, with what the user should still know (set by ``check``)."""
 
     def check(self) -> tuple[list[Finding], Optional[list[str]]]:
         """Run and return (findings, files checked or None). Raise ``ToolFailed``."""
@@ -173,6 +175,7 @@ def run(tool: Tool) -> tuple[ToolRun, list[Finding]]:
     else:
         result.files = files
         result.unchecked = dict(tool.unchecked)
+        result.notes = dict(tool.notes)
         result.finding_count = len(findings)
         result.error_count = sum(1 for f in findings if f.severity == "error")
     result.seconds = time.monotonic() - started

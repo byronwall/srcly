@@ -19,9 +19,14 @@
     [boundaries]                        # promises about imports, checked by the `boundary` finding
     "analysis runs without React" = { from = ["src/analysis.ts"], reach = ["react", "react-dom", "@radix-ui/*"] }
     "core never imports UI" = { from = ["src/lib/**"], import = ["src/components/**"] }
+    "transforms never import UI" = { from = ["layer:transforms"], import = ["layer:ui"], except = ["src/ui/format.ts"] }
 
 A ``reach`` rule: nothing a ``from`` file reaches over value imports may be one of the targets (a package
 name or a glob of files). An ``import`` rule: a ``from`` file must not import a target directly.
+``layer:<name>`` in ``from``, ``reach``, ``import`` or ``except`` stands for the files ``[layers]`` puts in
+that layer. ``except`` lists files (or packages) the rule leaves out: not a from file, and not a target.
+``stakes`` ranks the rule's findings: ``"style"`` by default (a misplaced module neither throws nor
+does the wrong thing), ``"bug"`` when a break does (React in a headless bundle).
 
 Globs are relative to the file (the Git root) and use ``pathlib`` rules: ``*`` stays inside one
 folder, ``**`` spans folders. Callers pass paths relative to the folder they scan; ``Config.rel``
@@ -44,7 +49,9 @@ class Boundary:
     name: str
     sources: Tuple[str, ...]  # `from` globs
     kind: str  # "reach" | "import"
-    targets: Tuple[str, ...]  # package names or file globs
+    targets: Tuple[str, ...]  # package names, file globs or `layer:<name>`
+    exceptions: Tuple[str, ...] = ()  # `except`: files or packages the rule leaves out
+    stakes: str = "style"  # `stakes`: "bug" when a break throws or does the wrong thing at run time
 
 
 @dataclass(frozen=True)
@@ -75,7 +82,11 @@ class Config:
 
     def layer(self, path: str) -> Optional[str]:
         """The first ``[layers]`` entry with a glob that matches, or None."""
-        p = PurePosixPath(self.rel(path))
+        return self.repo_layer(self.rel(path))
+
+    def repo_layer(self, rel: str) -> Optional[str]:
+        """``layer`` for a Git-root-relative path."""
+        p = PurePosixPath(rel)
         for name, globs in self.layers:
             if any(p.full_match(g) for g in globs):
                 return name
@@ -183,14 +194,25 @@ def load(root: Path) -> Config:
     boundaries: List[Boundary] = []
     for name, value in _table(data, "boundaries", errs).items():
         kinds = [k for k in ("reach", "import") if isinstance(value, dict) and k in value]
-        if not isinstance(value, dict) or set(value) - {"from", "reach", "import"} or len(kinds) != 1:
-            errs.append(f'{FILE_NAME} [boundaries] "{name}" must be {{ from = [globs], reach = [targets] }} or {{ from = [globs], import = [globs] }}')
+        if not isinstance(value, dict) or set(value) - {"from", "reach", "import", "except", "stakes"} or len(kinds) != 1:
+            errs.append(
+                f'{FILE_NAME} [boundaries] "{name}" must be {{ from = [globs], reach = [targets] }} or {{ from = [globs], import = [globs] }}'
+                ', with an optional except = [globs] and stakes = "bug" | "style"'
+            )
             continue
-        sources, targets = _globs(value.get("from")), _globs(value[kinds[0]])
+        sources, targets, exceptions = _globs(value.get("from")), _globs(value[kinds[0]]), _globs(value.get("except"))
         if not sources or not targets:
             errs.append(f'{FILE_NAME} [boundaries] "{name}" needs at least one glob in from and one target in {kinds[0]}')
             continue
-        boundaries.append(Boundary(str(name), sources, kinds[0], targets))
+        missing = [g for g in (*sources, *targets, *exceptions) if g.startswith("layer:") and g[6:] not in layers]
+        if missing:
+            errs.append(f'{FILE_NAME} [boundaries] "{name}" names {", ".join(missing)}, but [layers] has no such layer')
+            continue
+        stakes = value.get("stakes", "style")
+        if stakes not in ("bug", "style"):
+            errs.append(f'{FILE_NAME} [boundaries] "{name}" stakes must be "bug" or "style", not {stakes!r}')
+            continue
+        boundaries.append(Boundary(str(name), sources, kinds[0], targets, exceptions, stakes))
     return Config(
         repo=repo,
         prefix=prefix,

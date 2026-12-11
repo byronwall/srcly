@@ -32,6 +32,11 @@ def test_findings_lists_one_rule_with_a_count_and_never_reads_a_failed_checker_a
     out = capsys.readouterr().out
     assert out.startswith("duplicate-type: 1\nF401: N/A (")
     assert "not a known rule: duplicat-type." in out
+    # `boundary` without a [boundaries] table is known: its row says what it lacks, not "check the spelling".
+    main(["findings", str(root), "--summary", "--rule", "boundary"])
+    out = capsys.readouterr().out
+    assert out.startswith("boundary: N/A (no [boundaries] table in srcly.toml")
+    assert "not a known rule" not in out
 
     # The project's eslint cannot run: srcly's own rule still has a count, an eslint rule does not.
     tools = [DuplicateTypeTool(root), MissingTool("eslint", "eslint", "eslint", root, (".ts",), "eslint is not installed")]
