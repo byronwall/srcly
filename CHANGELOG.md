@@ -1,5 +1,48 @@
 # Changelog
 
+## [1.21.0](https://github.com/byronwall/srcly/compare/v1.20.0...v1.21.0) (2026-12-11)
+
+
+### Features
+
+* **capabilities:** label a change vertical, horizontal or mixed from its area × layer cells ([#768](https://github.com/byronwall/srcly/issues/768)) ([1d6f384](https://github.com/byronwall/srcly/commit/1d6f3847c8c93b4075d56d808ce83eb8171072df))
+* **capabilities:** local change-shape label and a lens picker that fits a laptop ([#788](https://github.com/byronwall/srcly/issues/788)) ([d3817d9](https://github.com/byronwall/srcly/commit/d3817d9e41ff4f698dcdc8b1f3e795dd604509e5))
+* **findings:** boundary, duplicate-helper and import-cycle give the finding a person acts on ([#787](https://github.com/byronwall/srcly/issues/787)) ([242b403](https://github.com/byronwall/srcly/commit/242b403236fa9372f902d6af3f2625dca5b526e3))
+* **findings:** declared import boundaries ([#775](https://github.com/byronwall/srcly/issues/775)) ([19416ad](https://github.com/byronwall/srcly/commit/19416adb3773e90d6d0b3a4c90f05bcce356502b))
+* **findings:** duplicate-helper ([#776](https://github.com/byronwall/srcly/issues/776)) ([26b25d4](https://github.com/byronwall/srcly/commit/26b25d49fadfaa0fc3f61881f02a3165b5eb6592))
+* **findings:** import-cycle ([#777](https://github.com/byronwall/srcly/issues/777)) ([284e972](https://github.com/byronwall/srcly/commit/284e972836473f40e122279d9231f65719239144))
+* **findings:** list rule findings in report and explain; cap act-first per rule ([#786](https://github.com/byronwall/srcly/issues/786)) ([5685de4](https://github.com/byronwall/srcly/commit/5685de4af7887513cd5220dbe85b00bd312b132c))
+* **mutate:** order operators by how often their survivors are real gaps ([#782](https://github.com/byronwall/srcly/issues/782)) ([7b497d1](https://github.com/byronwall/srcly/commit/7b497d1c1c09b285fe62689d85372103601b888c))
+* **mutate:** run caller-written mutants with srcly's guarantees ([#779](https://github.com/byronwall/srcly/issues/779)) ([c59ae06](https://github.com/byronwall/srcly/commit/c59ae06440e73beb3e81e33a972f1f302d3cc6ec))
+* **mutate:** statement and literal operators beyond conditions ([#780](https://github.com/byronwall/srcly/issues/780)) ([2f9dd90](https://github.com/byronwall/srcly/commit/2f9dd90e8e45ddaf8118680494b84da929c6da76))
+* **mutate:** strong and weak kills, low-signal tags, ranked survivors ([#784](https://github.com/byronwall/srcly/issues/784)) ([4a6445c](https://github.com/byronwall/srcly/commit/4a6445c8dfd33d5f8ddbc8eaef83e21f868d2d84))
+
+
+### Bug Fixes
+
+* **findings:** a folder scan lists what the repo scan lists, plus 8 reachability and package-model fixes ([#767](https://github.com/byronwall/srcly/issues/767)) ([fc66f00](https://github.com/byronwall/srcly/commit/fc66f00b32229c1dccdb4fcf386a92aafbf910d8))
+* **findings:** check a hit below a folder with no git against its own repo's index ([#735](https://github.com/byronwall/srcly/issues/735)) ([a2203f0](https://github.com/byronwall/srcly/commit/a2203f03ec2db7c40ab3942b05f24fa496c6eafe))
+* **findings:** delete only files whose bytes git can restore ([#725](https://github.com/byronwall/srcly/issues/725)) ([12489ce](https://github.com/byronwall/srcly/commit/12489ce50a22b4a9a7728c8b7f30665a5e150300))
+* **findings:** treat every unreachable hit as low when git cannot read the index ([#729](https://github.com/byronwall/srcly/issues/729)) ([dda17e8](https://github.com/byronwall/srcly/commit/dda17e8b16d6e2b6c3ea421e7bc0dec14a192db2))
+* **fix:** keep saves made during fix --write, and the exports declaration output needs ([#764](https://github.com/byronwall/srcly/issues/764)) ([2eeea84](https://github.com/byronwall/srcly/commit/2eeea84d004d63b7cfe820af8230e84215641f75))
+* **mutate:** a mutant inside a multi-line statement runs that statement's tests ([#783](https://github.com/byronwall/srcly/issues/783)) ([0325839](https://github.com/byronwall/srcly/commit/0325839b6bdc743f5ab75437c51c82694d112699))
+* **mutate:** give an ignored venv by any name its own folder of links in the copy ([#734](https://github.com/byronwall/srcly/issues/734)) ([c68df85](https://github.com/byronwall/srcly/commit/c68df85b81b90e8ee62afaa482f28d724c2f6c8d))
+* **mutate:** give the copy its own .venv folder so uv cannot empty the checkout's ([#726](https://github.com/byronwall/srcly/issues/726)) ([2da6f73](https://github.com/byronwall/srcly/commit/2da6f737977ff7f2a5e2f22dcc3128e68945c5f8))
+* **mutate:** keep test runs out of the checkout and report only test files that ran ([#766](https://github.com/byronwall/srcly/issues/766)) ([0a9fb3c](https://github.com/byronwall/srcly/commit/0a9fb3c9086d98ccf52516c73cdd75836352fc9f))
+* **mutate:** point environment paths into the checkout at the copy ([#730](https://github.com/byronwall/srcly/issues/730)) ([58d27ae](https://github.com/byronwall/srcly/commit/58d27ae0aaec75cd136026daf7bf490cc831ecf0))
+* **mutate:** point leading env words of the test command at the copy ([#736](https://github.com/byronwall/srcly/issues/736)) ([6a56f04](https://github.com/byronwall/srcly/commit/6a56f04f5d9bcbca997a5d10df2ab9e2dc9a3e7b))
+
+
+### Performance Improvements
+
+* **mutate:** one warm session per diff (--changed) and a warm Vitest path as sound as cold ([#785](https://github.com/byronwall/srcly/issues/785)) ([9512a54](https://github.com/byronwall/srcly/commit/9512a54dda453eec2d99f2646a1601a46373939c))
+* **mutate:** warm pytest session that runs when conftest imports the project ([#781](https://github.com/byronwall/srcly/issues/781)) ([b4b9e4a](https://github.com/byronwall/srcly/commit/b4b9e4a9b669e729bbc399484f5b019b24163747))
+
+
+### Documentation
+
+* shape the Test Atlas with a two-repo manual pilot ([#500](https://github.com/byronwall/srcly/issues/500)) ([d708743](https://github.com/byronwall/srcly/commit/d7087436114c0d7293ba49bfe149cee54eeae71d))
+
 ## [1.20.0](https://github.com/byronwall/srcly/compare/v1.19.0...v1.20.0) (2026-12-08)
 
 
