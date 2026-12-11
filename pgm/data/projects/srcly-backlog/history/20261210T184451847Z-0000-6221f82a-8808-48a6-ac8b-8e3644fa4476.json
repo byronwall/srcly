@@ -1,0 +1,17 @@
+{
+  "id": "6221f82a-8808-48a6-ac8b-8e3644fa4476",
+  "kind": "node.updated",
+  "actor": {
+    "kind": "agent",
+    "id": "token:f8ad40",
+    "label": "Agent token ...f8ad40"
+  },
+  "createdAt": "2026-12-10T18:44:51.847Z",
+  "summary": "Updated status, metadata.implementation on \"Capability lens bar fits a laptop and explains each lens\".",
+  "nodeIds": [
+    "task-capability-lens-bar-fits-a-laptop-and-explains-each-lens"
+  ],
+  "metadata": {
+    "fields": "status,metadata.implementation"
+  }
+}

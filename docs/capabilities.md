@@ -228,9 +228,10 @@ The label reads the cells with one rule (`lenses.py` `change_shape`):
 
 - **vertical**: one area holds 80% or more of the changed lines in the map, across 3 or more layers.
 - **horizontal**: one layer holds 80% or more, across 3 or more areas.
+- **local**: one area holds 80% or more, across 1 or 2 layers: a fix or a polish pass inside one feature. A change that is also horizontal reads horizontal.
 - **mixed**: anything else. The output gives the areas × layers count.
 
-Unlayered lines count in the shares, but they are never a layer. When both rules hold, the larger share wins. With no map, no `[layers]`, or no changed line in the map, the label is null and `reason` says why. When the map has errors, the text says how many: a `layer:` the check rejects reads as the globs' layer. The JSON has `label`, `reason`, `rule`, `map_errors`, `shares` (the largest `area` with its share and its `layers`; the largest `layer` with its share and its `areas`), `lines`, `areas`, `layers_touched`, `cells` (`area`, `layer`, `added`, `deleted`, largest first), `outside` (`tests`, `docs`, `unmapped`: `files`, `added`, `deleted`) and `bands` (empty for now).
+Unlayered lines count in the shares, but they are never a layer, so an area whose lines have no layer at all reads local. When the vertical and horizontal rules both hold, the larger share wins. With no map, no `[layers]`, or no changed line in the map, the label is null and `reason` says why. When the map has errors, the text says how many: a `layer:` the check rejects reads as the globs' layer. The JSON has `label`, `reason`, `rule`, `map_errors`, `shares` (the largest `area` with its share and its `layers`; the largest `layer` with its share and its `areas`), `lines`, `areas`, `layers_touched`, `cells` (`area`, `layer`, `added`, `deleted`, largest first), `outside` (`tests`, `docs`, `unmapped`: `files`, `added`, `deleted`) and `bands` (empty for now).
 
 ## In agent output
 
