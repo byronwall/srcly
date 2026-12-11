@@ -1,7 +1,8 @@
 """
 Runners: run the listed tests once against what is on disk in the copy, and name the outcome.
 
-- ``Cold`` runs the user's command (tests appended) as a new process group; a timeout kills the group and
+- ``Cold`` runs the user's command (tests appended) as a new process group, and is the only runner for
+  ``node --test`` and ``bun test``; a timeout kills the group and
   every descendant that left it (``_tree``), because a test pool's workers and a test's helpers outlive their
   parent and keep spinning.
 - ``WarmVitest`` keeps one Vitest loaded (``warm_vitest.mjs``); 0.04–0.09 s per mutant against
@@ -29,6 +30,7 @@ import signal
 import subprocess
 import threading
 import time
+import xml.etree.ElementTree as ET
 from pathlib import Path
 from typing import Callable
 
@@ -215,11 +217,26 @@ def vitest_flags(cmd: list[str]) -> list[str]:
     return [w for w in cmd[names.index("vitest") + 1 :] if w != "run"] if "vitest" in names else []
 
 
+def bun_runtime(cmd: list[str]) -> bool:
+    """True when the command runs Vitest on Bun (``bunx --bun vitest``): the warm Vitest worker runs on Node."""
+    found = runner_of(cmd)
+    return bool(found) and found[0] == "vitest" and "--bun" in cmd[: found[1]]
+
+
+def bun_paths(tests: list[str]) -> list[str]:
+    """
+    Test files as ``bun test`` reads them as files: a bare word is a substring filter on every test path
+    (``a.test.ts`` also runs ``lib/a.test.ts``), so each relative path starts with ``./``.
+    """
+    return [t if t.startswith(("/", "./", "../")) else f"./{t}" for t in tests]
+
+
 def expand_script(cmd: list[str], cwd: Path) -> list[str]:
     """
     A package script that is one plain command runs as that command, so srcly can read what it runs:
     ``pnpm test``, ``pnpm run <name>`` or ``pnpm <name>`` becomes ``pnpm exec <script>``, and ``npm test`` or
-    ``npm run <name>`` becomes ``npm exec -- <script>``. Leading ``A=b`` words become ``env A=b``. A script with
+    ``npm run <name>`` becomes ``npm exec -- <script>``, and ``bun run <name>`` becomes ``bunx <script>`` (a script
+    that starts with ``bun`` or ``bunx`` runs as it is). Leading ``A=b`` words become ``env A=b``. A script with
     shell syntax stays as it is; srcly then refuses it as a command it does not parse.
     """
     pre = cmd[:1] if cmd and Path(cmd[0]).name == "corepack" else []
@@ -233,6 +250,8 @@ def expand_script(cmd: list[str], cwd: Path) -> list[str]:
         rest, run = (cmd[2:] if cmd[1] == "run" else cmd[1:]), [cmd[0], "exec", "--"]
         if rest[1:2] == ["--"]:  # npm's own separator before the script's arguments
             rest = rest[:1] + rest[2:]
+    elif pm == "bun" and cmd[1] == "run":  # `bun test` is Bun's test runner, never the package's test script
+        rest, run = cmd[2:], ["bunx"]
     else:
         return whole
     if not rest:
@@ -247,6 +266,8 @@ def expand_script(cmd: list[str], cwd: Path) -> list[str]:
     n = next((i for i, w in enumerate(words) if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*=.*", w)), len(words))
     if n == len(words):
         return whole
+    if Path(words[n]).name in ("bun", "bunx") and run == ["bunx"]:
+        run = []  # a Bun script that runs `bun test` or `bunx vitest` runs as it is
     return [*(["env", *words[:n]] if n else []), *pre, *run, *words[n:], *rest[1:]]
 
 
@@ -258,6 +279,8 @@ VALUE_FLAGS = {
     "--timeout", "--import-mode", "--log-level",
     "--import", "--require", "--loader", "--experimental-loader", "--conditions", "-C", "--env-file", "--input-type",
     "--test-reporter", "--test-reporter-destination", "--test-concurrency", "--test-timeout",
+    "--preload", "--reporter-outfile", "--rerun-each", "--coverage-dir", "--coverage-reporter", "--max-concurrency",
+    "--seed", "--tsconfig-override",
 }
 # Flags that pick tests. srcly owns the test list, so a command that picks its own is refused.
 PICK_FLAGS = {
@@ -265,6 +288,7 @@ PICK_FLAGS = {
                "--related"},
     "pytest": {"-k", "-m", "--deselect", "--ignore", "--ignore-glob", "--lf", "--last-failed", "--sw", "--stepwise", "--pyargs"},
     "node": {"--test-name-pattern", "--test-skip-pattern", "--test-only", "--test-shard"},
+    "bun": {"-t", "--test-name-pattern", "--only", "--todo", "--path-ignore-patterns"},
 }
 PACKAGE_MANAGERS = {"pnpm", "npm", "yarn", "bun"}
 # `uv run` flags whose next word is a value. `--directory` is not read: uv would run the tests in another
@@ -275,9 +299,10 @@ UV_VALUE_FLAGS = {"--python", "-p", "--with", "--with-editable", "--with-require
 
 def runner_of(cmd: list[str]) -> tuple[str, int] | None:
     """
-    The runner srcly can read, and the index of its word: ``vitest``, ``pytest`` (or ``python -m pytest``) or
-    ``node --test``, alone or after ``env A=b``, ``corepack``, ``pnpm [exec]``, ``npm exec [--]``, ``npx`` or
-    ``uv run``. None for any other command: srcly cannot tell which tests it runs.
+    The runner srcly can read, and the index of its word: ``vitest``, ``pytest`` (or ``python -m pytest``),
+    ``node --test`` or ``bun test`` (the index of ``test``), alone or after ``env A=b``, ``corepack``, ``pnpm [exec]``,
+    ``npm exec [--]``, ``npx``, ``bunx`` or ``uv run``. None for any other command: srcly cannot tell which tests it
+    runs. ``bun --cwd`` is not read, as ``uv run --directory`` is not: the tests would run in another folder.
     """
     names = [Path(c).name for c in cmd]
     i = env_words(cmd)
@@ -288,7 +313,7 @@ def runner_of(cmd: list[str]) -> tuple[str, int] | None:
         i += 1 + (cmd[i + 1 : i + 2] == ["exec"])
     elif tool == "npm" and cmd[i + 1 : i + 2] == ["exec"]:
         i += 2 + (cmd[i + 2 : i + 3] == ["--"])
-    elif tool == "npx" or (tool == "uv" and cmd[i + 1 : i + 2] == ["run"]):
+    elif tool in ("npx", "bunx") or (tool == "uv" and cmd[i + 1 : i + 2] == ["run"]):
         i += 1 + (tool == "uv")
         while i < len(cmd) and cmd[i].startswith("-"):
             if cmd[i].split("=", 1)[0] == "--directory":
@@ -303,6 +328,13 @@ def runner_of(cmd: list[str]) -> tuple[str, int] | None:
         return "pytest", i
     if name.startswith("python") and cmd[i + 1 : i + 3] == ["-m", "pytest"]:
         return "pytest", i + 2
+    if name == "bun":
+        j = i + 1
+        while j < len(cmd) and cmd[j].startswith("-"):  # Bun's own flags (--smol, --bun) come before `test`
+            if cmd[j].split("=", 1)[0] == "--cwd":
+                return None
+            j += 1
+        return ("bun", j) if cmd[j : j + 1] == ["test"] else None
     if name == "node":
         j = i + 1
         while j < len(cmd) and cmd[j].startswith("-"):
@@ -313,7 +345,7 @@ def runner_of(cmd: list[str]) -> tuple[str, int] | None:
 
 
 def kind_of(cmd: list[str]) -> str:
-    """vitest, pytest, node (``node --test``) or other."""
+    """vitest, pytest, node (``node --test``), bun (``bun test``) or other."""
     found = runner_of(cmd)
     return found[0] if found else "other"
 
@@ -346,6 +378,8 @@ def script_folder(cmd: list[str], cwd: Path) -> bool:
     """
     if len(cmd) < 2 or Path(cmd[0]).name not in PACKAGE_MANAGERS or (cwd / "package.json").exists():
         return False
+    if Path(cmd[0]).name == "bun" and cmd[1] != "run":
+        return False  # `bun test` is Bun's test runner, not a script
     name = cmd[2] if cmd[1] == "run" and len(cmd) > 2 else cmd[1]
     for folder in cwd.parents:
         try:
@@ -499,6 +533,75 @@ def node_outcome(code: int, out: str, tests: list[str], cwd: Path) -> tuple[str,
     return "survived", f"{passed} tests passed", passed, []
 
 
+# bun test's summary (on stderr): `` 3 pass``, `` 1 fail``, `` 1 error``, `` 1 skip``, `` 1 todo``.
+BUN_SUMMARY = re.compile(r"^\s*(\d+) (pass|fail|error|skip|todo)\s*$", re.M)
+BUN_NO_MATCH = re.compile(r"^Test filter .* had no matches.*$", re.M)
+
+
+def bun_report(file: Path, cwd: Path) -> dict | None:
+    """
+    ``bun test --reporter=junit``'s file read as ``{"cases": [(file, name, state)], "files": {file: states}}``, each
+    file as a real path, each name ``<describe> > <test>``, each state passed, failed or skipped (a todo is
+    skipped). None when Bun wrote no file: it writes none when no test file loaded, or when no test ran.
+    """
+    try:
+        root = ET.parse(file).getroot()
+    except (OSError, ET.ParseError):
+        return None
+    cases: list[tuple[Path, str, str]] = []
+    for case in root.iter("testcase"):
+        where = Path(os.path.realpath(cwd / (case.get("file") or "")))
+        name = " > ".join(p for p in (case.get("classname") or "", case.get("name") or "") if p)
+        state = ("failed" if case.find("failure") is not None or case.find("error") is not None
+                 else "skipped" if case.find("skipped") is not None else "passed")
+        cases.append((where, name, state))
+    files: dict[Path, set[str]] = {}
+    for suite in root.iter("testsuite"):
+        if suite.get("file"):
+            files.setdefault(Path(os.path.realpath(cwd / suite.get("file"))), set())
+    for where, _, state in cases:
+        files.setdefault(where, set()).add(state)
+    return {"cases": cases, "files": files}
+
+
+def bun_outcome(code: int, out: str, report: dict | None, tests: list[str],
+                cwd: Path) -> tuple[str, str, int, list[str], list[Path] | None]:
+    """
+    ``(outcome, why, passed, failed, ran)`` for one ``bun test`` run, from its JUnit report and its summary. Bun
+    counts a test file that does not load as one failed test and one error, writes it into no report, and writes
+    no report at all when it is the only file: srcly reads such a run as not a kill, as for the other runners.
+    A failing test is a kill; an error with every test file loaded and every test passing (an error between
+    tests) fails the run, so the suite caught it, as with Vitest. A run with no report and no summary (the process
+    exited while loading) is not a kill, as a Vitest run with no report is not.
+    """
+    counts = {k: int(n) for n, k in BUN_SUMMARY.findall(out)}
+    if m := BUN_NO_MATCH.search(out):
+        return "not-a-kill", _short(m.group(0)), 0, [], []
+    if report is None and not counts:
+        # Bun stopped before its summary: the process exited while loading (code that calls process.exit). As
+        # with no Vitest report, nothing shows that a test failed.
+        tail = next((ln.strip() for ln in reversed(out.strip().splitlines()) if ln.strip()), "")
+        return "not-a-kill", f"bun stopped before its summary (exit {code}): {_short(tail)}".rstrip(": "), 0, [], None
+    cases = report["cases"] if report else []
+    files = report["files"] if report else {}
+    ran = [f for f, states in files.items() if states & {"passed", "failed"}]
+    passed = sum(1 for _, _, st in cases if st == "passed")
+    failed = list(dict.fromkeys(f"{os.path.relpath(f, cwd)} > {n}" for f, n, st in cases if st == "failed"))
+    if failed:
+        return "killed", failed[0], passed, failed, ran
+    if counts.get("error"):
+        listed = [Path(os.path.realpath(cwd / t)) for t in tests]
+        loads = [os.path.relpath(f, cwd) for f in listed if f not in files]
+        if loads:
+            return "not-a-kill", "a test file failed to load: " + ", ".join(loads), passed, [], ran
+    if not passed and not counts.get("fail") and not counts.get("error"):
+        return "not-a-kill", "no test ran", 0, [], ran
+    if code or counts.get("fail") or counts.get("error"):
+        line = next((ln.strip() for ln in out.splitlines() if ln.startswith("error:")), f"exit {code}")
+        return "killed", f"bun failed the run with every test passing: {_short(line)}", passed, [], ran
+    return "survived", f"{passed} tests passed", passed, [], ran
+
+
 def vitest_failed(report: dict | None, cwd: Path) -> list[str]:
     """``<test file> > <describe> > <test>`` for each failed test in a Vitest report."""
     out: list[str] = []
@@ -551,6 +654,7 @@ class Cold:
         self.cwd, self.cmd, self.tests, self.env = cwd, cmd, tests, env
         self.kind = kind_of(cmd)
         self.report = scratch / "vitest-report.json"
+        self.junit = scratch / "bun-junit.xml"
         self.ran_file = scratch / "pytest-ran.txt"
         self.failed_file = scratch / "pytest-failed.txt"
         self.evidence_file = scratch / "pytest-evidence.jsonl"
@@ -567,7 +671,7 @@ class Cold:
         self.last_report: dict | None = None  # the last Vitest report
 
     def run(self, timeout: float) -> tuple[str, str, int]:
-        full = self.cmd + self.tests + self.plugin
+        full = self.cmd + (bun_paths(self.tests) if self.kind == "bun" else self.tests) + self.plugin
         self.ran, self.failed, self.evidence = None, [], []
         self.ran_file.unlink(missing_ok=True)
         self.failed_file.unlink(missing_ok=True)
@@ -582,6 +686,9 @@ class Cold:
             self.report.unlink(missing_ok=True)
             # No results cache: it lives in node_modules, which is the checkout's own (linked).
             full += ["--no-cache", "--reporter=json", f"--outputFile={self.report}"]
+        if self.kind == "bun":
+            self.junit.unlink(missing_ok=True)
+            full += ["--reporter=junit", f"--reporter-outfile={self.junit}"]
         try:
             self.proc = subprocess.Popen(
                 full, cwd=self.cwd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
@@ -612,6 +719,10 @@ class Cold:
                 self.failed = pytest_failed(self.failed_file if self.plugin else None, out)
                 self.evidence = read_evidence(self.evidence_file) if self.plugin and self.focus is not None else []
             return outcome
+        if self.kind == "bun":
+            outcome, why, passed, self.failed, self.ran = bun_outcome(
+                code, out, bun_report(self.junit, self.cwd), self.tests, self.cwd)
+            return outcome, why, passed
         outcome, why, passed, self.failed = node_outcome(code, out, self.tests, self.cwd)
         return outcome, why, passed
 
