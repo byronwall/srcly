@@ -370,7 +370,7 @@ Design rules:
 - Symbol ids are `file#Qualified.name`. A top-level symbol's id equals the import graph's id, so `at`, Open code and Trace work on it. Members add `.member`.
 - Symbols is a third mode of the graph view. It reuses the dependency canvas, layout, palette, node menus and rail through an adapter. Nothing new is drawn by hand.
 
-Open work: backlog area `area-symbol-graph` in `pgm/data`.
+Open work: GitHub issues.
 
 | Feature | Where |
 | --- | --- |
