@@ -1,0 +1,15 @@
+{
+  "id": "031deae8-7dd4-4f1f-b4d8-873ecf0dc8c7",
+  "kind": "node.created",
+  "actor": {
+    "kind": "agent",
+    "id": "token:1d8f2c",
+    "label": "Agent token ...1d8f2c"
+  },
+  "createdAt": "2026-12-10T17:05:38.528Z",
+  "summary": "Created \"Import-cycle raises stakes for a load-order risk\" under \"Findings: structure rules (eval 2026-12)\".",
+  "nodeIds": [
+    "task-import-cycle-raises-stakes-for-a-load-order-risk",
+    "area-findings-structure-rules-eval-2026-12"
+  ]
+}

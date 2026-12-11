@@ -1,0 +1,15 @@
+{
+  "id": "c1189610-8642-4c6f-bc11-8189303e03d7",
+  "kind": "node.created",
+  "actor": {
+    "kind": "agent",
+    "id": "token:ace790",
+    "label": "Agent token ...ace790"
+  },
+  "createdAt": "2026-12-10T17:05:36.662Z",
+  "summary": "Created \"Duplicate-helper finds 2-file copies and ranks drift above copy\" under \"Findings: structure rules (eval 2026-12)\".",
+  "nodeIds": [
+    "task-duplicate-helper-finds-2-file-copies-and-ranks-drift-above-copy",
+    "area-findings-structure-rules-eval-2026-12"
+  ]
+}

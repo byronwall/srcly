@@ -1,0 +1,15 @@
+{
+  "id": "9d179907-935c-4f90-9554-e736afe31685",
+  "kind": "node.created",
+  "actor": {
+    "kind": "agent",
+    "id": "token:fdd12a",
+    "label": "Agent token ...fdd12a"
+  },
+  "createdAt": "2026-12-10T17:05:33.990Z",
+  "summary": "Created \"Boundary: stakes per rule and one finding per shared fix\" under \"Findings: structure rules (eval 2026-12)\".",
+  "nodeIds": [
+    "task-boundary-stakes-per-rule-and-one-finding-per-shared-fix",
+    "area-findings-structure-rules-eval-2026-12"
+  ]
+}

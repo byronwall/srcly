@@ -1,0 +1,15 @@
+{
+  "id": "10309374-3943-4c1c-9472-5a09547190af",
+  "kind": "node.created",
+  "actor": {
+    "kind": "agent",
+    "id": "token:407fc2",
+    "label": "Agent token ...407fc2"
+  },
+  "createdAt": "2026-12-10T17:05:31.445Z",
+  "summary": "Created \"Report and explain list rule findings by line\" under \"Findings: structure rules (eval 2026-12)\".",
+  "nodeIds": [
+    "task-report-and-explain-list-rule-findings-by-line",
+    "area-findings-structure-rules-eval-2026-12"
+  ]
+}

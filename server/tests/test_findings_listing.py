@@ -122,3 +122,49 @@ def test_findings_rank_by_stakes_then_confidence_and_the_act_first_list_keeps_ro
     top = stakes.act_first(many, 4)
     assert [r["rule"] for r in top] == ["untested-property-target", "untested-property-target", "unreachable-file", "unused-export"]
     assert [r["stakes"] for r in stakes.act_first(ranked, 5)] == ["bug", "bug", "dead", "dead", "dead"]
+
+    # One rule takes at most `cap` places: 121 boundary hits took 10 of 10 on explorEDA (TASK-0139).
+    flood = sorted([row(f"src/b{i}.ts", "boundary") for i in range(12)] + rows, key=stakes.rank_key)
+    top = stakes.act_first(flood, 6, cap=2)
+    assert [r["rule"] for r in top].count("boundary") == 2
+    assert [r["rule"] for r in top] == ["boundary", "boundary", "untested-property-target", "unreachable-file", "unused-export", "unused-export"]
+    picked = listing.pick(flood, 6, cap=2)
+    assert picked["more"]["boundary"] == 10 and "Capped at 2 per rule: boundary 2 of 12." in listing.more_lines(picked, len(flood))
+
+    # One file's list (`srcly explain --at`) names every rule in it, even past `n`.
+    named = listing.spread(flood, 3)
+    assert {r["rule"] for r in named} == {r["rule"] for r in flood} and named == [r for r in flood if r in named]
+
+
+def test_a_findings_own_stakes_rank_it_above_its_rules_level(tmp_path):
+    from app.services.findings import stakes
+    from app.services.findings.model import Finding
+
+    def finding(name, rule, own=None):
+        return Finding(path=str(tmp_path / name), line=1, end_line=1, column=1, rule=rule, message="m",
+                       severity="warning", tool="t", stakes=own)
+
+    rows = listing.ranked(tmp_path, [finding("a.ts", "import-cycle"), finding("b.ts", "unused-export"), finding("c.ts", "import-cycle", "bug")])
+    assert [(r["path"], r["stakes"]) for r in rows] == [("c.ts", "bug"), ("b.ts", "dead"), ("a.ts", "style")]
+    assert stakes.level("import-cycle") == "style"
+
+
+def test_the_report_section_names_the_checkers_that_did_not_run(tmp_path):
+    from app.services.findings.model import Finding, FindingsResult, ToolRun
+
+    def run(id, **kw):
+        return ToolRun(id=id, tool=id, label=id, source="srcly defaults", root=str(tmp_path), extensions=[".ts"], **kw)
+
+    found = Finding(path=str(tmp_path / "a.ts"), line=3, end_line=3, column=1, rule="explicit-any", message="m", severity="warning", tool="srcly-ts")
+    result = FindingsResult(root=str(tmp_path), status="ok", tools=[run("srcly-ts"), run("srcly-boundaries", status="na", reason="timed out after 120s")], findings=[found])
+    text = listing.report_section(listing.ranked(tmp_path, result.findings), result)
+    # 1 finding is what the checkers that ran found, not the repo's count.
+    assert "1 findings from the checkers that ran (1 not checked, below)" in text
+    assert "Not checked: srcly-boundaries: timed out after 120s" in text and "| explicit-any | `a.ts:3` |" in text
+    assert "Not checked: untested-property-target: not run by `srcly report`" in text
+    assert "`srcly findings --all` lists every finding" in text or "Capped" not in text
+
+    # A folder no checker reads (docs only) is not "every checker passed" (TASK-0139 X9).
+    docs = FindingsResult(root=str(tmp_path), status="ok", tools=[run("srcly-ts", files=[])], findings=[])
+    text = listing.report_section([], docs)
+    assert "No rule findings from the checkers that ran." in text and "Not checked: no checker read a file here" in text

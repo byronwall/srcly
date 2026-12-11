@@ -5,9 +5,11 @@ One saved analysis, read at any scope: the repo or a folder, a file, or a symbol
 
 - a folder lists its child folders rolled up by their worst code file, then the
   worst code files anywhere below it, then what was left out and why;
-- a file lists its functions and classes, worst first;
+- a file lists its rule findings by line, then its functions and classes,
+  worst first;
 - a symbol (``file::name``) shows its line range, every measured metric
-  (0 stays 0, N/A stays N/A) and the functions inside it.
+  (0 stays 0, N/A stays N/A), the rule findings inside it and the functions
+  inside it.
 
 Scores are the report's: one profile score per file, normalized over the whole
 repo, so a file ranks the same in every scope. Paths are relative to the root.
@@ -15,8 +17,10 @@ repo, so a file ranks the same in every scope. Paths are relative to the root.
 
 from __future__ import annotations
 
+import os
 import re
 import shlex
+from collections import Counter
 from pathlib import Path, PurePosixPath
 from typing import Any
 
@@ -149,11 +153,40 @@ def explain(
         tests = [rel(f.path, root) for f in _walk(tree) if f.type == "file" and classify(rel(f.path, root), root)[0] == "test"]
         if node.type == "file":
             payload = _file(node, root, scores, limit, classes, tests)
+            payload["rule_findings"] = _rule_findings(tree, root, payload["scope"], None, limit)
         else:
             payload = _symbol(node, root, limit, tests)
+            payload["rule_findings"] = _rule_findings(tree, root, payload["file"], payload["lines"], limit)
     payload["analysis"] = provenance(tree, root)
     payload["note"] = note
     return payload
+
+
+def _rule_findings(tree: Node, root: Path, file: str, lines: list[int] | None, limit: int) -> dict[str, Any] | None:
+    """
+    The lint and rule findings in ``file`` (within ``lines`` for a symbol),
+    ranked as ``srcly findings`` ranks them: each rule's first, then the next
+    by rank, ``limit`` in all unless more rules are here. ``None`` when no
+    checks ran. ``count`` is ``None`` (N/A, with ``reason``) when no checker
+    covered the file or one failed on it; the findings it has are still listed.
+    """
+    from app.services.findings import listing, overlay
+
+    checks = tree._checks
+    if checks is None:
+        return None
+    path = os.path.realpath(root / file)
+    found = [f for f in checks.findings if f.path == path and (lines is None or lines[0] <= f.line <= lines[1])]
+    rows = listing.ranked(root, found)
+    shown = listing.spread(rows, limit)
+    counted, _errors, reason = overlay.file_counts(path, checks, {})
+    return {
+        "findings": shown,
+        "shown": len(shown),
+        "count": None if counted is None else len(rows),
+        "reason": reason,
+        "rules": dict(Counter(r["rule"] for r in rows)),
+    }
 
 
 def provenance(tree: Node, root: Path) -> dict[str, Any]:
@@ -523,6 +556,7 @@ def render_markdown(payload: dict[str, Any], *, command: str = "srcly explain") 
             lines += ["", scope_evidence.tests_line(payload["tests"])]
         if payload.get("property"):
             lines += ["", payload["property"]]
+        lines += _rule_finding_lines(payload.get("rule_findings"))
         if payload["symbols"]:
             lines += ["", "## Functions and classes, most complex first", "", "| Symbol | Lines | CCN | LOC | Nesting |", "| --- | --- | ---: | ---: | ---: |"]
             for s in payload["symbols"]:
@@ -547,6 +581,23 @@ def render_markdown(payload: dict[str, Any], *, command: str = "srcly explain") 
     if next_line:
         lines += ["", next_line]
     return "\n".join(lines) + "\n"
+
+
+def _rule_finding_lines(found: dict[str, Any] | None) -> list[str]:
+    """The scope's rule findings by line. Nothing when no checks ran, or none found and the count is N/A."""
+    from app.services.findings import listing
+
+    if found is None or not (found["findings"] or found["count"] is not None):
+        return []
+    if not found["findings"]:
+        return ["", "No lint or rule findings here."]
+    total = sum(found["rules"].values())
+    rules = ", ".join(f"{rule} {n}" for rule, n in sorted(found["rules"].items(), key=lambda kv: (-kv[1], kv[0])))
+    partial = f", partial: {found['reason']}" if found["count"] is None else ""
+    lines = ["", f"## Rule findings, {total} ({rules}{partial})", ""]
+    if found["shown"] < total:
+        lines += [f"{found['shown']} of them, ranked as `srcly findings` ranks them, with each rule's first. `--limit N` lists more.", ""]
+    return lines + [f"- {listing.line(f)}" for f in found["findings"]]
 
 
 def left_out_lines(rows: list[dict[str, Any]]) -> list[str]:

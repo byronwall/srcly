@@ -4,7 +4,9 @@
 - ``dead``: dead or unused code (a file, an export, a branch that never runs).
 - ``style``: the code works; the finding is about how it reads.
 
-``srcly findings`` orders by stakes, then confidence (``confidence.py``),
+A rule's level is in ``RULES`` or ``PATTERNS`` below. One finding may carry
+its own level (``Finding.stakes``), which wins over its rule's: ``of`` reads
+both. ``srcly findings`` orders by stakes, then confidence (``confidence.py``),
 then the rule's place in its level below, then file and line. Findings in
 tests, docs, ``.claude/`` and vendored folders rank after all the others.
 
@@ -17,12 +19,16 @@ tests or ``docs/``.
 from __future__ import annotations
 
 import re
+from collections import Counter
 from pathlib import Path
-from typing import Literal, Optional
+from typing import TYPE_CHECKING, Optional
 
 from app.services import file_classes
+from app.services.findings.model import Stakes
 
-Stakes = Literal["bug", "dead", "style"]
+if TYPE_CHECKING:
+    from app.services.findings.model import Finding
+
 LEVELS: tuple[Stakes, ...] = ("bug", "dead", "style")
 TITLES = {
     "bug": "throws or does the wrong thing on some input",
@@ -77,6 +83,11 @@ def level(rule: str) -> Stakes:
     return next((stakes for pattern, stakes in PATTERNS if pattern.fullmatch(rule)), "style")
 
 
+def of(finding: "Finding") -> Stakes:
+    """The finding's own stakes when its rule set them, else its rule's level."""
+    return finding.stakes or level(finding.rule)
+
+
 def _rule_order(rule: str) -> int:
     order = list(RULES)
     return order.index(rule) if rule in RULES else len(order)
@@ -108,13 +119,33 @@ def rule_key(rule: str) -> tuple:
     return (LEVELS.index(level(rule)), _rule_order(rule), rule)
 
 
-def act_first(ranked: list[dict], n: int) -> list[dict]:
+PER_RULE = 3
+"""The act-first list takes at most this many rows of one rule (more when the list is long: ``per_rule``).
+One boundary rule took 10 of 10 places on explorEDA and Visual Notes (TASK-0139)."""
+
+
+def per_rule(n: int) -> int:
+    """Rows of one rule an ``n``-row act-first list may take: 3 for 20 rows, 5 for 50."""
+    return max(PER_RULE, n // 10)
+
+
+def act_first(ranked: list[dict], n: int, cap: Optional[int] = None) -> list[dict]:
     """
-    The first ``n`` rows to act on, in rank order. Bugs and dead code outside
-    pushed-down folders share the list half and half, and a level with fewer
-    hands its places on: 18 untested parsers must not hide 10 dead files. The
-    places left go to the next rows in rank order.
+    The first ``n`` rows to act on, in rank order. One rule takes at most
+    ``cap`` rows (default ``per_rule(n)``), so 121 hits of one rule leave room
+    for the others. Bugs and dead code outside pushed-down folders share the
+    list half and half, and a level with fewer hands its places on: 18
+    untested parsers must not hide 10 dead files. The places left go to the
+    next rows in rank order.
     """
+    cap = per_rule(n) if cap is None else cap
+    taken: Counter = Counter()
+    capped = []
+    for r in ranked:
+        taken[r["rule"]] += 1
+        if taken[r["rule"]] <= cap:
+            capped.append(r)
+    ranked = capped
     first = {s: [r for r in ranked if r["stakes"] == s and not r["pushed_down"]] for s in ("bug", "dead")}
     bugs = min(len(first["bug"]), max(n - len(first["dead"]), (n + 1) // 2))
     chosen = {id(r) for r in first["bug"][:bugs] + first["dead"][: n - bugs]}

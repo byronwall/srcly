@@ -1,0 +1,15 @@
+{
+  "id": "9f0b72e5-e11f-4c6a-8739-fd34adda2855",
+  "kind": "node.created",
+  "actor": {
+    "kind": "agent",
+    "id": "token:9ce48c",
+    "label": "Agent token ...9ce48c"
+  },
+  "createdAt": "2026-12-10T17:05:39.438Z",
+  "summary": "Created \"Shape labels a one-area change local\" under \"Findings: structure rules (eval 2026-12)\".",
+  "nodeIds": [
+    "task-shape-labels-a-one-area-change-local",
+    "area-findings-structure-rules-eval-2026-12"
+  ]
+}
