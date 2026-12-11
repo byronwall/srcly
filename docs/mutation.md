@@ -15,7 +15,7 @@ When the command names the runner (not a package script) and the current folder 
 ## A whole diff in one session
 
 ```bash
-cd server/model-server-new && srcly mutate --changed --base origin/main --tests tests/test_adapter.py -- ../.venv/bin/python -m pytest -q
+cd server && srcly mutate --changed --base origin/main --tests tests/test_adapter.py -- ../.venv/bin/python -m pytest -q
 srcly mutate --at src/a.py:load --at src/b.py:save --tests tests/test_io.py -- uv run pytest -q
 ```
 
@@ -63,7 +63,7 @@ Why one place: when the command and srcly each picked tests, the run used both l
 
 R15 ([recommendations](research/metrics-2026-10-15/originals/recommendations.md), [reconciliation](research/metrics-2026-10-15/reconciliation.md)) says "do not launch mutation suites from Srcly". On 2026-12-06 Byron allowed one exception, with these limits:
 
-- A person or an agent starts it, on one symbol or on the functions one diff changed (widened from one symbol on 2026-12-10, TASK-0267 W3.4). No scan, `report`, `findings`, `explain` or ranking runs it or reads its results.
+- A person or an agent starts it, on one symbol or on the functions one diff changed (widened from one symbol on 2026-12-10). No scan, `report`, `findings`, `explain` or ranking runs it or reads its results.
 - Survivors are leads. The output gives no mutation score and no survivor rate. A survivor can be equivalent: no input that callers can give tells it apart.
 - The command after `--` is the user's. srcly does not choose, install or configure a test runner.
 
@@ -93,7 +93,7 @@ Two kinds of operator, each run one mutant at a time. Branch operators come from
 
 swap-constant, string-literal and regex also change a module-level constant the function reads by name, such as `_BARE_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_$]*")` read by `_login_name`. A name counts when the function reads it free: not a parameter, not assigned in the function, not an attribute (`x.LIMIT`), and not only inside a log call or a raise. Its mutants run with that function's control and tests, and show the constant's line.
 
-srcly writes no mutant whose only effect is on what a person or a log reads, because such a survivor is noise (Google's "arid" nodes, the TASK-0267 benchmark's largest noise class):
+srcly writes no mutant whose only effect is on what a person or a log reads, because such a survivor is noise (Google's "arid" nodes, the replay benchmark's largest noise class):
 
 - nothing in a log or telemetry call: `print`, a call on a receiver named `log`, `logger`, `logging`, `logfire`, `console`, `span`, `tracer`, `telemetry`, `statsd`, `warnings`, `stderr` or `stdout`; a telemetry method (`incr`, `gauge`, `timing`, `observe`, `set_attribute`, ...) on `metrics`, `stats` or `trace`; a log method (`info`, `warning`, ...) on a receiver with the word `log` in its name; or a function named with `log`, `telemetry` or `metric` and a verb such as `emit`, `record` or `event` (`emit_runtime_log`, not `log_in` or `math.log`). No assignment to a log or span field either (`span.outcome = ...`);
 - nothing in a `raise`, `throw` or `assert`, or in an exception's constructor (`ValueError("...")`, `new Error("...")`);
@@ -103,12 +103,12 @@ srcly writes no mutant whose only effect is on what a person or a log reads, bec
 
 Nor does srcly write a mutant another operator already makes: no swap-eq on a comparison that is a whole condition (negate), no swap-constant `n` → `n + 1` after `<` or `>=` in a condition (off-by-one), no empty-except on a body that is one call (delete-call) or that only passes or logs, no drop-await in Python on a whole statement (delete-call). A TypeScript `await (f)()` keeps its `await`, since without it the line can join the one above. A regex mutant must compile when the original does, and a pattern in a plain string with a backslash gets none: its text is not the pattern. `for`, `case`, `with`, `match` and `??` get no mutant; an `except` or `catch` without one is counted with them in the report's "no mutant for" list.
 
-The run order is the table's order: the control, then the operators whose survivors were most often real gaps on the TASK-0267 benchmark (the last column: survivors judged real, out of mutants run, over 35 changed functions in six Rel app PRs at srcly 2f9dd90e). Raw survival ranks a little differently, since string-literal and swap-constant survivors are often noise or equivalent. off-by-one had no mutant there and sits by swap-constant, its literal twin; swap-quantifier had two and sits by swap-eq. `--limit N` runs the control and the first N.
+The run order is the table's order: the control, then the operators whose survivors were most often real gaps on the replay benchmark (the last column: survivors judged real, out of mutants run, over 35 changed functions in six PRs of a private Python and TypeScript app at srcly 2f9dd90e). Raw survival ranks a little differently, since string-literal and swap-constant survivors are often noise or equivalent. off-by-one had no mutant there and sits by swap-constant, its literal twin; swap-quantifier had two and sits by swap-eq. `--limit N` runs the control and the first N.
 
 ## Mutants you write
 
 ```bash
-cd server/model-server-new && srcly mutate --patch no-restate.diff --patch first-epoch.diff --tests tests/test_adapter.py -- ../.venv/bin/python -m pytest -q
+cd server && srcly mutate --patch no-restate.diff --patch first-epoch.diff --tests tests/test_adapter.py -- ../.venv/bin/python -m pytest -q
 srcly mutate --replace 'src/query.ts:a >= b && flag::a >= b' -- pnpm vitest run
 srcly mutate --at src/query.ts:compareKeys --replace 'src/query.ts:return 0;::return 1;' -- pnpm vitest run
 ```
@@ -175,7 +175,7 @@ A kill by a test that never checks the result reads as coverage, and a survivor 
 | --- | --- | --- | --- |
 | `assert` | An `AssertionError` or `pytest.fail`, whose innermost project frame (the deepest frame under the checkout's Git root, in srcly's copy, that is not in `site-packages`, `dist-packages` or a venv) is a test file: a plain `assert`, unittest's `assertEqual`, numpy's `assert_array_equal` called from the test. | yes | yes |
 | `through` | The traceback, an explicit `raise ... from` cause, or a member of an exception group passes through a function the mutant changed (implicit `__context__` is not followed). | yes | no |
-| `in-test` | Any other exception whose innermost project frame is a test file: the test choked on the result in its own code. Weak, like any error raised after the function returned: on #2483 a test that reads `entry.op` from every appended row crashed on an extra settings row that none of its assertions checks. | no | no |
+| `in-test` | Any other exception whose innermost project frame is a test file: the test choked on the result in its own code. Weak, like any error raised after the function returned: in one benchmark case a test that reads `entry.op` from every appended row crashed on an extra settings row that none of its assertions checks. | no | no |
 | `timeout` | pytest-timeout's own message, or raised inside `pytest_timeout`. | no | no |
 | `xpass` | A strict `xfail` passed. | no | no |
 | `downstream` | Anything else: an error in a later helper, a fixture or a library. | no | no |
@@ -203,8 +203,8 @@ A kill is `strong` when one of its counted failures is strong, else `weak`. With
 ## Runners
 
 - **Cold** runs the command once per mutant. It is the only runner for `node --test`. `--cold` forces it.
-- **Warm Vitest**, when the command names `vitest` with no flag other than `run`: one Vitest instance loads once (Vitest 2, 3 or 4). For each mutant srcly writes it into the copy, invalidates every module in Vitest's module graphs (so each plugin's `resolveId`, `load` and `transform` run again, as in a cold run, and a module a plugin builds from a mutated file is built again), clears the last run's results and runs the test files again; the report holds only this run's files. On Visual Notes a mutant takes 0.04–0.09 s, against 0.8–1.8 s cold; on the Rel app client, whose tests start jsdom per file, about 0.6 s against 0.85 s.
-- **Warm pytest**, when the command names `pytest`: one pytest session, started with the command's own interpreter and arguments, collects the tests once, `conftest.py` and the project's imports included. Then it forks a child per mutant, and the child swaps the code object of each function the mutant changes, in memory: nothing is written to disk. On Rel app's `_commit_model_locked` (143 tests, about 7 s of imports before the first test) a mutant takes 0.3–0.8 s, against about 11 s cold.
+- **Warm Vitest**, when the command names `vitest` with no flag other than `run`: one Vitest instance loads once (Vitest 2, 3 or 4). For each mutant srcly writes it into the copy, invalidates every module in Vitest's module graphs (so each plugin's `resolveId`, `load` and `transform` run again, as in a cold run, and a module a plugin builds from a mutated file is built again), clears the last run's results and runs the test files again; the report holds only this run's files. On Visual Notes a mutant takes 0.04–0.09 s, against 0.8–1.8 s cold; on a larger React client whose tests start jsdom per file, about 0.6 s against 0.85 s.
+- **Warm pytest**, when the command names `pytest`: one pytest session, started with the command's own interpreter and arguments, collects the tests once, `conftest.py` and the project's imports included. Then it forks a child per mutant, and the child swaps the code object of each function the mutant changes, in memory: nothing is written to disk. On a 300-line write-path method (143 tests, about 7 s of imports before the first test) a mutant takes 0.3–0.8 s, against about 11 s cold.
 
 The warm pytest session:
 
@@ -216,7 +216,7 @@ The warm pytest session:
 6. **Kill checks.** A warm kill counts only when its failing test passes unmutated with the same tests before it, in the same order, in another child: a test that leans on a test outside the covering set, or on running alone, fails there too, and the mutant runs cold.
 7. **Cold confirmation.** Every warm survivor, every warm timeout, every kill its check did not back and every mutant the session refused or could not run then runs cold, with the mutant written to a copy's file, and the cold verdict stands. Cold runs go up to `--jobs` at once, each in its own copy of the checkout (made when needed, about 1.5 s each). A survivor that the cold run kills gets a note: the swap missed something, or a test is flaky. Warm kills are not rerun.
 
-On #2483's `_commit_model_locked` (34 mutants and the control): 28 s in all, against 459 s cold, with every verdict the same: copy 1.5 s, session start 8.7 s, baseline 3.1 s, 35 mutants 2.7 s with 7 jobs, and two survivors confirmed cold together in 11 s.
+On the same write-path method (34 mutants and the control): 28 s in all, against 459 s cold, with every verdict the same: copy 1.5 s, session start 8.7 s, baseline 3.1 s, 35 mutants 2.7 s with 7 jobs, and two survivors confirmed cold together in 11 s.
 
 The warm Vitest worker's verdicts count as cold ones would only where the two cannot differ:
 

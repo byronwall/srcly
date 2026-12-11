@@ -345,19 +345,19 @@ def test_run_outcomes_and_the_checkout_is_untouched(repo, capsys, cold):
 
 @pytest.mark.parametrize("cold", [True, False], ids=["cold", "warm"])
 def test_a_module_regex_the_function_reads_runs_through_the_guarded_path(repo, capsys, cold):
-    # #2482's shape: the tests fold a bare name and keep a quoted one, but never try `$` or a leading digit.
+    # A real gap's shape: the tests fold a bare name and keep a quoted one, but never try `$` or a leading digit.
     names = 'import re\n\n_BARE = re.compile(r"[A-Za-z_][A-Za-z0-9_$]*")\n\n\ndef login(raw):\n' \
             '    return raw.upper() if _BARE.fullmatch(raw) else raw\n'
     (repo / "names.py").write_text(names)
     (repo / "test_names.py").write_text("from names import login\n\n\ndef test_login():\n"
-                                        "    assert login('rel_service') == 'REL_SERVICE'\n    assert login('a-b') == 'a-b'\n")
+                                        "    assert login('user_name') == 'USER_NAME'\n    assert login('a-b') == 'a-b'\n")
     subprocess.run(["git", "add", "-A"], cwd=repo, check=True)
     code, res = _run(capsys, "names.py:login", cold=cold)
     assert code == 0, res
     rows = {(r["kind"], r["new"]): r["outcome"] for r in res["rows"]}
     assert rows[("regex", "[A-Za-z_][A-Za-z0-9_]*")] == "survived"  # the dollar gap
     assert rows[("regex", "[\\w\\W][A-Za-z0-9_$]*")] == "survived"  # the digit-first gap
-    assert rows[("regex", "[A-Za-z_][A-Z0-9_$]*")] == "killed"  # `rel_service` no longer folds
+    assert rows[("regex", "[A-Za-z_][A-Z0-9_$]*")] == "killed"  # `user_name` no longer folds
     assert {r["line"] for r in res["rows"] if r["kind"] == "regex"} == {3}
     assert all(r["function"] == "login" for r in res["rows"] if r["kind"] != "control")
     assert (repo / "names.py").read_text() == names
