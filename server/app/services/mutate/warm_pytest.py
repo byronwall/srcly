@@ -293,11 +293,8 @@ def _coverage():
         lib = CONFIG.get("coverage_lib")
         if not lib:
             return None, "coverage.py is not installed in the test environment"
-        # srcly's own coverage.py, in this child only: its folder holds nothing else. On 3.12 and later its
-        # sys.monitoring core needs no C extension built for this interpreter.
+        # srcly's own coverage.py, in this child only: its folder holds nothing else.
         sys.path.append(lib)
-        if sys.version_info >= (3, 12):
-            os.environ.setdefault("COVERAGE_CORE", "sysmon")
         try:
             import coverage
         except Exception as e:  # noqa: BLE001
@@ -305,7 +302,16 @@ def _coverage():
     if getattr(coverage.Coverage, "current", lambda: None)() is not None:
         return None, "coverage is already measuring this run (pytest-cov), so srcly cannot measure each test"
     names = sorted(set(TARGETS) | set(NAMED) | {s.filename for s in SWAPS.values() if s.filename})
-    return coverage.Coverage(data_file=None, config_file=False, include=names, branch=False), None
+    cov = coverage.Coverage(data_file=None, config_file=False, include=names, branch=False)
+    # The map needs every test that ran a line. The sys.monitoring core (the default from 3.14) records a line once,
+    # under the first test's context only, so ask for the C tracer; coverage.py uses its Python tracer when the C
+    # one does not load here. An older coverage.py has no core setting: it traces unless COVERAGE_CORE says sysmon.
+    try:
+        cov.set_option("run:core", "ctrace")
+    except Exception:  # noqa: BLE001
+        if os.environ.get("COVERAGE_CORE") == "sysmon":
+            os.environ.pop("COVERAGE_CORE")
+    return cov, None
 
 
 def child(session, job):
