@@ -579,7 +579,7 @@ def _headless_parser() -> argparse.ArgumentParser:
         description=(
             "Mutate one function's branches (negate, drop a guard, off-by-one, swap && and ||) in a scratch copy and "
             "run its tests on each. Survivors are leads: behavior no listed test checks. "
-            "srcly picks the tests (srcly refs, or --tests); the command after -- names the runner (vitest, pytest or node --test) "
+            "srcly picks the tests (srcly refs, or --tests); the command after -- names the runner (vitest, pytest, node --test or bun test) "
             "and its options only. --patch and --replace run mutants you write through the same checks; --replay "
             "runs one again by its ID. "
             "Example: srcly mutate --at src/lib/query.ts:compareKeys -- pnpm vitest run"
