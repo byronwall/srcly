@@ -1,6 +1,7 @@
 """srcly mutate: the operators on annotated fixtures, and whole runs on a small Python repo."""
 
 import collections
+import functools
 import json
 import os
 import re
@@ -9,6 +10,7 @@ import signal
 import subprocess
 import sys
 import time
+import types
 from pathlib import Path
 
 import pytest
@@ -1735,3 +1737,237 @@ def test_low_signal_tags_leave_behaviour_alone(tmp_path):
     f.write_text(UNTAGGED_MOD)
     tagged = [(m.kind, m.old, m.tags) for m in mutants.plan(f, "handle").mutants if m.tags]
     assert tagged == []
+
+
+# --- one session for several functions: --changed and several --at -------------------------------------------------
+
+OTHER = '''\
+def deco(f):
+    return f
+
+
+@deco
+def double(x):
+    if x < 0:
+        return 0
+    return x * 2
+'''
+
+OTHER_TEST = '''\
+from other import double
+
+
+def test_double():
+    assert double(-3) == 0
+    assert double(4) == 8
+'''
+
+
+def _commit(root: Path, message: str) -> None:
+    subprocess.run(["git", "add", "-A"], cwd=root, check=True)
+    subprocess.run(["git", "-c", "user.email=t@example.com", "-c", "user.name=t", "commit", "-qm", message], cwd=root,
+                   check=True)
+
+
+def _by_function(res: dict) -> dict:
+    return {f["symbol"].split("@")[0]: f for f in res["functions"]}
+
+
+@pytest.mark.parametrize("cold", [True, False], ids=["cold", "warm"])
+def test_changed_mutates_each_changed_function_in_one_session_as_one_run_each_would(repo, capsys, cold):
+    _commit(repo, "base")
+    # The diff changes clamp and adds deco and double (a decorated function: its chunk starts on the decorator line);
+    # count_down and unused do not change, and a test file is not code.
+    (repo / "mod.py").write_text(MOD.replace("    if x > hi:\n        return hi\n", "    if x > hi:\n        return hi  # top\n"))
+    (repo / "other.py").write_text(OTHER)
+    (repo / "test_other.py").write_text(OTHER_TEST)
+    _commit(repo, "change")
+    tests = ["test_mod.py", "test_other.py"]
+    code = command.run(None, PYTEST, changed=True, base="HEAD~1", tests=tests, cold=cold, fmt="json")
+    res = json.loads(capsys.readouterr().out)
+    assert code == 0, res
+    fns = _by_function(res)
+    assert set(fns) == {"clamp", "deco", "double"}, res
+    assert res["changed"]["functions"] == 3 and res["runner"] == ("cold" if cold else "warm pytest")
+    assert "rows" not in res and res["counts"] == {k: sum(f["counts"][k] for f in fns.values()) for k in res["counts"]}
+    for name, at in (("clamp", "mod.py:clamp"), ("deco", "other.py:deco"), ("double", "other.py:double")):
+        f = fns[name]
+        assert f["runner"] == res["runner"] and f["tests"] == tests and "copy_s" not in f
+        _, one = _run(capsys, at, tests=tests, cold=cold)
+        assert _cmp(f["rows"]) == _cmp(one["rows"]), name
+        assert f["control"]["outcome"] == one["control"]["outcome"] and f["counts"] == one["counts"]
+    assert (repo / "mod.py").read_text() != MOD and subprocess.run(
+        ["git", "status", "--porcelain"], cwd=repo, capture_output=True, text=True).stdout == ""
+
+
+@pytest.mark.parametrize("cold", [True, False], ids=["cold", "warm"])
+def test_changed_with_base_judges_and_ranks_each_function_as_its_own_run(kill_repo, capsys, cold):
+    # --base is also M4's: each function's kill strength, claims and survivor ranks equal an --at --base run's.
+    _commit(kill_repo, "base")
+    (kill_repo / "kill_mod.py").write_text(KILL_MOD.replace("    return x * 2\n", "    return x * 2  # changed\n")
+                                           .replace("    return a / b\n", "    return a / b  # changed\n"))
+    (kill_repo / "test_kill.py").write_text(KILL_TEST + "\n\ndef test_scale():\n    assert scale(3) == 6\n")
+    _commit(kill_repo, "change")
+    tests = ["test_kill.py"]
+    code = command.run(None, PYTEST, changed=True, base="HEAD~1", tests=tests, cold=cold, fmt="json")
+    res = json.loads(capsys.readouterr().out)
+    assert code == 0 and res["merge_base"] and "weak_kills" in res, res
+    fns = _by_function(res)
+    assert set(fns) == {"scale", "ratio"}, res
+    keys = ("id", "outcome", "strength", "claimed", "rank", "lead", "rank_reasons")
+    for name in ("scale", "ratio"):
+        _, one = _run(capsys, f"kill_mod.py:{name}", tests=tests, cold=cold, base="HEAD~1")
+        assert fns[name]["changed_lines"] == one["changed_lines"], name
+        assert [{k: r.get(k) for k in keys} for r in fns[name]["rows"]] == \
+            [{k: r.get(k) for k in keys} for r in one["rows"]], name
+
+
+def test_several_at_share_a_session_and_a_function_the_tests_skip_is_na(repo, capsys):
+    tests = ["test_mod.py"]
+    code = command.run(["mod.py:clamp", "mod.py:count_down", "mod.py:unused"], PYTEST, tests=tests, fmt="json")
+    res = json.loads(capsys.readouterr().out)
+    assert code == 0 and res["runner"] == "warm pytest" and "changed" not in res, res
+    fns = _by_function(res)
+    for name in ("clamp", "count_down"):
+        _, one = _run(capsys, f"mod.py:{name}", tests=tests)
+        assert _cmp(fns[name]["rows"]) == _cmp(one["rows"]) and "na" not in fns[name]
+    # No test calls unused: its control survives, so its mutants say nothing, as in a run of its own.
+    assert "do not run unused" in fns["unused"]["na"] and fns["unused"]["rows"] == [fns["unused"]["control"]]
+    command.run(["mod.py:clamp", "mod.py:unused"], PYTEST, tests=tests)
+    out = capsys.readouterr().out
+    assert out.startswith("srcly mutate several --at: 2 functions, 1 ran, 1 N/A") and "N/A: the control mutant" in out
+
+
+def test_changed_refuses_mutants_you_write_and_lists_without_running(repo, capsys):
+    with pytest.raises(SystemExit, match="--changed and several --at run srcly's own mutants"):
+        command.run(None, PYTEST, changed=True, replaces=["mod.py:x < lo::x <= lo"])
+    with pytest.raises(SystemExit, match="--max-functions goes with --changed"):
+        command.run("mod.py:clamp", PYTEST, max_functions=1)
+    _commit(repo, "base")
+    (repo / "other.py").write_text(OTHER)
+    (repo / "mod.py").write_text(MOD.replace("return x\n", "return x  # changed\n", 1))
+    _commit(repo, "change")
+    assert command.run(None, [], changed=True, base="HEAD~1", list_only=True, fmt="json", max_functions=1) == 0
+    res = json.loads(capsys.readouterr().out)
+    assert [f["symbol"].split("@")[0] for f in res["functions"]] == ["double"]  # 4 added lines beat clamp's 1
+    assert [(x["file"], x["why"]) for x in res["changed"]["skipped"]] == [
+        ("mod.py", "over --max-functions 1"), ("other.py", "over --max-functions 1")]
+    assert res["functions"][0]["planned"][0]["kind"] == "control"
+
+
+SIGN_JS = ("export function fire(flag) {\n  if (!flag) {\n    setTimeout(() => { throw new Error(\"late\"); }, 0);\n  }\n"
+           "  return 1;\n}\n")
+SIGN_TEST_JS = ('import { test, expect } from "vitest";\nimport { fire } from "./sign.js";\n'
+                'test("fire", async () => {\n  expect(fire(true)).toBe(1);\n  await new Promise((r) => setTimeout(r, 20));\n});\n')
+
+
+@needs_vitest
+def test_warm_vitest_over_two_files_matches_cold(vrepo, capsys):
+    # fire's negate mutant throws after its test passed: an unhandled error, which kills that mutant and must not
+    # carry over to clamp's mutants in the next file. Each verdict must equal the cold run's.
+    (vrepo / "sign.js").write_text(SIGN_JS)
+    (vrepo / "sign.test.js").write_text(SIGN_TEST_JS)
+    subprocess.run(["git", "add", "-A"], cwd=vrepo, check=True)
+    at, tests, cmd = ["sign.js:fire", "mod.js:clamp"], ["sign.test.js", "mod.test.js"], ["node_modules/.bin/vitest", "run"]
+    out = {}
+    for cold in (False, True):
+        assert command.run(at, cmd, tests=tests, cold=cold, fmt="json") == 0
+        out[cold] = json.loads(capsys.readouterr().out)
+    warm = out[False]
+    assert warm["runner"] == "warm vitest" and out[True]["runner"] == "cold", warm["notes"]
+    for w, c in zip(warm["functions"], out[True]["functions"]):
+        assert _cmp(w["rows"]) == _cmp(c["rows"]), w["symbol"]
+    rows = [r for f in warm["functions"] for r in f["rows"]]
+    assert any(r["outcome"] == "killed" and "late" in r["why"] for r in rows)
+    # A warm kill stands once the unmutated run after the mutants passes the baseline's tests; every other warm
+    # verdict is a lead that a cold run confirms.
+    assert {r["runner"] for r in rows if r["outcome"] == "killed"} == {"warm"}
+    assert all(r["runner"] == "cold" and r["warm"] == "survived" for r in rows if r["outcome"] == "survived")
+    assert warm["cold_baseline_s"] > 0 and "checks_s" in warm
+
+
+@needs_vitest
+def test_warm_vitest_refuses_a_pool_that_keeps_modules(vrepo, capsys):
+    (vrepo / "vitest.config.js").write_text("export default { test: { isolate: false } };\n")
+    subprocess.run(["git", "add", "-A"], cwd=vrepo, check=True)
+    code = command.run("mod.js:clamp", ["node_modules/.bin/vitest", "run"], tests=["mod.test.js"], limit=1, fmt="json")
+    res = json.loads(capsys.readouterr().out)
+    assert code == 0 and res["runner"] == "cold", res
+    assert any("isolate is false" in n for n in res["notes"]), res["notes"]
+
+
+GEN_CONFIG = """import { readFileSync } from "node:fs";
+// A codegen plugin: a table built from table.js's KEY, as a route or i18n manifest plugin builds one.
+const gen = {
+  name: "gen",
+  resolveId(id) { if (id === "virtual:tbl") return "\\0virtual:tbl"; },
+  load(id) {
+    if (id !== "\\0virtual:tbl") return;
+    const key = /KEY = "([^"]*)"/.exec(readFileSync("table.js", "utf8"))[1];
+    return `export default ${JSON.stringify({ [key]: 1 })};`;
+  },HOOK
+};
+export default { plugins: [gen], test: {} };
+"""
+TABLE_JS = ('import tbl from "virtual:tbl";\nexport const KEY = "abc";\nexport function look(x) {\n  if (x < 0) return 0;\n'
+            '  return tbl[KEY];\n}\n')
+TABLE_TEST_JS = ('import { test, expect } from "vitest";\nimport { look } from "./table.js";\n'
+                 'test("look", () => {\n  expect(look(1)).toBe(1);\n  expect(look(-1)).toBe(0);\n});\n')
+
+
+@needs_vitest
+def test_warm_vitest_rebuilds_what_a_plugin_builds_from_a_mutated_file(vrepo, capsys):
+    # The plugin's table follows table.js's KEY: a mutant that empties the string makes a table with an empty key, so
+    # look still finds it and the mutant survives cold. A warm worker that kept the first table killed it.
+    (vrepo / "vitest.config.js").write_text(GEN_CONFIG.replace("HOOK", ""))
+    (vrepo / "table.js").write_text(TABLE_JS)
+    (vrepo / "table.test.js").write_text(TABLE_TEST_JS)
+    subprocess.run(["git", "add", "-A"], cwd=vrepo, check=True)
+    out = {}
+    for cold in (False, True):
+        assert command.run("table.js:look", ["node_modules/.bin/vitest", "run"], tests=["table.test.js"], cold=cold,
+                           fmt="json") == 0
+        out[cold] = json.loads(capsys.readouterr().out)
+    assert out[False]["runner"] == "warm vitest", out[False]["notes"]
+    assert _cmp(out[False]["rows"]) == _cmp(out[True]["rows"])
+    assert any(r["kind"] == "string-literal" and r["outcome"] == "survived" for r in out[False]["rows"])
+    # A plugin hook that runs once per server would keep what it built: srcly runs cold.
+    (vrepo / "vitest.config.js").write_text(GEN_CONFIG.replace("HOOK", "\n  buildStart() {},"))
+    subprocess.run(["git", "add", "-A"], cwd=vrepo, check=True)
+    assert command.run("table.js:look", ["node_modules/.bin/vitest", "run"], tests=["table.test.js"], fmt="json") == 0
+    res = json.loads(capsys.readouterr().out)
+    assert res["runner"] == "cold" and any("the plugin gen has a hook that runs once" in n for n in res["notes"])
+
+
+def test_warm_vitest_refuses_setups_where_warm_and_cold_can_differ():
+    refuse = functools.partial(runners.WarmVitest._refuse, types.SimpleNamespace(targets=[]))
+    for project, why in (({"poolIsolate": False}, "isolate is false"), ({"pool": "vmForks"}, "keeps modules"),
+                         ({"pool": "a custom pool"}, "not forks or threads"), ({"single": True}, "one process"),
+                         ({"once": ["vitest", "vite:css", "gen"]}, "the plugin gen"), ({"globalSetup": 1}, "globalSetup"),
+                         ({"browser": True}, "browser")):
+        with pytest.raises(runners.WarmError, match=why):
+            refuse({"projects": [{"name": "", **project}]})
+    refuse({"projects": [{"name": "", "pool": "forks", "isolate": True, "once": ["vitest", "alias", "vite:css"]}]})
+
+
+def test_changed_keeps_python_warm_when_the_diff_also_changes_typescript(repo, capsys):
+    _commit(repo, "base")
+    (repo / "mod.py").write_text(MOD.replace("    if x > hi:\n        return hi\n", "    if x > hi:\n        return hi  # top\n"))
+    (repo / "lib.ts").write_text("export function sign(x: number) {\n  if (x < 0) return -1;\n  return 1;\n}\n")
+    _commit(repo, "change")
+    code = command.run(None, PYTEST, changed=True, base="HEAD~1", tests=["test_mod.py"], fmt="json")
+    res = json.loads(capsys.readouterr().out)
+    assert code == 0 and res["runner"] == "warm pytest", res["notes"]
+    fns = _by_function(res)
+    _, one = _run(capsys, "mod.py:clamp", tests=["test_mod.py"])
+    assert _cmp(fns["clamp"]["rows"]) == _cmp(one["rows"])
+    assert "do not run sign" in fns["sign"]["na"] and fns["sign"]["control"]["runner"] == "cold"
+    assert any("swaps Python code only" in n for n in res["notes"])
+    (repo / "notes.md").write_text("# x\n")
+    with pytest.raises(SystemExit, match="reads TypeScript, JavaScript and Python files only"):
+        command.run(["mod.py:clamp", "notes.md:x"], PYTEST, tests=["test_mod.py"])
+
+
+def test_at_a_line_finds_an_exported_typescript_function(vrepo, capsys):
+    assert command.run("mod.js@1", [], list_only=True, fmt="json") == 0
+    assert json.loads(capsys.readouterr().out)["symbol"] == "clamp@1"
