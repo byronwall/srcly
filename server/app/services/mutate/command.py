@@ -33,7 +33,7 @@ import tempfile
 import threading
 import time
 from contextlib import contextmanager
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Iterator
 
@@ -418,16 +418,28 @@ class Candidate:
     callers: list[str]
 
 
-def run(at: str | None, cmd: list[str], *, tests: list[str] | None = None, cold: bool = False,
+def run(at: str | list[str] | None, cmd: list[str], *, tests: list[str] | None = None, cold: bool = False,
         timeout: float | None = None, limit: int | None = None, fmt: str = "md", list_only: bool = False,
         patches: list[str] | None = None, replaces: list[str] | None = None, replay: str | None = None,
-        receipt: str | None = None, jobs: int | None = None, base: str | None = None) -> int:
+        receipt: str | None = None, jobs: int | None = None, changed: bool = False, base: str | None = None,
+        max_functions: int | None = None) -> int:
     """
     One run: ``--at``'s own mutants, the caller-written ``--patch`` and ``--replace`` mutants, or both, on one file;
-    or ``--replay`` one recorded mutant. Every run prints its report (or JSON receipt), writes the receipt to
+    or ``--replay`` one recorded mutant; or one session for several functions: every function a diff changed
+    (``changed``) or several ``--at``. Every run prints its report (or JSON receipt), writes the receipt to
     ``receipt`` when given, and records each mutant it planned for ``--replay``.
     """
     started = time.time()
+    ats = [a for a in (at if isinstance(at, list) else [at]) if a]
+    many = changed or len(ats) > 1
+    if many and (patches or replaces or replay):
+        raise SystemExit("srcly mutate: --changed and several --at run srcly's own mutants; run --patch, --replace and "
+                         "--replay once per function")
+    if changed and ats:
+        raise SystemExit("srcly mutate: --changed mutates the diff's functions; give --at in a run of its own")
+    if max_functions and not changed:
+        raise SystemExit("srcly mutate: --max-functions goes with --changed")
+    at = ats[0] if ats else None
     here = Path.cwd().resolve()
     # Paths the caller gave are the caller's, also when --replay runs from the recorded folder.
     if receipt:
@@ -449,14 +461,19 @@ def run(at: str | None, cmd: list[str], *, tests: list[str] | None = None, cold:
             at = f"{record['file_shown']}:{record['symbol']}"
     result: dict = {"schema": SCHEMA}
     jobs = jobs or default_jobs()
-    code = _run(result, at, cmd, tests, cold, timeout, limit, fmt, list_only, patches or [], replaces or [], record, jobs,
-                base)
+    if many:
+        code = _run_many(result, ats, changed, base, max_functions, cmd, tests, cold, timeout, limit, fmt, list_only, jobs)
+    else:
+        code = _run(result, at, cmd, tests, cold, timeout, limit, fmt, list_only, patches or [], replaces or [], record,
+                    jobs, base)
     result["started"] = time.strftime("%Y-%m-%dT%H:%M:%S%z", time.localtime(started))
     result["total_s"] = round(time.time() - started, 2)
     caller.save(result.pop("_records", []))
     planned = result.pop("_list", False)
     if fmt == "json":
         print(json.dumps(result, indent=1))
+    elif "functions" in result:
+        print(_format_many(result, planned))
     else:
         print(_format_plan(result) if planned else _format(result))
     if receipt:
@@ -530,6 +547,13 @@ def _changed_lines(top: Path, merge_base: str, rel: str) -> set[int]:
     return lines
 
 
+def _merge_base(top: Path, base: str) -> str:
+    try:
+        return _git(top, "merge-base", "--end-of-options", base, "HEAD").strip()
+    except subprocess.CalledProcessError:
+        raise SystemExit(f"srcly mutate: --base {base}: no merge base with HEAD (is it a branch or commit here?)")
+
+
 def _ranges(lines: set[int]) -> list[list[int]]:
     """``{3, 4, 5, 9}`` → ``[[3, 5], [9, 9]]``."""
     out: list[list[int]] = []
@@ -539,6 +563,58 @@ def _ranges(lines: set[int]) -> list[list[int]]:
         else:
             out.append([n, n])
     return out
+
+
+def _sid(rel_top: str, src: bytes, m) -> str:
+    """srcly's own mutant's ID. Not the symbol (`--at f:clamp` and `--at f:clamp@1` name the same mutants); the
+    column tells two comparisons on one line apart."""
+    col = m.start - (src.rfind(b"\n", 0, m.start) + 1)
+    return caller.mutant_id(rel_top, m.kind, [m.line, col, m.old, m.new])
+
+
+def _plan_symbol(path: Path, symbol: str, at: str, shown: str, src: bytes):
+    """The plan for ``symbol`` in ``path``: a name (``Outer.name``, ``name@line``), or ``@<line>``, the innermost named
+    function around that line's first character."""
+    if not symbol.startswith("@"):
+        return gen.plan(path, symbol, shown)
+    line = int(symbol[1:])
+    starts = [0] + [i + 1 for i, b in enumerate(src) if b == 10]
+    if not 1 <= line <= len(starts):
+        raise SystemExit(f"srcly mutate: --at {at}: {shown} has {len(starts)} lines")
+    text = src[starts[line - 1] :].split(b"\n", 1)[0]
+    off = starts[line - 1] + len(text) - len(text.lstrip())
+    f = gen.enclosing(path, src, off)
+    if f is None and text.strip():
+        # `export function f() {`: the line's first character is the export statement's, its last the function's.
+        f = gen.enclosing(path, src, starts[line - 1] + len(text.rstrip()) - 1)
+    if f is None:
+        raise SystemExit(f"srcly mutate: --at {at}: line {line} of {shown} is in no named function")
+    return gen.plan(path, f[0], shown, start=f[1])
+
+
+def _own_spans(own: list, plan, path: Path, src: bytes) -> dict[int, tuple[int, int] | None]:
+    """
+    The lines whose tests can tell each of srcly's own mutants apart (the warm pytest session runs only those tests):
+    its own mutant's text (a drop-guard's body), the whole function for the control. Only lines in the body count:
+    the `def` line, decorators and module-level code run at import, before any test, so the map never holds them,
+    and a mutant there (a default, a constant the function reads) runs every test (None). Coverage credits a
+    statement that spans lines to the lines its bytecode names, so a mutant inside a multi-line string or call widens
+    to the whole statement: more tests, never fewer.
+    """
+    spans: dict[int, tuple[int, int] | None] = {}
+    body = (own[0].line, plan.lines[1]) if own and own[0].kind == "control" else None
+    stmts = _statements(path, src)
+    for m in own:
+        if m.kind == "control":
+            spans[id(m)] = tuple(plan.lines)
+            continue
+        span = m.body if m.kind == "drop-guard" and m.body is not None else (m.line, m.line + m.old.count("\n"))
+        if body and body[0] <= span[0] and span[1] <= body[1]:
+            wide = (_innermost(stmts, span[0])[0], _innermost(stmts, span[1])[1])
+            spans[id(m)] = wide if body[0] <= wide[0] and wide[1] <= body[1] else span
+        else:
+            spans[id(m)] = None
+    return spans
 
 
 def _run(result: dict, at, cmd, tests, cold, timeout, limit, fmt, list_only, patches, replaces, record, jobs,
@@ -587,20 +663,8 @@ def _run(result: dict, at, cmd, tests, cold, timeout, limit, fmt, list_only, pat
     # The function around each caller-written mutant (its name and first byte): its control proves the tests run it.
     found = {cm.id: gen.enclosing(path, *cm.where(src)) for cm in cms}
     first = next((f for f in found.values() if f), None)
-    if symbol is not None and symbol.startswith("@"):
-        # `--at file@line`: the innermost named function around the line's first character.
-        line = int(symbol[1:])
-        starts = [0] + [i + 1 for i, b in enumerate(src) if b == 10]
-        if not 1 <= line <= len(starts):
-            raise SystemExit(f"srcly mutate: --at {at}: {shown} has {len(starts)} lines")
-        text = src[starts[line - 1] :].split(b"\n", 1)[0]
-        off = starts[line - 1] + len(text) - len(text.lstrip())
-        f = gen.enclosing(path, src, off)
-        if f is None:
-            raise SystemExit(f"srcly mutate: --at {at}: line {line} of {shown} is in no named function")
-        plan = gen.plan(path, f[0], shown, start=f[1])
-    elif symbol is not None:
-        plan = gen.plan(path, symbol, shown)
+    if symbol is not None:
+        plan = _plan_symbol(path, symbol, at, shown, src)
     elif first is not None:
         plan = gen.plan(path, first[0], shown, start=first[1])
     else:
@@ -610,10 +674,7 @@ def _run(result: dict, at, cmd, tests, cold, timeout, limit, fmt, list_only, pat
     fn_name = plan.symbol if plan.start >= 0 else None
 
     def sid(m) -> str:
-        # Not the symbol (`--at f:clamp` and `--at f:clamp@1` name the same mutants); the column tells two
-        # comparisons on one line apart.
-        col = m.start - (src.rfind(b"\n", 0, m.start) + 1)
-        return caller.mutant_id(rel_top, m.kind, [m.line, col, m.old, m.new])
+        return _sid(rel_top, src, m)
 
     own = plan.mutants
     if specs and not at:
@@ -634,28 +695,10 @@ def _run(result: dict, at, cmd, tests, cold, timeout, limit, fmt, list_only, pat
     ms = own + cms
     groups = {sid(m): fn_name for m in own}
     controls: dict[str, gen.Mutant | None] = {}
-    # The lines whose tests can tell each mutant apart (the warm pytest session runs only those tests): its own
-    # mutant's text (a drop-guard's body), the whole function for the control and for a mutant you wrote.
-    # Only lines in the body count: the `def` line, decorators and module-level code run at import, before any test,
-    # so the map never holds them, and a mutant there (a default, a constant the function reads) runs every test.
-    # Coverage credits a statement that spans lines to the lines its bytecode names, so a mutant inside a
-    # multi-line string or call widens to the whole statement: more tests, never fewer.
-    spans: dict[int, tuple[int, int] | None] = {}
+    spans = _own_spans(own, plan, path, src)
     # The first byte of the function whose control covers each mutant, in the file as planned: the cold runs find the
     # mutated function's lines from it, for the kill evidence.
     fn_start: dict[int, int] = {}
-    body = (own[0].line, plan.lines[1]) if own and own[0].kind == "control" else None
-    stmts = _statements(path, src)
-    for m in own:
-        if m.kind == "control":
-            spans[id(m)] = tuple(plan.lines)
-            continue
-        span = m.body if m.kind == "drop-guard" and m.body is not None else (m.line, m.line + m.old.count("\n"))
-        if body and body[0] <= span[0] and span[1] <= body[1]:
-            wide = (_innermost(stmts, span[0])[0], _innermost(stmts, span[1])[1])
-            spans[id(m)] = wide if body[0] <= wide[0] and wide[1] <= body[1] else span
-        else:
-            spans[id(m)] = None
     for cm in cms:
         f = found[cm.id]
         if f is None:
@@ -684,10 +727,7 @@ def _run(result: dict, at, cmd, tests, cold, timeout, limit, fmt, list_only, pat
         result["replay"] = record["id"]
     changed: set[int] = set()
     if base:
-        try:
-            merge_base = _git(top, "merge-base", "--end-of-options", base, "HEAD").strip()
-        except subprocess.CalledProcessError:
-            raise SystemExit(f"srcly mutate: --base {base}: no merge base with HEAD (is it a branch or commit here?)")
+        merge_base = _merge_base(top, base)
         changed = _changed_lines(top, merge_base, rel_top)
         result.update(base=base, merge_base=merge_base, changed_lines=_ranges(changed))
     for m in own:
@@ -733,36 +773,7 @@ def _run(result: dict, at, cmd, tests, cold, timeout, limit, fmt, list_only, pat
         return 0
     if not cmd:
         raise SystemExit("srcly mutate: give the test command after --, such as -- pnpm vitest run")
-    given = cmd
-    # A runner named after -- runs from the file's package when the current folder has no config for it.
-    named = runners.runner_of(cmd)
-    run_dir = run_folder(named[0], cwd, path) if named else cwd
-    if runners.script_folder(cmd, run_dir):
-        raise SystemExit(f"srcly mutate: {' '.join(cmd)} runs a package script from the folder that holds its package.json, "
-                         "not from here; run srcly mutate from that folder")
-    cmd = runners.expand_script(cmd, run_dir)
-    script = f" (the package script runs: {' '.join(cmd)})" if cmd != given else ""
-    # srcly owns the test list: one place picks the tests, and the report names them. So srcly runs only
-    # runners whose words it reads, and refuses a command that picks tests itself.
-    if runners.runner_of(cmd) is None:
-        raise SystemExit(
-            f"srcly mutate: srcly runs Vitest, pytest or node --test, so that it knows which tests run; it cannot read "
-            f"{' '.join(given)}{script}. Name the runner after --, such as -- pnpm vitest run, -- uv run pytest or "
-            "-- node --test. Another runner needs support in srcly first (docs/mutation.md).")
-    picked = runners.picks_tests(cmd)
-    if picked:
-        raise SystemExit(
-            f"srcly mutate: the command picks tests itself ({' '.join(picked)}){script}; srcly picks them. Name the tests "
-            "with --tests <test file> ..., or leave them out for the files srcly refs lists. The command after -- names "
-            "the runner and its options only; write a flag's value as --flag=value.")
-    result.update(command=given)
-    if cmd != given:
-        result["ran_as"] = cmd
-    if run_dir != cwd:
-        result["run_from"] = os.path.relpath(run_dir, cwd)
-        notes.append(f"{_where(cwd, top)} has no "
-                     f"{runners.kind_of(cmd)} config; ran from {result['run_from']}, the nearest folder above the file "
-                     "that has one")
+    run_dir, cmd = _prepare_command(cmd, cwd, top, [path], result, notes)
     if cms and not any(found.values()):
         notes.append("the mutants are outside any function, so no control proves the tests run them")
 
@@ -796,15 +807,300 @@ def _run(result: dict, at, cmd, tests, cold, timeout, limit, fmt, list_only, pat
         with _terminate_as_exit():
             by_id = {(m.id if isinstance(m, caller.CallerMutant) else sid(m)): m
                      for m in [*ms, *(c for c in controls.values() if c is not None)]}
-            info = {"fn_start": fn_start, "changed": changed, "by_id": by_id}
-            return _run_in_copy(top, cwd, run_dir, path, rel_top, scratch, plan, ms, cmd, itertools.chain([first], cands),
-                                cold, timeout, result, notes, fmt, held.set, guard, row, controls, records, spans, jobs,
-                                info)
+            target = _Target(path, rel_top, shown, plan, ms, spans, controls, row, records, result, fn_start, changed,
+                             by_id)
+            return _run_in_copy(top, cwd, run_dir, [target], scratch, cmd, itertools.chain([first], cands), cold,
+                                timeout, result, notes, fmt, held.set, guard, jobs)
     finally:
         held.set(None)
         shutil.rmtree(scratch, ignore_errors=True)
         guard.check()  # after the processes are gone; replaces the result or error with the damage report
 
+
+def _prepare_command(cmd: list[str], cwd: Path, top: Path, paths: list[Path], result: dict,
+                     notes: list[str]) -> tuple[Path, list[str]]:
+    """
+    The folder the command runs from and the command as it runs (a package script expanded). Every file must run from
+    the same folder; srcly stops when the command picks tests or is not one it reads.
+    """
+    given = cmd
+    # A runner named after -- runs from the file's package when the current folder has no config for it.
+    named = runners.runner_of(cmd)
+    dirs = list(dict.fromkeys(run_folder(named[0], cwd, p) if named else cwd for p in paths))
+    if len(dirs) > 1:
+        raise SystemExit(f"srcly mutate: the files run from different folders ({', '.join(_where(d, top) for d in dirs)}): "
+                         "run srcly mutate from the folder that holds the runner's config, once per package")
+    run_dir = dirs[0]
+    if runners.script_folder(cmd, run_dir):
+        raise SystemExit(f"srcly mutate: {' '.join(cmd)} runs a package script from the folder that holds its package.json, "
+                         "not from here; run srcly mutate from that folder")
+    cmd = runners.expand_script(cmd, run_dir)
+    script = f" (the package script runs: {' '.join(cmd)})" if cmd != given else ""
+    # srcly owns the test list: one place picks the tests, and the report names them. So srcly runs only
+    # runners whose words it reads, and refuses a command that picks tests itself.
+    if runners.runner_of(cmd) is None:
+        raise SystemExit(
+            f"srcly mutate: srcly runs Vitest, pytest or node --test, so that it knows which tests run; it cannot read "
+            f"{' '.join(given)}{script}. Name the runner after --, such as -- pnpm vitest run, -- uv run pytest or "
+            "-- node --test. Another runner needs support in srcly first (docs/mutation.md).")
+    picked = runners.picks_tests(cmd)
+    if picked:
+        raise SystemExit(
+            f"srcly mutate: the command picks tests itself ({' '.join(picked)}){script}; srcly picks them. Name the tests "
+            "with --tests <test file> ..., or leave them out for the files srcly refs lists. The command after -- names "
+            "the runner and its options only; write a flag's value as --flag=value.")
+    result.update(command=given)
+    if cmd != given:
+        result["ran_as"] = cmd
+    if run_dir != cwd:
+        result["run_from"] = os.path.relpath(run_dir, cwd)
+        notes.append(f"{_where(cwd, top)} has no "
+                     f"{runners.kind_of(cmd)} config; ran from {result['run_from']}, the nearest folder above the file "
+                     "that has one")
+    return run_dir, cmd
+
+
+# The fields of a whole-diff run's session that each function's receipt repeats: how it ran, not how long it took
+# (the session's times are in the run's own receipt, once).
+SESSION_FIELDS = ("command", "ran_as", "run_from", "tests", "tests_from", "runner", "baseline", "timeout_s", "jobs",
+                  "selection", "cold_timeout_s", "stop", "touched_tests")
+SESSION_ONLY = ("notes", "copy_s", "startup_s", "baseline_s", "cold_baseline_s", "mutants_s", "checks_s", "confirm_s",
+                "evidence_s")
+
+
+def changed_functions(cwd: Path, base: str | None) -> tuple[list[dict], dict]:
+    """
+    The code functions and methods a diff changed under ``cwd``, as ``srcly changes --mode net`` lists them: against
+    ``base`` (to HEAD and the working tree's edits, which the copy holds), else this branch against its base. Each is
+    ``{path (absolute), name, startLine, endLine, netAdded, netDeleted, status}``; the second value says which diff.
+    """
+    from app.services import reporting
+    from app.services.changelens import service
+    from app.services.changelens.window import LensError, Params
+
+    params = Params(window="custom" if base else "branch", mode="net", base=base, head="HEAD" if base else None)
+    try:
+        payload = json.loads(reporting._json_dumps(service.build_payload(cwd, params)))
+    except LensError as exc:
+        raise SystemExit(f"srcly mutate --changed: {exc}") from exc
+    sel = payload.get("selection") or {}
+    top = Path(sel.get("repoRoot") or sel.get("repo_root") or git_top(cwd))
+    out = []
+    for ch in payload.get("chunks", []):
+        if ch.get("kind") not in ("function", "method") or ch.get("fileClass") != "code" or ch.get("status") == "deleted":
+            continue
+        out.append({"path": top / ch["path"], "name": ch["id"].split("::", 1)[-1], "startLine": ch.get("startLine"),
+                    "endLine": ch.get("endLine"), "netAdded": ch.get("netAdded", ch.get("added")),
+                    "netDeleted": ch.get("netDeleted", ch.get("deleted")), "status": ch.get("status")})
+    base_ep, head_ep = sel.get("base") or {}, sel.get("head") or {}
+    return out, {"base": base or base_ep.get("ref"), "base_sha": base_ep.get("sha"), "head_sha": head_ep.get("sha"),
+                 "includes_worktree": sel.get("includesWorktree", sel.get("includes_worktree"))}
+
+
+def _chunk_function(path: Path, src: bytes, first: int, last: int) -> tuple[str, int] | None:
+    """
+    The function a changed chunk is: the first line from ``first`` to ``last`` whose innermost named function starts
+    in that range. Not the chunk's name, which can differ from srcly mutate's (an async method's multi-line
+    signature), and not ``first`` alone, which may be a decorator line that no function holds.
+    """
+    starts = [0] + [i + 1 for i, b in enumerate(src) if b == 10]
+    for line in range(max(1, first), min(last, len(starts)) + 1):
+        text = src[starts[line - 1] :].split(b"\n", 1)[0]
+        if not text.strip():
+            continue
+        f = gen.enclosing(path, src, starts[line - 1] + len(text) - len(text.lstrip()))
+        if f is not None and first <= src.count(b"\n", 0, f[1]) + 1 <= last:
+            return f
+    return None
+
+
+def _own_target(path: Path, top: Path, cwd: Path, plan, limit: int | None, session: dict, ctx: dict) -> _Target:
+    """A function of a whole-diff run: srcly's own mutants, with the control first."""
+    src, rel_top, shown = plan.src, path.relative_to(top).as_posix(), os.path.relpath(path, cwd)
+    own = plan.mutants
+    if limit is not None:
+        own = [m for m in own if m.kind == "control"] + [m for m in own if m.kind != "control"][:limit]
+    fn_name = plan.symbol if plan.start >= 0 else None
+    file_sha = hashlib.sha256(src).hexdigest()
+
+    def row(m) -> dict:
+        out = asdict(Row(m.kind, m.line, m.old, m.new, "", "", 0.0, _sid(rel_top, src, m), None, "srcly", "", fn_name))
+        if getattr(m, "tags", ()):
+            out["tags"], out["tag_why"] = list(m.tags), m.tag_why
+        return out
+
+    def records(rows: list[dict]) -> list[dict]:
+        ids = {_sid(rel_top, src, m) for m in own}
+        return [{"id": r["id"], "source": "srcly", "kind": r["kind"], "name": "", "cwd": str(cwd), "top": str(top),
+                 "file": rel_top, "file_shown": shown, "symbol": plan.symbol, "line": r["line"], "old": r["old"],
+                 "new": r["new"], "command": ctx.get("cmd"), "tests": session.get("tests") or None, "file_sha": file_sha}
+                for r in rows if r["kind"] != "control" and r["id"] in ids]
+
+    res = {"srcly": session["srcly"], "checkout": session["checkout"], "file": shown, "symbol": plan.symbol,
+           "lines": list(plan.lines), "decision_points": plan.decision_points, "nested_functions": plan.nested_functions,
+           "skipped_markers": plan.skipped, "mutants": sum(1 for m in own if m.kind != "control")}
+    changed: set[int] = set()
+    if session.get("merge_base"):
+        changed = _changed_lines(top, session["merge_base"], rel_top)
+        res.update(base=session["base"], merge_base=session["merge_base"], changed_lines=_ranges(changed))
+    fn_start = {id(m): plan.start for m in own} if plan.start >= 0 else {}
+    by_id = {_sid(rel_top, src, m): m for m in own}
+    return _Target(path, rel_top, shown, plan, own, _own_spans(own, plan, path, src), {}, row, records, res, fn_start,
+                   changed, by_id)
+
+
+def _run_many(result: dict, ats: list[str], changed: bool, base: str | None, max_functions: int | None, cmd, tests,
+              cold, timeout, limit, fmt, list_only, jobs) -> int:
+    """
+    One session for several functions: every changed function of a diff (``--changed``), or each ``--at``. One copy,
+    one runner start, one baseline (one coverage run for warm pytest), one control per function, and every mutant of
+    every function whose control died in one warm batch. Each function's receipt is a complete one-function receipt in
+    ``functions``; the session's own fields and times are in the run's receipt.
+    """
+    cwd = Path.cwd().resolve()
+    top = git_top(cwd)
+    if not cwd.is_relative_to(top):
+        raise SystemExit("srcly mutate: run it inside a Git checkout")
+    notes: list[str] = []
+    result.update(srcly=_version(), checkout=_checkout(top))
+    if base:
+        # As in a one-function run: survivors on the change's lines rank first, and a touched test's kill is claimed.
+        result.update(base=base, merge_base=_merge_base(top, base))
+    picks: list[tuple[Path, str, dict]] = []  # (file, how to find the function, its changed chunk)
+    for at in ats:
+        path, symbol = parse_at(at, cwd, top)
+        picks.append((path, symbol, {"at": at}))
+    skipped: list[dict] = []
+    if changed:
+        found, which = changed_functions(cwd, base)
+        result["changed"] = {**which, "functions": 0, "skipped": skipped}
+        for ch in found:
+            picks.append((ch["path"], "", ch))
+    targets: list[_Target] = []
+    seen: set[tuple[str, int]] = set()
+    ctx: dict = {}  # the command as it runs, for the --replay records
+    for path, symbol, ch in picks:
+        shown = os.path.relpath(path, cwd)
+        name = ch.get("name") or symbol
+        if not path.is_relative_to(top):
+            raise SystemExit(f"srcly mutate: run it inside the checkout that holds {path}")
+        if gen.language(path) is None and "at" in ch:
+            raise SystemExit(f"srcly mutate: {shown}: srcly mutate reads TypeScript, JavaScript and Python files only")
+        if gen.language(path) is None:
+            skipped.append({"file": shown, "symbol": name, "why": "srcly mutate reads TypeScript, JavaScript and Python"})
+            continue
+        if not path.is_file():
+            skipped.append({"file": shown, "symbol": name, "why": "the file is not in the working tree"})
+            continue
+        src = path.read_bytes()
+        if "at" in ch:
+            plan = _plan_symbol(path, symbol, ch["at"], shown, src)
+        else:
+            f = _chunk_function(path, src, ch["startLine"], ch["endLine"])
+            if f is None:
+                skipped.append({"file": shown, "symbol": name, "why": f"no named function starts in lines "
+                                                                       f"{ch['startLine']}–{ch['endLine']}"})
+                continue
+            plan = gen.plan(path, f[0], shown, start=f[1])
+        if plan.src != src:
+            raise SystemExit(f"srcly mutate: {shown} changed while srcly planned the mutants; run it again")
+        key = (path.relative_to(top).as_posix(), plan.start)
+        if key in seen:
+            continue
+        seen.add(key)
+        t = _own_target(path, top, cwd, plan, limit, result, ctx)
+        if "at" not in ch:
+            t.result["changed"] = {k: ch[k] for k in ("startLine", "endLine", "netAdded", "netDeleted", "status")}
+        targets.append(t)
+    if not targets and not skipped and changed:
+        notes.append("the diff changed no code function under this folder")
+    # A function with no mutant of its own is N/A before any run, as a one-function run is.
+    live = [t for t in targets if any(m.kind != "control" for m in t.ms)]
+    for t in targets:
+        if t not in live:
+            nested = t.plan.nested_functions
+            where = (f"; its branches are in {nested} nested function{'s' if nested != 1 else ''}, mutate one by name"
+                     if nested else "")
+            _finish(t.result, fmt, na=f"{t.plan.symbol} has 0 decision points of its own{where}")
+    if max_functions is not None and len(live) > max_functions:
+        # The most lines the diff added first (the PR's own code), then the most mutants.
+        keep = sorted(live, key=lambda t: (-(t.result.get("changed", {}).get("netAdded") or 0), -t.result["mutants"]))
+        keep = keep[:max_functions]
+        for t in live:
+            if t not in keep:
+                skipped.append({"file": t.shown, "symbol": t.plan.symbol, "why": f"over --max-functions {max_functions}"})
+        targets = [t for t in targets if t in keep or t not in live]
+        live = [t for t in live if t in keep]
+    if changed:
+        result["changed"]["functions"] = len(targets)
+    result["functions"] = [t.result for t in targets]
+    result["notes"] = notes
+    if list_only:
+        for t in targets:
+            t.result["planned"] = [{k: v for k, v in t.row(m).items() if k not in ("outcome", "why", "secs", "failed")}
+                                   for m in t.ms]
+        result["_list"] = True
+        return 0
+    if not cmd:
+        raise SystemExit("srcly mutate: give the test command after --, such as -- pnpm vitest run")
+    if not live:
+        return _finish_many(result, targets, na="no changed function has a mutant" if targets else
+                            "no function to mutate: the diff changed no code function under this folder")
+    run_dir, cmd = _prepare_command(cmd, cwd, top, list(dict.fromkeys(t.path for t in live)), result, notes)
+    ctx["cmd"] = cmd
+    if tests:
+        listed = [(cwd / x).resolve() for x in tests]
+        missing = [x for x, f in zip(tests, listed) if not f.exists()]
+        if missing:
+            raise SystemExit(f"srcly mutate: --tests: {', '.join(missing)} not found")
+        cand = Candidate("--tests", [f.relative_to(top).as_posix() for f in listed], [])
+    else:
+        from app.services import affected
+
+        rels = sorted({t.rel_top for t in live})
+        imported = sorted(affected.importers(top, rels))
+        inside, outside = callers.in_folder(imported, top, run_dir)
+        if outside:
+            notes.append(f"{_n(len(outside), 'test file')} that import the files are outside {_where(run_dir, top)} and "
+                         f"need their own package's runner: {', '.join(os.path.relpath(top / x, cwd) for x in outside)}")
+        if not inside:
+            result.update(tests=[], tests_from="refs")
+            return _finish_many(result, targets, na=(
+                "no test file imports the changed files (the list `srcly refs` gives; a whole-diff run does not follow "
+                "callers); pass --tests <test file> ..."))
+        cand = Candidate("refs", inside, [])
+    scratch = Path(tempfile.mkdtemp(prefix="srcly-mutate-")).resolve()
+    held, guard = _Held(), Integrity()
+    try:
+        with _terminate_as_exit():
+            _run_in_copy(top, cwd, run_dir, live, scratch, cmd, iter([cand]), cold, timeout, result, notes, fmt,
+                         held.set, guard, jobs)
+    finally:
+        held.set(None)
+        shutil.rmtree(scratch, ignore_errors=True)
+        guard.check()
+    return _finish_many(result, targets, na=result.get("na"))
+
+
+def _finish_many(result: dict, targets: list[_Target], na: str | None = None) -> int:
+    """Each function's receipt takes the session's run fields; the run's counts are the sum of the functions'."""
+    for t in targets:
+        for k in SESSION_FIELDS:
+            if k in result and k not in t.result:
+                t.result[k] = result[k]
+        if na and "na" not in t.result:
+            _finish(t.result, "json", na=na)
+        t.result.setdefault("counts", {o: 0 for o in ("killed", "survived", "timeout", "not-a-kill")})
+    result.pop("rows", None)
+    result.pop("control", None)
+    if na:
+        result["na"] = na
+    result["counts"] = {o: sum(t.result["counts"][o] for t in targets) for o in ("killed", "survived", "timeout", "not-a-kill")}
+    for k in ("leads", "weak_kills"):
+        if any(k in t.result for t in targets):
+            result[k] = sum(t.result.get(k, 0) for t in targets)
+    ran = [t for t in targets if "na" not in t.result]
+    return 0 if ran else NA_EXIT
 
 def _from_refs(top: Path, run_dir: Path, path: Path, rel_top: str, plan, notes: list[str], cwd: Path,
                hops: bool = True) -> Iterator[Candidate]:
@@ -848,7 +1144,6 @@ class _Slot:
     """One copy that cold runs write mutants into: the run's own copy, or another made for a parallel cold run."""
     copy: Path
     ccwd: Path
-    target: Path
     env: dict
     cmd: list
     scratch: Path
@@ -867,20 +1162,45 @@ def _test_files(top: Path, tests: list[str]) -> list[str]:
     return out
 
 
-def _run_in_copy(top, cwd, run_dir, path, rel_top, scratch, plan, ms, cmd, cands, cold, timeout, result, notes, fmt,
-                 set_runner, guard, row, controls, records, spans, jobs, info) -> int:
+@dataclass
+class _Target:
+    """
+    One function a run mutates: its file, plan and mutants (the control first, when it has one), the lines whose tests
+    can tell each mutant apart, the other functions' controls, and its receipt. A one-function run has one target,
+    whose receipt is the run's own; a whole-diff run has one per changed function, sharing one copy and one runner.
+    """
+    path: Path
+    rel_top: str
+    shown: str
+    plan: object
+    ms: list
+    spans: dict
+    controls: dict
+    row: object  # mutant -> its receipt row
+    records: object  # rows -> the --replay records
+    result: dict
+    fn_start: dict = field(default_factory=dict)  # mutant -> first byte of its function, for kill evidence
+    changed: set = field(default_factory=set)  # lines the change added or changed (--base)
+    by_id: dict = field(default_factory=dict)  # mutant ID -> mutant
+
+
+def _run_in_copy(top, cwd, run_dir, targets, scratch, cmd, cands, cold, timeout, result, notes, fmt, set_runner, guard,
+                 jobs) -> int:
     t0 = time.perf_counter()
     copy = scratch / "repo"
     linked = copy_checkout(top, copy)
     named = {**os.environ, **{f"the test command's env word {k}": v for k, v in runners.env_pairs(cmd)}}
     guard.watch(top, linked + link_named_venvs(top, copy, named))
-    target = copy / rel_top
-    # The mutants' offsets point into the bytes srcly planned from; both files must still hold them.
-    orig = plan.src
-    if path.read_bytes() != orig:
-        raise SystemExit(f"srcly mutate: {rel_top} changed while srcly copied the checkout; run it again")
-    if target.is_symlink() or not target.resolve().is_relative_to(copy.resolve()) or target.read_bytes() != orig:
-        raise SystemExit(f"srcly mutate: the copy of {rel_top} is not a plain copy of the checkout's file")
+    for t in targets:
+        # The mutants' offsets point into the bytes srcly planned from; both files must still hold them.
+        target = copy / t.rel_top
+        if t.path.read_bytes() != t.plan.src:
+            raise SystemExit(f"srcly mutate: {t.rel_top} changed while srcly copied the checkout; run it again")
+        if target.is_symlink() or not target.resolve().is_relative_to(copy.resolve()) or target.read_bytes() != t.plan.src:
+            raise SystemExit(f"srcly mutate: the copy of {t.rel_top} is not a plain copy of the checkout's file")
+    files = list(dict.fromkeys(copy / t.rel_top for t in targets))  # each file the run mutates, in the copy
+    many = len(targets) > 1
+    owner = {id(m): t for t in targets for m in [*t.ms, *(c for c in t.controls.values() if c is not None)]}
     ccwd = copy / run_dir.relative_to(top)
     env = runners.copy_env(top, copy)
     env["SRCLY_ROOT"] = str(copy)  # the kill evidence's project root; a parallel cold copy sets its own
@@ -896,7 +1216,6 @@ def _run_in_copy(top, cwd, run_dir, path, rel_top, scratch, plan, ms, cmd, cands
         notes.append(f"the warm Vitest worker does not read {' '.join(flags)}; ran cold")
         cold = True
     runner = None
-    fn_start, changed_lines, by_id = info["fn_start"], info["changed"], info["by_id"]
     merge_base = result.get("merge_base")
     touched: dict[str, list[int]] = {}  # Git-root-relative test file -> lines the change touched (--base)
     touched_files: dict[Path, Path] = {}
@@ -912,15 +1231,15 @@ def _run_in_copy(top, cwd, run_dir, path, rel_top, scratch, plan, ms, cmd, cands
             touched_files[root] = f
         return touched_files[root]
 
-    def fspan(m, data: bytes) -> tuple[int, int] | None:
+    def fspan(t: _Target, m, data: bytes) -> tuple[int, int] | None:
         """The lines of the function the mutant belongs to, in the mutated file: what the kill evidence calls the
         mutated function on a cold run."""
-        fs = fn_start.get(id(m))
+        fs = t.fn_start.get(id(m))
         if fs is None:
             return None
         edits = m.edits if isinstance(m, caller.CallerMutant) else [m]
         shift = sum(len(e.new.encode()) - (e.end - e.start) for e in edits if e.end <= fs)
-        return gen.fn_lines(path, data, fs + shift)
+        return gen.fn_lines(t.path, data, fs + shift)
 
     def cold_evidence(r: dict, c) -> None:
         """A cold run's evidence: every failing test, in the order they failed. Only the first ran in a clean state; a
@@ -935,34 +1254,50 @@ def _run_in_copy(top, cwd, run_dir, path, rel_top, scratch, plan, ms, cmd, cands
         runner = new
         set_runner(new)
 
-    def timed(limit: float) -> tuple[str, str, int, float]:
+    def timed(limit: float, file: Path | None = None) -> tuple[str, str, int, float]:
         t = time.perf_counter()
-        outcome, why, passed = runner.run(limit)
+        outcome, why, passed = runner.run(limit, file) if isinstance(runner, runners.WarmVitest) else runner.run(limit)
         return outcome, why, passed, time.perf_counter() - t
+
+    def where(t: _Target, r: dict) -> str:
+        """A row's place in a note: its line, and its file in a run of several functions."""
+        return f"{t.shown}:{r['line']}" if many else f"line {r['line']}"
+
+    # --- the warm Vitest worker: each verdict but a kill is confirmed cold; an unmutated run backs the kills ------
+    vt_later: list[tuple[dict, bytes, _Target]] = []  # warm non-kills (and refused mutants) to run cold
+    vt_kills: list[tuple[dict, bytes, _Target, int]] = []  # warm kills and their worker process, for the sentinel
+    vt_cold: dict[tuple, str] = {}  # (target, function) whose control died only cold: why its mutants run cold
 
     def mutant(m, limit: float, run_tests: list[str], function: str | None = None) -> dict:
         if isinstance(runner, runners.WarmSession):
             return batch([(m, function)], limit, run_tests)[0]
-        r = row(m)
+        t = owner[id(m)]
+        target, orig = copy / t.rel_top, t.plan.src
+        r = t.row(m)
         if function is not None:
             r["function"] = function
-        if target.read_bytes() != orig or path.read_bytes() != orig:
-            raise SystemExit(f"srcly mutate: {rel_top} changed in the copy or the checkout during the run; stopped")
+        if target.read_bytes() != orig or t.path.read_bytes() != orig:
+            raise SystemExit(f"srcly mutate: {t.rel_top} changed in the copy or the checkout during the run; stopped")
         data = m.apply(orig)
-        if m.kind != "control" and (broken := gen.still_parses(path, orig, data)):
+        if m.kind != "control" and (broken := gen.still_parses(t.path, orig, data)):
             # A mutant that does not load can only fail every test: it says nothing about them.
             return r | {"outcome": "not-a-kill", "why": broken, "failed": []}
+        warm_vt = isinstance(runner, runners.WarmVitest)
+        if warm_vt and (why := vt_cold.get((id(t), r["function"]))):
+            r.update(outcome="", why="", secs=0.0, failed=[], went_cold=why)
+            vt_later.append((r, data, t))
+            return r
         clock.write(target, data)
         if isinstance(runner, runners.Cold):
-            runner.focus, runner.touched_file = (target, fspan(m, data)), touched_file(copy, scratch)
+            runner.focus, runner.touched_file = (target, fspan(t, m, data)), touched_file(copy, scratch)
             if runner.focus[1] is None:
                 runner.focus = None
         try:
             try:
-                outcome, why, _, secs = timed(limit)
+                outcome, why, _, secs = timed(limit, target)
             except runners.WarmError as e:
                 # The warm worker died: finish cold, starting with this mutant.
-                notes.append(f"{runner.name} stopped at line {m.line} ({' '.join(str(e).split())}); finished cold")
+                notes.append(f"{runner.name} stopped at {where(t, r)} ({' '.join(str(e).split())}); finished cold")
                 use(runners.Cold(ccwd, cmd, run_tests, scratch, env))
                 result["runner"] += " then cold"
                 outcome, why, _, secs = timed(limit)
@@ -977,39 +1312,122 @@ def _run_in_copy(top, cwd, run_dir, path, rel_top, scratch, plan, ms, cmd, cands
         if isinstance(runner, runners.Cold):
             cold_evidence(r, runner)
             runner.focus = None
-        return r
+        if warm_vt and isinstance(runner, runners.WarmVitest):
+            r["runner"] = "warm"
+            if outcome == "killed":
+                vt_kills.append((r, data, t, runner.epoch))
+            elif m.kind == "control":
+                # Whether the tests run the function decides its other mutants: confirm now, not with the rest.
+                r["warm"] = outcome
+                cold_runs([(r, data, t)], run_tests)
+                if r["outcome"] == "killed":
+                    vt_cold[(id(t), r["function"])] = ("its control survived warm but died cold, so the warm worker does "
+                                                       "not see the file the tests run")
+            else:
+                r["warm"] = outcome
+                vt_later.append((r, data, t))  # a warm survivor, timeout or non-kill is a lead: confirm it cold
+        return r  # a worker that died during this mutant left a cold verdict; flush sends its earlier kills cold
+
+    def flush(limit: float, run_tests: list[str]) -> None:
+        """
+        Back the warm Vitest kills with an unmutated warm run in the same worker process, then run every warm non-kill
+        (and every kill it does not back) cold. Called after the controls too, so a control's verdict is final before
+        its function's mutants run.
+        """
+        if vt_kills:
+            tt = time.perf_counter()
+            warm_vt = isinstance(runner, runners.WarmVitest)
+            why = runner.sentinel(limit) if warm_vt else "the warm worker stopped"
+            result["checks_s"] = round(result.get("checks_s", 0.0) + time.perf_counter() - tt, 2)
+            epoch = runner.epoch if warm_vt else None
+            if why:
+                notes.append(f"the warm worker's unmutated run after the mutants did not match the baseline ({why}): "
+                             f"its {_n(len(vt_kills), 'kill')} ran cold")
+            for r, data, t, e in vt_kills:
+                if r.get("runner") != "warm":
+                    continue
+                if why:
+                    went = "the warm worker's unmutated run after it did not match the baseline"
+                elif e != epoch:
+                    went = "the warm worker restarted after it (a timeout), so no unmutated run in its process backs it"
+                else:
+                    continue
+                r.update(outcome="", runner=None, failed=[], warm="killed", went_cold=went)
+                vt_later.append((r, data, t))
+        tt = time.perf_counter()
+        cold_runs(vt_later, run_tests)
+        if vt_later:
+            result["confirm_s"] = round(result.get("confirm_s", 0.0) + time.perf_counter() - tt, 2)
+        for r, _, t in vt_later:
+            if r.get("warm") == "survived" and r["outcome"] != "survived":
+                notes.append(f"{where(t, r)} {r['kind']}: warm survived, cold {r['outcome']} "
+                             f"({_one_line(r['why'], 80)}); the cold verdict stands")
+        refused = collections.Counter(r["went_cold"] for r, _, _ in vt_later if r.get("went_cold"))
+        for why, n in refused.items():
+            notes.append(f"{_n(n, 'mutant')} ran cold: {why}")
+        vt_kills.clear()
+        vt_later.clear()
 
     # --- the warm pytest session: every mutant in memory, then the cold runs ------------------------------------
     slots: list[_Slot] = []
     cold_limit = [None]
-    proven: set[str | None] = set()  # functions whose control the warm session killed (checked): their map holds
-    unproven: dict[str | None, str] = {}  # why a function's control ran cold
+    wide = [1]  # how many cold runs at once are proven not to collide (0: they collide, run one at a time)
+    proven: set[tuple] = set()  # (target, function) whose control the warm session killed (checked): their map holds
+    unproven: dict[tuple, str] = {}  # why a function's control ran cold
 
     def slot(i: int) -> _Slot:
         """The i-th copy for cold runs: the run's own first, then copies made on demand (each 1–2 s)."""
         while len(slots) <= i:
             n = len(slots)
             if n == 0:
-                slots.append(_Slot(copy, ccwd, target, env, cmd, scratch / "cold-0"))
+                slots.append(_Slot(copy, ccwd, env, cmd, scratch / "cold-0"))
             else:
                 other = scratch / f"repo-{n}"
                 copy_checkout(top, other)
                 link_named_venvs(top, other, named)
-                if (other / rel_top).read_bytes() != orig:
-                    raise SystemExit(f"srcly mutate: {rel_top} changed while srcly copied the checkout; run it again")
-                slots.append(_Slot(other, other / run_dir.relative_to(top), other / rel_top,
+                for t in targets:
+                    if (other / t.rel_top).read_bytes() != t.plan.src:
+                        raise SystemExit(f"srcly mutate: {t.rel_top} changed while srcly copied the checkout; run it again")
+                slots.append(_Slot(other, other / run_dir.relative_to(top),
                                    runners.pytest_temp(runners.copy_env(top, other) | {"SRCLY_ROOT": str(other)}, scratch),
                                    runners.copy_cmd(top, other, given_cmd), scratch / f"cold-{n}"))
             slots[-1].scratch.mkdir(exist_ok=True)
         return slots[i]
 
-    def cold_runs(todo: list[tuple[dict, bytes]], run_tests: list[str]) -> None:
-        """Each (row, mutated bytes) runs cold, up to ``jobs`` at once, each in its own copy; the row takes its outcome."""
+    def cold_runs(todo: list[tuple[dict, bytes, _Target]], run_tests: list[str]) -> None:
+        """Each (row, mutated bytes, target) runs cold, up to ``jobs`` at once, each in its own copy; the row takes its outcome."""
         if not todo:
             return
-        width = 1 if runner.serial else min(jobs, len(todo))
+        width = 1 if getattr(runner, "serial", "") or wide[0] == 0 else min(jobs, len(todo))
         for i in range(width):
             slot(i)  # made here, one after the other: the copies' git reads and links are not thread work
+        if width > wide[0] and not isinstance(runner, runners.WarmSession):
+            # The pytest session probed its own width. Here every copy runs the tests unmutated at once first: when
+            # one fails, the tests collide side by side (a fixed port, a file, a database) and cold runs go one by one.
+            got: list = [None] * width
+
+            def probe(i: int) -> None:
+                s = slots[i]
+                c = runners.Cold(s.ccwd, s.cmd, run_tests, s.scratch, s.env)
+                try:
+                    got[i] = c.run(cold_limit[0])
+                except Exception as e:  # noqa: BLE001 - a probe that cannot run counts as a clash
+                    got[i] = ("not-a-kill", " ".join(str(e).split()), 0)
+                finally:
+                    c.close()
+
+            ths = [threading.Thread(target=probe, args=(i,), daemon=True) for i in range(width)]
+            for th in ths:
+                th.start()
+            for th in ths:
+                th.join()
+            clash = next((g for g in got if g is None or g[0] != "survived"), False)
+            if clash is not False:
+                what = "no answer" if clash is None else f"{clash[0]}: {_one_line(clash[1], 120)}"
+                notes.append(f"the tests fail when {width} copies run at once ({what}): cold runs went one at a time")
+                wide[0], width = 0, 1
+            else:
+                wide[0] = width
         work = list(todo)
         lock = threading.Lock()
         live: list[runners.Cold] = []
@@ -1026,20 +1444,21 @@ def _run_in_copy(top, cwd, run_dir, path, rel_top, scratch, plan, ms, cmd, cands
                 with lock:
                     if not work or errors or stop:
                         return
-                    r, data = work.pop(0)
+                    r, data, t = work.pop(0)
+                target, orig = s.copy / t.rel_top, t.plan.src
                 try:
-                    if s.target.read_bytes() != orig or path.read_bytes() != orig:
-                        raise SystemExit(f"srcly mutate: {rel_top} changed in a copy or the checkout during the run; stopped")
-                    clock_.write(s.target, data)
-                    m = by_id.get(r["id"])
-                    span = fspan(m, data) if m is not None else None
-                    c.focus = (s.target, span) if span is not None else None
-                    t = time.perf_counter()
+                    if target.read_bytes() != orig or t.path.read_bytes() != orig:
+                        raise SystemExit(f"srcly mutate: {t.rel_top} changed in a copy or the checkout during the run; stopped")
+                    clock_.write(target, data)
+                    m = t.by_id.get(r["id"])
+                    span = fspan(t, m, data) if m is not None else None
+                    c.focus = (target, span) if span is not None else None
+                    tt = time.perf_counter()
                     try:
                         outcome, why, _ = c.run(cold_limit[0])
                     finally:
-                        clock_.write(s.target, orig)
-                    secs = time.perf_counter() - t
+                        clock_.write(target, orig)
+                    secs = time.perf_counter() - tt
                     if outcome == "survived" and c.ran == []:
                         outcome, why = "not-a-kill", "no test ran"
                     r["cold"] = {"outcome": outcome, "why": why, "secs": round(secs, 3)}
@@ -1070,7 +1489,7 @@ def _run_in_copy(top, cwd, run_dir, path, rel_top, scratch, plan, ms, cmd, cands
         if errors:
             raise errors[0]
 
-    def evidence_rounds(items: list[tuple[dict, str, list[str]]], limit: float) -> int:
+    def evidence_rounds(items: list[tuple[dict, str, list[str], Path]], limit: float) -> int:
         """
         More evidence for warm kills, never a verdict. A kill's own child stops at its first failure (M3's verdict,
         unchanged). When that failure is not strong (assert, through), or --base named tests the change
@@ -1083,12 +1502,13 @@ def _run_in_copy(top, cwd, run_dir, path, rel_top, scratch, plan, ms, cmd, cands
             return 0
         touched_ids = runner.touched if merge_base else set()
         state = []
-        for r, text, tests in items:
+        for r, text, tests, file in items:
             first = (r.get("failed") or [None])[0]
             if first not in tests:
                 continue
             rest = tests[tests.index(first) + 1 :]
-            state.append({"r": r, "text": text, "rest": rest, "touched": [t for t in rest if t in touched_ids]})
+            state.append({"r": r, "text": text, "file": file, "rest": rest,
+                          "touched": [t for t in rest if t in touched_ids]})
         n = 0
         for _ in range(3):
             todo = []
@@ -1104,7 +1524,7 @@ def _run_in_copy(top, cwd, run_dir, path, rel_top, scratch, plan, ms, cmd, cands
                 break
             n += len(todo)
             checks = []
-            for (st, tests), a in zip(todo, runner.mutants([(st["text"], tests) for st, tests in todo], limit)):
+            for (st, tests), a in zip(todo, runner.mutants([(st["text"], tests, st["file"]) for st, tests in todo], limit)):
                 if a.get("timeout") or "error" in a or "refused" in a:
                     st["rest"] = st["touched"] = []  # a hang or a crash here is not worth chasing
                     continue
@@ -1129,57 +1549,67 @@ def _run_in_copy(top, cwd, run_dir, path, rel_top, scratch, plan, ms, cmd, cands
         """
         Run (mutant, function) pairs in the warm session: each with the tests that ran its lines, stopping at its first
         failure. A mutant no test reaches survives without a run. Survivors, timeouts and mutants the session would not
-        swap then run cold (the cold verdict stands), several at once.
+        swap then run cold (the cold verdict stands), several at once. The pairs may come from several functions and
+        files: each runs with its own function's control and its own file's coverage.
         """
-        rows, jobs_, later = [], [], []
-        texts: dict[int, tuple[str, list[str]]] = {}  # a warm kill's mutated source and the tests it could run
+        rows, owners, jobs_, later = [], [], [], []
+        texts: dict[int, tuple[str, list[str], Path]] = {}  # a warm kill's mutated source, its tests, its file
         for m, function in items:
-            r = row(m)
+            t = owner[id(m)]
+            orig = t.plan.src
+            r = t.row(m)
             if function is not None:
                 r["function"] = function
             rows.append(r)
+            owners.append(t)
             data = m.apply(orig)
-            if m.kind != "control" and (broken := gen.still_parses(path, orig, data)):
+            if m.kind != "control" and (broken := gen.still_parses(t.path, orig, data)):
                 r.update(outcome="not-a-kill", why=broken, failed=[])
                 continue
-            if m.kind != "control" and r["function"] not in proven:
+            fkey = (id(t), r["function"])
+            if copy / t.rel_top not in runner.targets:
+                r["went_cold"] = "the warm pytest session swaps Python code only"
+                later.append((r, data, t))
+                continue
+            if m.kind != "control" and fkey not in proven:
                 # The function's control did not die in memory: the tests reach it some way the swap and the coverage
                 # map do not see (a subprocess, a reload), so neither a warm verdict nor "no coverage" would hold.
-                r["went_cold"] = (unproven.get(r["function"]) or "its function's control was not killed in memory (the "
+                r["went_cold"] = (unproven.get(fkey) or "its function's control was not killed in memory (the "
                                   "tests may run it in a subprocess or reload it)" if r["function"] else
                                   "it is outside any function, so no control proves the session runs it")
-                later.append((r, data))
+                later.append((r, data, t))
                 continue
-            span = spans.get(id(m))
-            tests = runner.select(span, control=m.kind == "control")
+            span = t.spans.get(id(m))
+            tests = runner.select(span, control=m.kind == "control", file=copy / t.rel_top)
             if tests == []:
                 a, b = span
-                where = f"line {a}" if a == b else f"lines {a}–{b}"
-                r.update(outcome="survived", why=f"no coverage: no test ran {where} in the baseline", secs=0.0, failed=[],
+                lines = f"line {a}" if a == b else f"lines {a}–{b}"
+                r.update(outcome="survived", why=f"no coverage: no test ran {lines} in the baseline", secs=0.0, failed=[],
                          runner="warm", tests_run=0, coverage="none")
                 continue
             try:
                 text = data.decode()
             except UnicodeDecodeError:
                 r["went_cold"] = "the mutated file is not UTF-8"
-                later.append((r, data))
+                later.append((r, data, t))
                 continue
-            jobs_.append((r, data, text, tests))
+            jobs_.append((r, data, text, tests, t))
         kills: list[tuple] = []
-        t = time.perf_counter()
-        answers = runner.mutants([(text, tests) for _, _, text, tests in jobs_], limit) if jobs_ else []
-        result["mutants_s"] = round(result.get("mutants_s", 0.0) + time.perf_counter() - t, 2)
-        for (r, data, text, tests), a in zip(jobs_, answers):
+        tt = time.perf_counter()
+        answers = (runner.mutants([(text, tests, copy / t.rel_top) for _, _, text, tests, t in jobs_], limit)
+                   if jobs_ else [])
+        result["mutants_s"] = round(result.get("mutants_s", 0.0) + time.perf_counter() - tt, 2)
+        for (r, data, text, tests, t), a in zip(jobs_, answers):
             r["tests_run"] = a.get("tests_run")
             if "refused" in a:
                 r["went_cold"] = a["refused"]
-                later.append((r, data))
+                later.append((r, data, t))
             elif "error" in a:
                 r["went_cold"] = f"the warm child failed: {_one_line(a['error'], 160)}"
-                later.append((r, data))
+                later.append((r, data, t))
             elif a.get("timeout"):
                 r.update(warm="timeout", secs=round(limit, 3))
-                later.append((r, data))  # a hang after fork is not a kill until a cold run agrees
+                later.append((r, data, t))  # a hang after fork is not a kill until a cold run agrees
             elif a.get("failed"):
                 r.update(outcome="killed", why=runners._short(a.get("why") or a["failed"][0], 200), failed=a["failed"],
                          secs=a.get("secs", 0.0), runner="warm")
@@ -1187,58 +1617,85 @@ def _run_in_copy(top, cwd, run_dir, path, rel_top, scratch, plan, ms, cmd, cands
                     r["evidence"] = a["evidence"]
                 ran = tests if tests is not None else runner.all_tests()
                 first = a["failed"][0]
-                kills.append((r, data, ran[: ran.index(first) + 1] if first in ran else None))
-                texts[id(r)] = (text, ran)
+                kills.append((r, data, ran[: ran.index(first) + 1] if first in ran else None, t))
+                texts[id(r)] = (text, ran, copy / t.rel_top)
             elif not a.get("ran"):
                 r["went_cold"] = "the tests that ran its lines all skipped"
-                later.append((r, data))
+                later.append((r, data, t))
             else:
                 r.update(warm="survived", secs=a.get("secs", 0.0))
-                later.append((r, data))  # a survivor is a lead: confirm it cold
+                later.append((r, data, t))  # a survivor is a lead: confirm it cold
         # A kill counts only when its failing test passes unmutated with the same tests before it, in the same order:
         # else it leans on a test that did not run, or on running alone.
-        checked = [(r, data, prefix) for r, data, prefix in kills if prefix]
-        for r, data, _ in kills:
+        checked = [(r, data, prefix, t) for r, data, prefix, t in kills if prefix]
+        for r, data, _, t in kills:
             if not any(r is c[0] for c in checked):
                 r.update(outcome="", runner=None, went_cold="srcly could not place its failing test to check the kill")
-                later.append((r, data))
+                later.append((r, data, t))
         if checked:
-            t = time.perf_counter()
-            for (r, data, _), a in zip(checked, runner.checks([p for _, _, p in checked], limit)):
+            tt = time.perf_counter()
+            for (r, data, _, t), a in zip(checked, runner.checks([p for _, _, p, _ in checked], limit)):
                 if a.get("failed") or a.get("timeout") or "error" in a or "refused" in a:
                     r.pop("evidence", None)
                     r.update(outcome="", runner=None, failed=[], warm="killed",
                              went_cold="its failing test fails without the mutant too (it leans on other tests, or on "
                                        "running alone)")
-                    later.append((r, data))
-            result["checks_s"] = round(result.get("checks_s", 0.0) + time.perf_counter() - t, 2)
-        t = time.perf_counter()
-        probed = evidence_rounds([(r, *texts[id(r)]) for r, _, _ in kills
+                    later.append((r, data, t))
+            result["checks_s"] = round(result.get("checks_s", 0.0) + time.perf_counter() - tt, 2)
+        tt = time.perf_counter()
+        probed = evidence_rounds([(r, *texts[id(r)]) for r, _, _, _ in kills
                                   if r.get("outcome") == "killed" and r.get("runner") == "warm" and id(r) in texts
                                   and r.get("kind") != "control"], limit)
         if probed:
-            result["evidence_s"] = round(result.get("evidence_s", 0.0) + time.perf_counter() - t, 2)
-        for r in rows:
+            result["evidence_s"] = round(result.get("evidence_s", 0.0) + time.perf_counter() - tt, 2)
+        for r, t in zip(rows, owners):
+            fkey = (id(t), r.get("function"))
             if r.get("kind") == "control" and r.get("runner") == "warm" and r.get("outcome") == "killed":
-                proven.add(r.get("function"))
+                proven.add(fkey)
             elif r.get("kind") == "control" and r.get("went_cold"):
-                unproven[r.get("function")] = r["went_cold"]
-        t = time.perf_counter()
+                unproven[fkey] = r["went_cold"]
+        tt = time.perf_counter()
         cold_runs(later, run_tests)
         if later:
-            result["confirm_s"] = round(result.get("confirm_s", 0.0) + time.perf_counter() - t, 2)
-        for r, _ in later:
+            result["confirm_s"] = round(result.get("confirm_s", 0.0) + time.perf_counter() - tt, 2)
+        for r, _, t in later:
             if r.get("warm") == "survived" and r["outcome"] != "survived":
-                notes.append(f"line {r['line']} {r['kind']}: warm survived, cold {r['outcome']} "
+                notes.append(f"{where(t, r)} {r['kind']}: warm survived, cold {r['outcome']} "
                              f"({_one_line(r['why'], 80)}); the cold verdict stands")
-        refused = collections.Counter(r["went_cold"] for r, _ in later if r.get("went_cold"))
+        refused = collections.Counter(r["went_cold"] for r, _, _ in later if r.get("went_cold"))
         for why, n in refused.items():
             notes.append(f"{_n(n, 'mutant')} ran cold: {why}")
         for r in rows:
             r.setdefault("secs", 0.0)
         return rows
 
+    def judge(t: _Target, rows: list[dict]) -> None:
+        """A function's kill strength (from the evidence) and its survivors' rank, as a run of its own gives them."""
+        covering = None
+        if isinstance(runner, runners.WarmSession) and runner.covmap is not None:
+            def covering(r: dict) -> set[str] | None:
+                m = t.by_id.get(r["id"])
+                span = t.spans.get(id(m)) if m is not None else None
+                if span is None or (id(t), r.get("function")) not in proven:
+                    return None
+                if any(not span[0] <= e["line"] <= span[1] for e in r.get("edits") or []):
+                    return None  # an edit outside the function: its tests are not this function's
+                return set(runner.select(span, file=copy / t.rel_top) or [])
+            result["stop"] = "first failure; evidence children for weak or unclaimed kills"
+            if merge_base:
+                result["touched_tests"] = sorted(runner.touched)
+        _judge(rows, covering, bool(merge_base))
+        _rank(rows, t.by_id, t.spans, t.changed)
+
+    def na_all(na: str) -> int:
+        """The whole session is N/A (the tests failed before any mutant): every function's receipt says why."""
+        for t in targets:
+            if t.result is not result:
+                _finish(t.result, fmt, na=na)
+        return _finish(result, fmt, na=na)
+
     tried: list[dict] = []
+    control = None
     for cand in cands:
         run_tests = callers.rel_to(cand.tests, top, run_dir)
         result.update(tests=[os.path.relpath(top / t, cwd) for t in cand.tests], tests_from=cand.source)
@@ -1255,10 +1712,16 @@ def _run_in_copy(top, cwd, run_dir, path, rel_top, scratch, plan, ms, cmd, cands
         if not cold and kind in ("vitest", "pytest"):
             try:
                 if kind == "vitest":
-                    use(runners.WarmVitest(ccwd, cmd, run_tests, target, env))
-                else:
                     (scratch / "cold-baseline").mkdir(exist_ok=True)
-                    use(runners.WarmSession(ccwd, cmd, run_tests, target, scratch, env, jobs,
+                    use(runners.WarmVitest(ccwd, cmd, run_tests, files, env,
+                                           runners.Cold(ccwd, cmd, run_tests, scratch / "cold-baseline", env)))
+                else:
+                    # The session swaps Python code: a TypeScript file in the same diff runs cold (see batch).
+                    py = [f for f in files if gen.language(f) == "python"]
+                    if not py:
+                        raise runners.WarmError("no file it mutates is Python")
+                    (scratch / "cold-baseline").mkdir(exist_ok=True)
+                    use(runners.WarmSession(ccwd, cmd, run_tests, py, scratch, env, jobs,
                                             runners.Cold(ccwd, cmd, run_tests, scratch / "cold-baseline", env),
                                             touched={os.path.realpath(copy / t): v for t, v in touched.items()}))
             except (runners.WarmError, OSError) as e:
@@ -1286,8 +1749,8 @@ def _run_in_copy(top, cwd, run_dir, path, rel_top, scratch, plan, ms, cmd, cands
             tail = getattr(runner, "last_output", "")
             detail = f"\n{tail.strip()[-1500:]}" if tail and fmt == "md" else ""
             result["tried"] = tried
-            return _finish(result, fmt, na=(
-                f"the tests fail before any mutant ({outcome}: {_one_line(why, 160)}); fix them or narrow --tests{detail}"))
+            return na_all(f"the tests fail before any mutant ({outcome}: {_one_line(why, 160)}); fix them or narrow "
+                          f"--tests{detail}")
         limit = timeout if timeout is not None else max(MIN_LIMIT, 10 * secs)
         result["timeout_s"] = round(limit, 2)
         if isinstance(runner, runners.WarmSession):
@@ -1299,10 +1762,19 @@ def _run_in_copy(top, cwd, run_dir, path, rel_top, scratch, plan, ms, cmd, cands
                           selection="covering tests" if runner.covmap is not None else "every test")
             if runner.covmap is None:
                 notes.append(f"each mutant runs every test: {runner.coverage_why}")
+        if isinstance(runner, runners.WarmVitest):
+            cold_secs = runner.cold_secs or secs
+            cold_limit[0] = timeout if timeout is not None else max(MIN_LIMIT, 10 * cold_secs)
+            result.update(jobs=jobs, cold_baseline_s=round(cold_secs, 2), cold_timeout_s=round(cold_limit[0], 2),
+                          selection="every listed test file")
+        if many:
+            break  # one test list for every function: each function's control below decides whether it runs it
+        ms = targets[0].ms
         if ms[0].kind != "control":
             control = None  # mutants outside any function: nothing to prove, the first list runs them
             break
         control = mutant(ms[0], limit, run_tests)
+        flush(limit, run_tests)  # a warm kill of the control is backed (or run cold) before it decides the list
         if control["outcome"] == "killed":
             break
         # These tests never call the function, so they can kill no mutant: the next hop does not carry them.
@@ -1310,18 +1782,16 @@ def _run_in_copy(top, cwd, run_dir, path, rel_top, scratch, plan, ms, cmd, cands
                       "why": control["why"]})
         result.pop("callers", None)
     else:
+        t = targets[0]
         result["tried"] = tried
         result["control"] = control
         result["rows"] = [control]
-        hint = (" If the project is installed in its .venv as editable, the tests may import the checkout's copy."
-                if plan.language == "python" else "")
-        last = tried[-1]
-        where = ("the listed tests" if last["tests_from"] == "--tests"
-                 else f"the tests of the file and of its callers up to {callers.HOPS} hops ({len(tried)} lists tried)")
-        return _finish(result, fmt, na=(
-            f"the control mutant {last['control']} ({_one_line(last['why'], 100)}): with a throw at its first line, "
-            f"{where} still pass, so they do not run {plan.symbol}. Pass --tests with a test that calls it.{hint}"))
+        return _finish(result, fmt, na=_control_na(t.plan, tried))
     result["tried"] = tried
+    if many:
+        return _run_many_in_session(targets, result, fmt, limit, run_tests, runner, batch, mutant, flush, judge)
+    t = targets[0]
+    ms, row, controls = t.ms, t.row, t.controls
     result["control"] = control
     # Each other function a caller-written mutant is in gets its own control: a mutant whose function the tests do not
     # run cannot be killed, so it is not a kill, not a survivor.
@@ -1334,6 +1804,7 @@ def _run_in_copy(top, cwd, run_dir, path, rel_top, scratch, plan, ms, cmd, cands
         extra = batch([(c, fn) for fn, c in live], limit, run_tests) if live else []
     else:
         extra = [mutant(c, limit, run_tests, function=fn) for fn, c in live]
+        flush(limit, run_tests)
     for (fn, _), r in zip(live, extra):
         if r["outcome"] == "timeout":
             dead[fn] = f"the control of {fn} timed out, so srcly cannot tell whether the tests run it"
@@ -1353,24 +1824,66 @@ def _run_in_copy(top, cwd, run_dir, path, rel_top, scratch, plan, ms, cmd, cands
             fn = row(m)["function"]
             rows.append(row(m) | {"outcome": "not-a-kill", "why": dead[fn], "failed": []} if fn in dead
                         else mutant(m, limit, run_tests))
+    flush(limit, run_tests)
     result["rows"] = rows
-    result["_records"] = records(rows)
-    covering = None
-    if isinstance(runner, runners.WarmSession) and runner.covmap is not None:
-        def covering(r: dict) -> set[str] | None:
-            m = by_id.get(r["id"])
-            span = spans.get(id(m)) if m is not None else None
-            if span is None or r.get("function") not in proven:
-                return None
-            if any(not span[0] <= e["line"] <= span[1] for e in r.get("edits") or []):
-                return None  # an edit outside the function: its tests are not this function's
-            return set(runner.select(span) or [])
-        result["stop"] = "first failure; evidence children for weak or unclaimed kills"
-        if merge_base:
-            result["touched_tests"] = sorted(runner.touched)
-    _judge(rows, covering, bool(merge_base))
-    _rank(rows, by_id, spans, changed_lines)
+    result["_records"] = t.records(rows)
+    judge(t, rows)
     return _finish(result, fmt)
+
+
+def _control_na(plan, tried: list[dict]) -> str:
+    """Why a function is N/A when its control survived every test list tried."""
+    hint = (" If the project is installed in its .venv as editable, the tests may import the checkout's copy."
+            if plan.language == "python" else "")
+    last = tried[-1]
+    where = ("the listed tests" if last["tests_from"] == "--tests"
+             else f"the tests of the file and of its callers up to {callers.HOPS} hops ({len(tried)} lists tried)")
+    return (f"the control mutant {last['control']} ({_one_line(last['why'], 100)}): with a throw at its first line, "
+            f"{where} still pass, so they do not run {plan.symbol}. Pass --tests with a test that calls it.{hint}")
+
+
+def _run_many_in_session(targets, result, fmt, limit, run_tests, runner, batch, mutant, flush, judge) -> int:
+    """
+    Every function of a whole-diff run, after the one baseline: each function's control (in one warm batch), then the
+    mutants of every function whose control died (in one warm batch, so the session's children span functions). A
+    function whose control did not die is N/A, with its control, as a one-function run with --tests is.
+    """
+    warm = isinstance(runner, runners.WarmSession)
+    with_control = [t for t in targets if t.ms and t.ms[0].kind == "control"]
+    controls = batch([(t.ms[0], None) for t in with_control], limit, run_tests) if warm and with_control else \
+        [mutant(t.ms[0], limit, run_tests) for t in with_control]
+    flush(limit, run_tests)  # every control's verdict is final before the mutants: a warm kill is backed or run cold
+    control_of = {id(t): r for t, r in zip(with_control, controls)}
+    alive = []
+    for t in targets:
+        c = control_of.get(id(t))
+        t.result.update(tests=result["tests"], tests_from=result["tests_from"], tried=[])
+        if c is not None and c["outcome"] != "killed":
+            t.result.update(control=c, rows=[c], tried=[{"tests_from": result["tests_from"], "tests": result["tests"],
+                                                          "control": c["outcome"], "why": c["why"]}])
+            _finish(t.result, fmt, na=_control_na(t.plan, t.result["tried"]))
+            continue
+        t.result["control"] = c
+        t.result["controls"] = []
+        alive.append(t)
+    rest = [(m, t) for t in alive for m in (t.ms[1:] if control_of.get(id(t)) is not None else t.ms)]
+    done = batch([(m, None) for m, _ in rest], limit, run_tests) if warm and rest else \
+        [mutant(m, limit, run_tests) for m, _ in rest]
+    flush(limit, run_tests)
+    rows_of: dict[int, list[dict]] = {id(t): [] for t in alive}
+    for (_, t), r in zip(rest, done):
+        rows_of[id(t)].append(r)
+    records = []
+    for t in alive:
+        c = control_of.get(id(t))
+        t.result["rows"] = [r for r in [c, *rows_of[id(t)]] if r is not None]
+        judge(t, t.result["rows"])
+        records += t.records(t.result["rows"])
+        _finish(t.result, fmt)
+    result["_records"] = records
+    ran = [t for t in targets if "na" not in t.result]
+    return _finish(result, fmt, na=None if ran else "no function's control died: the tests run none of them; pass "
+                                                    "--tests with tests that call them")
 
 
 def _ran(result, notes, cand, run_tests, ran, ccwd, copy, top, cwd, outcome, why) -> tuple[str, str]:
@@ -1515,6 +2028,32 @@ def _head(res: dict) -> str:
             f"{res['mutants']} mutants{extra}{skip}{replay}")
 
 
+def _format_many(res: dict, planned: bool = False) -> str:
+    """A whole-diff run: the session once, then each function's own report without the session's lines."""
+    ch = res.get("changed")
+    fns = res["functions"]
+    ran = sum(1 for f in fns if "na" not in f)
+    what = (f"--changed against {ch.get('base') or 'the branch base'}" if ch else "several --at")
+    head = f"srcly mutate {what}: {_n(len(fns), 'function')}" + ("" if planned else f", {ran} ran, {len(fns) - ran} N/A")
+    out = [head]
+    for s in (ch or {}).get("skipped", []):
+        out.append(f"Skipped {s['file']}:{s['symbol']}: {s['why']}")
+    if not planned:
+        session = {k: v for k, v in res.items() if k not in ("functions", "rows", "counts", "control")}
+        session.update(nested_functions=0, skipped_markers={}, lines=[0, 0], file="", symbol="", decision_points=0,
+                       mutants=0)
+        lines = _format(session | {"rows": [], "counts": res["counts"]}).splitlines()
+        # Keep the session's own lines: tests, runner, warm session, notes and N/A; not the empty head or counts.
+        out += [line for line in lines[1:] if line.startswith(("Tests", "Ran ", "Runner", "Warm", "Note", "N/A"))]
+        c = res["counts"]
+        out.append(f"{_n(sum(c.values()), 'mutant')}: {c['killed']} killed, {c['survived']} survived, "
+                   f"{c['timeout']} timed out, {c['not-a-kill']} not a kill.")
+    for f in fns:
+        own = {k: v for k, v in f.items() if k not in SESSION_FIELDS}
+        out += ["", _format_plan(own) if planned else _format(own)]
+    return "\n".join(out)
+
+
 def _format(res: dict) -> str:
     out = [_head(res)]
     for t in res.get("tried", []):
@@ -1528,11 +2067,11 @@ def _format(res: dict) -> str:
         out.append(f"Ran from: {res['run_from']}")
     if "ran_as" in res:
         out.append(f"Ran as: {' '.join(res['ran_as'])} (the package script)")
-    if "runner" in res:
+    if "runner" in res and "copy_s" in res:
         out.append(f"Runner: {res['runner']}; copy {res['copy_s']} s, start {res['startup_s']} s, baseline {res['baseline_s']} s"
                    + (f" ({res['baseline']})" if res.get("baseline") else "")
                    + (f"; timeout {res['timeout_s']:.0f} s per mutant" if "timeout_s" in res else ""))
-    if "jobs" in res:
+    if "jobs" in res and "cold_baseline_s" in res:
         out.append(f"Warm session: {res['jobs']} at once, {res['selection']} per mutant, stops at the first failure; "
                    f"mutants {res.get('mutants_s', 0)} s in memory, cold runs {res.get('confirm_s', 0)} s "
                    f"(cold baseline {res['cold_baseline_s']} s, timeout {res['cold_timeout_s']:.0f} s)")

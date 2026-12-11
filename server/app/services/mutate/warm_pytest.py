@@ -1,16 +1,17 @@
 """
 srcly mutate's warm pytest session, run with the project's own interpreter.
 
-argv: ``<config.json>``: ``{"args", "target", "jobs", "dir", "log"}``. The worker runs ``pytest.main(args)`` with a
+argv: ``<config.json>``: ``{"args", "targets", "jobs", "dir", "log"}`` (``targets``: the files whose functions the
+mutants change; a whole-diff run names several, and an older config's ``target`` names one). The worker runs ``pytest.main(args)`` with a
 plugin that takes over pytest's run loop once the tests are collected, so the project loads the way pytest loads it
 (``conftest.py``, plugins, the test modules), once. Then each stdin line is a job, answered by one ``@@<json>`` line
 with the job's ``id``, in the order the jobs finish:
 
 - ``{"id", "op": "baseline", "timeout"}`` runs every collected test in a forked child: a row per test (outcome and
-  seconds), the test files that ran, and which tests ran each line of the target file (coverage.py, when the
+  seconds), the test files that ran, and which tests ran each line of each target file (coverage.py, when the
   interpreter has it; no data file is written).
-- ``{"id", "op": "mutant", "src", "tests", "stop", "timeout"}`` forks a child that swaps the code object of each
-  function the mutated source changes, runs the listed node ids in that order (every test when null) and stops at
+- ``{"id", "op": "mutant", "file", "src", "tests", "stop", "timeout"}`` forks a child that swaps the code object of
+  each function the mutated source of ``file`` (a target; the first when left out) changes, runs the listed node ids in that order (every test when null) and stops at
   the first failure when ``stop``. The file on disk is never read or written. It answers ``{"refused": why}``
   instead when the swap would not give the mutant's behaviour: module-level or class-level code differs, a changed
   function ran before the tests (at import or collection, so values it computed then would not change), a changed
@@ -41,7 +42,9 @@ from srcly_ran import evidence, touched  # noqa: E402
 CHANGES = {k: set(v) for k, v in (CONFIG.get("touched") or {}).items()}  # real path -> lines the change touched
 TOUCHED: set[str] = set()  # node ids of the collected tests the change touched
 CHANGED: set = set()  # in a mutant's child: the code objects whose behaviour the mutant changed
-TARGET = os.path.realpath(CONFIG["target"])
+NAMED = list(CONFIG.get("targets") or [CONFIG["target"]])
+TARGETS = [os.path.realpath(t) for t in NAMED]
+TARGET_SET = set(TARGETS)
 JOBS = max(1, int(CONFIG.get("jobs") or 1))
 DIR = CONFIG["dir"]
 
@@ -59,17 +62,24 @@ def say(obj):
         data = data[os.write(OUT, data) :]
 
 
-with open(TARGET, "rb") as f:
-    SOURCE = f.read()
+SOURCES = {}
+for _t in TARGETS:
+    with open(_t, "rb") as f:
+        SOURCES[_t] = f.read()
 
-_same: dict[str, bool] = {}
+_same: dict[str, str | None] = {}
+
+
+def target_of(name):
+    """The target file (its real path) that a code object's file name is, or None."""
+    if name not in _same:
+        real = os.path.realpath(name)
+        _same[name] = real if real in TARGET_SET else None
+    return _same[name]
 
 
 def is_target(name):
-    hit = _same.get(name)
-    if hit is None:
-        hit = _same[name] = os.path.realpath(name) == TARGET
-    return hit
+    return target_of(name) is not None
 
 
 # --- which of the target's functions run before the tests: at import or collection ---------------------------------
@@ -163,13 +173,14 @@ def _outline(src):
 
 
 class Swap:
-    """The file's code as compiled from disk, and the live functions that run it."""
+    """One target file's code as compiled from disk, and the live functions that run it."""
 
-    def __init__(self):
-        live = [o for o in gc.get_objects() if isinstance(o, types.FunctionType) and is_target(o.__code__.co_filename)]
+    def __init__(self, target, functions):
+        live = [o for o in functions if target_of(o.__code__.co_filename) == target]
+        self.target = target
         self.filename = live[0].__code__.co_filename if live else None
-        self.code = _codes(compile(SOURCE, self.filename or TARGET, "exec", dont_inherit=True))
-        self.outline = _outline(SOURCE)
+        self.code = _codes(compile(SOURCES[target], self.filename or target, "exec", dont_inherit=True))
+        self.outline = _outline(SOURCES[target])
         by_qual = collections.defaultdict(list)
         for key in self.code:
             by_qual[key[0]].append(key)
@@ -183,7 +194,7 @@ class Swap:
                 self.live[key].append(fn)
         self.ran = set()
         for c in ran_before:
-            if c.co_flags & CO_OPTIMIZED:
+            if c.co_flags & CO_OPTIMIZED and target_of(c.co_filename) == target:
                 self.ran.update(k for k in by_qual.get(c.co_qualname, []) if self.code[k] == c)
         self.count = len(live)
 
@@ -293,7 +304,7 @@ def _coverage():
             return None, f"coverage.py is not installed in the test environment, and srcly's does not load here ({e})"
     if getattr(coverage.Coverage, "current", lambda: None)() is not None:
         return None, "coverage is already measuring this run (pytest-cov), so srcly cannot measure each test"
-    names = sorted({TARGET, CONFIG["target"]} | ({SWAP.filename} if SWAP.filename else set()))
+    names = sorted(set(TARGETS) | set(NAMED) | {s.filename for s in SWAPS.values() if s.filename})
     return coverage.Coverage(data_file=None, config_file=False, include=names, branch=False), None
 
 
@@ -314,19 +325,25 @@ def child(session, job):
             cov.stop()
             data = cov.get_data()
             index = {it.nodeid: i for i, it in enumerate(items)}
-            lines = collections.defaultdict(set)
+            files = {t: collections.defaultdict(set) for t in TARGETS}
             for name in data.measured_files():
-                if is_target(name):
+                t = target_of(name)
+                if t is not None:
                     for line, ctxs in (data.contexts_by_lineno(name) or {}).items():
-                        lines[line].update(index[c] for c in ctxs if c in index)
-            covmap = {"tests": list(index), "lines": {str(k): sorted(v) for k, v in lines.items()}}
+                        files[t][line].update(index[c] for c in ctxs if c in index)
+            # Per target file: which tests ran each line. "lines" keeps the first target's map for an older reader.
+            by_file = {t: {str(k): sorted(v) for k, v in lines.items()} for t, lines in files.items()}
+            covmap = {"tests": list(index), "files": by_file, "lines": by_file[TARGETS[0]]}
         return _answer(items) | {
             "coverage": covmap,
             "secs_by_test": {k: round(v["s"], 4) for k, v in PROBE.rows.items()},
             "files": sorted({str(by_id[k].path) for k, v in PROBE.rows.items() if v["ran"] and k in by_id}),
         }
     if job.get("src") is not None:  # no source: the same tests, unmutated (a check of a kill, or a parallel probe)
-        swaps, why = SWAP.plan(job["src"])
+        swap = SWAPS.get(os.path.realpath(job["file"])) if job.get("file") else SWAPS[TARGETS[0]]
+        if swap is None:
+            return {"error": f"{job['file']} is not a target of this session"}
+        swaps, why = swap.plan(job["src"])
         if swaps is None:
             return {"refused": why}
         for fn, code in swaps:
@@ -352,7 +369,7 @@ def _answer(items):
 
 # --- the loop ------------------------------------------------------------------------------------------------------
 
-SWAP = None
+SWAPS = {}  # target file -> Swap
 running = {}  # pid -> (job, deadline)
 
 
@@ -491,7 +508,7 @@ def serve(session):
 class Session:
     @pytest.hookimpl(tryfirst=True)
     def pytest_runtestloop(self, session):
-        global SWAP, said
+        global SWAPS, said
         _stop_watching()
         said = True
         config = session.config
@@ -504,11 +521,14 @@ class Session:
             text = getattr(errs[0], "longreprtext", "") if errs else ""
             say({"error": f"{session.testsfailed} errors while pytest collected the tests: " + text.strip()[-1500:]})
             return True
-        SWAP = Swap()
+        functions = [o for o in gc.get_objects() if isinstance(o, types.FunctionType) and is_target(o.__code__.co_filename)]
+        SWAPS = {t: Swap(t, functions) for t in TARGETS}
         if CHANGES:
             TOUCHED.update(it.nodeid for it in session.items if touched(it, CHANGES))
-        say({"ready": True, "collected": len(session.items), "live": SWAP.count, "imported": SWAP.filename is not None,
-             "ran_before": sorted({k[0] for k in SWAP.ran}), "rewritten": sorted(SWAP.rewritten),
+        say({"ready": True, "collected": len(session.items), "live": sum(s.count for s in SWAPS.values()),
+             "imported": all(s.filename is not None for s in SWAPS.values()),
+             "ran_before": sorted({k[0] for s in SWAPS.values() for k in s.ran}),
+             "rewritten": sorted({q for s in SWAPS.values() for q in s.rewritten}),
              "watched": WATCHED, "python": sys.version.split()[0], "touched": sorted(TOUCHED)})
         serve(session)
         return True

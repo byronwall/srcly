@@ -564,6 +564,7 @@ class Cold:
         # The test files the last run ran, or None when srcly cannot tell (node --test, or no report).
         self.ran: list[Path] | None = None
         self.failed: list[str] = []  # the tests the last run failed
+        self.last_report: dict | None = None  # the last Vitest report
 
     def run(self, timeout: float) -> tuple[str, str, int]:
         full = self.cmd + self.tests + self.plugin
@@ -601,6 +602,7 @@ class Cold:
         self.last_output = out
         if self.kind == "vitest":
             report = json.loads(self.report.read_text()) if self.report.exists() else None
+            self.last_report = report
             self.ran, self.failed = vitest_ran(report), vitest_failed(report, self.cwd)
             return vitest_outcome(report, code)
         if self.kind == "pytest":
@@ -713,38 +715,166 @@ class _Worker:
             self.proc = None
 
 
-class WarmVitest:
-    name = "warm vitest"
+def vitest_passed(report: dict | None) -> set[tuple[str, str]]:
+    """Every (test file, full test name) that passed in a Vitest report: two baselines agree test by test."""
+    return {(os.path.realpath(r.get("name", "")), " > ".join([*(a.get("ancestorTitles") or []), a.get("title", "")]))
+            for r in (report or {}).get("testResults", [])
+            for a in r.get("assertionResults", []) if a.get("status") == "passed"}
 
-    def __init__(self, cwd: Path, cmd: list[str], tests: list[str], target: Path, env: dict[str, str]):
+
+VM_POOLS = ("vmThreads", "vmForks")
+# Vite's and Vitest's own plugins whose once-per-server hooks read no source file (Vite 6–7, Vitest 2–4): any other
+# plugin with such a hook may build something from a file srcly mutates and keep it.
+VITE_OWN = frozenset({"alias", "vite:watch-package-data", "vite:css", "vite:esbuild", "vite:worker", "vite:asset",
+                      "vite:import-glob", "vite:client-inject", "vite:optimized-deps", "vite:css-post",
+                      "vite:pre-alias", "vite:json", "vite:define"})
+
+
+class WarmVitest:
+    """
+    One Vitest instance (``warm_vitest.mjs``) that runs the listed test files again after srcly writes each mutant
+    into the copy. Its verdicts count as the cold runs' would only where the two cannot differ, so srcly refuses it
+    (and runs cold) when a project keeps modules between test files (``isolate: false``, a vm pool), runs a global
+    setup once, runs in a browser, or when a file srcly mutates is one the config itself imports (it loads once, with
+    the config). A cold baseline runs beside the warm one and must pass the same tests. srcly also refuses a
+    project that runs every test file in one process, a custom pool, and a plugin (not Vite's or Vitest's own) with a
+    hook that runs once per server: what it builds from a source file would stay as the worker first built it. Each
+    job invalidates every module, so per-module plugin hooks run again. The run loop confirms every warm verdict but a
+    kill with a cold run, and backs the warm kills with an unmutated warm run that must still pass the baseline's tests
+    (``sentinel``) in the same worker process (``epoch``).
+    """
+
+    name = "warm vitest"
+    serial = ""  # cold confirmations run side by side, each in its own copy
+
+    def __init__(self, cwd: Path, cmd: list[str], tests: list[str], target: Path | list[Path], env: dict[str, str],
+                 cold: "Cold | None" = None):
         # The command's `env PATH=...` word picks the Node, as it does for the cold command (#744); a relative entry
         # is relative to the folder the tests run in.
         path = dict(env_pairs(cmd)).get("PATH", env.get("PATH", ""))
         node = shutil.which("node", path=os.pathsep.join(str(cwd / p) for p in path.split(os.pathsep)))
         if node is None:
             raise WarmError("node is not on PATH")
-        self.target = target
+        self.targets = [Path(t) for t in target] if isinstance(target, list) else [Path(target)]
+        self.target = self.targets[0]
+        self.cold, self.cold_baseline, self.cold_secs, self.cold_report = cold, None, None, None
+        self._cold_thread = None
+        if cold is not None:
+            def baseline() -> None:
+                t = time.perf_counter()
+                try:
+                    self.cold_baseline = cold.run(600.0)
+                except Exception as e:  # noqa: BLE001 - the warm baseline reports it
+                    self.cold_baseline = ("not-a-kill", f"it did not run: {' '.join(str(e).split())}", 0)
+                self.cold_secs = time.perf_counter() - t
+                self.cold_report = cold.last_report
+
+            self._cold_thread = threading.Thread(target=baseline, daemon=True)
+            self._cold_thread.start()
         # The command's leading `env A=b` words run the worker as they run the cold command (#744).
         argv = [*cmd[: env_words(cmd)], node, str(HERE / "warm_vitest.mjs"), *tests]
         self.worker = _Worker(argv, cwd, start_timeout=600, env=env)
-        self.first = self.worker.start()
+        try:
+            self.first = self.worker.start()
+            self._refuse(self.first.get("setup") or {})
+        except BaseException:
+            self.close()
+            raise
         self.cwd = cwd
         self.ran: list[Path] | None = None
         self.failed: list[str] = []
+        self.base: set[tuple[str, str]] | None = None  # the tests the warm baseline passed
 
-    def run(self, timeout: float) -> tuple[str, str, int]:
+    def _refuse(self, setup: dict) -> None:
+        for p in setup.get("projects", []):
+            name = f"project {p['name']}: " if p.get("name") else ""
+            if p.get("isolate") is False or p.get("poolIsolate") is False:
+                raise WarmError(f"{name}isolate is false, so modules stay loaded between test files")
+            if p.get("pool") in VM_POOLS:
+                raise WarmError(f"{name}the {p['pool']} pool keeps modules between test files")
+            if p.get("pool") not in (None, "forks", "threads"):
+                raise WarmError(f"{name}the pool is {p['pool']}, not forks or threads")
+            if p.get("single"):
+                raise WarmError(f"{name}one process runs every test file (singleFork or singleThread)")
+            once = [n for n in p.get("once", []) if n not in VITE_OWN and not n.startswith("vitest")]
+            if once:
+                raise WarmError(f"{name}the plugin {once[0]} has a hook that runs once per server, so what it builds "
+                                f"from a source file would not follow a mutant")
+            if p.get("globalSetup"):
+                raise WarmError(f"{name}a globalSetup runs once for the warm worker and once per cold run")
+            if p.get("browser"):
+                raise WarmError(f"{name}browser mode")
+        deps = {os.path.realpath(d) for d in setup.get("configDeps", [])}
+        for t in self.targets:
+            if os.path.realpath(t) in deps:
+                raise WarmError(f"the Vitest config imports {t.name}, which loads once with the config")
+
+    def _ask(self, timeout: float) -> dict | None:
+        answer = self.worker.ask({"files": [str(t) for t in self.targets]}, timeout)
+        if answer is not None and (answer.get("report") or {}).get("missing"):
+            missing = answer["report"]["missing"]
+            raise WarmError(f"the warm run did not report {len(missing)} test file(s) the baseline ran, such as "
+                            f"{Path(missing[0]).name}")
+        return answer
+
+    @property
+    def epoch(self) -> int:
+        """Which worker process ran the last job: a sentinel backs only kills from its own process."""
+        return self.worker.restarts
+
+    def run(self, timeout: float, file: Path | None = None) -> tuple[str, str, int]:
+        """
+        Run the test files again after srcly wrote a mutant into ``file``, or put the original back. Every module is
+        invalidated each time. The first call is the baseline: the cold baseline beside it must pass the same tests.
+        """
         self.ran, self.failed = None, []
-        answer = self.worker.ask({"file": str(self.target)}, timeout)
+        answer = self._ask(timeout)
         if answer is None:
             return "timeout", f"ran past {timeout:.0f} s", 0
-        self.ran, self.failed = vitest_ran(answer.get("report")), vitest_failed(answer.get("report"), self.cwd)
-        return vitest_outcome(answer.get("report"), 0)
+        report = answer.get("report")
+        self.ran, self.failed = vitest_ran(report), vitest_failed(report, self.cwd)
+        outcome = vitest_outcome(report, 0)
+        if self.base is None and outcome[0] == "survived":
+            self.base = vitest_passed(report)
+            if self._cold_thread is not None:
+                self._cold_thread.join()
+                if self.cold_baseline is not None and self.cold_baseline[0] != "survived":
+                    return "not-a-kill", f"the cold baseline beside it did not pass ({self.cold_baseline[0]}: " \
+                                         f"{_short(self.cold_baseline[1])})", outcome[2]
+                if self.cold_baseline is None or self.cold_report is None:
+                    return "not-a-kill", "the cold baseline beside it left no report to compare", outcome[2]
+                cold = vitest_passed(self.cold_report)
+                if cold != self.base:
+                    diff = sorted(self.base ^ cold)
+                    first = diff[0]
+                    side = "warm" if first in self.base else "cold"
+                    return "not-a-kill", (f"the warm and cold baselines passed different tests ({len(self.base)} and "
+                                          f"{len(cold)}; only the {side} one passed {Path(first[0]).name} > "
+                                          f"{first[1]}; {first[0]})"), outcome[2]
+        return outcome
+
+    def sentinel(self, timeout: float) -> str:
+        """An unmutated warm run (every file back) must pass the baseline's tests: '' when it does, else why not."""
+        try:
+            answer = self._ask(timeout)
+        except WarmError as e:
+            return " ".join(str(e).split())
+        if answer is None:
+            return f"it ran past {timeout:.0f} s"
+        got = vitest_passed(answer.get("report"))
+        if got != self.base:
+            return f"it passed {len(got)} tests where the baseline passed {len(self.base or ())}"
+        if vitest_outcome(answer.get("report"), 0)[0] != "survived":
+            return vitest_outcome(answer.get("report"), 0)[1]
+        return ""
 
     def restored(self) -> None:
         self.worker.restart()
 
     def close(self) -> None:
         self.worker.close()
+        if self.cold is not None:
+            self.cold.close()
 
 
 def pytest_parts(cmd: list[str], cwd: Path) -> tuple[list[str], list[str]] | None:
@@ -805,8 +935,11 @@ class WarmSession:
 
     name = "warm pytest"
 
-    def __init__(self, cwd: Path, cmd: list[str], tests: list[str], target: Path, scratch: Path, env: dict[str, str],
-                 jobs: int, cold: Cold | None = None, touched: dict[str, list[int]] | None = None):
+    def __init__(self, cwd: Path, cmd: list[str], tests: list[str], target: Path | list[Path], scratch: Path,
+                 env: dict[str, str], jobs: int, cold: Cold | None = None,
+                 touched: dict[str, list[int]] | None = None):
+        # One file, or every file a whole-diff run mutates: one session collects once and measures them all.
+        self.targets = [Path(t) for t in target] if isinstance(target, list) else [Path(target)]
         parts = pytest_parts(cmd, cwd)
         if parts is None:
             raise WarmError("could not find the Python interpreter in the pytest command")
@@ -816,12 +949,12 @@ class WarmSession:
         self.dir.mkdir(exist_ok=True)
         self.log = scratch / "session.log"
         config = scratch / "session.json"
-        config.write_text(json.dumps({"args": [*args, *tests], "target": str(target), "jobs": jobs,
+        config.write_text(json.dumps({"args": [*args, *tests], "targets": [str(t) for t in self.targets], "jobs": jobs,
                                       "dir": str(self.dir), "log": str(self.log), "coverage_lib": _coverage_lib(scratch),
                                       "touched": touched or {}}))
         self.ran: list[Path] | None = None
         self.failed: list[str] = []
-        self.covmap: dict[int, set[str]] | None = None
+        self.covmaps: dict[str, dict[int, set[str]]] | None = None  # per target file (real path)
         self.coverage_why = "no baseline yet"
         self.secs: dict[str, float] = {}
         self.all: list[str] = []
@@ -908,10 +1041,12 @@ class WarmSession:
         self.secs = answer.get("secs_by_test", {})
         self.all = list(self.secs)  # every test, in the order the baseline ran them: collection order
         cov = answer.get("coverage") or {}
-        if "lines" in cov:
+        if "files" in cov or "lines" in cov:
             tests = cov["tests"]
             self.order = {t: i for i, t in enumerate(tests)}
-            self.covmap = {int(line): {tests[i] for i in idx} for line, idx in cov["lines"].items()}
+            files = cov.get("files") or {os.path.realpath(self.targets[0]): cov["lines"]}
+            self.covmaps = {f: {int(line): {tests[i] for i in idx} for line, idx in lines.items()}
+                            for f, lines in files.items()}
             self.coverage_why = ""
         else:
             self.coverage_why = cov.get("none", "no coverage map")
@@ -928,28 +1063,35 @@ class WarmSession:
                 return "not-a-kill", f"the warm baseline passed {passed} tests and the cold one {cold_passed}", passed
         return "survived", f"{passed} passed", passed
 
-    def select(self, span: tuple[int, int] | None, control: bool = False) -> list[str] | None:
+    @property
+    def covmap(self) -> dict[int, set[str]] | None:
+        """The first target's map (one-file runs), or None with no coverage."""
+        return None if self.covmaps is None else self.covmaps.get(os.path.realpath(self.targets[0]), {})
+
+    def select(self, span: tuple[int, int] | None, control: bool = False, file: Path | None = None) -> list[str] | None:
         """
-        The tests that ran any line of ``span`` in the baseline, in collection order (a test may lean on one before
-        it); None runs every test (no coverage map,
-        or a mutant srcly cannot place). A control with no covering test runs every test, so it survives as cold does.
+        The tests that ran any line of ``span`` of ``file`` (the first target when None) in the baseline, in collection
+        order (a test may lean on one before it); None runs every test (no coverage map, or a mutant srcly cannot
+        place). A control with no covering test runs every test, so it survives as cold does.
         """
-        if self.covmap is None or span is None:
+        if self.covmaps is None or span is None:
             return None
+        lines = self.covmaps.get(os.path.realpath(file or self.targets[0]), {})
         hit: set[str] = set()
         for line in range(span[0], span[1] + 1):
-            hit |= self.covmap.get(line, set())
+            hit |= lines.get(line, set())
         if not hit and control:
             return None
         return sorted(hit, key=lambda t: self.order.get(t, 0))
 
-    def mutants(self, jobs: list[tuple[str, list[str] | None]], timeout: float) -> list[dict]:
+    def mutants(self, jobs: list[tuple], timeout: float) -> list[dict]:
         """
-        One answer per (mutated source, tests): failed/why/passed/ran/tests_run and the first failure's evidence, or
-        refused, timeout or error. Each child stops at its first failure.
+        One answer per (mutated source, tests) or (mutated source, tests, file): failed/why/passed/ran/tests_run and the
+        first failure's evidence, or refused, timeout or error. ``file`` is the target the source replaces (the first when left out).
         """
-        return self._ask_all([{"op": "mutant", "src": src, "tests": tests, "stop": True, "timeout": timeout}
-                              for src, tests in jobs], timeout + 60)
+        return self._ask_all([{"op": "mutant", "src": j[0], "tests": j[1], "stop": True, "timeout": timeout,
+                               **({"file": str(j[2])} if len(j) > 2 and j[2] is not None else {})}
+                              for j in jobs], timeout + 60)
 
     def all_tests(self) -> list[str]:
         return self.all

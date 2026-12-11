@@ -585,13 +585,15 @@ def _headless_parser() -> argparse.ArgumentParser:
             "Example: srcly mutate --at src/lib/query.ts:compareKeys -- pnpm vitest run"
         ),
     )
-    mutate_parser.add_argument("--at", help="<file>:<symbol> (or file::symbol), or <file>@<line> for the innermost function around that line; Outer.name or name@line for one of several. The file is relative to the current folder, else the Git root. Needed unless --patch, --replace or --replay names the mutants.")
+    mutate_parser.add_argument("--at", action="append", help="<file>:<symbol> (or file::symbol), or <file>@<line> for the innermost function around that line; Outer.name or name@line for one of several. The file is relative to the current folder, else the Git root. Needed unless --changed, --patch, --replace or --replay names the mutants. Repeat it to mutate several functions in one session.")
+    mutate_parser.add_argument("--changed", action="store_true", help="Mutate every code function the diff changed under the current folder (srcly changes --mode net), in one session: one copy, one baseline, one control per function.")
+    mutate_parser.add_argument("--max-functions", type=_positive_int, metavar="N", help="With --changed: only the N functions with mutants that the diff added the most lines to.")
     mutate_parser.add_argument("--patch", action="append", default=[], metavar="DIFF", help="A unified diff of one file: one mutant you wrote. Each hunk's old side must occur once in the file (its @@ line picks one of several). Repeat for more mutants, all in one file.")
     mutate_parser.add_argument("--replace", action="append", default=[], metavar="FILE:OLD::NEW", help="One mutant: OLD (exactly once in FILE) becomes NEW. FILE ends at the first ':', OLD at the next '::' that no third ':' follows (so 'if x:' reads as if x:::NEW); text holding '::' needs --patch. Repeat for more, all in one file.")
     mutate_parser.add_argument("--replay", metavar="ID", help="Run one recorded mutant again by its ID, from the folder it ran in, with its command and tests unless given.")
     mutate_parser.add_argument("--receipt", metavar="FILE", help="Also write the JSON receipt (every field --format json prints) to FILE.")
     mutate_parser.add_argument("--tests", nargs="+", help="Test files to run. Default: the test files that import the file (srcly refs), else those of its callers one and then two hops up, until the control mutant dies. srcly picks the tests: the command must not.")
-    mutate_parser.add_argument("--base", metavar="REF", help="The change's base (a branch or commit; srcly diffs from its merge base): survivors on lines the change added or changed rank first, and a kill by a test the change touched is claimed.")
+    mutate_parser.add_argument("--base", metavar="REF", help="The change's base (a branch or commit; srcly diffs from its merge base): survivors on lines the change added or changed rank first, and a kill by a test the change touched is claimed. With --changed, the diff whose functions run (to HEAD and the working tree); default: this branch against its base.")
     mutate_parser.add_argument("--cold", action="store_true", help="Run the command once per mutant; no warm Vitest or pytest worker.")
     mutate_parser.add_argument("--jobs", type=_positive_int, help="Mutants run at once by the warm pytest session, and cold runs at once (each in its own copy). Default: half the cores, at most 8.")
     mutate_parser.add_argument("--timeout", type=float, help="Seconds per mutant. Default: max(5, 10 x the unmutated run).")
@@ -735,7 +737,8 @@ def _dispatch(args) -> None:
         raise SystemExit(mutate.run(
             args.at, args.command_words, tests=args.tests, cold=args.cold, timeout=args.timeout,
             limit=args.limit, fmt=args.format, list_only=args.list, patches=args.patch, replaces=args.replace,
-            replay=args.replay, receipt=args.receipt, jobs=args.jobs, base=args.base,
+            replay=args.replay, receipt=args.receipt, jobs=args.jobs, changed=args.changed, base=args.base,
+            max_functions=args.max_functions,
         ))
     if args.command == "refs":
         from app.services.symbols import refs
