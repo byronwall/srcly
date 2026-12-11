@@ -1,0 +1,14 @@
+{
+  "id": "08397217-06cc-48d4-a927-16bd2dcb2059",
+  "kind": "node.deleted",
+  "actor": {
+    "kind": "agent",
+    "id": "token:466e3b",
+    "label": "Agent token ...466e3b"
+  },
+  "createdAt": "2026-12-10T21:41:58.251Z",
+  "summary": "Deleted \"M4: strong and weak kills, noise tags, ranked survivors\".",
+  "nodeIds": [
+    "task-m4-strong-and-weak-kills-noise-tags-ranked-survivors"
+  ]
+}

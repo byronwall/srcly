@@ -526,6 +526,21 @@ def pytest_failed(file: Path | None, out: str) -> list[str]:
     return list(dict.fromkeys(PYTEST_FAILED.findall(out)))
 
 
+def read_evidence(file: Path) -> list[dict]:
+    """The plugin's evidence lines, one per failing test, in the order the tests failed."""
+    try:
+        text = file.read_text()
+    except OSError:
+        return []
+    out = []
+    for line in text.splitlines():
+        try:
+            out.append(json.loads(line))
+        except ValueError:
+            continue
+    return out
+
+
 # --- cold -------------------------------------------------------------------------------------
 
 
@@ -538,6 +553,12 @@ class Cold:
         self.report = scratch / "vitest-report.json"
         self.ran_file = scratch / "pytest-ran.txt"
         self.failed_file = scratch / "pytest-failed.txt"
+        self.evidence_file = scratch / "pytest-evidence.jsonl"
+        # The mutated function for the next run's kill evidence: (target file, (first, last line) in the mutated
+        # file), and the JSON file of the lines the change touched; None leaves the evidence off.
+        self.focus: tuple[Path, tuple[int, int]] | None = None
+        self.touched_file: Path | None = None
+        self.evidence: list[dict] = []  # each failing test's evidence from the last run (pytest with the plugin)
         self.plugin = ran_plugin(cmd)
         self.proc: subprocess.Popen | None = None
         # The test files the last run ran, or None when srcly cannot tell (node --test, or no report).
@@ -546,9 +567,16 @@ class Cold:
 
     def run(self, timeout: float) -> tuple[str, str, int]:
         full = self.cmd + self.tests + self.plugin
-        self.ran, self.failed = None, []
+        self.ran, self.failed, self.evidence = None, [], []
         self.ran_file.unlink(missing_ok=True)
         self.failed_file.unlink(missing_ok=True)
+        self.evidence_file.unlink(missing_ok=True)
+        extra = {"SRCLY_RAN": str(self.ran_file), "SRCLY_FAILED": str(self.failed_file)}
+        if self.plugin and self.focus is not None:
+            extra.update(SRCLY_EVIDENCE=str(self.evidence_file), SRCLY_TARGET=str(self.focus[0]),
+                         SRCLY_SPAN=f"{self.focus[1][0]}-{self.focus[1][1]}")
+            if self.touched_file is not None:
+                extra["SRCLY_TOUCHED"] = str(self.touched_file)
         if self.kind == "vitest":
             self.report.unlink(missing_ok=True)
             # No results cache: it lives in node_modules, which is the checkout's own (linked).
@@ -557,7 +585,7 @@ class Cold:
             self.proc = subprocess.Popen(
                 full, cwd=self.cwd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
                 text=True, errors="replace",
-                env=_env(self.cwd, {**self.env, "SRCLY_RAN": str(self.ran_file), "SRCLY_FAILED": str(self.failed_file)}),
+                env=_env(self.cwd, {**self.env, **extra}),
                 start_new_session=True,
             )
         except OSError as e:
@@ -580,6 +608,7 @@ class Cold:
             outcome = pytest_outcome(code, out)
             if outcome[0] == "killed":
                 self.failed = pytest_failed(self.failed_file if self.plugin else None, out)
+                self.evidence = read_evidence(self.evidence_file) if self.plugin and self.focus is not None else []
             return outcome
         outcome, why, passed, self.failed = node_outcome(code, out, self.tests, self.cwd)
         return outcome, why, passed
@@ -777,7 +806,7 @@ class WarmSession:
     name = "warm pytest"
 
     def __init__(self, cwd: Path, cmd: list[str], tests: list[str], target: Path, scratch: Path, env: dict[str, str],
-                 jobs: int, cold: Cold | None = None):
+                 jobs: int, cold: Cold | None = None, touched: dict[str, list[int]] | None = None):
         parts = pytest_parts(cmd, cwd)
         if parts is None:
             raise WarmError("could not find the Python interpreter in the pytest command")
@@ -788,7 +817,8 @@ class WarmSession:
         self.log = scratch / "session.log"
         config = scratch / "session.json"
         config.write_text(json.dumps({"args": [*args, *tests], "target": str(target), "jobs": jobs,
-                                      "dir": str(self.dir), "log": str(self.log), "coverage_lib": _coverage_lib(scratch)}))
+                                      "dir": str(self.dir), "log": str(self.log), "coverage_lib": _coverage_lib(scratch),
+                                      "touched": touched or {}}))
         self.ran: list[Path] | None = None
         self.failed: list[str] = []
         self.covmap: dict[int, set[str]] | None = None
@@ -815,6 +845,7 @@ class WarmSession:
         except BaseException:
             self.close()
             raise
+        self.touched: set[str] = set(self.info.get("touched") or [])  # node ids of the tests the change touched
 
     def _ask_all(self, jobs: list[dict], wait: float) -> list[dict]:
         """Send every job, then read their answers in any order; a worker that dies or hangs answers the rest with an error."""
@@ -913,7 +944,10 @@ class WarmSession:
         return sorted(hit, key=lambda t: self.order.get(t, 0))
 
     def mutants(self, jobs: list[tuple[str, list[str] | None]], timeout: float) -> list[dict]:
-        """One answer per (mutated source, tests): failed/why/passed/ran/tests_run, or refused, timeout or error."""
+        """
+        One answer per (mutated source, tests): failed/why/passed/ran/tests_run and the first failure's evidence, or
+        refused, timeout or error. Each child stops at its first failure.
+        """
         return self._ask_all([{"op": "mutant", "src": src, "tests": tests, "stop": True, "timeout": timeout}
                               for src, tests in jobs], timeout + 60)
 
