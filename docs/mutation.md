@@ -15,7 +15,7 @@ When the command names the runner (not a package script) and the current folder 
 ## A whole diff in one session
 
 ```bash
-cd server/sample-server && srcly mutate --changed --base origin/main --tests tests/test_adapter.py -- ../.venv/bin/python -m pytest -q
+cd server && srcly mutate --changed --base origin/main --tests tests/test_adapter.py -- ../.venv/bin/python -m pytest -q
 srcly mutate --at src/a.py:load --at src/b.py:save --tests tests/test_io.py -- uv run pytest -q
 ```
 
@@ -63,7 +63,7 @@ Why one place: when the command and srcly each picked tests, the run used both l
 
 R15 ([recommendations](research/metrics-2026-10-15/originals/recommendations.md), [reconciliation](research/metrics-2026-10-15/reconciliation.md)) says "do not launch mutation suites from Srcly". On 2026-12-06 Byron allowed one exception, with these limits:
 
-- A person or an agent starts it, on one symbol or on the functions one diff changed (widened from one symbol on 2026-12-10, replay W3.4). No scan, `report`, `findings`, `explain` or ranking runs it or reads its results.
+- A person or an agent starts it, on one symbol or on the functions one diff changed (widened from one symbol on 2026-12-10). No scan, `report`, `findings`, `explain` or ranking runs it or reads its results.
 - Survivors are leads. The output gives no mutation score and no survivor rate. A survivor can be equivalent: no input that callers can give tells it apart.
 - The command after `--` is the user's. srcly does not choose, install or configure a test runner.
 
@@ -108,7 +108,7 @@ Run the control first, then the operators in table order. `--limit N` selects th
 ## Mutants you write
 
 ```bash
-cd server/sample-server && srcly mutate --patch first.diff --patch second.diff --tests tests/test_adapter.py -- ../.venv/bin/python -m pytest -q
+cd server && srcly mutate --patch first.diff --patch second.diff --tests tests/test_adapter.py -- ../.venv/bin/python -m pytest -q
 srcly mutate --replace 'src/query.ts:a >= b && flag::a >= b' -- pnpm vitest run
 srcly mutate --at src/query.ts:compareKeys --replace 'src/query.ts:return 0;::return 1;' -- pnpm vitest run
 ```
@@ -204,7 +204,7 @@ A kill is `strong` when one of its counted failures is strong, else `weak`. With
 
 - **Cold** runs the command once per mutant. It is the only runner for `node --test`. `--cold` forces it.
 - **Warm Vitest**, when the command names `vitest` with no flag other than `run`: one Vitest instance loads once (Vitest 2, 3 or 4). For each mutant srcly writes it into the copy, invalidates every module in Vitest's module graphs (so each plugin's `resolveId`, `load` and `transform` run again, as in a cold run, and a module a plugin builds from a mutated file is built again), clears the last run's results and runs the test files again; the report holds only this run's files. On Visual Notes a mutant takes 0.04–0.09 s, against 0.8–1.8 s cold.
-- **Warm pytest**, when the command names `pytest`: one pytest session, started with the command's own interpreter and arguments, collects the tests once, `conftest.py` and the project's imports included. Then it forks a child per mutant, and the child swaps the code object of each function the mutant changes, in memory: nothing is written to disk. On example app's `_save_record` (143 tests, about 7 s of imports before the first test) a mutant takes 0.3–0.8 s, against about 11 s cold.
+- **Warm pytest**, when the command names `pytest`: one pytest session, started with the command's own interpreter and arguments, collects the tests once, `conftest.py` and the project's imports included. Then it forks a child per mutant, and the child swaps the code object of each function the mutant changes, in memory: nothing is written to disk.
 
 The warm pytest session:
 

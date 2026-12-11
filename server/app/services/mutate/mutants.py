@@ -858,7 +858,7 @@ def plan(path: Path, symbol: str, shown: str | None = None, start: int | None = 
 # --- low-signal tags ----------------------------------------------------------------------------------------------
 # A survivor here is most often noise on the replay benchmark: its only effect is on telemetry or on what a person
 # reads, or it moves an exact limit. The tag ranks it below the leads; the mutant still runs, because some suites
-# assert exactly these.
+# assert exactly these (in one benchmark case, 4 of the 5 span-only mutants were killed).
 
 SPAN_WORDS = frozenset({"span", "spans", "trace", "tracer", "telemetry", "metric", "metrics"})
 LEVEL_KWARG = re.compile(r"^(?:log_?)?level$|^severity$", re.I)
