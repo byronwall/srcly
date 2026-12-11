@@ -18,7 +18,7 @@ from pathlib import Path
 from typing import Optional, Sequence
 
 from app.services.findings import copied_type_casts, property_targets, stakes, typescript
-from app.services.findings.model import FindingsResult, ToolRun
+from app.services.findings.model import Finding, FindingsResult, ToolRun
 from app.services.findings.runner import collect, plan_tools
 from app.services.findings.tools import Tool, run as run_tool
 
@@ -78,14 +78,14 @@ def _blockers(
     return why, partial
 
 
-def build(
-    root: Path, result: FindingsResult, tools: Sequence[Tool], rules: Sequence[str] = (), skipped: Skipped = ()
-) -> dict:
-    """The payload both formats print. Paths are relative to ``root``."""
-    runs = {r.id: r for r in result.tools}
-    wanted = list(dict.fromkeys(rules))
+def ranked(root: Path, findings: Sequence[Finding], wanted: Sequence[str] = ()) -> list[dict]:
+    """
+    One row per finding (of the ``wanted`` rules; every rule when empty), in
+    rank order (``stakes.rank_key``). Paths are relative to ``root``. The
+    report and ``srcly explain`` list these same rows.
+    """
     rows = []
-    for f in result.findings:
+    for f in findings:
         if wanted and f.rule not in wanted:
             continue
         path = Path(f.path)
@@ -101,11 +101,21 @@ def build(
                 "message": " ".join(f.message.split()),
                 "confidence": f.confidence,
                 "why": f.why,
-                "stakes": stakes.level(f.rule),
+                "stakes": stakes.of(f),
                 "pushed_down": stakes.pushed_down(rel, root),
             }
         )
     rows.sort(key=stakes.rank_key)
+    return rows
+
+
+def build(
+    root: Path, result: FindingsResult, tools: Sequence[Tool], rules: Sequence[str] = (), skipped: Skipped = ()
+) -> dict:
+    """The payload both formats print. Paths are relative to ``root``."""
+    runs = {r.id: r for r in result.tools}
+    wanted = list(dict.fromkeys(rules))
+    rows = ranked(root, result.findings, wanted)
     found = Counter(row["rule"] for row in rows)
     tiers: dict[str, Counter] = {}
     for row in rows:
@@ -139,6 +149,8 @@ def build(
         # needs no note: its count already says why it is N/A.
         "unknown_rules": [r for r in wanted if r not in known and not found[r] and (_family(r) == "eslint" or r in counted)],
         "known_rules": known,
+        # Findings per stakes level. A finding's own stakes win over its rule's, so a rule may count in two levels.
+        "levels": dict(Counter(row["stakes"] for row in rows)),
         # Ranked: stakes, confidence, the rule's place in stakes.RULES, file (``stakes.py``).
         "findings": rows,
         "shown": len(rows),
@@ -149,9 +161,51 @@ def build(
 
 
 def cut(payload: dict, top: int) -> dict:
-    """``payload`` with only its first ``top`` findings to act on (``stakes.act_first``); ``shown`` says how many."""
-    rows = stakes.act_first(payload["findings"], top)
-    return {**payload, "findings": rows, "shown": len(rows)}
+    """
+    ``payload`` with only its first ``top`` findings to act on
+    (``stakes.act_first``, at most ``stakes.per_rule(top)`` per rule unless one
+    rule was asked for); ``shown`` says how many, ``more`` how many of each
+    rule's findings are left out.
+    """
+    return {**payload, **pick(payload["findings"], top, top if len(payload["filter"]) == 1 else None)}
+
+
+def pick(rows: list[dict], n: int, cap: Optional[int] = None) -> dict:
+    """
+    The first ``n`` of ranked ``rows`` to act on (``stakes.act_first``), at
+    most ``cap`` per rule (default ``stakes.per_rule(n)``): ``findings``,
+    ``shown``, ``cap``, and ``more``, the rows of each rule left out.
+    """
+    cap = stakes.per_rule(n) if cap is None else cap
+    chosen = stakes.act_first(rows, n, cap)
+    shown = Counter(r["rule"] for r in chosen)
+    more = {rule: k - shown[rule] for rule, k in Counter(r["rule"] for r in rows).items() if k > shown[rule]}
+    return {"findings": chosen, "shown": len(chosen), "cap": cap, "more": more}
+
+
+def spread(rows: list[dict], n: int) -> list[dict]:
+    """
+    At least ``n`` of ranked ``rows``, in rank order: each rule's first row,
+    then the next rows by rank. One file's list names every rule in it: on
+    Visual Notes, 39 tsc errors hid the file's one import cycle.
+    """
+    firsts = {id(r) for r in {r["rule"]: r for r in reversed(rows)}.values()}
+    rest = [r for r in rows if id(r) not in firsts][: max(0, n - len(firsts))]
+    chosen = firsts | {id(r) for r in rest}
+    return [r for r in rows if id(r) in chosen]
+
+
+def line(f: dict) -> str:
+    """One finding: ``path:line rule [stakes, confidence (why)] message``."""
+    why = f" ({f['why']})" if f["why"] else ""
+    last = f" (ranked last: {f['pushed_down']})" if f["pushed_down"] else ""
+    return f"{f['path']}:{f['line']} {f['rule']} [{f['stakes']}, {f['confidence']}{why}]{last} {f['message']}"
+
+
+def levels_text(rows: list[dict]) -> str:
+    """``3 bug, 40 dead, 97 style``."""
+    found = Counter(r["stakes"] for r in rows)
+    return ", ".join(f"{found[s]:,} {s}" for s in stakes.LEVELS if found[s])
 
 
 def render(payload: dict, summary: bool = False, total: Optional[int] = None) -> str:
@@ -171,24 +225,19 @@ def render(payload: dict, summary: bool = False, total: Optional[int] = None) ->
         # A partial count is a number too: `Total (partial): N`, so a match on `Total: <number>` cannot read it as complete.
         return f"{name} (partial)" if e["count"] is None and e["partial"] else name
 
-    def finding(f: dict) -> str:
-        why = f" ({f['why']})" if f["why"] else ""
-        last = f" (ranked last: {f['pushed_down']})" if f["pushed_down"] else ""
-        return f"{f['path']}:{f['line']} {f['rule']} [{f['stakes']}, {f['confidence']}{why}]{last} {f['message']}"
-
     def tiers(e: dict) -> str:
         return ", ".join(f"{t} {e['confidence'][t]}" for t in TIERS if e["confidence"][t])
 
-    lines = [] if summary else [finding(f) for f in payload["findings"]]
+    lines = [] if summary else [line(f) for f in payload["findings"]]
     if total is not None and total > len(lines) and not summary:
-        levels = Counter(e["stakes"] for e in payload["findings"])
-        found: Counter = Counter()
-        for e in payload["rules"]:
-            found[stakes.level(e["rule"])] += e["found"]
-        head = [f"Act first: {len(lines)} of {total:,} findings, by stakes, then confidence, then file. Tests, docs and vendored folders rank last."]
-        head += [f"- {s} ({stakes.TITLES[s]}): {found[s]:,}, {levels[s]} shown" for s in stakes.LEVELS if found[s]]
-        more = total - len(lines)
-        lines = head + [""] + lines + ["", f"{more:,} more: `--all` lists every finding, `--rule <rule>` one rule, `--top N` the first N."]
+        shown = Counter(e["stakes"] for e in payload["findings"])
+        found = payload["levels"]
+        head = [
+            f"Act first: {len(lines)} of {total:,} findings, by stakes, then confidence, then file, "
+            f"at most {payload['cap']} per rule. Tests, docs and vendored folders rank last."
+        ]
+        head += [f"- {s} ({stakes.TITLES[s]}): {found[s]:,}, {shown[s]} shown" for s in stakes.LEVELS if found.get(s)]
+        lines = head + [""] + lines + ["", *more_lines(payload, total)]
     if lines:
         lines.append("")
     # A rule with no second check has only medium findings: its count line stays as it was.
@@ -202,6 +251,72 @@ def render(payload: dict, summary: bool = False, total: Optional[int] = None) ->
             f"Known rules: {', '.join(payload['known_rules'])}."
         )
     return "\n".join(lines)
+
+
+def more_lines(payload: dict, total: int) -> list[str]:
+    """What a cut list left out: the rules it capped, with their counts, then how to see the rest."""
+    shown = Counter(r["rule"] for r in payload["findings"])
+    more = payload["more"]
+    capped = sorted((rule for rule in more if shown[rule] >= payload["cap"]), key=stakes.rule_key)
+    counts = ", ".join(f"{rule} {shown[rule]} of {shown[rule] + more[rule]:,}" for rule in capped)
+    lines = [f"Capped at {payload['cap']} per rule: {counts}."] if capped else []
+    more = total - len(payload["findings"])
+    return lines + [f"{more:,} more: `--all` lists every finding, `--rule <rule>` one rule, `--top N` the first N."]
+
+
+REPORT_TOP = 20
+"""Rule findings ``report.md`` and ``findings.top.json`` list, as ``srcly findings`` lists them."""
+
+
+NOT_IN_REPORT = f"{property_targets.RULE}: not run by `srcly report` (it needs the data-flow engine); `srcly findings` runs it"
+
+
+def not_checked(result: FindingsResult) -> list[str]:
+    """
+    What the report's rule findings lack, ``label: reason``: each checker that
+    did not run or ran without checking a rule, and the rule only ``srcly
+    findings`` runs. An empty list never reads as "every checker passed" when
+    no checker read a file.
+    """
+    gaps = [f"{t.label}: {t.reason}" for t in result.tools if not t.ok] + [
+        f"{t.label}: {rule}: {why}" for t in result.tools if t.ok for rule, why in t.unchecked.items()
+    ]
+    # ``files`` is None when a tool does not say what it checked.
+    if not any(t.files != [] for t in result.tools if t.ok):
+        gaps.append("no checker read a file here")
+    return gaps + [NOT_IN_REPORT]
+
+
+def report_section(rows: list[dict], result: Optional[FindingsResult], n: int = REPORT_TOP) -> str:
+    """``report.md``'s rule findings: the first ``n`` to act on, by line, what was not checked, and how to see the rest."""
+    head = ["## Rule findings", ""]
+    if result is None or result.status != "ok":
+        reason = result.reason or result.status if result else "checks did not run"
+        return "\n".join([*head, f"Not checked: {reason}.", ""])
+    missing = not_checked(result)[:-1]
+    gaps = [f"Not checked: {why}" for why in [*missing, NOT_IN_REPORT]]
+    if not rows:
+        found = "No rule findings from the checkers that ran." if missing else "No rule findings: every checker that ran passed."
+        return "\n".join([*head, found, "", *gaps, ""])
+    chosen = pick(rows, n)
+    rules = len({r["rule"] for r in rows})
+    partial = f" from the checkers that ran ({len(missing)} not checked, below)" if missing else ""
+    lines = head + [
+        f"{len(rows):,} findings{partial} from {rules} {'rule' if rules == 1 else 'rules'} ({levels_text(rows)}). "
+        f"The first {chosen['shown']} to act on, ranked as `srcly findings` ranks them: stakes, then confidence, "
+        f"then file, at most {chosen['cap']} per rule. Tests, docs and vendored folders rank last.",
+        "",
+        "| Rule | Where | Stakes | Finding |",
+        "| --- | --- | --- | --- |",
+    ]
+    for f in chosen["findings"]:
+        last = f"; ranked last: {f['pushed_down']}" if f["pushed_down"] else ""
+        message = f["message"].replace("|", "\\|")
+        lines.append(f"| {f['rule']} | `{f['path']}:{f['line']}` | {f['stakes']}, {f['confidence']}{last} | {message} |")
+    if chosen["shown"] < len(rows):
+        lines += ["", *more_lines(chosen, len(rows))[:-1]]
+        lines.append("`srcly findings --all` lists every finding, `--rule <rule>` one rule.")
+    return "\n".join([*lines, "", *gaps, ""])
 
 
 TEXT_TOP = 20

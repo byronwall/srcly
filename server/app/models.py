@@ -201,6 +201,8 @@ class Node(BaseModel):
     # Root only, CLI only: the data-flow signals ``scan_tree(dataflow=True)`` laid over the tree.
     _dataflow: Any = PrivateAttr(default=None)
     _state: Any = PrivateAttr(default=None)
+    # Root only, CLI only: the lint and rule findings ``scan_tree`` laid over the tree (a ``FindingsResult``).
+    _checks: Any = PrivateAttr(default=None)
     # Root only, CLI only: the scan as plain JSON, for readers that take the dict (capability sizes).
     _scan: Any = PrivateAttr(default=None)
 
