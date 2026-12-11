@@ -1581,7 +1581,11 @@ def test_an_error_raised_through_the_function_is_strong(kill_repo, capsys, cold)
     assert r["evidence"][0]["kind"] == "through" and r["evidence"][0]["exc"] == "ZeroDivisionError"
 
 
-def test_the_warm_session_looks_past_a_weak_first_failure(kill_repo, capsys):
+@pytest.mark.parametrize("core", [None, "sysmon"])
+def test_the_warm_session_looks_past_a_weak_first_failure(kill_repo, capsys, monkeypatch, core):
+    # sysmon (coverage.py's default from 3.14) maps a line to the first test that ran it only, so test_half went unseen.
+    if core:
+        monkeypatch.setenv("COVERAGE_CORE", core)
     code, res = _run(capsys, "kill_mod.py:half", tests=["test_kill.py"])
     assert code == 0 and res["runner"] == "warm pytest", res
     r = _row(res, "return-value", "x // 2", "None")
