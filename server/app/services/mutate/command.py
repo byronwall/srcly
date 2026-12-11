@@ -1074,7 +1074,7 @@ def _run_many(result: dict, ats: list[str], changed: bool, base: str | None, max
     try:
         with _terminate_as_exit():
             _run_in_copy(top, cwd, run_dir, live, scratch, cmd, iter([cand]), cold, timeout, result, notes, fmt,
-                         held.set, guard, jobs)
+                         held.set, guard, jobs, many=True)
     finally:
         held.set(None)
         shutil.rmtree(scratch, ignore_errors=True)
@@ -1185,7 +1185,7 @@ class _Target:
 
 
 def _run_in_copy(top, cwd, run_dir, targets, scratch, cmd, cands, cold, timeout, result, notes, fmt, set_runner, guard,
-                 jobs) -> int:
+                 jobs, many: bool = False) -> int:
     t0 = time.perf_counter()
     copy = scratch / "repo"
     linked = copy_checkout(top, copy)
@@ -1199,7 +1199,8 @@ def _run_in_copy(top, cwd, run_dir, targets, scratch, cmd, cands, cold, timeout,
         if target.is_symlink() or not target.resolve().is_relative_to(copy.resolve()) or target.read_bytes() != t.plan.src:
             raise SystemExit(f"srcly mutate: the copy of {t.rel_top} is not a plain copy of the checkout's file")
     files = list(dict.fromkeys(copy / t.rel_top for t in targets))  # each file the run mutates, in the copy
-    many = len(targets) > 1
+    # A whole-diff run is "many" even when one function is left to run (a diff that changed one function, or one with
+    # a mutant): its receipt is the session's plus a function's, and a one-function run's rows would land in the session.
     owner = {id(m): t for t in targets for m in [*t.ms, *(c for c in t.controls.values() if c is not None)]}
     ccwd = copy / run_dir.relative_to(top)
     env = runners.copy_env(top, copy)
@@ -2039,7 +2040,10 @@ def _format_many(res: dict, planned: bool = False) -> str:
     for s in (ch or {}).get("skipped", []):
         out.append(f"Skipped {s['file']}:{s['symbol']}: {s['why']}")
     if not planned:
-        session = {k: v for k, v in res.items() if k not in ("functions", "rows", "counts", "control")}
+        # The diff's base and merge base are per function (each has its own changed lines and "Change:" line below);
+        # the session's lines are only how the run went, and `_format` reads changed_lines whenever `base` is there.
+        session = {k: v for k, v in res.items()
+                   if k not in ("functions", "rows", "counts", "control", "base", "merge_base")}
         session.update(nested_functions=0, skipped_markers={}, lines=[0, 0], file="", symbol="", decision_points=0,
                        mutants=0)
         lines = _format(session | {"rows": [], "counts": res["counts"]}).splitlines()
