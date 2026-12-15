@@ -1,5 +1,14 @@
 # Changelog
 
+## [1.22.1](https://github.com/byronwall/srcly/compare/v1.22.0...v1.22.1) (2026-12-15)
+
+
+### Bug Fixes
+
+* **changes:** net mode diffs the endpoints, not merged commits ([#830](https://github.com/byronwall/srcly/issues/830)) ([61ee8c1](https://github.com/byronwall/srcly/commit/61ee8c1225661f50c1ba8666214576838e57356a))
+* **mutate:** count pytest.fail as an asserted kill ([#831](https://github.com/byronwall/srcly/issues/831)) ([514bf60](https://github.com/byronwall/srcly/commit/514bf603908f4829c0bc088ca7e196e7fdeb8137))
+* **mutate:** write the receipt before the report and record the srcly commit ([#829](https://github.com/byronwall/srcly/issues/829)) ([3497a72](https://github.com/byronwall/srcly/commit/3497a72d99b878f86219f0b9424c1c5e169683b9))
+
 ## [1.22.0](https://github.com/byronwall/srcly/compare/v1.21.0...v1.22.0) (2026-12-11)
 
 
