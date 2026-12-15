@@ -279,6 +279,43 @@ def test_time_window_leaves_out_what_an_upstream_merge_brought_in(tmp_path):
     assert "-  const v = x + 50;" in diff and "+  const v = x + 51;" in diff
 
 
+def test_net_lists_only_the_endpoint_diff_when_a_branch_merged_into_both_ends(tmp_path):
+    """A side branch merged into the feature and into the base line: its files are in the base already.
+
+    The window's commits start from the feature's fork point, so the merge into the feature adds ``c.ts`` and ``d.ts``.
+    The base holds them too, so ``git diff base head`` lists only the feature's own edits, and so must net mode.
+    """
+    from app.services.mutate.command import changed_functions
+
+    repo = Mini(tmp_path / "r")
+    repo.commit("base", {"a.ts": fn("f", 1), "b.ts": fn("g", 1)})
+    repo.git("checkout", "--quiet", "-b", "trunk")
+    repo.git("checkout", "--quiet", "-b", "feature", "main")
+    repo.commit("edit f", {"a.ts": fn("f", 2)})
+    repo.git("checkout", "--quiet", "-b", "side", "main")
+    repo.commit("side edits g, adds c and d", {"b.ts": fn("g", 9), "c.ts": fn("h", 3) + fn("k", 4), "d.ts": fn("m", 5)})
+    repo.git("checkout", "--quiet", "feature")
+    repo.git("merge", "--quiet", "--no-ff", "-m", "Merge side into feature", "side")
+    repo.git("checkout", "--quiet", "trunk")
+    repo.git("merge", "--quiet", "--no-ff", "-m", "Merge side into trunk", "side")
+    base = repo.git("rev-parse", "HEAD").strip()
+    repo.git("checkout", "--quiet", "feature")
+    repo.git("merge", "--quiet", "--no-ff", "-m", "Merge trunk into feature", "trunk")
+    head = repo.commit("edit h", {"c.ts": fn("h", 30) + fn("k", 4)})
+    assert repo.git("merge-base", base, head).strip() == base
+    endpoint = set(repo.git("diff", "--name-only", base, head).split())
+    assert endpoint == {"a.ts", "c.ts"}
+
+    payload = repo.lens(window="custom", mode="net", base=base, head=head)
+    assert {row["path"] for row in payload["changedPaths"]["rows"]} == endpoint
+    assert {(c["id"], c["status"]) for c in payload["chunks"]} == {("a.ts::f", "modified"), ("c.ts::h", "modified")}
+    assert {c["path"] for c in payload["chunks"]} <= endpoint
+    assert all((c["netAdded"], c["netDeleted"]) == (1, 1) for c in payload["chunks"])
+
+    functions, _ = changed_functions(repo.path, base)
+    assert sorted((f["path"].name, f["name"]) for f in functions) == [("a.ts", "f"), ("c.ts", "h")]
+
+
 def test_pr_merges_count_on_a_default_branch_ahead_of_its_upstream(tmp_path):
     repo = Mini(tmp_path / "r")
     repo.commit("base", {"a.ts": fn("a", 1), "b.ts": fn("b", 1)})
