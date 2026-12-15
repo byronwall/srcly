@@ -33,7 +33,7 @@ A window keeps its newest 200 commits. A time window reads at most the newest 5,
 
 ## Touched and Net
 
-**Touched** is the default. It shows every chunk that any commit in the window changed. **Net** compares the base snapshot with the head snapshot.
+**Touched** is the default. It shows every chunk that any commit in the window changed. **Net** compares the base snapshot with the head snapshot: it lists only what `git diff <base> <head>` shows, also when one branch was merged into both the base and the head. A file that such a branch added is in the base already, so it is not new.
 
 The two differ when work was tried and put back. A function that a commit changed and a later commit restored is **reverted** in Touched: it is drawn with dots and a ↺ mark. In Net it is gone, because the base and the head are equal. Use Touched to see where the session went. Use Net to review what will land.
 

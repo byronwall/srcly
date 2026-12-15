@@ -178,10 +178,14 @@ def _resolve_ends(window: Window, store: BlobStore, lineages: list[Lineage], net
     repo = window.repo
     at_base = store.lookup(window.base_tree, [line.first_path for line in lineages])
     at_tip = store.lookup(window.tip.sha, [line.path for line in lineages if line.path not in dirty])
+    # The commits start from their oldest one's first parent, which is not the base when the base
+    # came in through a merge: a file a merged branch added can be in the base already.
+    claimed = {line.first_path for line in lineages if line.changes[0].old is not None}
     for line in lineages:
         # A file that a commit of the window added has no base, and one it deleted has no head,
         # though another file can hold the same path at that end (a rename away, then a new file).
-        if line.changes[0].old is not None:
+        # An added file whose path the base holds and no other file left is that base file.
+        if line.changes[0].old is not None or line.first_path not in claimed:
             line.base = at_base.get(line.first_path)
         if line.changes[-1].new is None:
             line.head = None
