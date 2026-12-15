@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import ast
 import collections
+import functools
 import hashlib
 import itertools
 import json
@@ -29,6 +30,7 @@ import re
 import shutil
 import signal
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -471,15 +473,36 @@ def run(at: str | list[str] | None, cmd: list[str], *, tests: list[str] | None =
     result["total_s"] = round(time.time() - started, 2)
     caller.save(result.pop("_records", []))
     planned = result.pop("_list", False)
-    if fmt == "json":
-        print(json.dumps(result, indent=1))
-    elif "functions" in result:
-        print(_format_many(result, planned))
-    else:
-        print(_format_plan(result) if planned else _format(result))
+    # The receipt is the run's only copy of its results (a sweep can take an hour), so it is written before anything
+    # formats the report: a formatter that raises must not lose it.
     if receipt:
-        Path(receipt).write_text(json.dumps(result, indent=1))
+        _write_atomically(Path(receipt), json.dumps(result, indent=1))
+    try:
+        if fmt == "json":
+            report = json.dumps(result, indent=1)
+        elif "functions" in result:
+            report = _format_many(result, planned)
+        else:
+            report = _format_plan(result) if planned else _format(result)
+    except Exception as e:  # noqa: BLE001 - whatever the formatter hit, the finished run is kept and named
+        kept = receipt or str(_write_atomically(Path(tempfile.gettempdir()) / f"srcly-mutate-{os.getpid()}.json",
+                                                json.dumps(result, indent=1)))
+        print(f"srcly mutate: the run finished but its report failed ({type(e).__name__}: {e}); the receipt is {kept}",
+              file=sys.stderr)
+        return code or 1
+    print(report)
     return code
+
+
+def _write_atomically(path: Path, text: str) -> Path:
+    """Write ``text`` to ``path`` so a reader (or a crash) sees the old file or the whole new one, never half."""
+    tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
+    try:
+        tmp.write_text(text)
+        os.replace(tmp, path)
+    finally:
+        tmp.unlink(missing_ok=True)
+    return path
 
 
 def _checkout(top: Path) -> dict:
@@ -502,6 +525,38 @@ def _version() -> str:
         return version("srcly")
     except PackageNotFoundError:
         return "dev"
+
+
+@functools.lru_cache(maxsize=1)
+def _srcly_commit() -> tuple[str | None, bool | None]:
+    """
+    The srcly commit this process runs: HEAD of the checkout it was imported from (and whether that checkout has
+    uncommitted changes), else the commit a VCS install recorded. The version string only changes at a release, so a
+    receipt needs this to say which build ran. ``(None, None)`` for a wheel from an index.
+    """
+    here = Path(__file__).resolve().parent
+    try:
+        top = Path(_git(here, "rev-parse", "--show-toplevel").strip())
+        # Only when this file is srcly's own checkout, not some project that happens to hold a copy of it.
+        if (top / "server" / "app" / "services" / "mutate").resolve() == here:
+            head = _git(top, "rev-parse", "HEAD").strip()
+            return head, bool(_git(top, "status", "--porcelain", "--untracked-files=no").strip())
+    except (subprocess.CalledProcessError, OSError):
+        pass
+    try:
+        from importlib.metadata import distribution
+
+        direct = distribution("srcly").read_text("direct_url.json")
+        commit = (json.loads(direct).get("vcs_info") or {}).get("commit_id") if direct else None
+        return commit, None
+    except Exception:  # noqa: BLE001 - no metadata, or a malformed file: the commit is unknown, not an error
+        return None, None
+
+
+def _srcly_fields() -> dict:
+    """The receipt's build fields: the version, the commit, and whether the checkout had uncommitted changes."""
+    commit, dirty = _srcly_commit()
+    return {"srcly": _version(), "srcly_commit": commit, "srcly_dirty": dirty}
 
 
 def default_jobs() -> int:
@@ -718,7 +773,7 @@ def _run(result: dict, at, cmd, tests, cold, timeout, limit, fmt, list_only, pat
     if cms and fn_name and not (own and own[0].kind == "control"):
         notes.append(f"{fn_name} has no statement for a control: its mutants ran with nothing to prove the tests run it")
     result.update({
-        "srcly": _version(), "checkout": _checkout(top), "file": shown, "symbol": plan.symbol, "lines": list(plan.lines),
+        **_srcly_fields(), "checkout": _checkout(top), "file": shown, "symbol": plan.symbol, "lines": list(plan.lines),
         "decision_points": plan.decision_points, "nested_functions": plan.nested_functions,
         "skipped_markers": plan.skipped, "mutants": sum(1 for m in ms if m.kind != "control"),
     })
@@ -937,7 +992,8 @@ def _own_target(path: Path, top: Path, cwd: Path, plan, limit: int | None, sessi
                  "new": r["new"], "command": ctx.get("cmd"), "tests": session.get("tests") or None, "file_sha": file_sha}
                 for r in rows if r["kind"] != "control" and r["id"] in ids]
 
-    res = {"srcly": session["srcly"], "checkout": session["checkout"], "file": shown, "symbol": plan.symbol,
+    res = {"srcly": session["srcly"], "srcly_commit": session.get("srcly_commit"),
+           "srcly_dirty": session.get("srcly_dirty"), "checkout": session["checkout"], "file": shown, "symbol": plan.symbol,
            "lines": list(plan.lines), "decision_points": plan.decision_points, "nested_functions": plan.nested_functions,
            "skipped_markers": plan.skipped, "mutants": sum(1 for m in own if m.kind != "control")}
     changed: set[int] = set()
@@ -963,7 +1019,7 @@ def _run_many(result: dict, ats: list[str], changed: bool, base: str | None, max
     if not cwd.is_relative_to(top):
         raise SystemExit("srcly mutate: run it inside a Git checkout")
     notes: list[str] = []
-    result.update(srcly=_version(), checkout=_checkout(top))
+    result.update(_srcly_fields(), checkout=_checkout(top))
     if base:
         # As in a one-function run: survivors on the change's lines rank first, and a touched test's kill is claimed.
         result.update(base=base, merge_base=_merge_base(top, base))
@@ -2041,6 +2097,8 @@ def _format_many(res: dict, planned: bool = False) -> str:
     what = (f"--changed against {ch.get('base') or 'the branch base'}" if ch else "several --at")
     head = f"srcly mutate {what}: {_n(len(fns), 'function')}" + ("" if planned else f", {ran} ran, {len(fns) - ran} N/A")
     out = [head]
+    if line := _build_line(res):
+        out.append(line)
     for s in (ch or {}).get("skipped", []):
         out.append(f"Skipped {s['file']}:{s['symbol']}: {s['why']}")
     if not planned:
@@ -2057,13 +2115,24 @@ def _format_many(res: dict, planned: bool = False) -> str:
         out.append(f"{_n(sum(c.values()), 'mutant')}: {c['killed']} killed, {c['survived']} survived, "
                    f"{c['timeout']} timed out, {c['not-a-kill']} not a kill.")
     for f in fns:
-        own = {k: v for k, v in f.items() if k not in SESSION_FIELDS}
+        own = {k: v for k, v in f.items() if k not in SESSION_FIELDS and k not in ("srcly", "srcly_commit", "srcly_dirty")}
         out += ["", _format_plan(own) if planned else _format(own)]
     return "\n".join(out)
 
 
+def _build_line(res: dict) -> str | None:
+    """Which srcly produced the run: the version, and the commit when it is known (a release's version is not enough)."""
+    if "srcly" not in res:
+        return None
+    commit = res.get("srcly_commit")
+    return f"srcly {res['srcly']}" + (f" at {commit[:12]}{' (uncommitted changes)' if res.get('srcly_dirty') else ''}"
+                                     if commit else " (commit unknown)")
+
+
 def _format(res: dict) -> str:
     out = [_head(res)]
+    if line := _build_line(res):
+        out.append(line)
     for t in res.get("tried", []):
         out.append(f"Tried {_n(len(t['tests']), 'test file')} from {t['tests_from']}: the control {t['control']} "
                    f"({_one_line(t['why'], 60)}), so they do not call it: {', '.join(t['tests'])}")
