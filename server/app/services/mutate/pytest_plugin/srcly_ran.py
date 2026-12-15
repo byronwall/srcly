@@ -72,6 +72,12 @@ def _through(value, tb, changed, seen):
                if isinstance(e, BaseException))
 
 
+try:
+    from _pytest.outcomes import Failed as _FAILED
+except ImportError:  # pragma: no cover - a pytest without the outcomes module
+    _FAILED = None
+
+
 def evidence(item, excinfo, changed):
     """
     What one failure says about the mutant: ``(kind, exc, where, msg)``. ``changed(code, line)`` says whether a frame
@@ -102,7 +108,8 @@ def evidence(item, excinfo, changed):
     if exc == "Failed" and (TIMEOUT.match(msg) or os.path.basename(raised) == "pytest_timeout.py"):
         return "timeout", exc, where, msg
     in_test = bool(repo) and _test_file(repo[-1][0].co_filename, item)
-    asserted = isinstance(value, AssertionError) or (exc == "Failed" and type(value).__module__.startswith("_pytest"))
+    # pytest reports ``Failed.__module__`` as "builtins", so test the class, not its module string.
+    asserted = isinstance(value, AssertionError) or (_FAILED is not None and isinstance(value, _FAILED))
     if asserted and in_test:
         return "assert", exc, where, msg
     if _through(value, excinfo.tb, changed, set()):
