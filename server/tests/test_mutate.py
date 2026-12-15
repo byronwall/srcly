@@ -1713,6 +1713,22 @@ def test_the_warm_session_looks_past_a_weak_first_failure(kill_repo, capsys, mon
     assert _cmp(cold["rows"]) == _cmp(res["rows"])  # the evidence runs never change a verdict
 
 
+def test_a_kill_by_pytest_fail_is_a_strong_assert(repo, capsys):
+    # pytest.fail raises Failed, whose __module__ reads "builtins": the class, not the module string, says it asserted.
+    (repo / "kill_mod.py").write_text(KILL_MOD)
+    (repo / "fmt.py").write_text(KILL_FMT)
+    (repo / "test_fail.py").write_text(
+        "import pytest\nfrom kill_mod import scale\n\n\n"
+        "def test_scale():\n    if scale(2) != 4:\n        pytest.fail('scale(2) should be 4')\n"
+    )
+    subprocess.run(["git", "add", "-A"], cwd=repo, check=True)
+    code, res = _run(capsys, "kill_mod.py:scale", tests=["test_fail.py"], cold=True)
+    assert code == 0, res
+    strong = _row(res, "swap-constant", "2", "3")
+    assert strong["outcome"] == "killed" and strong["strength"] == "strong", strong
+    assert strong["evidence"][0]["kind"] == "assert" and strong["evidence"][0]["exc"] == "Failed"
+
+
 def test_uncovered_evidence_and_failures_after_the_first_never_count():
     rows = [
         {"kind": "return-value", "outcome": "killed", "id": "a", "function": "f",
