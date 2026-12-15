@@ -1961,6 +1961,87 @@ def test_changed_one_function_with_base_prints_the_text_receipt_and_writes_the_r
     assert fn["counts"] == saved["counts"] and sum(saved["counts"].values()) == len(fn["rows"]) - 1
 
 
+def _three_function_diff(repo) -> list[str]:
+    """Two files, three changed functions (clamp, deco, double): the shape srcly#813 reported, with no project names."""
+    _commit(repo, "base")
+    (repo / "mod.py").write_text(MOD.replace("    if x > hi:\n        return hi\n", "    if x > hi:\n        return hi  # top\n"))
+    (repo / "other.py").write_text(OTHER)
+    (repo / "test_other.py").write_text(OTHER_TEST)
+    _commit(repo, "change")
+    return ["test_mod.py", "test_other.py"]
+
+
+def _srcly_head() -> str:
+    top = subprocess.run(["git", "rev-parse", "--show-toplevel"], cwd=Path(command.__file__).parent, capture_output=True,
+                         text=True, check=True).stdout.strip()
+    return subprocess.run(["git", "rev-parse", "HEAD"], cwd=top, capture_output=True, text=True, check=True).stdout.strip()
+
+
+def test_changed_with_base_over_several_functions_prints_the_text_report_and_writes_the_receipt(repo, capsys, tmp_path):
+    # srcly#813 (a whole-diff run's text summary crashed on a missing changed_lines before the receipt was written):
+    # the two-file, three-function diff runs through the text report with its receipt.
+    tests = _three_function_diff(repo)
+    receipt = tmp_path / "receipt.json"
+    code = command.run(None, PYTEST, changed=True, base="HEAD~1", tests=tests, receipt=str(receipt))
+    out = capsys.readouterr().out
+    assert code == 0, out
+    assert out.startswith("srcly mutate --changed against HEAD~1: 3 functions, "), out
+    saved = json.loads(receipt.read_text())
+    assert set(_by_function(saved)) == {"clamp", "deco", "double"}
+    assert all(f["changed_lines"] and f["base"] == "HEAD~1" for f in saved["functions"])
+    assert sum(1 for f in saved["functions"] if "na" not in f) >= 2 and all("rows" in f for f in saved["functions"])
+
+
+def test_the_receipt_is_written_before_the_report_and_survives_a_report_that_fails(repo, capsys, tmp_path, monkeypatch):
+    tests = _three_function_diff(repo)
+    seen = {}
+
+    def broken(res, planned=False):
+        seen["receipt_existed"] = receipt.exists()
+        raise KeyError("changed_lines")
+
+    monkeypatch.setattr(command, "_format_many", broken)
+    receipt = tmp_path / "receipt.json"
+    code = command.run(None, PYTEST, changed=True, base="HEAD~1", tests=tests, receipt=str(receipt))
+    captured = capsys.readouterr()
+    assert seen == {"receipt_existed": True}
+    assert code == 1 and captured.out == ""
+    assert "the run finished but its report failed (KeyError: 'changed_lines')" in captured.err
+    assert f"the receipt is {receipt}" in captured.err
+    saved = json.loads(receipt.read_text())
+    assert set(_by_function(saved)) == {"clamp", "deco", "double"} and saved["counts"]
+    assert list(tmp_path.glob(".receipt.json.*")) == []  # no temp file left behind
+
+
+def test_a_report_that_fails_without_receipt_saves_one_and_names_it(repo, capsys, tmp_path, monkeypatch):
+    tests = _three_function_diff(repo)
+    monkeypatch.setattr(command, "_format_many", lambda res, planned=False: 1 / 0)
+    monkeypatch.setattr(command.tempfile, "gettempdir", lambda: str(tmp_path))
+    code = command.run(None, PYTEST, changed=True, base="HEAD~1", tests=tests)
+    err = capsys.readouterr().err
+    assert code == 1 and "ZeroDivisionError" in err
+    (kept,) = tmp_path.glob("srcly-mutate-*.json")
+    assert f"the receipt is {kept}" in err
+    assert len(json.loads(kept.read_text())["functions"]) == 3
+
+
+def test_every_receipt_and_report_names_the_srcly_commit(repo, capsys, tmp_path):
+    tests = _three_function_diff(repo)
+    receipt = tmp_path / "receipt.json"
+    command.run(None, PYTEST, changed=True, base="HEAD~1", tests=tests, receipt=str(receipt))
+    out = capsys.readouterr().out
+    head = _srcly_head()
+    saved = json.loads(receipt.read_text())
+    assert saved["srcly_commit"] == head and isinstance(saved["srcly_dirty"], bool)
+    assert [(f["srcly"], f["srcly_commit"]) for f in saved["functions"]] == [(saved["srcly"], head)] * 3
+    assert out.splitlines()[1] == f"srcly {saved['srcly']} at {head[:12]}" + (
+        " (uncommitted changes)" if saved["srcly_dirty"] else ""), out
+    assert out.count(" at " + head[:12]) == 1  # once for the run, not again under each function
+    # A run of one function records it too.
+    code, res = _run(capsys, "mod.py:clamp", tests=["test_mod.py"])
+    assert code == 0 and res["srcly_commit"] == head
+
+
 def test_several_at_share_a_session_and_a_function_the_tests_skip_is_na(repo, capsys):
     tests = ["test_mod.py"]
     code = command.run(["mod.py:clamp", "mod.py:count_down", "mod.py:unused"], PYTEST, tests=tests, fmt="json")
