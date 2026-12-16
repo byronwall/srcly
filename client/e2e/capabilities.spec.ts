@@ -261,10 +261,10 @@ test("Color by Changes marks what changed since the main branch, and says so whe
 
 test("narrow views open the overview on demand, and a failed map request says so", async ({ page }) => {
   const mapped = makeRepo(true);
-  await page.setViewportSize({ width: 1100, height: 800 });
+  await page.setViewportSize({ width: 960, height: 800 });
   await page.goto(`/?${new URLSearchParams({ repo: mapped, view: "capabilities" })}`);
   await expect(page.locator('[data-view="capabilities"]')).toHaveAttribute("data-cap-status", "checked", { timeout: 60_000 });
-  // The explorer takes part of the width, so the view is under 980 px: the rail waits for a click.
+  // The file tree folds to its rail on Capabilities, so a 960 px window leaves the view under 980 px: the rail waits for a click.
   await expect(page.locator("[data-cap-overview]")).toHaveCount(0);
   await page.locator("[data-cap-rail-toggle]").click();
   await expect(page.locator("[data-cap-weakest]")).toContainText("Export a note");

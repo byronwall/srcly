@@ -86,7 +86,10 @@ test("Flows: read one flow in call order, pick a function, reload, back to the g
   await expect(block.locator("[data-code-line]").first()).toBeVisible();
 
   // Get to par: a merge previewed joins its files into one staircase column and counts the files left.
-  await page.locator("[data-flow-par-count]").click();
+  // On a wide view (the file tree folds on Flows) the par rail sits beside the reader; on a narrow one it opens over it.
+  const parButton = page.locator("button[data-flow-par-count]");
+  const parPopover = (await parButton.count()) > 0;
+  if (parPopover) await parButton.click();
   const merges = page.locator("[data-flow-merge-toggle]");
   if ((await merges.count()) > 0) {
     await merges.first().click();
@@ -96,8 +99,10 @@ test("Flows: read one flow in call order, pick a function, reload, back to the g
     await expect(page.locator("[data-flow-copy-prompt]")).toContainText("1 merge");
     await merges.first().click();
   }
-  await page.locator("body").press("Escape");
-  await expect(page.locator("[data-flow-par-pop]")).toHaveCount(0);
+  if (parPopover) {
+    await page.locator("body").press("Escape");
+    await expect(page.locator("[data-flow-par-pop]")).toHaveCount(0);
+  }
 
   // A column head picks its file: other files' blocks step back; Esc clears the pick before leaving read mode.
   const col = page.locator("[data-stair-col]").first();
