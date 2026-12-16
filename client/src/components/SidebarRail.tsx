@@ -17,7 +17,7 @@ export function SidebarRail(props: { name: string; onExpand: () => void }) {
         type="button"
         tabindex={-1}
         aria-hidden="true"
-        class="flex w-full flex-1 justify-center pt-3 text-[var(--plc-on-subtle)] transition-colors duration-150 hover:bg-[var(--plc-surface-hover)] hover:text-[var(--plc-on-surface)]"
+        class="flex w-full flex-1 justify-center pt-3 text-[var(--plc-on-subtle)] transition-colors duration-150 hover:bg-[var(--plc-surface-hover)] hover:text-[var(--plc-on-surface)] active:bg-[var(--plc-surface-pressed)]"
         onClick={() => props.onExpand()}
       >
         <span class="plc-label-caps [writing-mode:vertical-rl]">

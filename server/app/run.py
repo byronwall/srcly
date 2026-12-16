@@ -1,4 +1,5 @@
 import argparse
+import json
 import os
 import shlex
 import socket
@@ -665,6 +666,47 @@ def _headless_parser() -> argparse.ArgumentParser:
     describe_parser.add_argument("--apply", default=None, metavar="ANSWERS_JSON", help="Store the summaries in this JSON file: [{path, hash, summary}].")
     describe_parser.add_argument("--out", default=None, help="Write the prompt pack to this file instead of stdout.")
 
+    journeys_parser = subparsers.add_parser(
+        "journeys",
+        help="Read, check and stamp user flow maps (docs/journeys/*.yaml and map-shaped YAML under docs/).",
+        description=(
+            "User flow maps: an app's surfaces, the moves between them, and scenarios walked step by step with estimated "
+            "odds. Read one with `show`, see what changed in its code with `diff`, fix what `check` reports, then `stamp` "
+            "it as reviewed. Schema and authoring rules: docs/journeys/README.md."
+        ),
+    )
+    journeys_sub = journeys_parser.add_subparsers(dest="journeys_command", required=True)
+    for name, help_text in (
+        ("show", "Print a map as text an agent can read in one call: scenarios with odds, what proposals need built, surfaces."),
+        ("check", "List problems with the YAML that fixes each; fail when a linked file changed since the stamp, or on errors."),
+        ("diff", "What changed in each linked file since the stamp: line counts, strings, map labels now gone, new files."),
+        ("stamp", "Record each linked file's hash and the commit in <map>.lock.json, as reviewed now."),
+        ("files", "Which maps and surfaces link each file (all files, or the ones named)."),
+    ):
+        jp = journeys_sub.add_parser(name, help=help_text, description=help_text)
+        jp.add_argument("path", nargs="?", help="Repository root. Defaults to the enclosing Git repo root.")
+        if name == "files":
+            jp.add_argument("file", nargs="*", help="Repo-relative files to look up. Default: every linked file.")
+            jp.add_argument("--format", choices=("text", "json"), default="text", help="text (default) or json.")
+            continue
+        jp.add_argument("--map", action="append", default=[], help="A map file, repo-relative (repeat it). Default: every map srcly finds.")
+        if name == "show":
+            jp.add_argument("--scenario", default=None, help="Every step of one scenario: odds, what the person sees, why, adds, problems.")
+            jp.add_argument("--surface", default=None, help="One surface: controls, files, moves in and out, the steps that stand on it.")
+            jp.add_argument("--route", nargs=2, metavar=("FROM", "TO"), default=None, help="The fewest moves between two surfaces, with each move's label.")
+            jp.add_argument("--proposed", action="store_true", help="With --route: walk proposed moves and surfaces too.")
+            jp.add_argument("--yaml", action="store_true", help="With --route: print the route as a path to paste under a scenario.")
+            jp.add_argument("--proposal", default=None, help="Which proposal to read the map with: today, a proposal's id (a file in <map>/), or all (the default).")
+            jp.add_argument("--format", choices=("text", "json"), default="text", help="text (default) or json.")
+        if name == "check":
+            jp.add_argument("--format", choices=("text", "json"), default="text", help="text (default) or json.")
+            jp.add_argument("--strict", action="store_true", help="Fail on warnings too, not only errors and stale files.")
+            jp.add_argument("--verbose", action="store_true", help="List hints, not only count them.")
+        if name == "diff":
+            jp.add_argument("--no-hunks", action="store_true", help="Leave out the diff lines; counts, strings and labels only.")
+        if name == "stamp":
+            jp.add_argument("--reason", default=None, help="Why the map still holds when linked files changed and the map did not (kept in the lock).")
+
     _add_trace_parsers(subparsers)
 
     eval_parser = subparsers.add_parser(
@@ -786,6 +828,60 @@ def _dispatch(args) -> None:
         if args.out:
             warn_if_not_ignored(Path(args.out))
         raise SystemExit(capabilities.run(root, None if args.no_base else args.base, args.format, args.out))
+
+    if args.command == "journeys":
+        from app.services import journeys, journeys_digest, journeys_drift
+
+        root = _resolve_target_path(args.path)
+        cmd = args.journeys_command
+        if cmd == "files":
+            index = journeys.file_index(root)
+            picked = {f: index.get(f, []) for f in args.file} if args.file else index
+            if args.format == "json":
+                print(json.dumps(picked, indent=2))
+                return
+            for f, uses in sorted(picked.items()):
+                print(f)
+                if not uses:
+                    print("  no map links it")
+                for u in uses:
+                    print(f"  {u['map']} · {u['surface_title']} ({u['surface']}) · {u['steps']} scenario steps · {u['state'] or 'not stamped'}")
+            return
+        rels = args.map or [m["file"] for m in journeys.list_maps(root)]
+        if not rels:
+            print(f"No maps in {journeys.MAP_DIR} or elsewhere under docs/.")
+            return
+        try:
+            if cmd == "stamp":
+                for rel in rels:
+                    m = journeys.stamp(root, rel, reason=args.reason)
+                    fr = m["freshness"]
+                    print(f"{rel}: stamped {len(fr['files'])} linked files{' at ' + fr['commit'][:8] if fr.get('commit') else ''} → {fr['lock']}")
+                return
+            if cmd == "show":
+                for i, rel in enumerate(rels):
+                    m = journeys.load(root, rel, proposal=args.proposal)
+                    if args.route:
+                        render = journeys_digest.render_route_yaml if args.yaml else journeys_digest.render_route
+                        print(render(m, args.route[0], args.route[1], args.proposed))
+                    elif args.format == "json":
+                        print(journeys_digest.render_json(m, args.scenario, args.surface))
+                    elif args.scenario:
+                        print(journeys_digest.render_scenario(m, args.scenario))
+                    elif args.surface:
+                        print(journeys_digest.render_surface(m, args.surface))
+                    else:
+                        print(("\n" if i else "") + journeys_digest.render_map(m))
+                return
+            if cmd == "diff":
+                for i, rel in enumerate(rels):
+                    m = journeys.load(root, rel, with_hunks=not args.no_hunks)
+                    print(("\n" if i else "") + journeys_drift.render(m, m.get("drift")))
+                return
+        except (journeys.MapError, KeyError) as exc:
+            print(str(exc).strip("'\""), file=sys.stderr)
+            raise SystemExit(1)
+        raise SystemExit(journeys.run_check(root, args.map, args.format, strict=args.strict, verbose=args.verbose))
 
     if args.command == "describe":
         from app.services.capabilities import summaries
@@ -910,8 +1006,6 @@ def _dispatch(args) -> None:
     if args.command == "explain":
         target_path = _resolve_target_path(args.path).resolve()
         if args.packages:
-            import json
-
             from app.services import packages
             from app.services.analysis import find_repo_root
 

@@ -37,6 +37,7 @@ const ScatterView = lazy(() => import("../viz/scatter/ScatterView"));
 const ChangeLensView = lazy(() => import("../changelens/ChangeLensView"));
 const CapabilitiesView = lazy(() => import("../viz/capabilities/CapabilitiesView"));
 const FlowsView = lazy(() => import("../viz/flows/FlowsView"));
+const JourneysView = lazy(() => import("../viz/journeys/JourneysView"));
 
 interface TreemapProps {
   data: any;
@@ -92,10 +93,11 @@ export default function Treemap(props: TreemapProps) {
   const showChanges = () => location().view === "changes";
   const showCapabilities = () => location().view === "capabilities";
   const showFlows = () => location().view === "flows";
+  const showJourneys = () => location().view === "journeys";
   // Until the map's status is known, a URL with no view could still land on Capabilities:
   // hold the treemap canvas (under a second) instead of flashing it and switching away.
   const deciding = () => !location().pinned && !capMap() && capabilities.state !== "errored" && location().view === "treemap";
-  const covered = () => showDependencyGraph() || showScatter() || showChanges() || showCapabilities() || showFlows() || deciding();
+  const covered = () => showDependencyGraph() || showScatter() || showChanges() || showCapabilities() || showFlows() || showJourneys() || deciding();
   // The capabilities map (docs/capabilities/*.yaml), read again with each new scan of the root.
   // Keyed on the root, not the filtered tree: an Explorer filter that matches nothing must not stall it.
   const [capabilities, { refetch: refetchCapabilities }] = createResource(
@@ -352,6 +354,9 @@ export default function Treemap(props: TreemapProps) {
           </Show>
           <Show when={showFlows()}>
             <FlowsView rootPath={props.rootPath} onOpenAt={props.onOpenAt} />
+          </Show>
+          <Show when={showJourneys()}>
+            <JourneysView rootPath={props.rootPath} onOpenAt={props.onOpenAt} />
           </Show>
         </Suspense>
         <Show when={!covered() && layoutRoot()}>

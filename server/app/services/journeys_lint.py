@@ -1,0 +1,216 @@
+"""
+Rules a user flow map is checked against, beyond the references ``journeys.load`` resolves itself.
+
+Each problem names its rule (``code``), a severity, and where possible the YAML that clears it (``fix``), so an
+agent reading ``srcly journeys check`` can act without reopening the schema. Severities:
+
+- ``error``: the map says something that cannot be drawn (an unknown surface, odds outside 0..1). Fails the check.
+- ``warning``: the map disagrees with itself (a step's move with no transition, a field the schema does not have).
+- ``hint``: authoring advice (a proposed step that does not say what it adds, odds with no reason).
+"""
+
+from __future__ import annotations
+
+import difflib
+import re
+from typing import Any, Callable, Dict, Iterable, List, Optional
+
+# Every field schema v0 and its optional additions know, by level. A key outside these is almost always a typo
+# (``sees:`` for ``see:``), which a renderer would silently drop.
+FIELDS = {
+    "map": {"map", "title", "subtitle", "about", "modalities", "groups", "surfaces", "transitions", "scenarios", "verbs", "app", "repo", "source", "provenance", "shots_base", "schema", "context", "sources", "gaps", "layout_hints"},
+    "surface": {"title", "group", "status", "controls", "note", "files", "capability", "capabilities", "shots", "summary", "global", "effort"},
+    "transition": {"id", "from", "to", "label", "status", "kind", "note"},
+    "scenario": {"id", "title", "who", "question", "story", "expect", "paths", "wrong_turns", "gaps", "context", "note"},
+    "path": {"id", "name", "kind", "steps", "end_shot", "note", "summary"},
+    "step": {"id", "at", "via", "verbs", "do", "see", "p", "why", "adds", "shot", "shots", "capture", "note"},
+    "wrong_turn": {"at", "turn", "cost", "step"},
+}
+
+# What each rule means, for `srcly journeys check --help`-style listings and the docs.
+RULES = {
+    "unknown-surface": "A step, via or transition names a surface the map does not have.",
+    "bad-odds": "A step's p is not an estimate from 0 to 1.",
+    "bad-effort": "A surface's effort is not a size (S, M, L or XL).",
+    "bad-transition": "A transition lacks from or to.",
+    "bad-yaml": "The file is not valid YAML; the message names the line.",
+    "missing-move": "A path moves between two surfaces with no transition (and no global surface) for that move.",
+    "unknown-field": "A field the schema does not have; usually a typo a renderer drops without a word.",
+    "unknown-verb": "A step verb that is neither a default verb nor one the map declares.",
+    "unknown-group": "A surface names a group the map does not list.",
+    "unknown-capability": "A surface names a capability ID that docs/capabilities does not have.",
+    "today-on-proposed": "A path that works today stands on a surface that does not exist yet.",
+    "lonely-surface": "A surface no transition reaches or leaves, and no step stands on.",
+    "proposed-step-no-adds": "A proposed path's step does not say what it needs built (adds).",
+    "screen-without-effort": "A proposed screen a path stands on has no effort size, so the build list cannot rank it by value for cost.",
+    "odds-without-why": "A step has an estimate (p) but no reason for it (why).",
+    "gap-name": "A scenario names a gap the map-level gaps list does not have.",
+    "unlinked-new-file": "A file added since the stamp, beside a surface's files or imported by one, that no surface links.",
+    "new-file": "A file new since the stamp under the code the map covers, that no surface links: maybe a new screen.",
+    "lost-label": "A label the map uses was in a linked file at the stamp and is gone now.",
+    "inline-proposal": "The map holds proposed screens or paths inline; they load as one proposal, 'In the map'. Move them into a proposal file.",
+    "unknown-scenario": "A proposal's paths name a scenario the map does not have.",
+    "unknown-proposal": "A proposal uses another proposal this map does not have.",
+    "duplicate-surface": "A proposal adds a screen whose id is already on the map or in another proposal.",
+    "bad-proposal": "A proposal's surfaces or paths are not the shape a proposal file has.",
+}
+
+EXISTS_TODAY = "exists today"
+
+
+def closest_hint(name: str, known: Iterable[str]) -> Optional[str]:
+    match = difflib.get_close_matches(str(name), sorted(known), n=1, cutoff=0.6)
+    return f"did you mean {match[0]!r}?" if match else None
+
+
+def missing_move_fix(a: str, b: str, transitions: List[Dict[str, Any]], surfaces: List[Dict[str, Any]], kind: str, groups: Optional[List[Dict[str, Any]]] = None) -> str:
+    """The YAML that clears a missing move: the transition itself, or the ``via`` that walks an existing one."""
+    by_id = {s["id"]: s for s in surfaces}
+    proposed = kind == "proposed" or any(by_id.get(x, {}).get("status") == "proposed" for x in (a, b))
+    line = f'- {{from: {a}, to: {b}, label: "<what they press>"' + (", status: proposed}" if proposed else "}")
+    fix = f"transitions:\n  {line}"
+    # A surface that already leads to `b` and that nothing leads to is likely on every screen (a sidebar, an ask
+    # box): the step probably passed through it. Suggest it only then, never an ordinary page.
+    entered = {t["to"] for t in transitions}
+    groups_every = {s["group"] for s in surfaces if s.get("global")}
+    through = [
+        t["from"]
+        for t in transitions
+        if t["to"] == b and t["from"] != a and (t["from"] not in entered or by_id.get(t["from"], {}).get("group") in groups_every)
+    ]
+    everywhere = {g["id"] for g in groups or [] if re.search(r"every|always|global|anywhere", str(g.get("label")), re.I)}
+    through.sort(key=lambda sid: (by_id.get(sid, {}).get("group") not in everywhere and not by_id.get(sid, {}).get("global")))
+    if through:
+        g = through[0]
+        fix += f"\nor, if the step passes through {by_id.get(g, {}).get('title', g)}, add to the step:  via: [{g}]"
+        fix += f"\nor, since {g} is on every screen, mark it once:  surfaces.{g}.global: true"
+    return fix
+
+
+def lint(data: Dict[str, Any], m: Dict[str, Any], warn: Callable[..., None]) -> None:
+    """The rules ``load`` does not apply while it normalizes the map. ``data`` is the raw YAML, ``m`` the loaded map."""
+    _unknown_fields(data, warn)
+    surfaces = {s["id"]: s for s in m["surfaces"]}
+    proposed_ids = {sid for sid, s in surfaces.items() if s["status"] == "proposed"}
+
+    stood_on = set()
+    for scen in m["scenarios"]:
+        for p in scen["paths"]:
+            for k, st in enumerate(p["steps"]):
+                at = {"scenario": scen["id"], "path": p["id"], "step": k + 1}
+                where = f"{scen['id']} · {p['name']} step {k + 1}"
+                for sid in [*st.get("via", []), st.get("at")]:
+                    if sid:
+                        stood_on.add(str(sid))
+                if p["kind"] != "proposed":
+                    on = [sid for sid in [*st.get("via", []), str(st.get("at") or "")] if sid in proposed_ids]
+                    if on:
+                        warn(
+                            f"{where}: a {p['kind']} path stands on {surfaces[on[0]]['title']}, which is proposed",
+                            scen["id"],
+                            code="today-on-proposed",
+                            fix=f"move the step to a proposed path (kind: proposed), or set surfaces.{on[0]}.status: today once it ships",
+                            **at,
+                        )
+                else:
+                    if not str(st.get("adds") or "").strip():
+                        warn(
+                            f"{where}: a proposed step does not say what it needs built",
+                            scen["id"],
+                            code="proposed-step-no-adds",
+                            severity="hint",
+                            fix='adds: "<the new screen, link or data it needs>"   # or "Exists today"',
+                            **at,
+                        )
+                if st.get("p") is not None and not str(st.get("why") or "").strip():
+                    warn(
+                        f"{where}: odds of {st['p']} with no reason",
+                        scen["id"],
+                        code="odds-without-why",
+                        severity="hint",
+                        fix='why: "<what makes this step easy or hard for a first-time person>"',
+                        **at,
+                    )
+
+    touched = {t["from"] for t in m["transitions"]} | {t["to"] for t in m["transitions"]} | stood_on
+    for sid, s in surfaces.items():
+        if sid not in touched and not s["global"]:
+            warn(
+                f"{s['title']} ({sid}): no move reaches or leaves it, and no step stands on it",
+                sid,
+                code="lonely-surface",
+                severity="hint",
+                fix=f'transitions:\n  - {{from: <a surface>, to: {sid}, label: "<what they press>"}}',
+            )
+
+    for sid, s in surfaces.items():
+        if s["status"] == "proposed" and sid in stood_on and not s.get("effort"):
+            warn(
+                f"{s['title']} ({sid}): a proposed screen with no effort size, so the build list ranks it by points alone",
+                sid,
+                code="screen-without-effort",
+                severity="hint",
+                fix=f'{sid}:\n  effort: {{size: M, reason: "<what makes it that big>"}}   # S, M, L or XL',
+            )
+
+    titles = [str(g.get("title")) for g in _as_list(m.get("gaps")) if isinstance(g, dict) and g.get("title")]
+    titles += [str(g) for g in _as_list(m.get("gaps")) if isinstance(g, str)]
+    if titles:
+        for scen in m["scenarios"]:
+            for g in scen["gaps"]:
+                if g not in titles:
+                    near = difflib.get_close_matches(g, titles, n=1, cutoff=0.4)
+                    warn(
+                        f"{scen['id']}: gap {g!r} is not in the map's gaps",
+                        scen["id"],
+                        code="gap-name",
+                        severity="hint",
+                        fix=f"use the map's title: {near[0]!r}" if near else f"gaps:\n  - {{title: {g!r}, scenarios: [{scen['id']}]}}",
+                        scenario=scen["id"],
+                    )
+
+
+def _as_list(value: Any) -> List[Any]:
+    if value is None:
+        return []
+    return value if isinstance(value, list) else [value]
+
+
+def _unknown_fields(data: Dict[str, Any], warn: Callable[..., None]) -> None:
+    def check(obj: Any, level: str, where: str, **at: Any) -> None:
+        if not isinstance(obj, dict):
+            return
+        for key in obj:
+            if str(key) not in FIELDS[level] and not str(key).startswith("_"):
+                hint = closest_hint(str(key), FIELDS[level])
+                # `{at: x, turn: Clicks it, then double-clicks it}`: YAML splits text at an unquoted comma inside
+                # braces, so the rest of the sentence arrives as a key with no value.
+                if obj[key] is None and " " in str(key).strip():
+                    hint = "it looks like the rest of a sentence after an unquoted comma inside { }: quote that value"
+                warn(
+                    f"{where}: {key!r} is not a {level} field" + (f"; {hint}" if hint else ""),
+                    at.get("scenario") or at.get("surface"),
+                    code="unknown-field",
+                    fix=hint or f"known {level} fields: {', '.join(sorted(FIELDS[level]))}",
+                    **{k: v for k, v in at.items() if k != "surface"},
+                )
+
+    check(data, "map", "map")
+    for sid, raw in (data.get("surfaces") or {}).items() if isinstance(data.get("surfaces"), dict) else []:
+        check(raw, "surface", f"surface {sid}", surface=str(sid))
+    for i, raw in enumerate(_as_list(data.get("transitions"))):
+        check(raw, "transition", f"transition {i + 1}")
+    for i, scen in enumerate(_as_list(data.get("scenarios"))):
+        if not isinstance(scen, dict):
+            continue
+        sid = str(scen.get("id") or f"s{i + 1}")
+        check(scen, "scenario", sid, scenario=sid)
+        for w in _as_list(scen.get("wrong_turns")):
+            check(w, "wrong_turn", f"{sid} wrong turn", scenario=sid)
+        for j, p in enumerate(_as_list(scen.get("paths"))):
+            if not isinstance(p, dict):
+                continue
+            pid = str(p.get("id") or f"{sid}-{j + 1}")
+            check(p, "path", f"{sid} · {p.get('name') or pid}", scenario=sid, path=pid)
+            for k, st in enumerate(_as_list(p.get("steps"))):
+                check(st, "step", f"{sid} · {p.get('name') or pid} step {k + 1}", scenario=sid, path=pid, step=k + 1)

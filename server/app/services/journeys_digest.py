@@ -1,0 +1,558 @@
+"""
+What a user flow map adds up to, computed once for the view and the CLI: each path's odds and hardest step, each
+scenario's verdict (best path today against the proposal), the build list the proposals imply, and which moves
+no scenario walks. ``srcly journeys show`` prints it as text an agent can read in one call.
+
+Odds are the author's estimates: ``p`` is the chance a first-time person gets a step right, and a path's odds are
+the product of its steps' estimates. A path with any step left unestimated has no odds (``None``), never 0.
+"""
+
+from __future__ import annotations
+
+import json
+from typing import Any, Dict, List, Optional
+
+THINK = "think"
+EXISTS_TODAY = "exists today"
+
+
+def pct(p: Optional[float]) -> str:
+    """An estimate as a share a person reads: ``<1%`` rather than ``0%`` for a path that almost never works."""
+    if p is None:
+        return "—"
+    if 0 < p < 0.01:
+        return "<1%"
+    return f"{round(p * 100)}%"
+
+
+def _path(path: Dict[str, Any], verbs: Dict[str, str], unmapped: int) -> Dict[str, Any]:
+    steps = path["steps"]
+    ps = [st.get("p") for st in steps]
+    odds: Optional[float] = None
+    if steps and all(isinstance(p, (int, float)) for p in ps):
+        odds = 1.0
+        for p in ps:
+            odds *= float(p)
+    hardest = None
+    biggest = None
+    left = 1.0
+    # The share of people still on the path after each step: the path's funnel. None before the first estimate.
+    survival: List[Optional[float]] = []
+    for i, st in enumerate(steps):
+        p = st.get("p")
+        if not isinstance(p, (int, float)):
+            survival.append(round(left, 4) if i else None)
+            continue
+        if p < 1 and (hardest is None or p < hardest["p"]):
+            hardest = {"step": i + 1, "p": p, "at": st.get("at")}
+        lost = left * (1 - p)
+        if lost > 0 and (biggest is None or lost > biggest["lost"]):
+            biggest = {"step": i + 1, "lost": round(lost, 4), "at": st.get("at")}
+        left *= p
+        survival.append(round(left, 4))
+    think = sum(1 for st in steps if any(verbs.get(v) == THINK for v in st.get("verbs", [])))
+    return {
+        "id": path["id"],
+        "name": path["name"],
+        "kind": path["kind"],
+        "steps": len(steps),
+        "odds": odds,
+        "hardest": hardest,
+        "biggest_loss": biggest,
+        "think_steps": think,
+        "unmapped_moves": unmapped,
+        "survival": survival,
+        "estimates": sum(1 for st in steps if isinstance(st.get("p"), (int, float))),
+        "reasons": sum(1 for st in steps if isinstance(st.get("p"), (int, float)) and str(st.get("why") or "").strip()),
+    }
+
+
+def analyze(m: Dict[str, Any]) -> Dict[str, Any]:
+    """The derived facts of a loaded map (``journeys.load``)."""
+    verbs = m["verbs"]
+    surfaces = {s["id"]: s for s in m["surfaces"]}
+    unmapped: Dict[tuple, int] = {}
+    for p in m["problems"]:
+        if p.get("code") == "missing-move":
+            key = (p.get("scenario"), p.get("path"))
+            unmapped[key] = unmapped.get(key, 0) + 1
+
+    scenarios = []
+    walked = set()
+    stood: Dict[str, List[Dict[str, Any]]] = {}
+    build: Dict[str, Dict[str, Any]] = {}
+    for scen in m["scenarios"]:
+        paths = [_path(p, verbs, unmapped.get((scen["id"], p["id"]), 0)) for p in scen["paths"]]
+        today = [p for p in paths if p["kind"] != "proposed" and p["odds"] is not None]
+        proposed = [p for p in paths if p["kind"] == "proposed" and p["odds"] is not None]
+        best_today = max(today, key=lambda p: p["odds"], default=None)
+        best_proposed = max(proposed, key=lambda p: p["odds"], default=None)
+        needs: List[Dict[str, Any]] = []
+        for raw in scen["paths"]:
+            prev = None
+            for i, st in enumerate(raw["steps"]):
+                at = str(st.get("at") or "")
+                hops = [*st.get("via", []), at]
+                for a in hops:
+                    if prev and a and prev != a:
+                        walked.add((prev, a))
+                    prev = a or prev
+                if at:
+                    stood.setdefault(at, []).append({"scenario": scen["id"], "path": raw["id"], "step": i + 1})
+                if raw["kind"] != "proposed":
+                    continue
+                adds = str(st.get("adds") or "").strip()
+                new_surface = surfaces.get(at, {}).get("status") == "proposed"
+                if adds and adds.lower().rstrip(".") != EXISTS_TODAY or new_surface:
+                    needs.append({"step": i + 1, "at": at, "adds": adds or None, "new_surface": new_surface})
+                if new_surface:
+                    entry = build.setdefault(
+                        at, {"surface": at, "title": surfaces[at]["title"], "scenarios": [], "steps": 0, "adds": [], "effort": surfaces[at].get("effort")}
+                    )
+                    if scen["id"] not in entry["scenarios"]:
+                        entry["scenarios"].append(scen["id"])
+                    entry["steps"] += 1
+                    if adds and adds not in entry["adds"]:
+                        entry["adds"].append(adds)
+        best_click = max((p for p in today if p["kind"] == "click"), key=lambda p: p["odds"], default=None)
+        stale = set(m["freshness"].get("stale_surfaces") or [])
+        stale_steps = [
+            {"path": raw["id"], "step": i + 1, "at": st.get("at")}
+            for raw in scen["paths"]
+            for i, st in enumerate(raw["steps"])
+            if st.get("at") in stale or any(v in stale for v in st.get("via", []))
+        ]
+        flags = []
+        if best_today and best_proposed and best_proposed["odds"] <= best_today["odds"]:
+            flags.append("proposal-not-better")
+        if best_today and best_today["odds"] >= 0.5:
+            flags.append("works-today")
+        scenarios.append(
+            {
+                "id": scen["id"],
+                "title": scen["title"],
+                "question": scen.get("question"),
+                "paths": paths,
+                "best_today": best_today["id"] if best_today else None,
+                "best_proposed": best_proposed["id"] if best_proposed else None,
+                "lift": round(best_proposed["odds"] - best_today["odds"], 4) if best_today and best_proposed else None,
+                "best_click": best_click["id"] if best_click else None,
+                "click_lift": round(best_proposed["odds"] - best_click["odds"], 4) if best_click and best_proposed else None,
+                "needs": needs,
+                "flags": flags,
+                "stale_steps": stale_steps,
+            }
+        )
+
+    # What each proposed screen is worth: each scenario's lift split evenly among the new screens it needs, so the
+    # screens' lifts add up to the proposals' total and a scenario needing three screens is not counted three times.
+    for b in build.values():
+        share = 0.0
+        for s in scenarios:
+            if s["id"] in b["scenarios"]:
+                screens = {n["at"] for n in s["needs"] if n["new_surface"]}
+                share += max(s["lift"] or 0, 0) / max(len(screens), 1)
+        b["lift"] = round(share, 4)
+        # Points a unit of work buys (an S is one unit, M two, L four, XL eight). None when the screen has no size.
+        b["value"] = round(share * 100 / b["effort"]["units"], 1) if b.get("effort") else None
+    for s in scenarios:
+        s["decision"] = _decision(s, build)
+
+    unused = [t["id"] for t in m["transitions"] if (t["from"], t["to"]) not in walked]
+    # Ranking by value for cost mixes badly with unsized screens (an unsized +40 would sink under a sized +3), so the
+    # list ranks by points per unit only once every screen has a size, and says which ones still need one.
+    rank = "value" if build and all(b["value"] is not None for b in build.values()) else "lift"
+    with_both = [s for s in scenarios if s["lift"] is not None]
+    works = sum(1 for s in scenarios if "works-today" in s["flags"])
+    lifted = sum(1 for s in with_both if s["lift"] > 0)
+    headline = None
+    if scenarios:
+        headline = f"{works} of {len(scenarios)} scenarios work today at even odds or better"
+        if with_both:
+            even = sum(1 for s in with_both if next((p["odds"] or 0) for p in s["paths"] if p["id"] == s["best_proposed"]) >= 0.5)
+            headline += f"; the proposed paths beat the best path today in {lifted} of {len(with_both)}, and reach even odds in {even}"
+        headline += "."
+    return {
+        "headline": headline,
+        "scenarios": scenarios,
+        "build": sorted(build.values(), key=lambda b: (-(b["value"] if rank == "value" else b["lift"]), -b["lift"], -len(b["scenarios"]), b["title"])),
+        # "value" when every screen has an effort size, so the list ranks by points per unit of work; else "lift".
+        "build_rank": rank,
+        "unsized": [b["surface"] for b in build.values() if b["value"] is None],
+        "unused_moves": unused,
+        "stood_on": stood,
+        "counts": {
+            "surfaces": len(m["surfaces"]),
+            "proposed_surfaces": sum(1 for s in m["surfaces"] if s["status"] == "proposed"),
+            "moves": len(m["transitions"]),
+            "proposed_moves": sum(1 for t in m["transitions"] if t["status"] == "proposed"),
+            "scenarios": len(m["scenarios"]),
+            "paths": sum(len(s["paths"]) for s in m["scenarios"]),
+        },
+    }
+
+
+def _plural(n: int, one: str) -> str:
+    return f"{n} {one}{'' if n == 1 else 's'}"
+
+
+def _decision(s: Dict[str, Any], build: Dict[str, Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+    """
+    Should the proposal be built, in one sentence: the odds it buys against the best path today, what it costs in
+    new screens and changes, and whether other scenarios share those screens. None without a proposed path.
+    """
+    paths = {p["id"]: p for p in s["paths"]}
+    prop = paths.get(s["best_proposed"] or "")
+    if not prop:
+        return None
+    today = paths.get(s["best_today"] or "")
+    click = paths.get(s["best_click"] or "")
+    screens = list(dict.fromkeys(n["at"] for n in s["needs"] if n["new_surface"]))
+    changes = list(dict.fromkeys(n["at"] for n in s["needs"] if not n["new_surface"]))
+    sizes = [(build.get(at, {}).get("effort") or {}).get("size") for at in screens]
+    sized = f" ({' + '.join(sizes)})" if screens and all(sizes) else ""
+    cost = f"{_plural(len(screens), 'new screen')}{sized} and {_plural(len(changes), 'change')}"
+    others = sorted({o for at in screens for o in build.get(at, {}).get("scenarios", []) if o != s["id"]})
+    shared = f"; {_plural(len(others), 'other scenario')} need{'s' if len(others) == 1 else ''} those screens too" if screens and others else ""
+    if not today:
+        return {"verdict": "unknown", "sentence": f"No path today has estimates; the proposal gets {pct(prop['odds'])} for {cost}{shared}."}
+    lift = s["lift"] or 0
+    head = f"{pct(today['odds'])} today ({today['name']}) → {pct(prop['odds'])} proposed"
+    if lift >= 0.15:
+        return {"verdict": "build", "sentence": f"Worth building: {head}, +{round(lift * 100)} points for {cost}{shared}."}
+    if lift > 0:
+        return {"verdict": "weak", "sentence": f"Small gain: {head}, +{round(lift * 100)} points for {cost}{shared}."}
+    sentence = f"Not on its own: {pct(prop['odds'])} proposed is no better than {pct(today['odds'])} with {today['name']} today"
+    if click and click["id"] != today["id"] and (s["click_lift"] or 0) > 0:
+        sentence += f"; it lifts clicking from {pct(click['odds'])} to {pct(prop['odds'])}"
+    return {"verdict": "no", "sentence": sentence + f", for {cost}{shared}."}
+
+
+# ---- `srcly journeys show` --------------------------------------------------------------------------------
+
+
+def _problem_counts(m: Dict[str, Any]) -> str:
+    counts: Dict[str, int] = {}
+    for p in m["problems"]:
+        counts[p["severity"]] = counts.get(p["severity"], 0) + 1
+    return ", ".join(f"{counts.get(k, 0)} {k}{'s' if counts.get(k, 0) != 1 else ''}" for k in ("error", "warning", "hint"))
+
+
+def _freshness_line(m: Dict[str, Any]) -> str:
+    fr = m["freshness"]
+    if fr["status"] == "no-files":
+        return "Freshness: not linked to code (no surface names files), so srcly cannot tell when it goes stale"
+    line = f"Freshness: {fr['status']}"
+    if fr.get("stamped"):
+        line += f", stamped {fr['stamped'][:10]}"
+        if fr.get("commit"):
+            line += f" at {fr['commit'][:8]}"
+    changed = [f["path"] for f in fr["files"] if f["state"] in ("changed", "missing")]
+    if changed:
+        line += f"; {len(changed)} linked files changed since (srcly journeys diff)"
+    if fr.get("map_edited"):
+        line += "; the map was edited since the stamp"
+    return line
+
+
+def _cell(p: Optional[Dict[str, Any]]) -> str:
+    return f"{p['steps']:>2} st {pct(p['odds']):>4}" if p else "—".rjust(10)
+
+
+def render_map(m: Dict[str, Any]) -> str:
+    a = m["analysis"]
+    c = a["counts"]
+    out = [f"{m['title']} · {m['file']}"]
+    if m.get("subtitle"):
+        out.append(str(m["subtitle"]))
+    out.append(
+        f"{c['surfaces']} surfaces ({c['proposed_surfaces']} proposed) · {c['moves']} moves ({c['proposed_moves']} proposed; "
+        f"{len(a['unused_moves'])} no scenario walks) · {c['scenarios']} scenarios"
+    )
+    out.append(_freshness_line(m))
+    out.append(f"Problems: {_problem_counts(m)} (srcly journeys check --map {m['file']})")
+    rows = [r for r in m.get("proposals") or []]
+    if rows:
+        names = {r["id"]: r["title"] for r in rows}
+        sel = m.get("proposal")
+        out.append(f"Showing: {'today only' if sel == 'today' else names.get(sel, sel)} (--proposal today|all|<id>; proposal files in {m.get('proposal_folder')}/)")
+        out.append("")
+        out.append("PROPOSALS, each against today on its own; points are the lift summed over the scenarios it improves")
+        for r in rows:
+            size = "+".join(s["effort"]["size"] for s in r["surfaces"] if s.get("effort")) or "—"
+            per = f"{r['value']:.1f}/unit" if r.get("value") is not None else ("size?" if r["unsized"] else "—")
+            uses = f" · uses {', '.join(r['uses'])}" if r.get("uses") else ""
+            out.append(
+                f"  {r['id']:<18} {r['title'][:34]:<34} lifts {r['lifted']} of {r['covered']} scenarios, +{round(r['points']):>3} points · "
+                f"{_plural(len(r['surfaces']), 'new screen')} ({size}) · {per}{uses}"
+            )
+            if r.get("closes") and r["id"] != "all":
+                out.append(f"      closes: {'; '.join(r['closes'])}")
+    if a["scenarios"]:
+        out.append("Odds are the author's estimates of a first-time person getting each step right, multiplied along a path.")
+        out.append("")
+        if a["headline"]:
+            out.append(a["headline"])
+        kinds = [k for k in m["modalities"] if k != "proposed"] + ["proposed"]
+        out.append("  ".join(["SCENARIO".ljust(44)] + [k.upper().ljust(10) for k in kinds] + ["HARDEST STEP TODAY"]))
+        titles = {s["id"]: s["title"] for s in m["surfaces"]}
+        for s in a["scenarios"]:
+            best = {}
+            for p in s["paths"]:
+                if p["kind"] not in best or (p["odds"] or 0) > (best[p["kind"]]["odds"] or 0):
+                    best[p["kind"]] = p
+            today = next((p for p in s["paths"] if p["id"] == s["best_today"]), None)
+            hard = ""
+            if today and today["hardest"]:
+                h = today["hardest"]
+                hard = f"{today['name']} step {h['step']} {titles.get(h['at'], h['at'])} ({pct(h['p'])} get past it)"
+            flag = "  ! proposal no better than today" if "proposal-not-better" in s["flags"] else ""
+            name = f"{s['id']} {s['title']}"
+            out.append("  ".join([(name[:43] + "…" if len(name) > 44 else name).ljust(44)] + [_cell(best.get(k)) for k in kinds] + [hard]) + flag)
+    if a["build"]:
+        out.append("")
+        order = "points per unit of work (S 1, M 2, L 4, XL 8)" if a["build_rank"] == "value" else "points"
+        out.append(f"PROPOSED SURFACES, what the proposals need built, by {order}; a scenario's lift is split among the new screens it needs")
+        for b in a["build"]:
+            size = f"{b['effort']['size']:<2} {b['value']:>5.1f}/unit" if b.get("effort") else "size?        "
+            out.append(
+                f"  {b['surface']:<16} {b['title']:<32} +{round(b['lift'] * 100):>3} points · {size} · {_plural(len(b['scenarios']), 'scenario')} ({', '.join(b['scenarios'])}) · {_plural(b['steps'], 'step')}"
+            )
+        if a["unsized"]:
+            out.append(f"  {_plural(len(a['unsized']), 'screen')} without an effort size ({', '.join(a['unsized'])}): give each `effort: S|M|L|XL` to rank by value for cost")
+    out.append("")
+    out.append("SURFACES")
+    ins: Dict[str, int] = {}
+    outs: Dict[str, int] = {}
+    for t in m["transitions"]:
+        outs[t["from"]] = outs.get(t["from"], 0) + 1
+        ins[t["to"]] = ins.get(t["to"], 0) + 1
+    groups = {g["id"]: g["label"] for g in m["groups"]}
+    for s in m["surfaces"]:
+        tags = [s["status"]] if s["status"] != "today" else []
+        if s["global"]:
+            tags.append("global")
+        stood = len(a["stood_on"].get(s["id"], []))
+        out.append(
+            f"  {s['id']:<16} {s['title'][:32]:<32} {groups.get(s['group'], s['group'] or '')[:18]:<18} "
+            f"in {ins.get(s['id'], 0):>2} out {outs.get(s['id'], 0):>2} steps {stood:>2}"
+            + (f"  [{', '.join(tags)}]" if tags else "")
+            + (f"  files: {len(s['files'])}" if s["files"] else "")
+        )
+    out.append("")
+    out.append("More: --scenario <id> for every step, --surface <id> for one surface, --format json for all of it.")
+    return "\n".join(out)
+
+
+def render_scenario(m: Dict[str, Any], sid: str) -> str:
+    scen = next((s for s in m["scenarios"] if s["id"] == sid), None)
+    if scen is None:
+        return f"No scenario {sid!r}; the map has {', '.join(s['id'] for s in m['scenarios']) or 'none'}."
+    a = next(s for s in m["analysis"]["scenarios"] if s["id"] == sid)
+    titles = {s["id"]: s["title"] for s in m["surfaces"]}
+    probs: Dict[tuple, List[str]] = {}
+    for p in m["problems"]:
+        if p.get("scenario") == sid and p.get("step"):
+            probs.setdefault((p.get("path"), p["step"]), []).append(p["message"].split(": ", 1)[-1])
+    out = [f"{sid} · {scen['title']}"]
+    for key, label in (("who", "Who"), ("question", "Asks"), ("story", "Story")):
+        if scen.get(key):
+            out.append(f"{label}: {' '.join(str(scen[key]).split())}")
+    if a.get("decision"):
+        out.append(f"Decision: {a['decision']['sentence']}")
+    if a.get("stale_steps"):
+        out.append(f"Stale: {len(a['stale_steps'])} steps stand on surfaces whose files changed since the stamp (srcly journeys diff)")
+    out.append("")
+    for raw, p in zip(scen["paths"], a["paths"]):
+        head = f"PATH {p['id']} · {p['name']} ({p['kind']}): {p['steps']} steps, gets there {pct(p['odds'])}"
+        if p["hardest"]:
+            head += f"; hardest step {p['hardest']['step']} ({pct(p['hardest']['p'])} get past it)"
+        if p["biggest_loss"] and (not p["hardest"] or p["biggest_loss"]["step"] != p["hardest"]["step"]):
+            # A different step from the hardest: an easier step early on can drop more people than a harder one later.
+            head += f"; biggest drop step {p['biggest_loss']['step']} ({round(p['biggest_loss']['lost'] * 100)} of every 100 who start stop there)"
+        out.append(head)
+        left = 1.0
+        for i, st in enumerate(raw["steps"]):
+            pv = st.get("p")
+            if isinstance(pv, (int, float)):
+                left *= pv
+            where = titles.get(str(st.get("at")), st.get("at"))
+            via = f" via {', '.join(titles.get(v, v) for v in st.get('via', []))}" if st.get("via") else ""
+            out.append(f"  {i + 1:>2}. {where}{via} · {', '.join(st.get('verbs', []))} {st.get('do') or ''}".rstrip())
+            detail = []
+            if st.get("see"):
+                detail.append(f"sees: {st['see']}")
+            detail.append(f"p {pct(pv) if isinstance(pv, (int, float)) else '—'}, still on the path {pct(left) if isinstance(pv, (int, float)) else '—'}")
+            if st.get("why"):
+                detail.append(f"why: {' '.join(str(st['why']).split())}")
+            if raw["kind"] == "proposed" and st.get("adds"):
+                detail.append(f"adds: {st['adds']}")
+            for msg in probs.get((raw["id"], i + 1), []):
+                detail.append(f"! {msg}")
+            out.extend(f"        {d}" for d in detail)
+        out.append("")
+    if a["needs"]:
+        out.append("NEEDS BUILT (proposed path steps that are not 'Exists today'), by surface")
+        by_at: Dict[str, List[Dict[str, Any]]] = {}
+        for n in a["needs"]:
+            by_at.setdefault(n["at"], []).append(n)
+        for at, ns in by_at.items():
+            steps = ", ".join(str(n["step"]) for n in ns)
+            out.append(f"  {titles.get(at, at)}{' (new surface)' if ns[0]['new_surface'] else ''}, step{'s' if len(ns) > 1 else ''} {steps}:")
+            for n in ns:
+                out.append(f"    {n['adds'] or 'the surface itself'}")
+        out.append("")
+    if scen.get("expect"):
+        out.append("EXPECTED (what they should end up saying)")
+        for e in scen["expect"]:
+            out.append(f"  {e.get('value')}" + (f" · {e['where']}" if e.get("where") else "") + (f" — {' '.join(str(e['means']).split())}" if e.get("means") else ""))
+        out.append("")
+    if scen.get("wrong_turns"):
+        out.append("WRONG TURNS")
+        for w in scen["wrong_turns"]:
+            out.append(f"  at {titles.get(str(w.get('at')), w.get('at'))}: {w.get('turn')}" + (f" (costs {w['cost']})" if w.get("cost") else ""))
+        out.append("")
+    if scen.get("gaps"):
+        out.append(f"GAPS: {'; '.join(scen['gaps'])}")
+    return "\n".join(out).rstrip()
+
+
+def render_surface(m: Dict[str, Any], sid: str) -> str:
+    s = next((x for x in m["surfaces"] if x["id"] == sid), None)
+    if s is None:
+        return f"No surface {sid!r}."
+    titles = {x["id"]: x["title"] for x in m["surfaces"]}
+    groups = {g["id"]: g["label"] for g in m["groups"]}
+    out = [f"{sid} · {s['title']} ({groups.get(s['group'], s['group'] or 'no group')}, {s['status']}{', global' if s['global'] else ''})"]
+    if s.get("summary"):
+        out.append(str(s["summary"]))
+    if s["controls"]:
+        out.append(f"Controls: {'; '.join(s['controls'])}")
+    if s.get("note"):
+        out.append(f"Note: {' '.join(str(s['note']).split())}")
+    states = {f["path"]: f["state"] for f in m["freshness"]["files"]}
+    for f in s["files"]:
+        out.append(f"File: {f} ({states.get(f, 'unknown')})")
+    for c in s["capabilities"]:
+        out.append(f"Capability: {c}")
+    out.append("Moves in:")
+    out.extend(f"  ← {titles.get(t['from'], t['from'])}: {t.get('label') or ''}{' (proposed)' if t['status'] == 'proposed' else ''}" for t in m["transitions"] if t["to"] == sid)
+    out.append("Moves out:")
+    out.extend(f"  → {titles.get(t['to'], t['to'])}: {t.get('label') or ''}{' (proposed)' if t['status'] == 'proposed' else ''}" for t in m["transitions"] if t["from"] == sid)
+    stood = m["analysis"]["stood_on"].get(sid, [])
+    if stood:
+        out.append("Steps that stand here: " + ", ".join(f"{x['scenario']}/{x['path']} step {x['step']}" for x in stood))
+    return "\n".join(out)
+
+
+def render_json(m: Dict[str, Any], scenario: Optional[str], surface: Optional[str]) -> str:
+    keep = {k: m[k] for k in ("file", "map", "title", "subtitle", "modalities", "groups", "freshness", "problems", "analysis")}
+    if scenario:
+        keep["scenario"] = next((s for s in m["scenarios"] if s["id"] == scenario), None)
+    elif surface:
+        keep["surface"] = next((s for s in m["surfaces"] if s["id"] == surface), None)
+        keep["transitions"] = [t for t in m["transitions"] if surface in (t["from"], t["to"])]
+    else:
+        keep["surfaces"] = [{k: s[k] for k in ("id", "title", "group", "status", "global", "controls", "files", "capabilities")} for s in m["surfaces"]]
+        keep["transitions"] = m["transitions"]
+    return json.dumps(keep, indent=2, default=str)
+
+
+def route(m: Dict[str, Any], start: str, end: str, proposed: bool = False) -> Optional[List[Dict[str, Any]]]:
+    """
+    The fewest moves from ``start`` to ``end`` over the map's transitions (today's only unless ``proposed``). A global
+    surface is reachable from anywhere, so a route may step onto one at any point. None when there is no route.
+    """
+    by_id = {s["id"]: s for s in m["surfaces"]}
+    edges: Dict[str, List[Dict[str, Any]]] = {}
+    for t in m["transitions"]:
+        if proposed or t.get("status") != "proposed":
+            edges.setdefault(t["from"], []).append(t)
+    globals_ = [s["id"] for s in m["surfaces"] if s.get("global") and (proposed or s.get("status") != "proposed")]
+    prev: Dict[str, Optional[Dict[str, Any]]] = {start: None}
+    queue = [start]
+    while queue:
+        here = queue.pop(0)
+        if here == end:
+            break
+        nxt = list(edges.get(here, [])) + [{"from": here, "to": g, "label": "(on every screen)", "status": "global"} for g in globals_]
+        for t in nxt:
+            if t["to"] in by_id and t["to"] not in prev:
+                prev[t["to"]] = t
+                queue.append(t["to"])
+    if end not in prev:
+        return None
+    hops = []
+    at = end
+    while prev[at] is not None:
+        hops.append(prev[at])
+        at = prev[at]["from"]
+    return list(reversed(hops))
+
+
+def render_route(m: Dict[str, Any], start: str, end: str, proposed: bool = False) -> str:
+    titles = {s["id"]: s["title"] for s in m["surfaces"]}
+    for sid in (start, end):
+        if sid not in titles:
+            raise KeyError(f"no surface {sid!r} in {m['file']}")
+    hops = route(m, start, end, proposed)
+    kind = "today's and proposed moves" if proposed else "today's moves"
+    if hops is None:
+        return f"No route from {titles[start]} to {titles[end]} over {kind}." + ("" if proposed else " Try --proposed.")
+    out = [f"{titles[start]} → {titles[end]}: {len(hops)} move{'' if len(hops) == 1 else 's'} over {kind}"]
+    for i, t in enumerate(hops, 1):
+        out.append(f"  {i}. {titles[t['from']]} → {titles[t['to']]}: {t.get('label') or '(no label)'}" + ("  [proposed]" if t.get("status") == "proposed" else ""))
+    return "\n".join(out)
+
+
+def render_route_yaml(m: Dict[str, Any], start: str, end: str, proposed: bool = False) -> str:
+    """
+    The route as a path to paste under a scenario's ``paths:``: one step per surface it stands on, each move's label
+    as the step's ``do``, quoted so no value breaks the YAML. ``see``, ``p`` and ``why`` are left for the author;
+    ``srcly journeys check`` flags any left empty.
+    """
+    titles = {s["id"]: s["title"] for s in m["surfaces"]}
+    for sid in (start, end):
+        if sid not in titles:
+            raise KeyError(f"no surface {sid!r} in {m['file']}")
+    hops = route(m, start, end, proposed)
+    if hops is None:
+        raise KeyError(f"no route from {start!r} to {end!r}" + ("" if proposed else "; try --proposed"))
+    q = lambda v: json.dumps(v, ensure_ascii=False)  # noqa: E731  a JSON string is a valid YAML double-quoted scalar
+    kind = "proposed" if proposed and any(t.get("status") == "proposed" for t in hops) else "click"
+    verbs = ", ".join(m["verbs"]) or "(the map declares none)"
+    out = [
+        f"# {titles[start]} → {titles[end]}: {len(hops)} moves. Paste under a scenario's paths:, then fill in see, p and why.",
+        f"# verbs: {verbs}",
+        "# p: 0.95 obvious · 0.85 visible and labelled · 0.7 named for something else · 0.5 small or hidden · 0.3 needs knowledge · 0.1 rarely found",
+        f"- name: {q('Proposed path' if kind == 'proposed' else 'Click through today')}",
+        f"  kind: {kind}",
+        "  steps:",
+        f"    - at: {start}",
+        "      verbs: [Read]",
+        f"      do: {q('the ' + titles[start])}",
+        '      see: ""',
+        "      p: 0.9",
+        '      why: ""',
+    ]
+    via: List[str] = []
+    for t in hops:
+        # A move onto a screen that is on every screen (an ask box, a view switch) is passed through, not stood on.
+        if t.get("status") == "global" and t["to"] != end:
+            via.append(t["to"])
+            continue
+        if via:
+            out += [f"    - at: {t['to']}", f"      via: [{', '.join(via)}]"]
+            via = []
+        else:
+            out += [f"    - at: {t['to']}"]
+        out += [
+            "      verbs: [Click]",
+            f"      do: {q(t.get('label') or 'move to ' + titles[t['to']])}",
+            '      see: ""',
+            "      p: 0.8",
+            '      why: ""',
+        ]
+        if t.get("status") == "proposed":
+            out.insert(len(out) - 4, f"      adds: {q('TODO: what this proposed move adds')}")
+    return "\n".join(out)

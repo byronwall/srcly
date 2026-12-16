@@ -1,0 +1,540 @@
+/* Journeys: the surface graph and its rail. Path kinds share three hues: clicking, an in-app agent, a proposal. */
+.jr-view { --jr-click: var(--plc-accent); --jr-agent: #0e7490; --jr-proposed: #7c4dcc; --jr-proposed-subtle: #f4effc; display: flex; flex-direction: column; height: 100%; min-height: 0; width: 100%; }
+.jr-body { position: relative; display: flex; flex: 1; min-height: 0; }
+.jr-kind-click { --jr-k: var(--jr-click); }
+.jr-kind-agent, .jr-kind-chat { --jr-k: var(--jr-agent); }
+.jr-kind-proposed { --jr-k: var(--jr-proposed); }
+
+/* Toolbar: fixed widths, so switching maps or a freshness change never moves the row. */
+.jr-fresh-chip { min-width: 92px; justify-content: center; flex: none; display: inline-flex; align-items: center; height: 22px; padding: 0 8px; border-radius: 999px; font-size: 11.5px; font-weight: 500; white-space: nowrap; color: var(--plc-on-muted); background: var(--plc-surface-muted); }
+.jr-fresh-chip.jr-fresh-needs-review { color: var(--plc-warning); background: var(--plc-warning-subtle); }
+
+/* Canvas */
+.jr-stage { position: relative; flex: 1; min-width: 0; overflow: hidden; background: var(--plc-surface-subtle, var(--plc-surface-muted)); cursor: grab; touch-action: none; user-select: none; }
+.jr-stage.jr-dragging { cursor: grabbing; }
+.jr-svg { display: block; }
+.jr-group rect { fill: var(--plc-surface-muted); stroke: var(--plc-border); }
+.jr-group text { font-size: 12px; font-weight: 600; fill: var(--plc-on-muted); }
+.jr-edge path { fill: none; stroke: var(--plc-tertiary); stroke-width: 1.2; opacity: 0.75; transition: opacity 120ms ease; }
+.jr-edge.jr-proposed path { stroke: var(--jr-proposed); stroke-dasharray: 5 4; }
+.jr-edge.jr-lit path { stroke: var(--jr-k); stroke-width: 2.6; opacity: 1; }
+.jr-edge-label-bg { fill: var(--plc-surface-subtle, var(--plc-surface-muted)); opacity: 0.92; }
+.jr-edge text { font-size: 11px; fill: var(--plc-on-muted); text-anchor: middle; dominant-baseline: central; }
+.jr-edge.jr-lit text { fill: var(--jr-k); font-weight: 600; }
+.jr-edge.jr-off { opacity: 0.12; }
+.jr-node { cursor: pointer; transition: opacity 120ms ease; }
+.jr-node > rect { fill: var(--plc-surface); stroke: var(--plc-border-strong); stroke-width: 1; }
+@media (hover: hover) { .jr-node:hover > rect { fill: var(--plc-surface-hover); } }
+.jr-node:active > rect { fill: var(--plc-surface-pressed); }
+.jr-node.jr-proposed > rect { fill: var(--jr-proposed-subtle); stroke: var(--jr-proposed); stroke-dasharray: 5 3; }
+.jr-node.jr-on-path > rect { stroke: var(--jr-k); stroke-width: 2; }
+.jr-node.jr-selected > rect { stroke: var(--plc-on-surface); stroke-width: 2; }
+.jr-node.jr-off { opacity: 0.22; }
+.jr-node-body { display: flex; flex-direction: column; justify-content: center; height: 100%; padding: 0 12px; line-height: 1.25; pointer-events: none; }
+.jr-node-title { font-size: 12.5px; font-weight: 600; color: var(--plc-on-surface); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.jr-node-sub { font-size: 11px; color: var(--plc-on-subtle); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-height: 14px; }
+.jr-stale { fill: var(--plc-warning); }
+.jr-badge rect { fill: var(--jr-k); }
+.jr-badge text { fill: #fff; font-size: 11px; font-weight: 600; text-anchor: middle; dominant-baseline: central; font-variant-numeric: tabular-nums; }
+.jr-tools { position: absolute; left: 10px; bottom: 10px; display: flex; gap: 4px; }
+.jr-tool { display: inline-flex; align-items: center; gap: 5px; height: 24px; padding: 0 8px; font-size: 12px; border: 1px solid var(--plc-border); border-radius: 5px; background: var(--plc-surface); color: var(--plc-on-surface); outline: none; cursor: pointer; }
+@media (hover: hover) { .jr-tool:hover { background: var(--plc-surface-hover); } }
+.jr-tool:active { background: var(--plc-surface-pressed); transform: scale(0.97); }
+
+/* Rail */
+.jr-muted { color: var(--plc-on-muted); }
+.jr-small { font-size: 12px; line-height: 1.45; }
+.jr-note { margin: 2px 0 6px; }
+.jr-warn { margin: 2px 0 6px; color: var(--plc-warning); }
+.jr-story { margin: 6px 0 0; color: var(--plc-on-surface); }
+.jr-path { font-family: var(--plc-font-mono, ui-monospace, monospace); font-size: 11.5px; overflow-wrap: anywhere; }
+.jr-list { margin: 0; padding-left: 16px; font-size: 12.5px; line-height: 1.5; }
+.jr-fresh { margin: 0 0 4px; font-size: 12.5px; }
+.jr-fresh-needs-review b { color: var(--plc-warning); }
+.jr-state { font-size: 11px; white-space: nowrap; color: var(--plc-on-subtle); }
+.jr-state-changed, .jr-state-missing { color: var(--plc-warning); font-weight: 600; }
+.jr-action { margin-top: 6px; height: 24px; padding: 0 10px; font-size: 12px; font-weight: 600; border: 1px solid var(--plc-border-strong); border-radius: 5px; background: var(--plc-surface); color: var(--plc-on-surface); outline: none; cursor: pointer; }
+@media (hover: hover) { .jr-action:not(:disabled):hover { background: var(--plc-surface-hover); } }
+.jr-action:not(:disabled):active { background: var(--plc-surface-pressed); transform: scale(0.97); }
+.jr-action:disabled { opacity: 0.45; cursor: not-allowed; }
+.jr-odds { font-size: 12px; font-weight: 600; font-variant-numeric: tabular-nums; min-width: 4ch; text-align: right; color: var(--plc-on-surface); }
+.jr-odds-lo { color: var(--plc-error); }
+.jr-odds-mid { color: var(--plc-warning); }
+.jr-odds-none { color: var(--plc-on-subtle); font-weight: 400; }
+.jr-dot { display: inline-block; width: 9px; height: 9px; border-radius: 999px; background: var(--jr-k); flex: none; }
+.jr-chip-proposed { font-size: 11px; color: var(--jr-proposed); }
+.jr-expect { padding: 4px 0; border-top: 1px solid var(--plc-divider, var(--plc-border)); font-size: 12.5px; }
+.jr-expect:first-of-type { border-top: 0; }
+.jr-expect-v { font-weight: 600; }
+.jr-cap { display: flex; flex-direction: column; padding: 2px 0; }
+.jr-steps { list-style: none; margin: 0; padding: 0; }
+.jr-step { display: grid; grid-template-columns: 22px minmax(0, 1fr) 40px; gap: 8px; padding: 6px 0; border-top: 1px solid var(--plc-divider, var(--plc-border)); font-size: 12.5px; line-height: 1.45; }
+.jr-num { display: grid; place-items: center; width: 20px; height: 20px; border-radius: 999px; background: var(--jr-k); color: #fff; font-size: 11px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.jr-at { display: block; font-size: 11.5px; color: var(--plc-accent); text-align: left; cursor: pointer; outline: none; border-radius: 3px; }
+@media (hover: hover) { .jr-at:hover { text-decoration: underline; } }
+.jr-at:active { background: var(--plc-surface-pressed); }
+.jr-see { font-size: 12px; color: var(--plc-on-surface); }
+.jr-adds { margin-top: 3px; padding: 2px 6px; border-radius: 4px; font-size: 12px; color: #5b3aa0; background: var(--jr-proposed-subtle); }
+.jr-step-odds { display: flex; flex-direction: column; align-items: flex-end; }
+.jr-cum { font-size: 11px; color: var(--plc-on-subtle); font-variant-numeric: tabular-nums; }
+.jr-verbs { display: inline-flex; flex-wrap: wrap; gap: 3px; margin-right: 2px; vertical-align: 1px; }
+.jr-verb { font-size: 10.5px; font-weight: 600; padding: 0 5px; border-radius: 4px; background: var(--plc-surface-muted); color: var(--plc-on-muted); }
+.jr-verb-act { background: #e7eefc; color: #2a5fc0; }
+.jr-verb-agent { background: #e0f2f5; color: #0e7490; }
+.jr-verb-think { background: #fbf0e3; color: #9a5a12; }
+.jr-shot { display: block; width: 100%; margin-top: 6px; border: 1px solid var(--plc-border); border-radius: 5px; }
+.jr-shot-btn { display: block; width: 100%; padding: 0; border: 0; border-radius: 6px; background: none; outline: none; cursor: zoom-in; }
+@media (hover: hover) { .jr-shot-btn:hover .jr-shot { border-color: var(--plc-border-strong); box-shadow: 0 0 0 3px var(--plc-surface-hover); } }
+.jr-shot-btn:active .jr-shot { box-shadow: 0 0 0 3px var(--plc-surface-pressed); }
+.jr-lightbox { position: fixed; inset: 0; z-index: 60; display: grid; place-items: center; background: rgb(20 22 26 / 0.8); cursor: zoom-out; }
+.jr-lightbox img { max-width: 92vw; max-height: 88vh; border-radius: 6px; }
+
+/* Empty and error */
+.jr-empty-wrap { display: grid; place-items: center; flex: 1; padding: 24px; }
+.jr-empty { max-width: 60ch; font-size: 13px; line-height: 1.55; color: var(--plc-on-muted); }
+.jr-empty p { margin: 0 0 6px; }
+.jr-empty code { font-family: var(--plc-font-mono, ui-monospace, monospace); font-size: 12px; }
+.jr-node.jr-passed > rect { stroke: var(--jr-k); stroke-dasharray: 3 3; }
+.jr-figure { margin: 6px 0 0; }
+.jr-figure .jr-shot { margin-top: 0; }
+.jr-figure figcaption { margin-top: 2px; }
+.jr-context { margin: 0; white-space: pre-line; }
+.jr-clamp { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4; overflow: hidden; }
+.jr-clamp2 { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.jr-link { color: var(--plc-accent); }
+@media (hover: hover) { .jr-link:hover { text-decoration: underline; } }
+.jr-clamp3 { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
+.jr-file { display: flex; flex-direction: column; min-width: 0; text-align: left; }
+.jr-file-name { font-family: var(--plc-font-mono, ui-monospace, monospace); font-size: 12px; overflow-wrap: anywhere; }
+.jr-file-dir { font-family: var(--plc-font-mono, ui-monospace, monospace); font-size: 10.5px; color: var(--plc-on-subtle); overflow-wrap: anywhere; }
+.jr-end { margin: 8px 0 0 30px; }
+
+/* Graph with a path lit: the path's moves only; the focused step's surface is ringed. */
+.jr-edge.jr-hidden { display: none; }
+.jr-node.jr-focused > rect { stroke: var(--jr-k); stroke-width: 3.5; }
+.jr-tool:disabled { opacity: 0.45; cursor: not-allowed; }
+
+/* Step lanes: one lane per path, fixed-size cards, so a longer lane is a longer walk. */
+.jr-strip { flex: 1; min-width: 0; display: flex; flex-direction: column; background: var(--plc-surface-subtle, var(--plc-surface-muted)); }
+.jr-lanes { flex: none; max-height: 46%; overflow: auto; padding: 8px 0; border-bottom: 1px solid var(--plc-border); scrollbar-gutter: stable; }
+.jr-lanes-grid { display: grid; width: max-content; min-width: 100%; }
+.jr-lane { display: flex; align-items: stretch; padding: 3px 16px 3px 0; }
+.jr-lane-head { position: sticky; left: 0; z-index: 2; flex: none; width: 216px; display: flex; flex-direction: column; justify-content: center; gap: 1px; margin-right: 10px; padding: 0 12px 0 16px; text-align: left; background: var(--plc-surface-subtle, var(--plc-surface-muted)); outline: none; cursor: pointer; }
+.jr-lane-head::after { content: ""; position: absolute; top: 4px; bottom: 4px; right: 0; width: 1px; background: var(--plc-border); }
+@media (hover: hover) { .jr-lane-head:hover { background: color-mix(in oklab, var(--plc-on-surface) 7%, var(--plc-surface-subtle, var(--plc-surface-muted))); } .jr-lane-head:hover .jr-lane-title { color: var(--plc-accent); } }
+.jr-lane-head:active { background: var(--plc-surface-pressed); }
+.jr-lane-name { display: flex; align-items: center; gap: 7px; min-width: 0; }
+.jr-lane-title { font-size: 12.5px; font-weight: 600; color: var(--plc-on-surface); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.jr-lane:not(.jr-lane-current) .jr-lane-title { font-weight: 500; color: var(--plc-on-muted); }
+.jr-lane-meta { font-size: 12px; padding-left: 16px; font-variant-numeric: tabular-nums; }
+.jr-lane-meta .jr-odds { min-width: 0; }
+.jr-lane-worst { padding-left: 16px; font-size: 11px; color: var(--plc-on-subtle); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.jr-cards { display: flex; align-items: center; }
+.jr-lane:not(.jr-lane-current) .jr-cards { opacity: 0.62; }
+.jr-card { position: relative; flex: none; width: 176px; height: 86px; display: flex; flex-direction: column; gap: 3px; padding: 6px 8px; text-align: left; border: 1px solid var(--plc-border); border-radius: 6px; background: var(--plc-surface); outline: none; cursor: pointer; }
+@media (hover: hover) { .jr-card:hover { background: var(--plc-surface-hover); } .jr-lane:not(.jr-lane-current) .jr-cards:hover { opacity: 1; } }
+.jr-card:active { background: var(--plc-surface-pressed); }
+.jr-card-on { box-shadow: inset 0 0 0 2px var(--jr-k), 0 1px 4px rgb(0 0 0 / 0.08); }
+.jr-card-adds { background: var(--jr-proposed-subtle); }
+.jr-card-head { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.jr-card .jr-num { width: 18px; height: 18px; flex: none; font-size: 10.5px; }
+.jr-card-at { min-width: 0; font-size: 12px; font-weight: 600; color: var(--plc-on-surface); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.jr-card-do { flex: 1; min-height: 0; font-size: 11.5px; line-height: 1.35; color: var(--plc-on-muted); display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.jr-card-do .jr-verb { font-size: 10px; }
+.jr-card-odds { display: flex; align-items: center; gap: 6px; }
+.jr-card-odds .jr-odds { min-width: 3.5ch; font-size: 11.5px; }
+.jr-bar { flex: 1; height: 4px; border-radius: 2px; background: var(--plc-surface-muted); overflow: hidden; }
+.jr-bar-fill { display: block; height: 100%; border-radius: 2px; background: var(--plc-tertiary); }
+.jr-bar-mid { background: var(--plc-warning); }
+.jr-bar-lo { background: var(--plc-error); }
+
+.jr-card-end { width: 88px; align-items: center; justify-content: center; gap: 0; }
+.jr-end-odds { font-size: 20px; font-weight: 600; font-variant-numeric: tabular-nums; color: var(--plc-on-surface); }
+.jr-end-odds.jr-odds-lo { color: var(--plc-error); }
+.jr-end-odds.jr-odds-mid { color: var(--plc-warning); }
+.jr-link-move { flex: none; width: 14px; height: 2px; background: var(--plc-border-strong); }
+.jr-link-missing { width: 18px; height: 18px; margin: 0 3px; display: grid; place-items: center; border-radius: 999px; font-size: 11px; font-weight: 700; color: var(--plc-warning); background: var(--plc-warning-subtle); box-shadow: 0 0 0 1px var(--plc-warning); cursor: help; }
+
+/* The focused step at full size: what happens on the left, in the same place on every step and at the end of
+   every path, and its screenshot on the right when the path has any. */
+.jr-focus { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(300px, 1fr) minmax(0, 1.55fr); gap: 18px; padding: 12px 16px 12px 16px; }
+.jr-focus.jr-focus-text { grid-template-columns: minmax(0, 760px); }
+.jr-focus-shot { min-height: 0; height: 100%; display: flex; justify-content: center; }
+.jr-focus-figure { min-height: 0; height: 100%; margin: 0; display: flex; align-items: flex-start; justify-content: center; }
+.jr-focus-figure .jr-shot-btn { width: auto; max-width: 100%; max-height: 100%; height: 100%; display: flex; align-items: flex-start; justify-content: center; }
+.jr-focus-figure .jr-shot { margin: 0; width: auto; height: auto; max-width: 100%; max-height: 100%; object-fit: contain; border: 0; border-radius: 6px; background: var(--plc-surface); box-shadow: 0 0 0 1px var(--plc-border); }
+.jr-focus-noshot { margin: 0; align-self: center; width: 100%; text-align: center; }
+.jr-focus-text-col { min-width: 0; min-height: 0; overflow-y: auto; scrollbar-gutter: stable; }
+.jr-focus-nav { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
+.jr-focus-buttons { display: inline-flex; gap: 4px; }
+.jr-focus-buttons .jr-tool { width: 28px; justify-content: center; padding: 0; }
+.jr-focus-body p { margin: 0 0 8px; }
+.jr-focus-where { font-size: 12px; margin-bottom: 2px; }
+.jr-focus-where .jr-at { display: inline; font-size: 12px; }
+.jr-focus-do { font-size: 15px; line-height: 1.45; color: var(--plc-on-surface); }
+.jr-focus-do .jr-verb { font-size: 11px; vertical-align: 2px; }
+.jr-focus-body .jr-see { font-size: 13px; line-height: 1.5; }
+.jr-focus-odds .jr-odds { min-width: 0; }
+.jr-wrong { color: var(--plc-on-surface); }
+.jr-wrong b { color: var(--plc-error); font-weight: 600; }
+.jr-inline-icon { display: inline; vertical-align: -2px; }
+.jr-focus-more { display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 8px; }
+
+/* A narrow stage (a small window, or the explorer and the rail both open): lane names shrink and the focused
+   step stacks its text above its screenshot. Measured on the strip, not the window. */
+.jr-strip { container-type: inline-size; }
+@container (max-width: 720px) {
+  .jr-lane-head { width: 150px; }
+  .jr-lane-worst { display: none; }
+  .jr-focus, .jr-focus.jr-focus-text { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); overflow-y: auto; }
+  .jr-focus-text-col { overflow: visible; }
+  .jr-focus-shot { height: auto; }
+}
+
+/* The verdict over the lanes: three fixed lines, so switching scenarios moves nothing below. */
+.jr-verdict { flex: none; display: flex; flex-direction: column; gap: 2px; padding: 8px 16px 8px; border-bottom: 1px solid var(--plc-border); background: var(--plc-surface); font-size: 12.5px; line-height: 20px; }
+.jr-verdict-line { display: flex; align-items: center; gap: 6px; min-width: 0; height: 22px; white-space: nowrap; overflow: hidden; }
+.jr-verdict-label { flex: none; width: 82px; font-size: 11.5px; color: var(--plc-on-subtle); }
+.jr-verdict-line .jr-verdict-label ~ .jr-verdict-label { width: auto; }
+.jr-verdict-sep { flex: none; }
+.jr-verdict-note { margin-left: auto; padding-left: 12px; font-size: 11px; flex: none; }
+.jr-verdict-link, .jr-verdict-item { display: inline-flex; align-items: center; gap: 4px; min-width: 0; height: 22px; padding: 0 5px; margin: 0 -1px; border-radius: 4px; color: var(--plc-on-surface); text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; outline: none; cursor: pointer; }
+@media (hover: hover) { .jr-verdict-link:hover, .jr-verdict-item:hover { background: var(--plc-surface-hover); } }
+.jr-verdict-link:active, .jr-verdict-item:active { background: var(--plc-surface-pressed); }
+.jr-verdict-link .jr-odds { min-width: 0; font-size: 12.5px; }
+.jr-verdict-lift { flex: none; font-size: 12px; font-weight: 600; font-variant-numeric: tabular-nums; color: var(--plc-success, #15803d); }
+.jr-verdict-worse { color: var(--plc-error); }
+/* Items that do not fit wrap into hidden space and drop out whole. */
+.jr-verdict-items { display: flex; flex-wrap: wrap; gap: 0 6px; height: 22px; overflow: hidden; min-width: 0; }
+.jr-verdict-item { flex: none; max-width: 420px; }
+.jr-verdict-item b { font-weight: 600; }
+.jr-num-proposed { --jr-k: var(--jr-proposed); width: 16px; height: 16px; font-size: 10px; flex: none; }
+
+/* Lane heads: a tick per step, as tall as its odds, so a lane's weak spot shows before its cards do. */
+.jr-ticks { display: flex; align-items: flex-end; gap: 2px; height: 14px; padding-left: 16px; margin: 2px 0 1px; }
+.jr-tick { width: 5px; border-radius: 1px; background: color-mix(in oklab, var(--plc-tertiary) 55%, transparent); }
+.jr-tick-mid { background: var(--plc-warning); }
+.jr-tick-lo { background: var(--plc-error); }
+.jr-tick-on { outline: 1.5px solid var(--plc-on-surface); outline-offset: 1px; }
+.jr-lane-head { padding-top: 2px; padding-bottom: 2px; }
+
+/* The key under the lanes. */
+.jr-legend { flex: none; display: flex; flex-wrap: wrap; gap: 2px 16px; height: 20px; overflow: hidden; margin: 0; padding: 2px 16px; font-size: 11px; border-bottom: 1px solid var(--plc-border); }
+.jr-legend .jr-odds { min-width: 0; font-size: 10px; }
+.jr-legend-q { display: inline-grid; place-items: center; width: 14px; height: 14px; border-radius: 999px; font-size: 9.5px; font-weight: 700; color: var(--plc-warning); background: var(--plc-warning-subtle); box-shadow: 0 0 0 1px var(--plc-warning); }
+
+/* The scorecard: a map's landing when it has scenarios. */
+.jr-score { flex: 1; min-width: 0; overflow: auto; padding: 16px 20px 24px; background: var(--plc-surface); scrollbar-gutter: stable; }
+.jr-score > p { margin: 0 0 6px; max-width: 100ch; }
+.jr-score-headline { font-size: 15px; line-height: 1.45; color: var(--plc-on-surface); font-weight: 500; }
+.jr-score-table { width: 100%; max-width: 1180px; margin-top: 8px; border-collapse: collapse; font-size: 12.5px; }
+.jr-score-table th { position: sticky; top: -16px; z-index: 1; padding: 4px 8px; font-size: 11px; font-weight: 500; text-align: left; color: var(--plc-on-subtle); background: var(--plc-surface); border-bottom: 1px solid var(--plc-border); white-space: nowrap; }
+.jr-score-table td { padding: 5px 8px; border-bottom: 1px solid var(--plc-divider, var(--plc-border)); vertical-align: top; }
+.jr-score-table .jr-score-num { width: 84px; text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.jr-score-table .jr-score-num .jr-odds { min-width: 0; font-size: 12.5px; }
+.jr-score-name { min-width: 260px; }
+.jr-score-row { outline: none; cursor: pointer; }
+@media (hover: hover) { .jr-score-row:hover td { background: var(--plc-surface-hover); } }
+.jr-score-row:active td, .jr-score-row:focus-visible td { background: var(--plc-surface-pressed); }
+.jr-score-title { display: block; font-weight: 600; color: var(--plc-on-surface); }
+.jr-score-q { display: block; }
+.jr-score-h { margin: 20px 0 2px; font-size: 13px; font-weight: 600; color: var(--plc-on-surface); }
+.jr-build { list-style: none; margin: 4px 0 0; padding: 0; max-width: 1180px; }
+.jr-build-row { display: grid; gap: 12px; align-items: baseline; width: 100%; padding: 5px 8px; border-radius: 5px; text-align: left; font-size: 12.5px; outline: none; cursor: pointer; }
+@media (hover: hover) { .jr-build-row:hover { background: var(--plc-surface-hover); } }
+.jr-build-row:active { background: var(--plc-surface-pressed); }
+.jr-build-title { font-weight: 600; color: var(--jr-proposed); }
+.jr-build-scen { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* Map problems in the rail: errors read red. */
+.jr-problem-error { color: var(--plc-error); }
+.jr-need-new { font-weight: 600; color: var(--jr-proposed); }
+.jr-verdict-count { flex: none; font-size: 12px; color: var(--plc-on-muted); }
+.jr-link:active { color: var(--plc-on-surface); background: var(--plc-surface-pressed); border-radius: 3px; }
+/* Needs built: two reserved rows, the same height for every scenario, so the lanes below never move. */
+.jr-verdict-line.jr-verdict-needs { height: 44px; align-items: flex-start; white-space: normal; }
+.jr-verdict-needs .jr-verdict-label, .jr-verdict-needs .jr-verdict-count { line-height: 22px; }
+.jr-verdict-needs .jr-verdict-items { height: 44px; }
+.jr-decision { flex: none; font-weight: 600; }
+.jr-decision-build { color: var(--plc-success); }
+.jr-decision-weak { color: var(--plc-warning); }
+.jr-decision-no { color: var(--plc-error); }
+.jr-decision-unknown { color: var(--plc-on-muted); }
+
+/* The funnel by each path's name: share still on the path after each step. */
+.jr-funnel { display: flex; align-items: flex-end; gap: 1px; height: 16px; padding-left: 16px; margin: 2px 0 1px; }
+.jr-funnel-bar { width: 6px; border-radius: 1px 1px 0 0; background: color-mix(in oklab, var(--plc-tertiary) 60%, transparent); }
+.jr-funnel-drop { background: var(--plc-error); }
+.jr-funnel-on { box-shadow: 0 2px 0 0 var(--plc-on-surface); }
+
+/* Step n sits at the same place in every lane: every connector is one width. */
+.jr-link-move { width: 24px; }
+.jr-link-missing { width: 18px; margin: 0 3px; }
+/* A lane that ends before the step in view keeps its end card in sight, pinned after its name. */
+.jr-cards { flex: 1; }
+.jr-card-end { position: sticky; left: 226px; right: 8px; z-index: 1; }
+/* A step on a screen whose code changed since the stamp. */
+.jr-card-stale-dot { flex: none; width: 7px; height: 7px; margin-left: auto; border-radius: 999px; background: var(--plc-warning); }
+.jr-card-end { background: var(--plc-surface); box-shadow: -8px 0 8px -6px color-mix(in oklab, var(--plc-on-surface) 18%, transparent); }
+.jr-funnel { height: 18px; }
+.jr-funnel-bar { width: 7px; }
+
+/* Scorecard: sortable heads, decision column, scenarios lit from the build list. */
+.jr-score-sort { display: inline-flex; align-items: baseline; padding: 1px 4px; margin: -1px -4px; border-radius: 4px; font: inherit; color: inherit; outline: none; cursor: pointer; }
+@media (hover: hover) { .jr-score-sort:hover { background: var(--plc-surface-hover); } }
+.jr-score-sort:active { background: var(--plc-surface-pressed); }
+/* The arrow has its own room, so sorting never widens a head. */
+.jr-score-mark { display: inline-block; width: 1.1em; text-align: left; }
+.jr-score-verdict { width: 88px; white-space: nowrap; font-size: 12px; }
+.jr-score-row.jr-score-lit { background: color-mix(in oklab, var(--plc-tertiary) 9%, transparent); }
+.jr-score-row.jr-score-dim { opacity: 0.45; }
+.jr-build-row { grid-template-columns: minmax(180px, 260px) 150px 84px 130px minmax(0, 1fr); }
+.jr-build-size { white-space: nowrap; font-size: 12px; }
+.jr-build-nosize { color: var(--plc-warning); }
+.jr-build-unsized-note { color: var(--plc-warning); }
+.jr-build-unsized-note code { font-size: 11.5px; }
+.jr-build-lift { position: relative; display: flex; align-items: center; height: 18px; padding-left: 6px; font-size: 12px; }
+.jr-build-bar { position: absolute; left: 0; top: 2px; bottom: 2px; border-radius: 3px; background: color-mix(in oklab, var(--plc-success) 18%, transparent); }
+.jr-build-lift > span:last-child { position: relative; }
+.jr-score-drop { min-width: 200px; }
+.jr-verdict-stale { color: var(--plc-warning); }
+/* The decision line keeps its facts whole: links and numbers never shrink; the trailing context gives way first. */
+.jr-verdict-line > * { flex-shrink: 0; }
+.jr-verdict-line > .jr-verdict-extra { flex-shrink: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.jr-verdict-line > .jr-verdict-note { margin-left: auto; padding-left: 8px; }
+.jr-score-best { background: color-mix(in oklab, var(--plc-on-surface) 5%, transparent); }
+.jr-score-verdict { width: 112px; }
+.jr-score-h:first-of-type { margin-top: 4px; }
+.jr-verdict-line > .jr-verdict-items { flex: 1 1 0; min-width: 0; }
+
+/* Where you are: a crumb back to every scenario, on the stage and in the rail. Esc does the same. */
+.jr-crumbs { display: flex; align-items: baseline; gap: 6px; min-width: 0; padding: 6px 16px 0; font-size: 12px; white-space: nowrap; }
+.jr-crumb { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 1px 4px; margin-left: -4px; border-radius: 4px; color: var(--plc-primary); text-align: left; cursor: pointer; outline: none; }
+@media (hover: hover) { .jr-crumb:hover { background: var(--plc-surface-hover); } }
+.jr-crumb:active { background: var(--plc-surface-pressed); }
+.jr-crumb-sep { color: var(--plc-on-subtle); }
+.jr-crumb-here { min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--plc-on-surface); font-weight: 600; }
+.jr-scen-id { font-family: var(--plc-font-mono, ui-monospace, monospace); font-size: 11px; font-weight: 500; color: var(--plc-on-muted); }
+.rail-kicker.jr-crumb { display: block; color: var(--plc-primary); }
+.jr-edge.jr-jump path { stroke-dasharray: 5 4; stroke-width: 1.8; }
+.jr-shot-missing { margin: 0; padding: 8px 10px; border-radius: 6px; background: var(--plc-warning-subtle); color: var(--plc-warning); font-size: 12px; overflow-wrap: anywhere; }
+.jr-shot-missing code { font-size: 11px; }
+.jr-focus-figure.jr-shot-missing { align-self: flex-start; height: auto; margin-right: auto; }
+.jr-edge.jr-jump-missing path { stroke: var(--plc-warning); }
+.jr-edge.jr-jump-missing text { fill: var(--plc-warning); }
+
+
+/* A drag-resizable rail, for Journeys only: the shared rail keeps its own width everywhere else. */
+.jr-body > .rail { width: var(--jr-rail-w, 360px); }
+.jr-rail-grip { position: relative; flex: none; width: 0; z-index: 5; outline: none; }
+.jr-rail-grip::before { content: ""; position: absolute; top: 0; bottom: 0; left: -4px; width: 8px; cursor: col-resize; }
+.jr-rail-grip::after { content: ""; position: absolute; top: 0; bottom: 0; left: -1px; width: 2px; background: transparent; transition: background-color 120ms ease; pointer-events: none; }
+@media (hover: hover) { .jr-rail-grip:hover::after { background: var(--plc-border-strong); } }
+.jr-rail-grip:active::after, .jr-rail-grip:focus-visible::after, .jr-resizing .jr-rail-grip::after { background: var(--plc-accent); }
+.jr-resizing, .jr-resizing * { cursor: col-resize !important; user-select: none; }
+
+/* Scenario number and ID: the same pair in the table, the rail, the strip and the graph. */
+.jr-scen-num { display: inline-grid; place-items: center; min-width: 18px; height: 16px; padding: 0 3px; border-radius: 4px; font-size: 10.5px; font-weight: 600; font-variant-numeric: tabular-nums; color: var(--plc-on-muted); background: var(--plc-surface-muted); vertical-align: 1px; flex: none; }
+.jr-score-table .jr-score-idcol { width: 96px; white-space: nowrap; }
+.jr-score-sort-on { color: var(--plc-on-surface); }
+.jr-score-proposal { font-weight: 600; color: var(--plc-on-surface); }
+
+/* Rail step rows: a header line (number, verbs, the step's odds and the share still on), then the text at full width. */
+.jr-step { display: block; padding: 6px 6px; margin: 0 -6px; border-radius: 4px; cursor: pointer; }
+@media (hover: hover) { .jr-step:hover { background: var(--plc-surface-hover); } }
+.jr-step:active { background: var(--plc-surface-pressed); }
+.jr-step.jr-step-on { background: color-mix(in oklab, var(--jr-k, var(--plc-accent)) 9%, transparent); }
+.jr-step-head { display: flex; align-items: center; gap: 6px; min-width: 0; margin-bottom: 2px; }
+.jr-step-head .jr-num { flex: none; }
+.jr-step-head .jr-verbs { flex: 1; min-width: 0; }
+.jr-step-head .jr-step-odds { flex: none; flex-direction: row; align-items: baseline; gap: 6px; margin-left: auto; }
+.jr-step-head .jr-cum { min-width: 4ch; text-align: right; }
+.jr-step-do { color: var(--plc-on-surface); }
+.jr-step .jr-at { display: inline; }
+.jr-into { display: flex; align-items: center; gap: 4px; margin: 1px 0 0; color: var(--plc-on-surface); min-width: 0; }
+.jr-into .jr-inline-icon { flex: none; color: var(--plc-on-subtle); }
+.jr-into-missing, .jr-into-missing .jr-inline-icon { color: var(--plc-warning); }
+.jr-focus-body .jr-into { margin: 0 0 2px; }
+
+/* Gaps, wrong turns and controls each have their own mark. */
+.jr-noted { display: flex; align-items: flex-start; gap: 6px; }
+.jr-list .jr-noted { list-style: none; margin-left: -16px; }
+.jr-kind-icon { flex: none; margin-top: 3px; }
+.jr-icon-gap { color: var(--jr-proposed); }
+.jr-icon-wrong { color: var(--plc-error); }
+.jr-icon-control { color: var(--plc-on-subtle); }
+p.jr-noted .jr-kind-icon { margin-top: 2px; }
+.jr-edge-title { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 4px; }
+.jr-edge-title .jr-at { display: inline; font-size: inherit; font-weight: 600; color: var(--plc-on-surface); }
+.jr-dot-proposed { --jr-k: var(--jr-proposed); }
+.jr-dot:not([class*="jr-kind-"]):not(.jr-dot-proposed) { --jr-k: var(--plc-tertiary); }
+
+/* Graph: taller nodes hold a two-line title; edges and groups are targets of their own. */
+.jr-node-title { white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+.jr-node-sub { white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+.jr-svg .jr-edge path.jr-edge-hit { stroke: transparent; stroke-width: 14; stroke-dasharray: none; opacity: 1; pointer-events: stroke; cursor: pointer; }
+.jr-edge { cursor: pointer; }
+.jr-edge text, .jr-edge-label-bg { cursor: pointer; }
+.jr-jump { cursor: default; pointer-events: none; }
+.jr-svg .jr-edge.jr-edge-on path.jr-edge-line { stroke: var(--plc-on-surface); stroke-width: 2.4; opacity: 1; }
+.jr-svg .jr-edge.jr-edge-on text { fill: var(--plc-on-surface); font-weight: 600; }
+.jr-svg .jr-edge.jr-edge-focus path.jr-edge-line { stroke-width: 4; }
+.jr-node.jr-hover-step > rect { stroke: var(--jr-k); stroke-width: 3.5; fill: color-mix(in oklab, var(--jr-k) 8%, var(--plc-surface)); }
+.jr-group { cursor: pointer; }
+.jr-group text { pointer-events: none; }
+.jr-svg .jr-group rect.jr-group-hit { fill: transparent; stroke: none; }
+@media (hover: hover) { .jr-svg .jr-group:hover rect.jr-group-hit { fill: var(--plc-surface-hover); } }
+.jr-svg .jr-group:active rect.jr-group-hit { fill: var(--plc-surface-pressed); }
+.jr-svg .jr-group.jr-group-on > rect:first-child { stroke: var(--plc-on-surface); stroke-width: 2; }
+.jr-group.jr-off { opacity: 0.35; }
+.jr-canvas-scen { position: absolute; left: 10px; top: 10px; max-width: calc(100% - 20px); padding: 3px 8px; border-radius: 5px; font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; background: color-mix(in oklab, var(--plc-surface) 92%, transparent); box-shadow: 0 0 0 1px var(--plc-border); pointer-events: none; }
+.jr-canvas-scen b { font-weight: 600; }
+.jr-edge-card { position: absolute; z-index: 10; width: 286px; padding: 7px 10px; border-radius: 6px; font-size: 12.5px; line-height: 1.4; background: var(--plc-surface); box-shadow: var(--plc-menu-shadow, 0 4px 16px rgb(0 0 0 / 0.14)), 0 0 0 1px var(--plc-border); pointer-events: none; }
+.jr-edge-card-ends { font-weight: 600; color: var(--plc-on-surface); }
+.jr-edge-card-label { color: var(--plc-on-surface); margin: 1px 0 2px; }
+.jr-graph-legend { position: absolute; right: 10px; bottom: 10px; display: flex; align-items: center; gap: 12px; height: 24px; padding: 0 10px; border-radius: 5px; font-size: 11px; color: var(--plc-on-muted); white-space: nowrap; background: color-mix(in oklab, var(--plc-surface) 92%, transparent); box-shadow: 0 0 0 1px var(--plc-border); cursor: default; }
+.jr-graph-legend > span { display: inline-flex; align-items: center; gap: 5px; }
+.jr-graph-legend line { stroke-width: 2; }
+.jr-key-today { stroke: var(--plc-tertiary); }
+.jr-key-proposed { stroke: var(--jr-proposed); stroke-dasharray: 5 3; }
+.jr-key-lit { stroke: var(--jr-k); stroke-width: 3 !important; }
+.jr-key-hop { stroke: var(--jr-k); stroke-dasharray: 4 3; }
+.jr-key-badge { display: inline-grid; place-items: center; width: 16px; height: 16px; border-radius: 999px; font-size: 10px; font-weight: 600; color: #fff; background: var(--jr-k); }
+.jr-key-stale { display: inline-block; width: 9px; height: 9px; border-radius: 0 3px 0 9px; background: var(--plc-warning); }
+@container (max-width: 760px) { .jr-graph-legend { display: none; } }
+.jr-stage { container-type: size; }
+
+/* Build: one view of its own, a ranked list of new screens, then changes to today's screens. */
+.jr-build-headrow { display: grid; grid-template-columns: minmax(180px, 260px) 150px 84px 130px minmax(0, 1fr); gap: 12px; max-width: 1180px; padding: 6px 8px 2px; font-size: 11px; }
+.jr-build-on { background: color-mix(in oklab, var(--jr-proposed) 10%, transparent); }
+.jr-build-from { font-weight: 400; font-size: 11.5px; }
+.jr-build-title-today { color: var(--plc-on-surface); }
+.jr-build-adds { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.jr-build-change { grid-template-columns: minmax(180px, 260px) minmax(0, 1fr) 130px minmax(0, 200px); }
+
+/* The Proposals page: one row per proposal, compared on lift, cost and points a unit. */
+.jr-props-table { table-layout: fixed; }
+.jr-props-table th.jr-props-name, .jr-props-table td.jr-props-name { width: 30%; }
+.jr-props-table th:nth-child(2) { width: 18%; }
+.jr-props-table th:nth-child(3) { width: 22%; }
+.jr-props-table th:nth-child(4) { width: 14%; }
+.jr-props-summary { display: block; margin-top: 1px; color: var(--plc-on-surface); }
+.jr-props-meta { display: block; margin-top: 2px; }
+.jr-props-current { font-weight: 500; color: var(--plc-on-muted); }
+.jr-props-on td { background: color-mix(in oklab, var(--plc-accent) 7%, transparent); }
+.jr-props-all td { border-top: 2px solid var(--plc-border); }
+.jr-props-list { margin: 0; padding-left: 14px; }
+.jr-props-chips { display: flex; flex-wrap: wrap; gap: 3px; margin-top: 3px; }
+.jr-props-chip { display: inline-flex; align-items: center; gap: 4px; max-width: 100%; height: 22px; padding: 0 5px; border-radius: 4px; font-size: 11.5px; color: var(--plc-on-surface); background: var(--plc-surface-muted); outline: none; cursor: pointer; }
+@media (hover: hover) { .jr-props-chip:hover { background: var(--plc-surface-hover); box-shadow: 0 0 0 1px var(--plc-border-strong); } }
+.jr-props-chip:active { background: var(--plc-surface-pressed); transform: scale(0.97); }
+.jr-props-chip .jr-odds { min-width: 0; font-size: 11.5px; }
+.jr-props-chip .jr-scen-num { background: var(--plc-surface); }
+.jr-props-lift { font-weight: 600; color: var(--plc-success, #15803d); }
+.jr-props-screen { display: block; }
+
+/* The scorecard's columns are set once, so switching proposal (a longer name, other values) moves no column. */
+.jr-score-table:not(.jr-props-table) { table-layout: fixed; }
+.jr-score-table th.jr-score-idcol { width: 92px; }
+.jr-score-table td.jr-score-idcol { overflow: hidden; text-overflow: ellipsis; }
+.jr-score-table th.jr-score-num { width: 84px; }
+.jr-score-table th.jr-score-propcol { width: 132px; }
+.jr-score-table th.jr-score-verdict { width: 104px; }
+.jr-score-table th.jr-score-drop { width: 196px; }
+.jr-score-table th .jr-score-sort { max-width: 100%; }
+.jr-score-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.jr-score-table th.jr-score-num .jr-score-sort { flex-direction: row; }
+.jr-step { outline: none; }
+.jr-step:not(.jr-step-on):focus-visible { background: var(--plc-surface-hover); }
+
+/* The toolbar pickers (map, proposal): a fixed-width trigger naming the choice, and a popover of rows with facts. */
+.jr-pick { flex: none; display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 8px; font-size: 12px; color: var(--plc-on-surface); border: 1px solid var(--plc-border-strong); border-radius: 6px; background: var(--plc-surface); outline: none; cursor: pointer; transition: background-color 120ms ease; }
+@media (hover: hover) { .jr-pick:not(:disabled):hover { background: var(--plc-surface-hover); } }
+.jr-pick:not(:disabled):active, .jr-pick.jr-pick-open { background: var(--plc-surface-pressed); }
+.jr-pick:focus-visible { background: var(--plc-surface-hover); }
+.jr-pick:disabled { opacity: 0.45; cursor: not-allowed; }
+.jr-pick-kicker { flex: none; font-size: 11px; color: var(--plc-on-subtle); }
+.jr-pick-value { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left; font-weight: 600; }
+.jr-pick-chev { flex: none; color: var(--plc-on-subtle); transition: transform 120ms ease; }
+.jr-pick-open .jr-pick-chev { transform: rotate(180deg); }
+.jr-pick-panel { display: flex; flex-direction: column; max-height: min(520px, 70vh); max-width: 92vw; padding: 4px; border: 1px solid var(--plc-border); border-radius: 8px; background: var(--plc-surface); box-shadow: var(--plc-menu-shadow, 0 8px 24px rgb(0 0 0 / 0.14)); font-size: 12.5px; }
+.jr-pick-filter { flex: none; display: flex; align-items: center; gap: 6px; height: 30px; margin: 0 0 4px; padding: 0 8px; border-bottom: 1px solid var(--plc-divider, var(--plc-border)); color: var(--plc-on-subtle); cursor: text; }
+.jr-pick-filter input { flex: 1; min-width: 0; height: 100%; border: 0; background: transparent; font-size: 12.5px; color: var(--plc-on-surface); outline: none; }
+.jr-pick-list { flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; outline: none; scrollbar-gutter: stable; }
+.jr-pick-section { display: flex; align-items: flex-end; justify-content: space-between; gap: 8px; padding: 8px 8px 2px 30px; font-size: 10.5px; font-weight: 600; letter-spacing: 0.05em; text-transform: uppercase; color: var(--plc-on-muted); }
+.jr-pick-section:first-child { padding-top: 4px; }
+.jr-pick-section .jr-pick-cols { font-weight: 500; letter-spacing: 0; text-transform: none; color: var(--plc-on-subtle); }
+.jr-pick-row { display: grid; grid-template-columns: 16px minmax(0, 1fr) auto; align-items: center; gap: 6px; width: 100%; min-height: 40px; padding: 4px 8px; border-radius: 5px; text-align: left; color: var(--plc-on-surface); outline: none; cursor: pointer; }
+.jr-pick-row.jr-pick-on { background: var(--plc-surface-hover); }
+@media (hover: hover) { .jr-pick-row:not(:disabled):hover { background: var(--plc-surface-hover); } }
+.jr-pick-row:not(:disabled):active { background: var(--plc-surface-pressed); }
+.jr-pick-row.jr-pick-current { background: color-mix(in oklab, var(--plc-accent) 9%, transparent); }
+.jr-pick-row.jr-pick-current.jr-pick-on { background: color-mix(in oklab, var(--plc-accent) 15%, transparent); }
+.jr-pick-row:disabled { opacity: 0.45; cursor: not-allowed; }
+.jr-pick-mark { display: flex; align-items: center; justify-content: center; color: var(--plc-accent); }
+.jr-pick-action .jr-pick-mark { color: var(--plc-on-muted); }
+.jr-pick-action { margin-top: 4px; border-top: 1px solid var(--plc-divider, var(--plc-border)); border-radius: 0 0 5px 5px; }
+.jr-pick-main { display: flex; flex-direction: column; min-width: 0; }
+.jr-pick-title { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.jr-pick-current .jr-pick-title { color: var(--plc-accent); }
+.jr-pick-tag { font-weight: 400; font-size: 11.5px; color: var(--plc-on-subtle); }
+.jr-pick-sub { font-size: 11.5px; line-height: 1.35; color: var(--plc-on-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.jr-pick-cols { display: inline-flex; gap: 4px; flex: none; }
+.jr-pick-fact { width: 64px; text-align: right; font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.jr-pick-section .jr-pick-fact { font-size: 10.5px; }
+.jr-pick-row .jr-pick-fact:first-child { color: var(--plc-on-surface); }
+.jr-pick-fresh-fresh { color: var(--plc-success, #15803d); }
+.jr-pick-fresh-needs-review { color: var(--plc-warning); font-weight: 600; }
+.jr-pick-fresh-unstamped, .jr-pick-fresh-no-files, .jr-pick-fresh-none { color: var(--plc-on-subtle); }
+.jr-pick-none { margin: 0; padding: 12px 8px; color: var(--plc-on-muted); }
+.jr-pick-footer { flex: none; margin-top: 4px; padding: 6px 8px 2px 30px; border-top: 1px solid var(--plc-divider, var(--plc-border)); font-size: 11.5px; color: var(--plc-on-subtle); }
+.jr-pick-footer code { font-size: 11px; }
+[data-journey-pick-panel="Map"] .jr-pick-fact:last-child { width: 92px; }
+
+/* Final pass (TASK-0292): one scenario bar over the lanes and the graph, Build following the open scenario,
+   links from Build and Proposals to scenarios and screens, and the winning proposal under an All cell. */
+.jr-scen-nav { align-items: center; }
+.jr-scen-nav .jr-crumb-here { flex: 0 1 auto; }
+.jr-scen-stepper { display: inline-flex; align-items: center; gap: 2px; flex: none; }
+.jr-scen-of { display: inline-block; text-align: center; font-size: 11.5px; }
+.jr-tool.jr-tool-icon { width: 24px; justify-content: center; padding: 0; }
+.jr-canvas-nav { position: absolute; left: 10px; top: 10px; z-index: 5; max-width: calc(100% - 20px); border-radius: 6px; background: color-mix(in oklab, var(--plc-surface) 94%, transparent); box-shadow: 0 0 0 1px var(--plc-border); cursor: default; }
+.jr-canvas-nav .jr-crumbs { padding: 3px 8px; }
+.jr-build-row:focus-visible { background: var(--plc-surface-hover); }
+.jr-build-row.jr-build-for { background: color-mix(in oklab, var(--plc-accent) 7%, transparent); }
+.jr-build-row.jr-build-for.jr-build-on { background: color-mix(in oklab, var(--plc-accent) 14%, transparent); }
+@media (hover: hover) { .jr-build-row.jr-build-for:hover { background: color-mix(in oklab, var(--plc-accent) 11%, transparent); } }
+.jr-build-for-note { display: flex; align-items: baseline; flex-wrap: wrap; gap: 0 4px; margin: 2px 0 0; color: var(--plc-on-muted); }
+.jr-build-for-swatch { align-self: center; width: 10px; height: 10px; border-radius: 2px; background: color-mix(in oklab, var(--plc-accent) 14%, transparent); box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--plc-accent) 30%, transparent); }
+.jr-build-scen { white-space: normal; overflow: visible; }
+.jr-build-scen-link { white-space: nowrap; padding: 0 3px; margin: 0 -1px; border-radius: 3px; color: var(--plc-primary); outline: none; cursor: pointer; }
+@media (hover: hover) { .jr-build-scen-link:hover { background: var(--plc-surface-hover); color: var(--plc-accent); } }
+.jr-build-scen-link:active, .jr-build-scen-link:focus-visible { background: var(--plc-surface-pressed); }
+.jr-build-scen-link.jr-build-scen-on { color: var(--plc-accent); background: color-mix(in oklab, var(--plc-accent) 12%, transparent); }
+button.jr-props-screen { display: block; max-width: 100%; padding: 0 4px; margin: 0 -4px; border-radius: 3px; text-align: left; outline: none; cursor: pointer; }
+@media (hover: hover) { button.jr-props-screen:hover { background: var(--plc-surface-hover); } }
+button.jr-props-screen:active, button.jr-props-screen:focus-visible { background: var(--plc-surface-pressed); }
+.jr-score-via { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; margin-top: 1px; font-size: 11px; line-height: 1.3; text-align: right; white-space: normal; }
+.jr-score-row:focus-visible td { background: var(--plc-surface-hover); }
+.jr-build-scen-link { position: relative; }
+.jr-build-scen-link::before { content: ""; position: absolute; inset: -4px -1px; }
+/* Over the graph the bar spans the canvas: the title takes what is left, so the step stepper stays put at the
+   right whatever the scenario or path is called. */
+.jr-canvas-nav { right: 10px; }
+.jr-canvas-nav .jr-crumb-here { flex: 1 1 auto; }
+/* The graph's scenario bar sits where the lanes' bar does, so switching Scenarios and Graph moves nothing. */
+.jr-canvas-nav { top: 0; left: 0; right: 0; border-radius: 0; box-shadow: 0 1px 0 var(--plc-border); }
+.jr-canvas-nav .jr-crumbs { padding: 6px 16px 5px; }
+.jr-build-for-note { min-height: 19px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; flex-wrap: nowrap; }
+.jr-build-for-note { display: block; }
+.jr-build-for-swatch { display: inline-block; vertical-align: -1px; margin-right: 4px; }
+.jr-build-stands { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* Tinted rows and the marked scenario link keep a visible hover over their tint. */
+.jr-build-row.jr-build-for.jr-build-on { background: color-mix(in oklab, var(--plc-accent) 20%, transparent); }
+@media (hover: hover) {
+  .jr-build-row.jr-build-for:hover { background: color-mix(in oklab, var(--plc-accent) 14%, transparent); }
+  .jr-build-scen-link.jr-build-scen-on:hover { background: color-mix(in oklab, var(--plc-accent) 22%, transparent); }
+}
+.jr-build-row.jr-build-for:active { background: color-mix(in oklab, var(--plc-accent) 20%, transparent); }
+.jr-build-scen-link.jr-build-scen-on:active { background: color-mix(in oklab, var(--plc-accent) 28%, transparent); }
+.jr-scen-detail { font-weight: 400; }

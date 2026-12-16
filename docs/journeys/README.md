@@ -1,0 +1,117 @@
+# Journeys: user flow maps
+
+A journey map is one YAML file in this folder (or anywhere under `docs/` with top-level `surfaces:` and `transitions:`). It names an app's **surfaces** (the screens and panels a person reaches), the **transitions** between them (what they press), and **scenarios**: a named person's job walked step by step, today and as proposed, with an estimated chance that a first-time person gets each step right. Srcly draws it in the Journeys view and checks it against the code it links. Schema v0 is in `docs/intent/user-flow-maps/shape-brief.md`; this page is the working loop and the rules.
+
+Run every command from `server/` as `uv run srcly journeys <command> ..` (or `srcly journeys …` from an installed srcly, with the repo as the path). Without `--map`, a command covers every map srcly finds; pass `--map <file>` (repo-relative or absolute) to work on one.
+
+## The loop
+
+1. **Read:** `show --map <file>` prints the whole map as text: a headline, one row per scenario with the best path of each kind, the hardest step today, what the proposals need built, and the surfaces. `show --map <file> --scenario <id>` walks one scenario step by step; `--surface <id>` lists a surface's moves, files and the steps that stand on it. `--route <from> <to>` gives the fewest moves between two surfaces with each move's label (`--proposed` walks proposed moves too); use it to see whether a step's move exists before writing it. Add `--yaml` to print that route as a path to paste under a scenario's `paths:`, with each move's label as the step's `do`, quoted; fill in `see`, `p` and `why`. Each scenario's walk starts with a `Decision:` line: worth building, small gain or not on its own, from the best path today against the proposal, what it costs in new screens and changes, and which other scenarios share those screens. `--format json` gives the same facts as data (`analysis.scenarios[].decision`, `survival`, `stale_steps`, and `analysis.build[].lift`, `effort` and `value`, the points per unit of work; `analysis.build_rank` says which the list is ranked by).
+2. **See what changed:** `diff --map <file>` lists, for each linked file changed since the stamp: lines added and removed, strings added and removed, **labels the map uses that are gone from the code**, the commits, and new files beside or imported by linked files that no surface links yet. `--no-hunks` leaves out the line diff.
+3. **Edit the map:** change what the code changed. Add new files to a surface's `files:`, rename labels, and add or remove transitions and steps.
+4. **Check:** `check` lists every problem with the YAML that fixes it, grouped by rule (a missing move is listed once with every step that needs it). It exits 1 when a linked file changed since the stamp or the map has an error; `--strict` fails on warnings too. `--verbose` lists the authoring hints.
+5. **Stamp:** `stamp --map <file>` records each linked file's hash and the commit in `<map>.lock.json`. It refuses when files changed and the map did not: either edit the map, or say why it still holds with `--reason "…"`, which the lock keeps.
+
+`files [paths…]` answers the other direction: which maps and surfaces link a file. The code viewer shows the same under **In journeys**.
+
+## Rules
+
+| Code | Severity | Means |
+| --- | --- | --- |
+| `unknown-surface` | error | A step, `via` or transition names a surface the map does not have. |
+| `bad-odds` | error | A step's `p` is not an estimate from 0 to 1. |
+| `bad-transition` | error | A transition lacks `from` or `to`. |
+| `missing-move` | warning | A path moves between two surfaces with no transition for that move, and no global surface leads there. |
+| `unknown-field` | warning | A field the schema does not have, with the field it most likely meant (`sees` → `see`). |
+| `today-on-proposed` | warning | A path that works today stands on a surface that does not exist yet. |
+| `bad-effort` | warning | A surface's `effort` is not S, M, L or XL. |
+| `unknown-verb`, `unknown-group`, `unknown-capability` | warning | A name the map or `docs/capabilities` does not declare. |
+| `lost-label` | warning | A label the map uses was in a linked file at the stamp and is gone now. The fix lists every place the map uses it. |
+| `unlinked-new-file` | warning | A file added since the stamp, beside a surface's files or imported by one, that no surface links. |
+| `duplicate-surface` | error | A proposal adds a screen whose id is already on the map or in another proposal. |
+| `bad-proposal`, `bad-yaml` | error | A proposal file is not valid YAML, or its `surfaces` or `paths` are not the shape a proposal has. |
+| `unknown-scenario` | warning | A proposal's `paths` name a scenario the map does not have. |
+| `unknown-proposal` | warning | A proposal `uses` another proposal this map does not have. |
+| `inline-proposal` | hint | The map holds proposed screens, moves or paths inline. They load as one proposal, "In the map"; move them into a proposal file. |
+| `lonely-surface`, `proposed-step-no-adds`, `odds-without-why`, `gap-name`, `screen-without-effort` | hint | Authoring advice; counted, listed with `--verbose`. |
+
+A problem that only one proposal causes is checked against today and carries that proposal's id: `check` prints it as `[<proposal>] …`, and the view opens it with that proposal picked.
+
+## Writing a map that checks clean
+
+- **Global surfaces.** A surface on every screen (a sidebar, an ask box, a top bar) gets `global: true`. A step may then move to it from anywhere, and on to anything it leads to, with no transition from every page. This is an optional addition to schema v0. It is a shorthand, so `--route` may cross one from a screen it does not sit on (a first-run screen); check a route that does.
+- **`via`.** A step that goes through a surface first (the sidebar, then a concept) lists it: `via: [sidebar]`. The move starts there, not at the last step's surface.
+- **Odds are estimates.** Give every `p` a `why`. A path's odds are the product of its steps; the view and `show` label them as estimates. Use one scale so maps compare: 0.95 the control is the obvious next thing; 0.85 visible and labelled for this job; 0.7 visible but named for something else, or one of several; 0.5 small, muted or behind a hover; 0.3 needs knowledge the person does not have; 0.1 almost nobody finds it.
+- **Verbs** come from the map's own `verbs:` list (`show --route … --yaml` prints it at the top). A verb not in the list is an `unknown-verb` warning.
+- **Proposed screens** are surfaces with `status: proposed`, in whichever `group` they would live in once built. A proposed step on a screen that exists today says what it changes in `adds`. Give each proposed screen an `effort` size, `effort: M` or `effort: {size: L, reason: "<what makes it that big>"}`: S is one unit of work, M two, L four, XL eight. Once every screen in the build list has a size, the list ranks by points per unit of work, not by points alone; until then it ranks by points and names the screens that still need a size. Sizes are estimates, like `p`.
+- **Proposed paths say what they need.** Each proposed step gets `adds:` (what must be built), or `adds: Exists today` when nothing is needed. New screens are surfaces with `status: proposed`; moves to them are transitions with `status: proposed`.
+- **Link the files that draw each surface.** That is what freshness checks. A map that links no files is shown as "Not linked to code" and never goes stale.
+
+## A complete scenario
+
+```yaml
+scenarios:
+  - id: find_worst_function
+    title: Find the most complex file and read its worst function
+    who: A developer in week one on an unfamiliar repo
+    question: Which file is the most complex, and which function in it is the worst?
+    expect:
+      - {value: The top file by complexity and its worst function, where: Explorer › Hot Spots, first row}
+    paths:
+      - name: Click through today
+        kind: click
+        steps:
+          - at: explorer
+            verbs: [Click]
+            do: the Hot Spots tab
+            see: Files ranked by complexity, worst first
+            p: 0.8
+            why: The tab sits beside Tree, but the explorer opens on Tree.
+          - at: code
+            verbs: [Click]
+            do: "the small 'in <function>' link under the top row"
+            p: 0.6
+            why: A row click only selects; the link is small muted text.
+      - name: Open on click (proposed)
+        kind: proposed
+        steps:
+          - {at: explorer, verbs: [Click], do: the Hot Spots tab, p: 0.8, why: Unchanged., adds: Exists today}
+          - {at: code, verbs: [Click], do: the top row, p: 0.9, why: The row opens the function., adds: "A row click opens the code at its worst function"}
+    wrong_turns:
+      - {at: explorer, turn: "Clicks the top row, expecting the code to open", cost: The treemap zooms instead}
+```
+
+Quote a value that holds a colon, starts with a quote, or has a comma inside `{ }` or `[ ]`: unquoted, YAML splits it, and `check` names the stray piece.
+
+## Proposals
+
+The map file holds today only: the screens that exist, the moves between them, and the paths people walk now. Each proposed change is its own file in a folder named after the map, beside it: `docs/journeys/srcly-ui.yaml` keeps its proposals in `docs/journeys/srcly-ui/*.yaml`. A file is a proposal when it has a top-level `proposal:` line.
+
+```yaml
+proposal: Worst functions in Compare       # the title the picker and the Proposals page show
+summary: One sentence on what changes for the person.
+closes: [No function-level view of a change]   # titles from the map's gaps
+uses: [example-base]                     # optional: other proposals whose screens and moves this one stands on
+surfaces:                                  # new screens; each is proposed, so status is implied
+  p_fn_regressions:
+    title: Worst functions
+    group: compare
+    effort: {size: M, reason: "one ranked table over data Compare already has"}
+transitions:                               # new moves, proposed
+  - {from: compare, to: p_fn_regressions, label: Worst functions}
+paths:                                     # keyed by scenario id: one path, or a list of paths
+  review_pr:
+    name: Worst functions first
+    steps:
+      - {at: compare, verbs: [click], do: "…", p: 0.9, why: "…"}
+```
+
+- **Each proposal is read against today on its own.** The picker in the toolbar (`jprop` in the URL, `--proposal` on `show`) offers Today, each proposal, and All. The scorecard, verdicts, graph and Build view all follow the pick. All takes every proposal's screens and moves; each scenario keeps the path of the proposal that does best for it.
+- **`uses`** brings in another proposal's screens and moves, not its paths, and its cost: a proposal's build counts every new screen its paths stand on, its own or a used one's.
+- **The Proposals page** (Compare proposals… in the picker, `jmode=proposals`) puts every proposal on one row: what it closes, the scenarios it lifts and by how much, its new screens, points, units of work and points a unit. A row picks that proposal; a scenario chip opens that scenario with it.
+- **Older maps** that keep proposed screens and paths inline still load: those items become one proposal, "In the map", and `check` gives an `inline-proposal` hint with the folder to move them to.
+- `check` reads every proposal file. `version` covers them, so the view reloads when one changes.
+
+## The lock
+
+`<map>.lock.json` sits beside the map: the map's hash, each linked file's hash, the stamp time, the commit, and the reason when one was given. Commit it with the map. `check` compares hashes, so a stamp is only as old as the last review; `diff` uses the commit for its line diff.
