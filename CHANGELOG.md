@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.23.0](https://github.com/byronwall/srcly/compare/v1.22.1...v1.23.0) (2026-12-16)
+
+
+### Features
+
+* **journeys:** map an app's screens, scenarios and proposals ([#840](https://github.com/byronwall/srcly/issues/840)) ([4a794e5](https://github.com/byronwall/srcly/commit/4a794e564d543db69c24fc61b0f9d0a4eadca637))
+
 ## [1.22.1](https://github.com/byronwall/srcly/compare/v1.22.0...v1.22.1) (2026-12-15)
 
 
