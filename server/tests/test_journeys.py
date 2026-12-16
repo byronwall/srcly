@@ -1,0 +1,584 @@
+"""User flow maps ("journeys"): loading schema v0, checking references, and freshness against a stamp."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+
+from app.services import journeys
+
+MAP = """
+map: demo
+title: Demo app
+groups: {start: Start}
+surfaces:
+  home: {title: Home, group: start, files: [src/home.ts], capability: home-page, shots: [shots/home.png]}
+  list: {title: List, files: [src/list.ts], summary: rows and a filter}
+  other: {title: Other app page, files: [elsewhere/page.ts]}
+  p_find: {title: Find anything, status: proposed}
+transitions:
+  - {from: home, to: list, label: Open list}
+  - {from: list, to: nowhere, label: Broken}
+verbs:
+  Ponder: {does: Think it over, kind: think}
+  Ask: Send a question to the agent.
+scenarios:
+  - id: s1
+    title: Find a row
+    paths:
+      - name: Today
+        kind: click
+        steps:
+          - {at: home, verbs: [Click], do: Open list, p: 0.8, shot: {src: steps/1.png, full: steps/1-full.png}, capture: {act: click}}
+          - {at: list, via: [home], verbs: [Scan, Ponder], p: 1.5}
+          - {at: list, verbs: [Juggle]}
+"""
+
+
+def _repo(tmp_path: Path) -> Path:
+    (tmp_path / "src").mkdir(parents=True)
+    (tmp_path / "src/home.ts").write_text("export const home = 1;\n")
+    (tmp_path / "src/list.ts").write_text("export const list = 1;\n")
+    (tmp_path / "docs/journeys").mkdir(parents=True)
+    (tmp_path / "docs/journeys/demo.yaml").write_text(MAP)
+    return tmp_path
+
+
+def test_load_normalizes_schema_v0_and_names_bad_references(tmp_path: Path) -> None:
+    root = _repo(tmp_path)
+    m = journeys.load(root, "docs/journeys/demo.yaml")
+
+    assert [s["id"] for s in m["surfaces"]] == ["home", "list", "other", "p_find"]
+    assert m["surfaces"][0]["capabilities"] == ["home-page"]
+    assert m["surfaces"][0]["shots"] == [{"src": "shots/home.png"}]
+    assert m["surfaces"][1]["summary"] == "rows and a filter"
+    assert m["surfaces"][3]["status"] == "proposed"
+    step1, step2, step3 = m["scenarios"][0]["paths"][0]["steps"]
+    assert step1["shots"] == [{"src": "steps/1.png", "full": "steps/1-full.png"}] and "capture" not in step1
+    assert step2["via"] == ["home"] and step2["p"] is None  # an estimate outside 0..1 is dropped, and named
+    # A map's verbs extend the default list: a mapping gives the family, a sentence describes it.
+    assert m["verbs"]["Ponder"] == "think" and m["verb_docs"]["Ask"] == "Send a question to the agent."
+    messages = " | ".join(p["message"] for p in m["problems"])
+    assert "'nowhere' is not a surface" in messages
+    assert "p must be an estimate from 0 to 1" in messages
+    assert "verb 'Juggle'" in messages
+    # No capability map in this repo: the ID is kept, unresolved, with no warning.
+    assert m["capabilities"] == {"map": False, "ids": {"home-page": {"exists": None}}}
+
+
+def test_capability_ids_resolve_against_the_capability_map(tmp_path: Path) -> None:
+    root = _repo(tmp_path)
+    (root / "docs/capabilities").mkdir()
+    (root / "docs/capabilities/app.yaml").write_text("home-screen:\n  title: Home\n  promise: Shows the home page.\n")
+    m = journeys.load(root, "docs/journeys/demo.yaml")
+    assert m["capabilities"]["ids"]["home-page"] == {"exists": False}
+    assert any("capability 'home-page' is not in docs/capabilities" in p["message"] for p in m["problems"])
+
+
+def test_freshness_warns_when_a_linked_file_changes_after_the_stamp(tmp_path: Path) -> None:
+    root = _repo(tmp_path)
+    rel = "docs/journeys/demo.yaml"
+
+    first = journeys.load(root, rel)["freshness"]
+    assert first["status"] == "unstamped"
+    states = {f["path"]: f["state"] for f in first["files"]}
+    assert states == {"src/home.ts": "unstamped", "src/list.ts": "unstamped", "elsewhere/page.ts": "not-in-repo"}
+
+    stamped = journeys.stamp(root, rel)["freshness"]
+    assert stamped["status"] == "fresh" and (root / "docs/journeys/demo.lock.json").is_file()
+    # Fresh, but the demo map has errors (a move to a surface it lacks, odds of 1.5), and errors fail the check.
+    assert journeys.run_check(root, [], "text") == 1
+
+    (root / "src/list.ts").write_text("export const list = 2;\n")
+    (root / "src/home.ts").unlink()
+    after = journeys.load(root, rel)["freshness"]
+    assert after["status"] == "needs-review"
+    assert {f["path"]: f["state"] for f in after["files"]} == {
+        "src/home.ts": "missing",
+        "src/list.ts": "changed",
+        "elsewhere/page.ts": "not-in-repo",
+    }
+    assert after["stale_surfaces"] == ["home", "list"]
+    assert journeys.run_check(root, [], "text") == 1
+    # The check never edits the map.
+    assert (root / rel).read_text() == MAP
+
+
+def test_list_and_paths_outside_the_repo(tmp_path: Path) -> None:
+    root = _repo(tmp_path)
+    (root / "docs/journeys/broken.yaml").write_text("surfaces: {a: {title: A}\n")
+    listed = {m["file"]: m for m in journeys.list_maps(root)}
+    assert listed["docs/journeys/demo.yaml"]["surfaces"] == 4
+    assert "not valid YAML" in listed["docs/journeys/broken.yaml"]["error"]
+    with pytest.raises(journeys.MapError):
+        journeys.load(root, "../outside.yaml")
+    with pytest.raises(journeys.MapError):
+        journeys.load(root, "src/home.ts")
+
+
+def test_asset_follows_shots_base_and_serves_only_images(tmp_path: Path) -> None:
+    root = _repo(tmp_path / "repo")
+    pictures = tmp_path / "planning/feature-map"
+    (pictures / "steps").mkdir(parents=True)
+    (pictures / "steps/1.png").write_bytes(b"\x89PNG")
+    (pictures / "notes.txt").write_text("secret")
+    text = (root / "docs/journeys/demo.yaml").read_text()
+    (root / "docs/journeys/demo.yaml").write_text("shots_base: ../../../planning/feature-map\n" + text)
+
+    assert journeys.asset(root, "docs/journeys/demo.yaml", "steps/1.png") == (pictures / "steps/1.png").resolve()
+    assert journeys.asset(root, "docs/journeys/demo.yaml", "notes.txt") is None
+    assert journeys.asset(root, "docs/journeys/demo.yaml", "steps/missing.png") is None
+
+
+def test_unmapped_moves_are_problems_that_point_at_the_step(tmp_path: Path) -> None:
+    root = _repo(tmp_path)
+    (root / "docs/journeys/jump.yaml").write_text(
+        """
+surfaces: {a: {title: A}, b: {title: B}, c: {title: C}}
+transitions: [{from: a, to: b}]
+scenarios:
+  - id: s
+    paths:
+      - id: today
+        steps:
+          - {at: a}
+          - {at: b}
+          - {at: c}
+          - {at: b, via: [a]}
+"""
+    )
+    m = journeys.load(root, "docs/journeys/jump.yaml")
+    moves = [p for p in m["problems"] if "no move" in p["message"]]
+    # b → c has no transition; the last step starts at its via (a → b exists), so it needs no move from c.
+    assert [(p["path"], p["step"]) for p in moves] == [("today", 3)]
+    assert moves[0]["scenario"] == "s" and "from B to C" in moves[0]["message"]
+
+
+def test_maps_are_found_anywhere_under_docs_by_shape(tmp_path: Path) -> None:
+    root = _repo(tmp_path)
+    (root / "docs/intent/examples").mkdir(parents=True)
+    (root / "docs/intent/examples/other.yaml").write_text("map: other\nsurfaces: {x: {title: X}}\ntransitions: []\n")
+    (root / "docs/intent/examples/notes.yaml").write_text("title: not a map\nitems: [1, 2]\n")
+    found = journeys.find_maps(root)
+    assert found == ["docs/journeys/demo.yaml", "docs/intent/examples/other.yaml"]
+    listed = {m["file"]: m for m in journeys.list_maps(root)}
+    assert listed["docs/intent/examples/other.yaml"]["folder"] == "docs/intent/examples"
+    assert listed["docs/journeys/demo.yaml"]["problems"] > 0
+
+
+def test_version_moves_when_a_linked_file_changes(tmp_path: Path) -> None:
+    import os
+
+    root = _repo(tmp_path)
+    before = journeys.version(root, "docs/journeys/demo.yaml")
+    assert journeys.version(root, "docs/journeys/demo.yaml") == before
+    target = root / "src/list.ts"
+    target.write_text("export const list = 2;\n")
+    st = target.stat()
+    os.utime(target, ns=(st.st_atime_ns, st.st_mtime_ns + 1_000_000_000))
+    assert journeys.version(root, "docs/journeys/demo.yaml") != before
+
+
+def test_file_index_names_the_surfaces_and_steps_behind_a_file(tmp_path: Path) -> None:
+    root = _repo(tmp_path)
+    idx = journeys.file_index(root)
+    [entry] = idx["src/list.ts"]
+    assert entry["surface"] == "list" and entry["map"] == "docs/journeys/demo.yaml"
+    assert entry["steps"] == 2  # two steps of s1 stand on the list surface
+    assert entry["state"] == "unstamped"
+
+
+# ---- Teaching check, digest, drift -----------------------------------------------------------------------
+
+import subprocess  # noqa: E402
+
+from app.services import journeys_digest, journeys_drift  # noqa: E402
+
+FLOW = """
+map: flow
+groups: {shell: On every screen, pages: Pages}
+surfaces:
+  sidebar: {title: Sidebar, group: shell}
+  ask: {title: Ask box, group: shell}
+  home: {title: Home, group: pages, files: [src/home.tsx]}
+  list: {title: List, group: pages, controls: [Open list, Filter rows]}
+  convo: {title: Answer, group: pages}
+  p_find: {title: Find anything, status: proposed}
+transitions:
+  - {from: home, to: list, label: Open list}
+  - {from: ask, to: convo, label: Enter}
+  - {from: sidebar, to: list, label: List}
+  - {from: p_find, to: list, label: Enter, status: proposed}
+scenarios:
+  - id: s1
+    title: Find a row
+    gaps: [Search by name]
+    paths:
+      - {name: Click, kind: click, steps: [{at: home, verbs: [Click], p: 0.9, why: plain}, {at: list, verbs: [Scan], p: 0.4, why: long}, {at: convo, verbs: [Ask], p: 0.5, why: guess}]}
+      - {name: Ask, kind: agent, steps: [{at: convo, verbs: [Ask], p: 0.6, why: ok, sees: typo}]}
+      - {name: Proposed, kind: proposed, steps: [{at: p_find, verbs: [Type], p: 0.9, why: new, adds: A search box}, {at: list, verbs: [Read], p: 0.5}]}
+"""
+
+
+def _flow(tmp_path: Path, text: str = FLOW) -> Path:
+    (tmp_path / "src").mkdir(parents=True, exist_ok=True)
+    (tmp_path / "src/home.tsx").write_text('export const Home = () => <button title="Open list">Open list</button>;\n')
+    (tmp_path / "docs/journeys").mkdir(parents=True, exist_ok=True)
+    (tmp_path / "docs/journeys/flow.yaml").write_text(text)
+    return tmp_path
+
+
+def _codes(m: dict) -> dict:
+    out: dict = {}
+    for p in m["problems"]:
+        out.setdefault(p["code"], []).append(p)
+    return out
+
+
+def test_check_names_each_rule_with_the_yaml_that_fixes_it(tmp_path: Path) -> None:
+    m = journeys.load(_flow(tmp_path), "docs/journeys/flow.yaml")
+    codes = _codes(m)
+    # list → convo has no transition; the ask box is on every screen and leads there, so the fix names it.
+    (move,) = codes["missing-move"]
+    assert move["move"] == {"from": "list", "to": "convo"} and (move["scenario"], move["step"]) == ("s1", 3)
+    assert "{from: list, to: convo" in move["fix"] and "via: [ask]" in move["fix"] and "surfaces.ask.global: true" in move["fix"]
+    # A typo'd field is named with the field it meant; a proposed step with no adds and odds with no why are hints.
+    (typo,) = codes["unknown-field"]
+    assert "'sees'" in typo["message"] and "'see'" in typo["fix"] and typo["step"] == 1
+    assert codes["odds-without-why"][0]["severity"] == "hint" and codes["odds-without-why"][0]["step"] == 2
+    assert [p["severity"] for p in codes.get("proposed-step-no-adds", [])] == ["hint"]
+
+
+def test_a_global_surface_clears_moves_through_it(tmp_path: Path) -> None:
+    m = journeys.load(_flow(tmp_path, FLOW.replace("ask: {title: Ask box, group: shell}", "ask: {title: Ask box, group: shell, global: true}")), "docs/journeys/flow.yaml")
+    assert "missing-move" not in _codes(m)
+    assert next(s for s in m["surfaces"] if s["id"] == "ask")["global"] is True
+
+
+def test_a_today_path_on_a_proposed_surface_is_named(tmp_path: Path) -> None:
+    text = FLOW.replace("{at: convo, verbs: [Ask], p: 0.6, why: ok, sees: typo}", "{at: p_find, verbs: [Ask], p: 0.6, why: ok}")
+    (p,) = _codes(journeys.load(_flow(tmp_path, text), "docs/journeys/flow.yaml"))["today-on-proposed"]
+    assert p["path"] == "s1-2" and "Find anything" in p["message"]
+
+
+def test_analysis_gives_odds_hardest_step_and_what_the_proposal_needs(tmp_path: Path) -> None:
+    a = journeys.load(_flow(tmp_path), "docs/journeys/flow.yaml")["analysis"]
+    (s,) = a["scenarios"]
+    click, ask, proposed = s["paths"]
+    assert click["odds"] == pytest.approx(0.9 * 0.4 * 0.5) and click["hardest"] == {"step": 2, "p": 0.4, "at": "list"}
+    # The step that loses the most people is not always the hardest one: step 2 loses 54 of 100, step 3 only 18.
+    assert click["biggest_loss"]["step"] == 2
+    assert (s["best_today"], s["best_proposed"]) == ("s1-2", "s1-3")
+    # 0.45 for the proposal is below Ask's 0.6 today: the flag says so instead of leaving the reader to compare.
+    assert proposed["odds"] == pytest.approx(0.45) and "proposal-not-better" in s["flags"]
+    assert s["needs"] == [{"step": 1, "at": "p_find", "adds": "A search box", "new_surface": True}]
+    assert a["build"][0]["surface"] == "p_find" and a["build"][0]["scenarios"] == ["s1"]
+    assert a["headline"].startswith("1 of 1 scenarios work today") and "beat the best path today in 0 of 1" in a["headline"]
+
+
+def test_analysis_decides_whether_the_proposal_is_worth_building(tmp_path: Path) -> None:
+    a = journeys.load(_flow(tmp_path), "docs/journeys/flow.yaml")["analysis"]
+    (s,) = a["scenarios"]
+    click = s["paths"][0]
+    # The funnel: share still on the path after each step; 0.9, then x0.4, then x0.5.
+    assert click["survival"] == pytest.approx([0.9, 0.36, 0.18])
+    assert (click["estimates"], click["reasons"]) == (3, 3)
+    # Ask wins today at 60%, so 45% proposed is "not on its own", but it lifts clicking from 18% to 45%.
+    assert s["best_click"] == "s1-1" and s["click_lift"] == pytest.approx(0.27)
+    assert s["decision"]["verdict"] == "no"
+    assert "lifts clicking from 18% to 45%" in s["decision"]["sentence"] and "1 new screen and 0 changes" in s["decision"]["sentence"]
+    assert a["build"][0]["lift"] == 0  # a screen whose only scenario loses ground is worth nothing yet
+    assert "Decision: Not on its own" in journeys_digest.render_scenario(journeys.load(Path(tmp_path), "docs/journeys/flow.yaml"), "s1")
+
+
+SIZED = """
+title: Sized
+surfaces:
+  home: {title: Home}
+  done: {title: Done}
+  p_big: {title: Big screen, status: proposed, effort: {size: L, reason: a new index}}
+  p_small: {title: Small screen, status: proposed, effort: s}
+transitions:
+  - {from: home, to: done, label: Go}
+  - {from: home, to: p_big, label: Big}
+  - {from: p_big, to: done, label: Done}
+  - {from: home, to: p_small, label: Small}
+  - {from: p_small, to: done, label: Done}
+scenarios:
+  - id: a
+    title: Hard today
+    paths:
+      - {name: Click, kind: click, steps: [{at: home, p: 0.5, why: x}, {at: done, p: 0.4, why: x}]}
+      - {name: Proposed, kind: proposed, steps: [{at: home, p: 1, why: x}, {at: p_big, p: 0.8, why: x, adds: big}, {at: done, p: 1, why: x}]}
+  - id: b
+    title: Fair today
+    paths:
+      - {name: Click, kind: click, steps: [{at: home, p: 1, why: x}, {at: done, p: 0.5, why: x}]}
+      - {name: Proposed, kind: proposed, steps: [{at: home, p: 1, why: x}, {at: p_small, p: 0.8, why: x, adds: small}, {at: done, p: 1, why: x}]}
+"""
+
+
+def test_build_list_ranks_by_value_for_cost_once_every_screen_is_sized(tmp_path: Path) -> None:
+    m = journeys.load(_flow(tmp_path, SIZED), "docs/journeys/flow.yaml")
+    a = m["analysis"]
+    # Big lifts a by 60 points for 4 units (15 a unit); small lifts b by 30 for 1 unit (30 a unit), so small leads.
+    assert a["build_rank"] == "value" and a["unsized"] == []
+    assert [(b["surface"], round(b["lift"] * 100), b["value"]) for b in a["build"]] == [("p_small", 30, 30.0), ("p_big", 60, 15.0)]
+    assert a["build"][1]["effort"] == {"size": "L", "units": 4, "reason": "a new index"}
+    assert "1 new screen (L) and 0 changes" in a["scenarios"][0]["decision"]["sentence"]
+    assert "S   30.0/unit" in journeys_digest.render_map(m) and "screen-without-effort" not in _codes(m)
+
+
+def test_an_unsized_screen_keeps_the_list_ranked_by_points_and_says_so(tmp_path: Path) -> None:
+    m = journeys.load(_flow(tmp_path, SIZED.replace("effort: s}", "effort: huge}")), "docs/journeys/flow.yaml")
+    a = m["analysis"]
+    assert a["build_rank"] == "lift" and a["unsized"] == ["p_small"]
+    assert [b["surface"] for b in a["build"]] == ["p_big", "p_small"]
+    codes = _codes(m)
+    assert codes["bad-effort"][0]["severity"] == "warning"
+    assert codes["screen-without-effort"][0]["where"] == "p_small"
+    assert "without an effort size (p_small)" in journeys_digest.render_map(m)
+
+
+def test_steps_on_a_changed_surface_are_marked_stale(tmp_path: Path) -> None:
+    root = _flow(tmp_path)
+    journeys.stamp(root, "docs/journeys/flow.yaml")
+    (root / "src/home.tsx").write_text("export const Home = () => 'changed';\n")
+    (s,) = journeys.load(root, "docs/journeys/flow.yaml")["analysis"]["scenarios"]
+    assert s["stale_steps"] == [{"path": "s1-1", "step": 1, "at": "home"}]
+
+
+def test_route_yaml_pastes_as_a_path_that_loads(tmp_path: Path) -> None:
+    import yaml
+
+    m = journeys.load(_flow(tmp_path), "docs/journeys/flow.yaml")
+    snippet = journeys_digest.render_route_yaml(m, "home", "list")
+    (path,) = yaml.safe_load(snippet)
+    assert path["kind"] == "click" and [st["at"] for st in path["steps"]] == ["home", "list"]
+    proposed = yaml.safe_load(journeys_digest.render_route_yaml(m, "p_find", "list", proposed=True))[0]
+    assert proposed["kind"] == "proposed" and proposed["steps"][1]["adds"].startswith("TODO")
+    with pytest.raises(KeyError):
+        journeys_digest.render_route_yaml(m, "home", "p_find")
+
+
+def test_show_prints_a_map_a_scenario_and_a_surface(tmp_path: Path) -> None:
+    m = journeys.load(_flow(tmp_path), "docs/journeys/flow.yaml")
+    text = journeys_digest.render_map(m)
+    assert "s1 Find a row" in text and "60%" in text and "! proposal no better than today" in text
+    assert "p_find" in text.split("PROPOSED SURFACES")[1]
+    steps = journeys_digest.render_scenario(m, "s1")
+    assert "hardest step 2 (40% get past it)" in steps and "still on the path 36%" in steps
+    assert "NEEDS BUILT" in steps and "A search box" in steps
+    assert "Moves in:" in journeys_digest.render_surface(m, "list") and "Open list" in journeys_digest.render_surface(m, "list")
+
+
+def _git(root: Path, *args: str) -> None:
+    subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", "-c", "core.hooksPath=/dev/null", *args], cwd=root, check=True, capture_output=True)
+
+
+def test_drift_names_lost_labels_new_files_and_guards_the_stamp(tmp_path: Path) -> None:
+    root = _flow(tmp_path)
+    _git(root, "init", "-q")
+    _git(root, "add", "-A")
+    _git(root, "commit", "-qm", "base")
+    m = journeys.stamp(root, "docs/journeys/flow.yaml")
+    assert m["freshness"]["commit"] and m["freshness"]["status"] == "fresh"
+    _git(root, "add", "-A")
+    _git(root, "commit", "-qm", "stamp")
+
+    # Rename the button the map names, and add a new file beside the linked one, imported by it.
+    (root / "src/home.tsx").write_text('import { Finder } from "./finder";\nexport const Home = () => <button>Show rows</button>;\n')
+    (root / "src/finder.tsx").write_text("export const Finder = () => null;\n")
+    m = journeys.load(root, "docs/journeys/flow.yaml", with_hunks=True)
+    d = m["drift"]
+    (f,) = d["files"]
+    # The same hunk added "Show rows": the likely new name, offered in the fix (an import path is not a label).
+    assert f["lost_labels"] == [{"surface": "home", "label": "Open list", "now": ["Show rows"]}]
+    assert "Show rows" in f["strings_added"] and "Open list" in f["strings_removed"]
+    assert d["new_files"] == [{"path": "src/finder.tsx", "surfaces": ["home"], "why": "imported by src/home.tsx"}]
+    codes = _codes(m)
+    assert "transition home → list" in codes["lost-label"][0]["fix"] and "added 'Show rows'" in codes["lost-label"][0]["fix"]
+    assert codes["unlinked-new-file"][0]["fix"].startswith("add it to surfaces.home.files")
+    assert "map words now gone: 'Open list' (home)" in journeys_drift.render(m, d)
+
+    # Stamping now would hide the change: refused until the map changes or a reason is given, which is kept.
+    with pytest.raises(journeys.StampRefused):
+        journeys.stamp(root, "docs/journeys/flow.yaml")
+    m = journeys.stamp(root, "docs/journeys/flow.yaml", reason="label checked: the map's move is still Open list")
+    assert m["freshness"]["reason"].startswith("label checked")
+
+
+def test_check_exits_1_on_errors_and_with_strict_on_warnings(tmp_path: Path, capsys) -> None:
+    root = _flow(tmp_path)
+    assert journeys.run_check(root, ["docs/journeys/flow.yaml"], "text") == 0  # warnings only
+    assert journeys.run_check(root, ["docs/journeys/flow.yaml"], "text", strict=True) == 1
+    out = capsys.readouterr().out
+    assert "missing-move  List → Answer: 1 step (s1/s1-1 step 3)" in out and "hints (--verbose lists them)" in out
+    (root / "docs/journeys/flow.yaml").write_text(FLOW.replace("{at: list, verbs: [Scan]", "{at: nowhere, verbs: [Scan]"))
+    assert journeys.run_check(root, ["docs/journeys/flow.yaml"], "text") == 1
+
+
+def test_check_reports_a_map_it_cannot_read_and_explains_an_unquoted_comma(tmp_path: Path, capsys) -> None:
+    root = _flow(tmp_path, FLOW + "    wrong_turns:\n      - {at: list, turn: Scans the rows, then gives up}\n")
+    m = journeys.load(root, "docs/journeys/flow.yaml")
+    (p,) = [x for x in m["problems"] if x["code"] == "unknown-field" and "then gives up" in x["message"]]
+    assert "unquoted comma" in p["fix"]
+    (root / "docs/journeys/flow.yaml").write_text("map: x\nsurfaces: {a: {title: A: B}}\n")
+    assert journeys.run_check(root, ["docs/journeys/flow.yaml"], "text") == 1
+    out = capsys.readouterr().out
+    assert "cannot be read" in out and "bad-yaml" in out and "fail: docs/journeys/flow.yaml has 1 error" in out
+
+
+def test_route_takes_the_fewest_moves_and_may_use_a_global_surface(tmp_path: Path) -> None:
+    m = journeys.load(_flow(tmp_path, FLOW.replace("ask: {title: Ask box, group: shell}", "ask: {title: Ask box, group: shell, global: true}")), "docs/journeys/flow.yaml")
+    hops = journeys_digest.route(m, "home", "convo")
+    assert [(h["from"], h["to"]) for h in hops] == [("home", "ask"), ("ask", "convo")]
+    assert journeys_digest.route(m, "home", "p_find") is None
+    assert "1 move" in journeys_digest.render_route(m, "home", "list")
+    assert journeys_digest.route(m, "p_find", "list", proposed=True)[0]["label"] == "Enter"
+
+
+# ---- Proposals: one file each beside the map ----------------------------------------------------------------
+
+BASE = """
+map: base
+groups: {pages: Pages}
+surfaces:
+  home: {title: Home, group: pages}
+  list: {title: List, group: pages}
+  done: {title: Done, group: pages}
+transitions:
+  - {from: home, to: list, label: Open list}
+  - {from: list, to: done, label: Pick a row}
+gaps:
+  - {title: Search by name}
+  - {title: Save a set}
+scenarios:
+  - id: s1
+    title: Find a row
+    paths:
+      - {name: Click, kind: click, steps: [{at: home, p: 0.9, why: x}, {at: list, p: 0.4, why: x}, {at: done, p: 0.9, why: x}]}
+  - id: s2
+    title: Keep a set
+    paths:
+      - {name: Click, kind: click, steps: [{at: home, p: 0.9, why: x}, {at: list, p: 0.2, why: x}]}
+"""
+
+SEARCH = """
+proposal: Search
+summary: One box finds a row by name.
+closes: [Search by name]
+surfaces:
+  p_find: {title: Find anything, group: pages, effort: M}
+transitions:
+  - {from: home, to: p_find, label: Cmd-K}
+  - {from: p_find, to: done, label: Enter}
+paths:
+  s1:
+    - name: Search
+      steps: [{at: home, p: 1, why: x, adds: Exists today}, {at: p_find, p: 0.9, why: x, adds: the box}, {at: done, p: 0.9, why: x, adds: Exists today}]
+"""
+
+SETS = """
+proposal: Sets
+summary: Save the rows you found.
+closes: [Save a set, Not a gap]
+uses: [search]
+surfaces:
+  p_set: {title: Saved set, group: pages, effort: S}
+transitions:
+  - {from: p_find, to: p_set, label: Save}
+paths:
+  s2:
+    name: Save from search
+    steps: [{at: home, p: 1, why: x, adds: Exists today}, {at: p_find, p: 0.9, why: x, adds: Exists today}, {at: p_set, p: 0.8, why: x, adds: the set}]
+  s9:
+    steps: [{at: home, p: 1}]
+"""
+
+
+def _proposals(tmp_path: Path, base: str = BASE) -> Path:
+    (tmp_path / "docs/journeys/base").mkdir(parents=True, exist_ok=True)
+    (tmp_path / "docs/journeys/base.yaml").write_text(base)
+    (tmp_path / "docs/journeys/base/search.yaml").write_text(SEARCH)
+    (tmp_path / "docs/journeys/base/sets.yaml").write_text(SETS)
+    return tmp_path
+
+
+def test_proposal_files_load_beside_the_map_and_each_selection_is_analysed_on_its_own(tmp_path: Path) -> None:
+    root = _proposals(tmp_path)
+    # The proposal files are not maps of their own.
+    assert journeys.find_maps(root) == ["docs/journeys/base.yaml"]
+    today = journeys.load(root, "docs/journeys/base.yaml", proposal="today")
+    assert today["proposal"] == "today" and {s["id"] for s in today["surfaces"]} == {"home", "list", "done"}
+    assert all(s["lift"] is None for s in today["analysis"]["scenarios"])
+
+    search = journeys.load(root, "docs/journeys/base.yaml", proposal="search")
+    (p_find,) = [s for s in search["surfaces"] if s["status"] == "proposed"]
+    assert p_find["id"] == "p_find" and p_find["proposal"] == "search" and p_find["effort"]["size"] == "M"
+    s1, s2 = search["analysis"]["scenarios"]
+    assert s1["best_proposed"] == "search-s1-1" and s1["lift"] == pytest.approx(0.81 - 0.324)
+    assert s2["best_proposed"] is None  # search has no path for s2
+
+    # `uses` brings the other proposal's screens and moves, not its paths.
+    sets = journeys.load(root, "docs/journeys/base.yaml", proposal="sets")
+    assert {s["id"] for s in sets["surfaces"] if s["status"] == "proposed"} == {"p_find", "p_set"}
+    assert [p["id"] for p in sets["scenarios"][0]["paths"]] == ["s1-1"]
+    assert sets["analysis"]["scenarios"][1]["best_proposed"] == "sets-s2-1"
+
+    # All is every proposal: each scenario walks the best proposal's paths. The default selection.
+    every = journeys.load(root, "docs/journeys/base.yaml")
+    assert every["proposal"] == "all"
+    assert [s["best_proposed"] for s in every["analysis"]["scenarios"]] == ["search-s1-1", "sets-s2-1"]
+
+
+def test_proposals_page_rows_compare_lift_cost_and_value(tmp_path: Path) -> None:
+    m = journeys.load(_proposals(tmp_path), "docs/journeys/base.yaml")
+    rows = {r["id"]: r for r in m["proposals"]}
+    assert list(rows) == ["search", "sets", "all"]  # a used proposal comes first
+    search, sets, every = rows["search"], rows["sets"], rows["all"]
+    assert search["closes"] == ["Search by name"] and search["lifted"] == 1 and search["units"] == 2
+    assert search["value"] == pytest.approx(round((0.81 - 0.324) * 100 / 2, 1))
+    # Sets stands on search's screen, so its cost counts both screens; its own screens are only its own.
+    assert [s["id"] for s in sets["surfaces"]] == ["p_set"] and sets["units"] == 3 and sets["uses_titles"] == ["Search"]
+    assert every["lifted"] == 2 and every["points"] == pytest.approx(search["points"] + sets["points"])
+
+
+def test_check_lints_each_proposal_on_its_own(tmp_path: Path) -> None:
+    root = _proposals(tmp_path)
+    (root / "docs/journeys/base/broken.yaml").write_text(
+        "proposal: Broken\nuses: [nope]\nsurfces: {}\nsurfaces:\n  home: {title: Again}\npaths:\n  s1:\n    - steps: [{at: home, p: 1}, {at: done, p: 1}]\n"
+    )
+    m = journeys.load(root, "docs/journeys/base.yaml", proposal="today")
+    codes = _codes(m)
+    assert {p["proposal"] for p in codes["unknown-proposal"]} == {"broken"}
+    assert "'surfces' is not a proposal field" in codes["unknown-field"][0]["message"]
+    assert codes["duplicate-surface"][0]["severity"] == "error"
+    assert [p["proposal"] for p in codes["unknown-scenario"]] == ["sets"]  # s9
+    assert [p["message"] for p in codes["gap-name"] if p.get("proposal") == "sets"][0].endswith("'Not a gap', which the map's gaps do not list")
+    # A broken proposal's missing move is its own, never the base map's or another proposal's.
+    (mm,) = codes["missing-move"]
+    assert mm["proposal"] == "broken" and mm["path"] == "broken-s1-1"
+
+
+def test_inline_proposed_items_load_as_one_proposal_with_a_hint_to_move_them(tmp_path: Path) -> None:
+    m = journeys.load(_flow(tmp_path), "docs/journeys/flow.yaml")
+    assert [r["id"] for r in m["proposals"]] == ["in-map", "all"] and m["proposals"][0]["title"] == "In the map"
+    (hint,) = _codes(m)["inline-proposal"]
+    assert hint["severity"] == "hint" and "docs/journeys/flow/<name>.yaml" in hint["fix"]
+    today = journeys.load(tmp_path, "docs/journeys/flow.yaml", proposal="today")
+    assert "p_find" not in {s["id"] for s in today["surfaces"]} and all(p["kind"] != "proposed" for p in today["scenarios"][0]["paths"])
+    assert journeys.load(tmp_path, "docs/journeys/flow.yaml", proposal="in-map")["analysis"]["scenarios"][0]["best_proposed"] == "s1-3"
+
+
+def test_a_proposal_file_change_moves_the_version(tmp_path: Path) -> None:
+    root = _proposals(tmp_path)
+    before = journeys.version(root, "docs/journeys/base.yaml")
+    import os
+    import time
+
+    p = root / "docs/journeys/base/search.yaml"
+    p.write_text(SEARCH.replace("0.9, why: x, adds: the box", "0.8, why: x, adds: the box"))
+    os.utime(p, (time.time() + 5, time.time() + 5))
+    assert journeys.version(root, "docs/journeys/base.yaml") != before

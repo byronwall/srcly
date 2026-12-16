@@ -1,0 +1,499 @@
+// User flow maps ("journeys"): the payload from /api/journeys and the pure rules the view draws from.
+// A map is schema v0 (docs/intent/user-flow-maps/shape-brief.md); the server normalizes it.
+
+export type FileState = "current" | "changed" | "missing" | "unstamped" | "not-in-repo";
+export type MapStatus = "fresh" | "needs-review" | "unstamped" | "no-files";
+
+/** A screenshot: `src` is drawn; `full` (an uncropped picture) opens on click; `label` captions it. */
+export interface Shot {
+  src: string;
+  full?: string;
+  label?: string;
+  below_fold?: boolean;
+  inner_scroller?: boolean;
+}
+
+export interface Surface {
+  id: string;
+  title: string;
+  group?: string | null;
+  status: string;
+  controls: string[];
+  note?: string | null;
+  files: string[];
+  capabilities: string[];
+  shots: Shot[];
+  summary?: string | null;
+  /** On every screen (a sidebar, an ask box): reachable from anywhere, so moves through it need no transition. */
+  global?: boolean;
+  /** A proposed screen's size estimate: S is 1 unit of work, M 2, L 4, XL 8. */
+  effort?: Effort | null;
+  /** The proposal a proposed screen comes from (a file beside the map, or "in-map"); null for today's screens. */
+  proposal?: string | null;
+  extra?: Record<string, unknown>;
+}
+
+export interface Effort {
+  size: "S" | "M" | "L" | "XL";
+  units: number;
+  reason: string | null;
+}
+
+export interface Transition {
+  id: string;
+  from: string;
+  to: string;
+  label?: string | null;
+  status: string;
+  kind?: string | null;
+  proposal?: string | null;
+}
+
+export interface Step {
+  at?: string;
+  /** Surfaces passed through on the way to `at`. */
+  via: string[];
+  /** A `via` that names a transition label instead of a surface. */
+  via_label?: string | null;
+  verbs: string[];
+  do?: string;
+  see?: string;
+  p?: number | null;
+  why?: string;
+  adds?: string;
+  shots: Shot[];
+  [key: string]: unknown;
+}
+
+export interface JourneyPath {
+  id: string;
+  name: string;
+  kind: string;
+  steps: Step[];
+  /** What the screen shows after the last step. */
+  end_shots: Shot[];
+  /** The proposal a proposed path comes from. */
+  proposal?: string | null;
+  [key: string]: unknown;
+}
+
+export interface Expect {
+  value?: string;
+  where?: string;
+  means?: string;
+}
+
+export interface Scenario {
+  id: string;
+  title: string;
+  who?: string;
+  question?: string;
+  story?: string;
+  expect: Expect[];
+  /** Short names of the map-wide gaps this scenario runs into. */
+  gaps: string[];
+  paths: JourneyPath[];
+  wrong_turns?: { at?: string; turn?: string; cost?: string }[];
+  [key: string]: unknown;
+}
+
+export interface Freshness {
+  lock: string;
+  stamped: string | null;
+  map_edited: boolean;
+  status: MapStatus;
+  counts: Partial<Record<FileState, number>>;
+  files: { path: string; state: FileState; surfaces: string[] }[];
+  stale_surfaces: string[];
+  /** The commit the stamp was made at, and why it was stamped when linked files changed and the map did not. */
+  commit?: string | null;
+  reason?: string | null;
+}
+
+/** One path at a glance, computed on the server (services/journeys_digest.py). */
+export interface PathFacts {
+  id: string;
+  name: string;
+  kind: string;
+  steps: number;
+  odds: number | null;
+  /** The step with the lowest estimate: the one fewest people get past. */
+  hardest: { step: number; p: number; at?: string } | null;
+  /** The step that loses the most of the people who start (an early weak step can beat a later weaker one). */
+  biggest_loss: { step: number; lost: number; at?: string } | null;
+  think_steps: number;
+  unmapped_moves: number;
+  /** Share still on the path after each step: the path's funnel. */
+  survival: (number | null)[];
+  /** Steps with an estimate, and how many of those give a reason (`why`). */
+  estimates: number;
+  reasons: number;
+}
+
+export interface ScenarioFacts {
+  id: string;
+  title: string;
+  question?: string | null;
+  paths: PathFacts[];
+  best_today: string | null;
+  best_proposed: string | null;
+  /** Proposed odds minus the best odds today, when both exist. */
+  lift: number | null;
+  /** The proposed path's steps that need something built. */
+  needs: { step: number; at: string; adds: string | null; new_surface: boolean }[];
+  flags: ("proposal-not-better" | "works-today")[];
+  /** The best path a person clicks through today, and what the proposal adds over it. */
+  best_click: string | null;
+  click_lift: number | null;
+  /** Build it or not, in one sentence (the CLI prints it; the view composes its own line from the same facts). */
+  decision: { verdict: "build" | "weak" | "no" | "unknown"; sentence: string } | null;
+  /** Steps standing on (or passing through) a surface whose linked files changed since the stamp. */
+  stale_steps: { path: string; step: number; at?: string }[];
+}
+
+export interface Analysis {
+  headline: string | null;
+  scenarios: ScenarioFacts[];
+  /**
+   * Proposed surfaces: what the proposals need built. `lift` is each needing scenario's lift split evenly among
+   * its new screens; `value` is lift points per unit of effort (null when the screen has no size).
+   */
+  build: { surface: string; title: string; scenarios: string[]; steps: number; adds: string[]; lift: number; effort: Effort | null; value: number | null }[];
+  /** "value" (points per unit of work) once every build screen has a size; "lift" while any lacks one. */
+  build_rank: "value" | "lift";
+  /** Build screens with no effort size. */
+  unsized: string[];
+  unused_moves: string[];
+  counts: Record<string, number>;
+}
+
+export interface JourneyMap {
+  file: string;
+  map: string;
+  title: string;
+  subtitle?: string | null;
+  modalities: string[];
+  groups: { id: string; label: string }[];
+  surfaces: Surface[];
+  transitions: Transition[];
+  scenarios: Scenario[];
+  verbs: Record<string, string>;
+  verb_docs: Record<string, string>;
+  context?: string | null;
+  sources: { label?: string; href?: string; note?: string }[];
+  gaps?: { title?: string; detail?: string; scenarios?: string[] }[] | null;
+  capabilities: { map: boolean; ids: Record<string, { exists: boolean | null; title?: string; promise?: string }> };
+  freshness: Freshness;
+  problems: Problem[];
+  meta: Record<string, unknown>;
+  analysis: Analysis;
+  /** The selection this payload was read with: "today", a proposal's id, or "all". */
+  proposal: string;
+  /** Where the proposal files live: `<map path without .yaml>/`. */
+  proposal_folder: string;
+  /** One row per proposal, then All (when there is any), for the picker and the Proposals page. */
+  proposals: ProposalRow[];
+}
+
+/** A proposal at a glance, each checked and analysed against today on its own (services/journeys_proposals.py). */
+export interface ProposalRow {
+  id: string;
+  title: string;
+  summary?: string | null;
+  /** The map gap titles it closes. */
+  closes: string[];
+  /** Other proposals whose screens and moves it stands on. */
+  uses: string[];
+  uses_titles: string[];
+  file: string | null;
+  inline: boolean;
+  /** The screens it adds itself. */
+  surfaces: { id: string; title: string; effort: Effort | null }[];
+  moves: number;
+  /** Each scenario it has a path for: the lift against the best path today. */
+  scenarios: { scenario: string; lift: number | null; today: number | null; proposed: number | null; path: string; verdict: string | null }[];
+  covered: number;
+  lifted: number;
+  /** Lift points summed over the scenarios it improves. */
+  points: number;
+  /** Every new screen its paths stand on (its own and those it uses), with whether it is its own. */
+  build: { surface: string; title: string; effort: Effort | null; own: boolean }[];
+  units: number;
+  unsized: string[];
+  /** Points per unit of work, once every screen it needs has a size. */
+  value: number | null;
+  problems: Partial<Record<"error" | "warning" | "hint", number>>;
+}
+
+/** A load warning: `where` names a surface or scenario; a step's problem also names its scenario, path and step. */
+export interface Problem {
+  severity: "error" | "warning" | "hint" | string;
+  /** The rule (services/journeys_lint.py RULES), and the YAML that clears it. */
+  code?: string;
+  fix?: string;
+  /** A missing move's ends, so the view and the check group the steps that need one transition. */
+  move?: { from: string; to: string };
+  /** The proposal the problem belongs to, when it is one proposal's own. */
+  proposal?: string;
+  message: string;
+  where?: string;
+  scenario?: string;
+  path?: string;
+  step?: number;
+}
+
+export interface MapSummary {
+  file: string;
+  /** The folder the map sits in: docs/journeys, or wherever under docs/ srcly found it. */
+  folder?: string;
+  map?: string;
+  problems?: number;
+  title: string;
+  surfaces?: number;
+  scenarios?: number;
+  /** How many proposal files sit beside it. */
+  proposals?: number;
+  freshness?: Pick<Freshness, "status" | "counts">;
+  error?: string;
+}
+
+const q = (o: Record<string, string>) => new URLSearchParams(o).toString();
+
+async function json<T>(res: Response): Promise<T> {
+  if (!res.ok) {
+    let detail = res.statusText;
+    try {
+      detail = (await res.json()).detail ?? detail;
+    } catch {
+      /* not JSON */
+    }
+    throw new Error(detail);
+  }
+  return res.json() as Promise<T>;
+}
+
+export const fetchJourneyList = (path: string) =>
+  fetch(`/api/journeys?${q({ path })}`).then((r) => json<{ folder: string; maps: MapSummary[] }>(r));
+export const fetchJourneyMap = (path: string, file: string, proposal?: string | null) =>
+  fetch(`/api/journeys/map?${q({ path, file, ...(proposal ? { proposal } : {}) })}`).then((r) => json<JourneyMap>(r));
+/** A person marking the map reviewed in the view is the review: the reason says so, and the lock keeps it. */
+export const stampJourneyMap = (path: string, file: string, reason = "Marked reviewed in the srcly view") =>
+  fetch(`/api/journeys/stamp?${q({ path, file, reason })}`, { method: "POST" }).then((r) => json<JourneyMap>(r));
+export const fetchJourneyVersion = (path: string, file: string) =>
+  fetch(`/api/journeys/version?${q({ path, file })}`).then((r) => json<{ version: string }>(r));
+
+/** A file a map links, seen from the code: which map and surface name it, and how many scenario steps stand there. */
+export interface FileJourney {
+  map: string;
+  map_title: string;
+  surface: string;
+  surface_title: string;
+  steps: number;
+  state: FileState | null;
+}
+export const fetchJourneyFiles = (path: string) =>
+  fetch(`/api/journeys/files?${q({ path })}`).then((r) => json<{ files: Record<string, FileJourney[]> }>(r));
+export const assetUrl = (path: string, file: string, src: string) => `/api/journeys/asset?${q({ path, file, src })}`;
+
+/** The odds of a whole path: the product of its steps' estimates. Null when no step has one. */
+export function pathOdds(path: JourneyPath): number | null {
+  const ps = path.steps.map((s) => s.p).filter((p): p is number => typeof p === "number");
+  return ps.length ? ps.reduce((a, b) => a * b, 1) : null;
+}
+
+/** Odds after each step, so the step list can show where a path loses people. */
+export function cumulativeOdds(path: JourneyPath): (number | null)[] {
+  let acc: number | null = null;
+  return path.steps.map((s) => {
+    if (typeof s.p === "number") acc = (acc ?? 1) * s.p;
+    return acc;
+  });
+}
+
+/** A path at a glance: its odds, step count, and the step that loses the most people (the lowest estimate). */
+export function pathSummary(path: JourneyPath): { odds: number | null; steps: number; worst: { step: number; p: number } | null } {
+  let worst: { step: number; p: number } | null = null;
+  path.steps.forEach((s, i) => {
+    if (typeof s.p === "number" && s.p < 1 && (!worst || s.p < worst.p)) worst = { step: i + 1, p: s.p };
+  });
+  return { odds: pathOdds(path), steps: path.steps.length, worst };
+}
+
+/** The load warnings that name one step of a path, by step number. */
+export function stepProblems(map: JourneyMap, scenario: string, path: string): Map<number, Problem[]> {
+  const out = new Map<number, Problem[]>();
+  for (const p of map.problems) {
+    if (p.scenario !== scenario || p.path !== path || typeof p.step !== "number") continue;
+    out.set(p.step, [...(out.get(p.step) ?? []), p]);
+  }
+  return out;
+}
+
+/** Everything the graph layout depends on, so a reload that changes only prose keeps the drawing and the camera. */
+export const graphSignature = (map: JourneyMap) => JSON.stringify(graphInput(map));
+
+/** Low odds need attention (red), middling ones are a weak spot (amber); good odds stay neutral. */
+export const oddsTone = (p: number | null): "lo" | "mid" | "ok" | "none" => (p == null ? "none" : p < 0.4 ? "lo" : p < 0.7 ? "mid" : "ok");
+export const pct = (p: number | null) => (p == null ? "–" : p > 0 && p < 0.01 ? "<1%" : `${Math.round(p * 100)}%`);
+
+export interface LitPath {
+  /** Surface id → the step numbers (1-based) that stand on it. */
+  badges: Map<string, number[]>;
+  /** Surfaces a step passes through (`via`) without standing on them. */
+  passes: Set<string>;
+  /** Transition ids the path walks. */
+  edges: Set<string>;
+  /** Moves between two surfaces that the map has no transition for: step number → from → to. */
+  unmapped: { step: number; from: string; to: string }[];
+  /**
+   * Moves into a surface that is on every screen (a sidebar, an ask box): the map needs no transition for them,
+   * but the graph draws a dashed hop so the path does not seem to jump from one box to another.
+   */
+  jumps: { step: number; from: string; to: string; how: "everywhere" | "on-screen" }[];
+  /**
+   * How the person got into each step (1-based): the move's label when the map has one, else how the hop is made
+   * (a surface on every screen, one on the screen they are on, or a move the map is missing). None for a first step
+   * or a step that stays on its screen.
+   */
+  into: Map<number, Into>;
+  /** Every move the path walks, with the step it walks it for (a step through `via` can walk several). */
+  walks: { step: number; edge: string }[];
+}
+
+export type Into = { from: string; label: string | null; how: "move" | "everywhere" | "on-screen" | "missing"; edge?: string };
+
+/**
+ * What a path lights on the graph: its surfaces with step numbers, and the transitions between consecutive
+ * steps on different surfaces (a step's `via` picks among several by label). A move with no transition is named.
+ */
+export function litPath(map: JourneyMap, path: JourneyPath | null): LitPath {
+  const badges = new Map<string, number[]>();
+  const passes = new Set<string>();
+  const edges = new Set<string>();
+  const unmapped: LitPath["unmapped"] = [];
+  const jumps: LitPath["jumps"] = [];
+  const into: LitPath["into"] = new Map();
+  const walks: LitPath["walks"] = [];
+  if (!path) return { badges, passes, edges, unmapped, jumps, into, walks };
+  const globals = new Set(map.surfaces.filter((s) => s.global).map((s) => s.id));
+  let prev: string | undefined;
+  const move = (from: string, to: string, step: number, label?: string | null) => {
+    if (from === to) return;
+    const options = map.transitions.filter((t) => t.from === from && t.to === to);
+    const pick = options.find((t) => label && t.label === label) ?? options[0];
+    // The last hop into a step names how the person got there.
+    const note = (v: Into) => into.set(step, v);
+    if (pick) {
+      edges.add(pick.id);
+      walks.push({ step, edge: pick.id });
+      return void note({ from, label: pick.label ?? null, how: "move", edge: pick.id });
+    }
+    if (globals.has(to)) {
+      jumps.push({ step, from, to, how: "everywhere" });
+      return void note({ from, label: null, how: "everywhere" });
+    }
+    // A global surface (on every screen) that leads to `to` is the way the person went: light that move.
+    const through = map.transitions.find((t) => t.to === to && globals.has(t.from));
+    if (through) {
+      passes.add(through.from);
+      edges.add(through.id);
+      walks.push({ step, edge: through.id });
+      if (through.from !== from) jumps.push({ step, from, to: through.from, how: "everywhere" });
+      note({ from: through.from, label: through.label ?? null, how: "move", edge: through.id });
+    } else {
+      unmapped.push({ step, from, to });
+      note({ from, label: null, how: "missing" });
+    }
+  };
+  path.steps.forEach((s, i) => {
+    const at = s.at;
+    if (!at) return;
+    // A step that goes through the sidebar to a concept starts at the sidebar: it needs no move from the last screen.
+    const via = s.via ?? [];
+    via.forEach((v, j) => {
+      passes.add(v);
+      if (j > 0) move(via[j - 1], v, i + 1);
+      // Into the first via from the last screen: a real move when the map has one, else a hop to a global surface.
+      else if (prev && prev !== v) {
+        const t = map.transitions.find((x) => x.from === prev && x.to === v);
+        // A via surface is on the screen the person is on (the server's rule too), so no move is missing.
+        if (t) {
+          edges.add(t.id);
+          walks.push({ step: i + 1, edge: t.id });
+          into.set(i + 1, { from: prev, label: t.label ?? null, how: "move", edge: t.id });
+        } else {
+          const how = globals.has(v) ? "everywhere" : "on-screen";
+          jumps.push({ step: i + 1, from: prev, to: v, how });
+          into.set(i + 1, { from: prev, label: null, how });
+        }
+      }
+    });
+    const from = via.length ? via[via.length - 1] : prev;
+    if (from) move(from, at, i + 1, s.via_label);
+    badges.set(at, [...(badges.get(at) ?? []), i + 1]);
+    prev = at;
+  });
+  return { badges, passes, edges, unmapped, jumps, into, walks };
+}
+
+/** Transitions no scenario path walks: clicks the map knows but no golden scenario uses. */
+export function unusedTransitions(map: JourneyMap): Transition[] {
+  const used = new Set<string>();
+  for (const s of map.scenarios) for (const p of s.paths) for (const id of litPath(map, p).edges) used.add(id);
+  return map.transitions.filter((t) => !used.has(t.id));
+}
+
+// About 1.8:1, so a box's sides are long enough for several moves to land apart, and a title gets two lines.
+export const NODE_W = 152;
+export const NODE_H = 84;
+
+/** The layout input for @draftably/runtime/graph: groups are frames, surfaces fixed-size boxes, transitions labeled lines. */
+export function graphInput(map: JourneyMap) {
+  const groupIds = new Set(map.groups.map((g) => g.id));
+  const used = new Set(map.surfaces.map((s) => s.group).filter((g): g is string => !!g && groupIds.has(g)));
+  const ids = new Set(map.surfaces.map((s) => s.id));
+  // Wide: the view sits beside a rail on a large monitor, and moves read left to right.
+  return {
+    fit: "wide" as const,
+    groups: map.groups.filter((g) => used.has(g.id)).map((g) => ({ id: `g:${g.id}`, label: g.label })),
+    nodes: map.surfaces.map((s) => ({
+      id: s.id,
+      label: s.title,
+      width: NODE_W,
+      height: NODE_H,
+      ...(s.group && used.has(s.group) ? { parent: `g:${s.group}` } : {}),
+    })),
+    edges: map.transitions
+      .filter((t) => ids.has(t.from) && ids.has(t.to) && t.from !== t.to)
+      .map((t) => ({ id: t.id, source: t.from, target: t.to, label: t.label ?? undefined, dashed: t.status === "proposed" })),
+  };
+}
+
+/** A verb's family colors its chip: acting, asking an agent, looking, thinking. */
+export const verbFamily = (verbs: Record<string, string>, v: string) => verbs[v] ?? "other";
+
+/** One step of one path: where a move or a surface is used. */
+export interface StepUse {
+  scenario: string;
+  path: string;
+  pathName: string;
+  kind: string;
+  step: number;
+}
+
+/**
+ * Which scenario steps walk each move and stand on each surface, over every path of the map as loaded (today's
+ * paths and the selected proposal's). Built once per map, read by the graph's hover card and the rail.
+ */
+export function usageIndex(map: JourneyMap): { edges: Map<string, StepUse[]>; surfaces: Map<string, StepUse[]> } {
+  const edges = new Map<string, StepUse[]>();
+  const surfaces = new Map<string, StepUse[]>();
+  const add = (m: Map<string, StepUse[]>, k: string, u: StepUse) => m.set(k, [...(m.get(k) ?? []), u]);
+  for (const s of map.scenarios)
+    for (const p of s.paths) {
+      const lit = litPath(map, p);
+      for (const w of lit.walks) add(edges, w.edge, { scenario: s.id, path: p.id, pathName: p.name, kind: p.kind, step: w.step });
+      p.steps.forEach((st, i) => st.at && add(surfaces, st.at, { scenario: s.id, path: p.id, pathName: p.name, kind: p.kind, step: i + 1 }));
+    }
+  return { edges, surfaces };
+}

@@ -1,0 +1,81 @@
+# A proposal for northwind.yaml beside this folder: everything here is proposed, so nothing needs status: proposed.
+proposal: Find anything, then check it
+summary: >-
+  One box finds a concept, a rule or a record by name or ID, and a checks panel holds the figures someone already
+  trusts and says whether the model still matches them. Today the Ask box is the only box, so typing a name starts
+  a chat, and nothing compares an answer with a known figure. The other two proposals stand on these two screens.
+closes: [Find anything by name or ID, "Check against a figure you trust, rerun", A blank says why]
+
+surfaces:
+  p_search:
+    title: Find anything (Cmd-K)
+    group: shared
+    effort: {size: M, reason: "search over records and rules the model already indexes"}
+    summary: names, IDs, rules, usages
+    controls:
+      - names of concepts, properties, rules
+      - record IDs and names (O-00068, Halvorsen)
+      - find usages
+    note: "Jeremy moments 5 and 16; Byron asks where it lives: the Ask box, its own box, or Cmd-K. Today typing in the Ask box starts a chat."
+  p_checks:
+    title: Checks panel
+    group: answers
+    effort: {size: L, reason: "runs the model's checks and lists misses"}
+    summary: figure you already trust
+    controls:
+      - a question plus the figure you expect
+      - rerun on ask
+      - a miss opens the trace
+    note: Jeremy moments 27 and 28.
+    global: true
+
+transitions:
+  - {from: composer, to: p_search, label: Cmd-K}
+  - {from: p_search, to: record, label: an ID}
+  - {from: p_search, to: prop_page, label: a rule}
+
+paths:
+  w1:
+    - name: Find it, then check it
+      steps:
+        - at: mapview
+          verbs: [Read]
+          do: "the map: nine business concepts, ChurnWeight set apart as reference data"
+          p: 0.95
+          why: Jeremy moment 9.
+          adds: Exists today, once the data marks ChurnWeight as reference data (N10). The map needs a new look for reference tables (moment 9).
+        - at: p_search
+          via: [composer]
+          verbs: [Type]
+          do: "'customer' into Cmd-K"
+          see: Customer, its properties and rules
+          p: 0.9
+          why: One box for names; Enter no longer means a chat.
+          adds: "New screen: Find anything (Cmd-K) (moment 5). Today the Ask box would start a chat."
+        - at: concept_act
+          verbs: [Click, Read]
+          do: "Customer, then its subtype counts: 'Prospect 2'"
+          see: Customer 40, with subtypes listed by size
+          p: 0.9
+          why: Needs the Prospect subtype (data N13) and subtypes drawn on the map (G9).
+          adds: "Data: the Prospect subtype (N13). New content: subtype names and sizes on the Activity tab, which shows none today. The words 'never ordered' appear only if Prospect's description says so (N10)."
+        - at: toplist
+          verbs: [Click]
+          do: Prospect, then its list
+          see: Crescent Bay Market, Quarry Hill Camp
+          p: 0.85
+          why: "Jeremy moment 15: a slice of a concept."
+          adds: "Exists today: a subtype is a concept with its own record list."
+        - at: record
+          verbs: [Click, Read]
+          do: Crescent Bay Market, then Avg order value with its reason, e.g. '— (computed only when order count > 0)'
+          p: 0.95
+          why: Jeremy moment 26, a blank says why.
+          adds: "New content: a reason beside a blank value (moment 26), worded from the rule's own condition. Today it is a bare dash."
+        - at: p_checks
+          verbs: [Read]
+          do: "a check they set up earlier: 'Customer count = 40' passes"
+          see: match
+          p: 0.85
+          why: Jeremy moment 28.
+          adds: "New screen: Checks panel (moment 28). Someone must first type in the expected 40 from the CRM; the app can't know it."

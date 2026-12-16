@@ -1,0 +1,54 @@
+# A proposal for docs/journeys/srcly-ui.yaml: everything here is proposed, so nothing needs status: proposed.
+proposal: Worst functions in Compare
+summary: >-
+  Compare scores a PR's files and totals, so a reviewer who sees complexity got worse still has to open each file
+  and guess which function did it. A ranked list of the functions that got worse, before to after, in the scorecard
+  they are already reading, with each row opening the code at that function on the head side.
+closes: [No function-level view of a change]
+
+surfaces:
+  p_fn_regressions:
+    title: Regressed functions
+    group: compare
+    effort: {size: M, reason: "the scan already scores each function; it needs a base-to-head join and one ranked list"}
+    summary: worst functions first, before to after
+    controls: [function rows with metric before → after, Open at the function (head side)]
+    note: Compare scores files and totals today; no screen ranks functions by how much worse they got.
+
+transitions:
+  - {from: compare, to: p_fn_regressions, label: "Scorecard › Worst functions"}
+  - {from: p_fn_regressions, to: code, label: Click a function (opens its lines on the head side)}
+
+paths:
+  review_pr:
+    - name: Worst functions in Compare
+      steps:
+        - at: compare
+          via: [location_bar]
+          verbs: [Click]
+          do: Compare in the top bar
+          see: The compare picker opens
+          p: 0.85
+          why: Unchanged.
+          adds: Exists today
+        - at: compare
+          verbs: [Scan, Click]
+          do: the PR in the picker
+          see: A scan of both sides starts
+          p: 0.75
+          why: Unchanged.
+          adds: Exists today
+        - at: p_fn_regressions
+          verbs: [Click]
+          do: Worst functions in the scorecard
+          see: Functions ranked by how much worse they got, before → after
+          p: 0.8
+          why: A new section under Risk metrics, in the same rail they are already reading.
+          adds: "New section in the scorecard fed by per-function metric deltas (the compare payload carries files only today)"
+        - at: code
+          verbs: [Click, Read]
+          do: the top function
+          see: The head-side code at the function's lines, with the metric marked
+          p: 0.85
+          why: One click from the list to the lines.
+          adds: "A function row opens CodeModal at its lines on the head side; the file-level open exists today"

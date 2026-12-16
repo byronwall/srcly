@@ -1,0 +1,1608 @@
+# Rel app surfaces and eight golden scenarios on the Northwind sample model, as a user flow map (schema v0).
+# Converted from daily-planning TASK-0285 feature-map/ (data.js, scenarios.js, surfaces.draft, steps/steps.json) on 2026-12-15.
+# Pictures stay in that folder: shots_base points at it, relative to this file. Render with:
+#   node ~/.agents/skills/user-flow-map/shell/render.mjs <this file> <out-dir>
+# p is an estimated chance a first-time user picks the right option at that step, not a measurement.
+# capture holds the TASK-0285 tour script's hints (Rel app selectors); renderers ignore it.
+map: rel-app-northwind
+title: Rel app surfaces · Northwind golden scenarios
+subtitle: Thirteen screens today; eight proposed ones close the gaps
+modalities: [click, agent]
+shots_base: ../../../../../daily-planning/tasks/TASK-0285/feature-map
+context: |-
+  Northwind here is a synthetic food distributor: 40 business customers (restaurants, grocers, hospitals and the like) buy meat, seafood, dairy and dry goods from 8 suppliers. It holds 370 orders from December 2025 to November 2026, each with 1 to 6 order lines and one shipment, plus 69 returns. Every name and figure below comes from today's seed and will change when the data is rebuilt.
+
+  The graph is every screen of the Rel app on origin/main e9e5579a98, read from the client code, plus the December 14 click-through. Proposed screens come from Jeremy Britton's eight places and Byron's December 15 asks. Screenshots are from a local Rel app on Northwind, built from modeler@e9e5579a98 on December 15; each step picture is what a 1440×900 laptop screen shows at the start of the step, cropped around the spot, with a red ring and label for what to do there. Agent (Chat) step odds use the December 14 grades.
+sources:
+  - label: Walk the model, visually
+    href: https://claude.ai/artifact/UZ6DFrSnGmLUHeP9jjJSyS
+    note: Jeremy
+  - label: Northwind tasks, click by click
+    href: https://claude.ai/artifact/HELvy8KM6vJS113BEkqWJz
+    note: December 14
+verbs:
+  Ask: Type a question into the Ask box and send it to Chat.
+  Step:
+    does: Move to the next or previous record in a list with ] or [.
+    kind: act
+groups:
+  shared: On every screen
+  start: Where you land
+  pages: Pages about the model
+  data: Records
+  answers: Answers
+surfaces:
+  sidebar:
+    title: Left sidebar
+    group: shared
+    summary: Concepts or Sources, Saved items, Tasks
+    controls:
+      - Switch ontologies menu
+      - Deploy status badge
+      - Back and forward
+      - <Model> home
+      - Concepts (N) or Sources (N) list
+      - Saved items
+      - "Tasks: past chats by day"
+      - Collapse
+    note: Click a concept to open its page; double-click to reveal it on the map; hover lights it on the map.
+    shots:
+      - shots/sidebar.webp
+  composer:
+    title: Ask box
+    group: shared
+    summary: Ask <Model> or type /
+    controls:
+      - Ask <Model> or type /
+      - concept autocomplete chips
+      - Send
+      - Expand chat (Map view)
+    note: Typing a word and pressing Enter starts a chat. It is the only text box most screens have, so it is where people type 'margin'.
+    shots:
+      - shots/composer.webp
+  home:
+    title: Ontology home (Full view)
+    group: start
+    summary: suggested questions, live map preview
+    controls:
+      - inline Ask box
+      - suggested questions (fill the box, don't send)
+      - Live map preview
+      - Map corner button
+    note: "Full view is the default layout: sidebar, a central page, and a right Entity details column with a mini map."
+    shots:
+      - shots/home.webp
+      - src: shots/peek_details.webp
+        label: The right Entity details column, on every Full view page
+  mapview:
+    title: Map view
+    group: start
+    summary: buildings and roads, floating Inspector
+    controls:
+      - click a building (concept)
+      - click a road (relationship)
+      - "shift-click: multi-select, but the Inspector shows only the first"
+      - "click empty ground: clear"
+      - "hover: light up neighbours"
+      - View above / View below
+      - Open in Full view
+    note: No right-click menu, no double-click, no lasso. Ten Northwind concepts, ChurnWeight drawn as a peer of Customer.
+    shots:
+      - shots/mapview.webp
+  sources:
+    title: Source map (View below)
+    group: start
+    summary: tables and columns underground
+    controls:
+      - Sources (N) in the sidebar
+      - tables and columns underground
+      - Add source
+    note: Rule funnels' source pills flip here.
+    shots:
+      - shots/sources.webp
+  concept_act:
+    title: "Concept page: Activity"
+    group: pages
+    summary: top 10, Quick views, Questions to explore
+    controls:
+      - Top 10 records, sortable by column
+      - Show all N <plural> (loads up to 200)
+      - Quick views tiles with row counts
+      - Questions to explore
+      - Activity / Definition tabs
+    note: "In Full view this is the whole page, with no tabs: the Activity and Definition tabs appear only in Map view's inspector. Hovering the top list draws record plates on the map."
+    shots:
+      - shots/concept_act.webp
+      - src: shots/concept_act_map.webp
+        label: Map view inspector, Activity tab
+  concept_def:
+    title: "Concept page: Definition"
+    group: pages
+    summary: identified by, connected to, attributes
+    controls:
+      - Identified by
+      - Connected to
+      - Has attributes
+      - child types
+    note: "A tab only in Map view's inspector. In Full view the same lists sit in the right details column. Each row opens that property's or relationship's page, and shows sample values. No descriptions: 'No concept description yet'."
+    shots:
+      - shots/concept_def.webp
+      - src: shots/concept_def_map.webp
+        label: The whole Map view with the inspector on Definition
+  prop_page:
+    title: Property or relationship page
+    group: pages
+    summary: Rule N funnels
+    controls:
+      - Rule 1..N funnels (verbalised rule steps)
+      - entity and source pills
+    note: There is no separate rule page. In Full view the page shows a quick-view chart of the value for every record, and the rule sits in the right details column as Calculation steps. It shows the rule, never one record's numbers.
+    shots:
+      - shots/prop_page.webp
+      - src: shots/prop_page_map.webp
+        label: Map view, after clicking Lifetime Margin in the inspector
+  toplist:
+    title: Record list
+    group: data
+    summary: Show all N, stops at 200
+    controls:
+      - sort by column
+      - Show the first 200 of N
+      - "click a row: record page"
+    note: 500-row server cap, no offset, no filter, no find by ID. Order and Shipment (370) stop at 200.
+    shots:
+      - shots/toplist.webp
+  record:
+    title: Record page
+    group: data
+    summary: crumb, facts, one-hop lists, [ ] stepping
+    controls:
+      - "crumb: Records in <list>"
+      - facts
+      - one-hop lists (Orders, Lines...)
+      - "[ previous, ] next"
+      - Copy link to this record
+      - linked values open other records
+    note: Merged December 14 (#2504 instance views client). Blank values show a dash with no reason.
+    shots:
+      - shots/record.webp
+  convo:
+    title: Conversation page
+    group: answers
+    summary: tables, charts, entity pills
+    controls:
+      - answer text
+      - tables, charts, metrics
+      - entity pills (concepts)
+      - follow-up chips
+      - Ask a follow-up...
+    note: Pills open a concept, never a record. A row in an answer table can't be opened (G1).
+    shots:
+      - shots/convo.webp
+  peek:
+    title: Details peek
+    group: answers
+    summary: Open <name>
+    controls:
+      - entity summary
+      - Open <name>
+    note: "Full view only: a concept pill in an answer opens that concept's details in the right column, beside the conversation."
+    shots:
+      - shots/peek.webp
+  result:
+    title: Expanded result
+    group: answers
+    summary: Inspect entity, Ask about this result
+    controls:
+      - Inspect <entity>
+      - Ask about this result
+      - Pin to Saved items
+      - Download CSV or JSON
+      - Copy result link
+    note: A layer over the page; Esc closes it.
+    shots:
+      - shots/result.webp
+  p_search:
+    title: Find anything (Cmd-K)
+    group: shared
+    status: proposed
+    summary: names, IDs, rules, usages
+    controls:
+      - names of concepts, properties, rules
+      - record IDs and names (O-00068, Halvorsen)
+      - find usages
+    note: "Jeremy moments 5 and 16; Byron asks where it lives: the Ask box, its own box, or Cmd-K. Today typing in the Ask box starts a chat."
+  p_sel:
+    title: Selections panel
+    group: shared
+    status: proposed
+    summary: name, save, combine
+    controls:
+      - name a set
+      - save
+      - combine two sets
+      - rerun later
+    note: Jeremy moment 2; Byron's G6 save a set. First to drop if over appetite.
+  p_ctx:
+    title: Right-click menu on the map
+    group: start
+    status: proposed
+    summary: select neighbours, explain this
+    controls:
+      - select neighbours
+      - explain this to me
+      - find usages
+      - two or three suggested questions
+    note: "Byron, December 15 recording at 12:15: 'right-click on a concept and say explain this to me'."
+  p_many:
+    title: Inspector for many
+    group: start
+    status: proposed
+    summary: summarise a selection
+    controls:
+      - lasso or shift-click a whole process
+      - "summary of the selection: concepts, links, rules"
+      - name, save, ask about it
+    note: Jeremy moments 1 and 4. Shift-click exists today; only the summary is missing.
+  p_coll:
+    title: Collection view
+    group: data
+    status: proposed
+    summary: filter, slice, follow two links, roll up
+    controls:
+      - filter or slice a list by a property
+      - a set's links followed one or two hops
+      - roll-up per row
+      - show me these rows
+    note: Jeremy moments 15, 19, 24; Byron's G2 filter, G3 multi-hop lists, and his product-by-orders pivot.
+  p_trace:
+    title: Value trace
+    group: data
+    status: proposed
+    summary: this record's inputs, winner marked
+    controls:
+      - the rule with this record's inputs
+      - the winner of a 'larger of' marked
+      - back to the source column
+      - what this value feeds
+    note: "Jeremy moments 21 to 25; Byron's G4 show the arithmetic. Prototyped in #2409 rule wiring."
+  p_compare:
+    title: Compare two records
+    group: data
+    status: proposed
+    controls:
+      - two records side by side
+      - differences highlighted
+    note: Byron's G5. Jeremy lists it as a pattern no walk tests.
+  p_checks:
+    title: Checks panel
+    group: answers
+    status: proposed
+    summary: figure you already trust
+    controls:
+      - a question plus the figure you expect
+      - rerun on ask
+      - a miss opens the trace
+    note: Jeremy moments 27 and 28.
+transitions:
+  - {from: home, to: mapview, label: Open Map view}
+  - {from: home, to: convo, label: "ask, Enter"}
+  - {from: composer, to: convo, label: Enter}
+  - {from: composer, to: concept_act, label: concept chip}
+  - {from: sidebar, to: concept_act, label: click a concept}
+  - {from: sidebar, to: convo, label: past task}
+  - {from: sidebar, to: result, label: saved item}
+  - {from: mapview, to: concept_act, label: click a building}
+  - {from: mapview, to: prop_page, label: click a road}
+  - {from: mapview, to: sources, label: View below}
+  - {from: concept_act, to: concept_def, label: Definition tab}
+  - {from: concept_act, to: toplist, label: Show all N}
+  - {from: concept_act, to: record, label: click a row}
+  - {from: concept_act, to: result, label: Quick view}
+  - {from: concept_act, to: convo, label: related question}
+  - {from: concept_def, to: prop_page, label: click an attribute}
+  - {from: prop_page, to: concept_act, label: entity pill}
+  - {from: toplist, to: record, label: click a row}
+  - {from: record, to: concept_act, label: close}
+  - {from: convo, to: peek, label: entity pill}
+  - {from: peek, to: concept_act, label: Open}
+  - {from: convo, to: result, label: Expand result}
+  - {from: result, to: convo, label: Ask about this}
+  - {from: composer, to: p_search, label: Cmd-K, status: proposed}
+  - {from: p_search, to: record, label: an ID, status: proposed}
+  - {from: p_search, to: prop_page, label: a rule, status: proposed}
+  - {from: mapview, to: p_ctx, label: right-click, status: proposed}
+  - {from: p_ctx, to: p_many, label: select neighbours, status: proposed}
+  - {from: p_ctx, to: convo, label: explain this, status: proposed}
+  - {from: mapview, to: p_many, label: lasso, status: proposed}
+  - {from: p_many, to: p_sel, label: save, status: proposed}
+  - {from: p_many, to: p_coll, label: open records, status: proposed}
+  - {from: toplist, to: p_coll, label: "filter, as a set", status: proposed}
+  - {from: record, to: p_coll, label: two links out, status: proposed}
+  - {from: record, to: p_trace, label: pick a value, status: proposed}
+  - {from: p_trace, to: record, label: an input, status: proposed}
+  - {from: convo, to: record, label: open a row, status: proposed}
+  - {from: toplist, to: p_compare, label: pick two, status: proposed}
+  - {from: p_sel, to: p_coll, label: drill in, status: proposed}
+  - {from: p_checks, to: p_trace, label: a miss opens, status: proposed}
+scenarios:
+  - id: w1
+    title: First look at a model I just deployed
+    who: The data person who deployed Northwind and has to explain it to sales and finance on Monday.
+    question: What's in here, and is each blank a fact or a broken rule?
+    story: They've never seen this model. They want the shape (which business things it knows about) and they've spotted dashes in some customer values. Two customers signed up but never placed an order, so every value computed from orders (average order value, churn risk) is blank for them. The scenario succeeds when they can say that out loud and confirm the counts against the CRM and the order system.
+    expect:
+      - value: 10 concepts
+        where: the map
+        means: "Ten kinds of thing: Customer, Order, OrderLine, Product, Supplier, Promotion, Shipment, Return, Region and ChurnWeight. ChurnWeight is a table of scoring parameters, not a business thing, and should look different."
+      - value: 40 customers, 2 never ordered
+        where: Crescent Bay Market (C-039) and Quarry Hill Camp
+        means: The CRM lists 40 accounts. Two have no orders at all, which is a fact about the business, not a load failure.
+      - value: 370 orders
+        where: the Order list's count
+        means: Every order placed from December 2025 to November 2026; the order system says the same.
+      - value: Average order value is blank by design
+        where: the rule behind Avg order value
+        means: The rule only computes a value where the customer has at least one order (order_count > 0), so a dash means "no orders yet", not "broken".
+    paths:
+      - name: Click through today
+        kind: click
+        steps:
+          - at: home
+            verbs: [Click]
+            do: the corner button on the small map to open Map view
+            see: Full view home with a small live map
+            p: 0.8
+            why: The map preview is visible but small; many start by typing instead.
+            shot: {src: steps/w1-today-1.webp, full: steps/w1-today-1-full.webp}
+            capture: {go: "", t: {in: any, role: Open Map view}, act: click}
+          - at: mapview
+            verbs: [Read]
+            do: "the buildings: 10 concepts"
+            see: Ten buildings, ChurnWeight among them
+            p: 0.9
+            why: The count is right there.
+            shot: {src: steps/w1-today-2.webp, full: steps/w1-today-2-full.webp}
+            capture: {act: none}
+          - at: concept_act
+            via: [sidebar]
+            verbs: [Click]
+            do: Customer in the sidebar
+            see: Top 10 customers by margin, Quick views
+            p: 0.85
+            why: Customer is the obvious noun.
+            shot: {src: steps/w1-today-3.webp, full: steps/w1-today-3-full.webp}
+            capture: {t: {in: sidebar, text: Customer}, act: click}
+          - at: toplist
+            verbs: [Click]
+            do: Show all 40 customers
+            see: 40 rows
+            p: 0.7
+            why: The button names the count, but nothing says two are blank.
+            shot: {src: steps/w1-today-4.webp, full: steps/w1-today-4-full.webp}
+            capture: {t: {in: main, text: Show all 40 customers}, act: click}
+          - at: toplist
+            verbs: [Scroll, Scan]
+            do: down inside the 40-row box (it scrolls on its own, inside the page) to its last rows
+            see: "Rows 23 to 40: Quarry Hill Camp (row 36) and Crescent Bay Market (row 40) show a dash"
+            p: 0.5
+            why: "The box shows 17 of 40 rows and nothing marks it as scrollable. The two customers with no orders are rows 36 and 40: with no orders, their lifetime margin is minus their acquisition cost, so they sort near the bottom. Sorting by Days since order instead doesn't bring them up: blanks go last in both directions."
+            shot: {src: steps/w1-today-5.webp, full: steps/w1-today-5-full.webp, below_fold: true, inner_scroller: true}
+            capture: {t: {in: main, text: Crescent Bay Market, scroller: true}, act: scroll}
+          - at: record
+            verbs: [Scan, Click]
+            do: the rows for one with a dash under Days since order, then Crescent Bay Market (row 40)
+            see: Avg order value —, empty Orders list
+            p: 0.35
+            why: "Byron at 13:22: 'how does the user know to click item 39 of 40?' Nothing marks blank rows; sorting by order count helps only if they think of it."
+            shot: {src: steps/w1-today-6.webp, full: steps/w1-today-6-full.webp, inner_scroller: true}
+            capture: {t: {in: main, text: Crescent Bay Market}, act: click}
+          - at: concept_act
+            via: [sidebar]
+            verbs: [Click]
+            do: Customer in the sidebar, to get back to the concept
+            see: The inspector beside the map, on Activity
+            p: 0.85
+            why: "Back has to be learned: the sidebar or the back arrow."
+            shot: {src: steps/w1-today-7.webp, full: steps/w1-today-7-full.webp}
+            capture: {t: {in: sidebar, text: Customer}, act: click}
+          - at: concept_def
+            verbs: [Click]
+            do: the Definition tab in the inspector
+            see: Identified by, Connected to, Has attributes with sample values
+            p: 0.6
+            why: Two plain tabs; Definition isn't an obvious place to look for why a value is blank.
+            shot: {src: steps/w1-today-8.webp, full: steps/w1-today-8-full.webp}
+            capture: {t: {in: right, text: Definition}, act: click}
+          - at: prop_page
+            verbs: [Click]
+            do: Avg Order Value in the attribute list
+            see: the attribute list
+            p: 0.5
+            why: They have to guess the blank comes from a rule, not a load failure.
+            shot: {src: steps/w1-today-9.webp, full: steps/w1-today-9-full.webp}
+            capture: {t: {in: right, text: Avg Order Value}, act: click}
+          - at: prop_page
+            verbs: [Read, Decide]
+            do: the rule 'where order_count > 0', and conclude the blank is by design
+            see: Rule funnel
+            p: 0.6
+            why: The funnel reads as a sentence only once the verbaliser stack lands.
+            shot: {src: steps/w1-today-10.webp, full: steps/w1-today-10-full.webp}
+            capture: {t: {in: right, text: Calculation}, act: none}
+          - at: concept_act
+            via: [sidebar]
+            verbs: [Click]
+            do: Order in the sidebar
+            see: Order in the inspector, still on the Definition tab
+            p: 0.8
+            why: Second concept of the walk.
+            shot: {src: steps/w1-today-11.webp, full: steps/w1-today-11-full.webp}
+            capture: {t: {in: sidebar, text: Order}, act: click}
+          - at: concept_act
+            verbs: [Click]
+            do: the Activity tab, because the inspector stayed on Definition
+            see: Top 10 orders by margin
+            p: 0.6
+            why: The tab sticks from the last concept, so the list and its Show button are hidden until they switch back.
+            shot: {src: steps/w1-today-12.webp, full: steps/w1-today-12-full.webp}
+            capture: {t: {in: right, text: Activity}, act: click}
+          - at: toplist
+            verbs: [Click, Read]
+            do: "'Show the first 200 of 370'"
+            see: Order top list
+            p: 0.8
+            why: 370 is visible, but phrased as a cap.
+            shot: {src: steps/w1-today-13.webp, full: steps/w1-today-13-full.webp}
+            capture: {t: {in: main, re: "^Show (all|the first)"}, act: click}
+        end_shot: {src: steps/w1-today-end.webp, screens: 2}
+      - name: Ask Chat
+        kind: agent
+        steps:
+          - at: composer
+            verbs: [Ask]
+            do: "'What's in this model, and why are some customer values blank?'"
+            see: Ask <Model> or type /
+            p: 0.8
+            why: The box is always there.
+            shot: {src: steps/w1-chat-1.webp, full: steps/w1-chat-1-full.webp}
+            capture: {go: "", t: {in: any, ask: true}, act: ask, q: "What's in this model, and why are some customer values blank?"}
+          - at: convo
+            verbs: [Read]
+            do: the first screen of the answer
+            see: Lists ten concepts, explains the blanks
+            p: 0.5
+            why: "December 14: Partly. Counted 38 customers instead of 40 and got lifetime margin wrong."
+            shot: {src: steps/w1-chat-2.webp, full: steps/w1-chat-2-full.webp, screens: 2.1}
+            capture: {act: none}
+          - at: convo
+            verbs: [Scroll, Read]
+            do: down the answer, which runs about 1.5 screens, to its end
+            see: The rest of the tables and the closing summary
+            p: 0.6
+            why: Long answers continue below the fold; the follow-up box stays pinned, so the page looks finished.
+            shot: {src: steps/w1-chat-3.webp, full: steps/w1-chat-3-full.webp, below_fold: true, screens: 2.1}
+            capture: {t: {in: main, pageEnd: true}, act: scroll}
+        end_shot: {src: steps/w1-chat-end.webp, screens: 2.1}
+      - name: With the proposed features
+        kind: proposed
+        steps:
+          - at: mapview
+            verbs: [Read]
+            do: "the map: nine business concepts, ChurnWeight set apart as reference data"
+            p: 0.95
+            why: Jeremy moment 9.
+            adds: Exists today, once the data marks ChurnWeight as reference data (N10). The map needs a new look for reference tables (moment 9).
+          - at: p_search
+            via: [composer]
+            verbs: [Type]
+            do: "'customer' into Cmd-K"
+            see: Customer, its properties and rules
+            p: 0.9
+            why: One box for names; Enter no longer means a chat.
+            adds: "New screen: Find anything (Cmd-K) (moment 5). Today the Ask box would start a chat."
+          - at: concept_act
+            verbs: [Click, Read]
+            do: "Customer, then its subtype counts: 'Prospect 2'"
+            see: Customer 40, with subtypes listed by size
+            p: 0.9
+            why: Needs the Prospect subtype (data N13) and subtypes drawn on the map (G9).
+            adds: "Data: the Prospect subtype (N13). New content: subtype names and sizes on the Activity tab, which shows none today. The words 'never ordered' appear only if Prospect's description says so (N10)."
+          - at: toplist
+            verbs: [Click]
+            do: Prospect, then its list
+            see: Crescent Bay Market, Quarry Hill Camp
+            p: 0.85
+            why: "Jeremy moment 15: a slice of a concept."
+            adds: "Exists today: a subtype is a concept with its own record list."
+          - at: record
+            verbs: [Click, Read]
+            do: Crescent Bay Market, then Avg order value with its reason, e.g. '— (computed only when order count > 0)'
+            p: 0.95
+            why: Jeremy moment 26, a blank says why.
+            adds: "New content: a reason beside a blank value (moment 26), worded from the rule's own condition. Today it is a bare dash."
+          - at: p_checks
+            verbs: [Read]
+            do: "a check they set up earlier: 'Customer count = 40' passes"
+            see: match
+            p: 0.85
+            why: Jeremy moment 28.
+            adds: "New screen: Checks panel (moment 28). Someone must first type in the expected 40 from the CRM; the app can't know it."
+    wrong_turns:
+      - at: mapview
+        turn: Clicks ChurnWeight, taking it for a business concept
+        cost: +2 steps and a worse first impression (data fix N10 marks it reference)
+      - at: composer
+        turn: Types 'margin' into the Ask box to find it
+        cost: Starts a chat instead of a lookup; Byron at 10:06 asks whether that should search
+      - at: concept_act
+        turn: Reads the top 10, sorted by margin, and never sees a blank
+        cost: Misses the question; +3 steps to Show all and sort
+      - at: sources
+        turn: Clicks View below looking for the load
+        cost: +1; the source rows have no gaps, so it always looks clean
+    gaps: [Find anything by name, A blank says why, Filter a list (no orders), Subtypes on the map]
+  - id: w2
+    title: Account review for my biggest customer
+    who: Halvorsen Foods' account manager, preparing a quarterly review, then taking a call about one order.
+    question: How has Halvorsen done with us, what do they buy, and where is order O-00010?
+    story: "Halvorsen Foods is the largest account in the seed: a Gold-tier customer with the most orders and revenue. The account manager needs three things on screen: the account's totals, what it buys (which takes three hops today: customer → orders → order lines → products), and the status of one order a buyer is calling about."
+    expect:
+      - value: 48 orders, $74,484 lifetime revenue
+        where: Halvorsen Foods record (C-001, Gold)
+        means: All orders Halvorsen placed, December 2025 to November 2026, and their total revenue after discounts. Billing would show the same two numbers.
+      - value: Mostly meat and seafood; about $26.7k with Highland Meats
+        where: spend by supplier
+        means: "Rolled up from Halvorsen's order lines: the biggest share of its spend goes to the supplier Highland Meats (ground beef and other meat)."
+      - value: "O-00010: Shipped by BlueRoute, $70.34 freight, no due date"
+        where: order O-00010 and its shipment S-00010
+        means: The order is on a truck with the carrier BlueRoute. The data has no promised or delivery date, so 'when will it arrive' can't be answered.
+    paths:
+      - name: Click through today
+        kind: click
+        steps:
+          - at: concept_act
+            via: [sidebar]
+            verbs: [Click]
+            do: Customer in the sidebar
+            see: Top 10 by margin, Halvorsen first
+            p: 0.85
+            why: Obvious entry.
+            shot: {src: steps/w2-today-1.webp, full: steps/w2-today-1-full.webp}
+            capture: {go: "", t: {in: sidebar, text: Customer}, act: click}
+          - at: record
+            verbs: [Click, Read]
+            do: Halvorsen Foods, then 48 orders and revenue
+            see: Facts, monthly margin, Orders list
+            p: 0.9
+            why: "Byron at 15:01: 'that has a chance'."
+            shot: {src: steps/w2-today-2.webp, full: steps/w2-today-2-full.webp}
+            capture: {t: {in: main, text: Halvorsen Foods}, act: click}
+          - at: record
+            verbs: [Click, Work out]
+            do: orders one at a time, then their lines, and tally products by hand
+            see: One order's lines at a time
+            p: 0.05
+            why: "Only the 10 newest orders are listed: 'Showing 10 of 48' is not a link, so the other 38 can't be opened from here. A full tally is impossible by clicking."
+            shot: {src: steps/w2-today-3.webp, full: steps/w2-today-3-full.webp}
+            capture: {t: {in: main, text: O-00010}, act: click}
+          - at: convo
+            verbs: [Ask]
+            do: "'What did Halvorsen Foods spend by supplier?'"
+            see: A table by supplier
+            p: 0.75
+            why: "December 14: Chat did better than clicking here, but misread December."
+            shot: {src: steps/w2-today-4.webp, full: steps/w2-today-4-full.webp}
+            capture: {t: {in: any, ask: true}, act: ask, q: "What did Halvorsen Foods spend by supplier?"}
+          - at: concept_act
+            via: [sidebar]
+            verbs: [Recall, Click]
+            do: Customer in the sidebar, to get back to Halvorsen
+            see: Customer's page
+            p: 0.8
+            why: Leaving Chat for the record means starting over from the sidebar.
+            shot: {src: steps/w2-today-5.webp, full: steps/w2-today-5-full.webp}
+            capture: {t: {in: sidebar, text: Customer}, act: click}
+          - at: record
+            verbs: [Click]
+            do: Halvorsen Foods
+            see: Halvorsen's record
+            p: 0.9
+            why: Top of the list.
+            shot: {src: steps/w2-today-6.webp, full: steps/w2-today-6-full.webp}
+            capture: {t: {in: main, text: Halvorsen Foods}, act: click}
+          - at: record
+            verbs: [Scan, Click]
+            do: its Orders list for O-00010
+            see: Orders list
+            p: 0.6
+            why: IDs are numbered customer by customer, so their order says nothing about time.
+            shot: {src: steps/w2-today-7.webp, full: steps/w2-today-7-full.webp}
+            capture: {t: {in: main, text: O-00010}, act: click}
+          - at: record
+            verbs: [Click, Read]
+            do: S-00010 under Shipments
+            see: Shipped, BlueRoute, $70.34, no dates
+            p: 0.85
+            why: One-hop links work.
+            shot: {src: steps/w2-today-8.webp, full: steps/w2-today-8-full.webp}
+            capture: {t: {in: main, text: S-00010}, act: click}
+        end_shot: {src: steps/w2-today-end.webp}
+      - name: Ask Chat
+        kind: agent
+        steps:
+          - at: composer
+            verbs: [Ask]
+            do: "'How has Halvorsen Foods done this year, what do they buy, and where is O-00010?'"
+            p: 0.8
+            shot: {src: steps/w2-chat-1.webp, full: steps/w2-chat-1-full.webp}
+            capture: {go: "", t: {in: any, ask: true}, act: ask, q: "How has Halvorsen Foods done this year, what do they buy, and where is O-00010?"}
+          - at: convo
+            verbs: [Read]
+            do: the first screen of the answer
+            see: Products bought, O-00010's status
+            p: 0.55
+            why: "December 14: Partly. Right products, but misread December (the month key has no year, a data fix)."
+            shot: {src: steps/w2-chat-2.webp, full: steps/w2-chat-2-full.webp, screens: 1.9}
+            capture: {act: none}
+          - at: convo
+            verbs: [Scroll, Read]
+            do: down the answer, which runs about 2.6 screens, to its end
+            see: The rest of the tables and the closing summary
+            p: 0.6
+            why: Long answers continue below the fold; the follow-up box stays pinned, so the page looks finished.
+            shot: {src: steps/w2-chat-3.webp, full: steps/w2-chat-3-full.webp, below_fold: true, screens: 1.9}
+            capture: {t: {in: main, pageEnd: true}, act: scroll}
+        end_shot: {src: steps/w2-chat-end.webp, screens: 1.9}
+      - name: With the proposed features
+        kind: proposed
+        steps:
+          - at: p_search
+            via: [composer]
+            verbs: [Type]
+            do: "'Halvorsen' into Cmd-K"
+            see: Halvorsen Foods
+            p: 0.95
+            why: Find by name (moment 5).
+            adds: "New screen: Find anything (Cmd-K), searching record names (moments 5, 16)."
+          - at: record
+            verbs: [Click, Read]
+            do: Halvorsen Foods, then 48 orders and $74,484
+            see: Record facts
+            p: 0.95
+            adds: "Exists today: order count and revenue are facts on the record."
+          - at: p_coll
+            verbs: [Click, Read]
+            do: a link two hops out (customer → lines → products), then spend by supplier
+            see: Spend by product and by supplier
+            p: 0.8
+            why: Moment 19, and Byron's product-by-orders pivot at 15:43.
+            adds: "New screen: Collection view, two links out with a spend roll-up (moment 19). Data N4 (Customer buys Product) would give a one-hop products list today, without spend."
+          - at: p_search
+            via: [composer]
+            verbs: [Type]
+            do: "'O-00010' into Cmd-K"
+            see: the order
+            p: 0.95
+            why: "Byron at 16:32: 'I just want that order on screen'."
+            adds: "New: Cmd-K also searches record IDs (moment 16)."
+          - at: record
+            verbs: [Click, Read]
+            do: O-00010 and its shipment
+            see: Shipped, BlueRoute, $70.34
+            p: 0.9
+            adds: Exists today.
+          - at: p_checks
+            verbs: [Read]
+            do: "the check: 48 orders and $74,484 match billing"
+            see: match
+            p: 0.85
+            why: Moment 28.
+            adds: "New screen: Checks panel. The expected 48 and $74,484 are typed in from billing."
+    wrong_turns:
+      - at: composer
+        turn: Asks Chat with a misspelt name ('Halverson')
+        cost: Chat lost a named customer twice on December 14 (tasks 5 and 7)
+      - at: record
+        turn: Reads monthly margin and trusts the month order
+        cost: December 2025 sorts after November 2026 until year-month keys land (data N5)
+      - at: convo
+        turn: Clicks a row in Chat's table to open the order
+        cost: Rows don't open; retype or click back through the list (G1)
+    gaps: [Lists that follow two hops with a roll-up, Find by ID, Open a record from Chat]
+  - id: w3
+    title: Prove a number before finance trusts it
+    who: A finance reviewer who won't trust a headline number until it reaches a source column.
+    question: Does Halvorsen's lifetime margin match finance's definition, all the way to the source, and which discount won on one cod line?
+    story: "Lifetime margin is what a customer has earned the company: the margin on all its orders minus what it cost to win the customer (acquisition cost). Finance wants to see that sum with Halvorsen's own numbers, then follow one order line down to the supplier's price list. On that line two discounts competed (an 8% Gold-tier discount and a 15% seafood promotion), and the rule takes the larger, never both."
+    expect:
+      - value: $8,993 = $12,489 − $3,496
+        where: Halvorsen's lifetime margin
+        means: $12,489 of margin across 48 orders, minus $3,496 it cost to acquire Halvorsen. Campaign spend records would show the $3,496.
+      - value: 15% seafood promotion beat the 8% Gold discount
+        where: order O-00037, cod line L-000122
+        means: The line got one discount, the larger one. Nothing on screen today records which one won.
+      - value: $7.15 unit cost
+        where: supplier Seaview Fisheries, source column PROCUREMENT.SUPPLIER_PRICES.UNIT_COST
+        means: The cost behind the cod line, seven layers down from lifetime margin; the supplier's price list says $7.15.
+      - value: "Copperpot Bistro: −$2,081 = $3,401 − $5,482"
+        where: Copperpot Bistro record
+        means: "A customer whose acquisition cost is larger than all the margin it has made: proof the formula can go negative."
+    paths:
+      - name: Click through today
+        kind: click
+        steps:
+          - at: concept_act
+            via: [sidebar]
+            verbs: [Click]
+            do: Customer in the sidebar
+            p: 0.85
+            shot: {src: steps/w3-today-1.webp, full: steps/w3-today-1-full.webp}
+            capture: {go: "", t: {in: sidebar, text: Customer}, act: click}
+          - at: record
+            verbs: [Click, Read]
+            do: Halvorsen Foods, then lifetime margin $8,993
+            see: The value, no arithmetic
+            p: 0.9
+            shot: {src: steps/w3-today-2.webp, full: steps/w3-today-2-full.webp}
+            capture: {t: {in: main, text: Halvorsen Foods}, act: click}
+          - at: prop_page
+            via: [concept_def]
+            verbs: [Click]
+            do: Lifetime Margin in the right column's attribute list
+            p: 0.5
+            why: Nothing on the record links the value to its rule.
+            shot: {src: steps/w3-today-3.webp, full: steps/w3-today-3-full.webp}
+            capture: {t: {in: right, text: Lifetime Margin}, act: click}
+          - at: prop_page
+            verbs: [Read]
+            do: "the rule: order margins minus acquisition cost"
+            see: Rule funnel
+            p: 0.6
+            why: Shows the rule, never this record's numbers.
+            shot: {src: steps/w3-today-4.webp, full: steps/w3-today-4-full.webp}
+            capture: {t: {in: right, text: Calculation}, act: none}
+          - at: concept_act
+            via: [sidebar]
+            verbs: [Recall, Click]
+            do: Customer in the sidebar, to get back to Halvorsen
+            p: 0.5
+            why: They have to know which order to check.
+            shot: {src: steps/w3-today-5.webp, full: steps/w3-today-5-full.webp}
+            capture: {t: {in: sidebar, text: Customer}, act: click}
+          - at: record
+            verbs: [Click]
+            do: Halvorsen Foods
+            see: Halvorsen's record
+            p: 0.9
+            why: Top of the list.
+            shot: {src: steps/w3-today-6.webp, full: steps/w3-today-6-full.webp}
+            capture: {t: {in: main, text: Halvorsen Foods}, act: click}
+          - at: record
+            verbs: [Scan, Click]
+            do: O-00037 in its Orders list (second of the 10 shown)
+            see: The order with its six lines
+            p: 0.6
+            why: They need to know O-00037 is the order with the promotion; nothing on the list says so.
+            shot: {src: steps/w3-today-7.webp, full: steps/w3-today-7-full.webp}
+            capture: {t: {in: main, text: O-00037}, act: click}
+          - at: record
+            verbs: [Click, Read]
+            do: line L-000122, then its 15% discount
+            p: 0.7
+            shot: {src: steps/w3-today-8.webp, full: steps/w3-today-8-full.webp}
+            capture: {t: {in: main, text: L-000122}, act: click}
+          - at: prop_page
+            verbs: [Click, Decide]
+            do: Discount Rate in the right column, then its rule ('larger of tier and promotion'), and work out that 15% beat 8%
+            p: 0.5
+            why: Nothing records which input won.
+            shot: {src: steps/w3-today-9.webp, full: steps/w3-today-9-full.webp}
+            capture: {t: {in: right, re: ^Discount}, act: click}
+          - at: record
+            verbs: [Click]
+            do: the back arrow, to the line again
+            see: Line L-000122
+            p: 0.7
+            why: The trail back is the browser-style arrow at top left.
+            shot: {src: steps/w3-today-10.webp, full: steps/w3-today-10-full.webp}
+            capture: {t: {in: any, role: Go back}, act: click}
+          - at: record
+            verbs: [Click, Read]
+            do: the line's product, then the product's supplier and its $7.15 cost
+            p: 0.7
+            shot: {src: steps/w3-today-11.webp, full: steps/w3-today-11-full.webp}
+            capture: {t: {in: main, near: Product}, act: click}
+          - at: record
+            verbs: [Work out]
+            do: the margins of all 48 orders, added by hand to reach $12,489
+            p: 0.02
+            why: "Even with patience it can't be done by clicking: Halvorsen's record lists only the 10 newest of 48 orders."
+            shot: {src: steps/w3-today-12.webp, full: steps/w3-today-12-full.webp}
+            capture: {act: none}
+        end_shot: {src: steps/w3-today-end.webp}
+      - name: Ask Chat
+        kind: agent
+        steps:
+          - at: composer
+            verbs: [Ask]
+            do: "'Walk me through Halvorsen Foods' lifetime margin to the source'"
+            p: 0.8
+            shot: {src: steps/w3-chat-1.webp, full: steps/w3-chat-1-full.webp}
+            capture: {go: "", t: {in: any, ask: true}, act: ask, q: "Walk me through Halvorsen Foods' lifetime margin to the source"}
+          - at: convo
+            verbs: [Read]
+            do: the first screen of the answer
+            p: 0.5
+            why: Jeremy grades it 'right, then wrong'; it can't be checked without the trace.
+            shot: {src: steps/w3-chat-2.webp, full: steps/w3-chat-2-full.webp, screens: 3.2}
+            capture: {act: none}
+          - at: convo
+            verbs: [Scroll, Read]
+            do: down the answer, which runs about 4.3 screens, to its end
+            see: The rest of the tables and the closing summary
+            p: 0.6
+            why: Long answers continue below the fold; the follow-up box stays pinned, so the page looks finished.
+            shot: {src: steps/w3-chat-3.webp, full: steps/w3-chat-3-full.webp, below_fold: true, screens: 3.2}
+            capture: {t: {in: main, pageEnd: true}, act: scroll}
+        end_shot: {src: steps/w3-chat-end.webp, screens: 3.2}
+      - name: With the proposed features
+        kind: proposed
+        steps:
+          - at: p_search
+            via: [composer]
+            verbs: [Type]
+            do: "'Halvorsen' into Cmd-K"
+            p: 0.95
+            adds: "New screen: Find anything (Cmd-K)."
+          - at: record
+            verbs: [Click]
+            do: lifetime margin $8,993 on Halvorsen's record
+            p: 0.9
+            adds: "New link: clicking a value on a record opens its trace. Today values aren't clickable unless they're links to records."
+          - at: p_trace
+            verbs: [Read]
+            do: $12,489 − $3,496, the rule with this record's inputs
+            see: the rule in English and its numbers
+            p: 0.9
+            why: Moment 21.
+            adds: "New screen: Value trace (moment 21), showing the rule with this record's numbers filled in."
+          - at: record
+            verbs: [Click]
+            do: input O-00037, then line L-000122
+            p: 0.85
+            why: Trace both ways (25).
+            adds: New link from a trace input to its record (moment 25). The user still has to know that O-00037 is the order with the promotion; the trace lists 48 order margins.
+          - at: p_trace
+            verbs: [Read]
+            do: 15% promotion marked as the winner over 8% Gold, then down to $7.15 at the source column
+            p: 0.85
+            why: Moments 22, 23; needs the winning discount as a rule (Jeremy's data ask).
+            adds: "New content: the winner of a 'larger of' marked (moment 22) and a hop to the source column (moment 23). Data: the winning discount stored as a rule (Jeremy's ask)."
+          - at: p_checks
+            verbs: [Read]
+            do: "the check: acquisition cost $3,496 matches campaign spend"
+            see: match
+            p: 0.85
+            why: Moment 28.
+            adds: "New screen: Checks panel. $3,496 is typed in from campaign spend."
+    wrong_turns:
+      - at: prop_page
+        turn: Reads the rule and assumes the numbers match
+        cost: Never sees this record's inputs (G4)
+      - at: record
+        turn: Picks a different order and finds no promotion on it
+        cost: +3 steps; 981 of 1,224 lines carry the NONE promotion (data N9)
+    gaps: ["Show the arithmetic with this record's inputs", Mark which input won, Find by ID]
+  - id: w4
+    title: Why did this order lose money?
+    who: The controller closing the month, who has to explain every order that lost money.
+    question: Which order lost the most, and is the loss real?
+    story: "An order loses money when its refunds, freight and costs exceed its revenue. The worst one in the seed is a Bluebird Market order: the customer sent back 250 lb of ground beef because it was close to its use-by date ('short-dated'), and the refund wiped out the order's margin. 47 of the 370 orders have negative margin; the controller has to account for each at month-end close."
+    expect:
+      - value: O-00068 lost $664.95
+        where: Bluebird Market's order O-00068
+        means: The single most negative order margin in the data.
+      - value: Net revenue $3,881.74 = $5,443.39 − $1,561.65
+        where: O-00068
+        means: "What the order brought in after the refund: $5,443.39 billed, $1,561.65 refunded."
+      - value: "Return R-0014: short-dated, $1,561.65"
+        where: order line L-000221 (250 × ground beef, from Highland Meats)
+        means: "A return record. 'Short-dated' is the reason code: the beef arrived too close to expiry, so the customer was refunded in full for that line."
+      - value: 47 losing orders
+        where: all 370 orders, margin below zero
+        means: The month-end list the controller works through; each one needs a cause (refund, freight or acquisition).
+    paths:
+      - name: Click through today
+        kind: click
+        steps:
+          - at: concept_act
+            via: [sidebar]
+            verbs: [Click]
+            do: Order in the sidebar
+            see: Top 10 by margin, highest first
+            p: 0.8
+            shot: {src: steps/w4-today-1.webp, full: steps/w4-today-1-full.webp}
+            capture: {go: "", t: {in: sidebar, text: Order}, act: click}
+          - at: toplist
+            verbs: [Click]
+            do: "'Show the first 200 of 370'"
+            see: 200 rows; the worst are past the cut
+            p: 0.2
+            why: The list ranks highest first and stops at 200; no filter, no find by ID.
+            shot: {src: steps/w4-today-2.webp, full: steps/w4-today-2-full.webp}
+            capture: {t: {in: main, re: "^Show (all|the first)"}, act: click}
+          - at: toplist
+            verbs: [Scroll, Scan]
+            do: down inside the 200-row box for a negative margin
+            see: Row 200 is still +$142
+            p: 0.3
+            why: The list is sorted best first and stops at 200 of 370, so scrolling never reaches a loss.
+            shot: {src: steps/w4-today-3.webp, full: steps/w4-today-3-full.webp, below_fold: true, inner_scroller: true}
+            capture: {t: {in: main, topEnd: true, scroller: true}, act: scroll}
+          - at: toplist
+            verbs: [Decide, Click]
+            do: the Margin column header twice, to sort low to high
+            see: "The same 200 rows reversed: the lowest is still +$142"
+            p: 0.35
+            why: Sorting reorders only the 200 rows already loaded, which are the 200 best. The 170 orders below them, the losses among them, never load, so no sort or scroll reaches O-00068.
+            shot: {src: steps/w4-today-4.webp, full: steps/w4-today-4-full.webp, inner_scroller: true}
+            capture: {t: {in: top, re: ^Margin}, act: click, times: 2}
+          - at: convo
+            verbs: [Ask]
+            do: "'Which order had the worst margin?'"
+            see: O-00068 named, −$664.95, Bluebird Market
+            p: 0.6
+            why: Chat is the only way to the answer once the list dead-ends.
+            shot: {src: steps/w4-today-5.webp, full: steps/w4-today-5-full.webp, screens: 5}
+            capture: {t: {in: any, ask: true}, act: ask, q: "Which order had the worst margin?"}
+          - at: convo
+            verbs: [Read, Decide]
+            do: the answer, and find O-00068 can't be opened from it
+            see: A name in text, no link
+            p: 0.1
+            why: Answers don't link to records (G1), and O-00068 isn't among the 10 orders Bluebird Market's record lists, so the line and the return behind the loss can't be reached by clicking.
+            shot: {src: steps/w4-today-6.webp, full: steps/w4-today-6-full.webp, screens: 1.4}
+            capture: {act: none}
+        end_shot: {src: steps/w4-today-end.webp, screens: 1.4}
+      - name: Ask Chat
+        kind: agent
+        steps:
+          - at: composer
+            verbs: [Ask]
+            do: "'List every order that lost money and say what caused each'"
+            p: 0.8
+            shot: {src: steps/w4-chat-1.webp, full: steps/w4-chat-1-full.webp}
+            capture: {go: "", t: {in: any, ask: true}, act: ask, q: List every order that lost money and say what caused each}
+          - at: convo
+            verbs: [Read]
+            do: the first screen of the answer
+            see: O-00068, 47 losing orders by cause
+            p: 0.85
+            why: "December 14: Right."
+            shot: {src: steps/w4-chat-2.webp, full: steps/w4-chat-2-full.webp, screens: 2.6}
+            capture: {act: none}
+          - at: convo
+            verbs: [Scroll, Read]
+            do: down the answer, which runs about 4.9 screens, to its end
+            see: The rest of the tables and the closing summary
+            p: 0.6
+            why: Long answers continue below the fold; the follow-up box stays pinned, so the page looks finished.
+            shot: {src: steps/w4-chat-3.webp, full: steps/w4-chat-3-full.webp, below_fold: true, screens: 2.6}
+            capture: {t: {in: main, pageEnd: true}, act: scroll}
+        end_shot: {src: steps/w4-chat-end.webp, screens: 2.6}
+      - name: With the proposed features
+        kind: proposed
+        steps:
+          - at: toplist
+            via: [sidebar]
+            verbs: [Click]
+            do: Order in the sidebar
+            p: 0.85
+            adds: Exists today.
+          - at: p_coll
+            verbs: [Click, Read]
+            do: a filter on the list (Margin < 0), then 47 orders sorted worst first
+            p: 0.85
+            why: Filter a list (G2); or the Loss-making order subtype (N13).
+            adds: "New content: a filter control on the record list (G2). Alternatively data N13 (Loss-making order subtype) gives this list today with no new UI."
+          - at: record
+            verbs: [Click]
+            do: O-00068
+            p: 0.95
+            adds: Exists today.
+          - at: p_trace
+            verbs: [Click, Read]
+            do: net revenue, then $5,443.39 − $1,561.65
+            p: 0.9
+            why: Moment 21.
+            adds: "New screen: Value trace (moment 21)."
+          - at: record
+            verbs: [Click, Read]
+            do: "the trace's list of rows behind the roll-up, then R-0014: short-dated, $1,561.65"
+            p: 0.85
+            why: Moment 24.
+            adds: "New content: the trace lists the rows behind a roll-up, as links (moment 24)."
+          - at: p_checks
+            verbs: [Read]
+            do: "the check: refunds match the returns system"
+            p: 0.85
+            adds: "New screen: Checks panel; $1,561.65 typed in from the returns system."
+    wrong_turns:
+      - at: toplist
+        turn: Sorts the 200 loaded rows by margin and trusts the bottom one
+        cost: Sort scope not checked live; the worst order may sit past the cut
+      - at: record
+        turn: Reads Bluebird's monthly margin and blames the month
+        cost: Returns are undated, so the refund lands in the order's month (data N3)
+    gaps: [Filter a list, Find by ID, Open a record from Chat, Show me these rows]
+  - id: w5
+    title: Why does this account score what it does?
+    who: A customer success lead deciding who to call this week.
+    question: Why is Marisol Kitchen's churn risk only 0.54 when Silverline Hotels is 0.93?
+    story: Churn risk is a 0-to-1 score for how likely a customer is to stop buying, computed from eight inputs such as days since the last order, number of past orders and tier, each multiplied by a weight from the ChurnWeight table. Marisol Kitchen is a big Gold account that has gone quiet, yet it scores lower than Silverline Hotels. The lead wants to see each input's pull before trusting the call list.
+    expect:
+      - value: "Marisol Kitchen: churn risk 0.54"
+        where: Marisol Kitchen (C-004, Gold)
+        means: 23 orders, last one on 28 June 2026, about five months before the data ends.
+      - value: "Silverline Hotels: churn risk 0.93"
+        where: Silverline Hotels record
+        means: Only 3 orders, so its history doesn't pull the score down.
+      - value: Recency +1.50, past orders −0.92, Gold tier −0.60
+        where: Marisol's score inputs
+        means: "Months of silence raise the score, but 23 past orders and Gold status lower it, so a lapsed big account scores like a middling one: the score over-rewards history."
+    paths:
+      - name: Click through today
+        kind: click
+        steps:
+          - at: concept_act
+            via: [sidebar]
+            verbs: [Click]
+            do: Customer in the sidebar
+            p: 0.85
+            shot: {src: steps/w5-today-1.webp, full: steps/w5-today-1-full.webp}
+            capture: {go: "", t: {in: sidebar, text: Customer}, act: click}
+          - at: record
+            verbs: [Click]
+            do: Marisol Kitchen (row 3 of the top list)
+            p: 0.9
+            why: She's in the top 10, so no Show all is needed.
+            shot: {src: steps/w5-today-2.webp, full: steps/w5-today-2-full.webp}
+            capture: {t: {in: main, text: Marisol Kitchen}, act: click}
+          - at: record
+            verbs: [Read, Decide]
+            do: her facts for churn risk, and find it isn't there
+            see: No churn risk, no last order date
+            p: 0.4
+            why: A customer record shows 11 facts; churn risk, days since order, margin rank and return rate aren't among them.
+            shot: {src: steps/w5-today-3.webp, full: steps/w5-today-3-full.webp}
+            capture: {act: none}
+          - at: prop_page
+            via: [concept_def]
+            verbs: [Click]
+            do: Churn Risk in the right column's attribute list
+            p: 0.5
+            shot: {src: steps/w5-today-4.webp, full: steps/w5-today-4-full.webp}
+            capture: {t: {in: right, text: Churn Risk}, act: click}
+          - at: prop_page
+            verbs: [Recall, Read]
+            do: "the bar for C-004 (Marisol's ID, from her record): 0.54, then the rule with eight inputs and ChurnWeight lookups"
+            p: 0.4
+            why: The chart labels bars by customer ID, not name.
+            shot: {src: steps/w5-today-5.webp, full: steps/w5-today-5-full.webp, inner_scroller: true}
+            capture: {t: {in: main, text: C-004}, act: none}
+          - at: concept_act
+            via: [sidebar]
+            verbs: [Click, Scan]
+            do: ChurnWeight in the sidebar, then its rows for Grocery, Gold and Southwest
+            p: 0.4
+            why: Twelve parameters in a list that looks like data.
+            shot: {src: steps/w5-today-6.webp, full: steps/w5-today-6-full.webp}
+            capture: {t: {in: sidebar, text: ChurnWeight}, act: click}
+          - at: record
+            verbs: [Work out]
+            do: each input's contribution by hand, then the same for Silverline
+            p: 0.2
+            why: No per-input contributions and no side by side (G4, G5).
+            shot: {src: steps/w5-today-7.webp, full: steps/w5-today-7-full.webp}
+            capture: {act: none}
+        end_shot: {src: steps/w5-today-end.webp, screens: 2.4}
+      - name: Ask Chat
+        kind: agent
+        steps:
+          - at: composer
+            verbs: [Ask]
+            do: "'Why is Marisol Kitchen's churn risk 0.54 when Silverline Hotels is 0.93?'"
+            p: 0.8
+            shot: {src: steps/w5-chat-1.webp, full: steps/w5-chat-1-full.webp}
+            capture: {go: "", t: {in: any, ask: true}, act: ask, q: "Why is Marisol Kitchen's churn risk 0.54 when Silverline Hotels is 0.93?"}
+          - at: convo
+            verbs: [Read]
+            do: the first screen of the answer
+            p: 0.45
+            why: "December 14: Partly. Ranking right, reason half right."
+            shot: {src: steps/w5-chat-2.webp, full: steps/w5-chat-2-full.webp, screens: 2.8}
+            capture: {act: none}
+          - at: convo
+            verbs: [Scroll, Read]
+            do: down the answer, which runs about 1.9 screens, to its end
+            see: The rest of the tables and the closing summary
+            p: 0.6
+            why: Long answers continue below the fold; the follow-up box stays pinned, so the page looks finished.
+            shot: {src: steps/w5-chat-3.webp, full: steps/w5-chat-3-full.webp, below_fold: true, screens: 2.8}
+            capture: {t: {in: main, pageEnd: true}, act: scroll}
+        end_shot: {src: steps/w5-chat-end.webp, screens: 2.8}
+      - name: With the proposed features
+        kind: proposed
+        steps:
+          - at: p_coll
+            verbs: [Click, Read]
+            do: the High-value subtype's list, then a last-order-date column
+            see: 10 customers with their last order date
+            p: 0.8
+            why: Moment 15.
+            adds: "Data: the High-value subtype (N13) makes the list. New content: choosing which columns a list shows; today the columns are fixed."
+          - at: record
+            verbs: [Click, Read]
+            do: Marisol Kitchen, then churn risk 0.54 and her last order date, 28 June 2026
+            p: 0.9
+            adds: Exists today, if last order date is a property on Customer.
+          - at: p_trace
+            verbs: [Click, Read]
+            do: churn risk, then the eight inputs and each one's pull
+            p: 0.85
+            why: Moment 21; needs contributions as a rule (Jeremy's data ask).
+            adds: "New screen: Value trace. Data: each input's contribution stored as a rule (Jeremy's ask)."
+          - at: p_compare
+            verbs: [Click, Read]
+            do: Compare with Silverline Hotels, then 0.54 against 0.93 and 23 orders against 3
+            p: 0.8
+            why: G5.
+            adds: "New screen: Compare two records (G5)."
+          - at: p_checks
+            verbs: [Read]
+            do: "the check: last order 28 June and 23 orders match the order system"
+            p: 0.85
+            adds: "New screen: Checks panel; figures typed in from the order system."
+    wrong_turns:
+      - at: toplist
+        turn: Sorts by churn risk and takes the top as the call list
+        cost: Misses Marisol, a lapsed big account the score under-rates
+      - at: concept_act
+        turn: Reads ChurnWeight rows as if they were customers' data
+        cost: Confuses parameters with facts (data N10)
+    gaps: [Show the arithmetic, Compare two records, Save a set (the call list)]
+  - id: w6
+    title: Who buys this product, and who sent it back?
+    who: A category manager weighing a new seafood supplier.
+    question: Who buys Shrimp 16/20, how many sent it back, and who depends on Seaview Fisheries?
+    story: Shrimp 16/20 (16 to 20 shrimp per pound, 5 lb bags) is the best-selling product in the seed and comes from Seaview Fisheries. Before switching suppliers the manager needs the customers who'd feel it, the returns on that product, and Seaview's whole footprint across its three products.
+    expect:
+      - value: 72 order lines from 28 customers, 7 returned
+        where: Shrimp 16/20, 5 lb (SKU-1702)
+        means: 28 different customers ordered it across 72 lines; 7 of those lines came back as returns.
+      - value: "Seaview Fisheries: 3 products, 166 lines, 35 customers"
+        where: the supplier's slice
+        means: "Everyone who buys anything from Seaview: the customers a supplier change would touch."
+    paths:
+      - name: Click through today
+        kind: click
+        steps:
+          - at: concept_act
+            via: [sidebar]
+            verbs: [Click]
+            do: Product in the sidebar
+            see: Top 10 products
+            p: 0.85
+            shot: {src: steps/w6-today-1.webp, full: steps/w6-today-1-full.webp}
+            capture: {go: "", t: {in: sidebar, text: Product}, act: click}
+          - at: toplist
+            verbs: [Click]
+            do: Show all 24 products
+            see: 24 rows
+            p: 0.7
+            shot: {src: steps/w6-today-2.webp, full: steps/w6-today-2-full.webp}
+            capture: {t: {in: main, re: "^Show (all|the first)"}, act: click}
+          - at: toplist
+            verbs: [Scroll, Scan]
+            do: down inside the box for shrimp
+            see: Shrimp 16/20
+            p: 0.5
+            why: Product names aren't sorted alphabetically.
+            shot: {src: steps/w6-today-3.webp, full: steps/w6-today-3-full.webp, inner_scroller: true}
+            capture: {t: {in: main, re: ^Shrimp, scroller: true}, act: scroll}
+          - at: record
+            verbs: [Click, Read]
+            do: Shrimp 16/20, then 72 order lines
+            see: lines list
+            p: 0.9
+            shot: {src: steps/w6-today-4.webp, full: steps/w6-today-4-full.webp, inner_scroller: true}
+            capture: {t: {in: main, re: ^Shrimp}, act: click}
+          - at: record
+            verbs: [Click, Work out]
+            do: each line's order to find its customer, 72 times, and tally them
+            p: 0.05
+            why: No list follows Product → Line → Order → Customer.
+            shot: {src: steps/w6-today-5.webp, full: steps/w6-today-5-full.webp}
+            capture: {t: {in: main, re: ^L-0}, act: click}
+          - at: convo
+            verbs: [Ask]
+            do: "'Which customers buy Shrimp 16/20 and how many returned it?'"
+            see: 28 customers, 7 returns
+            p: 0.8
+            why: "December 14: Chat right; its rows can't be opened or saved."
+            shot: {src: steps/w6-today-6.webp, full: steps/w6-today-6-full.webp}
+            capture: {t: {in: any, ask: true}, act: ask, q: "Which customers buy Shrimp 16/20 and how many returned it?"}
+        end_shot: {src: steps/w6-today-end.webp, screens: 1.4}
+      - name: Ask Chat
+        kind: agent
+        steps:
+          - at: composer
+            verbs: [Ask]
+            do: "'Who buys Shrimp 16/20, how many returned it, and who depends on Seaview Fisheries?'"
+            p: 0.8
+            shot: {src: steps/w6-chat-1.webp, full: steps/w6-chat-1-full.webp}
+            capture: {go: "", t: {in: any, ask: true}, act: ask, q: "Who buys Shrimp 16/20, how many returned it, and who depends on Seaview Fisheries?"}
+          - at: convo
+            verbs: [Read]
+            do: the first screen of the answer
+            p: 0.8
+            why: "December 14: Right."
+            shot: {src: steps/w6-chat-2.webp, full: steps/w6-chat-2-full.webp, screens: 1.5}
+            capture: {act: none}
+          - at: convo
+            verbs: [Scroll, Read]
+            do: down the answer, which runs about 2.4 screens, to its end
+            see: The rest of the tables and the closing summary
+            p: 0.6
+            why: Long answers continue below the fold; the follow-up box stays pinned, so the page looks finished.
+            shot: {src: steps/w6-chat-3.webp, full: steps/w6-chat-3-full.webp, below_fold: true, screens: 1.5}
+            capture: {t: {in: main, pageEnd: true}, act: scroll}
+        end_shot: {src: steps/w6-chat-end.webp, screens: 1.5}
+      - name: With the proposed features
+        kind: proposed
+        steps:
+          - at: p_search
+            via: [composer]
+            verbs: [Type]
+            do: "'shrimp' into Cmd-K"
+            p: 0.95
+            adds: "New screen: Find anything (Cmd-K)."
+          - at: record
+            verbs: [Click, Read]
+            do: Shrimp 16/20, then 72 lines
+            p: 0.95
+            adds: Exists today.
+          - at: p_coll
+            verbs: [Click, Read]
+            do: a step on from the orders to their customers, then 28 customers
+            see: Halvorsen 9 lines, Marisol 6
+            p: 0.85
+            why: Moments 15, 19.
+            adds: "New screen: Collection view following lines → orders → customers, with a per-customer line count (moments 15, 19)."
+          - at: p_sel
+            verbs: [Click]
+            do: Save, naming the set Shrimp buyers (their own name)
+            p: 0.8
+            why: Moment 2.
+            adds: "New screen: Selections panel (moment 2)."
+          - at: p_coll
+            verbs: [Click, Read]
+            do: "'returns on those lines', then 7 returns"
+            see: R-0010 short-dated
+            p: 0.8
+            adds: "New: the collection follows on to Return (moment 19)."
+          - at: record
+            verbs: [Click, Read]
+            do: "up to Seaview Fisheries and its slice: 3 products, 166 lines, 35 customers"
+            p: 0.8
+            adds: "New: a supplier's slice across its products, lines and customers (moment 15)."
+          - at: p_checks
+            verbs: [Read]
+            do: "the check: 72 lines, 28 buyers, 7 returns"
+            p: 0.85
+            adds: "New screen: Checks panel."
+    wrong_turns:
+      - at: record
+        turn: Scans the 72-line list for returns
+        cost: Can't filter to 'has a return' (G2)
+      - at: convo
+        turn: Copies Chat's 28 names into a doc
+        cost: No saved set to hand on (G6)
+    gaps: [Lists that follow two hops, Save a set, Filter a list]
+  - id: w7
+    title: Select everything behind a metric, and keep it
+    who: The finance analyst who owns the margin number, before a review.
+    question: Which customers have real revenue but lose money after acquisition, and do I get the same answer every time?
+    story: "Margin touches five concepts (Customer, Order, OrderLine, Product, Supplier) and several rules. The analyst wants to grab that whole slice of the model, ask a question scoped to it, and get the same answer each time: the customers who bought more than $5,000 but still have negative lifetime margin because acquiring them cost too much."
+    expect:
+      - value: Four customers, led by Copperpot Bistro (−$2,081 on $20.9k revenue)
+        where: Customer, revenue over $5,000 and lifetime margin below 0
+        means: Real buyers who still haven't paid back what it cost to win them. Copperpot has the highest acquisition cost.
+      - value: The same four on each of three askings
+        where: the Checks panel
+        means: Chat gave different answers to the same question on December 14; a check pins the expected four and flags a change.
+    paths:
+      - name: Click through today
+        kind: click
+        steps:
+          - at: mapview
+            verbs: [Click]
+            do: the five margin concepts with shift held
+            see: The Inspector shows only the first
+            p: 0.5
+            why: Multi-select exists but has no summary.
+            shot: {src: steps/w7-today-1.webp, full: steps/w7-today-1-full.webp}
+            capture: {go: "&layout=map", act: none}
+          - at: mapview
+            verbs: [Decide]
+            do: that nothing acts on the selection, and give up on the map
+            p: 0.1
+            why: "Jeremy: 'can't start'."
+            shot: {src: steps/w7-today-2.webp, full: steps/w7-today-2-full.webp}
+            capture: {act: none}
+          - at: convo
+            verbs: [Ask]
+            do: "'Which customers have revenue over $5,000 and negative lifetime margin?'"
+            p: 0.3
+            why: "December 14: Wrong. Said there's no customer named Halvorsen."
+            shot: {src: steps/w7-today-3.webp, full: steps/w7-today-3-full.webp, screens: 1.7}
+            capture: {t: {in: any, ask: true}, act: ask, q: "Which customers have revenue over $5,000 and negative lifetime margin?"}
+          - at: concept_act
+            via: [sidebar]
+            verbs: [Click]
+            do: Customer in the sidebar
+            see: Top 10 customers
+            p: 0.85
+            shot: {src: steps/w7-today-4.webp, full: steps/w7-today-4-full.webp}
+            capture: {t: {in: sidebar, text: Customer}, act: click}
+          - at: toplist
+            verbs: [Click]
+            do: Show all 40 customers
+            see: 40 rows
+            p: 0.7
+            shot: {src: steps/w7-today-5.webp, full: steps/w7-today-5-full.webp}
+            capture: {t: {in: main, text: Show all 40 customers}, act: click}
+          - at: toplist
+            verbs: [Scroll, Scan]
+            do: down inside the 40-row box for Copperpot Bistro
+            see: Copperpot near the bottom, with negative margin
+            p: 0.5
+            why: "Row 38: below the box's fold."
+            shot: {src: steps/w7-today-6.webp, full: steps/w7-today-6-full.webp, below_fold: true, inner_scroller: true}
+            capture: {t: {in: main, text: Copperpot Bistro, scroller: true}, act: scroll}
+          - at: record
+            verbs: [Click]
+            do: Copperpot Bistro
+            p: 0.6
+            shot: {src: steps/w7-today-7.webp, full: steps/w7-today-7-full.webp, inner_scroller: true}
+            capture: {t: {in: main, text: Copperpot Bistro}, act: click}
+        end_shot: {src: steps/w7-today-end.webp}
+      - name: Ask Chat
+        kind: agent
+        steps:
+          - at: composer
+            verbs: [Ask]
+            do: "'Which customers have revenue over $5,000 and negative lifetime margin?'"
+            p: 0.8
+            shot: {src: steps/w7-chat-1.webp, full: steps/w7-chat-1-full.webp}
+            capture: {go: "", t: {in: any, ask: true}, act: ask, q: "Which customers have revenue over $5,000 and negative lifetime margin?"}
+          - at: convo
+            verbs: [Read]
+            do: the answer
+            p: 0.3
+            why: "December 14: Wrong."
+            shot: {src: steps/w7-chat-2.webp, full: steps/w7-chat-2-full.webp}
+            capture: {act: none}
+        end_shot: {src: steps/w7-chat-end.webp}
+      - name: With the proposed features
+        kind: proposed
+        steps:
+          - at: mapview
+            verbs: [Drag]
+            do: a lasso around the margin concepts
+            p: 0.7
+            why: Moment 1; right-click 'select neighbours' is the easier way in (Byron, 12:15).
+            adds: "New interaction: lasso on the map (moment 1). Shift-click exists today."
+          - at: p_many
+            verbs: [Read]
+            do: "the summary: 5 concepts, their links and rules"
+            p: 0.9
+            why: Moment 4.
+            adds: "New screen: Inspector for many (moment 4). The summary content is new."
+          - at: p_sel
+            verbs: [Click]
+            do: Save, named 'Margin'
+            p: 0.85
+            adds: "New screen: Selections panel (moment 2)."
+          - at: convo
+            verbs: [Ask]
+            do: "'Which customers lost money after acquisition?', scoped to 'Margin'"
+            see: Copperpot Bistro first
+            p: 0.8
+            why: Scoped to the selection.
+            adds: "New: a Chat question scoped to a saved selection. Not in Jeremy's places."
+          - at: record
+            verbs: [Click]
+            do: Copperpot Bistro in the answer
+            p: 0.9
+            why: Moment 27, G1.
+            adds: "New link: open a record from a Chat answer (G1, moment 27)."
+          - at: p_checks
+            verbs: [Read]
+            do: "the check: the same four, three times"
+            p: 0.85
+            why: Moment 28.
+            adds: "New screen: Checks panel, rerunning a question and comparing answers (moment 28)."
+    wrong_turns:
+      - at: mapview
+        turn: Shift-clicks and expects the Inspector to summarise
+        cost: It shows the first concept only, which looks broken
+      - at: convo
+        turn: Trusts one Chat answer
+        cost: December 14's answer flipped the channel ranking; there's no way to compare runs
+    gaps: [Act on a multi-selection, Save a set, Open a record from Chat, Rerun and compare an answer]
+  - id: w8
+    title: Where are we growing, by region and month?
+    who: A sales leader planning territories.
+    question: Which region is slipping?
+    story: "Customers are spread across six regions. The leader wants revenue and margin by region and month to see which one is falling behind. In today's seed regions are assigned round-robin, so there's no real trend; the scenario tests whether the app can show the breakdown at all. Not one of Jeremy's walks: added because Byron's task 12 had no home."
+    expect:
+      - value: Northeast carries the book; West is the only region below zero
+        where: regions with rolled-up margin
+        means: "West's lifetime margin is negative because of two customers: Evergreen Commons and Northstar Arena Concessions."
+      - value: Revenue peaked in May; November is partial
+        where: revenue by month
+        means: Orders stop on 20 November, so November looks like a collapse unless the chart says it's partial.
+    paths:
+      - name: Click through today
+        kind: click
+        steps:
+          - at: concept_act
+            via: [sidebar]
+            verbs: [Click]
+            do: Region in the sidebar
+            see: six regions
+            p: 0.8
+            shot: {src: steps/w8-today-1.webp, full: steps/w8-today-1-full.webp}
+            capture: {go: "", t: {in: sidebar, text: Region}, act: click}
+          - at: record
+            verbs: [Click, Read]
+            do: "West: only a name and a base discount"
+            p: 0.9
+            why: Region is a two-property stub today (data N6, N7).
+            shot: {src: steps/w8-today-2.webp, full: steps/w8-today-2-full.webp}
+            capture: {t: {in: main, text: West}, act: click}
+          - at: record
+            verbs: [Step]
+            do: through West's six customers
+            p: 0.6
+            shot: {src: steps/w8-today-3.webp, full: steps/w8-today-3-full.webp}
+            capture: {act: none}
+          - at: convo
+            verbs: [Ask]
+            do: "'Show net revenue and margin by region by month'"
+            see: a chart
+            p: 0.7
+            shot: {src: steps/w8-today-4.webp, full: steps/w8-today-4-full.webp}
+            capture: {t: {in: any, ask: true}, act: ask, q: Show net revenue and margin by region by month}
+          - at: convo
+            verbs: [Read, Decide]
+            do: the chart, and which region is slipping
+            p: 0.4
+            why: "December 14: Partly. Named Pacific Northwest; the data has no trend."
+            shot: {src: steps/w8-today-5.webp, full: steps/w8-today-5-full.webp, screens: 2.6}
+            capture: {act: none}
+        end_shot: {src: steps/w8-today-end.webp, screens: 2.6}
+      - name: Ask Chat
+        kind: agent
+        steps:
+          - at: composer
+            verbs: [Ask]
+            do: "'Which region is slipping, by revenue and margin per month?'"
+            p: 0.8
+            shot: {src: steps/w8-chat-1.webp, full: steps/w8-chat-1-full.webp}
+            capture: {go: "", t: {in: any, ask: true}, act: ask, q: "Which region is slipping, by revenue and margin per month?"}
+          - at: convo
+            verbs: [Read]
+            do: the first screen of the answer
+            p: 0.4
+            why: "December 14: Partly."
+            shot: {src: steps/w8-chat-2.webp, full: steps/w8-chat-2-full.webp, screens: 2.3}
+            capture: {act: none}
+          - at: convo
+            verbs: [Scroll, Read]
+            do: down the answer, which runs about 2.3 screens, to its end
+            see: The rest of the tables and the closing summary
+            p: 0.6
+            why: Long answers continue below the fold; the follow-up box stays pinned, so the page looks finished.
+            shot: {src: steps/w8-chat-3.webp, full: steps/w8-chat-3-full.webp, below_fold: true, screens: 2.3}
+            capture: {t: {in: main, pageEnd: true}, act: scroll}
+        end_shot: {src: steps/w8-chat-end.webp, screens: 2.3}
+      - name: With the proposed features
+        kind: proposed
+        steps:
+          - at: toplist
+            via: [sidebar]
+            verbs: [Click]
+            do: Region in the sidebar
+            p: 0.85
+            adds: Exists today.
+          - at: p_coll
+            verbs: [Read]
+            do: "regions with rolled-up revenue and margin: West below zero"
+            p: 0.8
+            why: Moments 15, 19.
+            adds: "Data N6 (region roll-ups as properties) would show these as columns today. Otherwise new: roll-up columns on a list (moment 19)."
+          - at: record
+            verbs: [Click, Read]
+            do: "West, then its customers ranked by margin: Evergreen Commons, Northstar Arena"
+            p: 0.85
+            adds: Exists today if the one-hop customer list sorts by margin (not checked live).
+          - at: record
+            verbs: [Read]
+            do: revenue by month on the record
+            see: no proposed place yet
+            p: 0.5
+            why: Charts on a record (G8) has no home in Jeremy's places.
+            adds: "New content: a chart on a record (G8). No proposed place yet."
+    wrong_turns:
+      - at: convo
+        turn: Reads November as a collapse
+        cost: Nothing marks November as partial
+    gaps: [Charts on a record (no proposed place), Lists that follow two hops]
+gaps:
+  - title: Show that a box scrolls, and what's below
+    detail: The 40-row list is a 420-pixel box scrolling inside a scrolling page, with no cue; rows 18 to 40 start hidden. Byron hit this walking scenario 1 (December 15).
+    scenarios: [w1, w4, w5, w7]
+  - title: Sort the whole list, not the rows loaded
+    detail: A list of 370 orders loads its first 200 by margin; sorting low to high only reverses those 200, so the losing orders never appear. Scenario 4 dead-ends here.
+    scenarios: [w4]
+  - title: Choose where blanks sort
+    detail: Blanks go last whichever way a column is sorted, so sorting by Days since order never brings the customers with no orders to the top.
+    scenarios: [w1]
+  - title: See all of a record's related rows
+    detail: A record lists only the 10 newest related rows ('Showing 10 of 48' is not a link), so 38 of Halvorsen's orders can't be opened by clicking.
+    scenarios: [w2, w3, w4]
+  - title: Show every computed fact on a record
+    detail: A customer record shows 11 facts; churn risk, days since order, margin rank and return rate appear only as list columns or property charts by ID.
+    scenarios: [w5]
+  - title: Find anything by name or ID
+    detail: No global search or Cmd-K; the Ask box starts a chat; lists stop at 200 with no find by ID.
+    scenarios: [w1, w2, w3, w4, w6]
+  - title: Open a record from a Chat answer
+    detail: Pills open concepts only; table rows don't open.
+    scenarios: [w2, w4, w7]
+  - title: Filter or slice a list
+    detail: No filter on the record list; only Chat slices.
+    scenarios: [w1, w4, w6]
+  - title: Follow two links with a roll-up
+    detail: Record pages show one hop.
+    scenarios: [w2, w6, w8]
+  - title: Show a value's arithmetic and which input won
+    detail: Rule pages show the rule, never this record's numbers.
+    scenarios: [w3, w4, w5]
+  - title: A blank says why
+    detail: A dash with no reason.
+    scenarios: [w1]
+  - title: Act on a multi-selection
+    detail: Shift-click selects, the Inspector shows only the first.
+    scenarios: [w7]
+  - title: A right-click menu on the map
+    detail: "No context menu: no 'select neighbours', 'explain this'."
+    scenarios: [w1, w7]
+  - title: Save and hand on a set
+    detail: Saved items pin answers, not sets of records.
+    scenarios: [w5, w6, w7]
+  - title: Compare two records
+    detail: One record at a time.
+    scenarios: [w5]
+  - title: Check against a figure you trust, rerun
+    detail: No way to pin an expected figure or compare runs.
+    scenarios: [w1, w2, w3, w4, w5, w6, w7]
+  - title: Subtypes drawn without breaking the map
+    detail: Subtype rendering disrupts the layout today (G9).
+    scenarios: [w1, w4, w5]
+  - title: Charts on a record
+    detail: No time series on a record page; no proposed place.
+    scenarios: [w8]

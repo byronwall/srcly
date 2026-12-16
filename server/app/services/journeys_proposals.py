@@ -1,0 +1,383 @@
+"""
+Proposals: what a map could become, one file each, beside the map that holds today.
+
+A proposal file sits in a folder named for its map (``docs/journeys/srcly-ui.yaml`` →
+``docs/journeys/srcly-ui/<proposal>.yaml``). It has a ``proposal:`` title, a ``summary``, the map gaps it
+``closes``, the screens it adds (``surfaces``, each with an ``effort``), the moves it adds (``transitions``),
+``paths`` keyed by scenario ID, and optionally ``uses: [<other proposal>]`` to stand on another proposal's screens
+and moves. Everything in the file is proposed, so nothing in it needs ``status: proposed``.
+
+An older map that still holds proposed screens, moves and paths inline loads them as one proposal, "In the map"
+(``in-map``), and the check hints to move them into a file.
+
+The view and the CLI look at one *selection* at a time: ``today`` (the base map alone), one proposal (with the
+screens and moves of the proposals it uses, but only its own paths), or ``all`` (every proposal's screens and moves,
+and for each scenario the paths of the proposal whose best path gets the most people there). Every selection is
+the same raw union filtered, so each is normalized, checked and analysed by the same code as a single-file map.
+"""
+
+from __future__ import annotations
+
+import copy
+import difflib
+from pathlib import Path
+from typing import Any, Dict, List, Optional, Set, Tuple
+
+import yaml
+
+INLINE = "in-map"
+INLINE_TITLE = "In the map"
+TODAY = "today"
+ALL = "all"
+TAG = "_proposal"
+
+# The top-level fields a proposal file may have.
+FIELDS = {"proposal", "title", "summary", "closes", "uses", "surfaces", "transitions", "paths", "note"}
+
+
+def folder(rel: str) -> str:
+    """The folder a map's proposal files live in: the map's path without ``.yaml``."""
+    return rel.removesuffix(".yaml")
+
+
+def files(root: Path, rel: str) -> List[Path]:
+    """The proposal files beside a map, in name order. Only files with a top-level ``proposal:`` count."""
+    d = root / folder(rel)
+    if not d.is_dir():
+        return []
+    out = []
+    for p in sorted(d.glob("*.yaml")):
+        if p.name.endswith(".lock.json"):
+            continue
+        try:
+            head = p.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        if is_proposal_text(head):
+            out.append(p)
+    return out
+
+
+def is_proposal_text(text: str) -> bool:
+    return any(line.startswith("proposal:") for line in text.splitlines())
+
+
+def _as_list(value: Any) -> List[Any]:
+    if value is None:
+        return []
+    return value if isinstance(value, list) else [value]
+
+
+def _path_odds(path: Dict[str, Any]) -> Optional[float]:
+    ps = [st.get("p") for st in _as_list(path.get("steps")) if isinstance(st, dict)]
+    if not ps or not all(isinstance(p, (int, float)) for p in ps):
+        return None
+    odds = 1.0
+    for p in ps:
+        odds *= float(p)
+    return odds
+
+
+def gather(root: Path, rel: str, data: Dict[str, Any]) -> Tuple[Dict[str, Any], List[Dict[str, Any]], List[Dict[str, Any]]]:
+    """
+    The raw union of a map and its proposals, with every proposed item tagged ``_proposal: <id>``; the proposals,
+    in order (the inline one first); and the problems found while reading the proposal files.
+    """
+    raw = copy.deepcopy(data)
+    problems: List[Dict[str, Any]] = []
+    props: List[Dict[str, Any]] = []
+
+    def problem(pid: str, message: str, *, code: str, severity: str = "warning", fix: Optional[str] = None) -> None:
+        problems.append({"severity": severity, "code": code, "message": message, "proposal": pid, **({"fix": fix} if fix else {})})
+
+    surfaces = raw.get("surfaces") if isinstance(raw.get("surfaces"), dict) else {}
+    raw["surfaces"] = surfaces
+    transitions = [t for t in _as_list(raw.get("transitions"))]
+    raw["transitions"] = transitions
+    scenarios = [s for s in _as_list(raw.get("scenarios"))]
+    raw["scenarios"] = scenarios
+
+    # Inline proposed items: screens with status proposed, moves marked proposed or touching one, proposed paths.
+    inline_surfaces = [sid for sid, s in surfaces.items() if isinstance(s, dict) and s.get("status") == "proposed"]
+    for sid in inline_surfaces:
+        surfaces[sid][TAG] = INLINE
+    inline_moves = 0
+    for t in transitions:
+        if not isinstance(t, dict):
+            continue
+        if t.get("status") == "proposed" or str(t.get("from")) in inline_surfaces or str(t.get("to")) in inline_surfaces:
+            t[TAG] = INLINE
+            inline_moves += 1
+    inline_paths = 0
+    for scen in scenarios:
+        if not isinstance(scen, dict):
+            continue
+        for p in _as_list(scen.get("paths")):
+            if isinstance(p, dict) and str(p.get("kind") or "") == "proposed":
+                p[TAG] = INLINE
+                inline_paths += 1
+    if inline_surfaces or inline_paths:
+        props.append(
+            {
+                "id": INLINE,
+                "title": INLINE_TITLE,
+                "summary": "Proposed screens, moves and paths written inside the map itself. Move them into a proposal file to compare them with other proposals.",
+                "closes": [],
+                "uses": [],
+                "file": None,
+                "inline": True,
+            }
+        )
+        problems.append(
+            {
+                "severity": "hint",
+                "code": "inline-proposal",
+                "message": (
+                    f"the map holds {len(inline_surfaces)} proposed screens and {inline_paths} proposed paths inline; "
+                    f"they load as one proposal, {INLINE_TITLE!r}"
+                ),
+                "proposal": INLINE,
+                "fix": (
+                    f"move them into {folder(rel)}/<name>.yaml with a proposal: title, summary and closes "
+                    "(docs/journeys/README.md › Proposals), and drop status: proposed there"
+                ),
+            }
+        )
+
+    scen_by_id = {str(s.get("id")): s for s in scenarios if isinstance(s, dict) and s.get("id") is not None}
+    for i, s in enumerate(scenarios):
+        if isinstance(s, dict) and s.get("id") is None:
+            scen_by_id[f"s{i + 1}"] = s
+
+    for path in files(root, rel):
+        pid = path.stem
+        prel = path.relative_to(root).as_posix() if path.is_relative_to(root) else str(path)
+        try:
+            pdata = yaml.safe_load(path.read_text(encoding="utf-8"))
+        except (OSError, yaml.YAMLError) as exc:
+            problem(pid, f"{prel}: not valid YAML: {exc}".replace("\n", " "), code="bad-yaml", severity="error")
+            continue
+        if not isinstance(pdata, dict):
+            problem(pid, f"{prel}: a proposal is a YAML mapping", code="bad-yaml", severity="error")
+            continue
+        for key in pdata:
+            if str(key) not in FIELDS:
+                near = difflib.get_close_matches(str(key), sorted(FIELDS), n=1, cutoff=0.6)
+                problem(
+                    pid,
+                    f"{prel}: {key!r} is not a proposal field" + (f"; did you mean {near[0]!r}?" if near else ""),
+                    code="unknown-field",
+                    fix=f"known proposal fields: {', '.join(sorted(FIELDS))}",
+                )
+        meta = {
+            "id": pid,
+            "title": str(pdata.get("proposal") or pdata.get("title") or pid),
+            "summary": pdata.get("summary"),
+            "closes": [str(g) for g in _as_list(pdata.get("closes"))],
+            "uses": [str(u) for u in _as_list(pdata.get("uses"))],
+            "file": prel,
+            "inline": False,
+        }
+        props.append(meta)
+        psurf = pdata.get("surfaces") or {}
+        if not isinstance(psurf, dict):
+            problem(pid, f"{prel}: surfaces must be a mapping of id → surface", code="bad-proposal", severity="error")
+            psurf = {}
+        for sid, s in psurf.items():
+            sid = str(sid)
+            if sid in surfaces and surfaces[sid].get(TAG) != pid:
+                owner = surfaces[sid].get(TAG)
+                problem(
+                    pid,
+                    f"{prel}: surface {sid!r} is already {'in proposal ' + repr(owner) if owner else 'on the map'}; a proposal adds screens",
+                    code="duplicate-surface",
+                    severity="error",
+                    fix=f"rename it, or stand on the existing one{' with uses: [' + owner + ']' if owner else ''}",
+                )
+                continue
+            s = dict(s) if isinstance(s, dict) else {"title": str(s)}
+            s.setdefault("status", "proposed")
+            s[TAG] = pid
+            surfaces[sid] = s
+        for t in _as_list(pdata.get("transitions")):
+            if isinstance(t, dict):
+                t = dict(t)
+                t.setdefault("status", "proposed")
+                t[TAG] = pid
+            transitions.append(t)
+        ppaths = pdata.get("paths") or {}
+        if not isinstance(ppaths, dict):
+            problem(pid, f"{prel}: paths must be a mapping of scenario id → path or list of paths", code="bad-proposal", severity="error")
+            ppaths = {}
+        for scid, plist in ppaths.items():
+            scid = str(scid)
+            scen = scen_by_id.get(scid)
+            if scen is None:
+                problem(
+                    pid,
+                    f"{prel}: paths names scenario {scid!r}, which the map does not have",
+                    code="unknown-scenario",
+                    fix=(f"did you mean {m[0]!r}?" if (m := difflib.get_close_matches(scid, sorted(scen_by_id), n=1, cutoff=0.5)) else f"scenarios: {', '.join(sorted(scen_by_id))}"),
+                )
+                continue
+            existing = _as_list(scen.get("paths"))
+            for j, p in enumerate(_as_list(plist)):
+                if not isinstance(p, dict):
+                    continue
+                p = dict(p)
+                p["kind"] = "proposed"
+                p["id"] = f"{pid}-{p['id']}" if p.get("id") else f"{pid}-{scid}-{j + 1}"
+                p.setdefault("name", meta["title"])
+                p[TAG] = pid
+                existing.append(p)
+            scen["paths"] = existing
+
+    # A proposal others stand on comes before them, so the picker and the Proposals page read foundation first.
+    depth = {p["id"]: len(closure(p["id"], props)) for p in props}
+    props.sort(key=lambda p: (not p["inline"], depth[p["id"]], p["id"]))
+    ids = {p["id"] for p in props}
+    gap_titles = [str(g.get("title")) for g in _as_list(data.get("gaps")) if isinstance(g, dict) and g.get("title")]
+    gap_titles += [str(g) for g in _as_list(data.get("gaps")) if isinstance(g, str)]
+    for p in props:
+        for u in p["uses"]:
+            if u not in ids or u == p["id"]:
+                problem(
+                    p["id"],
+                    f"{p['file']}: uses {u!r}, which is not another proposal of this map",
+                    code="unknown-proposal",
+                    fix=f"proposals: {', '.join(sorted(ids - {p['id']})) or 'none yet'}",
+                )
+        for g in p["closes"]:
+            if gap_titles and g not in gap_titles:
+                near = difflib.get_close_matches(g, gap_titles, n=1, cutoff=0.4)
+                problem(
+                    p["id"],
+                    f"{p['file']}: closes {g!r}, which the map's gaps do not list",
+                    code="gap-name",
+                    severity="hint",
+                    fix=f"use the map's title: {near[0]!r}" if near else "gaps:\n  - {title: <the gap>, detail: <what is missing>}",
+                )
+    return raw, props, problems
+
+
+def closure(pid: str, props: List[Dict[str, Any]]) -> Set[str]:
+    """A proposal and every proposal it uses, directly or through another."""
+    by_id = {p["id"]: p for p in props}
+    out: Set[str] = set()
+    todo = [pid]
+    while todo:
+        x = todo.pop()
+        if x in out or x not in by_id:
+            continue
+        out.add(x)
+        todo.extend(by_id[x]["uses"])
+    return out
+
+
+def pick(raw: Dict[str, Any], structure: Set[str], paths: Dict[str, Set[str]] | Set[str]) -> Dict[str, Any]:
+    """
+    The raw map for one selection: today's items, the screens and moves of the proposals in ``structure``, and the
+    proposed paths of the proposals in ``paths`` (a set for every scenario, or a mapping scenario id → set).
+    """
+    out = dict(raw)
+    out["surfaces"] = {sid: s for sid, s in raw["surfaces"].items() if not isinstance(s, dict) or s.get(TAG) in (None, *structure)}
+    out["transitions"] = [t for t in raw["transitions"] if not isinstance(t, dict) or t.get(TAG) in (None, *structure)]
+    scenarios = []
+    for i, s in enumerate(raw["scenarios"]):
+        if not isinstance(s, dict):
+            scenarios.append(s)
+            continue
+        sid = str(s.get("id") or f"s{i + 1}")
+        keep = paths.get(sid, set()) if isinstance(paths, dict) else paths
+        s = dict(s)
+        s["paths"] = [p for p in _as_list(s.get("paths")) if not isinstance(p, dict) or p.get(TAG) is None or p.get(TAG) in keep]
+        scenarios.append(s)
+    out["scenarios"] = scenarios
+    return out
+
+
+def best_per_scenario(raw: Dict[str, Any], props: List[Dict[str, Any]]) -> Dict[str, Set[str]]:
+    """For All: each scenario keeps the paths of the one proposal whose best path gets the most people there."""
+    order = {p["id"]: i for i, p in enumerate(props)}
+    out: Dict[str, Set[str]] = {}
+    for i, s in enumerate(raw["scenarios"]):
+        if not isinstance(s, dict):
+            continue
+        sid = str(s.get("id") or f"s{i + 1}")
+        best: Optional[Tuple[float, int, str]] = None
+        for p in _as_list(s.get("paths")):
+            if not isinstance(p, dict) or p.get(TAG) is None:
+                continue
+            odds = _path_odds(p)
+            key = (odds if odds is not None else -1.0, -order.get(p[TAG], 0), p[TAG])
+            if best is None or key[:2] > best[:2]:
+                best = key
+        out[sid] = {best[2]} if best else set()
+    return out
+
+
+def selection(raw: Dict[str, Any], props: List[Dict[str, Any]], sel: str) -> Dict[str, Any]:
+    """The raw map for ``today``, one proposal's id, or ``all``."""
+    if sel == TODAY:
+        return pick(raw, set(), set())
+    if sel == ALL:
+        return pick(raw, {p["id"] for p in props}, best_per_scenario(raw, props))
+    return pick(raw, closure(sel, props), {sel})
+
+
+def resolve(sel: Optional[str], props: List[Dict[str, Any]]) -> str:
+    """The selection a request names, or All when it names none (or one this map does not have)."""
+    ids = {p["id"] for p in props}
+    if sel in (TODAY, ALL) or sel in ids:
+        return str(sel)
+    return ALL if props else TODAY
+
+
+def summarize(meta: Dict[str, Any], m: Dict[str, Any], props: List[Dict[str, Any]]) -> Dict[str, Any]:
+    """
+    One row of the Proposals page from a selection's loaded map: what the proposal adds, which scenarios it lifts and
+    by how much, what it costs, and points per unit of work. Lifts are against the best path today.
+    """
+    a = m["analysis"]
+    own = [s for s in m["surfaces"] if s.get("proposal") == meta["id"]] if meta["id"] != ALL else [s for s in m["surfaces"] if s.get("proposal")]
+    lifted = []
+    covered = 0
+    for s in a["scenarios"]:
+        if not s.get("best_proposed"):
+            continue
+        covered += 1
+        paths = {p["id"]: p for p in s["paths"]}
+        lifted.append(
+            {
+                "scenario": s["id"],
+                "lift": s["lift"],
+                "today": (paths.get(s["best_today"] or "") or {}).get("odds"),
+                "proposed": (paths.get(s["best_proposed"]) or {}).get("odds"),
+                "path": s["best_proposed"],
+                "verdict": (s.get("decision") or {}).get("verdict"),
+            }
+        )
+    points = sum(max(x["lift"] or 0, 0) for x in lifted) * 100
+    # Cost is every new screen its paths stand on, its own and those of the proposals it uses: all must be built.
+    build = a["build"]
+    units = sum(b["effort"]["units"] for b in build if b.get("effort")) if build else 0
+    unsized = [b["surface"] for b in build if not b.get("effort")]
+    titles = {p["id"]: p["title"] for p in props}
+    counts: Dict[str, int] = {}
+    for p in m.get("own_problems", []):
+        counts[p["severity"]] = counts.get(p["severity"], 0) + 1
+    return {
+        **{k: meta.get(k) for k in ("id", "title", "summary", "closes", "uses", "file", "inline")},
+        "uses_titles": [titles.get(u, u) for u in meta.get("uses") or []],
+        "surfaces": [{"id": s["id"], "title": s["title"], "effort": s.get("effort")} for s in own],
+        "moves": sum(1 for t in m["transitions"] if t.get("proposal") == meta["id"] or (meta["id"] == ALL and t.get("proposal"))),
+        "scenarios": lifted,
+        "covered": covered,
+        "lifted": sum(1 for x in lifted if (x["lift"] or 0) > 0),
+        "points": round(points, 1),
+        "build": [{"surface": b["surface"], "title": b["title"], "effort": b.get("effort"), "own": b["surface"] in {s["id"] for s in own}} for b in build],
+        "units": units,
+        "unsized": unsized,
+        "value": round(points / units, 1) if units and not unsized else None,
+        "problems": counts,
+    }
