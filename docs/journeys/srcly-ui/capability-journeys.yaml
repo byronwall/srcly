@@ -1,0 +1,10 @@
+# A proposal for docs/journeys/srcly-ui.yaml: everything here is proposed, so nothing needs status: proposed.
+proposal: Journeys from a capability
+summary: >-
+  A capability's rail would list the journey surfaces that name it, the reverse of the surface rail's capability
+  links, so someone reading a capability can see which scenarios stand on it. No scenario walks it yet, so it lifts
+  nothing until one does.
+closes: []
+
+transitions:
+  - {from: capabilities, to: journeys, label: Used in journeys}

@@ -1,0 +1,149 @@
+# A proposal for northwind.yaml beside this folder: everything here is proposed, so nothing needs status: proposed.
+proposal: Show the arithmetic
+summary: >-
+  Any value on a record opens its trace: the rule with this record's own inputs, which input won a 'larger of', the
+  rows behind a roll-up, and a step back to the source column; two records can be read side by side. Today a value is
+  a number with no way in, so proving it means rebuilding the rule by hand. Stands on Find anything and the checks
+  panel; without the collection view, lists are sorted the way they are today.
+closes: ["Show a value's arithmetic and which input won", Compare two records]
+uses: [find-and-check]
+
+surfaces:
+  p_trace:
+    title: Value trace
+    group: data
+    effort: {size: XL, reason: "needs provenance from the engine"}
+    summary: this record's inputs, winner marked
+    controls:
+      - the rule with this record's inputs
+      - the winner of a 'larger of' marked
+      - back to the source column
+      - what this value feeds
+    note: "Jeremy moments 21 to 25; Byron's G4 show the arithmetic. Prototyped in #2409 rule wiring."
+  p_compare:
+    title: Compare two records
+    group: data
+    effort: {size: M, reason: "two inspectors side by side"}
+    controls:
+      - two records side by side
+      - differences highlighted
+    note: Byron's G5. Jeremy lists it as a pattern no walk tests.
+
+transitions:
+  - {from: record, to: p_trace, label: pick a value}
+  - {from: p_trace, to: record, label: an input}
+  - {from: toplist, to: p_compare, label: pick two}
+  - {from: p_checks, to: p_trace, label: a miss opens}
+  - {from: p_trace, to: p_compare, label: compare with another record}
+
+paths:
+  w3:
+    - name: Trace the value
+      steps:
+        - at: p_search
+          via: [composer]
+          verbs: [Type]
+          do: "'Halvorsen' into Cmd-K"
+          p: 0.95
+          adds: "New screen: Find anything (Cmd-K)."
+        - at: record
+          verbs: [Click]
+          do: lifetime margin $8,993 on Halvorsen's record
+          p: 0.9
+          adds: "New link: clicking a value on a record opens its trace. Today values aren't clickable unless they're links to records."
+        - at: p_trace
+          verbs: [Read]
+          do: $12,489 − $3,496, the rule with this record's inputs
+          see: the rule in English and its numbers
+          p: 0.9
+          why: Moment 21.
+          adds: "New screen: Value trace (moment 21), showing the rule with this record's numbers filled in."
+        - at: record
+          verbs: [Click]
+          do: input O-00037, then line L-000122
+          p: 0.85
+          why: Trace both ways (25).
+          adds: New link from a trace input to its record (moment 25). The user still has to know that O-00037 is the order with the promotion; the trace lists 48 order margins.
+        - at: p_trace
+          verbs: [Read]
+          do: 15% promotion marked as the winner over 8% Gold, then down to $7.15 at the source column
+          p: 0.85
+          why: Moments 22, 23; needs the winning discount as a rule (Jeremy's data ask).
+          adds: "New content: the winner of a 'larger of' marked (moment 22) and a hop to the source column (moment 23). Data: the winning discount stored as a rule (Jeremy's ask)."
+        - at: p_checks
+          verbs: [Read]
+          do: "the check: acquisition cost $3,496 matches campaign spend"
+          see: match
+          p: 0.85
+          why: Moment 28.
+          adds: "New screen: Checks panel. $3,496 is typed in from campaign spend."
+  w4:
+    - name: Trace the loss
+      steps:
+        - at: toplist
+          via: [sidebar, concept_act]
+          verbs: [Click]
+          do: Order in the sidebar, then Show all
+          p: 0.85
+          adds: Exists today.
+        - at: toplist
+          verbs: [Click]
+          do: the Margin column header twice, to sort low to high
+          p: 0.35
+          why: "Without the collection view there is no filter: sorting is the way, as today, and it sorts only the rows loaded."
+          adds: Exists today
+        - at: record
+          verbs: [Click]
+          do: O-00068
+          p: 0.95
+          adds: Exists today.
+        - at: p_trace
+          verbs: [Click, Read]
+          do: net revenue, then $5,443.39 − $1,561.65
+          p: 0.9
+          why: Moment 21.
+          adds: "New screen: Value trace (moment 21)."
+        - at: record
+          verbs: [Click, Read]
+          do: "the trace's list of rows behind the roll-up, then R-0014: short-dated, $1,561.65"
+          p: 0.85
+          why: Moment 24.
+          adds: "New content: the trace lists the rows behind a roll-up, as links (moment 24)."
+        - at: p_checks
+          verbs: [Read]
+          do: "the check: refunds match the returns system"
+          p: 0.85
+          adds: "New screen: Checks panel; $1,561.65 typed in from the returns system."
+  w5:
+    - name: Trace the score
+      steps:
+        - at: concept_act
+          via: [sidebar]
+          verbs: [Click]
+          do: Customer in the sidebar
+          see: The Activity tab's top list, with Marisol Kitchen at row 3
+          p: 0.85
+          why: "Unchanged from today: without the collection view, the top list is where a high-value customer shows."
+          adds: Exists today
+        - at: record
+          verbs: [Click, Read]
+          do: Marisol Kitchen, then churn risk 0.54 and her last order date, 28 June 2026
+          p: 0.9
+          adds: Exists today, if last order date is a property on Customer.
+        - at: p_trace
+          verbs: [Click, Read]
+          do: churn risk, then the eight inputs and each one's pull
+          p: 0.85
+          why: Moment 21; needs contributions as a rule (Jeremy's data ask).
+          adds: "New screen: Value trace. Data: each input's contribution stored as a rule (Jeremy's ask)."
+        - at: p_compare
+          verbs: [Click, Read]
+          do: Compare with Silverline Hotels, then 0.54 against 0.93 and 23 orders against 3
+          p: 0.8
+          why: G5.
+          adds: "New screen: Compare two records (G5)."
+        - at: p_checks
+          verbs: [Read]
+          do: "the check: last order 28 June and 23 orders match the order system"
+          p: 0.85
+          adds: "New screen: Checks panel; figures typed in from the order system."

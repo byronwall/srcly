@@ -35,6 +35,7 @@ import { scopeDisplayName } from "./utils/explorerScope";
 import { rememberPath } from "./utils/recentPaths";
 
 const CodeModal = lazy(() => import("./components/CodeModal/CodeModal.tsx"));
+const NO_TREE_VIEWS = new Set(["journeys", "capabilities", "flows"]);
 const CompareApp = lazy(() => import("./compare/CompareApp.tsx"));
 
 // Stop waiting for the first treemap paint after this long (a hidden tab
@@ -183,8 +184,14 @@ function AppContent(props: { active: boolean }) {
   const [filterQuery, setFilterQuery] = createSignal("");
   const { excludedPaths } = useMetricsStore();
   const sidebar = useSidebarLayout();
-  // Data flow needs its width for the graph and the inspector; the file tree folds to its rail on a narrow window.
-  sidebar.autoCollapse(() => location().view === "graph" && isDataFlow(location()) && sidebar.windowWidth() < FLOW_NARROW_WIDTH);
+  // The file tree folds to its rail where it does not drive the view: Journeys, Capabilities and Flows have their own
+  // lists and never follow a tree selection, and data flow needs its width on a narrow window. Not remembered: the
+  // rail or `[` opens it for this visit, and the tree views reopen it.
+  sidebar.autoCollapse(
+    () =>
+      NO_TREE_VIEWS.has(location().view) ||
+      (location().view === "graph" && isDataFlow(location()) && sidebar.windowWidth() < FLOW_NARROW_WIDTH),
+  );
   const [analysisPath, setAnalysisPath] = createSignal(location().repo);
   let resolveTreemapPaint: (() => void) | null = null;
   let pendingNotice: string | null = null;

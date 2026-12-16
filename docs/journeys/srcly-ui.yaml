@@ -1,0 +1,280 @@
+# How srcly's app is laid out: every screen a person reaches and the move that gets them there, and two
+# jobs walked through it. Files are the client files behind each surface, so `srcly journeys check` flags
+# this map when one of them changes. The loop: docs/journeys/README.md.
+map: srcly-ui
+title: Srcly app surfaces
+subtitle: Every screen of the srcly app and the clicks between them
+modalities: [click, proposed]
+groups:
+  start: Before a scan
+  shell: On every screen
+  views: Views of one scan
+  detail: Over any view
+  compare: Compare two refs
+
+surfaces:
+  first_run:
+    title: First-run screen
+    group: start
+    controls: [Analyze target cards, path bar with autocomplete, recent folders]
+    note: Shown when the URL names no repo.
+    files: [client/src/App.tsx, client/src/components/FilePicker.tsx]
+  scan_progress:
+    title: Scan progress
+    group: start
+    controls: [phase list with counts, Cancel]
+    files: [client/src/components/feedback/ScanProgress.tsx, client/src/services/scanJobs.ts]
+
+  location_bar:
+    title: Location bar
+    group: shell
+    controls: [Up, "folder menu: rescan, browse, recents", breadcrumb, History, Compare]
+    global: true
+    note: The Compare button sits in the app header beside the bar (App.tsx).
+    files: [client/src/navigation/LocationBar.tsx, client/src/navigation/FolderMenu.tsx, client/src/navigation/HistoryMenu.tsx, client/src/App.tsx]
+  explorer:
+    title: Explorer sidebar
+    group: shell
+    controls: [Tree and Hot Spots tabs, filter box, column picker, scope bar, "collapse with the [ key"]
+    note: Folds to its rail in Journeys, Capabilities and Flows, where it drives nothing; the rail or [ opens it for the visit.
+    global: true
+    files: [client/src/components/Explorer.tsx, client/src/components/HotSpotList.tsx, client/src/components/HotSpotItem.tsx, client/src/components/ExplorerScopeBar.tsx]
+  view_switch:
+    title: View switch
+    group: shell
+    controls: [Capabilities, Treemap, Graph, 2x2, Changes, Flows, Journeys, file-type filter, color metric]
+    global: true
+    files: [client/src/viz/treemap/components/TreemapHeader.tsx]
+
+  capabilities:
+    title: Capabilities
+    group: views
+    controls: [area boxes sized by LOC, Color by lens, Size by, guide picker, Show links, Test gaps 2x2]
+    note: The landing view when the repo has docs/capabilities/*.yaml.
+    files: [client/src/viz/capabilities/CapabilitiesView.tsx, client/src/viz/capabilities/LensBar.tsx, client/src/viz/capabilities/GuideMenu.tsx]
+  treemap:
+    title: Treemap
+    group: views
+    controls: [tiles by LOC colored by metric, click selects, double-click zooms, right-click node menu, inspector rail]
+    note: The landing view without a capabilities map.
+    files: [client/src/components/Treemap.tsx, client/src/viz/treemap/components/TreemapCanvas.tsx, client/src/viz/treemap/components/TreemapInspector.tsx]
+  graph:
+    title: Import graph
+    group: views
+    controls: [Imports / Data flow / Symbols switch, focus box with in and out sides, Shift-click opens in place, legend]
+    files: [client/src/viz/deps/DependencyView.tsx, client/src/viz/deps/DependencyCanvas.tsx]
+  symbols:
+    title: Symbols mode
+    group: views
+    controls: [kind chips, Tests toggle, referrers left and referenced right, path between two symbols]
+    files: [client/src/viz/deps/symbols/SymbolsView.tsx, client/src/viz/deps/symbols/SymbolInspector.tsx]
+  dataflow:
+    title: Data flow mode
+    group: views
+    controls: [route picker, trace question, lit origins and ends, inspector]
+    note: Needs Node and the data-flow engine; says why by name when it cannot run.
+    files: [client/src/viz/deps/flow/FlowView.tsx, client/src/viz/deps/flow/RoutePicker.tsx]
+  scatter:
+    title: 2x2
+    group: views
+    controls: [preset menu, draggable cut-offs, quadrant lists]
+    files: [client/src/viz/scatter/ScatterView.tsx, client/src/viz/scatter/QuadrantPanel.tsx]
+  changes:
+    title: Change Lens
+    group: views
+    controls: [window presets and Custom, Touched / Net, review buckets, chunk diff]
+    files: [client/src/changelens/ChangeLensView.tsx, client/src/changelens/WindowBar.tsx]
+  flows:
+    title: Flows
+    group: views
+    controls: [entry group switch, flows × files grid, Read this flow]
+    note: Static call-graph flows, not user flows.
+    files: [client/src/viz/flows/FlowsView.tsx, client/src/viz/flows/FlowReader.tsx]
+  journeys:
+    title: Journeys
+    group: views
+    controls: [map picker (rows by folder with scenarios, screens and freshness), proposal picker (Today, each proposal with what it lifts and costs, All, Compare proposals), Scenarios, Graph or Build, scorecard of every scenario, verdict over the lanes, step lanes per path with arrow keys, focused step with its screenshot, surface graph with selectable moves and groups, Proposals page, map problems, freshness, rail width grip]
+    files: [client/src/viz/journeys/JourneysView.tsx, client/src/viz/journeys/JourneyScorecard.tsx, client/src/viz/journeys/JourneyBuild.tsx, client/src/viz/journeys/JourneyProposals.tsx, client/src/viz/journeys/JourneyPicker.tsx, client/src/viz/journeys/JourneyVerdict.tsx, client/src/viz/journeys/JourneyStrip.tsx, client/src/viz/journeys/JourneyScenarioNav.tsx, client/src/viz/journeys/JourneyCanvas.tsx, client/src/viz/journeys/JourneyRail.tsx, client/src/viz/journeys/model.ts, client/src/viz/journeys/shots.tsx]
+
+  code:
+    title: Code viewer
+    group: detail
+    controls: [outline with /, metrics rail, "metric overlay, stepped with [ and ]", findings, recent commits, in journeys]
+    files: [client/src/components/CodeModal/CodeModal.tsx, client/src/components/CodeModal/MetricsSidebar.tsx, client/src/components/CodeModal/FileJourneys.tsx]
+  node_menu:
+    title: Node actions menu
+    group: detail
+    controls: [Focus, Open code, Show folder, Show references]
+    files: [client/src/navigation/NodeActionsMenu.tsx]
+  goto:
+    title: Go-to palette
+    group: detail
+    controls: ["search folders, files and symbols", Enter focuses, Cmd-Enter opens code]
+    files: [client/src/viz/deps/GoToPalette.tsx]
+
+  compare:
+    title: Compare mode
+    group: compare
+    controls: [ref picker with PRs, summary strip, treemap and graph of the change, scorecard]
+    files: [client/src/compare/CompareApp.tsx, client/src/compare/ComparePicker.tsx]
+
+transitions:
+  - {from: first_run, to: scan_progress, label: Analyze}
+  - {from: scan_progress, to: capabilities, label: Scan ends (with a map)}
+  - {from: scan_progress, to: treemap, label: Scan ends (no map)}
+  - {from: location_bar, to: first_run, label: Folder menu › Browse}
+  - {from: location_bar, to: scan_progress, label: Folder menu › Rescan}
+  - {from: location_bar, to: compare, label: Compare}
+  - {from: view_switch, to: capabilities, label: Capabilities}
+  - {from: view_switch, to: treemap, label: Treemap}
+  - {from: view_switch, to: graph, label: Graph}
+  - {from: view_switch, to: scatter, label: 2x2}
+  - {from: view_switch, to: changes, label: Changes}
+  - {from: view_switch, to: flows, label: Flows}
+  - {from: view_switch, to: journeys, label: Journeys}
+  - {from: explorer, to: treemap, label: Click a row (zooms)}
+  - {from: explorer, to: code, label: Shift-Enter on a hot spot}
+  - {from: explorer, to: code, label: 'Click "in <function>" under a hot spot'}
+  - {from: treemap, to: code, label: Double-click a file}
+  - {from: treemap, to: node_menu, label: Right-click a tile}
+  - {from: treemap, to: graph, label: Inspector › Graph}
+  - {from: capabilities, to: code, label: Open a file at its anchor}
+  - {from: capabilities, to: treemap, label: Unclaimed › a file}
+  - {from: graph, to: symbols, label: Symbols switch}
+  - {from: graph, to: dataflow, label: Data flow switch}
+  - {from: graph, to: goto, label: Press /}
+  - {from: graph, to: node_menu, label: Box menu on hover}
+  - {from: goto, to: graph, label: Enter focuses}
+  - {from: node_menu, to: code, label: Open code}
+  - {from: node_menu, to: symbols, label: Show references}
+  - {from: scatter, to: code, label: Double-click a point}
+  - {from: changes, to: code, label: Open a chunk's side}
+  - {from: changes, to: compare, label: Exact compare receipt}
+  - {from: flows, to: code, label: Open the picked file}
+  - {from: flows, to: symbols, label: Symbol graph}
+  - {from: journeys, to: code, label: Open a surface's file}
+  - {from: code, to: journeys, label: In journeys}
+  - {from: compare, to: code, label: Double-click a file}
+
+gaps:
+  - title: No function-level view of a change
+    detail: Compare and Change Lens rank files and totals. Which function got worse is found by opening each file and reading its metrics.
+    scenarios: [review_pr]
+  - title: Row click does not open code
+    detail: A Hot Spots row click selects and zooms the treemap; opening code takes a double-click, Enter, or the small "in <function>" link.
+    scenarios: [find_worst_function]
+
+context: >-
+  Scenario odds are estimates for a first-time person, written from the client code under client/src
+  (Explorer, HotSpotList, HotSpotItem, MetricsTable, App header, compare/*), not measured. No data
+  seed: each path assumes a repo with a scan done and, for review_pr, an open PR visible to gh.
+
+scenarios:
+  - id: find_worst_function
+    title: Find the most complex file and read its worst function
+    who: A developer in week one on an unfamiliar repo, asked by their lead to start refactoring where it hurts most
+    question: Which file is the most complex, and which function in it is the worst?
+    story: >-
+      They have scanned the repo and are looking at the landing view. They know nothing about the code.
+      Done when they are reading the function that sets the file's maximum complexity.
+    expect:
+      - value: The top file by Complexity and the function named under it
+        where: Explorer › Hot Spots, first row, with "in <function> · L<line>"
+        means: The row's max is set by that function, so it is the worst function in the file
+    paths:
+      - name: Click through today
+        kind: click
+        steps:
+          - at: explorer
+            verbs: [Click]
+            do: the Hot Spots tab above the explorer list (it opens on Tree)
+            see: A list ranked by Complexity, Files, worst first, with a bar under each row
+            p: 0.8
+            why: The tab sits beside Tree and the flame icon and name say what it is; the view opens on Tree so it must be found.
+          - at: explorer
+            verbs: [Read]
+            do: the first row and its value
+            see: "Rank 1 with the file path, its complexity value and a line 'in <function> · L<n>'"
+            p: 0.85
+            why: Rank by Complexity is the default and the list is worst first, so the top row is the answer.
+          - at: code
+            verbs: [Click]
+            do: the small 'in <function>' link under the top row, not the row
+            see: The code viewer opens on the file, scrolled to the function's lines
+            p: 0.6
+            why: The link is small muted text; a row click only selects and zooms the treemap, and opening the file needs a double-click, so first-timers get the wrong result.
+          - at: code
+            verbs: [Read]
+            do: the function, with the metrics rail beside it
+            see: The function's lines with the file's metrics on the left
+            p: 0.85
+            why: The viewer lands on the function's line range; metrics are one rail away.
+    wrong_turns:
+      - at: explorer
+        turn: Clicks the top row expecting the code to open
+        cost: The treemap zooms and selects instead; one more double-click, or a user who gives up
+      - at: explorer
+        turn: Stays on Tree and sorts by a column
+        cost: Sorts by size (loc) by default, so the biggest file is read as the most complex
+    gaps: [Row click does not open code]
+
+  - id: review_pr
+    title: See what a PR changed and whether it made the code worse
+    who: A reviewer on a team with the PR open on GitHub, who has to approve or push back before the afternoon
+    question: What did this PR change, and did it make the code more complex or harder to maintain?
+    story: >-
+      They know the PR number and have the repo open in srcly. They want a verdict on the risk
+      metrics and the specific places that got worse. Done when they can name the functions that regressed.
+    expect:
+      - value: Per-metric verdict over the changed files (for example complexity worse in 3 files) and the files and functions behind it
+        where: Compare › Scorecard › Risk metrics, then the file's code
+        means: A worse metric total is only useful with the place that caused it
+    paths:
+      - name: Click through today
+        kind: click
+        steps:
+          - at: compare
+            via: [location_bar]
+            verbs: [Click]
+            do: Compare in the top bar
+            see: The compare picker opens over an empty Compare screen
+            p: 0.85
+            why: Labelled button with a title saying what it does.
+          - at: compare
+            verbs: [Scan, Click]
+            do: the PR in the picker's PRs tab (Mine or All open), or type its number
+            see: A scan of both sides starts and progress shows
+            p: 0.75
+            why: PRs is the first tab and the search takes a number; the Mine and All open split and a PR without a local head add doubt.
+          - at: compare
+            verbs: [Read, Decide]
+            do: the summary strip and the Risk metrics in the scorecard
+            see: Per-metric verdicts, file counts worse and better, and a files table
+            p: 0.7
+            why: Many metrics can mix worse and better; there is no single verdict.
+          - at: compare
+            verbs: [Click]
+            do: Most regressed above the files table
+            see: Files flat, most regressed first
+            p: 0.5
+            why: The table opens on Folders and the sort is a small control above it.
+          - at: code
+            verbs: [Click, Scan]
+            do: a regressed file with a double-click to open it
+            see: The code viewer on that file with its metrics
+            p: 0.55
+            why: The row single-click only selects it; opening is a double-click nothing hints at.
+          - at: code
+            verbs: [Scan, Work out]
+            do: the file's metrics and functions to find which one got worse
+            see: Current metrics only; no before value per function
+            p: 0.3
+            why: Compare stops at the file, so they must guess a function and compare numbers with the base by hand.
+    wrong_turns:
+      - at: compare
+        turn: Opens the Changes view instead of Compare
+        cost: Gets commit windows and chunks, not a before and after score for the PR
+      - at: compare
+        turn: Reads the Size totals as the verdict
+        cost: Growth is expected and says nothing about quality
+    gaps: [No function-level view of a change]

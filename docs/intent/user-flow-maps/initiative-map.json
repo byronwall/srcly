@@ -1,0 +1,316 @@
+{
+  "schema_version": "0.5.0",
+  "initiative": {
+    "title": "User flow maps",
+    "slug": "user-flow-maps",
+    "scale": "capability",
+    "current_phase": "shape",
+    "last_updated": "2026-12-15",
+    "summary": "Turn the TASK-0285 Rel app feature map (surfaces, transitions, golden scenarios, step evidence, before/after odds) into a repeatable product, possibly rendered by srcly beside capabilities.",
+    "status": "planned",
+    "next_action": "Byron decides the srcly Journeys branch and PR in the srcly session; then plan durable-map listing and capability back-links."
+  },
+  "artifacts": {
+    "intent_brief": {
+      "path": "intent-brief.md",
+      "status": "draft",
+      "updated_at": "2026-12-15"
+    },
+    "brainstorm": {
+      "path": "brainstorm.md",
+      "status": "not-requested",
+      "updated_at": null
+    },
+    "shape_brief": {
+      "path": "shape-brief.md",
+      "status": "draft",
+      "updated_at": "2026-12-15"
+    },
+    "implementation_plan": {
+      "path": "implementation-plan.md",
+      "status": "not-created",
+      "updated_at": null
+    }
+  },
+  "sources": [
+    {
+      "id": "S1",
+      "type": "qa",
+      "location": "conversation 2026-12-15",
+      "anchor": "Byron's request to productize the feature map",
+      "authority": "user"
+    },
+    {
+      "id": "S2",
+      "type": "repo",
+      "location": "/Users/byronwall/repos/daily-planning/tasks/TASK-0285/feature-map",
+      "anchor": "data.js, scenarios.js, surfaces.draft, tour-steps.mjs, index.html",
+      "authority": "repo"
+    },
+    {
+      "id": "S3",
+      "type": "repo",
+      "location": "docs/capabilities.md",
+      "anchor": "Schema, Guides",
+      "authority": "repo"
+    },
+    {
+      "id": "S4",
+      "type": "repo",
+      "location": "docs/CODE_MAP.md",
+      "anchor": "Flows view; Capabilities view",
+      "authority": "repo"
+    },
+    {
+      "id": "qa-round-1",
+      "type": "qa",
+      "location": "conversation 2026-12-15",
+      "anchor": "round 1 answers",
+      "authority": "user"
+    },
+    {
+      "id": "S5",
+      "type": "repo",
+      "location": "docs/intent/user-flow-maps/srcly-integration.md",
+      "anchor": "Recommendation",
+      "authority": "repo"
+    }
+  ],
+  "intent": {
+    "claims": [
+      {
+        "id": "C1",
+        "statement": "The feature map's combination of app graph, task scenarios and before/after is the valued outcome.",
+        "kind": "goal",
+        "sources": [
+          "S1"
+        ],
+        "confidence": "high"
+      },
+      {
+        "id": "C2",
+        "statement": "Build it as a product with a data model, not a per-app hand-built page.",
+        "kind": "goal",
+        "sources": [
+          "S1"
+        ],
+        "confidence": "high"
+      },
+      {
+        "id": "C3",
+        "statement": "Srcly renders it, tied fairly tightly to capabilities; altering the capabilities schema is allowed.",
+        "kind": "hypothesis",
+        "sources": [
+          "S1",
+          "S3"
+        ],
+        "confidence": "high"
+      },
+      {
+        "id": "C4",
+        "statement": "Both modes: throwaway on the spot, or durable docs kept fresh by file hashes.",
+        "kind": "open",
+        "sources": [
+          "S1"
+        ],
+        "confidence": "high"
+      },
+      {
+        "id": "C5",
+        "statement": "Useful in layers: map alone, plus a scenario, plus a proposed alternative; screenshots optional.",
+        "kind": "requirement",
+        "sources": [
+          "qa-round-1"
+        ],
+        "confidence": "high"
+      },
+      {
+        "id": "C6",
+        "statement": "Odds are labeled estimates; golden values are prose, not assertions; no SDLC linking.",
+        "kind": "decision",
+        "sources": [
+          "qa-round-1"
+        ],
+        "confidence": "high"
+      },
+      {
+        "id": "C7",
+        "statement": "Agents author maps; path kinds are modalities the map declares (click, agent), not a fixed set.",
+        "kind": "decision",
+        "sources": [
+          "qa-round-1"
+        ],
+        "confidence": "high"
+      },
+      {
+        "id": "C8",
+        "statement": "Surfaces are their own nodes referencing capability IDs and files without claiming LOC; srcly names the view Journeys (docs/journeys/*.yaml, <map>.lock.json).",
+        "kind": "decision",
+        "sources": [
+          "S5"
+        ],
+        "confidence": "medium"
+      }
+    ],
+    "themes": [],
+    "conflicts": [],
+    "human_questions": []
+  },
+  "brainstorm": {
+    "status": "not-requested",
+    "requested_count": 7,
+    "options": [],
+    "selected_option": null
+  },
+  "shape": {
+    "status": "draft",
+    "appetite": null,
+    "problem": null,
+    "recommended_shape": "One YAML schema (v0) for surfaces, transitions, scenarios and paths; rendered by a standalone skill shell and by a srcly view.",
+    "success_moves": [],
+    "first_proof": {
+      "question": "Can srcly render the converted Northwind map and a graph-only map of its own UI on schema v0, as well as the shell does?",
+      "artifact": "Northwind map in schema v0 rendered by the shell and by a srcly prototype view, plus a graph-only srcly map",
+      "decision_rule": "If srcly needs no schema changes beyond v0, srcly becomes the main home and the shell stays for throwaway maps; otherwise settle the schema before either track continues."
+    },
+    "rabbit_holes": [],
+    "open_decisions": [
+      "How many durable maps a repo holds and what lists them",
+      "Schema: a flag for surfaces reachable from anywhere (sidebar, Cmd-K); 24 Northwind moves lack a transition"
+    ]
+  },
+  "implementation": {
+    "status": "not-started",
+    "repository_snapshot": {
+      "root": null,
+      "revision": null,
+      "worktree_status": null,
+      "subsystems": [],
+      "test_commands": [],
+      "deployment_surfaces": []
+    },
+    "dependencies": [],
+    "fast_local_loop": null,
+    "milestones": [],
+    "cut_line": [],
+    "open_decisions": []
+  },
+  "history": [
+    {
+      "date": "2026-12-15",
+      "event": "Initiative created from the TASK-0285 prototype; intent brief drafted; question round 1 asked."
+    },
+    {
+      "date": "2026-12-15",
+      "event": "Round 1 answered; moved to shape with two parallel proof tracks."
+    },
+    {
+      "date": "2026-12-15",
+      "event": "First proof passed: srcly Journeys rendered the converted Northwind map (21 surfaces, 8 scenarios) and a graph-only srcly UI map on v0 with only optional additions (subtitle etc. from the shell); freshness check warns on a touched file. Shell skill published in bdw-agents as user-flow-map. Per the decision rule, srcly is the main home and the shell stays for throwaway maps."
+    },
+    {
+      "date": "2026-12-15",
+      "event": "srcly Journeys 10x pass: step lanes with focus panel, path-vs-transition check, live reload, code viewer back-links. Uncommitted; full server suite and pnpm e2e not run."
+    }
+  ],
+  "closure": null,
+  "question_rounds": {
+    "focus": "intent and shape of a user flow map product",
+    "per_round": 14,
+    "planned_rounds": 1,
+    "status": "complete",
+    "rounds": [
+      {
+        "round": 1,
+        "theme": "use, model, srcly integration",
+        "source": "qa-round-1",
+        "questions": [
+          {
+            "n": 1,
+            "question": "When do you reach for this?",
+            "answer": "All of them: raw prototyping (a complement to the sleuth process), PRs, explainers.",
+            "effect": "Many entry points; the tool must be quick to start."
+          },
+          {
+            "n": 2,
+            "question": "Who reads the finished map?",
+            "answer": "A developer as a thinking tool; the team possibly; PR reviewers maybe; not outside engineering for now.",
+            "effect": "Developer tool; no polish for non-engineers."
+          },
+          {
+            "n": 3,
+            "question": "Temporary or in the repo?",
+            "answer": "Either. Fast enough to make on the spot and throw away; separately it can be durable docs.",
+            "effect": "Both modes; the durable mode needs a viewer for many flows."
+          },
+          {
+            "n": 4,
+            "question": "What must fail a check?",
+            "answer": "Like capabilities: flows link to files, and a linter flags a file changed while the flow did not (hashes match).",
+            "effect": "Freshness by file hashes, not selector or screenshot checks."
+          },
+          {
+            "n": 5,
+            "question": "Graph or scenarios first?",
+            "answer": "Both; documentation-first (graph first) slightly more likely.",
+            "effect": "The map alone must stand; scenarios are optional layers."
+          },
+          {
+            "n": 6,
+            "question": "What are the odds?",
+            "answer": "Estimates, qualitative to semi-quantitative.",
+            "effect": "Keep p as labeled estimates."
+          },
+          {
+            "n": 7,
+            "question": "Is Chat a general kind?",
+            "answer": "Rel app-specific; an agent is one modality among others, included where an app has one, never canonical.",
+            "effect": "Path kinds are modalities the map declares, not a fixed set."
+          },
+          {
+            "n": 8,
+            "question": "Golden values as assertions?",
+            "answer": "No. They describe expected behavior to anchor where a path fails.",
+            "effect": "Golden values stay prose."
+          },
+          {
+            "n": 9,
+            "question": "Link proposals to tickets?",
+            "answer": "None of those; it is just a tool.",
+            "effect": "No SDLC linking."
+          },
+          {
+            "n": 10,
+            "question": "Who writes it?",
+            "answer": "Agents.",
+            "effect": "Optimize the format for agent authoring."
+          },
+          {
+            "n": 11,
+            "question": "App-specific capture setup?",
+            "answer": "The agent figures out screenshots, with hints. The tool must be useful with no screenshots; value layers: map, map plus a scenario, plus a proposed alternative.",
+            "effect": "Screenshots optional; layered value."
+          },
+          {
+            "n": 12,
+            "question": "Tie to capabilities?",
+            "answer": "Fairly tightly; a thin translation layer; altering how capabilities work is fine since nobody uses them yet.",
+            "effect": "Capabilities schema may change to host flows."
+          },
+          {
+            "n": 13,
+            "question": "Srcly only or standalone too?",
+            "answer": "Parallel paths: a common shell like the prototype you fill with data, and srcly integration, which he prefers long term.",
+            "effect": "Two renderers of one data model."
+          },
+          {
+            "n": 14,
+            "question": "First proof?",
+            "answer": "Run a (srcly) and the general tool in parallel; the general tool may start as a skill with a template.",
+            "effect": "Two parallel tracks."
+          }
+        ]
+      }
+    ]
+  }
+}

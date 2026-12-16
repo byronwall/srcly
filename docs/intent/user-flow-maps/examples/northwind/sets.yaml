@@ -1,0 +1,223 @@
+# A proposal for northwind.yaml beside this folder: everything here is proposed, so nothing needs status: proposed.
+proposal: Work with sets of records
+summary: >-
+  Lists become sets you can filter, follow two links out with a roll-up, select on the map, save and hand on. Today a
+  list shows the first rows of one concept with fixed columns, a multi-selection on the map does nothing, and a Chat
+  answer's rows cannot be opened. Stands on Find anything and the checks panel for the first and last steps.
+closes: [Filter or slice a list, Follow two links with a roll-up, Act on a multi-selection, A right-click menu on the map, Save and hand on a set, Open a record from a Chat answer]
+uses: [find-and-check]
+
+surfaces:
+  p_coll:
+    title: Collection view
+    group: data
+    effort: {size: L, reason: "a new table view with filters"}
+    summary: filter, slice, follow two links, roll up
+    controls:
+      - filter or slice a list by a property
+      - a set's links followed one or two hops
+      - roll-up per row
+      - show me these rows
+    note: Jeremy moments 15, 19, 24; Byron's G2 filter, G3 multi-hop lists, and his product-by-orders pivot.
+  p_sel:
+    title: Selections panel
+    group: shared
+    effort: {size: M, reason: "a saved list beside the map"}
+    summary: name, save, combine
+    controls:
+      - name a set
+      - save
+      - combine two sets
+      - rerun later
+    note: Jeremy moment 2; Byron's G6 save a set. First to drop if over appetite.
+  p_many:
+    title: Inspector for many
+    group: start
+    effort: {size: L, reason: "every inspector field over a set"}
+    summary: summarise a selection
+    controls:
+      - lasso or shift-click a whole process
+      - "summary of the selection: concepts, links, rules"
+      - name, save, ask about it
+    note: Jeremy moments 1 and 4. Shift-click exists today; only the summary is missing.
+  p_ctx:
+    title: Right-click menu on the map
+    group: start
+    effort: {size: S, reason: "a menu over actions that exist"}
+    summary: select neighbours, explain this
+    controls:
+      - select neighbours
+      - explain this to me
+      - find usages
+      - two or three suggested questions
+    note: "Byron, December 15 recording at 12:15: 'right-click on a concept and say explain this to me'."
+
+transitions:
+  - {from: mapview, to: p_ctx, label: right-click}
+  - {from: p_ctx, to: p_many, label: select neighbours}
+  - {from: p_ctx, to: convo, label: explain this}
+  - {from: mapview, to: p_many, label: lasso}
+  - {from: p_many, to: p_sel, label: save}
+  - {from: p_many, to: p_coll, label: open records}
+  - {from: toplist, to: p_coll, label: "filter, as a set"}
+  - {from: record, to: p_coll, label: two links out}
+  - {from: convo, to: record, label: open a row}
+  - {from: p_sel, to: p_coll, label: drill in}
+  - {from: p_coll, to: record, label: open a row}
+  - {from: p_coll, to: p_sel, label: save as a set}
+
+paths:
+  w2:
+    - name: Sets, found and checked
+      steps:
+        - at: p_search
+          via: [composer]
+          verbs: [Type]
+          do: "'Halvorsen' into Cmd-K"
+          see: Halvorsen Foods
+          p: 0.95
+          why: Find by name (moment 5).
+          adds: "New screen: Find anything (Cmd-K), searching record names (moments 5, 16)."
+        - at: record
+          verbs: [Click, Read]
+          do: Halvorsen Foods, then 48 orders and $74,484
+          see: Record facts
+          p: 0.95
+          adds: "Exists today: order count and revenue are facts on the record."
+        - at: p_coll
+          verbs: [Click, Read]
+          do: a link two hops out (customer → lines → products), then spend by supplier
+          see: Spend by product and by supplier
+          p: 0.8
+          why: Moment 19, and Byron's product-by-orders pivot at 15:43.
+          adds: "New screen: Collection view, two links out with a spend roll-up (moment 19). Data N4 (Customer buys Product) would give a one-hop products list today, without spend."
+        - at: p_search
+          via: [composer]
+          verbs: [Type]
+          do: "'O-00010' into Cmd-K"
+          see: the order
+          p: 0.95
+          why: "Byron at 16:32: 'I just want that order on screen'."
+          adds: "New: Cmd-K also searches record IDs (moment 16)."
+        - at: record
+          verbs: [Click, Read]
+          do: O-00010 and its shipment
+          see: Shipped, BlueRoute, $70.34
+          p: 0.9
+          adds: Exists today.
+        - at: p_checks
+          verbs: [Read]
+          do: "the check: 48 orders and $74,484 match billing"
+          see: match
+          p: 0.85
+          why: Moment 28.
+          adds: "New screen: Checks panel. The expected 48 and $74,484 are typed in from billing."
+  w6:
+    - name: Sets, found and checked
+      steps:
+        - at: p_search
+          via: [composer]
+          verbs: [Type]
+          do: "'shrimp' into Cmd-K"
+          p: 0.95
+          adds: "New screen: Find anything (Cmd-K)."
+        - at: record
+          verbs: [Click, Read]
+          do: Shrimp 16/20, then 72 lines
+          p: 0.95
+          adds: Exists today.
+        - at: p_coll
+          verbs: [Click, Read]
+          do: a step on from the orders to their customers, then 28 customers
+          see: Halvorsen 9 lines, Marisol 6
+          p: 0.85
+          why: Moments 15, 19.
+          adds: "New screen: Collection view following lines → orders → customers, with a per-customer line count (moments 15, 19)."
+        - at: p_sel
+          verbs: [Click]
+          do: Save, naming the set Shrimp buyers (their own name)
+          p: 0.8
+          why: Moment 2.
+          adds: "New screen: Selections panel (moment 2)."
+        - at: p_coll
+          verbs: [Click, Read]
+          do: "'returns on those lines', then 7 returns"
+          see: R-0010 short-dated
+          p: 0.8
+          adds: "New: the collection follows on to Return (moment 19)."
+        - at: record
+          verbs: [Click, Read]
+          do: "up to Seaview Fisheries and its slice: 3 products, 166 lines, 35 customers"
+          p: 0.8
+          adds: "New: a supplier's slice across its products, lines and customers (moment 15)."
+        - at: p_checks
+          verbs: [Read]
+          do: "the check: 72 lines, 28 buyers, 7 returns"
+          p: 0.85
+          adds: "New screen: Checks panel."
+  w7:
+    - name: Select, save, ask
+      steps:
+        - at: mapview
+          verbs: [Drag]
+          do: a lasso around the margin concepts
+          p: 0.7
+          why: Moment 1; right-click 'select neighbours' is the easier way in (Byron, 12:15).
+          adds: "New interaction: lasso on the map (moment 1). Shift-click exists today."
+        - at: p_many
+          verbs: [Read]
+          do: "the summary: 5 concepts, their links and rules"
+          p: 0.9
+          why: Moment 4.
+          adds: "New screen: Inspector for many (moment 4). The summary content is new."
+        - at: p_sel
+          verbs: [Click]
+          do: Save, named 'Margin'
+          p: 0.85
+          adds: "New screen: Selections panel (moment 2)."
+        - at: convo
+          verbs: [Ask]
+          do: "'Which customers lost money after acquisition?', scoped to 'Margin'"
+          see: Copperpot Bistro first
+          p: 0.8
+          why: Scoped to the selection.
+          adds: "New: a Chat question scoped to a saved selection. Not in Jeremy's places."
+        - at: record
+          verbs: [Click]
+          do: Copperpot Bistro in the answer
+          p: 0.9
+          why: Moment 27, G1.
+          adds: "New link: open a record from a Chat answer (G1, moment 27)."
+        - at: p_checks
+          verbs: [Read]
+          do: "the check: the same four, three times"
+          p: 0.85
+          why: Moment 28.
+          adds: "New screen: Checks panel, rerunning a question and comparing answers (moment 28)."
+  w8:
+    - name: Filter the list
+      steps:
+        - at: toplist
+          via: [sidebar, concept_act]
+          verbs: [Click]
+          do: Region in the sidebar, then Show all
+          p: 0.85
+          adds: Exists today.
+        - at: p_coll
+          verbs: [Read]
+          do: "regions with rolled-up revenue and margin: West below zero"
+          p: 0.8
+          why: Moments 15, 19.
+          adds: "Data N6 (region roll-ups as properties) would show these as columns today. Otherwise new: roll-up columns on a list (moment 19)."
+        - at: record
+          verbs: [Click, Read]
+          do: "West, then its customers ranked by margin: Evergreen Commons, Northstar Arena"
+          p: 0.85
+          adds: Exists today if the one-hop customer list sorts by margin (not checked live).
+        - at: record
+          verbs: [Read]
+          do: revenue by month on the record
+          see: no proposed place yet
+          p: 0.5
+          why: Charts on a record (G8) has no home in Jeremy's places.
+          adds: "New content: a chart on a record (G8). No proposed place yet."

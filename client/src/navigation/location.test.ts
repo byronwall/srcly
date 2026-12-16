@@ -52,6 +52,19 @@ describe("parseLocation / toSearch", () => {
     expect(sameLocation(loc, { ...loc, dest: undefined })).toBe(false);
   });
 
+  it("keeps the Journeys map, scenario, path, surface, step and mode in the Journeys view only", () => {
+    const loc = { repo: "/r", at: "", view: "journeys" as const, jmap: "docs/journeys/app.yaml", jprop: "sets", jscen: "w1", jpath: "w1-2", jsurf: "home", jedge: "t3", jgroup: "pages", jstep: "4", jmode: "graph" };
+    expect(parseLocation(toSearch(loc))).toEqual(loc);
+    expect(toSearch({ ...loc, view: "flows" })).not.toContain("jmap");
+    expect(parseLocation("?view=graph&jscen=w1")).toEqual({ repo: "", at: "", view: "graph" });
+    expect(sameLocation(loc, { ...loc, jsurf: undefined })).toBe(false);
+    expect(sameLocation(loc, { ...loc, jstep: "5" })).toBe(false);
+    expect(sameLocation(loc, { ...loc, jprop: "all" })).toBe(false);
+    expect(sameLocation(loc, { ...loc, jedge: undefined })).toBe(false);
+    // Clearing one (closing a surface, back to the step lanes) drops it from the URL, not only from the state.
+    expect(toSearch({ ...loc, jsurf: undefined, jmode: undefined }, toSearch(loc))).not.toMatch(/jsurf|jmode/);
+  });
+
   it("keeps the Flows group and selection in the Flows view only", () => {
     const loc = { repo: "/r", at: "", view: "flows" as const, fgroup: "MCP tools", fsel: "a.ts#run", ffile: "src/b.ts" };
     expect(parseLocation(toSearch(loc))).toEqual(loc);
