@@ -23,9 +23,11 @@ Entries, with no configuration:
 - route files (any file under a ``routes`` or ``pages`` folder) and
   ``src/{app,main,index,entry-*,middleware}.*`` beside a ``package.json``;
 - in a Next.js package (one with a ``next.config.*`` file or ``next`` in its
-  dependencies), app-router special files (``page``, ``layout``, ``route``,
-  ``loading``, ``error``, ``not-found``) under an ``app`` folder
-  (``app/`` or ``src/app/``), and ``middleware`` beside it;
+  dependencies), the files Next.js loads by name under ``app/`` or ``src/app/``
+  (``page``, ``layout``, ``route``, ``template``, ``default``, ``error`` and
+  the rest, and metadata files such as ``icon`` and ``sitemap``), and
+  ``middleware``, ``proxy`` and ``instrumentation`` at the package root or in
+  ``src/``;
 - files directly in a ``scripts`` or ``bin`` folder beside a ``package.json``
   (run by hand or by another program);
 - every ``*.config.*`` file, and each string in it, in a JSON file it
@@ -80,7 +82,13 @@ from app.services.findings.tools import Tool, ToolTimeout, timeout_for
 RULES = ("unreachable-file", "unused-export", "export-used-in-file-only", "test-only-export")
 
 _ROUTE_DIRS = {"routes", "pages"}
-_NEXT_SPECIAL = frozenset({"page", "layout", "route", "loading", "error", "not-found"})
+# Files Next.js loads by name, with no import: route segment files, metadata files, and root hooks.
+_NEXT_SPECIAL = frozenset({
+    "page", "layout", "route", "loading", "error", "global-error", "not-found", "global-not-found",
+    "template", "default", "forbidden", "unauthorized",
+    "icon", "apple-icon", "opengraph-image", "twitter-image", "sitemap", "robots", "manifest",
+})
+_NEXT_ROOT_FILES = frozenset({"middleware", "proxy", "instrumentation", "instrumentation-client"})
 _NEXT_CONFIG = re.compile(r"^next\.config\.[cm]?[jt]s$")
 _NEXT_DEPS = ("dependencies", "devDependencies", "peerDependencies")
 _RUN_DIRS = {"scripts", "bin"}
@@ -410,7 +418,7 @@ def _vite_roots(graph: Graph) -> set[Path]:
 
 
 def _next_app_entries(graph: Graph) -> set[Path]:
-    """Next.js app-router entries: special files under the package's ``app`` folder, and its ``middleware``."""
+    """Next.js entries: the files it loads by name under ``app/`` or ``src/app/``, and its root hook files."""
     roots = {f.parent for f in graph.infos if _NEXT_CONFIG.match(f.name)}
     for pkg in graph.resolver.packages:
         data = graph.resolver._package_json(pkg)
@@ -425,9 +433,9 @@ def _next_app_entries(graph: Graph) -> set[Path]:
         project = holders[0] if holders else None
         if project is None or project not in roots:
             continue
-        if f.stem in _NEXT_SPECIAL and "app" in _rel(f, project).split("/")[:-1]:
+        if f.stem in _NEXT_SPECIAL and _rel(f, project).startswith(("app/", "src/app/")):
             out.add(f)
-        elif f.stem == "middleware" and f.parent in (project, project / "src"):
+        elif f.stem in _NEXT_ROOT_FILES and f.parent in (project, project / "src"):
             out.add(f)
     return out
 

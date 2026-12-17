@@ -493,6 +493,14 @@ def test_next_app_router_files_are_entries(tmp_path: Path) -> None:
     _write(site / "app" / "not-found.tsx", 'import { Art } from "./not-found-art";\nexport default function NotFound() { return Art(); }\n')
     _write(site / "app" / "not-found-art.tsx", "export function Art() { return null; }\n")
     _write(site / "app" / "dead.ts", "export const dead = 1;\n")
+    # Files Next.js loads by name with no import, including in parallel-route slots.
+    _write(site / "app" / "template.tsx", "export default function Template() { return null; }\n")
+    _write(site / "app" / "global-error.tsx", "export default function GlobalError() { return null; }\n")
+    _write(site / "app" / "@modal" / "default.tsx", "export default function Default() { return null; }\n")
+    _write(site / "app" / "sitemap.ts", "export default function sitemap() { return []; }\n")
+    _write(site / "instrumentation.ts", "export function register() {}\n")
+    # A `page` file outside the package's app folder is not a route.
+    _write(site / "components" / "app" / "page.tsx", "export default function Stray() { return null; }\n")
     # A package that does not use Next.js keeps its `app/page` file checked.
     other = tmp_path.resolve() / "other"
     _write(other / "package.json", '{"name": "other"}')
@@ -500,4 +508,4 @@ def test_next_app_router_files_are_entries(tmp_path: Path) -> None:
 
     got = sorted(Path(f.path).relative_to(tmp_path).as_posix() for f in analyze(tmp_path) if f.rule == "unreachable-file")
 
-    assert got == ["other/app/page.tsx", "site/app/dead.ts"]
+    assert got == ["other/app/page.tsx", "site/app/dead.ts", "site/components/app/page.tsx"]
