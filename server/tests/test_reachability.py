@@ -476,3 +476,28 @@ def test_a_repo_below_a_folder_outside_git_vouches_for_its_own_hits(tmp_path: Pa
         "child/data/old.ts": "low", "child/data/draft.ts": "low", "loose/data/plain.ts": "high"
     }
     assert got["child/data/old.ts"][1] == "git cannot read the index: srcly cannot check that git can restore it"
+
+def test_next_app_router_files_are_entries(tmp_path: Path) -> None:
+    """#772: Next.js app-router special files under app/ and the package middleware are entries."""
+    site = tmp_path.resolve() / "site"
+    _write(site / "package.json", '{"name": "site", "dependencies": {"next": "15.0.0"}}')
+    _write(site / "next.config.js", "export default {};\n")
+    _write(site / "middleware.ts", "export function middleware() { return null; }\n")
+    _write(site / "app" / "layout.tsx", "export default function RootLayout() { return null; }\n")
+    _write(site / "app" / "page.tsx", 'import { Hero } from "./components/Hero";\nexport default function Page() { return Hero(); }\n')
+    _write(site / "app" / "components" / "Hero.tsx", "export function Hero() { return null; }\n")
+    _write(site / "app" / "about" / "page.tsx", "export default function About() { return null; }\n")
+    _write(site / "app" / "api" / "health" / "route.ts", "export function GET() { return null; }\n")
+    _write(site / "app" / "loading.tsx", "export default function Loading() { return null; }\n")
+    _write(site / "app" / "error.tsx", "export default function Error() { return null; }\n")
+    _write(site / "app" / "not-found.tsx", 'import { Art } from "./not-found-art";\nexport default function NotFound() { return Art(); }\n')
+    _write(site / "app" / "not-found-art.tsx", "export function Art() { return null; }\n")
+    _write(site / "app" / "dead.ts", "export const dead = 1;\n")
+    # A package that does not use Next.js keeps its `app/page` file checked.
+    other = tmp_path.resolve() / "other"
+    _write(other / "package.json", '{"name": "other"}')
+    _write(other / "app" / "page.tsx", "export default function Page() { return null; }\n")
+
+    got = sorted(Path(f.path).relative_to(tmp_path).as_posix() for f in analyze(tmp_path) if f.rule == "unreachable-file")
+
+    assert got == ["other/app/page.tsx", "site/app/dead.ts"]

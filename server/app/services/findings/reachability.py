@@ -22,6 +22,10 @@ Entries, with no configuration:
 - test files and ``*.bench.*`` files;
 - route files (any file under a ``routes`` or ``pages`` folder) and
   ``src/{app,main,index,entry-*,middleware}.*`` beside a ``package.json``;
+- in a Next.js package (one with a ``next.config.*`` file or ``next`` in its
+  dependencies), app-router special files (``page``, ``layout``, ``route``,
+  ``loading``, ``error``, ``not-found``) under an ``app`` folder
+  (``app/`` or ``src/app/``), and ``middleware`` beside it;
 - files directly in a ``scripts`` or ``bin`` folder beside a ``package.json``
   (run by hand or by another program);
 - every ``*.config.*`` file, and each string in it, in a JSON file it
@@ -76,6 +80,9 @@ from app.services.findings.tools import Tool, ToolTimeout, timeout_for
 RULES = ("unreachable-file", "unused-export", "export-used-in-file-only", "test-only-export")
 
 _ROUTE_DIRS = {"routes", "pages"}
+_NEXT_SPECIAL = frozenset({"page", "layout", "route", "loading", "error", "not-found"})
+_NEXT_CONFIG = re.compile(r"^next\.config\.[cm]?[jt]s$")
+_NEXT_DEPS = ("dependencies", "devDependencies", "peerDependencies")
 _RUN_DIRS = {"scripts", "bin"}
 _DATA_DIRS = {"examples", "fixtures", "__fixtures__"}
 _NEW_URL = re.compile(r"""new\s+URL\(\s*["'`]([^"'`]+)["'`]\s*,\s*import\.meta\.url""")
@@ -402,6 +409,29 @@ def _vite_roots(graph: Graph) -> set[Path]:
     return out
 
 
+def _next_app_entries(graph: Graph) -> set[Path]:
+    """Next.js app-router entries: special files under the package's ``app`` folder, and its ``middleware``."""
+    roots = {f.parent for f in graph.infos if _NEXT_CONFIG.match(f.name)}
+    for pkg in graph.resolver.packages:
+        data = graph.resolver._package_json(pkg)
+        if any(isinstance(data.get(k), dict) and "next" in data[k] for k in _NEXT_DEPS):
+            roots.add(pkg)
+    if not roots:
+        return set()
+    packages = graph.resolver.packages
+    out: set[Path] = set()
+    for f in graph.infos:
+        holders = [d for d in (f.parent, *f.parents) if d in packages or d in roots]
+        project = holders[0] if holders else None
+        if project is None or project not in roots:
+            continue
+        if f.stem in _NEXT_SPECIAL and "app" in _rel(f, project).split("/")[:-1]:
+            out.add(f)
+        elif f.stem == "middleware" and f.parent in (project, project / "src"):
+            out.add(f)
+    return out
+
+
 def _page_entries(graph: Graph) -> set[Path]:
     """
     The script sources of the pages Vite serves: ``index.html`` in each Vite root, and each ``.html`` page a
@@ -606,6 +636,7 @@ def find_entries(graph: Graph, extra_globs: Iterable[str] = ()) -> tuple[set[Pat
             if rc.is_file():
                 prod |= _strings_to_files(rc.read_text(encoding="utf-8", errors="replace"), pkg, graph)
     prod |= _page_entries(graph)
+    prod |= _next_app_entries(graph)
     # A manifest can sit above every source file (`extension/manifest.json` over `extension/src/`).
     folders = {d for f in graph.infos for d in f.parents if d == root or root in d.parents}
     for folder in folders:
