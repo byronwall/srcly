@@ -15,6 +15,8 @@ import difflib
 import re
 from typing import Any, Callable, Dict, Iterable, List, Optional
 
+from app.services.journeys_cite import code_text
+
 # Every field schema v0 and its optional additions know, by level. A key outside these is almost always a typo
 # (``sees:`` for ``see:``), which a renderer would silently drop.
 FIELDS = {
@@ -218,8 +220,10 @@ def labels(m: Dict[str, Any], read: Callable[[str], Optional[str]], warn: Callab
     def texts(sid: str) -> Optional[List[str]]:
         if sid not in cache:
             s = by_id.get(sid)
-            found = [read(f) for f in (s or {}).get("files", [])] if s and s["status"] != "proposed" else []
-            cache[sid] = [t for body in found if body is not None for t in ui_texts(body)] if any(b is not None for b in found) else None
+            files = (s or {}).get("files", []) if s and s["status"] != "proposed" else []
+            found = [(f, body) for f in files if (body := read(f)) is not None]
+            # Comments are left out: an old label quoted in a comment after a rename is not on the screen.
+            cache[sid] = [t for f, body in found for t in ui_texts(code_text(body, f))] if found else None
         return cache[sid]
 
     def check(label: Any, sid: str, what: str) -> None:
