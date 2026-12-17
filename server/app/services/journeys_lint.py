@@ -15,7 +15,7 @@ import difflib
 import re
 from typing import Any, Callable, Dict, Iterable, List, Optional
 
-from app.services.journeys_cite import code_text
+from app.services.journeys_cite import tree
 
 # Every field schema v0 and its optional additions know, by level. A key outside these is almost always a typo
 # (``sees:`` for ``see:``), which a renderer would silently drop.
@@ -176,23 +176,38 @@ def lint(data: Dict[str, Any], m: Dict[str, Any], warn: Callable[..., None]) -> 
                     )
 
 
-# The text a person reads in a file: string literals, and JSX text between tags or braces. Identifiers and comments
-# are left out, so a label is not "found" because a variable or a comment happens to share its words.
-_STRING_RE = re.compile(r'"((?:[^"\\\n]|\\.)*)"|\'((?:[^\'\\\n]|\\.)*)\'|`((?:[^`\\]|\\.)*)`')
-_JSX_TEXT_RE = re.compile(r"(?<=[>}])([^<>{}]+)(?=[<{])")
 # A control written as "Users (administrator only)" is checked as "Users": the parenthesis is the author's note.
 _NOTE_RE = re.compile(r"\s*\([^)]*\)\s*$")
 # A gesture or a key ("Double-click a file", "Press /", "Shift-Enter on a row") describes how, not what the screen says.
 _GESTURE_RE = re.compile(r"^(?:(?:Shift|Cmd|Ctrl|Alt|Option|Meta)[-+]|(?:Click|Double-click|Right-click|Press|Hover|Drag|Scroll|Tap|Type)\b)")
 
 
-def ui_texts(text: str) -> List[str]:
-    """The strings and JSX text of one file, each with its whitespace collapsed (a JSX label may span lines)."""
-    out = []
-    for m in _STRING_RE.finditer(text):
-        out.append(next(g for g in m.groups() if g is not None))
-    out += [m.group(1) for m in _JSX_TEXT_RE.finditer(text)]
-    return [t for t in (" ".join(re.sub(r"\$\{[^}]*\}", " ", x).split()) for x in out) if t]
+_STRING_PARTS = {"string_fragment", "string_content", "escape_sequence"}
+_HOLES = {"template_substitution", "interpolation"}
+
+
+def ui_texts(text: str, rel: str) -> Optional[List[str]]:
+    """
+    The text a person reads in one file: its string literals and JSX text, each with its whitespace collapsed (a JSX
+    label may span lines). The parser finds them, so identifiers, comments and regex literals are left out: a label
+    is not "found" because a variable or a comment shares its words. None for a file the parser does not read.
+    """
+    parsed = tree(text, rel)
+    if parsed is None:
+        return None
+    out: List[str] = []
+    stack = [parsed.root_node]
+    while stack:
+        node = stack.pop()
+        if node.type in ("string", "template_string"):
+            # A template's ``${...}`` reads as a gap; strings inside it are texts of their own.
+            out.append("".join(" " if c.type in _HOLES else c.text.decode("utf-8") for c in node.children if c.type in _STRING_PARTS | _HOLES))
+            stack.extend(c for c in node.children if c.type in _HOLES)
+        elif node.type == "jsx_text":
+            out.append(node.text.decode("utf-8"))
+        else:
+            stack.extend(node.children)
+    return [t for t in (" ".join(x.split()) for x in out) if t]
 
 
 def checked_label(label: Any) -> Optional[str]:
@@ -221,9 +236,9 @@ def labels(m: Dict[str, Any], read: Callable[[str], Optional[str]], warn: Callab
         if sid not in cache:
             s = by_id.get(sid)
             files = (s or {}).get("files", []) if s and s["status"] != "proposed" else []
-            found = [(f, body) for f in files if (body := read(f)) is not None]
-            # Comments are left out: an old label quoted in a comment after a rename is not on the screen.
-            cache[sid] = [t for f, body in found for t in ui_texts(code_text(body, f))] if found else None
+            per = [ui_texts(body, f) for f in files if (body := read(f)) is not None]
+            # A file the parser does not read (not TS, JS or Python) leaves the surface unchecked: what it shows is unknown.
+            cache[sid] = [t for texts in per for t in texts] if per and all(t is not None for t in per) else None
         return cache[sid]
 
     def check(label: Any, sid: str, what: str) -> None:

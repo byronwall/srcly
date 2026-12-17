@@ -351,10 +351,10 @@ def test_a_blocked_or_wrong_step_ends_the_path_and_cites_code(tmp_path: Path) ->
 
 
 def test_a_label_must_be_a_string_in_the_files_of_its_screen(tmp_path: Path) -> None:
-    text = FLOW.replace("home: {title: Home, group: pages, files: [src/home.tsx]}", "home: {title: Home, group: pages, files: [src/home.tsx], controls: [Open list, Open List, Mark all in, a description, \"Users (admin only)\"]}")
+    text = FLOW.replace("home: {title: Home, group: pages, files: [src/home.tsx]}", "home: {title: Home, group: pages, files: [src/home.tsx], controls: [Open list, Open List, Mark all in, Save all, Keep, a description, \"Users (admin only)\"]}")
     text = text.replace("  - {from: home, to: list, label: Open list}", "  - {from: home, to: list, label: Open list}\n  - {from: home, to: convo, label: Ask now}\n  - {from: home, to: list, label: Double-click a row}\n  - {from: home, to: list, label: Menu › Open list}\n  - {from: list, to: home, label: Back}")
     root = _flow(tmp_path, text)
-    (root / "src/home.tsx").write_text('export const Home = () => (\n  <nav>\n    <button>\n      Open list\n    </button>\n    <a title={"Users"}>All in</a>\n    {/* was "Mark all in" */}\n  </nav>\n);\n// The button read "Ask now" before the rename\nconst AskNow = 1;\n')
+    (root / "src/home.tsx").write_text('export const Home = () => (\n  <nav>\n    <button>\n      Open list\n    </button>\n    <a title={"Users"}>All in</a>\n    <code>docs/*.yaml</code>\n    <button>Save all</button>\n    <p>It\'s here</p> {on ? \'Keep\' : \'Drop\'}\n    {/* was "Mark all in" */}\n  </nav>\n);\n// The button read "Ask now" before the rename\nconst AskNow = 1;\n')
     m = journeys.load(root, "docs/journeys/flow.yaml")
     flagged = [p["message"] for p in _codes(m)["label-not-found"]]
     # Case counts; a comment (even an old label quoted in one) or an identifier is not on screen; a description in
