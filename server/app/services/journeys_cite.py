@@ -4,7 +4,7 @@ symbol in it; a step may give one cite or a list.
 
 A cite resolves when the file is in the repo and the symbol is in it: a declaration from srcly's symbol index
 (``SEGMENTS``, or a member such as ``scheduleActionHandlers.publishSchedule``, which ``publishSchedule`` also finds
-when it is the only member of that name), else the name as a whole word in the file's text (a local such as
+when it is the only member of that name), else the name as a whole word in the file's code, comments left out (a local such as
 ``earlierGameIds``). Each resolved cite carries the line, so the view and ``show`` can point at it.
 """
 
@@ -18,6 +18,19 @@ from typing import Any, Dict, List, Optional
 from app.services.capabilities import anchors
 
 SEP = "::"
+
+# A string literal (kept: a name or a label in a string is the code's own text) or a comment (blanked out).
+_CODE_RE = re.compile(r'("(?:[^"\\\n]|\\.)*"|\'(?:[^\'\\\n]|\\.)*\'|`(?:[^`\\]|\\.)*`)|(//[^\n]*|/\*[\s\S]*?\*/)')
+_PY_RE = re.compile(r'("""[\s\S]*?"""|\'\'\'[\s\S]*?\'\'\'|"(?:[^"\\\n]|\\.)*"|\'(?:[^\'\\\n]|\\.)*\')|(#[^\n]*)')
+
+
+def code_text(text: str, rel: str = "") -> str:
+    """
+    A file's text with its comments blanked out, so a name or a label left in a comment after a rename does not
+    count as code. Strings stay; each line keeps its length, so line numbers do not move.
+    """
+    rx = _PY_RE if rel.endswith(".py") else _CODE_RE
+    return rx.sub(lambda m: m.group(1) if m.group(1) is not None else re.sub(r"[^\n]", " ", m.group(2)), text)
 
 
 def parse(raw: Any) -> List[str]:
@@ -69,7 +82,7 @@ class Resolver:
                 hits = decls[members[0]]
         if hits:
             return {**out, "found": True, "line": hits[0].line, "kind": "declaration"}
-        m = re.search(rf"(?<![\w$]){re.escape(symbol)}(?![\w$])", text)
+        m = re.search(rf"(?<![\w$]){re.escape(symbol)}(?![\w$])", code_text(text, rel))
         if m:
             return {**out, "found": True, "line": text.count("\n", 0, m.start()) + 1, "kind": "name"}
         near = difflib.get_close_matches(symbol, sorted(decls), n=1, cutoff=0.6)

@@ -307,7 +307,7 @@ scenarios:
     title: Find a row
     paths:
       - {name: Click, kind: click, steps: [{at: home, p: 0.9, why: x}, {at: list, p: 0.8, why: x, outcome: blocked, cite: "src/home.tsx::Home"}]}
-      - {name: Guess, kind: click, steps: [{at: home, p: 0.9, why: x, outcome: wrong-result, cite: [src/home.tsx::Hom, src/gone.ts::X]}]}
+      - {name: Guess, kind: click, steps: [{at: home, p: 0.9, why: x, outcome: wrong-result, cite: [src/home.tsx::Hom, src/gone.ts::X, src/old.ts::earlierIds]}]}
       - {name: Proposed, kind: proposed, steps: [{at: home, p: 0.9, why: x, adds: Exists today}, {at: p_find, p: 0.5, why: x, adds: search}]}
   - id: s2
     title: Read a row
@@ -317,7 +317,10 @@ scenarios:
 
 
 def test_a_blocked_or_wrong_step_ends_the_path_and_cites_code(tmp_path: Path) -> None:
-    m = journeys.load(_flow(tmp_path, OUTCOMES), "docs/journeys/flow.yaml")
+    root = _flow(tmp_path, OUTCOMES)
+    # A name left in a comment after a rename is not code: the cite does not resolve.
+    (root / "src/old.ts").write_text("// was earlierIds, before the rename\nexport const priorIds = 'earlier';\n")
+    m = journeys.load(root, "docs/journeys/flow.yaml")
     a = m["analysis"]
     s1, s2 = a["scenarios"]
     click, guess, proposed = s1["paths"]
@@ -333,7 +336,11 @@ def test_a_blocked_or_wrong_step_ends_the_path_and_cites_code(tmp_path: Path) ->
     step = m["scenarios"][0]["paths"][0]["steps"][1]
     assert step["cites"] == [{"cite": "src/home.tsx::Home", "file": "src/home.tsx", "symbol": "Home", "found": True, "line": 1, "kind": "declaration"}]
     codes = _codes(m)
-    assert [p["fix"] for p in codes["cite-not-found"]] == ["did you mean src/home.tsx::Home?", "src/gone.ts is not a file in this repo; give the path from the repo root"]
+    assert [p["fix"] for p in codes["cite-not-found"]] == [
+        "did you mean src/home.tsx::Home?",
+        "src/gone.ts is not a file in this repo; give the path from the repo root",
+        "did you mean src/old.ts::priorIds?",
+    ]
     assert [(p["scenario"], p["step"]) for p in codes["uncited-outcome"]] == [("s2", 1)]
     assert codes["bad-outcome"][0]["severity"] == "error" and "'stuck'" in codes["bad-outcome"][0]["message"]
     assert "not possible" in journeys_digest.render_map(m) and "wrong result" in journeys_digest.render_map(m)
