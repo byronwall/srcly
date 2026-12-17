@@ -184,6 +184,8 @@ _GESTURE_RE = re.compile(r"^(?:(?:Shift|Cmd|Ctrl|Alt|Option|Meta)[-+]|(?:Click|D
 
 _STRING_PARTS = {"string_fragment", "string_content", "escape_sequence"}
 _HOLES = {"template_substitution", "interpolation"}
+# JSX text as the parser splits it: a bare & reads as an ERROR node, an entity as html_character_reference.
+_JSX_TEXT = {"jsx_text", "ERROR", "html_character_reference"}
 
 
 def ui_texts(text: str, rel: str) -> Optional[List[str]]:
@@ -195,6 +197,7 @@ def ui_texts(text: str, rel: str) -> Optional[List[str]]:
     parsed = tree(text, rel)
     if parsed is None:
         return None
+    data = text.encode("utf-8")
     out: List[str] = []
     stack = [parsed.root_node]
     while stack:
@@ -203,8 +206,18 @@ def ui_texts(text: str, rel: str) -> Optional[List[str]]:
             # A template's ``${...}`` reads as a gap; strings inside it are texts of their own.
             out.append("".join(" " if c.type in _HOLES else c.text.decode("utf-8") for c in node.children if c.type in _STRING_PARTS | _HOLES))
             stack.extend(c for c in node.children if c.type in _HOLES)
-        elif node.type == "jsx_text":
-            out.append(node.text.decode("utf-8"))
+        elif node.type in ("jsx_element", "jsx_fragment"):
+            # One run of text between tags or braces is one text, even where the parser splits it.
+            run: List[Any] = []
+            for child in [*node.children, None]:
+                if child is not None and child.type in _JSX_TEXT:
+                    run.append(child)
+                    continue
+                if run:
+                    out.append(data[run[0].start_byte : run[-1].end_byte].decode("utf-8"))
+                    run = []
+                if child is not None:
+                    stack.append(child)
         else:
             stack.extend(node.children)
     return [t for t in (" ".join(x.split()) for x in out) if t]
