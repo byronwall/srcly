@@ -73,7 +73,8 @@ class Resolver:
         self._decls: Dict[str, Optional[Dict[str, List[anchors.Anchor]]]] = {}
         self._text: Dict[str, Optional[str]] = {}
 
-    def _read(self, rel: str) -> Optional[str]:
+    def read(self, rel: str) -> Optional[str]:
+        """A repo file's text, or None when it is not a file in the repo. Read once per load."""
         if rel not in self._text:
             try:
                 path = (self.root / rel).resolve()
@@ -96,7 +97,7 @@ class Resolver:
         if not rel or not symbol:
             out["fix"] = "cite: <file>::<symbol>   # a repo path, two colons, a name declared or used in that file"
             return out
-        text = self._read(rel)
+        text = self.read(rel)
         if text is None:
             out["fix"] = f"{rel} is not a file in this repo; give the path from the repo root"
             return out

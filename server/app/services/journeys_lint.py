@@ -51,6 +51,7 @@ RULES = {
     "unlinked-new-file": "A file added since the stamp, beside a surface's files or imported by one, that no surface links.",
     "new-file": "A file new since the stamp under the code the map covers, that no surface links: maybe a new screen.",
     "lost-label": "A label the map uses was in a linked file at the stamp and is gone now.",
+    "label-not-found": "A move's label or a surface control is not a string in the files of the surface it is pressed on.",
     "inline-proposal": "The map holds proposed screens or paths inline; they load as one proposal, 'In the map'. Move them into a proposal file.",
     "unknown-scenario": "A proposal's paths name a scenario the map does not have.",
     "unknown-proposal": "A proposal uses another proposal this map does not have.",
@@ -171,6 +172,80 @@ def lint(data: Dict[str, Any], m: Dict[str, Any], warn: Callable[..., None]) -> 
                         fix=f"use the map's title: {near[0]!r}" if near else f"gaps:\n  - {{title: {g!r}, scenarios: [{scen['id']}]}}",
                         scenario=scen["id"],
                     )
+
+
+# The text a person reads in a file: string literals, and JSX text between tags or braces. Identifiers and comments
+# are left out, so a label is not "found" because a variable or a comment happens to share its words.
+_STRING_RE = re.compile(r'"((?:[^"\\\n]|\\.)*)"|\'((?:[^\'\\\n]|\\.)*)\'|`((?:[^`\\]|\\.)*)`')
+_JSX_TEXT_RE = re.compile(r"(?<=[>}])([^<>{}]+)(?=[<{])")
+# A control written as "Users (administrator only)" is checked as "Users": the parenthesis is the author's note.
+_NOTE_RE = re.compile(r"\s*\([^)]*\)\s*$")
+# A gesture or a key ("Double-click a file", "Press /", "Shift-Enter on a row") describes how, not what the screen says.
+_GESTURE_RE = re.compile(r"^(?:(?:Shift|Cmd|Ctrl|Alt|Option|Meta)[-+]|(?:Click|Double-click|Right-click|Press|Hover|Drag|Scroll|Tap|Type)\b)")
+
+
+def ui_texts(text: str) -> List[str]:
+    """The strings and JSX text of one file, each with its whitespace collapsed (a JSX label may span lines)."""
+    out = []
+    for m in _STRING_RE.finditer(text):
+        out.append(next(g for g in m.groups() if g is not None))
+    out += [m.group(1) for m in _JSX_TEXT_RE.finditer(text)]
+    return [t for t in (" ".join(re.sub(r"\$\{[^}]*\}", " ", x).split()) for x in out) if t]
+
+
+def checked_label(label: Any) -> Optional[str]:
+    """
+    The part of a label to look for in the code, or None when the map describes the control instead of naming it:
+    a label in lower case ("a game row", "username") is a description, as is one with no letters.
+    """
+    text = " ".join(_NOTE_RE.sub("", str(label or "")).split()).strip("\"' ")
+    # A menu path ("Folder menu › Browse") ends at the item the person presses.
+    text = text.rsplit("›", 1)[-1].strip()
+    if not text or not re.search(r"[A-Za-z]", text) or not text[0].isupper() or _GESTURE_RE.match(text):
+        return None
+    return text
+
+
+def labels(m: Dict[str, Any], read: Callable[[str], Optional[str]], warn: Callable[..., None]) -> None:
+    """
+    ``label-not-found``: each move's label must be a string in the files of the surface it is pressed on (its
+    ``from``), and each control a string in its own surface's files, matched whole-word with its case. Proposed
+    screens and moves are not built yet, and a surface whose files are not in the repo cannot be checked.
+    """
+    by_id = {s["id"]: s for s in m["surfaces"]}
+    cache: Dict[str, Optional[List[str]]] = {}
+
+    def texts(sid: str) -> Optional[List[str]]:
+        if sid not in cache:
+            s = by_id.get(sid)
+            found = [read(f) for f in (s or {}).get("files", [])] if s and s["status"] != "proposed" else []
+            cache[sid] = [t for body in found if body is not None for t in ui_texts(body)] if any(b is not None for b in found) else None
+        return cache[sid]
+
+    def check(label: Any, sid: str, what: str) -> None:
+        want = checked_label(label)
+        pool = texts(sid)
+        if want is None or pool is None:
+            return
+        rx = re.compile(rf"(?<![\w]){re.escape(want)}(?![\w])")
+        if any(rx.search(t) for t in pool):
+            return
+        short = sorted({t for t in pool if len(t) <= 40})
+        near = difflib.get_close_matches(want, short, n=1, cutoff=0.5)
+        warn(
+            f"{what} {want!r} is not a string in {by_id[sid]['title']}'s files",
+            sid,
+            code="label-not-found",
+            fix=(f"closest string in the files: {near[0]!r}; " if near else "")
+            + "write the label as the screen shows it, or in lower case when it describes the control (\"a game row\")",
+        )
+
+    for t in m["transitions"]:
+        if t["status"] != "proposed" and t["from"] in by_id:
+            check(t.get("label"), t["from"], f"move {t['from']} → {t['to']}: label")
+    for s in m["surfaces"]:
+        for c in s["controls"]:
+            check(c, s["id"], f"surface {s['id']}: control")
 
 
 def _as_list(value: Any) -> List[Any]:
