@@ -61,6 +61,14 @@
 .jr-odds-lo { color: var(--plc-error); }
 .jr-odds-mid { color: var(--plc-warning); }
 .jr-odds-none { color: var(--plc-on-subtle); font-weight: 400; }
+/* A blocked or wrong-result path is a break, not low odds: the same red, said in words. */
+.jr-odds-break { color: var(--plc-error); white-space: nowrap; }
+.jr-bar-break { background: var(--plc-error); }
+.jr-cites { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 6px; margin-top: 4px; font-size: 11.5px; }
+.jr-outcome { font-weight: 600; color: var(--plc-on-subtle); }
+.jr-outcome-blocked, .jr-outcome-wrong-result { color: var(--plc-error); }
+.jr-cite { font-size: 11px; color: var(--plc-on-subtle); overflow-wrap: anywhere; }
+.jr-cite-missing { color: var(--plc-warning); }
 .jr-dot { display: inline-block; width: 9px; height: 9px; border-radius: 999px; background: var(--jr-k); flex: none; }
 .jr-chip-proposed { font-size: 11px; color: var(--jr-proposed); }
 .jr-expect { padding: 4px 0; border-top: 1px solid var(--plc-divider, var(--plc-border)); font-size: 12.5px; }
@@ -152,6 +160,8 @@
 .jr-end-odds { font-size: 20px; font-weight: 600; font-variant-numeric: tabular-nums; color: var(--plc-on-surface); }
 .jr-end-odds.jr-odds-lo { color: var(--plc-error); }
 .jr-end-odds.jr-odds-mid { color: var(--plc-warning); }
+/* Words, not a number: two short lines that fit the end card. */
+.jr-end-odds.jr-odds-break { font-size: 13px; line-height: 1.2; white-space: normal; text-align: center; }
 .jr-link-move { flex: none; width: 14px; height: 2px; background: var(--plc-border-strong); }
 .jr-link-missing { width: 18px; height: 18px; margin: 0 3px; display: grid; place-items: center; border-radius: 999px; font-size: 11px; font-weight: 700; color: var(--plc-warning); background: var(--plc-warning-subtle); box-shadow: 0 0 0 1px var(--plc-warning); cursor: help; }
 

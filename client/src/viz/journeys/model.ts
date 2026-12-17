@@ -49,6 +49,20 @@ export interface Transition {
   proposal?: string | null;
 }
 
+/** Why a step fails when the odds alone do not say: hard to find or do, impossible, or done with a wrong result. */
+export type Outcome = "blocked" | "wrong-result" | "friction";
+
+/** A step's `cite` checked against the repo: `file::symbol`, and the line it resolved to. */
+export interface Cite {
+  cite: string;
+  file?: string;
+  symbol?: string | null;
+  /** null when the server did not check it. */
+  found: boolean | null;
+  line?: number | null;
+  kind?: "declaration" | "name" | null;
+}
+
 export interface Step {
   at?: string;
   /** Surfaces passed through on the way to `at`. */
@@ -62,6 +76,8 @@ export interface Step {
   why?: string;
   adds?: string;
   shots: Shot[];
+  outcome?: Outcome | null;
+  cites?: Cite[];
   [key: string]: unknown;
 }
 
@@ -74,6 +90,12 @@ export interface JourneyPath {
   end_shots: Shot[];
   /** The proposal a proposed path comes from. */
   proposal?: string | null;
+  /** The path's facts from the server (services/journeys_digest.py), copied onto the path: the view never recomputes them. */
+  odds?: number | null;
+  survival?: (number | null)[];
+  hardest?: PathFacts["hardest"];
+  outcome?: Outcome | null;
+  outcome_step?: number | null;
   [key: string]: unknown;
 }
 
@@ -116,9 +138,13 @@ export interface PathFacts {
   name: string;
   kind: string;
   steps: number;
+  /** 0 when a step is blocked or gives a wrong result; null when a step has no estimate. */
   odds: number | null;
-  /** The step with the lowest estimate: the one fewest people get past. */
-  hardest: { step: number; p: number; at?: string } | null;
+  /** blocked or wrong-result when a step ends the job (blocked wins), at `outcome_step`; null when the path works. */
+  outcome: Outcome | null;
+  outcome_step: number | null;
+  /** The step with the lowest estimate: the one fewest people get past (a blocked or wrong step counts as 0). */
+  hardest: { step: number; p: number; at?: string; outcome?: Outcome } | null;
   /** The step that loses the most of the people who start (an early weak step can beat a later weaker one). */
   biggest_loss: { step: number; lost: number; at?: string } | null;
   think_steps: number;
@@ -137,6 +163,9 @@ export interface ScenarioFacts {
   paths: PathFacts[];
   best_today: string | null;
   best_proposed: string | null;
+  /** What the best path today, and the best proposed path, come to. */
+  today_outcome: "blocked" | "wrong-result" | "possible" | null;
+  proposed_outcome: "blocked" | "wrong-result" | "possible" | null;
   /** Proposed odds minus the best odds today, when both exist. */
   lift: number | null;
   /** The proposed path's steps that need something built. */
@@ -211,7 +240,16 @@ export interface ProposalRow {
   surfaces: { id: string; title: string; effort: Effort | null }[];
   moves: number;
   /** Each scenario it has a path for: the lift against the best path today. */
-  scenarios: { scenario: string; lift: number | null; today: number | null; proposed: number | null; path: string; verdict: string | null }[];
+  scenarios: {
+    scenario: string;
+    lift: number | null;
+    today: number | null;
+    proposed: number | null;
+    today_outcome: ScenarioFacts["today_outcome"];
+    proposed_outcome: ScenarioFacts["proposed_outcome"];
+    path: string;
+    verdict: string | null;
+  }[];
   covered: number;
   lifted: number;
   /** Lift points summed over the scenarios it improves. */
@@ -295,29 +333,29 @@ export const fetchJourneyFiles = (path: string) =>
   fetch(`/api/journeys/files?${q({ path })}`).then((r) => json<{ files: Record<string, FileJourney[]> }>(r));
 export const assetUrl = (path: string, file: string, src: string) => `/api/journeys/asset?${q({ path, file, src })}`;
 
-/** The odds of a whole path: the product of its steps' estimates. Null when no step has one. */
-export function pathOdds(path: JourneyPath): number | null {
-  const ps = path.steps.map((s) => s.p).filter((p): p is number => typeof p === "number");
-  return ps.length ? ps.reduce((a, b) => a * b, 1) : null;
+/** The odds of a whole path, as the server computed them: 0 when a step is blocked, null when a step has no estimate. */
+export const pathOdds = (path: JourneyPath): number | null => path.odds ?? null;
+
+/** The share still on the path after each step (the server's funnel), so the step list can show where a path loses people. */
+export const cumulativeOdds = (path: JourneyPath): (number | null)[] => path.survival ?? [];
+
+/** A path at a glance: its odds and outcome, step count, and the step fewest people get past. */
+export function pathSummary(path: JourneyPath): { odds: number | null; outcome: Outcome | null; steps: number; worst: { step: number; p: number } | null } {
+  const h = path.hardest;
+  return { odds: pathOdds(path), outcome: path.outcome ?? null, steps: path.steps.length, worst: h ? { step: h.step, p: h.p } : null };
 }
 
-/** Odds after each step, so the step list can show where a path loses people. */
-export function cumulativeOdds(path: JourneyPath): (number | null)[] {
-  let acc: number | null = null;
-  return path.steps.map((s) => {
-    if (typeof s.p === "number") acc = (acc ?? 1) * s.p;
-    return acc;
-  });
-}
+const OUTCOME_TEXT: Partial<Record<string, string>> = { blocked: "not possible", "wrong-result": "wrong result" };
 
-/** A path at a glance: its odds, step count, and the step that loses the most people (the lowest estimate). */
-export function pathSummary(path: JourneyPath): { odds: number | null; steps: number; worst: { step: number; p: number } | null } {
-  let worst: { step: number; p: number } | null = null;
-  path.steps.forEach((s, i) => {
-    if (typeof s.p === "number" && s.p < 1 && (!worst || s.p < worst.p)) worst = { step: i + 1, p: s.p };
-  });
-  return { odds: pathOdds(path), steps: path.steps.length, worst };
-}
+/** A path's result as a person reads it: "not possible", "wrong result", or its odds (odds_text in journeys_digest.py). */
+export const oddsText = (p: number | null, outcome?: string | null) => OUTCOME_TEXT[outcome ?? ""] ?? pct(p);
+
+/** A path's tone: a blocked or wrong path is a break, not low odds. */
+export const resultTone = (p: number | null, outcome?: string | null) => (outcome && OUTCOME_TEXT[outcome] ? "break" : oddsTone(p));
+
+/** One step's result: a blocked or wrong-result step says so; any other shows its estimate. */
+export const stepText = (s: Step) => (s.outcome === "blocked" ? "blocked" : s.outcome === "wrong-result" ? "wrong" : pct(typeof s.p === "number" ? s.p : null));
+export const stepTone = (s: Step) => (s.outcome && OUTCOME_TEXT[s.outcome] ? "break" : oddsTone(typeof s.p === "number" ? s.p : null));
 
 /** The load warnings that name one step of a path, by step number. */
 export function stepProblems(map: JourneyMap, scenario: string, path: string): Map<number, Problem[]> {
