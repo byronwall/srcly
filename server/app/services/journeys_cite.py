@@ -19,18 +19,44 @@ from app.services.capabilities import anchors
 
 SEP = "::"
 
-# A string literal (kept: a name or a label in a string is the code's own text) or a comment (blanked out).
-_CODE_RE = re.compile(r'("(?:[^"\\\n]|\\.)*"|\'(?:[^\'\\\n]|\\.)*\'|`(?:[^`\\]|\\.)*`)|(//[^\n]*|/\*[\s\S]*?\*/)')
-_PY_RE = re.compile(r'("""[\s\S]*?"""|\'\'\'[\s\S]*?\'\'\'|"(?:[^"\\\n]|\\.)*"|\'(?:[^\'\\\n]|\\.)*\')|(#[^\n]*)')
+def tree(text: str, rel: str):
+    """The file parsed with tree-sitter, or None for a file it does not read (only TS, JS and Python files are)."""
+    from tree_sitter import Language, Parser
+
+    from app.services.deps.typescript_deps import TS_EXTENSIONS
+    from app.services.typescript.typescript_analysis import TSX_LANGUAGE, TYPESCRIPT_LANGUAGE
+
+    suffix = Path(rel).suffix
+    if suffix == ".py":
+        import tree_sitter_python
+
+        lang = Language(tree_sitter_python.language())
+    elif suffix in TS_EXTENSIONS:
+        # TypeScript files parse as TS (``<T>x`` casts); every other file allows JSX, as the symbol extractor does.
+        lang = TYPESCRIPT_LANGUAGE if suffix in (".ts", ".mts", ".cts") else TSX_LANGUAGE
+    else:
+        return None
+    return Parser(lang).parse(text.encode("utf-8"))
 
 
 def code_text(text: str, rel: str = "") -> str:
     """
-    A file's text with its comments blanked out, so a name or a label left in a comment after a rename does not
-    count as code. Strings stay; each line keeps its length, so line numbers do not move.
+    A file's text with its comments blanked out, so a name left in a comment after a rename does not count as code.
+    The parser finds the comments, so a regex literal or JSX text that looks like a quote or a comment cannot fool it.
+    Newlines stay, so line numbers do not move. A file the parser does not read comes back as it is.
     """
-    rx = _PY_RE if rel.endswith(".py") else _CODE_RE
-    return rx.sub(lambda m: m.group(1) if m.group(1) is not None else re.sub(r"[^\n]", " ", m.group(2)), text)
+    parsed = tree(text, rel)
+    if parsed is None:
+        return text
+    data = bytearray(text.encode("utf-8"))
+    stack = [parsed.root_node]
+    while stack:
+        node = stack.pop()
+        if node.type == "comment":
+            data[node.start_byte : node.end_byte] = bytes(b if b == 0x0A else 0x20 for b in data[node.start_byte : node.end_byte])
+        else:
+            stack.extend(node.children)
+    return data.decode("utf-8")
 
 
 def parse(raw: Any) -> List[str]:
@@ -82,9 +108,10 @@ class Resolver:
                 hits = decls[members[0]]
         if hits:
             return {**out, "found": True, "line": hits[0].line, "kind": "declaration"}
-        m = re.search(rf"(?<![\w$]){re.escape(symbol)}(?![\w$])", code_text(text, rel))
+        code = code_text(text, rel)
+        m = re.search(rf"(?<![\w$]){re.escape(symbol)}(?![\w$])", code)
         if m:
-            return {**out, "found": True, "line": text.count("\n", 0, m.start()) + 1, "kind": "name"}
+            return {**out, "found": True, "line": code.count("\n", 0, m.start()) + 1, "kind": "name"}
         near = difflib.get_close_matches(symbol, sorted(decls), n=1, cutoff=0.6)
         out["fix"] = f"did you mean {rel}{SEP}{near[0]}?" if near else f"no declaration or name {symbol!r} in {rel}"
         return out

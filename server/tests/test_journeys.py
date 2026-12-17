@@ -319,7 +319,8 @@ scenarios:
 def test_a_blocked_or_wrong_step_ends_the_path_and_cites_code(tmp_path: Path) -> None:
     root = _flow(tmp_path, OUTCOMES)
     # A name left in a comment after a rename is not code: the cite does not resolve.
-    (root / "src/old.ts").write_text("// was earlierIds, before the rename\nexport const priorIds = 'earlier';\n")
+    # The backtick in the regex literal is not a quote: the comment after it is still a comment.
+    (root / "src/old.ts").write_text("const cut = (s: string) => s.search(/[(`]/);\n// was earlierIds, before the rename\nexport const priorIds = 'earlier';\nexport const note = `${priorIds} ids`;\n")
     m = journeys.load(root, "docs/journeys/flow.yaml")
     a = m["analysis"]
     s1, s2 = a["scenarios"]
