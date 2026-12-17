@@ -271,6 +271,44 @@ def closure(pid: str, props: List[Dict[str, Any]]) -> Set[str]:
     return out
 
 
+def build_order(props: List[Dict[str, Any]], rows: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """
+    The proposals in the order they can be built: each after every proposal it uses (a topological order, foundation
+    first, ties in the picker's order). Each step has its own screens' size, the running total, and the points its
+    rows say it adds on its own. A cycle of ``uses`` cannot be ordered: those proposals come last, marked ``cycle``.
+    """
+    by_row = {r["id"]: r for r in rows}
+    ids = [p["id"] for p in props]
+    uses = {p["id"]: [u for u in p["uses"] if u in ids and u != p["id"]] for p in props}
+    placed: List[str] = []
+    while len(placed) < len(ids):
+        ready = next((i for i in ids if i not in placed and all(u in placed for u in uses[i])), None)
+        if ready is None:
+            break
+        placed.append(ready)
+    out: List[Dict[str, Any]] = []
+    total = 0
+    for i in placed + [i for i in ids if i not in placed]:
+        r = by_row.get(i) or {}
+        own = r.get("surfaces") or []
+        units = sum(s["effort"]["units"] for s in own if s.get("effort"))
+        total += units
+        out.append(
+            {
+                "proposal": i,
+                "title": r.get("title", i),
+                "uses": uses[i],
+                "screens": [{"id": s["id"], "title": s["title"], "size": (s.get("effort") or {}).get("size")} for s in own],
+                "units": units,
+                "unsized": [s["id"] for s in own if not s.get("effort")],
+                "total_units": total,
+                "points": r.get("points", 0),
+                "cycle": i not in placed,
+            }
+        )
+    return out
+
+
 def pick(raw: Dict[str, Any], structure: Set[str], paths: Dict[str, Set[str]] | Set[str]) -> Dict[str, Any]:
     """
     The raw map for one selection: today's items, the screens and moves of the proposals in ``structure``, and the
@@ -357,10 +395,13 @@ def summarize(meta: Dict[str, Any], m: Dict[str, Any], props: List[Dict[str, Any
             }
         )
     points = sum(max(x["lift"] or 0, 0) for x in lifted) * 100
-    # Cost is every new screen its paths stand on, its own and those of the proposals it uses: all must be built.
-    build = a["build"]
-    units = sum(b["effort"]["units"] for b in build if b.get("effort")) if build else 0
-    unsized = [b["surface"] for b in build if not b.get("effort")]
+    # Cost is every new screen of the proposal and of every proposal it uses, directly or through another: all must
+    # be built before its paths work, whether or not a path stands on each one.
+    within = {p["id"] for p in props} if meta["id"] == ALL else closure(meta["id"], props)
+    need = [s for s in m["surfaces"] if s.get("proposal") in within]
+    stood = {b["surface"] for b in a["build"]}
+    units = sum(s["effort"]["units"] for s in need if s.get("effort"))
+    unsized = [s["id"] for s in need if not s.get("effort")]
     titles = {p["id"]: p["title"] for p in props}
     counts: Dict[str, int] = {}
     for p in m.get("own_problems", []):
@@ -374,7 +415,11 @@ def summarize(meta: Dict[str, Any], m: Dict[str, Any], props: List[Dict[str, Any
         "covered": covered,
         "lifted": sum(1 for x in lifted if (x["lift"] or 0) > 0),
         "points": round(points, 1),
-        "build": [{"surface": b["surface"], "title": b["title"], "effort": b.get("effort"), "own": b["surface"] in {s["id"] for s in own}} for b in build],
+        # Every screen it needs built: its own, then those of the proposals it uses; ``stood`` when one of its paths stands on it.
+        "build": [
+            {"surface": s["id"], "title": s["title"], "effort": s.get("effort"), "own": s.get("proposal") == meta["id"], "proposal": s.get("proposal"), "stood": s["id"] in stood}
+            for s in sorted(need, key=lambda s: s.get("proposal") != meta["id"])
+        ],
         "units": units,
         "unsized": unsized,
         "value": round(points / units, 1) if units and not unsized else None,

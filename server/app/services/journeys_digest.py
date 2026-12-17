@@ -365,12 +365,25 @@ def render_map(m: Dict[str, Any]) -> str:
             size = "+".join(s["effort"]["size"] for s in r["surfaces"] if s.get("effort")) or "—"
             per = f"{r['value']:.1f}/unit" if r.get("value") is not None else ("size?" if r["unsized"] else "—")
             uses = f" · uses {', '.join(r['uses'])}" if r.get("uses") else ""
+            cost = f"{r['units']} units with what it uses" if r.get("uses") else f"{_plural(r['units'], 'unit')}"
             out.append(
                 f"  {r['id']:<18} {r['title'][:34]:<34} lifts {r['lifted']} of {r['covered']} scenarios, +{round(r['points']):>3} points · "
-                f"{_plural(len(r['surfaces']), 'new screen')} ({size}) · {per}{uses}"
+                f"{_plural(len(r['surfaces']), 'new screen')} ({size}), {cost} · {per}{uses}"
             )
             if r.get("closes") and r["id"] != "all":
                 out.append(f"      closes: {'; '.join(r['closes'])}")
+        order = m.get("build_order") or []
+        if sel == "all" and len(order) > 1:
+            out.append("")
+            out.append("BUILD ORDER, each proposal after the proposals it uses; units are its own screens (S 1, M 2, L 4, XL 8), then the running total")
+            for i, b in enumerate(order, 1):
+                sizes = "+".join(x["size"] or "?" for x in b["screens"]) or "no new screens"
+                after = f" · after {', '.join(b['uses'])}" if b["uses"] else ""
+                cycle = " · ! uses form a cycle" if b["cycle"] else ""
+                unsized = f" · {_plural(len(b['unsized']), 'screen')} without a size" if b["unsized"] else ""
+                out.append(
+                    f"  {i}. {b['proposal']:<18} {b['title'][:34]:<34} {sizes} = {_plural(b['units'], 'unit')} ({b['total_units']} in all) · +{round(b['points'])} points{after}{unsized}{cycle}"
+                )
     if a["scenarios"]:
         out.append("Odds are the author's estimates of a first-time person getting each step right, multiplied along a path.")
         out.append("")

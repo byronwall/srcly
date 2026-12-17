@@ -118,7 +118,8 @@ paths:                                     # keyed by scenario id: one path, or 
 ```
 
 - **Each proposal is read against today on its own.** The picker in the toolbar (`jprop` in the URL, `--proposal` on `show`) offers Today, each proposal, and All. The scorecard, verdicts, graph and Build view all follow the pick. All takes every proposal's screens and moves; each scenario keeps the path of the proposal that does best for it.
-- **`uses`** brings in another proposal's screens and moves, not its paths, and its cost: a proposal's build counts every new screen its paths stand on, its own or a used one's.
+- **`uses`** brings in another proposal's screens and moves, not its paths, and its cost: a proposal's cost counts every new screen of its own and of every proposal it uses, directly or through another, whether or not its paths stand on them. Points a unit divide by that whole cost, so a cheap proposal on top of a large base reads as what it costs.
+- **Build order.** With All picked, `show` and the Build view list the proposals in the order they can be built: each after the proposals it uses, with its own screens' sizes and the running total of units. Proposals whose `uses` form a cycle come last, marked.
 - **The Proposals page** (Compare proposals… in the picker, `jmode=proposals`) puts every proposal on one row: what it closes, the scenarios it lifts and by how much, its new screens, points, units of work and points a unit. A row picks that proposal; a scenario chip opens that scenario with it.
 - **Older maps** that keep proposed screens and paths inline still load: those items become one proposal, "In the map", and `check` gives an `inline-proposal` hint with the folder to move them to.
 - `check` reads every proposal file. `version` covers them, so the view reloads when one changes.
