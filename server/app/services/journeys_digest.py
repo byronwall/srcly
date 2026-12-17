@@ -215,8 +215,13 @@ def analyze(m: Dict[str, Any]) -> Dict[str, Any]:
         b["lift"] = round(share, 4)
         # Points a unit of work buys (an S is one unit, M two, L four, XL eight). None when the screen has no size.
         b["value"] = round(share * 100 / b["effort"]["units"], 1) if b.get("effort") else None
+    # A proposed path works only once the proposals its own proposal uses are built: their screens are part of its cost.
+    of_path = {(scen["id"], p["id"]): p.get("proposal") for scen in m["scenarios"] for p in scen["paths"]}
+    closures = m.get("closures") or {}
     for s in scenarios:
-        s["decision"] = _decision(s, build)
+        pid = of_path.get((s["id"], s["best_proposed"]))
+        uses = set(closures.get(pid) or []) - {pid}
+        s["decision"] = _decision(s, build, [x for x in m["surfaces"] if x.get("proposal") in uses])
 
     unused = [t["id"] for t in m["transitions"] if (t["from"], t["to"]) not in walked]
     # Ranking by value for cost mixes badly with unsized screens (an unsized +40 would sink under a sized +3), so the
@@ -273,10 +278,11 @@ def _plural(n: int, one: str) -> str:
     return f"{n} {one}{'' if n == 1 else 's'}"
 
 
-def _decision(s: Dict[str, Any], build: Dict[str, Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+def _decision(s: Dict[str, Any], build: Dict[str, Dict[str, Any]], used: List[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
     """
     Should the proposal be built, in one sentence: the odds it buys against the best path today, what it costs in
-    new screens and changes, and whether other scenarios share those screens. None without a proposed path.
+    new screens and changes (and the screens of the proposals it uses, which must be built first), and whether other
+    scenarios share those screens. None without a proposed path.
     """
     paths = {p["id"]: p for p in s["paths"]}
     prop = paths.get(s["best_proposed"] or "")
@@ -289,6 +295,10 @@ def _decision(s: Dict[str, Any], build: Dict[str, Dict[str, Any]]) -> Optional[D
     sizes = [(build.get(at, {}).get("effort") or {}).get("size") for at in screens]
     sized = f" ({' + '.join(sizes)})" if screens and all(sizes) else ""
     cost = f"{_plural(len(screens), 'new screen')}{sized} and {_plural(len(changes), 'change')}"
+    used = [x for x in used if x["id"] not in screens]
+    if used:
+        used_sizes = [(x.get("effort") or {}).get("size") for x in used]
+        cost += f", plus {_plural(len(used), 'screen')} from what it uses" + (f" ({' + '.join(used_sizes)})" if all(used_sizes) else "")
     others = sorted({o for at in screens for o in build.get(at, {}).get("scenarios", []) if o != s["id"]})
     shared = f"; {_plural(len(others), 'other scenario')} need{'s' if len(others) == 1 else ''} those screens too" if screens and others else ""
     if prop.get("outcome"):

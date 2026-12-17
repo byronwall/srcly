@@ -542,6 +542,7 @@ def _normalize(data: Dict[str, Any], rel: str, fresh: Dict[str, Any], resolver: 
         "meta": {k: data.get(k) for k in ("app", "repo", "source", "provenance", "schema") if data.get(k) is not None},
         "extra": extra,
         "problems": problems,
+        "closures": data.get("_closures") or {},
     }
     lint.lint(data, out, warn)
     if resolver is not None:

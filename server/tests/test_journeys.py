@@ -631,6 +631,9 @@ def test_a_proposal_costs_what_it_uses_and_the_build_order_puts_it_first(tmp_pat
     sets = next(r for r in m["proposals"] if r["id"] == "sets")
     assert sets["units"] == 3 and [(b["surface"], b["own"], b["stood"]) for b in sets["build"]] == [("p_set", True, True), ("p_find", False, False)]
     assert sets["value"] == pytest.approx(round(sets["points"] / 3, 1))
+    # The scenario's decision counts the same screens as the row: its own, and the one it uses.
+    keep = next(s for s in journeys.load(root, "docs/journeys/base.yaml", proposal="sets")["analysis"]["scenarios"] if s["id"] == "s2")
+    assert "for 1 new screen (S) and 0 changes, plus 1 screen from what it uses (M)" in keep["decision"]["sentence"]
     order = [(b["proposal"], b["units"], b["total_units"], b["uses"]) for b in m["build_order"]]
     assert order == [("search", 2, 2, []), ("sets", 1, 3, ["search"])]
     assert "1. search" in journeys_digest.render_map(m) and "after search" in journeys_digest.render_map(m)

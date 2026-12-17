@@ -352,12 +352,18 @@ def best_per_scenario(raw: Dict[str, Any], props: List[Dict[str, Any]]) -> Dict[
 
 
 def selection(raw: Dict[str, Any], props: List[Dict[str, Any]], sel: str) -> Dict[str, Any]:
-    """The raw map for ``today``, one proposal's id, or ``all``."""
+    """
+    The raw map for ``today``, one proposal's id, or ``all``. ``_closures`` gives each proposal with every proposal it
+    uses, so a scenario's decision can count what must be built before its path works.
+    """
     if sel == TODAY:
-        return pick(raw, set(), set())
-    if sel == ALL:
-        return pick(raw, {p["id"] for p in props}, best_per_scenario(raw, props))
-    return pick(raw, closure(sel, props), {sel})
+        out = pick(raw, set(), set())
+    elif sel == ALL:
+        out = pick(raw, {p["id"] for p in props}, best_per_scenario(raw, props))
+    else:
+        out = pick(raw, closure(sel, props), {sel})
+    out["_closures"] = {p["id"]: sorted(closure(p["id"], props)) for p in props}
+    return out
 
 
 def resolve(sel: Optional[str], props: List[Dict[str, Any]]) -> str:
