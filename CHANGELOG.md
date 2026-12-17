@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.23.1](https://github.com/byronwall/srcly/compare/v1.23.0...v1.23.1) (2026-12-17)
+
+
+### Bug Fixes
+
+* **reachability:** cover all Next.js special files, only under app/ or src/app/ ([#843](https://github.com/byronwall/srcly/issues/843)) ([cb435c1](https://github.com/byronwall/srcly/commit/cb435c1fc43c4c3c79b09fedc534df520e69d774))
+* **reachability:** treat Next.js app-router files as entries ([#833](https://github.com/byronwall/srcly/issues/833)) ([f25444c](https://github.com/byronwall/srcly/commit/f25444cc5afdbc16acc9a80a7a4800ba67099c54))
+
 ## [1.23.0](https://github.com/byronwall/srcly/compare/v1.22.1...v1.23.0) (2026-12-16)
 
 

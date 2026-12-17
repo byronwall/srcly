@@ -793,7 +793,7 @@ wheels = [
 
 [[package]]
 name = "srcly"
-version = "1.23.0"
+version = "1.23.1"
 source = { editable = "." }
 dependencies = [
     { name = "coverage" },
