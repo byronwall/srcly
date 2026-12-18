@@ -208,11 +208,19 @@ def _py_kind(node) -> Optional[str]:
     return None
 
 
+def _col(lines: list[bytes], point: tuple[int, int]) -> int:
+    """tree-sitter's (row, UTF-8 byte column) as the engine's 1-based column, in UTF-16 units (#742)."""
+    row, byte = point
+    prefix = lines[row][:byte] if row < len(lines) else b""
+    return len(prefix.decode("utf-8", "replace").encode("utf-16-le")) // 2 + 1
+
+
 def declarations(file: Path, name: Optional[str] = None) -> list[Decl]:
     """Where ``name`` (or any name) is declared in ``file``: functions, classes, methods, fields, variables, parameters."""
     source = file.read_bytes()
     tree = _parser(file).parse(source)
     python = file.suffix == ".py"
+    lines = source.split(b"\n")
     found: dict[tuple[int, str], Decl] = {}
     for node in _walk(tree.root_node):
         if node.type not in ("identifier", "property_identifier", "type_identifier", "shorthand_property_identifier_pattern"):
@@ -225,7 +233,7 @@ def declarations(file: Path, name: Optional[str] = None) -> list[Decl]:
             continue
         line = node.start_point[0] + 1
         # One declaration per name and line: `const f = () => …` is one function.
-        found.setdefault((line, text), Decl(text, kind, line, node.start_point[1] + 1))
+        found.setdefault((line, text), Decl(text, kind, line, _col(lines, node.start_point)))
     return sorted(found.values(), key=lambda d: (d.line, d.column))
 
 
@@ -233,6 +241,7 @@ def member_reads(file: Path, name: str) -> list[tuple[int, int, int, str, int]]:
     """Every ``x.name`` (``x?.name``) in a TypeScript file: (line, start col, end col, text, the name's col) for a field with no declaration evidence."""
     source = file.read_bytes()
     tree = _parser(file).parse(source)
+    lines = source.split(b"\n")
     out = []
     for node in _walk(tree.root_node):
         if node.type != "member_expression":
@@ -240,7 +249,7 @@ def member_reads(file: Path, name: str) -> list[tuple[int, int, int, str, int]]:
         prop = node.child_by_field_name("property")
         if prop is None or prop.text.decode() != name or node.start_point[0] != node.end_point[0]:
             continue
-        out.append((node.start_point[0] + 1, node.start_point[1] + 1, node.end_point[1] + 1, node.text.decode(), prop.start_point[1] + 1))
+        out.append((node.start_point[0] + 1, _col(lines, node.start_point), _col(lines, node.end_point), node.text.decode(), _col(lines, prop.start_point)))
     return out
 
 
