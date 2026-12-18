@@ -51,16 +51,18 @@ def path_odds(steps: Iterable[Any]) -> Tuple[Optional[float], Optional[str], Opt
     """
     A path's ``(odds, outcome, outcome_step)``. A blocked step anywhere makes the path blocked, else a wrong-result step
     makes it a wrong result; either way the odds are 0 and ``outcome_step`` is the first such step (1-based). Otherwise
-    the odds are the product of the estimates, or None when a step has none.
+    the odds are the product of the estimates, or None when a step has none. A ``check: true`` step is an observer's
+    checkpoint, not something the person does: it is left out, so it neither lowers the odds nor leaves them unscored.
     """
     steps = [st for st in steps if isinstance(st, dict)]
-    breaks = [(i + 1, b) for i, st in enumerate(steps) if (b := step_break(st))]
+    acts = [(i, st) for i, st in enumerate(steps) if not st.get("check")]
+    breaks = [(i + 1, b) for i, st in acts if (b := step_break(st))]
     for kind in BREAKS:
         hit = next((i for i, b in breaks if b == kind), None)
         if hit is not None:
             return 0.0, kind, hit
-    ps = [st.get("p") for st in steps]
-    if not steps or not all(isinstance(p, (int, float)) for p in ps):
+    ps = [st.get("p") for _, st in acts]
+    if not acts or not all(isinstance(p, (int, float)) for p in ps):
         return None, None, None
     odds = 1.0
     for p in ps:
@@ -68,9 +70,19 @@ def path_odds(steps: Iterable[Any]) -> Tuple[Optional[float], Optional[str], Opt
     return odds, None, None
 
 
-def odds_text(odds: Optional[float], outcome: Optional[str] = None) -> str:
-    """A path's result as a person reads it: "not possible", "wrong result", or its odds."""
+def odds_text(odds: Optional[float], outcome: Optional[str] = None, unscored: Optional[List[int]] = None) -> str:
+    """A path's result as a person reads it: "not possible", "wrong result", "unscored" (a step has no estimate), or its odds."""
+    if odds is None and unscored and not outcome:
+        return "unscored"
     return OUTCOME_TEXT.get(outcome or "", None) or pct(odds)
+
+
+def unscored_text(path: Dict[str, Any]) -> str:
+    """"step 2 needs an estimate (p)" for an unscored path, else ""."""
+    steps = path.get("unscored_steps") or []
+    if not steps:
+        return ""
+    return f"step{'s' if len(steps) > 1 else ''} {', '.join(map(str, steps))} need{'s' if len(steps) == 1 else ''} an estimate (p)"
 
 
 def _best(paths: List[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
@@ -121,23 +133,32 @@ def _path(path: Dict[str, Any], verbs: Dict[str, str], unmapped: int) -> Dict[st
     odds, outcome, outcome_step = path_odds(steps)
     hardest = None
     biggest = None
-    left = 1.0
-    # The share of people still on the path after each step: the path's funnel. None before the first estimate.
-    # A blocked or wrong-result step counts as 0: nobody gets past it to the expected result.
+    # The share of people still on the path after each step: the path's funnel. None from the first step with no
+    # estimate on, since nobody knows how many get past it. A blocked or wrong-result step counts as 0: nobody gets
+    # past it to the expected result, whatever came before.
+    left: Optional[float] = 1.0
     survival: List[Optional[float]] = []
+    unscored: List[int] = []
     for i, st in enumerate(steps):
+        if st.get("check"):
+            # An observer's checkpoint: everyone still on the path passes it.
+            survival.append(None if left is None else round(left, 4))
+            continue
         brk = step_break(st)
         p = 0.0 if brk else st.get("p")
         if not isinstance(p, (int, float)):
-            survival.append(round(left, 4) if i else None)
+            unscored.append(i + 1)
+            left = None
+            survival.append(None)
             continue
         if p < 1 and (hardest is None or p < hardest["p"]):
             hardest = {"step": i + 1, "p": p, "at": st.get("at"), **({"outcome": brk} if brk else {})}
-        lost = left * (1 - p)
-        if lost > 0 and (biggest is None or lost > biggest["lost"]):
-            biggest = {"step": i + 1, "lost": round(lost, 4), "at": st.get("at")}
-        left *= p
-        survival.append(round(left, 4))
+        if left is not None:
+            lost = left * (1 - p)
+            if lost > 0 and (biggest is None or lost > biggest["lost"]):
+                biggest = {"step": i + 1, "lost": round(lost, 4), "at": st.get("at")}
+        left = 0.0 if brk else None if left is None else left * p
+        survival.append(None if left is None else round(left, 4))
     if outcome:
         # The step that decides the path's outcome is its hardest, even when an earlier step also breaks.
         st = steps[outcome_step - 1]
@@ -158,8 +179,10 @@ def _path(path: Dict[str, Any], verbs: Dict[str, str], unmapped: int) -> Dict[st
         "think_steps": think,
         "unmapped_moves": unmapped,
         "survival": survival,
-        "estimates": sum(1 for st in steps if isinstance(st.get("p"), (int, float))),
-        "reasons": sum(1 for st in steps if isinstance(st.get("p"), (int, float)) and str(st.get("why") or "").strip()),
+        # The steps that still need an estimate (p) when they leave the path unscored (odds None); else [].
+        "unscored_steps": unscored if odds is None else [],
+        "estimates": sum(1 for st in steps if not st.get("check") and isinstance(st.get("p"), (int, float))),
+        "reasons": sum(1 for st in steps if not st.get("check") and isinstance(st.get("p"), (int, float)) and str(st.get("why") or "").strip()),
     }
 
 
@@ -175,6 +198,7 @@ def analyze(m: Dict[str, Any]) -> Dict[str, Any]:
 
     scenarios = []
     walked = set()
+    walked_ids = set()
     stood: Dict[str, List[Dict[str, Any]]] = {}
     build: Dict[str, Dict[str, Any]] = {}
     for scen in m["scenarios"]:
@@ -183,15 +207,24 @@ def analyze(m: Dict[str, Any]) -> Dict[str, Any]:
         proposed = [p for p in paths if p["kind"] == "proposed" and p["odds"] is not None]
         best_today = _best(today)
         best_proposed = _best(proposed)
+        # Each kind's best scored path, else its first path (unscored): the comparison's cell for that kind.
+        best_by_kind = {}
+        for p in paths:
+            if p["kind"] not in best_by_kind:
+                best_by_kind[p["kind"]] = (_best([x for x in paths if x["kind"] == p["kind"] and x["odds"] is not None]) or p)["id"]
         needs: List[Dict[str, Any]] = []
         for raw in scen["paths"]:
             prev = None
             for i, st in enumerate(raw["steps"]):
                 at = str(st.get("at") or "")
                 hops = [*st.get("via", []), at]
-                for a in hops:
+                for j, a in enumerate(hops):
                     if prev and a and prev != a:
-                        walked.add((prev, a))
+                        # A `via` label picks one move into `at` (journeys.resolve_via): count that one, or none.
+                        if j == len(hops) - 1 and "move" in st:
+                            walked_ids.add(st["move"])
+                        else:
+                            walked.add((prev, a))
                     prev = a or prev
                 if at:
                     stood.setdefault(at, []).append({"scenario": scen["id"], "path": raw["id"], "step": i + 1})
@@ -231,6 +264,9 @@ def analyze(m: Dict[str, Any]) -> Dict[str, Any]:
                 "paths": paths,
                 "best_today": best_today["id"] if best_today else None,
                 "best_proposed": best_proposed["id"] if best_proposed else None,
+                "best_by_kind": best_by_kind,
+                # Paths left out of the comparison because a step has no estimate: the best is the best scored path.
+                "unscored": [p["id"] for p in paths if p["unscored_steps"]],
                 # blocked, wrong-result or possible: what the best path today (and the best proposed path) comes to.
                 "today_outcome": _state(best_today),
                 "proposed_outcome": _state(best_proposed),
@@ -262,7 +298,7 @@ def analyze(m: Dict[str, Any]) -> Dict[str, Any]:
         uses = set(closures.get(pid) or []) - {pid}
         s["decision"] = _decision(s, build, [x for x in m["surfaces"] if x.get("proposal") in uses])
 
-    unused = [t["id"] for t in m["transitions"] if (t["from"], t["to"]) not in walked]
+    unused = [t["id"] for t in m["transitions"] if (t["from"], t["to"]) not in walked and t["id"] not in walked_ids]
     # Ranking by value for cost mixes badly with unsized screens (an unsized +40 would sink under a sized +3), so the
     # list ranks by points per unit only once every screen has a size, and says which ones still need one.
     rank = "value" if build and all(b["value"] is not None for b in build.values()) else "lift"
@@ -388,7 +424,7 @@ def _freshness_line(m: Dict[str, Any]) -> str:
 
 
 def _cell(p: Optional[Dict[str, Any]]) -> str:
-    return f"{p['steps']:>2} st {odds_text(p['odds'], p.get('outcome')):>12}" if p else "—".rjust(18)
+    return f"{p['steps']:>2} st {odds_text(p['odds'], p.get('outcome'), p.get('unscored_steps')):>12}" if p else "—".rjust(18)
 
 
 def measured_text(fp: Dict[str, Any]) -> str:
@@ -477,9 +513,8 @@ def render_map(m: Dict[str, Any]) -> str:
         out.append("  ".join(["SCENARIO".ljust(44)] + [k.upper().ljust(18) for k in kinds] + ["HARDEST STEP TODAY"]))
         titles = {s["id"]: s["title"] for s in m["surfaces"]}
         for s in a["scenarios"]:
-            best = {}
-            for kind in {p["kind"] for p in s["paths"]}:
-                best[kind] = _best([p for p in s["paths"] if p["kind"] == kind and p["odds"] is not None]) or next(p for p in s["paths"] if p["kind"] == kind)
+            by_id = {p["id"]: p for p in s["paths"]}
+            best = {k: by_id[pid] for k, pid in s["best_by_kind"].items()}
             today = next((p for p in s["paths"] if p["id"] == s["best_today"]), None)
             hard = ""
             if today and today["hardest"]:
@@ -487,6 +522,8 @@ def render_map(m: Dict[str, Any]) -> str:
                 gets = OUTCOME_TEXT[h["outcome"]] if h.get("outcome") else f"{pct(h['p'])} get past it"
                 hard = f"{today['name']} step {h['step']} {titles.get(h['at'], h['at'])} ({gets})"
             flag = "  ! proposal no better than today" if "proposal-not-better" in s["flags"] else ""
+            for pid in s["unscored"]:
+                flag += f"  ? unscored: {by_id[pid]['name']}, {unscored_text(by_id[pid])}"
             name = f"{s['id']} {s['title']}"
             out.append("  ".join([(name[:43] + "…" if len(name) > 44 else name).ljust(44)] + [_cell(best.get(k)) for k in kinds] + [hard]) + flag)
     if a["build"]:
@@ -543,11 +580,19 @@ def render_scenario(m: Dict[str, Any], sid: str) -> str:
     if a.get("stale_steps"):
         out.append(f"Stale: {len(a['stale_steps'])} steps stand on surfaces whose files changed since the stamp (srcly journeys diff)")
     out.append("")
+    # Every path below is read against the same result, so it comes first, once.
+    if scen.get("expect"):
+        out.append("EXPECTED, where every path below ends (what they should end up saying)")
+        for e in scen["expect"]:
+            out.append(f"  {e.get('value')}" + (f" · {e['where']}" if e.get("where") else "") + (f" — {' '.join(str(e['means']).split())}" if e.get("means") else ""))
+        out.append("")
     for raw, p in zip(scen["paths"], a["paths"]):
         head = f"PATH {p['id']} · {p['name']} ({p['kind']}): {p['steps']} steps, "
         if p.get("outcome"):
             at = raw["steps"][p["outcome_step"] - 1].get("at")
             head += f"{OUTCOME_TEXT[p['outcome']]}: step {p['outcome_step']} ({titles.get(str(at), at)})"
+        elif p["unscored_steps"]:
+            head += f"unscored: {unscored_text(p)}"
         else:
             head += f"gets there {pct(p['odds'])}"
         if p["hardest"] and not p.get("outcome"):
@@ -563,11 +608,14 @@ def render_scenario(m: Dict[str, Any], sid: str) -> str:
             left = p["survival"][i]
             where = titles.get(str(st.get("at")), st.get("at"))
             via = f" via {', '.join(titles.get(v, v) for v in st.get('via', []))}" if st.get("via") else ""
-            out.append(f"  {i + 1:>2}. {where}{via} · {', '.join(st.get('verbs', []))} {st.get('do') or ''}".rstrip())
+            out.append(f"  {i + 1:>2}. {where}{via} · {', '.join(st.get('verbs', []))} {st.get('do') or ''}".rstrip() + ("  [check]" if st.get("check") else ""))
             detail = []
             if st.get("see"):
                 detail.append(f"sees: {st['see']}")
-            detail.append(f"p {pct(pv) if isinstance(pv, (int, float)) else '—'}, still on the path {pct(left)}")
+            if st.get("check"):
+                detail.append(f"check: an observer confirms the result here; not scored, still on the path {pct(left)}")
+            else:
+                detail.append(f"p {pct(pv) if isinstance(pv, (int, float)) else '—'}, still on the path {pct(left)}")
             if st.get("why"):
                 detail.append(f"why: {' '.join(str(st['why']).split())}")
             if raw["kind"] == "proposed" and st.get("adds"):
@@ -597,11 +645,6 @@ def render_scenario(m: Dict[str, Any], sid: str) -> str:
             out.append(f"  {titles.get(at, at)}{' (new surface)' if ns[0]['new_surface'] else ''}, step{'s' if len(ns) > 1 else ''} {steps}:")
             for n in ns:
                 out.append(f"    {n['adds'] or 'the surface itself'}")
-        out.append("")
-    if scen.get("expect"):
-        out.append("EXPECTED (what they should end up saying)")
-        for e in scen["expect"]:
-            out.append(f"  {e.get('value')}" + (f" · {e['where']}" if e.get("where") else "") + (f" — {' '.join(str(e['means']).split())}" if e.get("means") else ""))
         out.append("")
     if scen.get("wrong_turns"):
         out.append("WRONG TURNS")
@@ -708,8 +751,8 @@ def render_route(m: Dict[str, Any], start: str, end: str, proposed: bool = False
 def render_route_yaml(m: Dict[str, Any], start: str, end: str, proposed: bool = False) -> str:
     """
     The route as a path to paste under a scenario's ``paths:``: one step per surface it stands on, each move's label
-    as the step's ``do``, quoted so no value breaks the YAML. ``see``, ``p`` and ``why`` are left for the author;
-    ``srcly journeys check`` flags any left empty.
+    as the step's ``do``, quoted so no value breaks the YAML. ``see`` and ``why`` are left blank and ``p`` out: scoring
+    is the author's step, so the pasted path is unscored until they add each ``p`` from the guide's Odds table.
     """
     titles = {s["id"]: s["title"] for s in m["surfaces"]}
     for sid in (start, end):
@@ -722,9 +765,9 @@ def render_route_yaml(m: Dict[str, Any], start: str, end: str, proposed: bool = 
     kind = "proposed" if proposed and any(t.get("status") == "proposed" for t in hops) else "click"
     verbs = ", ".join(m["verbs"]) or "(the map declares none)"
     out = [
-        f"# {titles[start]} → {titles[end]}: {len(hops)} moves. Paste under a scenario's paths:, then fill in see, p and why.",
+        f"# {titles[start]} → {titles[end]}: {len(hops)} moves. Paste under a scenario's paths:, then fill in see and why.",
         f"# verbs: {verbs}",
-        "# p: 0.95 obvious · 0.85 visible and labelled · 0.7 named for something else · 0.5 small or hidden · 0.3 needs knowledge · 0.1 rarely found",
+        "# Unscored until you add each step's p: take it from the Odds table in docs/journeys/README.md (#odds).",
         f"- name: {q('Proposed path' if kind == 'proposed' else 'Click through today')}",
         f"  kind: {kind}",
         "  steps:",
@@ -732,7 +775,6 @@ def render_route_yaml(m: Dict[str, Any], start: str, end: str, proposed: bool = 
         "      verbs: [Read]",
         f"      do: {q('the ' + titles[start])}",
         '      see: ""',
-        "      p: 0.9",
         '      why: ""',
     ]
     via: List[str] = []
@@ -750,9 +792,8 @@ def render_route_yaml(m: Dict[str, Any], start: str, end: str, proposed: bool = 
             "      verbs: [Click]",
             f"      do: {q(t.get('label') or 'move to ' + titles[t['to']])}",
             '      see: ""',
-            "      p: 0.8",
             '      why: ""',
         ]
         if t.get("status") == "proposed":
-            out.insert(len(out) - 4, f"      adds: {q('TODO: what this proposed move adds')}")
+            out.insert(len(out) - 3, f"      adds: {q('TODO: what this proposed move adds')}")
     return "\n".join(out)

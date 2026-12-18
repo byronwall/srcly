@@ -106,11 +106,14 @@ export default function JourneyStepDetail(props: {
             </Show>
           </dd>
         </Show>
-        <dt>Still on path</dt>
-        <dd class="tabular-nums">
-          {pct(before() ?? null)} <span class="jr-muted">→</span> <span class={`jr-odds jr-odds-${oddsTone(after() ?? null)}`}>{pct(after() ?? null)}</span>
-          <span class="jr-muted"> · estimates</span>
-        </dd>
+        {/* An unscored path has no share past its first unestimated step: say nothing rather than "– → –". */}
+        <Show when={before() != null || after() != null}>
+          <dt>Still on path</dt>
+          <dd class="tabular-nums">
+            {pct(before() ?? null)} <span class="jr-muted">→</span> <span class={`jr-odds jr-odds-${oddsTone(after() ?? null)}`}>{pct(after() ?? null)}</span>
+            <span class="jr-muted"> · estimates</span>
+          </dd>
+        </Show>
         <dt>Screen</dt>
         <dd class="jr-sd-where">
           <IntoLine into={props.lit.into.get(props.step)} step={props.step} name={name} />

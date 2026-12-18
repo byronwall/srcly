@@ -25,7 +25,7 @@ FIELDS = {
     "transition": {"id", "from", "to", "label", "status", "kind", "note"},
     "scenario": {"id", "title", "who", "question", "story", "expect", "paths", "wrong_turns", "gaps", "context", "note"},
     "path": {"id", "name", "kind", "steps", "end_shot", "note", "summary"},
-    "step": {"id", "at", "via", "verbs", "do", "see", "p", "why", "adds", "shot", "shots", "capture", "note", "outcome", "cite", "hidden", "told", "uptake"},
+    "step": {"id", "at", "via", "verbs", "do", "see", "p", "why", "adds", "shot", "shots", "capture", "note", "outcome", "cite", "hidden", "told", "uptake", "check"},
     "wrong_turn": {"at", "turn", "cost", "step"},
 }
 
@@ -43,6 +43,7 @@ RULES = {
     "uncited-outcome": "A blocked or wrong-result step does not cite the code that breaks it (cite: file::symbol).",
     "cite-not-found": "A step's cite names a file that is not in the repo, or a symbol that is not in that file.",
     "bad-yaml": "The file is not valid YAML; the message names the line.",
+    "unknown-via": "A step's via names a move label that no move into its surface has; the message lists the labels it could name.",
     "missing-move": "A path moves between two surfaces with no transition (and no global surface) for that move.",
     "unknown-field": "A field the schema does not have; usually a typo a renderer drops without a word.",
     "unknown-verb": "A step verb that is neither a default verb nor one the map declares.",
@@ -61,6 +62,7 @@ RULES = {
     "inline-proposal": "The map holds proposed screens or paths inline; they load as one proposal, 'In the map'. Move them into a proposal file.",
     "unknown-scenario": "A proposal's paths name a scenario the map does not have.",
     "unknown-proposal": "A proposal uses another proposal this map does not have.",
+    "uses-cycle": "Proposals' uses form a cycle (or a proposal uses itself), so none of them can be built first.",
     "unknown-concept": "A proposal's concepts name a symbol srcly's symbol index does not declare.",
     "footprint-root": "A proposal names touches or concepts in a map read below the Git root, where they cannot be measured.",
     "ambiguous-concept": "A bare concept name matches several declarations; name one as <file>::<symbol>.",
@@ -222,7 +224,7 @@ def lint(data: Dict[str, Any], m: Dict[str, Any], warn: Callable[..., None]) -> 
                             fix='adds: "<the new screen, link or data it needs>"   # or "Exists today"',
                             **at,
                         )
-                if st.get("p") is not None and not str(st.get("why") or "").strip():
+                if st.get("p") is not None and not st.get("check") and not str(st.get("why") or "").strip():
                     warn(
                         f"{where}: odds of {st['p']} with no reason",
                         scen["id"],

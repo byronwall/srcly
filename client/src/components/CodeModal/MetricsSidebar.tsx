@@ -13,6 +13,8 @@ export function MetricsSidebar(props: {
   canLocate: (metricId: string) => boolean;
   activeMetric: () => string | null;
   onToggleMetric: (metricId: string) => void;
+  /** How the active metric's marks add up to its value. */
+  markSummary?: () => string | null;
   /** Open a scope of this file (the max-complexity witness). */
   onSelectNode: (node: any) => void;
   /** Absolute path on disk; with no `gitRef`, findings and recent commits show below the table. */
@@ -48,6 +50,7 @@ export function MetricsSidebar(props: {
             canLocate={props.canLocate}
             activeMetric={props.activeMetric}
             onToggleMetric={props.onToggleMetric}
+            markSummary={props.markSummary}
             onSelectNode={props.onSelectNode}
           />
         </Show>

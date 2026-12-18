@@ -357,6 +357,10 @@ class SymbolSearchHit(BaseModel):
     exported: bool | None = None
     # Declared lines, for ranking what is unreferenced by its size.
     lines: int | None = None
+    # Incoming reference sites (``in_count`` counts the distinct referencing symbols),
+    # and how many of them were matched by name only (shown, never trusted).
+    sites: int | None = None
+    by_name: int | None = Field(default=None, alias="byName")
 
 
 class SymbolSearch(BaseModel):

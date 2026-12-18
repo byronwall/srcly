@@ -11,7 +11,7 @@ import {
   resultTone,
   stepText,
   stepTone,
-  unusedTransitions,
+  unscoredText,
   usageIndex,
   verbFamily,
   type FileState,
@@ -69,10 +69,14 @@ export function Verbs(props: { verbs: string[]; table: Record<string, string>; d
   );
 }
 
-function Odds(props: { p: number | null; outcome?: string | null; label?: string }) {
+function Odds(props: { p: number | null; outcome?: string | null; unscored?: number[]; label?: string }) {
   return (
-    <span class={`jr-odds jr-odds-${resultTone(props.p, props.outcome)}`} title={props.label ?? "Estimated odds, not a measurement"}>
-      {oddsText(props.p, props.outcome)}
+    <span
+      class={`jr-odds jr-odds-${resultTone(props.p, props.outcome)}`}
+      title={props.unscored?.length ? `Unscored: ${unscoredText(props.unscored)}` : props.label ?? "Estimated odds, not a measurement"}
+      data-journey-unscored={props.unscored?.length ? props.unscored.join(",") : undefined}
+    >
+      {oddsText(props.p, props.outcome, props.unscored)}
     </span>
   );
 }
@@ -98,12 +102,17 @@ export function StepCites(props: { step: Step }) {
   );
 }
 
-/** A hidden step's tags (what is hidden, whether the person was told) and a new feature's uptake. */
+/** A step's tags: an observer's check, what is hidden, whether the person was told, and a new feature's uptake. */
 export function StepTags(props: { step: Step }) {
   const told = () => props.step.told_text;
   return (
-    <Show when={props.step.hidden || told() || props.step.uptake}>
+    <Show when={props.step.hidden || told() || props.step.uptake || props.step.check}>
       <div class="jr-tags" data-journey-tags>
+        <Show when={props.step.check}>
+          <span class="jr-tag" data-journey-check title="An observer (a test or a reviewer) confirms the result here; the person does nothing, so the step is not scored">
+            Check: not scored
+          </span>
+        </Show>
         <Show when={props.step.hidden}>
           <span class="jr-tag jr-tag-hidden" title="The screen gives no sign of this move">
             <EyeOff size={11} class="jr-inline-icon" /> Hidden: {props.step.hidden}
@@ -546,7 +555,7 @@ export default function JourneyRail(props: {
                     </>
                   }
                   sub={`${u.pa.name} · ${u.steps.length === 1 ? "step" : "steps"} ${u.steps.join(", ")}`}
-                  right={<Odds p={pathOdds(u.pa)} outcome={u.pa.outcome} label="Estimated odds of the whole path" />}
+                  right={<Odds p={pathOdds(u.pa)} outcome={u.pa.outcome} unscored={u.pa.unscored_steps} label="Estimated odds of the whole path" />}
                   onClick={() => props.onStep(u.sc.id, u.pa.id, u.steps[0])}
                 />
               )}
@@ -608,7 +617,7 @@ export default function JourneyRail(props: {
               <Signals
                 rows={[
                   { label: "Surfaces", value: <span class="tabular-nums">{props.map.surfaces.length}</span> },
-                  { label: "Moves", value: <span class="tabular-nums">{props.map.transitions.length}{props.map.scenarios.length ? ` · ${unusedTransitions(props.map).length} no scenario uses` : ""}</span> },
+                  { label: "Moves", value: <span class="tabular-nums">{props.map.transitions.length}{props.map.scenarios.length ? ` · ${props.map.analysis.unused_moves.length} no scenario uses` : ""}</span> },
                   { label: "File", value: <span class="jr-path">{props.map.file}</span> },
                   {
                     label: "Problems",
@@ -730,7 +739,7 @@ export default function JourneyRail(props: {
                       lead={<span class={`jr-dot jr-kind-${p.kind}`} />}
                       title={p.name}
                       sub={[p.kind, plural(p.steps.length, "step"), pathSummary(p).worst ? `hardest: step ${pathSummary(p).worst!.step}` : null, p.launch ? `${pct(p.launch.take)} at launch` : null].filter(Boolean).join(" · ")}
-                      right={<Odds p={pathOdds(p)} outcome={p.outcome} label="Estimated odds of the whole path" />}
+                      right={<Odds p={pathOdds(p)} outcome={p.outcome} unscored={p.unscored_steps} label="Estimated odds of the whole path" />}
                       onClick={() => props.onPath(p.id)}
                       data-journey-path={p.id}
                     />

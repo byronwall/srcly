@@ -1,7 +1,7 @@
 import { For, Show, createEffect, createMemo, createSignal, on, onCleanup, onMount, type JSX } from "solid-js";
 import { Portal } from "solid-js/web";
 import { ChevronLeft, ChevronRight, EyeOff, X } from "lucide-solid";
-import { assetUrl, oddsText, pathSummary, pct, resultTone, stepProblems, stepText, stepTone, type JourneyMap, type JourneyPath, type LitPath, type Scenario } from "./model";
+import { assetUrl, oddsText, pathSummary, pct, resultTone, stepProblems, stepText, stepTone, unscoredText, type JourneyMap, type JourneyPath, type LitPath, type Scenario } from "./model";
 import { GapIcon, LaunchLine, Verbs, WrongTurnIcon } from "./JourneyRail";
 import { ShotFigure } from "./shots";
 import JourneyVerdict from "./JourneyVerdict";
@@ -326,7 +326,12 @@ export default function JourneyStrip(props: {
                       <span class="jr-lane-title">{p.name}</span>
                     </button>
                     <span class="jr-lane-meta">
-                      <span class={`jr-odds jr-odds-${resultTone(sum().odds, sum().outcome)}`}>{oddsText(sum().odds, sum().outcome)}</span>
+                      <span class={`jr-odds jr-odds-${resultTone(sum().odds, sum().outcome)}`} data-journey-unscored={p.unscored_steps?.length ? p.unscored_steps.join(",") : undefined}>
+                        {oddsText(sum().odds, sum().outcome, p.unscored_steps)}
+                      </span>
+                      <Show when={p.unscored_steps?.length}>
+                        <span class="jr-muted"> · {unscoredText(p.unscored_steps)}</span>
+                      </Show>
                       <span class="jr-muted"> · {sum().steps} steps</span>
                       <Show when={p.launch}>
                         <span class="jr-muted" data-journey-lane-launch> · {pct(p.launch!.take)} at launch</span>
@@ -343,12 +348,13 @@ export default function JourneyStrip(props: {
                             classList={{
                               "jr-funnel-drop": breakAt() === i() + 1 || (!breakAt() && f()?.biggest_loss?.step === i() + 1),
                               "jr-funnel-on": current() && props.step === i() + 1,
+                              "jr-funnel-unknown": left == null,
                             }}
-                            style={{ "--h": `${Math.max(1, Math.round((left ?? 1) * 16))}px` }}
+                            style={left == null ? undefined : { "--h": `${Math.max(1, Math.round(left * 16))}px` }}
                             onMouseDown={(e) => e.preventDefault()}
                             onClick={() => pick(p.id, i() + 1)}
-                            aria-label={`Step ${i() + 1}: ${pct(left ?? null)} still on the path`}
-                            title={`Step ${i() + 1}: ${pct(left ?? null)} still on the path`}
+                            aria-label={`Step ${i() + 1}: ${left == null ? "no estimate yet" : `${pct(left)} still on the path`}`}
+                            title={`Step ${i() + 1}: ${left == null ? "no estimate yet" : `${pct(left)} still on the path`}`}
                             data-journey-tick={`${p.id}:${i() + 1}`}
                           />
                         )}
@@ -452,7 +458,9 @@ export default function JourneyStrip(props: {
                       title="Where the path ends, and the share of people who get there"
                     >
                       <span class="jr-muted jr-small">Gets there</span>
-                      <span class={`jr-end-odds jr-odds-${resultTone(sum().odds, sum().outcome)}`}>{oddsText(sum().odds, sum().outcome)}</span>
+                      <span class={`jr-end-odds jr-odds-${resultTone(sum().odds, sum().outcome)}`} classList={{ "jr-end-unscored": !!p.unscored_steps?.length }}>
+                        {oddsText(sum().odds, sum().outcome, p.unscored_steps)}
+                      </span>
                     </button>
                   </div>
                 </div>
@@ -501,7 +509,9 @@ export default function JourneyStrip(props: {
                   <p class="jr-sd-do">
                     {props.path.outcome
                       ? `${props.path.outcome === "blocked" ? "Not possible" : "A wrong result"}: step ${props.path.outcome_step} stops every person before the expected result.`
-                      : `${pct(pathSummary(props.path).odds)} of people get there in ${props.path.steps.length} steps.`}
+                      : props.path.unscored_steps?.length
+                        ? `Unscored: ${unscoredText(props.path.unscored_steps)} before the path has odds.`
+                        : `${pct(pathSummary(props.path).odds)} of people get there in ${props.path.steps.length} steps.`}
                   </p>
                   <LaunchLine launch={props.path.launch} />
                   <Show when={props.scenario.expect.length}>

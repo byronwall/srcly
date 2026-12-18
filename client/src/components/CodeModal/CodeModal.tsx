@@ -1,19 +1,22 @@
-import { Show, createEffect, createMemo, createSignal, on, onCleanup, onMount } from "solid-js";
+import { Show, createEffect, createMemo, createResource, createSignal, on, onCleanup, onMount } from "solid-js";
 import { useAutoScrollSelection } from "../../hooks/useAutoScrollSelection";
 import { useFileContent } from "../../hooks/useFileContent";
 import { useHighlightedCode } from "../../hooks/useHighlightedCode";
 import { useMetricMarkers } from "../../hooks/useMetricMarkers";
 import { guessLangFromPath } from "../../utils/guessLangFromPath";
 import { getEffectiveChildren } from "../../utils/structureTree";
-import { groupHits, hasMarkers, hitsInRange, markersFor, stepHit } from "../../utils/metricMarkers";
+import { groupHits, hasMarkers, hitsInRange, markMetric, stepHit, type ScopeSpan } from "../../utils/metricMarkers";
 import { metricDef } from "../../utils/metricsStore";
+import { languageForPath } from "../../utils/metricApplicability";
+import { witnessOf } from "../../utils/explorerColumns";
 import { CodeModalHeader } from "./CodeModalHeader";
 import { CodePane, type CodeOverlay } from "./CodePane";
 import { DialogShell } from "../dialog/DialogShell";
 import { MarkdownPane } from "./MarkdownPane";
 import { MetricsSidebar } from "./MetricsSidebar";
 import { InspectMenu } from "./InspectMenu";
-import { fetchSymbolAt } from "../../symbols/api";
+import { fetchFileSymbols, fetchSymbolAt } from "../../symbols/api";
+import type { OutlineSymbols } from "./OutlinePopover";
 import { identifierRangeAt } from "../../symbols/identifier";
 import { refsPatch, traceAnchorPatch } from "../../navigation/nodeActions";
 import { ValueFlowLedger } from "./ValueFlowLedger";
@@ -202,6 +205,29 @@ export default function CodeModal(props: CodeModalProps) {
     setLineFilterEnabled(next);
   };
 
+  // --- Outline symbols: exports and incoming references -----------------
+
+  // Fetched the first time the outline opens for this file, never on file open:
+  // a cold index can take seconds, and the outline never waits for it.
+  const [outlineSeen, setOutlineSeen] = createSignal(false);
+  createEffect(on(() => props.filePath, () => setOutlineSeen(false)));
+  createEffect(() => outlineOpen() && setOutlineSeen(true));
+  const [fileSymbolsRes] = createResource(
+    () => {
+      if (!outlineSeen() || props.gitRef || !props.rootPath || !props.filePath) return false;
+      const file = atFromTreePath(props.filePath, props.rootPath);
+      return file ? { path: props.rootPath, file } : false;
+    },
+    (req) => fetchFileSymbols(req).then(
+      (res): OutlineSymbols => ({ state: "ok", hits: res.hits, binder: res.index.binder, binderReason: res.index.binderReason }),
+      (err): OutlineSymbols => ({ state: "error", reason: err instanceof Error ? err.message : String(err) })
+    )
+  );
+  const outlineSymbols = (): OutlineSymbols => {
+    if (props.gitRef) return { state: "error", reason: "Exports and references are indexed for the working tree only" };
+    return fileSymbolsRes.loading ? { state: "loading" } : fileSymbolsRes() ?? { state: "loading" };
+  };
+
   // --- Metric overlay ---------------------------------------------------
 
   // --- Value flow (right-click → Inspect value flow) ----------------------
@@ -282,12 +308,34 @@ export default function CodeModal(props: CodeModalProps) {
   );
   const showLedger = () => ledgerMarked() && !activeMetric() && ledgerRows().length > 0;
 
-  const allHits = createMemo(() => (showLedger() ? ledgerHits() : groupHits(markersFor(markers(), activeMetric() ?? ""))));
-  const visibleHits = createMemo(() => hitsInRange(allHits(), displayStart(), displayEnd()));
+  // Selection attributes each mark to the selected scope; the whole file to the function it counts for.
+  const selectionScope = (): ScopeSpan | null => {
+    const node = selectedScopeNode();
+    const line = coerceLine(node?.start_line);
+    const end = coerceLine(node?.end_line);
+    if (!hasSelection() || !node || node.type === "file" || line === null || end === null) return null;
+    return { name: String(node.name ?? ""), line, end_line: end };
+  };
+  const markView = (scope: ScopeSpan | null) => {
+    const w = props.fileNode ? witnessOf(props.fileNode, "complexity") : null;
+    return { scope, witness: w ? { name: w.name, line: w.start_line, end_line: w.end_line } : null, language: languageForPath(props.filePath ?? "") };
+  };
+  const fileMarks = createMemo(() => markMetric(markers(), activeMetric() ?? "", markView(null)));
+  const shownMarks = createMemo(() => {
+    const scope = selectionScope();
+    if (!scope) return fileMarks();
+    return markMetric(markers(), activeMetric() ?? "", { ...markView(scope), range: { start: displayStart(), end: displayEnd() } });
+  });
+  const allHits = createMemo(() => (showLedger() ? ledgerHits() : fileMarks().hits));
+  const visibleHits = createMemo(() =>
+    hitsInRange(showLedger() ? ledgerHits() : shownMarks().hits, displayStart(), displayEnd())
+  );
+  const outsideHits = () => allHits().length - hitsInRange(allHits(), displayStart(), displayEnd()).length;
+  const markSummary = () => (activeMetric() && !showLedger() ? shownMarks().summary : null);
 
   const overlay = createMemo<CodeOverlay | null>(() => {
     if (showLedger()) {
-      return { label: "Value flow", tone: "good", hits: visibleHits(), outside: allHits().length - visibleHits().length, cursorLine: cursorLine() };
+      return { label: "Value flow", tone: "good", hits: visibleHits(), outside: outsideHits(), cursorLine: cursorLine() };
     }
     const id = activeMetric();
     if (!id) return null;
@@ -296,7 +344,7 @@ export default function CodeModal(props: CodeModalProps) {
       label: def?.viewer_label ?? def?.label ?? id,
       tone: "hot",
       hits: visibleHits(),
-      outside: allHits().length - visibleHits().length,
+      outside: outsideHits(),
       cursorLine: cursorLine(),
     };
   });
@@ -345,7 +393,7 @@ export default function CodeModal(props: CodeModalProps) {
     on(activeMetric, (id) => {
       if (!id) return;
       queueMicrotask(() => {
-        const first = visibleHits()[0];
+        const first = visibleHits().find((h) => !h.context) ?? visibleHits()[0];
         if (first) goToHit(first.line);
       });
     })
@@ -467,6 +515,7 @@ export default function CodeModal(props: CodeModalProps) {
               canLocate={(id) => hasMarkers(markers(), id)}
               activeMetric={activeMetric}
               onToggleMetric={toggleMetric}
+              markSummary={markSummary}
               onSelectNode={selectScope}
               filePath={props.filePath}
               gitRef={props.gitRef}
@@ -552,6 +601,7 @@ export default function CodeModal(props: CodeModalProps) {
                     targetEndLine={targetEndLine}
                     outlineOpen={outlineOpen}
                     setOutlineOpen={setOutlineOpen}
+                    outlineSymbols={outlineSymbols}
                     overlay={overlay}
                     onStep={step}
                     onJumpToHit={goToHit}

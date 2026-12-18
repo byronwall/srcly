@@ -192,7 +192,10 @@ export default function JourneyBuild(props: {
                         <span class="jr-muted jr-build-from"> · after {b.uses.map(proposalTitle).join(", ")}</span>
                       </Show>
                       <Show when={b.cycle}>
-                        <span class="jr-warn"> · its uses form a cycle</span>
+                        <span class="jr-warn" data-journey-build-cycle> · in a cycle of uses</span>
+                      </Show>
+                      <Show when={b.blocked_by?.length}>
+                        <span class="jr-warn" data-journey-build-blocked> · waits on the cycle of {b.blocked_by.map(proposalTitle).join(", ")}</span>
                       </Show>
                     </span>
                     <span class="jr-build-size tabular-nums">{b.screens.map((x) => x.size ?? "?").join("+") || "–"}</span>

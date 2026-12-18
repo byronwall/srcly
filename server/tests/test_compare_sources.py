@@ -91,6 +91,15 @@ def test_prs_carry_local_and_worktree_context(fake_gh, stacked):  # noqa: F811
     assert in_local[2]["local"] is False  # needs fetch
     assert in_local[2]["worktree"] is None
 
+    # #756: the list asks for no check status (it makes `gh pr list` slow); one PR by number comes from `gh pr view`.
+    lists = [c for c in fake_gh if c[:2] == ("pr", "list")]
+    assert lists and all("statusCheckRollup" not in c[c.index("--json") + 1] for c in lists)
+    github.clear_cache()
+    fake_gh.clear()
+    one = load_source(work, "prs", number=1)
+    assert [p["number"] for p in one["items"]] == [1]
+    assert fake_gh == [("pr", "view", "1", "--json", github.PR_FIELDS)]
+
 
 def test_prs_unavailable_reports_reason(monkeypatch, repo: Path):  # noqa: F811
     def offline(*_a, **_k):

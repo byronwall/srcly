@@ -5,7 +5,7 @@ import { IconButton } from "../ui/IconButton";
 import { cx } from "../ui/classes";
 import { lineDecorations, type MarkerHit } from "../../utils/metricMarkers";
 import { getEffectiveChildren } from "../../utils/structureTree";
-import { OutlinePopover } from "./OutlinePopover";
+import { OutlinePopover, type OutlineSymbols } from "./OutlinePopover";
 import { StickyBreadcrumb } from "./StickyBreadcrumb";
 
 /** A metric overlaid on the code: its hits in view and where the cursor is. */
@@ -35,6 +35,8 @@ export type CodePaneProps = {
   targetEndLine: () => number | null;
   outlineOpen: () => boolean;
   setOutlineOpen: (open: boolean) => void;
+  /** Exports and incoming references for the outline's rows, fetched lazily. */
+  outlineSymbols?: () => OutlineSymbols;
   overlay: () => CodeOverlay | null;
   onStep: (direction: 1 | -1) => void;
   onJumpToHit: (line: number) => void;
@@ -125,6 +127,7 @@ export function CodePane(props: CodePaneProps) {
         const d = deco?.get(line);
         el.dataset.line = String(line);
         el.classList.toggle("metric-hit", Boolean(d));
+        el.classList.toggle("metric-hit-context", Boolean(d?.context));
         el.classList.toggle("metric-hit-current", d !== undefined && cursor !== null && isInHit(overlay!.hits, cursor, line));
         if (d?.first && d.note) el.dataset.note = d.note;
         else delete el.dataset.note;
@@ -218,6 +221,7 @@ export function CodePane(props: CodePaneProps) {
                 baseName={props.baseName}
                 isOpen={props.outlineOpen()}
                 onOpenChange={props.setOutlineOpen}
+                symbols={props.outlineSymbols}
                 onSelect={props.onSelectScope}
                 trigger={(t) => (
                   <button
@@ -235,6 +239,8 @@ export function CodePane(props: CodePaneProps) {
                     )}
                   >
                     <ListTree size={15} aria-hidden="true" />
+                    <span>Outline</span>
+                    <kbd class="rounded border border-[var(--plc-border)] px-1 font-mono text-[10px] font-normal leading-[14px] text-[var(--plc-on-subtle)]">/</kbd>
                   </button>
                 )}
               />
@@ -325,7 +331,7 @@ export function CodePane(props: CodePaneProps) {
                   onClick={() => props.onJumpToHit(hit.line)}
                   class={cx(
                     "absolute inset-x-0 transition-opacity duration-150",
-                    o().tone === "good" ? "bg-[var(--plc-accent)]" : "bg-[var(--plc-warning)]",
+                    o().tone === "good" ? "bg-[var(--plc-accent)]" : hit.context ? "bg-[var(--plc-on-disabled)]" : "bg-[var(--plc-warning)]",
                     hit.line === o().cursorLine ? "opacity-100 ring-1 ring-[var(--plc-on-surface)]" : "opacity-60 hover:opacity-100"
                   )}
                   style={{ top: rulerTop(hit.line), height: rulerHeight(hit.line, hit.endLine) }}
