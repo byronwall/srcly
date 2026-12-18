@@ -43,25 +43,31 @@ _TS_CODE_NODES = frozenset({
     'await_expression', 'new_expression', 'throw_statement', 'try_statement',
 })
 
-# Nesting at or past this depth is marked, so the overlay shows deep code
-# rather than every block. Shallower files mark their deepest blocks.
-MARKED_NESTING_DEPTH = 3
+_NESTING_NOTES = {
+    'if_statement': 'if', 'for_statement': 'for', 'for_in_statement': 'for', 'for_of_statement': 'for',
+    'while_statement': 'while', 'do_statement': 'do', 'switch_statement': 'switch',
+    'try_statement': 'try', 'catch_clause': 'catch',
+}
 
-def _add_decision_point(active_scopes: List[dict]) -> None:
+def _add_decision_point(active_scopes: List[dict]):
     """Count a branch on the innermost scope and on its enclosing function.
 
     JSX containers and object literals are display scopes: a ternary inside
     `<div>` belongs to the component's own CCN too, or the component would
     look simpler than it is.
+
+    Returns the scope whose CCN the branch is reported for: the enclosing
+    function, or the innermost scope when no function encloses it.
     """
     innermost = active_scopes[-1]['metrics']
     innermost.cyclomatic_complexity += 1
     if is_executable_scope(innermost):
-        return
+        return innermost
     for scope in reversed(active_scopes[:-1]):
         if is_executable_scope(scope['metrics']):
             scope['metrics'].cyclomatic_complexity += 1
-            return
+            return scope['metrics']
+    return innermost
 
 
 class TreeSitterAnalyzer:
@@ -127,7 +133,9 @@ class TreeSitterAnalyzer:
         # Aggregate function metrics
         total_function_length = sum(f.nloc for f in real_functions)
         average_function_length = total_function_length / len(real_functions) if real_functions else 0.0
-        parameter_count = sum(f.parameter_count for f in top_level_functions)
+        # Every function's own parameters, nested callbacks and methods included,
+        # as the scan's File value (``analysis._FROM_SCOPES``) and the markers count them.
+        parameter_count = sum(f.parameter_count for f in real_functions)
 
         file_metrics = FileMetrics(
             nloc=nloc,
@@ -296,14 +304,14 @@ class TreeSitterAnalyzer:
                 'while_statement', 'do_statement', 'catch_clause', 'ternary_expression',
                 'case_clause' # Switch cases
             }:
-                _add_decision_point(active_scopes)
-                self._mark('complexity', node, _COMPLEXITY_NOTES[node_type])
+                owner = _add_decision_point(active_scopes)
+                self._mark('complexity', node, _COMPLEXITY_NOTES[node_type], owner=owner, amount=1)
             elif node_type == 'binary_expression':
                 # Check operator
                 op = node.child_by_field_name('operator')
                 if op and op.text in {b'&&', b'||', b'??'}:
-                     _add_decision_point(active_scopes)
-                     self._mark('complexity', node, op.text.decode())
+                     owner = _add_decision_point(active_scopes)
+                     self._mark('complexity', node, op.text.decode(), owner=owner, amount=1)
             self._cognitive(node, active_scopes)
             if node_type in {'interface_declaration', 'type_alias_declaration'}:
                 current_scope_metrics.ts_type_interface_count += 1
@@ -372,7 +380,7 @@ class TreeSitterAnalyzer:
             parent_list.append(new_metrics)
             if new_metrics.parameter_count:
                 count = new_metrics.parameter_count
-                self._mark('parameter_count', node, f"{count} param{'s' if count != 1 else ''}")
+                self._mark('parameter_count', node, f"{count} param{'s' if count != 1 else ''}", owner=new_metrics, amount=count)
             
             # Setup new scope context
             new_scope_ctx = {
@@ -419,16 +427,19 @@ class TreeSitterAnalyzer:
         add_cognitive(active_scopes, amount, propagate=True)
         self._mark('cognitive_complexity', node, f"+{amount} {note}")
 
-    def _mark(self, metric: str, node: Node, note: str = "", *, span: bool = False) -> None:
+    def _mark(self, metric: str, node: Node, note: str = "", *, span: bool = False, owner=None, amount: int | None = None) -> None:
         if self.markers is not None:
             self.markers.add(metric, node, note, span=span)
+            if owner is not None or amount is not None:
+                self.markers.attribute(metric, owner, amount)
 
     def _mark_post_scan(self) -> None:
-        """Markers that need the whole file: the deepest nesting."""
-        threshold = min(MARKED_NESTING_DEPTH, self._file_max_nesting_depth)
+        """Every nesting block with its depth from the file root (``amount``).
+
+        The viewer marks the file's deepest blocks (``nesting_cutoff``) and, for
+        one scope, the blocks behind that scope's own depth."""
         for depth, node in self._nesting_nodes:
-            if threshold and depth >= threshold:
-                self._mark('max_nesting_depth', node, f"depth {depth}")
+            self._mark('max_nesting_depth', node, _NESTING_NOTES[node.type], amount=depth)
 
     def _create_scope_metrics(self, node: Node) -> FunctionMetrics:
         name = self._get_function_name(node)
