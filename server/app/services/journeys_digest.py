@@ -421,7 +421,11 @@ def render_map(m: Dict[str, Any]) -> str:
                 if measured:
                     fp = b.get("measured")
                     own = f"reaches {_plural(fp['files'], 'code file')}, {'LOC not measured' if fp['loc'] is None else format(fp['loc'], ',') + ' LOC'}" if fp else "names no touches or concepts"
-                    out.append(f"       {own} · {b['reached_files']} files, {b['reached_loc']:,} LOC with the steps above")
+                    if b["reached_loc"] is None:
+                        loc = "LOC not measured"
+                    else:
+                        loc = f"{b['reached_loc']:,} LOC" + (f" ({b['reached_unmeasured']} files not measured)" if b.get("reached_unmeasured") else "")
+                    out.append(f"       {own} · {_plural(b['reached_files'], 'file')}, {loc} with the steps above")
     if a["scenarios"]:
         out.append("Odds are the author's estimates of a first-time person getting each step right, multiplied along a path.")
         out.append("")
@@ -589,6 +593,10 @@ def render_surface(m: Dict[str, Any], sid: str) -> str:
 
 def render_json(m: Dict[str, Any], scenario: Optional[str], surface: Optional[str]) -> str:
     keep = {k: m[k] for k in ("file", "map", "title", "subtitle", "modalities", "groups", "freshness", "problems", "analysis")}
+    # Each proposal's row (lift, cost, measured footprint) and the build order, as text show prints them.
+    keep["proposal"] = m.get("proposal")
+    keep["proposals"] = m.get("proposals") or []
+    keep["build_order"] = m.get("build_order") or []
     if scenario:
         keep["scenario"] = next((s for s in m["scenarios"] if s["id"] == scenario), None)
     elif surface:

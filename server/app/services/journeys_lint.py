@@ -58,6 +58,7 @@ RULES = {
     "unknown-scenario": "A proposal's paths name a scenario the map does not have.",
     "unknown-proposal": "A proposal uses another proposal this map does not have.",
     "unknown-concept": "A proposal's concepts name a symbol srcly's symbol index does not declare.",
+    "footprint-root": "A proposal names touches or concepts in a map read below the Git root, where they cannot be measured.",
     "ambiguous-concept": "A bare concept name matches several declarations; name one as <file>::<symbol>.",
     "duplicate-surface": "A proposal adds a screen whose id is already on the map or in another proposal.",
     "bad-proposal": "A proposal's surfaces or paths are not the shape a proposal file has.",

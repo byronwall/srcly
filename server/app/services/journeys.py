@@ -155,8 +155,19 @@ def version(root: Path, rel: str) -> str:
         target = _rel_ok(root, f)
         parts.append(str(target.stat().st_mtime_ns) if target else "-")
     # A proposal file beside the map changes what the view shows too, as does adding or removing one.
+    measured = False
     for p in proposals_mod.files(root, rel):
         parts.append(f"{p.name}:{p.stat().st_mtime_ns}")
+        measured = measured or proposals_mod.names_code(p.read_text(encoding="utf-8", errors="replace"))
+    # A proposal that names code is measured from the code: a new caller or a changed capability claim moves it too.
+    if measured:
+        from app.services.deps.common import source_signature, walk_source_files
+        from app.services.symbols.index import SOURCE_EXTENSIONS
+
+        for f, mtime, size in source_signature(walk_source_files(root, SOURCE_EXTENSIONS)):
+            parts.append(f"{f}:{mtime}:{size}")
+        for p in sorted((root / cap_model.AREA_DIR).glob("*.yaml")):
+            parts.append(f"{p.name}:{p.stat().st_mtime_ns}")
     return content_hash("|".join(parts).encode("utf-8"))[:16]
 
 

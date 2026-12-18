@@ -66,6 +66,11 @@ def is_proposal_text(text: str) -> bool:
     return any(line.startswith("proposal:") for line in text.splitlines())
 
 
+def names_code(text: str) -> bool:
+    """A proposal file's text names code to measure: a top-level ``touches:`` or ``concepts:``."""
+    return any(line.startswith(("touches:", "concepts:")) for line in text.splitlines())
+
+
 def _as_list(value: Any) -> List[Any]:
     if value is None:
         return []
@@ -277,6 +282,23 @@ def measure(root: Path, props: List[Dict[str, Any]]) -> Tuple[Optional[Dict[str,
     from app.services import affected, footprint
     from app.services.capabilities.check import eligible_sizes
 
+    # The scan, the symbol index and the capability map all name files from the real Git root: a symlinked path or
+    # a folder below the root would mix two frames of paths.
+    root = root.resolve()
+    top, _ = affected.git_root(root, [])
+    if top != root:
+        return None, [
+            {
+                "severity": "warning",
+                "code": "footprint-root",
+                "message": f"{p['file']}: touches and concepts are measured only on the repository root ({top}), not on {root}",
+                "proposal": p["id"],
+                "fix": f"run srcly on {top}, or leave touches and concepts out",
+            }
+            for p in props
+            if p["touches"] or p["concepts"]
+        ]
+
     sizes = eligible_sizes(root)
     cmap = affected.load_map(root)
     idx = footprint.index(root) if any(p["concepts"] for p in props) else None
@@ -370,6 +392,11 @@ def build_order(props: List[Dict[str, Any]], rows: List[Dict[str, Any]]) -> List
     out: List[Dict[str, Any]] = []
     total = 0
     reached: Dict[str, Optional[int]] = {}
+
+    def reached_loc() -> Optional[int]:
+        sized = [v for v in reached.values() if v is not None]
+        return sum(sized) if sized else (0 if not reached else None)
+
     for i in placed + [i for i in ids if i not in placed]:
         r = by_row.get(i) or {}
         own = r.get("surfaces") or []
@@ -392,7 +419,9 @@ def build_order(props: List[Dict[str, Any]], rows: List[Dict[str, Any]]) -> List
                 # What its own touches and concepts reach, and the code files every proposal so far reaches together.
                 "measured": own_fp,
                 "reached_files": len(reached),
-                "reached_loc": sum(v for v in reached.values() if v is not None),
+                # None when no file reached has a size: not measured is never 0.
+                "reached_loc": reached_loc(),
+                "reached_unmeasured": sum(1 for v in reached.values() if v is None),
             }
         )
     return out

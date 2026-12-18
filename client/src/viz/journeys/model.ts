@@ -272,7 +272,9 @@ export interface BuildStep {
   measured: Footprint | null;
   /** Code files (and their LOC) every step up to and including this one reaches together. */
   reached_files: number;
-  reached_loc: number;
+  /** Null when none of those files has a size: not measured, never 0. */
+  reached_loc: number | null;
+  reached_unmeasured: number;
 }
 
 /** A proposal at a glance, each checked and analysed against today on its own (services/journeys_proposals.py). */

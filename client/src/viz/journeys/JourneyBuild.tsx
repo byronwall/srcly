@@ -143,7 +143,7 @@ export default function JourneyBuild(props: {
                   {(w) => (
                     <span class="tabular-nums">
                       {" "}
-                      · with what it uses {plural(w().files, "file")}, {fmtLoc(w().loc)}
+                      · with what it uses {footprintText(w())}
                     </span>
                   )}
                 </Show>
@@ -204,7 +204,10 @@ export default function JourneyBuild(props: {
                       <Show when={b.measured} fallback={<span class="jr-muted">–</span>}>
                         {(f) => <>{plural(f().files, "file")} · {fmtLoc(f().loc)}</>}
                       </Show>
-                      <span class="jr-muted"> · {b.reached_files} in all</span>
+                      <span class="jr-muted">
+                        {" "}
+                        · {b.reached_files} in all{b.reached_unmeasured ? `, ${b.reached_unmeasured} not measured` : ""}
+                      </span>
                     </span>
                   </button>
                 </li>
