@@ -246,10 +246,11 @@ def gather(root: Path, rel: str, data: Dict[str, Any]) -> Tuple[Dict[str, Any], 
     ids = {p["id"] for p in props}
     gap_titles = [str(g.get("title")) for g in _as_list(data.get("gaps")) if isinstance(g, dict) and g.get("title")]
     gap_titles += [str(g) for g in _as_list(data.get("gaps")) if isinstance(g, str)]
-    for cyc in cycles(props):
+    for c in cycles(props):
+        cyc, rest = c["path"], [x for x in c["members"] if x not in c["path"]]
         problem(
             cyc[0],
-            f"uses form a cycle: {' → '.join(cyc + [cyc[0]])}; none of them can be built first",
+            f"uses form a cycle: {' → '.join(cyc + [cyc[0]])}{' (with ' + ', '.join(rest) + ')' if rest else ''}; none of them can be built first",
             code="uses-cycle",
             severity="error",
             fix=f"remove {cyc[0]!r} from the uses of {cyc[-1]!r}, or merge the proposals",
@@ -382,15 +383,16 @@ def closure(pid: str, props: List[Dict[str, Any]]) -> Set[str]:
     return out
 
 
-def cycles(props: List[Dict[str, Any]]) -> List[List[str]]:
+def cycles(props: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
     """
-    Each cycle of ``uses`` once, as its members in the order they use each other (a proposal that uses itself is a
-    cycle of one). Proposals that only use a cycle are not members.
+    Each group of proposals that use each other, once: ``members`` (every proposal in a cycle of ``uses`` with the
+    others, sorted) and ``path``, one cycle through them in the order they use each other (a proposal that uses
+    itself is a cycle of one). Proposals that only use a cycle are not members.
     """
     ids = [p["id"] for p in props]
     uses = {p["id"]: [u for u in p["uses"] if u in ids] for p in props}
     reach = {i: closure(i, props) for i in ids}
-    out: List[List[str]] = []
+    out: List[Dict[str, Any]] = []
     seen: Set[str] = set()
     for i in ids:
         if i in seen or not any(i in reach[u] for u in uses[i]):
@@ -414,7 +416,7 @@ def cycles(props: List[Dict[str, Any]]) -> List[List[str]]:
             cyc.append(at)
             at = back[at]
         seen |= members
-        out.append(cyc[::-1])
+        out.append({"path": cyc[::-1], "members": sorted(members)})
     return out
 
 
@@ -443,7 +445,7 @@ def build_order(props: List[Dict[str, Any]], rows: List[Dict[str, Any]]) -> List
         sized = [v for v in reached.values() if v is not None]
         return sum(sized) if sized else (0 if not reached else None)
 
-    in_cycle = {x for c in cycles(props) for x in c}
+    in_cycle = {x for c in cycles(props) for x in c["members"]}
     waiting = [i for i in ids if i not in placed and i not in in_cycle]
     for i in placed + [i for i in ids if i in in_cycle and i not in placed] + waiting:
         r = by_row.get(i) or {}

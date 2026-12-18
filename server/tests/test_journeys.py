@@ -863,3 +863,11 @@ def test_a_cycle_of_uses_fails_check_and_build_order_names_who_waits_on_it(tmp_p
     # Search, used by sets and by renew, is built once, before both.
     order = [b["proposal"] for b in m["build_order"]]
     assert order.count("search") == 1 and order.index("search") < min(order.index("sets"), order.index("renew"))
+
+    # Two cycles that share a proposal are one group: every member is in the cycle, none merely waits on it.
+    (folder / "extend.yaml").write_text("proposal: Extend\nuses: [renew, remind]\n")
+    (folder / "renew.yaml").write_text("proposal: Renew\nuses: [extend]\n")
+    (folder / "remind.yaml").write_text("proposal: Remind\nuses: [extend]\n")
+    m = journeys.load(root, "docs/journeys/base.yaml")
+    (cyc,) = _codes(m)["uses-cycle"]
+    assert {b["proposal"] for b in m["build_order"] if b["cycle"]} == {"extend", "renew", "remind"} and "(with " in cyc["message"]
