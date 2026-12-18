@@ -283,6 +283,26 @@ test("the scorecard draws one mark per step, placed by the path's facts", async 
   await page.screenshot({ path: path.join(SHOTS, "scorecard-strips.png") });
 });
 
+test("a strip wraps after 8 marks, and resting on a result opens its path step by step without moving the table", async ({ page }) => {
+  await page.goto(`/?${new URLSearchParams({ repo, view: "journeys" })}`);
+  await expect(row(page, "find")).toBeVisible({ timeout: 60_000 });
+  await expect(page.locator("[data-journey-score-key] [data-mark]")).toHaveCount(6);
+  // Every path column fits a full row of 8 marks: the 9-step path puts 8 on its first line.
+  const tops = await marks(page, "long", 0).locator("[data-mark]").evaluateAll((els) => els.map((e) => Math.round(e.getBoundingClientRect().top)));
+  expect(tops.filter((t) => t === tops[0])).toHaveLength(8);
+  const box = async () => (await row(page, "long").boundingBox())!;
+  const before = await box();
+  await row(page, "find").locator('[data-journey-score-cell="click"]').hover();
+  const peek = page.locator('[data-journey-pathcard="today"]');
+  await expect(peek).toBeVisible();
+  await expect(peek.locator("li")).toHaveCount(3);
+  await expect(peek.locator("li.jr-pathcard-hit")).toHaveAttribute("data-step", "3");
+  await expect(peek.locator("li.jr-pathcard-hit")).toContainText("Not possible");
+  expect(await box()).toEqual(before);
+  await page.mouse.move(5, 5);
+  await expect(peek).toHaveCount(0);
+});
+
 test("strips follow their rows when sorted, and the row still opens its scenario", async ({ page }) => {
   await page.goto(`/?${new URLSearchParams({ repo, view: "journeys" })}`);
   await expect(row(page, "find")).toBeVisible({ timeout: 60_000 });
