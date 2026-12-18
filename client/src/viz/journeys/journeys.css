@@ -647,9 +647,9 @@ button.jr-props-screen:active, button.jr-props-screen:focus-visible { background
 .jr-scen-option-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--plc-on-surface); }
 .jr-scen-option .jr-odds { min-width: 0; font-size: 12px; }
 
-/* Scorecard step strip: one fixed-size mark per step, start-aligned, wrapping at a shared interval (never clipped,
+/* Scorecard step strip: one fixed-size mark per step, start-aligned, wrapping after 8 marks in every cell (never clipped,
    shrunk or dropped). The strip always reserves one mark's height, so a selection change never moves the row. */
-.jr-marks { display: flex; flex-wrap: wrap; gap: 2px; justify-content: flex-start; min-height: 8px; margin-top: 3px; }
+.jr-marks { max-width: 110px; display: flex; flex-wrap: wrap; gap: 2px; justify-content: flex-start; min-height: 8px; margin-top: 3px; }
 .jr-mark { flex: none; box-sizing: border-box; width: 12px; height: 8px; border-radius: 2px; background: var(--plc-border); }
 .jr-mark svg { display: block; width: 12px; height: 8px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; }
 .jr-mark-proposed { background: var(--jr-proposed); }
