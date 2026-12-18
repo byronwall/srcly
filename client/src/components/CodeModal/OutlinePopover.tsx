@@ -28,6 +28,21 @@ const KIND_ICONS: Record<SymbolKind, (p: { size: number; "aria-hidden": "true" }
 };
 
 
+/** Source lines the symbol spans (not analyzed LOC); null without a line range. */
+function spanLines(node: any): number | null {
+  const s = node?.start_line;
+  const e = node?.end_line;
+  return typeof s === "number" && typeof e === "number" && s > 0 && e >= s ? e - s + 1 : null;
+}
+
+/** CCN tiers drawn as 1–3 filled steps, so the size reads without color. */
+const CCN_TIERS = [
+  { min: 11, steps: 3, label: "11 or more: high" },
+  { min: 6, steps: 2, label: "6–10: moderate" },
+  { min: 1, steps: 1, label: "1–5: low" },
+];
+const ccnTier = (ccn: number) => CCN_TIERS.find((t) => ccn >= t.min) ?? CCN_TIERS[2];
+
 function highlight(text: string, query: string): JSX.Element {
   const i = query ? text.toLowerCase().indexOf(query.toLowerCase()) : -1;
   if (i < 0) return text;
@@ -168,7 +183,14 @@ export function OutlinePopover(props: {
         </div>
         <div class="flex items-center justify-between border-b border-[var(--plc-divider)] px-3 pb-1.5 pt-2 text-[11px] text-[var(--plc-on-subtle)]">
           <span>{query().trim() ? `${rows().length} ${rows().length === 1 ? "match" : "matches"}` : "Outline"}</span>
-          <span title="Cyclomatic complexity">CCN</span>
+          <span class="flex shrink-0 tabular-nums">
+            <span class="w-12 text-right" title="Source lines the symbol spans, blank lines and comments included (not analyzed LOC)">
+              Lines
+            </span>
+            <span class="w-[60px] text-right" title="Cyclomatic complexity of functions: 1 plus one per decision. – means not measured.">
+              CCN
+            </span>
+          </span>
         </div>
         <div ref={listRef} class="min-h-0 flex-1 overflow-y-auto px-1 py-1" role="listbox">
           <Show when={!rows().length}>
@@ -178,7 +200,12 @@ export function OutlinePopover(props: {
           </Show>
           <For each={rows()}>
             {(row, i) => {
-              const ccn = () => row.node?.metrics?.complexity;
+              const isFn = row.node?.type === "function" && row.node?.kind === "function";
+              const ccn = () => {
+                const v = row.node?.metrics?.complexity;
+                return typeof v === "number" && Number.isFinite(v) ? v : null;
+              };
+              const lines = row.node === props.root() ? null : spanLines(row.node);
               const kind = symbolKind(row.node);
               const Icon = KIND_ICONS[kind.kind];
               const kindLabel =
@@ -233,11 +260,37 @@ export function OutlinePopover(props: {
                       in {row.context}
                     </span>
                   </Show>
-                  <span class="ml-auto shrink-0 pl-3 text-[11px] font-normal tabular-nums text-[var(--plc-on-subtle)]">
-                    {/* CCN 1 is the floor every symbol starts at; only more says something. */}
-                    <Show when={row.node !== props.root() && typeof ccn() === "number" && ccn() > 1}>
-                      {formatMetricValue("complexity", ccn())}
-                    </Show>
+                  <span class="ml-auto flex shrink-0 items-center pl-3 text-[11px] font-normal tabular-nums text-[var(--plc-on-subtle)]">
+                    <span class="w-12 text-right" data-outline-lines={lines ?? undefined}>
+                      {lines === null ? "" : lines.toLocaleString("en-US")}
+                    </span>
+                    {/* Functions only: other scopes have no CCN of their own. A function with no value shows –. */}
+                    <span class="flex w-[60px] items-center justify-end gap-1.5">
+                      <Show when={isFn && row.node !== props.root()}>
+                        <Show when={ccn()} fallback={<span data-outline-ccn="" title="CCN not measured">–</span>}>
+                          {(v) => (
+                            <>
+                              <span data-outline-ccn={v()} class={cx(v() > 10 && "font-semibold text-[var(--plc-on-surface)]")}>
+                                {formatMetricValue("complexity", v())}
+                              </span>
+                              <span class="flex gap-px" aria-hidden="true" title={`CCN ${v()}: ${ccnTier(v()).label}`}>
+                                <For each={[1, 2, 3]}>
+                                  {(step) => (
+                                    <span
+                                      class="h-2 w-[3px] rounded-[1px]"
+                                      classList={{
+                                        "bg-[var(--plc-on-muted)]": step <= ccnTier(v()).steps,
+                                        "bg-[var(--plc-border)]": step > ccnTier(v()).steps,
+                                      }}
+                                    />
+                                  )}
+                                </For>
+                              </span>
+                            </>
+                          )}
+                        </Show>
+                      </Show>
+                    </span>
                   </span>
                 </div>
               );

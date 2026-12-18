@@ -236,6 +236,8 @@ export function CodePane(props: CodePaneProps) {
                     )}
                   >
                     <ListTree size={15} aria-hidden="true" />
+                    <span>Outline</span>
+                    <kbd class="rounded border border-[var(--plc-border)] px-1 font-mono text-[10px] font-normal leading-[14px] text-[var(--plc-on-subtle)]">/</kbd>
                   </button>
                 )}
               />
