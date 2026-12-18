@@ -354,7 +354,7 @@ def _cell(p: Optional[Dict[str, Any]]) -> str:
 
 def measured_text(fp: Dict[str, Any]) -> str:
     """A measured footprint in one line: code files, LOC, tests and capabilities, and what it was measured from."""
-    loc = "LOC not measured" if fp["loc"] is None else f"{fp['loc']:,} LOC" + (f" ({fp['unmeasured']} files not measured)" if fp["unmeasured"] else "")
+    loc = "LOC not measured" if fp["loc"] is None else f"{fp['loc']:,} LOC" + (f" ({_plural(fp['unmeasured'], 'file')} not measured)" if fp["unmeasured"] else "")
     of = f" of {fp['capability_count']}" if fp.get("capability_count") is not None else ""
     src = []
     if fp["concepts"]:
@@ -424,7 +424,7 @@ def render_map(m: Dict[str, Any]) -> str:
                     if b["reached_loc"] is None:
                         loc = "LOC not measured"
                     else:
-                        loc = f"{b['reached_loc']:,} LOC" + (f" ({b['reached_unmeasured']} files not measured)" if b.get("reached_unmeasured") else "")
+                        loc = f"{b['reached_loc']:,} LOC" + (f" ({_plural(b['reached_unmeasured'], 'file')} not measured)" if b.get("reached_unmeasured") else "")
                     out.append(f"       {own} · {_plural(b['reached_files'], 'file')}, {loc} with the steps above")
     if a["scenarios"]:
         out.append("Odds are the author's estimates of a first-time person getting each step right, multiplied along a path.")

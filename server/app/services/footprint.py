@@ -234,10 +234,15 @@ def run(root: Path, symbols: List[str], capabilities: List[str], fmt: str = "tex
 
     # A CLI run's engine closes with it, as `srcly refs` does.
     registry = EngineRegistry()
+    asked = root.resolve()
     try:
-        root, _ = affected.git_root(root.resolve(), [])
+        root, _ = affected.git_root(asked, [])
         idx = index(root, registry) if symbols else None
         payload = measure(root, symbols, capabilities, idx=idx)
     finally:
         registry.close_all()
-    return json.dumps(payload, indent=2) if fmt == "json" else render(payload)
+    if fmt == "json":
+        return json.dumps(payload, indent=2)
+    # Names and paths are read from the repository root, as the symbol index and the capability map write them.
+    note = f"Paths are from the repository root, {root}, not {asked}.\n" if root != asked else ""
+    return note + render(payload)
