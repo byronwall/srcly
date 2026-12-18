@@ -25,7 +25,7 @@ FIELDS = {
     "transition": {"id", "from", "to", "label", "status", "kind", "note"},
     "scenario": {"id", "title", "who", "question", "story", "expect", "paths", "wrong_turns", "gaps", "context", "note"},
     "path": {"id", "name", "kind", "steps", "end_shot", "note", "summary"},
-    "step": {"id", "at", "via", "verbs", "do", "see", "p", "why", "adds", "shot", "shots", "capture", "note", "outcome", "cite"},
+    "step": {"id", "at", "via", "verbs", "do", "see", "p", "why", "adds", "shot", "shots", "capture", "note", "outcome", "cite", "hidden", "told", "uptake"},
     "wrong_turn": {"at", "turn", "cost", "step"},
 }
 
@@ -36,6 +36,10 @@ RULES = {
     "bad-effort": "A surface's effort is not a size (S, M, L or XL).",
     "bad-transition": "A transition lacks from or to.",
     "bad-outcome": "A step's outcome is not blocked, wrong-result or friction.",
+    "bad-told": "A step's told is not true, false or a string that says how the person learned the move.",
+    "bad-uptake": "A step's uptake is not {aware, chooses} with each from 0 to 1.",
+    "bad-hidden": "A step's hidden is not shortcut, hover, drag, right-click or unmarked.",
+    "hidden-without-told": "A hidden step does not say whether the person was told about the move, and its odds turn on that.",
     "uncited-outcome": "A blocked or wrong-result step does not cite the code that breaks it (cite: file::symbol).",
     "cite-not-found": "A step's cite names a file that is not in the repo, or a symbol that is not in that file.",
     "bad-yaml": "The file is not valid YAML; the message names the line.",
@@ -96,6 +100,93 @@ def missing_move_fix(a: str, b: str, transitions: List[Dict[str, Any]], surfaces
     return fix
 
 
+HIDDEN = ("shortcut", "hover", "drag", "right-click", "unmarked")
+_ESTIMATE_RE = re.compile(r"\b(estimat\w*|guess\w*)", re.I)
+
+
+def _share(v: Any) -> bool:
+    return isinstance(v, (int, float)) and not isinstance(v, bool) and 0 <= v <= 1
+
+
+def told_text(st: Dict[str, Any]) -> Optional[str]:
+    """What the person was told, as ``show`` and the view both print it: "Never shown", "Told: ⌘K hint", "Told"."""
+    told = st.get("told")
+    if told is False:
+        return "Never shown"
+    if told is True:
+        return "Told"
+    if isinstance(told, str) and told:
+        return f"Told: {told}"
+    return "Told: not said" if st.get("hidden") else None
+
+
+def step_tags(st: Dict[str, Any], raw: Dict[str, Any], warn: Callable[..., None], *, where: str, **at: Any) -> None:
+    """
+    A step's ``hidden`` (the screen gives no sign of the move), ``told`` (how the person learned it, or false) and
+    ``uptake`` (``{aware, chooses, source}``: the share who move to a new feature right after launch), checked and
+    normalized on ``st``. A field that fails its rule is dropped, so the view and ``show`` never draw a bad value.
+    """
+    hidden = raw.get("hidden")
+    if hidden is not None:
+        key = str(hidden).strip().lower()
+        if key not in HIDDEN:
+            warn(
+                f"{where}: hidden {hidden!r} is not one of {', '.join(HIDDEN)}",
+                at["scenario"],
+                code="bad-hidden",
+                fix="hidden: shortcut   # or hover, drag, right-click, unmarked: what the screen gives no sign of",
+                **at,
+            )
+        st["hidden"] = key or None
+    told = raw.get("told")
+    if "told" in raw and not (isinstance(told, bool) or (isinstance(told, str) and told.strip())):
+        warn(
+            f"{where}: told {told!r} is not true, false or how the person learned the move",
+            at["scenario"],
+            code="bad-told",
+            severity="error",
+            fix='told: "⌘K hint in the search box"   # how the person learned it; or true, or false when nothing tells them',
+            **at,
+        )
+        told = None
+    if "told" in raw:
+        st["told"] = told.strip() if isinstance(told, str) else told
+    said = told_text(st)
+    if said:
+        st["told_text"] = said
+    if st.get("hidden") and st.get("told") is None:
+        warn(
+            f"{where}: a hidden {st['hidden']} with no told, and its odds turn on whether the person was told",
+            at["scenario"],
+            code="hidden-without-told",
+            fix='told: "<how the person learned it: a hint on screen, onboarding, used it before>"   # or false: never shown',
+            **at,
+        )
+    up = raw.get("uptake")
+    if up is None:
+        return
+    ok = isinstance(up, dict) and _share(up.get("aware")) and _share(up.get("chooses"))
+    if not ok:
+        warn(
+            f"{where}: uptake {up!r} needs aware and chooses, each from 0 to 1",
+            at["scenario"],
+            code="bad-uptake",
+            severity="error",
+            fix="uptake: {aware: 0.4, chooses: 0.5, source: estimate}   # source: estimate, or the launch events measured",
+            **at,
+        )
+        st["uptake"] = None
+        return
+    source = str(up.get("source") or "").strip()
+    st["uptake"] = {
+        "aware": float(up["aware"]),
+        "chooses": float(up["chooses"]),
+        "source": source or "estimate",
+        # Measured only when the source names launch events: "estimate", "estimated" or "a guess" is still a guess.
+        "measured": bool(source) and not _ESTIMATE_RE.search(source),
+    }
+
+
 def lint(data: Dict[str, Any], m: Dict[str, Any], warn: Callable[..., None]) -> None:
     """The rules ``load`` does not apply while it normalizes the map. ``data`` is the raw YAML, ``m`` the loaded map."""
     _unknown_fields(data, warn)
@@ -137,7 +228,7 @@ def lint(data: Dict[str, Any], m: Dict[str, Any], warn: Callable[..., None]) -> 
                         scen["id"],
                         code="odds-without-why",
                         severity="hint",
-                        fix='why: "<what makes this step easy or hard for a first-time person>"',
+                        fix='why: "<what makes this step easy or hard for a read-in person, by the odds table in docs/journeys/README.md>"',
                         **at,
                     )
 

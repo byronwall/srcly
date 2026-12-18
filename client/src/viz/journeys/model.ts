@@ -78,7 +78,34 @@ export interface Step {
   shots: Shot[];
   outcome?: Outcome | null;
   cites?: Cite[];
+  /** The screen gives no sign of this move (shortcut, hover, drag, right-click, unmarked). */
+  hidden?: string | null;
+  /** How the person learned the move, true, or false when nothing tells them. */
+  told?: string | boolean | null;
+  /** The server's words for `told` ("Never shown", "Told: ⌘K hint"), the same ones `show` prints. */
+  told_text?: string | null;
+  /** For a new feature: the share aware of it and the share who choose it over the way they know. */
+  uptake?: Uptake | null;
   [key: string]: unknown;
+}
+
+export interface Uptake {
+  aware: number;
+  chooses: number;
+  /** "estimate", or the launch events the figures were measured from. */
+  source: string;
+  measured: boolean;
+}
+
+/** Right after launch (path_launch in journeys_digest.py): who takes the path, and who takes it and gets there. */
+export interface Launch {
+  take: number;
+  land: number | null;
+  steps: number;
+  measured: boolean;
+  sources: string[];
+  /** The server's sentence for these figures, the same one `show` prints. */
+  text: string;
 }
 
 export interface JourneyPath {
@@ -96,6 +123,7 @@ export interface JourneyPath {
   hardest?: PathFacts["hardest"];
   outcome?: Outcome | null;
   outcome_step?: number | null;
+  launch?: Launch | null;
   [key: string]: unknown;
 }
 
@@ -143,6 +171,8 @@ export interface PathFacts {
   /** blocked or wrong-result when a step ends the job (blocked wins), at `outcome_step`; null when the path works. */
   outcome: Outcome | null;
   outcome_step: number | null;
+  /** Right after launch, when any step carries `uptake`; null otherwise. */
+  launch: Launch | null;
   /** The step with the lowest estimate: the one fewest people get past (a blocked or wrong step counts as 0). */
   hardest: { step: number; p: number; at?: string; outcome?: Outcome } | null;
   /** The step that loses the most of the people who start (an early weak step can beat a later weaker one). */

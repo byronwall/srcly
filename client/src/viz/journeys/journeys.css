@@ -69,6 +69,15 @@
 .jr-outcome-blocked, .jr-outcome-wrong-result { color: var(--plc-error); }
 .jr-cite { font-size: 11px; color: var(--plc-on-subtle); overflow-wrap: anywhere; }
 .jr-cite-missing { color: var(--plc-warning); }
+/* A hidden move and whether the person was told: its odds turn on that. Uptake is a separate, after-launch figure. */
+.jr-tags { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 6px; margin-top: 4px; font-size: 11.5px; }
+.jr-tag { color: var(--plc-on-subtle); }
+.jr-tag + .jr-tag::before { content: "·"; margin-right: 6px; color: var(--plc-on-subtle); }
+.jr-tag-hidden { font-weight: 600; color: var(--plc-on-surface); }
+.jr-tag-never { color: var(--plc-warning); }
+.jr-launch::first-letter { text-transform: uppercase; }
+.jr-launch { display: block; margin-top: 2px; font-size: 11.5px; color: var(--plc-on-subtle); font-variant-numeric: tabular-nums; }
+.jr-card-hidden { flex: none; color: var(--plc-on-subtle); }
 .jr-dot { display: inline-block; width: 9px; height: 9px; border-radius: 999px; background: var(--jr-k); flex: none; }
 .jr-chip-proposed { font-size: 11px; color: var(--jr-proposed); }
 .jr-expect { padding: 4px 0; border-top: 1px solid var(--plc-divider, var(--plc-border)); font-size: 12.5px; }
