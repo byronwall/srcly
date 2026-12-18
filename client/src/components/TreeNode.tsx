@@ -116,6 +116,10 @@ export function TreeNode(props: {
         <Show when={isGroup}>
           <span class="plc-data-sm shrink-0 text-[var(--plc-on-subtle)]">×{props.node.children?.length}</span>
         </Show>
+        {/* Members of a summary row share a name: the line tells them apart. */}
+        <Show when={props.parent?.type === "group" && props.node.start_line}>
+          {(line) => <span class="plc-data-sm shrink-0 text-[var(--plc-on-subtle)]">L{line()}</span>}
+        </Show>
         <Show when={props.node.type === "folder" && props.node.metrics?.file_count}>
           {(files) => (
             <span class="plc-data-sm shrink-0 text-[var(--plc-on-subtle)]" title={`${files()} files`}>
