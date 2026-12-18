@@ -1,9 +1,10 @@
 import { For, Show, createEffect, createMemo, createSignal, on } from "solid-js";
-import { CircleDashed, CornerDownRight, MousePointerClick, TriangleAlert, Undo2 } from "lucide-solid";
+import { CircleDashed, CornerDownRight, EyeOff, MousePointerClick, TriangleAlert, Undo2 } from "lucide-solid";
 import { RailPanel, RailRow, RailSection, Signals } from "../../components/rail/Rail";
 import {
   assetUrl,
   cumulativeOdds,
+  launchText,
   oddsText,
   pathOdds,
   pathSummary,
@@ -11,6 +12,7 @@ import {
   resultTone,
   stepText,
   stepTone,
+  toldText,
   unusedTransitions,
   usageIndex,
   verbFamily,
@@ -18,6 +20,7 @@ import {
   type Into,
   type JourneyMap,
   type JourneyPath,
+  type Launch,
   type LitPath,
   type Problem,
   type Scenario,
@@ -93,6 +96,47 @@ export function StepCites(props: { step: Step }) {
           )}
         </For>
       </div>
+    </Show>
+  );
+}
+
+/** A hidden step's tags (what is hidden, whether the person was told) and a new feature's uptake. */
+export function StepTags(props: { step: Step }) {
+  const told = () => toldText(props.step);
+  return (
+    <Show when={props.step.hidden || told() || props.step.uptake}>
+      <div class="jr-tags" data-journey-tags>
+        <Show when={props.step.hidden}>
+          <span class="jr-tag jr-tag-hidden" title="The screen gives no sign of this move">
+            <EyeOff size={11} class="jr-inline-icon" /> Hidden: {props.step.hidden}
+          </span>
+        </Show>
+        <Show when={told()}>
+          <span class="jr-tag" classList={{ "jr-tag-never": props.step.told === false || props.step.told == null }} title="Whether the person was told about the move: its odds turn on it">
+            {told()}
+          </span>
+        </Show>
+        <Show when={props.step.uptake}>
+          {(u) => (
+            <span class="jr-tag jr-tag-uptake" title="P(aware) × P(chooses it over the way they know), right after launch; not part of the step's odds">
+              Uptake: {pct(u().aware)} aware × {pct(u().chooses)} choose it · {u().measured ? u().source : "estimate"}
+            </span>
+          )}
+        </Show>
+      </div>
+    </Show>
+  );
+}
+
+/** A path's after-launch figures, as one muted line; nothing for a path with no uptake. */
+export function LaunchLine(props: { launch?: Launch | null }) {
+  return (
+    <Show when={props.launch}>
+      {(l) => (
+        <span class="jr-launch" data-journey-launch title="Right after launch: the product of the steps' aware × chooses, then that times the path's odds">
+          {launchText(l())} · {l().measured ? `measured: ${l().sources.join(", ")}` : "estimates"}
+        </span>
+      )}
     </Show>
   );
 }
@@ -314,6 +358,7 @@ export default function JourneyRail(props: {
         <Show when={p.step.adds}>
           <div class="jr-adds">{p.step.adds}</div>
         </Show>
+        <StepTags step={p.step} />
         <StepCites step={p.step} />
         <For each={shots()}>{(shot) => <Shot shot={shot} alt={`Step ${n()}`} />}</For>
       </li>
@@ -686,7 +731,7 @@ export default function JourneyRail(props: {
                       current={props.path?.id === p.id}
                       lead={<span class={`jr-dot jr-kind-${p.kind}`} />}
                       title={p.name}
-                      sub={[p.kind, plural(p.steps.length, "step"), pathSummary(p).worst ? `hardest: step ${pathSummary(p).worst!.step}` : null].filter(Boolean).join(" · ")}
+                      sub={[p.kind, plural(p.steps.length, "step"), pathSummary(p).worst ? `hardest: step ${pathSummary(p).worst!.step}` : null, p.launch ? `${pct(p.launch.take)} at launch` : null].filter(Boolean).join(" · ")}
                       right={<Odds p={pathOdds(p)} outcome={p.outcome} label="Estimated odds of the whole path" />}
                       onClick={() => props.onPath(p.id)}
                       data-journey-path={p.id}

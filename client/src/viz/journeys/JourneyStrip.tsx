@@ -1,5 +1,5 @@
 import { For, Show, createEffect, createMemo, on } from "solid-js";
-import { ChevronLeft, ChevronRight, TriangleAlert } from "lucide-solid";
+import { ChevronLeft, ChevronRight, EyeOff, TriangleAlert } from "lucide-solid";
 import {
   assetUrl,
   cumulativeOdds,
@@ -21,7 +21,7 @@ import { Verbs } from "./JourneyRail";
 import { ShotFigure } from "./shots";
 import JourneyVerdict from "./JourneyVerdict";
 import JourneyScenarioNav from "./JourneyScenarioNav";
-import { IntoLine, StepCites, WrongTurnIcon } from "./JourneyRail";
+import { IntoLine, LaunchLine, StepCites, StepTags, WrongTurnIcon } from "./JourneyRail";
 
 // A scenario's paths as lanes of step cards, read left to right, one lane per path so today and the proposal
 // compare at a glance: every card is the same width, so a longer lane is a longer walk. Under each card, the
@@ -104,6 +104,9 @@ export default function JourneyStrip(props: {
                   <span class="jr-lane-meta">
                     <span class={`jr-odds jr-odds-${resultTone(sum().odds, sum().outcome)}`}>{oddsText(sum().odds, sum().outcome)}</span>
                     <span class="jr-muted"> · {sum().steps} steps</span>
+                    <Show when={p.launch}>
+                      <span class="jr-muted" data-journey-lane-launch> · {pct(p.launch!.take)} at launch</span>
+                    </Show>
                   </span>
                   {/* The path's funnel: one bar per step, as tall as the share still on the path after it; the
                       step that loses the most people is red. */}
@@ -154,6 +157,9 @@ export default function JourneyStrip(props: {
                             <span class="jr-card-head">
                               <span class="jr-num">{n()}</span>
                               <span class="jr-card-at">{name(s.at)}</span>
+                              <Show when={s.hidden}>
+                                <EyeOff size={11} class="jr-card-hidden" aria-label={`Hidden: ${s.hidden}`} />
+                              </Show>
                               <Show when={stale().has(n())}>
                                 <span class="jr-card-stale-dot" title="A file this screen links changed since the map was stamped" />
                               </Show>
@@ -235,6 +241,7 @@ export default function JourneyStrip(props: {
                     ? `${props.path.outcome === "blocked" ? "Not possible" : "A wrong result"}: step ${props.path.outcome_step} stops every person before the expected result.`
                     : `${pct(pathSummary(props.path).odds)} of people get there in ${props.path.steps.length} steps.`}
                 </p>
+                <LaunchLine launch={props.path.launch} />
                 <Show when={props.scenario.expect.length}>
                   <p class="jr-muted jr-small">They should see:</p>
                   <ul class="jr-list">
@@ -293,6 +300,7 @@ export default function JourneyStrip(props: {
                   <Show when={s().adds}>
                     <p class="jr-adds">{s().adds}</p>
                   </Show>
+                  <StepTags step={s()} />
                   <StepCites step={s()} />
                   <p class="jr-focus-odds jr-small">
                     <span class="jr-muted">This step </span>
