@@ -269,6 +269,7 @@ function report(result: Result, failures: string[], notes: string[]): string[] {
   const { base, head } = result.sides;
   if (result.skipped) {
     const lines = [`Engine: base \`${result.base.sha.slice(0, 10)}\` → head \`${result.head.sha.slice(0, 10)}\`${result.head.dirty ? " + working tree" : ""}. Not surveyed: ${result.skipped}.`];
+    if (notes.length) lines.push("", ...notes);
     if (failures.length) lines.push("", "**Survey gate failed:**", ...failures.map((line) => (line.startsWith("  ") ? `  - ${line.trim()}` : `- ${line}`)));
     else if (!args["survey-only"]) lines.push("", "Survey gate passed.");
     return lines;
