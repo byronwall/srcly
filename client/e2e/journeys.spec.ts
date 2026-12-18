@@ -279,6 +279,16 @@ test("the scorecard draws one mark per step, placed by the path's facts", async 
   expect(sizes).toEqual(["12x8"]);
   const left = await page.locator("[data-journey-marks]").evaluateAll((els) => els.map((e) => Math.round(e.getBoundingClientRect().left - e.closest("td")!.getBoundingClientRect().left)));
   expect(new Set(left).size).toBe(1);
+  // The odds and the strip under them start at the same edge, so they read as one unit.
+  const offsets = await page.locator("[data-journey-score-cell]").evaluateAll((tds) =>
+    tds.flatMap((td) => {
+      const o = td.querySelector(".jr-odds");
+      const s = td.querySelector("[data-journey-marks]");
+      return o && s ? [Math.round(s.getBoundingClientRect().left - o.getBoundingClientRect().left)] : [];
+    }),
+  );
+  expect(offsets.length).toBeGreaterThan(3);
+  expect(new Set(offsets)).toEqual(new Set([0]));
   expect(await page.locator("[data-journey-marks] [tabindex]").count()).toBe(0);
   await page.screenshot({ path: path.join(SHOTS, "scorecard-strips.png") });
 });
