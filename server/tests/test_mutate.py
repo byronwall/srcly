@@ -2207,3 +2207,9 @@ def test_changed_keeps_python_warm_when_the_diff_also_changes_typescript(repo, c
 def test_at_a_line_finds_an_exported_typescript_function(vrepo, capsys):
     assert command.run("mod.js@1", [], list_only=True, fmt="json") == 0
     assert json.loads(capsys.readouterr().out)["symbol"] == "clamp@1"
+
+
+def test_test_runs_get_one_scan_worker_unless_set(tmp_path):
+    # Each parallel test run that scans spawned cpu-1 workers; 5 jobs on a 11-core Mac swapped it (about 50 processes).
+    assert runners._env(tmp_path, {})["SRCLY_MAX_ANALYSIS_WORKERS"] == "1"
+    assert runners._env(tmp_path, {"SRCLY_MAX_ANALYSIS_WORKERS": "4"})["SRCLY_MAX_ANALYSIS_WORKERS"] == "4"
