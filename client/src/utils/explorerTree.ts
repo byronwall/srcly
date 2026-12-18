@@ -40,6 +40,56 @@ export function sortExplorerChildren<T extends ExplorerTreeNode>(
   });
 }
 
+/** Siblings in a code scope that share a name this many times or more fold into one summary row. */
+export const REPEAT_GROUP_MIN = 3;
+
+/** The path of the summary row for `name` repeated under `parentPath`. Never a scan path. */
+export function repeatGroupPath(parentPath: string, name: string): string {
+  return `${parentPath}::*${name}`;
+}
+
+/**
+ * Fold repeated names (`object`, `map(ƒ)`, `(anonymous)`) under a code scope
+ * into one summary row each, in place of their first member, so the named
+ * scopes stay in view. The row's children are the original nodes, unchanged.
+ * Its metrics sum `loc` and take the max of every other number.
+ */
+function groupRepeats<T extends ExplorerTreeNode>(parent: T, children: T[]): T[] {
+  if (parent.type === "folder") return children;
+  const counts = new Map<string, number>();
+  for (const child of children) counts.set(child.name, (counts.get(child.name) ?? 0) + 1);
+  if (![...counts.values()].some((n) => n >= REPEAT_GROUP_MIN)) return children;
+  const out: T[] = [];
+  const groups = new Map<string, T[]>();
+  for (const child of children) {
+    if ((counts.get(child.name) ?? 0) < REPEAT_GROUP_MIN) {
+      out.push(child);
+      continue;
+    }
+    let members = groups.get(child.name);
+    if (!members) {
+      members = [];
+      groups.set(child.name, members);
+      const metrics: Record<string, number> = {};
+      const group = { name: child.name, path: repeatGroupPath(parent.path, child.name), type: "group", children: members, metrics } as unknown as T;
+      out.push(group);
+    }
+    members.push(child);
+  }
+  for (const group of out) {
+    if (group.type !== "group") continue;
+    const metrics = (group as unknown as { metrics: Record<string, number> }).metrics;
+    for (const member of group.children ?? []) {
+      const m = (member as unknown as { metrics?: Record<string, unknown> }).metrics ?? {};
+      for (const [key, value] of Object.entries(m)) {
+        if (typeof value !== "number" || !Number.isFinite(value)) continue;
+        metrics[key] = key === "loc" ? (metrics[key] ?? 0) + value : Math.max(metrics[key] ?? value, value);
+      }
+    }
+  }
+  return out;
+}
+
 export function flattenExplorerTree<T extends ExplorerTreeNode>(
   root: T | null | undefined,
   options: {
@@ -48,13 +98,16 @@ export function flattenExplorerTree<T extends ExplorerTreeNode>(
     direction: "asc" | "desc";
     /** False lists the root's children as the top level (when it has any). */
     includeRoot?: boolean;
+    /** Fold repeated sibling names under a code scope into summary rows (type "group"). */
+    groupRepeats?: boolean;
   }
 ): ExplorerTreeRow<T>[] {
   if (!root) return [];
   const rows: ExplorerTreeRow<T>[] = [];
   const stack: Array<{ node: T; depth: number; parent?: T }> = [];
   const pushChildren = (node: T, depth: number) => {
-    const sorted = sortExplorerChildren((node.children ?? []) as T[], options.getValue, options.direction);
+    let sorted = sortExplorerChildren((node.children ?? []) as T[], options.getValue, options.direction);
+    if (options.groupRepeats && node.type !== "group") sorted = groupRepeats(node, sorted);
     for (let i = sorted.length - 1; i >= 0; i--) {
       stack.push({ node: sorted[i], depth, parent: node });
     }

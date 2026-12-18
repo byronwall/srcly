@@ -33,3 +33,16 @@ describe("the compare path filter in the URL", () => {
     expect(readFilterParam()).toBe("");
   });
 });
+
+// #755: `?compare=pr:<n>` compares the PR's base with its head, as `srcly compare pr:<n>` does.
+describe("a PR base with no head", () => {
+  it("reads and writes the PR's own head, and the working tree for any other base", async () => {
+    const { readCompareParam } = await import("./api");
+    expect(readCompareParam("?compare=pr:42")).toEqual({ base: "pr:42", head: "pr:42" });
+    expect(readCompareParam("?compare=pr:42..")).toEqual({ base: "pr:42", head: "pr:42" });
+    expect(readCompareParam("?compare=pr:42..WORKTREE")).toEqual({ base: "pr:42", head: "WORKTREE" });
+    expect(readCompareParam("?compare=main")).toEqual({ base: "main", head: "WORKTREE" });
+    expect(new URL(compareHref("pr:42"), window.location.origin).searchParams.get("compare")).toBe("pr:42..pr:42");
+    expect(new URL(compareHref("main"), window.location.origin).searchParams.get("compare")).toBe("main..WORKTREE");
+  });
+});

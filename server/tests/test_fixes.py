@@ -424,3 +424,66 @@ def test_a_refused_write_puts_every_file_back(tmp_path: Path) -> None:
     assert "Applied 0 fixes: srcly writes all 2 files of a run or none, and 1 could not be written." in out
     assert "Stopped by: src/b.ts: could not write it: Permission denied" in out
     assert {p.name: p.read_text() for p in (root / "src").iterdir()} == {Path(r).name: t for r, t in files.items() if r.startswith("src/")}
+
+
+def test_a_write_that_fails_part_way_puts_every_file_back(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """#769: a full volume cuts srcly's write short. The file gets its old bytes back, and no file stays held aside,
+    also when putting the old bytes back fails too."""
+    import errno
+
+    root = tmp_path.resolve()
+    _git_repo(root, STALE)
+    real = Path.write_bytes
+    calls: list[str] = []
+
+    def full(self: Path, data: bytes) -> int:
+        if self.name.startswith(".a.ts.srcly-fix-") and (len(calls) < 1 or always):
+            calls.append(self.name)
+            real(self, data[: len(data) // 2])
+            raise OSError(errno.ENOSPC, "No space left on device")
+        return real(self, data)
+
+    monkeypatch.setattr(Path, "write_bytes", full)
+    for always in (False, True):
+        calls.clear()
+        out = fixes.run(root, {"unreachable-file", "export-used-in-file-only"}, apply=True)
+        assert "Applied 0 fixes" in out, out
+        assert "src/a.ts: could not write it: No space left on device" in out, out
+        names = sorted(p.name for p in root.joinpath("src").iterdir())
+        if not always:
+            assert names == ["a.ts", "dead.ts", "main.ts"], names
+            assert {p: (root / p).read_text() for p in STALE} == STALE
+        else:
+            # The old bytes could not be written back either: no file is left held aside, and srcly names where they are.
+            assert "dead.ts" in names and "main.ts" in names and not any(n.endswith(".held") for n in names), names
+            assert (root / "src/dead.ts").read_text() == STALE["src/dead.ts"]
+            kept = next(line for line in out.splitlines() if "src/a.ts" in line)
+            saved = Path(kept.split("its old bytes are in ")[1].rstrip("."))
+            assert saved.read_text() == STALE["src/a.ts"], kept
+
+
+def test_a_delete_rechecks_git_and_the_bytes_with_the_file_held(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """#770: a staged, never-committed file unstaged after srcly's first git check, or written through a handle after
+    the last byte check, is not deleted."""
+    root = tmp_path.resolve()
+    env = _git_repo(root, STALE)
+    dead = root / "src/dead.ts"
+    unstage = lambda: subprocess.run(["git", "rm", "-q", "--cached", "src/dead.ts"], cwd=root, env=env, capture_output=True)  # noqa: E731
+    _save_after(monkeypatch, fixes, "_git_backs", unstage)
+    out = fixes.run(root, {"unreachable-file"}, apply=True)
+    assert dead.read_text() == STALE["src/dead.ts"], out
+    assert "Stopped by: src/dead.ts: git holds no copy of these bytes" in out, out
+
+    monkeypatch.undo()
+    subprocess.run(["git", "add", "src/dead.ts"], cwd=root, env=env, check=True)
+    real = fixes._put_back
+
+    def put_back(src: Path, path: Path) -> bool:  # an edit goes back after the last check; a handle writes the held delete
+        for held in root.joinpath("src").glob(".dead.ts.srcly-fix-*.held"):
+            held.write_text("export const saved = 1;\n")
+        return real(src, path)
+
+    monkeypatch.setattr(fixes, "_put_back", put_back)
+    out = fixes.run(root, {"unreachable-file", "export-used-in-file-only"}, apply=True)
+    assert dead.read_text() == "export const saved = 1;\n", out
+    assert "Not written: src/dead.ts: the file changed after srcly read it" in out, out

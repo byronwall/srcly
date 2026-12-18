@@ -762,11 +762,39 @@ def test_environment_paths_into_the_checkout_name_the_copy(tmp_path, monkeypatch
     assert got["PATH"] == env["PATH"]
     assert got["PWD"] == str(copy)
     assert got["DATABASE_URL"] == env["DATABASE_URL"]
-    # #733: the test command's leading `env` words follow the same rule; the words after them stay as they are.
-    venv = str(top / "pkg" / ".venv")
-    cmd = ["env", f"UV_PROJECT_ENVIRONMENT={venv}", "X=1", "uv", "run", f"--project={venv}", "pytest"]
-    assert runners.copy_cmd(top, copy, cmd) == ["env", f"UV_PROJECT_ENVIRONMENT={copy / 'pkg' / '.venv'}", "X=1", *cmd[3:]]
-    assert runners.copy_cmd(top, copy, cmd[3:]) == cmd[3:]
+    # #828: a SQLite URL keeps its slashes.
+    env["DATABASE_URL"] = f"sqlite:///{top}/pkg/.venv"
+    assert runners.copy_env(top, copy)["DATABASE_URL"] == f"sqlite:///{copy}/pkg/.venv"
+    # #733, #765, #798: the test command's leading `env` words and its later path words follow the same rule.
+    venv, mapped = str(top / "pkg" / ".venv"), str(copy / "pkg" / ".venv")
+    cmd = ["env", f"UV_PROJECT_ENVIRONMENT={venv}", "X=1", "uv", "run", f"--project={venv}", "--directory", str(top),
+           "pytest", "--config", str(top / ".direnv"), "-k", "a/b"]
+    want = ["uv", "run", f"--project={mapped}", "--directory", str(copy), "pytest", "--config", str(top / ".direnv"),
+            "-k", "a/b"]  # a place the copy lacks keeps its path
+    assert runners.copy_cmd(top, copy, cmd) == ["env", f"UV_PROJECT_ENVIRONMENT={mapped}", "X=1", *want]
+    assert runners.copy_cmd(top, copy, cmd[3:]) == want
+
+
+def test_the_copy_never_writes_through_a_link_into_the_checkout(tmp_path):
+    # #771: a tracked absolute link to the checkout's venv names the copy's. #820: git lists the entries of a nested
+    # venv that holds its own `.gitignore`; the copy's folder of links for it already has them, so nothing is copied
+    # onto the checkout's files.
+    repo = tmp_path / "repo"
+    (repo / "app" / ".venv" / "bin").mkdir(parents=True)
+    (repo / "app" / ".venv" / "pyvenv.cfg").write_text("home = /usr\n")
+    (repo / "app" / ".venv" / ".gitignore").write_text("*\n")
+    (repo / "app" / "m.py").write_text("x = 1\n")
+    (repo / "env").symlink_to(repo / "app" / ".venv")
+    (repo / "rel").symlink_to("app")
+    subprocess.run(["git", "init", "-q"], cwd=repo, check=True)
+    subprocess.run(["git", "add", "-A"], cwd=repo, check=True)
+    before = {p: p.read_bytes() for p in (repo / "app" / ".venv").rglob("*") if p.is_file()}
+    copy = tmp_path / "copy"
+    assert command.copy_checkout(repo, copy) == [repo / "app" / ".venv"]
+    assert os.readlink(copy / "env") == str(copy / "app" / ".venv")
+    assert os.readlink(copy / "rel") == "app"
+    assert (copy / "app" / ".venv" / ".gitignore").is_symlink()
+    assert {p: p.read_bytes() for p in (repo / "app" / ".venv").rglob("*") if p.is_file()} == before
 
 
 

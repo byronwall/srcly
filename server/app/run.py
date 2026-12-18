@@ -473,7 +473,7 @@ def _headless_parser() -> argparse.ArgumentParser:
     )
     compare_parser.add_argument("--repo", default=None, help="Path inside the git repo. Defaults to the cwd.")
     compare_parser.add_argument("--json", action="store_true", help="Print the compare payload as JSON.")
-    compare_parser.add_argument("--out", default=None, help="Write the JSON payload to this file.")
+    compare_parser.add_argument("--out", default=None, help="Write the JSON payload to this file; the summary still prints.")
     compare_parser.add_argument(
         "--include-sides",
         action="store_true",
@@ -1169,7 +1169,7 @@ def _run_compare(args) -> None:
         print(f"Wrote data-flow changes to {changes_path}", file=sys.stderr)
     if args.json:
         print(reporting._json_dumps(payload))
-    elif not args.out:
+    else:  # --out writes the file and the summary still prints (#759)
         print(render_markdown(payload, limit=args.limit), end="")
 
 

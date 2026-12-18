@@ -193,7 +193,7 @@ describe.skipIf(!fs.existsSync(path.join(srclyClient, "src/components/HotSpotIte
     expect(call.note).toContain("one call site");
   });
 
-  it("HotSpotList.tsx:88: item.node passes through row(...) to its own HotSpotItem; the other call of row never appears (T13)", () => {
+  it("HotSpotList.tsx: item.node passes through row(...) to its own HotSpotItem; the other call of row never appears (T13)", () => {
     const result = ledger("src/components/HotSpotList.tsx", "item.node", "row(item.node");
     // The graph's answer: the value goes on into HotSpotItem and stops there later, never at row's other call.
     expect(result.outcome).toBe("partial");
@@ -202,7 +202,8 @@ describe.skipIf(!fs.existsSync(path.join(srclyClient, "src/components/HotSpotIte
     expect(result.rows.find((row) => row.kind === "terminal" && row.label === "HotSpotItem")).toMatchObject({ note: "handed to a component" });
     // The other call of row, in this same file, is not this walk's (HotSpotItem's own rows may share its line number).
     const lines = fs.readFileSync(path.join(srclyClient, "src/components/HotSpotList.tsx"), "utf8").split("\n");
-    const other = lines.findIndex((line, index) => index !== 87 && line.includes("row(")) + 1;
+    const walked = lines.findIndex((line) => line.includes("row(item.node"));
+    const other = lines.findIndex((line, index) => index !== walked && line.includes("row(")) + 1;
     expect(other).toBeGreaterThan(0);
     const here = result.rows.filter((row) => row.file === "src/components/HotSpotList.tsx");
     expect(here.length).toBeGreaterThan(0);

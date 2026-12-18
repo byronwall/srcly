@@ -26,16 +26,19 @@ describe("the sidebar's auto-collapse", () => {
     dispose();
   });
 
-  it("keeps the user's choice once they make one", () => {
+  it("restores the stored preference; a choice made while folded lasts for that visit only", () => {
     const { sidebar, setNarrow, dispose } = mount();
     setNarrow(true);
     sidebar.setCollapsed(false);
-    setNarrow(false);
-    expect(sidebar.collapsed()).toBe(false);
-    setNarrow(true);
     sidebar.setCollapsed(true);
     setNarrow(false);
-    // Collapsed by the user, so it stays shut.
+    expect(sidebar.collapsed()).toBe(false);
+    expect(window.localStorage.getItem("srcly.sidebar.collapsed")).toBeNull();
+    // A collapse made outside the folding view is remembered through a fold.
+    sidebar.setCollapsed(true);
+    setNarrow(true);
+    sidebar.setCollapsed(false);
+    setNarrow(false);
     expect(sidebar.collapsed()).toBe(true);
     dispose();
   });
