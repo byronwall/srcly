@@ -148,7 +148,10 @@ def _env(cwd: Path, base: dict[str, str]) -> dict[str, str]:
     if base.get("PYTHONPATH"):
         paths.append(base["PYTHONPATH"])
     paths.append(str(PLUGIN))
-    return {**base, "CI": "1", "PYTHONDONTWRITEBYTECODE": "1", "PYTHONPATH": os.pathsep.join(paths), **NO_INSTALL}
+    # SRCLY_MAX_ANALYSIS_WORKERS: srcly's own scan pool is cpu-1 processes; with `--jobs` test runs at once that
+    # was jobs x (cpu-1) Python processes and swapped an 18 GB Mac. One worker per job; an explicit value stays.
+    return {"SRCLY_MAX_ANALYSIS_WORKERS": "1", **base, "CI": "1", "PYTHONDONTWRITEBYTECODE": "1",
+            "PYTHONPATH": os.pathsep.join(paths), **NO_INSTALL}
 
 
 def _tree(pgid: int) -> set[int]:
