@@ -518,6 +518,8 @@ def _normalize(data: Dict[str, Any], rel: str, fresh: Dict[str, Any], resolver: 
                         step=k + 1,
                     )
                     step["p"] = None
+                # An observer's checkpoint (a test or a reviewer confirms the result): shown, never scored.
+                step["check"] = sraw.get("check") is True
                 where = f"{scen['id']} · {p['name']} step {k + 1}"
                 _outcome(step, sraw, resolver, warn, scenario=scen["id"], path=p["id"], step=k + 1, where=where)
                 lint.step_tags(step, sraw, warn, scenario=scen["id"], path=p["id"], step=k + 1, where=where)

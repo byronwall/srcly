@@ -51,16 +51,18 @@ def path_odds(steps: Iterable[Any]) -> Tuple[Optional[float], Optional[str], Opt
     """
     A path's ``(odds, outcome, outcome_step)``. A blocked step anywhere makes the path blocked, else a wrong-result step
     makes it a wrong result; either way the odds are 0 and ``outcome_step`` is the first such step (1-based). Otherwise
-    the odds are the product of the estimates, or None when a step has none.
+    the odds are the product of the estimates, or None when a step has none. A ``check: true`` step is an observer's
+    checkpoint, not something the person does: it is left out, so it neither lowers the odds nor leaves them unscored.
     """
     steps = [st for st in steps if isinstance(st, dict)]
-    breaks = [(i + 1, b) for i, st in enumerate(steps) if (b := step_break(st))]
+    acts = [(i, st) for i, st in enumerate(steps) if not st.get("check")]
+    breaks = [(i + 1, b) for i, st in acts if (b := step_break(st))]
     for kind in BREAKS:
         hit = next((i for i, b in breaks if b == kind), None)
         if hit is not None:
             return 0.0, kind, hit
-    ps = [st.get("p") for st in steps]
-    if not steps or not all(isinstance(p, (int, float)) for p in ps):
+    ps = [st.get("p") for _, st in acts]
+    if not acts or not all(isinstance(p, (int, float)) for p in ps):
         return None, None, None
     odds = 1.0
     for p in ps:
@@ -138,6 +140,10 @@ def _path(path: Dict[str, Any], verbs: Dict[str, str], unmapped: int) -> Dict[st
     survival: List[Optional[float]] = []
     unscored: List[int] = []
     for i, st in enumerate(steps):
+        if st.get("check"):
+            # An observer's checkpoint: everyone still on the path passes it.
+            survival.append(None if left is None else round(left, 4))
+            continue
         brk = step_break(st)
         p = 0.0 if brk else st.get("p")
         if not isinstance(p, (int, float)):
@@ -175,8 +181,8 @@ def _path(path: Dict[str, Any], verbs: Dict[str, str], unmapped: int) -> Dict[st
         "survival": survival,
         # The steps that still need an estimate (p) when they leave the path unscored (odds None); else [].
         "unscored_steps": unscored if odds is None else [],
-        "estimates": sum(1 for st in steps if isinstance(st.get("p"), (int, float))),
-        "reasons": sum(1 for st in steps if isinstance(st.get("p"), (int, float)) and str(st.get("why") or "").strip()),
+        "estimates": sum(1 for st in steps if not st.get("check") and isinstance(st.get("p"), (int, float))),
+        "reasons": sum(1 for st in steps if not st.get("check") and isinstance(st.get("p"), (int, float)) and str(st.get("why") or "").strip()),
     }
 
 
@@ -574,6 +580,12 @@ def render_scenario(m: Dict[str, Any], sid: str) -> str:
     if a.get("stale_steps"):
         out.append(f"Stale: {len(a['stale_steps'])} steps stand on surfaces whose files changed since the stamp (srcly journeys diff)")
     out.append("")
+    # Every path below is read against the same result, so it comes first, once.
+    if scen.get("expect"):
+        out.append("EXPECTED, where every path below ends (what they should end up saying)")
+        for e in scen["expect"]:
+            out.append(f"  {e.get('value')}" + (f" · {e['where']}" if e.get("where") else "") + (f" — {' '.join(str(e['means']).split())}" if e.get("means") else ""))
+        out.append("")
     for raw, p in zip(scen["paths"], a["paths"]):
         head = f"PATH {p['id']} · {p['name']} ({p['kind']}): {p['steps']} steps, "
         if p.get("outcome"):
@@ -596,11 +608,14 @@ def render_scenario(m: Dict[str, Any], sid: str) -> str:
             left = p["survival"][i]
             where = titles.get(str(st.get("at")), st.get("at"))
             via = f" via {', '.join(titles.get(v, v) for v in st.get('via', []))}" if st.get("via") else ""
-            out.append(f"  {i + 1:>2}. {where}{via} · {', '.join(st.get('verbs', []))} {st.get('do') or ''}".rstrip())
+            out.append(f"  {i + 1:>2}. {where}{via} · {', '.join(st.get('verbs', []))} {st.get('do') or ''}".rstrip() + ("  [check]" if st.get("check") else ""))
             detail = []
             if st.get("see"):
                 detail.append(f"sees: {st['see']}")
-            detail.append(f"p {pct(pv) if isinstance(pv, (int, float)) else '—'}, still on the path {pct(left)}")
+            if st.get("check"):
+                detail.append(f"check: an observer confirms the result here; not scored, still on the path {pct(left)}")
+            else:
+                detail.append(f"p {pct(pv) if isinstance(pv, (int, float)) else '—'}, still on the path {pct(left)}")
             if st.get("why"):
                 detail.append(f"why: {' '.join(str(st['why']).split())}")
             if raw["kind"] == "proposed" and st.get("adds"):
@@ -630,11 +645,6 @@ def render_scenario(m: Dict[str, Any], sid: str) -> str:
             out.append(f"  {titles.get(at, at)}{' (new surface)' if ns[0]['new_surface'] else ''}, step{'s' if len(ns) > 1 else ''} {steps}:")
             for n in ns:
                 out.append(f"    {n['adds'] or 'the surface itself'}")
-        out.append("")
-    if scen.get("expect"):
-        out.append("EXPECTED (what they should end up saying)")
-        for e in scen["expect"]:
-            out.append(f"  {e.get('value')}" + (f" · {e['where']}" if e.get("where") else "") + (f" — {' '.join(str(e['means']).split())}" if e.get("means") else ""))
         out.append("")
     if scen.get("wrong_turns"):
         out.append("WRONG TURNS")

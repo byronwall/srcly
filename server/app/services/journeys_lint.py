@@ -25,7 +25,7 @@ FIELDS = {
     "transition": {"id", "from", "to", "label", "status", "kind", "note"},
     "scenario": {"id", "title", "who", "question", "story", "expect", "paths", "wrong_turns", "gaps", "context", "note"},
     "path": {"id", "name", "kind", "steps", "end_shot", "note", "summary"},
-    "step": {"id", "at", "via", "verbs", "do", "see", "p", "why", "adds", "shot", "shots", "capture", "note", "outcome", "cite", "hidden", "told", "uptake"},
+    "step": {"id", "at", "via", "verbs", "do", "see", "p", "why", "adds", "shot", "shots", "capture", "note", "outcome", "cite", "hidden", "told", "uptake", "check"},
     "wrong_turn": {"at", "turn", "cost", "step"},
 }
 
@@ -224,7 +224,7 @@ def lint(data: Dict[str, Any], m: Dict[str, Any], warn: Callable[..., None]) -> 
                             fix='adds: "<the new screen, link or data it needs>"   # or "Exists today"',
                             **at,
                         )
-                if st.get("p") is not None and not str(st.get("why") or "").strip():
+                if st.get("p") is not None and not st.get("check") and not str(st.get("why") or "").strip():
                     warn(
                         f"{where}: odds of {st['p']} with no reason",
                         scen["id"],
