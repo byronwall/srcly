@@ -7,18 +7,29 @@ import { fileURLToPath } from "node:url";
 import { ACK_LINE, acknowledged, difference, moves, newErrors, summarize, table, traceId, type Summaries, type Trace } from "./survey-gate-moves";
 
 // A data-flow coverage gate. Surveys a small fixed corpus that lives in this
-// repo (srcly's own client and server, and one example) twice, at a base
-// commit and at the head, with each side's own engine and
-// `survey-blockers.ts`, one repo per process, one process at a time, and
-// diffs the two. Nothing is committed.
+// repo (srcly's own client and server, and one example) twice, with the base
+// commit's engine and `survey-blockers.ts` and then the head's, one repo per
+// process, one process at a time, and diffs the two. Nothing is committed.
+//
+// Both sides survey the base commit's corpus. The corpus is srcly's own code,
+// so a product edit to `client/` or `server/` would otherwise move its own
+// traces with no change to the analysis: every move CI reported from 2026-12-04
+// to 2026-12-17 (32 PRs) came from such edits. With the corpus held at the base,
+// a move can only come from the analysis (`engine/`, outside the example).
 //
 // Both sides are surveyed in one git worktree outside the checkout, the base
 // checked out first and then the head (a snapshot commit of the working tree,
-// untracked files included), because some traces depend on the corpus's
-// absolute path: two folders can disagree on the same commit.
+// untracked files included) with the base's corpus restored over it, because
+// some traces depend on the corpus's absolute path: two folders can disagree
+// on the same commit.
+//
+// When the two commits have the same engine (nothing under `engine/` outside
+// the example differs), nothing can move: the gate passes without surveying.
 //
 // Always fails on a survey that crashes, a repo the engine cannot open, a
-// trace that newly errors, and a head trace past its time limit. Any other
+// trace that newly errors, and a head trace past its time limit and more than
+// 1.5 times its base time (one sample on a shared runner overshoots a fixed
+// limit by 5-20%; the base side measures the same trace on the same corpus). Any other
 // difference (trace counts, outcomes, stops by kind, the ok, assumed and error
 // trace lists) is a move: CI fails it unless the PR body has a `Survey moves:` line
 // explaining it. The survey is deterministic in one folder, so there is no tolerance.
@@ -41,6 +52,8 @@ const OUT = path.join(ENGINE, "tmp/survey-gate");
 /** A repo's first trace builds the shared evidence index, so it gets its own limit. Measured in CI: see AGENTS.md. */
 const FIRST_TRACE_LIMIT_MS = 30_000;
 const TRACE_LIMIT_MS = 5_000;
+/** A head trace over its limit fails only when it is also this much slower than the same trace at the base. */
+const SLOWDOWN = 1.5;
 
 type Corpus = { name: string; dir: string; every: number; language?: "python" };
 const CORPUS: Corpus[] = [
@@ -49,8 +62,9 @@ const CORPUS: Corpus[] = [
   { name: "server", dir: "server", every: 5, language: "python" },
 ];
 
-type Side = { summaries: Summaries; failures: string[]; timing: string[]; ms: number; prepareMs: number };
-type Result = { base: { ref: string; sha: string }; head: { sha: string; dirty: boolean }; sides: { base: Side; head: Side }; moves: string[]; corpusEdits?: string[] };
+/** `times`: each trace's milliseconds, by `repo: file#name`. */
+type Side = { summaries: Summaries; failures: string[]; timing: string[]; times: Record<string, number>; ms: number; prepareMs: number };
+type Result = { base: { ref: string; sha: string }; head: { sha: string; dirty: boolean }; sides: { base: Side; head: Side }; moves: string[]; skipped?: string };
 type Survey = { tier1: { ok: boolean; code?: string; message?: string }; traces?: Trace[] };
 
 const args = parseArgs(process.argv.slice(2));
@@ -76,13 +90,18 @@ function surveyBoth(): Result {
   const head = { sha: git(["rev-parse", "HEAD"]), dirty };
   process.stdout.write(`Survey gate: base ${baseSha.slice(0, 10)} (${args.base ? ref : `merge base with ${ref}`}), head ${head.sha.slice(0, 10)}${dirty ? " + working tree" : ""}\n`);
   const headSha = dirty ? snapshot() : head.sha;
+  // Both sides survey the base's corpus, so only the engine can move a trace.
+  const engine = git(["diff", "--name-only", baseSha, headSha, "--", "engine", ...CORPUS.map((item) => `:(exclude)${item.dir}`)]);
+  if (!engine) {
+    const empty: Side = { summaries: {}, failures: [], timing: [], times: {}, ms: 0, prepareMs: 0 };
+    return { base: { ref, sha: baseSha }, head, sides: { base: empty, head: empty }, moves: [], skipped: "the base and the head have the same engine (no file under `engine/` outside the example differs), and both sides would survey the same corpus, so nothing can move" };
+  }
   const dir = path.resolve(args.worktree ?? surveyDir());
 
   // Base first: the head's time limits are then measured on a warm disk.
-  const base = survey("base", baseSha, dir, python, false);
-  const headSide = survey("head", headSha, dir, python, true);
-  // The corpus files the two surveyed commits differ in (the head snapshot includes untracked files), kept for `--reuse`.
-  return { base: { ref, sha: baseSha }, head, sides: { base, head: headSide }, moves: moves(base.summaries, headSide.summaries), corpusEdits: corpusEdits(baseSha, headSha) };
+  const base = survey("base", baseSha, baseSha, dir, python, null);
+  const headSide = survey("head", headSha, baseSha, dir, python, base.times);
+  return { base: { ref, sha: baseSha }, head, sides: { base, head: headSide }, moves: moves(base.summaries, headSide.summaries) };
 }
 
 /**
@@ -129,12 +148,13 @@ function snapshot(): string {
 }
 
 /**
- * Checks `sha` out in the detached worktree `dir` (made on first use) and
- * installs its engine and client from the shared pnpm store. Returns the
+ * Checks `sha` out in the detached worktree `dir` (made on first use), puts
+ * the corpus back as it is at `corpusSha`, and installs the engine and client
+ * from the shared pnpm store. Returns the
  * worktree's real path (the compiler reports files by real path, and macOS's
  * temp dir is a symlink) and the Python to survey its server with.
  */
-function checkout(sha: string, dir: string, headPython: string): { root: string; python: string } {
+function checkout(sha: string, corpusSha: string, dir: string, headPython: string): { root: string; python: string } {
   const common = realpath(git(["rev-parse", "--path-format=absolute", "--git-common-dir"]));
   const existing = fs.existsSync(dir) ? spawnSync("git", ["rev-parse", "--path-format=absolute", "--git-common-dir", "--show-toplevel"], { cwd: dir, encoding: "utf8" }) : null;
   const [theirCommon, theirTop] = existing?.status === 0 ? existing.stdout.trim().split("\n") : [];
@@ -146,6 +166,8 @@ function checkout(sha: string, dir: string, headPython: string): { root: string;
     run("git", ["worktree", "prune"], REPO);
     run("git", ["worktree", "add", "--quiet", "--detach", "--force", dir, sha], REPO);
   }
+  // Index and files both, so a corpus file the head adds is removed too. The next checkout's --force undoes it.
+  if (corpusSha !== sha) run("git", ["restore", "--quiet", `--source=${corpusSha}`, "--staged", "--worktree", "--", ...CORPUS.map((item) => item.dir)], dir);
   // Written whole, then renamed in, so a cleanup never reads it half-written.
   const marker = path.join(dir, ".srcly-survey-source");
   fs.writeFileSync(`${marker}.${process.pid}`, REPO);
@@ -172,15 +194,17 @@ function checkout(sha: string, dir: string, headPython: string): { root: string;
   return { root, python: path.join(root, "server/.venv/bin/python") };
 }
 
-function survey(side: "base" | "head", sha: string, dir: string, headPython: string, timed: boolean): Side {
+/** `baseTimes`: the base side's trace times, to judge the head's against; null for the base itself. */
+function survey(side: "base" | "head", sha: string, corpusSha: string, dir: string, headPython: string, baseTimes: Record<string, number> | null): Side {
   const prepared = performance.now();
-  const { root, python } = checkout(sha, dir, headPython);
+  const { root, python } = checkout(sha, corpusSha, dir, headPython);
   const started = performance.now();
   const out = path.join(OUT, side);
   fs.rmSync(out, { recursive: true, force: true });
   const summaries: Summaries = {};
   const failures: string[] = [];
   const timing: string[] = [];
+  const times: Record<string, number> = {};
   for (const repo of CORPUS) {
     process.stdout.write(`[${side}] `);
     const flags = ["--root", path.join(root, repo.dir), "--name", repo.name, "--out", out, "--every", String(repo.every), "--deadline", String(FIRST_TRACE_LIMIT_MS * 2)];
@@ -196,15 +220,17 @@ function survey(side: "base" | "head", sha: string, dir: string, headPython: str
     if (!parsed.tier1.ok) failures.push(`${side} ${repo.name}: the engine cannot open it: ${parsed.tier1.code}: ${parsed.tier1.message?.split("\n")[0]}`);
     const traces = parsed.traces ?? [];
     summaries[repo.name] = summarize(traces);
-    if (!timed) continue;
+    for (const trace of traces) times[`${repo.name}: ${traceId(trace)}`] = trace.ms;
+    if (!baseTimes) continue;
     traces.forEach((trace, index) => {
       const limit = index === 0 ? FIRST_TRACE_LIMIT_MS : TRACE_LIMIT_MS;
-      if (trace.ms > limit) failures.push(`${repo.name}: ${traceId(trace)} took ${trace.ms} ms (limit ${limit} ms)`);
+      const before = baseTimes[`${repo.name}: ${traceId(trace)}`];
+      if (trace.ms > limit && (before === undefined || trace.ms > SLOWDOWN * before)) failures.push(`${repo.name}: ${traceId(trace)} took ${trace.ms} ms (limit ${limit} ms; base ${before === undefined ? "did not trace it" : `${before} ms`})`);
     });
     const slowest = traces.slice(1).reduce<Trace | null>((max, trace) => (!max || trace.ms > max.ms ? trace : max), null);
     timing.push(`${repo.name}: first trace ${traces[0]?.ms ?? "–"} ms, slowest after it ${slowest ? `${slowest.ms} ms (${traceId(slowest)})` : "–"}`);
   }
-  return { summaries, failures, timing, ms: Math.round(performance.now() - started), prepareMs: Math.round(started - prepared) };
+  return { summaries, failures, timing, times, ms: Math.round(performance.now() - started), prepareMs: Math.round(started - prepared) };
 }
 
 function judge(result: Result): never {
@@ -224,7 +250,7 @@ function judge(result: Result): never {
     const body = args["body-file"] === undefined ? null : fs.readFileSync(args["body-file"], "utf8");
     if (body === null) notes.push(`${result.moves.length} moves. CI fails them until the PR body has a \`${ACK_LINE}\` line that explains them.`);
     else if (acknowledged(body)) notes.push(`${result.moves.length} moves, acknowledged by the PR body's \`${ACK_LINE}\` line.`);
-    else failures.push(`${result.moves.length} unacknowledged moves: add a \`${ACK_LINE}\` line to the PR body that explains them (editing the body re-runs this check).`);
+    else failures.push(`${result.moves.length} unacknowledged moves. Both sides surveyed the same corpus, so this change's analysis code moved them: add a \`${ACK_LINE}\` line to the PR body that explains them (editing the body re-runs this check).`);
   }
   const text = report(result, failures, notes).join("\n");
   process.stdout.write(`\n${text}\n`);
@@ -234,25 +260,22 @@ function judge(result: Result): never {
   process.exit(failures.length ? 1 : 0);
 }
 
-/** Corpus files that differ between the two surveyed commits. */
-function corpusEdits(baseSha: string, headSha: string): string[] {
-  const out = spawnSync("git", ["diff", "--name-only", baseSha, headSha, "--", ...CORPUS.map((item) => item.dir)], { cwd: REPO, encoding: "utf8" });
-  return out.status === 0 ? out.stdout.split("\n").filter(Boolean) : [];
-}
-
 function report(result: Result, failures: string[], notes: string[]): string[] {
   const { base, head } = result.sides;
+  if (result.skipped) {
+    const lines = [`Engine: base \`${result.base.sha.slice(0, 10)}\` → head \`${result.head.sha.slice(0, 10)}\`${result.head.dirty ? " + working tree" : ""}. Not surveyed: ${result.skipped}.`];
+    if (failures.length) lines.push("", "**Survey gate failed:**", ...failures.map((line) => (line.startsWith("  ") ? `  - ${line.trim()}` : `- ${line}`)));
+    else if (!args["survey-only"]) lines.push("", "Survey gate passed.");
+    return lines;
+  }
   const lines = [
-    `Base \`${result.base.sha.slice(0, 10)}\` → head \`${result.head.sha.slice(0, 10)}\`${result.head.dirty ? " + working tree" : ""}. Surveys: base ${seconds(base.ms)}, head ${seconds(head.ms)}; checkout and install ${seconds(base.prepareMs)} and ${seconds(head.prepareMs)}.`,
+    `Engine: base \`${result.base.sha.slice(0, 10)}\` → head \`${result.head.sha.slice(0, 10)}\`${result.head.dirty ? " + working tree" : ""}, both on the base's corpus. Surveys: base ${seconds(base.ms)}, head ${seconds(head.ms)}; checkout and install ${seconds(base.prepareMs)} and ${seconds(head.prepareMs)}.`,
     "",
     ...table(base.summaries, head.summaries),
     "",
     ...head.timing.map((line) => `- ${line}`),
   ];
-  // The corpus is this repo's own code: an edit to it moves its own traces with no change to the analysis. Every report that lists moves says so.
-  const edited = result.corpusEdits ?? [];
-  if (edited.length && result.moves.length) lines.push("", `This change edits ${edited.length} corpus file${edited.length === 1 ? "" : "s"}, whose own traces can move with no analysis change; name them in the \`${ACK_LINE}\` line when they explain the moves: ${edited.slice(0, 8).join(", ")}${edited.length > 8 ? ", …" : ""}.`);
-  if (result.moves.length) lines.push("", `<details><summary>${result.moves.length} moves</summary>`, "", "```", ...result.moves, "```", "", "</details>");
+  if (result.moves.length) lines.push("", `<details${failures.length ? " open" : ""}><summary>${result.moves.length} moves</summary>`, "", "```", ...result.moves, "```", "", "</details>");
   else lines.push("", "No moves.");
   if (notes.length) lines.push("", ...notes);
   if (failures.length) lines.push("", "**Survey gate failed:**", ...failures.map((line) => (line.startsWith("  ") ? `  - ${line.trim()}` : `- ${line}`)));
