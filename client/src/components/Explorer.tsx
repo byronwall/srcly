@@ -393,11 +393,16 @@ export default function Explorer(props: {
         onSelectNode: props.onSelectNode,
         onActNode: props.onActNode,
         selectedPath: () => props.selectedPath ?? null,
-        filter: props.filter,
+        // Getters: the provider's value is built once, and the zoom and filter change under it.
+        get filter() {
+          return props.filter;
+        },
         columns,
         colorMetric,
         linkedRowPath,
-        rootData: props.data,
+        get rootData() {
+          return props.data ?? null;
+        },
         focusedPath,
         tabbablePath,
         setFocusedPath,
@@ -611,6 +616,8 @@ export default function Explorer(props: {
             data={props.data ?? null}
             metric={colorMetric()}
             cohort={hotSpotCohort()}
+            onCohortChange={setHotSpotCohort}
+            fullData={props.fullData ?? null}
             filter={props.filter}
             onClearFilter={() => props.onFilterChange("")}
           />
