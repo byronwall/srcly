@@ -155,8 +155,18 @@ def version(root: Path, rel: str) -> str:
         target = _rel_ok(root, f)
         parts.append(str(target.stat().st_mtime_ns) if target else "-")
     # A proposal file beside the map changes what the view shows too, as does adding or removing one.
+    measured = False
     for p in proposals_mod.files(root, rel):
         parts.append(f"{p.name}:{p.stat().st_mtime_ns}")
+        measured = measured or proposals_mod.names_code(p.read_text(encoding="utf-8", errors="replace"))
+    # A proposal that names code is measured from the code: anything that rebuilds the symbol index (a new caller,
+    # a retargeted tsconfig alias) or changes a capability claim moves it too.
+    if measured:
+        from app.services.symbols.index import inputs
+
+        parts.append(repr(inputs(root, "checker")[1]))
+        for p in sorted((root / cap_model.AREA_DIR).glob("*.yaml")):
+            parts.append(f"{p.name}:{p.stat().st_mtime_ns}")
     return content_hash("|".join(parts).encode("utf-8"))[:16]
 
 
@@ -259,6 +269,8 @@ def load(root: Path, rel: str, with_hunks: bool = False, proposal: Optional[str]
     rel, text, data = _read(root, rel)
     raw, props, prop_problems = proposals_mod.gather(root, rel, data)
     sel = proposals_mod.resolve(proposal, props)
+    measured_all, measure_problems = proposals_mod.measure(root, props)
+    prop_problems += measure_problems
 
     # Freshness and drift belong to the files, not to a selection: read them once, over every surface.
     linked = [{"id": str(sid), "files": [str(f) for f in _as_list(s.get("files"))]} for sid, s in raw["surfaces"].items() if isinstance(s, dict)]
@@ -309,7 +321,7 @@ def load(root: Path, rel: str, with_hunks: bool = False, proposal: Optional[str]
     out["proposal_folder"] = proposals_mod.folder(rel)
     rows = [proposals_mod.summarize(meta, loaded[meta["id"]], props) for meta in props]
     if props:
-        rows.append(proposals_mod.summarize({"id": proposals_mod.ALL, "title": "All", "summary": "Every proposal together: each scenario walks the best proposal's path.", "closes": sorted({g for p in props for g in p["closes"]}), "uses": [], "file": None, "inline": False}, union, props))
+        rows.append(proposals_mod.summarize({"id": proposals_mod.ALL, "title": "All", "summary": "Every proposal together: each scenario walks the best proposal's path.", "closes": sorted({g for p in props for g in p["closes"]}), "uses": [], "touches": [], "concepts": [], "file": None, "inline": False, "measured": measured_all}, union, props))
     out["proposals"] = rows
     out["build_order"] = proposals_mod.build_order(props, rows)
     return out
@@ -911,7 +923,7 @@ def run_check(root: Path, files: List[str], fmt: str, strict: bool = False, verb
     `srcly journeys check`: exit 1 when a map needs review (a linked file changed since its stamp) or has an
     error; with ``strict``, warnings fail it too.
     """
-    rels = files or [m["file"] for m in list_maps(root)]
+    rels = files or find_maps(root)
     results = []
     for r in rels:
         try:

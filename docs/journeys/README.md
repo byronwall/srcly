@@ -33,7 +33,7 @@ Run every command from `server/` as `uv run srcly journeys <command> ..` (or `sr
 | `unknown-field` | warning | A field the schema does not have, with the field it most likely meant (`sees` → `see`). |
 | `today-on-proposed` | warning | A path that works today stands on a surface that does not exist yet. |
 | `bad-effort` | warning | A surface's `effort` is not S, M, L or XL. |
-| `unknown-verb`, `unknown-group`, `unknown-capability` | warning | A name the map or `docs/capabilities` does not declare. |
+| `unknown-verb`, `unknown-group`, `unknown-capability` | warning | A name the map or `docs/capabilities` does not declare (a surface's `capabilities`, or a proposal's `touches`). |
 | `label-not-found` | warning | A move's label is not a string (a string literal or JSX text) in the files of the surface it is pressed on, or a control is not one in its own surface's files. It matches whole words with their case. A label in lower case ("a game row"), a gesture ("Double-click a file", "Press /") and a surface whose files are not in the repo are not checked; a menu path ("Folder menu › Browse") checks its last item. The fix names the closest string in the files. |
 | `lost-label` | warning | A label the map uses was in a linked file at the stamp and is gone now. The fix lists every place the map uses it. |
 | `unlinked-new-file` | warning | A file added since the stamp, beside a surface's files or imported by one, that no surface links. |
@@ -41,6 +41,9 @@ Run every command from `server/` as `uv run srcly journeys <command> ..` (or `sr
 | `bad-proposal`, `bad-yaml` | error | A proposal file is not valid YAML, or its `surfaces` or `paths` are not the shape a proposal has. |
 | `unknown-scenario` | warning | A proposal's `paths` name a scenario the map does not have. |
 | `unknown-proposal` | warning | A proposal `uses` another proposal this map does not have. |
+| `unknown-concept` | warning | A proposal's `concepts` names a symbol srcly's symbol index does not declare. The fix names the closest one. |
+| `footprint-root` | warning | A proposal names `touches` or `concepts` in a map read from a folder below the Git root. They are measured only on the repository root; run srcly there. |
+| `ambiguous-concept` | warning | A bare concept name matches several declarations; all are measured. Name one as `<file>::<symbol>`. |
 | `gap-name` | warning | A scenario's `gaps` or a proposal's `closes` names a gap the map's `gaps` do not list (often an unquoted comma that split one title in two). The fix names the closest title. |
 | `inline-proposal` | hint | The map holds proposed screens, moves or paths inline. They load as one proposal, "In the map"; move them into a proposal file. |
 | `lonely-surface`, `proposed-step-no-adds`, `odds-without-why`, `screen-without-effort` | hint | Authoring advice; counted, listed with `--verbose`. |
@@ -158,6 +161,8 @@ summary: One sentence on what changes for the person.
 closes:                                    # titles from the map's gaps, one per line, each as the map writes it
   - No function-level view of a change
 uses: [example-base]                     # optional: other proposals whose screens and moves this one stands on
+touches: [compare-view]                    # optional: capability IDs whose code the change opens
+concepts: [server/app/services/compare/metrics.py::delta]   # optional: declarations the change reshapes
 surfaces:                                  # new screens; each is proposed, so status is implied
   p_fn_regressions:
     title: Worst functions
@@ -174,7 +179,8 @@ paths:                                     # keyed by scenario id: one path, or 
 
 - **Each proposal is read against today on its own.** The picker in the toolbar (`jprop` in the URL, `--proposal` on `show`) offers Today, each proposal, and All. The scorecard, verdicts, graph and Build view all follow the pick. All takes every proposal's screens and moves; each scenario keeps the path of the proposal that does best for it.
 - **`uses`** brings in another proposal's screens and moves, not its paths, and its cost: a proposal's cost counts every new screen of its own and of every proposal it uses, directly or through another, whether or not its paths stand on them. Points a unit divide by that whole cost, so a cheap proposal on top of a large base reads as what it costs.
-- **Build order.** With All picked, `show` and the Build view list the proposals in the order they can be built: each after the proposals it uses, with its own screens' sizes and the running total of units. Proposals whose `uses` form a cycle come last, marked.
+- **Measured size.** A proposal's screen sizes are guesses; the cost often sits in the data model, the server or a fixed constant. `touches: [<capability id>]` and `concepts: [<file>::<symbol>]` name that code, and srcly measures it with `srcly capabilities footprint` (docs/capabilities.md › Footprint): the code files it reaches, their LOC, the tests to run and the capabilities that claim them. `show` prints it under the proposal (`measured:`, and `measured with <used>:` for the union with what it uses, each file counted once), and the Build view states it under the headline and lists each concept and capability under **Code it changes**. It does not change the units or points a unit, which stay the screens' sizes. `show --format json` has each proposal's row (`proposals[].measured`) and the `build_order`. An open view reloads when the code changes, not only the map: for a map whose proposals name code, the version token covers every source file, every `tsconfig` and `jsconfig`, and `docs/capabilities`.
+- **Build order.** With All picked, `show` and the Build view list the proposals in the order they can be built: each after the proposals it uses, with its own screens' sizes and the running total of units. Proposals whose `uses` form a cycle come last, marked. When proposals name code, each step also shows the files and LOC it reaches and the files every step so far reaches together. In JSON, a step before any measured proposal has `null` reach, never 0.
 - **The Proposals page** (Compare proposals… in the picker, `jmode=proposals`) puts every proposal on one row: what it closes, the scenarios it lifts and by how much, its new screens, points, units of work and points a unit. A row picks that proposal; a scenario chip opens that scenario with it.
 - **Older maps** that keep proposed screens and paths inline still load: those items become one proposal, "In the map", and `check` gives an `inline-proposal` hint with the folder to move them to.
 - `check` reads every proposal file. `version` covers them, so the view reloads when one changes.

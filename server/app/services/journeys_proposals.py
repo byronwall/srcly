@@ -5,7 +5,9 @@ A proposal file sits in a folder named for its map (``docs/journeys/srcly-ui.yam
 ``docs/journeys/srcly-ui/<proposal>.yaml``). It has a ``proposal:`` title, a ``summary``, the map gaps it
 ``closes``, the screens it adds (``surfaces``, each with an ``effort``), the moves it adds (``transitions``),
 ``paths`` keyed by scenario ID, and optionally ``uses: [<other proposal>]`` to stand on another proposal's screens
-and moves. Everything in the file is proposed, so nothing in it needs ``status: proposed``.
+and moves. Everything in the file is proposed, so nothing in it needs ``status: proposed``. ``touches: [<capability>]``
+and ``concepts: [<file>::<symbol>]`` name the code the change reaches; ``measure`` sizes it from the code
+(``footprint.measure``), beside the guessed screen sizes.
 
 An older map that still holds proposed screens, moves and paths inline loads them as one proposal, "In the map"
 (``in-map``), and the check hints to move them into a file.
@@ -34,7 +36,7 @@ ALL = "all"
 TAG = "_proposal"
 
 # The top-level fields a proposal file may have.
-FIELDS = {"proposal", "title", "summary", "closes", "uses", "surfaces", "transitions", "paths", "note"}
+FIELDS = {"proposal", "title", "summary", "closes", "uses", "touches", "concepts", "surfaces", "transitions", "paths", "note"}
 
 
 def folder(rel: str) -> str:
@@ -62,6 +64,11 @@ def files(root: Path, rel: str) -> List[Path]:
 
 def is_proposal_text(text: str) -> bool:
     return any(line.startswith("proposal:") for line in text.splitlines())
+
+
+def names_code(text: str) -> bool:
+    """A proposal file's text names code to measure: a top-level ``touches:`` or ``concepts:``."""
+    return any(line.startswith(("touches:", "concepts:")) for line in text.splitlines())
 
 
 def _as_list(value: Any) -> List[Any]:
@@ -121,6 +128,8 @@ def gather(root: Path, rel: str, data: Dict[str, Any]) -> Tuple[Dict[str, Any], 
                 "summary": "Proposed screens, moves and paths written inside the map itself. Move them into a proposal file to compare them with other proposals.",
                 "closes": [],
                 "uses": [],
+                "touches": [],
+                "concepts": [],
                 "file": None,
                 "inline": True,
             }
@@ -172,6 +181,8 @@ def gather(root: Path, rel: str, data: Dict[str, Any]) -> Tuple[Dict[str, Any], 
             "summary": pdata.get("summary"),
             "closes": [str(g) for g in _as_list(pdata.get("closes"))],
             "uses": [str(u) for u in _as_list(pdata.get("uses"))],
+            "touches": [str(c).strip() for c in _as_list(pdata.get("touches")) if str(c).strip()],
+            "concepts": [str(c).strip() for c in _as_list(pdata.get("concepts")) if str(c).strip()],
             "file": prel,
             "inline": False,
         }
@@ -257,6 +268,98 @@ def gather(root: Path, rel: str, data: Dict[str, Any]) -> Tuple[Dict[str, Any], 
     return raw, props, problems
 
 
+def measure(root: Path, props: List[Dict[str, Any]]) -> Tuple[Optional[Dict[str, Any]], List[Dict[str, Any]]]:
+    """
+    Each proposal's measured footprint, set as ``measured`` on its entry in ``props``: what its own ``touches`` and
+    ``concepts`` reach (``own``) and, when it uses other proposals, what they reach together (``with_uses``). Returns
+    the footprint of every proposal together (for All) and the problems: a capability or concept srcly cannot find.
+    A proposal that names neither gets ``measured: None``; a map whose proposals name none costs nothing to load.
+    """
+    for p in props:
+        p["measured"] = None
+    if not any(p["touches"] or p["concepts"] for p in props):
+        return None, []
+    from app.services import affected, footprint
+    from app.services.capabilities.check import eligible_sizes
+
+    # The scan, the symbol index and the capability map all name files from the real Git root: a symlinked path or
+    # a folder below the root would mix two frames of paths.
+    root = root.resolve()
+    top, _ = affected.git_root(root, [])
+    if top != root:
+        return None, [
+            {
+                "severity": "warning",
+                "code": "footprint-root",
+                "message": f"{p['file']}: touches and concepts are measured only on the repository root ({top}), not on {root}",
+                "proposal": p["id"],
+                "fix": f"run srcly on {top}, or leave touches and concepts out",
+            }
+            for p in props
+            if p["touches"] or p["concepts"]
+        ]
+
+    sizes = eligible_sizes(root)
+    cmap = affected.load_map(root)
+    idx = footprint.index(root) if any(p["concepts"] for p in props) else None
+    problems: List[Dict[str, Any]] = []
+    # Every set below is a subset of every proposal's files together: read the test imports once, for all of them.
+    every = footprint.measure(root, *_named(props), idx=idx, sizes=sizes, cmap=cmap)
+    imported = affected.importers(root, every["total"]["files"] + sorted({f for r in every["symbols"] for f in r["test_files"]}))
+
+    def fp(concepts: List[str], touches: List[str]) -> Dict[str, Any]:
+        return footprint.measure(root, list(dict.fromkeys(concepts)), list(dict.fromkeys(touches)), idx=idx, sizes=sizes, cmap=cmap, imported=imported)
+
+    for p in props:
+        if not (p["touches"] or p["concepts"]):
+            continue
+        own = fp(p["concepts"], p["touches"])
+        for r in own["symbols"]:
+            if not r["found"]:
+                near = f"did you mean {r['suggestions'][0]}?" if r["suggestions"] else "concepts: [<file>::<symbol>]   # a declaration in the repo"
+                problems.append({"severity": "warning", "code": "unknown-concept", "message": f"{p['file']}: concept {r['query']!r} is not a declaration srcly finds", "proposal": p["id"], "fix": near})
+            elif len(r["declarations"]) > 1:
+                ids = ", ".join(d["id"].replace("#", "::", 1) for d in r["declarations"][:4])
+                problems.append({"severity": "warning", "code": "ambiguous-concept", "message": f"{p['file']}: concept {r['query']!r} matches {len(r['declarations'])} declarations; all are measured", "proposal": p["id"], "fix": f"name one as <file>::<symbol>: {ids}"})
+        for r in own["capabilities"]:
+            if not r["found"]:
+                fix = f"did you mean {r['suggestions'][0]!r}?" if r.get("suggestions") else ("add docs/capabilities first" if not r.get("map") else "touches: [<capability id>]   # an id from docs/capabilities")
+                problems.append({"severity": "warning", "code": "unknown-capability", "message": f"{p['file']}: touches {r['id']!r}, which docs/capabilities does not have", "proposal": p["id"], "fix": fix})
+        p["measured"] = {"own": compact(own, sizes), "with_uses": None}
+    for p in props:
+        within = [q for q in props if q["id"] in closure(p["id"], props)]
+        # Only when a proposal it uses names code of its own; otherwise the sum is its own footprint again.
+        if any(q["touches"] or q["concepts"] for q in within if q["id"] != p["id"]):
+            both = fp(*_named(within))
+            p["measured"] = {"own": (p["measured"] or {}).get("own"), "with_uses": compact(both, sizes)}
+    return {"own": compact(fp(*_named(props)), sizes), "with_uses": None}, problems
+
+
+def _named(props: List[Dict[str, Any]]) -> Tuple[List[str], List[str]]:
+    """The concepts and capabilities ``props`` name together, each once."""
+    return list(dict.fromkeys(c for q in props for c in q["concepts"])), list(dict.fromkeys(t for q in props for t in q["touches"]))
+
+
+def compact(fp: Dict[str, Any], sizes: Dict[str, Dict[str, Any]]) -> Dict[str, Any]:
+    """A footprint as the view and ``show`` read it: counts, each file's LOC, and the capabilities and concepts."""
+    t = fp["total"]
+    return {
+        "files": len(t["files"]),
+        "loc": t["loc"],
+        "complexity": t["complexity"],
+        "unmeasured": len(t["unmeasured"]),
+        "tests": len(t["tests"]),
+        "capabilities": [c["id"] for c in t["capabilities"]],
+        "capability_count": t["capability_count"],
+        "concepts": [{"query": r["query"], "found": r["found"], "files": len(r["files"]), "loc": r.get("loc")} for r in fp["symbols"]],
+        "touches": [{"id": r["id"], "found": r["found"], "files": len(r.get("files", [])), "loc": r.get("loc")} for r in fp["capabilities"]],
+        "binder": fp.get("binder"),
+        "binder_reason": fp.get("binderReason"),
+        # Each file's LOC (None: the scan does not measure it), so a build order can add files without counting one twice.
+        "file_loc": {f: (sizes[f]["loc"] if f in sizes else None) for f in t["files"]},
+    }
+
+
 def closure(pid: str, props: List[Dict[str, Any]]) -> Set[str]:
     """A proposal and every proposal it uses, directly or through another."""
     by_id = {p["id"]: p for p in props}
@@ -288,11 +391,22 @@ def build_order(props: List[Dict[str, Any]], rows: List[Dict[str, Any]]) -> List
         placed.append(ready)
     out: List[Dict[str, Any]] = []
     total = 0
+    reached: Dict[str, Optional[int]] = {}
+    seen = False
+
+    def reached_loc() -> Optional[int]:
+        sized = [v for v in reached.values() if v is not None]
+        return sum(sized) if sized else (0 if not reached else None)
+
     for i in placed + [i for i in ids if i not in placed]:
         r = by_row.get(i) or {}
         own = r.get("surfaces") or []
         units = sum(s["effort"]["units"] for s in own if s.get("effort"))
         total += units
+        own_fp = (r.get("measured") or {}).get("own")
+        if own_fp:
+            seen = True
+            reached.update(own_fp["file_loc"])
         out.append(
             {
                 "proposal": i,
@@ -304,6 +418,13 @@ def build_order(props: List[Dict[str, Any]], rows: List[Dict[str, Any]]) -> List
                 "total_units": total,
                 "points": r.get("points", 0),
                 "cycle": i not in placed,
+                # What its own touches and concepts reach, and the code files every proposal so far reaches together.
+                "measured": own_fp,
+                # All None until a step so far is measured: not measured is never 0.
+                "reached_files": len(reached) if seen else None,
+                # None also when no file reached has a size.
+                "reached_loc": reached_loc() if seen else None,
+                "reached_unmeasured": sum(1 for v in reached.values() if v is None) if seen else None,
             }
         )
     return out
@@ -413,7 +534,7 @@ def summarize(meta: Dict[str, Any], m: Dict[str, Any], props: List[Dict[str, Any
     for p in m.get("own_problems", []):
         counts[p["severity"]] = counts.get(p["severity"], 0) + 1
     return {
-        **{k: meta.get(k) for k in ("id", "title", "summary", "closes", "uses", "file", "inline")},
+        **{k: meta.get(k) for k in ("id", "title", "summary", "closes", "uses", "touches", "concepts", "file", "inline", "measured")},
         "uses_titles": [titles.get(u, u) for u in meta.get("uses") or []],
         "surfaces": [{"id": s["id"], "title": s["title"], "effort": s.get("effort")} for s in own],
         "moves": sum(1 for t in m["transitions"] if t.get("proposal") == meta["id"] or (meta["id"] == ALL and t.get("proposal"))),
