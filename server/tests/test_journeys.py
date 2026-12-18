@@ -350,6 +350,63 @@ def test_a_blocked_or_wrong_step_ends_the_path_and_cites_code(tmp_path: Path) ->
     assert "not possible: step 2 (List)" in walk and "cite: src/home.tsx::Home (line 1)" in walk and "cite: src/gone.ts::X (not found)" in walk
 
 
+TOLD = """
+map: flow
+surfaces:
+  home: {title: Home}
+  list: {title: List}
+  p_find: {title: Find anything, status: proposed}
+transitions:
+  - {from: home, to: list, label: Open list}
+  - {from: home, to: p_find, label: Find, status: proposed}
+  - {from: p_find, to: list, label: Enter, status: proposed}
+scenarios:
+  - id: s1
+    title: Find a row
+    paths:
+      - {name: Click, kind: click, steps: [{at: home, p: 0.9, why: x, hidden: hover}, {at: list, p: 0.2, why: x, hidden: shortcut, told: false}]}
+      - name: Proposed
+        kind: proposed
+        steps:
+          - {at: home, p: 0.9, why: x, adds: Exists today}
+          - {at: p_find, p: 0.9, why: x, adds: "A finder, with a ⌘K hint", hidden: shortcut, told: "⌘K hint in the search box", uptake: {aware: 0.5, chooses: 0.6, source: estimate}}
+          - {at: list, p: 0.8, why: x, adds: Exists today, uptake: {aware: 0.9, chooses: 0.5}}
+  - id: s2
+    title: Read a row
+    paths:
+      - {name: Measured, kind: proposed, steps: [{at: home, p: 0.5, why: x, adds: x, uptake: {aware: 0.4, chooses: 0.5, source: finder_opened events}}]}
+      - {name: Bad, kind: proposed, steps: [{at: home, p: 0.5, why: x, adds: x, told: "", uptake: {aware: 1.4, chooses: 0.5}}, {at: list, p: 0.5, why: x, adds: x, told: 3, uptake: 0.5}]}
+"""
+
+
+def test_hidden_moves_say_whether_the_person_was_told_and_new_features_show_uptake(tmp_path: Path) -> None:
+    m = journeys.load(_flow(tmp_path, TOLD), "docs/journeys/flow.yaml")
+    codes = _codes(m)
+    assert "unknown-field" not in codes
+    # The hover leaves told out: its odds turn on it. told: false is an answer ("never shown"), not a gap.
+    assert [(p["path"], p["step"], p["severity"]) for p in codes["hidden-without-told"]] == [("s1-1", 1, "warning")]
+    assert [(p["step"], p["severity"]) for p in codes["bad-told"]] == [(1, "error"), (2, "error")]
+    assert [(p["step"], p["severity"]) for p in codes["bad-uptake"]] == [(1, "error"), (2, "error")]
+    # After launch: take = 0.5 x 0.6 x 0.9 x 0.5 = 0.135; land = take x the path's odds (0.9 x 0.9 x 0.8 = 0.648).
+    s1, s2 = m["analysis"]["scenarios"]
+    launch = s1["paths"][1]["launch"]
+    assert launch["take"] == pytest.approx(0.135) and launch["land"] == pytest.approx(0.135 * 0.648, abs=1e-4)
+    assert (launch["steps"], launch["measured"]) == (2, False)
+    assert s1["paths"][0]["launch"] is None and m["scenarios"][0]["paths"][1]["launch"] == launch
+    assert s2["paths"][0]["launch"]["measured"] is True and s2["paths"][0]["launch"]["sources"] == ["finder_opened events"]
+    # A bad uptake is dropped, not drawn.
+    assert s2["paths"][1]["launch"] is None
+    walk = journeys_digest.render_scenario(m, "s1")
+    assert "Hidden: hover · Told: not said" in walk and "Hidden: shortcut · Never shown" in walk
+    assert "Hidden: shortcut · Told: ⌘K hint in the search box" in walk and "uptake: 50% aware × 60% choose it (estimate)" in walk
+    assert "after launch 14% take it, 9% take it and land (estimates)" in walk
+    assert "(measured: finder_opened events)" in journeys_digest.render_scenario(m, "s2")
+    # A map without the fields loads as before: no tags, no launch figures.
+    plain = journeys.load(_flow(tmp_path / "plain"), "docs/journeys/flow.yaml")
+    assert all(p["launch"] is None for s in plain["analysis"]["scenarios"] for p in s["paths"])
+    assert not any({"hidden", "told", "uptake"} & set(st) for s in plain["scenarios"] for p in s["paths"] for st in p["steps"])
+
+
 
 def test_a_label_must_be_a_string_in_the_files_of_its_screen(tmp_path: Path) -> None:
     text = FLOW.replace("home: {title: Home, group: pages, files: [src/home.tsx]}", "home: {title: Home, group: pages, files: [src/home.tsx], controls: [Open list, Open List, Mark all in, Save all, Keep, Limits & Exclusions, a description, \"Users (admin only)\"]}")
