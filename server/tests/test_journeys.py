@@ -181,6 +181,55 @@ def test_version_moves_when_a_linked_file_changes(tmp_path: Path) -> None:
     assert journeys.version(root, "docs/journeys/demo.yaml") != before
 
 
+def test_a_load_is_reused_until_its_version_moves_and_then_matches_a_fresh_load(tmp_path: Path) -> None:
+    import os
+    import threading
+
+    root = _repo(tmp_path)
+    rel = "docs/journeys/demo.yaml"
+    # A step cites a file no surface links: editing it must refresh the cached map too.
+    (root / "src/util.ts").write_text("export const other = 1;\n")
+    (root / rel).write_text(MAP.replace("p: 0.8,", "p: 0.8, cite: src/util.ts::helper,"))
+    loads = []
+    real = journeys._load
+    journeys._load = lambda *a, **k: loads.append(1) or real(*a, **k)
+    try:
+        threads = [threading.Thread(target=journeys.load, args=(root, rel)) for _ in range(3)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+        journeys.list_maps(root)
+        journeys.file_index(root)
+        assert len(loads) == 1, "the list, the file index and concurrent opens share one load"
+
+        def touch(f: str, text: str) -> None:
+            p = root / f
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_text(text)
+            st = p.stat()
+            os.utime(p, ns=(st.st_atime_ns, st.st_mtime_ns + 1_000_000_000))
+
+        def cite_found() -> bool:
+            step = journeys.load(root, rel)["scenarios"][0]["paths"][0]["steps"][0]
+            return step["cites"][0]["found"]
+
+        assert not cite_found()
+        touch("src/util.ts", "export function helper() {}\n")
+        assert cite_found()
+        touch("docs/capabilities/app.yaml", "home-page:\n  title: Home\n  promise: Shows home.\n")
+        assert journeys.load(root, rel)["capabilities"]["ids"]["home-page"]["exists"] is True
+        journeys.stamp(root, rel)
+        assert journeys.load(root, rel)["freshness"]["status"] == "fresh"
+        touch("src/list.ts", "export const list = 3;\n")
+        assert journeys.load(root, rel)["freshness"]["status"] == "needs-review"
+        n = len(loads)
+        assert journeys.load(root, rel) == real(root, rel)
+        assert len(loads) == n
+    finally:
+        journeys._load = real
+
+
 def test_file_index_names_the_surfaces_and_steps_behind_a_file(tmp_path: Path) -> None:
     root = _repo(tmp_path)
     idx = journeys.file_index(root)
