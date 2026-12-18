@@ -16,6 +16,7 @@ fs.mkdirSync(SHOTS, { recursive: true });
 
 const MAP = `map: demo
 title: Demo app
+modalities: [click, agent]
 surfaces:
   home: {title: Home, files: [src/home.ts], controls: [Search box]}
   list: {title: List, files: [src/list.ts]}
@@ -42,7 +43,7 @@ scenarios:
           - {at: detail, verbs: [Read], do: Read the row, see: Nothing useful, outcome: blocked, cite: "src/detail.ts::detail"}
       - id: search
         name: Search
-        kind: keys
+        kind: agent
         steps:
           - {at: home, verbs: [Type], do: Search for the row, see: One match, p: 0.9}
           - {at: detail, verbs: [Read], do: Read the row, see: The row, p: 0.95}
@@ -53,6 +54,35 @@ scenarios:
         kind: click
         steps:
           - {at: home, verbs: [Click], do: Add a row, see: A new row, p: 0.9}
+  - id: long
+    title: Long route
+    paths:
+      - name: Today
+        kind: click
+        steps:
+          - {at: home, verbs: [Click], do: One, see: A, p: 0.95}
+          - {at: list, verbs: [Click], do: Two, see: B, p: 0.95}
+          - {at: list, verbs: [Click], do: Three, see: C, p: 0.95}
+          - {at: list, verbs: [Click], do: Four, see: D, p: 0.5}
+          - {at: list, verbs: [Click], do: Five, see: E, p: 0.95}
+          - {at: list, verbs: [Read], do: Six, see: F, check: true}
+          - {at: list, verbs: [Click], do: Seven, see: G, p: 0.95}
+          - {at: list, verbs: [Click], do: Eight, see: H, p: 0.95}
+          - {at: detail, verbs: [Read], do: Nine, see: I, p: 0.95}
+  - id: flat
+    title: No drop
+    paths:
+      - name: Today
+        kind: click
+        steps:
+          - {at: home, verbs: [Click], do: One, see: A, p: 1}
+          - {at: list, verbs: [Click], do: Two, see: B, p: 1}
+      - name: Keys
+        kind: agent
+        steps:
+          - {at: home, verbs: [Type], do: One, see: A, p: 0.9}
+          - {at: list, verbs: [Type], do: Two, see: B}
+          - {at: detail, verbs: [Read], do: Three, see: C, p: 0.9}
 `;
 
 function makeRepo(): string {
@@ -191,7 +221,7 @@ test("the scenario count lists every scenario", async ({ page }) => {
   await openScenario(page);
   await page.locator("[data-journey-scenario-count]").click();
   const list = page.locator("[data-journey-scenario-list]");
-  await expect(list.locator("[data-journey-scenario-option]")).toHaveCount(2);
+  await expect(list.locator("[data-journey-scenario-option]")).toHaveCount(4);
   await page.keyboard.press("ArrowDown");
   await page.keyboard.press("Enter");
   await expect(list).toHaveCount(0);
@@ -214,4 +244,56 @@ test("a server that goes away keeps the lanes and the selection", async ({ page 
   await expect(page.locator("[data-connection-chip]")).toHaveCount(0, { timeout: 30_000 });
   await expect(card(page, "today:3")).toHaveAttribute("aria-current", "step");
   expect(param(page, "jstep")).toBe("3");
+});
+
+// The step strip under each path in the scorecard (viz/journeys/StepMarks.tsx).
+const row = (page: Page, id: string) => page.locator(`[data-journey-score-row="${id}"]`);
+const marks = (page: Page, id: string, col: number) => row(page, id).locator("td.jr-score-num").nth(col).locator("[data-journey-marks]");
+const kindsOf = (page: Page, id: string, col: number) => marks(page, id, col).locator("[data-mark]").evaluateAll((els) => els.map((e) => e.getAttribute("data-mark")));
+
+test("the scorecard draws one mark per step, placed by the path's facts", async ({ page }) => {
+  await page.goto(`/?${new URLSearchParams({ repo, view: "journeys" })}`);
+  await expect(row(page, "find")).toBeVisible({ timeout: 60_000 });
+  // Columns: click, keys, proposed.
+  // Terminal failure at step 3 hides the earlier drop at step 2.
+  expect(await kindsOf(page, "find", 0)).toEqual(["step", "step", "fail"]);
+  await expect(marks(page, "find", 0)).toHaveAttribute("aria-label", "3 steps. Not possible at step 3 of 3.");
+  // Largest drop is step 1 (0.1), not the lowest probability.
+  expect(await kindsOf(page, "find", 1)).toEqual(["loss", "step"]);
+  await expect(marks(page, "find", 1)).toHaveAttribute("aria-label", "2 steps. Largest drop at step 1 of 2.");
+  // A single step.
+  expect(await kindsOf(page, "add", 0)).toEqual(["loss"]);
+  // A long path, with a checkpoint that is not a loss.
+  expect(await kindsOf(page, "long", 0)).toEqual(["step", "step", "step", "loss", "step", "check", "step", "step", "step"]);
+  await expect(marks(page, "long", 0)).toHaveAttribute("aria-label", /Largest drop at step 4 of 9.*Checkpoint at 6/);
+  // Zero loss: no highlight.
+  expect(await kindsOf(page, "flat", 0)).toEqual(["step", "step"]);
+  // An unscored step shows distinctly, not as a drop; the scored step 1 still carries its own 10% loss.
+  expect(await kindsOf(page, "flat", 1)).toEqual(["loss", "unscored", "step"]);
+  await expect(marks(page, "flat", 1)).toHaveAttribute("aria-label", /Step 2 not estimated/);
+  // A missing path keeps its dash and has no strip.
+  await expect(marks(page, "add", 1)).toHaveCount(0);
+  await expect(marks(page, "find", 2)).toHaveCount(0);
+  // Same mark size everywhere, strips start-aligned in their cells, and no tab stop per mark.
+  const sizes = await page.locator("[data-mark]").evaluateAll((els) => [...new Set(els.map((e) => `${e.getBoundingClientRect().width}x${e.getBoundingClientRect().height}`))]);
+  expect(sizes).toEqual(["12x8"]);
+  const left = await page.locator("[data-journey-marks]").evaluateAll((els) => els.map((e) => Math.round(e.getBoundingClientRect().left - e.closest("td")!.getBoundingClientRect().left)));
+  expect(new Set(left).size).toBe(1);
+  expect(await page.locator("[data-journey-marks] [tabindex]").count()).toBe(0);
+  await page.screenshot({ path: path.join(SHOTS, "scorecard-strips.png") });
+});
+
+test("strips follow their rows when sorted, and the row still opens its scenario", async ({ page }) => {
+  await page.goto(`/?${new URLSearchParams({ repo, view: "journeys" })}`);
+  await expect(row(page, "find")).toBeVisible({ timeout: 60_000 });
+  const h = (await row(page, "long").boundingBox())!.height;
+  await page.locator('[data-journey-sort="title"]').click();
+  expect(await kindsOf(page, "long", 0)).toHaveLength(9);
+  expect((await row(page, "long").boundingBox())!.height).toBe(h);
+  await marks(page, "long", 0).click();
+  await expect.poll(() => param(page, "jscen")).toBe("long");
+  await page.goBack();
+  await row(page, "flat").focus();
+  await page.keyboard.press("Enter");
+  await expect.poll(() => param(page, "jscen")).toBe("flat");
 });
