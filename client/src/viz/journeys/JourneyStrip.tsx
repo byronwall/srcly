@@ -201,7 +201,9 @@ export default function JourneyStrip(props: {
                     title="Where the path ends, and the share of people who get there"
                   >
                     <span class="jr-muted jr-small">Gets there</span>
-                    <span class={`jr-end-odds jr-odds-${resultTone(sum().odds, sum().outcome)}`}>{oddsText(sum().odds, sum().outcome, p.unscored_steps)}</span>
+                    <span class={`jr-end-odds jr-odds-${resultTone(sum().odds, sum().outcome)}`} classList={{ "jr-end-unscored": !!p.unscored_steps?.length }}>
+                      {oddsText(sum().odds, sum().outcome, p.unscored_steps)}
+                    </span>
                   </button>
                 </div>
               </div>
