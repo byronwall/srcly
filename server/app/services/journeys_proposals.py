@@ -251,7 +251,7 @@ def gather(root: Path, rel: str, data: Dict[str, Any]) -> Tuple[Dict[str, Any], 
                     p["id"],
                     f"{p['file']}: closes {g!r}, which the map's gaps do not list",
                     code="gap-name",
-                    severity="hint",
+                    severity="warning",
                     fix=f"use the map's title: {near[0]!r}" if near else "gaps:\n  - {title: <the gap>, detail: <what is missing>}",
                 )
     return raw, props, problems
