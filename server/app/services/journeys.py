@@ -501,6 +501,17 @@ def _normalize(data: Dict[str, Any], rel: str, fresh: Dict[str, Any], resolver: 
                     step=u["step"],
                     move={"from": u["from"], "to": u["to"]},
                 )
+            for u in resolve_via(transitions, p["steps"], global_ids):
+                labels = ", ".join(repr(x) for x in u["labels"])
+                warn(
+                    f"{scen['id']} · {p['name']} step {u['step']}: via {u['label']!r} names no move from {titles.get(u['from'], u['from'])} to {titles.get(u['to'], u['to'])}; the moves are {labels}",
+                    scen["id"],
+                    code="unknown-via",
+                    fix=f"via: {u['labels'][0]}" if len(u["labels"]) == 1 else f"via: <one of {labels}>",
+                    scenario=scen["id"],
+                    path=p["id"],
+                    step=u["step"],
+                )
 
     # A map's verbs extend the default list: a name, `name: what it means`, or `name: {does, kind}`.
     verbs = dict(DEFAULT_VERBS)
@@ -566,7 +577,7 @@ def _normalize(data: Dict[str, Any], rel: str, fresh: Dict[str, Any], resolver: 
     # Each path carries its own facts, so the view reads the server's odds and outcome instead of computing its own.
     for scen, facts in zip(scenarios, out["analysis"]["scenarios"]):
         for p, f in zip(scen["paths"], facts["paths"]):
-            p.update({k: f[k] for k in ("odds", "survival", "hardest", "outcome", "outcome_step", "launch")})
+            p.update({k: f[k] for k in ("odds", "survival", "unscored_steps", "hardest", "outcome", "outcome_step", "launch")})
     return out
 
 
@@ -658,6 +669,38 @@ def unmapped_moves(transitions: List[Dict[str, Any]], steps: List[Dict[str, Any]
         for a, b in hops:
             if a != b and (a, b) not in pairs and b not in global_ids and b not in via_global:
                 out.append({"step": i + 1, "from": a, "to": b})
+        prev = at
+    return out
+
+
+def resolve_via(transitions: List[Dict[str, Any]], steps: List[Dict[str, Any]], global_ids: set) -> List[Dict[str, Any]]:
+    """
+    A step whose ``via`` names a transition label (``via_label``) gets ``move``: the id of the transition with that
+    label into its ``at``, from where the move starts (its last ``via`` surface, else the last step's surface), or
+    from a global surface when there is none from there. ``move`` is None when no such transition has the label;
+    those steps are returned with the labels they could have named. With no transition into ``at`` from there at all,
+    the step gets no ``move`` and missing-move names it. The view lights ``move``, and the analysis counts it as the
+    move walked, so neither guesses another move with the same ends.
+    """
+    out: List[Dict[str, Any]] = []
+    prev: Optional[str] = None
+    for i, st in enumerate(steps):
+        at = st.get("at")
+        if not at:
+            continue
+        at = str(at)
+        via = st.get("via") or []
+        start = via[-1] if via else prev
+        label = st.get("via_label")
+        options = []
+        if label and start and start != at:
+            options = [t for t in transitions if t["from"] == start and t["to"] == at]
+            options = options or [t for t in transitions if t["to"] == at and t["from"] in global_ids]
+        if options:
+            hit = next((t for t in options if t.get("label") == label), None)
+            st["move"] = hit["id"] if hit else None
+            if not hit:
+                out.append({"step": i + 1, "label": label, "from": start, "to": at, "labels": [str(t.get("label") or t["id"]) for t in options]})
         prev = at
     return out
 
