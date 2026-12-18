@@ -1,5 +1,24 @@
 # Changelog
 
+## [1.24.0](https://github.com/byronwall/srcly/compare/v1.23.1...v1.24.0) (2026-12-18)
+
+
+### Features
+
+* **capabilities:** concept footprint and measured proposals ([#859](https://github.com/byronwall/srcly/issues/859)) ([b096fe6](https://github.com/byronwall/srcly/commit/b096fe68088c261fc315b9b1feafaf8aa4ddf790))
+* **journeys:** a proposal costs what it uses, and a build order ([#851](https://github.com/byronwall/srcly/issues/851)) ([5ba24fc](https://github.com/byronwall/srcly/commit/5ba24fc2f5366adc1c000e5c387ea2a6278323ce))
+* **journeys:** hidden and told tags on a step, and after-launch figures on a path ([#858](https://github.com/byronwall/srcly/issues/858)) ([a1f394d](https://github.com/byronwall/srcly/commit/a1f394d4dc91c5b54cfcca2acc2a40c69adef71a))
+* **journeys:** label-not-found check ([#849](https://github.com/byronwall/srcly/issues/849)) ([38f27b6](https://github.com/byronwall/srcly/commit/38f27b6212793f0e50d61ccdc98c8014a16fb566))
+* **journeys:** step outcomes and code cites ([#848](https://github.com/byronwall/srcly/issues/848)) ([e2e43d2](https://github.com/byronwall/srcly/commit/e2e43d2db84efe887eaac4b2167eb243cce93037))
+* **journeys:** view URL in show/check, quote-it hints in capabilities check, srcly-journeys skill ([#855](https://github.com/byronwall/srcly/issues/855)) ([d8e4902](https://github.com/byronwall/srcly/commit/d8e490225cd2fab5e55113d2a982b56f02b85fea))
+
+
+### Bug Fixes
+
+* **journeys:** gap-name is a warning, not a hint ([#850](https://github.com/byronwall/srcly/issues/850)) ([26c1114](https://github.com/byronwall/srcly/commit/26c11143be015917de34c44f32ffd5f978d0f51d))
+* **mutate:** give each parallel test run one scan worker ([#860](https://github.com/byronwall/srcly/issues/860)) ([451066d](https://github.com/byronwall/srcly/commit/451066d0d3222ba22823bf4cfaadc76e86566d2f))
+* **survey:** survey the base's corpus on both sides, skip when the engine is unchanged ([#857](https://github.com/byronwall/srcly/issues/857)) ([fe6803b](https://github.com/byronwall/srcly/commit/fe6803bfe22583fd492b4d4b5e82932be39fbbf7))
+
 ## [1.23.1](https://github.com/byronwall/srcly/compare/v1.23.0...v1.23.1) (2026-12-17)
 
 
