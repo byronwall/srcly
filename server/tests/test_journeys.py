@@ -1023,7 +1023,7 @@ def test_an_expectation_shows_its_recorded_test_result_and_goes_stale_on_a_new_c
 
     e = journeys.record(root, rel, "s1", 1, "pass")
     assert e["evidence"]["state"] == "pass" and len(e["evidence"]["commit"]) == 40
-    assert "test tests/theme.test.ts::keepsTheme · fixture tests/fixtures/settings.json · passes: pass at" in journeys_digest.render_scenario(journeys.load(root, rel), "s1")
+    assert "test tests/theme.test.ts::keepsTheme · fixture tests/fixtures/settings.json · passes at" in journeys_digest.render_scenario(journeys.load(root, rel), "s1")
     assert journeys.record(root, rel, "s1", 1, "fail")["evidence"]["state"] == "fail"
 
     # A new commit, or an edit to the test file, makes the last result stale.
@@ -1035,3 +1035,13 @@ def test_an_expectation_shows_its_recorded_test_result_and_goes_stale_on_a_new_c
     m = journeys.load(root, rel)
     assert m["scenarios"][0]["expect"][0]["evidence"]["why"] == "the test file changed since"
     assert [p["odds"] for p in m["analysis"]["scenarios"][0]["paths"]] == odds
+    _git(root, "commit", "-qam", "edit the test")
+    journeys.record(root, rel, "s1", 1, "pass")
+    (root / "tests/fixtures/settings.json").write_text('{"theme": "dark"}')
+    assert journeys.load(root, rel)["scenarios"][0]["expect"][0]["evidence"]["why"] == "the fixture changed since"
+    # A result recorded over uncommitted code is not the commit's result, even once the edit is undone.
+    _git(root, "commit", "-qam", "three")
+    (root / "src/home.ts").write_text("export const home = 2;\n")
+    assert journeys.record(root, rel, "s1", 1, "pass")["evidence"]["why"] == "recorded with uncommitted changes (src/home.ts)"
+    _git(root, "checkout", "-q", "src/home.ts")
+    assert journeys.load(root, rel)["scenarios"][0]["expect"][0]["evidence"]["state"] == "stale"

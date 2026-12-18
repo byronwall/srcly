@@ -581,12 +581,12 @@ def evidence_text(e: Dict[str, Any]) -> str:
     ev = e.get("evidence") or {"state": "none"}
     ref = f"test {e['test']}" + ("" if e.get("test_found", True) else " (does not resolve)") if e.get("test") else "no test"
     ref += f" · fixture {e['fixture']}" if e.get("fixture") else ""
-    at = f"{ev.get('result')} at {(ev.get('commit') or 'no commit')[:8]}, {str(ev.get('recorded') or '')[:10]}"
+    at = f"at {(ev.get('commit') or 'no commit')[:8]}, {str(ev.get('recorded') or '')[:10]}"
     state = {
         "none": "no result recorded (srcly journeys record)",
-        "pass": f"passes: {at}",
-        "fail": f"fails: {at}",
-        "stale": f"stale: {at}; {ev.get('why')}",
+        "pass": f"passes {at}",
+        "fail": f"fails {at}",
+        "stale": f"stale: {'passed' if ev.get('result') == 'pass' else 'failed'} {at}; {ev.get('why')}",
     }.get(ev["state"], ev["state"])
     return f"{ref} · {state}" if e.get("test") else ref
 

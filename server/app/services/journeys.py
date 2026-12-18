@@ -215,6 +215,8 @@ def _linked_cache(path: Path) -> List[str]:
             # An expectation's test: editing it makes its recorded result stale.
             if isinstance(node.get("test"), str):
                 files.append(node["test"].partition(cite_mod.SEP)[0].strip())
+                if isinstance(node.get("fixture"), str):
+                    files.append(node["fixture"].strip())
             todo.extend(node.values())
         elif isinstance(node, list):
             todo.extend(node)
@@ -724,8 +726,12 @@ def _expect_test(
     why = []
     if rec.get("commit") != runs[1]:
         why.append("recorded at another commit")
+    if rec.get("uncommitted"):
+        why.append(f"recorded with uncommitted changes ({', '.join(rec['uncommitted'][:3])}{', ...' if len(rec['uncommitted']) > 3 else ''})")
     if data is None or content_hash(data) != rec.get("test_hash"):
         why.append("the test file changed since")
+    if e.get("fixture") and rec.get("fixture_hash") != _hash_of(resolver.root, e["fixture"]):
+        why.append("the fixture changed since")
     e["evidence"] = {
         "state": "stale" if why else str(rec.get("result")),
         "result": rec.get("result"),
@@ -733,6 +739,11 @@ def _expect_test(
         "recorded": rec.get("recorded"),
         **({"why": "; ".join(why)} if why else {}),
     }
+
+
+def _hash_of(root: Path, rel: str) -> Optional[str]:
+    data = read_bytes(root, rel)
+    return content_hash(data) if data is not None else None
 
 
 def record(root: Path, rel: str, scenario: str, n: int, result: str) -> Dict[str, Any]:
@@ -755,11 +766,17 @@ def record(root: Path, rel: str, scenario: str, n: int, result: str) -> Dict[str
     if not target.is_relative_to(root.resolve()):
         raise MapError(f"{rel}: the results file would land outside the repo")
     results = _recorded(root, rel)
+    # Tracked files changed and not committed (the map's own files aside): the result is not the commit's.
+    own = {rel, lock_path(rel), results_path(rel)}
+    status = drift_mod.git(root, "status", "--porcelain", "--untracked-files=no") or ""
+    uncommitted = sorted(f for ln in status.splitlines() if (f := ln[3:].split(" -> ")[-1].strip('"')) not in own and not f.startswith(proposals_mod.folder(rel) + "/"))
     results[e["key"]] = {
         "test": e["test"],
         "result": result,
         "commit": drift_mod.head(root),
         "test_hash": content_hash(data or b""),
+        **({"fixture_hash": _hash_of(root, e["fixture"])} if e.get("fixture") else {}),
+        **({"uncommitted": uncommitted} if uncommitted else {}),
         "recorded": _dt.datetime.now(_dt.timezone.utc).replace(microsecond=0).isoformat(),
     }
     target.write_text(json.dumps({"map": rel, "results": dict(sorted(results.items()))}, indent=2) + "\n", encoding="utf-8")

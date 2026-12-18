@@ -801,7 +801,7 @@ def _run_journeys(args) -> None:
                 raise SystemExit("srcly journeys record: name one map with --map")
             e = journeys.record(root, rels[0], args.scenario, args.expect, args.result)
             ev = e["evidence"]
-            print(f"{rels[0]}: {args.scenario} expect {args.expect} ({e['test']}) {ev['result']} at {(ev.get('commit') or 'no commit')[:8]} → {journeys.results_path(rels[0])}")
+            print(f"{rels[0]}: {args.scenario} expect {args.expect} ({e['test']}) {ev['result']} at {(ev.get('commit') or 'no commit')[:8]} → {journeys.results_path(rels[0])}" + (f"; reads as stale: {ev['why']}" if ev.get("why") else ""))
             return
         if cmd == "stamp":
             for rel in rels:
