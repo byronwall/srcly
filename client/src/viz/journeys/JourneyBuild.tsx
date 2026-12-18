@@ -19,6 +19,8 @@ export default function JourneyBuild(props: {
   onSurface: (id: string) => void;
   /** Open a scenario, on its proposed path at the step that needs the screen. */
   onScenario: (id: string, at?: { path?: string; step?: number }) => void;
+  /** Read the map with one proposal (a build-order row). */
+  onProposal: (id: string) => void;
 }) {
   const a = () => props.map.analysis;
   const row = createMemo(() => props.map.proposals.find((r) => r.id === props.map.proposal) ?? null);
@@ -27,7 +29,11 @@ export default function JourneyBuild(props: {
   const barOf = (b: Build) => (byValue() ? (b.value ?? 0) : b.lift * 100);
   const maxBar = createMemo(() => Math.max(0.01, ...a().build.map(barOf)));
   const sizedCount = () => a().build.filter((b) => b.effort).length;
-  const units = () => a().build.reduce((n, b) => n + (b.effort?.units ?? 0), 0);
+  // The cost is the server's: every screen of the proposal and of the proposals it uses, stood on or not.
+  const units = () => row()?.units ?? 0;
+  const order = () => props.map.build_order ?? [];
+  // Screens of the proposals it uses that its own paths do not stand on: built first, counted in the cost.
+  const usedScreens = () => (row()?.build ?? []).filter((b) => !b.own && !a().build.some((x) => x.surface === b.surface)).length;
   const scenNo = createMemo(() => new Map(props.map.scenarios.map((s, i) => [s.id, i + 1])));
   const titleOf = (id: string) => props.map.surfaces.find((s) => s.id === id)?.title ?? id;
   const proposalTitle = (id?: string | null) => props.map.proposals.find((r) => r.id === id)?.title ?? id ?? "";
@@ -93,7 +99,8 @@ export default function JourneyBuild(props: {
       >
         <p class="jr-score-headline" data-journey-build-head>
           {props.map.proposal === "all" ? "All proposals together need" : `${row()?.title ?? props.map.proposal} needs`} {plural(a().build.length, "new screen")}
-          <Show when={a().build.length && sizedCount() === a().build.length}>
+          <Show when={props.map.proposal !== "all" && usedScreens()}> and {plural(usedScreens(), "screen")} from what it uses</Show>
+          <Show when={row() && !row()!.unsized.length && units()}>
             {" "}
             · <span class="tabular-nums">{plural(units(), "unit")}</span> of work
           </Show>
@@ -108,7 +115,7 @@ export default function JourneyBuild(props: {
           {props.map.proposal === "all"
             ? "Every proposal's new screens, each counted once."
             : row()?.uses_titles.length
-              ? `Stands on ${row()!.uses_titles.join(" and ")}: its screens count here because these paths need them.`
+              ? `Stands on ${row()!.uses_titles.join(" and ")}: build ${row()!.uses_titles.length === 1 ? "it" : "them"} first; ${row()!.uses_titles.length === 1 ? "its" : "their"} screens count in the cost.`
               : "Stands on today's screens alone."}
         </p>
         {/* One line always: what the open scenario needs, or how to reach a scenario from here, so opening one
@@ -130,6 +137,35 @@ export default function JourneyBuild(props: {
               </span>
             </p>
           )}
+        </Show>
+        {/* All: the order to build the proposals in, each after the ones it uses. */}
+        <Show when={props.map.proposal === "all" && order().length > 1}>
+          <h3 class="jr-score-h">Build order</h3>
+          <p class="jr-muted jr-small">Each proposal after the proposals it uses. Its own screens' size, then the running total (S is 1 unit, M 2, L 4, XL 8).</p>
+          <ol class="jr-build jr-build-order" data-journey-build-order>
+            <For each={order()}>
+              {(b, i) => (
+                <li>
+                  <button type="button" class="jr-build-row jr-build-order-row" onClick={() => props.onProposal(b.proposal)} title={`Read the map with ${b.title}`} data-journey-build-step={b.proposal}>
+                    <span class="jr-build-title">
+                      <span class="jr-muted tabular-nums">{i() + 1}.</span> {b.title}
+                      <Show when={b.uses.length}>
+                        <span class="jr-muted jr-build-from"> · after {b.uses.map(proposalTitle).join(", ")}</span>
+                      </Show>
+                      <Show when={b.cycle}>
+                        <span class="jr-warn"> · its uses form a cycle</span>
+                      </Show>
+                    </span>
+                    <span class="jr-build-size tabular-nums">{b.screens.map((x) => x.size ?? "?").join("+") || "–"}</span>
+                    <span class="tabular-nums">
+                      {plural(b.units, "unit")} <span class="jr-muted">· {b.total_units} in all</span>
+                    </span>
+                    <span class="jr-muted tabular-nums">+{Math.round(b.points)} points</span>
+                  </button>
+                </li>
+              )}
+            </For>
+          </ol>
         </Show>
         <h3 class="jr-score-h">New screens</h3>
         <p class="jr-muted jr-small" data-journey-build-rank={a().build_rank}>

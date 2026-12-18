@@ -311,6 +311,7 @@ def load(root: Path, rel: str, with_hunks: bool = False, proposal: Optional[str]
     if props:
         rows.append(proposals_mod.summarize({"id": proposals_mod.ALL, "title": "All", "summary": "Every proposal together: each scenario walks the best proposal's path.", "closes": sorted({g for p in props for g in p["closes"]}), "uses": [], "file": None, "inline": False}, union, props))
     out["proposals"] = rows
+    out["build_order"] = proposals_mod.build_order(props, rows)
     return out
 
 
@@ -541,6 +542,7 @@ def _normalize(data: Dict[str, Any], rel: str, fresh: Dict[str, Any], resolver: 
         "meta": {k: data.get(k) for k in ("app", "repo", "source", "provenance", "schema") if data.get(k) is not None},
         "extra": extra,
         "problems": problems,
+        "closures": data.get("_closures") or {},
     }
     lint.lint(data, out, warn)
     if resolver is not None:
