@@ -22,6 +22,7 @@ import {
   EXPLORER_ROW_HEIGHT,
   autoExpandPaths,
   flattenExplorerTree,
+  repeatGroupPath,
   getVirtualTreeRange,
 } from "../utils/explorerTree";
 import {
@@ -51,7 +52,8 @@ export interface Node {
   /** On the scan's root only: the saved implicit-state run behind its counts, which the code viewer sends back for marks. */
   state_snapshot?: string | null;
   path: string;
-  type: "folder" | "file" | "function" | "function_body";
+  /** "group" is the Tree's summary row for repeated scope names; never a scan node. */
+  type: "folder" | "file" | "function" | "function_body" | "group";
   /** Scope kind for "function" nodes: "function" is executable; class/type/object/jsx/imports/block are display scopes. */
   kind?: string | null;
   children?: Node[];
@@ -206,6 +208,7 @@ export default function Explorer(props: {
       direction: sortDirection(),
       // The scope bar above names the root, so the rows start at its children.
       includeRoot: false,
+      groupRepeats: true,
     });
   });
 
@@ -261,6 +264,14 @@ export default function Explorer(props: {
           node = node.children?.find((c) => sel === c.path || sel.startsWith(`${c.path}/`) || sel.startsWith(`${c.path}::`));
         }
         if (!node) return;
+        // A summary row folds repeated names; open the one that holds the selection.
+        let parent: Node = root;
+        for (const p of [...open, sel]) {
+          const child = parent.children?.find((c) => c.path === p);
+          if (!child) break;
+          open.push(repeatGroupPath(parent.path, child.name));
+          parent = child;
+        }
         if (open.some((p) => !expandedPaths().has(p) || collapsedPaths().has(p))) {
           setExpandedPaths((paths) => new Set([...paths, ...open]));
           setCollapsedPaths((paths) => new Set([...paths].filter((p) => !open.includes(p))));
@@ -337,7 +348,8 @@ export default function Explorer(props: {
           }
         }
       }
-    } else if (event.key === "Enter") props.onActNode(row.node);
+    } else if (row.node.type === "group" && (event.key === "Enter" || event.key === " ")) toggleExpanded(row.node);
+    else if (event.key === "Enter") props.onActNode(row.node);
     else if (event.key === " ") props.onSelectNode(row.node);
     else return;
     event.preventDefault();
@@ -393,11 +405,16 @@ export default function Explorer(props: {
         onSelectNode: props.onSelectNode,
         onActNode: props.onActNode,
         selectedPath: () => props.selectedPath ?? null,
-        filter: props.filter,
+        // Getters: the provider's value is built once, and the zoom and filter change under it.
+        get filter() {
+          return props.filter;
+        },
         columns,
         colorMetric,
         linkedRowPath,
-        rootData: props.data,
+        get rootData() {
+          return props.data ?? null;
+        },
         focusedPath,
         tabbablePath,
         setFocusedPath,
@@ -611,6 +628,8 @@ export default function Explorer(props: {
             data={props.data ?? null}
             metric={colorMetric()}
             cohort={hotSpotCohort()}
+            onCohortChange={setHotSpotCohort}
+            fullData={props.fullData ?? null}
             filter={props.filter}
             onClearFilter={() => props.onFilterChange("")}
           />

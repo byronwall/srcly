@@ -45,12 +45,12 @@ export function useSidebarLayout() {
   const [collapsed, setCollapsedSignal] = createSignal(read(COLLAPSED_KEY) === "1");
   const [dragging, setDragging] = createSignal(false);
 
-  // True while `autoCollapse` holds the sidebar shut; a choice of the user's ends it.
-  let auto = false;
+  // True while `autoCollapse` is in force: a choice made then (rail, `[`) lasts for this visit only. The stored
+  // preference belongs to the tree views, and returning to them restores it.
+  let held = false;
   const setCollapsed = (next: boolean) => {
-    auto = false;
     setCollapsedSignal(next);
-    write(COLLAPSED_KEY, next ? "1" : "0");
+    if (!held) write(COLLAPSED_KEY, next ? "1" : "0");
   };
   const toggle = () => setCollapsed(!collapsed());
 
@@ -91,17 +91,12 @@ export function useSidebarLayout() {
     setWidth((w) => clampWidth(w));
   };
 
-  /** Collapse while `when` holds, without remembering it, and reopen afterwards unless the user chose otherwise. */
+  /** Collapse while `when` holds, without remembering it or any choice made meanwhile; afterwards restore the stored preference. */
   const autoCollapse = (when: () => boolean) =>
     createEffect(
       on(when, (now) => {
-        if (now && !collapsed()) {
-          setCollapsedSignal(true);
-          auto = true;
-        } else if (!now && auto) {
-          setCollapsedSignal(false);
-          auto = false;
-        }
+        held = now;
+        setCollapsedSignal(now || read(COLLAPSED_KEY) === "1");
       })
     );
 

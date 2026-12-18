@@ -167,9 +167,30 @@ test("a repo with a map opens on its capabilities; one without keeps the treemap
   await expect(page.locator('[data-view="capabilities"]')).toHaveAttribute("data-cap-status", "no-map");
   await expect(page.locator("[data-cap-nomap-loc]")).toContainText("273 LOC in 4 files");
   await expect(page.locator("[data-cap-nomap] a")).toHaveCount(2);
+  await page.screenshot({ path: path.join(SHOTS, "capabilities-no-map.png") });
+  // #873: the drafting prompt names this repository; a clipboard that refuses shows the prompt to copy by hand.
+  await page.evaluate(() => {
+    (window as unknown as { copied: string[] }).copied = [];
+    navigator.clipboard.writeText = async (t: string) => void (window as unknown as { copied: string[] }).copied.push(t);
+  });
+  await page.locator("[data-cap-nomap-copy]").click();
+  await expect(page.locator("[data-cap-nomap-copy]")).toHaveAttribute("data-cap-nomap-copy", "copied");
+  const copied = await page.evaluate(() => (window as unknown as { copied: string[] }).copied);
+  expect(copied).toHaveLength(1);
+  // The server names the root by its real path (macOS: /private/var for /var), so match the unique temp folder.
+  const own = `${path.basename(path.dirname(plain))}/repo. Work in that folder.`;
+  expect(copied[0]).toContain(own);
+  await page.evaluate(() => {
+    navigator.clipboard.writeText = async () => {
+      throw new Error("denied");
+    };
+  });
+  await page.locator("[data-cap-nomap-copy]").click();
+  await expect(page.locator("[data-cap-nomap-copy]")).toHaveAttribute("data-cap-nomap-copy", "failed");
+  await page.screenshot({ path: path.join(SHOTS, "capabilities-no-map-copy-failed.png") });
+  expect(await page.locator("[data-cap-nomap-prompt]").inputValue()).toContain(own);
   await expect(page.locator('[data-view-option="capabilities"]')).toHaveAttribute("aria-checked", "true");
   await expect(page.locator("[data-cap-search], [data-cap-rail]")).toHaveCount(0);
-  await page.screenshot({ path: path.join(SHOTS, "capabilities-no-map.png") });
   expect(errors).toEqual([]);
 });
 

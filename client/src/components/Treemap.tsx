@@ -23,6 +23,7 @@ import TreemapTooltip from "../viz/treemap/components/TreemapTooltip";
 import { useTreemapTooltip } from "../viz/treemap/hooks/useTreemapTooltip";
 import { atFromTreePath, baseName, folderOf, hasInspector, parentAt, treePathFromAt } from "../navigation/location";
 import { resolveTreeAt } from "../navigation/resolveTree";
+import TreemapSelectionChip from "../viz/treemap/components/TreemapSelectionChip";
 import TreemapInspector from "../viz/treemap/components/TreemapInspector";
 import { RailPanel } from "./rail/Rail";
 import { addAnchorPatch, refsPatch, tracePatch } from "../navigation/nodeActions";
@@ -295,6 +296,11 @@ export default function Treemap(props: TreemapProps) {
         (node) => node.data?.type !== "function_body" && node.data?.name !== "(body)"
       ) ?? []
   );
+  /** The selected node's tile, where one is drawn: the Open / Zoom chip sits on it. */
+  const selectedTile = createMemo(() => {
+    const path = selectedPath();
+    return path ? layoutNodes().find((n) => n.data?.path === path && n.depth > 0) ?? null : null;
+  });
   const minNodeRenderSizePx = () => props.minNodeRenderSizePx ?? 4;
 
   createEffect(() => {
@@ -380,6 +386,19 @@ export default function Treemap(props: TreemapProps) {
             linkedPath={() => linkedPathFor("treemap")}
             onPaint={() => props.onPaint?.()}
           />
+        </Show>
+        <Show when={!covered() && selectedTile()}>
+          {(tile) => (
+            <TreemapSelectionChip
+              node={tile().data}
+              x1={tile().x1}
+              y0={tile().y0}
+              width={dimensions().width}
+              height={dimensions().height}
+              onOpen={() => props.onOpenAt(atFromTreePath(String(tile().data.path), props.rootPath) ?? "", tile().data.start_line > 0 ? tile().data.start_line : undefined)}
+              onZoom={() => props.onActNode(tile().data)}
+            />
+          )}
         </Show>
         <Show when={!processedData() && !covered()}>
           <div class="flex h-full items-center justify-center text-[var(--plc-on-subtle)]">

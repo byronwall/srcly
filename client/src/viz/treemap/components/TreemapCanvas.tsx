@@ -355,7 +355,11 @@ export default function TreemapCanvas(props: TreemapCanvasProps) {
             ? "zoom-in"
             : "pointer";
     }
-    if (node === hovered()) return;
+    if (node === hovered()) {
+      // Same tile: only the tooltip follows the pointer; no repaint.
+      if (node) props.onHover(event, node);
+      return;
+    }
     setHovered(() => node);
     props.onHover(event, node);
     schedulePaint();

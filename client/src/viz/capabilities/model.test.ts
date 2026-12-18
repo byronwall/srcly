@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { UNCLAIMED, blastRadius, changedShares, layout, riskScores, scanRisk, testLevel, type CapMap, type CapNode } from "./model";
+import { RECIPE_URL, SCHEMA_URL, UNCLAIMED, blastRadius, changedShares, draftPrompt, layout, riskScores, scanRisk, testLevel, type CapMap, type CapNode } from "./model";
 
 const node = (id: string, parent: string | null, children: string[], direct: number, files: [string, number][] = []): CapNode => ({
   id,
@@ -230,5 +230,20 @@ describe("testLevel", () => {
     expect(testLevel(coded({ inherited_from: [{ node: "p", path: "e2e/gone.spec.ts", resolves: false }] }))).toBe("none");
     // Own tests decide the level; inherited lines stay out of the ratio.
     expect(testLevel(coded({ resolved: 1, lines_per_100_loc: 3, inherited_from: [{ node: "p", path: "e2e/p.spec.ts", resolves: true }] }))).toBe("thin");
+  });
+});
+
+describe("draftPrompt (#873)", () => {
+  it("gives every repository the same recipe, with its own folder and size", () => {
+    const loc = { eligible: 1234, eligible_files: 9, claimed: 0, unclaimed: 1234, claimed_files: 0, unclaimed_files: 9, claimed_pct: null };
+    const a = draftPrompt("/repos/a", loc);
+    const b = draftPrompt("/repos/b");
+    expect(a).toContain("the repository at /repos/a. Work in that folder.");
+    expect(a).toContain("1,234 LOC of code to map in 9 files");
+    expect(a).toContain("uvx srcly capabilities check . --no-base");
+    expect(a).toContain(RECIPE_URL);
+    expect(a).toContain(SCHEMA_URL);
+    // Only the first line (the folder and size) differs.
+    expect(a.split("\n").slice(1)).toEqual(b.split("\n").slice(1));
   });
 });
