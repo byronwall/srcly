@@ -304,6 +304,8 @@ test.describe("Data flow on solid-route", () => {
     const first = page.getByRole("listbox").locator('[data-row="0"]');
     await expect(first.locator("[data-outline-lines]")).toHaveAttribute("data-outline-lines", /^\d+$/);
     await expect(first.locator("[data-outline-ccn]")).toHaveAttribute("data-outline-ccn", /^\d+$/);
+    // #879: the Exported chip is always in the header; it enables once the symbol index answers.
+    await expect(page.locator("[data-outline-exported-filter]")).toBeVisible();
     await page.getByRole("listbox").locator('[data-row="0"]').click();
     await expect(effects).toContainText(/Closed|known effect/);
     await expect(effects).toContainText("ViewerCard");
