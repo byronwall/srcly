@@ -1,15 +1,20 @@
 """Python: ruff, bundled with srcly, so Python findings never need setup.
 
 With a project ruff config (``ruff.toml``, ``.ruff.toml`` or ``[tool.ruff]``
-in ``pyproject.toml``) under the root or above it, ruff runs with that config.
-Otherwise it runs isolated with ``SRCLY_DEFAULT_RULES``, labelled
-"srcly defaults".
+in ``pyproject.toml``) under the root or above it, ruff runs with that config,
+and with the project's own ruff (``.venv/bin/ruff``) when it has one: ruff's
+default rules change between versions, and a config with ``extend-select`` and
+no ``select`` gets the defaults of whichever ruff runs it. The label names the
+version and whose ruff ran. Otherwise srcly's ruff runs isolated with
+``SRCLY_DEFAULT_RULES``, labelled "srcly defaults".
 """
 
 from __future__ import annotations
 
 import json
 import os
+import subprocess
+from functools import lru_cache
 from pathlib import Path
 from typing import Optional
 
@@ -35,6 +40,41 @@ def ruff_bin() -> Optional[Path]:
         return Path(find_ruff_bin())
     except FileNotFoundError:
         return None
+
+
+def project_ruff(root: Path, stop: Optional[Path] = None) -> Optional[Path]:
+    """The project's own ruff: ``.venv/bin/ruff`` or ``venv/bin/ruff`` in ``root`` or a folder above it, up to ``stop``.
+
+    Never ``uv run``: that can create or sync a venv in the user's checkout.
+    """
+    current = (root if root.is_dir() else root.parent).resolve()
+    stop = stop.resolve() if stop else None
+    while True:
+        for venv in (".venv", "venv"):
+            candidate = current / venv / ("Scripts/ruff.exe" if os.name == "nt" else "bin/ruff")
+            if candidate.is_file() and os.access(candidate, os.X_OK):
+                return candidate
+        if current == stop or current.parent == current:
+            return None
+        current = current.parent
+
+
+@lru_cache(maxsize=16)
+def _version(binary: Path, mtime: float) -> str:
+    try:
+        out = subprocess.run([str(binary), "--version"], capture_output=True, text=True, timeout=10, check=False)
+    except (OSError, subprocess.TimeoutExpired):
+        return ""
+    parts = out.stdout.split()
+    return parts[1] if out.returncode == 0 and len(parts) > 1 else ""
+
+
+def ruff_version(binary: Path) -> str:
+    """``0.15.2`` from ``ruff --version``, or empty when it does not answer."""
+    try:
+        return _version(binary, binary.stat().st_mtime)
+    except OSError:
+        return ""
 
 
 def _is_ruff_config(path: Path) -> bool:
@@ -98,12 +138,18 @@ def parse_output(stdout: str, tool_id: str) -> list[Finding]:
 
 
 class RuffTool(Tool):
-    def __init__(self, root: Path, binary: Path, configs: list[Path]) -> None:
+    def __init__(self, root: Path, binary: Path, configs: list[Path], *, own: bool = False) -> None:
         source = "project" if configs else "srcly defaults"
+        if configs:
+            version = ruff_version(binary)
+            name = f"ruff {version}" if version else "ruff"
+            label = f"{name} (project config)" if own else f"{name} (project config, srcly's ruff)"
+        else:
+            label = "ruff (srcly defaults)"
         super().__init__(
             id="ruff",
             tool="ruff",
-            label="ruff (project config)" if configs else "ruff (srcly defaults)",
+            label=label,
             source=source,
             root=root,
             extensions=PY_EXTENSIONS,
@@ -135,8 +181,12 @@ class RuffTool(Tool):
 
 
 def plan(root: Path, stop: Optional[Path] = None) -> list[Tool]:
-    binary = ruff_bin()
+    configs = project_configs(root, stop)
+    # Under a project config, the project's ruff decides which default rules the config extends.
+    # A venv sits beside the config it serves (`server/.venv` next to `server/pyproject.toml`) or above the root.
+    own = next((b for c in configs if (b := project_ruff(c.parent, root))), None) or project_ruff(root, stop) if configs else None
+    binary = own or ruff_bin()
     if binary is None:
         return [MissingTool("ruff", "ruff", "ruff", root, PY_EXTENSIONS, "ruff is not installed")]
-    return [RuffTool(root, binary, project_configs(root, stop))]
+    return [RuffTool(root, binary, configs, own=own is not None)]
 

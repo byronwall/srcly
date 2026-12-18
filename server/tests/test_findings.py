@@ -200,10 +200,24 @@ def test_ruff_on_python_uses_srcly_defaults(plain_repo: Path) -> None:
 def test_ruff_uses_the_project_config(plain_repo: Path) -> None:
     _write(plain_repo / "pyproject.toml", '[project]\nname = "x"\n\n[tool.ruff.lint]\nselect = ["F821"]\n')
     tool = ruff.plan(plain_repo)[0]
-    assert (tool.label, tool.source) == ("ruff (project config)", "project")
+    assert (tool.label, tool.source) == (f"ruff {ruff.ruff_version(ruff.ruff_bin())} (project config, srcly's ruff)", "project")
     assert "--isolated" not in tool.command()
     _run, found = findings.tools.run(tool)
     assert [f.rule for f in found] == ["F821"]
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="a shell-script stand-in for ruff")
+def test_ruff_under_a_project_config_is_the_projects_own(plain_repo: Path) -> None:
+    # #757: ruff's default rules differ by version, so the project's config runs with the project's ruff.
+    _write(plain_repo / "pkg" / "pyproject.toml", '[project]\nname = "x"\n\n[tool.ruff.lint]\nextend-select = ["B"]\n')
+    own = plain_repo / "pkg" / ".venv" / "bin" / "ruff"
+    _write(own, '#!/bin/sh\n[ "$1" = --version ] && echo "ruff 0.15.2" && exit 0\necho "[]"\n')
+    own.chmod(0o755)
+    tool = ruff.plan(plain_repo)[0]
+    assert tool.label == "ruff 0.15.2 (project config)" and tool.command()[0] == str(own)
+    # Without a config, srcly's own rules run with srcly's ruff, whatever the project has.
+    (plain_repo / "pkg" / "pyproject.toml").unlink()
+    assert ruff.plan(plain_repo)[0].command()[0] == str(ruff.ruff_bin())
 
 
 # -- with project tools ---------------------------------------------------------
