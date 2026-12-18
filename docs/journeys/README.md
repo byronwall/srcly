@@ -191,4 +191,4 @@ paths:                                     # keyed by scenario id: one path, or 
 
 ## The lock
 
-`<map>.lock.json` sits beside the map: the map's hash, each linked file's hash, the stamp time, the commit, and the reason when one was given. Commit it with the map. `check` compares hashes, so a stamp is only as old as the last review; `diff` uses the commit for its line diff.
+`<map>.lock.json` sits beside the map: the map's hash, the hash of each file a surface links or a step cites, the hash of each proposal file, the stamp time, the commit, and the reason when one was given. A change to cited code marks the citing step stale; adding, editing or removing a proposal counts as editing the map. A lock from before proposals and cited code were stamped needs review until it is stamped again. Commit it with the map. `check` compares hashes, so a stamp is only as old as the last review; `diff` uses the commit for its line diff.
