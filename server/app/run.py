@@ -708,6 +708,7 @@ def _headless_parser() -> argparse.ArgumentParser:
         ("check", "List problems with the YAML that fixes each; fail when a linked file changed since the stamp, or on errors."),
         ("diff", "What changed in each linked file since the stamp: line counts, strings, map labels now gone, new files."),
         ("stamp", "Record each linked file's hash and the commit in <map>.lock.json, as reviewed now."),
+        ("record", "Record a test result for one expectation, with the commit and the test file's hash, in <map>.results.json."),
         ("files", "Which maps and surfaces link each file (all files, or the ones named)."),
     ):
         jp = journeys_sub.add_parser(name, help=help_text, description=help_text)
@@ -733,6 +734,10 @@ def _headless_parser() -> argparse.ArgumentParser:
             jp.add_argument("--verbose", action="store_true", help="List hints, not only count them.")
         if name == "diff":
             jp.add_argument("--no-hunks", action="store_true", help="Leave out the diff lines; counts, strings and labels only.")
+        if name == "record":
+            jp.add_argument("--scenario", required=True, help="The scenario id.")
+            jp.add_argument("--expect", type=int, required=True, help="Which expectation, counting from 1.")
+            jp.add_argument("--result", choices=("pass", "fail"), required=True, help="What the expectation's test gave.")
         if name == "stamp":
             jp.add_argument("--reason", default=None, help="Why the map still holds when linked files changed and the map did not (kept in the lock).")
 
@@ -791,6 +796,13 @@ def _run_journeys(args) -> None:
         print(f"No maps in {journeys.MAP_DIR} or elsewhere under docs/.")
         return
     try:
+        if cmd == "record":
+            if len(rels) != 1:
+                raise SystemExit("srcly journeys record: name one map with --map")
+            e = journeys.record(root, rels[0], args.scenario, args.expect, args.result)
+            ev = e["evidence"]
+            print(f"{rels[0]}: {args.scenario} expect {args.expect} ({e['test']}) {ev['result']} at {(ev.get('commit') or 'no commit')[:8]} → {journeys.results_path(rels[0])}")
+            return
         if cmd == "stamp":
             for rel in rels:
                 m = journeys.stamp(root, rel, reason=args.reason)
