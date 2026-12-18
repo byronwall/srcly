@@ -17,6 +17,8 @@ case "${1:-}" in
     cd "$ROOT_DIR/server"
     # Run the data-flow engine from engine/ source (see AGENTS.md "Engine").
     export SRCLY_ENGINE_DEV="${SRCLY_ENGINE_DEV:-1}"
+    # /api/server-info repeats this script, not the uvicorn line, as the restart command.
+    export SRCLY_DEV_LAUNCHER="scripts/dev-server.sh api" SRCLY_DEV_ROOT="$ROOT_DIR"
     exec uv run python -m uvicorn app.main:app --reload --timeout-graceful-shutdown 3 \
       --host 127.0.0.1 --port "$api_port"
     ;;

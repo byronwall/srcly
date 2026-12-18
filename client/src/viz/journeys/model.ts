@@ -399,10 +399,24 @@ async function json<T>(res: Response): Promise<T> {
   return res.json() as Promise<T>;
 }
 
+// One request per URL while it is pending. Journeys can take minutes on a cold repo; leaving the view and coming
+// back (which mounts it again) waits on the same request instead of starting another one beside it.
+const pending = new Map<string, Promise<unknown>>();
+function shared<T>(url: string, read: (r: Response) => Promise<T>): Promise<T> {
+  let p = pending.get(url) as Promise<T> | undefined;
+  if (!p) {
+    p = fetch(url)
+      .then(read)
+      .finally(() => pending.delete(url));
+    pending.set(url, p);
+  }
+  return p;
+}
+
 export const fetchJourneyList = (path: string) =>
-  fetch(`/api/journeys?${q({ path })}`).then((r) => json<{ folder: string; maps: MapSummary[] }>(r));
+  shared(`/api/journeys?${q({ path })}`, (r) => json<{ folder: string; maps: MapSummary[] }>(r));
 export const fetchJourneyMap = (path: string, file: string, proposal?: string | null) =>
-  fetch(`/api/journeys/map?${q({ path, file, ...(proposal ? { proposal } : {}) })}`).then((r) => json<JourneyMap>(r));
+  shared(`/api/journeys/map?${q({ path, file, ...(proposal ? { proposal } : {}) })}`, (r) => json<JourneyMap>(r));
 /** A person marking the map reviewed in the view is the review: the reason says so, and the lock keeps it. */
 export const stampJourneyMap = (path: string, file: string, reason = "Marked reviewed in the srcly view") =>
   fetch(`/api/journeys/stamp?${q({ path, file, reason })}`, { method: "POST" }).then((r) => json<JourneyMap>(r));

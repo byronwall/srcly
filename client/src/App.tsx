@@ -33,8 +33,11 @@ import { SidebarRail } from "./components/SidebarRail";
 import { canZoom } from "./viz/treemap/components/TreemapInspector";
 import { scopeDisplayName } from "./utils/explorerScope";
 import { rememberPath } from "./utils/recentPaths";
+import { retryableLazy } from "./utils/retryableLazy";
+import { ConnectionStatus, OpeningNote, Recoverable } from "./components/feedback/Connection";
 
-const CodeModal = lazy(() => import("./components/CodeModal/CodeModal.tsx"));
+// Retryable: a code viewer that failed to load while the server was away loads again when it is back.
+const CodeModal = retryableLazy(() => import("./components/CodeModal/CodeModal.tsx"));
 const NO_TREE_VIEWS = new Set(["journeys", "capabilities", "flows"]);
 const CompareApp = lazy(() => import("./compare/CompareApp.tsx"));
 
@@ -142,6 +145,17 @@ function AnalyzeTarget(props: {
 
 // Temporary wrapper to allow passing additional props to FilePicker
 const FilePickerWithExternal = FilePicker as any;
+
+/** "Opening x…" while the code viewer's own code is still on its way. Mounted again on each retry. */
+function CodeViewerOpening(props: { what: string }) {
+  const [ready, setReady] = createSignal(false);
+  CodeModal.preload().then(() => setReady(true), () => {});
+  return (
+    <Show when={!ready()}>
+      <OpeningNote what={props.what} />
+    </Show>
+  );
+}
 
 function App() {
   // ?compare=<base>..<head> switches to PR compare mode. The normal view stays
@@ -449,6 +463,8 @@ function AppContent(props: { active: boolean }) {
           )}
         </Show>
         <div class="flex shrink-0 items-center gap-0.5">
+          {/* Server outage, reconnect or a slow request: floats left of History, so nothing moves. */}
+          <ConnectionStatus />
           {/* Nothing to list before the first visit. */}
           <Show when={visualizationData() || history().length > 0}>
             <HistoryMenu />
@@ -640,7 +656,11 @@ function AppContent(props: { active: boolean }) {
         <Toast message={toastMessage()} type={toastType()} duration={4000} />
       </Show>
       <Show when={codeView()}>
-        {(view) => (
+        {(view) => {
+          const name = () => view().filePath.split("/").pop() ?? view().filePath;
+          return (
+        <Recoverable name={`the code viewer for ${name()}`} overlay={{ onCancel: () => go({ code: undefined }) }}>
+        <CodeViewerOpening what={name()} />
         <CodeModal
           isOpen={true}
           filePath={view().filePath}
@@ -656,7 +676,9 @@ function AppContent(props: { active: boolean }) {
             if (at) openAt(at, line);
           }}
         />
-        )}
+        </Recoverable>
+          );
+        }}
       </Show>
     </div>
   );

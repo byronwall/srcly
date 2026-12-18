@@ -1,4 +1,4 @@
-import { createSignal } from "solid-js";
+import { createEffect, createRoot, createSignal, on } from "solid-js";
 import {
   cancelScan,
   emptySnapshot,
@@ -8,6 +8,7 @@ import {
   watchScan,
   type ScanSnapshot,
 } from "../services/scanJobs";
+import { isOutageError, phase, recoveries, registerWaiting } from "../services/connection";
 import type { ClientStage } from "../utils/scanProgress";
 import { defaultActivityWindow, type FindingsInfo } from "../utils/metricsStore";
 import { nameScanRoot } from "../utils/explorerScope";
@@ -84,6 +85,8 @@ export function createScanStore() {
     findingsTimer = setTimeout(async () => {
       findingsTimer = null;
       if (request !== activeRequest || completedScanId !== id) return;
+      // While the server is unreachable the connection monitor checks for it; ask again once it answers.
+      if (phase() !== "online") return pollFindings(request, id);
       try {
         const info = await fetchScanFindings<FindingsInfo>(id);
         if (request !== activeRequest || completedScanId !== id) return;
@@ -153,7 +156,8 @@ export function createScanStore() {
     } catch (err) {
       if (request !== activeRequest) return;
       console.error(err);
-      setError(String(err));
+      if (isOutageError(err)) waitForServer(request, scannedPath() ?? "", options);
+      else setError(String(err));
     } finally {
       if (request === activeRequest) {
         setLoading(false);
@@ -200,11 +204,40 @@ export function createScanStore() {
     } catch (err) {
       if (request !== activeRequest) return;
       console.error(err);
-      setError(String(err instanceof Error ? err.message : err));
+      if (isOutageError(err)) waitForServer(request, trimmed ?? "", options);
+      else setError(String(err instanceof Error ? err.message : err));
       setLoading(false);
       setScan(null);
     }
   };
+
+  // A scan that could not start or finish because the server was away starts again when it answers.
+  let retryScan: (() => void) | null = null;
+  let unlistWaiting: (() => void) | null = null;
+  const waitForServer = (request: number, path: string, options: StartOptions) => {
+    const name = `the scan of ${(options.displayPath || path || "this folder").split("/").pop()}`;
+    setError(`Couldn't run ${name}: the Srcly server isn't answering. It starts again by itself when the server is back.`);
+    unlistWaiting?.();
+    unlistWaiting = registerWaiting(name);
+    retryScan = () => {
+      if (request === activeRequest) void start(path, options);
+    };
+  };
+  createRoot(() =>
+    createEffect(
+      on(
+        recoveries,
+        () => {
+          const retry = retryScan;
+          retryScan = null;
+          unlistWaiting?.();
+          unlistWaiting = null;
+          retry?.();
+        },
+        { defer: true },
+      ),
+    ),
+  );
 
   const cancel = () => {
     const current = scan();
