@@ -32,6 +32,8 @@ export interface CompareFile {
   deltas: Record<string, MetricDelta>;
   /** Metrics measured on one side only: a coverage change, with no delta. */
   coverage?: { lost: string[]; gained: string[] };
+  /** Listed but not judged: every delta is neutral, and the file is in no total. */
+  fileClass?: "generated" | "vendored";
 }
 
 export interface CompareEdge {
@@ -100,7 +102,7 @@ export interface ComparePayload {
   files: CompareFile[];
   edges: { added: CompareEdge[]; removed: CompareEdge[] };
   summary: {
-    files: Record<ChangeStatus | "total", number>;
+    files: Record<ChangeStatus | "total" | "unjudged", number>;
     lines: { additions: number; deletions: number };
     coverage: { filesLost: number; filesGained: number };
     metrics: Record<string, MetricTotal>;

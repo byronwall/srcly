@@ -91,7 +91,7 @@ def test_diff_marks_added_removed_modified_and_renamed_files():
     assert renamed["deltas"]["complexity"]["verdict"] == "same"
 
     summary = payload["summary"]
-    assert summary["files"] == {"added": 1, "removed": 1, "modified": 1, "renamed": 1, "total": 4}
+    assert summary["files"] == {"added": 1, "removed": 1, "modified": 1, "renamed": 1, "total": 4, "unjudged": 0}
     assert summary["lines"] == {"additions": 26, "deletions": 7}
     # Max complexity over changed files rose from 8 to 12 because of the new file.
     assert summary["metrics"]["complexity"]["before"] == 8
@@ -183,3 +183,21 @@ def test_file_missing_from_the_graph_has_unknown_coupling():
     fan_out = payload["summary"]["metrics"]["fan_out"]
     assert fan_out["verdict"] == "neutral"
     assert fan_out["filesBetter"] == 0
+
+
+def test_generated_file_is_listed_but_not_judged():
+    # #763: a generated file's seven new findings are not this change's regression.
+    base = _tree(_file("src/a.py", finding_count=2), _file("src/generated/api.py", finding_count=0, loc=10))
+    head = _tree(_file("src/a.py", finding_count=1), _file("src/generated/api.py", finding_count=7, loc=90))
+    changes = [FileChange("src/a.py", "modified", additions=1), FileChange("src/generated/api.py", "modified", additions=80)]
+    payload = diff_sides(base, head, _graph([], []), _graph([], []), changes, {"src/generated/api.py": "generated"})
+    generated = payload["files"][1]
+    assert generated["fileClass"] == "generated" and "fileClass" not in payload["files"][0]
+    assert generated["deltas"]["finding_count"] == {"before": 0, "after": 7, "delta": 7, "verdict": "neutral"}
+    summary = payload["summary"]
+    total = summary["metrics"]["finding_count"]
+    assert (total["before"], total["after"], total["verdict"], total["filesWorse"]) == (2, 1, "better", 0)
+    assert summary["net"]["worse"] == 0
+    # Its churn is real: it still counts as a changed file.
+    assert summary["files"]["total"] == 2 and summary["files"]["unjudged"] == 1
+    assert summary["lines"]["additions"] == 81
