@@ -3,8 +3,13 @@ What a user flow map adds up to, computed once for the view and the CLI: each pa
 scenario's verdict (best path today against the proposal), the build list the proposals imply, and which moves
 no scenario walks. ``srcly journeys show`` prints it as text an agent can read in one call.
 
-Odds are the author's estimates: ``p`` is the chance a first-time person gets a step right, and a path's odds are
-the product of its steps' estimates. A path with any step left unestimated has no odds (``None``), never 0.
+Odds are the author's estimates: ``p`` is the chance a read-in person (uses the app regularly, told about each
+feature once) gets a step right, and a path's odds are the product of its steps' estimates. A path with any step left
+unestimated has no odds (``None``), never 0.
+
+Moving to a new feature is its own figure, not part of ``p``: a step's ``uptake`` is P(aware) × P(chooses it over the
+way they know). A path's ``launch`` is the share who take it right after launch (the product of its steps' ``aware ×
+chooses``) and the share who take it and land (that times the path's odds).
 
 A step's ``outcome`` says why it fails when the odds alone do not: ``friction`` (hard to find or do; the odds say how
 hard), ``blocked`` (the app cannot do it) or ``wrong-result`` (it does it and the result is wrong). A path with a
@@ -78,6 +83,39 @@ def _state(p: Optional[Dict[str, Any]]) -> Optional[str]:
     return None if p is None else (p.get("outcome") or "possible")
 
 
+def path_launch(steps: Iterable[Any], odds: Optional[float]) -> Optional[Dict[str, Any]]:
+    """
+    Right after launch: ``take``, the share who take the path (the product of its steps' ``aware × chooses``), and
+    ``land``, the share who take it and get there (``take`` times the path's odds; None when the odds are). None when
+    no step carries ``uptake``. ``measured`` only when every such step names the launch events it was measured from.
+    """
+    ups = [st["uptake"] for st in steps if isinstance(st, dict) and isinstance(st.get("uptake"), dict)]
+    if not ups:
+        return None
+    take = 1.0
+    for u in ups:
+        take *= u["aware"] * u["chooses"]
+    launch = {
+        "take": round(take, 4),
+        "land": None if odds is None else round(take * odds, 4),
+        "steps": len(ups),
+        "measured": all(u.get("measured") for u in ups),
+        "sources": sorted({u["source"] for u in ups if u.get("measured")}),
+    }
+    # The view prints this text as it is, so show and the view never word the figures differently.
+    launch["text"] = launch_text(launch)
+    return launch
+
+
+def launch_text(launch: Optional[Dict[str, Any]]) -> str:
+    """"after launch 20% take it, 9% take it and land (estimates)", or "" for a path with no uptake."""
+    if not launch:
+        return ""
+    land = f", {pct(launch['land'])} take it and land" if launch["land"] is not None else ""
+    basis = f"measured: {', '.join(launch['sources'])}" if launch["measured"] else "estimates"
+    return f"after launch {pct(launch['take'])} take it{land} ({basis})"
+
+
 def _path(path: Dict[str, Any], verbs: Dict[str, str], unmapped: int) -> Dict[str, Any]:
     steps = path["steps"]
     odds, outcome, outcome_step = path_odds(steps)
@@ -114,6 +152,7 @@ def _path(path: Dict[str, Any], verbs: Dict[str, str], unmapped: int) -> Dict[st
         "odds": odds,
         "outcome": outcome,
         "outcome_step": outcome_step,
+        "launch": path_launch(steps, odds),
         "hardest": hardest,
         "biggest_loss": biggest,
         "think_steps": think,
@@ -395,7 +434,7 @@ def render_map(m: Dict[str, Any]) -> str:
                     f"  {i}. {b['proposal']:<18} {b['title'][:34]:<34} {sizes} = {_plural(b['units'], 'unit')} ({b['total_units']} in all) · +{round(b['points'])} points{after}{unsized}{cycle}"
                 )
     if a["scenarios"]:
-        out.append("Odds are the author's estimates of a first-time person getting each step right, multiplied along a path.")
+        out.append("Odds are the author's estimates of a read-in person getting each step right, multiplied along a path.")
         out.append("")
         if a["headline"]:
             out.append(a["headline"])
@@ -481,6 +520,8 @@ def render_scenario(m: Dict[str, Any], sid: str) -> str:
         if p["biggest_loss"] and (not p["hardest"] or p["biggest_loss"]["step"] != p["hardest"]["step"]):
             # A different step from the hardest: an easier step early on can drop more people than a harder one later.
             head += f"; biggest drop step {p['biggest_loss']['step']} ({round(p['biggest_loss']['lost'] * 100)} of every 100 who start stop there)"
+        if p.get("launch"):
+            head += f"; {launch_text(p['launch'])}"
         out.append(head)
         for i, st in enumerate(raw["steps"]):
             pv = st.get("p")
@@ -496,6 +537,12 @@ def render_scenario(m: Dict[str, Any], sid: str) -> str:
                 detail.append(f"why: {' '.join(str(st['why']).split())}")
             if raw["kind"] == "proposed" and st.get("adds"):
                 detail.append(f"adds: {st['adds']}")
+            tags = [f"Hidden: {st['hidden']}" if st.get("hidden") else None, st.get("told_text")]
+            if any(tags):
+                detail.append(" · ".join(t for t in tags if t))
+            if st.get("uptake"):
+                u = st["uptake"]
+                detail.append(f"uptake: {pct(u['aware'])} aware × {pct(u['chooses'])} choose it ({u['source']})")
             if st.get("outcome"):
                 detail.append(f"outcome: {st['outcome']}")
             for c in st.get("cites") or []:

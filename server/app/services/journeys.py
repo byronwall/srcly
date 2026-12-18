@@ -458,13 +458,15 @@ def _normalize(data: Dict[str, Any], rel: str, fresh: Dict[str, Any], resolver: 
                         scen["id"],
                         code="bad-odds",
                         severity="error",
-                        fix="p: 0.7   # the chance a first-time person gets this step right",
+                        fix="p: 0.85   # the chance a read-in person (uses the app, told about each feature once) gets this step right",
                         scenario=scen["id"],
                         path=p["id"],
                         step=k + 1,
                     )
                     step["p"] = None
-                _outcome(step, sraw, resolver, warn, scenario=scen["id"], path=p["id"], step=k + 1, where=f"{scen['id']} · {p['name']} step {k + 1}")
+                where = f"{scen['id']} · {p['name']} step {k + 1}"
+                _outcome(step, sraw, resolver, warn, scenario=scen["id"], path=p["id"], step=k + 1, where=where)
+                lint.step_tags(step, sraw, warn, scenario=scen["id"], path=p["id"], step=k + 1, where=where)
                 steps.append(step)
             p["steps"] = steps
             paths.append(p)
@@ -552,7 +554,7 @@ def _normalize(data: Dict[str, Any], rel: str, fresh: Dict[str, Any], resolver: 
     # Each path carries its own facts, so the view reads the server's odds and outcome instead of computing its own.
     for scen, facts in zip(scenarios, out["analysis"]["scenarios"]):
         for p, f in zip(scen["paths"], facts["paths"]):
-            p.update({k: f[k] for k in ("odds", "survival", "hardest", "outcome", "outcome_step")})
+            p.update({k: f[k] for k in ("odds", "survival", "hardest", "outcome", "outcome_step", "launch")})
     return out
 
 
