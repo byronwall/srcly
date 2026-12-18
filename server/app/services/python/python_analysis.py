@@ -280,7 +280,8 @@ class PythonTreeSitterAnalyzer:
         target_list_for_children = parent_list
         
         # Define scope types
-        is_scope = node_type in {
+        # `is_named`: the `lambda` keyword token also has the type `lambda` (#608).
+        is_scope = node.is_named and node_type in {
             'function_definition',
             'class_definition',
             'lambda',
