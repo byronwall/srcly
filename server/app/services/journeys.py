@@ -316,7 +316,7 @@ def _load(root: Path, rel: str, with_hunks: bool = False, proposal: Optional[str
 
     # Freshness and drift belong to the files, not to a selection: read them once, over every surface.
     linked = [{"id": str(sid), "files": [str(f) for f in _as_list(s.get("files"))]} for sid, s in raw["surfaces"].items() if isinstance(s, dict)]
-    fresh = freshness(root, rel, linked, text.encode("utf-8"))
+    fresh = freshness(root, rel, linked, text.encode("utf-8"), cited_files(raw), proposal_hashes(root, rel))
 
     resolver = cite_mod.Resolver(root)
 
@@ -795,19 +795,56 @@ def linked_files(surfaces: List[Dict[str, Any]]) -> Dict[str, List[str]]:
     return out
 
 
-def freshness(root: Path, rel: str, surfaces: List[Dict[str, Any]], map_bytes: bytes) -> Dict[str, Any]:
+def cited_files(raw: Dict[str, Any]) -> Dict[str, List[Dict[str, Any]]]:
+    """Each file a step's ``cite`` names → the steps that cite it (scenario, path, step), proposed paths included."""
+    out: Dict[str, List[Dict[str, Any]]] = {}
+    for i, scen in enumerate(_as_list(raw.get("scenarios"))):
+        if not isinstance(scen, dict):
+            continue
+        sid = str(scen.get("id") or f"s{i + 1}")
+        for j, path in enumerate(_as_list(scen.get("paths"))):
+            if not isinstance(path, dict):
+                continue
+            pid = str(path.get("id") or f"{sid}-{j + 1}")
+            for k, st in enumerate(_as_list(path.get("steps"))):
+                if not isinstance(st, dict):
+                    continue
+                for c in cite_mod.parse(st.get("cite")):
+                    f = c.partition(cite_mod.SEP)[0].strip()
+                    if f:
+                        out.setdefault(f, []).append({"scenario": sid, "path": pid, "step": k + 1})
+    return out
+
+
+def proposal_hashes(root: Path, rel: str) -> Dict[str, str]:
+    """Each proposal file beside the map (its name in the folder) → the hash of its bytes."""
+    return {p.name: content_hash(p.read_bytes()) for p in proposals_mod.files(root, rel)}
+
+
+def freshness(
+    root: Path, rel: str, surfaces: List[Dict[str, Any]], map_bytes: bytes, cites: Optional[Dict[str, List[Dict[str, Any]]]] = None, proposals: Optional[Dict[str, str]] = None
+) -> Dict[str, Any]:
     """
-    Compare each linked file with the map's last stamp.
+    Compare each file the map reads with the map's last stamp: the files surfaces link, the files steps cite, and
+    the proposal files beside the map.
 
     File states: ``current`` (same hash), ``changed`` (hash differs: the map needs review), ``missing`` (stamped,
     now gone), ``unstamped`` (in the repo, not in the stamp), ``not-in-repo`` (never stamped and not here: a map
-    of another app). Map status: ``fresh``, ``needs-review``, ``unstamped`` (no lock), or ``no-files``.
+    of another app). Proposal states: ``current``, ``changed``, ``added`` or ``removed``. Map status: ``fresh``,
+    ``needs-review``, ``unstamped`` (no lock), or ``no-files``. A lock from before proposals and cited code were
+    stamped has ``coverage: incomplete`` and needs review until it is stamped again.
     """
+    cites = cites or {}
+    proposals = proposals or {}
     lock = _read_lock(root, rel)
     stamped = (lock or {}).get("files", {})
+    incomplete = bool(lock) and not isinstance(lock.get("proposals"), dict)
     files = []
     counts: Dict[str, int] = {}
-    for f, owners in linked_files(surfaces).items():
+    owners_of = linked_files(surfaces)
+    for f in cites:
+        owners_of.setdefault(f, [])
+    for f, owners in owners_of.items():
         data = read_bytes(root, f)
         now = content_hash(data) if data is not None else None
         was = stamped.get(f)
@@ -820,28 +857,40 @@ def freshness(root: Path, rel: str, surfaces: List[Dict[str, Any]], map_bytes: b
         else:
             state = "changed"
         counts[state] = counts.get(state, 0) + 1
-        files.append({"path": f, "state": state, "surfaces": owners})
+        files.append({"path": f, "state": state, "surfaces": owners, **({"steps": cites[f]} if f in cites else {})})
+    was_props = (lock or {}).get("proposals") if not incomplete else None
+    props = []
+    if isinstance(was_props, dict):
+        for name in sorted(set(proposals) | set(was_props)):
+            now, was = proposals.get(name), was_props.get(name)
+            props.append({"file": name, "state": "added" if was is None else "removed" if now is None else "current" if now == was else "changed"})
+    props_moved = [x for x in props if x["state"] != "current"]
     if not files:
         status = "no-files"
     elif lock is None:
         status = "unstamped"
-    elif counts.get("changed") or counts.get("missing"):
+    elif incomplete or counts.get("changed") or counts.get("missing") or props_moved:
         status = "needs-review"
     elif counts.get("unstamped"):
         status = "unstamped"
     else:
         status = "fresh"
     stale_surfaces = sorted({s for f in files if f["state"] in ("changed", "missing") for s in f["surfaces"]})
+    stale_cites = [st for f in files if f["state"] in ("changed", "missing") for st in f.get("steps", [])]
     return {
         "lock": lock_path(rel),
         "stamped": (lock or {}).get("stamped"),
         "commit": (lock or {}).get("commit"),
         "reason": (lock or {}).get("reason"),
-        "map_edited": bool(lock) and lock.get("map_hash") != content_hash(map_bytes),
+        # A proposal is part of the map: editing, adding or removing one edits the map.
+        "map_edited": bool(lock) and (lock.get("map_hash") != content_hash(map_bytes) or bool(props_moved)),
         "status": status,
+        "coverage": "incomplete" if incomplete else "complete",
         "counts": counts,
         "files": files,
+        "proposals": props,
         "stale_surfaces": stale_surfaces,
+        "stale_cites": stale_cites,
     }
 
 
@@ -868,10 +917,10 @@ def stamp(root: Path, rel: str, reason: Optional[str] = None) -> Dict[str, Any]:
             f'`srcly journeys stamp --map {rel} --reason "<why>"`.'
         )
     files = {}
-    for f in linked_files(m["surfaces"]):
-        data = read_bytes(root, f)
+    for f in fr["files"]:
+        data = read_bytes(root, f["path"])
         if data is not None:
-            files[f] = content_hash(data)
+            files[f["path"]] = content_hash(data)
     map_path = _rel_ok(root, rel)
     assert map_path is not None  # load() checked it
     lock = {
@@ -881,6 +930,7 @@ def stamp(root: Path, rel: str, reason: Optional[str] = None) -> Dict[str, Any]:
         **({"commit": c} if (c := drift_mod.head(root)) else {}),
         **({"reason": reason.strip()} if (reason or "").strip() else {}),
         "files": dict(sorted(files.items())),
+        "proposals": proposal_hashes(root, rel),
     }
     target = (root / lock_path(rel)).resolve()
     if not target.is_relative_to(root.resolve()):
