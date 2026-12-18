@@ -16,6 +16,7 @@ from __future__ import annotations
 import datetime as _dt
 import json
 import re
+import threading
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
 
@@ -151,22 +152,28 @@ def version(root: Path, rel: str) -> str:
     parts = [str(path.stat().st_mtime_ns)]
     lock = _rel_ok(root, lock_path(rel))
     parts.append(str(lock.stat().st_mtime_ns) if lock else "-")
-    for f in _linked_cache(path):
-        target = _rel_ok(root, f)
-        parts.append(str(target.stat().st_mtime_ns) if target else "-")
+    # Drift lists the commits since the stamp, so a commit moves a stamped map even when no file time does.
+    if lock:
+        parts.append(drift_mod.head(root) or "-")
     # A proposal file beside the map changes what the view shows too, as does adding or removing one.
     measured = False
+    sources = [path]
     for p in proposals_mod.files(root, rel):
         parts.append(f"{p.name}:{p.stat().st_mtime_ns}")
+        sources.append(p)
         measured = measured or proposals_mod.names_code(p.read_text(encoding="utf-8", errors="replace"))
+    for f in sorted({f for src in sources for f in _linked_cache(src)}):
+        target = _rel_ok(root, f)
+        parts.append(str(target.stat().st_mtime_ns) if target else "-")
+    # Capability IDs resolve against the capability map, and a measured proposal reads its claims.
+    for p in sorted((root / cap_model.AREA_DIR).glob("*.yaml")):
+        parts.append(f"{p.name}:{p.stat().st_mtime_ns}")
     # A proposal that names code is measured from the code: anything that rebuilds the symbol index (a new caller,
-    # a retargeted tsconfig alias) or changes a capability claim moves it too.
+    # a retargeted tsconfig alias) moves it too.
     if measured:
         from app.services.symbols.index import inputs
 
         parts.append(repr(inputs(root, "checker")[1]))
-        for p in sorted((root / cap_model.AREA_DIR).glob("*.yaml")):
-            parts.append(f"{p.name}:{p.stat().st_mtime_ns}")
     return content_hash("|".join(parts).encode("utf-8"))[:16]
 
 
@@ -174,7 +181,10 @@ _LINKED: Dict[str, Any] = {}
 
 
 def _linked_cache(path: Path) -> List[str]:
-    """The linked files of a map file, re-read only when the map's own mtime changes."""
+    """
+    The files a map or proposal file reads: each surface's ``files`` and each step's ``cite`` file. Re-read only when
+    the file's own mtime changes.
+    """
     key = str(path)
     mtime = path.stat().st_mtime_ns
     hit = _LINKED.get(key)
@@ -189,7 +199,15 @@ def _linked_cache(path: Path) -> List[str]:
         for raw in data["surfaces"].values():
             if isinstance(raw, dict):
                 files.extend(str(f) for f in _as_list(raw.get("files")))
-    _LINKED[key] = (mtime, sorted(set(files)))
+    todo: List[Any] = [data]
+    while todo:
+        node = todo.pop()
+        if isinstance(node, dict):
+            files.extend(c.partition(cite_mod.SEP)[0].strip() for c in cite_mod.parse(node.get("cite")))
+            todo.extend(node.values())
+        elif isinstance(node, list):
+            todo.extend(node)
+    _LINKED[key] = (mtime, sorted(set(f for f in files if f)))
     return _LINKED[key][1]
 
 
@@ -259,7 +277,31 @@ def _read(root: Path, rel: str) -> tuple:
     return rel, text, data
 
 
+# One loaded map per (root, map, proposal, hunks), kept while its ``version`` holds: the list, the code viewer's
+# file index and the open map share it. A load measures a proposal that names code (a scan and the symbol index),
+# so a repeated load costs seconds. Callers read the result and never change it.
+_LOADS: Dict[tuple, tuple] = {}
+_LOAD_LOCKS: Dict[tuple, threading.Lock] = {}
+_LOAD_GUARD = threading.Lock()
+
+
 def load(root: Path, rel: str, with_hunks: bool = False, proposal: Optional[str] = None) -> Dict[str, Any]:
+    """``_load``, reused while the map's ``version`` is unchanged. Two requests for one map wait for one load."""
+    rel = _rel(root, rel)
+    key = (str(root), rel, proposal, with_hunks)
+    with _LOAD_GUARD:
+        lock = _LOAD_LOCKS.setdefault(key, threading.Lock())
+    with lock:
+        tok = version(root, rel)
+        hit = _LOADS.get(key)
+        if hit and hit[0] == tok:
+            return hit[1]
+        m = _load(root, rel, with_hunks=with_hunks, proposal=proposal)
+        _LOADS[key] = (tok, m)
+        return m
+
+
+def _load(root: Path, rel: str, with_hunks: bool = False, proposal: Optional[str] = None) -> Dict[str, Any]:
     """
     One map, normalized for the view, as one *selection*: ``today`` (the base map alone), a proposal's id, or ``all``
     (the default when the map has proposals). Surfaces and transitions come as lists, references are checked, and
@@ -501,6 +543,17 @@ def _normalize(data: Dict[str, Any], rel: str, fresh: Dict[str, Any], resolver: 
                     step=u["step"],
                     move={"from": u["from"], "to": u["to"]},
                 )
+            for u in resolve_via(transitions, p["steps"], global_ids):
+                labels = ", ".join(repr(x) for x in u["labels"])
+                warn(
+                    f"{scen['id']} · {p['name']} step {u['step']}: via {u['label']!r} names no move from {titles.get(u['from'], u['from'])} to {titles.get(u['to'], u['to'])}; the moves are {labels}",
+                    scen["id"],
+                    code="unknown-via",
+                    fix=f"via: {u['labels'][0]}" if len(u["labels"]) == 1 else f"via: <one of {labels}>",
+                    scenario=scen["id"],
+                    path=p["id"],
+                    step=u["step"],
+                )
 
     # A map's verbs extend the default list: a name, `name: what it means`, or `name: {does, kind}`.
     verbs = dict(DEFAULT_VERBS)
@@ -566,7 +619,7 @@ def _normalize(data: Dict[str, Any], rel: str, fresh: Dict[str, Any], resolver: 
     # Each path carries its own facts, so the view reads the server's odds and outcome instead of computing its own.
     for scen, facts in zip(scenarios, out["analysis"]["scenarios"]):
         for p, f in zip(scen["paths"], facts["paths"]):
-            p.update({k: f[k] for k in ("odds", "survival", "hardest", "outcome", "outcome_step", "launch")})
+            p.update({k: f[k] for k in ("odds", "survival", "unscored_steps", "hardest", "outcome", "outcome_step", "launch")})
     return out
 
 
@@ -658,6 +711,38 @@ def unmapped_moves(transitions: List[Dict[str, Any]], steps: List[Dict[str, Any]
         for a, b in hops:
             if a != b and (a, b) not in pairs and b not in global_ids and b not in via_global:
                 out.append({"step": i + 1, "from": a, "to": b})
+        prev = at
+    return out
+
+
+def resolve_via(transitions: List[Dict[str, Any]], steps: List[Dict[str, Any]], global_ids: set) -> List[Dict[str, Any]]:
+    """
+    A step whose ``via`` names a transition label (``via_label``) gets ``move``: the id of the transition with that
+    label into its ``at``, from where the move starts (its last ``via`` surface, else the last step's surface), or
+    from a global surface when there is none from there. ``move`` is None when no such transition has the label;
+    those steps are returned with the labels they could have named. With no transition into ``at`` from there at all,
+    the step gets no ``move`` and missing-move names it. The view lights ``move``, and the analysis counts it as the
+    move walked, so neither guesses another move with the same ends.
+    """
+    out: List[Dict[str, Any]] = []
+    prev: Optional[str] = None
+    for i, st in enumerate(steps):
+        at = st.get("at")
+        if not at:
+            continue
+        at = str(at)
+        via = st.get("via") or []
+        start = via[-1] if via else prev
+        label = st.get("via_label")
+        options = []
+        if label and start and start != at:
+            options = [t for t in transitions if t["from"] == start and t["to"] == at]
+            options = options or [t for t in transitions if t["to"] == at and t["from"] in global_ids]
+        if options:
+            hit = next((t for t in options if t.get("label") == label), None)
+            st["move"] = hit["id"] if hit else None
+            if not hit:
+                out.append({"step": i + 1, "label": label, "from": start, "to": at, "labels": [str(t.get("label") or t["id"]) for t in options]})
         prev = at
     return out
 

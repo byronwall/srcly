@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import json
+
 from pathlib import Path
 
 import pytest
@@ -179,6 +181,55 @@ def test_version_moves_when_a_linked_file_changes(tmp_path: Path) -> None:
     st = target.stat()
     os.utime(target, ns=(st.st_atime_ns, st.st_mtime_ns + 1_000_000_000))
     assert journeys.version(root, "docs/journeys/demo.yaml") != before
+
+
+def test_a_load_is_reused_until_its_version_moves_and_then_matches_a_fresh_load(tmp_path: Path) -> None:
+    import os
+    import threading
+
+    root = _repo(tmp_path)
+    rel = "docs/journeys/demo.yaml"
+    # A step cites a file no surface links: editing it must refresh the cached map too.
+    (root / "src/util.ts").write_text("export const other = 1;\n")
+    (root / rel).write_text(MAP.replace("p: 0.8,", "p: 0.8, cite: src/util.ts::helper,"))
+    loads = []
+    real = journeys._load
+    journeys._load = lambda *a, **k: loads.append(1) or real(*a, **k)
+    try:
+        threads = [threading.Thread(target=journeys.load, args=(root, rel)) for _ in range(3)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+        journeys.list_maps(root)
+        journeys.file_index(root)
+        assert len(loads) == 1, "the list, the file index and concurrent opens share one load"
+
+        def touch(f: str, text: str) -> None:
+            p = root / f
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_text(text)
+            st = p.stat()
+            os.utime(p, ns=(st.st_atime_ns, st.st_mtime_ns + 1_000_000_000))
+
+        def cite_found() -> bool:
+            step = journeys.load(root, rel)["scenarios"][0]["paths"][0]["steps"][0]
+            return step["cites"][0]["found"]
+
+        assert not cite_found()
+        touch("src/util.ts", "export function helper() {}\n")
+        assert cite_found()
+        touch("docs/capabilities/app.yaml", "home-page:\n  title: Home\n  promise: Shows home.\n")
+        assert journeys.load(root, rel)["capabilities"]["ids"]["home-page"]["exists"] is True
+        journeys.stamp(root, rel)
+        assert journeys.load(root, rel)["freshness"]["status"] == "fresh"
+        touch("src/list.ts", "export const list = 3;\n")
+        assert journeys.load(root, rel)["freshness"]["status"] == "needs-review"
+        n = len(loads)
+        assert journeys.load(root, rel) == real(root, rel)
+        assert len(loads) == n
+    finally:
+        journeys._load = real
 
 
 def test_file_index_names_the_surfaces_and_steps_behind_a_file(tmp_path: Path) -> None:
@@ -508,8 +559,13 @@ def test_route_yaml_pastes_as_a_path_that_loads(tmp_path: Path) -> None:
     snippet = journeys_digest.render_route_yaml(m, "home", "list")
     (path,) = yaml.safe_load(snippet)
     assert path["kind"] == "click" and [st["at"] for st in path["steps"]] == ["home", "list"]
+    # No made-up scores: the author adds each p from the guide, so the pasted path is unscored until then.
+    assert all("p" not in st for st in path["steps"]) and "docs/journeys/README.md" in snippet and "0.95 obvious" not in snippet
     proposed = yaml.safe_load(journeys_digest.render_route_yaml(m, "p_find", "list", proposed=True))[0]
     assert proposed["kind"] == "proposed" and proposed["steps"][1]["adds"].startswith("TODO")
+    (_flow(tmp_path, FLOW.replace("      - {name: Ask, kind: agent", "      - " + json.dumps(path) + "\n      - {name: Ask, kind: agent")))
+    pasted = journeys.load(tmp_path, "docs/journeys/flow.yaml")["scenarios"][0]["paths"][1]
+    assert pasted["odds"] is None and pasted["unscored_steps"] == [1, 2]
     with pytest.raises(KeyError):
         journeys_digest.render_route_yaml(m, "home", "p_find")
 
@@ -769,3 +825,98 @@ def test_a_proposal_file_change_moves_the_version(tmp_path: Path) -> None:
     p.write_text(SEARCH.replace("0.9, why: x, adds: the box", "0.8, why: x, adds: the box"))
     os.utime(p, (time.time() + 5, time.time() + 5))
     assert journeys.version(root, "docs/journeys/base.yaml") != before
+
+
+# ---- Unscored steps, via labels and cycles of uses ----------------------------------------------------------
+
+LIBRARY = """
+map: library
+surfaces:
+  catalog: {title: Catalog}
+  book: {title: Book}
+  loans: {title: Loans}
+transitions:
+  - {id: open, from: catalog, to: book, label: Open book}
+  - {id: quick, from: catalog, to: book, label: Quick view}
+  - {id: renew, from: book, to: loans, label: Renew}
+scenarios:
+  - id: s1
+    title: Borrow
+    paths:
+      - {name: Unscored, kind: click, steps: [{at: catalog, p: 0.9}, {at: book, via: Quick view}, {at: loans, p: 0.5}]}
+      - {name: Scored, kind: click, steps: [{at: catalog, p: 0.5}, {at: book, p: 0.5}]}
+"""
+
+
+def test_a_step_without_an_estimate_leaves_its_funnel_unknown_and_its_path_unscored(tmp_path: Path) -> None:
+    m = journeys.load(_flow(tmp_path, LIBRARY), "docs/journeys/flow.yaml")
+    (s,) = m["analysis"]["scenarios"]
+    unscored, scored = s["paths"]
+    assert unscored["odds"] is None and unscored["survival"] == [0.9, None, None] and unscored["unscored_steps"] == [2]
+    # The comparison picks the best scored path and names the unscored one beside it.
+    assert s["best_today"] == scored["id"] and s["best_by_kind"] == {"click": scored["id"]} and s["unscored"] == [unscored["id"]]
+    text = journeys_digest.render_scenario(m, "s1")
+    assert "3 steps, unscored: step 2 needs an estimate (p)" in text
+    assert "? unscored: Unscored, step 2 needs an estimate (p)" in journeys_digest.render_map(m)
+    # With the estimate the path is scored: 0.9 × 0.8 × 0.5.
+    scored_now = journeys.load(_flow(tmp_path, LIBRARY.replace("{at: book, via: Quick view}", "{at: book, via: Quick view, p: 0.8}")), "docs/journeys/flow.yaml")
+    assert scored_now["analysis"]["scenarios"][0]["paths"][0]["odds"] == pytest.approx(0.36)
+    # A blocked step after a missing estimate still ends the path: not possible, and nobody gets past it.
+    blocked = journeys.load(
+        _flow(tmp_path, LIBRARY.replace("{at: loans, p: 0.5}", "{at: loans, p: 0.5, outcome: blocked, cite: src/home.tsx::Home}")), "docs/journeys/flow.yaml"
+    )
+    b = blocked["analysis"]["scenarios"][0]["paths"][0]
+    assert (b["odds"], b["outcome"], b["survival"], b["unscored_steps"]) == (0.0, "blocked", [0.9, None, 0.0], [])
+
+
+def test_a_via_label_picks_its_move_or_is_named(tmp_path: Path) -> None:
+    m = journeys.load(_flow(tmp_path, LIBRARY), "docs/journeys/flow.yaml")
+    step = m["scenarios"][0]["paths"][0]["steps"][1]
+    assert step["move"] == "quick" and "unknown-via" not in _codes(m)
+    # Open book is the other move with the same ends; the scored path walks catalog → book with no label, so both count.
+    assert m["analysis"]["unused_moves"] == []
+    alone = journeys.load(_flow(tmp_path, LIBRARY.replace("      - {name: Scored, kind: click, steps: [{at: catalog, p: 0.5}, {at: book, p: 0.5}]}\n", "")), "docs/journeys/flow.yaml")
+    assert alone["analysis"]["unused_moves"] == ["open"]
+
+    typo = journeys.load(_flow(tmp_path, LIBRARY.replace("via: Quick view", "via: Quick viev")), "docs/journeys/flow.yaml")
+    (u,) = _codes(typo)["unknown-via"]
+    assert (u["scenario"], u["path"], u["step"]) == ("s1", "s1-1", 2)
+    assert "'Open book', 'Quick view'" in u["message"] and typo["scenarios"][0]["paths"][0]["steps"][1]["move"] is None
+    assert journeys.run_check(tmp_path, ["docs/journeys/flow.yaml"], "json", strict=True) == 1
+    # A single move with those ends needs no label, and a via surface still starts the move.
+    assert "move" not in typo["scenarios"][0]["paths"][1]["steps"][1]
+
+
+def test_a_cycle_of_uses_fails_check_and_build_order_names_who_waits_on_it(tmp_path: Path) -> None:
+    root = _proposals(tmp_path)
+    folder = root / "docs/journeys/base"
+    (folder / "renew.yaml").write_text("proposal: Renew\nuses: [extend]\n")
+    (folder / "extend.yaml").write_text("proposal: Extend\nuses: [renew]\n")
+    (folder / "remind.yaml").write_text("proposal: Remind\nuses: [renew]\n")
+    m = journeys.load(root, "docs/journeys/base.yaml")
+    (cyc,) = _codes(m)["uses-cycle"]
+    assert cyc["severity"] == "error" and "extend → renew → extend" in cyc["message"]
+    order = {b["proposal"]: b for b in m["build_order"]}
+    assert [b["proposal"] for b in m["build_order"]] == ["search", "sets", "extend", "renew", "remind"]
+    assert (order["renew"]["cycle"], order["extend"]["cycle"], order["remind"]["cycle"]) == (True, True, False)
+    assert order["remind"]["blocked_by"] == ["extend", "renew"] and order["sets"]["blocked_by"] == []
+    assert journeys.run_check(root, ["docs/journeys/base.yaml"], "json") == 1
+
+    # A proposal that uses itself is a cycle of one.
+    (folder / "extend.yaml").write_text("proposal: Extend\n")
+    (folder / "remind.yaml").write_text("proposal: Remind\nuses: [remind]\n")
+    (folder / "renew.yaml").write_text("proposal: Renew\nuses: [search]\n")
+    m = journeys.load(root, "docs/journeys/base.yaml")
+    (cyc,) = _codes(m)["uses-cycle"]
+    assert cyc["proposal"] == "remind" and "remind → remind" in cyc["message"] and "unknown-proposal" not in _codes(m)
+    # Search, used by sets and by renew, is built once, before both.
+    order = [b["proposal"] for b in m["build_order"]]
+    assert order.count("search") == 1 and order.index("search") < min(order.index("sets"), order.index("renew"))
+
+    # Two cycles that share a proposal are one group: every member is in the cycle, none merely waits on it.
+    (folder / "extend.yaml").write_text("proposal: Extend\nuses: [renew, remind]\n")
+    (folder / "renew.yaml").write_text("proposal: Renew\nuses: [extend]\n")
+    (folder / "remind.yaml").write_text("proposal: Remind\nuses: [extend]\n")
+    m = journeys.load(root, "docs/journeys/base.yaml")
+    (cyc,) = _codes(m)["uses-cycle"]
+    assert {b["proposal"] for b in m["build_order"] if b["cycle"]} == {"extend", "renew", "remind"} and "(with " in cyc["message"]

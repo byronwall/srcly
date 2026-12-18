@@ -171,6 +171,7 @@
 .jr-end-odds.jr-odds-mid { color: var(--plc-warning); }
 /* Words, not a number: two short lines that fit the end card. */
 .jr-end-odds.jr-odds-break { font-size: 13px; line-height: 1.2; white-space: normal; text-align: center; }
+.jr-end-odds.jr-end-unscored { font-size: 13px; font-weight: 500; color: var(--plc-on-muted); }
 .jr-link-move { flex: none; width: 14px; height: 2px; background: var(--plc-border-strong); }
 .jr-link-missing { width: 18px; height: 18px; margin: 0 3px; display: grid; place-items: center; border-radius: 999px; font-size: 11px; font-weight: 700; color: var(--plc-warning); background: var(--plc-warning-subtle); box-shadow: 0 0 0 1px var(--plc-warning); cursor: help; }
 
@@ -285,6 +286,8 @@
 .jr-funnel-bar { width: 6px; border-radius: 1px 1px 0 0; background: color-mix(in oklab, var(--plc-tertiary) 60%, transparent); }
 .jr-funnel-drop { background: var(--plc-error); }
 .jr-funnel-on { box-shadow: 0 2px 0 0 var(--plc-on-surface); }
+/* A step with no estimate: nobody knows how many are still on the path, so the bar is an empty outline. */
+.jr-funnel-unknown { height: 100%; background: none; outline: 1px dashed color-mix(in oklab, var(--plc-on-surface) 35%, transparent); outline-offset: -1px; }
 
 /* Step n sits at the same place in every lane: every connector is one width. */
 .jr-link-move { width: 24px; }

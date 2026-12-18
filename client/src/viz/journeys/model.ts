@@ -69,6 +69,8 @@ export interface Step {
   via: string[];
   /** A `via` that names a transition label instead of a surface. */
   via_label?: string | null;
+  /** The transition `via_label` resolves to (resolve_via in services/journeys.py); null when no move into `at` has that label; absent with no label or no move to pick from. */
+  move?: string | null;
   verbs: string[];
   do?: string;
   see?: string;
@@ -120,6 +122,7 @@ export interface JourneyPath {
   /** The path's facts from the server (services/journeys_digest.py), copied onto the path: the view never recomputes them. */
   odds?: number | null;
   survival?: (number | null)[];
+  unscored_steps?: number[];
   hardest?: PathFacts["hardest"];
   outcome?: Outcome | null;
   outcome_step?: number | null;
@@ -179,8 +182,10 @@ export interface PathFacts {
   biggest_loss: { step: number; lost: number; at?: string } | null;
   think_steps: number;
   unmapped_moves: number;
-  /** Share still on the path after each step: the path's funnel. */
+  /** Share still on the path after each step: the path's funnel; null from the first step with no estimate on. */
   survival: (number | null)[];
+  /** The steps that still need an estimate when they leave the path unscored (odds null); else empty. */
+  unscored_steps: number[];
   /** Steps with an estimate, and how many of those give a reason (`why`). */
   estimates: number;
   reasons: number;
@@ -193,6 +198,10 @@ export interface ScenarioFacts {
   paths: PathFacts[];
   best_today: string | null;
   best_proposed: string | null;
+  /** Each kind's best scored path, else its first (unscored) path: the comparison's cell for that kind. */
+  best_by_kind: Record<string, string>;
+  /** Paths a step without an estimate leaves out of the comparison. */
+  unscored: string[];
   /** What the best path today, and the best proposed path, come to. */
   today_outcome: "blocked" | "wrong-result" | "possible" | null;
   proposed_outcome: "blocked" | "wrong-result" | "possible" | null;
@@ -296,8 +305,10 @@ export interface BuildStep {
   /** Units of work up to and including this step. */
   total_units: number;
   points: number;
-  /** Its `uses` form a cycle, so it cannot be ordered. */
+  /** It is in a cycle of `uses`, so it cannot be ordered. */
   cycle: boolean;
+  /** The cycle members it waits on through its `uses`, when it is not in the cycle itself. */
+  blocked_by: string[];
   /** What its own touches and concepts reach; null when it names none. */
   measured: Footprint | null;
   /** Code files (and their LOC) every step up to and including this one reaches together. */
@@ -450,8 +461,13 @@ export function pathSummary(path: JourneyPath): { odds: number | null; outcome: 
 
 const OUTCOME_TEXT: Partial<Record<string, string>> = { blocked: "not possible", "wrong-result": "wrong result" };
 
-/** A path's result as a person reads it: "not possible", "wrong result", or its odds (odds_text in journeys_digest.py). */
-export const oddsText = (p: number | null, outcome?: string | null) => OUTCOME_TEXT[outcome ?? ""] ?? pct(p);
+/** A path's result as a person reads it: "not possible", "wrong result", "unscored", or its odds (odds_text in journeys_digest.py). */
+export const oddsText = (p: number | null, outcome?: string | null, unscored?: number[] | null) =>
+  p == null && unscored?.length && !outcome ? "unscored" : OUTCOME_TEXT[outcome ?? ""] ?? pct(p);
+
+/** "step 2 needs an estimate (p)" for an unscored path, else "" (unscored_text in journeys_digest.py). */
+export const unscoredText = (steps?: number[] | null) =>
+  steps?.length ? `step${steps.length > 1 ? "s" : ""} ${steps.join(", ")} need${steps.length === 1 ? "s" : ""} an estimate (p)` : "";
 
 /** A path's tone: a blocked or wrong path is a break, not low odds. */
 export const resultTone = (p: number | null, outcome?: string | null) => (outcome && OUTCOME_TEXT[outcome] ? "break" : oddsTone(p));
@@ -518,10 +534,16 @@ export function litPath(map: JourneyMap, path: JourneyPath | null): LitPath {
   if (!path) return { badges, passes, edges, unmapped, jumps, into, walks };
   const globals = new Set(map.surfaces.filter((s) => s.global).map((s) => s.id));
   let prev: string | undefined;
-  const move = (from: string, to: string, step: number, label?: string | null) => {
+  // `sel` is a step's `via` label and the transition the server resolved it to: an unresolved label is a missing move.
+  const move = (from: string, to: string, step: number, sel?: { move: string | null }) => {
     if (from === to) return;
+    const chosen = sel ? map.transitions.find((t) => t.id === sel.move) : undefined;
+    if (sel && !chosen) {
+      unmapped.push({ step, from, to });
+      return void into.set(step, { from, label: null, how: "missing" });
+    }
     const options = map.transitions.filter((t) => t.from === from && t.to === to);
-    const pick = options.find((t) => label && t.label === label) ?? options[0];
+    const pick = chosen ? (chosen.from === from ? chosen : undefined) : options[0];
     // The last hop into a step names how the person got there.
     const note = (v: Into) => into.set(step, v);
     if (pick) {
@@ -534,7 +556,7 @@ export function litPath(map: JourneyMap, path: JourneyPath | null): LitPath {
       return void note({ from, label: null, how: "everywhere" });
     }
     // A global surface (on every screen) that leads to `to` is the way the person went: light that move.
-    const through = map.transitions.find((t) => t.to === to && globals.has(t.from));
+    const through = chosen ?? map.transitions.find((t) => t.to === to && globals.has(t.from));
     if (through) {
       passes.add(through.from);
       edges.add(through.id);
@@ -570,18 +592,11 @@ export function litPath(map: JourneyMap, path: JourneyPath | null): LitPath {
       }
     });
     const from = via.length ? via[via.length - 1] : prev;
-    if (from) move(from, at, i + 1, s.via_label);
+    if (from) move(from, at, i + 1, s.move !== undefined ? { move: s.move } : undefined);
     badges.set(at, [...(badges.get(at) ?? []), i + 1]);
     prev = at;
   });
   return { badges, passes, edges, unmapped, jumps, into, walks };
-}
-
-/** Transitions no scenario path walks: clicks the map knows but no golden scenario uses. */
-export function unusedTransitions(map: JourneyMap): Transition[] {
-  const used = new Set<string>();
-  for (const s of map.scenarios) for (const p of s.paths) for (const id of litPath(map, p).edges) used.add(id);
-  return map.transitions.filter((t) => !used.has(t.id));
 }
 
 // About 1.8:1, so a box's sides are long enough for several moves to land apart, and a title gets two lines.
