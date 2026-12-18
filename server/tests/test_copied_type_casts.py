@@ -280,3 +280,21 @@ def test_a_scoped_scan_reads_srcly_toml_classes_as_the_repo_scan_does(tmp_path: 
     write(root, "srcly.toml", '[classes]\ngenerated = ["src/view.ts"]\n')
     os.utime(root / "srcly.toml", ns=(2, 2))
     assert tool.signature() != before
+
+
+def test_unchecked_javascript_can_reach_a_function_exported_by_name_or_a_class_method(tmp_path: Path):
+    """#674: under `allowJs` without `checkJs`, JavaScript can pass null to anything the module exports."""
+    root = project(tmp_path, '{ "compilerOptions": { "strict": true, "allowJs": true, "lib": ["es2022"] }, "include": ["src"] }\n')
+    write(
+        root,
+        "src/read.ts",
+        'function read(name: string) { return name ?? "default"; }\n'
+        "export { read };\n"
+        'export class Reader { get(name: string) { return name ?? "default"; } }\n'
+        'function local(name: string) { return name ?? "default"; }\n'
+        'export const used = local("x");\n',
+    )
+    write(root, "src/caller.js", 'import { read } from "./read";\nread(null);\n')
+    found = sorted(line for (path, line), _ in findings_of(root)[1].items() if path == "src/read.ts")
+    # Only the function nothing outside the file can call keeps its finding.
+    assert found == [4]
