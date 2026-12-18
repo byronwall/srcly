@@ -1,5 +1,5 @@
 import { For, Show, createMemo } from "solid-js";
-import { oddsTone, pct, type JourneyMap, type JourneyPath, type PathFacts, type Scenario } from "./model";
+import { oddsText, pct, resultTone, type JourneyMap, type JourneyPath, type PathFacts, type Scenario } from "./model";
 
 // The scenario's answer before its steps: whether the proposal is worth building (best today against proposed,
 // and who else needs its screens), where the path on screen loses people, and what the proposal needs built.
@@ -55,7 +55,7 @@ export default function JourneyVerdict(props: {
               {(t) => (
                 <>
                   <button type="button" class="jr-verdict-link" onClick={() => props.onPick(t().id, 1)} data-journey-verdict-path={t().id}>
-                    <b class={`jr-odds jr-odds-${oddsTone(t().odds)}`}>{pct(t().odds)}</b>
+                    <b class={`jr-odds jr-odds-${resultTone(t().odds, t().outcome)}`}>{oddsText(t().odds, t().outcome)}</b>
                     <span class="jr-muted">{t().name}</span>
                   </button>
                   <span class="jr-muted">· no proposed path to weigh against it</span>
@@ -72,7 +72,7 @@ export default function JourneyVerdict(props: {
               <Show when={today()}>
                 {(t) => (
                   <button type="button" class="jr-verdict-link" onClick={() => props.onPick(t().id, 1)} data-journey-verdict-path={t().id}>
-                    <b class={`jr-odds jr-odds-${oddsTone(t().odds)}`}>{pct(t().odds)}</b>
+                    <b class={`jr-odds jr-odds-${resultTone(t().odds, t().outcome)}`}>{oddsText(t().odds, t().outcome)}</b>
                     <span class="jr-muted">{/\btoday\b/i.test(t().name) ? t().name : `${t().name} today`}</span>
                   </button>
                 )}
@@ -82,7 +82,7 @@ export default function JourneyVerdict(props: {
                   <>
                     <span class="jr-muted jr-verdict-sep">→</span>
                     <button type="button" class="jr-verdict-link" onClick={() => props.onPick(p().id, 1)} data-journey-verdict-path={p().id}>
-                      <b class={`jr-odds jr-odds-${oddsTone(p().odds)}`}>{pct(p().odds)}</b>
+                      <b class={`jr-odds jr-odds-${resultTone(p().odds, p().outcome)}`}>{oddsText(p().odds, p().outcome)}</b>
                       <span class="jr-muted">proposed</span>
                     </button>
                   </>
@@ -118,7 +118,8 @@ export default function JourneyVerdict(props: {
           {(p) => (
             <>
               <span>
-                <b class={`jr-odds jr-odds-${oddsTone(p().odds)}`}>{pct(p().odds)}</b> get there in {plural(p().steps, "step")}
+                <b class={`jr-odds jr-odds-${resultTone(p().odds, p().outcome)}`} data-journey-outcome={p().outcome ?? undefined}>{oddsText(p().odds, p().outcome)}</b>
+                {p().outcome ? ` at step ${p().outcome_step} of ${p().steps}` : ` get there in ${plural(p().steps, "step")}`}
               </span>
               <Show when={p().biggest_loss}>
                 {(l) => (

@@ -3,10 +3,14 @@ import { ChevronLeft, ChevronRight, TriangleAlert } from "lucide-solid";
 import {
   assetUrl,
   cumulativeOdds,
+  oddsText,
   oddsTone,
   pathSummary,
   pct,
+  resultTone,
   stepProblems,
+  stepText,
+  stepTone,
   type JourneyMap,
   type JourneyPath,
   type LitPath,
@@ -17,7 +21,7 @@ import { Verbs } from "./JourneyRail";
 import { ShotFigure } from "./shots";
 import JourneyVerdict from "./JourneyVerdict";
 import JourneyScenarioNav from "./JourneyScenarioNav";
-import { IntoLine, WrongTurnIcon } from "./JourneyRail";
+import { IntoLine, StepCites, WrongTurnIcon } from "./JourneyRail";
 
 // A scenario's paths as lanes of step cards, read left to right, one lane per path so today and the proposal
 // compare at a glance: every card is the same width, so a longer lane is a longer walk. Under each card, the
@@ -98,7 +102,7 @@ export default function JourneyStrip(props: {
                     <span class="jr-lane-title">{p.name}</span>
                   </span>
                   <span class="jr-lane-meta">
-                    <span class={`jr-odds jr-odds-${oddsTone(sum().odds)}`}>{pct(sum().odds)}</span>
+                    <span class={`jr-odds jr-odds-${resultTone(sum().odds, sum().outcome)}`}>{oddsText(sum().odds, sum().outcome)}</span>
                     <span class="jr-muted"> · {sum().steps} steps</span>
                   </span>
                   {/* The path's funnel: one bar per step, as tall as the share still on the path after it; the
@@ -161,13 +165,13 @@ export default function JourneyStrip(props: {
                               {/* The bar and the number say the same thing: this step's estimated odds. */}
                               <span class="jr-bar">
                                 <span
-                                  class={`jr-bar-fill jr-bar-${oddsTone(typeof s.p === "number" ? s.p : null)}`}
-                                  style={{ width: `${typeof s.p === "number" ? Math.round(s.p * 100) : 0}%` }}
+                                  class={`jr-bar-fill jr-bar-${stepTone(s)}`}
+                                  style={{ width: `${typeof s.p === "number" && stepTone(s) !== "break" ? Math.round(s.p * 100) : 0}%` }}
                                 />
                               </span>
-                              <span class={`jr-odds jr-odds-${oddsTone(typeof s.p === "number" ? s.p : null)}`}>
+                              <span class={`jr-odds jr-odds-${stepTone(s)}`} data-journey-step-outcome={s.outcome ?? undefined}>
                                 {worst() ? "▼ " : ""}
-                                {pct(typeof s.p === "number" ? s.p : null)}
+                                {stepText(s)}
                               </span>
                             </span>
                           </button>
@@ -185,7 +189,7 @@ export default function JourneyStrip(props: {
                     title="Where the path ends, and the share of people who get there"
                   >
                     <span class="jr-muted jr-small">Gets there</span>
-                    <span class={`jr-end-odds jr-odds-${oddsTone(sum().odds)}`}>{pct(sum().odds)}</span>
+                    <span class={`jr-end-odds jr-odds-${resultTone(sum().odds, sum().outcome)}`}>{oddsText(sum().odds, sum().outcome)}</span>
                   </button>
                 </div>
               </div>
@@ -227,7 +231,9 @@ export default function JourneyStrip(props: {
             fallback={
               <div class="jr-focus-body">
                 <p class="jr-focus-do">
-                  {pct(pathSummary(props.path).odds)} of people get there in {props.path.steps.length} steps.
+                  {props.path.outcome
+                    ? `${props.path.outcome === "blocked" ? "Not possible" : "A wrong result"}: step ${props.path.outcome_step} stops every person before the expected result.`
+                    : `${pct(pathSummary(props.path).odds)} of people get there in ${props.path.steps.length} steps.`}
                 </p>
                 <Show when={props.scenario.expect.length}>
                   <p class="jr-muted jr-small">They should see:</p>
@@ -287,9 +293,10 @@ export default function JourneyStrip(props: {
                   <Show when={s().adds}>
                     <p class="jr-adds">{s().adds}</p>
                   </Show>
+                  <StepCites step={s()} />
                   <p class="jr-focus-odds jr-small">
                     <span class="jr-muted">This step </span>
-                    <span class={`jr-odds jr-odds-${oddsTone(typeof s().p === "number" ? (s().p as number) : null)}`}>{pct(typeof s().p === "number" ? (s().p as number) : null)}</span>
+                    <span class={`jr-odds jr-odds-${stepTone(s())}`}>{stepText(s())}</span>
                     <span class="jr-muted"> · still on the path </span>
                     <span class={`jr-odds jr-odds-${oddsTone(cum() ?? null)}`}>{pct(cum() ?? null)}</span>
                     <span class="jr-muted"> · estimates</span>

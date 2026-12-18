@@ -1,5 +1,5 @@
 import { For, Show, createMemo } from "solid-js";
-import { oddsTone, pct, type JourneyMap, type ProposalRow } from "./model";
+import { oddsText, resultTone, type JourneyMap, type ProposalRow } from "./model";
 
 // The Proposals page (`jmode=proposals`), opened from the proposal picker: one row per proposal, each against today
 // on its own, then All. What it is, the gaps it closes, the scenarios it lifts and by how much, the screens it adds,
@@ -101,12 +101,12 @@ export default function JourneyProposals(props: {
                             class="jr-props-chip tabular-nums"
                             onClick={(e) => (e.stopPropagation(), props.onScenario(r.id, s.scenario, s.path))}
                             onKeyDown={(e) => e.stopPropagation()}
-                            title={`${scenTitle(s.scenario)}: ${pct(s.today)} today → ${pct(s.proposed)} with this proposal`}
+                            title={`${scenTitle(s.scenario)}: ${oddsText(s.today, s.today_outcome)} today → ${oddsText(s.proposed, s.proposed_outcome)} with this proposal`}
                             data-journey-proposal-scenario={`${r.id}:${s.scenario}`}
                           >
                             <span class="jr-scen-num">{scenNo().get(s.scenario)}</span>
                             <span class="jr-scen-id">{s.scenario}</span>
-                            <span class={`jr-odds jr-odds-${oddsTone(s.proposed)}`}>{pct(s.proposed)}</span>
+                            <span class={`jr-odds jr-odds-${resultTone(s.proposed, s.proposed_outcome)}`}>{oddsText(s.proposed, s.proposed_outcome)}</span>
                             <span classList={{ "jr-verdict-worse": (s.lift ?? 0) <= 0, "jr-props-lift": (s.lift ?? 0) > 0 }}>{signed(s.lift)}</span>
                           </button>
                         )}

@@ -292,6 +292,63 @@ def test_analysis_decides_whether_the_proposal_is_worth_building(tmp_path: Path)
     assert "Decision: Not on its own" in journeys_digest.render_scenario(journeys.load(Path(tmp_path), "docs/journeys/flow.yaml"), "s1")
 
 
+
+OUTCOMES = """
+map: flow
+surfaces:
+  home: {title: Home, files: [src/home.tsx]}
+  list: {title: List}
+  p_find: {title: Find anything, status: proposed}
+transitions:
+  - {from: home, to: list, label: Open list}
+  - {from: home, to: p_find, label: Find, status: proposed}
+scenarios:
+  - id: s1
+    title: Find a row
+    paths:
+      - {name: Click, kind: click, steps: [{at: home, p: 0.9, why: x}, {at: list, p: 0.8, why: x, outcome: blocked, cite: "src/home.tsx::Home"}]}
+      - {name: Guess, kind: click, steps: [{at: home, p: 0.9, why: x, outcome: wrong-result, cite: [src/home.tsx::Hom, src/gone.ts::X, src/old.ts::earlierIds]}]}
+      - {name: Proposed, kind: proposed, steps: [{at: home, p: 0.9, why: x, adds: Exists today}, {at: p_find, p: 0.5, why: x, adds: search}]}
+  - id: s2
+    title: Read a row
+    paths:
+      - {name: Click, kind: click, steps: [{at: home, p: 0.8, why: x, outcome: blocked}, {at: list, p: 0.9, why: x, outcome: stuck}]}
+"""
+
+
+def test_a_blocked_or_wrong_step_ends_the_path_and_cites_code(tmp_path: Path) -> None:
+    root = _flow(tmp_path, OUTCOMES)
+    # A name left in a comment after a rename is not code: the cite does not resolve.
+    # The backtick in the regex literal is not a quote: the comment after it is still a comment.
+    (root / "src/old.ts").write_text("const cut = (s: string) => s.search(/[(`]/);\n// was earlierIds, before the rename\nexport const priorIds = 'earlier';\nexport const note = `${priorIds} ids`;\n")
+    m = journeys.load(root, "docs/journeys/flow.yaml")
+    a = m["analysis"]
+    s1, s2 = a["scenarios"]
+    click, guess, proposed = s1["paths"]
+    # Blocked and wrong-result paths get nobody there, whatever the estimates; a wrong result beats not possible.
+    assert (click["odds"], click["outcome"], click["outcome_step"]) == (0.0, "blocked", 2)
+    assert (guess["odds"], guess["outcome"]) == (0.0, "wrong-result")
+    assert (s1["best_today"], s1["today_outcome"], s1["proposed_outcome"]) == ("s1-2", "wrong-result", "possible")
+    assert s1["lift"] == pytest.approx(0.45) and s1["decision"]["verdict"] == "build"
+    assert "wrong result today (Guess, step 1) → 45% proposed" in s1["decision"]["sentence"]
+    assert a["headline"].startswith("Today, of 2 scenarios: 1 not possible, 1 gives a wrong result, 0 work at even odds")
+    # The view reads each path's facts off the path itself.
+    assert m["scenarios"][0]["paths"][0]["outcome"] == "blocked" and m["scenarios"][0]["paths"][0]["survival"] == [0.9, 0.0]
+    step = m["scenarios"][0]["paths"][0]["steps"][1]
+    assert step["cites"] == [{"cite": "src/home.tsx::Home", "file": "src/home.tsx", "symbol": "Home", "found": True, "line": 1, "kind": "declaration"}]
+    codes = _codes(m)
+    assert [p["fix"] for p in codes["cite-not-found"]] == [
+        "did you mean src/home.tsx::Home?",
+        "src/gone.ts is not a file in this repo; give the path from the repo root",
+        "did you mean src/old.ts::priorIds?",
+    ]
+    assert [(p["scenario"], p["step"]) for p in codes["uncited-outcome"]] == [("s2", 1)]
+    assert codes["bad-outcome"][0]["severity"] == "error" and "'stuck'" in codes["bad-outcome"][0]["message"]
+    assert "not possible" in journeys_digest.render_map(m) and "wrong result" in journeys_digest.render_map(m)
+    walk = journeys_digest.render_scenario(m, "s1")
+    assert "not possible: step 2 (List)" in walk and "cite: src/home.tsx::Home (line 1)" in walk and "cite: src/gone.ts::X (not found)" in walk
+
+
 SIZED = """
 title: Sized
 surfaces:

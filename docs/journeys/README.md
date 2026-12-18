@@ -21,6 +21,9 @@ Run every command from `server/` as `uv run srcly journeys <command> ..` (or `sr
 | `unknown-surface` | error | A step, `via` or transition names a surface the map does not have. |
 | `bad-odds` | error | A step's `p` is not an estimate from 0 to 1. |
 | `bad-transition` | error | A transition lacks `from` or `to`. |
+| `bad-outcome` | error | A step's `outcome` is not `blocked`, `wrong-result` or `friction`. |
+| `uncited-outcome` | error | A `blocked` or `wrong-result` step has no `cite`. |
+| `cite-not-found` | warning | A step's `cite` names a file that is not in the repo, or a symbol that is not in that file. The fix names the closest declaration. |
 | `missing-move` | warning | A path moves between two surfaces with no transition for that move, and no global surface leads there. |
 | `unknown-field` | warning | A field the schema does not have, with the field it most likely meant (`sees` → `see`). |
 | `today-on-proposed` | warning | A path that works today stands on a surface that does not exist yet. |
@@ -42,6 +45,11 @@ A problem that only one proposal causes is checked against today and carries tha
 - **Global surfaces.** A surface on every screen (a sidebar, an ask box, a top bar) gets `global: true`. A step may then move to it from anywhere, and on to anything it leads to, with no transition from every page. This is an optional addition to schema v0. It is a shorthand, so `--route` may cross one from a screen it does not sit on (a first-run screen); check a route that does.
 - **`via`.** A step that goes through a surface first (the sidebar, then a concept) lists it: `via: [sidebar]`. The move starts there, not at the last step's surface.
 - **Odds are estimates.** Give every `p` a `why`. A path's odds are the product of its steps; the view and `show` label them as estimates. Use one scale so maps compare: 0.95 the control is the obvious next thing; 0.85 visible and labelled for this job; 0.7 visible but named for something else, or one of several; 0.5 small, muted or behind a hover; 0.3 needs knowledge the person does not have; 0.1 almost nobody finds it.
+- **Outcomes say why a step fails when odds cannot.** Odds measure finding the control. A step the app cannot do at all gets `outcome: blocked`; a step it does with a wrong result gets `outcome: wrong-result`; `outcome: friction` marks a step that is only hard. A blocked or wrong-result step must `cite` the code that breaks it, as `file::symbol` (a declaration, or a name used in the file) or a list of them; `check` resolves each one. A path with such a step gets nobody to the expected result: `show` and the view say "not possible" or "wrong result", not a percentage, and the headline counts the scenarios by outcome ("Today, of 4 scenarios: 3 not possible, 1 works at even odds or better"). A path with both kinds is not possible.
+
+  ```yaml
+  - {at: schedule, verbs: [Click], do: Generate, p: 0.3, why: "Counts fall minutes.", outcome: wrong-result, cite: "app/src/lib/store-schedule-actions.ts::earlierGameIds"}
+  ```
 - **Verbs** come from the map's own `verbs:` list (`show --route … --yaml` prints it at the top). A verb not in the list is an `unknown-verb` warning.
 - **Proposed screens** are surfaces with `status: proposed`, in whichever `group` they would live in once built. A proposed step on a screen that exists today says what it changes in `adds`. Give each proposed screen an `effort` size, `effort: M` or `effort: {size: L, reason: "<what makes it that big>"}`: S is one unit of work, M two, L four, XL eight. Once every screen in the build list has a size, the list ranks by points per unit of work, not by points alone; until then it ranks by points and names the screens that still need a size. Sizes are estimates, like `p`.
 - **Proposed paths say what they need.** Each proposed step gets `adds:` (what must be built), or `adds: Exists today` when nothing is needed. New screens are surfaces with `status: proposed`; moves to them are transitions with `status: proposed`.

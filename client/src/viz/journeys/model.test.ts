@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { cumulativeOdds, graphInput, graphSignature, litPath, pathOdds, pathSummary, pct, stepProblems, unusedTransitions, type JourneyMap, type JourneyPath } from "./model";
+import { graphInput, graphSignature, litPath, oddsText, pct, stepProblems, unusedTransitions, type JourneyMap, type JourneyPath } from "./model";
 
 const map = {
   groups: [{ id: "start", label: "Start" }, { id: "unused", label: "Nobody" }],
@@ -50,13 +50,12 @@ describe("litPath", () => {
 });
 
 describe("odds", () => {
-  it("multiplies step estimates and keeps tiny odds visible", () => {
-    const p = path([step("home", 0.5), step("list"), step("list", 0.01)]);
-    expect(pathOdds(p)).toBeCloseTo(0.005);
-    expect(cumulativeOdds(p)).toEqual([0.5, 0.5, 0.005]);
-    expect(pct(pathOdds(p))).toBe("<1%");
+  it("keeps tiny odds visible and names a path that cannot get there", () => {
+    expect(pct(0.005)).toBe("<1%");
     expect(pct(null)).toBe("–");
-    expect(pathOdds(path([step("home")]))).toBeNull();
+    expect(oddsText(0, "blocked")).toBe("not possible");
+    expect(oddsText(0, "wrong-result")).toBe("wrong result");
+    expect(oddsText(0.42, null)).toBe("42%");
   });
 });
 
@@ -70,14 +69,7 @@ describe("graphInput", () => {
   });
 });
 
-describe("pathSummary and stepProblems", () => {
-  it("names the step that loses the most people, ignoring sure steps", () => {
-    const s = pathSummary(path([step("home", 0.9), step("list", 0.5), step("list", 1), step("list", 0.6)]));
-    expect(s.steps).toBe(4);
-    expect(s.worst).toEqual({ step: 2, p: 0.5 });
-    expect(pathSummary(path([step("home", 1), step("list")])).worst).toBeNull();
-  });
-
+describe("stepProblems", () => {
   it("files a step's load warnings under its step number, for that path only", () => {
     const m = {
       ...map,
