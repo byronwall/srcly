@@ -576,6 +576,21 @@ def render_map(m: Dict[str, Any]) -> str:
     return "\n".join(out)
 
 
+def evidence_text(e: Dict[str, Any]) -> str:
+    """An expectation's test, fixture and last recorded result, in one line."""
+    ev = e.get("evidence") or {"state": "none"}
+    ref = f"test {e['test']}" + ("" if e.get("test_found", True) else " (does not resolve)") if e.get("test") else "no test"
+    ref += f" · fixture {e['fixture']}" if e.get("fixture") else ""
+    at = f"at {(ev.get('commit') or 'no commit')[:8]}, {str(ev.get('recorded') or '')[:10]}"
+    state = {
+        "none": "no result recorded (srcly journeys record)",
+        "pass": f"passes {at}",
+        "fail": f"fails {at}",
+        "stale": f"stale: {'passed' if ev.get('result') == 'pass' else 'failed'} {at}; {ev.get('why')}",
+    }.get(ev["state"], ev["state"])
+    return f"{ref} · {state}" if e.get("test") else ref
+
+
 def render_scenario(m: Dict[str, Any], sid: str) -> str:
     scen = next((s for s in m["scenarios"] if s["id"] == sid), None)
     if scen is None:
@@ -600,6 +615,8 @@ def render_scenario(m: Dict[str, Any], sid: str) -> str:
         out.append("EXPECTED, where every path below ends (what they should end up saying)")
         for e in scen["expect"]:
             out.append(f"  {e.get('value')}" + (f" · {e['where']}" if e.get("where") else "") + (f" — {' '.join(str(e['means']).split())}" if e.get("means") else ""))
+            if e.get("test") or e.get("fixture"):
+                out.append(f"      {evidence_text(e)}")
         out.append("")
     for raw, p in zip(scen["paths"], a["paths"]):
         head = f"PATH {p['id']} · {p['name']} ({p['kind']}): {p['steps']} steps, "

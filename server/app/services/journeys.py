@@ -18,7 +18,7 @@ import json
 import re
 import threading
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 import yaml
 
@@ -79,6 +79,11 @@ def _rel_ok(root: Path, rel: str) -> Optional[Path]:
     if not path.is_relative_to(root.resolve()) or not path.is_file():
         return None
     return path
+
+
+def results_path(rel: str) -> str:
+    """``<map>.results.json``: each expectation's last recorded test result, beside the map."""
+    return str(Path(rel).with_suffix("")) + ".results.json"
 
 
 def lock_path(rel: str) -> str:
@@ -152,8 +157,11 @@ def version(root: Path, rel: str) -> str:
     parts = [str(path.stat().st_mtime_ns)]
     lock = _rel_ok(root, lock_path(rel))
     parts.append(str(lock.stat().st_mtime_ns) if lock else "-")
-    # Drift lists the commits since the stamp, so a commit moves a stamped map even when no file time does.
-    if lock:
+    results = _rel_ok(root, results_path(rel))
+    parts.append(str(results.stat().st_mtime_ns) if results else "-")
+    # Drift lists the commits since the stamp, and a recorded test result goes stale on a new commit, so a commit
+    # moves the map even when no file time does.
+    if lock or results:
         parts.append(drift_mod.head(root) or "-")
     # A proposal file beside the map changes what the view shows too, as does adding or removing one.
     measured = False
@@ -204,6 +212,11 @@ def _linked_cache(path: Path) -> List[str]:
         node = todo.pop()
         if isinstance(node, dict):
             files.extend(c.partition(cite_mod.SEP)[0].strip() for c in cite_mod.parse(node.get("cite")))
+            # An expectation's test: editing it makes its recorded result stale.
+            if isinstance(node.get("test"), str):
+                files.append(node["test"].partition(cite_mod.SEP)[0].strip())
+                if isinstance(node.get("fixture"), str):
+                    files.append(node["fixture"].strip())
             todo.extend(node.values())
         elif isinstance(node, list):
             todo.extend(node)
@@ -319,9 +332,10 @@ def _load(root: Path, rel: str, with_hunks: bool = False, proposal: Optional[str
     fresh = freshness(root, rel, linked, text.encode("utf-8"), cited_files(raw), proposal_hashes(root, rel))
 
     resolver = cite_mod.Resolver(root)
+    runs = (_recorded(root, rel), drift_mod.head(root))
 
     def build(sel_id: str) -> Dict[str, Any]:
-        return _normalize(proposals_mod.selection(raw, props, sel_id), rel, fresh, resolver)
+        return _normalize(proposals_mod.selection(raw, props, sel_id), rel, fresh, resolver, runs)
 
     today = build(proposals_mod.TODAY)
     union = build(proposals_mod.ALL) if props else today
@@ -373,8 +387,13 @@ def _pkey(p: Dict[str, Any]) -> tuple:
     return (p.get("code"), p.get("message"))
 
 
-def _normalize(data: Dict[str, Any], rel: str, fresh: Dict[str, Any], resolver: Optional[cite_mod.Resolver] = None) -> Dict[str, Any]:
-    """One selection's raw map, normalized, checked against itself, and analysed. ``resolver`` checks step cites."""
+def _normalize(
+    data: Dict[str, Any], rel: str, fresh: Dict[str, Any], resolver: Optional[cite_mod.Resolver] = None, runs: Optional[Tuple[Dict[str, Any], Optional[str]]] = None
+) -> Dict[str, Any]:
+    """
+    One selection's raw map, normalized, checked against itself, and analysed. ``resolver`` checks step cites and
+    expectations' tests; ``runs`` is the recorded test results and the commit checked out now.
+    """
     problems: List[Dict[str, str]] = []
 
     def warn(message: str, where: Optional[str] = None, *, code: str = "map", severity: str = "warning", fix: Optional[str] = None, **at: Any) -> None:
@@ -467,7 +486,9 @@ def _normalize(data: Dict[str, Any], rel: str, fresh: Dict[str, Any], resolver: 
         scen = dict(raw)
         scen["id"] = str(raw.get("id") or f"s{i + 1}")
         scen["title"] = str(raw.get("title") or scen["id"])
-        scen["expect"] = [x if isinstance(x, dict) else {"value": str(x)} for x in _as_list(raw.get("expect"))]
+        scen["expect"] = [dict(x) if isinstance(x, dict) else {"value": str(x)} for x in _as_list(raw.get("expect"))]
+        for n, e in enumerate(scen["expect"], 1):
+            _expect_test(e, f"{scen['id']}/{n}", resolver, runs, warn, where=f"scenario {scen['id']}, expect {n}", scenario=scen["id"])
         scen["gaps"] = [str(g) for g in _as_list(raw.get("gaps"))]
         paths = []
         for j, praw in enumerate(_as_list(raw.get("paths"))):
@@ -661,6 +682,105 @@ def _outcome(st: Dict[str, Any], raw: Dict[str, Any], resolver: Optional[cite_mo
     for c in st["cites"]:
         if not c["found"]:
             warn(f"{where}: cite {c['cite']!r} does not resolve", at["scenario"], code="cite-not-found", fix=c.get("fix"), **at)
+
+
+def _recorded(root: Path, rel: str) -> Dict[str, Any]:
+    """The map's recorded test results by expectation key (``<scenario>/<n>``); {} when none are recorded."""
+    path = _rel_ok(root, results_path(rel))
+    try:
+        data = json.loads(path.read_text(encoding="utf-8")) if path else {}
+    except (OSError, ValueError):
+        return {}
+    return data.get("results", {}) if isinstance(data, dict) and isinstance(data.get("results"), dict) else {}
+
+
+def _expect_test(
+    e: Dict[str, Any], key: str, resolver: Optional[cite_mod.Resolver], runs: Optional[Tuple[Dict[str, Any], Optional[str]]], warn: Callable[..., None], *, where: str, scenario: str
+) -> None:
+    """
+    An expectation's ``test`` (``<file>::<name>``) and ``fixture`` (a repo path), checked, and its ``evidence``: the
+    last result ``srcly journeys record`` wrote. State ``pass`` or ``fail``; ``stale`` when it was recorded at another
+    commit or the test file changed since; ``none`` when nothing is recorded. Recorded results never change odds.
+    """
+    if not e.get("test") and not e.get("fixture"):
+        return
+    e["key"] = key
+    if e.get("test"):
+        e["test"] = str(e["test"]).strip()
+        if resolver is not None:
+            t = resolver.resolve(e["test"])
+            e["test_found"] = t["found"]
+            if not t["found"]:
+                warn(f"{where}: test {e['test']!r} does not resolve", scenario, code="test-not-found", fix=t.get("fix"), scenario=scenario)
+    if e.get("fixture"):
+        e["fixture"] = str(e["fixture"]).strip()
+        if resolver is not None and resolver.read(e["fixture"]) is None and not (resolver.root / e["fixture"]).is_dir():
+            warn(f"{where}: fixture {e['fixture']!r} is not in the repo", scenario, code="fixture-not-found", fix="fixture: <a path from the repo root>", scenario=scenario)
+    if not e.get("test") or runs is None or resolver is None:
+        return
+    rec = runs[0].get(key)
+    if not isinstance(rec, dict) or rec.get("test") != e["test"]:
+        e["evidence"] = {"state": "none"}
+        return
+    data = read_bytes(resolver.root, e["test"].partition(cite_mod.SEP)[0].strip())
+    why = []
+    if rec.get("commit") != runs[1]:
+        why.append("recorded at another commit")
+    if rec.get("uncommitted"):
+        why.append(f"recorded with uncommitted changes ({', '.join(rec['uncommitted'][:3])}{', ...' if len(rec['uncommitted']) > 3 else ''})")
+    if data is None or content_hash(data) != rec.get("test_hash"):
+        why.append("the test file changed since")
+    if e.get("fixture") and rec.get("fixture_hash") != _hash_of(resolver.root, e["fixture"]):
+        why.append("the fixture changed since")
+    e["evidence"] = {
+        "state": "stale" if why else str(rec.get("result")),
+        "result": rec.get("result"),
+        "commit": rec.get("commit"),
+        "recorded": rec.get("recorded"),
+        **({"why": "; ".join(why)} if why else {}),
+    }
+
+
+def _hash_of(root: Path, rel: str) -> Optional[str]:
+    data = read_bytes(root, rel)
+    return content_hash(data) if data is not None else None
+
+
+def record(root: Path, rel: str, scenario: str, n: int, result: str) -> Dict[str, Any]:
+    """Write one expectation's test result, with the commit checked out and the test file's hash, to ``<map>.results.json``."""
+    if result not in ("pass", "fail"):
+        raise MapError(f"result {result!r}: use pass or fail")
+    m = load(root, rel)
+    scen = next((x for x in m["scenarios"] if x["id"] == scenario), None)
+    if scen is None:
+        raise MapError(f"{rel}: no scenario {scenario!r}; scenarios: {', '.join(x['id'] for x in m['scenarios'])}")
+    if not 1 <= n <= len(scen["expect"]):
+        raise MapError(f"{rel}: scenario {scenario!r} has {len(scen['expect'])} expectations; --expect counts from 1")
+    e = scen["expect"][n - 1]
+    if not e.get("test"):
+        raise MapError(f"{rel}: expectation {n} of {scenario!r} names no test; add test: <file>::<name> to it first")
+    if not e.get("test_found"):
+        raise MapError(f"{rel}: test {e['test']!r} does not resolve, so a result for it would point at nothing")
+    data = read_bytes(root, e["test"].partition(cite_mod.SEP)[0].strip())
+    target = (root / results_path(rel)).resolve()
+    if not target.is_relative_to(root.resolve()):
+        raise MapError(f"{rel}: the results file would land outside the repo")
+    results = _recorded(root, rel)
+    # Tracked files changed and not committed (the map's own files aside): the result is not the commit's.
+    own = {rel, lock_path(rel), results_path(rel)}
+    status = drift_mod.git(root, "status", "--porcelain", "--untracked-files=no") or ""
+    uncommitted = sorted(f for ln in status.splitlines() if (f := ln[3:].split(" -> ")[-1].strip('"')) not in own and not f.startswith(proposals_mod.folder(rel) + "/"))
+    results[e["key"]] = {
+        "test": e["test"],
+        "result": result,
+        "commit": drift_mod.head(root),
+        "test_hash": content_hash(data or b""),
+        **({"fixture_hash": _hash_of(root, e["fixture"])} if e.get("fixture") else {}),
+        **({"uncommitted": uncommitted} if uncommitted else {}),
+        "recorded": _dt.datetime.now(_dt.timezone.utc).replace(microsecond=0).isoformat(),
+    }
+    target.write_text(json.dumps({"map": rel, "results": dict(sorted(results.items()))}, indent=2) + "\n", encoding="utf-8")
+    return next(x for x in load(root, rel)["scenarios"] if x["id"] == scenario)["expect"][n - 1]
 
 
 EFFORT_UNITS = {"S": 1, "M": 2, "L": 4, "XL": 8}

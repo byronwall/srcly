@@ -82,6 +82,12 @@
 .jr-expect { padding: 4px 0; border-top: 1px solid var(--plc-divider, var(--plc-border)); font-size: 12.5px; }
 .jr-expect:first-of-type { border-top: 0; }
 .jr-expect-v { font-weight: 600; }
+.jr-expect-test { margin-top: 2px; }
+.jr-evidence { font-weight: 600; }
+.jr-evidence-pass { color: var(--plc-success); }
+.jr-evidence-fail { color: var(--plc-error); }
+.jr-evidence-stale { color: var(--plc-warning); }
+.jr-evidence-none { color: var(--plc-on-subtle); font-weight: 400; }
 .jr-cap { display: flex; flex-direction: column; padding: 2px 0; }
 .jr-steps { list-style: none; margin: 0; padding: 0; }
 .jr-step { display: grid; grid-template-columns: 22px minmax(0, 1fr) 40px; gap: 8px; padding: 6px 0; border-top: 1px solid var(--plc-divider, var(--plc-border)); font-size: 12.5px; line-height: 1.45; }
