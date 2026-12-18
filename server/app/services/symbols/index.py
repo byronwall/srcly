@@ -11,7 +11,7 @@ import time
 from collections import defaultdict, deque
 from dataclasses import dataclass, field, replace
 from pathlib import Path
-from typing import Dict, Iterable, List, Optional, Set, Tuple
+from typing import Any, Dict, Iterable, List, Optional, Set, Tuple
 
 from app.models import SymbolGraph, SymbolGraphEdge, SymbolGraphNode, SymbolIndexInfo, SymbolPath, SymbolSearchHit, SymbolStats
 from app.services.cache import fingerprint, load_derived, save_derived
@@ -673,6 +673,14 @@ def _config_files(root: Path) -> List[Path]:
     return [p for p in walk_source_files(root, {".json"}) if p.name.startswith(("tsconfig", "jsconfig"))]
 
 
+def inputs(root: Path, binder: str) -> Tuple[List[Path], Tuple[Any, Any]]:
+    """The source files of a root and the signature its index is keyed by: their stats, and for the checker every tsconfig and jsconfig."""
+    files = walk_source_files(root, SOURCE_EXTENSIONS)
+    # The checker's answer also depends on every tsconfig, an extended base included.
+    configs = source_signature(_config_files(root)) if binder == "checker" else None
+    return files, (source_signature(files), configs)
+
+
 def _still_current(root: Path, index: SymbolIndex, registry) -> bool:
     """A cached checker index while its Program is the engine's current one; a cached fallback while the checker is still missing."""
     if index.binder == "checker":
@@ -689,12 +697,9 @@ def build_symbol_index(root: Path, use_cache: bool = True, binder: str = "tree-s
     starts the engine. ``registry`` is the engine registry to use (the server's by default).
     """
     root = root.resolve()
-    files = walk_source_files(root, SOURCE_EXTENSIONS)
-    # The checker's answer also depends on every tsconfig, an extended base included.
-    configs = source_signature(_config_files(root)) if binder == "checker" else None
+    files, sig = inputs(root, binder)
     refresh = False
     if use_cache:
-        sig = (source_signature(files), configs)
         with _lock:
             hit = _cache.get((root, binder))
         if hit is not None and hit[0] == sig and _still_current(root, hit[1], registry):

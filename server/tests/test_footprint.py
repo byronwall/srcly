@@ -124,10 +124,13 @@ def test_a_proposal_measures_its_touches_and_concepts_as_the_footprint_does(tmp_
     assert {r["id"]: r["measured"] for r in shown["proposals"]} == {r["id"]: r["measured"] for r in m["proposals"]}
     assert [b["proposal"] for b in shown["build_order"]] == [b["proposal"] for b in m["build_order"]]
 
-    # A new caller of a named concept moves the token an open view polls, so it reloads the footprint.
+    # A new caller of a named concept, or a tsconfig that retargets an import, moves the token an open view polls.
     before = journeys.version(root, "docs/journeys/base.yaml")
     (root / "src/tick.ts").write_text("import { SLOTS } from './format';\nexport const tick = () => SLOTS[1];\n")
-    assert journeys.version(root, "docs/journeys/base.yaml") != before
+    after = journeys.version(root, "docs/journeys/base.yaml")
+    assert after != before
+    (root / "tsconfig.json").write_text('{"compilerOptions": {"baseUrl": ".", "paths": {"@f": ["src/format.ts"]}}}')
+    assert journeys.version(root, "docs/journeys/base.yaml") != after
 
     # The same repo through a symlink measures the same; a folder below the Git root is not measured, and says so.
     link = tmp_path.parent / f"{tmp_path.name}-link"
@@ -139,6 +142,8 @@ def test_a_proposal_measures_its_touches_and_concepts_as_the_footprint_does(tmp_
     (root / "pkg/docs/journeys/base/slots.yaml").write_text((root / "docs/journeys/base/slots.yaml").read_text())
     sub = journeys.load(root / "pkg", "docs/journeys/base.yaml")
     assert sub["proposals"][0]["measured"] is None
+    # Nothing measured is not zero: the build order says so instead of 0 files and 0 LOC.
+    assert {(b["reached_files"], b["reached_loc"]) for b in json.loads(journeys_digest.render_json(sub, None, None))["build_order"]} == {(None, None)}
     assert [p["code"] for p in sub["problems"] if p.get("proposal") == "slots" and p["code"].startswith(("footprint", "unknown-concept"))] == ["footprint-root"]
 
 
@@ -149,5 +154,5 @@ def test_a_build_step_that_reaches_only_unmeasured_files_says_so(tmp_path: Path)
     own = {"file_loc": {"src/gone.ts": None}}
     rows = [{"id": "a", "title": "A", "surfaces": [], "points": 0, "measured": None}, {"id": "b", "title": "B", "surfaces": [], "points": 0, "measured": {"own": own}}]
     a, b = build_order(props, rows)
-    assert (a["reached_files"], a["reached_loc"]) == (0, 0)
+    assert (a["reached_files"], a["reached_loc"]) == (None, None)
     assert (b["reached_files"], b["reached_loc"], b["reached_unmeasured"]) == (1, None, 1)

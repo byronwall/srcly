@@ -204,10 +204,12 @@ export default function JourneyBuild(props: {
                       <Show when={b.measured} fallback={<span class="jr-muted">–</span>}>
                         {(f) => <>{plural(f().files, "file")} · {fmtLoc(f().loc)}</>}
                       </Show>
-                      <span class="jr-muted">
-                        {" "}
-                        · {b.reached_files} in all{b.reached_unmeasured ? `, ${b.reached_unmeasured} not measured` : ""}
-                      </span>
+                      <Show when={b.reached_files !== null}>
+                        <span class="jr-muted">
+                          {" "}
+                          · {b.reached_files} in all{b.reached_unmeasured ? `, ${b.reached_unmeasured} not measured` : ""}
+                        </span>
+                      </Show>
                     </span>
                   </button>
                 </li>

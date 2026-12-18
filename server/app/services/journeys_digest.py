@@ -421,6 +421,9 @@ def render_map(m: Dict[str, Any]) -> str:
                 if measured:
                     fp = b.get("measured")
                     own = f"reaches {_plural(fp['files'], 'code file')}, {'LOC not measured' if fp['loc'] is None else format(fp['loc'], ',') + ' LOC'}" if fp else "names no touches or concepts"
+                    if b["reached_files"] is None:
+                        out.append(f"       {own}")
+                        continue
                     if b["reached_loc"] is None:
                         loc = "LOC not measured"
                     else:

@@ -392,6 +392,7 @@ def build_order(props: List[Dict[str, Any]], rows: List[Dict[str, Any]]) -> List
     out: List[Dict[str, Any]] = []
     total = 0
     reached: Dict[str, Optional[int]] = {}
+    seen = False
 
     def reached_loc() -> Optional[int]:
         sized = [v for v in reached.values() if v is not None]
@@ -404,6 +405,7 @@ def build_order(props: List[Dict[str, Any]], rows: List[Dict[str, Any]]) -> List
         total += units
         own_fp = (r.get("measured") or {}).get("own")
         if own_fp:
+            seen = True
             reached.update(own_fp["file_loc"])
         out.append(
             {
@@ -418,10 +420,11 @@ def build_order(props: List[Dict[str, Any]], rows: List[Dict[str, Any]]) -> List
                 "cycle": i not in placed,
                 # What its own touches and concepts reach, and the code files every proposal so far reaches together.
                 "measured": own_fp,
-                "reached_files": len(reached),
-                # None when no file reached has a size: not measured is never 0.
-                "reached_loc": reached_loc(),
-                "reached_unmeasured": sum(1 for v in reached.values() if v is None),
+                # All None until a step so far is measured: not measured is never 0.
+                "reached_files": len(reached) if seen else None,
+                # None also when no file reached has a size.
+                "reached_loc": reached_loc() if seen else None,
+                "reached_unmeasured": sum(1 for v in reached.values() if v is None) if seen else None,
             }
         )
     return out
