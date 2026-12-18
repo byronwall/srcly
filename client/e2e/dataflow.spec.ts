@@ -300,6 +300,10 @@ test.describe("Data flow on solid-route", () => {
 
     await dialog.getByRole("button", { name: "Outline", exact: true }).click();
     await page.getByPlaceholder("Go to symbol…").fill("ViewerCard");
+    // Each function row shows its source span and its CCN (#878).
+    const first = page.getByRole("listbox").locator('[data-row="0"]');
+    await expect(first.locator("[data-outline-lines]")).toHaveAttribute("data-outline-lines", /^\d+$/);
+    await expect(first.locator("[data-outline-ccn]")).toHaveAttribute("data-outline-ccn", /^\d+$/);
     await page.getByRole("listbox").locator('[data-row="0"]').click();
     await expect(effects).toContainText(/Closed|known effect/);
     await expect(effects).toContainText("ViewerCard");
