@@ -4,10 +4,13 @@ import { RailPanel, RailRow, RailSection, Signals } from "../../components/rail/
 import {
   assetUrl,
   cumulativeOdds,
-  oddsTone,
+  oddsText,
   pathOdds,
   pathSummary,
   pct,
+  resultTone,
+  stepText,
+  stepTone,
   unusedTransitions,
   usageIndex,
   verbFamily,
@@ -65,11 +68,32 @@ export function Verbs(props: { verbs: string[]; table: Record<string, string>; d
   );
 }
 
-function Odds(props: { p: number | null; label?: string }) {
+function Odds(props: { p: number | null; outcome?: string | null; label?: string }) {
   return (
-    <span class={`jr-odds jr-odds-${oddsTone(props.p)}`} title={props.label ?? "Estimated odds, not a measurement"}>
-      {pct(props.p)}
+    <span class={`jr-odds jr-odds-${resultTone(props.p, props.outcome)}`} title={props.label ?? "Estimated odds, not a measurement"}>
+      {oddsText(props.p, props.outcome)}
     </span>
+  );
+}
+
+/** A step's outcome and the code it cites, each cite with the line it resolved to (or "not found"). */
+export function StepCites(props: { step: Step }) {
+  return (
+    <Show when={props.step.outcome || props.step.cites?.length}>
+      <div class="jr-cites" data-journey-cites>
+        <Show when={props.step.outcome}>
+          <span class={`jr-outcome jr-outcome-${props.step.outcome}`}>{props.step.outcome === "wrong-result" ? "wrong result" : props.step.outcome}</span>
+        </Show>
+        <For each={props.step.cites ?? []}>
+          {(c) => (
+            <code class="jr-cite" classList={{ "jr-cite-missing": c.found === false }} title={c.found === false ? "Not found in the repo" : c.kind === "name" ? "A name used in the file" : "A declaration in the file"}>
+              {c.cite}
+              {c.found ? `:${c.line}` : c.found === false ? " (not found)" : ""}
+            </code>
+          )}
+        </For>
+      </div>
+    </Show>
   );
 }
 
@@ -272,7 +296,7 @@ export default function JourneyRail(props: {
           <span class={`jr-num jr-kind-${props.path?.kind ?? "click"}`}>{n()}</span>
           <Verbs verbs={p.step.verbs} table={props.map.verbs} docs={props.map.verb_docs} />
           <span class="jr-step-odds">
-            <Odds p={typeof p.step.p === "number" ? p.step.p : null} label="This step's estimated odds" />
+            <span class={`jr-odds jr-odds-${stepTone(p.step)}`} title="This step's estimated odds">{stepText(p.step)}</span>
             <span class="jr-cum" title="Share still on the path after this step">{p.cum == null ? "" : pct(p.cum)}</span>
           </span>
         </div>
@@ -290,6 +314,7 @@ export default function JourneyRail(props: {
         <Show when={p.step.adds}>
           <div class="jr-adds">{p.step.adds}</div>
         </Show>
+        <StepCites step={p.step} />
         <For each={shots()}>{(shot) => <Shot shot={shot} alt={`Step ${n()}`} />}</For>
       </li>
     );
@@ -478,7 +503,7 @@ export default function JourneyRail(props: {
                     </>
                   }
                   sub={`${u.pa.name} · ${u.steps.length === 1 ? "step" : "steps"} ${u.steps.join(", ")}`}
-                  right={<Odds p={pathOdds(u.pa)} label="Estimated odds of the whole path" />}
+                  right={<Odds p={pathOdds(u.pa)} outcome={u.pa.outcome} label="Estimated odds of the whole path" />}
                   onClick={() => props.onStep(u.sc.id, u.pa.id, u.steps[0])}
                 />
               )}
@@ -567,13 +592,13 @@ export default function JourneyRail(props: {
                 <Show when={props.map.scenarios.length} fallback={<p class="jr-muted jr-small">None yet: this map is the app's graph. Add a scenario to walk a job through it.</p>}>
                   <For each={props.map.scenarios}>
                     {(s) => {
-                      const best = () => Math.max(...s.paths.map((p) => pathOdds(p) ?? -1));
+                      const best = () => s.paths.reduce<JourneyPath | null>((b, p) => ((pathOdds(p) ?? -1) > (b ? pathOdds(b) ?? -1 : -1) ? p : b), null);
                       return (
                         <RailRow
                           lead={<span class="jr-scen-num">{scenNo().get(s.id)}</span>}
                           title={s.title}
                           sub={[s.id, s.who].filter(Boolean).join(" · ")}
-                          right={<Odds p={best() < 0 ? null : best()} label="Best path's estimated odds" />}
+                          right={<Odds p={best() ? pathOdds(best()!) : null} outcome={best()?.outcome} label="Best path's estimated odds" />}
                           onClick={() => props.onScenario(s.id)}
                           data-journey-scenario={s.id}
                         />
@@ -662,7 +687,7 @@ export default function JourneyRail(props: {
                       lead={<span class={`jr-dot jr-kind-${p.kind}`} />}
                       title={p.name}
                       sub={[p.kind, plural(p.steps.length, "step"), pathSummary(p).worst ? `hardest: step ${pathSummary(p).worst!.step}` : null].filter(Boolean).join(" · ")}
-                      right={<Odds p={pathOdds(p)} label="Estimated odds of the whole path" />}
+                      right={<Odds p={pathOdds(p)} outcome={p.outcome} label="Estimated odds of the whole path" />}
                       onClick={() => props.onPath(p.id)}
                       data-journey-path={p.id}
                     />

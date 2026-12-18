@@ -23,7 +23,7 @@ FIELDS = {
     "transition": {"id", "from", "to", "label", "status", "kind", "note"},
     "scenario": {"id", "title", "who", "question", "story", "expect", "paths", "wrong_turns", "gaps", "context", "note"},
     "path": {"id", "name", "kind", "steps", "end_shot", "note", "summary"},
-    "step": {"id", "at", "via", "verbs", "do", "see", "p", "why", "adds", "shot", "shots", "capture", "note"},
+    "step": {"id", "at", "via", "verbs", "do", "see", "p", "why", "adds", "shot", "shots", "capture", "note", "outcome", "cite"},
     "wrong_turn": {"at", "turn", "cost", "step"},
 }
 
@@ -33,6 +33,9 @@ RULES = {
     "bad-odds": "A step's p is not an estimate from 0 to 1.",
     "bad-effort": "A surface's effort is not a size (S, M, L or XL).",
     "bad-transition": "A transition lacks from or to.",
+    "bad-outcome": "A step's outcome is not blocked, wrong-result or friction.",
+    "uncited-outcome": "A blocked or wrong-result step does not cite the code that breaks it (cite: file::symbol).",
+    "cite-not-found": "A step's cite names a file that is not in the repo, or a symbol that is not in that file.",
     "bad-yaml": "The file is not valid YAML; the message names the line.",
     "missing-move": "A path moves between two surfaces with no transition (and no global surface) for that move.",
     "unknown-field": "A field the schema does not have; usually a typo a renderer drops without a word.",

@@ -1,6 +1,6 @@
 import { For, Show, createMemo, createSignal } from "solid-js";
 import { ArrowDown, ArrowUp, ArrowUpDown } from "lucide-solid";
-import { oddsTone, pct, type JourneyMap, type PathFacts } from "./model";
+import { oddsText, resultTone, type JourneyMap, type PathFacts } from "./model";
 
 // A map with scenarios opens here: one row per scenario, numbered in map order with its ID, with the best path of
 // each kind (click, agent, and the selected proposal's), the lift the proposal buys, its decision, and the step
@@ -19,7 +19,12 @@ export default function JourneyScorecard(props: { map: JourneyMap; onScenario: (
     paths.filter((p) => p.kind === kind).reduce<PathFacts | null>((b, p) => (!b || (p.odds ?? -1) > (b.odds ?? -1) ? p : b), null);
   const scen = (id: string) => props.map.scenarios.find((s) => s.id === id);
   const number = createMemo(() => new Map(props.map.scenarios.map((s, i) => [s.id, i + 1])));
-  const dropOf = (s: Facts) => s.paths.find((p) => p.id === s.best_click)?.biggest_loss ?? null;
+  // Where the click path stops people: the step that makes it impossible or wrong, else its biggest drop.
+  const dropOf = (s: Facts) => {
+    const p = s.paths.find((x) => x.id === s.best_click);
+    if (p?.outcome && p.hardest) return { step: p.hardest.step, at: p.hardest.at, lost: null, outcome: p.outcome };
+    return p?.biggest_loss ? { ...p.biggest_loss, outcome: null } : null;
+  };
   // Read with All, each scenario walks the best proposal's path: name which proposal that is under its cell.
   const viaProposal = (s: Facts) => {
     if (props.map.proposal !== "all") return null;
@@ -135,7 +140,7 @@ export default function JourneyScorecard(props: { map: JourneyMap; onScenario: (
                     return (
                       <td class="jr-score-num" classList={{ "jr-score-best": k !== "proposed" && !!p() && p()!.id === s.best_today }}>
                         <Show when={p()} fallback={<span class="jr-muted">–</span>}>
-                          <b class={`jr-odds jr-odds-${oddsTone(p()!.odds)}`}>{pct(p()!.odds)}</b>
+                          <b class={`jr-odds jr-odds-${resultTone(p()!.odds, p()!.outcome)}`} data-journey-outcome={p()!.outcome ?? undefined}>{oddsText(p()!.odds, p()!.outcome)}</b>
                           <span class="jr-muted jr-small"> · {p()!.steps}</span>
                           <Show when={k === "proposed" && viaProposal(s)}>
                             <span class="jr-score-via jr-muted" data-journey-score-via={s.id}>{viaProposal(s)}</span>
@@ -165,7 +170,9 @@ export default function JourneyScorecard(props: { map: JourneyMap; onScenario: (
                     {(l) => (
                       <>
                         <span class="jr-muted tabular-nums">step {l().step}</span> {title(l().at)}
-                        <span class="jr-muted tabular-nums"> · {Math.round(l().lost * 100)} of 100</span>
+                        <Show when={l().outcome} fallback={<span class="jr-muted tabular-nums"> · {Math.round((l().lost ?? 0) * 100)} of 100</span>}>
+                          <span class="jr-odds-break"> · {oddsText(0, l().outcome)}</span>
+                        </Show>
                       </>
                     )}
                   </Show>

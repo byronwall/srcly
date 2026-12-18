@@ -25,6 +25,8 @@ from typing import Any, Dict, List, Optional, Set, Tuple
 
 import yaml
 
+from app.services import journeys_digest as digest
+
 INLINE = "in-map"
 INLINE_TITLE = "In the map"
 TODAY = "today"
@@ -69,13 +71,8 @@ def _as_list(value: Any) -> List[Any]:
 
 
 def _path_odds(path: Dict[str, Any]) -> Optional[float]:
-    ps = [st.get("p") for st in _as_list(path.get("steps")) if isinstance(st, dict)]
-    if not ps or not all(isinstance(p, (int, float)) for p in ps):
-        return None
-    odds = 1.0
-    for p in ps:
-        odds *= float(p)
-    return odds
+    """The same odds the analysis gives the path: 0 when a step is blocked or gives a wrong result."""
+    return digest.path_odds(_as_list(path.get("steps")))[0]
 
 
 def gather(root: Path, rel: str, data: Dict[str, Any]) -> Tuple[Dict[str, Any], List[Dict[str, Any]], List[Dict[str, Any]]]:
@@ -353,6 +350,8 @@ def summarize(meta: Dict[str, Any], m: Dict[str, Any], props: List[Dict[str, Any
                 "lift": s["lift"],
                 "today": (paths.get(s["best_today"] or "") or {}).get("odds"),
                 "proposed": (paths.get(s["best_proposed"]) or {}).get("odds"),
+                "today_outcome": s.get("today_outcome"),
+                "proposed_outcome": s.get("proposed_outcome"),
                 "path": s["best_proposed"],
                 "verdict": (s.get("decision") or {}).get("verdict"),
             }

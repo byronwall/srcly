@@ -23,6 +23,7 @@ import yaml
 
 from app.services.capabilities import model as cap_model
 from app.services.capabilities.summaries import content_hash, read_bytes
+from app.services import journeys_cite as cite_mod
 from app.services import journeys_digest as digest
 from app.services import journeys_drift as drift_mod
 from app.services import journeys_lint as lint
@@ -263,8 +264,10 @@ def load(root: Path, rel: str, with_hunks: bool = False, proposal: Optional[str]
     linked = [{"id": str(sid), "files": [str(f) for f in _as_list(s.get("files"))]} for sid, s in raw["surfaces"].items() if isinstance(s, dict)]
     fresh = freshness(root, rel, linked, text.encode("utf-8"))
 
+    resolver = cite_mod.Resolver(root)
+
     def build(sel_id: str) -> Dict[str, Any]:
-        return _normalize(proposals_mod.selection(raw, props, sel_id), rel, fresh)
+        return _normalize(proposals_mod.selection(raw, props, sel_id), rel, fresh, resolver)
 
     today = build(proposals_mod.TODAY)
     union = build(proposals_mod.ALL) if props else today
@@ -315,8 +318,8 @@ def _pkey(p: Dict[str, Any]) -> tuple:
     return (p.get("code"), p.get("message"))
 
 
-def _normalize(data: Dict[str, Any], rel: str, fresh: Dict[str, Any]) -> Dict[str, Any]:
-    """One selection's raw map, normalized, checked against itself, and analysed."""
+def _normalize(data: Dict[str, Any], rel: str, fresh: Dict[str, Any], resolver: Optional[cite_mod.Resolver] = None) -> Dict[str, Any]:
+    """One selection's raw map, normalized, checked against itself, and analysed. ``resolver`` checks step cites."""
     problems: List[Dict[str, str]] = []
 
     def warn(message: str, where: Optional[str] = None, *, code: str = "map", severity: str = "warning", fix: Optional[str] = None, **at: Any) -> None:
@@ -460,6 +463,7 @@ def _normalize(data: Dict[str, Any], rel: str, fresh: Dict[str, Any]) -> Dict[st
                         step=k + 1,
                     )
                     step["p"] = None
+                _outcome(step, sraw, resolver, warn, scenario=scen["id"], path=p["id"], step=k + 1, where=f"{scen['id']} · {p['name']} step {k + 1}")
                 steps.append(step)
             p["steps"] = steps
             paths.append(p)
@@ -541,7 +545,49 @@ def _normalize(data: Dict[str, Any], rel: str, fresh: Dict[str, Any]) -> Dict[st
     lint.lint(data, out, warn)
     out["freshness"] = fresh
     out["analysis"] = digest.analyze(out)
+    # Each path carries its own facts, so the view reads the server's odds and outcome instead of computing its own.
+    for scen, facts in zip(scenarios, out["analysis"]["scenarios"]):
+        for p, f in zip(scen["paths"], facts["paths"]):
+            p.update({k: f[k] for k in ("odds", "survival", "hardest", "outcome", "outcome_step")})
     return out
+
+
+def _outcome(st: Dict[str, Any], raw: Dict[str, Any], resolver: Optional[cite_mod.Resolver], warn: Callable[..., None], *, where: str, **at: Any) -> None:
+    """
+    A step's ``outcome`` (blocked, wrong-result or friction) and ``cite`` (``file::symbol``, or a list), checked.
+    A blocked or wrong-result step must cite the code that breaks it, and each cite must resolve in the repo.
+    """
+    outcome = raw.get("outcome")
+    key = str(outcome).strip().lower() if outcome is not None else None
+    if key is not None and key not in digest.OUTCOMES:
+        warn(
+            f"{where}: outcome {outcome!r} is not one of {', '.join(digest.OUTCOMES)}",
+            at["scenario"],
+            code="bad-outcome",
+            severity="error",
+            fix="outcome: blocked   # the app cannot do it; wrong-result: it does it wrong; friction: hard to find or do",
+            **at,
+        )
+        key = None
+    st["outcome"] = key
+    cites = cite_mod.parse(raw.get("cite"))
+    st["cite"] = cites
+    if key in digest.BREAKS and not cites:
+        warn(
+            f"{where}: a {key} step cites no code",
+            at["scenario"],
+            code="uncited-outcome",
+            severity="error",
+            fix="cite: <file>::<symbol>   # the code that makes the step " + ("impossible" if key == "blocked" else "give the wrong result"),
+            **at,
+        )
+    if resolver is None:
+        st["cites"] = [{"cite": c, "found": None} for c in cites]
+        return
+    st["cites"] = [resolver.resolve(c) for c in cites]
+    for c in st["cites"]:
+        if not c["found"]:
+            warn(f"{where}: cite {c['cite']!r} does not resolve", at["scenario"], code="cite-not-found", fix=c.get("fix"), **at)
 
 
 EFFORT_UNITS = {"S": 1, "M": 2, "L": 4, "XL": 8}
