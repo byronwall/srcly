@@ -107,6 +107,11 @@ export default function JourneyBuild(props: {
         <p class="jr-score-headline" data-journey-build-head>
           {props.map.proposal === "all" ? "All proposals together need" : `${row()?.title ?? props.map.proposal} needs`} {plural(a().build.length, "new screen")}
           <Show when={props.map.proposal !== "all" && usedScreens()}> and {plural(usedScreens(), "screen")} from what it uses</Show>
+          <Show when={row()?.work?.length}>
+            {" "}
+            and {plural(row()!.work!.length, "work item")} (
+            <span data-journey-build-work>{row()!.work!.map((w) => `${w.title} ${w.effort?.size ?? "size?"}`).join(", ")}</span>)
+          </Show>
           <Show when={row() && !row()!.unsized.length && units()}>
             {" "}
             · <span class="tabular-nums">{plural(units(), "unit")}</span> of work
@@ -122,7 +127,7 @@ export default function JourneyBuild(props: {
           {props.map.proposal === "all"
             ? "Every proposal's new screens, each counted once."
             : row()?.uses_titles.length
-              ? `Stands on ${row()!.uses_titles.join(" and ")}: build ${row()!.uses_titles.length === 1 ? "it" : "them"} first; ${row()!.uses_titles.length === 1 ? "its" : "their"} screens count in the cost.`
+              ? `Stands on ${row()!.uses_titles.join(" and ")}: build ${row()!.uses_titles.length === 1 ? "it" : "them"} first; ${row()!.uses_titles.length === 1 ? "its" : "their"} screens and work count in the cost.`
               : "Stands on today's screens alone."}
         </p>
         {/* One line always: the code it reaches, measured from its touches and concepts, beside the guessed sizes above. */}
@@ -198,7 +203,7 @@ export default function JourneyBuild(props: {
                         <span class="jr-warn" data-journey-build-blocked> · waits on the cycle of {b.blocked_by.map(proposalTitle).join(", ")}</span>
                       </Show>
                     </span>
-                    <span class="jr-build-size tabular-nums">{b.screens.map((x) => x.size ?? "?").join("+") || "–"}</span>
+                    <span class="jr-build-size tabular-nums">{[...b.screens, ...(b.work ?? [])].map((x) => x.size ?? "?").join("+") || "–"}</span>
                     <span class="tabular-nums">
                       {plural(b.units, "unit")} <span class="jr-muted">· {b.total_units} in all</span>
                     </span>

@@ -307,6 +307,8 @@ export interface BuildStep {
   uses: string[];
   /** Its own new screens. */
   screens: { id: string; title: string; size: Effort["size"] | null }[];
+  /** Its own work items: sized work that adds no screen. */
+  work?: { id: string; title: string; size: Effort["size"] | null }[];
   units: number;
   unsized: string[];
   /** Units of work up to and including this step. */
@@ -362,7 +364,9 @@ export interface ProposalRow {
   points: number;
   /** Every screen it needs built: its own and those of every proposal it uses; `stood` when one of its paths stands on it. */
   build: { surface: string; title: string; effort: Effort | null; own: boolean; proposal: string | null; stood: boolean }[];
-  /** Units of work for every screen in `build`. */
+  /** Work items that add no screen, its own and those of every proposal it uses, each counted once. */
+  work?: { id: string; title: string; effort: Effort | null; proposal: string; own: boolean }[];
+  /** Units of work for every screen in `build` and every item in `work`. */
   units: number;
   unsized: string[];
   /** Points per unit of work, once every screen it needs has a size. */

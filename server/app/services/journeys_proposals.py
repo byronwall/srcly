@@ -23,7 +23,7 @@ from __future__ import annotations
 import copy
 import difflib
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Set, Tuple
+from typing import Any, Callable, Dict, List, Optional, Set, Tuple
 
 import yaml
 
@@ -36,7 +36,7 @@ ALL = "all"
 TAG = "_proposal"
 
 # The top-level fields a proposal file may have.
-FIELDS = {"proposal", "title", "summary", "closes", "uses", "touches", "concepts", "surfaces", "transitions", "paths", "note"}
+FIELDS = {"proposal", "title", "summary", "closes", "uses", "touches", "concepts", "work", "surfaces", "transitions", "paths", "note"}
 
 
 def folder(rel: str) -> str:
@@ -69,6 +69,24 @@ def is_proposal_text(text: str) -> bool:
 def names_code(text: str) -> bool:
     """A proposal file's text names code to measure: a top-level ``touches:`` or ``concepts:``."""
     return any(line.startswith(("touches:", "concepts:")) for line in text.splitlines())
+
+
+def _work(raw: Any, pid: str, prel: str, problem: Callable[..., None]) -> List[Dict[str, Any]]:
+    """
+    A proposal's ``work``: sized items that add no screen (a worker, an endpoint, a migration), as
+    ``[{id, title, effort}]``. ``effort`` is S, M, L or XL like a surface's; an item without one is unsized.
+    """
+    from app.services.journeys import _effort
+
+    out: List[Dict[str, Any]] = []
+    for item in _as_list(raw):
+        if not isinstance(item, dict) or not str(item.get("id") or "").strip():
+            problem(pid, f"{prel}: a work item needs an id", code="bad-proposal", severity="error", fix="work:\n  - {id: retry-worker, title: Renewal retry worker, effort: M}")
+            continue
+        wid = str(item["id"]).strip()
+        effort = _effort(item.get("effort"), wid, lambda message, *_a, code, fix=None, **_k: problem(pid, message.replace('surface ', 'work ', 1), code=code, fix=fix))
+        out.append({"id": wid, "title": str(item.get("title") or wid), "effort": effort, "proposal": pid})
+    return out
 
 
 def _as_list(value: Any) -> List[Any]:
@@ -130,6 +148,7 @@ def gather(root: Path, rel: str, data: Dict[str, Any]) -> Tuple[Dict[str, Any], 
                 "uses": [],
                 "touches": [],
                 "concepts": [],
+                "work": [],
                 "file": None,
                 "inline": True,
             }
@@ -183,6 +202,7 @@ def gather(root: Path, rel: str, data: Dict[str, Any]) -> Tuple[Dict[str, Any], 
             "uses": [str(u) for u in _as_list(pdata.get("uses"))],
             "touches": [str(c).strip() for c in _as_list(pdata.get("touches")) if str(c).strip()],
             "concepts": [str(c).strip() for c in _as_list(pdata.get("concepts")) if str(c).strip()],
+            "work": _work(pdata.get("work"), pid, prel, problem),
             "file": prel,
             "inline": False,
         }
@@ -255,6 +275,19 @@ def gather(root: Path, rel: str, data: Dict[str, Any]) -> Tuple[Dict[str, Any], 
             severity="error",
             fix=f"remove {cyc[0]!r} from the uses of {cyc[-1]!r}, or merge the proposals",
         )
+    # A work item belongs to one proposal; another that needs it uses that one, so the item is counted once.
+    owner: Dict[str, str] = {}
+    for p in props:
+        for w in p["work"]:
+            first = owner.setdefault(w["id"], p["id"])
+            if first != p["id"] and first not in closure(p["id"], props) and p["id"] not in closure(first, props):
+                problem(
+                    p["id"],
+                    f"{p['file']}: work {w['id']!r} is also in proposal {first!r}, and neither uses the other, so it would be counted twice",
+                    code="shared-work",
+                    severity="error",
+                    fix=f"keep {w['id']!r} in one proposal and add it to the other's uses, or move it to a proposal both use",
+                )
     for p in props:
         for u in p["uses"]:
             if u not in ids:
@@ -450,7 +483,8 @@ def build_order(props: List[Dict[str, Any]], rows: List[Dict[str, Any]]) -> List
     for i in placed + [i for i in ids if i in in_cycle and i not in placed] + waiting:
         r = by_row.get(i) or {}
         own = r.get("surfaces") or []
-        units = sum(s["effort"]["units"] for s in own if s.get("effort"))
+        work = r.get("work_own") or []
+        units = sum(x["effort"]["units"] for x in [*own, *work] if x.get("effort"))
         total += units
         own_fp = (r.get("measured") or {}).get("own")
         if own_fp:
@@ -462,8 +496,9 @@ def build_order(props: List[Dict[str, Any]], rows: List[Dict[str, Any]]) -> List
                 "title": r.get("title", i),
                 "uses": uses[i],
                 "screens": [{"id": s["id"], "title": s["title"], "size": (s.get("effort") or {}).get("size")} for s in own],
+                "work": [{"id": w["id"], "title": w["title"], "size": (w.get("effort") or {}).get("size")} for w in work],
                 "units": units,
-                "unsized": [s["id"] for s in own if not s.get("effort")],
+                "unsized": [x["id"] for x in [*own, *work] if not x.get("effort")],
                 "total_units": total,
                 "points": r.get("points", 0),
                 "cycle": i in in_cycle,
@@ -578,8 +613,10 @@ def summarize(meta: Dict[str, Any], m: Dict[str, Any], props: List[Dict[str, Any
     within = {p["id"] for p in props} if meta["id"] == ALL else closure(meta["id"], props)
     need = [s for s in m["surfaces"] if s.get("proposal") in within]
     stood = {b["surface"] for b in a["build"]}
-    units = sum(s["effort"]["units"] for s in need if s.get("effort"))
-    unsized = [s["id"] for s in need if not s.get("effort")]
+    # Work items of the same proposals, each counted once however many branches of uses reach it.
+    work = list({w["id"]: w for p in props if p["id"] in within for w in p.get("work") or []}.values())
+    units = sum(x["effort"]["units"] for x in [*need, *work] if x.get("effort"))
+    unsized = [x["id"] for x in [*need, *work] if not x.get("effort")]
     titles = {p["id"]: p["title"] for p in props}
     counts: Dict[str, int] = {}
     for p in m.get("own_problems", []):
@@ -598,6 +635,8 @@ def summarize(meta: Dict[str, Any], m: Dict[str, Any], props: List[Dict[str, Any
             {"surface": s["id"], "title": s["title"], "effort": s.get("effort"), "own": s.get("proposal") == meta["id"], "proposal": s.get("proposal"), "stood": s["id"] in stood}
             for s in sorted(need, key=lambda s: s.get("proposal") != meta["id"])
         ],
+        "work": [{**w, "own": w["proposal"] == meta["id"]} for w in sorted(work, key=lambda w: w["proposal"] != meta["id"])],
+        "work_own": [w for w in work if w["proposal"] == meta["id"]],
         "units": units,
         "unsized": unsized,
         "value": round(points / units, 1) if units and not unsized else None,

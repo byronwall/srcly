@@ -487,6 +487,9 @@ def render_map(m: Dict[str, Any]) -> str:
             )
             if r.get("closes") and r["id"] != "all":
                 out.append(f"      closes: {'; '.join(r['closes'])}")
+            if r.get("work"):
+                items = ", ".join(f"{w['title']} ({(w.get('effort') or {}).get('size') or 'no size'}{'' if w['own'] else ', from ' + w['proposal']})" for w in r["work"])
+                out.append(f"      work: {items}")
             fp = r.get("measured") or {}
             if fp.get("own"):
                 out.append(f"      measured: {measured_text(fp['own'])}")
@@ -495,13 +498,13 @@ def render_map(m: Dict[str, Any]) -> str:
         order = m.get("build_order") or []
         if sel == "all" and len(order) > 1:
             out.append("")
-            out.append("BUILD ORDER, each proposal after the proposals it uses; units are its own screens (S 1, M 2, L 4, XL 8), then the running total")
+            out.append("BUILD ORDER, each proposal after the proposals it uses; units are its own screens and work (S 1, M 2, L 4, XL 8), then the running total")
             measured = any(b.get("measured") for b in order)
             for i, b in enumerate(order, 1):
-                sizes = "+".join(x["size"] or "?" for x in b["screens"]) or "no new screens"
+                sizes = "+".join(x["size"] or "?" for x in [*b["screens"], *b.get("work", [])]) or "nothing new"
                 after = f" · after {', '.join(b['uses'])}" if b["uses"] else ""
                 cycle = " · ! uses form a cycle" if b["cycle"] else ""
-                unsized = f" · {_plural(len(b['unsized']), 'screen')} without a size" if b["unsized"] else ""
+                unsized = f" · {_plural(len(b['unsized']), 'item')} without a size: {', '.join(b['unsized'])}" if b["unsized"] else ""
                 out.append(
                     f"  {i}. {b['proposal']:<18} {b['title'][:34]:<34} {sizes} = {_plural(b['units'], 'unit')} ({b['total_units']} in all) · +{round(b['points'])} points{after}{unsized}{cycle}"
                 )
