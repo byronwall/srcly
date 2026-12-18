@@ -86,7 +86,7 @@ class Checkout:
         return None
 
 
-def _to_copy(top: Path, copy: Path) -> Callable[[str], str]:
+def to_copy(top: Path, copy: Path) -> Callable[[str], str]:
     """Maps one environment value as ``copy_env`` says: its paths into ``top`` name the same place in ``copy``."""
     where = Checkout(top)
 
@@ -94,7 +94,9 @@ def _to_copy(top: Path, copy: Path) -> Callable[[str], str]:
         if not os.path.isabs(part) or (rel := where.place(part)) is None:
             return part
         new = copy / rel
-        return str(new) if os.path.lexists(new) or not os.path.lexists(part) else part
+        # The slashes it starts with stay: `sqlite:////<checkout>/test.db` is a URL with an absolute path (#828).
+        lead = "/" * (len(part) - len(part.lstrip("/")) - 1)
+        return lead + str(new) if os.path.lexists(new) or not os.path.lexists(part) else part
 
     return lambda value: os.pathsep.join(map(moved, value.split(os.pathsep)))
 
@@ -109,8 +111,8 @@ def copy_env(top: Path, copy: Path) -> dict[str, str]:
     (``command.copy_checkout``, ``command.link_named_venvs``). A place the checkout has and the copy does not
     (another ignored folder) keeps its checkout path: the tests may need it, and there is no copy of it to name.
     """
-    to_copy = _to_copy(top, copy)
-    return {k: to_copy(v) for k, v in os.environ.items()}
+    moved = to_copy(top, copy)
+    return {k: moved(v) for k, v in os.environ.items()}
 
 
 def env_words(cmd: list[str]) -> int:
@@ -130,15 +132,19 @@ def env_pairs(cmd: list[str]) -> list[tuple[str, str]]:
 
 def copy_cmd(top: Path, copy: Path, cmd: list[str]) -> list[str]:
     """
-    The test command, with the value of each leading ``env KEY=value`` word mapped as ``copy_env`` maps srcly's
-    environment: ``env UV_PROJECT_ENVIRONMENT=<checkout>/.venv uv run pytest`` let uv recreate the checkout's
-    venv (#733). A package script's leading ``A=b`` words become such words (``expand_script``).
+    The test command, with each path that names the checkout mapped as ``copy_env`` maps srcly's environment: the
+    value of each leading ``env KEY=value`` word (``env UV_PROJECT_ENVIRONMENT=<checkout>/.venv uv run pytest`` let
+    uv recreate the checkout's venv, #733), and each later word that is a path or ends in ``=<path>``
+    (``uv run --project <checkout>`` recreated the checkout's venv, #765; ``vitest --config <checkout>/vitest.config.ts``
+    tested the checkout, #798). A package script's leading ``A=b`` words become such words (``expand_script``).
     """
-    pairs = env_pairs(cmd)
-    if not pairs:
-        return cmd
-    to_copy = _to_copy(top, copy)
-    return [cmd[0], *(f"{k}={to_copy(v)}" for k, v in pairs), *cmd[1 + len(pairs) :]]
+    moved = to_copy(top, copy)
+    n = env_words(cmd)
+    out = [f"{k}={moved(v)}" for k, v in env_pairs(cmd)]
+    for w in cmd[n:]:
+        k, eq, v = w.partition("=")
+        out.append(f"{k}={moved(v)}" if eq and k.startswith("-") else moved(w))
+    return cmd[:1] + out if n else out
 
 
 def _env(cwd: Path, base: dict[str, str]) -> dict[str, str]:
