@@ -188,20 +188,87 @@ function lyingCallee(callee, depth = 0) {
 }
 // With `allowJs` and no `checkJs`, unchecked JavaScript can pass anything to an exported function.
 const uncheckedCallers = !!options.allowJs && !options.checkJs;
+// Exported with a modifier, by name (`export { read }`), or as a method of an exported class.
 const exported = (fn) => {
-  const holder = ts.isVariableDeclaration(fn.parent) ? fn.parent.parent.parent : fn;
-  return !!ts.getCombinedModifierFlags(holder) && (ts.getCombinedModifierFlags(holder) & ts.ModifierFlags.Export) !== 0;
+  const owner = (ts.isMethodDeclaration(fn) || ts.isConstructorDeclaration(fn)) && ts.isClassLike(fn.parent) ? fn.parent : fn;
+  const holder = ts.isVariableDeclaration(owner.parent) ? owner.parent.parent.parent : owner;
+  if ((ts.getCombinedModifierFlags(holder) & ts.ModifierFlags.Export) !== 0) return true;
+  const name = ts.isVariableDeclaration(owner.parent) ? owner.parent.name : owner.name;
+  const sym = name && checker.getSymbolAtLocation(name);
+  const mod = checker.getSymbolAtLocation(fn.getSourceFile());
+  if (!sym || !mod) return false;
+  return checker.getExportsOfModule(mod).some((e) => (e.flags & ts.SymbolFlags.Alias ? checker.getAliasedSymbol(e) : e) === sym);
 };
-// The functions a call can run: a local function, or the callbacks a local value was made from
-// (`const group = createMemo(() => rows[0])`).
-function bodiesOf(callee) {
-  const decl = symbolOf(callee)?.valueDeclaration;
-  if (!decl || !isOwn(decl.getSourceFile())) return [];
-  if (ts.isFunctionLike(decl)) return [decl];
-  if (!ts.isVariableDeclaration(decl) || !decl.initializer) return [];
-  const init = unwrap(decl.initializer);
-  if (ts.isFunctionLike(init)) return [init];
-  return ts.isCallExpression(init) ? init.arguments.filter((a) => ts.isArrowFunction(a) || ts.isFunctionExpression(a)) : [];
+const isFnExpr = (a) => ts.isArrowFunction(a) || ts.isFunctionExpression(a);
+// The functions a call can run: a local function (every overload's implementation), the callbacks
+// a local value was made from (`const group = createMemo(() => rows[0])`), an object property's
+// function (`helpers.head`), and through an alias (`const pick = first`).
+function bodiesOf(callee, depth = 0) {
+  const out = [];
+  for (const decl of symbolOf(callee)?.declarations ?? []) {
+    if (!isOwn(decl.getSourceFile())) continue;
+    if (ts.isFunctionLike(decl)) {
+      if (decl.body) out.push(decl);
+      continue;
+    }
+    const holds = ts.isVariableDeclaration(decl) || ts.isPropertyAssignment(decl) || ts.isPropertyDeclaration(decl);
+    const init = holds && decl.initializer ? unwrap(decl.initializer) : null;
+    if (!init) continue;
+    if (ts.isFunctionLike(init)) out.push(init);
+    else if (ts.isCallExpression(init)) out.push(...init.arguments.filter(isFnExpr));
+    else if ((ts.isIdentifier(init) || ts.isPropertyAccessExpression(init)) && depth < 8) out.push(...bodiesOf(init, depth + 1));
+  }
+  return out;
+}
+// A call whose declared result is a type parameter that one of its callbacks returns
+// (`untrack<T>(fn: () => T): T`, `batch`, `useMemo`): the result is what that callback returns.
+function passedThrough(call) {
+  const decl = checker.getResolvedSignature(call)?.declaration;
+  const ret = decl?.type;
+  if (!decl?.typeParameters || !ret || !ts.isTypeReferenceNode(ret) || !ts.isIdentifier(ret.typeName)) return [];
+  const t = ret.typeName.text;
+  if (!decl.typeParameters.some((p) => p.name.text === t)) return [];
+  const out = [];
+  decl.parameters.forEach((param, i) => {
+    const fn = param.type && ts.isFunctionTypeNode(param.type) ? param.type : null;
+    const r = fn?.type;
+    if (!r || !ts.isTypeReferenceNode(r) || !ts.isIdentifier(r.typeName) || r.typeName.text !== t) return;
+    const arg = call.arguments[i] && unwrap(call.arguments[i]);
+    if (!arg) return;
+    if (isFnExpr(arg)) out.push(arg);
+    else if (ts.isIdentifier(arg) || ts.isPropertyAccessExpression(arg)) out.push(...bodiesOf(arg));
+  });
+  return out;
+}
+// The right-hand sides of every write to a `let` or `var` in its file (`doc = JSON.parse(text)`).
+const WRITES = new Set([ts.SyntaxKind.EqualsToken, ts.SyntaxKind.QuestionQuestionEqualsToken, ts.SyntaxKind.BarBarEqualsToken, ts.SyntaxKind.AmpersandAmpersandEqualsToken]);
+const writesByFile = new Map();
+function writesTo(sym, sf) {
+  let byName = writesByFile.get(sf);
+  if (!byName) {
+    byName = new Map();
+    const stack = [sf];
+    while (stack.length) {
+      const n = stack.pop();
+      if (ts.isBinaryExpression(n) && WRITES.has(n.operatorToken.kind) && ts.isIdentifier(n.left)) {
+        const target = symbolOf(n.left);
+        if (target) byName.set(target, [...(byName.get(target) ?? []), n.right]);
+      }
+      n.forEachChild((c) => { stack.push(c); });
+    }
+    writesByFile.set(sf, byName);
+  }
+  return byName.get(sym) ?? [];
+}
+// A member that only a module augmentation declares (`declare module "x" { interface Storage { image: … } }`
+// in a module file) says a plugin's type is loaded, not that the plugin is installed.
+function augmentationOnly(sym) {
+  const inAugmentation = (d) => {
+    for (let n = d.parent; n; n = n.parent)
+      if (ts.isModuleDeclaration(n) && ts.isExternalModule(n.getSourceFile()) && (ts.isStringLiteral(n.name) || n.flags & ts.NodeFlags.GlobalAugmentation)) return true;
+    return false;
+  };
+  return !!sym?.declarations?.length && sym.declarations.every(inAugmentation);
 }
 // An explicit stack and a work limit: a deep body (2,500 concatenated strings) must not overflow.
 const RETURN_WORK = 5000;
@@ -250,7 +317,7 @@ function walk(e, depth) {
   if (ts.isAwaitExpression(e)) return unproven(e.expression, depth);
   if (ts.isPropertyAccessExpression(e)) {
     const sym = symbolOf(e);
-    if (fromLib(sym) || sym?.declarations?.some(asserted)) return true;
+    if (fromLib(sym) || sym?.declarations?.some(asserted) || augmentationOnly(sym)) return true;
     // A class field reads its initializer: `data = JSON.parse(text)`.
     const field = sym?.valueDeclaration;
     if (field && ts.isPropertyDeclaration(field) && field.initializer && unproven(field.initializer, depth)) return true;
@@ -266,6 +333,7 @@ function walk(e, depth) {
     if ((OPTIONAL(e) || e.flags & ts.NodeFlags.OptionalChain) && unproven(callee, depth)) return true;
     // A local function, or a memo made from a callback, returns what its return statements give.
     if (bodiesOf(callee).some((fn) => returnsUnproven(fn, depth))) return true;
+    if (passedThrough(e).some((fn) => returnsUnproven(fn, depth))) return true;
     // Otherwise the result comes from the function; only a receiver that came from a lookup or a cast
     // is in doubt. A lib receiver (`window.x()`, `Math.max()`) or method (`rows.map()`) is not.
     const receiver = ts.isPropertyAccessExpression(callee) ? unwrap(callee.expression) : null;
@@ -282,6 +350,11 @@ function walk(e, depth) {
     let param = decl;
     while (ts.isBindingElement(param)) param = param.parent.parent;
     if (uncheckedCallers && ts.isParameter(param) && exported(param.parent)) return true;
+    // `function read(name = env.NAME)`: the default is one of the values.
+    if (ts.isParameter(decl) && decl.initializer && unproven(decl.initializer, depth)) return true;
+    // A `let` or `var` holds whatever was last written to it.
+    if (ts.isVariableDeclaration(decl) && !(ts.getCombinedNodeFlags(decl) & ts.NodeFlags.Const) && writesTo(sym, decl.getSourceFile()).some((w) => unproven(w, depth)))
+      return true;
     if (ts.isBindingElement(decl)) {
       // `const [first] = rows` is an index lookup by another name; `const { a } = src` reads `src`.
       if (ts.isArrayBindingPattern(decl.parent)) return true;
