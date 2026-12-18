@@ -17,6 +17,10 @@ CLI and the UI, built from the metric catalog (``services/metric_catalog.py``):
 higher-worse metrics are better lower, neutral detail (counts of functions,
 exports, TODOs...) is neutral, and so are size metrics marked
 ``compare="neutral"`` (LOC, bytes): a PR that adds a feature adds lines.
+
+A generated or vendored file (``unjudged``: path → class, from the caller) is
+listed with its churn and deltas, but nobody edits it by hand: its deltas are
+neutral, and it stays out of the metric totals, the net and the coverage counts.
 """
 
 from __future__ import annotations
@@ -180,7 +184,9 @@ def diff_sides(
     base_graph: dict[str, Any],
     head_graph: dict[str, Any],
     changes: list[FileChange],
+    unjudged: Optional[dict[str, str]] = None,
 ) -> dict[str, Any]:
+    unjudged = unjudged or {}
     base_metrics = file_metrics(base_tree)
     head_metrics = file_metrics(head_tree)
 
@@ -198,6 +204,7 @@ def diff_sides(
         after = _side_values(change.head_path, head_metrics, head_fan_in, head_fan_out, head_graph_files)
         deltas: dict[str, dict[str, Any]] = {}
         coverage: dict[str, list[str]] = {"lost": [], "gained": []}
+        file_class = unjudged.get(change.path)
         for m in COMPARE_METRICS:
             b = before.get(m.name) if before else None
             a = after.get(m.name) if after else None
@@ -211,7 +218,7 @@ def diff_sides(
                 "before": b,
                 "after": a,
                 "delta": _round((a or 0) - (b or 0)),
-                "verdict": verdict(m.direction, b, a),
+                "verdict": verdict("neutral" if file_class else m.direction, b, a),
             }
         entry: dict[str, Any] = {
             "path": change.path,
@@ -227,6 +234,8 @@ def diff_sides(
             entry["coverage"] = coverage
         if change.old_path:
             entry["oldPath"] = change.old_path
+        if file_class:
+            entry["fileClass"] = file_class
         files.append(entry)
 
     # Edges: rename base endpoints first so a moved file isn't a delete + add.
@@ -261,6 +270,9 @@ def _summary(
     for c in changes:
         counts[c.status] += 1
 
+    # Generated and vendored files are listed, not judged: no totals, no net, no coverage counts.
+    unjudged = sum(1 for f in files if f.get("fileClass"))
+    files = [f for f in files if not f.get("fileClass")]
     metric_totals: dict[str, dict[str, Any]] = {}
     for m in COMPARE_METRICS:
         lost = [f for f in files if m.name in f.get("coverage", {}).get("lost", ())]
@@ -304,7 +316,7 @@ def _summary(
         net[total["verdict"]] += 1
 
     return {
-        "files": {**counts, "total": len(changes)},
+        "files": {**counts, "total": len(changes), "unjudged": unjudged},
         "lines": {
             "additions": sum(c.additions for c in changes),
             "deletions": sum(c.deletions for c in changes),
