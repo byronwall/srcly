@@ -170,7 +170,7 @@ def lint(data: Dict[str, Any], m: Dict[str, Any], warn: Callable[..., None]) -> 
                         f"{scen['id']}: gap {g!r} is not in the map's gaps",
                         scen["id"],
                         code="gap-name",
-                        severity="hint",
+                        severity="warning",
                         fix=f"use the map's title: {near[0]!r}" if near else f"gaps:\n  - {{title: {g!r}, scenarios: [{scen['id']}]}}",
                         scenario=scen["id"],
                     )

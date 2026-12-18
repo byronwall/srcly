@@ -633,6 +633,9 @@ def test_check_lints_each_proposal_on_its_own(tmp_path: Path) -> None:
     assert codes["duplicate-surface"][0]["severity"] == "error"
     assert [p["proposal"] for p in codes["unknown-scenario"]] == ["sets"]  # s9
     assert [p["message"] for p in codes["gap-name"] if p.get("proposal") == "sets"][0].endswith("'Not a gap', which the map's gaps do not list")
+    # A gap name that matches no gap is a broken reference (an unquoted comma splits one title in two): a warning,
+    # so `check` prints it without --verbose.
+    assert {p["severity"] for p in codes["gap-name"]} == {"warning"}
     # A broken proposal's missing move is its own, never the base map's or another proposal's.
     (mm,) = codes["missing-move"]
     assert mm["proposal"] == "broken" and mm["path"] == "broken-s1-1"

@@ -36,8 +36,9 @@ Run every command from `server/` as `uv run srcly journeys <command> ..` (or `sr
 | `bad-proposal`, `bad-yaml` | error | A proposal file is not valid YAML, or its `surfaces` or `paths` are not the shape a proposal has. |
 | `unknown-scenario` | warning | A proposal's `paths` name a scenario the map does not have. |
 | `unknown-proposal` | warning | A proposal `uses` another proposal this map does not have. |
+| `gap-name` | warning | A scenario's `gaps` or a proposal's `closes` names a gap the map's `gaps` do not list (often an unquoted comma that split one title in two). The fix names the closest title. |
 | `inline-proposal` | hint | The map holds proposed screens, moves or paths inline. They load as one proposal, "In the map"; move them into a proposal file. |
-| `lonely-surface`, `proposed-step-no-adds`, `odds-without-why`, `gap-name`, `screen-without-effort` | hint | Authoring advice; counted, listed with `--verbose`. |
+| `lonely-surface`, `proposed-step-no-adds`, `odds-without-why`, `screen-without-effort` | hint | Authoring advice; counted, listed with `--verbose`. |
 
 A problem that only one proposal causes is checked against today and carries that proposal's id: `check` prints it as `[<proposal>] …`, and the view opens it with that proposal picked.
 
