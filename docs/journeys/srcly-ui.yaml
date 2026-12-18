@@ -93,7 +93,7 @@ surfaces:
   journeys:
     title: Journeys
     group: views
-    controls: [map picker (rows by folder with scenarios, screens and freshness), proposal picker (Today, each proposal with what it lifts and costs, All, Compare proposals), Scenarios, Graph or Build, scorecard of every scenario, verdict over the lanes, step lanes per path with arrow keys, focused step with its screenshot, surface graph with selectable moves and groups, Proposals page, map problems, freshness, rail width grip]
+    controls: [map picker (rows by folder with scenarios, screens and freshness), proposal picker (Today, each proposal with what it lifts and costs, All, Compare proposals), Scenarios, Graph or Build, scorecard of every scenario, verdict over the lanes, step lanes per path with arrow keys, focused step with its screenshot, hidden and told tags on a step, after-launch figures on a path, surface graph with selectable moves and groups, Proposals page, map problems, freshness, rail width grip]
     files: [client/src/viz/journeys/JourneysView.tsx, client/src/viz/journeys/JourneyScorecard.tsx, client/src/viz/journeys/JourneyBuild.tsx, client/src/viz/journeys/JourneyProposals.tsx, client/src/viz/journeys/JourneyPicker.tsx, client/src/viz/journeys/JourneyVerdict.tsx, client/src/viz/journeys/JourneyStrip.tsx, client/src/viz/journeys/JourneyScenarioNav.tsx, client/src/viz/journeys/JourneyCanvas.tsx, client/src/viz/journeys/JourneyRail.tsx, client/src/viz/journeys/model.ts, client/src/viz/journeys/shots.tsx]
 
   code:
@@ -165,7 +165,7 @@ gaps:
     scenarios: [find_worst_function]
 
 context: >-
-  Scenario odds are estimates for a first-time person, written from the client code under client/src
+  Scenario odds are estimates for a read-in person (uses srcly, told about each feature once), written from the client code under client/src
   (Explorer, HotSpotList, HotSpotItem, MetricsTable, App header, compare/*), not measured. No data
   seed: each path assumes a repo with a scan done and, for review_pr, an open PR visible to gh.
 
@@ -209,6 +209,20 @@ scenarios:
             see: The function's lines with the file's metrics on the left
             p: 0.85
             why: The viewer lands on the function's line range; metrics are one rail away.
+      - name: Keys today
+        kind: click
+        steps:
+          - {at: explorer, verbs: [Click], do: the Hot Spots tab above the explorer list, p: 0.8, why: The same tab as the click path.}
+          - {at: explorer, verbs: [Read], do: the first row and its value, p: 0.85, why: The same row as the click path.}
+          - at: code
+            verbs: [Click]
+            do: the top row to select it, then Shift-Enter
+            see: The code viewer opens on the file, scrolled to the function's lines
+            p: 0.3
+            why: A shortcut nothing on the row shows; its only hint is the tooltip of the small 'in <function>' link, which a person sees only by hovering that link.
+            hidden: shortcut
+            told: "the 'in <function>' link's tooltip names Shift+Enter"
+          - {at: code, verbs: [Read], do: "the function, with the metrics rail beside it", p: 0.85, why: The same landing as the click path.}
     wrong_turns:
       - at: explorer
         turn: Clicks the top row expecting the code to open
@@ -264,6 +278,8 @@ scenarios:
             see: The code viewer on that file with its metrics
             p: 0.55
             why: The row single-click only selects it; opening is a double-click nothing hints at.
+            hidden: unmarked
+            told: false
           - at: code
             verbs: [Scan, Work out]
             do: the file's metrics and functions to find which one got worse

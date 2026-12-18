@@ -1,6 +1,6 @@
 # Journeys: user flow maps
 
-A journey map is one YAML file in this folder (or anywhere under `docs/` with top-level `surfaces:` and `transitions:`). It names an app's **surfaces** (the screens and panels a person reaches), the **transitions** between them (what they press), and **scenarios**: a named person's job walked step by step, today and as proposed, with an estimated chance that a first-time person gets each step right. Srcly draws it in the Journeys view and checks it against the code it links. Schema v0 is in `docs/intent/user-flow-maps/shape-brief.md`; this page is the working loop and the rules.
+A journey map is one YAML file in this folder (or anywhere under `docs/` with top-level `surfaces:` and `transitions:`). It names an app's **surfaces** (the screens and panels a person reaches), the **transitions** between them (what they press), and **scenarios**: a named person's job walked step by step, today and as proposed, with an estimated chance that a read-in person gets each step right (see [Odds](#odds)). Srcly draws it in the Journeys view and checks it against the code it links. Schema v0 is in `docs/intent/user-flow-maps/shape-brief.md`; this page is the working loop and the rules.
 
 Run every command from `server/` as `uv run srcly journeys <command> ..` (or `srcly journeys …` from an installed srcly, with the repo as the path). Without `--map`, a command covers every map srcly finds; pass `--map <file>` (repo-relative or absolute) to work on one.
 
@@ -24,6 +24,10 @@ Run every command from `server/` as `uv run srcly journeys <command> ..` (or `sr
 | `bad-transition` | error | A transition lacks `from` or `to`. |
 | `bad-outcome` | error | A step's `outcome` is not `blocked`, `wrong-result` or `friction`. |
 | `uncited-outcome` | error | A `blocked` or `wrong-result` step has no `cite`. |
+| `bad-told` | error | A step's `told` is not `true`, `false` or a string that says how the person learned the move. |
+| `bad-uptake` | error | A step's `uptake` is not `{aware, chooses}` with each from 0 to 1. The view and `show` drop it. |
+| `hidden-without-told` | warning | A `hidden` step leaves `told` out, and its odds turn on whether the person was told. |
+| `bad-hidden` | warning | A step's `hidden` is not `shortcut`, `hover`, `drag`, `right-click` or `unmarked`. |
 | `cite-not-found` | warning | A step's `cite` names a file that is not in the repo, or a symbol that is not in that file. The fix names the closest declaration. |
 | `missing-move` | warning | A path moves between two surfaces with no transition for that move, and no global surface leads there. |
 | `unknown-field` | warning | A field the schema does not have, with the field it most likely meant (`sees` → `see`). |
@@ -47,7 +51,7 @@ A problem that only one proposal causes is checked against today and carries tha
 
 - **Global surfaces.** A surface on every screen (a sidebar, an ask box, a top bar) gets `global: true`. A step may then move to it from anywhere, and on to anything it leads to, with no transition from every page. This is an optional addition to schema v0. It is a shorthand, so `--route` may cross one from a screen it does not sit on (a first-run screen); check a route that does.
 - **`via`.** A step that goes through a surface first (the sidebar, then a concept) lists it: `via: [sidebar]`. The move starts there, not at the last step's surface.
-- **Odds are estimates.** Give every `p` a `why`. A path's odds are the product of its steps; the view and `show` label them as estimates. Use one scale so maps compare: 0.95 the control is the obvious next thing; 0.85 visible and labelled for this job; 0.7 visible but named for something else, or one of several; 0.5 small, muted or behind a hover; 0.3 needs knowledge the person does not have; 0.1 almost nobody finds it.
+- **Odds are estimates.** Give every `p` a `why`, and take `p` from the table in [Odds](#odds). A path's odds are the product of its steps; the view and `show` label them as estimates.
 - **Outcomes say why a step fails when odds cannot.** Odds measure finding the control. A step the app cannot do at all gets `outcome: blocked`; a step it does with a wrong result gets `outcome: wrong-result`; `outcome: friction` marks a step that is only hard. A blocked or wrong-result step must `cite` the code that breaks it, as `file::symbol` (a declaration, or a name used in the file) or a list of them; `check` resolves each one. A path with such a step gets nobody to the expected result: `show` and the view say "not possible" or "wrong result", not a percentage, and the headline counts the scenarios by outcome ("Today, of 4 scenarios: 3 not possible, 1 works at even odds or better"). A path with both kinds is not possible.
 
   ```yaml
@@ -58,6 +62,54 @@ A problem that only one proposal causes is checked against today and carries tha
 - **Proposed paths say what they need.** Each proposed step gets `adds:` (what must be built), or `adds: Exists today` when nothing is needed. New screens are surfaces with `status: proposed`; moves to them are transitions with `status: proposed`.
 - **Labels are what the screen says.** Write a move's label and a control as the code writes them (`All in`, not `Mark all in`), so `check` can find them. When the map describes a control instead of naming it, write it in lower case: `a game row`, `the Active switch`.
 - **Link the files that draw each surface.** That is what freshness checks. A map that links no files is shown as "Not linked to code" and never goes stale.
+
+## Odds
+
+`p` is the estimated chance that a **read-in person** picks right at that step: someone who uses the app regularly and has been told about each feature once, judged on what the screen offers. That is who uses an app most of the time, so `p` means the same on every path, today's and proposed. A `blocked` or `wrong-result` step still makes its path "not possible" or "wrong result", whatever its `p`.
+
+No published table maps a kind of step to a success rate. This table is a prior from the research in the `user-flow-map` skill's [references/odds.md](https://github.com/byronwall/.agents/blob/main/skills/user-flow-map/references/odds.md). A first-click or tree test on real people beats it: use its figure, and name the test in `why`.
+
+| Kind of step | `p` | Range |
+| --- | --- | --- |
+| Type a name into a visible box and pick the suggestion | 0.95 | 0.90–0.97 |
+| Click a visible control labelled in the person's own words | 0.95 | 0.90–0.97 |
+| Click a control in a side column, a menu, or a secondary button | 0.85 | 0.75–0.90 |
+| Click a control whose label is not in the person's words | 0.65 | 0.50–0.75 |
+| Reach a target that may sit below the fold | 0.85 | 0.70–0.90 |
+| Click a visible mark that opens something, told about once | 0.85 | extrapolated |
+| A keyboard shortcut the person knows | 0.9 | 0.85–0.95 |
+| A keyboard shortcut never shown, with no hint | 0.2 | 0.05–0.40 |
+| Hover, right-click, drag or an unmarked value, done before | 0.7 | 0.40–0.75 |
+| Hover, right-click, drag or an unmarked value, never shown | 0.4 | 0.40–0.75, bottom |
+| Pick one of many rows the screen does not mark | 0.4 or less | none |
+| Ask the in-app agent in their own words | 0.9 | extrapolated |
+| The agent's answer is right | from an eval of several runs | none |
+| Read a labelled value | 0.97 | 0.95–0.99 |
+| Interpret a trace, ranked list or breakdown | 0.85 | 0.70–0.90 |
+| Tally more than five rows by hand | 0.05 or less | none |
+
+- **A hidden move's odds turn on one fact: was the person told?** Mark a move the screen gives no sign of with `hidden:` and its kind (`shortcut`, `hover`, `drag`, `right-click`, `unmarked`). Say with `told:` how the person learned it (`"⌘K hint in the search box"`, `"onboarding tour"`), `true`, or `false` when nothing tells them. A known shortcut is about 0.9; one never shown is about 0.2. `check` warns `hidden-without-told` when a hidden step leaves `told` out.
+- **A proposed feature is told only if the plan tells people:** a hint on screen, an onboarding step, training. Name it in the step's `adds`, so it lands on the build list. A shortcut a proposal designs is as untold as one the app shipped years ago.
+- **The same control scores the same on every path**, unless the screen around it changed. Then `why` says what changed.
+- **Read a path's product as a floor for one try, and compare paths, not absolute figures.** Steps are not independent: about 87% of people finish after a right first click, against about 46% after a wrong one (first-click studies, on websites). The product ignores that recovery.
+
+### Moving to a new feature
+
+Whether people move to a new feature after it ships is its own figure, not part of `p`: P(aware) × P(chooses it over the way they already know). Training or a launch push raises it. Give a step `uptake`:
+
+```yaml
+- at: p_find
+  verbs: [Type]
+  do: Acme into Cmd-K
+  p: 0.9
+  why: A known shortcut, once the hint has shown it.
+  adds: "Find anything, with a ⌘K hint in the search box"
+  hidden: shortcut
+  told: "⌘K hint in the search box"
+  uptake: {aware: 0.5, chooses: 0.6, source: estimate}   # or source: the launch events it was measured from
+```
+
+A path whose steps carry `uptake` shows two more figures: the share who take it right after launch (the product of its steps' `aware × chooses`), and the share who take it and land (that times the path's odds). `show` prints them on the path's line (for the one step above, alone on a path: "after launch 30% take it, 27% take it and land (estimates)"), and the view under the path's odds. They read as estimates unless every `source` names launch events. `hidden`, `told` and `uptake` are optional: a map without them loads, checks and draws as before.
 
 ## A complete scenario
 

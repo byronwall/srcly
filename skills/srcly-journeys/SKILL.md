@@ -5,7 +5,7 @@ description: Draft or update a repo's user flow map (docs/journeys/*.yaml) with 
 
 # Srcly journeys
 
-A journeys map names an app's **surfaces** (screens and panels), the **moves** between them, and **scenarios**: a named person's job walked step by step, today and as proposed, with an estimate of the chance that a first-time person gets each step right. Srcly checks it against the code it links and draws it in the Journeys view. The schema, the rules table and a full example are in Srcly's `docs/journeys/README.md`. Read it first.
+A journeys map names an app's **surfaces** (screens and panels), the **moves** between them, and **scenarios**: a named person's job walked step by step, today and as proposed, with an estimate of the chance that a read-in person gets each step right. Srcly checks it against the code it links and draws it in the Journeys view. The schema, the rules table and a full example are in Srcly's `docs/journeys/README.md`. Read it first.
 
 Every command is `srcly journeys <command> <repo> --map docs/journeys/<file>.yaml` (`uvx srcly journeys …` without an install). `show` and `check` end with the view URL.
 
@@ -50,27 +50,48 @@ Odds measure finding a control. They cannot say "the button exists and gives the
 
 `blocked` is a step the app cannot do at all. `wrong-result` is a step it does with a wrong result. `friction` is a step that is only hard. A blocked or wrong-result step must `cite` the code that breaks it (`file::symbol`), and `check` resolves the cite. Read the code to find the cite. Do not guess one.
 
-### 5. The "data forces the break" pass
+### 5. Score each step for a read-in person
+
+`p` is the chance that a **read-in person** picks right: someone who uses the app regularly and has been told about each feature once. Score today's paths and proposed paths the same way. A proposal scored by someone who has read it, against today's paths scored cold, makes every proposal look better than it is.
+
+- Take each `p` from the odds table in Srcly's `docs/journeys/README.md` ("Odds"). Name the row, or the test that beat it, in `why`.
+- Give the same control the same `p` on every path. When the screen around it changed, say what changed in `why`.
+- Mark a move the screen gives no sign of with `hidden:` (`shortcut`, `hover`, `drag`, `right-click`, `unmarked`) and `told:` (how the person learned it, `true`, or `false`). A shortcut nothing shows is about 0.2, not 0.9. `check` warns `hidden-without-told` when `told` is missing.
+- A proposed feature is told only if the proposal tells people: a hint on screen, an onboarding step, training. Put that in the step's `adds`, so it lands on the build list.
+- Keep uptake out of `p`. For a new feature, give the step `uptake: {aware: 0.4, chooses: 0.5, source: estimate}`. `show` and the view then print the share who take the path right after launch, and the share who take it and land. Set `source` to the launch events only when the figures come from them.
+- Read a path's product as a floor for one try, and compare paths, not absolute figures.
+
+```yaml
+- at: code
+  verbs: [Click]
+  do: the top row to select it, then Shift-Enter
+  p: 0.3
+  why: A shortcut nothing on the row shows; its only hint is a tooltip on another control.
+  hidden: shortcut
+  told: "the 'in <function>' link's tooltip names Shift+Enter"
+```
+
+### 6. The "data forces the break" pass
 
 Before you write proposals, read the data model. List the top-level store or schema fields that the request makes plural: a `team` that must become many teams, a `season` that is one fixed record, a coach that is one id on the account. List the fixed constants: a number of positions, quarters or colors that the new case may not fit. Each one is a place where a job breaks even when every screen is fine. Write a scenario for it, and cite the field or constant on the step that breaks.
 
 Write one scenario for each lifecycle event the request touches: create, roll over, archive, share.
 
-### 6. Write a scenario that no proposal wins
+### 7. Write a scenario that no proposal wins
 
 At least one scenario must stay hard or blocked after every proposal. If every scenario improves, the map describes the proposals and not the product. Say in the scenario's `why` what the proposals leave out.
 
-### 7. Write proposals as separate files
+### 8. Write proposals as separate files
 
 One file per proposal in `docs/journeys/<map>/`, with `proposal:`, `summary:`, `closes:`, `uses:`, new `surfaces` with `effort`, new `transitions` and `paths`. A proposal that stands on another says so in `uses:`; its cost then counts the used proposal's screens. Size the work where it is, not only the screens: name the server, migration and data-model work in `summary` and in `effort.reason`.
 
-### 8. Write YAML that parses
+### 9. Write YAML that parses
 
 - Write every list of paths, titles or names as a block list (`- item` on its own line). Never put a path or a title inside `[ ]`: an unquoted `[`, `]`, `{` or comma ends the item. `closes: [One roster, one team]` is two gap names.
 - Quote a value that holds a colon or a comma, or starts with a quote.
 - Short single-word lists such as `verbs: [Click]` are fine.
 
-### 9. Check, then stamp
+### 10. Check, then stamp
 
 ```bash
 srcly journeys check . --map docs/journeys/app.yaml --verbose
@@ -84,7 +105,7 @@ Then record the review:
 srcly journeys stamp . --map docs/journeys/app.yaml
 ```
 
-### 10. Open the view
+### 11. Open the view
 
 `show` and `check` print the URL and the command that serves it:
 
@@ -97,7 +118,7 @@ Start the server with that command (in the background), open the URL, and read t
 
 ## Report
 
-Say what the map claims and what it guesses. Odds written from source code are estimates, not measurements: say so. List the warnings you left and why, the scenario no proposal wins, and each blocked or wrong-result step with its cite.
+Say what the map claims and what it guesses. Odds written from source code are estimates, not measurements: say so. List the hidden steps and what each person was told. List the warnings you left and why, the scenario no proposal wins, and each blocked or wrong-result step with its cite.
 
 ## After a code change
 

@@ -80,7 +80,14 @@ scenarios:
       - name: With Find anything
         kind: proposed
         steps:
-          - {at: p_search, verbs: [Type], do: "'customer' into Cmd-K", p: 0.9, adds: New screen}
+          - at: p_search
+            verbs: [Type]
+            do: "'customer' into Cmd-K"
+            p: 0.9                                   # a read-in person: uses the app, told about each feature once
+            adds: "New screen, with a ⌘K hint in the search box"
+            hidden: shortcut                         # optional: shortcut, hover, drag, right-click, unmarked
+            told: "⌘K hint in the search box"        # optional: how they learned it, true, or false
+            uptake: {aware: 0.5, chooses: 0.6, source: estimate}   # optional: moving to it right after launch
     wrong_turns: [{at: composer, turn: Types 'margin' to find it, cost: Starts a chat}]
 ```
 

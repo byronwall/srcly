@@ -205,7 +205,7 @@ export default function JourneyStrip(props: {
         </div>
       </div>
       <p class="jr-legend jr-muted jr-small" data-journey-legend>
-        <span>Bar and % on a card: the estimated chance a first-time person gets that step right</span>
+        <span>Bar and % on a card: the estimated chance a read-in person gets that step right</span>
         <span>Bars by a path's name: the share still on the path after each step</span>
         <span>
           <span class="jr-odds jr-odds-lo">under 40%</span> · <span class="jr-odds jr-odds-mid">under 70%</span>
