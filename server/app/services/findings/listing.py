@@ -372,6 +372,10 @@ def run(
         tools = [*tools, props]
     skipped = typescript.unscheduled(root, stop) + copied_type_casts.unscheduled(root, stop)
     payload = build(root, result, tools, rules, skipped)
+    # Setup advice beside the findings: never a finding, so no count, rank or exit code.
+    from app.services import packages as pkgs
+
+    payload["advisories"] = pkgs.formatter_advisories([p for p in pkgs.find_packages(root, stop) if Path(stop, p.path).resolve().is_relative_to(root) or root.is_relative_to(Path(stop, p.path).resolve())])
     if summary:
         payload["findings"] = []
     total = len(payload["findings"])
@@ -382,4 +386,7 @@ def run(
         payload = cut(payload, top)
     if fmt == "json":
         return json.dumps(payload, indent=2)
-    return render(payload, summary, total if payload["shown"] < total else None)
+    text = render(payload, summary, total if payload["shown"] < total else None)
+    if payload["advisories"]:
+        text = text.rstrip("\n") + "\n\nSetup advice (not counted):\n" + "".join(f"- {a}\n" for a in payload["advisories"])
+    return text

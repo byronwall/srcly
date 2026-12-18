@@ -89,6 +89,12 @@ class Package:
     """What its scripts type-check with: ``tsgo``, ``tsc`` or ``vue-tsc``; None when no script does."""
     installed: str = "yes"
     """``yes``, ``partly``, ``no``, ``no dependencies``, or ``unknown`` (see ``problem``)."""
+    formatter: Optional[dict] = None
+    """
+    The JS/TS formatter this package is checked with, from static evidence only: ``{status, evidence}``. Status
+    ``found``, ``none`` or ``incomplete`` (a config that does not parse, or a CI job in a reusable workflow);
+    each evidence item is ``{kind: config|script|ci, path, detail, scope}``. None for a Python package.
+    """
     missing: tuple[str, ...] = ()
     """Declared dependencies that resolve nowhere (not from its folder up to the repository root)."""
     problem: str = ""
@@ -831,6 +837,92 @@ def _chain(folder: Path, top: Path) -> list[Path]:
     return out
 
 
+FORMATTER_CONFIGS = (
+    ".prettierrc", ".prettierrc.json", ".prettierrc.json5", ".prettierrc.yaml", ".prettierrc.yml", ".prettierrc.toml",
+    ".prettierrc.js", ".prettierrc.cjs", ".prettierrc.mjs", ".prettierrc.ts",
+    "prettier.config.js", "prettier.config.cjs", "prettier.config.mjs", "prettier.config.ts",
+    "biome.json", "biome.jsonc", "dprint.json", ".dprint.json",
+)
+# A command that formats or checks formatting: prettier, `biome format|check|ci`, `dprint check|fmt`.
+_FORMAT_CMD = re.compile(r"(?<![\w-])(prettier|biome\s+(?:format|check|ci)|dprint\s+(?:check|fmt))(?![\w-])((?:\s+[^&|;]+)?)")
+# Targets that hold no JS or TS: a check over only these says nothing about the code.
+_DOC_TARGET = re.compile(r"(\.(md|mdx|markdown|ya?ml|json|css|scss|html)[\"']?$)|(^[\"']?docs?(/|$))")
+FORMATTER_OPTIONS = "Prettier (`.prettierrc.json` and `prettier --check .`), Biome (`biome.json` and `biome check`) or dprint"
+
+
+def _formats_code(command: str) -> Optional[str]:
+    """The formatter a shell command runs over code, or None (none runs, or only over Markdown, docs or data files)."""
+    for m in _FORMAT_CMD.finditer(command):
+        targets = [a for a in m.group(2).split() if not a.startswith("-")]
+        if targets and all(_DOC_TARGET.search(t) for t in targets):
+            continue
+        return m.group(1).split()[0]
+    return None
+
+
+def _workflow_runs(repo: Path) -> tuple[list[tuple[str, str, str]], list[str]]:
+    """Each ``run:`` step of the repository's GitHub workflows as (file, working directory, command), and the reusable jobs (file: job) whose steps it cannot see."""
+    import yaml
+
+    runs, hidden = [], []
+    for wf in sorted((repo / ".github" / "workflows").glob("*.y*ml")):
+        rel = wf.relative_to(repo).as_posix()
+        try:
+            doc = yaml.safe_load(wf.read_text(encoding="utf-8")) or {}
+        except (OSError, yaml.YAMLError):
+            hidden.append(f"{rel} (does not parse)")
+            continue
+        top_dir = _dict(_dict(_dict(doc).get("defaults")).get("run")).get("working-directory") or "."
+        for jid, job in _dict(_dict(doc).get("jobs")).items():
+            job = _dict(job)
+            if isinstance(job.get("uses"), str):
+                hidden.append(f"{rel}: {jid} uses {job['uses']}")
+            job_dir = _dict(_dict(job.get("defaults")).get("run")).get("working-directory") or top_dir
+            for step in job.get("steps") or []:
+                if isinstance(step, dict) and isinstance(step.get("run"), str):
+                    runs.append((rel, str(step.get("working-directory") or job_dir), step["run"]))
+    return runs, hidden
+
+
+def _formatter(repo: Path, rel: str, folder: Path, top: Path, manifest: dict, top_manifest: dict) -> dict:
+    """Static evidence that this package's JS/TS is formatted: a config up to its workspace root, a script, or a CI step."""
+    evidence, broken = [], []
+    for d in _chain(folder, top):
+        scope = "package" if d == folder else f"workspace root {d.relative_to(repo).as_posix() or '.'}"
+        for name in FORMATTER_CONFIGS:
+            path = d / name
+            if not path.is_file():
+                continue
+            prel = path.relative_to(repo).as_posix()
+            if name.endswith(".json"):
+                try:
+                    json.loads(path.read_text(encoding="utf-8"))
+                except (OSError, ValueError):
+                    broken.append(f"{prel} does not parse")
+                    continue
+            evidence.append({"kind": "config", "path": prel, "detail": name, "scope": scope})
+        man = manifest if d == folder else top_manifest if d == top else {}
+        if "prettier" in man:
+            evidence.append({"kind": "config", "path": (d / "package.json").relative_to(repo).as_posix(), "detail": "prettier key", "scope": scope})
+    for d, man in ((folder, manifest), *(((top, top_manifest),) if top != folder else ())):
+        for name, cmd in _dict(man.get("scripts")).items():
+            if isinstance(cmd, str) and _formats_code(cmd):
+                scope = "package" if d == folder else f"workspace root {d.relative_to(repo).as_posix() or '.'}"
+                evidence.append({"kind": "script", "path": (d / "package.json").relative_to(repo).as_posix(), "detail": f"{name}: {cmd}", "scope": scope})
+    runs, hidden = _workflow_runs(repo)
+    homes = {rel, top.relative_to(repo).as_posix() or "."}
+    for wf, wd, cmd in runs:
+        wd = wd.strip("./") or "."
+        if (wd in homes or (rel != "." and re.search(rf"(?:cd|--dir|-C|--prefix)\s+\.?/?{re.escape(rel)}\b", cmd))) and _formats_code(cmd):
+            line = next(ln.strip() for ln in cmd.splitlines() if _formats_code(ln))
+            evidence.append({"kind": "ci", "path": wf, "detail": line, "scope": "package" if wd == rel else f"working directory {wd}"})
+    status = "found" if evidence else "incomplete" if broken or hidden else "none"
+    out: dict = {"status": status, "evidence": evidence}
+    if status == "incomplete":
+        out["unread"] = broken + [f"{h}: steps not read" for h in hidden]
+    return out
+
+
 def _type_checker(scripts: dict) -> Optional[str]:
     text = " ".join(v for v in scripts.values() if isinstance(v, str))
     for name in ("tsgo", "vue-tsc", "tsc"):
@@ -876,6 +968,7 @@ def _node_package(repo: Path, rel: str, manifest: dict, workspace: Optional[str]
         type_checker=_type_checker(scripts),
         installed=installed,
         missing=missing,
+        formatter=_formatter(repo, rel, folder, top, manifest, roots_manifest if workspace not in (None, rel) else manifest),
     )
 
 
@@ -942,11 +1035,13 @@ def _signature(repo: Path, manifests: list[str]) -> tuple:
         folder = (repo / rel).parent
         # A tsconfig above the package can write into it (`declarationDir`).
         above = [d for d in folder.parents if d == repo or repo in d.parents]
-        for path in [repo / rel, folder / "node_modules", folder / "pnpm-workspace.yaml", *(folder / n for n in _TSUP_CONFIGS), *folder.glob("tsconfig*.json"), *folder.glob("*.json"), *(c for d in above for c in d.glob("tsconfig*.json"))]:
+        for path in [repo / rel, folder / "node_modules", folder / "pnpm-workspace.yaml", *(folder / n for n in _TSUP_CONFIGS), *(folder / n for n in FORMATTER_CONFIGS), *folder.glob("tsconfig*.json"), *folder.glob("*.json"), *(c for d in above for c in d.glob("tsconfig*.json"))]:
             try:
                 parts.append((str(path), path.stat().st_mtime_ns))
             except OSError:
                 pass
+    for wf in (repo / ".github" / "workflows").glob("*.y*ml"):
+        parts.append((str(wf), wf.stat().st_mtime_ns))
     return tuple(parts)
 
 
@@ -1029,6 +1124,10 @@ def render(packages: list[Package]) -> str:
     widths = [max(len(r[i]) for r in rows) for i in range(len(rows[0]))]
     lines = ["| " + " | ".join(c.ljust(widths[i]) for i, c in enumerate(r)) + " |" for r in rows]
     lines.insert(1, "| " + " | ".join("-" * w for w in widths) + " |")
+    fmt = [p for p in packages if p.formatter]
+    if fmt:
+        lines += ["", "Formatter (JS/TS; static evidence only):"]
+        lines += [f"- {p.path}: {formatter_text(p.formatter)}" for p in fmt]
     problems = [p for p in packages if p.problem]
     if problems:
         lines += ["", "Packages the model could not read:"]
@@ -1038,6 +1137,27 @@ def render(packages: list[Package]) -> str:
         lines += ["", "Entries with no source file:"]
         lines += [f"- {p.path} {e.key}: {e.reason}" for p, e in unmapped]
     return "\n".join(lines) + "\n"
+
+
+def formatter_text(f: dict) -> str:
+    """One line: what formats the package and from where, or why that is not known."""
+    if f["status"] == "found":
+        return "; ".join(f"{e['kind']} {e['path']} ({e['detail']}, {e['scope']})" for e in f["evidence"])
+    if f["status"] == "incomplete":
+        return "check incomplete: " + "; ".join(f["unread"])
+    return f"none detected; options: {FORMATTER_OPTIONS}"
+
+
+def formatter_advisories(packages: list[Package]) -> list[str]:
+    """Setup advice, not findings: one line per JS/TS package with no formatter or a check that could not finish."""
+    out = []
+    for p in packages:
+        f = p.formatter
+        if f and f["status"] == "none":
+            out.append(f"{p.path}: No formatter detected. Optional: {FORMATTER_OPTIONS}.")
+        elif f and f["status"] == "incomplete":
+            out.append(f"{p.path}: formatter check incomplete ({'; '.join(f['unread'])}).")
+    return out
 
 
 def as_json(packages: list[Package], repo: Path) -> dict:
