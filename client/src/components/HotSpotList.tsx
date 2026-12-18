@@ -1,8 +1,9 @@
 import { ChevronRight } from "lucide-solid";
 import { For, Show, createEffect, createMemo, createSignal, on, useContext } from "solid-js";
 import { cohortNodes, rankHotSpots, type HotSpotCohort } from "../utils/hotSpotRanking";
-import { formatMetricWithUnit, isRankingMetric, metricDef, metricLabel, type MetricId } from "../utils/metricsStore";
+import { isRankingMetric, metricDef, metricLabel, type MetricId } from "../utils/metricsStore";
 import { ExplorerEmpty } from "./ExplorerControls";
+import { metricCellText } from "../utils/explorerColumns";
 import { HotSpotItem } from "./HotSpotItem";
 import { ExplorerContext, findNodeByPath, type Node } from "./Explorer";
 
@@ -48,8 +49,10 @@ export function HotSpotList(props: {
       ? props.data
       : null;
   const scopeValue = () => {
-    const raw = (insideScope()?.metrics as Record<string, unknown> | undefined)?.[props.metric];
-    return typeof raw === "number" && Number.isFinite(raw) ? formatMetricWithUnit(props.metric, raw) : null;
+    const scope = insideScope();
+    const def = metricDef(props.metric);
+    const raw = (scope?.metrics as Record<string, unknown> | undefined)?.[props.metric];
+    return scope && def && typeof raw === "number" && Number.isFinite(raw) ? metricCellText(def, scope) : null;
   };
   const containingFile = () => {
     const scope = insideScope();
