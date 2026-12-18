@@ -543,6 +543,8 @@ def _normalize(data: Dict[str, Any], rel: str, fresh: Dict[str, Any], resolver: 
         "problems": problems,
     }
     lint.lint(data, out, warn)
+    if resolver is not None:
+        lint.labels(out, resolver.read, warn)
     out["freshness"] = fresh
     out["analysis"] = digest.analyze(out)
     # Each path carries its own facts, so the view reads the server's odds and outcome instead of computing its own.

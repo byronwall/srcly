@@ -29,6 +29,7 @@ Run every command from `server/` as `uv run srcly journeys <command> ..` (or `sr
 | `today-on-proposed` | warning | A path that works today stands on a surface that does not exist yet. |
 | `bad-effort` | warning | A surface's `effort` is not S, M, L or XL. |
 | `unknown-verb`, `unknown-group`, `unknown-capability` | warning | A name the map or `docs/capabilities` does not declare. |
+| `label-not-found` | warning | A move's label is not a string (a string literal or JSX text) in the files of the surface it is pressed on, or a control is not one in its own surface's files. It matches whole words with their case. A label in lower case ("a game row"), a gesture ("Double-click a file", "Press /") and a surface whose files are not in the repo are not checked; a menu path ("Folder menu › Browse") checks its last item. The fix names the closest string in the files. |
 | `lost-label` | warning | A label the map uses was in a linked file at the stamp and is gone now. The fix lists every place the map uses it. |
 | `unlinked-new-file` | warning | A file added since the stamp, beside a surface's files or imported by one, that no surface links. |
 | `duplicate-surface` | error | A proposal adds a screen whose id is already on the map or in another proposal. |
@@ -53,6 +54,7 @@ A problem that only one proposal causes is checked against today and carries tha
 - **Verbs** come from the map's own `verbs:` list (`show --route … --yaml` prints it at the top). A verb not in the list is an `unknown-verb` warning.
 - **Proposed screens** are surfaces with `status: proposed`, in whichever `group` they would live in once built. A proposed step on a screen that exists today says what it changes in `adds`. Give each proposed screen an `effort` size, `effort: M` or `effort: {size: L, reason: "<what makes it that big>"}`: S is one unit of work, M two, L four, XL eight. Once every screen in the build list has a size, the list ranks by points per unit of work, not by points alone; until then it ranks by points and names the screens that still need a size. Sizes are estimates, like `p`.
 - **Proposed paths say what they need.** Each proposed step gets `adds:` (what must be built), or `adds: Exists today` when nothing is needed. New screens are surfaces with `status: proposed`; moves to them are transitions with `status: proposed`.
+- **Labels are what the screen says.** Write a move's label and a control as the code writes them (`All in`, not `Mark all in`), so `check` can find them. When the map describes a control instead of naming it, write it in lower case: `a game row`, `the Active switch`.
 - **Link the files that draw each surface.** That is what freshness checks. A map that links no files is shown as "Not linked to code" and never goes stale.
 
 ## A complete scenario
