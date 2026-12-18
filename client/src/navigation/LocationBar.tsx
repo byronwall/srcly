@@ -1,5 +1,5 @@
 import { createMemo, For, Show, type ComponentProps } from "solid-js";
-import { ChevronRight, CornerLeftUp, FolderGit2, House } from "lucide-solid";
+import { ChevronRight, CornerLeftUp, FolderGit2, House, ZoomIn } from "lucide-solid";
 import FolderMenu from "./FolderMenu";
 import { baseName, crumbsFor, hasInspector, parentAt } from "./location";
 import { go, location } from "./store";
@@ -36,6 +36,8 @@ export default function LocationBar(props: {
     if (t) t.go(at);
     else go({ at: at ?? root().at });
   };
+  /** The map's zoom, marked in the trail: the selection can sit deeper than the zoom. */
+  const isZoom = (at: string) => !caps() && hasInspector(location().view) && at !== "" && at === location().at;
   /** Zoomed or drilled in below the top level. */
   const below = () => (caps() ? path().length > 0 : location().at !== "");
   /**
@@ -67,6 +69,10 @@ export default function LocationBar(props: {
       >
         <CornerLeftUp size={15} aria-hidden="true" />
       </button>
+      {/* Where Up goes, readable without a hover. Reserved width, so the crumbs do not shift. */}
+      <span class="w-[5.5rem] shrink-[6] truncate pr-1.5 text-[12px] text-[var(--plc-on-subtle)]" data-crumb-up-target>
+        {up() ? `Up: ${up()!.label}` : "Top level"}
+      </span>
       <button
         type="button"
         class={`${crumbClass} min-w-[6rem] max-w-[16rem] shrink-[4] gap-1.5 font-medium text-[var(--plc-on-surface)]`}
@@ -92,6 +98,9 @@ export default function LocationBar(props: {
               when={i() < path().length - 1}
               fallback={
                 <span aria-current="location" data-crumb={crumb.at} class="min-w-[5rem] max-w-[24rem] shrink truncate px-1.5 font-semibold text-[var(--plc-on-surface)]">
+                  <Show when={isZoom(crumb.at)}>
+                    <ZoomIn size={12} class="mr-1 inline shrink-0 text-[var(--plc-accent)]" aria-hidden="true" />
+                  </Show>
                   {crumb.label}
                 </span>
               }
@@ -104,6 +113,9 @@ export default function LocationBar(props: {
                 onClick={() => visit(crumb.at)}
                 data-crumb={crumb.at}
               >
+                <Show when={isZoom(crumb.at)}>
+                  <ZoomIn size={12} class="mr-1 shrink-0 text-[var(--plc-accent)]" aria-hidden="true" />
+                </Show>
                 <span class="truncate">{crumb.label}</span>
               </button>
             </Show>
