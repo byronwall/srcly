@@ -352,6 +352,24 @@ def _cell(p: Optional[Dict[str, Any]]) -> str:
     return f"{p['steps']:>2} st {odds_text(p['odds'], p.get('outcome')):>12}" if p else "—".rjust(18)
 
 
+def measured_text(fp: Dict[str, Any]) -> str:
+    """A measured footprint in one line: code files, LOC, tests and capabilities, and what it was measured from."""
+    loc = "LOC not measured" if fp["loc"] is None else f"{fp['loc']:,} LOC" + (f" ({fp['unmeasured']} files not measured)" if fp["unmeasured"] else "")
+    of = f" of {fp['capability_count']}" if fp.get("capability_count") is not None else ""
+    src = []
+    if fp["concepts"]:
+        src.append(_plural(len(fp["concepts"]), "concept"))
+    if fp["touches"]:
+        src.append(f"{len(fp['touches'])} {'capability' if len(fp['touches']) == 1 else 'capabilities'}")
+    missing = [c["query"] for c in fp["concepts"] if not c["found"]] + [c["id"] for c in fp["touches"] if not c["found"]]
+    # Without the checker, a concept's references are the files that name it, not those that read its members.
+    names = f"; tree-sitter names, {fp.get('binder_reason') or 'no checker'}" if fp["concepts"] and fp.get("binder") not in (None, "checker") else ""
+    return (
+        f"{_plural(fp['files'], 'code file')}, {loc} · {_plural(fp['tests'], 'test file')} · {len(fp['capabilities'])}{of} capabilities"
+        f" (from {' and '.join(src)}{'; not found: ' + ', '.join(missing) if missing else ''}{names})"
+    )
+
+
 def render_map(m: Dict[str, Any]) -> str:
     a = m["analysis"]
     c = a["counts"]
@@ -382,10 +400,16 @@ def render_map(m: Dict[str, Any]) -> str:
             )
             if r.get("closes") and r["id"] != "all":
                 out.append(f"      closes: {'; '.join(r['closes'])}")
+            fp = r.get("measured") or {}
+            if fp.get("own"):
+                out.append(f"      measured: {measured_text(fp['own'])}")
+            if fp.get("with_uses"):
+                out.append(f"      measured with {', '.join(r['uses'])}: {measured_text(fp['with_uses'])}")
         order = m.get("build_order") or []
         if sel == "all" and len(order) > 1:
             out.append("")
             out.append("BUILD ORDER, each proposal after the proposals it uses; units are its own screens (S 1, M 2, L 4, XL 8), then the running total")
+            measured = any(b.get("measured") for b in order)
             for i, b in enumerate(order, 1):
                 sizes = "+".join(x["size"] or "?" for x in b["screens"]) or "no new screens"
                 after = f" · after {', '.join(b['uses'])}" if b["uses"] else ""
@@ -394,6 +418,10 @@ def render_map(m: Dict[str, Any]) -> str:
                 out.append(
                     f"  {i}. {b['proposal']:<18} {b['title'][:34]:<34} {sizes} = {_plural(b['units'], 'unit')} ({b['total_units']} in all) · +{round(b['points'])} points{after}{unsized}{cycle}"
                 )
+                if measured:
+                    fp = b.get("measured")
+                    own = f"reaches {_plural(fp['files'], 'code file')}, {'LOC not measured' if fp['loc'] is None else format(fp['loc'], ',') + ' LOC'}" if fp else "names no touches or concepts"
+                    out.append(f"       {own} · {b['reached_files']} files, {b['reached_loc']:,} LOC with the steps above")
     if a["scenarios"]:
         out.append("Odds are the author's estimates of a first-time person getting each step right, multiplied along a path.")
         out.append("")

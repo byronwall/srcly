@@ -259,6 +259,8 @@ def load(root: Path, rel: str, with_hunks: bool = False, proposal: Optional[str]
     rel, text, data = _read(root, rel)
     raw, props, prop_problems = proposals_mod.gather(root, rel, data)
     sel = proposals_mod.resolve(proposal, props)
+    measured_all, measure_problems = proposals_mod.measure(root, props)
+    prop_problems += measure_problems
 
     # Freshness and drift belong to the files, not to a selection: read them once, over every surface.
     linked = [{"id": str(sid), "files": [str(f) for f in _as_list(s.get("files"))]} for sid, s in raw["surfaces"].items() if isinstance(s, dict)]
@@ -309,7 +311,7 @@ def load(root: Path, rel: str, with_hunks: bool = False, proposal: Optional[str]
     out["proposal_folder"] = proposals_mod.folder(rel)
     rows = [proposals_mod.summarize(meta, loaded[meta["id"]], props) for meta in props]
     if props:
-        rows.append(proposals_mod.summarize({"id": proposals_mod.ALL, "title": "All", "summary": "Every proposal together: each scenario walks the best proposal's path.", "closes": sorted({g for p in props for g in p["closes"]}), "uses": [], "file": None, "inline": False}, union, props))
+        rows.append(proposals_mod.summarize({"id": proposals_mod.ALL, "title": "All", "summary": "Every proposal together: each scenario walks the best proposal's path.", "closes": sorted({g for p in props for g in p["closes"]}), "uses": [], "touches": [], "concepts": [], "file": None, "inline": False, "measured": measured_all}, union, props))
     out["proposals"] = rows
     out["build_order"] = proposals_mod.build_order(props, rows)
     return out
@@ -909,7 +911,7 @@ def run_check(root: Path, files: List[str], fmt: str, strict: bool = False, verb
     `srcly journeys check`: exit 1 when a map needs review (a linked file changed since its stamp) or has an
     error; with ``strict``, warnings fail it too.
     """
-    rels = files or [m["file"] for m in list_maps(root)]
+    rels = files or find_maps(root)
     results = []
     for r in rels:
         try:

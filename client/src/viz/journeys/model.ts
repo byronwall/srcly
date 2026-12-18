@@ -226,6 +226,34 @@ export interface JourneyMap {
   build_order: BuildStep[];
 }
 
+/**
+ * The code a proposal's `touches` (capability IDs) and `concepts` (`file::symbol`) reach, measured by srcly
+ * (services/footprint.py, the same numbers `srcly capabilities footprint` prints). LOC is whole files; null when the scan did not measure them.
+ */
+export interface Footprint {
+  files: number;
+  loc: number | null;
+  complexity: number | null;
+  /** Files the scan does not measure, left out of `loc`. */
+  unmeasured: number;
+  tests: number;
+  /** The capabilities that claim any of the files. */
+  capabilities: string[];
+  capability_count: number | null;
+  concepts: { query: string; found: boolean; files: number; loc: number | null }[];
+  touches: { id: string; found: boolean; files: number; loc: number | null }[];
+  /** Who bound the concepts' references: "checker" (the TypeScript checker) or "tree-sitter"; null with no concepts. */
+  binder: string | null;
+  binder_reason: string | null;
+  file_loc: Record<string, number | null>;
+}
+
+/** A proposal's own footprint, and with the proposals it uses when one of them names code too. */
+export interface Measured {
+  own: Footprint | null;
+  with_uses: Footprint | null;
+}
+
 export interface BuildStep {
   proposal: string;
   title: string;
@@ -240,6 +268,11 @@ export interface BuildStep {
   points: number;
   /** Its `uses` form a cycle, so it cannot be ordered. */
   cycle: boolean;
+  /** What its own touches and concepts reach; null when it names none. */
+  measured: Footprint | null;
+  /** Code files (and their LOC) every step up to and including this one reaches together. */
+  reached_files: number;
+  reached_loc: number;
 }
 
 /** A proposal at a glance, each checked and analysed against today on its own (services/journeys_proposals.py). */
@@ -252,6 +285,11 @@ export interface ProposalRow {
   /** Other proposals whose screens and moves it stands on. */
   uses: string[];
   uses_titles: string[];
+  /** Capability IDs and `file::symbol` concepts it says it changes. */
+  touches: string[];
+  concepts: string[];
+  /** Their measured footprint; null when it names neither. */
+  measured: Measured | null;
   file: string | null;
   inline: boolean;
   /** The screens it adds itself. */

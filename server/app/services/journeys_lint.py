@@ -43,7 +43,7 @@ RULES = {
     "unknown-field": "A field the schema does not have; usually a typo a renderer drops without a word.",
     "unknown-verb": "A step verb that is neither a default verb nor one the map declares.",
     "unknown-group": "A surface names a group the map does not list.",
-    "unknown-capability": "A surface names a capability ID that docs/capabilities does not have.",
+    "unknown-capability": "A surface or a proposal's touches names a capability ID that docs/capabilities does not have.",
     "today-on-proposed": "A path that works today stands on a surface that does not exist yet.",
     "lonely-surface": "A surface no transition reaches or leaves, and no step stands on.",
     "proposed-step-no-adds": "A proposed path's step does not say what it needs built (adds).",
@@ -57,6 +57,8 @@ RULES = {
     "inline-proposal": "The map holds proposed screens or paths inline; they load as one proposal, 'In the map'. Move them into a proposal file.",
     "unknown-scenario": "A proposal's paths name a scenario the map does not have.",
     "unknown-proposal": "A proposal uses another proposal this map does not have.",
+    "unknown-concept": "A proposal's concepts name a symbol srcly's symbol index does not declare.",
+    "ambiguous-concept": "A bare concept name matches several declarations; name one as <file>::<symbol>.",
     "duplicate-surface": "A proposal adds a screen whose id is already on the map or in another proposal.",
     "bad-proposal": "A proposal's surfaces or paths are not the shape a proposal file has.",
 }

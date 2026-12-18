@@ -1,5 +1,5 @@
 import { For, Show, createMemo } from "solid-js";
-import { type JourneyMap, type Scenario } from "./model";
+import { type Footprint, type JourneyMap, type Scenario } from "./model";
 
 // Build: what the selected proposal needs built, its own view beside Scenarios and Graph. The new screens ranked by
 // points per unit of work once every one has an effort size (by points until then), then the changes its paths make
@@ -9,6 +9,10 @@ import { type JourneyMap, type Scenario } from "./model";
 
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 const fmtValue = (v: number) => (v >= 10 ? String(Math.round(v)) : v.toFixed(1).replace(/\.0$/, ""));
+const fmtLoc = (v: number | null) => (v == null ? "LOC not measured" : `${v.toLocaleString("en-US")} LOC`);
+// A footprint in one phrase: code files, LOC, tests and capabilities (services/journeys_digest.py measured_text says the same).
+const footprintText = (f: Footprint) =>
+  `${plural(f.files, "code file")} · ${fmtLoc(f.loc)} · ${plural(f.tests, "test file")} · ${f.capabilities.length}${f.capability_count != null ? ` of ${f.capability_count}` : ""} capabilities`;
 
 export default function JourneyBuild(props: {
   map: JourneyMap;
@@ -34,6 +38,9 @@ export default function JourneyBuild(props: {
   const order = () => props.map.build_order ?? [];
   // Screens of the proposals it uses that its own paths do not stand on: built first, counted in the cost.
   const usedScreens = () => (row()?.build ?? []).filter((b) => !b.own && !a().build.some((x) => x.surface === b.surface)).length;
+  // The footprint the headline states: its own, then with the proposals it uses; with what it uses alone when it names no code itself.
+  const measured = () => row()?.measured?.own ?? row()?.measured?.with_uses ?? null;
+  const reaches = () => row()?.measured?.own ?? null;
   const scenNo = createMemo(() => new Map(props.map.scenarios.map((s, i) => [s.id, i + 1])));
   const titleOf = (id: string) => props.map.surfaces.find((s) => s.id === id)?.title ?? id;
   const proposalTitle = (id?: string | null) => props.map.proposals.find((r) => r.id === id)?.title ?? id ?? "";
@@ -118,6 +125,35 @@ export default function JourneyBuild(props: {
               ? `Stands on ${row()!.uses_titles.join(" and ")}: build ${row()!.uses_titles.length === 1 ? "it" : "them"} first; ${row()!.uses_titles.length === 1 ? "its" : "their"} screens count in the cost.`
               : "Stands on today's screens alone."}
         </p>
+        {/* One line always: the code it reaches, measured from its touches and concepts, beside the guessed sizes above. */}
+        <p class="jr-small jr-build-measured" data-journey-build-measured={measured() ? "yes" : "no"}>
+          <Show
+            when={measured()}
+            fallback={
+              <span class="jr-muted">
+                Not measured: name the code it changes with <code>touches: [capability]</code> or <code>concepts: [file::symbol]</code> in its file.
+              </span>
+            }
+          >
+            {(f) => (
+              <>
+                <b>Measured</b>
+                <Show when={!reaches()}> with what it uses</Show>: <span class="tabular-nums">{footprintText(f())}</span>
+                <Show when={reaches() && row()?.measured?.with_uses}>
+                  {(w) => (
+                    <span class="tabular-nums">
+                      {" "}
+                      · with what it uses {plural(w().files, "file")}, {fmtLoc(w().loc)}
+                    </span>
+                  )}
+                </Show>
+                <Show when={f().binder && f().binder !== "checker"}>
+                  <span class="jr-muted"> · references by name only ({f().binder_reason ?? "no checker"})</span>
+                </Show>
+              </>
+            )}
+          </Show>
+        </p>
         {/* One line always: what the open scenario needs, or how to reach a scenario from here, so opening one
             moves nothing below. */}
         <Show
@@ -141,7 +177,10 @@ export default function JourneyBuild(props: {
         {/* All: the order to build the proposals in, each after the ones it uses. */}
         <Show when={props.map.proposal === "all" && order().length > 1}>
           <h3 class="jr-score-h">Build order</h3>
-          <p class="jr-muted jr-small">Each proposal after the proposals it uses. Its own screens' size, then the running total (S is 1 unit, M 2, L 4, XL 8).</p>
+          <p class="jr-muted jr-small">
+            Each proposal after the proposals it uses. Its own screens' size, then the running total (S is 1 unit, M 2, L 4, XL 8). Last, the code files its{" "}
+            <code>touches</code> and <code>concepts</code> reach, measured, and the files every step so far reaches together.
+          </p>
           <ol class="jr-build jr-build-order" data-journey-build-order>
             <For each={order()}>
               {(b, i) => (
@@ -161,11 +200,48 @@ export default function JourneyBuild(props: {
                       {plural(b.units, "unit")} <span class="jr-muted">· {b.total_units} in all</span>
                     </span>
                     <span class="jr-muted tabular-nums">+{Math.round(b.points)} points</span>
+                    <span class="tabular-nums jr-build-reach" data-journey-build-reach={b.measured ? b.measured.files : ""}>
+                      <Show when={b.measured} fallback={<span class="jr-muted">–</span>}>
+                        {(f) => <>{plural(f().files, "file")} · {fmtLoc(f().loc)}</>}
+                      </Show>
+                      <span class="jr-muted"> · {b.reached_files} in all</span>
+                    </span>
                   </button>
                 </li>
               )}
             </For>
           </ol>
+        </Show>
+        {/* What its own touches and concepts reach, one row each: the measured size beside the guessed one. */}
+        <Show when={props.map.proposal !== "all" && reaches()}>
+          {(f) => (
+            <>
+              <h3 class="jr-score-h">Code it changes</h3>
+              <p class="jr-muted jr-small">
+                Measured from its <code>touches</code> (the files a capability and its children claim) and <code>concepts</code> (a declaration and every file that references it). LOC is whole files.
+              </p>
+              <ol class="jr-build" data-journey-build-code>
+                <For each={[...f().concepts.map((c) => ({ name: c.query, kind: "concept", ...c })), ...f().touches.map((t) => ({ name: t.id, kind: "capability", ...t }))]}>
+                  {(c) => (
+                    <li class="jr-build-row jr-build-code" data-journey-build-concept={c.name}>
+                      <span class="jr-build-title jr-build-title-today jr-build-code-name" title={c.name}>
+                        {c.name}
+                      </span>
+                      <span class="jr-muted">{c.kind}</span>
+                      <Show when={c.found} fallback={<span class="jr-warn">not found</span>}>
+                        <span class="tabular-nums">
+                          {plural(c.files, "file")} · {fmtLoc(c.loc)}
+                        </span>
+                      </Show>
+                    </li>
+                  )}
+                </For>
+              </ol>
+              <p class="jr-muted jr-small jr-build-caps" data-journey-build-caps>
+                Capabilities: {f().capabilities.join(", ") || "none claims these files"}
+              </p>
+            </>
+          )}
         </Show>
         <h3 class="jr-score-h">New screens</h3>
         <p class="jr-muted jr-small" data-journey-build-rank={a().build_rank}>
