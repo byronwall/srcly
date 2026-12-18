@@ -89,6 +89,7 @@ No published table maps a kind of step to a success rate. This table is a prior 
 | Tally more than five rows by hand | 0.05 or less | none |
 
 - **A hidden move's odds turn on one fact: was the person told?** Mark a move the screen gives no sign of with `hidden:` and its kind (`shortcut`, `hover`, `drag`, `right-click`, `unmarked`). Say with `told:` how the person learned it (`"⌘K hint in the search box"`, `"onboarding tour"`), `true`, or `false` when nothing tells them. A known shortcut is about 0.9; one never shown is about 0.2. `check` warns `hidden-without-told` when a hidden step leaves `told` out.
+- **Told means a hint the person meets while doing this step:** on the control, beside it, or in the plan's teaching. A tooltip on a different control, or a docs page, does not count: write `told: false` and say in `why` where the hint is.
 - **A proposed feature is told only if the plan tells people:** a hint on screen, an onboarding step, training. Name it in the step's `adds`, so it lands on the build list. A shortcut a proposal designs is as untold as one the app shipped years ago.
 - **The same control scores the same on every path**, unless the screen around it changed. Then `why` says what changed.
 - **Read a path's product as a floor for one try, and compare paths, not absolute figures.** Steps are not independent: about 87% of people finish after a right first click, against about 46% after a wrong one (first-click studies, on websites). The product ignores that recovery.

@@ -56,7 +56,7 @@ Odds measure finding a control. They cannot say "the button exists and gives the
 
 - Take each `p` from the odds table in Srcly's `docs/journeys/README.md` ("Odds"). Name the row, or the test that beat it, in `why`.
 - Give the same control the same `p` on every path. When the screen around it changed, say what changed in `why`.
-- Mark a move the screen gives no sign of with `hidden:` (`shortcut`, `hover`, `drag`, `right-click`, `unmarked`) and `told:` (how the person learned it, `true`, or `false`). A shortcut nothing shows is about 0.2, not 0.9. `check` warns `hidden-without-told` when `told` is missing.
+- Mark a move the screen gives no sign of with `hidden:` (`shortcut`, `hover`, `drag`, `right-click`, `unmarked`) and `told:` (how the person learned it, `true`, or `false`). A shortcut nothing shows is about 0.2, not 0.9. `check` warns `hidden-without-told` when `told` is missing. Count a hint as told only when the person meets it while doing the step; a tooltip on another control is not one.
 - A proposed feature is told only if the proposal tells people: a hint on screen, an onboarding step, training. Put that in the step's `adds`, so it lands on the build list.
 - Keep uptake out of `p`. For a new feature, give the step `uptake: {aware: 0.4, chooses: 0.5, source: estimate}`. `show` and the view then print the share who take the path right after launch, and the share who take it and land. Set `source` to the launch events only when the figures come from them.
 - Read a path's product as a floor for one try, and compare paths, not absolute figures.
