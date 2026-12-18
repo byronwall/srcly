@@ -144,3 +144,38 @@ def test_the_package_model_maps_entries_to_source_and_names_what_is_not_installe
     main(["explain", str(root), "--packages", "--format", "json"])
     data = json.loads(capsys.readouterr().out)
     assert [p["path"] for p in data["packages"]] == [".", "examples/app", "packages/lib"]
+
+
+def test_formatter_evidence_is_scoped_to_each_package_and_absence_is_only_advice(tmp_path: Path):
+    # #875: vary one signal at a time and read the scope and evidence from the model.
+    (tmp_path / ".git").mkdir()
+    write(tmp_path, "package.json", json.dumps({"name": "repo", "private": True, "workspaces": ["apps/*"]}))
+    write(tmp_path, "apps/plain/package.json", json.dumps({"name": "plain", "scripts": {"lint": "eslint ."}, "devDependencies": {"prettier": "3"}}))
+    write(tmp_path, "solo/package.json", json.dumps({"name": "solo", "scripts": {"format": "prettier --check src"}}))
+    write(tmp_path, "ci/package.json", json.dumps({"name": "ci"}))
+    write(tmp_path, "md/package.json", json.dumps({"name": "md", "scripts": {"fmt:docs": "prettier --check '**/*.md' docs/"}}))
+    write(tmp_path, ".github/workflows/ci.yml", "jobs:\n  fmt:\n    runs-on: x\n    steps:\n      - run: npx prettier --check src\n        working-directory: ci\n")
+
+    def status() -> dict:
+        packages._cache.clear()
+        return {p.path: p.formatter for p in packages.find_packages(tmp_path, tmp_path)}
+
+    got = status()
+    # A lint script or a prettier dependency is no evidence; a Markdown-only check is none either.
+    assert got["apps/plain"] == {"status": "none", "evidence": []} and got["md"]["status"] == "none"
+    assert got["solo"]["evidence"] == [{"kind": "script", "path": "solo/package.json", "detail": "format: prettier --check src", "scope": "package"}]
+    assert got["ci"]["evidence"] == [{"kind": "ci", "path": ".github/workflows/ci.yml", "detail": "npx prettier --check src", "scope": "package"}]
+    assert [a.split(":")[0] for a in packages.formatter_advisories(packages.find_packages(tmp_path, tmp_path))] == [".", "apps/plain", "md"]
+
+    # A workspace member inherits the root config.
+    write(tmp_path, ".prettierrc.json", "{}")
+    got = status()
+    assert got["apps/plain"]["evidence"] == [{"kind": "config", "path": ".prettierrc.json", "detail": ".prettierrc.json", "scope": "workspace root ."}]
+    # A config that does not parse, or a reusable workflow, makes the check incomplete, never "none".
+    write(tmp_path, ".prettierrc.json", "{not json")
+    assert status()["apps/plain"]["status"] == "incomplete"
+    (tmp_path / ".prettierrc.json").unlink()
+    write(tmp_path, ".github/workflows/lint.yml", "jobs:\n  shared:\n    uses: org/repo/.github/workflows/fmt.yml@main\n")
+    got = status()
+    assert got["md"]["status"] == "incomplete" and got["solo"]["status"] == "found"
+    assert "org/repo/.github/workflows/fmt.yml@main" in got["md"]["unread"][0]
