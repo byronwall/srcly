@@ -118,31 +118,39 @@ def copy_checkout(top: Path, dest: Path) -> list[Path]:
     def lines(*args: str) -> list[str]:
         return [x for x in _git(top, *args).split("\0") if x]
 
-    made: set[Path] = set()
+    made: dict[Path, bool] = {}
     linked: list[Path] = []
+    dest.mkdir(parents=True, exist_ok=True)
+    own = Path(os.path.realpath(dest))
+    links: list[tuple[Path, Path]] = []
 
-    def parent(p: Path) -> None:
+    def parent(p: Path) -> bool:
+        """
+        Make ``p``'s folder; False when ``p`` is there already or its folder is a link out of the copy (a linked venv
+        or submodule, #820): srcly never writes through a link into the checkout.
+        """
         if p.parent not in made:
-            p.parent.mkdir(parents=True, exist_ok=True)
-            made.add(p.parent)
+            near = next(a for a in (p.parent, *p.parent.parents) if os.path.lexists(a))
+            made[p.parent] = Path(os.path.realpath(near)).is_relative_to(own)
+            if made[p.parent]:
+                p.parent.mkdir(parents=True, exist_ok=True)
+        return made[p.parent] and not os.path.lexists(p)
 
     for rel in lines("ls-files", "-z", "-co", "--exclude-standard"):
         src, out = top / rel, dest / rel
         if src.is_symlink():
-            parent(out)
-            os.symlink(os.readlink(src), out)
+            links.append((src, out))  # last, once the copy holds the venvs a link may name
         elif src.is_file():
-            parent(out)
-            shutil.copy(src, out)
+            if parent(out):
+                shutil.copy(src, out)
         elif src.is_dir():  # a submodule
-            parent(out)
-            os.symlink(src, out)
+            if parent(out):
+                os.symlink(src, out)
     for rel in lines("ls-files", "-z", "-oi", "--exclude-standard", "--directory"):
         src, out = top / rel.rstrip("/"), dest / rel.rstrip("/")
         if src.name == "node_modules" and src.is_dir():
             # A dependency folder (or a link to one): link it, never copy it.
-            if not out.exists():
-                parent(out)
+            if parent(out):
                 os.symlink(src, out)
                 linked.append(src)
         elif src.is_dir() and (venvs := [src] if src.name in LINKED else _venvs(src)):
@@ -150,15 +158,20 @@ def copy_checkout(top: Path, dest: Path) -> list[Path]:
             # checkout's. `uv run --active` recreates the venv VIRTUAL_ENV names, wherever it is (#732).
             for venv in venvs:
                 out = dest / venv.relative_to(top)
-                if not out.exists():
+                if parent(out):
                     _link_venv(venv, out)
                     linked.append(venv)
         elif rel.endswith("/"):
             continue
         elif src.is_file() and not src.is_symlink() and src.stat().st_size < 1_000_000:
             # Small ignored files a test may read, such as `.env.test`.
-            parent(out)
-            shutil.copy(src, out)
+            if parent(out):
+                shutil.copy(src, out)
+    # A link that names the checkout by its absolute path names the copy, as an environment path does (#771).
+    to_copy = runners.to_copy(top, dest)
+    for src, out in links:
+        if parent(out):
+            os.symlink(to_copy(os.readlink(src)), out)
     return linked
 
 
