@@ -44,6 +44,11 @@ export function fetchSymbolAt(req: { path: string; file: string; line: number; c
   return get<SymbolAt>("/api/symbols/at", { path: req.path, file: req.file, line: req.line, column: req.column, name: req.name });
 }
 
+/** The symbols one file declares, with export flags and incoming references: the code viewer's outline. */
+export function fetchFileSymbols(req: { path: string; file: string }): Promise<SymbolSearch> {
+  return get<SymbolSearch>("/api/symbols/file", { path: req.path, file: req.file });
+}
+
 export function searchSymbols(req: { path: string; q: string; limit?: number; tests?: boolean }): Promise<SymbolSearch> {
   return get<SymbolSearch>("/api/symbols/search", { path: req.path, q: req.q, limit: req.limit, tests: req.tests });
 }
