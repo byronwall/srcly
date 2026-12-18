@@ -765,6 +765,7 @@ export default function JourneyRail(props: {
                   return (
                     <RailSection title={`Steps · ${p().name}`} count={p().steps.length}>
                       <p class="jr-muted jr-small jr-note">Each step's odds, then the share still on the path. Estimates. Point at a step to light it on the graph.</p>
+                      <LaunchLine launch={p().launch} />
                       <Show when={props.lit.unmapped.length}>
                         <p class="jr-warn jr-small">
                           {props.lit.unmapped.map((u) => `Step ${u.step}: no move from ${name(u.from)} to ${name(u.to)} on the map`).join("; ")}

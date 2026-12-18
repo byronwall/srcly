@@ -375,6 +375,7 @@ scenarios:
     title: Read a row
     paths:
       - {name: Measured, kind: proposed, steps: [{at: home, p: 0.5, why: x, adds: x, uptake: {aware: 0.4, chooses: 0.5, source: finder_opened events}}]}
+      - {name: Guessed, kind: proposed, steps: [{at: home, p: 0.5, why: x, adds: x, uptake: {aware: 0.4, chooses: 0.5, source: estimated from support tickets}}]}
       - {name: Bad, kind: proposed, steps: [{at: home, p: 0.5, why: x, adds: x, told: "", uptake: {aware: 1.4, chooses: 0.5}}, {at: list, p: 0.5, why: x, adds: x, told: 3, uptake: 0.5}]}
 """
 
@@ -394,8 +395,10 @@ def test_hidden_moves_say_whether_the_person_was_told_and_new_features_show_upta
     assert (launch["steps"], launch["measured"]) == (2, False)
     assert s1["paths"][0]["launch"] is None and m["scenarios"][0]["paths"][1]["launch"] == launch
     assert s2["paths"][0]["launch"]["measured"] is True and s2["paths"][0]["launch"]["sources"] == ["finder_opened events"]
+    # A source that says it is an estimate in other words is still an estimate.
+    assert s2["paths"][1]["launch"]["measured"] is False
     # A bad uptake is dropped, not drawn.
-    assert s2["paths"][1]["launch"] is None
+    assert s2["paths"][2]["launch"] is None
     walk = journeys_digest.render_scenario(m, "s1")
     assert "Hidden: hover · Told: not said" in walk and "Hidden: shortcut · Never shown" in walk
     assert "Hidden: shortcut · Told: ⌘K hint in the search box" in walk and "uptake: 50% aware × 60% choose it (estimate)" in walk

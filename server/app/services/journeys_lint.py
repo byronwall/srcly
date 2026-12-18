@@ -98,6 +98,7 @@ def missing_move_fix(a: str, b: str, transitions: List[Dict[str, Any]], surfaces
 
 
 HIDDEN = ("shortcut", "hover", "drag", "right-click", "unmarked")
+_ESTIMATE_RE = re.compile(r"\b(estimat\w*|guess\w*)", re.I)
 
 
 def _share(v: Any) -> bool:
@@ -163,7 +164,8 @@ def step_tags(st: Dict[str, Any], raw: Dict[str, Any], warn: Callable[..., None]
         "aware": float(up["aware"]),
         "chooses": float(up["chooses"]),
         "source": source or "estimate",
-        "measured": bool(source) and source.lower() != "estimate",
+        # Measured only when the source names launch events: "estimate", "estimated" or "a guess" is still a guess.
+        "measured": bool(source) and not _ESTIMATE_RE.search(source),
     }
 
 

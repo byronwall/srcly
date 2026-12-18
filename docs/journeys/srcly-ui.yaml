@@ -218,10 +218,10 @@ scenarios:
             verbs: [Click]
             do: the top row to select it, then Shift-Enter
             see: The code viewer opens on the file, scrolled to the function's lines
-            p: 0.3
-            why: A shortcut nothing on the row shows; its only hint is the tooltip of the small 'in <function>' link, which a person sees only by hovering that link.
+            p: 0.25
+            why: "A shortcut never shown: nothing on the row names it, and the one hint is the tooltip of the small 'in <function>' link, seen only by hovering that link. The table's never-shown shortcut (0.2), a little up for the tooltip."
             hidden: shortcut
-            told: "the 'in <function>' link's tooltip names Shift+Enter"
+            told: false
           - {at: code, verbs: [Read], do: "the function, with the metrics rail beside it", p: 0.85, why: The same landing as the click path.}
     wrong_turns:
       - at: explorer
