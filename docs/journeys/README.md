@@ -10,7 +10,8 @@ Run every command from `server/` as `uv run srcly journeys <command> ..` (or `sr
 2. **See what changed:** `diff --map <file>` lists, for each linked file changed since the stamp: lines added and removed, strings added and removed, **labels the map uses that are gone from the code**, the commits, and new files beside or imported by linked files that no surface links yet. `--no-hunks` leaves out the line diff.
 3. **Edit the map:** change what the code changed. Add new files to a surface's `files:`, rename labels, and add or remove transitions and steps.
 4. **Check:** `check` lists every problem with the YAML that fixes it, grouped by rule (a missing move is listed once with every step that needs it). It exits 1 when a linked file changed since the stamp or the map has an error; `--strict` fails on warnings too. `--verbose` lists the authoring hints.
-5. **Stamp:** `stamp --map <file>` records each linked file's hash and the commit in `<map>.lock.json`. It refuses when files changed and the map did not: either edit the map, or say why it still holds with `--reason "…"`, which the lock keeps.
+5. **Open the view:** `show` and `check` end with `View: http://127.0.0.1:8765/?repo=…&view=journeys&jmap=…` and the command that serves it (`srcly <repo> --port 8765`). `--port` changes the port in both. Open that URL once the server is up; do not read srcly's source to build it.
+6. **Stamp:** `stamp --map <file>` records each linked file's hash and the commit in `<map>.lock.json`. It refuses when files changed and the map did not: either edit the map, or say why it still holds with `--reason "…"`, which the lock keeps.
 
 `files [paths…]` answers the other direction: which maps and surfaces link a file. The code viewer shows the same under **In journeys**.
 
@@ -92,7 +93,7 @@ scenarios:
       - {at: explorer, turn: "Clicks the top row, expecting the code to open", cost: The treemap zooms instead}
 ```
 
-Quote a value that holds a colon, starts with a quote, or has a comma inside `{ }` or `[ ]`: unquoted, YAML splits it, and `check` names the stray piece.
+Quote a value that holds a colon, starts with a quote, or has a comma inside `{ }` or `[ ]`: unquoted, YAML splits it, and `check` names the stray piece. Write titles (`closes`, `uses`, gap names) as block lists (`- item` per line); a title with a comma in a `[ ]` list becomes two names.
 
 ## Proposals
 
@@ -101,7 +102,8 @@ The map file holds today only: the screens that exist, the moves between them, a
 ```yaml
 proposal: Worst functions in Compare       # the title the picker and the Proposals page show
 summary: One sentence on what changes for the person.
-closes: [No function-level view of a change]   # titles from the map's gaps
+closes:                                    # titles from the map's gaps, one per line, each as the map writes it
+  - No function-level view of a change
 uses: [example-base]                     # optional: other proposals whose screens and moves this one stands on
 surfaces:                                  # new screens; each is proposed, so status is implied
   p_fn_regressions:

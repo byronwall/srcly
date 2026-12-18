@@ -343,6 +343,23 @@ def _missing_hint(path: str, files: Set[str], renames: Dict[str, str]) -> Option
     return None
 
 
+def _split_title(ref: Ref, name: str, idx: _Anchors) -> str | None:
+    """A name that is one piece of a title with commas in it: `only: [a, b, and c]` is three items. The joined
+    run of adjacent items (with ", ") that names a real declaration or test title, when the run holds ``name``."""
+    names = ref.only or []
+    at = [i for i, n in enumerate(names) if n == name]
+    if not at:
+        return None
+    for start in range(len(names)):
+        for end in range(len(names), start + 1, -1):
+            if not start <= at[0] < end:
+                continue
+            joined = ", ".join(names[start:end])
+            if idx.candidates(ref.path, joined, ref.role == "tests"):
+                return joined
+    return None
+
+
 def _resolve_ref(root: Path, ref: Ref, head: Tree, idx: _Anchors) -> Dict[str, Any]:
     """The resolved form of one reference at head, for the JSON and the rules."""
     out: Dict[str, Any] = {"role": ref.role, "path": ref.path, "exists": ref.path in head.files}
@@ -538,6 +555,8 @@ def check(
                 else:
                     msg = f"{r.role}: only {a['name']!r} matches no {what} in {r.path}"
                     hint = None if anchors.supported(r.path) else "only: works in TS, JS and Python files"
+                    if (joined := _split_title(r, a["name"], head_idx)) is not None:
+                        hint = f"quote it: the adjacent only items joined with \", \" are the title {joined!r}; a comma inside `[ ]` split it. Write the list as `- \"{joined}\"` on its own line"
                 diags.append(Diagnostic("stale-pointer", "error", msg, file=n.file, node=cid, path=r.path, suggestion=hint))
             cls = res["class"]
             if r.role in CODE_ROLES and r.path not in sizes:
