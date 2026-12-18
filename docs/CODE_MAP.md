@@ -578,7 +578,7 @@ The tsx-data-flow analysis lives in `engine/`, a standalone Node package with it
 
 - `DESIGN.md` — visual design system.
 - `docs/adding-a-metric.md` — the end-to-end checklist for a new metric.
-- `scripts/bootstrap.sh`, `scripts/check.sh`, `.githooks/pre-push` — worktree setup and the local copy of CI.
+- `scripts/bootstrap.sh`, `scripts/check.sh`, `.githooks/pre-push` — worktree setup and the local copy of CI (the hook runs only the fast checks).
 - `scripts/dev-ports.sh`, `scripts/dev-server.sh` — per-worktree dev ports and the servers `.claude/launch.json` runs.
 - `client/scripts/shot.mjs` (`pnpm shot`) — 2x screenshots of the running app; `data-scan-state` on the app shell in `client/src/App.tsx` is its ready signal.
 - `docs/design-audits/`, `docs/analysis/` — past audits and language-analysis notes.

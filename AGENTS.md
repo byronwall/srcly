@@ -24,7 +24,7 @@
 
 - First thing in a fresh worktree: `scripts/bootstrap.sh` (node_modules, server venv, git hooks, `.claude/launch.json`). It replaces a `launch.json` copied from another checkout, which would start a server with no data-flow engine ("Data flow N/A").
 - Dev servers: `preview_start` `srcly-api` then `srcly-client`. Each worktree has its own port pair (`scripts/dev-ports.sh`) and its client proxies to its own API; don't hand-edit ports. Read the main checkout through `git show origin/main:<path>`: `~/Projects/srcly` may be on another branch.
-- `scripts/check.sh` runs what CI's `build` job runs (`client`, `engine`, `server`, or `--changed`); the pre-push hook runs `--changed`.
+- `scripts/check.sh` runs what CI's `build` job runs (`client`, `engine`, `server`, or `--changed`); `--fast` skips the tests. The pre-push hook runs `--changed --fast` (typecheck and lint only, a few seconds); CI runs the tests, so run `scripts/check.sh --changed` before pushing a risky change.
 - Client types: `cd client && pnpm typecheck` (`tsc -b`). `tsc -p .` checks nothing: `client/tsconfig.json` only holds references.
 - `browser` is `cd client && pnpm e2e` (Playwright, `client/e2e/`). Iterate on one test with `pnpm e2e -g "<name>"` (about 13s); run the whole suite once before the PR. Select by `data-*` attributes, never by drawn or truncated text or pixel positions: CI's Linux fonts are wider than macOS's.
 - Screenshots: `cd client && pnpm shot <url> ../tmp/shots/<name>.png` (2x, waits for `data-scan-state="ready"`; `--dark`, `--click`, `--hover` for a hover card such as `--hover '[data-edge="<id>"]'`, `--selector`). A native `title` tooltip never shows in a capture. App URLs: `?repo=<abs path>&view=treemap|graph&at=<file>`.

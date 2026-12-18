@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
-# Run the checks for the areas this branch changed (scripts/check.sh --changed).
+# Fast checks only (typecheck and lint, no tests) for the areas this branch changed.
+# CI runs the tests. To run what CI runs by hand: scripts/check.sh --changed
 # Skip once with `git push --no-verify`.
-exec "$(git rev-parse --show-toplevel)/scripts/check.sh" --changed
+exec "$(git rev-parse --show-toplevel)/scripts/check.sh" --changed --fast
