@@ -106,7 +106,9 @@ def test_saved_result_reads_back_only_for_its_own_root_and_files(tmp_path):
     state.saved.save(state.KIND, root, report.as_dict())
     state.saved.save(state.KIND, nested, state.StateReport(str(nested), "na", "no TypeScript", fingerprint="fp2", started=1.0).as_dict())
     assert state.snapshot(root, "fp").status == "ok"  # the nested N/A never stands in for the scan's result
-    assert state.snapshot(root, "changed").reason == state.NOT_RUN
+    # #876: older source and never checked read differently.
+    assert state.snapshot(root, "changed").reason == state.STALE
+    assert state.snapshot(tmp_path / "other", "fp").reason == state.NOT_RUN
 
 
 def test_viewer_marks_only_from_the_run_behind_the_tree(tmp_path):

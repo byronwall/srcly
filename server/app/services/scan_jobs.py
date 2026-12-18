@@ -285,13 +285,13 @@ class ScanJob(ScanObserver):
         result = activity.collect(self.root_path, window)
         checks = self.findings_result()
         # Data-flow metrics only from a `--dataflow` run on these very files: the engine never starts here.
-        flow = dataflow_signals.cached(self.root_path)
-        flow = flow if flow is not None and flow.status == "ok" and flow.fingerprint == self.fingerprint else None
+        # With none, each TS file's six metrics are N/A with why (never run, older source, or the failure).
+        flow = dataflow_signals.snapshot(self.root_path, self.fingerprint)
         # No result for these files: the count is N/A with how to get one, never "not measured".
         machines = dataflow_state.snapshot(self.root_path, self.fingerprint)
         signature = (
             result.status, result.reason, result.note, result.head, result.repo_root, len(result.files),
-            checks.status, id(self.findings_job), id(flow), (machines.status, machines.fingerprint, machines.started),
+            checks.status, id(self.findings_job), (flow.status, flow.reason, flow.fingerprint, id(flow.result)), (machines.status, machines.fingerprint, machines.started),
         )
         with self._result_json_lock:
             hit = self._overlay_json.get(window)
@@ -300,8 +300,7 @@ class ScanJob(ScanObserver):
         tree = json.loads(self.result_json())
         activity.apply_to_tree(tree, result, activity.scan_path_mapper(self.root_path, result))
         findings.apply_to_tree(tree, checks)
-        if flow is not None:
-            dataflow_signals.apply_to_tree(tree, flow)
+        dataflow_signals.apply_to_tree(tree, flow)
         dataflow_state.apply_to_tree(tree, machines)
         # The code viewer sends this back, so its marks come from the run behind these counts.
         tree["state_snapshot"] = machines.key()
