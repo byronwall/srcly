@@ -260,6 +260,20 @@
 .jr-score-row:active td, .jr-score-row:focus-visible td { background: var(--plc-surface-pressed); }
 .jr-score-title { display: block; font-weight: 600; color: var(--plc-on-surface); }
 .jr-score-q { display: block; }
+.jr-score-peek .jr-marks { outline: 1px solid var(--plc-border-strong); outline-offset: 2px; border-radius: 2px; }
+/* The mark key under the intro: the same marks the strips draw. */
+.jr-score > p.jr-score-key { display: flex; flex-wrap: wrap; gap: 2px 14px; margin: 0 0 4px; }
+.jr-score-key > span { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
+/* The path card: one row per step, aligned columns. */
+.jr-pathcard-via { font-weight: 500; color: var(--jr-proposed); }
+.jr-pathcard-sum { margin-top: 2px; color: var(--plc-on-muted); font-variant-numeric: tabular-nums; }
+.jr-pathcard-steps { display: grid; grid-template-columns: 16px 12px minmax(0, 1fr) auto 52px; gap: 3px 8px; align-items: center; margin: 8px 0 0; padding: 0; list-style: none; font-variant-numeric: tabular-nums; }
+.jr-pathcard-steps > li { display: contents; }
+.jr-pathcard-n { color: var(--plc-on-subtle); text-align: right; font-size: 11px; }
+.jr-pathcard-at { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.jr-pathcard-p { color: var(--plc-on-muted); text-align: right; }
+.jr-pathcard-left { color: var(--plc-on-subtle); text-align: right; font-size: 11px; }
+.jr-pathcard-hit > .jr-pathcard-at, .jr-pathcard-hit > .jr-pathcard-p { font-weight: 600; color: var(--plc-on-surface); }
 .jr-score-h { margin: 20px 0 2px; font-size: 13px; font-weight: 600; color: var(--plc-on-surface); }
 .jr-build { list-style: none; margin: 4px 0 0; padding: 0; max-width: 1180px; }
 .jr-build-row { display: grid; gap: 12px; align-items: baseline; width: 100%; padding: 5px 8px; border-radius: 5px; text-align: left; font-size: 12.5px; outline: none; cursor: pointer; }
@@ -455,12 +469,15 @@ p.jr-noted .jr-kind-icon { margin-top: 2px; }
 
 /* The scorecard's columns are set once, so switching proposal (a longer name, other values) moves no column. */
 .jr-score-table:not(.jr-props-table) { table-layout: fixed; }
-.jr-score-table th.jr-score-idcol { width: 92px; }
-.jr-score-table td.jr-score-idcol { overflow: hidden; text-overflow: ellipsis; }
-.jr-score-table th.jr-score-num { width: 84px; }
-.jr-score-table th.jr-score-propcol { width: 132px; }
+/* A path column fits a full row of 8 marks (110px) plus padding, so every strip wraps at the same step. */
+.jr-score-table th.jr-score-num { width: 126px; }
+.jr-score-table th.jr-score-lift { width: 56px; }
+.jr-score-table th.jr-score-propcol { width: 136px; }
 .jr-score-table th.jr-score-verdict { width: 104px; }
-.jr-score-table th.jr-score-drop { width: 196px; }
+.jr-score-table th.jr-score-drop { width: 180px; }
+/* Narrow: the click strip's ◆ or × and its path card carry where clicking loses most, so that column goes first. */
+.jr-score { container-type: inline-size; }
+@container (max-width: 760px) { .jr-score-table .jr-score-drop { display: none; } }
 .jr-score-table th .jr-score-sort { max-width: 100%; }
 .jr-score-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .jr-score-table th.jr-score-num .jr-score-sort { flex-direction: row; }
