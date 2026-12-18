@@ -14,6 +14,7 @@ import {
   unscoredText,
   usageIndex,
   verbFamily,
+  evidenceText,
   type Expect,
   type FileState,
   type Into,
@@ -186,19 +187,16 @@ const usesLine = (uses: StepUse[]) => {
   return `${plural(uses.length, "step")} in ${plural(sc, "scenario")}`;
 };
 
-const EVIDENCE_LABEL = { pass: "Passes", fail: "Fails", stale: "Stale", none: "No result recorded" } as const;
-
 // An expectation's test and its last recorded result: a pass or failure at the commit checked out now, a stale one
 // from another commit or an older test, or none. Recorded with `srcly journeys record`; it never changes the odds.
 function ExpectEvidence(p: { e: Expect }) {
   const ev = () => p.e.evidence ?? { state: "none" as const };
   return (
     <div class="jr-small jr-expect-test" data-journey-expect-evidence={ev().state}>
-      <span class={`jr-evidence jr-evidence-${ev().state}`}>{EVIDENCE_LABEL[ev().state]}</span>
+      <span class={`jr-evidence jr-evidence-${ev().state}`}>{evidenceText(p.e)}</span>
       <Show when={ev().state !== "none"}>
         <span class="jr-muted">
-          {" "}
-          · {ev().state === "stale" ? `${ev().result} ` : ""}at <code>{(ev().commit ?? "no commit").slice(0, 8)}</code>, {(ev().recorded ?? "").slice(0, 10)}
+          , {(ev().recorded ?? "").slice(0, 10)}
           {ev().why ? ` · ${ev().why}` : ""}
         </span>
       </Show>

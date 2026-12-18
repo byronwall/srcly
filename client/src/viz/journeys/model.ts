@@ -144,6 +144,15 @@ export interface Expect {
   evidence?: { state: "pass" | "fail" | "stale" | "none"; result?: "pass" | "fail"; commit?: string | null; recorded?: string; why?: string };
 }
 
+/** An expectation's recorded test result in a few words: "Passes at 1a2b3c4d", "Stale: passed at …", "No result recorded". */
+export function evidenceText(e: Expect): string {
+  const ev = e.evidence ?? { state: "none" as const };
+  if (ev.state === "none") return "No result recorded";
+  const at = `at ${(ev.commit ?? "no commit").slice(0, 8)}`;
+  if (ev.state === "stale") return `Stale: ${ev.result === "pass" ? "passed" : "failed"} ${at}`;
+  return `${ev.state === "pass" ? "Passes" : "Fails"} ${at}`;
+}
+
 export interface Scenario {
   id: string;
   title: string;
