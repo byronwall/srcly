@@ -86,6 +86,9 @@ import {
   type FileDecls,
   type Scored,
   type TestLevel,
+  RECIPE_URL,
+  SCHEMA_URL,
+  draftPrompt,
 } from "./model";
 
 const fmt = (n: number) => Math.round(n).toLocaleString("en-US");
@@ -2058,12 +2061,23 @@ function CapCard(props: { node: CapNode; el: HTMLElement; crumb: CapNode[]; chan
   );
 }
 
-const SCHEMA_URL = "https://github.com/byronwall/srcly/blob/main/docs/capabilities.md";
-const RECIPE_URL = "https://github.com/byronwall/srcly/blob/main/skills/srcly-capabilities/SKILL.md";
-
-/** A repo with no area files: how big the mapping job is, and where to start. */
+/** A repo with no area files: how big the mapping job is, where to start, and a prompt to hand an agent. */
 function NoMap(props: { map: CapMap }) {
   const link = "font-semibold text-[var(--plc-accent)] transition-colors duration-150 hover:text-[var(--plc-accent-hover)]";
+  const [copy, setCopy] = createSignal<"idle" | "copied" | "failed">("idle");
+  let timer: number | undefined;
+  onCleanup(() => clearTimeout(timer));
+  const prompt = () => draftPrompt(props.map.root ?? ".", props.map.loc);
+  const copyPrompt = async () => {
+    clearTimeout(timer);
+    try {
+      await navigator.clipboard.writeText(prompt());
+      setCopy("copied");
+      timer = window.setTimeout(() => setCopy("idle"), 1600);
+    } catch {
+      setCopy("failed"); // stays: the prompt is shown below to copy by hand
+    }
+  };
   return (
     <div class="max-w-prose p-6" data-cap-nomap>
       <h2 class="rail-title">No capability map yet</h2>
@@ -2099,6 +2113,18 @@ function NoMap(props: { map: CapMap }) {
           Check a draft with <code>uvx srcly capabilities check .</code>
         </li>
       </ul>
+      <Show when={props.map.root}>
+        <p class="rail-prose flex items-center gap-2">
+          <button type="button" class="cap-assign cap-nomap-copy" onClick={copyPrompt} data-cap-nomap-copy={copy()}>
+            {copy() === "copied" ? "Copied" : "Copy drafting prompt"}
+          </button>
+          <span class="text-[var(--plc-on-subtle)]">for an agent working in this repository.</span>
+        </p>
+        <Show when={copy() === "failed"}>
+          <p class="rail-prose" role="alert">Could not copy to the clipboard. Select the prompt and copy it:</p>
+          <textarea class="cap-nomap-prompt" readonly rows={12} value={prompt()} data-cap-nomap-prompt ref={(el) => queueMicrotask(() => el.select())} />
+        </Show>
+      </Show>
     </div>
   );
 }
@@ -2784,6 +2810,9 @@ const CSS = `
 .cap-decl-owner { font-size: 11px; color: var(--plc-on-muted); text-decoration: underline; text-decoration-color: var(--plc-border); text-underline-offset: 2px; }
 .cap-assign { flex: none; height: 26px; padding: 0 10px; border-radius: 6px; font-size: 12px; font-weight: 500; color: var(--plc-on-accent, white); background: var(--plc-accent); }
 .cap-assign:disabled { opacity: 0.45; cursor: default; }
+/* The width holds when the label turns to "Copied". */
+.cap-nomap-copy { min-width: 11.5em; }
+.cap-nomap-prompt { width: 100%; box-sizing: border-box; padding: 8px; border-radius: 6px; border: 1px solid var(--plc-border, color-mix(in oklab, var(--plc-on-surface) 18%, transparent)); background: var(--plc-surface); color: var(--plc-on-surface); font: 12px/1.45 var(--plc-font-mono, ui-monospace, monospace); resize: vertical; }
 /* A parent tile's children: quiet outlines under the tile's own text, never a click target. */
 .cap-inner { position: absolute; box-sizing: border-box; pointer-events: none; border: 1px solid color-mix(in oklab, var(--plc-on-surface) 18%, transparent); border-radius: 2px; overflow: hidden; }
 .cap-inner-own { border-style: dashed; }
