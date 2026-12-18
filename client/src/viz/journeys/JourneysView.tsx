@@ -490,6 +490,7 @@ export default function JourneysView(props: { rootPath: string; onOpenAt: (at: s
                 scenarioNo={scenarioNo()}
                 onSurface={(id) => selectSurface(id)}
                 onScenario={(id, at) => go({ jmode: undefined, jscen: id, jpath: at?.path, jstep: at?.step ? String(at.step) : undefined, ...NONE })}
+                onProposal={pickProposal}
               />
             </Show>
             <Show when={mode() === "proposals"}>

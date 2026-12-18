@@ -222,6 +222,24 @@ export interface JourneyMap {
   proposal_folder: string;
   /** One row per proposal, then All (when there is any), for the picker and the Proposals page. */
   proposals: ProposalRow[];
+  /** The proposals in the order they can be built: each after the ones it uses, with its own size and the running total. */
+  build_order: BuildStep[];
+}
+
+export interface BuildStep {
+  proposal: string;
+  title: string;
+  /** The proposals it uses, built before it. */
+  uses: string[];
+  /** Its own new screens. */
+  screens: { id: string; title: string; size: Effort["size"] | null }[];
+  units: number;
+  unsized: string[];
+  /** Units of work up to and including this step. */
+  total_units: number;
+  points: number;
+  /** Its `uses` form a cycle, so it cannot be ordered. */
+  cycle: boolean;
 }
 
 /** A proposal at a glance, each checked and analysed against today on its own (services/journeys_proposals.py). */
@@ -254,8 +272,9 @@ export interface ProposalRow {
   lifted: number;
   /** Lift points summed over the scenarios it improves. */
   points: number;
-  /** Every new screen its paths stand on (its own and those it uses), with whether it is its own. */
-  build: { surface: string; title: string; effort: Effort | null; own: boolean }[];
+  /** Every screen it needs built: its own and those of every proposal it uses; `stood` when one of its paths stands on it. */
+  build: { surface: string; title: string; effort: Effort | null; own: boolean; proposal: string | null; stood: boolean }[];
+  /** Units of work for every screen in `build`. */
   units: number;
   unsized: string[];
   /** Points per unit of work, once every screen it needs has a size. */
