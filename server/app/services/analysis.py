@@ -63,6 +63,9 @@ def _default_max_workers() -> int:
 
     We keep 1 core of headroom so the main process / OS remains responsive.
     """
+    cap = os.environ.get("SRCLY_MAX_ANALYSIS_WORKERS", "")
+    if cap.isdigit() and int(cap) > 0:  # `srcly mutate` sets 1: each of its parallel test runs scans on its own
+        return int(cap)
     cpu = os.cpu_count() or 4
     return max(1, cpu - 1)
 
