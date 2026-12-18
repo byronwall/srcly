@@ -31,11 +31,10 @@ def branches(file_path: str, start: int, end: int) -> dict[str, Any] | None:
         return None
     kinds = Counter(m["note"] for m in points)
     operators = sum(n for kind, n in kinds.items() if kind in OPERATORS)
-    nests = [
-        (int(m["note"].split()[-1]), m["line"])
-        for m in found.get("max_nesting_depth", [])
-        if start <= m["line"] <= end and m["note"].startswith("depth ")
-    ]
+    # The file's deepest blocks, as the whole-file Nesting overlay marks them.
+    blocks = found.get("max_nesting_depth", [])
+    cutoff = markers.nesting_cutoff(max((m["amount"] for m in blocks), default=0))
+    nests = [(m["amount"], m["line"]) for m in blocks if start <= m["line"] <= end and m["amount"] >= cutoff]
     nests.sort(key=lambda d: (-d[0], d[1]))
     return {
         "decision_points": len(points),

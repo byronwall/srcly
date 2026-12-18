@@ -4,6 +4,44 @@ import { witnessOf } from "../../utils/explorerColumns";
 import { formatMetricValue, naReasonFor } from "../../utils/metricsStore";
 import { cx } from "../ui/classes";
 
+// Rows whose Scope and File max compare functions: they get a rank in the file.
+const RANKED = new Set(["complexity", "cognitive_complexity"]);
+// Below this many functions a percentile says little; the rank alone shows.
+const THIN_COHORT = 5;
+
+/** The file's functions' values for a metric (methods and callbacks included, display scopes skipped). */
+function fileFunctionValues(fileNode: any, id: string): number[] {
+  const out: number[] = [];
+  const stack = [...(fileNode?.children ?? [])];
+  while (stack.length) {
+    const n = stack.pop();
+    const v = n?.metrics?.[id];
+    if (n?.type === "function" && n.kind === "function" && typeof v === "number") out.push(v);
+    stack.push(...(n?.children ?? []));
+  }
+  return out.sort((a, b) => a - b);
+}
+
+/**
+ * Where a value stands among the file's functions, in words that need no color:
+ * "rank 1 of 26 · p96" (the median in the title). With no scope, the file's median.
+ */
+export function fileRank(values: number[], scopeValue: number | null): { text: string; title: string } | null {
+  const n = values.length;
+  if (n < 2) return null;
+  const median = n % 2 ? values[(n - 1) / 2] : (values[n / 2 - 1] + values[n / 2]) / 2;
+  const med = Number.isInteger(median) ? String(median) : median.toFixed(1);
+  if (scopeValue === null) {
+    return { text: `median ${med} · ${n} fns`, title: `The median of this file's ${n} functions is ${med}.` };
+  }
+  const rank = 1 + values.filter((v) => v > scopeValue).length;
+  const below = values.filter((v) => v < scopeValue).length;
+  const pct = Math.round((100 * below) / n);
+  const title = `Rank ${rank} of ${n} functions in this file; higher than ${below} of them; median ${med}.`;
+  if (n < THIN_COHORT) return { text: `rank ${rank} of ${n} fns`, title };
+  return { text: `rank ${rank} of ${n} · p${pct}`, title };
+}
+
 /**
  * One table of the metrics that apply to this file: grouped Size ·
  * Complexity · language, with the open scope's value beside the file's.
@@ -17,6 +55,8 @@ export function MetricsTable(props: {
   canLocate: (metricId: string) => boolean;
   activeMetric: () => string | null;
   onToggleMetric: (metricId: string) => void;
+  /** How the active metric's marks add up to its value. */
+  markSummary?: () => string | null;
   /** Open a scope of this file (the function or component behind a max). */
   onSelectNode?: (node: any) => void;
 }) {
@@ -47,17 +87,26 @@ export function MetricsTable(props: {
     }
     return null;
   };
+  const rank = (id: string, scope: number | null | undefined) => {
+    if (!RANKED.has(id)) return null;
+    if (hasScope() && (props.scopeNode?.kind !== "function" || typeof scope !== "number")) return null;
+    return fileRank(fileFunctionValues(props.fileNode, id), hasScope() ? (scope as number) : null);
+  };
   const anyLocatable = () => sections().some((s) => s.rows.some((r) => props.canLocate(r.id)));
 
   return (
     <div>
-      {/* One fixed line, so picking a metric never shifts the table. */}
-      <p class="mb-2 h-4 truncate pl-1.5 text-[11px] text-[var(--plc-on-subtle)]">
+      {/* Three fixed lines, so picking a metric never shifts the table. */}
+      <p
+        class="mb-2 line-clamp-3 h-[45px] pl-1.5 text-[11px] leading-[15px] text-[var(--plc-on-subtle)]"
+        data-mark-summary
+        title={props.markSummary?.() ?? undefined}
+      >
         <Show
           when={props.activeMetric()}
           fallback={anyLocatable() ? "Click a metric to mark its lines in the code" : ""}
         >
-          Marked in the code · Esc clears
+          {props.markSummary?.() ?? "Marked in the code · Esc clears"}
         </Show>
       </p>
       <table class="w-full table-fixed border-collapse text-[12px]">
@@ -96,6 +145,7 @@ export function MetricsTable(props: {
                   const active = () => props.activeMetric() === row.id;
                   return (
                     <tr
+                      data-metric-row={row.id}
                       role={locatable() ? "button" : undefined}
                       tabIndex={locatable() ? 0 : undefined}
                       aria-pressed={locatable() ? active() : undefined}
@@ -145,6 +195,14 @@ export function MetricsTable(props: {
                               in <span class="underline decoration-dotted underline-offset-2">{w().name}</span>
                               {w().start_line > 0 ? ` · L${w().start_line}` : ""}
                             </button>
+                          )}
+                        </Show>
+                        {/* How far the value sits from the file's other functions; text, so it survives a saturated color. */}
+                        <Show when={rank(row.id, row.scope)}>
+                          {(r) => (
+                            <span data-file-rank class="plc-data-sm block truncate font-normal text-[var(--plc-on-subtle)]" title={r().title}>
+                              {r().text}
+                            </span>
                           )}
                         </Show>
                       </td>
