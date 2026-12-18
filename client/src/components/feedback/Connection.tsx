@@ -12,7 +12,7 @@ import {
   inflight,
   info,
   isNetworkError,
-  isOutageError,
+  explainByOutage,
   lastOkAt,
   liveness,
   nextCheckAt,
@@ -22,10 +22,10 @@ import {
   recoveries,
   registerWaiting,
   retried,
-  suspect,
   waiting,
 } from "../../services/connection";
 import { location as navLocation } from "../../navigation/store";
+import { failedChunk } from "../../utils/retryableLazy";
 
 const sq = (s: string) => (/^[\w./@:=-]+$/.test(s) ? s : `'${s.replace(/'/g, `'\\''`)}'`);
 
@@ -253,18 +253,32 @@ export function PendingView(props: { what: string; match: RegExp; resumes?: bool
 const lastAutoRetry = new Map<string, number>();
 
 function RecoverNotice(props: { name: string; err: unknown; reset: () => void; overlay?: { onCancel: () => void } }) {
-  // Decided once, when it failed: a later phase change must not turn a real error into an outage or back.
-  const network = isOutageError(props.err);
-  if (network) {
-    suspect(isNetworkError(props.err) ? "network" : "status");
-    onCleanup(registerWaiting(props.name));
-  }
+  // Decided once, by the server's own answer: null while a status check is out, then true (it is away) or false
+  // (it answered, so the error is real). A later phase change must not turn a real error into an outage or back.
+  const [network, setNetwork] = createSignal<boolean | null>(null);
+  let unlist: (() => void) | undefined;
+  let gone = false;
+  void explainByOutage(props.err).then((outage) => {
+    if (gone) return;
+    setNetwork(outage);
+    if (outage) unlist = registerWaiting(props.name);
+  });
+  onCleanup(() => {
+    gone = true;
+    unlist?.();
+  });
+  // An old chunk that no longer exists on a rebuilt server: retrying cannot help, a reload does.
+  const stale = () => isNetworkError(props.err) && buildChanged();
+  // The server answers, yet this tab still can't load the code for it: some browsers keep a failed download until
+  // the page reloads. A reload fixes it, and the address keeps the place.
+  const stuck = () => network() === false && !!failedChunk(props.err);
+  const needsReload = () => stale() || stuck();
   // Retry when the server answers again. Never in a loop: something that fails while the server is up waits for a click.
   createEffect(
     on(
       recoveries,
       () => {
-        if (!network || Date.now() - (lastAutoRetry.get(props.name) ?? 0) < 10000) return;
+        if (!network() || Date.now() - (lastAutoRetry.get(props.name) ?? 0) < 10000) return;
         lastAutoRetry.set(props.name, Date.now());
         props.reset();
       },
@@ -272,17 +286,20 @@ function RecoverNotice(props: { name: string; err: unknown; reset: () => void; o
     ),
   );
   const message = (): JSX.Element => {
-    if (network && phase() !== "online")
+    if (network() && phase() !== "online")
       return <>Couldn't load {props.name}: the Srcly server isn't answering. It loads by itself when the server is back.</>;
-    if (network && buildChanged())
+    if (stale())
       return <>Srcly was updated since this tab opened, so this tab's copy of {props.name} is gone. Reload to get the new one; the address keeps your place.</>;
+    if (stuck())
+      return <>Couldn't load {props.name}: the server is answering, but this tab can't load the code for it again. Reload to get it; the address keeps your place.</>;
+    if (network() === null) return <>Couldn't load {props.name}. Checking whether the Srcly server is answering…</>;
     return <>Couldn't load {props.name}: {props.err instanceof Error ? props.err.message : String(props.err)}</>;
   };
   const actions = () => (
     <div class="cx-row">
-      <Show when={network && phase() === "online"}>
+      <Show when={network() !== null && phase() === "online"}>
         <Show
-          when={buildChanged()}
+          when={needsReload()}
           fallback={
             <button type="button" class="cx-btn" onClick={() => props.reset()} data-retry>
               <RotateCw size={12} aria-hidden="true" /> Try again

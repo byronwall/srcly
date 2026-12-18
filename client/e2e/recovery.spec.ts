@@ -63,9 +63,10 @@ async function stopServer(page: Page, chunks: RegExp = /\/assets\/(?!index-).*\.
   const refuse = (route: Route) => route.abort("connectionrefused");
   await page.route(/\/api(-status|\/)/, refuse);
   await page.route(chunks, refuse);
+  // Chunks first: a real server serves them again no later than it answers its status check.
   return async () => {
-    await page.unroute(/\/api(-status|\/)/);
     await page.unroute(chunks);
+    await page.unroute(/\/api(-status|\/)/);
   };
 }
 
@@ -108,7 +109,8 @@ test("a server that stays away: the header says so, the map stays, polling waits
 
 test("back after an outage: what failed loads by itself and the place is kept", async ({ page }) => {
   await openJourneys(page);
-  const start = await stopServer(page);
+  // The code viewer's own chunk: some browsers keep a failed shared dependency until a reload (the next test).
+  const start = await stopServer(page, /\/assets\/CodeModal-[^/]*\.js$/);
   await expect(chip(page)).toContainText("Server unreachable", { timeout: 10_000 });
 
   // Open a file while the server is away: the code viewer's chunk can't load, and the page says why.
@@ -166,4 +168,51 @@ test("a server rebuilt under an open tab: an old chunk asks for a reload instead
   await expect(notice).toContainText("updated since this tab opened", { timeout: 20_000 });
   await expect(notice.locator("[data-reload]")).toBeVisible();
   await expect(chip(page)).toHaveCount(0);
+});
+
+test("a real server error is shown as it is, never as an outage, and is not retried", async ({ page }) => {
+  let starts = 0;
+  await page.route(/\/api\/scans$/, (route) => {
+    if (route.request().method() !== "POST") return route.fallback();
+    starts++;
+    return route.fulfill({ status: 500, contentType: "application/json", body: JSON.stringify({ detail: "scan exploded" }) });
+  });
+  await page.goto(`/?${new URLSearchParams({ repo })}`);
+  await expect(page.getByText("scan exploded").first()).toBeVisible({ timeout: 30_000 });
+  await page.waitForTimeout(6000);
+  await expect(page.getByText(/isn't answering/)).toHaveCount(0);
+  await expect(page.locator('[data-connection="lost"]')).toHaveCount(0);
+  expect(starts).toBe(1);
+});
+
+test("a short outage that answers 500 (a stopped API behind the dev proxy) still starts by itself", async ({ page }) => {
+  // Every API request and the status check answer 500, as Vite's proxy does for a stopped API.
+  const api = /\/api(-status|\/)/;
+  await page.route(api, (route) => route.fulfill({ status: 500, body: "Internal Server Error" }));
+  await page.goto(`/?${new URLSearchParams({ repo })}`);
+  await expect(page.locator('[data-boot-error="outage"]')).toBeVisible({ timeout: 30_000 });
+  // Back well inside the 3 s it takes to call the server lost.
+  await page.unroute(api);
+  await expect(page.locator('[data-scan-state="ready"]')).toBeVisible({ timeout: 60_000 });
+  await expect(page.getByText(/isn't answering/)).toHaveCount(0);
+});
+
+test("back after an outage that broke shared chunks: the file opens, or the notice offers a reload", async ({ page }) => {
+  await openJourneys(page);
+  const start = await stopServer(page);
+  await expect(chip(page)).toContainText("Server unreachable", { timeout: 10_000 });
+  await page.evaluate(() => {
+    const u = new URL(location.href);
+    u.searchParams.set("code", "src/home.ts");
+    history.pushState(history.state, "", u);
+    dispatchEvent(new PopStateEvent("popstate", { state: history.state }));
+  });
+  const notice = page.locator('[data-recover^="the code viewer"]');
+  await expect(notice).toContainText("isn't answering");
+  await start();
+  await expect(chip(page)).toContainText("Reconnected", { timeout: 20_000 });
+  // Current Chrome loads it again; a browser that keeps failed downloads (CI's Chromium) can only reload.
+  const opened = page.locator('[data-code-file$="src/home.ts"]');
+  await expect(opened.or(notice.locator("[data-reload]"))).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByText(/isn't answering/)).toHaveCount(0);
 });

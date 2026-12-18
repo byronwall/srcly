@@ -8,7 +8,7 @@ import {
   watchScan,
   type ScanSnapshot,
 } from "../services/scanJobs";
-import { isOutageError, phase, recoveries, registerWaiting } from "../services/connection";
+import { explainByOutage, phase, recoveries, registerWaiting } from "../services/connection";
 import type { ClientStage } from "../utils/scanProgress";
 import { defaultActivityWindow, type FindingsInfo } from "../utils/metricsStore";
 import { nameScanRoot } from "../utils/explorerScope";
@@ -156,7 +156,9 @@ export function createScanStore() {
     } catch (err) {
       if (request !== activeRequest) return;
       console.error(err);
-      if (isOutageError(err)) waitForServer(request, scannedPath() ?? "", options);
+      const outage = await explainByOutage(err);
+      if (request !== activeRequest) return;
+      if (outage) waitForServer(request, scannedPath() ?? "", options);
       else setError(String(err));
     } finally {
       if (request === activeRequest) {
@@ -204,7 +206,9 @@ export function createScanStore() {
     } catch (err) {
       if (request !== activeRequest) return;
       console.error(err);
-      if (isOutageError(err)) waitForServer(request, trimmed ?? "", options);
+      const outage = await explainByOutage(err);
+      if (request !== activeRequest) return;
+      if (outage) waitForServer(request, trimmed ?? "", options);
       else setError(String(err instanceof Error ? err.message : err));
       setLoading(false);
       setScan(null);

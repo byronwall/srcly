@@ -4,7 +4,7 @@ import { createEffect, createRoot, on } from 'solid-js'
 import './index.css'
 import App from './App.tsx'
 import { loadMetricCatalog } from './utils/metricsStore'
-import { info, installConnectionWatch, isOutageError, recoveries } from './services/connection'
+import { explainByOutage, info, installConnectionWatch, recoveries } from './services/connection'
 
 // Before the first request: every /api call reports whether the server answered.
 installConnectionWatch()
@@ -15,9 +15,13 @@ const root = document.getElementById('root')
 // the dev server, or a reload during an outage) the page waits for it and starts when it answers.
 const boot = () =>
   loadMetricCatalog().then(
-    () => render(() => <App />, root!),
-    (error: unknown) => {
-      const outage = isOutageError(error)
+    () => {
+      // `render` appends: clear a waiting message left by an earlier try.
+      root!.replaceChildren()
+      render(() => <App />, root!)
+    },
+    async (error: unknown) => {
+      const outage = await explainByOutage(error)
       const message = document.createElement('div')
       message.style.cssText = 'margin:2rem;font:14px/1.5 system-ui;max-width:40rem'
       message.dataset.bootError = outage ? 'outage' : 'error'

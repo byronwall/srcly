@@ -103,7 +103,9 @@ export function describeRequest(path: string): string {
   return rules.find(([re]) => re.test(path))?.[1] ?? path;
 }
 
-const isAbort = (e: unknown) => e instanceof DOMException && e.name === "AbortError";
+/** The caller gave up (an abort, or `AbortSignal.timeout`): says nothing about the server. */
+const isAbort = (e: unknown) => e instanceof DOMException && (e.name === "AbortError" || e.name === "TimeoutError");
+const signalOf = (input: RequestInfo | URL, init?: RequestInit) => init?.signal ?? (input instanceof Request ? input.signal : null);
 
 /** Wrap `fetch` once, at startup. Idempotent. */
 export function installConnectionWatch() {
@@ -120,7 +122,7 @@ export function installConnectionWatch() {
       else noteAnswer();
       return res;
     } catch (e) {
-      if (!isAbort(e)) suspect("network");
+      if (!isAbort(e) && !signalOf(input, init)?.aborted) suspect("network");
       throw e;
     } finally {
       setInflight((list) => list.filter((r) => r !== entry));
@@ -149,6 +151,8 @@ function noteAnswer() {
 // What started the current check. A 5xx that the status check then contradicts was a real error from a live
 // server: nothing to retry. A network error that clears was a blip: what failed in it is worth one retry.
 let suspicion: "network" | "status" = "network";
+// A status check failed in this episode: the server really was away, however briefly.
+let downSeen = false;
 
 /** Something failed in a way the server being gone would explain. Ask the server before saying anything. */
 export function suspect(kind: "network" | "status" = "network") {
@@ -157,6 +161,7 @@ export function suspect(kind: "network" | "status" = "network") {
     return;
   }
   suspicion = kind;
+  downSeen = false;
   failures = 0;
   firstFailAt = Date.now();
   setPhase("checking");
@@ -202,11 +207,13 @@ async function probe(): Promise<void> {
     if (phase() === "online") {
       // A liveness check for a slow request found nothing: that is a failure like any other.
       suspicion = "network";
+      downSeen = false;
       failures = 0;
       firstFailAt = at;
       setPhase("checking");
     }
     failures++;
+    downSeen = true;
     if (phase() === "checking" && at - firstFailAt >= LOST_AFTER_MS) setPhase("lost");
     const wait = phase() === "lost" ? Math.min(1000 * 2 ** Math.max(0, failures - 2), BACKOFF_MAX_MS) : 1000;
     schedule(wait);
@@ -222,7 +229,7 @@ function recover() {
   setNextCheckAt(null);
   setPhase("online");
   if (wasLost) setReconnectedAt(Date.now());
-  if (wasLost || suspicion === "network") {
+  if (wasLost || downSeen || suspicion === "network") {
     setRetried(waiting());
     setRecoveries((n) => n + 1);
   }
@@ -258,6 +265,23 @@ async function refreshInfo() {
 export function registerWaiting(name: string): () => void {
   setWaiting((w) => (w.includes(name) ? w : [...w, name]));
   return () => setWaiting((w) => w.filter((n) => n !== name));
+}
+
+/**
+ * Did this error happen because the server is away? Asks the server before answering: a status check that
+ * answers means the error is real and is shown as it is; one that fails means it waits for the server.
+ * Callers that wait (`registerWaiting`) are retried when the server answers again, however short the outage.
+ */
+export async function explainByOutage(e: unknown): Promise<boolean> {
+  if (isAbort(e)) return false;
+  if (phase() === "lost") return true;
+  if (phase() === "online") {
+    if (!isNetworkError(e)) return false;
+    suspect("network"); // a failed module import or other request the fetch wrapper never saw
+  }
+  window.clearTimeout(checkTimer);
+  await probe();
+  return phase() !== "online";
 }
 
 /** Errors that mean "the request never got an answer", as opposed to an answer that was an error. */

@@ -8,11 +8,20 @@ import { createComponent, createMemo, createResource, untrack, type Component, t
 export function retryableLazy<P extends object>(load: () => Promise<{ default: Component<P> }>): Component<P> & { preload: () => Promise<Component<P>> } {
   let loaded: Component<P> | undefined;
   let pending: Promise<Component<P>> | undefined;
+  // Some browsers keep a failed module fetch for the page's life, so importing the same URL fails again even with
+  // the server back. After a failure, ask for the chunk the error names under a fresh URL.
+  let failed: string | undefined;
+  let tries = 0;
+  const attempt = () =>
+    failed
+      ? (import(/* @vite-ignore */ `${failed}?retry=${++tries}`) as Promise<{ default: Component<P> }>)
+      : load();
   const get = () =>
-    (pending ??= load().then(
+    (pending ??= attempt().then(
       (m) => (loaded = m.default),
       (e) => {
         pending = undefined;
+        failed = failedChunk(e) ?? failed;
         throw e;
       },
     ));
@@ -25,4 +34,10 @@ export function retryableLazy<P extends object>(load: () => Promise<{ default: C
     }) as unknown as JSX.Element;
   };
   return Object.assign(Wrapped, { preload: get });
+}
+
+/** The built chunk a failed dynamic import names (`…/assets/View-abc123.js`); none in the dev server. */
+export function failedChunk(e: unknown): string | undefined {
+  const msg = e instanceof Error ? e.message : String(e);
+  return /(https?:\/\/[^\s'"]+\/assets\/[^\s'"?]+\.js)/.exec(msg)?.[1];
 }
