@@ -64,7 +64,8 @@ const CORPUS: Corpus[] = [
 
 /** `times`: each trace's milliseconds, by `repo: file#name`. */
 type Side = { summaries: Summaries; failures: string[]; timing: string[]; times: Record<string, number>; ms: number; prepareMs: number };
-type Result = { base: { ref: string; sha: string }; head: { sha: string; dirty: boolean }; sides: { base: Side; head: Side }; moves: string[]; skipped?: string };
+/** `corpus: "base"` marks a result of this gate, whose moves come from the engine only. */
+type Result = { base: { ref: string; sha: string }; head: { sha: string; dirty: boolean }; corpus: "base"; sides: { base: Side; head: Side }; moves: string[]; skipped?: string };
 type Survey = { tier1: { ok: boolean; code?: string; message?: string }; traces?: Trace[] };
 
 const args = parseArgs(process.argv.slice(2));
@@ -94,14 +95,14 @@ function surveyBoth(): Result {
   const engine = git(["diff", "--name-only", baseSha, headSha, "--", "engine", ...CORPUS.map((item) => `:(exclude)${item.dir}`)]);
   if (!engine) {
     const empty: Side = { summaries: {}, failures: [], timing: [], times: {}, ms: 0, prepareMs: 0 };
-    return { base: { ref, sha: baseSha }, head, sides: { base: empty, head: empty }, moves: [], skipped: "the base and the head have the same engine (no file under `engine/` outside the example differs), and both sides would survey the same corpus, so nothing can move" };
+    return { base: { ref, sha: baseSha }, head, corpus: "base", sides: { base: empty, head: empty }, moves: [], skipped: "the base and the head have the same engine (no file under `engine/` outside the example differs), and both sides would survey the same corpus, so nothing can move" };
   }
   const dir = path.resolve(args.worktree ?? surveyDir());
 
   // Base first: the head's time limits are then measured on a warm disk.
   const base = survey("base", baseSha, baseSha, dir, python, null);
   const headSide = survey("head", headSha, baseSha, dir, python, base.times);
-  return { base: { ref, sha: baseSha }, head, sides: { base, head: headSide }, moves: moves(base.summaries, headSide.summaries) };
+  return { base: { ref, sha: baseSha }, head, corpus: "base", sides: { base, head: headSide }, moves: moves(base.summaries, headSide.summaries) };
 }
 
 /**
@@ -240,7 +241,11 @@ function judge(result: Result): never {
   if (args.expect) {
     const expected: Result = JSON.parse(fs.readFileSync(args.expect, "utf8"));
     const { unexpected, missing } = difference(expected.moves, result.moves);
-    if (unexpected.length || missing.length) {
+    // A PR surveyed before the corpus was held at the base lists its corpus edits' moves, which this run cannot see.
+    // Remove this branch once no open PR was surveyed before 2026-12-18.
+    if (expected.corpus !== "base") {
+      notes.push(`Not compared: the expected run (${path.basename(args.expect)}) predates the gate that holds the corpus at the base.`);
+    } else if (unexpected.length || missing.length) {
       failures.push(`the moves differ from the expected run's (${path.basename(args.expect)}, base ${expected.base.sha.slice(0, 10)}):`);
       failures.push(...unexpected.map((line) => `  unexpected: ${line}`), ...missing.map((line) => `  expected but missing: ${line}`));
     } else if (result.moves.length) {
