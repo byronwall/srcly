@@ -3,13 +3,15 @@ import {
   createMemo,
   createResource,
   createSignal,
-  lazy,
   onCleanup,
   onMount,
   Show,
   Suspense,
 } from "solid-js";
+import type { JSX } from "solid-js";
 import * as d3 from "d3";
+import { PendingView, Recoverable } from "./feedback/Connection";
+import { retryableLazy } from "../utils/retryableLazy";
 import { filterData } from "../utils/dataProcessing";
 import { useMetricsStore } from "../utils/metricsStore";
 import { addScopeBodyDummyNodes } from "../viz/treemap/utils/tree";
@@ -33,12 +35,22 @@ import { fetchCapabilities } from "../viz/capabilities/model";
 import { buildMetricsIndex } from "../viz/deps/metrics";
 import { linkedPathFor, setHoverFrom } from "../utils/hoverLink";
 
-const DependencyView = lazy(() => import("../viz/deps/DependencyView"));
-const ScatterView = lazy(() => import("../viz/scatter/ScatterView"));
-const ChangeLensView = lazy(() => import("../changelens/ChangeLensView"));
-const CapabilitiesView = lazy(() => import("../viz/capabilities/CapabilitiesView"));
-const FlowsView = lazy(() => import("../viz/flows/FlowsView"));
-const JourneysView = lazy(() => import("../viz/journeys/JourneysView"));
+// Retryable: a view whose code failed to load while the server was away loads again when it is back.
+const DependencyView = retryableLazy(() => import("../viz/deps/DependencyView"));
+const ScatterView = retryableLazy(() => import("../viz/scatter/ScatterView"));
+const ChangeLensView = retryableLazy(() => import("../changelens/ChangeLensView"));
+const CapabilitiesView = retryableLazy(() => import("../viz/capabilities/CapabilitiesView"));
+const FlowsView = retryableLazy(() => import("../viz/flows/FlowsView"));
+const JourneysView = retryableLazy(() => import("../viz/journeys/JourneysView"));
+
+/** One view's own loading and failure: its wait is named, and a failure stays inside it and retries on reconnect. */
+function ViewSlot(props: { what: string; match: RegExp; resumes?: boolean; children: JSX.Element }) {
+  return (
+    <Recoverable name={props.what}>
+      <Suspense fallback={<PendingView what={props.what} match={props.match} resumes={props.resumes} />}>{props.children}</Suspense>
+    </Recoverable>
+  );
+}
 
 interface TreemapProps {
   data: any;
@@ -331,16 +343,18 @@ export default function Treemap(props: TreemapProps) {
 
       <div ref={rowRef} class="relative flex min-h-0 flex-1">
       <div ref={containerRef} class="relative min-w-0 flex-1 overflow-hidden" data-treemap-canvas>
-        <Suspense fallback={<div class="p-3 text-[var(--plc-on-subtle)]">Loading dependencies…</div>}>
           <Show when={showDependencyGraph()}>
+            <ViewSlot what="Graph" match={/^\/api\/analysis\//}>
             <DependencyView
               rootPath={props.rootPath}
               onOpen={props.onOpenAt}
               metricsIndex={metricsIndex()}
               colorMetric={primaryMetric()}
             />
+            </ViewSlot>
           </Show>
           <Show when={showScatter()}>
+            <ViewSlot what="2×2" match={/^\/api\/analysis\//}>
             <ScatterView
               data={processedData()}
               scanRoot={props.data}
@@ -351,20 +365,29 @@ export default function Treemap(props: TreemapProps) {
               onFileSelect={(path, start, end, node) => props.onFileSelect?.(path, start, end, node)}
               onZoom={(node) => props.onZoom?.(node)}
             />
+            </ViewSlot>
           </Show>
           <Show when={showChanges()}>
+            <ViewSlot what="Changes" match={/^\/api\/(changelens|files\/commits)/}>
             <ChangeLensView data={props.data} rootPath={props.rootPath} />
+            </ViewSlot>
           </Show>
           <Show when={showCapabilities()}>
+            <ViewSlot what="Capabilities" match={/^\/api\/capabilities/}>
             <CapabilitiesView map={capMap()} scan={props.scan ?? props.data} onOpenAt={props.onOpenAt} onMapChanged={() => void refetchCapabilities()} />
+            </ViewSlot>
           </Show>
           <Show when={showFlows()}>
+            <ViewSlot what="Flows" match={/^\/api\/dataflow/}>
             <FlowsView rootPath={props.rootPath} onOpenAt={props.onOpenAt} />
+            </ViewSlot>
           </Show>
           <Show when={showJourneys()}>
+            {/* Journeys shares its list and map fetches (model.ts), so leaving and coming back resumes the same wait. */}
+            <ViewSlot what="Journeys" match={/^\/api\/journeys(\/map)?$/} resumes>
             <JourneysView rootPath={props.rootPath} onOpenAt={props.onOpenAt} />
+            </ViewSlot>
           </Show>
-        </Suspense>
         <Show when={!covered() && layoutRoot()}>
           <TreemapCanvas
             nodes={layoutNodes}

@@ -1,5 +1,5 @@
 from contextlib import asynccontextmanager
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from importlib import resources
@@ -9,6 +9,7 @@ import signal
 import threading
 
 from app.routers import analysis, capabilities, changelens, compare, dataflow, files, journeys, metrics, scans, symbols
+from app.services import server_info as server_info_service
 from app.services.dataflow import engine as dataflow_engine
 from app.services.scan_workers import cancel_all_scans
 
@@ -95,6 +96,14 @@ async def root():
     return {
         "message": "Srcly server is running. Visit /docs for API documentation."
     }
+
+
+@app.get("/api/server-info")
+async def server_info(request: Request):
+    """Version, client build and restart command. A tab reads it while the server is up, to explain an outage."""
+    bound = request.scope.get("server")
+    host, port = bound if bound else (None, None)
+    return server_info_service.server_info(static_dir, host, port)
 
 
 def _find_static_dir() -> str | None:

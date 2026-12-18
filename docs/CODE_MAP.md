@@ -266,6 +266,7 @@ Which code chunks a branch or a time window edited. User guide: `site/src/docs/p
 | Path bar with autocomplete + recent paths | `client/src/components/FilePicker.tsx` |
 | Loading / empty / error primitives | `client/src/components/feedback/States.tsx` |
 | Toasts | `client/src/components/Toast.tsx` |
+| Server connection: outage vs blip vs slow request (fetch watch, `/api-status` checks with backoff), header chip and card with the restart command, named pending views, per-view error boundaries that retry on reconnect | `client/src/services/connection.ts`, `client/src/components/feedback/Connection.tsx`, `client/src/utils/retryableLazy.ts`; restart command from `server/app/services/server_info.py` (`GET /api/server-info`); e2e `client/e2e/recovery.spec.ts` |
 | First-run screen (`AnalyzeTarget` cards) | `client/src/App.tsx` |
 | Global metric + exclusion state (context) | `client/src/utils/metricsStore.tsx` |
 | Immutable tree search + exclusions / noise removal | `client/src/utils/dataProcessing.ts` |
