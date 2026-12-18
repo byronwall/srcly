@@ -523,6 +523,12 @@ samp {
   background: color-mix(in srgb, var(--metric-hit) 9%, transparent);
 }
 
+/* A marked line that doesn't count toward the shown value (a nested
+   function's own, or outside the selected scope): neutral, not amber. */
+.code-modal-content .shiki .line.metric-hit-context {
+  --metric-hit: var(--plc-on-subtle);
+}
+
 .code-modal-content .shiki .line.metric-hit::before {
   color: var(--metric-hit);
   font-weight: 600;

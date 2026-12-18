@@ -125,6 +125,7 @@ export function CodePane(props: CodePaneProps) {
         const d = deco?.get(line);
         el.dataset.line = String(line);
         el.classList.toggle("metric-hit", Boolean(d));
+        el.classList.toggle("metric-hit-context", Boolean(d?.context));
         el.classList.toggle("metric-hit-current", d !== undefined && cursor !== null && isInHit(overlay!.hits, cursor, line));
         if (d?.first && d.note) el.dataset.note = d.note;
         else delete el.dataset.note;
@@ -325,7 +326,7 @@ export function CodePane(props: CodePaneProps) {
                   onClick={() => props.onJumpToHit(hit.line)}
                   class={cx(
                     "absolute inset-x-0 transition-opacity duration-150",
-                    o().tone === "good" ? "bg-[var(--plc-accent)]" : "bg-[var(--plc-warning)]",
+                    o().tone === "good" ? "bg-[var(--plc-accent)]" : hit.context ? "bg-[var(--plc-on-disabled)]" : "bg-[var(--plc-warning)]",
                     hit.line === o().cursorLine ? "opacity-100 ring-1 ring-[var(--plc-on-surface)]" : "opacity-60 hover:opacity-100"
                   )}
                   style={{ top: rulerTop(hit.line), height: rulerHeight(hit.line, hit.endLine) }}

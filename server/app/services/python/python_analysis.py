@@ -53,9 +53,10 @@ def _docstring(node: Node) -> Node | None:
     return None
 
 
-# Nesting at or past this depth is marked, so the overlay shows deep code
-# rather than every block. Shallower files mark their deepest blocks.
-MARKED_NESTING_DEPTH = 3
+_NESTING_NOTES = {
+    'if_statement': 'if', 'for_statement': 'for', 'while_statement': 'while',
+    'try_statement': 'try', 'with_statement': 'with', 'match_statement': 'match',
+}
 
 
 class PythonTreeSitterAnalyzer:
@@ -88,9 +89,11 @@ class PythonTreeSitterAnalyzer:
         add_cognitive(active_scopes, amount, propagate=False)
         self._mark('cognitive_complexity', node, f"+{amount} {note}")
 
-    def _mark(self, metric: str, node: Node, note: str = "", *, span: bool = False) -> None:
+    def _mark(self, metric: str, node: Node, note: str = "", *, span: bool = False, owner=None, amount: int | None = None) -> None:
         if self.markers is not None:
             self.markers.add(metric, node, note, span=span)
+            if owner is not None or amount is not None:
+                self.markers.attribute(metric, owner, amount)
 
     def analyze_file(self, file_path: str) -> FileMetrics:
         with open(file_path, 'rb') as f:
@@ -118,11 +121,9 @@ class PythonTreeSitterAnalyzer:
         top_level_functions = []
         self._scan_tree(tree.root_node, top_level_functions, [], 0)
         
-        if self.markers is not None:
-            threshold = min(MARKED_NESTING_DEPTH, self._file_max_nesting_depth)
-            for depth, node in self._nesting_nodes:
-                if threshold and depth >= threshold:
-                    self._mark('max_nesting_depth', node, f"depth {depth}")
+        # Every nesting block with its depth from the file root (see the TS analyzer).
+        for depth, node in self._nesting_nodes:
+            self._mark('max_nesting_depth', node, _NESTING_NOTES[node.type], amount=depth)
 
         # Calculate imports separately (logic is distinct and fast enough to keep separate/clean)
         import_scope = self._compute_import_scope(tree.root_node, content)
@@ -141,7 +142,7 @@ class PythonTreeSitterAnalyzer:
         # Yes, purely top-level iteration.
         total_function_length = sum(f.nloc for f in real_functions)
         average_function_length = total_function_length / len(real_functions) if real_functions else 0.0
-        parameter_count = sum(f.parameter_count for f in top_level_functions)
+        parameter_count = sum(f.parameter_count for f in real_functions)
 
         file_metrics = FileMetrics(
             nloc=nloc,
@@ -263,7 +264,7 @@ class PythonTreeSitterAnalyzer:
                 'elif_clause', 'conditional_expression',
             }:
                 current_scope.cyclomatic_complexity += 1
-                self._mark('complexity', node, _COMPLEXITY_NOTES[node_type])
+                self._mark('complexity', node, _COMPLEXITY_NOTES[node_type], owner=current_scope, amount=1)
             elif node_type == 'boolean_operator':
                 # Check text for 'and'/'or'
                 # Optimization: check text content
@@ -271,7 +272,7 @@ class PythonTreeSitterAnalyzer:
                 if 'and' in text or 'or' in text:
                      current_scope.cyclomatic_complexity += 1
                      op = node.child_by_field_name('operator')
-                     self._mark('complexity', node, op.text.decode() if op else 'and/or')
+                     self._mark('complexity', node, op.text.decode() if op else 'and/or', owner=current_scope, amount=1)
             self._cognitive(node, active_scopes)
         
         # 5. Handle Scope Creation
@@ -291,7 +292,7 @@ class PythonTreeSitterAnalyzer:
             parent_list.append(new_metrics)
             if new_metrics.parameter_count:
                 count = new_metrics.parameter_count
-                self._mark('parameter_count', node, f"{count} param{'s' if count != 1 else ''}")
+                self._mark('parameter_count', node, f"{count} param{'s' if count != 1 else ''}", owner=new_metrics, amount=count)
             
             # Function complexity default is 1
             new_metrics.cyclomatic_complexity = 1

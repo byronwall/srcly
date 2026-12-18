@@ -11,8 +11,18 @@ import os
 import re
 import tempfile
 from collections import defaultdict
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
+
+
+# The whole-file Nesting overlay marks blocks at or past this depth (or the
+# file's deepest blocks when it is shallower). The client applies the same
+# cutoff: ``NESTING_MARK_DEPTH`` in ``client/src/utils/metricMarkers.ts``.
+MARKED_NESTING_DEPTH = 3
+
+
+def nesting_cutoff(max_depth: int) -> int:
+    return min(MARKED_NESTING_DEPTH, max_depth)
 
 
 @dataclass(frozen=True)
@@ -20,9 +30,19 @@ class Marker:
     line: int
     end_line: int
     note: str = ""
+    # The scope the count goes to (its metrics object: name and lines are read
+    # at output, after components rename scopes), and how much it adds.
+    owner: object | None = None
+    amount: int | None = None
 
     def as_dict(self) -> dict:
-        return {"line": self.line, "end_line": self.end_line, "note": self.note}
+        out: dict = {"line": self.line, "end_line": self.end_line, "note": self.note}
+        if self.owner is not None:
+            o = self.owner
+            out["scope"] = {"name": o.name, "line": o.start_line, "end_line": o.end_line}
+        if self.amount is not None:
+            out["amount"] = self.amount
+        return out
 
 
 class MarkerSink:
@@ -36,6 +56,11 @@ class MarkerSink:
         start = node.start_point.row + 1
         end = node.end_point.row + 1 if span else start
         self.by_metric[metric].append(Marker(start, end, note))
+
+    def attribute(self, metric: str, owner, amount: int | None = None) -> None:
+        """Name the scope (and amount) behind the marker ``add`` just recorded for ``metric``."""
+        markers = self.by_metric[metric]
+        markers[-1] = replace(markers[-1], owner=owner, amount=amount)
 
     def add_line(self, metric: str, line: int, note: str = "") -> None:
         self.by_metric[metric].append(Marker(line, line, note))
