@@ -1,10 +1,11 @@
 import { ChevronRight } from "lucide-solid";
-import { For, Show, createEffect, createMemo, createSignal, on } from "solid-js";
+import { For, Show, createEffect, createMemo, createSignal, on, useContext } from "solid-js";
 import { cohortNodes, rankHotSpots, type HotSpotCohort } from "../utils/hotSpotRanking";
 import { isRankingMetric, metricDef, metricLabel, type MetricId } from "../utils/metricsStore";
 import { ExplorerEmpty } from "./ExplorerControls";
+import { metricCellText } from "../utils/explorerColumns";
 import { HotSpotItem } from "./HotSpotItem";
-import type { Node } from "./Explorer";
+import { ExplorerContext, findNodeByPath, type Node } from "./Explorer";
 
 /** Ranked rows shown before "Show more"; N/A rows wait in their own collapsed group. */
 const PAGE = 50;
@@ -20,9 +21,14 @@ export function HotSpotList(props: {
   data: Node | null;
   metric: MetricId;
   cohort: HotSpotCohort;
+  /** Switches between Files and Functions, from the empty state inside a function. */
+  onCohortChange?: (cohort: HotSpotCohort) => void;
+  /** The whole scan, to find the file that holds a zoomed scope. */
+  fullData?: Node | null;
   filter: string;
   onClearFilter: () => void;
 }) {
+  const explorer = useContext(ExplorerContext);
   const ranking = createMemo(() =>
     props.data ? rankHotSpots(cohortNodes(props.data, props.cohort), props.metric) : { ranked: [], na: [] }
   );
@@ -36,6 +42,23 @@ export function HotSpotList(props: {
     setActive(0);
     if (scroller) scroller.scrollTop = 0;
   }));
+
+  /** A Files list zoomed inside a code scope is empty by construction: say so, and name the scope. */
+  const insideScope = () =>
+    props.cohort === "file" && !props.filter.trim() && props.data && props.data.type !== "folder" && props.data.type !== "file"
+      ? props.data
+      : null;
+  const scopeValue = () => {
+    const scope = insideScope();
+    const def = metricDef(props.metric);
+    const raw = (scope?.metrics as Record<string, unknown> | undefined)?.[props.metric];
+    return scope && def && typeof raw === "number" && Number.isFinite(raw) ? metricCellText(def, scope) : null;
+  };
+  const containingFile = () => {
+    const scope = insideScope();
+    if (!scope || !props.fullData) return null;
+    return findNodeByPath(props.fullData, scope.path.split("::")[0]);
+  };
 
   const shown = () => ranking().ranked.slice(0, limit());
   const naRows = () => (naOpen() ? ranking().na : []);
@@ -109,7 +132,48 @@ export function HotSpotList(props: {
           <For each={naRows()}>{(node, i) => row(node, shown().length + i(), null, 0)}</For>
         </Show>
         <Show when={isRankingMetric(props.metric) && ranking().ranked.length === 0}>
-          <ExplorerEmpty filter={props.filter} what="hot spots" onClear={props.onClearFilter} />
+          <Show
+            when={insideScope()}
+            fallback={<ExplorerEmpty filter={props.filter} what="hot spots" onClear={props.onClearFilter} />}
+          >
+            {(scope) => (
+              <div data-hotspot-empty="scope" class="flex flex-col items-center gap-1 px-4 py-6 text-center text-[13px] text-[var(--plc-on-subtle)]">
+                <span>
+                  The map is zoomed into <span class="font-medium text-[var(--plc-on-surface)]">{scope().name}</span>, so there
+                  are no files to rank here.
+                </span>
+                <Show when={scopeValue()}>
+                  {(v) => (
+                    <span class="plc-data-sm">
+                      {metricLabel(props.metric)}: <span class="font-semibold text-[var(--plc-on-surface)]">{v()}</span>
+                    </span>
+                  )}
+                </Show>
+                <span class="flex items-center gap-3">
+                  <Show when={props.onCohortChange}>
+                    <button
+                      type="button"
+                      class="rounded px-1 text-[var(--plc-accent)] hover:text-[var(--plc-accent-hover)]"
+                      onClick={() => props.onCohortChange!("function")}
+                    >
+                      Rank functions
+                    </button>
+                  </Show>
+                  <Show when={containingFile()}>
+                    {(file) => (
+                      <button
+                        type="button"
+                        class="rounded px-1 text-[var(--plc-accent)] hover:text-[var(--plc-accent-hover)]"
+                        onClick={() => explorer?.onZoom(file())}
+                      >
+                        Up to {file().name}
+                      </button>
+                    )}
+                  </Show>
+                </span>
+              </div>
+            )}
+          </Show>
         </Show>
       </div>
     </>

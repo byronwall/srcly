@@ -199,10 +199,11 @@ export function HotSpotItem(props: {
           </Show>
         </Show>
       </div>
+      {/* Always laid out, shown on hover or focus, so the value and path never move. */}
       <button
         type="button"
         tabIndex={-1}
-        class="hidden h-6 w-6 shrink-0 items-center justify-center rounded text-[var(--plc-on-subtle)] hover:bg-[var(--plc-surface-muted)] hover:text-[var(--plc-accent)] active:bg-[var(--plc-surface-pressed)] group-hover:flex group-focus-within:flex [@media(hover:none)]:flex"
+        class="invisible flex h-6 w-6 shrink-0 items-center justify-center rounded text-[var(--plc-on-subtle)] hover:bg-[var(--plc-surface-muted)] hover:text-[var(--plc-accent)] active:bg-[var(--plc-surface-pressed)] group-hover:visible group-focus-within:visible [@media(hover:none)]:visible"
         title="Zoom treemap to containing folder"
         aria-label="Zoom treemap to containing folder"
         onClick={handleZoomToParent}
