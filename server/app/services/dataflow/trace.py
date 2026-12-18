@@ -328,6 +328,22 @@ class Graph:
     def stops(self) -> list[dict]:
         return [n for n in self.boxes() if n["kind"] in STOP_KINDS]
 
+    def calls_of_anchor(self) -> list[dict]:
+        """The calls whose callee is the anchor's own value (`runDelete(id)` for `const runDelete = useAction(…)`),
+        through the names it is held under. A call that discards its result has no end, but it is still a caller."""
+        calls, seen, queue = [], {self.anchor}, deque([self.anchor])
+        while queue:
+            for edge in self.out.get(queue.popleft(), []):
+                node = self.nodes.get(edge["target"])
+                if edge["kind"] != "references" or not node or node["id"] in seen or node.get("side") == "up":
+                    continue
+                seen.add(node["id"])
+                if node.get("elementKind") == "call":
+                    calls.append(node)
+                elif node.get("elementKind") in ("value", "alias"):
+                    queue.append(node["id"])
+        return calls
+
     def scopes(self) -> list[dict]:
         return [n for n in self.nodes.values() if n["kind"] == "scope"]
 
@@ -715,6 +731,7 @@ def render_impact_value(graphs: list[tuple[str, Graph]], title: str, limit: int,
     unproven: list[str] = []
     writers: dict[str, str] = {}
     readers: dict[str, str] = {}
+    callers: dict[str, str] = {}
     worst = "ok"
     order = ["ok", "assumed", "partial", "unsupported", "budget", "not-analyzed"]
     for site, graph in graphs:
@@ -731,6 +748,8 @@ def render_impact_value(graphs: list[tuple[str, Graph]], title: str, limit: int,
                 writers[where(n)] = f"{kind_of(n)} `{clip(n['label'], 50)}`"
         for n in graph.ends():
             readers[where(n)] = f"{kind_of(n)} `{clip(n['label'], 50)}`"
+        for n in graph.calls_of_anchor():
+            callers[where(n)] = f"call `{clip(n['label'], 50)}`"
         for n in graph.stops():
             unproven.append(stop_text(n))
     lines += ["", f"## Writers ({len(writers)})"] + [f"- {at} {what}" for at, what in sorted(writers.items())[:limit]]
@@ -738,14 +757,20 @@ def render_impact_value(graphs: list[tuple[str, Graph]], title: str, limit: int,
         lines.append("- none drawn")
     lines += ["", f"## Readers ({len(readers)})"] + [f"- {at} {what}" for at, what in sorted(readers.items())[:limit]]
     if not readers:
-        lines.append("- none drawn")
+        lines.append("- none drawn: each call under Callers discards its result or passes it nowhere drawn" if callers else "- none drawn")
+    if callers:
+        lines += ["", f"## Callers ({len(callers)})"] + [f"- {at} {what}" for at, what in sorted(callers.items())[:limit]]
+        if len(callers) > limit:
+            lines.append(f"- … {len(callers) - limit} more {MORE}")
     check.update(writers)
     check.update(readers)
+    for at, what in callers.items():
+        check.setdefault(at, what)  # a reader's row (`external-effect`) says more than `call`
     if bound:
         lines += ["", *_bound_lines(bound, limit)]
         for at, what in _bound_check(bound).items():
             check.setdefault(at, what)
-    return "\n".join(lines + _verdict({"outcome": worst}, check, [], unproven, limit)) + "\n", bool(writers or readers)
+    return "\n".join(lines + _verdict({"outcome": worst}, check, [], unproven, limit)) + "\n", bool(writers or readers or callers)
 
 
 def member_uses(session: Session, rel: str, name: str, line: int) -> list[dict]:
