@@ -24,6 +24,7 @@ from collections import Counter
 from pathlib import Path, PurePosixPath
 from typing import Any
 
+from app.services.analysis_types import is_measured_symbol, is_named
 from app.models import Node
 from app.services import metric_catalog, scope_evidence
 from app.services.file_classes import CLASSES, classify
@@ -42,12 +43,10 @@ def rel(path: str, root: Path) -> str:
 
 
 def is_symbol(node: Node) -> bool:
-    """Functions and classes; one-line lambdas and unnamed callbacks (``then(ƒ)``) with at most one
-    branch are noise at every scope."""
+    """Functions and classes that are symbols of their own (``is_measured_symbol``)."""
     if node.type != "function" or node.kind not in SYMBOL_KINDS:
         return False
-    one_liner = (node.metrics.loc or 0) <= 1 and (node.metrics.complexity or 0) <= 2
-    return not (one_liner and (node.name == "(lambda)" or not _named(node.name)))
+    return is_measured_symbol(node.name, node.metrics.loc, node.metrics.complexity)
 
 
 def symbols_below(node: Node) -> list[Node]:
@@ -274,7 +273,7 @@ def _not_found(tree: Node, root: Path, at: str) -> str:
             options = list(dict.fromkeys(f"`{_at(s, root, file, symbols)}`" for s in same))
             more = f" and {len(options) - 6} more" if len(options) > 6 else ""
             return f"{at} matches {len(same)} symbols; pick one (most complex first): {', '.join(options[:6])}{more}."
-        worst = sorted((s for s in symbols if _named(s.name)), key=lambda s: (-(s.metrics.complexity or 0), s.start_line))
+        worst = sorted((s for s in symbols if is_named(s.name)), key=lambda s: (-(s.metrics.complexity or 0), s.start_line))
         names = list(dict.fromkeys(rel(s.path, root)[len(file) :] for s in worst))[:8]
         listed = ", ".join(f"`{n}`" for n in names) or "none"
         return f"{at} is not a function or class in {file}. Its most complex named symbols: {listed}."
@@ -352,17 +351,12 @@ def start_at(item: dict[str, Any]) -> str:
     if not witness:
         return item["path"]
     where = f"{item['path']}:{witness['start_line']} {witness['name']}"
-    if not _named(witness["name"]):
-        owner = next((part for part in reversed(witness["path"].split("::")[1:-1]) if _named(part)), None)
+    if not is_named(witness["name"]):
+        owner = next((part for part in reversed(witness["path"].split("::")[1:-1]) if is_named(part)), None)
         if owner:
             where += f" in {owner}"
     return where
 
-
-def _named(name: str) -> bool:
-    """A real identifier, not ``<For>(ƒ)``, ``(anonymous)`` or ``<div>``."""
-    bare = name.removeprefix("(class) ")
-    return bool(bare) and bare[0] not in "<(" and "(ƒ)" not in bare
 
 
 def _file(
@@ -398,7 +392,7 @@ def _all_symbols(node: Node) -> list[Node]:
 def _at(node: Node, root: Path, file: str, peers: list[Node]) -> str:
     """The shortest ``--at`` that finds ``node``: ``file::name`` when the name is unique in the file,
     else its full path, else the full path ``@`` its first line."""
-    if sum(1 for p in peers if p.name == node.name) == 1 and _named(node.name):
+    if sum(1 for p in peers if p.name == node.name) == 1 and is_named(node.name):
         return f"{file}::{node.name}"
     path = rel(node.path, root)
     return path if sum(1 for p in peers if p.path == node.path) == 1 else f"{path}@{node.start_line}"
@@ -430,10 +424,10 @@ def _symbol(node: Node, root: Path, limit: int, tests: list[str]) -> dict[str, A
         "symbols": [_symbol_row(s, root, file, inner) for s in inner[:limit]],
         "symbols_omitted": max(0, len(inner) - limit),
         "branches": _branches(node, len(inner)),
-        "property": _property(root, file, name, tests) if _named(name) else None,
+        "property": _property(root, file, name, tests) if is_named(name) else None,
         "tests": (
             scope_evidence.tests(root, tests, module=file, symbol=name)
-            if _named(name) and classify(file, root)[0] == "code"
+            if is_named(name) and classify(file, root)[0] == "code"
             else None
         ),
     }

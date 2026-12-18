@@ -40,6 +40,8 @@ class FunctionMetrics:
     tsx_root_is_fragment: bool = False
     origin_type: str = ""
     is_jsx_container: bool = False
+    # What a callback passed to a call is bound to: ``plates`` for ``const plates = createMemo(() => …)``.
+    binding: str = ""
     children: List["FunctionMetrics"] = field(default_factory=list)
     # We store children to represent nested functions.
 
@@ -116,6 +118,20 @@ def add_cognitive(active_scopes: list[dict], amount: int, *, propagate: bool) ->
             if is_executable_scope(scope["metrics"]):
                 scope["metrics"].cognitive_complexity += amount
                 break
+
+
+def is_named(name: str) -> bool:
+    """A real identifier, not ``<For>(ƒ)``, ``(anonymous)`` or ``<div>``."""
+    bare = name.removeprefix("(class) ")
+    return bool(bare) and bare[0] not in "<(" and "(ƒ)" not in bare
+
+
+def is_measured_symbol(name: str, loc, complexity) -> bool:
+    """Whether a function or class scope is a symbol of its own. One-line lambdas and unnamed
+    callbacks (``then(ƒ)``) with at most one branch are noise at every scope. ``srcly explain``
+    and Change Lens chunks both ask here, so they name the same callbacks."""
+    one_liner = (loc or 0) <= 1 and (complexity or 0) <= 2
+    return not (one_liner and (name == "(lambda)" or not is_named(name)))
 
 
 def iter_executable_scopes(funcs):
