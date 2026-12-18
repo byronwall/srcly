@@ -795,7 +795,7 @@ def _run_journeys(args) -> None:
             for rel in rels:
                 m = journeys.stamp(root, rel, reason=args.reason)
                 fr = m["freshness"]
-                print(f"{rel}: stamped {len(fr['files'])} linked files{' at ' + fr['commit'][:8] if fr.get('commit') else ''} → {fr['lock']}")
+                print(f"{rel}: stamped {len(fr['files'])} linked and cited files, {len(fr['proposals'])} proposals{' at ' + fr['commit'][:8] if fr.get('commit') else ''} → {fr['lock']}")
             return
         if cmd == "show":
             for i, rel in enumerate(rels):

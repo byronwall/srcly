@@ -158,8 +158,13 @@ export interface Freshness {
   map_edited: boolean;
   status: MapStatus;
   counts: Partial<Record<FileState, number>>;
-  files: { path: string; state: FileState; surfaces: string[] }[];
+  /** Each file a surface links or a step cites; a cited file names its citing steps. */
+  files: { path: string; state: FileState; surfaces: string[]; steps?: { scenario: string; path: string; step: number }[] }[];
   stale_surfaces: string[];
+  /** The proposal files beside the map, against the stamp. */
+  proposals?: { file: string; state: "current" | "changed" | "added" | "removed" }[];
+  /** "incomplete": stamped before proposals and cited code were recorded, so it needs a new stamp. */
+  coverage?: "complete" | "incomplete";
   /** The commit the stamp was made at, and why it was stamped when linked files changed and the map did not. */
   commit?: string | null;
   reason?: string | null;

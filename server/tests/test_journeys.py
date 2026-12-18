@@ -108,6 +108,44 @@ def test_freshness_warns_when_a_linked_file_changes_after_the_stamp(tmp_path: Pa
     assert (root / rel).read_text() == MAP
 
 
+def test_a_stamp_covers_proposals_and_cited_code(tmp_path: Path) -> None:
+    # #863: a proposal edit, a change to code only a step cites, and a lock from before both were stamped.
+    root = _repo(tmp_path)
+    rel = "docs/journeys/demo.yaml"
+    (root / "src/loan.ts").write_text("export function createLoan() { return 1; }\n")
+    (root / rel).write_text(MAP.replace("{at: list, verbs: [Juggle]}", "{at: list, verbs: [Juggle], outcome: wrong-result, cite: src/loan.ts::createLoan}"))
+    (root / "docs/journeys/demo").mkdir()
+    (root / "docs/journeys/demo/renew.yaml").write_text("proposal: Renew\nsummary: Renew from the list\n")
+    journeys.stamp(root, rel)
+    lock = json.loads((root / "docs/journeys/demo.lock.json").read_text())
+    assert "src/loan.ts" in lock["files"] and list(lock["proposals"]) == ["renew.yaml"]
+    assert journeys.load(root, rel)["freshness"]["status"] == "fresh"
+
+    (root / "docs/journeys/demo/renew.yaml").write_text("proposal: Renew\nsummary: Renew from the book page\n")
+    fr = journeys.load(root, rel)["freshness"]
+    assert fr["status"] == "needs-review" and fr["map_edited"] and fr["proposals"] == [{"file": "renew.yaml", "state": "changed"}]
+    assert "proposals renew.yaml changed" in journeys_digest.render_map(journeys.load(root, rel))
+    journeys.stamp(root, rel)  # the map was edited, so no reason is needed
+
+    (root / "src/loan.ts").write_text("export function createLoan() { return 2; }\n")
+    m = journeys.load(root, rel)
+    fr = m["freshness"]
+    assert fr["status"] == "needs-review" and not fr["map_edited"] and fr["stale_cites"] == [{"scenario": "s1", "path": "s1-1", "step": 3}]
+    assert {"path": "s1-1", "step": 3, "at": "list"} in m["analysis"]["scenarios"][0]["stale_steps"]
+    assert "cited code src/loan.ts changed (cited by s1 · s1-1 step 3)" in journeys_digest.render_map(m)
+    with pytest.raises(journeys.StampRefused):
+        journeys.stamp(root, rel)
+    assert journeys.stamp(root, rel, reason="same result")["freshness"]["status"] == "fresh"
+
+    # A lock written before proposals and cited code were stamped needs review until it is stamped again.
+    lock = json.loads((root / "docs/journeys/demo.lock.json").read_text())
+    del lock["proposals"]
+    (root / "docs/journeys/demo.lock.json").write_text(json.dumps(lock))
+    fr = journeys.load(root, rel)["freshness"]
+    assert fr["status"] == "needs-review" and fr["coverage"] == "incomplete"
+    assert journeys.stamp(root, rel)["freshness"]["coverage"] == "complete"
+
+
 def test_list_and_paths_outside_the_repo(tmp_path: Path) -> None:
     root = _repo(tmp_path)
     (root / "docs/journeys/broken.yaml").write_text("surfaces: {a: {title: A}\n")

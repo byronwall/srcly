@@ -225,6 +225,7 @@ export default function JourneyRail(props: {
   const scenTitle = (id: string) => props.map.scenarios.find((s) => s.id === id)?.title ?? id;
   const fr = () => props.map.freshness;
   const attention = () => fr().files.filter((f) => f.state === "changed" || f.state === "missing");
+  const movedProposals = () => (fr().proposals ?? []).filter((x) => x.state !== "current");
   const elsewhere = () => fr().files.filter((f) => f.state === "not-in-repo").length;
   const Shot = (p: { shot: Shot; alt: string }) => <ShotFigure shot={p.shot} alt={p.alt} url={(src) => assetUrl(props.rootPath, props.map.file, src)} />;
   const [problemsOpen, setProblemsOpen] = createSignal(false);
@@ -307,13 +308,28 @@ export default function JourneyRail(props: {
           {(f) => (
             <RailRow
               title={<FilePath path={f.path} />}
-              sub={f.surfaces.map(name).join(", ")}
+              sub={f.surfaces.length ? f.surfaces.map(name).join(", ") : `cited by ${(f.steps ?? []).map((c) => `${c.scenario} · step ${c.step}`).join(", ")}`}
               right={<span class="jr-state jr-state-changed">{STATE_LABEL[f.state]}</span>}
-              onClick={() => props.onSurface(f.surfaces[0])}
+              onClick={() => f.surfaces[0] && props.onSurface(f.surfaces[0])}
               data-journey-stale-file={f.path}
             />
           )}
         </For>
+      </Show>
+      <Show when={movedProposals().length}>
+        <p class="jr-muted jr-note">{plural(movedProposals().length, "proposal")} changed since the stamp.</p>
+        <For each={movedProposals()}>
+          {(x) => (
+            <p class="jr-small" data-journey-stale-proposal={x.file}>
+              <FilePath path={`${props.map.proposal_folder ?? ""}/${x.file}`} /> <span class="jr-state jr-state-changed">{x.state}</span>
+            </p>
+          )}
+        </For>
+      </Show>
+      <Show when={fr().coverage === "incomplete"}>
+        <p class="jr-muted jr-note" data-journey-coverage="incomplete">
+          Stamped before proposals and cited code were recorded, so changes to them are not tracked. Review the map, then stamp it again.
+        </p>
       </Show>
       <Show when={elsewhere()}>
         <p class="jr-muted jr-note">{plural(elsewhere(), "linked file")} not in this repo: this map describes another app, so srcly cannot check them.</p>

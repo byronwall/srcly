@@ -245,11 +245,13 @@ def analyze(m: Dict[str, Any]) -> Dict[str, Any]:
                         entry["adds"].append(adds)
         best_click = _best([p for p in today if p["kind"] == "click"])
         stale = set(m["freshness"].get("stale_surfaces") or [])
+        # A step also goes stale when code it cites changed: its outcome may no longer hold.
+        cited = {(c["path"], c["step"]) for c in m["freshness"].get("stale_cites") or [] if c["scenario"] == scen["id"]}
         stale_steps = [
             {"path": raw["id"], "step": i + 1, "at": st.get("at")}
             for raw in scen["paths"]
             for i, st in enumerate(raw["steps"])
-            if st.get("at") in stale or any(v in stale for v in st.get("via", []))
+            if st.get("at") in stale or any(v in stale for v in st.get("via", [])) or (raw["id"], i + 1) in cited
         ]
         flags = []
         if best_today and best_proposed and best_proposed["odds"] <= best_today["odds"]:
@@ -415,11 +417,21 @@ def _freshness_line(m: Dict[str, Any]) -> str:
         line += f", stamped {fr['stamped'][:10]}"
         if fr.get("commit"):
             line += f" at {fr['commit'][:8]}"
-    changed = [f["path"] for f in fr["files"] if f["state"] in ("changed", "missing")]
-    if changed:
-        line += f"; {len(changed)} linked files changed since (srcly journeys diff)"
-    if fr.get("map_edited"):
+    changed = [f for f in fr["files"] if f["state"] in ("changed", "missing")]
+    linked = [f["path"] for f in changed if f["surfaces"]]
+    cited = [f for f in changed if not f["surfaces"]]
+    if linked:
+        line += f"; {len(linked)} linked files changed since (srcly journeys diff)"
+    for f in cited:
+        steps = ", ".join(f"{c['scenario']} · {c['path']} step {c['step']}" for c in f.get("steps", []))
+        line += f"; cited code {f['path']} {f['state']} (cited by {steps})"
+    moved = [x for x in fr.get("proposals") or [] if x["state"] != "current"]
+    if moved:
+        line += "; proposals " + ", ".join(f"{x['file']} {x['state']}" for x in moved)
+    elif fr.get("map_edited"):
         line += "; the map was edited since the stamp"
+    if fr.get("coverage") == "incomplete":
+        line += "; stamped before proposals and cited code were recorded: stamp again"
     return line
 
 
