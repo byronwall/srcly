@@ -1,6 +1,7 @@
-import { For, Show, createMemo, createSignal } from "solid-js";
+import { For, Show, createMemo, createSignal, onCleanup } from "solid-js";
 import { ArrowDown, ArrowUp, ArrowUpDown } from "lucide-solid";
-import StepMarks from "./StepMarks";
+import StepMarks, { Mark } from "./StepMarks";
+import PathCard from "./PathCard";
 import { oddsText, resultTone, unscoredText, type JourneyMap, type Step } from "./model";
 
 // A map with scenarios opens here: one row per scenario, numbered in map order with its ID, with the best path of
@@ -50,6 +51,20 @@ export default function JourneyScorecard(props: { map: JourneyMap; onScenario: (
     return props.map.proposals.find((r) => r.id === sel)?.title ?? "Proposed";
   };
 
+  // A result cell's path card opens after a short rest (a pointer passing over the table opens nothing) and closes
+  // as the pointer leaves. It is an overlay: nothing in the table moves.
+  const [peek, setPeek] = createSignal<{ el: HTMLElement; s: Facts; k: string } | null>(null);
+  let peekTimer: number | undefined;
+  const peekIn = (el: HTMLElement, s: Facts, k: string) => {
+    clearTimeout(peekTimer);
+    peekTimer = window.setTimeout(() => setPeek({ el, s, k }), peek() ? 0 : 350);
+  };
+  const peekOut = () => {
+    clearTimeout(peekTimer);
+    setPeek(null);
+  };
+  onCleanup(() => clearTimeout(peekTimer));
+
   // Sort by any column: click its head; again to flip; a third time back to map order. Numbers sort worst first on
   // the first click (low odds and small lifts are what a reader acts on); names sort A to Z. Ties keep map order.
   type Key = string;
@@ -57,7 +72,6 @@ export default function JourneyScorecard(props: { map: JourneyMap; onScenario: (
   const by = (k: Key) =>
     setSort((s) => (s?.key !== k ? { key: k, dir: 1 } : s.dir === 1 ? { key: k, dir: -1 } : null));
   const value = (s: Facts, key: Key): number | string => {
-    if (key === "num") return number().get(s.id) ?? 0;
     if (key === "title") return s.title.toLowerCase();
     if (key === "lift") return s.lift ?? -9;
     if (key === "decision") return s.decision ? DECISION_RANK[s.decision.verdict] : -1;
@@ -103,19 +117,25 @@ export default function JourneyScorecard(props: { map: JourneyMap; onScenario: (
         <p class="jr-score-headline">{a()!.headline}</p>
       </Show>
       <p class="jr-muted jr-small">
-        Each cell is the best path of that kind: the share of read-in people who get there · its steps. The shaded cell is the best way today, which the lift is measured from. The odds are the
-        author's estimates per step, multiplied along the path. <b class="jr-score-proposal">{proposalName()}</b> is the proposal picked in the toolbar (with All, a
-        cell names the proposal whose path wins); Build lists what it needs.
+        Each cell is the best path of that kind: the share of read-in people who get there (the author's estimates per step, multiplied) · its steps. The shaded cell is the best way
+        today, which the lift is measured from. <b class="jr-score-proposal">{proposalName()}</b> is the proposal picked in the toolbar. Rest on a result to see its path step by step.
+      </p>
+      <p class="jr-score-key jr-muted jr-small" data-journey-score-key>
+        <span><Mark kind="step" /> step</span>
+        <span><Mark kind="proposed" /> proposed step</span>
+        <span><Mark kind="loss" /> largest drop</span>
+        <span><Mark kind="fail" /> not possible or wrong result</span>
+        <span><Mark kind="unscored" /> no estimate</span>
+        <span><Mark kind="check" /> checkpoint</span>
       </p>
       <table class="jr-score-table" data-journey-sorted={sort() ? `${sort()!.key}:${sort()!.dir}` : ""}>
         <thead>
           <tr>
-            <Head k="num" label="#" class="jr-score-idcol" title="Map order, with the scenario's ID" />
             <Head k="title" label="Scenario" class="jr-score-name" />
             <For each={kinds()}>
               {(k) => <Head k={`kind:${k}`} label={k === "proposed" ? proposalName() : k[0].toUpperCase() + k.slice(1)} class={k === "proposed" ? "jr-score-num jr-score-propcol" : "jr-score-num"} />}
             </For>
-            <Head k="lift" label="Lift" class="jr-score-num" title="Sort by lift: the proposal's odds minus the best today, in points" />
+            <Head k="lift" label="Lift" class="jr-score-num jr-score-lift" title="Sort by lift: the proposal's odds minus the best today, in points" />
             <Head k="decision" label="Decision" class="jr-score-verdict" />
             <Head k="drop" label="Where clicking loses most" class="jr-score-drop" />
           </tr>
@@ -130,21 +150,27 @@ export default function JourneyScorecard(props: { map: JourneyMap; onScenario: (
                 onKeyDown={(e) => rowKeys(e, s.id)}
                 data-journey-score-row={s.id}
               >
-                <td class="jr-score-idcol">
-                  <span class="jr-scen-num">{number().get(s.id)}</span> <span class="jr-scen-id" title={s.id}>{s.id}</span>
-                </td>
                 <td class="jr-score-name">
-                  <span class="jr-score-title">{s.title}</span>
-                  <Show when={scen(s.id)?.question}>
-                    <span class="jr-muted jr-small jr-score-q">{scen(s.id)!.question}</span>
-                  </Show>
+                  <span class="jr-score-title">
+                    <span class="jr-scen-num">{number().get(s.id)}</span> {s.title}
+                  </span>
+                  <span class="jr-muted jr-small jr-score-q">
+                    <Show when={scen(s.id)?.question}>{scen(s.id)!.question} · </Show>
+                    <span class="jr-scen-id">{s.id}</span>
+                  </span>
                 </td>
                 <For each={kinds()}>
                   {(k) => {
                     const p = () => best(s, k);
                     const others = () => unscored(s, k);
                     return (
-                      <td class="jr-score-num" classList={{ "jr-score-best": k !== "proposed" && !!p() && p()!.id === s.best_today }}>
+                      <td
+                        class="jr-score-num"
+                        classList={{ "jr-score-best": k !== "proposed" && !!p() && p()!.id === s.best_today, "jr-score-peek": peek()?.s.id === s.id && peek()?.k === k }}
+                        onPointerEnter={(e) => p() && peekIn(e.currentTarget, s, k)}
+                        onPointerLeave={peekOut}
+                        data-journey-score-cell={k}
+                      >
                         <Show when={p()} fallback={<span class="jr-muted">–</span>}>
                           <b
                             class={`jr-odds jr-odds-${resultTone(p()!.odds, p()!.outcome)}`}
@@ -204,6 +230,22 @@ export default function JourneyScorecard(props: { map: JourneyMap; onScenario: (
           </For>
         </tbody>
       </table>
+      <Show when={peek()}>
+        {(pk) => {
+          const f = () => best(pk().s, pk().k)!;
+          return (
+            <PathCard
+              anchor={pk().el}
+              scenario={pk().s.title}
+              facts={f()}
+              steps={scen(pk().s.id)?.paths.find((x) => x.id === f().id)?.steps}
+              via={pk().k === "proposed" ? viaProposal(pk().s) : null}
+              title={title}
+              isProposed={isProposedStep}
+            />
+          );
+        }}
+      </Show>
     </div>
   );
 }
