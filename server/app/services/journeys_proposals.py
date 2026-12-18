@@ -246,9 +246,18 @@ def gather(root: Path, rel: str, data: Dict[str, Any]) -> Tuple[Dict[str, Any], 
     ids = {p["id"] for p in props}
     gap_titles = [str(g.get("title")) for g in _as_list(data.get("gaps")) if isinstance(g, dict) and g.get("title")]
     gap_titles += [str(g) for g in _as_list(data.get("gaps")) if isinstance(g, str)]
+    for c in cycles(props):
+        cyc, rest = c["path"], [x for x in c["members"] if x not in c["path"]]
+        problem(
+            cyc[0],
+            f"uses form a cycle: {' → '.join(cyc + [cyc[0]])}{' (with ' + ', '.join(rest) + ')' if rest else ''}; none of them can be built first",
+            code="uses-cycle",
+            severity="error",
+            fix=f"remove {cyc[0]!r} from the uses of {cyc[-1]!r}, or merge the proposals",
+        )
     for p in props:
         for u in p["uses"]:
-            if u not in ids or u == p["id"]:
+            if u not in ids:
                 problem(
                     p["id"],
                     f"{p['file']}: uses {u!r}, which is not another proposal of this map",
@@ -374,11 +383,49 @@ def closure(pid: str, props: List[Dict[str, Any]]) -> Set[str]:
     return out
 
 
+def cycles(props: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """
+    Each group of proposals that use each other, once: ``members`` (every proposal in a cycle of ``uses`` with the
+    others, sorted) and ``path``, one cycle through them in the order they use each other (a proposal that uses
+    itself is a cycle of one). Proposals that only use a cycle are not members.
+    """
+    ids = [p["id"] for p in props]
+    uses = {p["id"]: [u for u in p["uses"] if u in ids] for p in props}
+    reach = {i: closure(i, props) for i in ids}
+    out: List[Dict[str, Any]] = []
+    seen: Set[str] = set()
+    for i in ids:
+        if i in seen or not any(i in reach[u] for u in uses[i]):
+            continue
+        members = {j for j in reach[i] if i in reach[j]}
+        # The shortest walk along uses from i back to i, so the message names real edges.
+        back: Dict[str, Optional[str]] = {i: None}
+        queue, end = [i], i
+        while queue:
+            x = queue.pop(0)
+            if i in uses[x]:
+                end = x
+                break
+            for u in uses[x]:
+                if u in members and u not in back:
+                    back[u] = x
+                    queue.append(u)
+        cyc: List[str] = []
+        at: Optional[str] = end
+        while at is not None:
+            cyc.append(at)
+            at = back[at]
+        seen |= members
+        out.append({"path": cyc[::-1], "members": sorted(members)})
+    return out
+
+
 def build_order(props: List[Dict[str, Any]], rows: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
     """
     The proposals in the order they can be built: each after every proposal it uses (a topological order, foundation
     first, ties in the picker's order). Each step has its own screens' size, the running total, and the points its
-    rows say it adds on its own. A cycle of ``uses`` cannot be ordered: those proposals come last, marked ``cycle``.
+    rows say it adds on its own. A cycle of ``uses`` cannot be ordered: its members come last, marked ``cycle``,
+    and the proposals that use one only through others come after them with ``blocked_by``, the members they wait on.
     """
     by_row = {r["id"]: r for r in rows}
     ids = [p["id"] for p in props]
@@ -398,7 +445,9 @@ def build_order(props: List[Dict[str, Any]], rows: List[Dict[str, Any]]) -> List
         sized = [v for v in reached.values() if v is not None]
         return sum(sized) if sized else (0 if not reached else None)
 
-    for i in placed + [i for i in ids if i not in placed]:
+    in_cycle = {x for c in cycles(props) for x in c["members"]}
+    waiting = [i for i in ids if i not in placed and i not in in_cycle]
+    for i in placed + [i for i in ids if i in in_cycle and i not in placed] + waiting:
         r = by_row.get(i) or {}
         own = r.get("surfaces") or []
         units = sum(s["effort"]["units"] for s in own if s.get("effort"))
@@ -417,7 +466,9 @@ def build_order(props: List[Dict[str, Any]], rows: List[Dict[str, Any]]) -> List
                 "unsized": [s["id"] for s in own if not s.get("effort")],
                 "total_units": total,
                 "points": r.get("points", 0),
-                "cycle": i not in placed,
+                "cycle": i in in_cycle,
+                # The cycle members it waits on, directly or through another proposal; [] when it can be built.
+                "blocked_by": sorted(closure(i, props) & in_cycle) if i in waiting else [],
                 # What its own touches and concepts reach, and the code files every proposal so far reaches together.
                 "measured": own_fp,
                 # All None until a step so far is measured: not measured is never 0.
