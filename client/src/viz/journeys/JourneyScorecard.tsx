@@ -1,6 +1,6 @@
 import { For, Show, createMemo, createSignal } from "solid-js";
 import { ArrowDown, ArrowUp, ArrowUpDown } from "lucide-solid";
-import { oddsText, resultTone, type JourneyMap, type PathFacts } from "./model";
+import { oddsText, resultTone, unscoredText, type JourneyMap } from "./model";
 
 // A map with scenarios opens here: one row per scenario, numbered in map order with its ID, with the best path of
 // each kind (click, agent, and the selected proposal's), the lift the proposal buys, its decision, and the step
@@ -15,8 +15,10 @@ export default function JourneyScorecard(props: { map: JourneyMap; onScenario: (
   const a = () => props.map.analysis;
   const kinds = createMemo(() => [...props.map.modalities.filter((k) => k !== "proposed"), "proposed"]);
   const title = (id?: string) => props.map.surfaces.find((s) => s.id === id)?.title ?? id ?? "";
-  const best = (paths: PathFacts[], kind: string) =>
-    paths.filter((p) => p.kind === kind).reduce<PathFacts | null>((b, p) => (!b || (p.odds ?? -1) > (b.odds ?? -1) ? p : b), null);
+  // Each kind's best scored path, as the server picked it (its first path when none is scored).
+  const best = (s: Facts, kind: string) => s.paths.find((p) => p.id === s.best_by_kind[kind]) ?? null;
+  // The kind's other paths that have no odds yet: the best above is the best scored, not the best of all.
+  const unscored = (s: Facts, kind: string) => s.paths.filter((p) => p.kind === kind && p.id !== s.best_by_kind[kind] && s.unscored.includes(p.id));
   const scen = (id: string) => props.map.scenarios.find((s) => s.id === id);
   const number = createMemo(() => new Map(props.map.scenarios.map((s, i) => [s.id, i + 1])));
   // Where the click path stops people: the step that makes it impossible or wrong, else its biggest drop.
@@ -57,7 +59,7 @@ export default function JourneyScorecard(props: { map: JourneyMap; onScenario: (
     if (key === "lift") return s.lift ?? -9;
     if (key === "decision") return s.decision ? DECISION_RANK[s.decision.verdict] : -1;
     if (key === "drop") return title(dropOf(s)?.at).toLowerCase() || "~";
-    if (key.startsWith("kind:")) return best(s.paths, key.slice(5))?.odds ?? -9;
+    if (key.startsWith("kind:")) return best(s, key.slice(5))?.odds ?? -9;
     return 0;
   };
   const rows = createMemo(() => {
@@ -136,12 +138,28 @@ export default function JourneyScorecard(props: { map: JourneyMap; onScenario: (
                 </td>
                 <For each={kinds()}>
                   {(k) => {
-                    const p = () => best(s.paths, k);
+                    const p = () => best(s, k);
+                    const others = () => unscored(s, k);
                     return (
                       <td class="jr-score-num" classList={{ "jr-score-best": k !== "proposed" && !!p() && p()!.id === s.best_today }}>
                         <Show when={p()} fallback={<span class="jr-muted">–</span>}>
-                          <b class={`jr-odds jr-odds-${resultTone(p()!.odds, p()!.outcome)}`} data-journey-outcome={p()!.outcome ?? undefined}>{oddsText(p()!.odds, p()!.outcome)}</b>
+                          <b
+                            class={`jr-odds jr-odds-${resultTone(p()!.odds, p()!.outcome)}`}
+                            data-journey-outcome={p()!.outcome ?? undefined}
+                            title={p()!.unscored_steps.length ? `${p()!.name}: ${unscoredText(p()!.unscored_steps)}` : undefined}
+                          >
+                            {oddsText(p()!.odds, p()!.outcome, p()!.unscored_steps)}
+                          </b>
                           <span class="jr-muted jr-small"> · {p()!.steps}</span>
+                          <Show when={others().length}>
+                            <span
+                              class="jr-score-via jr-muted"
+                              data-journey-score-unscored={others().map((o) => o.id).join(",")}
+                              title={others().map((o) => `${o.name}: ${unscoredText(o.unscored_steps)}`).join("\n")}
+                            >
+                              + {others().length} unscored
+                            </span>
+                          </Show>
                           <Show when={k === "proposed" && viaProposal(s)}>
                             <span class="jr-score-via jr-muted" data-journey-score-via={s.id}>{viaProposal(s)}</span>
                           </Show>

@@ -1,5 +1,5 @@
 import { For, Show, createMemo } from "solid-js";
-import { oddsText, pct, resultTone, type JourneyMap, type JourneyPath, type PathFacts, type Scenario } from "./model";
+import { oddsText, pct, resultTone, unscoredText, type JourneyMap, type JourneyPath, type PathFacts, type Scenario } from "./model";
 
 // The scenario's answer before its steps: whether the proposal is worth building (best today against proposed,
 // and who else needs its screens), where the path on screen loses people, and what the proposal needs built.
@@ -118,8 +118,12 @@ export default function JourneyVerdict(props: {
           {(p) => (
             <>
               <span>
-                <b class={`jr-odds jr-odds-${resultTone(p().odds, p().outcome)}`} data-journey-outcome={p().outcome ?? undefined}>{oddsText(p().odds, p().outcome)}</b>
-                {p().outcome ? ` at step ${p().outcome_step} of ${p().steps}` : ` get there in ${plural(p().steps, "step")}`}
+                <b class={`jr-odds jr-odds-${resultTone(p().odds, p().outcome)}`} data-journey-outcome={p().outcome ?? undefined}>{oddsText(p().odds, p().outcome, p().unscored_steps)}</b>
+                {p().outcome
+                  ? ` at step ${p().outcome_step} of ${p().steps}`
+                  : p().unscored_steps.length
+                    ? `: ${unscoredText(p().unscored_steps)}`
+                    : ` get there in ${plural(p().steps, "step")}`}
               </span>
               <Show when={p().biggest_loss}>
                 {(l) => (
