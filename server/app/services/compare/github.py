@@ -21,6 +21,9 @@ PR_FIELDS = (
     "number,title,url,headRefName,baseRefName,headRefOid,baseRefOid,isDraft,"
     "reviewDecision,updatedAt,author,statusCheckRollup,isCrossRepository,changedFiles"
 )
+# A list skips statusCheckRollup: on a repo with many checks per PR it makes `gh pr list` take
+# 8-10 s instead of about 1 s (#756). `gh pr view` of one PR keeps it.
+LIST_FIELDS = PR_FIELDS.replace(",statusCheckRollup", "")
 LIST_LIMIT = 50
 CACHE_SECONDS = 60.0
 DEFAULT_TIMEOUT = 10.0
@@ -117,7 +120,7 @@ def list_prs(repo: Path, mine: bool = True, *, refresh: bool = False) -> list[di
         hit = _cache.get(key)
         if hit is not None:
             return hit
-    args = ["pr", "list", "--state", "open", "--limit", str(LIST_LIMIT), "--json", PR_FIELDS]
+    args = ["pr", "list", "--state", "open", "--limit", str(LIST_LIMIT), "--json", LIST_FIELDS]
     if mine:
         args += ["--author", "@me"]
     prs = run_gh(repo, *args)
@@ -155,7 +158,7 @@ def pr_for_branch(repo: Path, branch: str) -> Optional[dict[str, Any]]:
     hit = _cache.get(key)
     if hit is not None:
         return hit or None
-    prs = run_gh(repo, "pr", "list", "--state", "open", "--head", branch, "--limit", "1", "--json", PR_FIELDS)
+    prs = run_gh(repo, "pr", "list", "--state", "open", "--head", branch, "--limit", "1", "--json", LIST_FIELDS)
     pr = prs[0] if isinstance(prs, list) and prs else None
     _cache.put(key, pr or {})
     return pr
