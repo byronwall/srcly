@@ -106,6 +106,24 @@ def cached(root: Path) -> Optional[Signals]:
     return saved.load(KIND, root, Signals.from_dict)
 
 
+NOT_RUN = "Not checked yet: run `srcly report --dataflow` on this folder"
+STALE = "Checked on older source: run `srcly report --dataflow` again"
+
+
+def snapshot(root: Path, fingerprint: Optional[str]) -> Signals:
+    """
+    The saved result for exactly this scan root and these files: ``ok`` with
+    counts, or N/A naming why (never checked, checked on older source, or the
+    saved failure). The scan overlay reads it; the engine never starts here.
+    """
+    hit = cached(root)
+    if hit is None or fingerprint is None:
+        return Signals(str(root.resolve()), "na", NOT_RUN)
+    if hit.fingerprint != fingerprint:
+        return Signals(str(root.resolve()), "na", STALE)
+    return hit
+
+
 def collect(
     root: Path,
     *,
@@ -131,18 +149,20 @@ def collect(
     try:
         found = registry.probe(root)
         if not found.available:
-            return Signals(str(root), "na", found.message or found.reason or "The data-flow engine is unavailable")
-        if found.language != "typescript":
-            return Signals(str(root), "na", "Data-flow signals cover TypeScript and TSX only")
-        timeout = dataflow_engine.timeout_override() or SIGNALS_TIMEOUT
-        raw = registry.query(root, "fileSignals", {}, timeout=timeout)
-        result = FileSignalsResult.model_validate(raw)
+            signals = Signals(str(root), "na", found.message or found.reason or "The data-flow engine is unavailable")
+        elif found.language != "typescript":
+            signals = Signals(str(root), "na", "Data-flow signals cover TypeScript and TSX only")
+        else:
+            timeout = dataflow_engine.timeout_override() or SIGNALS_TIMEOUT
+            raw = registry.query(root, "fileSignals", {}, timeout=timeout)
+            signals = Signals(str(root), "ok", result=FileSignalsResult.model_validate(raw))
     except EngineError as exc:
-        return Signals(str(root), "na", f"Data flow not analyzed: {exc.message}")
+        signals = Signals(str(root), "na", f"Data flow not analyzed: {exc.message}")
     finally:
         if close_after:
             registry.close(root)
-    signals = Signals(str(root), "ok", result=result, fingerprint=fingerprint)
+    signals.fingerprint = fingerprint
+    # An N/A result is saved too, so the app can say why the counts are missing; the next run tries again.
     if fingerprint:
         saved.save(KIND, root, signals.as_dict())
     return signals

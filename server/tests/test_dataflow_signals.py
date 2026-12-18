@@ -78,6 +78,17 @@ def test_overlay_names_why_the_engine_did_not_run():
     assert a["metrics"]["na_reasons"]["dataflow_impossible_defenses"] == "Node.js was not found"
 
 
+def test_snapshot_names_never_checked_older_source_and_the_saved_failure(tmp_path):
+    # #876: each N/A says which of the three it is, and only the current ok run gives counts.
+    assert signals.snapshot(tmp_path, "fp").reason == signals.NOT_RUN
+    signals.saved.save(signals.KIND, tmp_path, signals.Signals(str(tmp_path), "ok", result=_result(), fingerprint="fp").as_dict())
+    assert signals.snapshot(tmp_path, "fp").status == "ok"
+    assert signals.snapshot(tmp_path, "newer").reason == signals.STALE
+    signals.saved.save(signals.KIND, tmp_path, signals.Signals(str(tmp_path), "na", "Node.js was not found", fingerprint="fp").as_dict())
+    failed = signals.snapshot(tmp_path, "fp")
+    assert (failed.status, failed.reason) == ("na", "Node.js was not found")
+
+
 def test_marks_match_the_counts():
     found = signals.Signals(ROOT, "ok", result=_result())
     marks = signals.markers_for(f"{ROOT}/src/a.tsx", found)

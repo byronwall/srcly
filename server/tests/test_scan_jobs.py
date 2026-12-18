@@ -8,6 +8,7 @@ from fastapi.testclient import TestClient
 from app.main import app
 from app.models import Metrics, Node
 from app.services import scan_jobs
+from app.services.dataflow import signals as dataflow_signals
 from app.services.scan_jobs import ScanJobManager
 
 
@@ -184,15 +185,21 @@ def test_scan_api_rejects_unknown_job_and_bad_path(fresh_manager, tmp_path: Path
 def test_real_scan_job_end_to_end(fresh_manager, tmp_path: Path) -> None:
     (tmp_path / "a.py").write_text("def f(x):\n    return x\n")
     (tmp_path / "b.ts").write_text("export const y = 1;\n")
+    (tmp_path / "c.js").write_text("export const z = 1;\n")
 
     job = fresh_manager.start(tmp_path)
 
     assert job.wait(60)
     snapshot = job.snapshot()
     assert snapshot["phase"] == "complete", snapshot
-    assert snapshot["files_total"] == 2
-    assert snapshot["files_done"] == 2
-    assert sorted(child.name for child in job.result.children) == ["a.py", "b.ts"]
+    assert snapshot["files_total"] == 3
+    assert snapshot["files_done"] == 3
+    assert sorted(child.name for child in job.result.children) == ["a.py", "b.ts", "c.js"]
+    # #876: with no data-flow run, the TS file's data-flow metrics are N/A with how to get them; others get none.
+    tree = json.loads(job.result_json_overlaid(None))
+    reasons = {c["name"]: (c.get("metrics") or {}).get("na_reasons") or {} for c in tree["children"]}
+    assert reasons["b.ts"]["dataflow_impossible_defenses"] == dataflow_signals.NOT_RUN
+    assert "dataflow_impossible_defenses" not in reasons["a.py"] and "dataflow_impossible_defenses" not in reasons["c.js"]
 
 
 def test_snapshot_lists_in_flight_files_oldest_first(tmp_path: Path) -> None:
