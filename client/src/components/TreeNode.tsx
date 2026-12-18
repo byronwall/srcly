@@ -1,5 +1,5 @@
 import { useContext, For, Show } from "solid-js";
-import { Braces, ChevronRight, Eye, EyeOff, File, Folder, FolderOpen } from "lucide-solid";
+import { Braces, ChevronRight, Layers, Eye, EyeOff, File, Folder, FolderOpen } from "lucide-solid";
 import { type Node, ExplorerContext } from "./Explorer";
 import { useMetricsStore } from "../utils/metricsStore";
 import { metricCellColor, metricCellIsFaint, metricCellTitle, witnessOf } from "../utils/explorerColumns";
@@ -28,8 +28,11 @@ export function TreeNode(props: {
     toggleExcludedPath(props.node.path);
   };
 
+  const isGroup = props.node.type === "group";
   const handleClick = (e: MouseEvent) => {
     ctx.setFocusedPath(props.node.path);
+    // A summary row only folds and unfolds; it has no source of its own.
+    if (isGroup) return ctx.toggleExpanded(props.node);
     if (e.altKey) {
       toggleExcludedPath(props.node.path);
       return;
@@ -48,6 +51,7 @@ export function TreeNode(props: {
       );
     }
     if (props.node.type === "file") return <File size={14} aria-hidden="true" />;
+    if (isGroup) return <Layers size={13} aria-hidden="true" />;
     return <Braces size={13} aria-hidden="true" />;
   };
 
@@ -65,18 +69,18 @@ export function TreeNode(props: {
       tabindex={ctx.tabbablePath() === props.node.path ? 0 : -1}
       data-explorer-index={props.index}
       data-linked={ctx.linkedRowPath() === props.node.path ? "" : undefined}
-      onPointerEnter={() => setHoverFrom("explorer", props.node.path)}
+      onPointerEnter={() => !isGroup && setHoverFrom("explorer", props.node.path)}
       onPointerLeave={() => setHoverFrom("explorer", null)}
       onFocus={() => ctx.setFocusedPath(props.node.path)}
       onClick={handleClick}
       onDblClick={(e) => {
-        if (e.altKey || e.metaKey || e.ctrlKey || (e.target as HTMLElement).closest("button")) return;
+        if (isGroup || e.altKey || e.metaKey || e.ctrlKey || (e.target as HTMLElement).closest("button")) return;
         ctx.onActNode(props.node);
       }}
       onKeyDown={(e) => {
         if ((e.target as HTMLElement).closest("button")) return;
         // H hides or shows the row in the treemap, like Alt-click and the eye button.
-        if (e.key === "h" && !e.metaKey && !e.ctrlKey && !e.altKey) {
+        if (e.key === "h" && !isGroup && !e.metaKey && !e.ctrlKey && !e.altKey) {
           e.preventDefault();
           toggleExcludedPath(props.node.path);
           return;
@@ -106,7 +110,12 @@ export function TreeNode(props: {
       </button>
       <div class="group flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden text-[var(--plc-on-surface)]">
         <span class="flex shrink-0 text-[var(--plc-on-subtle)]"><NodeIcon /></span>
-        <span class="truncate" title={props.node.name}>{props.node.name}</span>
+        <span class="truncate" title={isGroup ? `${props.node.children?.length} scopes named ${props.node.name}; expand to reach each one` : props.node.name}>
+          {props.node.name}
+        </span>
+        <Show when={isGroup}>
+          <span class="plc-data-sm shrink-0 text-[var(--plc-on-subtle)]">×{props.node.children?.length}</span>
+        </Show>
         <Show when={props.node.type === "folder" && props.node.metrics?.file_count}>
           {(files) => (
             <span class="plc-data-sm shrink-0 text-[var(--plc-on-subtle)]" title={`${files()} files`}>
@@ -114,6 +123,7 @@ export function TreeNode(props: {
             </span>
           )}
         </Show>
+        <Show when={!isGroup}>
         <button
           type="button"
           class="ml-auto mr-1 hidden h-5 w-5 shrink-0 items-center justify-center rounded text-[var(--plc-on-subtle)] hover:bg-[var(--plc-surface-muted)] hover:text-[var(--plc-on-surface)] active:bg-[var(--plc-surface-pressed)] group-hover:flex group-focus-visible/row:flex [@media(hover:none)]:flex"
@@ -124,6 +134,7 @@ export function TreeNode(props: {
         >
           {isHidden() ? <Eye size={13} aria-hidden="true" /> : <EyeOff size={13} aria-hidden="true" />}
         </button>
+        </Show>
       </div>
 
       <For each={ctx.columns()}>
