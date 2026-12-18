@@ -125,6 +125,11 @@ def _main(argv: list[str] | None = None) -> None:
         default=None,
         help="Port to run the server on (default: random free port).",
     )
+    parser.add_argument(
+        "--no-open",
+        action="store_true",
+        help="Don't open a browser tab (a tab already open on this port reconnects by itself).",
+    )
 
     args = parser.parse_args(argv)
 
@@ -155,13 +160,17 @@ def _main(argv: list[str] | None = None) -> None:
         url += "/?repo=" + quote(target_path, safe="/")
     # Importing the app here finds the client build; uvicorn reuses the module.
     from app.main import static_dir
+    from app.services import server_info
+
+    server_info.record_cli_launch(target=target_path, host=args.host, port=port, argv=sys.argv)
 
     print(startup_info.banner(Path(target_path), source, url, static_dir), flush=True)
     if static_dir is None:
         print(startup_info.MISSING_CLIENT_WARNING, file=sys.stderr)
     print("Press Ctrl+C to stop.", flush=True)
 
-    _open_browser_later(url)
+    if not args.no_open:
+        _open_browser_later(url)
 
     uvicorn.run(
         "app.main:app",

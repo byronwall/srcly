@@ -1,4 +1,5 @@
-import { For, Show, createMemo, createResource, createSignal, onCleanup, onMount } from "solid-js";
+import { For, Show, createEffect, createMemo, createResource, createSignal, on, onCleanup, onMount } from "solid-js";
+import { isOutageError, phase, recoveries } from "../../services/connection";
 import { ViewTools } from "../viewToolbar";
 import { go, location, replace } from "../../navigation/store";
 import { segmentedKeyDown } from "../../components/ui/segmentedKeys";
@@ -35,16 +36,28 @@ const RAIL_MAX = 720;
 // (`jsurf`), a move (`jedge`) or a group (`jgroup`), live in the URL too. The open map reloads when its file, its
 // lock, a proposal or a linked file changes. Not srcly's Flows view (static call-graph flows).
 
+const lastGood = new Map<string, JourneyMap>();
+
 export default function JourneysView(props: { rootPath: string; onOpenAt: (at: string, line?: number) => void }) {
-  const [list] = createResource(() => props.rootPath || null, fetchJourneyList);
+  const [list, { refetch: refetchList }] = createResource(() => props.rootPath || null, fetchJourneyList);
   const file = createMemo(() => location().jmap ?? list()?.maps.find((m) => !m.error)?.file ?? null);
   const prop = createMemo(() => location().jprop ?? null);
   // A proposal switch refetches; the resource keeps showing the last map until the new one lands, so nothing blanks.
-  const [loaded, { mutate }] = createResource(
+  const [loaded, { mutate, refetch: refetchMap }] = createResource(
     () => (props.rootPath && file() ? { path: props.rootPath, file: file()!, prop: prop() } : null),
     (k) => fetchJourneyMap(k.path, k.file, k.prop),
   );
-  const map = (): JourneyMap | undefined => (loaded.error ? undefined : loaded.latest);
+  // While the server is away the last map read stays on screen (the header says it is out of date), even if the
+  // view was mounted again and its own read failed.
+  const mapKey = () => `${props.rootPath}\n${file()}\n${prop() ?? ""}`;
+  const map = (): JourneyMap | undefined => {
+    if (!loaded.error) {
+      const m = loaded.latest;
+      if (m) lastGood.set(mapKey(), m);
+      return m;
+    }
+    return isOutageError(loaded.error) ? lastGood.get(mapKey()) : undefined;
+  };
 
   const scenario = createMemo(() => map()?.scenarios.find((s) => s.id === location().jscen) ?? null);
   const scenarioNo = createMemo(() => {
@@ -86,10 +99,11 @@ export default function JourneysView(props: { rootPath: string; onOpenAt: (at: s
   };
 
   // Live reload: poll a cheap version token while the tab is visible; refetch the map only when it moves.
+  // While the server is unreachable the connection monitor checks for it (with backoff); polling waits.
   let seen: string | null = null;
   const poll = async () => {
     const m = map();
-    if (!m || document.hidden) return;
+    if (!m || document.hidden || phase() !== "online") return;
     try {
       const { version } = await fetchJourneyVersion(props.rootPath, m.file);
       if (seen && version !== seen && map()?.file === m.file) mutate(await fetchJourneyMap(props.rootPath, m.file, prop()));
@@ -102,6 +116,18 @@ export default function JourneysView(props: { rootPath: string; onOpenAt: (at: s
     const id = window.setInterval(poll, POLL_MS);
     onCleanup(() => window.clearInterval(id));
   });
+  // Back after an outage: read again whatever failed, and check the open map for edits made meanwhile.
+  createEffect(
+    on(
+      recoveries,
+      () => {
+        if (list.error) refetchList();
+        if (loaded.error) refetchMap();
+        else void poll();
+      },
+      { defer: true },
+    ),
+  );
 
   // Back follows screens, not selections: opening or closing a scenario, switching view, map or proposal, and the
   // Proposals page add a history entry (`go`); picking a path, a step, a surface, a move or a group only rewrites
@@ -420,7 +446,11 @@ export default function JourneysView(props: { rootPath: string; onOpenAt: (at: s
                 </div>
               </Show>
             }>
-              <p class="jr-empty">This map could not be read: {String(loaded.error?.message ?? loaded.error)}</p>
+              <p class="jr-empty">
+                {isOutageError(loaded.error)
+                  ? "This map could not be read: the Srcly server isn't answering. It loads again when the server is back."
+                  : `This map could not be read: ${String(loaded.error?.message ?? loaded.error)}`}
+              </p>
             </Show>
           </div>
         }

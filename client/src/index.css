@@ -650,3 +650,237 @@ samp {
     display: none;
   }
 }
+
+/* Connection and loading states (components/feedback/Connection.tsx). The chip and card float, so an outage,
+   a reconnect or a slow request never moves the header or the view under it. */
+.cx-anchor {
+  position: relative;
+  display: flex;
+  align-items: center;
+  height: 24px;
+}
+.cx-chip {
+  position: absolute;
+  right: calc(100% + 6px);
+  top: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 24px;
+  padding: 0 10px;
+  border: 1px solid;
+  border-radius: 9999px;
+  font-size: 12px;
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+  outline: none;
+  transition: background-color 140ms ease, border-color 140ms ease;
+}
+.cx-chip:active {
+  transform: scale(0.97);
+}
+.cx-chip-lost {
+  color: var(--plc-error);
+  background: var(--plc-error-subtle);
+  border-color: var(--plc-error-border);
+}
+.cx-chip-slow {
+  color: var(--plc-warning);
+  background: var(--plc-warning-subtle);
+  border-color: var(--plc-warning-border);
+}
+.cx-chip-back {
+  color: var(--plc-success);
+  background: var(--plc-success-subtle);
+  border-color: var(--plc-success-border);
+}
+@media (hover: hover) {
+  .cx-chip:hover {
+    border-color: currentColor;
+  }
+}
+.cx-num {
+  font-variant-numeric: tabular-nums;
+}
+.cx-card {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 6px);
+  z-index: 60;
+  width: 440px;
+  padding: 12px 14px;
+  border: 1px solid;
+  border-radius: 8px;
+  font-size: 13px;
+  line-height: 1.45;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  text-wrap: pretty;
+}
+.cx-title {
+  margin: 0;
+  padding-right: 24px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--plc-on-surface);
+}
+.cx-title-lost {
+  color: var(--plc-error);
+}
+.cx-title-back {
+  color: var(--plc-success);
+}
+.cx-label {
+  margin: 2px 0 0;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--plc-on-surface);
+}
+.cx-card p,
+.cx-pending p,
+.cx-toast p {
+  margin: 0;
+}
+.cx-muted {
+  color: var(--plc-on-subtle);
+}
+.cx-basis {
+  font-size: 12px;
+}
+.cx-cmd {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  padding: 6px 6px 6px 10px;
+  border-radius: 6px;
+  background: var(--plc-surface-muted);
+}
+.cx-cmd-text {
+  flex: 1;
+  min-width: 0;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: all;
+  color: var(--plc-on-surface);
+}
+.cx-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: 24px;
+  height: 24px;
+  border-radius: 4px;
+  color: var(--plc-on-subtle);
+  cursor: pointer;
+  outline: none;
+  transition: background-color 140ms ease, color 140ms ease;
+}
+@media (hover: hover) {
+  .cx-icon-btn:hover {
+    background: var(--plc-surface-pressed);
+    color: var(--plc-on-surface);
+  }
+}
+.cx-icon-btn:active {
+  transform: scale(0.94);
+  background: var(--plc-border);
+}
+.cx-close {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+}
+.cx-copied {
+  color: var(--plc-success);
+  animation: cx-pop 180ms ease-out;
+}
+@keyframes cx-pop {
+  from {
+    transform: scale(0.6);
+  }
+  to {
+    transform: scale(1);
+  }
+}
+.cx-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 24px;
+}
+.cx-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 24px;
+  padding: 0 8px;
+  border: 1px solid var(--plc-border-strong);
+  border-radius: 6px;
+  background: var(--plc-surface);
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--plc-on-surface);
+  cursor: pointer;
+  outline: none;
+  transition: background-color 140ms ease;
+}
+@media (hover: hover) {
+  .cx-btn:hover {
+    background: var(--plc-surface-muted);
+  }
+}
+.cx-btn:active {
+  transform: scale(0.97);
+  background: var(--plc-surface-pressed);
+}
+.cx-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.cx-list li {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+}
+.cx-pending {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-width: 560px;
+  padding: 12px;
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--plc-on-surface);
+}
+.cx-pending-head {
+  display: flex;
+  gap: 8px;
+  font-weight: 600;
+}
+.cx-toast {
+  position: fixed;
+  left: 50%;
+  bottom: 24px;
+  z-index: 60;
+  transform: translateX(-50%);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-width: 480px;
+  padding: 10px 12px;
+  border: 1px solid;
+  border-radius: 8px;
+  font-size: 13px;
+  line-height: 1.45;
+}
