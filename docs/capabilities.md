@@ -54,7 +54,8 @@ Example (`docs/capabilities/collections.yaml` in Visual Notes):
 collections:
   title: Collections
   promise: Organize ordinary notes into collections with typed properties.
-  docs: [app/docs/collections.md]
+  docs:
+    - app/docs/collections.md
 
 board-columns:
   parent: collections
@@ -62,14 +63,24 @@ board-columns:
   promise: >
     Group notes by a select or status property, in option order.
     Empty values and deleted options go in the No value column.
-  entry: [app/src/components/collections/board/CollectionBoard.tsx]
+  entry:
+    - app/src/components/collections/board/CollectionBoard.tsx
   implementation:
     - path: app/src/lib/collections/group.ts
-      only: [canGroupBy, groupRows, rankForDrop]
+      only:
+        - canGroupBy
+        - groupRows
+        - rankForDrop
   tests:
     - path: app/src/lib/collections/group.test.ts
-      only: [groupRows, rankForDrop]
+      only:
+        - groupRows
+        - rankForDrop
 ```
+
+## Writing the YAML
+
+Write every path and every `only:` name as a block list (`- item` on its own line), never inside `[ ]`. A flow list ends at the first unquoted `[`, `{` or comma: `entry: [app/src/routes/[id].tsx]` is invalid YAML, and `only: [persists a, b, and c]` is three names, none of them a test title. A title with a comma, a colon or a leading quote needs quotes as a block item (`- "persists a, b, and c"`). The check says "quote it" for both slips: a `[ ]` list that does not parse names the line, and `only:` items that, joined with ", ", match a real declaration or test title name that title.
 
 ## The check
 
@@ -138,13 +149,15 @@ sections:
     capabilities: [note-save-safety]        # canonical capability IDs
     code:                                   # or anchors straight into the code
       - path: app/src/services/docs.actions.ts
-        only: [saveDocContent]
+        only:
+          - saveDocContent
   - title: One write, under a row lock
     text: >
       writeNoteContent merges a stale write block by block.
     code:
       - path: app/src/server/notes/note-write.ts
-        only: [writeNoteContent]
+        only:
+          - writeNoteContent
       - app/src/lib/note-content/merge.ts   # a plain path names the whole file
 ```
 

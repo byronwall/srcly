@@ -207,6 +207,15 @@ def _resolve_scope(root: Path, at: str) -> str:
     return f"{target.relative_to(root).as_posix() or '.'}{sep}{symbol}"
 
 
+VIEW_PORT = 8765
+
+
+def _journeys_view(root: Path, rel: str, port: int) -> str:
+    """Where the Journeys view shows a map, and the command that serves it, so an agent need not read srcly's source."""
+    url = f"http://127.0.0.1:{port}/?repo={quote(str(root), safe='/')}&view=journeys&jmap={quote(rel, safe='/')}"
+    return f"View: {url}\n  serve it: srcly {shlex.quote(str(root))} --port {port}"
+
+
 def _resolve_target_path(path: str | None) -> Path:
     if path is None:
         target_path = Path(_find_repo_root(os.getcwd()))
@@ -690,6 +699,8 @@ def _headless_parser() -> argparse.ArgumentParser:
             jp.add_argument("--format", choices=("text", "json"), default="text", help="text (default) or json.")
             continue
         jp.add_argument("--map", action="append", default=[], help="A map file, repo-relative (repeat it). Default: every map srcly finds.")
+        if name in ("show", "check"):
+            jp.add_argument("--port", type=int, default=VIEW_PORT, help=f"Port for the view URL it prints (default {VIEW_PORT}); start the view on it with `srcly <path> --port N`.")
         if name == "show":
             jp.add_argument("--scenario", default=None, help="Every step of one scenario: odds, what the person sees, why, adds, problems.")
             jp.add_argument("--surface", default=None, help="One surface: controls, files, moves in and out, the steps that stand on it.")
@@ -872,6 +883,7 @@ def _dispatch(args) -> None:
                         print(journeys_digest.render_surface(m, args.surface))
                     else:
                         print(("\n" if i else "") + journeys_digest.render_map(m))
+                        print(_journeys_view(root, rel, args.port))
                 return
             if cmd == "diff":
                 for i, rel in enumerate(rels):
@@ -881,7 +893,11 @@ def _dispatch(args) -> None:
         except (journeys.MapError, KeyError) as exc:
             print(str(exc).strip("'\""), file=sys.stderr)
             raise SystemExit(1)
-        raise SystemExit(journeys.run_check(root, args.map, args.format, strict=args.strict, verbose=args.verbose))
+        code = journeys.run_check(root, args.map, args.format, strict=args.strict, verbose=args.verbose)
+        if args.format != "json":
+            for rel in rels:
+                print(_journeys_view(root, rel, args.port))
+        raise SystemExit(code)
 
     if args.command == "describe":
         from app.services.capabilities import summaries

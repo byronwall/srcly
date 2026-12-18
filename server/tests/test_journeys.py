@@ -6,6 +6,7 @@ from pathlib import Path
 
 import pytest
 
+from app import run
 from app.services import journeys
 
 MAP = """
@@ -504,6 +505,20 @@ def test_check_reports_a_map_it_cannot_read_and_explains_an_unquoted_comma(tmp_p
     assert journeys.run_check(root, ["docs/journeys/flow.yaml"], "text") == 1
     out = capsys.readouterr().out
     assert "cannot be read" in out and "bad-yaml" in out and "fail: docs/journeys/flow.yaml has 1 error" in out
+
+
+def test_show_and_check_print_the_view_url(tmp_path: Path, capsys) -> None:
+    root = _flow(tmp_path)
+    for cmd in ("show", "check"):
+        try:
+            run.main(["journeys", cmd, str(root), "--map", "docs/journeys/flow.yaml", "--port", "9000"])
+        except SystemExit:  # check exits 1 or 0 by its verdict
+            pass
+        out = capsys.readouterr().out
+        assert f"View: http://127.0.0.1:9000/?repo={root}&view=journeys&jmap=docs/journeys/flow.yaml" in out
+        assert f"srcly {root} --port 9000" in out
+    run.main(["journeys", "show", str(root), "--map", "docs/journeys/flow.yaml", "--scenario", "s1"])
+    assert "View:" not in capsys.readouterr().out
 
 
 def test_route_takes_the_fewest_moves_and_may_use_a_global_surface(tmp_path: Path) -> None:
