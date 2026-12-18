@@ -223,12 +223,17 @@ export function compareRepo(search = window.location.search): string | null {
   return new URLSearchParams(search).get(REPO_PARAM) || null;
 }
 
+/** The head when none is given: the PR's own head for a `pr:<n>` base, as `srcly compare pr:<n>` does (#755); else the working tree. */
+export function defaultHead(base: string): string {
+  return /^pr:\d+$/.test(base) ? base : DEFAULT_HEAD;
+}
+
 export function readCompareParam(search = window.location.search): { base: string; head: string } | null {
   const raw = new URLSearchParams(search).get(COMPARE_PARAM);
   if (raw === null) return null;
   const at = raw.indexOf("..");
-  if (at < 0) return { base: raw || DEFAULT_BASE, head: DEFAULT_HEAD };
-  return { base: raw.slice(0, at) || DEFAULT_BASE, head: raw.slice(at + 2) || DEFAULT_HEAD };
+  const base = (at < 0 ? raw : raw.slice(0, at)) || DEFAULT_BASE;
+  return { base, head: (at < 0 ? "" : raw.slice(at + 2)) || defaultHead(base) };
 }
 
 /**
@@ -249,7 +254,7 @@ export function compareHref(base: string | null, head?: string): string {
   url.searchParams.delete(PATH_HANDOFF_PARAM);
   url.searchParams.delete(FILTER_PARAM);
   if (base === null) url.searchParams.delete(COMPARE_PARAM);
-  else url.searchParams.set(COMPARE_PARAM, `${base}..${head ?? DEFAULT_HEAD}`);
+  else url.searchParams.set(COMPARE_PARAM, `${base}..${head ?? defaultHead(base)}`);
   return url.pathname + url.search;
 }
 

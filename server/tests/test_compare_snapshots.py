@@ -139,5 +139,8 @@ def test_cli_writes_json(repo: Path, tmp_path: Path, capsys):
     run.main(["compare", "main", "feature", "--repo", str(repo), "--out", str(out)])
     payload = json.loads(out.read_text())
     assert payload["summary"]["files"]["total"] == 3
+    with_out = capsys.readouterr().out
     run.main(["compare", "main", "feature", "--repo", str(repo)])
-    assert "srcly compare:" in capsys.readouterr().out
+    plain = capsys.readouterr().out
+    assert "srcly compare:" in plain
+    assert with_out == plain  # #759: --out writes the file and the summary still prints
