@@ -103,6 +103,7 @@ def cached(root: Path) -> Optional[StateReport]:
 
 
 NOT_RUN = "Not checked yet: run `srcly state` (or `srcly report --state`) on this folder"
+STALE = "Checked on older source: run `srcly state` again"
 
 
 def snapshot(root: Path, fingerprint: Optional[str]) -> StateReport:
@@ -112,8 +113,10 @@ def snapshot(root: Path, fingerprint: Optional[str]) -> StateReport:
     saved for a nested folder never stands in for the scan's own.
     """
     hit = cached(root)
-    if hit is None or fingerprint is None or hit.fingerprint != fingerprint:
+    if hit is None or fingerprint is None:
         return StateReport(str(root.resolve()), "na", NOT_RUN)
+    if hit.fingerprint != fingerprint:
+        return StateReport(str(root.resolve()), "na", STALE)
     return hit
 
 

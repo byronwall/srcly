@@ -65,12 +65,18 @@ export function MetricsTable(props: {
   const hasFileOnlyRows = () =>
     hasScope() && sections().some((s) => s.rows.some((r) => r.scope === undefined));
   const hasNARows = () => sections().some((s) => s.rows.some((r) => r.file === null || r.scope === null));
-  // Distinct reasons behind the file's N/A rows (activity has its own: "Not a Git repository", ...).
-  const naReasons = () => {
-    const reasons = new Set<string>();
+  // The file's N/A rows grouped by reason, one line each with the rows it covers (#876):
+  // activity, implicit state and the data-flow signals each say why, and how to get the count.
+  const naGroups = () => {
+    const groups = new Map<string, string[]>();
     for (const s of sections())
-      for (const r of s.rows) if (r.file === null) reasons.add(naReasonFor(props.fileNode?.metrics, r.id) || "not measured here");
-    return [...reasons].join("; ") || props.fileNode?.metrics?.na_reason || "not measured here";
+      for (const r of s.rows) {
+        if (r.file !== null) continue;
+        const reason = naReasonFor(props.fileNode?.metrics, r.id) || "not measured here";
+        groups.set(reason, [...(groups.get(reason) ?? []), r.label]);
+      }
+    if (!groups.size) return [{ reason: props.fileNode?.metrics?.na_reason || "not measured here", labels: [] as string[] }];
+    return [...groups].map(([reason, labels]) => ({ reason, labels }));
   };
   // "—": measured per file only. "N/A": doesn't apply here, skipped, or nothing to average.
   const cell = (id: string, value: number | null | undefined) =>
@@ -239,9 +245,20 @@ export function MetricsTable(props: {
         <p class="mt-2 pl-1.5 text-[11px] text-[var(--plc-on-subtle)]">— measured per file only</p>
       </Show>
       <Show when={hasNARows()}>
-        <p class="mt-1 pl-1.5 text-[11px] text-[var(--plc-on-subtle)]">
-          N/A: {naReasons()}
-        </p>
+        <ul class="mt-1 space-y-0.5 pl-1.5 text-[11px] text-[var(--plc-on-subtle)]" data-na-reasons>
+          <For each={naGroups()}>
+            {(g) => (
+              <li data-na-reason={g.reason}>
+                N/A
+                <Show when={g.labels.length}>
+                  {" "}
+                  <span class="text-[var(--plc-on-muted)]">({g.labels.join(", ")})</span>
+                </Show>
+                : {g.reason}
+              </li>
+            )}
+          </For>
+        </ul>
       </Show>
     </div>
   );
