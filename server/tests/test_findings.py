@@ -18,7 +18,7 @@ from app.main import app
 from app.models import Node
 from app.services import analysis, findings, quadrants
 from app.services.dataflow.availability import ENGINE_DIR
-from app.services.findings import builtin_ts, ruff, typescript
+from app.services.findings import builtin_ts, ruff, runner, typescript
 from app.services.findings.model import Finding
 from app.services.findings.runner import FindingsCache, collect, plan_tools, run_tools
 from app.services.findings.tools import ProcessOutput, Tool, ToolFailed, run_process
@@ -414,7 +414,16 @@ class _CountingTool(Tool):
         return [Finding(str(self.root / "pkg" / "util.py"), 1, 1, 1, "X1", "x", "warning", self.id)], None
 
 
-def test_results_are_cached_by_fingerprint_but_failures_are_not(plain_repo: Path, tmp_path: Path) -> None:
+class _FailingTool(_CountingTool):
+    calls = 0
+    fail_all = True
+
+    def __init__(self, root: Path) -> None:
+        super().__init__(root)
+        self.id, self.fail = "fails", self.fail_all
+
+
+def test_results_are_cached_by_fingerprint_and_a_failed_tool_is_not_run_again(plain_repo: Path, tmp_path: Path) -> None:
     store = FindingsCache(tmp_path / "cache")
     _CountingTool.calls = 0
     first = collect(plain_repo, fingerprint="fp1", tools=[_CountingTool(plain_repo)], cache=store)
@@ -426,9 +435,29 @@ def test_results_are_cached_by_fingerprint_but_failures_are_not(plain_repo: Path
     collect(plain_repo, fingerprint="fp2", tools=[_CountingTool(plain_repo)], cache=store)
     assert _CountingTool.calls == 2
 
-    collect(plain_repo, fingerprint="fp3", tools=[_CountingTool(plain_repo, fail=True)], cache=store)
-    collect(plain_repo, fingerprint="fp3", tools=[_CountingTool(plain_repo, fail=True)], cache=store)
-    assert _CountingTool.calls == 4
+    # One tool that always fails (#758): the second call runs nothing, and still says what failed.
+    def both():
+        return [_CountingTool(plain_repo), _FailingTool(plain_repo)]
+
+    _CountingTool.calls = _FailingTool.calls = 0
+    failed = collect(plain_repo, fingerprint="fp3", tools=both(), cache=store)
+    for _ in range(2):  # the second hit is from disk
+        kept = collect(plain_repo, fingerprint="fp3", tools=both(), cache=store)
+        assert (_CountingTool.calls, _FailingTool.calls) == (1, 1)
+        assert kept.findings == failed.findings
+        ok, bad = kept.tools
+        assert ok.ok and ok.reason == "" and bad.status == "na"
+        assert bad.reason == "count-lint failed: flaky" + runner.KEPT
+        store.clear_memory()
+    # The files changed: nothing from the old run is served.
+    collect(plain_repo, fingerprint="fp4", tools=both(), cache=store)
+    assert (_CountingTool.calls, _FailingTool.calls) == (2, 2)
+    # --refresh runs every tool again, and the next plain call serves that run.
+    _FailingTool.fail_all = False
+    fresh = collect(plain_repo, fingerprint="fp3", tools=both(), cache=store, use_cache=False)
+    assert (_CountingTool.calls, _FailingTool.calls) == (3, 3) and all(t.ok for t in fresh.tools)
+    after = collect(plain_repo, fingerprint="fp3", tools=both(), cache=store)
+    assert (_CountingTool.calls, _FailingTool.calls) == (3, 3) and all(t.ok for t in after.tools)
 
 
 # -- serving --------------------------------------------------------------------

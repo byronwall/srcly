@@ -9,6 +9,7 @@ import os
 import sys
 import threading
 from collections import Counter, OrderedDict
+from dataclasses import replace
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Optional, Sequence
@@ -204,19 +205,32 @@ def collect(
     Findings for ``root``. Never raises for tool problems: each tool that is
     missing, fails or times out comes back N/A with its reason. Cached only
     when a ``fingerprint`` of the scanned files is given.
+
+    A failed tool is cached with the rest: a tool that fails every time (a ``tsc``
+    heap crash) must not make every call run every tool again. A served failure says
+    so in its reason. ``use_cache=False`` (``--refresh``) runs every tool again and
+    stores that result.
     """
     root = root.resolve()
     tools = list(tools) if tools is not None else plan_tools(root, portable=portable)
     store = cache or findings_cache
-    key = cache_key(root, fingerprint, tools, portable) if (use_cache and fingerprint) else None
-    if key:
+    key = cache_key(root, fingerprint, tools, portable) if fingerprint else None
+    if key and use_cache:
         hit = store.get(key)
         if hit is not None:
-            return hit
+            return _kept(hit, {t.id for t in tools if isinstance(t, SkippedTool)})
     result = run_tools(root, tools)
-    # A timeout or crash may not happen next time, so only clean runs are kept. A planned skip
-    # (a package that is not installed) is part of the key, so it does not stop the cache.
-    skips = {t.id for t in tools if isinstance(t, SkippedTool)}
-    if key and all(t.ok or t.id in skips for t in result.tools):
+    if key:
         store.put(key, result)
     return result
+
+
+KEPT = " (kept from the last run on these files; `srcly findings --refresh` runs it again)"
+
+
+def _kept(hit: FindingsResult, skips: set[str]) -> FindingsResult:
+    """A cached result with each failed tool marked as not run again. A planned skip is no failure."""
+    if all(t.ok or t.id in skips for t in hit.tools):
+        return hit
+    runs = [t if t.ok or t.id in skips else replace(t, reason=t.reason + KEPT) for t in hit.tools]
+    return replace(hit, tools=runs)
