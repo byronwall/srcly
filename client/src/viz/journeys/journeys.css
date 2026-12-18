@@ -424,7 +424,12 @@ p.jr-noted .jr-kind-icon { margin-top: 2px; }
 .jr-stage { container-type: size; }
 
 /* Build: one view of its own, a ranked list of new screens, then changes to today's screens. */
-.jr-build-row.jr-build-order-row { grid-template-columns: minmax(260px, 420px) 84px 140px minmax(0, 1fr); }
+.jr-build-row.jr-build-order-row { grid-template-columns: minmax(150px, 320px) 40px 112px 76px max-content; gap: 10px; }
+.jr-build-reach { white-space: nowrap; }
+.jr-build-measured { min-height: 1.5em; }
+.jr-build-measured code, .jr-build-code-name { font-size: 11.5px; }
+.jr-build-row.jr-build-code { grid-template-columns: minmax(0, 1fr) 80px 150px; max-width: 720px; cursor: default; }
+.jr-build-code-name { font-family: var(--plc-font-mono, ui-monospace, monospace); font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .jr-build-headrow { display: grid; grid-template-columns: minmax(180px, 260px) 150px 84px 130px minmax(0, 1fr); gap: 12px; max-width: 1180px; padding: 6px 8px 2px; font-size: 11px; }
 .jr-build-on { background: color-mix(in oklab, var(--jr-proposed) 10%, transparent); }
 .jr-build-from { font-weight: 400; font-size: 11.5px; }
@@ -558,3 +563,4 @@ button.jr-props-screen:active, button.jr-props-screen:focus-visible { background
 .jr-build-row.jr-build-for:active { background: color-mix(in oklab, var(--plc-accent) 20%, transparent); }
 .jr-build-scen-link.jr-build-scen-on:active { background: color-mix(in oklab, var(--plc-accent) 28%, transparent); }
 .jr-scen-detail { font-weight: 400; }
+@media (hover: hover) { .jr-build-row.jr-build-code:hover { background: none; } }

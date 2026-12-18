@@ -666,6 +666,15 @@ def _headless_parser() -> argparse.ArgumentParser:
     cap_suggest.add_argument("--write", action="store_true", help="Accept every suggestion: append the paths to the area files.")
     cap_suggest.add_argument("--format", choices=("text", "json"), default="text", help="text (YAML to accept, default) or json.")
 
+    cap_foot = cap_sub.add_parser(
+        "footprint",
+        help="Size a change by the code it depends on: the files, LOC, capabilities and tests that reference symbols or that capabilities claim.",
+    )
+    cap_foot.add_argument("path", nargs="?", help="Repository root. Defaults to the enclosing Git repo root.")
+    cap_foot.add_argument("--symbols", default="", help="Comma-separated symbols: file::Name, file#Name or a bare name (every declaration with it).")
+    cap_foot.add_argument("--capabilities", default="", help="Comma-separated capability IDs; each brings the code files it and its children claim.")
+    cap_foot.add_argument("--format", choices=("text", "json"), default="text", help="text (default) or json.")
+
     describe_parser = subparsers.add_parser(
         "describe",
         help="Print a prompt pack of the claimed files that state no description, or store an agent's answers (--apply).",
@@ -750,6 +759,66 @@ def _run_headless(parser: argparse.ArgumentParser, argv: list[str]) -> None:
         raise
 
 
+def _run_journeys(args) -> None:
+    from app.services import journeys, journeys_digest, journeys_drift
+
+    root = _resolve_target_path(args.path)
+    cmd = args.journeys_command
+    if cmd == "files":
+        index = journeys.file_index(root)
+        picked = {f: index.get(f, []) for f in args.file} if args.file else index
+        if args.format == "json":
+            print(json.dumps(picked, indent=2))
+            return
+        for f, uses in sorted(picked.items()):
+            print(f)
+            if not uses:
+                print("  no map links it")
+            for u in uses:
+                print(f"  {u['map']} · {u['surface_title']} ({u['surface']}) · {u['steps']} scenario steps · {u['state'] or 'not stamped'}")
+        return
+    rels = args.map or journeys.find_maps(root)
+    if not rels:
+        print(f"No maps in {journeys.MAP_DIR} or elsewhere under docs/.")
+        return
+    try:
+        if cmd == "stamp":
+            for rel in rels:
+                m = journeys.stamp(root, rel, reason=args.reason)
+                fr = m["freshness"]
+                print(f"{rel}: stamped {len(fr['files'])} linked files{' at ' + fr['commit'][:8] if fr.get('commit') else ''} → {fr['lock']}")
+            return
+        if cmd == "show":
+            for i, rel in enumerate(rels):
+                m = journeys.load(root, rel, proposal=args.proposal)
+                if args.route:
+                    render = journeys_digest.render_route_yaml if args.yaml else journeys_digest.render_route
+                    print(render(m, args.route[0], args.route[1], args.proposed))
+                elif args.format == "json":
+                    print(journeys_digest.render_json(m, args.scenario, args.surface))
+                elif args.scenario:
+                    print(journeys_digest.render_scenario(m, args.scenario))
+                elif args.surface:
+                    print(journeys_digest.render_surface(m, args.surface))
+                else:
+                    print(("\n" if i else "") + journeys_digest.render_map(m))
+                    print(_journeys_view(root, rel, args.port))
+            return
+        if cmd == "diff":
+            for i, rel in enumerate(rels):
+                m = journeys.load(root, rel, with_hunks=not args.no_hunks)
+                print(("\n" if i else "") + journeys_drift.render(m, m.get("drift")))
+            return
+    except (journeys.MapError, KeyError) as exc:
+        print(str(exc).strip("'\""), file=sys.stderr)
+        raise SystemExit(1)
+    code = journeys.run_check(root, args.map, args.format, strict=args.strict, verbose=args.verbose)
+    if args.format != "json":
+        for rel in rels:
+            print(_journeys_view(root, rel, args.port))
+    raise SystemExit(code)
+
+
 def _dispatch(args) -> None:
     if args.command == "commands":
         from app.services import commands
@@ -832,6 +901,14 @@ def _dispatch(args) -> None:
             else:
                 print(authoring.suggest(root, write=args.write, fmt=args.format))
             return
+        if args.capabilities_command == "footprint":
+            from app.services import footprint
+
+            syms, caps = footprint.split(args.symbols), footprint.split(args.capabilities)
+            if not syms and not caps:
+                raise SystemExit("name at least one symbol (--symbols) or capability (--capabilities)")
+            print(footprint.run(root, syms, caps, args.format))
+            return
         if args.capabilities_command == "shape":
             from app.services.capabilities import lenses
 
@@ -841,63 +918,14 @@ def _dispatch(args) -> None:
         raise SystemExit(capabilities.run(root, None if args.no_base else args.base, args.format, args.out))
 
     if args.command == "journeys":
-        from app.services import journeys, journeys_digest, journeys_drift
+        from app.services.dataflow.engine import registry
 
-        root = _resolve_target_path(args.path)
-        cmd = args.journeys_command
-        if cmd == "files":
-            index = journeys.file_index(root)
-            picked = {f: index.get(f, []) for f in args.file} if args.file else index
-            if args.format == "json":
-                print(json.dumps(picked, indent=2))
-                return
-            for f, uses in sorted(picked.items()):
-                print(f)
-                if not uses:
-                    print("  no map links it")
-                for u in uses:
-                    print(f"  {u['map']} · {u['surface_title']} ({u['surface']}) · {u['steps']} scenario steps · {u['state'] or 'not stamped'}")
-            return
-        rels = args.map or [m["file"] for m in journeys.list_maps(root)]
-        if not rels:
-            print(f"No maps in {journeys.MAP_DIR} or elsewhere under docs/.")
-            return
+        # A proposal's concepts may start the engine to bind names; this run's engine closes with it, as `srcly refs` does.
         try:
-            if cmd == "stamp":
-                for rel in rels:
-                    m = journeys.stamp(root, rel, reason=args.reason)
-                    fr = m["freshness"]
-                    print(f"{rel}: stamped {len(fr['files'])} linked files{' at ' + fr['commit'][:8] if fr.get('commit') else ''} → {fr['lock']}")
-                return
-            if cmd == "show":
-                for i, rel in enumerate(rels):
-                    m = journeys.load(root, rel, proposal=args.proposal)
-                    if args.route:
-                        render = journeys_digest.render_route_yaml if args.yaml else journeys_digest.render_route
-                        print(render(m, args.route[0], args.route[1], args.proposed))
-                    elif args.format == "json":
-                        print(journeys_digest.render_json(m, args.scenario, args.surface))
-                    elif args.scenario:
-                        print(journeys_digest.render_scenario(m, args.scenario))
-                    elif args.surface:
-                        print(journeys_digest.render_surface(m, args.surface))
-                    else:
-                        print(("\n" if i else "") + journeys_digest.render_map(m))
-                        print(_journeys_view(root, rel, args.port))
-                return
-            if cmd == "diff":
-                for i, rel in enumerate(rels):
-                    m = journeys.load(root, rel, with_hunks=not args.no_hunks)
-                    print(("\n" if i else "") + journeys_drift.render(m, m.get("drift")))
-                return
-        except (journeys.MapError, KeyError) as exc:
-            print(str(exc).strip("'\""), file=sys.stderr)
-            raise SystemExit(1)
-        code = journeys.run_check(root, args.map, args.format, strict=args.strict, verbose=args.verbose)
-        if args.format != "json":
-            for rel in rels:
-                print(_journeys_view(root, rel, args.port))
-        raise SystemExit(code)
+            _run_journeys(args)
+        finally:
+            registry.close_all()
+        return
 
     if args.command == "describe":
         from app.services.capabilities import summaries

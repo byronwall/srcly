@@ -210,6 +210,22 @@ A file the scan does not count functions in (an unsupported language, or a skipp
 
 The Capabilities view's **Size by** control picks one, and box areas and the header totals follow it.
 
+## Footprint
+
+`footprint` sizes a change by the code it depends on, not by the screens it adds. Name the symbols the change touches, or the capabilities, or both:
+
+```bash
+uvx srcly capabilities footprint . --symbols app/src/lib/soccer/fixed-game.ts::POSITIONS,app/src/lib/soccer/fixed-game.ts::SEGMENTS
+uvx srcly capabilities footprint . --capabilities coach-accounts,sign-in
+uvx srcly capabilities footprint . --symbols SEGMENTS --format json
+```
+
+- A **symbol** (`file::Name`, or a bare name for every declaration with it) reaches its declaring file and every file that references it, from the symbol index that `srcly refs` reads. With the TypeScript checker, a read of a member declared in it (`position.key` of an element of `POSITIONS`) counts too, so the checker finds more files than a search for the name. Without Node or the engine, tree-sitter matches names and the output says so.
+- A **capability** reaches the code files it and its children claim.
+- For each, and for the union: code files, reference lines outside tests, the scan's whole-file LOC (not allocated LOC: a change opens the whole file), the test files that reference a symbol, and the capabilities that claim any of the files. Then every test to run, with its reason (`srcly refs` lists the same).
+
+A journeys proposal names the same things in `touches:` and `concepts:`, and `srcly journeys show` prints these numbers beside its guessed size (`docs/journeys/README.md`).
+
 ## JSON output
 
 `--format json` gives agents and the UI the same facts the text shows:

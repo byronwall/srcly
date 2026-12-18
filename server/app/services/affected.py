@@ -25,12 +25,16 @@ _MOCK_CALL = re.compile(r"(?:vi|jest)\.(?:do)?[mM]ock")
 _TS_SUFFIXES = (".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".mts", ".cts")
 
 
-def join(root: Path, files: Iterable[str]) -> Dict[str, Any]:
+def join(root: Path, files: Iterable[str], *, cmap: Any = None, imported: Optional[Dict[str, List[Dict[str, Any]]]] = None) -> Dict[str, Any]:
     """
     ``{"capabilities": block, "tests": rows}`` for ``files`` relative to ``root``; every path in the
     answer is relative to the Git root. ``block`` is None when the
     repo has no ``docs/capabilities/*.yaml``; a map that cannot be read gives ``status: unavailable``
     and its reason, and the tests are still listed.
+
+    A caller that joins several sets of one repo may pass ``cmap`` (the loaded map, as ``capabilities``
+    takes it) and ``imported`` (``importers`` over a superset of every set): each set then keeps the
+    reasons that name one of its own files, which is what ``importers`` gives for that set alone.
     """
     root, files = git_root(root.resolve(), files)
     tests: Dict[str, List[Dict[str, Any]]] = {}
@@ -43,15 +47,18 @@ def join(root: Path, files: Iterable[str]) -> Dict[str, Any]:
     for f in files:
         if _is_test(f, root):
             add(f, {"by": "listed"})
-    block = capabilities(root, files)
+    block = capabilities(root, files, cmap=cmap)
     if block and block["status"] == "ok":
         for row in block["touched"]:
             for t in row["tests"]:
                 if (root / t["path"]).is_file():
                     add(t["path"], {"by": "linked", "capability": row["id"], **({"from": t["from"]} if t.get("from") else {})})
-    for path, reasons in importers(root, files).items():
+    wanted = set(files)
+    found = importers(root, files) if imported is None else imported
+    for path, reasons in found.items():
         for r in reasons:
-            add(path, r)
+            if r["file"] in wanted and path != r["file"]:
+                add(path, r)
     rows = [{"path": p, "reasons": rs} for p, rs in tests.items()]
     rows.sort(key=lambda r: r["path"])
     return {"capabilities": block, "tests": rows}
@@ -76,18 +83,33 @@ def _is_test(path: str, root: Path) -> bool:
     return classify(path, root)[0] == "test"
 
 
-def capabilities(root: Path, files: List[str]) -> Optional[Dict[str, Any]]:
-    """The capabilities that claim ``files``, their linked tests, and the code files none claims."""
+def load_map(root: Path) -> Any:
+    """The capability map at HEAD for ``capabilities``: None when the repo has none, an exception when it cannot be read."""
     from app.services.capabilities.check import _area_texts, _head_tree
     from app.services.capabilities.facts import has_map
-    from app.services.capabilities.model import CODE_ROLES, load
+    from app.services.capabilities.model import load
 
     try:
         if not has_map(root):
             return None
-        cmap = load(_area_texts(_head_tree(root)))
+        return load(_area_texts(_head_tree(root)))
     except (Exception, SystemExit) as exc:  # not a Git root, Git failed
-        return {"status": "unavailable", "reason": str(exc) or type(exc).__name__, "touched": [], "unclaimed": []}
+        return exc
+
+
+def capabilities(root: Path, files: List[str], *, cmap: Any = None) -> Optional[Dict[str, Any]]:
+    """
+    The capabilities that claim ``files``, their linked tests, and the code files none claims. ``cmap`` is
+    ``load_map(root)`` when the caller already has it.
+    """
+    from app.services.capabilities.model import CODE_ROLES
+
+    if cmap is None:
+        cmap = load_map(root)
+    if cmap is None:
+        return None
+    if isinstance(cmap, BaseException):
+        return {"status": "unavailable", "reason": str(cmap) or type(cmap).__name__, "touched": [], "unclaimed": []}
     wanted = set(files)
     touched, claimed = [], set()
     for cid, node in sorted(cmap.nodes.items()):
