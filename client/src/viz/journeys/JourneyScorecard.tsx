@@ -98,7 +98,7 @@ export default function JourneyScorecard(props: { map: JourneyMap; onScenario: (
         <p class="jr-score-headline">{a()!.headline}</p>
       </Show>
       <p class="jr-muted jr-small">
-        Each cell is the best path of that kind: the share of first-time people who get there · its steps. The shaded cell is the best way today, which the lift is measured from. The odds are the
+        Each cell is the best path of that kind: the share of read-in people who get there · its steps. The shaded cell is the best way today, which the lift is measured from. The odds are the
         author's estimates per step, multiplied along the path. <b class="jr-score-proposal">{proposalName()}</b> is the proposal picked in the toolbar (with All, a
         cell names the proposal whose path wins); Build lists what it needs.
       </p>

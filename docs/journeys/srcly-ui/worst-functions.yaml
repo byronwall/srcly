@@ -44,6 +44,8 @@ paths:
           see: Functions ranked by how much worse they got, before → after
           p: 0.8
           why: A new section under Risk metrics, in the same rail they are already reading.
+          # Moving to it is its own figure: most reviewers see a new section in the rail they read; few keep comparing by hand.
+          uptake: {aware: 0.8, chooses: 0.9, source: estimate}
           adds: "New section in the scorecard fed by per-function metric deltas (the compare payload carries files only today)"
         - at: code
           verbs: [Click, Read]
