@@ -1,5 +1,50 @@
 # Changelog
 
+## [1.25.0](https://github.com/byronwall/srcly/compare/v1.24.0...v1.25.0) (2026-12-18)
+
+
+### Features
+
+* **capabilities:** copy a first-map drafting prompt ([#897](https://github.com/byronwall/srcly/issues/897)) ([673d191](https://github.com/byronwall/srcly/commit/673d19110503e4137d9e5263835c85d15d9df265))
+* **client:** say when the server is gone or slow, and recover without a reload ([#903](https://github.com/byronwall/srcly/issues/903)) ([9508a12](https://github.com/byronwall/srcly/commit/9508a1216e56271f5d24545f4a5fc3c4b2fc8631))
+* **journeys:** check steps, an observer's checkpoint that is shown but not scored ([#914](https://github.com/byronwall/srcly/issues/914)) ([3e471f6](https://github.com/byronwall/srcly/commit/3e471f6232aaf96b702201d5645ccbd10d705cfd))
+* **journeys:** put the selected step's detail under its card ([#915](https://github.com/byronwall/srcly/issues/915)) ([3ea450f](https://github.com/byronwall/srcly/commit/3ea450fe594549e5a79abe92019a31f50adcb3cb))
+* **journeys:** record a test result for an expectation and show it as pass, fail or stale ([#923](https://github.com/byronwall/srcly/issues/923)) ([41b7d82](https://github.com/byronwall/srcly/commit/41b7d82e5a83006b62b652e2a8cb9651e5e15fa0))
+* **journeys:** size work that adds no screen, counted once across uses ([#920](https://github.com/byronwall/srcly/issues/920)) ([5a330a2](https://github.com/byronwall/srcly/commit/5a330a234ac831397ddbc07a77fa29568e707b16))
+* **packages:** detect each package's formatter and advise when none is found ([#921](https://github.com/byronwall/srcly/issues/921)) ([f45874b](https://github.com/byronwall/srcly/commit/f45874b2ebf84dfe1ae9ca058ee079d183ff8eba))
+* **viewer:** export marks, Exported filter and Refs column in the outline ([#913](https://github.com/byronwall/srcly/issues/913)) ([dcbb8fe](https://github.com/byronwall/srcly/commit/dcbb8fe5290110d64918a8cf1edfaa531708387f))
+* **viewer:** labeled Outline trigger, Lines and CCN in the outline ([#911](https://github.com/byronwall/srcly/issues/911)) ([68831ec](https://github.com/byronwall/srcly/commit/68831ec42384bcbcbb2e03bd99aae1450a2740d6))
+* **web:** fold repeated anonymous scopes in the Tree into summary rows ([#899](https://github.com/byronwall/srcly/issues/899)) ([bc85ca4](https://github.com/byronwall/srcly/commit/bc85ca4d7c54228331a63bb7653a436b962d5a3a))
+* **web:** zoom and Up target in the breadcrumb, Open/Zoom chip on the selected tile ([#898](https://github.com/byronwall/srcly/issues/898)) ([97b7633](https://github.com/byronwall/srcly/commit/97b76333e6346630a4be34d1442af73c1633a64f))
+
+
+### Bug Fixes
+
+* **changes:** give each callback that explain measures its own chunk ([#907](https://github.com/byronwall/srcly/issues/907)) ([0759f50](https://github.com/byronwall/srcly/commit/0759f5035c011b832b03b4d1b311654b2f78be7b))
+* **compare:** --out still prints the summary; ?compare=pr:&lt;n&gt; uses the PR's head ([#902](https://github.com/byronwall/srcly/issues/902)) ([0c8f7a0](https://github.com/byronwall/srcly/commit/0c8f7a030254a7c00d676a67e2f73b1d06e884b7))
+* **compare:** a PR's base is the newest base tip its head contains ([#910](https://github.com/byronwall/srcly/issues/910)) ([15fbda0](https://github.com/byronwall/srcly/commit/15fbda0e33ba0bbfd8cb2573185a1942ace6c0b5))
+* **compare:** list generated and vendored files without a verdict ([#904](https://github.com/byronwall/srcly/issues/904)) ([5e26aa1](https://github.com/byronwall/srcly/commit/5e26aa1508384d9bd2d14046b3a95466a376e49a))
+* **compare:** list PRs without check status, look up a typed PR number ([#912](https://github.com/byronwall/srcly/issues/912)) ([fde3c5e](https://github.com/byronwall/srcly/commit/fde3c5ec7ab19db09bc9b73149dfa6457f94e3a9))
+* **findings:** dead-nullish-fallback stops trusting values it cannot prove ([#918](https://github.com/byronwall/srcly/issues/918)) ([4a01321](https://github.com/byronwall/srcly/commit/4a01321deee00a7b35b2f2e3d73255f7cc8a9bcc))
+* **findings:** keep a run with a failed tool in the cache ([#906](https://github.com/byronwall/srcly/issues/906)) ([ece81af](https://github.com/byronwall/srcly/commit/ece81af7ae33b7fc0caa35955226f9de48b5fe08))
+* **findings:** run the project's own ruff under its config, and name the version ([#922](https://github.com/byronwall/srcly/issues/922)) ([a699a11](https://github.com/byronwall/srcly/commit/a699a11b7a81f68c1649fcd076fcf52dfbb5b8d0))
+* **fix:** a failed write puts every file back, and a delete rechecks while held ([#900](https://github.com/byronwall/srcly/issues/900)) ([70c7d20](https://github.com/byronwall/srcly/commit/70c7d2041f1a3c92a87bb7a56bc6f63c74c16f12))
+* **impact:** list the calls of a value anchor that discard their result ([#924](https://github.com/byronwall/srcly/issues/924)) ([3fd20eb](https://github.com/byronwall/srcly/commit/3fd20eb0338244fd13c86753a4ed2972e2fcf40f))
+* **journeys:** a review stamp covers proposals and the code steps cite ([#916](https://github.com/byronwall/srcly/issues/916)) ([cfd9dcf](https://github.com/byronwall/srcly/commit/cfd9dcfd85b97e2454c3c1ae109fdf69eafae017))
+* **journeys:** unscored paths, via typos, proposal cycles and unscored scaffolds ([#909](https://github.com/byronwall/srcly/issues/909)) ([cc53d6f](https://github.com/byronwall/srcly/commit/cc53d6fdbbaca944421835426f92b30409c524f1))
+* **metrics:** name why each TypeScript data-flow metric is N/A ([#919](https://github.com/byronwall/srcly/issues/919)) ([082daad](https://github.com/byronwall/srcly/commit/082daadf29047d04fbcd8e3ab3a53203ce187a30))
+* **mutate:** the copy names itself, never the checkout ([#894](https://github.com/byronwall/srcly/issues/894)) ([5a2b625](https://github.com/byronwall/srcly/commit/5a2b62594035601a516a93e1f34591e093c98692))
+* **python:** count each lambda as one function ([#925](https://github.com/byronwall/srcly/issues/925)) ([99f120e](https://github.com/byronwall/srcly/commit/99f120ec26c88c2f6987d77fffce7006ff226bff))
+* **viewer:** metric marks name the scope they count for ([#905](https://github.com/byronwall/srcly/issues/905)) ([23a6dd2](https://github.com/byronwall/srcly/commit/23a6dd2425194295da93d5ab5e72cded8ca69c59))
+* **web:** keep Hot Spots paths and rows stable, explain empty Files in a function ([#895](https://github.com/byronwall/srcly/issues/895)) ([28d69e1](https://github.com/byronwall/srcly/commit/28d69e14fea1444f97dca16547a57808516f38d9))
+* **web:** Treemap tooltip follows the pointer; Files visibility survives auto-fold views ([#896](https://github.com/byronwall/srcly/issues/896)) ([05c473d](https://github.com/byronwall/srcly/commit/05c473dea119b55b62c8441834c398ef7c92f5a2))
+
+
+### Performance Improvements
+
+* **journeys:** one map load shared by the list, the file index and the open map ([#908](https://github.com/byronwall/srcly/issues/908)) ([4f3901c](https://github.com/byronwall/srcly/commit/4f3901cf230827569f20be30307a2463fa54622a))
+* **viewer:** one highlight job per outline pick, reuse the whole-file highlight ([#917](https://github.com/byronwall/srcly/issues/917)) ([6d47397](https://github.com/byronwall/srcly/commit/6d4739757587ad879fa9bf0aefdbea16eaaee4bc))
+
 ## [1.24.0](https://github.com/byronwall/srcly/compare/v1.23.1...v1.24.0) (2026-12-18)
 
 
