@@ -127,3 +127,27 @@ def test_impact_on_a_type_member_lists_the_uses_the_checker_binds(capsys):
     assert status == 0
     assert '- src/components/RecordSummary.tsx:7 component-prop-binding `label="Visible records"`' in text
     assert "## Uses the checker binds to this member (1 in 1 file: 1 read)" in text
+
+
+def test_impact_lists_callers_that_discard_the_result(capsys, tmp_path):
+    # #667: `await runDelete(id)` keeps no result, so Readers is 0; the call is still a proven caller.
+    (tmp_path / "tsconfig.json").write_text('{ "compilerOptions": { "strict": true, "target": "es2022" }, "include": ["src"] }\n')
+    src = tmp_path / "src"
+    src.mkdir()
+    (src / "umap.ts").write_text(
+        "type Action<A extends unknown[], R> = ((...args: A) => Promise<R>) & { url: string };\n"
+        "declare function action<A extends unknown[], R>(fn: (...args: A) => Promise<R>): Action<A, R>;\n"
+        "declare function useAction<A extends unknown[], R>(a: Action<A, R>): (...args: A) => Promise<R>;\n"
+        "const deleteUmap = action(async (id: string) => ({ id }));\n"
+        "export function Page(props: { id: string }) {\n"
+        "  const runDelete = useAction(deleteUmap);\n"
+        "  return async () => {\n"
+        "    await runDelete(props.id);\n"
+        "  };\n"
+        "}\n"
+    )
+    status, text, _ = _run(capsys, str(src / "umap.ts"), command="impact", symbol="runDelete", root=str(tmp_path))
+    assert status == 0
+    assert "## Readers (0)\n- none drawn: each call under Callers discards its result" in text
+    assert "## Callers (1)\n- src/umap.ts:8 call `runDelete(props.id)`" in text
+    assert "  - src/umap.ts:8 call `runDelete(props.id)`" in text  # a place to check
