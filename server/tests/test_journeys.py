@@ -868,6 +868,20 @@ def test_a_step_without_an_estimate_leaves_its_funnel_unknown_and_its_path_unsco
     b = blocked["analysis"]["scenarios"][0]["paths"][0]
     assert (b["odds"], b["outcome"], b["survival"], b["unscored_steps"]) == (0.0, "blocked", [0.9, None, 0.0], [])
 
+    # #868: an observer's checkpoint is shown but not scored. With p it does not lower the odds; without p it leaves
+    # the path scored. A step the person does (no check) still counts.
+    scored_path = "{name: Scored, kind: click, steps: [{at: catalog, p: 0.5}, {at: book, p: 0.5}]}"
+    for step, odds in (("{at: loans, p: 0.8, check: true}", 0.25), ("{at: loans, check: true}", 0.25), ("{at: loans, p: 0.8}", 0.2)):
+        m2 = journeys.load(_flow(tmp_path, LIBRARY.replace(scored_path, scored_path.replace("]}", f", {step}]}}"))), "docs/journeys/flow.yaml")
+        sp = m2["analysis"]["scenarios"][0]["paths"][1]
+        assert sp["odds"] == pytest.approx(odds) and sp["unscored_steps"] == [] and "check" not in _codes(m2), step
+    assert sp["survival"] == [0.5, 0.25, 0.2]
+    checked = journeys.load(_flow(tmp_path, LIBRARY.replace("{at: book, via: Quick view}", "{at: book, via: Quick view, check: true}")), "docs/journeys/flow.yaml")
+    c = checked["analysis"]["scenarios"][0]["paths"][0]
+    assert c["odds"] == pytest.approx(0.45) and c["survival"] == [0.9, 0.9, 0.45] and c["estimates"] == 2
+    walk = journeys_digest.render_scenario(checked, "s1")
+    assert "[check]" in walk and "check: an observer confirms the result here; not scored, still on the path 90%" in walk
+
 
 def test_a_via_label_picks_its_move_or_is_named(tmp_path: Path) -> None:
     m = journeys.load(_flow(tmp_path, LIBRARY), "docs/journeys/flow.yaml")
