@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { BranchSource, PrSource, WorktreeSource } from "./api";
-import { matches, pickBranch, pickPr, pickWorktree, prFields, prNumberOf, refText, shortAgo, tildePath } from "./pickerModel";
+import { matches, pickBranch, pickPr, pickWorktree, prFields, prNumberInQuery, prNumberOf, refText, shortAgo, tildePath } from "./pickerModel";
 
 const pr = { number: 1122, title: "Cache reuse", headRefName: "codex/example-05", baseRefName: "codex/example-04", author: "me" } as PrSource;
 
@@ -44,5 +44,15 @@ describe("labels", () => {
     expect(refText("WORKTREE")).toBe("working tree");
     expect(refText("a".repeat(40))).toBe("aaaaaaa");
     expect(refText("worktree:/Users/me/wt/feat-x")).toBe("worktree feat-x");
+  });
+});
+
+describe("prNumberInQuery", () => {
+  it("reads a number, #number or PR URL, and nothing else", () => {
+    expect(prNumberInQuery("1122")).toBe(1122);
+    expect(prNumberInQuery(" #1122 ")).toBe(1122);
+    expect(prNumberInQuery("https://github.com/o/r/pull/1122/files")).toBe(1122);
+    expect(prNumberInQuery("fix 1122")).toBeNull();
+    expect(prNumberInQuery("main")).toBeNull();
   });
 });

@@ -99,11 +99,12 @@ def list_refs(path: Optional[str] = None) -> dict:
 
 
 @router.get("/sources")
-def list_sources(kind: str, path: Optional[str] = None, all: bool = False, refresh: bool = False) -> dict:
+def list_sources(kind: str, path: Optional[str] = None, all: bool = False, refresh: bool = False, pr: Optional[int] = None) -> dict:
     """
     One picker section. Each kind is its own request so worktrees and branches
     render while ``gh`` is still answering. A source that can't load (no gh,
     not signed in, offline) comes back with ``available: false`` and a reason.
+    ``pr`` (with ``kind=prs``) asks for that one PR, open or not, in place of the list.
     """
     if kind not in ("prs", "worktrees", "branches"):
         raise HTTPException(status_code=400, detail=f"Unknown source kind: {kind}")
@@ -111,7 +112,7 @@ def list_sources(kind: str, path: Optional[str] = None, all: bool = False, refre
         repo = repo_root(_target(path))
     except GitError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
-    return {"repo": str(repo), **sources.load_source(repo, kind, mine=not all, refresh=refresh)}
+    return {"repo": str(repo), **sources.load_source(repo, kind, mine=not all, refresh=refresh, number=pr)}
 
 
 @router.get("/commits")
