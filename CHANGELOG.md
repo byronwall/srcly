@@ -1,5 +1,19 @@
 # Changelog
 
+## [1.26.0](https://github.com/byronwall/srcly/compare/v1.25.0...v1.26.0) (2026-12-18)
+
+
+### Features
+
+* **journeys:** path card, mark key and readable columns in All scenarios ([#930](https://github.com/byronwall/srcly/issues/930)) ([0259792](https://github.com/byronwall/srcly/commit/02597929d3fa3e4680331027a14b833b136d0af9))
+* **journeys:** show a step strip under each path in All scenarios ([#929](https://github.com/byronwall/srcly/issues/929)) ([ca719a7](https://github.com/byronwall/srcly/commit/ca719a7451d0bdf1b2840f7b1dbe181524943323))
+
+
+### Bug Fixes
+
+* **impact:** count columns in UTF-16 units, as the engine does ([#926](https://github.com/byronwall/srcly/issues/926)) ([8573b9c](https://github.com/byronwall/srcly/commit/8573b9c9763c8862edd9272cdafa83e44c99c798))
+* **journeys:** align path odds with their step strip and darken plain step marks ([#931](https://github.com/byronwall/srcly/issues/931)) ([8da80dc](https://github.com/byronwall/srcly/commit/8da80dcf99f6b122685bb79b7890de5dfbeb784a))
+
 ## [1.25.0](https://github.com/byronwall/srcly/compare/v1.24.0...v1.25.0) (2026-12-18)
 
 
