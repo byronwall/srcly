@@ -11,6 +11,7 @@ import {
   stepProblems,
   stepText,
   stepTone,
+  unscoredText,
   type JourneyMap,
   type JourneyPath,
   type LitPath,
@@ -102,7 +103,12 @@ export default function JourneyStrip(props: {
                     <span class="jr-lane-title">{p.name}</span>
                   </span>
                   <span class="jr-lane-meta">
-                    <span class={`jr-odds jr-odds-${resultTone(sum().odds, sum().outcome)}`}>{oddsText(sum().odds, sum().outcome)}</span>
+                    <span class={`jr-odds jr-odds-${resultTone(sum().odds, sum().outcome)}`} data-journey-unscored={p.unscored_steps?.length ? p.unscored_steps.join(",") : undefined}>
+                      {oddsText(sum().odds, sum().outcome, p.unscored_steps)}
+                    </span>
+                    <Show when={p.unscored_steps?.length}>
+                      <span class="jr-muted"> · {unscoredText(p.unscored_steps)}</span>
+                    </Show>
                     <span class="jr-muted"> · {sum().steps} steps</span>
                     <Show when={p.launch}>
                       <span class="jr-muted" data-journey-lane-launch> · {pct(p.launch!.take)} at launch</span>
@@ -115,8 +121,8 @@ export default function JourneyStrip(props: {
                       {(left, i) => (
                         <span
                           class="jr-funnel-bar"
-                          classList={{ "jr-funnel-drop": facts()?.biggest_loss?.step === i() + 1, "jr-funnel-on": current() && props.step === i() + 1 }}
-                          style={{ height: `${Math.max(1, Math.round((left ?? 1) * 16))}px` }}
+                          classList={{ "jr-funnel-drop": facts()?.biggest_loss?.step === i() + 1, "jr-funnel-on": current() && props.step === i() + 1, "jr-funnel-unknown": left == null }}
+                          style={{ height: left == null ? undefined : `${Math.max(1, Math.round(left * 16))}px` }}
                         />
                       )}
                     </For>
@@ -195,7 +201,7 @@ export default function JourneyStrip(props: {
                     title="Where the path ends, and the share of people who get there"
                   >
                     <span class="jr-muted jr-small">Gets there</span>
-                    <span class={`jr-end-odds jr-odds-${resultTone(sum().odds, sum().outcome)}`}>{oddsText(sum().odds, sum().outcome)}</span>
+                    <span class={`jr-end-odds jr-odds-${resultTone(sum().odds, sum().outcome)}`}>{oddsText(sum().odds, sum().outcome, p.unscored_steps)}</span>
                   </button>
                 </div>
               </div>
@@ -239,7 +245,9 @@ export default function JourneyStrip(props: {
                 <p class="jr-focus-do">
                   {props.path.outcome
                     ? `${props.path.outcome === "blocked" ? "Not possible" : "A wrong result"}: step ${props.path.outcome_step} stops every person before the expected result.`
-                    : `${pct(pathSummary(props.path).odds)} of people get there in ${props.path.steps.length} steps.`}
+                    : props.path.unscored_steps?.length
+                      ? `Unscored: ${unscoredText(props.path.unscored_steps)} before the path has odds.`
+                      : `${pct(pathSummary(props.path).odds)} of people get there in ${props.path.steps.length} steps.`}
                 </p>
                 <LaunchLine launch={props.path.launch} />
                 <Show when={props.scenario.expect.length}>

@@ -285,6 +285,8 @@
 .jr-funnel-bar { width: 6px; border-radius: 1px 1px 0 0; background: color-mix(in oklab, var(--plc-tertiary) 60%, transparent); }
 .jr-funnel-drop { background: var(--plc-error); }
 .jr-funnel-on { box-shadow: 0 2px 0 0 var(--plc-on-surface); }
+/* A step with no estimate: nobody knows how many are still on the path, so the bar is an empty outline. */
+.jr-funnel-unknown { height: 100%; background: none; outline: 1px dashed color-mix(in oklab, var(--plc-on-surface) 35%, transparent); outline-offset: -1px; }
 
 /* Step n sits at the same place in every lane: every connector is one width. */
 .jr-link-move { width: 24px; }

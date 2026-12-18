@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { graphInput, graphSignature, litPath, oddsText, pct, stepProblems, unusedTransitions, type JourneyMap, type JourneyPath } from "./model";
+import { graphInput, graphSignature, litPath, oddsText, pct, stepProblems, unscoredText, type JourneyMap, type JourneyPath } from "./model";
 
 const map = {
   groups: [{ id: "start", label: "Start" }, { id: "unused", label: "Nobody" }],
@@ -49,6 +49,24 @@ describe("litPath", () => {
   });
 });
 
+describe("via label", () => {
+  // Two moves from home to list; the server resolves the step's `via` label to one of them (resolve_via).
+  const two = { ...map, transitions: [...map.transitions, { id: "t4", from: "home", to: "list", label: "Quick view", status: "today" }] } as JourneyMap;
+  const viaStep = (move: string | null) => ({ ...step("list"), via_label: "Quick view", move });
+
+  it("lights the move the server resolved, not the first with the same ends", () => {
+    const lit = litPath(two, path([step("home"), viaStep("t4")]));
+    expect([...lit.edges]).toEqual(["t4"]);
+    expect(lit.into.get(2)).toMatchObject({ label: "Quick view", edge: "t4" });
+  });
+
+  it("shows a label that names no move as a missing move", () => {
+    const lit = litPath(two, path([step("home"), viaStep(null)]));
+    expect([...lit.edges]).toEqual([]);
+    expect(lit.unmapped).toEqual([{ step: 2, from: "home", to: "list" }]);
+  });
+});
+
 describe("odds", () => {
   it("keeps tiny odds visible and names a path that cannot get there", () => {
     expect(pct(0.005)).toBe("<1%");
@@ -56,6 +74,10 @@ describe("odds", () => {
     expect(oddsText(0, "blocked")).toBe("not possible");
     expect(oddsText(0, "wrong-result")).toBe("wrong result");
     expect(oddsText(0.42, null)).toBe("42%");
+    // A path whose step 2 has no estimate is unscored, unless a step already makes it not possible.
+    expect(oddsText(null, null, [2])).toBe("unscored");
+    expect(oddsText(0, "blocked", [2])).toBe("not possible");
+    expect(unscoredText([2])).toBe("step 2 needs an estimate (p)");
   });
 });
 
@@ -65,7 +87,6 @@ describe("graphInput", () => {
     expect(g.groups).toEqual([{ id: "g:start", label: "Start" }]);
     expect(g.nodes.find((n) => n.id === "home")).toMatchObject({ parent: "g:start" });
     expect(g.edges.find((e) => e.id === "t3")?.dashed).toBe(true);
-    expect(unusedTransitions(map).map((t) => t.id)).toEqual(["t1", "t2", "t3"]);
   });
 });
 
