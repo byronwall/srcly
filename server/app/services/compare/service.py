@@ -7,8 +7,9 @@ import time
 from pathlib import Path
 from typing import Any, Callable, Optional
 
-from app.services import activity
+from app.services import activity, file_classes
 from app.services.capabilities import facts as capability_facts
+from app.services.changelens.chunks import OUT_OF_SCOPE_CLASSES
 from app.services.compare import dataflow_changes
 from app.services.compare.diff import diff_sides
 from app.services.compare.git_refs import (
@@ -168,12 +169,15 @@ def build_compare(
             with_dataflow(repo, side, lambda root, signals, close, name=name: signatures(name, root, signals, close))
 
     phase("diffing")
+    # The same classes `changes` leaves out of structural review: listed here, never judged.
+    classes = {change.path: file_classes.classify(change.path, repo)[0] for change in changes}
+    unjudged = {path: kind for path, kind in classes.items() if kind in OUT_OF_SCOPE_CLASSES}
     payload: dict[str, Any] = {
         "format": COMPARE_FORMAT,
         "repo": {"root": str(repo), "name": repo.name},
         "base": _side_meta(base_side),
         "head": _side_meta(head_side),
-        **diff_sides(base_side.tree, head_side.tree, base_side.graph, head_side.graph, changes),
+        **diff_sides(base_side.tree, head_side.tree, base_side.graph, head_side.graph, changes, unjudged),
     }
     if dataflow:
         payload["dataflowChanges"] = dataflow_changes.build(repo, base_ref, head_ref, changes, flow)
@@ -214,6 +218,11 @@ def render_markdown(payload: dict[str, Any], *, limit: int = 40) -> str:
         f"{summary['net']['neutral']} size-only or unjudged, {summary['net']['same']} unchanged",
         f"Coverage: {summary['coverage']['filesLost']} files lost a measured metric, "
         f"{summary['coverage']['filesGained']} gained one (not counted in totals)",
+        *(
+            [f"Not judged: {files['unjudged']} generated or vendored files (listed below, in no verdict or total)"]
+            if files.get("unjudged")
+            else []
+        ),
         "",
         *([capability_facts.render_touched(payload["capabilities"])] if payload.get("capabilities") else []),
         "## Metrics over changed files",
@@ -232,6 +241,8 @@ def render_markdown(payload: dict[str, Any], *, limit: int = 40) -> str:
         worse = ", ".join(f"{k} {_signed(v['delta'])}" for k, v in f["deltas"].items() if v["verdict"] == "worse")
         better = ", ".join(f"{k} {_signed(v['delta'])}" for k, v in f["deltas"].items() if v["verdict"] == "better")
         name = f"{f['oldPath']} → {f['path']}" if f.get("oldPath") else f["path"]
+        if f.get("fileClass"):
+            name += f" ({f['fileClass']})"
         lines.append(f"| {name} | {f['status']} | +{f['additions']}/-{f['deletions']} | {worse} | {better} |")
     if len(payload["files"]) > limit:
         lines.append(f"| … {len(payload['files']) - limit} more | | | | |")

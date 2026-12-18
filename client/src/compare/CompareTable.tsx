@@ -414,6 +414,17 @@ export function CompareTable(props: {
                             >
                               {file().name}
                             </span>
+                            <Show when={file().change?.fileClass}>
+                              {(kind) => (
+                                <span
+                                  class="ml-2 shrink-0 text-xs text-[var(--plc-on-subtle)]"
+                                  data-compare-file-class={kind()}
+                                  title={`A ${kind()} file: listed, with no verdict and in no total`}
+                                >
+                                  {kind()}
+                                </span>
+                              )}
+                            </Show>
                             <Show when={file().change?.oldPath}>
                               {(old) => (
                                 <span class="ml-2 shrink-0 truncate text-xs text-[var(--plc-on-subtle)]">from {old()}</span>
