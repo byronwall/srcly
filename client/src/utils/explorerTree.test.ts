@@ -89,3 +89,43 @@ describe("autoExpandPaths", () => {
     expect([...autoExpandPaths(root, 4)]).toEqual(["/root"]);
   });
 });
+
+describe("flattenExplorerTree groupRepeats", () => {
+  it("folds three or more same-named scopes into one summary row and keeps them reachable", () => {
+    const leaf = (name: string, i: number, loc: number) => ({ name, path: `/r/a.ts::fn::${name}#${i}`, type: "function", metrics: { loc, complexity: i } });
+    const fn = {
+      name: "fn",
+      path: "/r/a.ts::fn",
+      type: "function",
+      children: [
+        { name: "(body)", path: "/r/a.ts::fn::(body)", type: "function_body" },
+        leaf("object", 1, 2),
+        leaf("object", 2, 3),
+        leaf("object", 3, 4),
+        leaf("helper", 9, 10),
+        leaf("map(ƒ)", 1, 1),
+        leaf("map(ƒ)", 2, 1),
+      ],
+    };
+    const opts = { getValue: (n: { name: string }) => n.name, direction: "asc" as const, includeRoot: false, groupRepeats: true };
+    const collapsed = flattenExplorerTree(fn, { ...opts, isExpanded: () => false });
+    expect(collapsed.map((r) => `${r.node.type}:${r.node.name}`)).toEqual([
+      "function_body:(body)",
+      "function:helper",
+      "function:map(ƒ)",
+      "function:map(ƒ)",
+      "group:object",
+    ]);
+    const group = collapsed[4].node as unknown as { children: unknown[]; metrics: Record<string, number>; path: string };
+    expect(group.children).toHaveLength(3);
+    expect(group.metrics).toEqual({ loc: 9, complexity: 3 });
+
+    const open = flattenExplorerTree(fn, { ...opts, isExpanded: (n) => n.path === group.path });
+    expect(open.slice(4).map((r) => [r.node.path, r.depth])).toEqual([
+      [group.path, 0],
+      ["/r/a.ts::fn::object#1", 1],
+      ["/r/a.ts::fn::object#2", 1],
+      ["/r/a.ts::fn::object#3", 1],
+    ]);
+  });
+});
