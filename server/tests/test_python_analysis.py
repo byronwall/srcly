@@ -193,3 +193,20 @@ def test_node_positions_are_ints_for_every_node():
         stack.extend(node.children)
 
     assert visited > 100
+
+
+def test_python_lambda_is_one_function(tmp_path):
+    # #608: the `lambda` keyword token has the node type `lambda` too, so each lambda was two scopes.
+    code = "def a():\n    return 1\n\n\ndef b():\n    return 2\n\n\nc = lambda x: x\nd = lambda: 0\n"
+    f = tmp_path / "lambdas.py"
+    f.write_text(code, encoding="utf-8")
+    metrics = PythonTreeSitterAnalyzer().analyze_file(str(f))
+
+    def walk(fns):
+        for fn in fns:
+            yield fn
+            yield from walk(fn.children)
+
+    scopes = [fn for fn in walk(metrics.function_list) if fn.name != "(imports)"]
+    assert sorted(fn.name for fn in scopes) == ["(lambda)", "(lambda)", "a", "b"]
+    assert sum(fn.cyclomatic_complexity for fn in scopes) == 4
