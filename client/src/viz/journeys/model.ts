@@ -88,6 +88,8 @@ export interface Step {
   told_text?: string | null;
   /** For a new feature: the share aware of it and the share who choose it over the way they know. */
   uptake?: Uptake | null;
+  /** An observer's checkpoint (a test or a reviewer confirms the result): shown, never scored. */
+  check?: boolean;
   [key: string]: unknown;
 }
 
@@ -473,8 +475,9 @@ export const unscoredText = (steps?: number[] | null) =>
 export const resultTone = (p: number | null, outcome?: string | null) => (outcome && OUTCOME_TEXT[outcome] ? "break" : oddsTone(p));
 
 /** One step's result: a blocked or wrong-result step says so; any other shows its estimate. */
-export const stepText = (s: Step) => (s.outcome === "blocked" ? "blocked" : s.outcome === "wrong-result" ? "wrong" : pct(typeof s.p === "number" ? s.p : null));
-export const stepTone = (s: Step) => (s.outcome && OUTCOME_TEXT[s.outcome] ? "break" : oddsTone(typeof s.p === "number" ? s.p : null));
+export const stepText = (s: Step) =>
+  s.check ? "check" : s.outcome === "blocked" ? "blocked" : s.outcome === "wrong-result" ? "wrong" : pct(typeof s.p === "number" ? s.p : null);
+export const stepTone = (s: Step) => (s.check ? oddsTone(null) : s.outcome && OUTCOME_TEXT[s.outcome] ? "break" : oddsTone(typeof s.p === "number" ? s.p : null));
 
 /** The load warnings that name one step of a path, by step number. */
 export function stepProblems(map: JourneyMap, scenario: string, path: string): Map<number, Problem[]> {

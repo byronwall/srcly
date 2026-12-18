@@ -117,6 +117,8 @@ Whether people move to a new feature after it ships is its own figure, not part 
 
 A path whose steps carry `uptake` shows two more figures: the share who take it right after launch (the product of its steps' `aware × chooses`), and the share who take it and land (that times the path's odds). `show` prints them on the path's line (for the one step above, alone on a path: "after launch 30% take it, 27% take it and land (estimates)"), and the view under the path's odds. They read as estimates unless every `source` names launch events. `hidden`, `told` and `uptake` are optional: a map without them loads, checks and draws as before.
 
+A step with `check: true` is an observer's checkpoint: a test or a reviewer confirms the result, and the person does nothing. It shows in the walkthrough with a check tag, it needs no `p`, and it never changes the path's odds or funnel. A step the person must do (a confirm button) stays an ordinary scored step. `show --scenario` prints the scenario's `expect` once, above the paths, since every path ends there.
+
 ## A complete scenario
 
 ```yaml

@@ -102,12 +102,17 @@ export function StepCites(props: { step: Step }) {
   );
 }
 
-/** A hidden step's tags (what is hidden, whether the person was told) and a new feature's uptake. */
+/** A step's tags: an observer's check, what is hidden, whether the person was told, and a new feature's uptake. */
 export function StepTags(props: { step: Step }) {
   const told = () => props.step.told_text;
   return (
-    <Show when={props.step.hidden || told() || props.step.uptake}>
+    <Show when={props.step.hidden || told() || props.step.uptake || props.step.check}>
       <div class="jr-tags" data-journey-tags>
+        <Show when={props.step.check}>
+          <span class="jr-tag" data-journey-check title="An observer (a test or a reviewer) confirms the result here; the person does nothing, so the step is not scored">
+            Check: not scored
+          </span>
+        </Show>
         <Show when={props.step.hidden}>
           <span class="jr-tag jr-tag-hidden" title="The screen gives no sign of this move">
             <EyeOff size={11} class="jr-inline-icon" /> Hidden: {props.step.hidden}

@@ -178,7 +178,7 @@ export default function JourneyStrip(props: {
                               <span class="jr-bar">
                                 <span
                                   class={`jr-bar-fill jr-bar-${stepTone(s)}`}
-                                  style={{ width: `${typeof s.p === "number" && stepTone(s) !== "break" ? Math.round(s.p * 100) : 0}%` }}
+                                  style={{ width: `${typeof s.p === "number" && !s.check && stepTone(s) !== "break" ? Math.round(s.p * 100) : 0}%` }}
                                 />
                               </span>
                               <span class={`jr-odds jr-odds-${stepTone(s)}`} data-journey-step-outcome={s.outcome ?? undefined}>
