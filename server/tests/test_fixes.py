@@ -433,7 +433,6 @@ def test_a_write_that_fails_part_way_puts_every_file_back(tmp_path: Path, monkey
 
     root = tmp_path.resolve()
     _git_repo(root, STALE)
-    a = root / "src/a.ts"
     real = Path.write_bytes
     calls: list[str] = []
 
