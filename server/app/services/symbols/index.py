@@ -290,6 +290,17 @@ class SymbolIndex:
             index=self.info(),
         )
 
+    def in_file(self, file: str) -> List[SymbolSearchHit]:
+        """The symbols declared in one file (repo-relative), in source order, with incoming sites."""
+        out = []
+        for s in sorted((s for s in self.symbols.values() if s.file == file and s.kind != "module"), key=lambda s: (s.line, s.id)):
+            hit = self._hit(s)
+            refs = [self.references[i] for i in self.inc.get(s.id, [])]
+            hit.sites = len(refs)
+            hit.by_name = sum(1 for r in refs if r.resolution == "name")
+            out.append(hit)
+        return out
+
     def _hit(self, s: Symbol) -> SymbolSearchHit:
         return SymbolSearchHit(
             id=s.id,

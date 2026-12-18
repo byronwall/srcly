@@ -1,4 +1,4 @@
-import { Show, createEffect, createMemo, createSignal, on, onCleanup, onMount } from "solid-js";
+import { Show, createEffect, createMemo, createResource, createSignal, on, onCleanup, onMount } from "solid-js";
 import { useAutoScrollSelection } from "../../hooks/useAutoScrollSelection";
 import { useFileContent } from "../../hooks/useFileContent";
 import { useHighlightedCode } from "../../hooks/useHighlightedCode";
@@ -15,7 +15,8 @@ import { DialogShell } from "../dialog/DialogShell";
 import { MarkdownPane } from "./MarkdownPane";
 import { MetricsSidebar } from "./MetricsSidebar";
 import { InspectMenu } from "./InspectMenu";
-import { fetchSymbolAt } from "../../symbols/api";
+import { fetchFileSymbols, fetchSymbolAt } from "../../symbols/api";
+import type { OutlineSymbols } from "./OutlinePopover";
 import { identifierRangeAt } from "../../symbols/identifier";
 import { refsPatch, traceAnchorPatch } from "../../navigation/nodeActions";
 import { ValueFlowLedger } from "./ValueFlowLedger";
@@ -202,6 +203,29 @@ export default function CodeModal(props: CodeModalProps) {
     const anchor = cursorLine() ?? targetStartLine();
     if (anchor !== null) scrollAfterRender(anchor);
     setLineFilterEnabled(next);
+  };
+
+  // --- Outline symbols: exports and incoming references -----------------
+
+  // Fetched the first time the outline opens for this file, never on file open:
+  // a cold index can take seconds, and the outline never waits for it.
+  const [outlineSeen, setOutlineSeen] = createSignal(false);
+  createEffect(on(() => props.filePath, () => setOutlineSeen(false)));
+  createEffect(() => outlineOpen() && setOutlineSeen(true));
+  const [fileSymbolsRes] = createResource(
+    () => {
+      if (!outlineSeen() || props.gitRef || !props.rootPath || !props.filePath) return false;
+      const file = atFromTreePath(props.filePath, props.rootPath);
+      return file ? { path: props.rootPath, file } : false;
+    },
+    (req) => fetchFileSymbols(req).then(
+      (res): OutlineSymbols => ({ state: "ok", hits: res.hits, binder: res.index.binder, binderReason: res.index.binderReason }),
+      (err): OutlineSymbols => ({ state: "error", reason: err instanceof Error ? err.message : String(err) })
+    )
+  );
+  const outlineSymbols = (): OutlineSymbols => {
+    if (props.gitRef) return { state: "error", reason: "Exports and references are indexed for the working tree only" };
+    return fileSymbolsRes.loading ? { state: "loading" } : fileSymbolsRes() ?? { state: "loading" };
   };
 
   // --- Metric overlay ---------------------------------------------------
@@ -577,6 +601,7 @@ export default function CodeModal(props: CodeModalProps) {
                     targetEndLine={targetEndLine}
                     outlineOpen={outlineOpen}
                     setOutlineOpen={setOutlineOpen}
+                    outlineSymbols={outlineSymbols}
                     overlay={overlay}
                     onStep={step}
                     onJumpToHit={goToHit}

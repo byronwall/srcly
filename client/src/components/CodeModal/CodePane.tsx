@@ -5,7 +5,7 @@ import { IconButton } from "../ui/IconButton";
 import { cx } from "../ui/classes";
 import { lineDecorations, type MarkerHit } from "../../utils/metricMarkers";
 import { getEffectiveChildren } from "../../utils/structureTree";
-import { OutlinePopover } from "./OutlinePopover";
+import { OutlinePopover, type OutlineSymbols } from "./OutlinePopover";
 import { StickyBreadcrumb } from "./StickyBreadcrumb";
 
 /** A metric overlaid on the code: its hits in view and where the cursor is. */
@@ -35,6 +35,8 @@ export type CodePaneProps = {
   targetEndLine: () => number | null;
   outlineOpen: () => boolean;
   setOutlineOpen: (open: boolean) => void;
+  /** Exports and incoming references for the outline's rows, fetched lazily. */
+  outlineSymbols?: () => OutlineSymbols;
   overlay: () => CodeOverlay | null;
   onStep: (direction: 1 | -1) => void;
   onJumpToHit: (line: number) => void;
@@ -219,6 +221,7 @@ export function CodePane(props: CodePaneProps) {
                 baseName={props.baseName}
                 isOpen={props.outlineOpen()}
                 onOpenChange={props.setOutlineOpen}
+                symbols={props.outlineSymbols}
                 onSelect={props.onSelectScope}
                 trigger={(t) => (
                   <button

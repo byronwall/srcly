@@ -394,3 +394,35 @@ def test_a_decorator_call_is_inside_its_class_span(client, flow_repo):
     assert _rows(client, flow_repo, "make.ts#make") == [("make.ts#make", 0, "open", []), ("k.ts#K", 1, "open", [3]), ("k.ts#tag", 2, "open", [2])]
     rows = client.get("/api/symbols/flow", params={"path": str(root), "id": "make.ts#make"}).json()["rows"]
     assert (rows[1]["line"], rows[1]["endLine"]) == (2, 3)
+
+
+def test_file_symbols_flag_exports_and_count_incoming_references(client, tmp_path: Path):
+    # Issues #879 and #880: the outline's export marks and reference counts.
+    (tmp_path / "catalog.ts").write_text(
+        "function parseItem(raw: string) { return raw.trim(); }\n"
+        "export function decideItem(raw: string) { return parseItem(raw) !== \"\"; }\n"
+        "function formatItem(raw: string) { return raw.toUpperCase(); }\n"
+        "export { formatItem as format };\n"
+        "export function chooseItem() { return 1; }\n"
+        "export function unusedItem() { return 2; }\n"
+        "export default function main() { return chooseItem(); }\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "use.ts").write_text(
+        'import { chooseItem } from "./catalog";\n'
+        "export function twice() { chooseItem(); chooseItem(); }\n"
+        "export function asValue() { return chooseItem; }\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "other.ts").write_text("export function chooseItem() { return 3; }\n", encoding="utf-8")
+    body = client.get("/api/symbols/file", params={"path": str(tmp_path), "file": "./catalog.ts"}).json()
+    hits = {h["name"]: h for h in body["hits"]}
+    assert [h["name"] for h in body["hits"]] == ["parseItem", "decideItem", "formatItem", "chooseItem", "unusedItem", "main"]
+    assert {n: hits[n].get("exported", False) for n in hits} == {
+        "parseItem": False, "decideItem": True, "formatItem": True, "chooseItem": True, "unusedItem": True, "main": True,
+    }
+    # chooseItem: twice (2 sites), asValue (1 site), main (1 site); other.ts's own chooseItem is not it.
+    assert (hits["chooseItem"]["inCount"], hits["chooseItem"]["sites"]) == (3, 4)
+    assert (hits["unusedItem"]["inCount"], hits["unusedItem"]["sites"]) == (0, 0)
+    assert hits["parseItem"]["inCount"] == 1
+
