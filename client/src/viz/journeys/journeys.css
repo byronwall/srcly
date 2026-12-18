@@ -646,3 +646,15 @@ button.jr-props-screen:active, button.jr-props-screen:focus-visible { background
 .jr-scen-option[aria-current="true"] .jr-scen-option-title { font-weight: 600; color: var(--plc-accent); }
 .jr-scen-option-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--plc-on-surface); }
 .jr-scen-option .jr-odds { min-width: 0; font-size: 12px; }
+
+/* Scorecard step strip: one fixed-size mark per step, start-aligned, wrapping at a shared interval (never clipped,
+   shrunk or dropped). The strip always reserves one mark's height, so a selection change never moves the row. */
+.jr-marks { display: flex; flex-wrap: wrap; gap: 2px; justify-content: flex-start; min-height: 8px; margin-top: 3px; }
+.jr-mark { flex: none; box-sizing: border-box; width: 12px; height: 8px; border-radius: 2px; background: var(--plc-border); }
+.jr-mark svg { display: block; width: 12px; height: 8px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; }
+.jr-mark-proposed { background: var(--jr-proposed); }
+.jr-mark-fail { background: #fde8e8; color: #c62828; box-shadow: inset 0 0 0 1px #c62828; }
+.jr-mark-loss { background: transparent; color: #b26a00; }
+.jr-mark-loss svg { fill: currentColor; stroke: none; }
+.jr-mark-unscored { background: transparent; border: 1px dashed var(--plc-tertiary); }
+.jr-mark-check { background: transparent; border: 1px solid var(--plc-tertiary); }

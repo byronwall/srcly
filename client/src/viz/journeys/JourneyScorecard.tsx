@@ -1,6 +1,7 @@
 import { For, Show, createMemo, createSignal } from "solid-js";
 import { ArrowDown, ArrowUp, ArrowUpDown } from "lucide-solid";
-import { oddsText, resultTone, unscoredText, type JourneyMap } from "./model";
+import StepMarks from "./StepMarks";
+import { oddsText, resultTone, unscoredText, type JourneyMap, type Step } from "./model";
 
 // A map with scenarios opens here: one row per scenario, numbered in map order with its ID, with the best path of
 // each kind (click, agent, and the selected proposal's), the lift the proposal buys, its decision, and the step
@@ -19,6 +20,8 @@ export default function JourneyScorecard(props: { map: JourneyMap; onScenario: (
   const best = (s: Facts, kind: string) => s.paths.find((p) => p.id === s.best_by_kind[kind]) ?? null;
   // The kind's other paths that have no odds yet: the best above is the best scored, not the best of all.
   const unscored = (s: Facts, kind: string) => s.paths.filter((p) => p.kind === kind && p.id !== s.best_by_kind[kind] && s.unscored.includes(p.id));
+  // A step is proposed when it needs something built (`adds`) or stands on a proposed screen.
+  const isProposedStep = (st: Step) => !!st.adds || props.map.surfaces.find((x) => x.id === st.at)?.status === "proposed";
   const scen = (id: string) => props.map.scenarios.find((s) => s.id === id);
   const number = createMemo(() => new Map(props.map.scenarios.map((s, i) => [s.id, i + 1])));
   // Where the click path stops people: the step that makes it impossible or wrong, else its biggest drop.
@@ -151,6 +154,7 @@ export default function JourneyScorecard(props: { map: JourneyMap; onScenario: (
                             {oddsText(p()!.odds, p()!.outcome, p()!.unscored_steps)}
                           </b>
                           <span class="jr-muted jr-small"> · {p()!.steps}</span>
+                          <StepMarks facts={p()!} steps={scen(s.id)?.paths.find((x) => x.id === p()!.id)?.steps} isProposed={isProposedStep} />
                           <Show when={others().length}>
                             <span
                               class="jr-score-via jr-muted"
