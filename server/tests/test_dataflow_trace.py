@@ -151,3 +151,14 @@ def test_impact_lists_callers_that_discard_the_result(capsys, tmp_path):
     assert "## Readers (0)\n- none drawn: each call under Callers discards its result" in text
     assert "## Callers (1)\n- src/umap.ts:8 call `runDelete(props.id)`" in text
     assert "  - src/umap.ts:8 call `runDelete(props.id)`" in text  # a place to check
+
+
+def test_member_read_columns_count_utf16_units_like_the_engine(tmp_path):
+    # #742: "é" is 2 UTF-8 bytes and "😀" 4, but 1 and 2 UTF-16 units; a byte column missed the engine's read.
+    f = tmp_path / "card.ts"
+    f.write_text('const t = "é😀" + props.label;\n', encoding="utf-8")
+    [(line, start, end, text, col)] = trace.member_reads(f, "label")
+    prefix = 'const t = "é😀" + '
+    assert (line, text) == (1, "props.label")
+    assert start == len(prefix.encode("utf-16-le")) // 2 + 1 == 19  # 11 + é 1 + 😀 2 + 4 units, then 1-based
+    assert (end, col) == (start + len("props.label"), start + len("props."))
