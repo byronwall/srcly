@@ -1,4 +1,4 @@
-import { Show, createEffect, createMemo, createResource, createSignal, on, onCleanup, onMount } from "solid-js";
+import { Show, batch, createEffect, createMemo, createResource, createSignal, on, onCleanup, onMount } from "solid-js";
 import { useAutoScrollSelection } from "../../hooks/useAutoScrollSelection";
 import { useFileContent } from "../../hooks/useFileContent";
 import { useHighlightedCode } from "../../hooks/useHighlightedCode";
@@ -120,9 +120,11 @@ export default function CodeModal(props: CodeModalProps) {
     const e = props.endLine ?? null;
     const scope = props.scopeNode ?? null;
 
-    setTargetStartLine(s);
-    setTargetEndLine(e);
-    setSelectedScopeNode(scope);
+    batch(() => {
+      setTargetStartLine(s);
+      setTargetEndLine(e);
+      setSelectedScopeNode(scope);
+    });
   });
 
   createEffect(() => {
@@ -441,18 +443,23 @@ export default function CodeModal(props: CodeModalProps) {
     const s = coerceLine(node?.start_line);
     const e = coerceLine(node?.end_line);
     if (s === null || e === null) return;
-    setTargetStartLine(s);
-    setTargetEndLine(e);
-    setLineFilterEnabled(true);
-    setSelectedScopeNode(node);
+    // One write, so the highlighter posts one job: a write at a time posted a
+    // whole-file job first, and the selection's job waited behind it (#893).
+    batch(() => {
+      setTargetStartLine(s);
+      setTargetEndLine(e);
+      setLineFilterEnabled(true);
+      setSelectedScopeNode(node);
+    });
   };
 
-  const clearSelection = () => {
-    setTargetStartLine(null);
-    setTargetEndLine(null);
-    setLineFilterEnabled(false);
-    setSelectedScopeNode(null);
-  };
+  const clearSelection = () =>
+    batch(() => {
+      setTargetStartLine(null);
+      setTargetEndLine(null);
+      setLineFilterEnabled(false);
+      setSelectedScopeNode(null);
+    });
 
   const selectScope = (node: any | null) => {
     resetAutoScroll();
