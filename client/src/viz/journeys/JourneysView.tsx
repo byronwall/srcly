@@ -157,6 +157,8 @@ export default function JourneysView(props: { rootPath: string; onOpenAt: (at: s
     const t = e.target as HTMLElement | null;
     if (t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName))) return;
     const l = location();
+    // The code viewer over the view (a cite opened from a step) takes its own Esc; the step stays as it was.
+    if (l.code) return;
     if (l.jsurf || l.jedge || l.jgroup) replace(NONE);
     else if (l.jscen) openScenario(null);
     else if (l.jmode === "proposals") go({ jmode: undefined });
@@ -169,14 +171,19 @@ export default function JourneysView(props: { rootPath: string; onOpenAt: (at: s
   // Inside a scenario, over the lanes or the graph: ←/→ walk the path, ↑/↓ switch path, j and k open the next and
   // previous scenario in map order on a path of the same kind (srcly's [ toggles the file sidebar everywhere). They leave text fields, menus, the segmented
   // controls and the rail grip alone, and the lightbox keeps its own keys.
-  const walkPath = (id: string, n: number) => replace({ jpath: id, jstep: String(n) });
+  // In the lanes a new step clears a screen opened beside the old one; on the graph the rail keeps its selection.
+  const walkPath = (id: string, n: number) => replace({ jpath: id, jstep: String(n), ...(mode() === "steps" ? NONE : {}) });
   const clampStep = (p: { steps: unknown[] }, n: number) => Math.max(1, Math.min(n, p.steps.length + 1));
-  const stepScenario = (d: 1 | -1) => {
-    const list = map()?.scenarios ?? [];
-    const next = list[(scenarioNo() ?? 0) - 1 + d];
+  // Another scenario opens on a path of the same kind as the open one, when it has one.
+  const showScenario = (id: string) => {
+    const next = map()?.scenarios.find((s) => s.id === id);
     if (!next) return;
     const same = next.paths.find((p) => p.kind === path()?.kind);
     openScenario(next.id, { path: same && same.id !== next.paths[0]?.id ? same.id : undefined });
+  };
+  const stepScenario = (d: 1 | -1) => {
+    const next = (map()?.scenarios ?? [])[(scenarioNo() ?? 0) - 1 + d];
+    if (next) showScenario(next.id);
   };
   const onWalkKey = (e: KeyboardEvent) => {
     if (e.defaultPrevented || e.altKey || e.metaKey || e.ctrlKey || e.shiftKey) return;
@@ -186,7 +193,7 @@ export default function JourneysView(props: { rootPath: string; onOpenAt: (at: s
     if (!s || !p) return;
     const t = e.target instanceof Element ? e.target : null;
     if (t?.closest("input, textarea, select, [contenteditable], [role=listbox], [role=menu], [role=dialog], .jr-lightbox")) return;
-    if (document.querySelector("[data-journey-lightbox]")) return;
+    if (document.querySelector("[data-journey-lightbox]") || location().code) return;
     // The segmented controls and the rail grip use the arrows themselves; letters still work from them.
     const arrowsTaken = !!t?.closest("[role=radiogroup], [role=tablist], [role=separator]");
     if (arrowsTaken && e.key.startsWith("Arrow")) return;
@@ -343,6 +350,39 @@ export default function JourneysView(props: { rootPath: string; onOpenAt: (at: s
     localStorage.setItem(RAIL_KEY, String(railW()));
   };
 
+  const laneView = () => mode() === "steps" && !!scenario() && !!path();
+  // The screen open beside a step in the lanes: only a surface the map has.
+  const inspected = () => {
+    const id = location().jsurf ?? null;
+    return id && map()?.surfaces.some((s) => s.id === id) ? id : null;
+  };
+  const railProps = (m: JourneyMap) => ({
+    map: m,
+    rootPath: props.rootPath,
+    scenario: scenario(),
+    scenarioNo: scenarioNo(),
+    path: path(),
+    step: step(),
+    surface: location().jsurf ?? null,
+    edge: laneView() ? null : location().jedge ?? null,
+    group: laneView() ? null : location().jgroup ?? null,
+    lit: lit(),
+    onScenario: (id: string | null) => openScenario(id),
+    onPath: (id: string) => replace({ jpath: id }),
+    showSteps: mode() === "graph",
+    showScenarios: mode() === "graph" || mode() === "build",
+    onProblem: openProblem,
+    onStep: (sc: string, pa: string, n: number) => openScenario(sc, { path: pa, step: n }),
+    onPickStep: (n: number) => replace({ jstep: String(n) }),
+    onHoverStep: setHoverStep,
+    onSurface: (id: string | null) => selectSurface(id),
+    onEdge: (id: string | null) => selectEdge(id),
+    onGroup: (id: string | null) => selectGroup(id),
+    onOpen: (f: string) => props.onOpenAt(f),
+    onStamp: stamp,
+    stamping: stamping(),
+  });
+
   return (
     <div class="jr-view" data-view="journeys" data-journey-map={map()?.file} data-journey-proposal={map()?.proposal}>
       <ViewTools>
@@ -465,11 +505,19 @@ export default function JourneysView(props: { rootPath: string; onOpenAt: (at: s
                 number={scenarioNo()}
                 total={m().scenarios.length}
                 onScenarioStep={stepScenario}
+                onScenarioPick={showScenario}
                 path={path()!}
                 step={step()}
                 lit={lit()}
                 onPick={walkPath}
+                surface={inspected()}
+                inspect={
+                  <Show when={inspected()}>
+                    <JourneyRail {...railProps(m())} />
+                  </Show>
+                }
                 onSurface={(id) => selectSurface(id)}
+                onOpenCite={(f, line) => props.onOpenAt(f, line)}
                 onClose={() => openScenario(null)}
               />
             </Show>
@@ -494,7 +542,7 @@ export default function JourneysView(props: { rootPath: string; onOpenAt: (at: s
                 onSelect={(sel) => (sel?.kind === "edge" ? selectEdge(sel.id) : sel?.kind === "group" ? selectGroup(sel.id) : selectSurface(sel?.id ?? null))}
                 overlay={
                   <Show when={scenario() && path()}>
-                    <JourneyScenarioNav scenario={scenario()!} number={scenarioNo()} total={m().scenarios.length} onClose={() => openScenario(null)} onScenarioStep={stepScenario} detail={path()!.name}>
+                    <JourneyScenarioNav scenario={scenario()!} number={scenarioNo()} total={m().scenarios.length} scenarios={m().scenarios} onScenarioPick={showScenario} onClose={() => openScenario(null)} onScenarioStep={stepScenario} detail={path()!.name}>
                       {/* Walk the lit path here too: the step's screen and the move into it light on the graph. */}
                       <span class="jr-scen-stepper">
                         <button type="button" class="jr-tool jr-tool-icon" disabled={step() <= 1} onClick={() => walkPath(path()!.id, step() - 1)} title="Previous step (←)" data-journey-graph-prev>
@@ -531,47 +579,26 @@ export default function JourneysView(props: { rootPath: string; onOpenAt: (at: s
                 onScenario={(prop, id, pa) => go({ jprop: prop === "all" ? undefined : prop, jmode: undefined, jscen: id, jpath: pa, jstep: undefined, ...NONE })}
               />
             </Show>
-            <div
-              class="jr-rail-grip"
-              role="separator"
-              aria-orientation="vertical"
-              aria-label="Rail width"
-              aria-valuenow={railW()}
-              aria-valuemin={RAIL_MIN}
-              aria-valuemax={RAIL_MAX}
-              tabIndex={0}
-              title="Drag to resize the rail"
-              onPointerDown={startResize}
-              onKeyDown={nudgeRail}
-              onDblClick={() => (setRailW(360), localStorage.removeItem(RAIL_KEY))}
-              data-journey-rail-grip
-            />
-            <JourneyRail
-              map={m()}
-              rootPath={props.rootPath}
-              scenario={scenario()}
-              scenarioNo={scenarioNo()}
-              path={path()}
-              step={step()}
-              surface={location().jsurf ?? null}
-              edge={location().jedge ?? null}
-              group={location().jgroup ?? null}
-              lit={lit()}
-              onScenario={(id) => openScenario(id)}
-              onPath={(id) => replace({ jpath: id })}
-              showSteps={mode() === "graph"}
-              showScenarios={mode() === "graph" || mode() === "build"}
-              onProblem={openProblem}
-              onStep={(sc, pa, n) => openScenario(sc, { path: pa, step: n })}
-              onPickStep={(n) => replace({ jstep: String(n) })}
-              onHoverStep={setHoverStep}
-              onSurface={(id) => selectSurface(id)}
-              onEdge={(id) => selectEdge(id)}
-              onGroup={(id) => selectGroup(id)}
-              onOpen={(f) => props.onOpenAt(f)}
-              onStamp={stamp}
-              stamping={stamping()}
-            />
+            {/* An open scenario's lanes take the full width: the step's detail sits under its card and a screen opens
+                beside it, so the rail stays for the scorecard, the graph and Build. */}
+            <Show when={!laneView()}>
+              <div
+                class="jr-rail-grip"
+                role="separator"
+                aria-orientation="vertical"
+                aria-label="Rail width"
+                aria-valuenow={railW()}
+                aria-valuemin={RAIL_MIN}
+                aria-valuemax={RAIL_MAX}
+                tabIndex={0}
+                title="Drag to resize the rail"
+                onPointerDown={startResize}
+                onKeyDown={nudgeRail}
+                onDblClick={() => (setRailW(360), localStorage.removeItem(RAIL_KEY))}
+                data-journey-rail-grip
+              />
+              <JourneyRail {...railProps(m())} />
+            </Show>
             <Lightbox />
           </div>
         )}

@@ -63,7 +63,6 @@
 .jr-odds-none { color: var(--plc-on-subtle); font-weight: 400; }
 /* A blocked or wrong-result path is a break, not low odds: the same red, said in words. */
 .jr-odds-break { color: var(--plc-error); white-space: nowrap; }
-.jr-bar-break { background: var(--plc-error); }
 .jr-cites { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 6px; margin-top: 4px; font-size: 11.5px; }
 .jr-outcome { font-weight: 600; color: var(--plc-on-subtle); }
 .jr-outcome-blocked, .jr-outcome-wrong-result { color: var(--plc-error); }
@@ -136,19 +135,25 @@
 .jr-lanes { flex: none; max-height: 46%; overflow: auto; padding: 8px 0; border-bottom: 1px solid var(--plc-border); scrollbar-gutter: stable; }
 .jr-lanes-grid { display: grid; width: max-content; min-width: 100%; }
 .jr-lane { display: flex; align-items: stretch; padding: 3px 16px 3px 0; }
-.jr-lane-head { position: sticky; left: 0; z-index: 2; flex: none; width: 216px; display: flex; flex-direction: column; justify-content: center; gap: 1px; margin-right: 10px; padding: 0 12px 0 16px; text-align: left; background: var(--plc-surface-subtle, var(--plc-surface-muted)); outline: none; cursor: pointer; }
+.jr-lane-head { position: sticky; left: 0; z-index: 2; flex: none; width: 216px; display: flex; flex-direction: column; justify-content: center; gap: 1px; margin-right: 10px; padding: 0 12px 0 8px; text-align: left; background: var(--plc-surface-subtle, var(--plc-surface-muted)); }
 .jr-lane-head::after { content: ""; position: absolute; top: 4px; bottom: 4px; right: 0; width: 1px; background: var(--plc-border); }
-@media (hover: hover) { .jr-lane-head:hover { background: color-mix(in oklab, var(--plc-on-surface) 7%, var(--plc-surface-subtle, var(--plc-surface-muted))); } .jr-lane-head:hover .jr-lane-title { color: var(--plc-accent); } }
-.jr-lane-head:active { background: var(--plc-surface-pressed); }
-.jr-lane-name { display: flex; align-items: center; gap: 7px; min-width: 0; }
+/* The lane's name selects the lane; each funnel tick and the drop line select their step. */
+.jr-lane-name { display: flex; align-items: center; gap: 7px; min-width: 0; height: 22px; margin-right: auto; max-width: 100%; padding: 0 6px 0 8px; border-radius: 4px; text-align: left; outline: none; cursor: pointer; }
+@media (hover: hover) { .jr-lane-name:hover { background: var(--plc-surface-hover); } .jr-lane-name:hover .jr-lane-title { color: var(--plc-accent); } }
+.jr-lane-name:active { background: var(--plc-surface-pressed); }
 .jr-lane-title { font-size: 12.5px; font-weight: 600; color: var(--plc-on-surface); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .jr-lane:not(.jr-lane-current) .jr-lane-title { font-weight: 500; color: var(--plc-on-muted); }
-.jr-lane-meta { font-size: 12px; padding-left: 16px; font-variant-numeric: tabular-nums; }
+.jr-lane-meta { font-size: 12px; padding-left: 24px; font-variant-numeric: tabular-nums; }
 .jr-lane-meta .jr-odds { min-width: 0; }
-.jr-lane-worst { padding-left: 16px; font-size: 11px; color: var(--plc-on-subtle); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.jr-lane-worst { align-self: flex-start; max-width: 100%; height: 20px; margin-left: 18px; padding: 0 6px; border-radius: 4px; font-size: 11px; line-height: 20px; color: var(--plc-on-subtle); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-align: left; }
+.jr-lane-worst b { font-weight: 600; color: var(--plc-on-muted); }
+.jr-lane-worst .jr-lane-break { color: var(--plc-error); }
+.jr-lane-jump { outline: none; cursor: pointer; }
+@media (hover: hover) { .jr-lane-jump:hover { background: var(--plc-surface-hover); color: var(--plc-on-surface); } }
+.jr-lane-jump:active { background: var(--plc-surface-pressed); }
 .jr-cards { display: flex; align-items: center; }
 .jr-lane:not(.jr-lane-current) .jr-cards { opacity: 0.62; }
-.jr-card { position: relative; flex: none; width: 176px; height: 86px; display: flex; flex-direction: column; gap: 3px; padding: 6px 8px; text-align: left; border: 1px solid var(--plc-border); border-radius: 6px; background: var(--plc-surface); outline: none; cursor: pointer; }
+.jr-card { position: relative; flex: none; width: 176px; height: 92px; display: flex; flex-direction: column; gap: 2px; padding: 6px 8px; text-align: left; border: 1px solid var(--plc-border); border-radius: 6px; background: var(--plc-surface); outline: none; cursor: pointer; }
 @media (hover: hover) { .jr-card:hover { background: var(--plc-surface-hover); } .jr-lane:not(.jr-lane-current) .jr-cards:hover { opacity: 1; } }
 .jr-card:active { background: var(--plc-surface-pressed); }
 .jr-card-on { box-shadow: inset 0 0 0 2px var(--jr-k), 0 1px 4px rgb(0 0 0 / 0.08); }
@@ -156,14 +161,18 @@
 .jr-card-head { display: flex; align-items: center; gap: 6px; min-width: 0; }
 .jr-card .jr-num { width: 18px; height: 18px; flex: none; font-size: 10.5px; }
 .jr-card-at { min-width: 0; font-size: 12px; font-weight: 600; color: var(--plc-on-surface); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.jr-card-do { flex: 1; min-height: 0; font-size: 11.5px; line-height: 1.35; color: var(--plc-on-muted); display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.jr-card-do { flex: none; font-size: 12px; line-height: 1.35; color: var(--plc-on-surface); display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
 .jr-card-do .jr-verb { font-size: 10px; }
-.jr-card-odds { display: flex; align-items: center; gap: 6px; }
-.jr-card-odds .jr-odds { min-width: 3.5ch; font-size: 11.5px; }
-.jr-bar { flex: 1; height: 4px; border-radius: 2px; background: var(--plc-surface-muted); overflow: hidden; }
-.jr-bar-fill { display: block; height: 100%; border-radius: 2px; background: var(--plc-tertiary); }
-.jr-bar-mid { background: var(--plc-warning); }
-.jr-bar-lo { background: var(--plc-error); }
+.jr-card-see { flex: none; font-size: 11px; line-height: 1.35; color: var(--plc-on-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* The estimate is a small number at the card's corner; a step that ends the path says so in red instead. */
+.jr-card-est { flex: none; margin-left: auto; font-size: 11px; font-weight: 500; font-variant-numeric: tabular-nums; color: var(--plc-on-subtle); }
+.jr-card-est.jr-odds-mid { color: var(--plc-warning); }
+.jr-card-est.jr-odds-lo, .jr-card-worst .jr-card-est { color: var(--plc-error); }
+.jr-card-badge { flex: none; margin-left: auto; padding: 0 5px; height: 16px; line-height: 16px; border-radius: 3px; font-size: 10.5px; font-weight: 600; color: var(--plc-error); background: var(--plc-error-subtle, color-mix(in oklab, var(--plc-error) 12%, transparent)); }
+.jr-card-stale-dot + .jr-card-est, .jr-card-stale-dot + .jr-card-badge { margin-left: 4px; }
+.jr-card-break { border-color: color-mix(in oklab, var(--plc-error) 45%, var(--plc-border)); }
+.jr-card-after { opacity: 0.5; }
+.jr-card-previewed { border-color: var(--plc-border-strong); }
 
 .jr-card-end { width: 88px; align-items: center; justify-content: center; gap: 0; }
 .jr-end-odds { font-size: 20px; font-weight: 600; font-variant-numeric: tabular-nums; color: var(--plc-on-surface); }
@@ -174,40 +183,15 @@
 .jr-link-move { flex: none; width: 14px; height: 2px; background: var(--plc-border-strong); }
 .jr-link-missing { width: 18px; height: 18px; margin: 0 3px; display: grid; place-items: center; border-radius: 999px; font-size: 11px; font-weight: 700; color: var(--plc-warning); background: var(--plc-warning-subtle); box-shadow: 0 0 0 1px var(--plc-warning); cursor: help; }
 
-/* The focused step at full size: what happens on the left, in the same place on every step and at the end of
-   every path, and its screenshot on the right when the path has any. */
-.jr-focus { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(300px, 1fr) minmax(0, 1.55fr); gap: 18px; padding: 12px 16px 12px 16px; }
-.jr-focus.jr-focus-text { grid-template-columns: minmax(0, 760px); }
-.jr-focus-shot { min-height: 0; height: 100%; display: flex; justify-content: center; }
-.jr-focus-figure { min-height: 0; height: 100%; margin: 0; display: flex; align-items: flex-start; justify-content: center; }
-.jr-focus-figure .jr-shot-btn { width: auto; max-width: 100%; max-height: 100%; height: 100%; display: flex; align-items: flex-start; justify-content: center; }
-.jr-focus-figure .jr-shot { margin: 0; width: auto; height: auto; max-width: 100%; max-height: 100%; object-fit: contain; border: 0; border-radius: 6px; background: var(--plc-surface); box-shadow: 0 0 0 1px var(--plc-border); }
-.jr-focus-noshot { margin: 0; align-self: center; width: 100%; text-align: center; }
-.jr-focus-text-col { min-width: 0; min-height: 0; overflow-y: auto; scrollbar-gutter: stable; }
-.jr-focus-nav { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
-.jr-focus-buttons { display: inline-flex; gap: 4px; }
-.jr-focus-buttons .jr-tool { width: 28px; justify-content: center; padding: 0; }
-.jr-focus-body p { margin: 0 0 8px; }
-.jr-focus-where { font-size: 12px; margin-bottom: 2px; }
-.jr-focus-where .jr-at { display: inline; font-size: 12px; }
-.jr-focus-do { font-size: 15px; line-height: 1.45; color: var(--plc-on-surface); }
-.jr-focus-do .jr-verb { font-size: 11px; vertical-align: 2px; }
-.jr-focus-body .jr-see { font-size: 13px; line-height: 1.5; }
-.jr-focus-odds .jr-odds { min-width: 0; }
 .jr-wrong { color: var(--plc-on-surface); }
 .jr-wrong b { color: var(--plc-error); font-weight: 600; }
 .jr-inline-icon { display: inline; vertical-align: -2px; }
-.jr-focus-more { display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 8px; }
 
-/* A narrow stage (a small window, or the explorer and the rail both open): lane names shrink and the focused
-   step stacks its text above its screenshot. Measured on the strip, not the window. */
+/* A narrow stage (a small window, or the explorer open): lane names shrink. Measured on the strip, not the window. */
 .jr-strip { container-type: inline-size; }
 @container (max-width: 720px) {
   .jr-lane-head { width: 150px; }
   .jr-lane-worst { display: none; }
-  .jr-focus, .jr-focus.jr-focus-text { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); overflow-y: auto; }
-  .jr-focus-text-col { overflow: visible; }
-  .jr-focus-shot { height: auto; }
 }
 
 /* The verdict over the lanes: three fixed lines, so switching scenarios moves nothing below. */
@@ -236,6 +220,15 @@
 .jr-tick-lo { background: var(--plc-error); }
 .jr-tick-on { outline: 1.5px solid var(--plc-on-surface); outline-offset: 1px; }
 .jr-lane-head { padding-top: 2px; padding-bottom: 2px; }
+/* The funnel by each path's name: a tick per step, as tall as the share still on the path after it. Each tick is a
+   button with a taller hit area than its mark. */
+.jr-funnel { display: flex; align-items: flex-end; gap: 1px; height: 20px; padding-left: 24px; margin: 1px 0; }
+.jr-funnel-bar { position: relative; width: 8px; height: 20px; padding: 0; border-radius: 1px; outline: none; cursor: pointer; background: none; }
+.jr-funnel-bar::after { content: ""; position: absolute; left: 1px; right: 0; bottom: 0; height: var(--h, 1px); border-radius: 1px 1px 0 0; background: color-mix(in oklab, var(--plc-tertiary) 60%, transparent); }
+@media (hover: hover) { .jr-funnel-bar:hover { background: var(--plc-surface-hover); } .jr-funnel-bar:hover::after { background: var(--plc-tertiary); } }
+.jr-funnel-bar:active { background: var(--plc-surface-pressed); }
+.jr-funnel-drop::after, .jr-funnel-drop:hover::after { background: var(--plc-error); }
+.jr-funnel-on { box-shadow: 0 2px 0 0 var(--plc-on-surface); }
 
 /* The key under the lanes. */
 .jr-legend { flex: none; display: flex; flex-wrap: wrap; gap: 2px 16px; height: 20px; overflow: hidden; margin: 0; padding: 2px 16px; font-size: 11px; border-bottom: 1px solid var(--plc-border); }
@@ -281,10 +274,6 @@
 .jr-decision-unknown { color: var(--plc-on-muted); }
 
 /* The funnel by each path's name: share still on the path after each step. */
-.jr-funnel { display: flex; align-items: flex-end; gap: 1px; height: 16px; padding-left: 16px; margin: 2px 0 1px; }
-.jr-funnel-bar { width: 6px; border-radius: 1px 1px 0 0; background: color-mix(in oklab, var(--plc-tertiary) 60%, transparent); }
-.jr-funnel-drop { background: var(--plc-error); }
-.jr-funnel-on { box-shadow: 0 2px 0 0 var(--plc-on-surface); }
 
 /* Step n sits at the same place in every lane: every connector is one width. */
 .jr-link-move { width: 24px; }
@@ -295,8 +284,6 @@
 /* A step on a screen whose code changed since the stamp. */
 .jr-card-stale-dot { flex: none; width: 7px; height: 7px; margin-left: auto; border-radius: 999px; background: var(--plc-warning); }
 .jr-card-end { background: var(--plc-surface); box-shadow: -8px 0 8px -6px color-mix(in oklab, var(--plc-on-surface) 18%, transparent); }
-.jr-funnel { height: 18px; }
-.jr-funnel-bar { width: 7px; }
 
 /* Scorecard: sortable heads, decision column, scenarios lit from the build list. */
 .jr-score-sort { display: inline-flex; align-items: baseline; padding: 1px 4px; margin: -1px -4px; border-radius: 4px; font: inherit; color: inherit; outline: none; cursor: pointer; }
@@ -338,7 +325,6 @@
 .jr-edge.jr-jump path { stroke-dasharray: 5 4; stroke-width: 1.8; }
 .jr-shot-missing { margin: 0; padding: 8px 10px; border-radius: 6px; background: var(--plc-warning-subtle); color: var(--plc-warning); font-size: 12px; overflow-wrap: anywhere; }
 .jr-shot-missing code { font-size: 11px; }
-.jr-focus-figure.jr-shot-missing { align-self: flex-start; height: auto; margin-right: auto; }
 .jr-edge.jr-jump-missing path { stroke: var(--plc-warning); }
 .jr-edge.jr-jump-missing text { fill: var(--plc-warning); }
 
@@ -373,7 +359,6 @@
 .jr-into { display: flex; align-items: center; gap: 4px; margin: 1px 0 0; color: var(--plc-on-surface); min-width: 0; }
 .jr-into .jr-inline-icon { flex: none; color: var(--plc-on-subtle); }
 .jr-into-missing, .jr-into-missing .jr-inline-icon { color: var(--plc-warning); }
-.jr-focus-body .jr-into { margin: 0 0 2px; }
 
 /* Gaps, wrong turns and controls each have their own mark. */
 .jr-noted { display: flex; align-items: flex-start; gap: 6px; }
@@ -564,3 +549,90 @@ button.jr-props-screen:active, button.jr-props-screen:focus-visible { background
 .jr-build-scen-link.jr-build-scen-on:active { background: color-mix(in oklab, var(--plc-accent) 28%, transparent); }
 .jr-scen-detail { font-weight: 400; }
 @media (hover: hover) { .jr-build-row.jr-build-code:hover { background: none; } }
+
+/* Layout A: what the scenario asks beside the verdict, then the lanes, then the selected step under its card. */
+.jr-head { flex: none; display: grid; grid-template-columns: minmax(0, 0.85fr) minmax(0, 1.15fr); border-bottom: 1px solid var(--plc-border); background: var(--plc-surface); }
+.jr-head > .jr-verdict { border-bottom: 0; border-left: 1px solid var(--plc-border); min-width: 0; }
+.jr-brief { display: flex; flex-direction: column; gap: 2px; min-width: 0; padding: 8px 16px; font-size: 12.5px; line-height: 20px; }
+/* Three lines, always: a scenario with less to say leaves a dash, so nothing below moves between scenarios. */
+.jr-brief-line { display: flex; align-items: center; gap: 6px; min-width: 0; height: 22px; white-space: nowrap; }
+.jr-brief-line:first-child { height: 22px; }
+.jr-brief-line:nth-child(2) { height: 22px; }
+.jr-brief-line:nth-child(3) { height: 44px; align-items: flex-start; }
+.jr-brief-line:nth-child(3) .jr-verdict-label { line-height: 22px; }
+.jr-brief-text { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--plc-on-surface); }
+.jr-brief-turn { flex: 1 1 auto; min-width: 0; display: flex; align-items: flex-start; gap: 6px; white-space: normal; line-height: 22px; }
+.jr-brief-turn .jr-kind-icon { flex: none; margin-top: 5px; }
+.jr-brief-clamp { min-width: 0; color: var(--plc-on-surface); display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.jr-brief-q { font-weight: 500; }
+.jr-brief-line b { font-weight: 600; }
+.jr-brief-cost { color: var(--plc-error); }
+.jr-brief-more { flex: none; height: 22px; }
+.jr-tool-on { background: var(--plc-surface-pressed); border-color: var(--plc-border-strong); }
+.jr-strip { container-type: inline-size; }
+@container (max-width: 1100px) {
+  .jr-head { grid-template-columns: minmax(0, 1fr); }
+  .jr-head > .jr-verdict { border-left: 0; border-top: 1px solid var(--plc-border); }
+}
+.jr-brief-pop { position: fixed; z-index: 60; width: 520px; max-height: min(70vh, 560px); overflow-y: auto; padding: 12px 14px; border: 1px solid var(--plc-border); border-radius: 8px; background: var(--plc-surface); box-shadow: 0 8px 28px rgb(0 0 0 / 0.14); font-size: 12.5px; line-height: 1.5; }
+.jr-brief-pop p { margin: 0 0 6px; }
+.jr-brief-pop-title { margin: 0 0 2px; font-size: 14px; font-weight: 600; color: var(--plc-on-surface); }
+.jr-brief-pop .rail-h { margin: 10px 0 4px; }
+
+/* The band under the lanes: the selected step's detail sits under its card (JourneyStrip places it), with a notch
+   at the card's centre; a screen opened from it takes whichever side has room. Both share one grid cell, so the
+   band is as tall as the taller one and scrolls on its own. */
+.jr-band { position: relative; flex: 1; min-height: 0; overflow: auto; padding: 4px 16px 16px; scrollbar-gutter: stable; }
+.jr-band-track { display: grid; }
+.jr-band-track > * { grid-area: 1 / 1; justify-self: start; align-self: start; }
+.jr-detail { position: relative; width: 540px; max-width: 100%; margin-top: 8px; padding: 10px 14px 12px; border: 1px solid var(--plc-border); border-radius: 8px; background: var(--plc-surface); box-shadow: 0 1px 3px rgb(0 0 0 / 0.06); }
+.jr-detail.jr-detail-shots { width: 640px; }
+.jr-detail-notched::before { content: ""; position: absolute; top: -6px; left: calc(var(--jr-notch, 40px) - 6px); width: 10px; height: 10px; transform: rotate(45deg); border-left: 1px solid var(--plc-border); border-top: 1px solid var(--plc-border); background: var(--plc-surface); }
+.jr-detail-nav { position: absolute; top: 8px; right: 10px; display: inline-flex; gap: 4px; }
+.jr-sd { font-size: 12.5px; line-height: 1.5; }
+.jr-sd p { margin: 0 0 6px; }
+.jr-sd-head { display: flex; align-items: center; gap: 8px; min-height: 24px; margin-bottom: 4px; padding-right: 64px; font-size: 12px; }
+.jr-sd-do { font-size: 15px; line-height: 1.4; color: var(--plc-on-surface); }
+.jr-sd-do .jr-verb { font-size: 11px; vertical-align: 2px; }
+.jr-sd-see { font-size: 13px; color: var(--plc-on-surface); }
+.jr-sd-out { margin: 2px 0 8px; padding: 6px 10px; border-radius: 6px; background: var(--plc-error-subtle); color: var(--plc-on-surface); }
+.jr-sd-out p { margin: 0; }
+.jr-sd-out p + p { margin-top: 4px; }
+.jr-sd-out b { color: var(--plc-error); font-weight: 600; }
+.jr-sd-rows { display: grid; grid-template-columns: 92px minmax(0, 1fr); gap: 3px 10px; margin: 0 0 6px; }
+.jr-sd-rows dt { color: var(--plc-on-subtle); font-size: 11.5px; line-height: 20px; }
+.jr-sd-rows dd { margin: 0; min-width: 0; line-height: 20px; overflow-wrap: anywhere; }
+.jr-sd-rows .jr-odds { min-width: 0; }
+.jr-sd-where .jr-into { display: flex; margin: 0; font-size: 11.5px; }
+.jr-sd-where .jr-at { display: inline; font-size: 12.5px; padding: 0 2px; margin: 0 -2px; }
+.jr-sd-cites { display: flex; flex-wrap: wrap; gap: 4px; }
+.jr-cite-btn { height: 20px; padding: 0 6px; border-radius: 4px; font-family: var(--plc-font-mono, ui-monospace, monospace); font-size: 11px; color: var(--plc-accent); background: var(--plc-surface-muted); outline: none; cursor: pointer; }
+@media (hover: hover) { .jr-cite-btn:not(:disabled):hover { background: var(--plc-surface-hover); text-decoration: underline; } }
+.jr-cite-btn:not(:disabled):active { background: var(--plc-surface-pressed); }
+.jr-cite-btn:disabled { color: var(--plc-warning); cursor: not-allowed; }
+.jr-sd-shots { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 8px; margin-top: 6px; }
+.jr-kbd { font-family: inherit; font-size: 10px; color: var(--plc-on-subtle); }
+
+/* A screen inspected beside the step: labelled, so it is never read as the step's own detail. */
+.jr-inspect { width: 380px; max-width: 100%; margin-top: 8px; display: flex; flex-direction: column; max-height: calc(100% - 8px); border: 1px solid var(--plc-border); border-radius: 8px; background: var(--plc-surface); box-shadow: 0 1px 3px rgb(0 0 0 / 0.06); overflow: hidden; }
+.jr-inspect-label { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 8px; height: 34px; padding: 0 8px 0 12px; font-size: 12px; font-weight: 600; color: var(--plc-on-surface); background: var(--plc-surface-muted); border-bottom: 1px solid var(--plc-border); }
+.jr-inspect-label .jr-muted { font-weight: 400; }
+.jr-inspect > .rail { width: auto; border-left: 0; padding-top: 10px; max-height: 60vh; }
+.jr-inspect .rail-close, .jr-inspect [data-journey-crumb="surface"] { display: none; }
+
+/* The preview a pointer opens on another card: over the page, never in its flow. */
+.jr-preview { position: fixed; z-index: 60; width: 440px; max-height: min(62vh, 520px); overflow-y: auto; padding: 10px 14px 8px; border: 1px solid var(--plc-border-strong); border-radius: 8px; background: var(--plc-surface); box-shadow: 0 10px 30px rgb(0 0 0 / 0.16); }
+.jr-preview .jr-sd-head { padding-right: 0; }
+.jr-preview-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 6px -14px -8px; padding: 4px 8px 4px 14px; font-size: 11.5px; border-top: 1px solid var(--plc-border); background: var(--plc-surface-muted); }
+
+/* The scenario count opens every scenario. */
+.jr-scen-count { display: inline-flex; align-items: center; justify-content: center; gap: 2px; height: 24px; padding: 0 4px; border-radius: 5px; font-size: 11.5px; color: var(--plc-on-muted); outline: none; cursor: pointer; }
+@media (hover: hover) { .jr-scen-count:hover { background: var(--plc-surface-hover); color: var(--plc-on-surface); } }
+.jr-scen-count:active, .jr-scen-count-open { background: var(--plc-surface-pressed); color: var(--plc-on-surface); }
+.jr-scen-list { position: fixed; z-index: 60; width: 460px; max-height: min(60vh, 480px); overflow-y: auto; padding: 4px; border: 1px solid var(--plc-border); border-radius: 8px; background: var(--plc-surface); box-shadow: 0 8px 28px rgb(0 0 0 / 0.14); outline: none; }
+.jr-scen-option { display: grid; grid-template-columns: 22px minmax(0, 1fr) auto; align-items: center; gap: 8px; height: 28px; padding: 0 8px; border-radius: 5px; font-size: 12.5px; cursor: pointer; }
+.jr-scen-option[aria-selected="true"] { background: var(--plc-surface-hover); }
+.jr-scen-option:active { background: var(--plc-surface-pressed); }
+.jr-scen-option[aria-current="true"] .jr-scen-option-title { font-weight: 600; color: var(--plc-accent); }
+.jr-scen-option-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--plc-on-surface); }
+.jr-scen-option .jr-odds { min-width: 0; font-size: 12px; }
