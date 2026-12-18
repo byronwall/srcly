@@ -377,6 +377,11 @@ scenarios:
       - {name: Measured, kind: proposed, steps: [{at: home, p: 0.5, why: x, adds: x, uptake: {aware: 0.4, chooses: 0.5, source: finder_opened events}}]}
       - {name: Guessed, kind: proposed, steps: [{at: home, p: 0.5, why: x, adds: x, uptake: {aware: 0.4, chooses: 0.5, source: estimated from support tickets}}]}
       - {name: Bad, kind: proposed, steps: [{at: home, p: 0.5, why: x, adds: x, told: "", uptake: {aware: 1.4, chooses: 0.5}}, {at: list, p: 0.5, why: x, adds: x, told: 3, uptake: 0.5}]}
+      - {name: Mixed, kind: proposed, steps: [{at: home, p: 0.5, why: x, adds: x, uptake: {aware: 0.4, chooses: 0.5, source: finder_opened events}}, {at: list, p: 0.5, why: x, adds: x, uptake: {aware: 0.4, chooses: 0.5, source: guess}}]}
+  - id: s3
+    title: Odd tags
+    paths:
+      - {name: Keys, kind: click, steps: [{at: home, p: 0.5, why: x, hidden: Shortcut, told: true}, {at: list, p: 0.5, why: x, hidden: swipe, told: false}]}
 """
 
 
@@ -389,7 +394,7 @@ def test_hidden_moves_say_whether_the_person_was_told_and_new_features_show_upta
     assert [(p["step"], p["severity"]) for p in codes["bad-told"]] == [(1, "error"), (2, "error")]
     assert [(p["step"], p["severity"]) for p in codes["bad-uptake"]] == [(1, "error"), (2, "error")]
     # After launch: take = 0.5 x 0.6 x 0.9 x 0.5 = 0.135; land = take x the path's odds (0.9 x 0.9 x 0.8 = 0.648).
-    s1, s2 = m["analysis"]["scenarios"]
+    s1, s2, _ = m["analysis"]["scenarios"]
     launch = s1["paths"][1]["launch"]
     assert launch["take"] == pytest.approx(0.135) and launch["land"] == pytest.approx(0.135 * 0.648, abs=1e-4)
     assert (launch["steps"], launch["measured"]) == (2, False)
@@ -399,6 +404,12 @@ def test_hidden_moves_say_whether_the_person_was_told_and_new_features_show_upta
     assert s2["paths"][1]["launch"]["measured"] is False
     # A bad uptake is dropped, not drawn.
     assert s2["paths"][2]["launch"] is None
+    # One guessed step makes the whole path an estimate.
+    assert s2["paths"][3]["launch"]["measured"] is False
+    # A kind is read in any case; a kind outside the five is flagged.
+    assert [(p["path"], p["step"], p["severity"]) for p in codes["bad-hidden"]] == [("s3-1", 2, "warning")]
+    assert [st["hidden"] for st in m["scenarios"][2]["paths"][0]["steps"]] == ["shortcut", "swipe"]
+    assert "Hidden: shortcut · Told\n" in journeys_digest.render_scenario(m, "s3") + "\n"
     walk = journeys_digest.render_scenario(m, "s1")
     assert "Hidden: hover · Told: not said" in walk and "Hidden: shortcut · Never shown" in walk
     assert "Hidden: shortcut · Told: ⌘K hint in the search box" in walk and "uptake: 50% aware × 60% choose it (estimate)" in walk
