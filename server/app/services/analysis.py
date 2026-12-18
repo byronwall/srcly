@@ -134,6 +134,8 @@ JS_SUFFIXES = (".js", ".mjs", ".cjs")
 def language_for_path(path: str) -> str:
     """Which analyzer handles ``path``; mirrors ``analyze_single_file``."""
     lower = path.lower()
+    if lower.endswith(".astro"):
+        return "astro"
     if lower.endswith(".tsx"):
         return "tsx"
     if lower.endswith(".ts"):
@@ -945,7 +947,7 @@ def analyze_single_file(file_path: str):
     try:
         # Lizard misreads JS template literals (a one-line arrow function took in 1,300 lines),
         # so JS goes through the same tree-sitter analyzer as TypeScript.
-        if file_path.endswith((".ts", ".tsx", ".jsx", *JS_SUFFIXES)):
+        if file_path.endswith((".ts", ".tsx", ".jsx", *JS_SUFFIXES)) or file_path.lower().endswith(".astro"):
             analyzer = get_ts_analyzer()
             return analyzer.analyze_file(file_path)
         if file_path.endswith(".css") or file_path.endswith(".scss"):

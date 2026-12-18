@@ -70,6 +70,7 @@ Browser
 | Compact tree on the wire (no defaults, derived child paths, gzip); cache, compare and CLI keep the full tree | `server/app/services/scan_jobs.py` (`compact_tree`, `expand_tree`, `ScanJob.result_response`); client inverse `client/src/utils/normalizeTree.ts` (in `fetchScanResult`) |
 | Language dispatch by extension | `server/app/services/analysis.py` (`analyze_single_file`) |
 | TypeScript / TSX and JavaScript / JSX metrics + nested scopes (JS parses with the TSX grammar; languages `js`/`jsx` measure no `ts_*` metrics) | `server/app/services/typescript/typescript_analysis.py`; dispatch in `analysis.py` (`analyze_single_file`, `language_for_path`) |
+| Astro scan metrics and markers: Astro grammar locates frontmatter, template expressions and inline scripts for the TypeScript/TSX analyzer | `server/app/services/typescript/astro.py`; traversal in `typescript_analysis.py`; test `server/tests/test_astro_analysis.py` |
 | React/Solid component detection + per-component metrics (hooks, effects, JSX depth, props, inline handlers, JSX conditionals) | `server/app/services/typescript/components.py`; copied onto component scopes in `typescript_analysis.py` (`_attach_components`); file/folder max + `witnesses` in `analysis.py` |
 | Comment noise (narrated functions, oversized docblocks, commented-out code; absolute thresholds) | `server/app/services/comment_noise.py`; fed by `typescript_analysis.py` / `python_analysis.py` (`_apply_comment_noise`) |
 | Python metrics | `server/app/services/python/python_analysis.py` |
