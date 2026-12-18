@@ -939,6 +939,30 @@ def test_a_via_label_picks_its_move_or_is_named(tmp_path: Path) -> None:
     assert "move" not in typo["scenarios"][0]["paths"][1]["steps"][1]
 
 
+def test_shared_work_is_sized_once_however_many_uses_reach_it(tmp_path: Path) -> None:
+    # #867: a proposal with no new screen sizes its work directly; two branches of uses count it once.
+    root = _proposals(tmp_path)
+    folder = root / "docs/journeys/base"
+    (folder / "retry.yaml").write_text("proposal: Retry\nwork:\n  - {id: retry-worker, title: Renewal retry worker, effort: M}\n")
+    (folder / "email.yaml").write_text("proposal: Email\nuses: [retry]\n")
+    (folder / "sms.yaml").write_text("proposal: SMS\nuses: [retry]\n")
+    (folder / "notify.yaml").write_text("proposal: Notify\nuses: [email, sms]\nwork: [{id: templates, title: Message templates}]\n")
+    m = journeys.load(root, "docs/journeys/base.yaml")
+    rows = {r["id"]: r for r in m["proposals"]}
+    assert (rows["retry"]["units"], rows["retry"]["unsized"]) == (2, [])
+    assert [w["id"] for w in rows["email"]["work"]] == ["retry-worker"] and rows["email"]["units"] == 2
+    # Notify reaches the worker through Email and through SMS: 2 units, not 4. Its own item has no size, so no value.
+    n = rows["notify"]
+    assert n["units"] == 2 and n["unsized"] == ["templates"] and n["value"] is None
+    order = {b["proposal"]: b for b in m["build_order"]}
+    assert order["retry"]["units"] == 2 and order["notify"]["unsized"] == ["templates"]
+    text = journeys_digest.render_map(m)
+    assert "work: Renewal retry worker (M)" in text and "Renewal retry worker (M, from retry)" in text
+    # The same item in two proposals where neither uses the other would be paid twice: an error.
+    (folder / "sms.yaml").write_text("proposal: SMS\nwork: [{id: retry-worker, effort: M}]\n")
+    assert "shared-work" in _codes(journeys.load(root, "docs/journeys/base.yaml"))
+
+
 def test_a_cycle_of_uses_fails_check_and_build_order_names_who_waits_on_it(tmp_path: Path) -> None:
     root = _proposals(tmp_path)
     folder = root / "docs/journeys/base"

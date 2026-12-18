@@ -42,7 +42,7 @@ export default function JourneyProposals(props: {
               <th class="jr-props-name">Proposal</th>
               <th>Closes</th>
               <th>Scenarios it lifts</th>
-              <th>New screens</th>
+              <th>Builds</th>
               <th class="jr-score-num">Points</th>
               <th class="jr-score-num">Work</th>
               <th class="jr-score-num">A unit</th>
@@ -114,7 +114,7 @@ export default function JourneyProposals(props: {
                     </span>
                   </td>
                   <td class="jr-small jr-props-screens">
-                    <Show when={r.surfaces.length} fallback={<span class="jr-muted">–</span>}>
+                    <Show when={r.surfaces.length || r.work?.length} fallback={<span class="jr-muted">–</span>}>
                       <For each={r.surfaces}>
                         {(s) => (
                           <button
@@ -128,6 +128,14 @@ export default function JourneyProposals(props: {
                             <span class="jr-need-new">{s.title}</span>
                             <span class="jr-muted"> {s.effort?.size ?? "size?"}</span>
                           </button>
+                        )}
+                      </For>
+                      <For each={(r.work ?? []).filter((w) => w.own)}>
+                        {(w) => (
+                          <span class="jr-props-screen" data-journey-proposal-work={`${r.id}:${w.id}`} title="Work that adds no screen">
+                            {w.title}
+                            <span class="jr-muted"> {w.effort?.size ?? "size?"}</span>
+                          </span>
                         )}
                       </For>
                     </Show>
