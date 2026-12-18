@@ -42,6 +42,8 @@ RULES = {
     "hidden-without-told": "A hidden step does not say whether the person was told about the move, and its odds turn on that.",
     "uncited-outcome": "A blocked or wrong-result step does not cite the code that breaks it (cite: file::symbol).",
     "cite-not-found": "A step's cite names a file that is not in the repo, or a symbol that is not in that file.",
+    "test-not-found": "An expectation's test names a file that is not in the repo, or a test name that is not in that file.",
+    "fixture-not-found": "An expectation's fixture is not a file or folder in the repo.",
     "bad-yaml": "The file is not valid YAML; the message names the line.",
     "unknown-via": "A step's via names a move label that no move into its surface has; the message lists the labels it could name.",
     "missing-move": "A path moves between two surfaces with no transition (and no global surface) for that move.",

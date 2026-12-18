@@ -996,3 +996,52 @@ def test_a_cycle_of_uses_fails_check_and_build_order_names_who_waits_on_it(tmp_p
     m = journeys.load(root, "docs/journeys/base.yaml")
     (cyc,) = _codes(m)["uses-cycle"]
     assert {b["proposal"] for b in m["build_order"] if b["cycle"]} == {"extend", "renew", "remind"} and "(with " in cyc["message"]
+
+
+def test_an_expectation_shows_its_recorded_test_result_and_goes_stale_on_a_new_commit(tmp_path: Path) -> None:
+    # #869: the map names a test, `record` writes its result with the commit, and the result goes stale when the
+    # commit or the test changes. `check` stays static and the odds never move.
+    root = _repo(tmp_path)
+    rel = "docs/journeys/demo.yaml"
+    (root / "tests").mkdir()
+    (root / "tests/theme.test.ts").write_text("test('keeps the theme', () => {});\nexport function keepsTheme() {}\n")
+    (root / "tests/fixtures").mkdir()
+    (root / "tests/fixtures/settings.json").write_text("{}")
+    text = MAP.replace("  - id: s1\n    title: Find a row\n", "  - id: s1\n    title: Find a row\n    expect:\n      - {value: Theme kept, test: tests/theme.test.ts::keepsTheme, fixture: tests/fixtures/settings.json}\n      - {value: Broken, test: tests/theme.test.ts::nope, fixture: tests/none.json}\n")
+    (root / rel).write_text(text)
+    _git(root, "init", "-q")
+    _git(root, "add", "-A")
+    _git(root, "commit", "-qm", "one")
+
+    m = journeys.load(root, rel)
+    first, broken = m["scenarios"][0]["expect"]
+    assert first["evidence"] == {"state": "none"} and first["test_found"]
+    assert {"test-not-found", "fixture-not-found"} <= set(_codes(m))
+    odds = [p["odds"] for p in m["analysis"]["scenarios"][0]["paths"]]
+    with pytest.raises(journeys.MapError):
+        journeys.record(root, rel, "s1", 2, "pass")  # its test does not resolve
+
+    e = journeys.record(root, rel, "s1", 1, "pass")
+    assert e["evidence"]["state"] == "pass" and len(e["evidence"]["commit"]) == 40
+    assert "test tests/theme.test.ts::keepsTheme · fixture tests/fixtures/settings.json · passes at" in journeys_digest.render_scenario(journeys.load(root, rel), "s1")
+    assert journeys.record(root, rel, "s1", 1, "fail")["evidence"]["state"] == "fail"
+
+    # A new commit, or an edit to the test file, makes the last result stale.
+    _git(root, "commit", "-q", "--allow-empty", "-m", "two")
+    ev = journeys.load(root, rel)["scenarios"][0]["expect"][0]["evidence"]
+    assert ev["state"] == "stale" and ev["result"] == "fail" and ev["why"] == "recorded at another commit"
+    journeys.record(root, rel, "s1", 1, "pass")
+    (root / "tests/theme.test.ts").write_text("test('keeps the theme', () => { expect(1) });\nexport function keepsTheme() {}\n")
+    m = journeys.load(root, rel)
+    assert m["scenarios"][0]["expect"][0]["evidence"]["why"] == "the test file changed since"
+    assert [p["odds"] for p in m["analysis"]["scenarios"][0]["paths"]] == odds
+    _git(root, "commit", "-qam", "edit the test")
+    journeys.record(root, rel, "s1", 1, "pass")
+    (root / "tests/fixtures/settings.json").write_text('{"theme": "dark"}')
+    assert journeys.load(root, rel)["scenarios"][0]["expect"][0]["evidence"]["why"] == "the fixture changed since"
+    # A result recorded over uncommitted code is not the commit's result, even once the edit is undone.
+    _git(root, "commit", "-qam", "three")
+    (root / "src/home.ts").write_text("export const home = 2;\n")
+    assert journeys.record(root, rel, "s1", 1, "pass")["evidence"]["why"] == "recorded with uncommitted changes (src/home.ts)"
+    _git(root, "checkout", "-q", "src/home.ts")
+    assert journeys.load(root, rel)["scenarios"][0]["expect"][0]["evidence"]["state"] == "stale"

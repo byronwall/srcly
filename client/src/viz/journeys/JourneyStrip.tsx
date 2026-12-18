@@ -1,7 +1,7 @@
 import { For, Show, createEffect, createMemo, createSignal, on, onCleanup, onMount, type JSX } from "solid-js";
 import { Portal } from "solid-js/web";
 import { ChevronLeft, ChevronRight, EyeOff, X } from "lucide-solid";
-import { assetUrl, oddsText, pathSummary, pct, resultTone, stepProblems, stepText, stepTone, unscoredText, type JourneyMap, type JourneyPath, type LitPath, type Scenario } from "./model";
+import { assetUrl, evidenceText, oddsText, pathSummary, pct, resultTone, stepProblems, stepText, stepTone, unscoredText, type JourneyMap, type JourneyPath, type LitPath, type Scenario } from "./model";
 import { GapIcon, LaunchLine, Verbs, WrongTurnIcon } from "./JourneyRail";
 import { ShotFigure } from "./shots";
 import JourneyVerdict from "./JourneyVerdict";
@@ -20,6 +20,8 @@ const PREVIEW_OPEN_MS = 380;
 const PREVIEW_CLOSE_MS = 150;
 
 type Preview = { path: string; step: number; how: "hover" | "key"; left: number; top?: number; bottom?: number };
+
+const EVIDENCE_WORD = { pass: "Passes", fail: "Fails", stale: "Stale", none: "Not run" } as const;
 
 export default function JourneyStrip(props: {
   map: JourneyMap;
@@ -278,6 +280,19 @@ export default function JourneyStrip(props: {
             <span class="jr-verdict-label">Expects</span>
             <span class="jr-brief-text">
               <Show when={props.scenario.expect.length} fallback={<span class="jr-muted">–</span>}>
+                {/* The recorded test result first, so a long expectation never cuts it off. */}
+                <For each={props.scenario.expect.filter((x) => x.test)}>
+                  {(x) => (
+                    <span
+                      class={`jr-evidence jr-evidence-${x.evidence?.state ?? "none"}`}
+                      title={`${evidenceText(x)} · ${x.test}${x.fixture ? ` · fixture ${x.fixture}` : ""}${x.evidence?.why ? ` · ${x.evidence.why}` : ""}`}
+                      data-journey-expect-evidence={x.evidence?.state ?? "none"}
+                    >
+                      {EVIDENCE_WORD[x.evidence?.state ?? "none"]}
+                      {" · "}
+                    </span>
+                  )}
+                </For>
                 <b>{expectLine()}</b>
               </Show>
             </span>
