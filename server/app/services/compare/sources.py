@@ -161,9 +161,12 @@ def _has_commit(repo: Path, shas: list[str]) -> set[str]:
     return {parts[0] for parts in (line.split() for line in raw.splitlines()) if parts[-1:] == ["commit"]}
 
 
-def list_pr_sources(repo: Path, mine: bool = True, refresh: bool = False) -> list[dict[str, Any]]:
-    """Open PRs with local context: is the head local, and which worktree has its branch."""
-    prs = github.list_prs(repo, mine=mine, refresh=refresh)
+def list_pr_sources(repo: Path, mine: bool = True, refresh: bool = False, number: Optional[int] = None) -> list[dict[str, Any]]:
+    """Open PRs with local context: is the head local, and which worktree has its branch.
+
+    With ``number``, only that PR, from ``gh pr view`` (fast, and with its checks).
+    """
+    prs = [github.pr_info(repo, number)] if number else github.list_prs(repo, mine=mine, refresh=refresh)
     local = _has_commit(repo, [p.get("headRefOid", "") for p in prs if p.get("headRefOid")])
     try:
         worktrees = parse_worktrees(run_git(repo, "worktree", "list", "--porcelain"))
@@ -184,7 +187,7 @@ def list_pr_sources(repo: Path, mine: bool = True, refresh: bool = False) -> lis
                 "headRefOid": head,
                 "isDraft": bool(pr.get("isDraft")),
                 "reviewDecision": pr.get("reviewDecision") or None,
-                "checks": github.checks_summary(pr),
+                **({"checks": github.checks_summary(pr)} if "statusCheckRollup" in pr else {}),
                 "updatedAt": pr.get("updatedAt"),
                 "author": author.get("login", "") if isinstance(author, dict) else "",
                 "changedFiles": pr.get("changedFiles"),
@@ -196,13 +199,13 @@ def list_pr_sources(repo: Path, mine: bool = True, refresh: bool = False) -> lis
     return items
 
 
-def load_source(repo: Path, kind: str, *, mine: bool = True, refresh: bool = False) -> dict[str, Any]:
+def load_source(repo: Path, kind: str, *, mine: bool = True, refresh: bool = False, number: Optional[int] = None) -> dict[str, Any]:
     """One picker section: ``{kind, available, reason, items, ...}``. Never raises for a missing source."""
     out: dict[str, Any] = {"kind": kind, "available": True, "reason": None, "items": []}
     try:
         if kind == "prs":
             out["mine"] = mine
-            out["items"] = list_pr_sources(repo, mine=mine, refresh=refresh)
+            out["items"] = list_pr_sources(repo, mine=mine, refresh=refresh, number=number)
         elif kind == "worktrees":
             out["items"] = list_worktrees(repo)
         elif kind == "branches":

@@ -38,6 +38,7 @@ import {
   pickPr,
   pickWorktree,
   prFields,
+  prNumberInQuery,
   prNumberOf,
   refText,
   shortAgo,
@@ -104,14 +105,28 @@ export function ComparePicker(props: {
     () => fetchSource("branches")
   );
 
-  const prSection = () => section<PrSource>(prs);
+  // A PR named by number or URL that the list does not hold (closed, or not yours) comes from
+  // `gh pr view`, which answers in about a second even when the list is slow.
+  const wanted = createMemo(() => {
+    const n = prNumberInQuery(query());
+    return n && !(prs.latest?.items ?? []).some((p) => p.number === n) ? n : null;
+  });
+  const [named] = createResource(
+    () => started() && wanted(),
+    (n) => fetchSource("prs", { pr: n }).catch(() => null)
+  );
+  const prSection = (): Section<PrSource> => {
+    const s = section<PrSource>(prs);
+    const one = wanted() ? named.latest?.items.find((p) => p.number === wanted()) : undefined;
+    return one ? { loading: false, reason: null, items: [one] } : s;
+  };
   const worktreeSection = () => section<WorktreeSource>(worktrees);
   const branchSection = () => section<BranchSource>(branches);
 
   const filtered = createMemo(() => {
     const q = query();
     return {
-      prs: prSection().items.filter((p) => matches(q, prFields(p))),
+      prs: prSection().items.filter((p) => matches(q, prFields(p)) || p.number === prNumberInQuery(q)),
       worktrees: worktreeSection().items.filter((w) => matches(q, worktreeFields(w))),
       branches: branchSection().items.filter((b) => matches(q, branchFields(b))),
     };
@@ -436,7 +451,7 @@ const REVIEW: Record<string, { text: string; color: string }> = {
 
 function Checks(props: { state: PrSource["checks"] }) {
   return (
-    <span class="inline-flex w-[14px] justify-center" title={props.state ? `Checks: ${props.state}` : "No checks"}>
+    <span class="inline-flex w-[14px] justify-center" title={props.state === undefined ? undefined : props.state ? `Checks: ${props.state}` : "No checks"}>
       <Switch>
         <Match when={props.state === "pass"}>
           <CircleCheck size={13} class="text-[var(--plc-success)]" aria-label="Checks pass" />

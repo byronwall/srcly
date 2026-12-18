@@ -26,6 +26,12 @@ export function matches(query: string, fields: (string | null | undefined)[]): b
   return tokens.every((t) => hay.includes(t));
 }
 
+/** The PR a search names by number (`123`, `#123`) or URL (`…/pull/123`), else null. */
+export function prNumberInQuery(query: string): number | null {
+  const m = /^#?(\d+)$/.exec(query.trim()) ?? /\/pull\/(\d+)/.exec(query);
+  return m ? Number(m[1]) : null;
+}
+
 export const prFields = (pr: PrSource) => [`#${pr.number}`, String(pr.number), pr.title, pr.headRefName, pr.baseRefName, pr.author];
 export const worktreeFields = (w: WorktreeSource) => [w.branch, w.path, w.sha.slice(0, 7), w.subject];
 export const branchFields = (b: BranchSource) => [b.name, b.subject, b.sha.slice(0, 7)];

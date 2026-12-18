@@ -44,7 +44,8 @@ export type PrSource = {
   headRefOid: string;
   isDraft: boolean;
   reviewDecision: "APPROVED" | "CHANGES_REQUESTED" | "REVIEW_REQUIRED" | null;
-  checks: "pass" | "fail" | "pending" | null;
+  /** Absent from list rows: the list does not ask GitHub for check status (#756). */
+  checks?: "pass" | "fail" | "pending" | null;
   updatedAt: string | null;
   author: string;
   changedFiles: number | null;
@@ -91,13 +92,14 @@ type SectionOf = { prs: PrSection; worktrees: WorktreeSection; branches: BranchS
 
 export function fetchSource<K extends SourceKind>(
   kind: K,
-  opts: { all?: boolean; refresh?: boolean } = {}
+  opts: { all?: boolean; refresh?: boolean; pr?: number } = {}
 ): Promise<SectionOf[K]> {
   const params = new URLSearchParams({ kind });
   const repo = compareRepo();
   if (repo) params.set("path", repo);
   if (opts.all) params.set("all", "true");
   if (opts.refresh) params.set("refresh", "true");
+  if (opts.pr) params.set("pr", String(opts.pr));
   return fetch(`/api/compare/sources?${params}`).then((r) => json<SectionOf[K]>(r));
 }
 
