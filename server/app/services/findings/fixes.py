@@ -22,6 +22,7 @@ import difflib
 import hashlib
 import os
 import subprocess
+import tempfile
 from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -165,13 +166,17 @@ def write(fix_plan: FixPlan) -> tuple[bool, dict[str, str]]:
     # The slow check first, on the plan's bytes, while every file is at its path: the hold then checks for these bytes.
     left = {p: why for p in fix_plan.deleted if (why := _git_backs(Path(p), old[p]))}
     held: dict[str, Path] = {}  # path → its name while srcly holds it
-    put: list[str] = []  # edits whose held file has the new bytes
+    put: list[str] = []  # edits whose held file srcly wrote, whole or cut short
     wrote = False
     p = ""
     try:
         for p in paths if not left else ():
             if why := _hold(Path(p), old[p], held):
                 left[p] = why
+        if left:
+            return False, left
+        # git again, with every file held: an unstage since the first check must not let a delete go (#770).
+        left.update((p, why) for p in fix_plan.deleted if (why := _git_backs(Path(p), old[p])))
         if left:
             return False, left
         for p in new:
@@ -190,21 +195,48 @@ def write(fix_plan: FixPlan) -> tuple[bool, dict[str, str]]:
                 del held[p]
         if not any(p in held for p in new):  # a file is deleted only when every edit landed
             for p in fix_plan.deleted:
+                if held[p].read_bytes() != old[p]:  # a write through a handle since the last check: keep it
+                    left[p] = CHANGED
+                    continue
                 os.remove(held[p])
                 del held[p]
     except OSError as exc:
         left[p] = f"could not write it: {exc.strerror or exc}"
     finally:
+        # Nothing here raises: every held file goes back to its path even when one cannot be restored (#769).
         for q in put if not wrote else ():
-            if held[q].read_bytes() == new[q]:  # else a handle wrote after srcly did: keep that
-                held[q].write_bytes(old[q])
+            try:
+                data = held[q].read_bytes()
+                # srcly's bytes, whole or cut short (a full volume); else a handle wrote after srcly did: keep that.
+                if data == new[q] or (q in left and data != old[q]):
+                    held[q].write_bytes(old[q])
+            except OSError as exc:
+                left[q] = f"could not write it: {exc.strerror or exc}; {_keep(q, old[q])}"
         for q, aside in held.items():
-            if not _put_back(aside, Path(q)):
+            try:
+                back = _put_back(aside, Path(q))
+            except OSError as exc:
+                left[q] = f"could not move it back from {aside.name}: {exc.strerror or exc}"
+                continue
+            if not back:
                 # Nothing is lost: the save is at the path, and what srcly held is beside it.
                 left[q] = f"a file was saved at its path while srcly held it: srcly left the save as it is and what it held in {aside.name}"
             elif wrote:
                 left.setdefault(q, "left as it is: another file of this run was not written")
     return wrote, left
+
+
+def _keep(path: str, data: bytes) -> str:
+    """Save ``data``, the bytes srcly could not write back to ``path``, where srcly can; say where."""
+    for folder in (None, tempfile.gettempdir()):
+        try:
+            fd, name = tempfile.mkstemp(prefix=f".{Path(path).name}.srcly-fix-", suffix=".orig", dir=folder or Path(path).parent)
+            with os.fdopen(fd, "wb") as out:
+                out.write(data)
+            return f"its old bytes are in {name}."
+        except OSError:
+            continue
+    return "srcly could not save its old bytes anywhere: restore it with git."
 
 
 def _hold(path: Path, old: bytes, held: dict[str, Path]) -> Optional[str]:
