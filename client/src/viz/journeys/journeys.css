@@ -75,6 +75,7 @@
 .jr-tag + .jr-tag::before { content: "·"; margin-right: 6px; color: var(--plc-on-subtle); }
 .jr-tag-hidden { font-weight: 600; color: var(--plc-on-surface); }
 .jr-tag-never { color: var(--plc-warning); }
+.jr-launch::first-letter { text-transform: uppercase; }
 .jr-launch { display: block; margin-top: 2px; font-size: 11.5px; color: var(--plc-on-subtle); font-variant-numeric: tabular-nums; }
 .jr-card-hidden { flex: none; color: var(--plc-on-subtle); }
 .jr-dot { display: inline-block; width: 9px; height: 9px; border-radius: 999px; background: var(--jr-k); flex: none; }

@@ -105,6 +105,18 @@ def _share(v: Any) -> bool:
     return isinstance(v, (int, float)) and not isinstance(v, bool) and 0 <= v <= 1
 
 
+def told_text(st: Dict[str, Any]) -> Optional[str]:
+    """What the person was told, as ``show`` and the view both print it: "Never shown", "Told: ⌘K hint", "Told"."""
+    told = st.get("told")
+    if told is False:
+        return "Never shown"
+    if told is True:
+        return "Told"
+    if isinstance(told, str) and told:
+        return f"Told: {told}"
+    return "Told: not said" if st.get("hidden") else None
+
+
 def step_tags(st: Dict[str, Any], raw: Dict[str, Any], warn: Callable[..., None], *, where: str, **at: Any) -> None:
     """
     A step's ``hidden`` (the screen gives no sign of the move), ``told`` (how the person learned it, or false) and
@@ -136,6 +148,9 @@ def step_tags(st: Dict[str, Any], raw: Dict[str, Any], warn: Callable[..., None]
         told = None
     if "told" in raw:
         st["told"] = told.strip() if isinstance(told, str) else told
+    said = told_text(st)
+    if said:
+        st["told_text"] = said
     if st.get("hidden") and st.get("told") is None:
         warn(
             f"{where}: a hidden {st['hidden']} with no told, and its odds turn on whether the person was told",

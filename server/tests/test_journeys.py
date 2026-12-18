@@ -403,6 +403,10 @@ def test_hidden_moves_say_whether_the_person_was_told_and_new_features_show_upta
     assert "Hidden: hover · Told: not said" in walk and "Hidden: shortcut · Never shown" in walk
     assert "Hidden: shortcut · Told: ⌘K hint in the search box" in walk and "uptake: 50% aware × 60% choose it (estimate)" in walk
     assert "after launch 14% take it, 9% take it and land (estimates)" in walk
+    # The view prints the server's words, so show and the view cannot word them differently.
+    proposed = m["scenarios"][0]["paths"][1]
+    assert proposed["launch"]["text"] in walk and proposed["steps"][1]["told_text"] == "Told: ⌘K hint in the search box"
+    assert m["scenarios"][1]["paths"][2]["steps"][0].get("told_text") is None  # a bad told on a step that is not hidden says nothing
     assert "(measured: finder_opened events)" in journeys_digest.render_scenario(m, "s2")
     # A map without the fields loads as before: no tags, no launch figures.
     plain = journeys.load(_flow(tmp_path / "plain"), "docs/journeys/flow.yaml")

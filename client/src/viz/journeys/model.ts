@@ -82,6 +82,8 @@ export interface Step {
   hidden?: string | null;
   /** How the person learned the move, true, or false when nothing tells them. */
   told?: string | boolean | null;
+  /** The server's words for `told` ("Never shown", "Told: ⌘K hint"), the same ones `show` prints. */
+  told_text?: string | null;
   /** For a new feature: the share aware of it and the share who choose it over the way they know. */
   uptake?: Uptake | null;
   [key: string]: unknown;
@@ -102,6 +104,8 @@ export interface Launch {
   steps: number;
   measured: boolean;
   sources: string[];
+  /** The server's sentence for these figures, the same one `show` prints. */
+  text: string;
 }
 
 export interface JourneyPath {
@@ -401,19 +405,6 @@ export const resultTone = (p: number | null, outcome?: string | null) => (outcom
 /** One step's result: a blocked or wrong-result step says so; any other shows its estimate. */
 export const stepText = (s: Step) => (s.outcome === "blocked" ? "blocked" : s.outcome === "wrong-result" ? "wrong" : pct(typeof s.p === "number" ? s.p : null));
 export const stepTone = (s: Step) => (s.outcome && OUTCOME_TEXT[s.outcome] ? "break" : oddsTone(typeof s.p === "number" ? s.p : null));
-
-/** A hidden step's tag: "Hidden: shortcut", then "Told: ⌘K hint" or "Never shown" (hidden_text in journeys_digest.py). */
-export function toldText(s: Step): string | null {
-  if (s.told === false) return "Never shown";
-  if (s.told === true) return "Told";
-  if (typeof s.told === "string" && s.told) return `Told: ${s.told}`;
-  return s.hidden ? "Told: not said" : null;
-}
-
-/** "14% take it at launch, 9% take it and land" (launch_text in journeys_digest.py), and whether it is an estimate. */
-export function launchText(l: Launch): string {
-  return `${pct(l.take)} take it at launch` + (l.land == null ? "" : `, ${pct(l.land)} take it and land`);
-}
 
 /** The load warnings that name one step of a path, by step number. */
 export function stepProblems(map: JourneyMap, scenario: string, path: string): Map<number, Problem[]> {

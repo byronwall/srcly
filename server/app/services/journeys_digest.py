@@ -68,13 +68,6 @@ def path_odds(steps: Iterable[Any]) -> Tuple[Optional[float], Optional[str], Opt
     return odds, None, None
 
 
-def hidden_text(st: Dict[str, Any]) -> str:
-    """A hidden step's tag as the view writes it: "Hidden: shortcut · Told: ⌘K hint", or "… · Never shown"."""
-    told = st.get("told")
-    said = "Never shown" if told is False else "Told" if told is True else f"Told: {told}" if told else "Told: not said"
-    return f"Hidden: {st['hidden']} · {said}" if st.get("hidden") else said
-
-
 def odds_text(odds: Optional[float], outcome: Optional[str] = None) -> str:
     """A path's result as a person reads it: "not possible", "wrong result", or its odds."""
     return OUTCOME_TEXT.get(outcome or "", None) or pct(odds)
@@ -102,13 +95,16 @@ def path_launch(steps: Iterable[Any], odds: Optional[float]) -> Optional[Dict[st
     take = 1.0
     for u in ups:
         take *= u["aware"] * u["chooses"]
-    return {
+    launch = {
         "take": round(take, 4),
         "land": None if odds is None else round(take * odds, 4),
         "steps": len(ups),
         "measured": all(u.get("measured") for u in ups),
         "sources": sorted({u["source"] for u in ups if u.get("measured")}),
     }
+    # The view prints this text as it is, so show and the view never word the figures differently.
+    launch["text"] = launch_text(launch)
+    return launch
 
 
 def launch_text(launch: Optional[Dict[str, Any]]) -> str:
@@ -541,8 +537,9 @@ def render_scenario(m: Dict[str, Any], sid: str) -> str:
                 detail.append(f"why: {' '.join(str(st['why']).split())}")
             if raw["kind"] == "proposed" and st.get("adds"):
                 detail.append(f"adds: {st['adds']}")
-            if st.get("hidden") or "told" in st:
-                detail.append(hidden_text(st))
+            tags = [f"Hidden: {st['hidden']}" if st.get("hidden") else None, st.get("told_text")]
+            if any(tags):
+                detail.append(" · ".join(t for t in tags if t))
             if st.get("uptake"):
                 u = st["uptake"]
                 detail.append(f"uptake: {pct(u['aware'])} aware × {pct(u['chooses'])} choose it ({u['source']})")

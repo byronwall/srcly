@@ -4,7 +4,6 @@ import { RailPanel, RailRow, RailSection, Signals } from "../../components/rail/
 import {
   assetUrl,
   cumulativeOdds,
-  launchText,
   oddsText,
   pathOdds,
   pathSummary,
@@ -12,7 +11,6 @@ import {
   resultTone,
   stepText,
   stepTone,
-  toldText,
   unusedTransitions,
   usageIndex,
   verbFamily,
@@ -102,7 +100,7 @@ export function StepCites(props: { step: Step }) {
 
 /** A hidden step's tags (what is hidden, whether the person was told) and a new feature's uptake. */
 export function StepTags(props: { step: Step }) {
-  const told = () => toldText(props.step);
+  const told = () => props.step.told_text;
   return (
     <Show when={props.step.hidden || told() || props.step.uptake}>
       <div class="jr-tags" data-journey-tags>
@@ -134,7 +132,7 @@ export function LaunchLine(props: { launch?: Launch | null }) {
     <Show when={props.launch}>
       {(l) => (
         <span class="jr-launch" data-journey-launch title="Right after launch: the product of the steps' aware × chooses, then that times the path's odds">
-          {launchText(l())} · {l().measured ? `measured: ${l().sources.join(", ")}` : "estimates"}
+          {l().text}
         </span>
       )}
     </Show>
