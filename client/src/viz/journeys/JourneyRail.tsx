@@ -14,6 +14,7 @@ import {
   unscoredText,
   usageIndex,
   verbFamily,
+  type Expect,
   type FileState,
   type Into,
   type JourneyMap,
@@ -184,6 +185,31 @@ const usesLine = (uses: StepUse[]) => {
   const sc = new Set(uses.map((u) => u.scenario)).size;
   return `${plural(uses.length, "step")} in ${plural(sc, "scenario")}`;
 };
+
+const EVIDENCE_LABEL = { pass: "Passes", fail: "Fails", stale: "Stale", none: "No result recorded" } as const;
+
+// An expectation's test and its last recorded result: a pass or failure at the commit checked out now, a stale one
+// from another commit or an older test, or none. Recorded with `srcly journeys record`; it never changes the odds.
+function ExpectEvidence(p: { e: Expect }) {
+  const ev = () => p.e.evidence ?? { state: "none" as const };
+  return (
+    <div class="jr-small jr-expect-test" data-journey-expect-evidence={ev().state}>
+      <span class={`jr-evidence jr-evidence-${ev().state}`}>{EVIDENCE_LABEL[ev().state]}</span>
+      <Show when={ev().state !== "none"}>
+        <span class="jr-muted">
+          {" "}
+          · {ev().state === "stale" ? `${ev().result} ` : ""}at <code>{(ev().commit ?? "no commit").slice(0, 8)}</code>, {(ev().recorded ?? "").slice(0, 10)}
+          {ev().why ? ` · ${ev().why}` : ""}
+        </span>
+      </Show>
+      <div class="jr-muted">
+        <code class={p.e.test_found === false ? "jr-warn" : undefined}>{p.e.test}</code>
+        {p.e.test_found === false ? " (does not resolve)" : ""}
+        <Show when={p.e.fixture}> · fixture <code>{p.e.fixture}</code></Show>
+      </div>
+    </div>
+  );
+}
 
 export default function JourneyRail(props: {
   map: JourneyMap;
@@ -776,6 +802,9 @@ export default function JourneyRail(props: {
                         </div>
                         <Show when={x.means}>
                           <div class="jr-muted jr-small jr-clamp2">{x.means}</div>
+                        </Show>
+                        <Show when={x.test}>
+                          <ExpectEvidence e={x} />
                         </Show>
                       </div>
                     )}

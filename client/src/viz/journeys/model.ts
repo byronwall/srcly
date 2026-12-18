@@ -136,6 +136,12 @@ export interface Expect {
   value?: string;
   where?: string;
   means?: string;
+  /** The test that observes it, `<file>::<name>`, and an optional fixture path. */
+  test?: string;
+  test_found?: boolean;
+  fixture?: string;
+  /** The last result `srcly journeys record` wrote: stale when recorded at another commit or the test changed since. */
+  evidence?: { state: "pass" | "fail" | "stale" | "none"; result?: "pass" | "fail"; commit?: string | null; recorded?: string; why?: string };
 }
 
 export interface Scenario {

@@ -28,6 +28,8 @@ Run every command from `server/` as `uv run srcly journeys <command> ..` (or `sr
 | `bad-uptake` | error | A step's `uptake` is not `{aware, chooses}` with each from 0 to 1. The view and `show` drop it. |
 | `hidden-without-told` | warning | A `hidden` step leaves `told` out, and its odds turn on whether the person was told. |
 | `bad-hidden` | warning | A step's `hidden` is not `shortcut`, `hover`, `drag`, `right-click` or `unmarked`. |
+| `test-not-found` | warning | An expectation's `test` names a file that is not in the repo, or a test name that is not in that file. |
+| `fixture-not-found` | warning | An expectation's `fixture` is not a file or folder in the repo. |
 | `cite-not-found` | warning | A step's `cite` names a file that is not in the repo, or a symbol that is not in that file. The fix names the closest declaration. |
 | `unknown-via` | warning | A step's `via` names a move label that no move into its surface has. The message names the scenario, path and step, and lists the labels the step could name. The view draws the step as a missing move. |
 | `missing-move` | warning | A path moves between two surfaces with no transition for that move, and no global surface leads there. |
@@ -119,6 +121,8 @@ Whether people move to a new feature after it ships is its own figure, not part 
 A path whose steps carry `uptake` shows two more figures: the share who take it right after launch (the product of its steps' `aware × chooses`), and the share who take it and land (that times the path's odds). `show` prints them on the path's line (for the one step above, alone on a path: "after launch 30% take it, 27% take it and land (estimates)"), and the view under the path's odds. They read as estimates unless every `source` names launch events. `hidden`, `told` and `uptake` are optional: a map without them loads, checks and draws as before.
 
 A step with `check: true` is an observer's checkpoint: a test or a reviewer confirms the result, and the person does nothing. It shows in the walkthrough with a check tag, it needs no `p`, and it never changes the path's odds or funnel. A step the person must do (a confirm button) stays an ordinary scored step. `show --scenario` prints the scenario's `expect` once, above the paths, since every path ends there.
+
+An `expect` entry can name the test that observes it, `test: <file>::<name>`, and the fixture it runs with, `fixture: <path>`. `check` resolves both like a cite and never runs the test. After a test runs, write its result with `srcly journeys record --map <map> --scenario <id> --expect <n> --result pass|fail` (`n` counts from 1). The command writes `<map>.results.json` beside the map: the result, the commit checked out, and the test file's hash. `show --scenario`, `--format json` (`expect[].evidence`) and the view's Expected section then show one of four states: passes, fails, stale (recorded at another commit, or the test file changed since), or no result recorded. A recorded result never changes the odds.
 
 ## A complete scenario
 
