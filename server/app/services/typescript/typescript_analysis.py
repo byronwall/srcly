@@ -458,7 +458,24 @@ class TreeSitterAnalyzer:
             tsx_root_is_fragment=False,
             origin_type=node.type,
             is_jsx_container=is_jsx_container,
+            binding=self._callback_binding(node) if name.endswith('(ƒ)') else "",
         )
+
+    def _callback_binding(self, node: Node) -> str:
+        """The name a callback's call is bound to: ``plates`` for ``const plates = createMemo(() => …)``,
+        ``open`` for ``open: batch(() => …)``. Empty when the call has another function argument or no binding."""
+        args = node.parent
+        call = args.parent if args is not None and args.type == 'arguments' else None
+        holder = call.parent if call is not None and call.type in ('call_expression', 'new_expression') else None
+        if holder is None or sum(1 for a in args.children if a.type in ('arrow_function', 'function_expression')) != 1:
+            return ""
+        field = {'variable_declarator': ('name', 'value'), 'pair': ('key', 'value'), 'assignment_expression': ('left', 'right')}.get(holder.type)
+        if field is None or holder.child_by_field_name(field[1]) != call:
+            return ""
+        name = holder.child_by_field_name(field[0])
+        if name is None or name.type not in ('identifier', 'property_identifier', 'member_expression'):
+            return ""
+        return name.text.decode('utf-8')
 
     def _is_jsx_scope(self, node: Node) -> bool:
         # Copied logic: defined if attributes have functions or children are functions

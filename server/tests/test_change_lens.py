@@ -508,3 +508,28 @@ def test_models_mirror_the_client_types():
         fields = set(re.findall(r"^  (\w+)\??:", body, flags=re.M))
         model = getattr(models, name)
         assert {f.alias or n for n, f in model.model_fields.items()} == fields, name
+
+
+def test_a_callback_passed_to_a_call_is_a_chunk_named_by_its_binding(tmp_path):
+    # #760: the memo and the batch callback had no chunk, so their complexity never ranked.
+    branches = "".join(f"      if (x === {i}) return {i};\n" for i in range(5))
+    src = (
+        "export function createThing(x: number) {\n"
+        "  return createRoot(() => {\n"
+        "    const plates = createMemo(() => {\n" + branches + "      return 0;\n    });\n"
+        "    return {\n"
+        "      open: (id: string) => batch(() => {\n" + branches + "        return id;\n      }),\n"
+        "    };\n"
+        "  });\n"
+        "}\n"
+    )
+    repo = Mini(tmp_path / "r")
+    repo.commit("base", {"a.ts": "export const a = 1;\n"})
+    repo.git("checkout", "--quiet", "-b", "feature")
+    repo.commit("add", {"a.ts": "export const a = 1;\n", "state.ts": src})
+    chunks = by_id(repo.lens())
+    root = "state.ts::createThing.createRoot(ƒ)"
+    plates, batch = chunks[f"{root}.plates"], chunks[f"{root}.open.batch(ƒ)"]
+    # Five branches each: the complexity is the callback's own, not folded into `createThing`.
+    assert plates["metrics"]["complexity"]["after"] == 6 and batch["metrics"]["complexity"]["after"] == 6
+    assert chunks["state.ts::createThing"]["metrics"]["complexity"]["after"] == 1

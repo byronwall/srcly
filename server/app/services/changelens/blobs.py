@@ -20,7 +20,7 @@ from typing import Iterable, Optional
 
 from app.config import MAX_ANALYZED_FILE_BYTES
 from app.services.analysis import _scope_value, analyze_single_file, get_python_analyzer, get_ts_analyzer, language_for_path
-from app.services.analysis_types import MEASURED_SCOPE_METRICS, iter_executable_scopes, scope_kind
+from app.services.analysis_types import MEASURED_SCOPE_METRICS, is_measured_symbol, iter_executable_scopes, scope_kind
 from app.services.changelens.hunks import split_lines
 from app.services.compare.git_refs import GitError
 
@@ -213,11 +213,18 @@ def parse_text(text: str, path: str) -> Parsed:
             if kind == "object" and (anonymous or func.name == "object"):
                 walk(children, prefix, anonymous=True)
                 continue
-            if kind not in ("function", "class", "type", "object") or not _NAME.match(name) or not 0 < start <= end:
+            if kind == "function":
+                # The functions `srcly explain` measures, callbacks passed to calls among them. A callback
+                # has the name it is bound to (`plates` for `const plates = createMemo(…)`), else `createMemo(ƒ)`.
+                metrics = {m: _scope_value(func, m) for m in measured}
+                name = _clean(getattr(func, "binding", "") or func.name or "")
+                named = bool(name) and "\n" not in name and is_measured_symbol(func.name or "", func.nloc, metrics.get("complexity"))
+            else:
+                named = kind in ("class", "type", "object") and bool(_NAME.match(name))
+            if not named or not 0 < start <= end:
                 walk(children, prefix, anonymous)
                 continue
             if kind == "function":
-                metrics = {m: _scope_value(func, m) for m in measured}
                 metrics["loc"] = func.nloc
                 scope = add(prefix + name, name, "function", start, end, metrics)
                 executable.append(scope)
