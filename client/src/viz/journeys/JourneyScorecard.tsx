@@ -133,7 +133,7 @@ export default function JourneyScorecard(props: { map: JourneyMap; onScenario: (
           <tr>
             <Head k="title" label="Scenario" class="jr-score-name" />
             <For each={kinds()}>
-              {(k) => <Head k={`kind:${k}`} label={k === "proposed" ? proposalName() : k[0].toUpperCase() + k.slice(1)} class={k === "proposed" ? "jr-score-num jr-score-propcol" : "jr-score-num"} />}
+              {(k) => <Head k={`kind:${k}`} label={k === "proposed" ? proposalName() : k[0].toUpperCase() + k.slice(1)} class={k === "proposed" ? "jr-score-num jr-score-path jr-score-propcol" : "jr-score-num jr-score-path"} />}
             </For>
             <Head k="lift" label="Lift" class="jr-score-num jr-score-lift" title="Sort by lift: the proposal's odds minus the best today, in points" />
             <Head k="decision" label="Decision" class="jr-score-verdict" />
@@ -165,7 +165,7 @@ export default function JourneyScorecard(props: { map: JourneyMap; onScenario: (
                     const others = () => unscored(s, k);
                     return (
                       <td
-                        class="jr-score-num"
+                        class="jr-score-num jr-score-path"
                         classList={{ "jr-score-best": k !== "proposed" && !!p() && p()!.id === s.best_today, "jr-score-peek": peek()?.s.id === s.id && peek()?.k === k }}
                         onPointerEnter={(e) => p() && peekIn(e.currentTarget, s, k)}
                         onPointerLeave={peekOut}
