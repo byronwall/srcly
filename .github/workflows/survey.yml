@@ -1,8 +1,9 @@
 name: Survey
 
 # Data-flow coverage gate (engine/scripts/survey-gate.ts): surveys client/,
-# server/ and engine/examples/value-flow-basics at a base commit and at the
-# head, in one worktree, and diffs them. Nothing is committed.
+# server/ and engine/examples/value-flow-basics as they are at the base commit,
+# with the base's engine and then the head's, in one worktree, and diffs them.
+# Edits to that corpus move nothing; only the analysis can. Nothing is committed.
 #
 # - `survey` (pull requests): the PR's merge commit against its first parent,
 #   the base branch tip. Moves fail until the PR body has a `Survey moves:`
