@@ -1,8 +1,8 @@
 {
   "map": "docs/journeys/srcly-ui.yaml",
-  "stamped": "2026-12-18T02:30:21+00:00",
-  "map_hash": "b86b514b5a4063d14b909dd7b4fbe3e391626a10b99c4434ca27dc6378598d2c",
-  "commit": "c275def96de37043605bd7703bdef679dd3ccff6",
+  "stamped": "2026-12-18T02:47:35+00:00",
+  "map_hash": "36451ab3738345d8ada005758a73f595f77c311166eb1b06ffa85bb46d538a23",
+  "commit": "fa9ada78b03951235df3b2f1a92d209fbf00f497",
   "files": {
     "client/src/App.tsx": "150063690d33e291bef0ed1936e0e12184634e59e59e5eb1d9aa81ec50916e93",
     "client/src/changelens/ChangeLensView.tsx": "cc4a236da41bbaba9d1b65cf86d06bde75076bca4a61aaaab57a1a8b30eadce1",
@@ -40,7 +40,7 @@
     "client/src/viz/journeys/JourneyCanvas.tsx": "a6e775c721b241885a3fc7c91c634ae553472fbb20ac65b2a9bfab6d54bc954e",
     "client/src/viz/journeys/JourneyPicker.tsx": "e3683d3ec2811abcbc3b3d7a6bc1813b82e0b5b33433e6967f0cbb1d1624940b",
     "client/src/viz/journeys/JourneyProposals.tsx": "9ea96c2042a2fe3ebc69b4e816c56c0bc0940687dd36dca61671bc8ee37a9ed3",
-    "client/src/viz/journeys/JourneyRail.tsx": "486bd5df9916d169bb75ebf637066fc15368bb857c6bf2f7b859953513edb4f5",
+    "client/src/viz/journeys/JourneyRail.tsx": "c63c6950c18c7dc0be4ae842a549c1041db94bda6f9760eb64c2400cbf0c4d7d",
     "client/src/viz/journeys/JourneyScenarioNav.tsx": "94a7f66f4e29d39614c46be301a2c2ae5104d9dac8702f4b2c85c80b93bf7415",
     "client/src/viz/journeys/JourneyScorecard.tsx": "6ccd9bb7f3b43e7fbfececb482e11e6703812c6dfc9d6c8ced7bc6ac870d7507",
     "client/src/viz/journeys/JourneyStrip.tsx": "206b3cc8142d7851fe4810c4b2e37f54c84abb5823dd5e344b0ee16fa7adac7c",
