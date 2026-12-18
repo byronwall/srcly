@@ -173,6 +173,22 @@ def test_stale_pointers_name_the_fix(repo):
     assert "missing-test" in _rules(r, "error")
 
 
+def test_a_comma_in_an_only_title_says_to_quote_it(repo):
+    _write(repo, {"src/group.test.ts": GROUP_TEST.replace("trims each row", "trims, sorts, and groups rows")})
+    area = repo / "docs/capabilities/collections.yaml"
+    area.write_text(area.read_text().replace("only: [calendar]", "only: [calendar, trims, sorts, and groups rows]"))
+    r = check(repo, "base")
+    split = [d for d in r["diagnostics"] if d["rule"] == "stale-pointer"]
+    assert {d["message"].split("'")[1] for d in split} == {"trims", "sorts", "and groups rows"}
+    assert all("quote it" in d["suggestion"] and "trims, sorts, and groups rows" in d["suggestion"] for d in split)
+
+
+def test_an_unquoted_bracket_in_a_flow_list_says_to_quote_it_or_use_a_block_list():
+    text = "a:\n  title: A\n  promise: P\n  entry: [src/routes/[id].tsx]\n"
+    [d] = model.load({"docs/capabilities/a.yaml": text}).diagnostics
+    assert "quote it" in d.message and "block list" in d.message and "entry: [src/routes/[id].tsx]" in d.message
+
+
 def test_bracket_route_files_are_paths_and_globs_are_not(repo):
     _write(repo, {"src/routes/[id].tsx": "export default function Page() {\n  return 1;\n}\n"})
     area = repo / "docs/capabilities/collections.yaml"

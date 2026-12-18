@@ -55,6 +55,7 @@ Also read the repo's own words: `README.md`, `docs/`, the routes or pages folder
 - `tests`: the unit and end-to-end tests that prove the promise. A node that claims code needs at least one.
 - A scenario test that drives a whole pipeline through its public entry goes once on the pipeline's node, as `{path: ..., scope: subtree}`. Its steps then need no copy of it. Link a step's own unit tests when they exist.
 - `only:`: use it when a file serves two capabilities. Name the declarations (`explain --at <file>` lists them) or, in a test file, the `describe` or `it` titles. A file that one capability owns needs no `only:`.
+- Write every path and `only:` name as a block list (`- item` on its own line), never inside `[ ]`. A path such as `routes/[id].tsx` is invalid YAML in a `[ ]` list. A test title with a comma (`persists a, b, and c`) becomes three names there, and the check reports three `stale-pointer` errors. If you must quote a title, write it as `- "persists a, b, and c"`.
 - `docs`: only a guide with its own steps. The promise is already the docs.
 - Leave out empty fields. Do not add `state: built`; it is the default.
 - Code with no tests: claim it anyway, with `state: untested` and a one-line `reason:` ("Dev seed script; it only runs by hand"). Do not borrow an unrelated test, and do not leave the code unclaimed to dodge `missing-test`.
@@ -83,7 +84,7 @@ uvx srcly capabilities check . --no-base --format json --out tmp/capabilities.js
 - Read `unclaimed` in the JSON, largest first. For each large file, claim it under the capability it serves, or decide that it is plumbing and leave it.
 - Read `shared`: a file with many owners usually needs `only:` names, or it belongs to the parent.
 - Work through **Next fixes**: replace a borrowed test (`unrelated-test`) with the test that exercises the code, or `state: untested`; split an `oversized-leaf`; narrow a `shared-file`; cut a `long-promise` to 1 or 2 sentences.
-- Stop when the main areas are mapped and the check passes. Report the claimed and unclaimed LOC (`loc.claimed`, `loc.unclaimed`, `loc.claimed_pct`) and the largest unclaimed files, so the reviewer sees what is left.
+- Stop when the main areas are mapped and the check passes with zero warnings, or with each remaining warning named in your report with a reason. "The check passes" is not enough: PASS prints with warnings. A `unrelated-test` warning on a test you linked usually means the link is wrong; fix it. Report the claimed and unclaimed LOC (`loc.claimed`, `loc.unclaimed`, `loc.claimed_pct`) and the largest unclaimed files, so the reviewer sees what is left.
 
 ### 6. Write a guide (optional)
 

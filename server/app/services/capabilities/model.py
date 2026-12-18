@@ -144,6 +144,18 @@ def _construct_mapping(loader: _StrictLoader, node: yaml.MappingNode, deep: bool
 _StrictLoader.add_constructor(yaml.resolver.BaseResolver.DEFAULT_MAPPING_TAG, _construct_mapping)
 
 
+def _yaml_message(exc: Exception, text: str) -> str:
+    """The YAML error as one line. A `[ ]` list that stops at a `[`, `{` or a stray quote (a path such as
+    `routes/[id]/x.tsx`) gets the line and the fix, since the parser's own words do not say what to change."""
+    msg = f"not valid YAML: {exc}".replace("\n", " ")
+    mark = getattr(exc, "problem_mark", None)
+    if mark is not None and "flow " in str(exc) and mark.line < len(text.splitlines()):
+        line = text.splitlines()[mark.line].strip()
+        msg += f" · line {mark.line + 1} is `{line}`: quote it"
+        msg += " (an unquoted `[`, `{`, or comma ends a `[ ]` item), or write the list as a block list, one `- item` per line"
+    return msg
+
+
 def is_area_file(rel: str) -> bool:
     head, _, name = rel.rpartition("/")
     return head == AREA_DIR and name.endswith(".yaml") and not name.startswith(".")
@@ -171,7 +183,7 @@ def load_guides(texts: Dict[str, str]) -> tuple[List[Guide], List[Diagnostic]]:
         try:
             data = yaml.load(texts[file], Loader=_StrictLoader)
         except (yaml.YAMLError, ValueError, TypeError) as exc:
-            err(f"not valid YAML: {exc}".replace("\n", " "), file)
+            err(_yaml_message(exc, texts[file]), file)
             continue
         if not isinstance(data, dict):
             err("a guide must be a map with title, intro and sections", file)
@@ -257,7 +269,7 @@ def load(texts: Dict[str, str]) -> CapabilityMap:
         try:
             data = yaml.load(texts[file], Loader=_StrictLoader)
         except (yaml.YAMLError, ValueError, TypeError) as exc:  # a bad implicit date raises ValueError
-            err(f"not valid YAML: {exc}".replace("\n", " "), file)
+            err(_yaml_message(exc, texts[file]), file)
             continue
         if data is None:
             err("the area file is empty", file)
