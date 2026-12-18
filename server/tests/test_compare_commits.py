@@ -112,3 +112,23 @@ def test_first_step_uses_its_parent_when_base_was_merged_in_later(stacked):  # n
     assert commits[0]["parent"] != base.sha
     step = build_compare(work, commits[0]["parent"], first)
     assert [f["path"] for f in step["files"]] == ["pkg/late.py"]
+
+
+def test_pr_base_is_the_newest_base_tip_the_head_contains(stacked):  # noqa: F811
+    # #761: stack-1 moved and stack-2 merged it, but GitHub still reports stack-1's old tip.
+    from app.services.compare.git_refs import _pr_merge_base
+    from tests.test_compare_github import _git, _sha, _write
+
+    work, pr = stacked["work"], dict(stacked["prs"][2])
+    _git(work, "checkout", "-q", "stack-1")
+    _write(work / "pkg" / "one.py", "def one():\n    return 11\n")
+    _git(work, "commit", "-q", "-am", "stack 1b")
+    _git(work, "checkout", "-q", "stack-2")
+    _git(work, "merge", "-q", "--no-edit", "stack-1")
+    assert pr["baseRefOid"] != _sha(work, "stack-1")
+    assert _pr_merge_base(work, pr, _sha(work, "HEAD")) == _sha(work, "stack-1")
+    # A base tip the head has not merged leaves GitHub's tip in charge.
+    _git(work, "checkout", "-q", "stack-1")
+    _write(work / "pkg" / "one.py", "def one():\n    return 111\n")
+    _git(work, "commit", "-q", "-am", "stack 1c")
+    assert _pr_merge_base(work, pr, _sha(work, "stack-2")) == _sha(work, "stack-1~1")
