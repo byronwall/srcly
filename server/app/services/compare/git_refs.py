@@ -263,16 +263,34 @@ def _resolve_pr(repo: Path, ref: str, number: int, side: Side) -> ResolvedRef:
 
 
 def _pr_merge_base(repo: Path, pr: dict[str, Any], head_sha: str) -> str:
-    """merge-base of the PR's base branch tip (GitHub's, else local names) and ``head_sha``."""
+    """merge-base of the PR's base branch tip and ``head_sha``: the newest of GitHub's tip, ``origin/<base>`` and ``<base>``.
+
+    GitHub's tip lags a push by seconds. When the base moved and the head already merged it,
+    the older tip would count the base's new commits as this branch's work, so the merge-base
+    that descends from the others wins. With no such one, GitHub's tip comes first.
+    """
     base_name = pr.get("baseRefName") or ""
+    bases: list[str] = []
     for candidate in (pr.get("baseRefOid") or "", f"origin/{base_name}", base_name):
         if not candidate:
             continue
         try:
-            return run_git(repo, "merge-base", candidate, head_sha).strip()
+            sha = run_git(repo, "merge-base", candidate, head_sha).strip()
         except GitError:
             continue
-    raise GitError(f"Could not find PR #{pr.get('number')}'s base branch {base_name!r} locally")
+        if sha not in bases:
+            bases.append(sha)
+    if not bases:
+        raise GitError(f"Could not find PR #{pr.get('number')}'s base branch {base_name!r} locally")
+    return next((b for b in bases if all(_is_ancestor(repo, o, b) for o in bases if o != b)), bases[0])
+
+
+def _is_ancestor(repo: Path, older: str, newer: str) -> bool:
+    try:
+        run_git(repo, "merge-base", "--is-ancestor", older, newer)
+        return True
+    except GitError:
+        return False
 
 
 def branch_of(repo: Path, ref: str) -> Optional[str]:
