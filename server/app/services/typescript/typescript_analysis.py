@@ -84,7 +84,12 @@ class TreeSitterAnalyzer:
         # Components only in .tsx/.jsx; plain JS still parses with the TSX grammar, since it may hold JSX.
         is_tsx = file_path.endswith('x')
         parser = self.ts_parser if file_path.endswith('ts') else self.tsx_parser
-        tree = parser.parse(content)
+        if file_path.lower().endswith('.astro'):
+            from app.services.typescript.astro import parse_astro
+
+            roots = list(parse_astro(content, TYPESCRIPT_LANGUAGE, TSX_LANGUAGE))
+        else:
+            roots = [parser.parse(content).root_node]
         
         lines = content.splitlines()
         nloc = len([l for l in lines if l.strip()])
@@ -109,10 +114,11 @@ class TreeSitterAnalyzer:
         # Run single-pass traversal
         top_level_functions: List[FunctionMetrics] = []
         
-        self._scan_tree(tree.root_node, top_level_functions, [], 0)
+        for root in roots:
+            self._scan_tree(root, top_level_functions, [], 0)
         
         # Compute derived metrics
-        import_scope = self._compute_import_scope(tree.root_node, content)
+        import_scope = self._compute_import_scope(roots, content)
         if import_scope is not None:
              top_level_functions.insert(0, import_scope)
              
@@ -128,7 +134,7 @@ class TreeSitterAnalyzer:
         if self.markers is not None:
             self._mark_post_scan()
         if is_tsx:
-            self._attach_components(tree.root_node, top_level_functions)
+            self._attach_components(roots[0], top_level_functions)
 
         # Aggregate function metrics
         total_function_length = sum(f.nloc for f in real_functions)
@@ -542,7 +548,7 @@ class TreeSitterAnalyzer:
             return count
         return 0
 
-    def _compute_import_scope(self, root_node: Node, content: bytes) -> FunctionMetrics | None:
+    def _compute_import_scope(self, roots: List[Node], content: bytes) -> FunctionMetrics | None:
         import_spans: List[tuple[int, int]] = []
         lines = content.splitlines()
 
@@ -564,7 +570,8 @@ class TreeSitterAnalyzer:
             for child in n.children:
                 traverse(child)
 
-        traverse(root_node)
+        for root in roots:
+            traverse(root)
 
         if not import_spans:
             return None
