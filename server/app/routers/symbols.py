@@ -60,6 +60,13 @@ def search_symbols(path: str | None = None, q: str = Query("", max_length=200), 
     return SymbolSearch(hits=index.search(q, limit=limit, include_tests=tests), index=index.info())
 
 
+@router.get("/file", response_model=SymbolSearch, response_model_exclude_none=True, response_model_by_alias=True)
+def file_symbols(path: str | None = None, file: str = Query(..., description="Relative to the root")):
+    """The symbols one file declares, with export flags and incoming reference counts: the code viewer's outline."""
+    index = build_symbol_index(_root(path), binder="checker")
+    return SymbolSearch(hits=index.in_file(file.replace("\\", "/").removeprefix("./")), index=index.info())
+
+
 @router.get("/at", response_model=SymbolAt, response_model_exclude_none=True, response_model_by_alias=True)
 def get_symbol_at(
     path: str | None = None,

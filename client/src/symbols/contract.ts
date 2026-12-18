@@ -100,6 +100,9 @@ export interface SymbolSearchHit {
   exported?: boolean;
   /** Declared lines. */
   lines?: number;
+  /** `/api/symbols/file` only: incoming reference sites, and how many were matched by name only. */
+  sites?: number;
+  byName?: number;
 }
 
 /** What stands out in the whole index. */
