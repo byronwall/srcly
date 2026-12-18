@@ -18,6 +18,19 @@ export function useHighlightedCode(args: {
   let worker: Worker | undefined;
   let requestId = 0;
 
+  // The last whole-file result. Going back to Whole file with the same text shows
+  // it again instead of highlighting the file once more (#893).
+  type WholeKey = { text: string; language: string; reduce: boolean };
+  type Result = { html: string; start: number | null; end: number | null; reduced: boolean };
+  let wholeRequest: (WholeKey & { id: number }) | null = null;
+  let whole: (WholeKey & { result: Result }) | null = null;
+  const apply = (r: Result) => {
+    setHighlightedHtml(r.html);
+    setDisplayStartLine(r.start);
+    setDisplayEndLine(r.end);
+    setWasIndentationReduced(r.reduced);
+  };
+
   const getWorker = () => {
     if (worker) return worker;
     worker = new Worker(new URL("../workers/highlight.worker.ts", import.meta.url), {
@@ -39,10 +52,15 @@ export function useHighlightedCode(args: {
         return;
       }
       setHighlightError(null);
-      setHighlightedHtml(result.html ?? "");
-      setDisplayStartLine(result.start ?? null);
-      setDisplayEndLine(result.end ?? null);
-      setWasIndentationReduced(Boolean(result.wasIndentationReduced));
+      performance.mark("highlight:apply", { detail: { id: result.id } });
+      const r: Result = {
+        html: result.html ?? "",
+        start: result.start ?? null,
+        end: result.end ?? null,
+        reduced: Boolean(result.wasIndentationReduced),
+      };
+      if (wholeRequest?.id === result.id) whole = { ...wholeRequest, result: r };
+      apply(r);
     };
     worker.onerror = (event) => {
       requestId++;
@@ -78,11 +96,21 @@ export function useHighlightedCode(args: {
         ? { start: tStart, end: tEnd }
         : null;
 
+    const language = guessLangFromPath(path);
+    const isWhole = !useLineFilter || !target;
+    if (isWhole && whole && whole.text === text && whole.language === language && whole.reduce === shouldReduceIndent) {
+      apply(whole.result);
+      return;
+    }
+    wholeRequest = isWhole ? { id, text, language, reduce: shouldReduceIndent } : null;
+
     try {
+      // A mark per job, so a measurement can count them (e2e/viewer-latency.spec.ts).
+      performance.mark("highlight:post", { detail: { id, useLineFilter } });
       getWorker().postMessage({
         id,
         text,
-        language: guessLangFromPath(path),
+        language,
         useLineFilter,
         offset,
         target,
