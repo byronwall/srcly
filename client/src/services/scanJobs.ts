@@ -203,3 +203,29 @@ export function watchScan(
 
   return stop;
 }
+
+/** A data-flow check run from the code viewer for a scan's root (`state` takes seconds, `render` minutes). */
+export type CheckKind = "state" | "render";
+export interface CheckSnapshot {
+  status: "idle" | "running" | "done" | "failed" | "cancelled" | "stale";
+  kind?: CheckKind;
+  message?: string;
+  elapsed_seconds?: number;
+}
+
+export async function fetchCheck(id: string): Promise<CheckSnapshot> {
+  return expectJson<CheckSnapshot>(await fetch(`/api/scans/${encodeURIComponent(id)}/checks`));
+}
+
+export async function startCheck(id: string, kind: CheckKind): Promise<CheckSnapshot> {
+  const res = await fetch(`/api/scans/${encodeURIComponent(id)}/checks`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ kind }),
+  });
+  return expectJson<CheckSnapshot>(res);
+}
+
+export async function cancelCheck(id: string): Promise<CheckSnapshot> {
+  return expectJson<CheckSnapshot>(await fetch(`/api/scans/${encodeURIComponent(id)}/checks`, { method: "DELETE" }));
+}

@@ -66,6 +66,7 @@ export function createScanStore() {
   const [activityWindow, setActivityWindowSignal] = createSignal<string | null>(storedActivityWindow());
   const [activityLoading, setActivityLoading] = createSignal(false);
   let completedScanId: string | null = null;
+  const [scanId, setScanId] = createSignal<string | null>(null);
   // Identifies the newest request so late responses from a superseded scan are ignored.
   let activeRequest = 0;
   let stopWatching: (() => void) | null = null;
@@ -99,6 +100,15 @@ export function createScanStore() {
         if (request === activeRequest) pollFindings(request, id);
       }
     }, FINDINGS_POLL_MS);
+  };
+
+  /** Fetch the finished tree again: a data-flow check saved new values for the same scan (#877). */
+  const reloadResult = async () => {
+    const id = completedScanId;
+    if (!id) return;
+    const request = activeRequest;
+    const result = await fetchScanResult<any>(id, currentActivityWindow());
+    if (request === activeRequest && completedScanId === id) setData(nameScanRoot(result));
   };
 
   const currentActivityWindow = () => activityWindow() ?? defaultActivityWindow();
@@ -144,6 +154,7 @@ export function createScanStore() {
         if (request !== activeRequest) return;
         const painted = options.waitForPaint?.();
         completedScanId = snapshot.id;
+        setScanId(snapshot.id);
         setData(nameScanRoot(result));
         pollFindings(request, snapshot.id);
         await painted;
@@ -181,6 +192,7 @@ export function createScanStore() {
 
     // Clear existing analysis data immediately so we don't show stale visuals
     completedScanId = null;
+    setScanId(null);
     setData(null);
     setLoading(true);
     setCancelling(false);
@@ -272,6 +284,8 @@ export function createScanStore() {
     clientStage,
     scannedPath,
     activityWindow: currentActivityWindow,
+    scanId,
+    reloadResult,
     activityLoading,
     setActivityWindow,
     start,
