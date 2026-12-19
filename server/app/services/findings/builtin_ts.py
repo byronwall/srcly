@@ -40,7 +40,7 @@ _CHAIN = frozenset({"member_expression", "call_expression", "subscript_expressio
 _DIRECTIVE = re.compile(r"@ts-(ignore|expect-error|nocheck)\b")
 RESTATES = "comment-restates-code"
 # Filler words that no identifier spells.
-_STOP = frozenset({"the", "an", "of", "to", "this", "that", "it", "its", "is", "are", "be", "and", "then"})
+_STOP = frozenset({"a", "the", "an", "of", "to", "this", "that", "it", "its", "is", "are", "be", "and", "then"})
 _REASON_WORDS = re.compile(r"\b(because|since|so that|otherwise|unless|must|never|avoid|why|when|if|until|instead|only)\b", re.I)
 # Tool and task markers, links, and section dividers (`// ---- inline edit ----`).
 _MARKERS = re.compile(r"eslint|oxlint|biome|prettier|@ts-|TODO|FIXME|NOTE|XXX|HACK|https?:|srcly:|---|===|\*\*\*|###")
@@ -86,29 +86,34 @@ def _stem(word: str) -> str:
 
 
 def _words(text: str) -> set[str]:
-    """Lowercase stems of the words in ``text`` (camelCase split), two letters or more."""
+    """Lowercase stems of the words in ``text`` (camelCase split), in any script. A single
+    letter (`X` in "Snap X to grid") is a word: it can be a fact the code does not state."""
     spaced = re.sub(r"([A-Z]+)([A-Z][a-z])", r"\1 \2", text)
     spaced = re.sub(r"([a-z0-9])([A-Z])", r"\1 \2", spaced).lower()
-    return {_stem(w) for w in re.findall(r"[a-z]{2,}", spaced)}
+    return {_stem(w) for w in re.findall(r"[^\W\d_]+", spaced)}
 
 
-def _line_names(root, row: int) -> list[str]:
-    """Identifiers and keywords that start on ``row``: not JSX text, strings or comments."""
-    names = []
+def _names_by_row(root) -> dict[int, list[str]]:
+    """Identifiers and keywords (`return`, `true`) by the row they start on, in one walk: not JSX
+    text, strings or comments. A template's `${...}` parts are code, its literal text is not."""
+    out: dict[int, list[str]] = {}
     stack = [root]
     while stack:
         node = stack.pop()
-        if node.end_point.row < row or node.start_point.row > row or node.type in _TEXT_NODES or node.type == "jsx_text":
+        if node.type == "template_string":
+            stack.extend(c for c in node.children if c.type == "template_substitution")
+            continue
+        if node.type in _TEXT_NODES or node.type == "jsx_text":
             continue
         if not node.children:
-            if node.start_point.row == row and (node.type.endswith("identifier") or (not node.is_named and node.text.isalpha())):
-                names.append(node.text.decode("utf-8", "ignore"))
+            if node.type.endswith("identifier") or node.text.isalpha():
+                out.setdefault(node.start_point.row, []).append(node.text.decode("utf-8", "ignore"))
         else:
             stack.extend(node.children)
-    return names
+    return out
 
 
-def _restates(node, lines: list[bytes], comment_rows: set[int], root) -> bool:
+def _restates(node, lines: list[bytes], comment_rows: set[int], names: dict[int, list[str]]) -> bool:
     """A lone one-line ``//`` comment whose words all name things on the next line."""
     text = node.text.decode("utf-8", "replace")
     row = node.start_point.row
@@ -130,7 +135,7 @@ def _restates(node, lines: list[bytes], comment_rows: set[int], root) -> bool:
     nxt = node.next_named_sibling
     if nxt is not None and nxt.type == "export_statement" and nxt.next_named_sibling is not None and nxt.next_named_sibling.type == "export_statement":
         return False
-    code = set().union(*(_words(name) for name in _line_names(root, row + 1)))
+    code = set().union(*(_words(name) for name in names.get(row + 1, [])))
     return words <= code
 
 
@@ -166,8 +171,9 @@ def check_source(path: str, source: bytes, tool_id: str) -> list[Finding]:
                 add(node, "non-null-chain", f"{count} non-null assertions (`!`) in one chain")
         stack.extend(reversed(node.children))
     comment_rows = {r for c in comments for r in range(c.start_point.row, c.end_point.row + 1)}
+    names = _names_by_row(tree.root_node) if comments else {}
     for node in comments:
-        if _restates(node, lines, comment_rows - {node.start_point.row}, tree.root_node):
+        if _restates(node, lines, comment_rows, names):
             body = node.text.decode("utf-8", "replace")[2:].strip()
             add(node, RESTATES, f"[low] `// {body}` only repeats the names on the next line; delete it, or say why the code is this way")
     findings.sort(key=lambda f: (f.line, f.column))
