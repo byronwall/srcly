@@ -223,9 +223,13 @@ def declarations(file: Path, name: Optional[str] = None) -> list[Decl]:
     lines = source.split(b"\n")
     found: dict[tuple[int, str], Decl] = {}
     for node in _walk(tree.root_node):
-        if node.type not in ("identifier", "property_identifier", "type_identifier", "shorthand_property_identifier_pattern"):
+        if node.type == "string" and not python:
+            # A quoted member name (`'aria-label': string`) names the member without its quotes (#816).
+            text = node.text.decode("utf-8", "replace")[1:-1]
+        elif node.type in ("identifier", "property_identifier", "type_identifier", "shorthand_property_identifier_pattern"):
+            text = node.text.decode("utf-8", "replace")
+        else:
             continue
-        text = node.text.decode("utf-8", "replace")
         if name is not None and text != name:
             continue
         kind = _py_kind(node) if python else _ts_kind(node)
