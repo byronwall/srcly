@@ -221,3 +221,11 @@ export function rememberTheme(theme: string) {
   localStorage.setItem("theme", theme);
   return previous;
 }
+
+// Effects identity: a write to `document.cookie` or to the page's URL changes state the browser keeps outside the program.
+export function saveConsent(value: string) {
+  document.cookie = `consent=${value}; path=/`;
+}
+export function goTo(url: string) {
+  location.href = url;
+}

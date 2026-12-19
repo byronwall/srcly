@@ -94,6 +94,11 @@ describe("functionEffects on effects-basics", () => {
     expect(summary(effects("export function rememberTheme")).facts).toEqual(["external-read direct", "external-effect direct"]);
   });
 
+  it("a write to document.cookie or the page's URL is an external effect", () => {
+    expect(summary(effects("export function saveConsent")).facts).toEqual(["external-effect direct"]);
+    expect(summary(effects("export function goTo")).facts).toEqual(["external-effect direct"]);
+  });
+
   it("a lib global is intrinsic when a declaration file augments its interface", () => {
     expect(summary(effects("export function labelOf"))).toEqual({ facts: [], frontiers: [], handling: [] });
   });
