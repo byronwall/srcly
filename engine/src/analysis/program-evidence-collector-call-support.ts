@@ -685,7 +685,7 @@ export class ProgramEvidenceCollectorCallSupport extends ProgramEvidenceCollecto
         this.addRelation(this.expression(this.ts.isSpreadElement(argument) ? argument.expression : argument, ownerId), stateId, "references", [this.location(argument)], frameworkState("The setter's argument becomes the state its getter reads; order and time are not proven.", this.location(argument)), "partial");
       } else if (values.length > 1) {
         const value = values[values.length - 1];
-        if (!this.stateUpdater(value)) this.writeStorePath(node, this.expression(value, ownerId), stateId, ownerId, this.location(value));
+        if (!this.stateUpdater(value)) this.writeStorePath(node, this.storeValue(value, ownerId), stateId, ownerId, this.location(value));
       }
     }
     // A callee with no body to enter (a library method, a callback, an accessor) is consumed by its call, as its arguments are. A `then` with a handler holds what the handler returns, not its receiver.
@@ -1092,6 +1092,18 @@ export class ProgramEvidenceCollectorCallSupport extends ProgramEvidenceCollecto
     const fn = unwrap(this.ts, value);
     if (this.ts.isArrowFunction(fn) || this.ts.isFunctionExpression(fn)) return this.functionsByNode.get(nodeKey(this.root, fn)) ?? null;
     return this.ts.isIdentifier(fn) ? this.targetFunction(fn) : null;
+  }
+
+  /** A path write names its argument as the field producer. Keep the settled value separate from its promise. */
+  private storeValue(value: TypeScript.Expression, ownerId: string | null): string {
+    const input = this.expression(value, ownerId);
+    const written = unwrap(this.ts, value, "keep-await");
+    if (!this.ts.isAwaitExpression(written)) return input;
+    const at = this.location(written);
+    const settled = proof("ast-node", "The setter receives the value of the await expression.", [at]);
+    const id = this.ensureElement(written, "value", ownerId, {}, null, null, null, "proven", settled);
+    this.addRelation(input, id, "references", [at], settled, "proven");
+    return id;
   }
 
   /**
