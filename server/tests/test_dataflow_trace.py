@@ -97,6 +97,13 @@ def test_partial_trace_names_its_stop_and_impact_claims_nothing_safe(capsys):
     assert "unproven-handoff at src/lib/notes.ts:7" in text
 
 
+def test_impact_on_a_type_alias_lists_its_references(capsys):
+    # `refs` declares a type alias (and an interface); impact asks it for the References it lists (#689).
+    status, text, _ = _run(capsys, "symbol-graph/src/lib/notes.ts:3", command="impact", symbol="NoteDetail")
+    assert "## References (" in text
+    assert "toDetail · type" in text
+
+
 def test_ambiguous_name_lists_candidates(capsys):
     status, out, err = _run(capsys, "value-flow-basics/src/function-body.ts", symbol="name")
     assert status == 2 and out == ""

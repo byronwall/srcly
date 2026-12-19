@@ -61,6 +61,9 @@ class SymbolIndex:
     checked_files: Set[str] = field(default_factory=set)
     # symbol id → the lines where it calls itself. Not in `references`: a self-call is no edge and no use by another symbol.
     self_calls: Dict[str, List[int]] = field(default_factory=dict)
+    # Python: a method id → the first line where it calls ``super().__init__(...)``. Which
+    # ``__init__`` that runs depends on the class being constructed, so flows resolve it.
+    super_inits: Dict[str, int] = field(default_factory=dict)
     _by_line: Optional[Dict[Tuple[str, int], List[int]]] = None
 
     def __post_init__(self) -> None:
@@ -487,8 +490,11 @@ def assemble(root: Path, parts: List[FileSymbols], checker: Optional[CheckerResu
                 settled = _settle(p, symbols, members_by_name)
                 if settled is not None:
                     _note_base(settled, symbols)
+    super_inits: Dict[str, int] = {}
     for part in parts:
         for p in part.pending:
+            if p.receiver_note == "super" and p.member == "__init__" and p.kind == "call" and p.source in symbols:
+                super_inits[p.source] = min(p.line, super_inits.get(p.source, p.line))
             settled = _settle(p, symbols, members_by_name)
             if settled is None:
                 # Only a member some symbol of the index has is "unresolved"; `console.log` is a library.
@@ -512,6 +518,7 @@ def assemble(root: Path, parts: List[FileSymbols], checker: Optional[CheckerResu
         index.outside_program = sum(1 for p in parts if Path(p.file).suffix in TS_EXTENSIONS)
     index.members_by_name = members_by_name
     index.self_calls = {sid: sorted(lines) for sid, lines in self_calls.items()}
+    index.super_inits = super_inits
     index.http_links, index.http_unmatched = http_links, http_unmatched
     index.built_ms = int((time.monotonic() - started) * 1000)
     return index

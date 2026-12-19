@@ -870,8 +870,9 @@ def _join(root: Path, rel: str, anchor: Anchor, data: Any, scoped: bool, limit: 
     progress("capabilities and tests")
     index_root, [at] = (root, [rel]) if scoped else affected.git_root(root, [rel])
     name, line = anchor.params.get("name"), anchor.params.get("line")
-    # Only a declaration has callers to look up: a named use (`x.prisma`) skips the repo-wide index.
-    declared = bool(name and line) and any(d.line == line for d in declarations(root / rel, name))
+    # Only a declaration the index holds has references to look up: a named use (`x.prisma`) skips the
+    # repo-wide index. The index's own one-file read decides, so `impact` lists what `refs` does (#689).
+    declared = bool(name and line) and refs.declared(index_root, at, name, line)
     found = refs.payload_of(index_root, at, name, line) if declared else None
     # A type member's bound uses (``extra``, ``root``-relative) touch their files too.
     if found is None:

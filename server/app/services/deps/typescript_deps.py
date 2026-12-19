@@ -388,6 +388,8 @@ class TsModuleResolver:
             return None
         if p in self.files:
             return p
+        if not p.name:  # a filesystem root (`//` in a script): no file or suffix to try
+            return None
         if p.suffix in _JS_TO_TS:
             for ext in _JS_TO_TS[p.suffix]:
                 q = p.with_suffix(ext)
