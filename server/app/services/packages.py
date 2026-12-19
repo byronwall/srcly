@@ -884,7 +884,7 @@ def _workflow_runs(repo: Path) -> tuple[list[tuple[str, str, str]], list[str]]:
     return runs, hidden
 
 
-def _formatter(repo: Path, rel: str, folder: Path, top: Path, manifest: dict, top_manifest: dict) -> dict:
+def _formatter(repo: Path, rel: str, folder: Path, top: Path, manifest: dict, top_manifest: dict, workflows: tuple[list, list]) -> dict:
     """Static evidence that this package's JS/TS is formatted: a config up to its workspace root, a script, or a CI step."""
     evidence, broken = [], []
     for d in _chain(folder, top):
@@ -909,7 +909,7 @@ def _formatter(repo: Path, rel: str, folder: Path, top: Path, manifest: dict, to
             if isinstance(cmd, str) and _formats_code(cmd):
                 scope = "package" if d == folder else f"workspace root {d.relative_to(repo).as_posix() or '.'}"
                 evidence.append({"kind": "script", "path": (d / "package.json").relative_to(repo).as_posix(), "detail": f"{name}: {cmd}", "scope": scope})
-    runs, hidden = _workflow_runs(repo)
+    runs, hidden = workflows
     homes = {rel, top.relative_to(repo).as_posix() or "."}
     for wf, wd, cmd in runs:
         wd = wd.strip("./") or "."
@@ -931,7 +931,7 @@ def _type_checker(scripts: dict) -> Optional[str]:
     return None
 
 
-def _node_package(repo: Path, rel: str, manifest: dict, workspace: Optional[str], roots_manifest: dict) -> Package:
+def _node_package(repo: Path, rel: str, manifest: dict, workspace: Optional[str], roots_manifest: dict, workflows: tuple[list, list]) -> Package:
     folder = repo / rel if rel != "." else repo
     top = repo / workspace if workspace not in (None, ".") else (repo if workspace == "." else folder)
     # Its own install: the folders from it up to its workspace root (itself when it stands alone).
@@ -968,7 +968,7 @@ def _node_package(repo: Path, rel: str, manifest: dict, workspace: Optional[str]
         type_checker=_type_checker(scripts),
         installed=installed,
         missing=missing,
-        formatter=_formatter(repo, rel, folder, top, manifest, roots_manifest if workspace not in (None, rel) else manifest),
+        formatter=_formatter(repo, rel, folder, top, manifest, roots_manifest if workspace not in (None, rel) else manifest, workflows),
     )
 
 
@@ -1063,10 +1063,12 @@ def find_packages(path: Path, repo: Optional[Path] = None) -> list[Package]:
     data = {d: _read_json(repo / d / "package.json") for d in node_dirs}
     roots = {d: globs for d in node_dirs if (globs := _workspace_globs(repo / d, data[d])) is not None}
     out: list[Package] = []
+    # The workflows once per repository, not once per package: 32 packages read 5 workflows 160 times.
+    workflows = _workflow_runs(repo) if node_dirs else ([], [])
     for rel in node_dirs:
         workspace = _member_of(rel, roots)
         try:
-            out.append(_node_package(repo, rel, data[rel], workspace, data.get(workspace or "", {})))
+            out.append(_node_package(repo, rel, data[rel], workspace, data.get(workspace or "", {}), workflows))
         except Exception as exc:  # noqa: BLE001 - one unreadable manifest must not stop the model
             out.append(Package(rel, "node", None, False, workspace, installed="unknown", problem=f"{type(exc).__name__}: {exc}"))
     for m in manifests:
