@@ -4,6 +4,7 @@ import { FileFindings } from "./FileFindings";
 import { MetricsTable } from "./MetricsTable";
 import { RecentCommits } from "./RecentCommits";
 import { FileJourneys } from "./FileJourneys";
+import { DataflowChecks } from "./DataflowChecks";
 
 /** The left rail: the file's metrics, always in view. Pick one to mark its lines. */
 export function MetricsSidebar(props: {
@@ -53,6 +54,9 @@ export function MetricsSidebar(props: {
             markSummary={props.markSummary}
             onSelectNode={props.onSelectNode}
           />
+        </Show>
+        <Show when={!props.gitRef && props.fileNode}>
+          <DataflowChecks fileNode={props.fileNode} />
         </Show>
         <Show when={commitsPath()} keyed>
           {(path) => (
