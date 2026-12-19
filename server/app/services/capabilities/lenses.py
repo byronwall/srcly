@@ -467,6 +467,9 @@ def co_changes(root: Path, nodes: List[Dict[str, Any]], unclaimed: Iterable[str]
             if r["role"] != "tests" and r.get("exists"):
                 claims.setdefault(r["path"], []).append(node["id"])
     try:
+        # The boundary commit of a shallow clone lists every file as added: a false partner for all of them.
+        if run_git(root, "rev-parse", "--is-shallow-repository").strip() == "true":
+            return {"status": "unavailable", "lens": "together", "reason": SHALLOW_REASON}
         out = run_git(root, "log", "--first-parent", "--diff-merges=first-parent", "--name-status", "--find-renames", f"-n{limit}", "--format=%x00%H%x09%s")
     except (GitError, subprocess.SubprocessError, OSError) as exc:
         return {"status": "unavailable", "lens": "together", "reason": str(exc).strip() or "Git could not read the history"}
@@ -605,6 +608,9 @@ def _renames_between(root: Path, spans: List[Tuple[str, str]]) -> List[List[Tupl
     return found
 
 
+SHALLOW_REASON = "the clone is shallow, so Git cannot tell what each commit changed; fetch the full history"
+
+
 def history(root: Path, days: int = 90) -> Dict[str, Any]:
     """Lines changed per file and per author over the last ``days``, for the churn window and the Ownership lens.
 
@@ -622,7 +628,7 @@ def history(root: Path, days: int = 90) -> Dict[str, Any]:
     diff = ["--use-mailmap", "--raw", "--numstat", "-z", "-B", "--find-renames", f"--format={HEADER}"]
     try:
         if run_git(root, "rev-parse", "--is-shallow-repository").strip() == "true":
-            return {"status": "unavailable", "lens": "history", "reason": "the clone is shallow, so Git cannot tell what each commit changed; fetch the full history"}
+            return {"status": "unavailable", "lens": "history", "reason": SHALLOW_REASON}
         # The commits that count lines: by committer date. The names need more: a rename dated before the
         # window can sit after an in-window edit, so the logs below reach back to the oldest counted commit.
         inwin = set(run_git(root, "log", since, "--format=%H").split())
