@@ -608,7 +608,7 @@ class BoundaryTool(RepoTool):
         inside = self.inside
         findings, reasons, notes, checked = analyze(self.repo, self.config.boundaries, self.id, deadline, self.config.repo_layer, inside)
         # A scan of a subfolder lists what the repo's rules find in it.
-        findings = [f for f in findings if inside(f.path)]
+        findings = self.keep(findings)
         errors = [e for e in self.config.errors if "[boundaries]" in e]
         relevant = [why for why, sources in reasons.values() if not sources or any(inside(s) for s in sources)]
         if errors or relevant:

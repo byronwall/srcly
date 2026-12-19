@@ -127,6 +127,20 @@ class RepoTool(Tool):
         root, path = self.root.resolve(), Path(path)
         return path == root or root in path.parents
 
+    def keep(self, findings: list) -> list:
+        """The repo's findings a folder scan lists: those it names a file inside the folder for.
+
+        A finding anchored outside the folder (a duplicate helper whose first copy is in a sibling) is
+        placed on its first site inside, so a copy in the folder never reads clean.
+        """
+        out = []
+        for f in findings:
+            if self.inside(f.path):
+                out.append(f)
+            elif here := next((h for s in f.sites if self.inside(s["path"]) and (h := f.on(s["path"])) is not None), None):
+                out.append(here)
+        return out
+
 
 class SkippedTool(Tool):
     """

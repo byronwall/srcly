@@ -556,4 +556,4 @@ class ImportCycleTool(RepoTool):
         findings, files = analyze(self.repo, deadline, self.id)
         # A cycle that crosses the folder is listed when its finding's import sits inside it.
         checked = [str(p) for p in files if self.inside(p) and kept(self.repo, p)]
-        return [f for f in findings if self.inside(f.path)], checked
+        return self.keep(findings), checked
