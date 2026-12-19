@@ -27,7 +27,12 @@ export class Upload extends Transfer {
   async retry(send: () => Promise<void>) {
     const request = this.request;
     this.busy = true;
-    await send();
+    try {
+      await send();
+    } catch {
+      this.busy = false;
+      return;
+    }
     if (request !== this.request) {
       this.busy = false;
       return;
