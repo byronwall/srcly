@@ -104,8 +104,11 @@ async function last(rows: Row[], step = 1, tx?: Tx) {
 }
 db.transaction(async (t) => { for (const row of rows) await t.insert(items).values(row); });   // the transaction's own client
 loader.batch(async (c) => { for (const row of rows) await c.load(row); });                     // 44: flagged, no transaction
+prisma.$transaction(async ({ row: table, user }) => { for (const r of rows) { await table.create(r); await user.update(r); } });   // delegates of the transaction's client
+loader.batch(async ({ row }) => { for (const r of rows) await row.create(r); });               // 46: flagged, no transaction
+function outer(rows: Row[], tx: Tx) { return async () => { if (rows.length) { var tx = prisma; } for (const row of rows) await saveRow(tx, row); }; }   // 47: flagged, a function-scoped `var tx`
 """
 
 
 def test_await_in_loop_reads_bindings_exits_and_marks_exactly() -> None:
-    assert [f.line for f in check_source("x.ts", EDGES, "srcly-async")] == [5, 9, 10, 18, 22, 28, 29, 32, 33, 35, 38, 39, 40, 41, 44]
+    assert [f.line for f in check_source("x.ts", EDGES, "srcly-async")] == [5, 9, 10, 18, 22, 28, 29, 32, 33, 35, 38, 39, 40, 41, 44, 46, 47]
