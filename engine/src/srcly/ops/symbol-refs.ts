@@ -56,7 +56,11 @@ export function symbolRefsOp(session: EngineSession, params: { files?: unknown; 
     const refs: SymbolRef[] = [];
     const visit = (node: TypeScript.Node) => {
       // `x["run"]()` names a member as a string: the same reference as `x.run()`.
-      const keyed = ts.isStringLiteralLike(node) && ts.isElementAccessExpression(node.parent) && node.parent.argumentExpression === node;
+      // `T["limits"]` in a type names the member `limits` of T as well (#741).
+      const keyed =
+        ts.isStringLiteralLike(node) &&
+        ((ts.isElementAccessExpression(node.parent) && node.parent.argumentExpression === node) ||
+          (ts.isLiteralTypeNode(node.parent) && ts.isIndexedAccessTypeNode(node.parent.parent) && node.parent.parent.indexType === node.parent));
       // `super(…)` in a constructor constructs the base class: it binds to the class, as `new Base()` does.
       const superCall = node.kind === ts.SyntaxKind.SuperKeyword && ts.isCallExpression(node.parent) && node.parent.expression === node;
       if (ts.isIdentifier(node) || ts.isPrivateIdentifier(node) || keyed || superCall) {

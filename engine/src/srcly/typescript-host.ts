@@ -612,13 +612,15 @@ export function createTypescriptHost(tier1: TsTier1): LanguageHost {
  * those nodes follow as fallbacks.
  */
 function identifierOnLine(ts: typeof TypeScript, sourceFile: TypeScript.SourceFile, name: string, line: number): HostCandidate | null {
-  const hits: TypeScript.Identifier[] = [];
+  const hits: (TypeScript.Identifier | TypeScript.StringLiteral)[] = [];
   const visit = (node: TypeScript.Node) => {
-    if (ts.isIdentifier(node) && node.text === name && sourceFile.getLineAndCharacterOfPosition(node.getStart(sourceFile)).line + 1 === line) hits.push(node);
+    // A quoted member name (`'aria-label': string`) names its member as an identifier does (#816).
+    const named = ts.isIdentifier(node) || (ts.isStringLiteral(node) && (node.parent as { name?: TypeScript.Node } | undefined)?.name === node);
+    if (named && node.text === name && sourceFile.getLineAndCharacterOfPosition(node.getStart(sourceFile)).line + 1 === line) hits.push(node);
     ts.forEachChild(node, visit);
   };
   visit(sourceFile);
-  const declares = (id: TypeScript.Identifier) => {
+  const declares = (id: TypeScript.Identifier | TypeScript.StringLiteral) => {
     const p = id.parent;
     return (
       (ts.isVariableDeclaration(p) || ts.isFunctionDeclaration(p) || ts.isParameter(p) || ts.isBindingElement(p) || ts.isClassDeclaration(p) || ts.isPropertyAssignment(p) || ts.isMethodDeclaration(p)) &&
