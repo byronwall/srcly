@@ -267,7 +267,24 @@ class PropertyTargetTool(Tool):
             for a in assess(root, root, result, scan_tests(root), self.unused)
             if a.finding
         ]
-        return findings, [str((root / f).resolve()) for f in result.files]
+        checked = [str((root / f).resolve()) for f in result.files]
+        # Code no tsconfig names (a browser extension's JS) was not checked: say so, so the count is partial, not a clean number.
+        self.unread = {path: "outside every tsconfig" for path in _code_files(root) if path not in set(checked)}
+        return findings, checked
+
+
+def _code_files(root: Path) -> list[str]:
+    """The root's TypeScript and JavaScript code files (no declarations, tests or generated files), as absolute paths."""
+    from app.services.analysis import discover_files
+
+    out = []
+    for path in discover_files(root).files:
+        if not path.endswith(SUFFIXES) or path.endswith((".d.ts", ".d.mts", ".d.cts")):
+            continue
+        resolved = str(Path(path).resolve())
+        if classify(Path(resolved).relative_to(root).as_posix(), root)[0] == "code":
+            out.append(resolved)
+    return out
 
 
 def for_symbol(root: Path, file: str, name: str, tests: Iterable[str]) -> Optional[Assessed]:
