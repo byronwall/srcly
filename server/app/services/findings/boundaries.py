@@ -133,6 +133,42 @@ class _Packages:
         return False
 
 
+def _top_level_code(path: Path) -> bool:
+    """A top-level statement that runs when the module loads: a call or assignment, or a bare ``import "x"``."""
+    if path.suffix == ".py":
+        return False
+    try:
+        text = path.read_bytes()
+    except OSError:
+        return False
+    root = Parser(_TSX if path.suffix in (".tsx", ".jsx", ".js", ".mjs", ".cjs") else _TS).parse(text).root_node
+    for stmt in root.named_children:
+        if stmt.type == "expression_statement" and _string_value(stmt.named_children[0] if stmt.named_children else None) is None:
+            return True  # a directive (`"use client"`) is a string, not code
+        if stmt.type == "import_statement" and not any(c.type == "import_clause" for c in stmt.named_children):
+            return True
+    return False
+
+
+def _side_effects_allowed(path: Path, repo: Path) -> bool:
+    """What the nearest ``package.json`` ``sideEffects`` says of ``path``: absent or ``true`` keeps it."""
+    for folder in path.parents:
+        try:
+            data = json.loads((folder / "package.json").read_text(encoding="utf-8"))
+        except OSError:
+            if folder == repo:
+                return True
+            continue
+        except ValueError:
+            return True
+        flag = data.get("sideEffects", True) if isinstance(data, dict) else True
+        if isinstance(flag, list):
+            rel = path.relative_to(folder).as_posix()
+            return any(isinstance(g, str) and (PurePosixPath(rel).match(g.removeprefix("./")) or PurePosixPath(rel).full_match(g.removeprefix("./"))) for g in flag)
+        return flag is not False
+    return True
+
+
 class _Graph:
     def __init__(self, repo: Path, deadline: float) -> None:
         self.repo = repo
@@ -162,6 +198,7 @@ class _Graph:
             if not e.type_only and not _asset(e.spec, e.source) and not self._generated(e):
                 self.unresolved.setdefault(e.source, []).append(e)
         self.files = sorted(files)
+        self._load: dict[Path, bool] = {}
         self._stops: set[Path] = set()
         # file → import lines used only by its "use server" functions: the bundle leaves them on the server.
         self._server_lines: dict[Path, set[int]] = {}
@@ -217,9 +254,34 @@ class _Graph:
         return path.relative_to(self.repo).as_posix()
 
     def reach(self, f: Path, edges: dict[Path, list[DepEdge]]) -> list[DepEdge]:
-        """``f``'s edges the bundle follows: not the imports only its "use server" functions use."""
+        """
+        ``f``'s edges the bundle follows: not the imports only its "use server" functions use. An import that
+        passes through a barrel also loads each file the barrel imports that runs code at load, since a
+        bundler keeps that file whatever names the import takes (#792): an edge from ``f`` through the barrel.
+        """
         dead = self._server_lines.get(f)
-        return [e for e in edges.get(f, []) if e.line not in dead] if dead else edges.get(f, [])
+        own = [e for e in edges.get(f, []) if e.line not in dead] if dead else edges.get(f, [])
+        if edges is not self.out:
+            return own
+        kept: list[DepEdge] = []
+        seen = {e.target for e in own}
+        for e in own:
+            for i, barrel in enumerate(e.through):
+                for b in self.out.get(barrel, []):
+                    if isinstance(b.target, Path) and b.target not in seen and b.target not in e.through and self._runs_at_load(b.target):
+                        seen.add(b.target)
+                        kept.append(DepEdge(source=f, target=b.target, line=e.line, spec=e.spec, through=e.through[: i + 1]))
+        return own + kept
+
+    def _runs_at_load(self, path: Path) -> bool:
+        """
+        Whether a bundler keeps ``path`` when nothing uses its exports: it has a top-level statement that
+        runs (``customElements.define(...)``, ``import "./x.css"``), and its package's ``sideEffects`` does
+        not let the bundler drop it (``false``, or a glob list that leaves it out).
+        """
+        if path not in self._load:
+            self._load[path] = _top_level_code(path) and _side_effects_allowed(path, self.repo)
+        return self._load[path]
 
     def stop(self, path: Path) -> bool:
         """A ``"use server"`` file: the bundler leaves its imports on the server."""

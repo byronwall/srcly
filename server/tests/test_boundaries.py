@@ -176,3 +176,38 @@ def test_one_written_import_is_one_finding_and_a_folded_reach_names_what_its_pat
             "which matches packages/pkg/src/analysis/run.ts, pkg/analysis",
         ),
     ]
+
+
+def test_a_barrel_keeps_a_file_that_runs_code_at_load(tmp_path: Path):
+    """#792: an import through a barrel loads each file the barrel imports that runs code at load, whatever
+    names it takes, unless the package's `sideEffects` lets the bundler drop that file. A file of exports
+    only (#775) is still dropped."""
+    root = tmp_path.resolve() / "repo"
+    files = {
+        "package.json": '{ "name": "app", "dependencies": { "react": "^19.0.0" } }',
+        "src/lib/index.ts": 'export { clean } from "./clean";\nexport { Widget } from "./widget";\nexport { View } from "./view";\n',
+        "src/lib/clean.ts": "export const clean = 1;\n",
+        "src/lib/widget.ts": 'import React from "react";\nexport class Widget {}\ncustomElements.define("x-widget", Widget as never);\nvoid React;\n',
+        "src/lib/view.ts": 'import React from "react";\nexport const View = () => React;\n',
+        "src/app.ts": 'import { clean } from "./lib";\nconsole.log(clean);\n',
+        "quiet/package.json": '{ "name": "quiet", "sideEffects": false, "dependencies": { "react": "^19.0.0" } }',
+        "quiet/lib/index.ts": 'export { clean } from "./clean";\nexport { Widget } from "./widget";\n',
+        "quiet/lib/clean.ts": "export const clean = 1;\n",
+        "quiet/lib/widget.ts": 'import React from "react";\nexport class Widget {}\ncustomElements.define("x-widget", Widget as never);\nvoid React;\n',
+        "quiet/app.ts": 'import { clean } from "./lib";\nconsole.log(clean);\n',
+        "srcly.toml": '[boundaries]\n"no React" = { from = ["src/app.ts", "quiet/app.ts"], reach = ["react"] }\n',
+    }
+    for rel, text in files.items():
+        (root / rel).parent.mkdir(parents=True, exist_ok=True)
+        (root / rel).write_text(text, encoding="utf-8")
+    subprocess.run(["git", "init", "-q", str(root)], check=True)
+    [tool] = boundaries.plan(root)
+    tool_run, found = run(tool)
+    assert tool_run.ok, tool_run.reason
+    assert [(Path(f.path).relative_to(root).as_posix(), f.line, f.message) for f in found] == [
+        (
+            "src/lib/widget.ts",
+            1,
+            '"no React": src/app.ts reaches react: app.ts → lib/widget.ts:1 (react)',
+        ),
+    ]
