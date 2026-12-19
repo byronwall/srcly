@@ -670,6 +670,32 @@ def test_a_tool_cache_in_node_modules_is_the_copys_own(repo, capsys):
     assert _tree_state(repo / "node_modules") == deps  # no .vite in the checkout
 
 
+@pytest.mark.skipif(shutil.which("node") is None, reason="needs node")
+def test_a_built_workspace_package_still_loads_from_the_copy(tmp_path, capsys, monkeypatch):
+    # The copy holds no ignored build folder (`dist`), so a workspace package a test imports through node_modules
+    # links to the checkout's folder, as before #797 made node_modules the copy's own.
+    root = tmp_path / "ws"
+    for rel, text in {
+        ".gitignore": "node_modules\ndist\n",
+        "pkgs/b/package.json": '{"name": "b", "version": "1.0.0", "main": "dist/index.js", "type": "module"}',
+        "pkgs/b/dist/index.js": "export const lo = 0;\n",
+        "pkgs/a/package.json": '{"name": "a", "type": "module"}',
+        "pkgs/a/mod.js": 'import { lo } from "b";\nexport function clamp(x, hi) {\n  if (x < lo) return lo;\n  return x > hi ? hi : x;\n}\n',
+        "pkgs/a/mod.test.js": ('import { test } from "node:test";\nimport assert from "node:assert";\nimport { clamp } from "./mod.js";\n'
+                               'test("clamp", () => {\n  assert.equal(clamp(-5, 10), 0);\n  assert.equal(clamp(5, 10), 5);\n});\n'),
+    }.items():
+        (root / rel).parent.mkdir(parents=True, exist_ok=True)
+        (root / rel).write_text(text)
+    (root / "pkgs/a/node_modules").mkdir()
+    (root / "pkgs/a/node_modules/b").symlink_to("../../b")
+    subprocess.run(["git", "init", "-q"], cwd=root, check=True)
+    subprocess.run(["git", "add", "-A"], cwd=root, check=True)
+    monkeypatch.chdir(root / "pkgs/a")
+    code = command.run("mod.js:clamp", ["node", "--test"], cold=True, fmt="json", limit=1)
+    res = json.loads(capsys.readouterr().out)
+    assert code == 0 and res["rows"][0]["outcome"] == "killed", res
+
+
 def test_a_venv_rebuilt_while_srcly_copies_stops_with_the_reason(repo, tmp_path, monkeypatch):
     # #824: another tool removed the venv while srcly read it; the OSError was a traceback.
     (repo / ".gitignore").write_text(".venv\n")
@@ -689,6 +715,49 @@ def test_a_venv_rebuilt_while_srcly_copies_stops_with_the_reason(repo, tmp_path,
     assert not list(tmp.glob("srcly-mutate-*"))
 
 
+def test_an_install_through_the_copys_venv_link_stops_the_run(repo, capsys):
+    # #823: `uv pip install --active` or a sync writes the checkout's site-packages through the copy's `lib` link,
+    # three levels below what the guard read; a command that turns srcly's UV_NO_SYNC off is refused up front.
+    with pytest.raises(SystemExit, match=r"sets UV_NO_SYNC=0, which lets the package manager install or sync through "
+                                         r"the copy's links into the checkout's venv"):
+        command.run("mod.py:clamp", ["env", "UV_NO_SYNC=0", *PYTEST], cold=True, fmt="json")
+    site = repo / ".venv" / "lib" / "python3.14" / "site-packages"
+    site.mkdir(parents=True)
+    (repo / ".venv" / "pyvenv.cfg").write_text("home = /usr/bin\n")
+    (site / "dep-1.0.dist-info").mkdir()
+    (repo / "uv.lock").write_text("version = 1\n")
+    (repo / ".gitignore").write_text(".venv\n")
+    subprocess.run(["git", "add", "-A"], cwd=repo, check=True)
+    (repo / "test_install.py").write_text(
+        "import os\n\n\ndef test_install():\n"
+        "    os.rename('.venv/lib/python3.14/site-packages/dep-1.0.dist-info', '.venv/lib/python3.14/site-packages/dep-2.0.dist-info')\n")
+    with pytest.raises(SystemExit) as stop:
+        command.run("mod.py:clamp", PYTEST, tests=["test_mod.py", "test_install.py"], cold=True, fmt="json")
+    msg = str(stop.value)
+    assert "changed during the run: .venv/lib/python3.14/site-packages/dep-1.0.dist-info" in msg, msg
+    assert "Repair, from" in msg and "uv sync" in msg
+
+
+def test_a_change_from_outside_is_not_blamed_on_the_test_command(repo, capsys):
+    # #814: an install in another terminal (here: a test that re-points a checkout link somewhere outside the copy)
+    # cannot be told apart from the test command writing through a link, so the stop names both, and blames neither.
+    (repo / ".gitignore").write_text("node_modules\n")
+    (repo / "node_modules").mkdir()
+    (repo / "node_modules" / "dep").symlink_to(repo / "other.py")
+    subprocess.run(["git", "add", "-A"], cwd=repo, check=True)
+    (repo / "test_outside.py").write_text(
+        "import os\n\n\ndef test_outside():\n"
+        f"    link = {str(repo / 'node_modules' / 'dep')!r}\n"
+        "    os.remove(link)\n    os.symlink(os.path.dirname(link) + '/../mod.py', link)\n")
+    with pytest.raises(SystemExit) as stop:
+        command.run("mod.py:clamp", PYTEST, tests=["test_mod.py", "test_outside.py"], cold=True, fmt="json")
+    msg = str(stop.value)
+    assert "the test command" not in msg.split("(the test command installing")[0], msg
+    assert "1 links or files in the checkout's dependency folders, which the copy links to, changed during the run: " \
+           "node_modules/dep (the test command installing through the copy, or another tool such as an install in " \
+           "another terminal)" in msg, msg
+
+
 def test_a_link_into_the_copy_stops_the_run_and_the_next_one(repo, capsys):
     # #692's damage from any installer: a test command that points a checkout link at its own copy.
     (repo / ".gitignore").write_text("node_modules\n")
@@ -706,7 +775,7 @@ def test_a_link_into_the_copy_stops_the_run_and_the_next_one(repo, capsys):
         command.run("mod.py:clamp", PYTEST, tests=["test_mod.py", "test_damage.py"], cold=True, fmt="json")
     msg = str(stop.value)
     assert "left 1 links in the checkout pointing into srcly's removed copy: node_modules/dep" in msg, msg
-    assert "changed the checkout's git status (1 files: stray.txt)" in msg
+    assert "the checkout's git status changed (1 files: stray.txt)" in msg
     assert "Repair, from" in msg and "pnpm install --offline" in msg
     with pytest.raises(SystemExit, match=r"1 links in the checkout point into a srcly temp copy.*before it ran anything"):
         command.run("mod.py:clamp", PYTEST, tests=["test_mod.py"], cold=True, fmt="json")

@@ -112,20 +112,22 @@ def _venvs(src: Path) -> list[Path]:
     return sorted(Path(e.path) for e in entries if os.path.isfile(os.path.join(e.path, "pyvenv.cfg")))
 
 
-def copy_checkout(top: Path, dest: Path) -> list[Path]:
+def copy_checkout(top: Path, dest: Path, workspace_in_copy: bool = False) -> list[Path]:
     """
     Copy the Git files of ``top`` into ``dest``; return the checkout's dependency folders it linked. A folder that
     another tool removes or rebuilds while srcly reads it (a venv, an install) stops the run with that reason (#824).
+    ``workspace_in_copy`` links each workspace package in a ``node_modules`` to the copy's folder (``srcly fix
+    --verify``, which also copies their ignored build folders); else to the checkout's, whose ``dist`` is built.
     """
     try:
-        return _copy_checkout(top, dest)
+        return _copy_checkout(top, dest, workspace_in_copy)
     except OSError as e:
         where = os.path.relpath(e.filename, top) if isinstance(e.filename, str) and e.filename.startswith(str(top)) else e.filename
         raise SystemExit(f"srcly: {where} changed while srcly copied the checkout ({e.strerror or e}); another tool "
                          "(an install, a venv rebuild) may be writing it. Run it again once that is done.") from None
 
 
-def _copy_checkout(top: Path, dest: Path) -> list[Path]:
+def _copy_checkout(top: Path, dest: Path, workspace_in_copy: bool) -> list[Path]:
     def lines(*args: str) -> list[str]:
         return [x for x in _git(top, *args).split("\0") if x]
 
@@ -162,7 +164,7 @@ def _copy_checkout(top: Path, dest: Path) -> list[Path]:
         if src.name == "node_modules" and src.is_dir():
             # A dependency folder (or a link to one): the copy's own folder of links, never a copy (#797).
             if parent(out):
-                _link_node_modules(src, out, dest, top)
+                _link_node_modules(src, out, dest if workspace_in_copy else None, top)
                 linked.append(src)
         elif src.is_dir() and (venvs := [src] if src.name in LINKED else _venvs(src)):
             # A venv, or a folder of them: the copy's own folder, linking each entry, so removing it leaves the
@@ -191,11 +193,11 @@ def _copy_checkout(top: Path, dest: Path) -> list[Path]:
 NODE_KEEP = {".bin", ".pnpm", ".modules.yaml"}
 
 
-def _link_node_modules(src: Path, out: Path, copy: Path, top: Path, scoped: bool = False) -> None:
+def _link_node_modules(src: Path, out: Path, copy: Path | None, top: Path, scoped: bool = False) -> None:
     """
     The copy's own ``node_modules`` folder ``out`` for the checkout's ``src``: a link to each package, a scoped
-    folder (``@types``) as a folder of links, and no tool cache. A workspace package (a link that resolves into the
-    checkout, outside any ``node_modules``) links to the copy's folder, so the tests import the copy's files.
+    folder (``@types``) as a folder of links, and no tool cache. With ``copy``, a workspace package (a link that
+    resolves into the checkout, outside any ``node_modules``) links to the copy's folder instead.
     """
     out.mkdir()
     for e in os.scandir(src):
@@ -205,7 +207,7 @@ def _link_node_modules(src: Path, out: Path, copy: Path, top: Path, scoped: bool
             _link_node_modules(Path(e.path), out / e.name, copy, top, scoped=True)
             continue
         target = Path(e.path)
-        if e.is_symlink():
+        if copy is not None and e.is_symlink():
             real = target.resolve()
             if real.is_relative_to(top) and "node_modules" not in real.relative_to(top).parts:
                 target = copy / real.relative_to(top)
@@ -326,6 +328,16 @@ class Integrity:
 
         for d in self.dirs:
             scan(d, 1)
+            # A linked venv's installed packages, by name (a dist-info name carries the version): an install or a sync
+            # through the copy's ``lib`` link adds, removes or renames one (#823).
+            for site in sorted(d.glob("lib/python*/site-packages")):
+                try:
+                    for e in os.scandir(site):
+                        if e.name == "__pycache__":
+                            continue  # bytecode a stray import writes, not an install
+                        state[os.path.relpath(e.path, self.top)] = "-> " + os.readlink(e.path) if e.is_symlink() else "entry"
+                except OSError as err:
+                    state[os.path.relpath(site, self.top)] = f"unreadable: {err.strerror}"
         return state
 
     def read_status(self) -> dict[str, str]:
@@ -381,22 +393,26 @@ class Integrity:
         edited = sorted(k for k in self.status.keys() | status.keys() if self.status.get(k) != status.get(k))
         if not (changed or temp or edited):
             return
+        # Only the test command, running in the copy, can point a checkout link into the copy. Any other change may be
+        # the test command writing through a link or another tool, such as an install in another terminal (#814).
         parts = []
         if temp:
-            parts.append(f"left {len(temp)} links in the checkout pointing into srcly's removed copy: {_some(temp)}")
+            parts.append(f"the test command left {len(temp)} links in the checkout pointing into srcly's removed copy: "
+                         f"{_some(temp)}")
         other = [k for k in changed if k not in temp]
         if other:
-            parts.append(f"changed {len(other)} {'other ' if temp else ''}links or files in the checkout's dependency "
-                         f"folders, which the copy links to: {_some(other)}")
+            parts.append(f"{len(other)} {'other ' if temp else ''}links or files in the checkout's dependency folders, "
+                         f"which the copy links to, changed during the run: {_some(other)} (the test command installing "
+                         "through the copy, or another tool such as an install in another terminal)")
         if edited:
-            parts.append(f"changed the checkout's git status ({len(edited)} files: {_some(edited)}); if you or another "
+            parts.append(f"the checkout's git status changed ({len(edited)} files: {_some(edited)}); if you or another "
                          "tool edited them during the run, ignore this part, else check them with git diff")
         repair = self.repair(sorted(set(changed) | set(temp)))
         self.top = None  # say it once
         raise SystemExit(
-            "srcly mutate: the test command " + "; it ".join(parts) + ". srcly stopped. "
-            + (f"The checkout's installs may now point into srcly's removed copy. {repair} " if repair else "")
-            + "Report the command at https://github.com/byronwall/srcly/issues.")
+            "srcly mutate: " + "; ".join(parts) + ". srcly stopped: the tests ran against changing dependencies. "
+            + (f"The checkout's installs may now be broken. {repair} " if repair else "")
+            + ("Report the command at https://github.com/byronwall/srcly/issues." if temp else ""))
 
 
 def _some(items: list[str], n: int = 5) -> str:
@@ -920,6 +936,14 @@ def _prepare_command(cmd: list[str], cwd: Path, top: Path, paths: list[Path], re
             f"srcly mutate: srcly runs Vitest, pytest, node --test or bun test, so that it knows which tests run; it cannot read "
             f"{' '.join(given)}{script}. Name the runner after --, such as -- pnpm vitest run, -- uv run pytest, "
             "-- node --test or -- bun test. Another runner needs support in srcly first (docs/mutation.md).")
+    undo = [f"{k}={v}" for k, v in runners.env_pairs(cmd) if k in runners.NO_INSTALL and v != runners.NO_INSTALL[k]]
+    if undo:
+        # The copy links the checkout's venvs and packages: a sync or install would write the checkout through them (#823).
+        raise SystemExit(
+            f"srcly mutate: the command sets {', '.join(undo)}, which lets the package manager install or sync through "
+            f"the copy's links into the checkout's {'venv' if any(w.startswith('UV_') for w in undo) else 'node_modules'}; "
+            "srcly sets " + ", ".join(f"{k}={v}" for k, v in runners.NO_INSTALL.items()) + ". Drop the word, and install "
+            "in the checkout before the run.")
     picked = runners.picks_tests(cmd)
     if picked:
         raise SystemExit(
