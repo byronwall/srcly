@@ -371,11 +371,19 @@ def first_stop(route: Route):
     return next((step for step in route.steps if is_stop(step)), None)
 
 
+# A call that only resets local state before a rethrow: ``cache.delete(k)``, ``setBusy(false)``.
+_CLEANUP = re.compile(r"(?:^|\.)(?:(?:delete|clear|set|reset|remove|abort)(?:[A-Z]\w*)?)$")
+
+
 def _told_and_passed(body, fn) -> bool:
-    """A handler body that rethrows also does something else first (logs, cleans up)."""
+    """A handler body that rethrows tells someone first: it makes a call that is not cleanup.
+    An assignment, ``delete``, or a cache reset such as ``cache.delete(k)`` tells nobody."""
     if body.type != "statement_block":
         return False
-    return any(n.type not in ("comment", "throw_statement") and not (n.type == "return_statement" and b"Promise.reject" in n.text) for n in body.named_children)
+    return any(
+        n.type == "call_expression" and own(n, fn) and callee(n) != "Promise.reject" and not _CLEANUP.search(callee(n))
+        for n in walk(body)
+    )
 
 
 class Flow:
