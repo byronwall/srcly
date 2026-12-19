@@ -115,8 +115,11 @@ def _build(root: Path) -> Tuple[Dict[str, Set[str]], Dict[str, Set[str]], Dict[s
     return out, barrels, named
 
 
-def commits(root: Path, limit: int = COMMITS) -> List[Set[str]]:
-    """The file sets of the last ``limit`` non-merge commits, sweeps left out."""
+def commits(root: Path, limit: int = COMMITS, prefix: str = "") -> List[Set[str]]:
+    """The file sets of the last ``limit`` non-merge commits, sweeps left out. Each checked-out
+    submodule adds its own commits, its paths under its folder: the parent's log names only the folder."""
+    from app.services.capabilities.check import _index_paths
+
     proc = subprocess.run(
         # quotepath off: a non-ASCII name comes back as the scan spells it, not as "caf\303\251.ts"
         ["git", "-C", str(root), "-c", "core.quotepath=off", "log", "--no-merges", f"-n{limit}", "--name-only", "--format=%x00"],
@@ -127,7 +130,9 @@ def commits(root: Path, limit: int = COMMITS) -> List[Set[str]]:
         return []
     out = []
     for chunk in proc.stdout.split("\0"):
-        files = {line for line in chunk.splitlines() if line.strip()}
+        files = {prefix + line for line in chunk.splitlines() if line.strip()}
         if 1 < len(files) <= BULK:
             out.append(files)
+    for sub in sorted(_index_paths(root)[1]):
+        out += commits(root / sub, limit, f"{prefix}{sub}/")
     return out
