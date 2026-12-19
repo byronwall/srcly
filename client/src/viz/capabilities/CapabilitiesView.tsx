@@ -981,7 +981,11 @@ export default function CapabilitiesView(props: {
 
   // With no map there is nothing to search, color or inspect: the canvas holds the start panel alone.
   const noMap = () => props.map?.status === "no-map";
-  const railOpen = () => !noMap() && (!narrow() || selected() !== null || railShown());
+  // On a narrow view the rail lies over the map. Over Test gaps a pick leaves it closed, so the picked
+  // point's spot, which can hold several folders, stays clickable: the panel button opens it.
+  const overGaps = () => narrow() && gaps();
+  const railOpen = () => !noMap() && (!narrow() || railShown() || (selected() !== null && !gaps()));
+  const closeRail = () => (selected() && !overGaps() ? select(null) : setRailShown(false));
 
   return (
     <div ref={root} class="cap-view relative flex h-full min-h-0 w-full flex-col" data-view="capabilities" data-cap-status={props.map?.status ?? "loading"} data-cap-guide={guide()?.id}>
@@ -1018,7 +1022,7 @@ export default function CapabilitiesView(props: {
           </For>
         </select>
         <Show when={narrow()}>
-          <button type="button" class="cap-weak" aria-pressed={railOpen()} data-cap-rail-toggle onClick={() => (railOpen() ? select(null) : setRailShown(true))}>
+          <button type="button" class="cap-weak" aria-pressed={railOpen()} data-cap-rail-toggle onClick={() => (railOpen() ? closeRail() : setRailShown(true))}>
             <PanelRight size={13} aria-hidden="true" />
             Overview
             <Show when={errors().length}>
@@ -1401,7 +1405,7 @@ export default function CapabilitiesView(props: {
         {/* With something selected, × clears it (back to the overview); on a narrow view it also closes the panel. */}
         <RailPanel
           over={narrow()}
-          close={narrow() || selected() ? { label: selected() ? "Clear the selection" : "Close the panel", onClick: () => (selected() ? select(null) : setRailShown(false)) } : undefined}
+          close={narrow() || selected() ? { label: selected() && !overGaps() ? "Clear the selection" : "Close the panel", onClick: closeRail } : undefined}
           data-cap-rail=""
         >
           <Show when={props.map?.config_errors?.length}>
