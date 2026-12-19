@@ -654,6 +654,32 @@ def test_a_cached_result_misses_when_an_input_outside_the_scan_changes(plain_rep
     assert again() == 5 and again() == 5
 
 
+def test_an_edit_to_a_file_the_eslint_config_imports_reruns_eslint(tmp_path: Path) -> None:
+    """#492: the config and the files it names sit above the scanned folder, so the scan fingerprint never sees them."""
+    from app.services import cache
+
+    web = (tmp_path / "web").resolve()
+    root = web / "src"
+    _write(root / "main.ts", "export const x = 1;\n")
+    _write(web / "eslint.config.js", 'import shared from "../shared/rules";\nexport default [shared];\n')
+    _write(tmp_path / "shared" / "rules.js", 'import base from "./base.json" with { type: "json" };\nexport default base;\n')
+    _write(tmp_path / "shared" / "base.json", '{"rules": {}}\n')
+    log = tmp_path / "runs.log"
+    binary = _executable(tmp_path / "eslint", f'#!/bin/sh\necho run >> "{log}"\necho "[]"\n')
+    store = FindingsCache(tmp_path / "cache")
+
+    def runs() -> int:
+        tool = typescript.EslintTool(root, web / "eslint.config.js", binary, web)
+        collect(root, fingerprint=cache.fingerprint(root), tools=[tool], cache=store)
+        return len(log.read_text().splitlines())
+
+    assert runs() == 1 and runs() == 1
+    _write(tmp_path / "shared" / "rules.js", 'import base from "./base.json" with { type: "json" };\nexport default {...base};\n')
+    assert runs() == 2
+    _write(tmp_path / "shared" / "base.json", '{"rules": {"eqeqeq": "error"}}\n')
+    assert runs() == 3 and runs() == 3
+
+
 def test_a_stage_during_a_run_never_caches_its_tier_under_the_old_index(tmp_path: Path) -> None:
     """#821: the key reads the index before the run, the tier reads it again inside. A stage between the two,
     then an unstage, must not serve the tier computed from the staged index."""
