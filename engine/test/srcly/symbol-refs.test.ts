@@ -124,3 +124,15 @@ describe("symbolRefs follows a workspace package's built .d.ts to its source", (
     expect(at(12, "run")).toMatchObject({ kind: "call", to: { file: "packages/kit/src/real.ts", name: "run", line: 1 } });
   });
 });
+
+describe("symbolRefs binds a file in the config that owns it, though a root config also includes it", () => {
+  // #493: the root config includes every file and maps `~/*` to `shared/`; the app's own config maps it to its `src/`.
+  const nested = path.join(__dirname, "__fixtures__", "symbol-refs-nested-app");
+  const result = symbolRefsOp(createEngineSession({ root: nested, source: ".", tsconfig: null, typescriptFrom: root }), { files: ["apps/web/src/use.ts"] });
+
+  it("resolves the app's `~/x` through the app's own paths", () => {
+    const refs = result.files[0]?.refs ?? [];
+    const use = refs.find((ref) => ref.line === 2 && ref.target !== null);
+    expect(use && result.targets[use.target!]).toMatchObject({ file: "apps/web/src/x.ts", name: "where" });
+  });
+});
