@@ -998,6 +998,10 @@ def test_code_in_a_checked_out_submodule_is_eligible_and_new_only_since_base(rep
     _git(repo, "-c", "protocol.file.allow=always", "submodule", "add", "-q", str(lib), "other")
     r = check(repo, "base")
     assert sorted(d["path"] for d in r["diagnostics"] if d["rule"] == "unclaimed-new-code") == ["moved/added.ts", "other/old.ts"]
+    # The parent's log holds none of their history: churn under them is unmeasured, not zero.
+    from app.services.capabilities.lenses import history
+
+    assert history(repo)["unmeasured"] == ["moved", "other"]
 def test_edges_come_from_imports_and_a_label_needs_one(repo):
     from app.services.capabilities.lenses import capability_edges
 

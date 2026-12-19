@@ -607,7 +607,8 @@ def history(root: Path, days: int = 90) -> Dict[str, Any]:
     """Lines changed per file and per author over the last ``days``, for the churn window and the Ownership lens.
 
     ``{status: ok, window: {days, commits}, files: {path: [added, deleted]}, authors: {path: {author: lines}},
-    mailmap}``. Every non-merge commit in the window counts once, with its own lines and its author
+    mailmap, unmeasured}``. ``unmeasured`` lists the submodules: their files have history of their own,
+    which this log does not read, so a file under one has no churn here, not zero. Every non-merge commit in the window counts once, with its own lines and its author
     (mailmap applied). Merges count no lines; they carry file names: the first-parent line is walked
     newest first, and the commits each merge brought in are walked from the names at that merge, so
     a rename on either side lands on today's name. A file deleted since is left out, and binary files
@@ -634,6 +635,7 @@ def history(root: Path, days: int = 90) -> Dict[str, Any]:
         every = run_git(root, "log", "--topo-order", f"-n{reach}", *diff) if reach else ""
         listed = run_git(root, "ls-files", "-z", "--cached", "--others", "--exclude-standard")
         paths = disk_paths(root, set(filter(None, listed.split("\0"))))
+        staged = run_git(root, "ls-files", "-z", "--stage")
     except (GitError, subprocess.SubprocessError, OSError) as exc:
         return {"status": "unavailable", "lens": "history", "reason": str(exc).strip() or "Git could not read the history"}
     chain = _log_records(line)
@@ -711,6 +713,8 @@ def history(root: Path, days: int = 90) -> Dict[str, Any]:
         "authors": authors,
         "mailmap": (root / ".mailmap").is_file(),
         "codeowners": codeowners(root, set(paths.values())),
+        # A gitlink (mode 160000) is a submodule.
+        "unmeasured": sorted(e.split("\t", 1)[1] for e in staged.split("\0") if e.startswith("160000 ")),
     }
 
 
