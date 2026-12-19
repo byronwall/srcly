@@ -86,3 +86,15 @@ export function showPending() {
   // Show pending
   return show("pending");
 }
+
+// Codex round 2 repros (#748): a fact the code does not state, and tokens the code does state.
+export function factsTheCodeLacks(point: Point, user: User) {
+  // Snap X to grid
+  snap_to_grid(point);
+  // Load settings 離線
+  load_settings();
+  // Return false // flagged
+  if (!point) return false;
+  // Format user // flagged
+  return `${formatUser(user)} at ${point}`;
+}
