@@ -54,11 +54,17 @@ test("large-file open, isolation and Whole file", async ({ page }) => {
   for (let run = 0; run < 5; run++) {
     await page.goto(`/?${new URLSearchParams({ repo, view: "treemap" })}`);
     await expect(page.locator('[data-scan-state="ready"]')).toBeVisible({ timeout: 90_000 });
+    let t0 = 0;
     await timed(
       page,
       "first open",
-      () => page.goto(`/?${new URLSearchParams({ repo, view: "treemap", code: "big.ts" })}`).then(() => undefined),
-      () => expect(lineCount(page)).toHaveCount(LINES, { timeout: 60_000 }),
+      () => ((t0 = Date.now()), page.goto(`/?${new URLSearchParams({ repo, view: "treemap", code: "big.ts" })}`).then(() => undefined)),
+      async () => {
+        // The first code on screen, then all of it.
+        await expect(lineCount(page).first()).toBeVisible({ timeout: 60_000 });
+        (out["first paint"] ??= []).push(Date.now() - t0);
+        await expect(lineCount(page)).toHaveCount(LINES, { timeout: 60_000 });
+      },
       out,
     );
     const pick = `step${200 + run}`;
@@ -81,6 +87,7 @@ test("large-file open, isolation and Whole file", async ({ page }) => {
       out,
     );
   }
+  await page.screenshot({ path: "../tmp/e2e/viewer-latency.png" });
   const med = (xs: number[]) => [...xs].sort((a, b) => a - b)[Math.floor(xs.length / 2)];
   for (const [k, xs] of Object.entries(out)) console.log(`${k}: median ${med(xs)} · ${xs.join(" ")}`);
 });
