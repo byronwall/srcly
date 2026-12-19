@@ -71,7 +71,10 @@ async function ensureLanguage(
   return config.shikiName;
 }
 
-async function render(message: HighlightMessage) {
+/** A whole file this long shows its first lines before the rest is highlighted (#893). */
+const FIRST_PAINT_LINES = 300;
+
+async function render(message: HighlightMessage, early: (partial: unknown) => void) {
   const slice = computeDisplaySlice({
     text: message.text,
     useLineFilter: message.useLineFilter,
@@ -88,6 +91,22 @@ async function render(message: HighlightMessage) {
 
   const highlighter = await getHighlighter();
   const language = await ensureLanguage(message.language, highlighter);
+  const whole = !(message.useLineFilter && message.target);
+  if (whole && !message.keep && lines.length > FIRST_PAINT_LINES * 3) {
+    // One `codeToHtml` over a big file cannot be stopped, so the top of the file goes out first.
+    const top = highlighter.codeToHtml(lines.slice(0, FIRST_PAINT_LINES).join("\n"), {
+      lang: language as any,
+      theme: "github-light",
+    });
+    early({
+      id: message.id,
+      html: stripShikiPreNewlines(top),
+      start: slice.start,
+      end: slice.start + FIRST_PAINT_LINES - 1,
+      wasIndentationReduced,
+      partial: true,
+    });
+  }
   let html = highlighter.codeToHtml(lines.join("\n"), {
     lang: language as any,
     theme: "github-light",
@@ -121,7 +140,7 @@ async function processQueue() {
   while (queued.length) {
     const message = queued.shift()!;
     try {
-      self.postMessage(await render(message));
+      self.postMessage(await render(message, (partial) => self.postMessage(partial)));
     } catch (error) {
       self.postMessage({ id: message.id, error: String(error) });
     }
