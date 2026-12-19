@@ -103,22 +103,32 @@ function written(typeNode) {
 const plain = (e) =>
   ts.isIdentifier(e) || e.kind === ts.SyntaxKind.ThisKeyword || (ts.isPropertyAccessExpression(e) && plain(e.expression));
 
-function produced(expr) {
+// A receiver whose type is a union (`u: A | B`) has one producer per member; the checker's
+// symbol for `u.id` carries only the first member's declaration.
+const oneReceiver = (e) => plain(e) && !checker.getTypeAtLocation(e).isUnion();
+
+function produced(expr, depth = 0) {
   while (ts.isParenthesizedExpression(expr) || ts.isNonNullExpression(expr)) expr = expr.expression;
   let decl;
   if (ts.isCallExpression(expr) || ts.isNewExpression(expr)) {
     // Only a callee that names one function: `(flag ? f : g)()` has two producers.
     decl = checker.getResolvedSignature(expr)?.declaration;
-    if (ts.isPropertyAccessExpression(expr.expression) && !plain(expr.expression.expression)) return null;
+    if (ts.isPropertyAccessExpression(expr.expression) && !oneReceiver(expr.expression.expression)) return null;
     const callee = ts.isPropertyAccessExpression(expr.expression) ? expr.expression.name : expr.expression;
     let sym = ts.isIdentifier(callee) ? checker.getSymbolAtLocation(callee) : undefined;
     if (sym && sym.flags & ts.SymbolFlags.Alias) sym = checker.getAliasedSymbol(sym);
     if (!decl || !sym?.declarations?.includes(decl)) return null;
   } else {
-    const at = ts.isPropertyAccessExpression(expr) && plain(expr.expression) ? expr.name : ts.isIdentifier(expr) ? expr : null;
+    const at = ts.isPropertyAccessExpression(expr) && oneReceiver(expr.expression) ? expr.name : ts.isIdentifier(expr) ? expr : null;
     let sym = at && checker.getSymbolAtLocation(at);
     if (sym && sym.flags & ts.SymbolFlags.Alias) sym = checker.getAliasedSymbol(sym);
     decl = sym?.valueDeclaration;
+    // An unannotated const (`const id = nextId()`) holds what its initializer produced.
+    const constant = decl && ts.isVariableDeclaration(decl) && (ts.getCombinedNodeFlags(decl) & ts.NodeFlags.Const) !== 0;
+    if (constant && !decl.type && decl.initializer && depth < 8) {
+      if (checker.getTypeAtLocation(decl.initializer) !== checker.getTypeAtLocation(expr)) return null;
+      return produced(decl.initializer, depth + 1);
+    }
   }
   if (!decl?.type) return null;
   // An optional read (`row?.id`, `id?: Id`) or a narrowing gives the operand another type than the annotation's.
