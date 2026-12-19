@@ -597,3 +597,17 @@ def test_a_package_script_holding_a_double_slash_does_not_crash(tmp_path: Path) 
     _write(root / "package.json", '{"name": "app", "scripts": {"ping": "curl https://example.com//x && echo // done"}}')
     _write(root / "src" / "a.ts", "export const a = 1;\n")
     analyze(root)
+
+
+def test_an_import_of_another_file_with_the_same_module_name_is_not_a_use_of_this_one(tmp_path: Path) -> None:
+    from app.services.findings.reachability import ReachabilityTool
+    from app.services.findings.tools import run
+
+    app = tmp_path.resolve() / "app"
+    _write(app / "package.json", '{"name": "app"}')
+    _write(app / "src" / "routes" / "index.ts", 'import { shared } from "../b/user";\nimport { other } from "../a/util";\nexport default () => shared + other;\n')
+    _write(app / "src" / "a" / "util.ts", "export const shared = 1;\nexport const other = 1;\n")
+    _write(app / "src" / "b" / "util.ts", "export const shared = 2;\n")
+    _write(app / "src" / "b" / "user.ts", 'import { shared } from "./util";\nexport { shared };\n')
+    found = [f for f in run(ReachabilityTool(app))[1] if f.rule == "unused-export"]
+    assert [(Path(f.path).relative_to(app).as_posix(), f.confidence) for f in found] == [("src/a/util.ts", "high")]

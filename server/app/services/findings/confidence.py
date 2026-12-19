@@ -46,7 +46,9 @@ Other rules set their own tier where they find the second fact:
 from __future__ import annotations
 
 import hashlib
+from collections import Counter
 import os
+import posixpath
 import re
 import subprocess
 from pathlib import Path
@@ -226,7 +228,23 @@ def names_by_file(repo: Path, listed: list[str], files: Iterable[str], idents: I
     return out
 
 
-def _imports_name(text: Optional[str], name: str, stem: str) -> bool:
+def _resolves_to(g: str, spec: str, r: str) -> bool:
+    """
+    Whether the import path ``spec`` written in file ``g`` names file ``r`` (both relative to the repo). A
+    relative path is resolved from ``g``'s folder; an alias or package path (``@/lib/util``) is matched by
+    the path it ends in. Used when two files share a module name, so one's import is not the other's.
+    """
+    mod = re.sub(r"\.[cm]?[jt]sx?$", "", r)
+    targets = {mod, *([posixpath.dirname(r)] if posixpath.basename(mod) == "index" else [])}
+    spec = re.sub(r"\.[cm]?[jt]sx?$", "", spec)
+    if spec.startswith("."):
+        return posixpath.normpath(posixpath.join(posixpath.dirname(g), spec)) in targets
+    head, _, tail = spec.partition("/")
+    rest = tail if head[:1] in "@~#" and tail else spec
+    return any(t == rest or t.endswith("/" + rest) for t in targets)
+
+
+def _imports_name(text: Optional[str], name: str, stem: str, resolves: Optional[Callable[[str], bool]] = None) -> bool:
     """
     Whether ``text`` imports ``name`` from a path that ends in the module
     ``stem``: ``import { a, NAME } from "~/lib/stem"``, ``const { NAME } =
@@ -236,15 +254,24 @@ def _imports_name(text: Optional[str], name: str, stem: str) -> bool:
     if text is None:
         return False
     clause = rf"\{{[^{{}}]*(?<![\w$]){re.escape(name)}(?![\w$])[^{{}}]*\}}"
-    path = rf"['\"`][^'\"`\n]*(?<=[/'\"`]){re.escape(stem)}(?:\.[\w.]+)?['\"`]"
-    imported = rf"\bimport\s+(?:type\s+)?(?:[\w$]+\s*,\s*)?{clause}\s*from\s*{path}"
-    required = rf"{clause}\s*=\s*(?:await\s+)?(?:require|import)\s*\(\s*{path}"
-    return re.search(f"{imported}|{required}", text) is not None
+
+    def spec(group: str) -> str:
+        return rf"['\"`](?P<{group}>[^'\"`\n]*(?<=[/'\"`]){re.escape(stem)}(?:\.[\w.]+)?)['\"`]"
+
+    imported = rf"\bimport\s+(?:type\s+)?(?:[\w$]+\s*,\s*)?{clause}\s*from\s*{spec('a')}"
+    required = rf"{clause}\s*=\s*(?:await\s+)?(?:require|import)\s*\(\s*{spec('b')}"
+    return any(resolves is None or resolves(m.group("a") or m.group("b")) for m in re.finditer(f"{imported}|{required}", text))
 
 
-def _names_module(text: Optional[str], stem: str) -> bool:
+def _names_module(text: Optional[str], stem: str, resolves: Optional[Callable[[str], bool]] = None) -> bool:
     """Whether ``text`` names a module by ``stem`` as a path segment: ``"./prepare/shared"``, ``"@/lib/fieldProfiles.js"``."""
-    return text is not None and re.search(rf"(?<=[/'\"`]){re.escape(stem)}(?=[/'\"`.])", text) is not None
+    if text is None:
+        return False
+    if resolves is None:
+        return re.search(rf"(?<=[/'\"`]){re.escape(stem)}(?=[/'\"`.])", text) is not None
+    # With two modules of this name, only a path that leads to this one counts.
+    strings = re.findall(rf"['\"`]([^'\"`\n]*(?<=[/'\"`]){re.escape(stem)}(?:\.[\w.]+)?)['\"`]", text)
+    return any(resolves(spec) for spec in strings)
 
 
 def signature(root: Path) -> str:
@@ -303,6 +330,12 @@ def tier_reach(findings: list[Finding], root: Path) -> None:
     index = _index(repo)
     tracked = _tracked(index)
     listed = tracked if tracked is not None else _walk_files(repo)
+    # Two files named alike (`a/util.ts`, `b/util.ts`): an import path must lead to this one to count as a use of it.
+    shared = {st for st, n in Counter(_module_stem(g) for g in listed if _CODE.search(g)).items() if n > 1}
+
+    def leads_to(g: str, r: str, st: str) -> Optional[Callable[[str], bool]]:
+        return (lambda spec: _resolves_to(g, spec, r)) if st in shared else None
+
     by_file = names_by_file(repo, listed, [os.path.basename(rel[f.path]) for f in hits], [n for _, n in exports])
     texts: dict[str, Optional[str]] = {}
 
@@ -317,13 +350,13 @@ def tier_reach(findings: list[Finding], root: Path) -> None:
     unreadable, unrestorable = _git_risk(repo, index, hit_rels)
     # The checkouts below the root are separate projects: a module path cannot import across them.
     owner = {r: _owner(repo, r) for r in hit_rels}
-    _tier_unreachable(hits, rel, by_file, {rel[f.path]: stems[f.path] for f in hits}, text, unreadable, unrestorable, owner)
+    _tier_unreachable(hits, rel, by_file, {rel[f.path]: stems[f.path] for f in hits}, text, unreadable, unrestorable, owner, shared)
     for f, name in exports:
         # Another file imports the name from a path that ends in its module: an import the graph did not
         # resolve. A same-named local, a comment, a string or a re-export is not (10 of 10 hand-checked on visual-notes).
         others = sorted(
             g for g, found in by_file.items()
-            if name in found and g != rel[f.path] and _imports_name(text(g), name, stems[f.path])
+            if name in found and g != rel[f.path] and _imports_name(text(g), name, stems[f.path], leads_to(g, rel[f.path], stems[f.path]))
         )
         if others:
             more = f" and {len(others) - 1} more" if len(others) > 1 else ""
@@ -341,6 +374,7 @@ def _tier_unreachable(
     unreadable: set[str],
     unrestorable: set[str],
     owner: dict[str, Optional[str]],
+    shared: frozenset[str] | set[str] = frozenset(),
 ) -> None:
     hit_rels = {rel[f.path] for f in hits}
     # Who names each hit: every file whose text holds the hit's file name, except the hit itself.
@@ -350,7 +384,9 @@ def _tier_unreachable(
     for r in hit_rels:
         base = os.path.basename(r)
         named_by[r] = sorted(f for f, found in by_file.items() if base in found and f != r)
-        imported_by[r] = sorted(f for f in hit_rels if f != r and _names_module(text(f), stem[r]))
+        imported_by[r] = sorted(
+            f for f in hit_rels if f != r and _names_module(text(f), stem[r], (lambda spec, f=f, r=r: _resolves_to(f, spec, r)) if stem[r] in shared else None)
+        )
 
     why: dict[str, str] = {}
     for r in sorted(hit_rels):
