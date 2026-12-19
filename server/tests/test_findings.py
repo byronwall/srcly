@@ -613,3 +613,42 @@ def test_a_tsgo_package_keeps_a_misspelled_compiler_option(tmp_path: Path, monke
     # One that knows none of them keeps every finding, each with the note.
     got = options({"strict": None, "module": ["commonjs"], "lib": ["es2022"]})
     assert list(got) == [3, 4, 5, 6] and all("9.9.9" in m for m in got.values())
+
+
+def test_a_cached_result_misses_when_an_input_outside_the_scan_changes(plain_repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The input record: a file a tool read beyond the scan (#492), a lost read permission (#597), srcly's own code (#825)."""
+    from app.services import cache, inputs
+
+    store = FindingsCache(tmp_path / "cache")
+    extra = tmp_path / "shared-rules.js"
+    extra.write_text("module.exports = 1;\n")
+
+    class _Reader(_CountingTool):
+        calls = 0
+
+        def check(self):
+            inputs.note(extra)  # runs on a pool thread: the note must reach collect's recording
+            return super().check()
+
+    def again() -> int:
+        collect(plain_repo, fingerprint=cache.fingerprint(plain_repo), tools=[_Reader(plain_repo)], cache=store)
+        return _Reader.calls
+
+    assert again() == 1 and again() == 1
+    extra.write_text("module.exports = 22;\n")
+    assert again() == 2 and again() == 2
+    store.clear_memory()
+    assert again() == 2  # the disk entry keeps the stamps too
+    extra.write_text("module.exports = 22;\n")  # same size, so only its mtime moved: still a miss
+    os.utime(extra, ns=(0, 10**9))
+    assert again() == 3
+
+    util = plain_repo / "pkg" / "util.py"
+    util.chmod(0o200)
+    try:
+        assert again() == 4
+    finally:
+        util.chmod(0o644)
+
+    monkeypatch.setattr(cache, "code_stamp", lambda: "an edited checkout")
+    assert again() == 5 and again() == 5

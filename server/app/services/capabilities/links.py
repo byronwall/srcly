@@ -13,7 +13,7 @@ import os
 import subprocess
 import threading
 from pathlib import Path
-from typing import Any, Dict, List, Set, Tuple
+from typing import Dict, List, Set, Tuple
 
 COMMITS = 1000  # how far back co-change looks
 BULK = 40  # a commit that touches more files than this is a sweep (a rename, a format); skip it
@@ -52,24 +52,20 @@ def _links(root: Path) -> Tuple[Dict[str, Set[str]], Dict[str, Set[str]], Dict[s
     """The file links, from disk while nothing they were built from changed: the scan fingerprint
     (every listed file's stat, srcly's version) and every tsconfig the resolver read, ignored or
     outside the root included. Building the import graph takes seconds on a big repo; the links are small."""
-    from app.services.cache import fingerprint
-    from app.services.deps.tsconfig import config_reads, stamp
+    from app.services import inputs
 
     root = root.resolve()
-    key = fingerprint(root)
+    key = list(inputs.key(root))
     store = _store(root)
     try:
         data = json.loads(store.read_text())
-        if data["key"] == key and all(stamp(Path(p)) == st for p, st in data["configs"].items()):
+        if data["key"] == key and inputs.unchanged(data["configs"]):
+            inputs.carry(data["configs"])
             return tuple({f: set(ts) for f, ts in data[k].items()} for k in ("imports", "barrels", "named"))
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
         pass
-    reads: Dict[Path, Any] = {}  # stamped when read, so an edit during the build misses next time
-    token = config_reads.set(reads)
-    try:
+    with inputs.recording() as reads:  # stamped when read, so an edit during the build misses next time
         out, barrels, named = _build(root)
-    finally:
-        config_reads.reset(token)
     try:
         store.parent.mkdir(parents=True, exist_ok=True)
         tmp = store.with_name(f"{store.name}.{os.getpid()}.{threading.get_ident()}.tmp")

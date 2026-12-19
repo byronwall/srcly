@@ -349,3 +349,21 @@ def test_saved_index_answers_a_new_process_until_an_input_changes(tmp_path: Path
     assert not build()[1]
     write(root, "node_modules/@cfg/base.json", '{"compilerOptions": {"strict": false}}')
     assert build()[1]
+
+
+def test_an_edit_to_an_extended_tsconfig_rebuilds_the_index(tmp_path: Path):
+    """#862: `tsconfig.json` extends `base.config.json`, which holds the alias; only the base changes."""
+    import os
+
+    write(tmp_path, "base.config.json", '{"compilerOptions": {"baseUrl": ".", "paths": {"@lib": ["src/a.ts"]}}}')
+    write(tmp_path, "tsconfig.json", '{"extends": "./base.config.json"}')
+    write(tmp_path, "src/a.ts", "export function tick() {}\n")
+    write(tmp_path, "src/b.ts", "export function tick() {}\n")
+    write(tmp_path, "src/main.ts", 'import { tick } from "@lib";\nexport function run() { tick(); }\n')
+    first = build_symbol_index(tmp_path)
+    assert any(r.target == "src/a.ts#tick" for r in first.references)
+    write(tmp_path, "base.config.json", '{"compilerOptions": {"baseUrl": ".", "paths": {"@lib": ["src/b.ts"]}}}')
+    os.utime(tmp_path / "base.config.json", ns=(0, 10**9))
+    again = build_symbol_index(tmp_path)
+    assert again is not first
+    assert any(r.target == "src/b.ts#tick" for r in again.references) and not any(r.target == "src/a.ts#tick" for r in again.references)
