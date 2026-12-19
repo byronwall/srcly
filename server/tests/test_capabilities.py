@@ -1190,6 +1190,27 @@ def test_suggest_places_a_file_by_its_imports_and_writes_on_request(repo, capsys
     assert check(repo, "base")["ok"]
 
 
+
+def test_suggest_reads_co_change_inside_a_checked_out_submodule(repo, tmp_path, capsys):
+    # Two files of a submodule changed together twice, with no import between them (#600).
+    lib = tmp_path / "lib"
+    lib.mkdir()
+    _git(lib, "init", "-q", "-b", "main")
+    _git(lib, "config", "user.email", "t@example.com")
+    _git(lib, "config", "user.name", "T")
+    for i in range(2):
+        _write(lib, {"a.ts": f"export const a = {i};\n", "new.ts": f"export const n = {i};\n"})
+        _git(lib, "add", ".")
+        _git(lib, "commit", "-q", "-m", f"lib {i}")
+    _git(repo, "-c", "protocol.file.allow=always", "submodule", "add", "-q", str(lib), "nested")
+    _git(repo, "commit", "-q", "-m", "submodule")
+    area = repo / "docs/capabilities/collections.yaml"
+    area.write_text(area.read_text().replace("  entry: [src/Board.tsx]", "  entry: [src/Board.tsx, nested/a.ts]"))
+    data = json.loads(_cli(capsys, "capabilities", "suggest", str(repo), "--format", "json"))
+    picks = {s["path"]: s for s in data["suggestions"]}
+    assert picks["nested/new.ts"]["owner"] == "board" and "changed with its files in 2 commits" in picks["nested/new.ts"]["reason"]
+
+
 AUTHORING_AREA = """\
 a:
   title: A
