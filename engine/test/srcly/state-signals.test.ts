@@ -3,6 +3,7 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { abort, isFetching, refresh } from "../../examples/state-signals/src/review/self-bump";
 import { Loader } from "../../examples/state-signals/src/review/stale-exits";
+import * as panel from "../../examples/state-signals/src/review/call-receivers";
 import * as resume from "../../examples/state-signals/src/review/resume";
 import { builtinLibraryModels, standardMemberModel } from "../../src/analysis/library-models";
 import { stateSignalsOp } from "../../src/srcly/ops/state-signals";
@@ -146,6 +147,25 @@ describe("stateSignals", () => {
     const panel = result.clusters.find((c) => c.file === "src/review/alias-panel.ts");
     expect(panel?.slots).toEqual(["panel.open", "panel.pinned", "panel.width"]);
     expect(panel?.writers.map((w) => w.name).sort()).toEqual(["hide", "pin", "show"]);
+  });
+
+  it("binds aliases before reassignment and folds nested fields through their original receiver", () => {
+    const cluster = result.clusters.find((c) => c.file.endsWith("/snapshot-alias.ts"));
+    expect(cluster?.slots).toEqual(["first.a", "first.b", "first.c", "this.inner", "this.ready", "this.size"]);
+    expect(cluster?.writers.map((w) => w.name).sort()).toEqual(["direct", "indirect", "writeFirst", "writeSaved"]);
+  });
+
+  it("checks each cancellation against the same instance at runtime", async () => {
+    const missing = [];
+    for (const cancel of [panel.external, panel.viaParameter, panel.viaHelper, panel.wrongReceiver, panel.shadow, panel.conditional]) {
+      const pending = panel.start();
+      cancel();
+      await pending;
+      if (panel.isBusy()) missing.push(cancel === panel.viaParameter ? "cancel" : cancel.name);
+    }
+    expect(missing).toEqual(["cancel", "wrongReceiver", "shadow", "conditional"]);
+    const findings = result.tokens.filter((t) => t.file.endsWith("/call-receivers.ts")).flatMap((t) => t.findings);
+    expect(findings.filter((f) => f.stuck).flatMap((f) => f.missing.map((b) => b.name)).sort()).toEqual(missing.sort());
   });
 
   it("Rule C: draftably's file session sets status to 6 values from 7 functions", () => {
