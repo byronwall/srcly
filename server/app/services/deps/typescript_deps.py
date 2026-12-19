@@ -96,6 +96,8 @@ class TsFileInfo:
     # Top-level declaration nodes, kept for symbol-usage analysis.
     decl_nodes: Dict[str, Node] = field(default_factory=dict)
     tree_root: Optional[Node] = None
+    # exported name (bytes) → its first `export { }` specifier node; filled on first use by reachability
+    export_specifiers: Optional[Dict[bytes, Node]] = None
     # SHA-256 of the bytes parsed: a fix made from this tree applies only to these bytes.
     digest: str = ""
 
