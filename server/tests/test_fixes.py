@@ -495,3 +495,19 @@ def test_a_root_typed_in_another_case_is_spelled_as_on_disk(tmp_path: Path) -> N
     if not typed.exists():
         pytest.skip("case-sensitive volume: `CLIENT` is another folder")
     assert fixes.on_disk(typed) == tmp_path / "client"
+
+
+def test_copy_ignored_fills_an_ignored_folder_the_copy_already_holds_for_a_venv(tmp_path):
+    from app.services.findings import verify
+
+    top, copy = tmp_path / "top", tmp_path / "copy"
+    subprocess.run(["git", "init", "-q", str(top)], check=True)
+    (top / ".gitignore").write_text("build/\n")
+    (top / "build" / "python-env").mkdir(parents=True)
+    (top / "build" / "gen").mkdir()
+    (top / "build" / "gen" / "types.d.ts").write_text("export type T = 1;\n")
+    (top / "build" / "index.d.ts").write_text("export {};\n")
+    # `copy_checkout` made `build/` only to hold the venv's link.
+    (copy / "build" / "python-env").mkdir(parents=True)
+    verify.copy_ignored(copy, top, {"."})
+    assert (copy / "build" / "gen" / "types.d.ts").is_file() and (copy / "build" / "index.d.ts").is_file()
