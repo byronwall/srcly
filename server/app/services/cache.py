@@ -70,6 +70,17 @@ class CachedAnalysis:
     created_at: float
 
 
+def write_atomic(path: Path, data: bytes) -> None:
+    """Write ``data`` to ``path`` through a temp file beside it and ``os.replace``, so a reader never
+    sees a half-written file and a failed write leaves the old one. Atomic on POSIX and Windows."""
+    tmp = path.with_name(f"{path.name}.{os.getpid()}.{threading.get_ident()}.tmp")
+    try:
+        tmp.write_bytes(data)
+        os.replace(tmp, path)
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
 def cache_dir() -> Path:
     override = os.environ.get(CACHE_DIR_ENV)
     if override:

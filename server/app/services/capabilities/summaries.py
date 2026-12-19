@@ -20,10 +20,8 @@ from __future__ import annotations
 
 import hashlib
 import json
-import os
 import re
 import shlex
-import threading
 import time
 from contextlib import contextmanager
 from pathlib import Path
@@ -34,7 +32,7 @@ try:
 except ImportError:  # Windows: no lock; concurrent applies there can still lose an answer
     fcntl = None  # type: ignore[assignment]
 
-from app.services.cache import cache_dir
+from app.services.cache import cache_dir, write_atomic
 
 FORMAT = 1
 PACK_LINES = 400  # lines of each file in a prompt pack; a longer file is cut with a note
@@ -88,9 +86,7 @@ def load(root: Path) -> Dict[str, Dict[str, Any]]:
 def _save(root: Path, files: Dict[str, Dict[str, Any]]) -> None:
     path = store_path(root)
     path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(f"{path.name}.{os.getpid()}.{threading.get_ident()}.tmp")
-    tmp.write_text(json.dumps({"format": FORMAT, "root": str(root.resolve()), "files": files}, indent=1, sort_keys=True))
-    os.replace(tmp, path)
+    write_atomic(path, json.dumps({"format": FORMAT, "root": str(root.resolve()), "files": files}, indent=1, sort_keys=True).encode("utf-8"))
 
 
 def shown(entry: Optional[Dict[str, Any]], data: Optional[bytes]) -> Optional[Dict[str, Any]]:
