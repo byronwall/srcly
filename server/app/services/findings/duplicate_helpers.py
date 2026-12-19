@@ -833,4 +833,4 @@ class DuplicateHelperTool(RepoTool):
         # A copy outside the scanned folder still counts: a folder scan lists what the repo scan lists.
         files = [f for f in discover_files(self.repo).files if f.endswith(EXTENSIONS)]
         findings, checked = check_files(self.repo, files, self.id, deadline)
-        return [f for f in findings if self.inside(f.path)], [c for c in checked if self.inside(c)]
+        return self.keep(findings), [c for c in checked if self.inside(c)]

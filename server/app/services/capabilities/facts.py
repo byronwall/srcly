@@ -102,7 +102,8 @@ def report_section(
     tops: List[Tuple[Dict[str, Any], Dict[str, Any]]] = []
     for n in result["nodes"]:
         own = _code_files(n)
-        top = next((f for f in findings if f["path"] in own), None)
+        # A finding names its own file and the byte-identical copies it stands for: it is each one's top finding.
+        top = next((f for f in findings if own.keys() & {f["path"], *f.get("copies", ())}), None)
         if top:
             tops.append((n, top))
     tops.sort(key=lambda pair: (-pair[1]["score"], pair[0]["id"]))
