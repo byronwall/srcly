@@ -1138,9 +1138,20 @@ def analyze(root: Path, files: Optional[list[Path]] = None, tool_id: str = "srcl
                 row = clause.start_point.row + 1
                 add(f, row, row, clause.start_point.column + 1, "unused-export", f"`{name}` is in an `export {{ }}` clause here but is never imported from this file: delete it from the clause")
                 continue
+            # Another public name of the same binding that is used: the code is used, only this name is not (#1030).
+            alias = next(
+                (k for k, v in sorted(info.local_exports.items()) if v == local and k != name and ((f, k) in exposed or graph.users.get((f, k), set()) - {f})),
+                None,
+            )
             if passers:
                 via = ", ".join(sorted(_rel(p, root) for p in passers))
                 add(f, line, end, col, "unused-export", f"`{name}` is re-exported by {via} but never imported")
+            elif alias is not None:
+                used_as = f"`{name}` is never imported, but its binding is used as `{alias}`"
+                if _export_specifier(info, name) is not None:
+                    add(f, line, end, col, "unused-export", f"{used_as}: delete it from the `export {{ }}` clause")
+                else:
+                    add(f, line, end, col, "unused-export", f"{used_as}: drop `export`", _drop_export_fix(info, local) if name == local else None)
             elif _used_in_own_file(info, local):
                 if pinned is None:
                     seen = [v for k, v in info.local_exports.items() if (f, k) in exposed or graph.users.get((f, k), set()) - {f}]
