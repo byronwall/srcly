@@ -13,7 +13,7 @@ is part of the function that holds it, so its calls count as that function's cal
 ``new X()`` runs X's constructor: its own one, with the calls of X's instance field initializers,
 or the class itself when it declares none. A class with no constructor of its own then runs the
 one it inherits. A call a function makes to itself is no edge: the reader shows it as a row, and
-no count changes.
+no count changes. So is a call a nested helper makes to itself, shown under the function that holds it.
 
 Entries come in groups:
 
@@ -94,6 +94,8 @@ class CallGraph:
         self.sites: Dict[Tuple[str, str], List[int]] = defaultdict(list)
         # unit -> the lines where it calls itself. No edge: only the reader shows them.
         self.recursion: Dict[str, List[int]] = defaultdict(list)
+        # unit -> a function nested in it -> the lines where that function calls itself.
+        self.inner: Dict[str, Dict[str, List[int]]] = defaultdict(lambda: defaultdict(list))
         # A constructor with its class's field initializers: the lines a reader needs for it.
         self.spans: Dict[str, Tuple[int, int]] = {}
         # Python class id -> its method resolution order (None: no consistent order).
@@ -120,7 +122,7 @@ class CallGraph:
         for s in list(S.values()):
             if s.kind == "class" and s.language == "py":
                 self._super_inits(s.id)
-        for lines in [*self.sites.values(), *self.recursion.values()]:
+        for lines in [*self.sites.values(), *self.recursion.values(), *(ls for d in self.inner.values() for ls in d.values())]:
             lines[:] = sorted(set(lines))
         for a, targets in self.calls.items():
             targets.sort(key=lambda t: (self.sites[(a, t)][0], t))
@@ -138,14 +140,29 @@ class CallGraph:
             lo, hi = self.span(a)
             self.spans[a] = (min(lo, line), max(hi, line))
         if a == b:
-            # A call back into the function itself. A call to a helper nested in it is not one.
+            # A call back into the function itself. A call to a helper nested in it is not one,
+            # unless it comes from inside that helper: the helper calls itself.
             if callee == a:
                 self.recursion[a].append(line)
+            elif self._inside(source, callee):
+                self.inner[a][callee].append(line)
             return
         self.callers[b].add(a)
         if (a, b) not in self.sites:
             self.calls[a].append(b)
         self.sites[(a, b)].append(line)
+
+    def _inside(self, sid: str, holder: str) -> bool:
+        """Whether ``sid`` is ``holder`` or nested in it."""
+        S = self.index.symbols
+        for _ in range(50):
+            if sid == holder:
+                return True
+            s = S.get(sid)
+            if not s or not s.container:
+                return False
+            sid = s.container
+        return False
 
     def span(self, unit: str) -> Tuple[int, int]:
         """The lines to read for a unit: every line that makes one of its calls is inside."""
@@ -303,11 +320,11 @@ class CallGraph:
             rows.append(TreeRow(id=i, depth=depth, state="open", at=at))
             done.add(i)
             path.add(i)
-            own = self.recursion.get(i)
-            first = lambda c: (own if c == i else self.sites[(i, c)])[0]  # noqa: E731
-            for c in sorted([*self.calls.get(i, ()), *([i] if own else [])], key=lambda c: (first(c), c)):
-                if c == i:
-                    rows.append(TreeRow(id=i, depth=depth + 1, state="recursion", at=own))
+            own = {**({i: self.recursion[i]} if self.recursion.get(i) else {}), **self.inner.get(i, {})}
+            first = lambda c: (own[c] if c in own else self.sites[(i, c)])[0]  # noqa: E731
+            for c in sorted([*self.calls.get(i, ()), *own], key=lambda c: (first(c), c)):
+                if c in own:
+                    rows.append(TreeRow(id=c, depth=depth + 1, state="recursion", at=own[c]))
                     continue
                 lines = self.sites[(i, c)]
                 if parent.get(c) == i:
