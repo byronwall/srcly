@@ -26,6 +26,7 @@ from typing import Any, Dict, List, Optional, Set, Tuple
 import yaml
 
 from app.services import file_classes
+from app.services.cache import write_atomic
 from app.services.capabilities import anchors, links
 from app.services.capabilities.check import TEST_CLASSES, _area_texts, _head_tree, _git, eligible_sizes
 from app.services.capabilities.model import CODE_ROLES, Capability, CapabilityMap, _StrictLoader, load
@@ -71,6 +72,9 @@ def add_paths(text: str, cid: str, role: str, paths: List[str], only: Optional[L
         i = mark.line if mark.column > 0 else mark.line - 1
         # Inside a block scalar (| or >) a line starting with # is text, not a comment.
         block_scalar = isinstance(node, yaml.ScalarNode) and node.style in ("|", ">")
+        # A keep (|+ or >+) scalar owns its trailing blank lines: only it ends a value in two newlines.
+        if block_scalar and node.value.endswith("\n\n"):
+            return i
         while i >= 0 and (not lines[i].strip() or (not block_scalar and lines[i].lstrip().startswith("#"))):
             i -= 1
         return i
@@ -155,7 +159,7 @@ def _write(root: Path, plan: Dict[str, List[Tuple[str, str, List[str]]]]) -> Non
             raise SystemExit(f"could not add the paths to {file} without changing anything else; nothing written")
         out[path] = text
     for path, text in out.items():
-        path.write_bytes(text.encode("utf-8"))
+        write_atomic(path, text.encode("utf-8"))
 
 
 class _Map:
@@ -312,7 +316,7 @@ def claim_names(root: Path, cid: str, path: str, names: List[str]) -> str:
         expected[cid][role] = items
         if yaml.load(text, Loader=_StrictLoader) != expected:
             raise SystemExit(f"could not add the names to {n.file} without changing anything else; nothing written")
-        file.write_bytes(text.encode("utf-8"))
+        write_atomic(file, text.encode("utf-8"))
     others = sorted({c for c in m.owners.get(path, []) if c != cid})
     out = [f"{cid} ({n.file}):", f"  {path}: added {len(new)} of {len(names)} names to only:"]
     out += [f"    + {x} (lines {found[x][0].line}-{found[x][0].end_line})" for x in new]

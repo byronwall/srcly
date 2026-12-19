@@ -1204,6 +1204,12 @@ b:
   implementation:
     - src/b.ts
     # trailing comment of b
+c:
+  title: C
+  promise: R
+  how: |+
+    Kept, with its blank line
+
 """
 
 
@@ -1214,6 +1220,8 @@ b:
         ("a", "entry", False, "  entry:  # the route\n    - src/a.ts\n    - src/n.ts\n  how:"),
         ("b", "implementation", False, "    - src/b.ts\n    - src/n.ts\n    # trailing comment of b\n"),
         ("b", "tests", True, "    - src/b.ts\r\n  tests:\r\n    - src/n.ts\r\n    # trailing comment of b\r\n"),
+        # A keep (|+) scalar's trailing blank line stays inside it (#599).
+        ("c", "implementation", False, "    Kept, with its blank line\n\n  implementation:\n    - src/n.ts\n"),
     ],
 )
 def test_add_paths_changes_only_the_list(tmp_path, cid, role, crlf, expect):
