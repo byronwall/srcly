@@ -1,0 +1,78 @@
+// @vitest-environment jsdom
+import { createComponent } from "solid-js";
+import { render } from "solid-js/web";
+import { afterEach, expect, it, vi } from "vitest";
+import { go, location, replace } from "../../navigation/store";
+import FlowsView from "./FlowsView";
+
+vi.mock("lucide-solid", () => ({
+  Search: () => null, X: () => null, ChevronRight: () => null,
+  BookOpen: () => null, Code2: () => null, GitFork: () => null,
+}));
+
+afterEach(() => { vi.unstubAllGlobals(); });
+
+function mount() {
+  const requests: { url: URL; reply: (status: number) => Promise<void> }[] = [];
+  vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
+  vi.stubGlobal("fetch", (href: string) => new Promise<Response>((resolve) => {
+    const url = new URL(href);
+    const group = url.searchParams.get("group") ?? "roots";
+    const file = `${group}.ts`;
+    const map = {
+      root: url.searchParams.get("path"), group, groups: [{ name: group, flows: 1 }], sharedAt: 2, together: [], depth: 4,
+      flows: [{ id: `${file}#run`, name: "run", file, line: 1, functions: 2, files: [[file, 0], ["lib.ts", 1]] }],
+    };
+    requests.push({
+      url,
+      async reply(status) {
+        resolve(Response.json(status === 200 ? map : { detail: "Missing group" }, { status }));
+        await new Promise((done) => setTimeout(done, 0));
+      },
+    });
+  }));
+  replace({ view: "flows", repo: "/repo", fgroup: "a", fsel: "a.ts#run" });
+  const host = document.createElement("div");
+  document.body.append(host);
+  const unmount = render(() => createComponent(FlowsView, { rootPath: "/repo", onOpenAt: vi.fn() }), host);
+  return { requests, host, dispose() { unmount(); host.remove(); } };
+}
+
+it("ignores the first visit's 404 after returning to the same group and clears old rows during a switch", async () => {
+  const { requests, host, dispose } = mount();
+  try {
+    go({ fgroup: "b", fsel: undefined });
+    await requests[1].reply(200);
+    expect(host.querySelector('[data-flow-row="b.ts#run"]')).toBeTruthy();
+    window.history.back();
+    await vi.waitFor(() => expect(requests).toHaveLength(3));
+    expect.soft(host.querySelector("[data-flow-row]")).toBeNull();
+    await requests[2].reply(200);
+    await requests[0].reply(404);
+    expect(location().fgroup).toBe("a");
+    expect(location().fsel).toBe("a.ts#run");
+    expect(host.querySelector('[data-flow-group="a"]')).toBeTruthy();
+    expect(requests).toHaveLength(3);
+  } finally { dispose(); }
+});
+
+it("only a mounted view's current 404 may fall back to the default group", async () => {
+  const old = mount();
+  old.dispose();
+  const { requests, host, dispose } = mount();
+  try {
+    await old.requests[0].reply(404);
+    expect(location().fgroup).toBe("a");
+    await requests[0].reply(404);
+    expect(location().fgroup).toBeUndefined();
+    expect(location().fsel).toBeUndefined();
+    expect(requests[1].url.searchParams.has("group")).toBe(false);
+    await requests[1].reply(404);
+    expect(requests).toHaveLength(2);
+    host.querySelector<HTMLButtonElement>("[data-flows-retry]")!.click();
+    expect(host.querySelector("[data-flows-loading]")).toBeTruthy();
+    await requests[2].reply(200);
+    expect(host.querySelector('[data-flow-group="roots"]')).toBeTruthy();
+    expect(requests).toHaveLength(3);
+  } finally { dispose(); }
+});
