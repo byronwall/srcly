@@ -573,21 +573,21 @@ def _author(header: List[str]) -> str:
     return f"{name} <{email}>" if email else name
 
 
-def _renames_between(root: Path, spans: List[Tuple[str, str]]) -> List[List[Tuple[str, str]]]:
-    """For each ``(a, b)``, ``(path at a, path at b)`` for each file Git sees moved between the two
-    commits. One ``git diff-tree --stdin`` for all of them: a repo with a hundred merges in the window
-    spent seconds starting a ``git diff`` per merge."""
+def _changes_between(root: Path, spans: List[Tuple[str, str]], *opts: str) -> List[List[Tuple[str, str, str]]]:
+    """For each ``(a, b)``, the ``(status, old, new)`` changes from commit a to commit b, as `git log`
+    reads them with ``opts``. One ``git diff-tree --stdin`` for all of them: a repo with a hundred merges
+    in the window spent seconds starting a ``git diff`` per merge. A span Git cannot read gives none."""
     if not spans:
         return []
     try:
         # `git log` above, like `git diff`, honors diff.relative; the plumbing diff-tree needs it asked for.
         relative = ["--relative"] if run_git(root, "config", "--type=bool", "--default=false", "diff.relative").strip() == "true" else []
         # A line "b a" diffs a → b; --always prints each b's header even when nothing changed.
-        out = run_git(root, "diff-tree", "--stdin", "--always", "-r", "--raw", "-z", "--find-renames", *relative, input="".join(f"{b} {a}\n" for a, b in spans))
+        out = run_git(root, "diff-tree", "--stdin", "--always", "-r", "--raw", "-z", "--find-renames", *opts, *relative, input="".join(f"{b} {a}\n" for a, b in spans))
     except GitError:
         return [[] for _ in spans]
     tokens = out.split("\0")
-    found: List[List[Tuple[str, str]]] = []
+    found: List[List[Tuple[str, str, str]]] = []
     i = 0
     while i < len(tokens):
         tok = tokens[i].lstrip("\n")
@@ -598,10 +598,10 @@ def _renames_between(root: Path, spans: List[Tuple[str, str]]) -> List[List[Tupl
             continue
         status = tok.rsplit(" ", 1)[-1][:1]
         if status in "RC":
-            if status == "R":
-                found[-1].append((tokens[i + 1], tokens[i + 2]))
+            found[-1].append((status, tokens[i + 1], tokens[i + 2]))
             i += 3
         else:
+            found[-1].append((status, tokens[i + 1], tokens[i + 1]))
             i += 2
     if len(found) != len(spans):  # never expected; reading it wrong would misname files, so read none
         return [[] for _ in spans]
@@ -628,7 +628,8 @@ def history(root: Path, days: int = 90) -> Dict[str, Any]:
     since = f"--since-as-filter={days} days ago"
     # -B breaks a rewritten file apart so a move that leaves a shim reads as a move (_promote_moves); /100%
     # keeps its numstat the real edit, not "every line deleted and added" for a file rewritten past 60%.
-    diff = ["--use-mailmap", "--raw", "--numstat", "-z", "-B/100%", "--find-renames", f"--format={HEADER}"]
+    breaks = ["-B/100%"]
+    diff = ["--use-mailmap", "--raw", "--numstat", "-z", *breaks, "--find-renames", f"--format={HEADER}"]
     try:
         if run_git(root, "rev-parse", "--is-shallow-repository").strip() == "true":
             return {"status": "unavailable", "lens": "history", "reason": SHALLOW_REASON}
@@ -639,20 +640,23 @@ def history(root: Path, days: int = 90) -> Dict[str, Any]:
         reach = max((i for i, sha in enumerate(topo) if sha in inwin), default=-1) + 1
         first = [sha for sha in run_git(root, "rev-list", "--first-parent", "HEAD").split()]
         position = {sha: i for i, sha in enumerate(topo)}
-        on_line = sum(1 for sha in first if position[sha] < reach)
-        line = run_git(root, "log", "--first-parent", "--diff-merges=first-parent", f"-n{on_line}", *diff) if on_line else ""
-        # Every commit back to there, newest first in topological order; merges off the line print no diff.
+        on_line = [sha for sha in first if position[sha] < reach]
+        # Every commit back to there, newest first in topological order; merges print no diff.
         every = run_git(root, "log", "--topo-order", f"-n{reach}", *diff) if reach else ""
         listed = run_git(root, "ls-files", "-z", "--cached", "--others", "--exclude-standard")
         paths = disk_paths(root, set(filter(None, listed.split("\0"))))
         staged = run_git(root, "ls-files", "-z", "--stage")
     except (GitError, subprocess.SubprocessError, OSError) as exc:
         return {"status": "unavailable", "lens": "history", "reason": str(exc).strip() or "Git could not read the history"}
-    chain = _log_records(line)
-    on_chain = {h[0] for h, _, _ in chain}
     records = _log_records(every)
     order = {h[0]: i for i, (h, _, _) in enumerate(records)}
     graph = {h[0]: (h, changes, counts) for h, changes, counts in records}
+    # The first-parent line is in that log too: each commit's own diff is already read. A merge's diff
+    # against its first parent carries the renames made on its branch; it counts no lines.
+    on_chain = set(on_line)
+    merged = [(graph[sha][0][1].split()[0], sha) for sha in on_line if len(graph[sha][0][1].split()) > 1]
+    sides = dict(zip((b for _, b in merged), _changes_between(root, merged, *breaks)))
+    chain = [(graph[sha][0], _promote_moves(sides[sha]), {}) if sha in sides else graph[sha] for sha in on_line]
 
     # The commits each merge brought in: reachable from its other parents, stopping at the first-parent
     # line. A commit reachable from two merges (a branch merged twice) belongs to the older one, so it
@@ -697,7 +701,8 @@ def history(root: Path, days: int = 90) -> Dict[str, Any]:
 
     # A rename on the first-parent side since the fork: the branch's commits still use the old name.
     merges = [h for h, _, _ in chain if len(h[1].split()) > 1 and brought[h[0]]]
-    moved = dict(zip((h[0] for h in merges), _renames_between(root, [(h[1].split()[1], h[0]) for h in merges])))
+    spans = _changes_between(root, [(h[1].split()[1], h[0]) for h in merges])
+    moved = {h[0]: [(old, new) for status, old, new in ch if status == "R"] for h, ch in zip(merges, spans)}
     names = _TodayNames(root, set(paths))
     for header, changes, counts in chain:
         parents = header[1].split()
