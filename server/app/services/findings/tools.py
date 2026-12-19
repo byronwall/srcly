@@ -274,4 +274,24 @@ def find_within(root: Path, names: frozenset[str], max_depth: int = 4) -> list[P
             d for d in dirnames if d not in _PRUNED_DIRS and not (d.startswith(".") and d not in {".config"})
         )
         found.extend(Path(dirpath) / name for name in sorted(filenames) if name in names)
-    return sorted(found)
+    # A config Git ignores (a scratch app, a vendored copy) is not the project's: no tool runs there.
+    ignored = _git_ignored(root, found)
+    return sorted(f for f in found if f not in ignored)
+
+
+def _git_ignored(root: Path, paths: list[Path]) -> set[Path]:
+    """The ``paths`` that Git ignores and does not track; none when ``root`` is in no Git repository."""
+    if not paths:
+        return set()
+    try:
+        proc = subprocess.run(
+            ["git", "-C", str(root), "check-ignore", "-z", "--stdin"],
+            input="\0".join(str(p) for p in paths).encode(),
+            capture_output=True,
+            timeout=10,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return set()
+    if proc.returncode not in (0, 1):  # 1: nothing ignored; 128: not a repository
+        return set()
+    return {Path(n).resolve() if os.path.isabs(n) else (root / n).resolve() for n in proc.stdout.decode().split("\0") if n}
