@@ -560,10 +560,12 @@ export default function CapabilitiesView(props: {
     })
   );
   const history = () => histCache()[win()];
-  const gapPoints = createMemo(() => {
+  const gapPlot = createMemo(() => {
     const h = history();
-    if (h?.status !== "ok" || props.map?.status !== "checked") return [];
-    return testGapPoints(props.map, h.files).map((p) => {
+    return h?.status === "ok" && props.map?.status === "checked" ? testGapPoints(props.map, h.files, h.unmeasured) : { points: [], unmeasured: [] };
+  });
+  const gapPoints = createMemo(() => {
+    return gapPlot().points.map((p) => {
       const folder = folderOfUnclaimed(p.id);
       return { node: { name: folder !== null ? `Unclaimed: ${folder}/` : byId().get(p.id)!.title, type: "capability", path: p.id }, x: p.x, y: p.y };
     });
@@ -1439,7 +1441,7 @@ export default function CapabilitiesView(props: {
           <Show
             when={props.map?.status === "checked" && (selected() === UNCLAIMED || folderOfUnclaimed(selected() ?? "") !== null)}
             fallback={
-              <Show when={current()} fallback={gaps() ? <GapsPanel groups={gapGroups()} selected={quadrant()} onQuadrant={setQuadrant} byId={byId()} loose={looseFolders()} days={win()} onSelect={select} onHover={hoverIn} onHoverOut={hoverOut} /> : guide() ? <GuidePanel guide={guide()!} byId={byId()} at={sectionAt()} onAt={setSectionAt} onSelect={select} onOpenAt={props.onOpenAt} onClose={() => setGuide(null)} /> : <Overview
+              <Show when={current()} fallback={gaps() ? <GapsPanel groups={gapGroups()} unmeasured={gapPlot().unmeasured} selected={quadrant()} onQuadrant={setQuadrant} byId={byId()} loose={looseFolders()} days={win()} onSelect={select} onHover={hoverIn} onHoverOut={hoverOut} /> : guide() ? <GuidePanel guide={guide()!} byId={byId()} at={sectionAt()} onAt={setSectionAt} onSelect={select} onOpenAt={props.onOpenAt} onClose={() => setGuide(null)} /> : <Overview
                     map={props.map}
                     byId={byId()}
                     lens={lens()}
@@ -1918,6 +1920,8 @@ function GuidePanel(props: {
 /** Test gaps in the rail: the four quadrants as on the plot, then the picked quadrant's capabilities. */
 function GapsPanel(props: {
   groups: Record<QuadrantId, { id: string; x: number; y: number }[]>;
+  /** Capabilities and unclaimed folders left off the plot: some of their code is in a submodule. */
+  unmeasured: string[];
   selected: QuadrantId;
   onQuadrant: (id: QuadrantId) => void;
   byId: Map<string, CapNode>;
@@ -1955,6 +1959,11 @@ function GapsPanel(props: {
             {rings() ? "Rings are unclaimed code" : "Unclaimed code, not plotted now"}: {fmt(looseTotal().loc)} LOC in {fmt(looseTotal().files)} {filesWord(looseTotal().files)}
             {rings() ? `, one per folder (${rings()}), at 0 test lines because no capability links a test to it.` : ". No capability links a test to it."}
             {rings() && bare() ? ` ${bare()} ${bare() === 1 ? "folder has" : "folders have"} no code lines, so ${bare() === 1 ? "it is" : "they are"} not plotted.` : ""}
+          </p>
+        </Show>
+        <Show when={props.unmeasured.length}>
+          <p class="rail-prose" data-cap-gaps-unmeasured>
+            Not plotted: {props.unmeasured.map((id) => named(id).name).join(", ")}. Some of {props.unmeasured.length === 1 ? "its" : "their"} code is in a submodule, whose history this repository's Git log does not hold, so its churn is unknown.
           </p>
         </Show>
       </div>
