@@ -43,7 +43,8 @@ export default defineConfig({
       command: `uv run --directory ../server uvicorn app.main:app --port ${API_PORT}`,
       url: `http://localhost:${API_PORT}/api/metrics/catalog`,
       cwd: here,
-      env: { SRCLY_ENGINE_DEV: "1", SRCLY_CACHE_DIR: cacheDir },
+      // No lint or type checks: no spec reads them, and their analyzers slowed every page load (SRCLY_FINDINGS).
+      env: { SRCLY_ENGINE_DEV: "1", SRCLY_CACHE_DIR: cacheDir, SRCLY_FINDINGS: "0" },
       reuseExistingServer: false,
       timeout: 120_000,
     },
