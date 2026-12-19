@@ -51,6 +51,24 @@ describe("the result cache across engine processes", () => {
     } finally {
       fs.writeFileSync(file, original);
     }
+
+    // A new file that nothing imports (#796): a running session reads stale, and the cache misses.
+    const fourth = startEngine(solidRoute, [], env);
+    await fourth.request(1, "hello", { protocol: 1 });
+    await fourth.request(2, "anchorGraph", { file: "src/components/ViewerCard.tsx", name: "ViewerCard", line: 3, direction: "forward" });
+    expect((await fourth.request(2, "status")).result).toMatchObject({ built: true, stale: false });
+    const orphan = path.join(solidRoute, "src/components/Orphan.tsx");
+    fs.writeFileSync(orphan, "export const Orphan = () => null;\n");
+    try {
+      expect((await fourth.request(3, "status")).result).toMatchObject({ stale: true });
+      await fourth.close();
+      const fifth = startEngine(solidRoute, [], env);
+      await fifth.request(1, "hello", { protocol: 1 });
+      expect(((await fifth.request(2, "status")).result as { built: boolean }).built).toBe(false);
+      await fifth.close();
+    } finally {
+      fs.rmSync(orphan, { force: true });
+    }
     fs.rmSync(dir, { recursive: true, force: true });
   }, 120_000);
 });
