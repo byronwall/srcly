@@ -292,9 +292,23 @@ def test_each_public_name_of_one_binding_is_its_own_export(tmp_path: Path) -> No
 
     got = {(Path(f.path).name, f.line, f.rule): f.message for f in analyze(tmp_path)}
     assert got == {
-        ("pair.ts", 2, "unused-export"): "`spare` is exported but never used",
+        ("pair.ts", 2, "unused-export"): "`spare` is never imported, but its binding is used as `a`: delete it from the `export { }` clause",
         ("own.ts", 3, "export-used-in-file-only"): "`renamed` is used only in this file: delete it from the `export { }` clause",
     }
+
+
+def test_a_binding_imported_as_the_default_is_not_never_used(tmp_path: Path) -> None:
+    """#1030: `export const X` and `export default X`, imported as the default: the binding is used, only the name is not."""
+    app = tmp_path.resolve() / "app"
+    _write(app / "package.json", '{"name": "app"}')
+    _write(app / "src" / "Toc.tsx", "export const Toc = () => 1;\nexport default Toc;\n")
+    _write(app / "src" / "index.ts", 'import Toc from "./Toc";\nToc();\n')
+
+    found = analyze(tmp_path)
+    got = {(Path(f.path).name, f.line, f.rule): f.message for f in found}
+    assert got == {("Toc.tsx", 1, "unused-export"): "`Toc` is never imported, but its binding is used as `default`: drop `export`"}
+    fix = next(f.fix for f in found if f.path.endswith("Toc.tsx"))
+    assert fix and fix["title"] == "drop `export` from `Toc`"
 
 
 def test_messages_name_the_right_action(tmp_path: Path) -> None:
