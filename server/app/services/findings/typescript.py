@@ -297,7 +297,8 @@ def eslint_configs(root: Path, stop: Optional[Path]) -> list[Path]:
     return out
 
 
-def parse_eslint(stdout: str, tool_id: str) -> tuple[list[Finding], list[str]]:
+def parse_eslint(stdout: str, tool_id: str) -> tuple[list[Finding], list[str], dict[str, str]]:
+    """ESLint's JSON → (findings, files it linted, files it could not parse → why)."""
     try:
         data = json.loads(stdout)
     except json.JSONDecodeError as exc:
@@ -306,10 +307,14 @@ def parse_eslint(stdout: str, tool_id: str) -> tuple[list[Finding], list[str]]:
         raise ToolFailed("unexpected JSON output")
     findings: list[Finding] = []
     files: list[str] = []
+    unread: dict[str, str] = {}
     for entry in data:
         path = os.path.realpath(entry.get("filePath", ""))
         files.append(path)
         for msg in entry.get("messages") or []:
+            if msg.get("fatal"):
+                # No rule ran on a file ESLint could not parse: its rules' counts there are not 0.
+                unread.setdefault(path, f"parse error at line {int(msg.get('line') or 1)}")
             line = int(msg.get("line") or 1)
             findings.append(
                 Finding(
@@ -323,7 +328,7 @@ def parse_eslint(stdout: str, tool_id: str) -> tuple[list[Finding], list[str]]:
                     tool=tool_id,
                 )
             )
-    return findings, files
+    return findings, files, unread
 
 
 class EslintTool(Tool):
@@ -352,8 +357,9 @@ class EslintTool(Tool):
             if any(_ESLINT_ALL_IGNORED.search(stream) for stream in (out.stderr, out.stdout)):
                 raise ToolFailed("all selected files are ignored; check ignore and file patterns in the ESLint config")
             raise ToolFailed(f"exit code {out.returncode}; run ESLint directly for details")
-        findings, files = parse_eslint(out.stdout or "[]", self.id)
+        findings, files, unread = parse_eslint(out.stdout or "[]", self.id)
         scope = str(self.root)
+        self.unread = {p: why for p, why in unread.items() if p.startswith(scope)}
         return [f for f in findings if f.path.startswith(scope)], [f for f in files if f.startswith(scope)]
 
 

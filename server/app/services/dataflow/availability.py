@@ -196,6 +196,18 @@ def python_checker() -> str | None:
     return sys.executable if importlib.util.find_spec("mypy") is not None else None
 
 
+def provider(root: Path) -> str | None:
+    """
+    The language provider the engine would use for ``root`` (``typescript`` or ``python``; None when it has
+    neither), from the files alone: the same answer with and without Node.
+    """
+    if has_tsconfig(root) or ((root / "package.json").is_file() and has_scripts(root)):
+        return "typescript"
+    if is_python_root(root):
+        return "python"
+    return "typescript" if has_scripts(root) else None
+
+
 def probe(root: Path) -> Availability:
     """Whether the engine can be started for ``root``, without starting it."""
     node = locate_node()
@@ -209,9 +221,10 @@ def probe(root: Path) -> Availability:
             "The data-flow engine is not bundled in this install (in a checkout, run `bash build-srcly.sh`, or set SRCLY_ENGINE_DEV=1 after `cd engine && pnpm install`).",
             node=node,
         )
-    if has_tsconfig(root) or ((root / "package.json").is_file() and has_scripts(root)):
+    language = provider(root)
+    if language == "typescript":
         return Availability(True, node=node, launch=launch, python_apps=python_apps(root))
-    if is_python_root(root):
+    if language == "python":
         python = python_checker()
         if python is None:
             return Availability(
@@ -223,8 +236,6 @@ def probe(root: Path) -> Availability:
                 language="python",
             )
         return Availability(True, node=node, launch=launch, language="python", python=python)
-    if has_scripts(root):
-        return Availability(True, node=node, launch=launch)
     return Availability(False, "no-tsconfig", f"No JavaScript, TypeScript or Python project was found in {root}.", node=node, launch=launch)
 
 

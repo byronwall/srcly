@@ -16,9 +16,9 @@ from typing import Optional, Sequence
 
 from app.services.findings import astgrep, async_loops, boundaries, builtin_ts, stakes, copied_type_casts, duplicate_helpers, duplicate_types, effects, import_cycles, reachability, ruff, solid, typescript
 from app.services.findings.model import Finding, FindingsResult, ToolRun
-from app.services.findings.tools import SkippedTool, Tool, run
+from app.services.findings.tools import SkippedTool, Tool, run, timed_out
 
-FINDINGS_FORMAT = 5  # 5: Finding.sites
+FINDINGS_FORMAT = 6  # 5: Finding.sites; 6: ToolRun.outcome and unread
 MAX_MEMORY_ENTRIES = 8
 MAX_DISK_ENTRIES = 40
 # A thread that outlives its tool's own timeout by this much is abandoned.
@@ -92,7 +92,7 @@ def run_tools(root: Path, tools: Sequence[Tool]) -> FindingsResult:
                 tool_run, tool_findings = future.result(timeout=tool.timeout + GRACE_SECONDS)
             except Exception:  # noqa: BLE001 - a stuck thread is a timeout
                 tool_run, tool_findings = tool.new_run(), []
-                tool_run.status, tool_run.reason = "na", f"{tool.label} timed out after {tool.timeout:g}s"
+                timed_out(tool_run, tool)
             runs.append(tool_run)
             findings.extend(tool_findings)
         pool.shutdown(wait=False)

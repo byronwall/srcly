@@ -72,6 +72,8 @@ class Tool:
     """Rules the last ``check`` could not check, with the reason (set by ``check``)."""
     notes: dict[str, str] = field(default_factory=dict)
     """Rules the last ``check`` checked in full, with what the user should still know (set by ``check``)."""
+    unread: dict[str, str] = field(default_factory=dict)
+    """Files the last ``check`` meant to check but could not, with why (set by ``check``)."""
 
     def check(self) -> tuple[list[Finding], Optional[list[str]]]:
         """Run and return (findings, files checked or None). Raise ``ToolFailed``."""
@@ -161,25 +163,30 @@ def run(tool: Tool) -> tuple[ToolRun, list[Finding]]:
     try:
         findings, files = tool.check()
     except ToolTimeout:
-        result.status, result.reason = "na", f"{tool.label} timed out after {tool.timeout:g}s"
+        timed_out(result, tool)
         findings = []
     except ToolSkipped as exc:
-        result.status, result.reason = "na", f"{tool.label} not run: {exc}"
+        result.status, result.outcome, result.reason = "na", "skipped", f"{tool.label} not run: {exc}"
         findings = []
     except ToolFailed as exc:
-        result.status, result.reason = "na", f"{tool.label} failed: {exc}"
+        result.status, result.outcome, result.reason = "na", "failed", f"{tool.label} failed: {exc}"
         findings = exc.findings
     except Exception as exc:  # noqa: BLE001 - a broken tool must not break the scan
-        result.status, result.reason = "na", f"{tool.label} crashed: {type(exc).__name__}: {exc}"
+        result.status, result.outcome, result.reason = "na", "failed", f"{tool.label} crashed: {type(exc).__name__}: {exc}"
         findings = []
     else:
         result.files = files
         result.unchecked = dict(tool.unchecked)
+        result.unread = dict(tool.unread)
         result.notes = dict(tool.notes)
         result.finding_count = len(findings)
         result.error_count = sum(1 for f in findings if f.severity == "error")
     result.seconds = time.monotonic() - started
     return result, findings
+
+
+def timed_out(result: ToolRun, tool: Tool) -> None:
+    result.status, result.outcome, result.reason = "na", "timed-out", f"{tool.label} timed out after {tool.timeout:g}s"
 
 
 @dataclass

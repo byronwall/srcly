@@ -173,3 +173,69 @@ def test_the_report_section_names_the_checkers_that_did_not_run(tmp_path):
     docs = FindingsResult(root=str(tmp_path), status="ok", tools=[run("srcly-ts", files=[])], findings=[])
     text = listing.report_section([], docs)
     assert "No rule findings from the checkers that ran." in text and "Not checked: no checker read a file here" in text
+
+
+def test_a_rule_that_could_not_finish_never_reads_as_a_clean_count(tmp_path):
+    """#791, #491: every surface (CLI rows, report, the app's tool summary and file counts) carries the run status."""
+    import os
+
+    from app.services.findings import overlay
+    from app.services.findings.builtin_ts import BuiltinTsTool
+    from app.services.findings.model import Finding, FindingsResult, ToolRun
+
+    root = tmp_path.resolve()
+
+    def run(id, **kw):
+        return ToolRun(id=id, tool=id, label=id, source="srcly defaults", root=str(root), extensions=[".ts"], **kw)
+
+    rows = [
+        Finding(path=str(root / f"f{i}.ts"), line=1, end_line=1, column=1, rule="explicit-any", message="m", severity="warning", tool="srcly-ts")
+        for i in range(30)
+    ]
+    boundary = run("srcly-boundaries", unchecked={"boundary": "`boundary` could not finish: the import graph timed out"})
+    result = FindingsResult(root=str(root), status="ok", tools=[run("srcly-ts"), boundary], findings=rows)
+
+    # The app's view of the tool keeps what it could not check, and its status.
+    summary = boundary.summary()
+    assert summary["outcome"] == "ran" and summary["unchecked"] == {"boundary": "`boundary` could not finish: the import graph timed out"}
+    from app.models import FindingsTool
+
+    assert FindingsTool(**summary).unchecked == summary["unchecked"]
+
+    # The report names it, and its follow-up command names the root, so it works from any folder (#845).
+    text = listing.report_section(listing.ranked(root, result.findings), result)
+    assert "Not checked: srcly-boundaries: `boundary` could not finish" in text
+    assert f"`srcly findings {root} --all` lists every finding" in text
+
+    # A file the checker could not read: N/A in the app, and the rule's count is not a number (#491).
+    (root / "ok.ts").write_text("const x: any = 1;\n", encoding="utf-8")
+    locked = root / "locked.ts"
+    locked.write_text("const y: any = 1;\n", encoding="utf-8")
+    locked.chmod(0)
+    try:
+        if os.access(locked, os.R_OK):
+            return  # root can read anything
+        tool = BuiltinTsTool(root)
+        got = listing.build(root, run_tools(root, [tool]), [tool], ["explicit-any"])
+    finally:
+        locked.chmod(0o644)
+    row = got["rules"][0]
+    assert (row["count"], row["status"], row["found"]) == (None, "partial", 1)
+    assert "could not check 1 file: locked.ts (permission denied)" in row["reason"]
+    tree_result = run_tools(root, [BuiltinTsTool(root)])
+    tree_result.tools[0].unread = {str(locked): "permission denied"}
+    assert overlay.file_counts(str(locked), tree_result, {})[0] is None
+    assert overlay.file_counts(str(root / "ok.ts"), tree_result, {str(root / "ok.ts"): [1, 0]})[0] == 1
+
+
+def test_an_eslint_parse_error_leaves_that_file_unchecked(tmp_path):
+    """#491: ESLint reports `no-debugger` in one file and a fatal parse error in another: the count is partial."""
+    from app.services.findings.typescript import parse_eslint
+
+    a, b = str(tmp_path / "a.ts"), str(tmp_path / "b.ts")
+    out = json.dumps([
+        {"filePath": a, "messages": [{"ruleId": "no-debugger", "line": 2, "message": "Unexpected 'debugger'.", "severity": 2}]},
+        {"filePath": b, "messages": [{"ruleId": None, "fatal": True, "line": 7, "message": "Parsing error", "severity": 2}]},
+    ])
+    findings, files, unread = parse_eslint(out, "eslint")
+    assert files == [a, b] and unread == {b: "parse error at line 7"}
