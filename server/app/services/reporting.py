@@ -594,25 +594,28 @@ def build_findings(
 def _originals(items: list[dict[str, Any]], root_path: Path) -> dict[str, str]:
     """Copy path → the best-ranked path with the same bytes, for file items in rank order.
 
-    Each file is read at most once, and only when another file has its size.
+    A file is read only when another file has its size, in fixed-size chunks; empty files are
+    all the same bytes, so they are not read at all.
     """
     by_size: dict[int, list[str]] = {}
+    seen: set[str] = set()
     for item in items:
         path = item["path"]
-        if item.get("node_type", "file") != "file" or any(path in group for group in by_size.values()):
+        if item.get("node_type", "file") != "file" or path in seen:
             continue
+        seen.add(path)
         try:
             by_size.setdefault((root_path / path).stat().st_size, []).append(path)
         except OSError:
             continue
     out: dict[str, str] = {}
     for size, paths in by_size.items():
-        if len(paths) < 2 or size == 0:
+        if len(paths) < 2:
             continue
         first: dict[bytes, str] = {}
         for path in paths:
             try:
-                digest = hashlib.sha256((root_path / path).read_bytes()).digest()
+                digest = _digest(root_path / path) if size else b""
             except OSError:
                 continue
             if digest in first:
@@ -620,6 +623,15 @@ def _originals(items: list[dict[str, Any]], root_path: Path) -> dict[str, str]:
             else:
                 first[digest] = path
     return out
+
+
+def _digest(path: Path, chunk: int = 1 << 20) -> bytes:
+    """The file's sha256, read 1 MiB at a time."""
+    h = hashlib.sha256()
+    with path.open("rb") as f:
+        while block := f.read(chunk):
+            h.update(block)
+    return h.digest()
 
 
 def summarize_tree(
