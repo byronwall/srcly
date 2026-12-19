@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import re
 import shlex
 import time
@@ -29,7 +30,7 @@ from typing import Any, Dict, Iterator, List, Optional, Set, Tuple
 
 try:
     import fcntl
-except ImportError:  # Windows: no lock; concurrent applies there can still lose an answer
+except ImportError:  # Windows: ``_locked`` takes a lock file instead
     fcntl = None  # type: ignore[assignment]
 
 from app.services.cache import cache_dir, write_atomic
@@ -237,19 +238,50 @@ def apply(root: Path, answers: Any) -> Tuple[int, int, List[str]]:
     return stored, stale, problems
 
 
+LOCK_WAIT = 30.0  # a lock file older than this is a crashed run's: break it (a store write takes milliseconds)
+
+
 @contextmanager
 def _locked(root: Path) -> Iterator[None]:
-    """One writer at a time per repo, across processes: two agents applying at once keep both answers."""
+    """One writer at a time per repo, across processes: two agents applying at once keep both answers.
+    Unix holds ``flock`` on a lock file. Where ``fcntl`` is missing (Windows), the lock is the file's
+    existence: ``O_EXCL`` creates it, a second writer retries until it is removed."""
     path = store_path(root).with_suffix(".lock")
     path.parent.mkdir(parents=True, exist_ok=True)
+    if fcntl is None:
+        with _lock_file(path):
+            yield
+        return
     with open(path, "a") as handle:
-        if fcntl is not None:
-            fcntl.flock(handle, fcntl.LOCK_EX)
+        fcntl.flock(handle, fcntl.LOCK_EX)
         try:
             yield
         finally:
-            if fcntl is not None:
-                fcntl.flock(handle, fcntl.LOCK_UN)
+            fcntl.flock(handle, fcntl.LOCK_UN)
+
+
+@contextmanager
+def _lock_file(path: Path) -> Iterator[None]:
+    held = path.with_suffix(".held")
+    deadline = time.monotonic() + 2 * LOCK_WAIT
+    while True:
+        try:
+            os.close(os.open(held, os.O_CREAT | os.O_EXCL | os.O_WRONLY))
+            break
+        except FileExistsError:
+            try:
+                if time.time() - held.stat().st_mtime > LOCK_WAIT:
+                    held.unlink(missing_ok=True)
+                    continue
+            except OSError:
+                continue
+            if time.monotonic() > deadline:
+                raise TimeoutError(f"Another `describe --apply` holds {held}; remove it if no run is active")
+            time.sleep(0.02)
+    try:
+        yield
+    finally:
+        held.unlink(missing_ok=True)
 
 
 def _merge(root: Path, answers: List[Any], listed: Set[str], store: Dict[str, Dict[str, Any]]) -> Tuple[int, int, List[str]]:
