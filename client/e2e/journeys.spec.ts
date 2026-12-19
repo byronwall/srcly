@@ -236,7 +236,18 @@ test("a server that goes away keeps the lanes and the selection", async ({ page 
   await expect(page.locator("[data-connection-chip]")).toBeVisible({ timeout: 30_000 });
   await expect(page.locator('[data-journey-strip="find"]')).toBeVisible();
   await expect(card(page, "today:2")).toHaveAttribute("aria-current", "step");
-  await expect(page.locator('[data-journey-inspect="list"]')).toBeVisible();
+  const surface = page.locator('[data-journey-inspect="list"]');
+  await expect(surface).toBeVisible();
+  const connection = page.locator("[data-connection-card]");
+  await expect(connection).toBeVisible();
+  // The first Escape closes the outage card. The next one clears the surface.
+  await page.keyboard.press("Escape");
+  await expect(connection).toHaveCount(0);
+  await expect(surface).toBeVisible();
+  expect(param(page, "jsurf")).toBe("list");
+  await page.keyboard.press("Escape");
+  await expect(surface).toHaveCount(0);
+  expect(param(page, "jsurf")).toBeNull();
   // Walking still works from the map on screen.
   await page.keyboard.press("ArrowRight");
   await expect(detail(page)).toHaveAttribute("data-journey-detail", "today:3");
