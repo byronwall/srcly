@@ -670,25 +670,22 @@ def check(
     if base_map is not None:
         base_rels = {r.path for _, r in base_tests if r.only is not None}
         base_idx = _anchor_index(root, base_tree, base_rels, materialize=True)
+
+        def lost(n: Any, r: Any, message: str, path: str) -> None:
+            diags.append(Diagnostic("deleted-test", "review", message, file=n.file, node=n.id, path=path))
+            if r.scope == "subtree":  # every descendant in the base map inherited it
+                for c in sorted(c for c in base_map.nodes if n.id in base_map.ancestors(c)):
+                    note = f"{message}; {c} inherited it from {n.id} (scope: subtree)"
+                    diags.append(Diagnostic("deleted-test", "review", note, file=base_map.nodes[c].file, node=c, path=path))
+
         for n, r in base_tests:
             now = renames.get(r.path, r.path)
             if now not in head.files:
-                diags.append(
-                    Diagnostic("deleted-test", "review", f"the linked test file {r.path} was deleted", file=n.file, node=n.id, path=r.path)
-                )
+                lost(n, r, f"the linked test file {r.path} was deleted", r.path)
                 continue
             for name in r.only or []:
                 if len(base_idx.candidates(r.path, name, True)) == 1 and not head_idx.candidates(now, name, True):
-                    diags.append(
-                        Diagnostic(
-                            "deleted-test",
-                            "review",
-                            f"the linked test {name!r} in {now} was deleted",
-                            file=n.file,
-                            node=n.id,
-                            path=now,
-                        )
-                    )
+                    lost(n, r, f"the linked test {name!r} in {now} was deleted", now)
 
     if graph_rules:
         diags.extend(_unbacked_uses(root, cmap, nodes_json))
