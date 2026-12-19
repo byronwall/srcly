@@ -1834,7 +1834,15 @@ def test_affected_joins_files_to_capabilities_and_tests(tmp_path):
     partial = affected.join(root, ["src/orphan.ts"])
     assert partial["capabilities"]["incomplete"] and partial["capabilities"]["unclaimed"] == []
     assert "No claims found in the readable area files" in affected.render(partial)
+
+    # A test link whose only: names a test that is gone does not count, and the result says so (#630).
     (root / "docs/capabilities/other.yaml").unlink()
+    area = root / "docs/capabilities/notes.yaml"
+    area.write_text(area.read_text().replace("tests: [src/save.test.ts]", "tests:\n    - path: src/save.test.ts\n      only: [gone]"))
+    stale = affected.join(root, ["src/caller.ts"])
+    assert stale["capabilities"]["incomplete"] and stale["capabilities"]["stale_links"] == [{"capability": "editor", "path": "src/save.test.ts"}]
+    assert "src/save.test.ts" not in {t["path"] for t in stale["tests"]}
+    assert "- stale test link: `src/save.test.ts` of `editor` does not resolve" in affected.render(stale)
 
     # A map that cannot be read names why, and calls nothing unclaimed.
     (root / "docs/capabilities/notes.yaml").write_text("notes: [\n")

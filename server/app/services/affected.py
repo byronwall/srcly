@@ -51,8 +51,7 @@ def join(root: Path, files: Iterable[str], *, cmap: Any = None, imported: Option
     if block and block["status"] == "ok":
         for row in block["touched"]:
             for t in row["tests"]:
-                if (root / t["path"]).is_file():
-                    add(t["path"], {"by": "linked", "capability": row["id"], **({"from": t["from"]} if t.get("from") else {})})
+                add(t["path"], {"by": "linked", "capability": row["id"], **({"from": t["from"]} if t.get("from") else {})})
     wanted = set(files)
     found = importers(root, files) if imported is None else imported
     for path, reasons in found.items():
@@ -100,8 +99,11 @@ def load_map(root: Path) -> Any:
 def capabilities(root: Path, files: List[str], *, cmap: Any = None) -> Optional[Dict[str, Any]]:
     """
     The capabilities that claim ``files``, their linked tests, and the code files none claims. ``cmap`` is
-    ``load_map(root)`` when the caller already has it.
+    ``load_map(root)`` when the caller already has it. A test link counts only when ``capabilities check``
+    would resolve it (the file is there, is a test, and every ``only:`` name is in it); one that does not
+    is listed in ``stale_links`` and makes the result incomplete.
     """
+    from app.services.capabilities.check import Tree, _anchor_index, _resolve_ref
     from app.services.capabilities.model import CODE_ROLES
 
     if cmap is None:
@@ -111,24 +113,44 @@ def capabilities(root: Path, files: List[str], *, cmap: Any = None) -> Optional[
     if isinstance(cmap, BaseException):
         return {"status": "unavailable", "reason": str(cmap) or type(cmap).__name__, "touched": [], "unclaimed": []}
     wanted = set(files)
-    touched, claimed = [], set()
+    touched, claimed, stale = [], set(), []
+    rows = []
     for cid, node in sorted(cmap.nodes.items()):
         hit = sorted({r.path for r in node.refs if r.role in CODE_ROLES and r.path in wanted})
         if not hit:
             continue
         claimed.update(hit)
-        linked = [{"path": r.path} for r in node.role("tests")]
+        links = [(r, None) for r in node.role("tests")]
         for a in cmap.ancestors(cid):
-            linked += [{"path": r.path, "from": a} for r in cmap.nodes[a].role("tests") if r.scope == "subtree"]
+            links += [(r, a) for r in cmap.nodes[a].role("tests") if r.scope == "subtree"]
+        rows.append((cid, node, hit, links))
+    paths = {r.path for *_, links in rows for r, _ in links}
+    head = Tree({p for p in paths if (root / p).is_file()}, lambda rel: (root / rel).read_text(encoding="utf-8", errors="replace"))
+    idx = _anchor_index(root, head, {r.path for *_, links in rows for r, _ in links if r.only is not None}, materialize=False)
+    for cid, node, hit, links in rows:
+        linked: List[Dict[str, Any]] = []
         seen: Set[str] = set()
-        linked = [t for t in linked if not (t["path"] in seen or seen.add(t["path"]))]
+        for r, a in links:
+            if not _resolve_ref(root, r, head, idx)["resolves"]:
+                stale.append({"capability": a or cid, "path": r.path})
+            elif r.path not in seen:
+                seen.add(r.path)
+                linked.append({"path": r.path, **({"from": a} if a else {})})
         touched.append({"id": cid, "title": node.title, "files": hit, "tests": linked})
+    stale = [s for i, s in enumerate(stale) if s not in stale[:i]]
     errors = [d for d in cmap.diagnostics if d.severity == "error"]
     if errors and not cmap.nodes:
         return {"status": "unavailable", "reason": f"{errors[0].file}: {errors[0].message}", "touched": [], "unclaimed": []}
     # A map with errors may have lost a claim, so no file is called unclaimed from it.
     unclaimed = [] if errors else [f for f in files if f not in claimed and classify(f, root)[0] == "code"]
-    return {"status": "ok", "touched": touched, "unclaimed": unclaimed, "map_errors": len(errors), "incomplete": bool(errors)}
+    return {
+        "status": "ok",
+        "touched": touched,
+        "unclaimed": unclaimed,
+        "map_errors": len(errors),
+        "stale_links": stale,
+        "incomplete": bool(errors or stale),
+    }
 
 
 def importers(root: Path, files: Iterable[str]) -> Dict[str, List[Dict[str, Any]]]:
@@ -247,11 +269,15 @@ def render(block: Dict[str, Any], *, listed: str = "in the set") -> str:
             for row in caps["touched"]:
                 lines.append(f"- `{row['id']}` {row['title']}: claims {', '.join(f'`{f}`' for f in row['files'])}")
             lines += [f"- unclaimed: `{f}`" for f in caps["unclaimed"]]
-            if caps.get("incomplete"):
+            if caps.get("map_errors"):
                 found = "Claims above are from the readable area files only" if caps["touched"] else "No claims found in the readable area files"
                 lines.append(f"{found}: the map has {caps['map_errors']} errors, so unclaimed files are not listed. Run `srcly capabilities check`.")
             elif not caps["touched"] and not caps["unclaimed"]:
                 lines.append("No capability claims these files.")
+            lines += [
+                f"- stale test link: `{s['path']}` of `{s['capability']}` does not resolve, so it is not a test to run. Run `srcly capabilities check`."
+                for s in caps.get("stale_links", [])
+            ]
         lines.append("")
     tests = block["tests"]
     lines += [f"## Tests to run ({len(tests)})", ""]
