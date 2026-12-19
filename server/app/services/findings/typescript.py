@@ -309,16 +309,28 @@ def eslint_configs(root: Path, stop: Optional[Path]) -> list[Path]:
                 break
             if stop is not None and current == stop.resolve():
                 break
-    # One run per project: a config nested under another config's folder is
-    # part of that project (legacy configs cascade; flat configs are per root).
+    # One run per project. A legacy config nested under another config's folder
+    # is part of that project, since legacy configs cascade. A nested flat config
+    # is its own project: ESLint uses the flat config nearest to each file (#491).
     dirs: list[Path] = []
     out: list[Path] = []
     for config in sorted(found, key=lambda p: len(p.parts)):
-        if any(config.parent == d or d in config.parents for d in dirs):
+        if any(config.parent == d for d in dirs):
+            continue
+        if not is_flat(config) and any(d in config.parents for d in dirs):
             continue
         dirs.append(config.parent)
         out.append(config)
     return out
+
+
+def is_flat(config: Path) -> bool:
+    return config.name.startswith("eslint.config.")
+
+
+def nested_flat(config: Path, configs: list[Path]) -> list[Path]:
+    """Folders under ``config``'s folder that a nested flat config owns: their files are not ``config``'s."""
+    return sorted(c.parent for c in configs if is_flat(c) and config.parent in c.parent.parents)
 
 
 def parse_eslint(stdout: str, tool_id: str) -> tuple[list[Finding], list[str], dict[str, str]]:
@@ -401,7 +413,7 @@ def note_config_inputs(config: Path) -> None:
 
 
 class EslintTool(Tool):
-    def __init__(self, root: Path, config: Path, binary: Path, label_base: Path) -> None:
+    def __init__(self, root: Path, config: Path, binary: Path, label_base: Path, nested: tuple[Path, ...] = ()) -> None:
         name = rel_label(config, label_base)
         super().__init__(
             id=f"eslint:{name}",
@@ -415,12 +427,14 @@ class EslintTool(Tool):
         )
         self.config = config
         self.binary = binary
+        self.nested = nested
 
     def check(self):
         cwd = self.config.parent
         target = str(self.root) if self.root != cwd and cwd in self.root.parents else "."
         note_config_inputs(self.config)
-        out = run_process([str(self.binary), "--format", "json", target], cwd, self.timeout)
+        skip = [arg for d in self.nested for arg in ("--ignore-pattern", f"{d.relative_to(cwd).as_posix()}/**")]
+        out = run_process([str(self.binary), "--format", "json", *skip, target], cwd, self.timeout)
         if out.returncode not in (0, 1):
             # ESLint's generic banner precedes the real error, which can contain
             # absolute paths. Only return fixed summaries to the Findings UI.
@@ -429,8 +443,10 @@ class EslintTool(Tool):
             raise ToolFailed(f"exit code {out.returncode}; run ESLint directly for details")
         findings, files, unread = parse_eslint(out.stdout or "[]", self.id)
         scope = str(self.root)
-        self.unread = {p: why for p, why in unread.items() if p.startswith(scope)}
-        return [f for f in findings if f.path.startswith(scope)], [f for f in files if f.startswith(scope)]
+        nested = tuple(str(d) + os.sep for d in self.nested)
+        mine = lambda path: path.startswith(scope) and not path.startswith(nested)  # noqa: E731
+        self.unread = {p: why for p, why in unread.items() if mine(p)}
+        return [f for f in findings if mine(f.path)], [f for f in files if mine(f)]
 
 
 # -- planning ----------------------------------------------------------------
@@ -467,13 +483,18 @@ def plan(root: Path, stop: Optional[Path] = None) -> list[Tool]:
     """Project tsc/eslint runs for ``root`` (none when the project has neither)."""
     label_base = stop or root
     out: list[Tool] = []
-    for tool, config, binary, why, skip, newer in _configured(root, stop):
+    configured = _configured(root, stop)
+    eslint = [config for tool, config, *_ in configured if tool == "eslint"]
+    for tool, config, binary, why, skip, newer in configured:
         if skip:
             # Planned, so the skip is named wherever the results go (report, overlay, findings).
             name = rel_label(config, label_base)
             out.append(SkippedTool(f"tsc:{name}", "tsc", f"tsc ({name})", config.parent, TS_EXTENSIONS, skip))
         elif not why:
-            out.append(TscTool(root, config, binary, label_base, newer) if tool == "tsc" else EslintTool(root, config, binary, label_base))
+            out.append(
+                TscTool(root, config, binary, label_base, newer) if tool == "tsc"
+                else EslintTool(root, config, binary, label_base, tuple(nested_flat(config, eslint)))
+            )
     return out
 
 

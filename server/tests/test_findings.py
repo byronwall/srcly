@@ -360,6 +360,41 @@ def test_eslint_ignored_files_explain_unassessed_result(
     )
 
 
+def test_a_nested_flat_eslint_config_lints_its_own_folder(tmp_path: Path) -> None:
+    """#491: ESLint uses the flat config nearest to each file, so a nested flat config is its own run, and
+    the outer run neither lints nor credits that folder."""
+    root = tmp_path.resolve()
+    _write(root / "eslint.config.js", "export default [];\n")
+    _write(root / "pkg" / "eslint.config.js", "export default [];\n")
+    _write(root / "a.ts", "debugger;\n")
+    _write(root / "pkg" / "b.ts", "debugger;\n")
+    # Lints every .ts file under its cwd that no --ignore-pattern names; one no-debugger finding per file.
+    fake = textwrap.dedent(f"""\
+        #!{sys.executable}
+        import json, os, sys
+        args = sys.argv[1:]
+        skip = [args[i + 1].rstrip("*") for i, a in enumerate(args) if a == "--ignore-pattern"]
+        out = []
+        for folder, _, names in os.walk("."):
+            for name in names:
+                rel = os.path.relpath(os.path.join(folder, name)).replace(os.sep, "/")
+                if name.endswith(".ts") and not any(rel.startswith(s) for s in skip):
+                    msg = {{"ruleId": "no-debugger", "severity": 2, "message": "x", "line": 1, "column": 1}}
+                    out.append({{"filePath": os.path.abspath(rel), "messages": [msg]}})
+        print(json.dumps(out))
+    """)
+    _executable(root / "node_modules" / ".bin" / "eslint", fake)
+    tools = [t for t in typescript.plan(root, root) if t.tool == "eslint"]
+    assert sorted(t.label for t in tools) == ["eslint (eslint.config.js)", "eslint (pkg/eslint.config.js)"]
+    files = {}
+    for tool in tools:
+        run, found = findings.tools.run(tool)
+        assert run.status == "ok", run.reason
+        files[tool.label] = sorted(Path(f).relative_to(root).as_posix() for f in run.files or [])
+        assert sorted(Path(f.path).relative_to(root).as_posix() for f in found) == files[tool.label]
+    assert files == {"eslint (eslint.config.js)": ["a.ts"], "eslint (pkg/eslint.config.js)": ["pkg/b.ts"]}
+
+
 def test_eslint_unknown_failure_reports_exit_without_raw_output(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     config = tmp_path / "eslint.config.js"
     tool = typescript.EslintTool(tmp_path, config, tmp_path / "eslint", tmp_path)
