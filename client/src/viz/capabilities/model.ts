@@ -512,7 +512,7 @@ export const fileShare = (added: number, deleted: number, loc: number) => Math.m
  * out (neutral), never given a 0.
  */
 export function changedShares(map: CapMap, files: Record<string, [number, number]>): Map<string, Change> {
-  const code = (n: CapNode) => new Map(n.refs.filter((r) => r.role !== "tests" && (r.loc ?? 0) > 0).map((r) => [r.path, r.loc!]));
+  const code = (n: CapNode) => new Map(n.refs.filter((r) => r.role !== "tests" && r.loc != null).map((r) => [r.path, r.loc!]));
   const claimants = new Map<string, number>();
   for (const n of map.nodes) for (const p of code(n).keys()) claimants.set(p, (claimants.get(p) ?? 0) + 1);
   const out = new Map<string, Change>();
@@ -522,7 +522,7 @@ export function changedShares(map: CapMap, files: Record<string, [number, number
     if (!hit.length) continue;
     const alloc = (p: string, loc: number) => loc / (claimants.get(p) ?? 1);
     const total = [...own].reduce((s, [p, loc]) => s + alloc(p, loc), 0);
-    const share = hit.reduce((s, [p, loc]) => s + fileShare(files[p][0], files[p][1], loc) * alloc(p, loc), 0) / total;
+    const share = total ? hit.reduce((s, [p, loc]) => s + fileShare(files[p][0], files[p][1], loc) * alloc(p, loc), 0) / total : 0;
     const list = hit.map(([path, loc]) => ({ path, added: files[path][0], deleted: files[path][1], loc })).sort((a, b) => b.added + b.deleted - (a.added + a.deleted));
     out.set(n.id, { share, lines: list.reduce((s, f) => s + f.added + f.deleted, 0), files: list });
   }
