@@ -289,6 +289,21 @@ def test_a_subtree_test_proves_the_children_and_is_counted_apart(repo, capsys):
     out = _cli(capsys, "explain", str(repo), "--capability", "board")
     assert "None of its own." in out and "- `src/group.test.ts` from `collections`" in out
 
+    # Deleted at head: compare's "Capabilities touched" names each child that inherited it (#598).
+    (repo / "src/README.md").unlink()
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-qm", "subtree")
+    _git(repo, "branch", "-f", "base")
+    (repo / "src/group.test.ts").unlink()
+    block = json.loads(_cli(capsys, "compare", "base", "--repo", str(repo), "--json"))["capabilities"]
+    lost = {r["id"]: [d["message"] for d in r["deletedTests"]] for r in block["touched"]}
+    gone = "the linked test file src/group.test.ts was deleted"
+    assert lost == {
+        "collections": [gone],
+        "board": [f"{gone}; board inherited it from collections (scope: subtree)"],
+        "calendar": [f"{gone}; calendar inherited it from collections (scope: subtree)"],
+    }
+
 
 def test_one_test_file_can_hold_subtree_and_local_cases(repo):
     area = repo / "docs/capabilities/collections.yaml"
