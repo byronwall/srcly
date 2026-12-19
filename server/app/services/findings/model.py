@@ -118,6 +118,8 @@ class ToolRun:
     unread: dict[str, str] = field(default_factory=dict)
     """Files this run meant to check but could not (absolute path → why: unreadable, a parse error). No rule
     of this run checked them, so their counts are N/A and every count of its rules is partial."""
+    idle: list[str] = field(default_factory=list)
+    """Rules this run had no file for, though it checked other files: their count is not-applicable, not 0."""
     notes: dict[str, str] = field(default_factory=dict)
     """Rules this run checked in full, with what the user should still know: the count stands
     (a ``boundary`` target that matches nothing checks nothing, but the rule's other targets ran)."""

@@ -58,6 +58,10 @@ def test_findings_lists_one_rule_with_a_count_and_never_reads_a_failed_checker_a
     pack.check = lambda: ([], [str(root / "view.ts")])
     both = [pack, tools[1]]
     assert listing.build(root, run_tools(root, both), both, ["no-debugger"])["count"] is None
+    # #491: the same for an id that is a ruff code: a failed ruff blocks it.
+    pack.rules = ("F401",)
+    ruff = MissingTool("ruff", "ruff", "ruff", root, (".py",), "ruff crashed")
+    assert listing.build(root, run_tools(root, [pack, ruff]), [pack, ruff], ["F401"])["rules"][0]["status"] == "partial"
 
     # A tsconfig without tsc: its rules are N/A, srcly's own rule is not, and the total is
     # the partial count of the checkers that ran, with the part that did not run named.
@@ -239,3 +243,38 @@ def test_an_eslint_parse_error_leaves_that_file_unchecked(tmp_path):
     ])
     findings, files, unread = parse_eslint(out, "eslint")
     assert files == [a, b] and unread == {b: "parse error at line 7"}
+
+
+def test_an_ast_grep_rule_with_no_file_in_its_language_is_not_a_clean_zero(tmp_path):
+    """#491: a mixed-language pack; the Python rule checked no file, so its count is N/A, not 0 from the TS files."""
+    from app.services.findings.astgrep import AstGrepTool
+
+    root = tmp_path.resolve()
+    rules = root / ".srcly" / "rules"
+    rules.mkdir(parents=True)
+    (rules / "ts.yml").write_text("id: no-ts-thing\nlanguage: typescript\nrule:\n  pattern: thing()\n", encoding="utf-8")
+    (rules / "py.yml").write_text('"id": no-py-thing\nlanguage: python\nrule:\n  pattern: thing()\n', encoding="utf-8")
+    (root / "a.ts").write_text("export const x = 1;\n", encoding="utf-8")
+    tool = AstGrepTool(root, Path("/bin/true"), rules)
+    assert tool.rules == ("no-py-thing", "no-ts-thing")  # a quoted `"id":` key is read too
+    tool.check = lambda: (setattr(tool, "idle", ["no-py-thing"]) or ([], [str(root / "a.ts")]))
+    got = listing.build(root, run_tools(root, [tool]), [tool], ["no-py-thing", "no-ts-thing"])
+    assert [(r["rule"], r["count"], r["status"]) for r in got["rules"]] == [("no-py-thing", None, "not-applicable"), ("no-ts-thing", 0, "ran")]
+    assert got["count"] == 0  # the total counts what ran
+
+
+def test_a_tsc_project_error_is_kept_when_tsc_also_checked_files(tmp_path, monkeypatch):
+    """#491: `error TS6053` (a `files` entry is missing) with listed files used to vanish."""
+    from app.services.findings import typescript
+    from app.services.findings.tools import ProcessOutput
+
+    root = tmp_path.resolve()
+    config = root / "tsconfig.json"
+    config.write_text('{"files": ["a.ts", "gone.ts"]}', encoding="utf-8")
+    (root / "a.ts").write_text("export const x = 1;\n", encoding="utf-8")
+    out = f"error TS6053: File '{root}/gone.ts' not found.\n{root}/a.ts\n"
+    monkeypatch.setattr(typescript, "run_process", lambda *a, **k: ProcessOutput(2, out, ""))
+    tool = typescript.TscTool(root, config, Path("/bin/true"), root, False)
+    findings, files = tool.check()
+    assert files == [str(root / "a.ts")]
+    assert [(f.rule, f.path) for f in findings] == [("TS6053", str(config))]

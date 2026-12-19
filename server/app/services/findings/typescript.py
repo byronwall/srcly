@@ -265,6 +265,11 @@ class TscTool(Tool):
             raise ToolFailed(detail or f"exit code {out.returncode}")
         scope = str(self.root)
         files = [f for f in listed if f.startswith(scope) and f"{os.sep}node_modules{os.sep}" not in f]
+        # A project error (a `files` entry that is missing, an unknown option) while tsc still checked files: a finding
+        # on the tsconfig, so its count is not a clean 0.
+        for error in global_errors:
+            code, _, message = error.partition(": ")
+            findings.append(Finding(path=str(self.config.resolve()), line=1, end_line=1, column=1, rule=code, message=message, severity="error", tool=self.id))
         return [f for f in findings if f.path.startswith(scope)], files
 
 

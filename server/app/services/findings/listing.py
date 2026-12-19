@@ -61,7 +61,8 @@ def _blockers(
         shared = all(t.tool == "ast-grep" for t in owners)
         family = None if owners or skipped_owners else _family(rule)
         if owners and shared:
-            family = "eslint"
+            # The tool that names rules this way may report it too (an id `F401` is also ruff's), so its failure blocks it.
+            family = _family(rule)
         checkers = [t for t in tools if t in owners or t.tool == family or t.id in reporters]
         left_out = [s for s in skipped if s[0] == family or s in skipped_owners]
         name = " or ".join(t.label for t in owners) or f"{family} run"
@@ -76,8 +77,8 @@ def _blockers(
     why += [("skipped", f"{label} not run: {reason}") for _, label, reason in left_out]
     counted = any(runs[t.id].ok and rule not in runs[t.id].unchecked for t in checkers)
     partial = bool(why) and counted
-    # ``files`` is None when a tool does not say what it checked.
-    if not why and not any(runs[t.id].files != [] for t in checkers):
+    # ``files`` is None when a tool does not say what it checked. An idle rule's checker checked other rules' files only.
+    if not why and not any(runs[t.id].files != [] and rule not in runs[t.id].idle for t in checkers):
         why = [("not-applicable", f"no {name} checked a file")]
     if not why and rule is not None and not reporters and not owners and family != "tsc":
         why = [("unknown", f"no finding, and srcly cannot tell whether {family} has this rule switched on")]
@@ -94,7 +95,8 @@ def _unread(unread: dict[str, str]) -> str:
 def _status(blocked: list[tuple[list[Blocker], bool]]) -> RuleStatus:
     """One status for a count from its rules' blockers: ``ran`` only when nothing blocked it."""
     reasons = [b for found, _ in blocked for b in found]
-    if not reasons:
+    # A rule with no file to check adds nothing to a total that other rules counted in full.
+    if not reasons or (len(blocked) > 1 and all(k == "not-applicable" for k, _ in reasons) and any(not found for found, _ in blocked)):
         return "ran"
     if any(p or not found for found, p in blocked):
         return "partial"
@@ -154,7 +156,7 @@ def build(
         why = list(dict.fromkeys(reason for reasons, _ in blocked for _, reason in reasons))
         status = _status(blocked)
         # A number only when the status is `ran`: every other status names why.
-        return {"count": n if status == "ran" else None, "found": n, "status": status, "partial": status == "partial", "reason": "; ".join(why)}
+        return {"count": n if status == "ran" else None, "found": n, "status": status, "partial": status == "partial", "reason": "" if status == "ran" else "; ".join(why)}
 
     # A skipped srcly checker's rules are still known: their count is N/A, not a misspelling.
     known = sorted({r for t in tools for r in t.rules} | {r for s in skipped for r in SKIPPED_RULES.get(s[0], ())})

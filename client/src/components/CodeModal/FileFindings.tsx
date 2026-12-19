@@ -1,6 +1,6 @@
 import { For, Show, createResource } from "solid-js";
 import { cx } from "../ui/classes";
-import type { FindingsTool } from "../../utils/metricsStore";
+import { notChecked, type FindingsTool } from "../../utils/metricsStore";
 
 type Finding = {
   line: number;
@@ -55,6 +55,14 @@ export function FileFindings(props: { path: string; onJump: (line: number) => vo
                 Checked by {res().tools.map((t) => t.label).join(", ")}
               </p>
             </Show>
+            <For each={res().tools.flatMap((t) => (t.status === "ok" ? notChecked(t).map((g) => `${t.label}: ${g}`) : []))}>
+              {/* A rule its checker could not finish: its 0 here is not a clean 0. */}
+              {(gap) => (
+                <p class="truncate pl-1.5 text-[11px] text-[var(--plc-on-disabled)]" title={gap} data-not-checked>
+                  {`Not checked: ${gap}`}
+                </p>
+              )}
+            </For>
             <Show when={res().status === "na" && res().findings.length > 0}>
               {/* A checker that failed partway: what it found stands, but the file is not fully checked. */}
               <p class="pl-1.5 text-[11px] text-[var(--plc-on-disabled)]">{`N/A: ${res().reason}`}</p>
