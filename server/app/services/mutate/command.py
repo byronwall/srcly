@@ -112,20 +112,22 @@ def _venvs(src: Path) -> list[Path]:
     return sorted(Path(e.path) for e in entries if os.path.isfile(os.path.join(e.path, "pyvenv.cfg")))
 
 
-def copy_checkout(top: Path, dest: Path) -> list[Path]:
+def copy_checkout(top: Path, dest: Path, workspace_in_copy: bool = False) -> list[Path]:
     """
     Copy the Git files of ``top`` into ``dest``; return the checkout's dependency folders it linked. A folder that
     another tool removes or rebuilds while srcly reads it (a venv, an install) stops the run with that reason (#824).
+    ``workspace_in_copy`` links each workspace package in a ``node_modules`` to the copy's folder (``srcly fix
+    --verify``, which also copies their ignored build folders); else to the checkout's, whose ``dist`` is built.
     """
     try:
-        return _copy_checkout(top, dest)
+        return _copy_checkout(top, dest, workspace_in_copy)
     except OSError as e:
         where = os.path.relpath(e.filename, top) if isinstance(e.filename, str) and e.filename.startswith(str(top)) else e.filename
         raise SystemExit(f"srcly: {where} changed while srcly copied the checkout ({e.strerror or e}); another tool "
                          "(an install, a venv rebuild) may be writing it. Run it again once that is done.") from None
 
 
-def _copy_checkout(top: Path, dest: Path) -> list[Path]:
+def _copy_checkout(top: Path, dest: Path, workspace_in_copy: bool) -> list[Path]:
     def lines(*args: str) -> list[str]:
         return [x for x in _git(top, *args).split("\0") if x]
 
@@ -162,7 +164,7 @@ def _copy_checkout(top: Path, dest: Path) -> list[Path]:
         if src.name == "node_modules" and src.is_dir():
             # A dependency folder (or a link to one): the copy's own folder of links, never a copy (#797).
             if parent(out):
-                _link_node_modules(src, out, dest, top)
+                _link_node_modules(src, out, dest if workspace_in_copy else None, top)
                 linked.append(src)
         elif src.is_dir() and (venvs := [src] if src.name in LINKED else _venvs(src)):
             # A venv, or a folder of them: the copy's own folder, linking each entry, so removing it leaves the
@@ -191,11 +193,11 @@ def _copy_checkout(top: Path, dest: Path) -> list[Path]:
 NODE_KEEP = {".bin", ".pnpm", ".modules.yaml"}
 
 
-def _link_node_modules(src: Path, out: Path, copy: Path, top: Path, scoped: bool = False) -> None:
+def _link_node_modules(src: Path, out: Path, copy: Path | None, top: Path, scoped: bool = False) -> None:
     """
     The copy's own ``node_modules`` folder ``out`` for the checkout's ``src``: a link to each package, a scoped
-    folder (``@types``) as a folder of links, and no tool cache. A workspace package (a link that resolves into the
-    checkout, outside any ``node_modules``) links to the copy's folder, so the tests import the copy's files.
+    folder (``@types``) as a folder of links, and no tool cache. With ``copy``, a workspace package (a link that
+    resolves into the checkout, outside any ``node_modules``) links to the copy's folder instead.
     """
     out.mkdir()
     for e in os.scandir(src):
@@ -205,7 +207,7 @@ def _link_node_modules(src: Path, out: Path, copy: Path, top: Path, scoped: bool
             _link_node_modules(Path(e.path), out / e.name, copy, top, scoped=True)
             continue
         target = Path(e.path)
-        if e.is_symlink():
+        if copy is not None and e.is_symlink():
             real = target.resolve()
             if real.is_relative_to(top) and "node_modules" not in real.relative_to(top).parts:
                 target = copy / real.relative_to(top)

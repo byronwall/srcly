@@ -670,6 +670,32 @@ def test_a_tool_cache_in_node_modules_is_the_copys_own(repo, capsys):
     assert _tree_state(repo / "node_modules") == deps  # no .vite in the checkout
 
 
+@pytest.mark.skipif(shutil.which("node") is None, reason="needs node")
+def test_a_built_workspace_package_still_loads_from_the_copy(tmp_path, capsys, monkeypatch):
+    # The copy holds no ignored build folder (`dist`), so a workspace package a test imports through node_modules
+    # links to the checkout's folder, as before #797 made node_modules the copy's own.
+    root = tmp_path / "ws"
+    for rel, text in {
+        ".gitignore": "node_modules\ndist\n",
+        "pkgs/b/package.json": '{"name": "b", "version": "1.0.0", "main": "dist/index.js", "type": "module"}',
+        "pkgs/b/dist/index.js": "export const lo = 0;\n",
+        "pkgs/a/package.json": '{"name": "a", "type": "module"}',
+        "pkgs/a/mod.js": 'import { lo } from "b";\nexport function clamp(x, hi) {\n  if (x < lo) return lo;\n  return x > hi ? hi : x;\n}\n',
+        "pkgs/a/mod.test.js": ('import { test } from "node:test";\nimport assert from "node:assert";\nimport { clamp } from "./mod.js";\n'
+                               'test("clamp", () => {\n  assert.equal(clamp(-5, 10), 0);\n  assert.equal(clamp(5, 10), 5);\n});\n'),
+    }.items():
+        (root / rel).parent.mkdir(parents=True, exist_ok=True)
+        (root / rel).write_text(text)
+    (root / "pkgs/a/node_modules").mkdir()
+    (root / "pkgs/a/node_modules/b").symlink_to("../../b")
+    subprocess.run(["git", "init", "-q"], cwd=root, check=True)
+    subprocess.run(["git", "add", "-A"], cwd=root, check=True)
+    monkeypatch.chdir(root / "pkgs/a")
+    code = command.run("mod.js:clamp", ["node", "--test"], cold=True, fmt="json", limit=1)
+    res = json.loads(capsys.readouterr().out)
+    assert code == 0 and res["rows"][0]["outcome"] == "killed", res
+
+
 def test_a_venv_rebuilt_while_srcly_copies_stops_with_the_reason(repo, tmp_path, monkeypatch):
     # #824: another tool removed the venv while srcly read it; the OSError was a traceback.
     (repo / ".gitignore").write_text(".venv\n")
