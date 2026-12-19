@@ -326,6 +326,16 @@ class Integrity:
 
         for d in self.dirs:
             scan(d, 1)
+            # A linked venv's installed packages, by name (a dist-info name carries the version): an install or a sync
+            # through the copy's ``lib`` link adds, removes or renames one (#823).
+            for site in sorted(d.glob("lib/python*/site-packages")):
+                try:
+                    for e in os.scandir(site):
+                        if e.name == "__pycache__":
+                            continue  # bytecode a stray import writes, not an install
+                        state[os.path.relpath(e.path, self.top)] = "-> " + os.readlink(e.path) if e.is_symlink() else "entry"
+                except OSError as err:
+                    state[os.path.relpath(site, self.top)] = f"unreadable: {err.strerror}"
         return state
 
     def read_status(self) -> dict[str, str]:
@@ -381,22 +391,26 @@ class Integrity:
         edited = sorted(k for k in self.status.keys() | status.keys() if self.status.get(k) != status.get(k))
         if not (changed or temp or edited):
             return
+        # Only the test command, running in the copy, can point a checkout link into the copy. Any other change may be
+        # the test command writing through a link or another tool, such as an install in another terminal (#814).
         parts = []
         if temp:
-            parts.append(f"left {len(temp)} links in the checkout pointing into srcly's removed copy: {_some(temp)}")
+            parts.append(f"the test command left {len(temp)} links in the checkout pointing into srcly's removed copy: "
+                         f"{_some(temp)}")
         other = [k for k in changed if k not in temp]
         if other:
-            parts.append(f"changed {len(other)} {'other ' if temp else ''}links or files in the checkout's dependency "
-                         f"folders, which the copy links to: {_some(other)}")
+            parts.append(f"{len(other)} {'other ' if temp else ''}links or files in the checkout's dependency folders, "
+                         f"which the copy links to, changed during the run: {_some(other)} (the test command installing "
+                         "through the copy, or another tool such as an install in another terminal)")
         if edited:
-            parts.append(f"changed the checkout's git status ({len(edited)} files: {_some(edited)}); if you or another "
+            parts.append(f"the checkout's git status changed ({len(edited)} files: {_some(edited)}); if you or another "
                          "tool edited them during the run, ignore this part, else check them with git diff")
         repair = self.repair(sorted(set(changed) | set(temp)))
         self.top = None  # say it once
         raise SystemExit(
-            "srcly mutate: the test command " + "; it ".join(parts) + ". srcly stopped. "
-            + (f"The checkout's installs may now point into srcly's removed copy. {repair} " if repair else "")
-            + "Report the command at https://github.com/byronwall/srcly/issues.")
+            "srcly mutate: " + "; ".join(parts) + ". srcly stopped: the tests ran against changing dependencies. "
+            + (f"The checkout's installs may now be broken. {repair} " if repair else "")
+            + ("Report the command at https://github.com/byronwall/srcly/issues." if temp else ""))
 
 
 def _some(items: list[str], n: int = 5) -> str:
@@ -920,6 +934,14 @@ def _prepare_command(cmd: list[str], cwd: Path, top: Path, paths: list[Path], re
             f"srcly mutate: srcly runs Vitest, pytest, node --test or bun test, so that it knows which tests run; it cannot read "
             f"{' '.join(given)}{script}. Name the runner after --, such as -- pnpm vitest run, -- uv run pytest, "
             "-- node --test or -- bun test. Another runner needs support in srcly first (docs/mutation.md).")
+    undo = [f"{k}={v}" for k, v in runners.env_pairs(cmd) if k in runners.NO_INSTALL and v != runners.NO_INSTALL[k]]
+    if undo:
+        # The copy links the checkout's venvs and packages: a sync or install would write the checkout through them (#823).
+        raise SystemExit(
+            f"srcly mutate: the command sets {', '.join(undo)}, which lets the package manager install or sync through "
+            f"the copy's links into the checkout's {'venv' if any(w.startswith('UV_') for w in undo) else 'node_modules'}; "
+            "srcly sets " + ", ".join(f"{k}={v}" for k, v in runners.NO_INSTALL.items()) + ". Drop the word, and install "
+            "in the checkout before the run.")
     picked = runners.picks_tests(cmd)
     if picked:
         raise SystemExit(
