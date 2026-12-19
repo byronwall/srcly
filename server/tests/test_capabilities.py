@@ -1724,6 +1724,8 @@ def test_affected_joins_files_to_capabilities_and_tests(tmp_path):
             "src/index.ts": "export * from './save';\n",
             "src/barrel.test.ts": "import { save } from './index';\nsave();\n",
             "src/typed.test.ts": "vi.mock(import(/* typed */ './caller'), () => ({}));\n",
+            # A comment before a dynamic import's path is not its path (#629).
+            "src/dynamic.test.ts": "await import(/* lazy */ './orphan');\n",
             "pkg/__init__.py": "from .base import Plugin\n",
             "pkg/base.py": "class Plugin:\n    pass\n",
             "tests/test_plug.py": "from pkg import Plugin\n",
@@ -1751,7 +1753,9 @@ def test_affected_joins_files_to_capabilities_and_tests(tmp_path):
         "src/other.test.ts": [{"by": "mocks", "file": "src/save.ts"}],
         # The graph follows the barrel to the defining file.
         "src/barrel.test.ts": [{"by": "imports", "file": "src/save.ts"}],
-        "src/typed.test.ts": [{"by": "mocks", "file": "src/caller.ts"}],
+        # A typed mock imports the module too, with or without a comment before its path (#629).
+        "src/typed.test.ts": [{"by": "imports", "file": "src/caller.ts"}, {"by": "mocks", "file": "src/caller.ts"}],
+        "src/dynamic.test.ts": [{"by": "imports", "file": "src/orphan.ts"}],
     }
     # A test that imports a barrel or package itself is found for it too.
     assert [t["path"] for t in affected.join(root, ["src/index.ts"])["tests"]] == ["src/barrel.test.ts"]
