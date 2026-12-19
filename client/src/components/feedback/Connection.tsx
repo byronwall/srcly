@@ -113,7 +113,11 @@ export function ConnectionStatus() {
 
   let root!: HTMLDivElement;
   const onDoc = (e: PointerEvent) => open() && !root.contains(e.target as Node) && setOpen(false);
-  const onKey = (e: KeyboardEvent) => e.key === "Escape" && open() && setOpen(false);
+  const onKey = (e: KeyboardEvent) => {
+    if (e.key !== "Escape" || !open()) return;
+    e.stopPropagation(); // The view underneath keeps its selection.
+    setOpen(false);
+  };
   onMount(() => {
     document.addEventListener("pointerdown", onDoc);
     document.addEventListener("keydown", onKey);
