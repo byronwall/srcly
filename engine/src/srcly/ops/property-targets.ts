@@ -333,8 +333,12 @@ const CLEANUP_VERBS = new Set([
   "unique", "uniq", "sort", "clamp", "collapse", "strip", "trim", "slugify", "squash", "compact", "tidy",
 ]);
 
-/** String methods that split or match their receiver. */
-const SPLITS = new Set(["split", "match", "matchAll", "search", "slice", "substring", "substr", "indexOf", "lastIndexOf"]);
+/** String methods that split or match their receiver: they decode its structure. */
+const SPLITS = new Set(["split", "match", "matchAll"]);
+/** String methods that cut a piece of their receiver: still text, a parse only when a decoder reads it (`Number(text.slice(0, 2))`). */
+const SLICES = new Set(["slice", "substring", "substr", "at", "charAt"]);
+/** Calls that decode text into a value. */
+const DECODERS = new Set(["Number", "parseInt", "parseFloat", "BigInt", "JSON.parse", "Date.parse", "Number.parseInt", "Number.parseFloat"]);
 /** String methods that pass their receiver on, cleaned (`text.trim().split(...)`). */
 const PASSES = new Set(["trim", "trimStart", "trimEnd", "toLowerCase", "toUpperCase", "normalize", "replace", "replaceAll"]);
 
@@ -436,6 +440,14 @@ function parserEvidence(ts: typeof TypeScript, checker: TypeScript.TypeChecker, 
     if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression) && PASSES.has(node.expression.name.text)) return rooted(node.expression.expression);
     return false;
   };
+  /** A piece cut from the input: `input.slice(0, 2)`, `text.trim().substring(3)`. */
+  const piece = (expression: TypeScript.Expression): boolean => {
+    const node = skipParens(ts, expression);
+    if (!ts.isCallExpression(node) || !ts.isPropertyAccessExpression(node.expression)) return false;
+    const method = node.expression.name.text;
+    if (SLICES.has(method)) return rooted(node.expression.expression) || piece(node.expression.expression);
+    return PASSES.has(method) && piece(node.expression.expression);
+  };
   let found: string | null = null;
   const visit = (node: TypeScript.Node): void => {
     if (found) return;
@@ -448,6 +460,12 @@ function parserEvidence(ts: typeof TypeScript, checker: TypeScript.TypeChecker, 
       const line = source.getLineAndCharacterOfPosition(node.getStart(source)).line + 1;
       if (SPLITS.has(method) && rooted(node.expression.expression)) found = `\`.${method}\` on \`${first.name}\` at line ${line}`;
       else if ((method === "exec" || method === "test") && node.arguments.some(rooted)) found = `a regular expression's \`.${method}\` on \`${first.name}\` at line ${line}`;
+    }
+    // A decoder over a piece of the input: `Number(text.slice(0, 2))`.
+    if (!found && (ts.isCallExpression(node) || ts.isNewExpression(node)) && node.arguments?.some(piece)) {
+      const callee = node.expression.getText(source);
+      const line = source.getLineAndCharacterOfPosition(node.getStart(source)).line + 1;
+      if (DECODERS.has(callee) || (ts.isNewExpression(node) && callee === "Date")) found = `\`${callee}\` on a piece of \`${first.name}\` at line ${line}`;
     }
     ts.forEachChild(node, visit);
   };
