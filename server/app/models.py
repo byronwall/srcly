@@ -231,6 +231,8 @@ class DepGraphNode(BaseModel):
     is_test: bool | None = Field(default=None, alias="isTest")
     symbol_kind: str | None = Field(default=None, alias="symbolKind")
     line: int | None = None
+    # A file the parser could not read: its imports are unknown, not none.
+    unread: bool | None = None
 
 
 class DepGraphEdge(BaseModel):
