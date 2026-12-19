@@ -112,6 +112,9 @@ def _rules(result, severity=None):
 
 
 def test_clean_map_passes_and_loc_adds_up(repo):
+    from app.services.capabilities.lenses import CODEOWNERS_PLACES
+
+    _write(repo, {place: "*.ts @team\n" for place in CODEOWNERS_PLACES})
     r = check(repo, "base")
     assert r["ok"], r["diagnostics"]
     loc = r["loc"]
