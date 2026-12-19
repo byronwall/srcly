@@ -574,6 +574,8 @@ def history(root: Path, days: int = 90) -> Dict[str, Any]:
     a rename on either side lands on today's name. A file deleted since is left out, and binary files
     are too. Commits are picked by committer date (``--since-as-filter``).
     """
+    from app.services.capabilities.check import disk_paths
+
     days = max(1, min(int(days), 3650))
     since = f"--since-as-filter={days} days ago"
     diff = ["--use-mailmap", "--raw", "--numstat", "-z", "--find-renames", since, f"--format={HEADER}"]
@@ -583,7 +585,8 @@ def history(root: Path, days: int = 90) -> Dict[str, Any]:
         line = run_git(root, "log", "--first-parent", "--diff-merges=first-parent", *diff)
         # Every commit in the window, newest first in topological order; merges off the line print no diff.
         every = run_git(root, "log", "--topo-order", *diff)
-        listed = {p for p in run_git(root, "ls-files", "-z", "--cached", "--others", "--exclude-standard").split("\0") if p and (root / p).is_file()}
+        listed = run_git(root, "ls-files", "-z", "--cached", "--others", "--exclude-standard")
+        paths = disk_paths(root, set(filter(None, listed.split("\0"))))
     except (GitError, subprocess.SubprocessError, OSError) as exc:
         return {"status": "unavailable", "lens": "history", "reason": str(exc).strip() or "Git could not read the history"}
     chain = _log_records(line)
@@ -620,8 +623,9 @@ def history(root: Path, days: int = 90) -> Dict[str, Any]:
         who = _author(header)
         for (status, _old, new), now in zip(changes, names.step(changes)):
             # A deletion is never today's file, even when another file has the name now.
-            if now is None or status == "D" or now not in listed or new not in counts:
+            if now is None or status == "D" or now not in paths or new not in counts:
                 continue
+            now = paths[now]  # Follow Git's renames first, then any case-only move it missed.
             added, deleted = counts[new]
             row = files.setdefault(now, [0, 0])
             row[0] += added
@@ -632,7 +636,7 @@ def history(root: Path, days: int = 90) -> Dict[str, Any]:
     # A rename on the first-parent side since the fork: the branch's commits still use the old name.
     merges = [h for h, _, _ in chain if len(h[1].split()) > 1 and brought[h[0]]]
     moved = dict(zip((h[0] for h in merges), _renames_between(root, [(h[1].split()[1], h[0]) for h in merges])))
-    names = _TodayNames(root, listed)
+    names = _TodayNames(root, set(paths))
     for header, changes, counts in chain:
         parents = header[1].split()
         if len(parents) < 2:
@@ -656,7 +660,7 @@ def history(root: Path, days: int = 90) -> Dict[str, Any]:
         "files": files,
         "authors": authors,
         "mailmap": (root / ".mailmap").is_file(),
-        "codeowners": codeowners(root, listed),
+        "codeowners": codeowners(root, set(paths.values())),
     }
 
 

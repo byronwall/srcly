@@ -79,15 +79,19 @@ class Tree:
     unknown: Tuple[str, ...] = ()
 
 
-def _head_links(repo: Path) -> Set[str]:
-    """The submodule paths in ``repo``'s index that are checked out."""
-    links = set()
+def _index_paths(repo: Path) -> Tuple[Set[str], Set[str]]:
+    """The tracked files and checked-out submodules in ``repo``'s index."""
+    files, links = set(), set()
     for entry in _git(repo, "ls-files", "-z", "--stage", check=False).split("\0"):
+        if not entry:
+            continue
+        path = entry.split("\t", 1)[1]
         if entry.startswith("160000 "):  # a gitlink: "mode sha stage\tpath"
-            sub = entry.split("\t", 1)[1]
-            if (repo / sub / ".git").exists():
-                links.add(sub)
-    return links
+            if (repo / path / ".git").exists():
+                links.add(path)
+        else:
+            files.add(path)
+    return files, links
 
 
 def _has_commit(repo: Path, sha: str) -> bool:
@@ -107,7 +111,8 @@ def _listed(repo: Path, prefix: str = "") -> Set[str]:
     """What Git lists in ``repo``'s working tree, and in each checked-out submodule below it."""
     out = _git(repo, "ls-files", "-z", "--cached", "--others", "--exclude-standard", check=not prefix)
     files = {prefix + p for p in out.split("\0") if p}
-    for sub in _head_links(repo):
+    _, links = _index_paths(repo)
+    for sub in links:
         files |= _listed(repo / sub, f"{prefix}{sub}/")
     return files
 
@@ -120,11 +125,10 @@ def _is_file(entry: os.DirEntry) -> bool:
         return False
 
 
-def _head_tree(root: Path) -> Tree:
-    # The index can keep an old spelling after a case-only rename; on a case-insensitive disk it
-    # would still open. Accept a path only when each part matches its directory entry, and it is a file.
+def disk_paths(root: Path, listed: Set[str]) -> Dict[str, str]:
+    """Git path → spelling on disk, for files that still exist. Git can miss a case-only rename."""
     entries: Dict[str, Dict[str, bool]] = {}  # folder ("" is the root) → {name: is a file}
-    spelled_dirs: Dict[str, bool] = {"": True}
+    dirs: Dict[str, Optional[str]] = {"": ""}
 
     def listing(rel_dir: str) -> Dict[str, bool]:
         if rel_dir not in entries:
@@ -135,17 +139,36 @@ def _head_tree(root: Path) -> Tree:
                 entries[rel_dir] = {}
         return entries[rel_dir]
 
-    def dir_spelled(rel_dir: str) -> bool:
-        if rel_dir not in spelled_dirs:
-            parent, _, name = rel_dir.rpartition("/")
-            spelled_dirs[rel_dir] = dir_spelled(parent) and name in listing(parent)
-        return spelled_dirs[rel_dir]
-
-    def spelled(rel: str) -> bool:
+    def spelling(rel: str, *, file: bool) -> Optional[str]:
         parent, _, name = rel.rpartition("/")
-        return dir_spelled(parent) and listing(parent).get(name, False)
+        if parent not in dirs:
+            dirs[parent] = spelling(parent, file=False)
+        folder = dirs[parent]
+        if folder is None:
+            return None
+        names = listing(folder)
+        if name not in names:
+            # A lookalike on a case-sensitive disk can be a different file. Require the OS to agree.
+            try:
+                path = root / rel
+                if not path.exists():
+                    return None
+                matches = [n for n in names if n.casefold() == name.casefold()]
+                if len(matches) != 1 or not path.samefile(root / folder / matches[0]):
+                    return None
+            except OSError:
+                return None
+            name = matches[0]
+        if file and not names[name]:
+            return None
+        return f"{folder}/{name}" if folder else name
 
-    files = {p for p in _listed(root) if spelled(p)}
+    return {p: actual for p in listed if (actual := spelling(p, file=True)) is not None}
+
+
+def _head_tree(root: Path) -> Tree:
+    # The map requires the exact spelling in both Git and the directory.
+    files = {p for p, actual in disk_paths(root, _listed(root)).items() if p == actual}
 
     def read(rel: str) -> Optional[str]:
         try:
@@ -224,7 +247,7 @@ def _renames(repo: Path, sha: str, new: str = "", old: str = "") -> Dict[str, st
         meta, _, rel = entry.partition("\t")
         if meta.split()[1:2] == ["commit"]:
             base_links[rel] = meta.split()[2]
-    head_links = _head_links(repo)
+    _, head_links = _index_paths(repo)
     # A submodule at the same path, or one moved: its name in .gitmodules stays.
     pairs = [(p, p) for p in base_links if p in head_links]
     head_paths = _module_paths(_git(repo, "config", "-f", ".gitmodules", "--get-regexp", r"^submodule\..*\.path$", check=False))
