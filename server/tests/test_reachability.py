@@ -611,3 +611,26 @@ def test_an_import_of_another_file_with_the_same_module_name_is_not_a_use_of_thi
     _write(app / "src" / "b" / "user.ts", 'import { shared } from "./util";\nexport { shared };\n')
     found = [f for f in run(ReachabilityTool(app))[1] if f.rule == "unused-export"]
     assert [(Path(f.path).relative_to(app).as_posix(), f.confidence) for f in found] == [("src/a/util.ts", "high")]
+
+
+def test_a_file_git_restore_would_not_give_back_as_is_is_not_high(tmp_path: Path) -> None:
+    """#822: a skip-worktree path and a CRLF file under `eol=lf` match their index blobs, but `git restore` skips or rewrites them."""
+    import subprocess
+
+    from app.services.findings.reachability import ReachabilityTool
+    from app.services.findings.tools import run
+
+    app = tmp_path.resolve() / "app"
+    git = ["git", "-C", str(app), "-c", "user.name=t", "-c", "user.email=t@t"]
+    _write(app / "package.json", '{"name": "app"}')
+    _write(app / ".gitattributes", "*.ts text eol=lf\n")
+    _write(app / "src" / "routes" / "index.ts", "export default () => 1;\n")
+    for name in ("plain", "skipped", "crlf"):
+        _write(app / "data" / f"{name}.ts", "export {};\n")
+    subprocess.run(["git", "init", "-q", str(app)], check=True)
+    subprocess.run([*git, "add", "-A"], check=True)
+    subprocess.run([*git, "commit", "-qm", "init"], check=True)
+    subprocess.run([*git, "update-index", "--skip-worktree", "data/skipped.ts"], check=True)
+    (app / "data" / "crlf.ts").write_bytes(b"export {};\r\n")
+    got = {Path(f.path).relative_to(app).as_posix(): f.confidence for f in run(ReachabilityTool(app))[1]}
+    assert got == {"data/plain.ts": "high", "data/skipped.ts": "low", "data/crlf.ts": "low"}
