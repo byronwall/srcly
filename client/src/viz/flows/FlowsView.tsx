@@ -26,7 +26,7 @@ const SORTS: { id: Sort; label: string; hint: string }[] = [
 
 export default function FlowsView(props: { rootPath: string; onOpenAt: (at: string, line?: number) => void }) {
   // Group and selection live in the location, so a repo switch, Back and a reload all agree.
-  const group = createMemo(() => location().fgroup ?? null);
+  const group = createMemo(() => location().fgroup);
   const selected = createMemo(() => location().fsel ?? null);
   const file = createMemo(() => location().ffile ?? null);
   const reading = createMemo(() => !!location().fread);
@@ -36,24 +36,18 @@ export default function FlowsView(props: { rootPath: string; onOpenAt: (at: stri
   const [hideShared, setHideShared] = createSignal(false);
   const [hover, setHover] = createSignal<Hover>({ row: null, col: null });
   createEffect(on(() => props.rootPath, () => setShown(PAGE), { defer: true }));
-  const [map, { refetch }] = createResource(
-    () => ({ path: props.rootPath, group: group() ?? undefined }),
-    async (req) => {
-      try {
-        return await fetchFlows(req);
-      } catch (error) {
-        // A saved link can name a group this repo doesn't have: open the default one instead.
-        // Only the request for the current place may correct the URL.
-        // Clearing the group starts the one default request; a superseded 404 changes nothing.
-        if (error instanceof SymbolApiError && error.status === 404 && req.group && location().fgroup === req.group && props.rootPath === req.path) {
-          replace({ fgroup: undefined, fsel: undefined, ffile: undefined });
-          return undefined;
-        }
-        throw error;
-      }
-    },
-  );
-  const data = () => (map.state === "ready" || map.state === "refreshing" ? map.latest : undefined);
+  // The resource accepts only its latest request, even on Back to the same group.
+  // Its previous value and error persist during a refresh, so use only settled results.
+  const [map, { refetch }] = createResource(() => ({ path: props.rootPath, group: group() }), fetchFlows);
+  const data = () => map.state === "ready" ? map.latest : undefined;
+  const error = () => map.state === "errored" ? map.error : undefined;
+  // Keep URL changes in the mounted view. A missing saved group loads the default once.
+  createEffect(() => {
+    const e = error();
+    if (e instanceof SymbolApiError && e.status === 404 && group()) {
+      replace({ fgroup: undefined, fsel: undefined, ffile: undefined });
+    }
+  });
   const l = createMemo(() => {
     const m = data();
     return m ? layout(m, shown(), { query: query(), sort: sort(), hideShared: hideShared() }) : undefined;
@@ -67,6 +61,26 @@ export default function FlowsView(props: { rootPath: string; onOpenAt: (at: stri
     replace({ fgroup: name, fsel: undefined, ffile: undefined });
     setShown(PAGE);
   };
+  // Groups belong to the repository. Keep its picker available while a new grid loads.
+  const GroupPicker = () => (
+    <div role="radiogroup" aria-label="Entry group" class="flex shrink-0 rounded-md border border-[var(--plc-border)] bg-[var(--plc-surface-muted)] p-0.5">
+      <For each={map.latest?.groups}>
+        {(g) => (
+          <Button
+            variant="tab"
+            size="sm"
+            role="radio"
+            aria-checked={g.name === (group() ?? data()?.group)}
+            active={g.name === (group() ?? data()?.group)}
+            data-flow-group={g.name}
+            onClick={() => setGroup(g.name)}
+          >
+            {g.name} <span class="font-normal tabular-nums text-[var(--plc-on-subtle)]">{nf.format(g.flows)}</span>
+          </Button>
+        )}
+      </For>
+    </div>
+  );
   const setSelected = (id: string | null) => replace({ fsel: id ?? undefined, ffile: undefined });
   const setFile = (f: string | null) => replace({ ffile: f ?? undefined });
   // Read mode is its own step in history: Back returns to the grid.
@@ -94,13 +108,8 @@ export default function FlowsView(props: { rootPath: string; onOpenAt: (at: stri
     return pos() > 0 && t[pos() - 1] ? { name: t[pos() - 1].name, go: () => history.back() } : undefined;
   };
   const inGroup = () => data()?.flows.find((f) => f.id === selected());
-  // Check a saved row or file only against the answer for the group now in the URL (Back can restore one mid-load).
-  const settled = () => {
-    const m = data();
-    return m && !map.loading && (group() === null || m.group === group()) ? m : undefined;
-  };
   createEffect(() => {
-    const m = settled();
+    const m = data();
     const id = selected();
     if (!m || !id) return;
     // The reader can start at any function ("Read from here"): only the grid needs a flow of the group.
@@ -110,7 +119,7 @@ export default function FlowsView(props: { rootPath: string; onOpenAt: (at: stri
     if (at >= shown()) setShown(Math.ceil((at + 1) / PAGE) * PAGE);
   });
   createEffect(() => {
-    const m = settled();
+    const m = data();
     const f = file();
     if (m && f && !whole()?.readers.has(f)) setFile(null);
   });
@@ -161,7 +170,7 @@ export default function FlowsView(props: { rootPath: string; onOpenAt: (at: stri
     if (reading() || e.metaKey || e.ctrlKey || e.altKey || e.defaultPrevented || document.querySelector('[aria-modal="true"]')) return;
     const t = e.target as HTMLElement | null;
     if (t?.closest("input, textarea, select, [contenteditable=true], [role=dialog]")) return;
-    if (e.key === "/") {
+    if (e.key === "/" && search?.isConnected) {
       e.preventDefault();
       search.focus();
       search.select();
@@ -191,14 +200,14 @@ export default function FlowsView(props: { rootPath: string; onOpenAt: (at: stri
   const close = () => (file() ? { label: "Back to the flow", onClick: () => setFile(null) } : selected() || narrow() ? { label: "Clear the selection", onClick: () => setSelected(null) } : undefined);
 
   return (
-    <div ref={root} class="relative flex h-full min-h-0" data-flows-view="" data-flows-state={map.loading ? "loading" : map.error ? "error" : "ready"}>
+    <div ref={root} class="relative flex h-full min-h-0" data-flows-view="" data-flows-state={map.loading ? "loading" : error() ? "error" : "ready"}>
       <Show when={reading() && data() && whole() && (selected() ?? current()?.id)} fallback={<>
       <div ref={scrollerRef} class="min-w-0 flex-1 overflow-auto px-5 pb-4 pt-3" style={{ "scrollbar-gutter": "stable" }} data-flows-scroll="">
         <Switch>
-          <Match when={map.error}>
+          <Match when={error()}>
             <div class="flex max-w-[640px] flex-col items-start gap-2 py-6 text-[13px]" data-flows-error="">
               <div class="font-semibold">Flows could not be read</div>
-              <p class="m-0 font-mono text-[12px] text-[var(--plc-on-muted)] [overflow-wrap:anywhere]">{String((map.error as Error)?.message ?? map.error)}</p>
+              <p class="m-0 font-mono text-[12px] text-[var(--plc-on-muted)] [overflow-wrap:anywhere]">{String((error() as Error)?.message ?? error())}</p>
               <p class="m-0 text-[12px] text-[var(--plc-on-subtle)]">Flows come from the symbol index, the same one the graph's Symbols mode reads. If it fails there too, the index is the cause.</p>
               <button type="button" class="rail-action cursor-pointer" onClick={() => refetch()} data-flows-retry="">
                 Try again
@@ -207,6 +216,9 @@ export default function FlowsView(props: { rootPath: string; onOpenAt: (at: stri
           </Match>
           <Match when={!data()}>
             <div class="flex flex-col gap-1 py-6 text-[13px] text-[var(--plc-on-subtle)]" data-flows-loading="">
+              <Show when={map.state === "refreshing" && !map.error && map.latest?.root === props.rootPath}>
+                <div class="self-end"><GroupPicker /></div>
+              </Show>
               <span>Reading every entry's call tree…</span>
               <span class="text-[12px]">The first read builds the symbol index; a large repo takes about 15 seconds.</span>
             </div>
@@ -238,23 +250,7 @@ export default function FlowsView(props: { rootPath: string; onOpenAt: (at: stri
                       </Show>
                     </div>
                   </div>
-                  <div role="radiogroup" aria-label="Entry group" class="flex shrink-0 rounded-md border border-[var(--plc-border)] bg-[var(--plc-surface-muted)] p-0.5">
-                    <For each={m().groups}>
-                      {(g) => (
-                        <Button
-                          variant="tab"
-                          size="sm"
-                          role="radio"
-                          aria-checked={g.name === m().group}
-                          active={g.name === m().group}
-                          data-flow-group={g.name}
-                          onClick={() => setGroup(g.name)}
-                        >
-                          {g.name} <span class="font-normal tabular-nums text-[var(--plc-on-subtle)]">{nf.format(g.flows)}</span>
-                        </Button>
-                      )}
-                    </For>
-                  </div>
+                  <GroupPicker />
 
                   <Show when={m().flows.length}>
                     <div class="flex w-full flex-wrap items-center gap-x-3 gap-y-2" data-flows-toolbar="">
