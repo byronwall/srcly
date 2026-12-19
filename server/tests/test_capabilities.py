@@ -1831,3 +1831,40 @@ def test_history_gives_a_moved_file_its_history_and_the_shim_left_behind_none(re
     r = history(repo, 30)
     assert r["files"]["src/helpers-impl.ts"] == [30, 0]
     assert "src/helpers.ts" not in r["files"]
+
+
+def test_history_keeps_an_in_window_edit_when_the_rename_after_it_is_dated_before_the_window(repo):
+    import os
+    from datetime import datetime, timedelta, timezone
+
+    from app.services.capabilities.lenses import history
+
+    def commit_dated(days_ago: int, msg: str) -> None:
+        when = (datetime.now(timezone.utc) - timedelta(days=days_ago)).isoformat()
+        _git(repo, "add", "-A")
+        env = {**os.environ, "GIT_COMMITTER_DATE": when, "GIT_AUTHOR_DATE": when}
+        subprocess.run(["git", "-C", str(repo), "-c", "user.name=T", "-c", "user.email=t@example.com", "commit", "-q", "-m", msg], check=True, env=env)
+
+    _write(repo, {"src/a.ts": "".join(f"export const a{i} = {i};\n" for i in range(20))})
+    commit_dated(200, "add a")
+    _write(repo, {"src/a.ts": (repo / "src/a.ts").read_text() + "export const more = 1;\n"})
+    commit_dated(5, "edit a, in the window")
+    _git(repo, "mv", "src/a.ts", "src/b.ts")
+    commit_dated(300, "rename a to b, dated before the window")
+    r = history(repo, 30)
+    assert r["files"]["src/b.ts"] == [1, 0]
+
+
+def test_a_moved_and_edited_file_counts_its_edit_not_all_its_lines(repo):
+    from app.services.capabilities.lenses import changed_files
+
+    body = "".join(f"export const r{i} = {i};\n" for i in range(40))
+    _write(repo, {"src/old-route.ts": body})
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-qm", "route")
+    _git(repo, "mv", "src/old-route.ts", "src/new-route.ts")
+    _write(repo, {"src/new-route.ts": body + "export const extra = 1;\n"})
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-qm", "move and edit")
+    files = changed_files(repo, "HEAD~1", "HEAD")["files"]
+    assert files == {"src/new-route.ts": [1, 0]}

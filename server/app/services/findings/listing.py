@@ -31,6 +31,25 @@ SKIPPED_RULES = {"srcly-casts": copied_type_casts.RULES}
 """The rules a skipped srcly checker would have reported."""
 
 
+def _no_ts_code(rule: str) -> bool:
+    """``TS23222``: a tsc-style code that srcly's TypeScript does not have, so a clean tsc says nothing about it."""
+    from app.services.findings.typescript import diagnostic_codes
+
+    codes = diagnostic_codes()
+    return _family(rule) == "tsc" and codes is not None and rule not in codes
+
+
+def _unknown_code(rule: str, counted: bool) -> bool:
+    """A wanted rule with no finding that no tool knows: a misspelling, unless its tool's count already says why.
+    A tsc code is checked against TypeScript's own table when srcly has it."""
+    from app.services.findings.typescript import diagnostic_codes
+
+    family = _family(rule)
+    if family == "tsc" and diagnostic_codes() is not None:
+        return _no_ts_code(rule)
+    return family == "eslint" or counted
+
+
 def _family(rule: str) -> str:
     """The project tool that names rules this way."""
     if re.fullmatch(r"TS\d+", rule):
@@ -80,7 +99,9 @@ def _blockers(
     # ``files`` is None when a tool does not say what it checked. An idle rule's checker checked other rules' files only.
     if not why and not any(runs[t.id].files != [] and rule not in runs[t.id].idle for t in checkers):
         why = [("not-applicable", f"no {name} checked a file")]
-    if not why and rule is not None and not reporters and not owners and family != "tsc":
+    if not why and rule is not None and not reporters and not owners and family == "tsc" and _no_ts_code(rule):
+        why = [("unknown", f"{rule} is not a TypeScript diagnostic code: check the spelling")]
+    elif not why and rule is not None and not reporters and not owners and family != "tsc":
         why = [("unknown", f"no finding, and srcly cannot tell whether {family} has this rule switched on")]
     return why, partial
 
@@ -178,7 +199,7 @@ def build(
         "rules": per_rule,
         # A misspelled rule would otherwise read as a clean 0. A tsc or ruff code (F401) whose tool did not run
         # needs no note: its count already says why it is N/A.
-        "unknown_rules": [r for r in wanted if r not in known and r not in unconfigured and not found[r] and (_family(r) == "eslint" or r in counted)],
+        "unknown_rules": [r for r in wanted if r not in known and r not in unconfigured and not found[r] and _unknown_code(r, r in counted)],
         "known_rules": known,
         # Findings per stakes level. A finding's own stakes win over its rule's, so a rule may count in two levels.
         "levels": dict(Counter(row["stakes"] for row in rows)),

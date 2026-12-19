@@ -42,8 +42,8 @@ def _resolve_base(root: Path, base: str, head: Optional[str]) -> Tuple[str, str]
 def changed_files(root: Path, base: str = "pr", head: Optional[str] = None) -> Dict[str, Any]:
     """``{status: ok, base, head, files: {path: [added, deleted]}}``, or ``unavailable`` with the reason.
 
-    Binary files are left out. Renames count as a delete and an add, so a moved file reads as
-    rewritten. Against the working tree, an untracked file that Git does not ignore counts as all
+    Binary files are left out. A moved file counts only the lines its move edited, at its new path.
+    Against the working tree, an untracked file that Git does not ignore counts as all
     added lines, as the map check reads it: a new file is part of the change before ``git add``. If the
     base tracks the same path, only the lines that differ from the base count.
     """
@@ -51,15 +51,23 @@ def changed_files(root: Path, base: str = "pr", head: Optional[str] = None) -> D
         sha, label = _resolve_base(root, base, head)
         if not sha:
             raise GitError(f"{base} is not a commit")
-        out = run_git(root, "diff", "--numstat", "--no-renames", sha, *([head] if head else []))
+        out = run_git(root, "diff", "--numstat", "-z", "--find-renames", sha, *([head] if head else []))
         subject = run_git(root, "log", "-1", "--format=%s", sha).strip()
     except (GitError, subprocess.SubprocessError, OSError) as exc:
         return {"status": "unavailable", "lens": "changed", "reason": str(exc).strip() or f"Git could not compare with {base}"}
     files: Dict[str, list] = {}
-    for line in out.splitlines():
-        parts = line.split("\t")
-        if len(parts) == 3 and parts[0] != "-":
-            files[parts[2]] = [int(parts[0]), int(parts[1])]
+    tokens = out.split("\0")
+    i = 0
+    while i < len(tokens):
+        parts = tokens[i].lstrip("\n").split("\t")
+        if len(parts) != 3:
+            i += 1
+            continue
+        moved = not parts[2]  # a rename: the old and new paths follow as their own tokens
+        path = tokens[i + 2] if moved else parts[2]
+        i += 3 if moved else 1
+        if parts[0] != "-" and (not moved or parts[0] != "0" or parts[1] != "0"):  # a pure move changes no line
+            files[path] = [int(parts[0]), int(parts[1])]
     if not head:
         try:
             untracked = run_git(root, "ls-files", "--others", "--exclude-standard", "-z").split("\0")
@@ -603,19 +611,27 @@ def history(root: Path, days: int = 90) -> Dict[str, Any]:
     (mailmap applied). Merges count no lines; they carry file names: the first-parent line is walked
     newest first, and the commits each merge brought in are walked from the names at that merge, so
     a rename on either side lands on today's name. A file deleted since is left out, and binary files
-    are too. Commits are picked by committer date (``--since-as-filter``).
+    are too. Commits count by committer date (``--since-as-filter``); older commits are still read for the renames they hold.
     """
     from app.services.capabilities.check import disk_paths
 
     days = max(1, min(int(days), 3650))
     since = f"--since-as-filter={days} days ago"
-    diff = ["--use-mailmap", "--raw", "--numstat", "-z", "-B", "--find-renames", since, f"--format={HEADER}"]
+    diff = ["--use-mailmap", "--raw", "--numstat", "-z", "-B", "--find-renames", f"--format={HEADER}"]
     try:
         if run_git(root, "rev-parse", "--is-shallow-repository").strip() == "true":
             return {"status": "unavailable", "lens": "history", "reason": "the clone is shallow, so Git cannot tell what each commit changed; fetch the full history"}
-        line = run_git(root, "log", "--first-parent", "--diff-merges=first-parent", *diff)
-        # Every commit in the window, newest first in topological order; merges off the line print no diff.
-        every = run_git(root, "log", "--topo-order", *diff)
+        # The commits that count lines: by committer date. The names need more: a rename dated before the
+        # window can sit after an in-window edit, so the logs below reach back to the oldest counted commit.
+        inwin = set(run_git(root, "log", since, "--format=%H").split())
+        topo = run_git(root, "rev-list", "--topo-order", "HEAD").split()
+        reach = max((i for i, sha in enumerate(topo) if sha in inwin), default=-1) + 1
+        first = [sha for sha in run_git(root, "rev-list", "--first-parent", "HEAD").split()]
+        position = {sha: i for i, sha in enumerate(topo)}
+        on_line = sum(1 for sha in first if position[sha] < reach)
+        line = run_git(root, "log", "--first-parent", "--diff-merges=first-parent", f"-n{on_line}", *diff) if on_line else ""
+        # Every commit back to there, newest first in topological order; merges off the line print no diff.
+        every = run_git(root, "log", "--topo-order", f"-n{reach}", *diff) if reach else ""
         listed = run_git(root, "ls-files", "-z", "--cached", "--others", "--exclude-standard")
         paths = disk_paths(root, set(filter(None, listed.split("\0"))))
     except (GitError, subprocess.SubprocessError, OSError) as exc:
@@ -650,9 +666,12 @@ def history(root: Path, days: int = 90) -> Dict[str, Any]:
 
     def count(header: List[str], changes: List[Tuple[str, str, str]], counts: Dict[str, Tuple[int, int]], names: _TodayNames) -> None:
         nonlocal counted
+        todays = names.step(changes)
+        if header[0] not in inwin:  # read for its renames only
+            return
         counted += 1
         who = _author(header)
-        for (status, _old, new), now in zip(changes, names.step(changes)):
+        for (status, _old, new), now in zip(changes, todays):
             # A deletion is never today's file, even when another file has the name now.
             if now is None or status == "D" or now not in paths or new not in counts:
                 continue

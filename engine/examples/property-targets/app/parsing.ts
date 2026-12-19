@@ -117,3 +117,18 @@ export function parseSettings(text: string): { width: number; height: number } |
     return null;
   }
 }
+
+// @no-property: it only searches its input: a position, not a decoded value.
+export function hashAt(text: string): number {
+  return text.indexOf("#");
+}
+
+// @no-property: it only slices its input into pieces of text.
+export function ends(text: string): [string, string] {
+  return [text.slice(0, 1), text.slice(-1)];
+}
+
+// @property parser
+export function parseClock(text: string): number {
+  return Number(text.slice(0, 2)) * 60 + Number(text.slice(3, 5));
+}

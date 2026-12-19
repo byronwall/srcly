@@ -146,23 +146,42 @@ console.log(JSON.stringify({ version: ts.version, options: out }));
 
 
 @functools.lru_cache(maxsize=1)
+def _shipped_typescript() -> Optional[Path]:
+    """The ``typescript.js`` srcly ships with its engine (the wheel's bundle, else a checkout's), or None."""
+    from importlib import resources
+
+    from app.services.dataflow.availability import ENGINE_DIR
+
+    candidates = [ENGINE_DIR / "node_modules" / "typescript" / "lib" / "typescript.js"]
+    try:
+        candidates.insert(0, Path(os.fspath(resources.files("app") / "engine" / "node_modules" / "typescript" / "lib" / "typescript.js")))
+    except (ModuleNotFoundError, TypeError):
+        pass
+    return next((c for c in candidates if c.is_file()), None)
+
+
+@functools.lru_cache(maxsize=1)
+def diagnostic_codes() -> Optional[frozenset[str]]:
+    """Every ``TS<n>`` code srcly's TypeScript can report (its ``diag(<n>, …)`` table), or None without that TypeScript."""
+    script = _shipped_typescript()
+    try:
+        text = script.read_text(encoding="utf-8", errors="replace") if script else ""
+    except OSError:
+        return None
+    codes = frozenset(f"TS{n}" for n in re.findall(r"\bdiag\((\d+),", text))
+    return codes or None
+
+
 def srcly_options() -> Optional[tuple[str, dict[str, Optional[list[str]]]]]:
     """
     (version, option → the values it takes, or None for any value) of the TypeScript that srcly ships with its
     engine; None without Node or that TypeScript. It stands in for a newer checker (``tsgo``) that srcly
     cannot ask: an option it knows may be newer than the package's TypeScript; one it does not know is a typo.
     """
-    from importlib import resources
-
-    from app.services.dataflow.availability import ENGINE_DIR, locate_node
+    from app.services.dataflow.availability import locate_node
 
     node = locate_node()
-    candidates = [ENGINE_DIR / "node_modules" / "typescript" / "lib" / "typescript.js"]
-    try:
-        candidates.insert(0, Path(os.fspath(resources.files("app") / "engine" / "node_modules" / "typescript" / "lib" / "typescript.js")))
-    except (ModuleNotFoundError, TypeError):
-        pass
-    script = next((c for c in candidates if c.is_file()), None)
+    script = _shipped_typescript()
     if node is None or script is None:
         return None
     try:

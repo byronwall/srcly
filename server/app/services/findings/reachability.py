@@ -151,9 +151,10 @@ class Graph:
         """Folders a Vite dev server or build serves: each package folder, and each ``root`` its configs or scripts name."""
         self._resolved: dict[tuple[Path, str], Optional[Path]] = {}
         self.edges: dict[Path, set[Path]] = {f: set() for f in self.infos}
-        # (declaring file, local name) -> files that import it
+        # (declaring file, the name it exports) -> files that import it. The public name, not the local
+        # binding: `export { a, a as spare }` has two exports, and an importer of `a` uses only one (#688).
         self.users: dict[tuple[Path, str], set[Path]] = {}
-        # (declaring file, local name) -> barrels that re-export it by name
+        # (declaring file, the name it exports) -> barrels that re-export it by name
         self.passers: dict[tuple[Path, str], set[Path]] = {}
         self.whole: set[Path] = set()
         """Files imported as a whole (namespace, dynamic, ``require``): every export counts as used."""
@@ -171,7 +172,7 @@ class Graph:
 
     def definer(self, file: Path, name: str, seen: Optional[set] = None, depth: int = 0) -> Optional[tuple[Path, str]]:
         """
-        The file and local name that declare export ``name`` of ``file`` (through re-exports).
+        The file that declares export ``name`` of ``file`` (through re-exports), and the name it exports there.
         ``seen`` stops cycles and repeat visits. The cap is on chain depth, not on the visits: a wide
         ``export *`` barrel (45 lines in ``@pandacss/shared``) visits more than 24 files before its last name.
         """
@@ -183,7 +184,7 @@ class Graph:
         if info is None:
             return None
         if name in info.local_exports:
-            return file, info.local_exports[name]
+            return file, name
         if name in info.reexports:
             spec, imported = info.reexports[name]
             target = self.resolve(spec, file)
@@ -214,7 +215,7 @@ class Graph:
         return names
 
     def exposed(self, entries: Iterable[Path]) -> set[tuple[Path, str]]:
-        """The declarations (file, local name) that an entry exports, directly or through re-exports."""
+        """The exports (declaring file, exported name) that an entry exports, directly or through re-exports."""
         out: set[tuple[Path, str]] = set()
         for e in entries:
             for name in self.export_names(e):
@@ -847,6 +848,10 @@ def _export_specifier(info: TsFileInfo, name: str):
 
 
 def _export_line(info: TsFileInfo, name: str, local: str) -> tuple[int, int, int]:
+    """Where ``name`` is exported: its ``export { }`` specifier when a clause exports it, else its declaration."""
+    spec = _export_specifier(info, name)
+    if spec is not None:
+        return spec.start_point.row + 1, spec.end_point.row + 1, spec.start_point.column + 1
     decl = info.decl_nodes.get(local)
     if decl is not None:
         start = decl.parent if decl.type == "variable_declarator" and decl.parent is not None else decl
@@ -1012,10 +1017,10 @@ def analyze(root: Path, files: Optional[list[Path]] = None, tool_id: str = "srcl
             continue
         pinned = None
         for name, local in sorted(info.local_exports.items()):
-            if local == "default" and name == "default" or (f, local) in exposed:
+            if local == "default" and name == "default" or (f, name) in exposed:
                 continue
-            users = graph.users.get((f, local), set()) - {f}
-            passers = graph.passers.get((f, local), set()) - {f}
+            users = graph.users.get((f, name), set()) - {f}
+            passers = graph.passers.get((f, name), set()) - {f}
             line, end, col = _export_line(info, name, local)
             if users:
                 # Exports of test helpers (reached only from tests) are for tests.
@@ -1041,11 +1046,15 @@ def analyze(root: Path, files: Optional[list[Path]] = None, tool_id: str = "srcl
                 add(f, line, end, col, "unused-export", f"`{name}` is re-exported by {via} but never imported")
             elif _used_in_own_file(info, local):
                 if pinned is None:
-                    seen = [v for v in info.local_exports.values() if (f, v) in exposed or graph.users.get((f, v), set()) - {f}]
+                    seen = [v for k, v in info.local_exports.items() if (f, k) in exposed or graph.users.get((f, k), set()) - {f}]
                     pinned = _pinned(info, seen) if declares(f) else {}
                 if local in pinned:
                     # Another file's declaration output can need this name, so dropping `export` can break the build (TS4058).
                     add(f, line, end, col, "export-used-in-file-only", f"`{name}` is used only in this file, but keep `export`: the type of `{pinned[local]}` uses it, and declaration output can need the name (TS4058)")
+                    continue
+                if _export_specifier(info, name) is not None:
+                    # `export { option as renamed }`: no `export` keyword on a declaration to drop (#686).
+                    add(f, line, end, col, "export-used-in-file-only", f"`{name}` is used only in this file: delete it from the `export {{ }}` clause")
                     continue
                 fix = _drop_export_fix(info, local) if name == local else None
                 add(f, line, end, col, "export-used-in-file-only", f"`{name}` is used only in this file: drop `export`", fix)

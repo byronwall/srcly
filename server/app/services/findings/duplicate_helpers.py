@@ -598,6 +598,35 @@ def _differing_reads(copies: list[Helper], resolve: Optional[Resolve]) -> list[s
     return sorted(n for n, ds in _read_values(copies, resolve).items() if len(ds) > 1)
 
 
+_NUMBER = re.compile(r"^\.?\d[\w.]*$")
+
+
+def _numbers_apart(kept: list[Helper]) -> Optional[list[str]]:
+    """When the copies' bodies differ only in number literals (`value / 60` and `value / 3600000`), the
+    numbers each body has where they differ, one string per body; else None."""
+    seen: list[list[str]] = []
+    for c in kept:
+        tokens = c.body.split(" ")
+        if tokens not in seen:
+            seen.append(tokens)
+    if len(seen) < 2 or len({len(t) for t in seen}) > 1:
+        return None
+    at = [i for i in range(len(seen[0])) if len({t[i] for t in seen}) > 1]
+    if not at or not all(_NUMBER.match(t[i]) for t in seen for i in at):
+        return None
+    return [", ".join(f"`{n}`" for n in dict.fromkeys(t[i] for i in at)) for t in seen]
+
+
+def _units(kept: list[Helper]) -> str:
+    numbers = _numbers_apart(kept)
+    if numbers is None:
+        return ""
+    return (
+        f" They differ only in their numbers ({' against '.join(numbers)}): if those are units, the copies do different jobs, "
+        "so give them names that say the unit instead of keeping one."
+    )
+
+
 def _names(names: list[str]) -> str:
     quoted = [f"`{n}`" for n in names]
     return quoted[0] if len(quoted) == 1 else f"{', '.join(quoted[:-1])} and {quoted[-1]}"
@@ -682,7 +711,7 @@ def groups(found: list[Helper], package_of, resolve: Optional[Resolve] = None) -
                 text = (
                     f"`{name}` is declared in {len(kept)} files{where}. {top_n} have the same body ({same}); "
                     f"{differ}. Check which is right, then keep one and import it."
-                )
+                ) + _units(kept)
                 reads = sorted({n for body, k in classes if k >= 2 for n in _differing_reads([c for c in kept if c.body == body], resolve)})
                 if reads:
                     differ = "differs" if len(reads) == 1 else "differ"
@@ -693,7 +722,7 @@ def groups(found: list[Helper], package_of, resolve: Optional[Resolve] = None) -
                 text = (
                     f"`{name}` is declared in {len(kept)} files{where} and no two bodies match: {_where(at)}, {others}. "
                     f"Compare them: callers in different files may get different answers for one input."
-                )
+                ) + _units(kept)
             if left:
                 text += f" Left out, as unlike some copies in both parameter types and body: {', '.join(_where(c) for c in left)}."
             out.append(Group(at, text, len(classes) > 1, tuple(kept)))
