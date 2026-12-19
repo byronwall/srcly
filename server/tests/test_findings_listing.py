@@ -58,6 +58,10 @@ def test_findings_lists_one_rule_with_a_count_and_never_reads_a_failed_checker_a
     pack.check = lambda: ([], [str(root / "view.ts")])
     both = [pack, tools[1]]
     assert listing.build(root, run_tools(root, both), both, ["no-debugger"])["count"] is None
+    # #491: the same for an id that is a ruff code: a failed ruff blocks it.
+    pack.rules = ("F401",)
+    ruff = MissingTool("ruff", "ruff", "ruff", root, (".py",), "ruff crashed")
+    assert listing.build(root, run_tools(root, [pack, ruff]), [pack, ruff], ["F401"])["rules"][0]["status"] == "partial"
 
     # A tsconfig without tsc: its rules are N/A, srcly's own rule is not, and the total is
     # the partial count of the checkers that ran, with the part that did not run named.
@@ -173,3 +177,104 @@ def test_the_report_section_names_the_checkers_that_did_not_run(tmp_path):
     docs = FindingsResult(root=str(tmp_path), status="ok", tools=[run("srcly-ts", files=[])], findings=[])
     text = listing.report_section([], docs)
     assert "No rule findings from the checkers that ran." in text and "Not checked: no checker read a file here" in text
+
+
+def test_a_rule_that_could_not_finish_never_reads_as_a_clean_count(tmp_path):
+    """#791, #491: every surface (CLI rows, report, the app's tool summary and file counts) carries the run status."""
+    import os
+
+    from app.services.findings import overlay
+    from app.services.findings.builtin_ts import BuiltinTsTool
+    from app.services.findings.model import Finding, FindingsResult, ToolRun
+
+    root = tmp_path.resolve()
+
+    def run(id, **kw):
+        return ToolRun(id=id, tool=id, label=id, source="srcly defaults", root=str(root), extensions=[".ts"], **kw)
+
+    rows = [
+        Finding(path=str(root / f"f{i}.ts"), line=1, end_line=1, column=1, rule="explicit-any", message="m", severity="warning", tool="srcly-ts")
+        for i in range(30)
+    ]
+    boundary = run("srcly-boundaries", unchecked={"boundary": "`boundary` could not finish: the import graph timed out"})
+    result = FindingsResult(root=str(root), status="ok", tools=[run("srcly-ts"), boundary], findings=rows)
+
+    # The app's view of the tool keeps what it could not check, and its status.
+    summary = boundary.summary()
+    assert summary["outcome"] == "ran" and summary["unchecked"] == {"boundary": "`boundary` could not finish: the import graph timed out"}
+    from app.models import FindingsTool
+
+    assert FindingsTool(**summary).unchecked == summary["unchecked"]
+
+    # The report names it, and its follow-up command names the root, so it works from any folder (#845).
+    text = listing.report_section(listing.ranked(root, result.findings), result)
+    assert "Not checked: srcly-boundaries: `boundary` could not finish" in text
+    assert f"`srcly findings {root} --all` lists every finding" in text
+
+    # A file the checker could not read: N/A in the app, and the rule's count is not a number (#491).
+    (root / "ok.ts").write_text("const x: any = 1;\n", encoding="utf-8")
+    locked = root / "locked.ts"
+    locked.write_text("const y: any = 1;\n", encoding="utf-8")
+    locked.chmod(0)
+    try:
+        if os.access(locked, os.R_OK):
+            return  # root can read anything
+        tool = BuiltinTsTool(root)
+        got = listing.build(root, run_tools(root, [tool]), [tool], ["explicit-any"])
+    finally:
+        locked.chmod(0o644)
+    row = got["rules"][0]
+    assert (row["count"], row["status"], row["found"]) == (None, "partial", 1)
+    assert "could not check 1 file: locked.ts (permission denied)" in row["reason"]
+    tree_result = run_tools(root, [BuiltinTsTool(root)])
+    tree_result.tools[0].unread = {str(locked): "permission denied"}
+    assert overlay.file_counts(str(locked), tree_result, {})[0] is None
+    assert overlay.file_counts(str(root / "ok.ts"), tree_result, {str(root / "ok.ts"): [1, 0]})[0] == 1
+
+
+def test_an_eslint_parse_error_leaves_that_file_unchecked(tmp_path):
+    """#491: ESLint reports `no-debugger` in one file and a fatal parse error in another: the count is partial."""
+    from app.services.findings.typescript import parse_eslint
+
+    a, b = str(tmp_path / "a.ts"), str(tmp_path / "b.ts")
+    out = json.dumps([
+        {"filePath": a, "messages": [{"ruleId": "no-debugger", "line": 2, "message": "Unexpected 'debugger'.", "severity": 2}]},
+        {"filePath": b, "messages": [{"ruleId": None, "fatal": True, "line": 7, "message": "Parsing error", "severity": 2}]},
+    ])
+    findings, files, unread = parse_eslint(out, "eslint")
+    assert files == [a, b] and unread == {b: "parse error at line 7"}
+
+
+def test_an_ast_grep_rule_with_no_file_in_its_language_is_not_a_clean_zero(tmp_path):
+    """#491: a mixed-language pack; the Python rule checked no file, so its count is N/A, not 0 from the TS files."""
+    from app.services.findings.astgrep import AstGrepTool
+
+    root = tmp_path.resolve()
+    rules = root / ".srcly" / "rules"
+    rules.mkdir(parents=True)
+    (rules / "ts.yml").write_text("id: no-ts-thing\nlanguage: typescript\nrule:\n  pattern: thing()\n", encoding="utf-8")
+    (rules / "py.yml").write_text('"id": no-py-thing\nlanguage: python\nrule:\n  pattern: thing()\n', encoding="utf-8")
+    (root / "a.ts").write_text("export const x = 1;\n", encoding="utf-8")
+    tool = AstGrepTool(root, Path("/bin/true"), rules)
+    assert tool.rules == ("no-py-thing", "no-ts-thing")  # a quoted `"id":` key is read too
+    tool.check = lambda: (setattr(tool, "idle", ["no-py-thing"]) or ([], [str(root / "a.ts")]))
+    got = listing.build(root, run_tools(root, [tool]), [tool], ["no-py-thing", "no-ts-thing"])
+    assert [(r["rule"], r["count"], r["status"]) for r in got["rules"]] == [("no-py-thing", None, "not-applicable"), ("no-ts-thing", 0, "ran")]
+    assert got["count"] == 0  # the total counts what ran
+
+
+def test_a_tsc_project_error_is_kept_when_tsc_also_checked_files(tmp_path, monkeypatch):
+    """#491: `error TS6053` (a `files` entry is missing) with listed files used to vanish."""
+    from app.services.findings import typescript
+    from app.services.findings.tools import ProcessOutput
+
+    root = tmp_path.resolve()
+    config = root / "tsconfig.json"
+    config.write_text('{"files": ["a.ts", "gone.ts"]}', encoding="utf-8")
+    (root / "a.ts").write_text("export const x = 1;\n", encoding="utf-8")
+    out = f"error TS6053: File '{root}/gone.ts' not found.\n{root}/a.ts\n"
+    monkeypatch.setattr(typescript, "run_process", lambda *a, **k: ProcessOutput(2, out, ""))
+    tool = typescript.TscTool(root, config, Path("/bin/true"), root, False)
+    findings, files = tool.check()
+    assert files == [str(root / "a.ts")]
+    assert [(f.rule, f.path) for f in findings] == [("TS6053", str(config))]

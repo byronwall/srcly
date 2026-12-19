@@ -12,6 +12,17 @@ Confidence = Literal["high", "medium", "low"]
 Stakes = Literal["bug", "dead", "style"]
 """How much a finding costs when it is right (``stakes.py`` defines each level)."""
 Source = Literal["project", "srcly defaults"]
+Outcome = Literal["ran", "failed", "timed-out", "skipped"]
+"""How one tool run ended. ``ran``: it finished (its rules may still be ``unchecked``, its files ``unread``).
+``failed``: it crashed or gave no usable result. ``timed-out``: it passed its limit. ``skipped``: the plan kept
+it but it cannot run here for a known reason (its package is not installed). Set where the run ends
+(``tools.run``), never parsed from ``reason``."""
+RuleStatus = Literal["ran", "partial", "not-applicable", "failed", "timed-out", "skipped", "incomplete", "unknown"]
+"""How a rule's count came out (``listing.build``). Only ``ran`` is a complete number. ``partial``: some of
+its checkers ran, so the number covers part of the code. ``not-applicable``: no checker had a file to check.
+``failed``/``timed-out``/``skipped``: its checkers' ``Outcome``. ``incomplete``: its checker ran but could not
+check the rule or some files (``unchecked``, ``unread``). ``unknown``: no finding, and srcly cannot tell whether
+the project's tool has the rule switched on."""
 
 
 @dataclass
@@ -88,8 +99,10 @@ class ToolRun:
     extensions: list[str]
     """File extensions it checks."""
     status: Literal["ok", "na"] = "ok"
+    """``ok`` exactly when ``outcome`` is ``ran``."""
     reason: str = ""
     """Why it is N/A: missing, failed, timed out."""
+    outcome: Outcome = "ran"
     seconds: float = 0.0
     finding_count: int = 0
     error_count: int = 0
@@ -102,6 +115,11 @@ class ToolRun:
     """Folders it leaves to other tools (srcly's TS rules skip tsc projects)."""
     unchecked: dict[str, str] = field(default_factory=dict)
     """Rules this run did not check although it ran, with why (``dead-nullish-fallback`` without strictNullChecks)."""
+    unread: dict[str, str] = field(default_factory=dict)
+    """Files this run meant to check but could not (absolute path → why: unreadable, a parse error). No rule
+    of this run checked them, so their counts are N/A and every count of its rules is partial."""
+    idle: list[str] = field(default_factory=list)
+    """Rules this run had no file for, though it checked other files: their count is not-applicable, not 0."""
     notes: dict[str, str] = field(default_factory=dict)
     """Rules this run checked in full, with what the user should still know: the count stands
     (a ``boundary`` target that matches nothing checks nothing, but the rule's other targets ran)."""
@@ -137,6 +155,9 @@ class ToolRun:
             "source": self.source,
             "status": self.status,
             "reason": self.reason,
+            "outcome": self.outcome,
+            "unchecked": self.unchecked,
+            "unread": len(self.unread),
             "seconds": round(self.seconds, 2),
             "finding_count": self.finding_count,
             "error_count": self.error_count,

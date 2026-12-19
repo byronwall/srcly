@@ -13,12 +13,13 @@ from __future__ import annotations
 
 import json
 import re
+import shlex
 from collections import Counter
 from pathlib import Path
 from typing import Optional, Sequence
 
 from app.services.findings import boundaries, copied_type_casts, property_targets, stakes, typescript
-from app.services.findings.model import Finding, FindingsResult, ToolRun
+from app.services.findings.model import Finding, FindingsResult, RuleStatus, ToolRun
 from app.services.findings.runner import collect, plan_tools
 from app.services.findings.tools import Tool, run as run_tool
 
@@ -39,9 +40,13 @@ def _family(rule: str) -> str:
     return "eslint"
 
 
+Blocker = tuple[RuleStatus, str]
+"""One reason a count is not complete, with the status it gives the rule."""
+
+
 def _blockers(
     rule: Optional[str], tools: Sequence[Tool], runs: dict[str, ToolRun], skipped: Skipped, reporters: set[str]
-) -> tuple[list[str], bool]:
+) -> tuple[list[Blocker], bool]:
     """
     Why the count for ``rule`` (``None``: all rules) is not complete, empty
     when it is; and whether a checker that could report it ran and checked
@@ -56,26 +61,47 @@ def _blockers(
         shared = all(t.tool == "ast-grep" for t in owners)
         family = None if owners or skipped_owners else _family(rule)
         if owners and shared:
-            family = "eslint"
+            # The tool that names rules this way may report it too (an id `F401` is also ruff's), so its failure blocks it.
+            family = _family(rule)
         checkers = [t for t in tools if t in owners or t.tool == family or t.id in reporters]
         left_out = [s for s in skipped if s[0] == family or s in skipped_owners]
         name = " or ".join(t.label for t in owners) or f"{family} run"
-    why = [runs[t.id].reason for t in checkers if not runs[t.id].ok]
+    why: list[Blocker] = [(runs[t.id].outcome, runs[t.id].reason) for t in checkers if not runs[t.id].ok]
     why += [
-        f"{runs[t.id].label}: {reason}"
+        ("incomplete", f"{runs[t.id].label}: {reason}")
         for t in checkers
         for name, reason in runs[t.id].unchecked.items()
         if rule in (None, name)
     ]
-    why += [f"{label} not run: {reason}" for _, label, reason in left_out]
+    why += [("incomplete", f"{runs[t.id].label}: {_unread(runs[t.id].unread)}") for t in checkers if runs[t.id].ok and runs[t.id].unread]
+    why += [("skipped", f"{label} not run: {reason}") for _, label, reason in left_out]
     counted = any(runs[t.id].ok and rule not in runs[t.id].unchecked for t in checkers)
     partial = bool(why) and counted
-    # ``files`` is None when a tool does not say what it checked.
-    if not why and not any(runs[t.id].files != [] for t in checkers):
-        why = [f"no {name} checked a file"]
+    # ``files`` is None when a tool does not say what it checked. An idle rule's checker checked other rules' files only.
+    if not why and not any(runs[t.id].files != [] and rule not in runs[t.id].idle for t in checkers):
+        why = [("not-applicable", f"no {name} checked a file")]
     if not why and rule is not None and not reporters and not owners and family != "tsc":
-        why = [f"no finding, and srcly cannot tell whether {family} has this rule switched on"]
+        why = [("unknown", f"no finding, and srcly cannot tell whether {family} has this rule switched on")]
     return why, partial
+
+
+def _unread(unread: dict[str, str]) -> str:
+    """``could not check 2 files: a.ts (permission denied), b.ts (parse error)``."""
+    names = [f"{Path(p).name} ({why})" for p, why in sorted(unread.items())[:3]]
+    more = f" and {len(unread) - 3} more" if len(unread) > 3 else ""
+    return f"could not check {len(unread)} file{'s' if len(unread) != 1 else ''}: {', '.join(names)}{more}"
+
+
+def _status(blocked: list[tuple[list[Blocker], bool]]) -> RuleStatus:
+    """One status for a count from its rules' blockers: ``ran`` only when nothing blocked it."""
+    reasons = [b for found, _ in blocked for b in found]
+    # A rule with no file to check adds nothing to a total that other rules counted in full.
+    if not reasons or (len(blocked) > 1 and all(k == "not-applicable" for k, _ in reasons) and any(not found for found, _ in blocked)):
+        return "ran"
+    if any(p or not found for found, p in blocked):
+        return "partial"
+    kinds = {kind for kind, _ in reasons}
+    return kinds.pop() if len(kinds) == 1 else "incomplete"
 
 
 def ranked(root: Path, findings: Sequence[Finding], wanted: Sequence[str] = ()) -> list[dict]:
@@ -127,10 +153,10 @@ def build(
 
     def entry(of: Sequence[Optional[str]], n: int) -> dict:
         blocked = [_blockers(rule, tools, runs, skipped, reporters.get(rule, set())) for rule in of]
-        why = list(dict.fromkeys(reason for reasons, _ in blocked for reason in reasons))
-        # Partial when a checker counted some rule; N/A when none of them counted anything.
-        partial = bool(why) and any(p or not reasons for reasons, p in blocked)
-        return {"count": None if why else n, "found": n, "partial": partial, "reason": "; ".join(why)}
+        why = list(dict.fromkeys(reason for reasons, _ in blocked for _, reason in reasons))
+        status = _status(blocked)
+        # A number only when the status is `ran`: every other status names why.
+        return {"count": n if status == "ran" else None, "found": n, "status": status, "partial": status == "partial", "reason": "" if status == "ran" else "; ".join(why)}
 
     # A skipped srcly checker's rules are still known: their count is N/A, not a misspelling.
     known = sorted({r for t in tools for r in t.rules} | {r for s in skipped for r in SKIPPED_RULES.get(s[0], ())})
@@ -142,7 +168,7 @@ def build(
     unconfigured = {boundaries.RULE} - {r for t in tools for r in t.rules} if boundaries.RULE in wanted else set()
     for e in per_rule:
         if e["rule"] in unconfigured:
-            e.update(count=None, partial=False, reason="no [boundaries] table in srcly.toml: the boundary rule checks nothing until one exists")
+            e.update(count=None, partial=False, status="not-applicable", reason="no [boundaries] table in srcly.toml: the boundary rule checks nothing until one exists")
     counted = {e["rule"] for e in per_rule if e["count"] is not None}
     return {
         "root": str(root),
@@ -161,7 +187,8 @@ def build(
         "shown": len(rows),
         "not_checked": [{"checker": r.label, "reason": r.reason} for r in result.tools if not r.ok]
         + [{"checker": label, "reason": reason} for _, label, reason in skipped]
-        + [{"checker": r.label, "reason": _unchecked(rule, why)} for r in result.tools if r.ok for rule, why in r.unchecked.items()],
+        + [{"checker": r.label, "reason": _unchecked(rule, why)} for r in result.tools if r.ok for rule, why in r.unchecked.items()]
+        + [{"checker": r.label, "reason": _unread(r.unread)} for r in result.tools if r.ok and r.unread],
         # Checked in full, with something to know: the count above stands.
         "notes": [{"rule": rule, "note": note} for r in result.tools if r.ok for rule, note in r.notes.items() if not wanted or rule in wanted],
     }
@@ -269,7 +296,12 @@ def more_lines(payload: dict, total: int) -> list[str]:
     counts = ", ".join(f"{rule} {shown[rule]} of {shown[rule] + more[rule]:,}" for rule in capped)
     lines = [f"Capped at {payload['cap']} per rule: {counts}."] if capped else []
     more = total - len(payload["findings"])
-    return lines + [f"{more:,} more: `--all` lists every finding, `--rule <rule>` one rule, `--top N` the first N."]
+    return lines + [f"{more:,} more: `{_again(payload.get('root'))} --all` lists every finding, `--rule <rule>` one rule, `--top N` the first N."]
+
+
+def _again(root: Optional[str]) -> str:
+    """The command that lists this root again, from any folder: ``srcly findings '/abs/root'``."""
+    return f"srcly findings {shlex.quote(root)}" if root else "srcly findings"
 
 
 REPORT_TOP = 20
@@ -293,7 +325,7 @@ def not_checked(result: FindingsResult) -> list[str]:
     """
     gaps = [f"{t.label}: {t.reason}" for t in result.tools if not t.ok] + [
         f"{t.label}: {_unchecked(rule, why)}" for t in result.tools if t.ok for rule, why in t.unchecked.items()
-    ]
+    ] + [f"{t.label}: {_unread(t.unread)}" for t in result.tools if t.ok and t.unread]
     # ``files`` is None when a tool does not say what it checked.
     if not any(t.files != [] for t in result.tools if t.ok):
         gaps.append("no checker read a file here")
@@ -330,8 +362,8 @@ def report_section(rows: list[dict], result: Optional[FindingsResult], n: int = 
         message = f["message"].replace("|", "\\|")
         lines.append(f"| {f['rule']} | `{f['path']}:{f['line']}` | {f['stakes']}, {f['confidence']}{last} | {message} |")
     if chosen["shown"] < len(rows):
-        lines += ["", *more_lines(chosen, len(rows))[:-1]]
-        lines.append("`srcly findings --all` lists every finding, `--rule <rule>` one rule.")
+        lines += ["", *more_lines({**chosen, "root": result.root}, len(rows))[:-1]]
+        lines.append(f"`{_again(result.root)} --all` lists every finding, `--rule <rule>` one rule.")
     return "\n".join([*lines, "", *gaps, ""])
 
 

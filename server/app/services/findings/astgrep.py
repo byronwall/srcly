@@ -34,7 +34,7 @@ _LANG_EXTENSIONS = {
 
 
 # ``id: name``, quoted or not, with or without a trailing comment.
-_RULE_ID = re.compile(r"""^id:[ \t]*["']?([^"'#\s]+)""", re.M)
+_RULE_ID = re.compile(r"""^["']?id["']?:[ \t]*["']?([^"'#\s]+)""", re.M)
 
 
 def rule_files(rules_dir: Path) -> list[Path]:
@@ -44,12 +44,24 @@ def rule_files(rules_dir: Path) -> list[Path]:
 def _languages(rules: list[Path]) -> tuple[str, ...]:
     """File extensions the rules check, from each rule's ``language:`` line."""
     out: list[str] = []
+    for exts in _rule_languages(rules).values():
+        out.extend(e for e in exts if e not in out)
+    return tuple(out)
+
+
+def _rule_languages(rules: list[Path]) -> dict[str, tuple[str, ...]]:
+    """Each rule id → the file extensions its ``language:`` line names (a file's rules share its language)."""
+    out: dict[str, tuple[str, ...]] = {}
     for path in rules:
-        for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
+        text = path.read_text(encoding="utf-8", errors="replace")
+        exts: list[str] = []
+        for line in text.splitlines():
             if line.startswith("language:"):
                 lang = line.split(":", 1)[1].strip().strip("'\"").lower()
-                out.extend(e for e in _LANG_EXTENSIONS.get(lang, ()) if e not in out)
-    return tuple(out)
+                exts.extend(e for e in _LANG_EXTENSIONS.get(lang, ()) if e not in exts)
+        for rule in _RULE_ID.findall(text):
+            out[rule] = tuple(exts)
+    return out
 
 
 def rule_ids(rules: list[Path]) -> tuple[str, ...]:
@@ -115,6 +127,7 @@ class AstGrepTool(Tool):
         self.binary = binary
         self.rules_dir = rules_dir
         self.rules = rule_ids(rules)
+        self.languages = _rule_languages(rules)
 
     def check(self):
         cwd = self.root if self.root.is_dir() else self.root.parent
@@ -129,6 +142,8 @@ class AstGrepTool(Tool):
 
         # No file in a rule's language means the pack checked nothing here.
         files = [f for f in discover_files(self.root).files if f.endswith(self.extensions)] if self.extensions else []
+        # A rule gets no credit for files in another rule's language: with none of its own here, it checked nothing.
+        self.idle = sorted(r for r, exts in self.languages.items() if not any(f.endswith(exts) for f in files))
         return parse_output(out.stdout, cwd, self.id), files
 
 
