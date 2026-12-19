@@ -192,6 +192,19 @@ def test_impact_lists_callers_that_discard_the_result(capsys, tmp_path):
     assert "  - src/umap.ts:8 call `runDelete(props.id)`" in text  # a place to check
 
 
+def test_impact_lists_references_for_a_file_outside_the_program(capsys, tmp_path):
+    # #1015: the index reads `ref/a.js`, the tsconfig leaves it out. `refs` lists its uses; `impact` must too.
+    (tmp_path / "tsconfig.json").write_text('{ "compilerOptions": { "strict": true }, "include": ["src"] }\n')
+    (tmp_path / "src").mkdir()
+    (tmp_path / "src" / "ok.ts").write_text("export const ok = 1;\n")
+    (tmp_path / "ref").mkdir()
+    (tmp_path / "ref" / "a.js").write_text("var scope = {};\nscope.x = 1;\nconsole.log(scope);\n")
+    status, text, err = _run(capsys, str(tmp_path / "ref" / "a.js") + ":1", command="impact", symbol="scope", root=str(tmp_path))
+    assert "Data flow not analyzed (not-found)" in text + err
+    assert "## References" in text
+    assert "## References (2 outside tests" in text
+
+
 def test_member_read_columns_count_utf16_units_like_the_engine(tmp_path):
     # #742: "é" is 2 UTF-8 bytes and "😀" 4, but 1 and 2 UTF-16 units; a byte column missed the engine's read.
     f = tmp_path / "card.ts"

@@ -44,10 +44,11 @@ CLI_QUERY_TIMEOUT = 120.0
 class TraceError(Exception):
     """A failure the CLI prints and exits on. ``status`` 2 is an ambiguous or bad request, 1 any other."""
 
-    def __init__(self, message: str, status: int = 1):
+    def __init__(self, message: str, status: int = 1, code: str = ""):
         super().__init__(message)
         self.message = message
         self.status = status
+        self.code = code
 
 
 # -- where to run ---------------------------------------------------------------
@@ -105,7 +106,7 @@ class Session:
         try:
             return self.registry.query(self.root, op, params, timeout=self.timeout)
         except EngineError as exc:
-            raise TraceError(f"Data flow not analyzed ({exc.code}): {exc.message}") from None
+            raise TraceError(f"Data flow not analyzed ({exc.code}): {exc.message}", code=exc.code) from None
 
     def close(self) -> None:
         self.registry.close_all()
@@ -973,6 +974,7 @@ def run(args) -> int:
     """``srcly trace`` / ``srcly impact``. Prints the result and returns the exit status."""
     impact = args.command == "impact" or getattr(args, "impact", False)
     joined = None
+    stopped = None
     effects = getattr(args, "effects", False)
     file, line, col = parse_target(args.target)
     if getattr(args, "every", False):
@@ -992,7 +994,15 @@ def run(args) -> int:
             else:
                 anchor = resolve(session, file, rel, line, col, args.symbol, command)
                 if impact:
-                    text, data, answered, bound = run_impact(session, file, rel, anchor, args.limit)
+                    try:
+                        text, data, answered, bound = run_impact(session, file, rel, anchor, args.limit)
+                    except TraceError as exc:
+                        # A file the index reads but the TypeScript program leaves out (#1015): say why the
+                        # flow is missing, then list the references the index holds, as `srcly refs` does.
+                        if exc.code != "not-found":
+                            raise
+                        stopped = exc
+                        text, data, answered, bound = exc.message + "\n", {"outcome": "not-analyzed"}, True, []
                 else:
                     direction = "backward" if args.direction == "back" else args.direction
                     progress(f"tracing {anchor.title} {direction}")
@@ -1011,6 +1021,8 @@ def run(args) -> int:
                 text += found
                 joined = {**joined, "byName": rows}
             text += references + "\n" + affected.render(joined)
+            if stopped and not references:
+                raise stopped
     except TraceError as exc:
         print(exc.message, file=sys.stderr)
         return exc.status
