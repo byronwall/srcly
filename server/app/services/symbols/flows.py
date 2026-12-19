@@ -111,6 +111,11 @@ class CallGraph:
                 if base:
                     at = next((r.line for r in (index.references[n] for n in index.out.get(s.id, ())) if r.kind == "extends" and r.target == base), s.line)
                     self._add(s.id, base, at)
+        # Python: `super().__init__()` runs the next class with an `__init__` in the constructed
+        # class's order, which can be a sibling base (`P(Mixin, Task)`: Mixin's reaches Task's).
+        for s in list(S.values()):
+            if s.kind == "class" and s.language == "py":
+                self._super_inits(s.id)
         for lines in [*self.sites.values(), *self.recursion.values()]:
             lines[:] = sorted(set(lines))
         for a, targets in self.calls.items():
@@ -179,6 +184,20 @@ class CallGraph:
             bases = [b for b in S[sid].bases if b in S and S[b].kind == "class"]
             return bases[0] if bases else None
         return next((c for c in (self._mro(sid) or [])[1:] if self._callee(c) != c), None)
+
+    def _super_inits(self, sid: str) -> None:
+        """For each ``__init__`` in ``sid``'s order that calls ``super().__init__()``, an edge to
+        the next ``__init__`` in that order. True for this class; a call graph without class
+        context keeps it as a call that may run."""
+        mro = self._mro(sid) or []
+        for i, c in enumerate(mro):
+            init = self._callee(c)
+            line = self.index.super_inits.get(init) if init != c else None
+            if line is None:
+                continue
+            nxt = next((n for n in mro[i + 1 :] if self._callee(n) != n), None)
+            if nxt is not None:
+                self._add(init, nxt, line)
 
     def _mro(self, sid: str, seen: Tuple[str, ...] = ()) -> Optional[List[str]]:
         """Python's C3 order over the classes of the index (a base from outside it is left out).
