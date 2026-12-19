@@ -32,8 +32,7 @@ from typing import Optional
 
 from app.services.findings.model import Finding
 from app.services.findings.tools import Tool, ToolTimeout, timeout_for
-
-TS_EXTENSIONS = (".ts", ".tsx")
+from app.services.findings.typescript import TS_EXTENSIONS  # .mts and .cts too
 NON_NULL_RUN = 2
 
 _CHAIN = frozenset({"member_expression", "call_expression", "subscript_expression", "non_null_expression"})
