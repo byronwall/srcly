@@ -68,6 +68,19 @@ def bound(fn: Callable[..., Any]) -> Callable[..., Any]:
     return functools.partial(contextvars.copy_context().run, fn)
 
 
+CHANGED_DURING_BUILD = ["changed during the build"]
+"""A stamp no file has: the entry misses next time."""
+
+
+def note_read(path: Path, since_ns: int) -> None:
+    """Stamp a file a child process already read (it says so only when done). A file written at or after
+    ``since_ns`` may have changed during the build, so it gets a stamp that never matches."""
+    if (collected := reads.get()) is None or path in collected:
+        return
+    st = stamp(path)
+    collected[path] = CHANGED_DURING_BUILD if isinstance(st, list) and isinstance(st[0], int) and st[0] >= since_ns else st
+
+
 def carry(stamps: dict) -> None:
     """Pass a cached value's stamps to the caller that is ``recording``: a hit read the same files as its build."""
     if (collected := reads.get()) is not None:

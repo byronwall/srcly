@@ -621,4 +621,7 @@ if (fallbacks.length) {
 const unchecked = !strictNulls
   ? { "dead-nullish-fallback": "strictNullChecks is off, so every type reads as non-null" }
   : nullishError ? { "dead-nullish-fallback": nullishError } : {};
-console.log(JSON.stringify({ files, casts, fallbacks, unchecked }));
+// What the answer read beyond the project's own files: declarations under node_modules (a regenerated Prisma
+// client renames an enum there with no source edit), so a cached result can check them.
+const inputs = program.getSourceFiles().map((sf) => path.resolve(sf.fileName)).filter(inNodeModules);
+console.log(JSON.stringify({ files, casts, fallbacks, unchecked, inputs }));
