@@ -1,0 +1,170 @@
+"""
+The life of one ``srcly mutate`` run: its named states, the things it owns, and the one end every exit goes through.
+
+A run moves ``plan → copy → baseline → mutate → report``; ``mutate → baseline`` starts the next test list (a caller
+hop restarts the runner and its baseline), and ``plan → report`` and ``baseline → report`` are the N/A and list-only
+paths. Whatever ends the run (a return, ``SystemExit``, Ctrl+C, SIGTERM or a traceback) leaves through
+``Lifecycle.__exit__``: it closes what the run owns, newest first, runs the integrity check, writes the receipt with an
+``end`` field that names the reason and the state it ended in, and saves a ``--replay`` record for every planned mutant.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import signal
+import sys
+import tempfile
+import time
+from contextlib import contextmanager
+from pathlib import Path
+from typing import Callable
+
+from app.services.mutate import caller
+
+STATES = ("plan", "copy", "baseline", "mutate", "report")
+NEXT: dict[str, set[str]] = {
+    "plan": {"copy", "report"},
+    "copy": {"baseline"},
+    "baseline": {"mutate", "report"},
+    "mutate": {"baseline", "report"},
+    "report": set(),
+}
+SIGTERM_EXIT = 128 + signal.SIGTERM
+
+
+class Lifecycle:
+    def __init__(self, result: dict, receipt: str | None):
+        self.result, self.receipt = result, receipt
+        self.state = "plan"
+        self.reached = "plan"  # the last state that did work: the receipt names it, not report
+        self.started = time.time()
+        self.owned: list[tuple[str, Callable[[], None]]] = []
+        self.guard = None  # the run's Integrity: checked once everything it owns is closed
+        self.planned: Callable[[], list[dict]] | None = None  # the --replay records of every planned mutant
+        self._old: dict = {}
+
+    def to(self, state: str) -> None:
+        if state not in NEXT[self.state]:
+            raise RuntimeError(f"srcly mutate: a run cannot go from {self.state} to {state}")
+        self.state = state
+        if state != "report":
+            self.reached = state
+
+    def own(self, name: str, close: Callable[[], None]) -> None:
+        """Something the run made, closed when it ends, newest first."""
+        self.owned.append((name, close))
+
+    def scratch(self) -> Path:
+        """The run's scratch folder (its copy, reports, cold copies), removed when the run ends."""
+        # The real path: a runner that keys modules by real path (Vite) must see the file srcly writes.
+        path = Path(tempfile.mkdtemp(prefix="srcly-mutate-")).resolve()
+        self.own("scratch", lambda: shutil.rmtree(path, ignore_errors=True))
+        return path
+
+    def close(self) -> None:
+        while self.owned:
+            _, close = self.owned.pop()
+            try:
+                close()
+            except Exception:  # noqa: BLE001 - one failed close must not keep the others from running
+                pass
+
+    def __enter__(self) -> Lifecycle:
+        def handler(signum, frame):
+            # The first Ctrl+C or SIGTERM ends the run; the end ignores the ones after it (an impatient second Ctrl+C), so
+            # it always kills the tests, removes the copy and writes the receipt, which takes seconds at most.
+            _ignore()
+            if signum == signal.SIGINT:
+                raise KeyboardInterrupt
+            raise SystemExit(128 + signum)
+
+        self._old = {s: signal.signal(s, handler) for s in (signal.SIGINT, signal.SIGTERM)}
+        return self
+
+    def __exit__(self, kind, exc, tb) -> bool:
+        _ignore()
+        try:
+            return self._end(exc)
+        finally:
+            for s, old in self._old.items():
+                signal.signal(s, old)
+
+    def _end(self, exc: BaseException | None) -> bool:
+        given = exc
+        try:
+            self.close()  # the test processes first: the integrity check reads the checkout once they are gone
+            if self.guard is not None:
+                self.guard.check()
+        except SystemExit as e:
+            exc = e  # the damage report replaces the result or the error
+        self.result["end"] = end_of(exc, self.result, self.reached)
+        self.result["started"] = time.strftime("%Y-%m-%dT%H:%M:%S%z", time.localtime(self.started))
+        self.result["total_s"] = round(time.time() - self.started, 2)
+        # Only a run that reached the copy has a command and a test list to record: a stop while planning (a typo in
+        # --tests) must not replace the record of an earlier run that had them. A --list run never gets that far.
+        if self.reached != "plan" and self.planned is not None:
+            try:
+                caller.save(self.planned())
+            except Exception as e:  # noqa: BLE001 - the records must not hide the run's own end
+                if exc is None:
+                    raise
+                print(f"srcly mutate: the --replay records were not saved ({type(e).__name__}: {e})", file=sys.stderr)
+        # The receipt is the run's only copy of its results (a sweep can take an hour), so it is written before anything
+        # formats the report: a formatter that raises must not lose it.
+        if self.receipt:
+            try:
+                write_atomically(Path(self.receipt), receipt_json(self.result))
+            except OSError as e:
+                if exc is None:
+                    raise
+                print(f"srcly mutate: the receipt was not written ({e})", file=sys.stderr)
+        if exc is not given:
+            raise exc
+        return False  # the run's own exception, if any, goes on
+
+
+def _ignore() -> None:
+    for s in (signal.SIGINT, signal.SIGTERM):
+        signal.signal(s, signal.SIG_IGN)
+
+
+@contextmanager
+def terminate_as_exit():
+    """SIGTERM unwinds like Ctrl+C, so ``finally`` blocks run (``srcly fix --verify``'s copy)."""
+    def handler(signum, frame):
+        raise SystemExit(128 + signum)
+
+    old = signal.signal(signal.SIGTERM, handler)
+    try:
+        yield
+    finally:
+        signal.signal(signal.SIGTERM, old)
+
+
+def end_of(exc: BaseException | None, result: dict, state: str) -> dict:
+    """Why the run ended, and the state it was in: ``finished``, ``na``, ``planned``, ``stopped``, ``interrupted``, ``error``."""
+    if exc is None:
+        reason = "planned" if result.get("_list") else "na" if "na" in result else "finished"
+        return {"reason": reason, "state": state}
+    if isinstance(exc, KeyboardInterrupt) or (isinstance(exc, SystemExit) and exc.code == SIGTERM_EXIT):
+        return {"reason": "interrupted", "state": state}
+    if isinstance(exc, SystemExit):
+        return {"reason": "stopped", "state": state, "why": str(exc.code)}
+    return {"reason": "error", "state": state, "why": f"{type(exc).__name__}: {exc}"}
+
+
+def receipt_json(result: dict) -> str:
+    return json.dumps({k: v for k, v in result.items() if not k.startswith("_")}, indent=1)
+
+
+def write_atomically(path: Path, text: str) -> Path:
+    """Write ``text`` to ``path`` so a reader (or a crash) sees the old file or the whole new one, never half."""
+    tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
+    try:
+        tmp.write_text(text)
+        os.replace(tmp, path)
+    finally:
+        tmp.unlink(missing_ok=True)
+    return path
