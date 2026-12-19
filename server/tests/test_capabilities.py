@@ -426,6 +426,14 @@ def test_case_only_rename_on_disk_makes_the_old_spelling_stale(repo):
     stale = [d for d in r["diagnostics"] if d["rule"] == "stale-pointer"]
     assert [d["path"] for d in stale] == ["src/Board.tsx"]
 
+    # Applying a pack made before the rename must reject the same stale path, even if it opens.
+    from app.services.capabilities import summaries
+
+    digest = summaries.content_hash((repo / "src/board.tsx").read_bytes())
+    stored, _, problems = summaries.apply(repo, [{"path": "src/Board.tsx", "hash": digest, "summary": "The board."}])
+    assert stored == 0 and "src/Board.tsx" in problems[0]
+    assert not summaries.load(repo)
+
 
 def test_layer_rules_split_each_total_and_class_globs_reach_the_map(repo):
     assert check(repo, "base")["layers"] is None
