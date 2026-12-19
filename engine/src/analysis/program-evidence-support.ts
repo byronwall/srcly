@@ -389,17 +389,17 @@ export function discardsValue(ts: typeof TypeScript, call: TypeScript.CallExpres
   return Boolean(signature && checker.getReturnTypeOfSignature(signature).flags & ts.TypeFlags.Void);
 }
 
-export function unwrap(ts: typeof TypeScript, node: TypeScript.Expression): TypeScript.Expression {
+export function unwrap(ts: typeof TypeScript, node: TypeScript.Expression, mode?: "keep-await"): TypeScript.Expression {
   // `await p` is what `p` settles to: an async function's return arrives at its call.
   if (
-    ts.isAwaitExpression(node) ||
+    (mode !== "keep-await" && ts.isAwaitExpression(node)) ||
     ts.isParenthesizedExpression(node) ||
     ts.isAsExpression(node) ||
     ts.isTypeAssertionExpression(node) ||
     ts.isNonNullExpression(node) ||
     ts.isSatisfiesExpression(node)
   ) {
-    return unwrap(ts, node.expression);
+    return unwrap(ts, node.expression, mode);
   }
   return node;
 }
