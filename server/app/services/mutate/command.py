@@ -1350,9 +1350,22 @@ def _run_in_copy(top, cwd, run_dir, targets, cmd, cands, cold, timeout, result, 
         failed = list(getattr(runner, "failed", []) or []) if outcome == "killed" else []
         if outcome == "survived" and getattr(runner, "ran", None) == []:
             outcome, why = "not-a-kill", "no test ran"  # every listed test skipped or was left out
+        restart = None
         if outcome == "timeout":
-            runner.restored()
+            try:
+                runner.restored()
+            except runners.WarmError as e:
+                # The warm worker did not come back after the timeout (#799): finish cold, as when it dies.
+                restart = " ".join(str(e).split())
+                notes.append(f"{runner.name} did not restart after the timeout at {where(t, r)} ({restart}); finished cold")
+                use(runners.Cold(ccwd, cmd, run_tests, scratch, env))
+                result["runner"] += " then cold"
         r |= {"outcome": outcome, "why": why, "secs": round(secs, 3), "failed": failed}
+        if restart is not None and warm_vt:
+            # A warm timeout is a lead the cold run confirms, as flush confirms the others.
+            r.update(outcome="", warm="timeout", went_cold="the warm worker did not restart after it timed out")
+            vt_later.append((r, data, t))
+            return r
         if isinstance(runner, runners.Cold):
             cold_evidence(r, runner)
             runner.focus = None
