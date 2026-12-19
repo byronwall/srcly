@@ -5,7 +5,7 @@ import { abort, isFetching, refresh } from "../../examples/state-signals/src/rev
 import { Loader } from "../../examples/state-signals/src/review/stale-exits";
 import * as resume from "../../examples/state-signals/src/review/resume";
 import { builtinLibraryModels, standardMemberModel } from "../../src/analysis/library-models";
-import { stateSignalsOp } from "../../src/srcly/ops/state-signals";
+import { stateFilePaths, stateSignalsOp } from "../../src/srcly/ops/state-signals";
 import { createEngineSession } from "../../src/srcly/session";
 import { chooseTypescript } from "../../src/srcly/typescript-choice";
 
@@ -20,6 +20,18 @@ describe("stateSignals", () => {
   it("lists every file it read, hits or not", () => {
     expect(result.outcome).toBe("ok");
     expect(result.files).toEqual(expect.arrayContaining(["src/saver.ts", "src/state/scanStore.ts", "src/state/file-session.ts", "src/services/scanJobs.ts", "src/App.tsx"]));
+  });
+
+  it("uses native Windows containment and keeps the Program's spelling in results", () => {
+    const { includes, rel } = stateFilePaths("C:\\Work\\Repo", ["src\\SAVER.ts"], false, path.win32);
+    expect(includes("C:/work/repo/src/saver.ts")).toBe(true);
+    expect(rel("c:\\work\\repo\\src\\saver.ts")).toBe("src/saver.ts");
+    expect(stateFilePaths("/Work", undefined, false, path.posix).rel("/work/src/Case.ts")).toBe("src/Case.ts");
+    expect(stateFilePaths("/Work", undefined, true, path.posix).includes("/work/src/Case.ts")).toBe(false);
+    const all = stateFilePaths("C:\\Work\\Repo", undefined, false, path.win32);
+    expect(all.includes("C:/work/repo2/src/saver.ts")).toBe(false);
+    expect(all.includes("D:/work/repo/src/saver.ts")).toBe(false);
+    expect(all.includes("C:\\work\\repo\\node_modules\\lib\\src.ts")).toBe(false);
   });
 
   it("narrows to files however the path is spelled", () => {
