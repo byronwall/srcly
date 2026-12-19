@@ -123,6 +123,18 @@ def test_a_root_with_src_is_read_whole(monkeypatch, project):
 
 
 @needs_engine
+def test_code_outside_every_tsconfig_makes_the_count_partial(monkeypatch, project):
+    """#754: a file no tsconfig names is not checked, and the count says so."""
+    monkeypatch.setenv("SRCLY_ENGINE_DEV", "1")
+    (project / "extension").mkdir()
+    (project / "extension" / "background.js").write_text("export function parseUrl(text) { return text.split('/'); }\n")
+    tool = property_targets.PropertyTargetTool(project, registry=EngineRegistry())
+    payload = _count(tool)
+    assert tool.unread == {str((project / "extension" / "background.js").resolve()): "outside every tsconfig"}
+    assert payload["rules"][0]["status"] == "partial"
+
+
+@needs_engine
 def test_a_file_added_after_a_run_is_found(monkeypatch, project):
     """A rerun reads the new file: the engine's result cache knows only the last build's inputs."""
     monkeypatch.setenv("SRCLY_ENGINE_DEV", "1")

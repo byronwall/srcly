@@ -151,6 +151,32 @@ function inferProject(ts: typeof TypeScript, args: AnalyzerArgs) {
 // analyze with default (non-strict) options, because that makes every nullish
 // verdict unsound (optional props look non-nullable, so `?? x` reads as dead).
 // The engine alone may ask for `inferProject`: it gives no nullish verdict.
+/**
+ * The configs below `root` that discovery did not read, that sit in a folder holding one of `files`
+ * (a root config with files of its own hides an app's own config: discovery stops at the first config
+ * it finds walking up). A solution among them is expanded through its references. Only configs that
+ * govern source files are returned. Discovery and the primary choice do not change.
+ */
+export function nestedConfigs(ts: typeof TypeScript, root: string, known: readonly string[], files: readonly string[]): TsconfigInfo[] {
+  const seen = new Set(known);
+  const holds = (config: string) => {
+    const dir = path.dirname(config);
+    return files.some((file) => isWithin(file, dir));
+  };
+  const queue = scanDownForTsconfigs(root).filter((file) => !seen.has(file) && holds(file));
+  const out: TsconfigInfo[] = [];
+  while (queue.length > 0) {
+    const file = queue.shift()!;
+    if (seen.has(file)) continue;
+    seen.add(file);
+    const info = inspectTsconfig(ts, file);
+    if (!info.exists || info.error) continue;
+    if (info.isSolution) queue.push(...info.references.map(referenceToConfigPath));
+    else if (info.fileNames.length > 0) out.push(info);
+  }
+  return out;
+}
+
 export function resolveProjectConfigs(ts: typeof TypeScript, args: AnalyzerArgs) {
   const attempts: ConfigAttempt[] = [];
   const note = (file: string, status: string) =>
