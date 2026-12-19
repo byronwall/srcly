@@ -198,7 +198,7 @@ def _specifiers(path: Path) -> List[tuple[str, str]]:
     """``("imports" | "mocks", specifier)`` for a TypeScript file: its imports, re-exports,
     ``import()`` and ``require()``, and the module of each ``vi.mock``/``jest.mock`` call (a string,
     or ``import("x")`` for a typed mock). Calls in comments are not calls."""
-    from app.services.deps.typescript_deps import _string_value, _text, parse_ts_file
+    from app.services.deps.typescript_deps import _string_value, _text, first_arg, parse_ts_file
 
     try:
         info = parse_ts_file(path)
@@ -214,18 +214,13 @@ def _specifiers(path: Path) -> List[tuple[str, str]]:
         fn = n.child_by_field_name("function")
         if fn is None or fn.type != "member_expression" or _MOCK_CALL.fullmatch(_text(fn).replace(" ", "")) is None:
             continue
-        first = _first_arg(n)
+        first = first_arg(n)
         if first is not None and first.type == "call_expression" and (f := first.child_by_field_name("function")) is not None and f.type == "import":
-            first = _first_arg(first)
+            first = first_arg(first)
         spec = _string_value(first)
         if spec:
             found.append(("mocks", spec))
     return found
-
-
-def _first_arg(call: Any) -> Any:
-    args = call.child_by_field_name("arguments")
-    return next((c for c in args.named_children if c.type != "comment"), None) if args is not None else None
 
 
 # -- Markdown ----------------------------------------------------------------------

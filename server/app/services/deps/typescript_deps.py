@@ -104,6 +104,12 @@ def _text(n: Optional[Node]) -> str:
     return n.text.decode("utf-8", "replace") if n is not None and n.text is not None else ""
 
 
+def first_arg(call: Node) -> Optional[Node]:
+    """A call's first argument, past any comment before it (`import(/* c */ './x')`, #629)."""
+    args = call.child_by_field_name("arguments")
+    return next((c for c in args.named_children if c.type != "comment"), None) if args is not None else None
+
+
 def _string_value(n: Optional[Node]) -> Optional[str]:
     if n is None or n.type not in ("string", "template_string"):
         return None
@@ -142,7 +148,7 @@ def parse_ts_file(path: Path) -> TsFileInfo:
             args = n.child_by_field_name("arguments")
             is_dynamic = fn is not None and (fn.type == "import" or (fn.type == "identifier" and _text(fn) == "require"))
             if is_dynamic and args is not None:
-                first = next((a for a in args.named_children), None)
+                first = first_arg(n)
                 spec = _string_value(first)
                 if spec:
                     # A module-level `await import()` loads while the file loads; one not awaited does not wait.

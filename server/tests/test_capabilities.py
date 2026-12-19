@@ -1002,7 +1002,9 @@ def test_code_in_a_checked_out_submodule_is_eligible_and_new_only_since_base(rep
     from app.services.capabilities.lenses import history
 
     assert history(repo)["unmeasured"] == ["moved", "other"]
-def test_edges_come_from_imports_and_a_label_needs_one(repo):
+
+
+def test_edges_come_from_imports_and_a_label_needs_one(repo, monkeypatch):
     from app.services.capabilities.lenses import capability_edges
 
     _write(repo, {"src/Board.tsx": 'import { groupRows } from "./group";\nexport function Board() {\n  return groupRows([]);\n}\n'})
@@ -1032,6 +1034,14 @@ def test_edges_come_from_imports_and_a_label_needs_one(repo):
     unbacked = [d for d in result["diagnostics"] if d["rule"] == "unbacked-use"]
     assert [(d["node"], d["severity"]) for d in unbacked] == [("calendar", "warning")]
     assert next(n for n in result["nodes"] if n["id"] == "board")["uses"] == {"calendar": "Board rows share the date helpers."}
+    # A file the parser cannot read is not read: no importer list (n/a), never an empty one.
+    from app.services.deps import typescript_deps
+
+    parse = typescript_deps.parse_ts_file
+    monkeypatch.setattr(typescript_deps, "parse_ts_file", lambda f: (_ for _ in ()).throw(ValueError("bad bytes")) if f.name == "Board.tsx" else parse(f))
+    _write(repo, {"src/Board.tsx": "export function Board() {}\n"})
+    unread = capability_edges(repo, check(repo, None)["nodes"])
+    assert "src/Board.tsx" not in unread["importers"] and "src/group.ts" in unread["importers"]
 
 
 
@@ -1354,6 +1364,8 @@ def test_map_quality_warns_and_lists_the_next_fixes(repo, monkeypatch):
             "src/impl.ts": "export function run() {\n  return 1;\n}\n",
             "src/api.test.ts": "import { run } from './api';\ntest('run', () => expect(run()).toBe(1));\n",
             "src/bare.test.ts": "test('nothing imported', () => {});\n",
+            # Another importer of the barrel's implementation: api.test.ts never imports it (#601).
+            "src/worker.ts": "import { run } from './impl';\nexport const w = run();\n",
         },
     )
     area = repo / "docs/capabilities/collections.yaml"
@@ -1362,6 +1374,7 @@ def test_map_quality_warns_and_lists_the_next_fixes(repo, monkeypatch):
     text = text.replace("  entry: [src/Board.tsx]\n", "  entry: [src/Board.tsx, src/legacy.ts]\n")
     text = text.replace("  promise: Arrange notes on a calendar.\n", "  promise: Arrange notes on a calendar, e.g. by week. Drag to move. Undo puts it back.\n  entry: [src/legacy.ts]\n")
     text += "\napi:\n  title: API\n  promise: Run it.\n  entry: [src/api.ts]\n  tests: [src/api.test.ts, src/bare.test.ts]\n"
+    text += "\nworker:\n  title: Worker\n  promise: Work.\n  entry: [src/worker.ts]\n  tests: [src/api.test.ts]\n"
     area.write_text(text)
     r = check(repo, None)  # src/misc.ts stays unclaimed: the test borrows it
     assert r["ok"], r["diagnostics"]
@@ -1371,13 +1384,14 @@ def test_map_quality_warns_and_lists_the_next_fixes(repo, monkeypatch):
         ("oversized-leaf", "board", None),
         ("shared-file", "board", "src/legacy.ts"),  # group.ts is shared too, but each claim names its parts
         ("unrelated-test", "board", "src/misc.test.ts"),  # group.test.ts imports its code; e2e is left out
+        ("unrelated-test", "worker", "src/api.test.ts"),  # it imports api.ts, not worker.ts
     ]
     assert "3 sentences" in next(d["message"] for d in r["diagnostics"] if d["rule"] == "long-promise")
     nodes = {n["id"]: n for n in r["nodes"]}
     assert nodes["board"]["quality"] == {"issues": 3, "rules": ["oversized-leaf", "shared-file", "unrelated-test"]}
     assert nodes["collections"]["quality"] == {"issues": 0, "rules": []}
-    assert [f["rule"] for f in r["next_fixes"]] == list(quality.RULES)
-    assert "Next fixes for the map (4 of 4 warnings):\n  1. [unrelated-test] board: tests: src/misc.test.ts" in render(r)
+    assert [f["rule"] for f in r["next_fixes"]] == [*quality.RULES, "unrelated-test"]
+    assert "Next fixes for the map (5 of 5 warnings):\n  1. [unrelated-test] board: tests: src/misc.test.ts" in render(r)
 
 
 @pytest.mark.parametrize(
@@ -1728,6 +1742,8 @@ def test_affected_joins_files_to_capabilities_and_tests(tmp_path):
             "src/index.ts": "export * from './save';\n",
             "src/barrel.test.ts": "import { save } from './index';\nsave();\n",
             "src/typed.test.ts": "vi.mock(import(/* typed */ './caller'), () => ({}));\n",
+            # A comment before a dynamic import's path is not its path (#629).
+            "src/dynamic.test.ts": "await import(/* lazy */ './orphan');\n",
             "pkg/__init__.py": "from .base import Plugin\n",
             "pkg/base.py": "class Plugin:\n    pass\n",
             "tests/test_plug.py": "from pkg import Plugin\n",
@@ -1755,7 +1771,9 @@ def test_affected_joins_files_to_capabilities_and_tests(tmp_path):
         "src/other.test.ts": [{"by": "mocks", "file": "src/save.ts"}],
         # The graph follows the barrel to the defining file.
         "src/barrel.test.ts": [{"by": "imports", "file": "src/save.ts"}],
-        "src/typed.test.ts": [{"by": "mocks", "file": "src/caller.ts"}],
+        # A typed mock imports the module too, with or without a comment before its path (#629).
+        "src/typed.test.ts": [{"by": "imports", "file": "src/caller.ts"}, {"by": "mocks", "file": "src/caller.ts"}],
+        "src/dynamic.test.ts": [{"by": "imports", "file": "src/orphan.ts"}],
     }
     # A test that imports a barrel or package itself is found for it too.
     assert [t["path"] for t in affected.join(root, ["src/index.ts"])["tests"]] == ["src/barrel.test.ts"]
@@ -1868,3 +1886,33 @@ def test_a_moved_and_edited_file_counts_its_edit_not_all_its_lines(repo):
     _git(repo, "commit", "-qm", "move and edit")
     files = changed_files(repo, "HEAD~1", "HEAD")["files"]
     assert files == {"src/new-route.ts": [1, 0]}
+
+
+def test_the_week_preset_counts_back_from_an_old_head(repo):
+    import os
+    from datetime import datetime, timedelta, timezone
+
+    from app.services.capabilities.lenses import changed_files
+
+    def commit_dated(days_ago: int, name: str) -> None:
+        when = (datetime.now(timezone.utc) - timedelta(days=days_ago)).isoformat()
+        _write(repo, {f"src/{name}.ts": "export const x = 1;\n"})
+        _git(repo, "add", "-A")
+        env = {**os.environ, "GIT_COMMITTER_DATE": when, "GIT_AUTHOR_DATE": when}
+        subprocess.run(["git", "-C", str(repo), "-c", "user.name=T", "-c", "user.email=t@example.com", "commit", "-q", "-m", name], check=True, env=env)
+
+    commit_dated(60, "early")
+    commit_dated(40, "mid")
+    commit_dated(30, "head")
+    head = subprocess.run(["git", "-C", str(repo), "rev-parse", "HEAD"], capture_output=True, text=True, check=True).stdout.strip()
+    commit_dated(1, "recent")
+    files = changed_files(repo, "week", head)["files"]
+    assert files == {"src/head.ts": [1, 0]}  # the base is "mid", 40 days old: the last commit a week before the head
+
+
+def test_a_claimed_file_emptied_to_zero_loc_is_still_touched(repo):
+    from app.services.capabilities.facts import changed_shares
+
+    node = {"id": "a", "refs": [{"role": "entry", "path": "src/a.ts", "loc": 0}, {"role": "implementation", "path": "src/ignored.md"}]}
+    out = changed_shares([node], {"src/a.ts": (0, 5)})
+    assert out == {"a": (0.0, ["src/a.ts"])}

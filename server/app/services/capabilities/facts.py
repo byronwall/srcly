@@ -42,8 +42,8 @@ def _reason(exc: BaseException) -> str:
 
 
 def _code_files(node: Dict[str, Any]) -> Dict[str, int]:
-    """Path → LOC of the eligible code a node claims itself."""
-    return {r["path"]: r["loc"] for r in node["refs"] if r["role"] in CODE_ROLES and r.get("loc")}
+    """Path → LOC of the eligible code a node claims itself. A file emptied to 0 LOC is still eligible: it has a ``loc`` key."""
+    return {r["path"]: r["loc"] for r in node["refs"] if r["role"] in CODE_ROLES and r.get("loc") is not None}
 
 
 def _cell(text: str) -> str:
@@ -257,7 +257,8 @@ def changed_shares(nodes: Iterable[Dict[str, Any]], lines: Dict[str, Tuple[int, 
         if not hit:
             continue
         total = sum(loc / claimants[p] for p, loc in own.items())
-        share = sum(file_share(*lines[p], own[p]) * own[p] / claimants[p] for p in hit) / total
+        # A capability whose code is all 0 LOC has nothing allocated: a zero share, but it still lists the file.
+        share = sum(file_share(*lines[p], own[p]) * own[p] / claimants[p] for p in hit) / total if total else 0.0
         out[n["id"]] = (share, sorted(hit, key=lambda p: (-sum(lines[p]), p)))
     return out
 
