@@ -79,15 +79,19 @@ class Tree:
     unknown: Tuple[str, ...] = ()
 
 
-def _head_links(repo: Path) -> Set[str]:
-    """The submodule paths in ``repo``'s index that are checked out."""
-    links = set()
+def _index_paths(repo: Path) -> Tuple[Set[str], Set[str]]:
+    """The tracked files and checked-out submodules in ``repo``'s index."""
+    files, links = set(), set()
     for entry in _git(repo, "ls-files", "-z", "--stage", check=False).split("\0"):
+        if not entry:
+            continue
+        path = entry.split("\t", 1)[1]
         if entry.startswith("160000 "):  # a gitlink: "mode sha stage\tpath"
-            sub = entry.split("\t", 1)[1]
-            if (repo / sub / ".git").exists():
-                links.add(sub)
-    return links
+            if (repo / path / ".git").exists():
+                links.add(path)
+        else:
+            files.add(path)
+    return files, links
 
 
 def _has_commit(repo: Path, sha: str) -> bool:
@@ -107,7 +111,8 @@ def _listed(repo: Path, prefix: str = "") -> Set[str]:
     """What Git lists in ``repo``'s working tree, and in each checked-out submodule below it."""
     out = _git(repo, "ls-files", "-z", "--cached", "--others", "--exclude-standard", check=not prefix)
     files = {prefix + p for p in out.split("\0") if p}
-    for sub in _head_links(repo):
+    _, links = _index_paths(repo)
+    for sub in links:
         files |= _listed(repo / sub, f"{prefix}{sub}/")
     return files
 
@@ -242,7 +247,7 @@ def _renames(repo: Path, sha: str, new: str = "", old: str = "") -> Dict[str, st
         meta, _, rel = entry.partition("\t")
         if meta.split()[1:2] == ["commit"]:
             base_links[rel] = meta.split()[2]
-    head_links = _head_links(repo)
+    _, head_links = _index_paths(repo)
     # A submodule at the same path, or one moved: its name in .gitmodules stays.
     pairs = [(p, p) for p in base_links if p in head_links]
     head_paths = _module_paths(_git(repo, "config", "-f", ".gitmodules", "--get-regexp", r"^submodule\..*\.path$", check=False))
