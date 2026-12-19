@@ -29,10 +29,12 @@ def _resolve_base(root: Path, base: str, head: Optional[str]) -> Tuple[str, str]
     if base == "commit":
         return run_git(root, "rev-parse", "--verify", "--quiet", f"{tip}^{{commit}}^").strip(), "the last commit"
     if base == "week":
-        sha = run_git(root, "rev-list", "-1", "--first-parent", "--before=7 days ago", tip).strip()
+        # A week before the head's own date: an old head (a PR's tip, a release) would otherwise get an empty range.
+        cutoff = f"{int(run_git(root, 'log', '-1', '--format=%ct', tip).strip()) - 7 * 86400}" if head else "7 days ago"
+        sha = run_git(root, "rev-list", "-1", "--first-parent", f"--before={cutoff}", tip).strip()
         if not sha:
             raise GitError("no commit is older than 7 days")
-        return sha, "7 days ago"
+        return sha, "7 days before the head" if head else "7 days ago"
     try:
         return run_git(root, "rev-parse", "--verify", "--quiet", f"{base}^{{commit}}").strip(), base
     except GitError:

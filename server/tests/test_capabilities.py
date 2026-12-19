@@ -1868,3 +1868,25 @@ def test_a_moved_and_edited_file_counts_its_edit_not_all_its_lines(repo):
     _git(repo, "commit", "-qm", "move and edit")
     files = changed_files(repo, "HEAD~1", "HEAD")["files"]
     assert files == {"src/new-route.ts": [1, 0]}
+
+
+def test_the_week_preset_counts_back_from_an_old_head(repo):
+    import os
+    from datetime import datetime, timedelta, timezone
+
+    from app.services.capabilities.lenses import changed_files
+
+    def commit_dated(days_ago: int, name: str) -> None:
+        when = (datetime.now(timezone.utc) - timedelta(days=days_ago)).isoformat()
+        _write(repo, {f"src/{name}.ts": "export const x = 1;\n"})
+        _git(repo, "add", "-A")
+        env = {**os.environ, "GIT_COMMITTER_DATE": when, "GIT_AUTHOR_DATE": when}
+        subprocess.run(["git", "-C", str(repo), "-c", "user.name=T", "-c", "user.email=t@example.com", "commit", "-q", "-m", name], check=True, env=env)
+
+    commit_dated(60, "early")
+    commit_dated(40, "mid")
+    commit_dated(30, "head")
+    head = subprocess.run(["git", "-C", str(repo), "rev-parse", "HEAD"], capture_output=True, text=True, check=True).stdout.strip()
+    commit_dated(1, "recent")
+    files = changed_files(repo, "week", head)["files"]
+    assert files == {"src/head.ts": [1, 0]}  # the base is "mid", 40 days old: the last commit a week before the head
