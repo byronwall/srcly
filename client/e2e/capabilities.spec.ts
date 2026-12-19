@@ -582,6 +582,7 @@ function makeLensRepo(): string {
     "server/api.ts": lines(140, "h"),
     "server/api.test.ts": `import { h1 } from "./api";\ntest("answers", () => expect(h1).toBe(1));\n`,
     "scripts/seed.ts": lines(40, "s"),
+    "helpers/misc.ts": lines(1, "misc"),
     "e2e/app.spec.ts": `test("app loads", async () => {});\n`,
     "docs/capabilities/app.yaml": APP,
     // Two layers, and a [classes] name that is not a class: a config error the view shows.
@@ -662,8 +663,10 @@ test("lens round 2: untested and inherited tests, Map quality, Layer, Ownership,
   await expect(page).toHaveURL(/plot=gaps/);
   await expect(page.locator('[data-cap-gaps] [data-point="app-ui"]')).toHaveCount(1);
   await expect(page.locator('[data-cap-gaps] [data-point="seed-script"]')).toHaveCount(0);
-  // The one unclaimed folder (.github, its CODEOWNERS file) is a third point beside them.
-  await expect(page.locator('[data-cap-gaps] [data-point="__unclaimed:.github"]')).toHaveCount(1);
+  // Only unclaimed source belongs on the plot. CODEOWNERS supplies ownership above.
+  await expect(page.locator('[data-cap-gaps] [data-point="__unclaimed:.github"]')).toHaveCount(0);
+  await expect(page.locator('[data-cap-gaps] [data-point="__unclaimed:helpers"]')).toHaveCount(1);
+  await page.screenshot({ path: path.join(SHOTS, "capabilities-source-gaps.png") });
   await expect(page.locator('[data-cap-quadrant="high_x"]')).toContainText("3");
   await page.locator('[data-cap-gaps-row="app-api"]').click();
   await expect(page.locator('[data-cap-detail="app-api"]')).toBeVisible();
