@@ -33,8 +33,8 @@ _CONFIG_SUFFIXES = {".json", ".jsonc", ".yml", ".yaml", ".toml", ".ini", ".cfg",
 # Legal text and diagram sources: read by people, not run.
 _DOC_NAMES = re.compile(r"(LICEN[CS]E|COPYING|NOTICE)([-_.][\w.-]*)?")
 _DIAGRAM_SUFFIXES = {".dot", ".gv"}
-# Build and tool setup that is code by syntax but not product code.
-_CONFIG_NAMES = {"Makefile", "GNUmakefile", "makefile"}
+# Recognize configuration by name. Extensionless scripts can still be source.
+_CONFIG_NAMES = {"Makefile": "Makefile", "GNUmakefile": "Makefile", "makefile": "Makefile", "CODEOWNERS": "CODEOWNERS"}
 _CONFIG_DIRS = {".storybook"}
 _SCRIPT_SUFFIXES = {".js", ".cjs", ".mjs", ".ts", ".cts", ".mts"}
 # Source types: a file of one of these under `snapshots/` is code (`snapshots` is also a product word).
@@ -94,8 +94,8 @@ def classify(path: str, root: Optional[Path] = None) -> tuple[FileClass, str]:
         return "test", "pytest conftest"
     if hit := next((d for d in dirs if d in _CONFIG_DIRS), None):
         return "config", f"under {hit}/"
-    if name in _CONFIG_NAMES:
-        return "config", "Makefile"
+    if reason := _CONFIG_NAMES.get(name):
+        return "config", reason
     if suffix in _SCRIPT_SUFFIXES and (".config." in name or name.startswith(".")):
         return "config", "tool config file"
     if suffix in _DATA_SUFFIXES:
