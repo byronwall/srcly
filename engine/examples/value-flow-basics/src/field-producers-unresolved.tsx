@@ -84,3 +84,31 @@ export function FallthroughUpdater(props: { ok: boolean }) {
   });
   return <b>{doc()?.k}</b>; // @trace fu-fallthrough backward doc()?.k
 }
+
+// Later assignments through other spellings: `??=`, a `!` on the value, a `let` bound by a pattern.
+declare const initial: { o: { k: string } };
+export function NullishAssignment() {
+  let o: { k: string } | undefined;
+  // eslint-disable-next-line prefer-const -- the shape under test is a later assignment
+  o ??= { k: "OLD" }; // @produces fu-nullish none proven @caveat fu-nullish mutable
+  const alias = o;
+  alias.k = "NEW";
+  return <b>{o.k}</b>; // @trace fu-nullish backward o.k
+}
+
+export function NonNullAssignment() {
+  let o: { k: string };
+  // eslint-disable-next-line prefer-const -- the shape under test is a later assignment
+  o = ({ k: "OLD" })!; // @produces fu-non-null none proven @caveat fu-non-null mutable
+  const alias = o;
+  alias.k = "NEW";
+  return <b>{o.k}</b>; // @trace fu-non-null backward o.k
+}
+
+export function PatternBinding() {
+  let { o } = initial;
+  o = { k: "OLD" }; // @produces fu-pattern none proven @caveat fu-pattern mutable
+  const alias = o;
+  alias.k = "NEW";
+  return <b>{o.k}</b>; // @trace fu-pattern backward o.k
+}
