@@ -139,6 +139,42 @@ export function stateSignals(ts: Ts, files: readonly BoundFile[], rel: (file: st
 
   // ---- Access resolution: one answer per expression, shared by every rule.
   const accessMemo = new Map<Node, Access | null>();
+  // Freeze a mutable source at the alias initializer. Index reassignments
+  // once per file. A conditional assignment has no single known receiver.
+  type Assignments = Map<Node, TypeScript.BinaryExpression[]>;
+  const assignments = new Map<TypeScript.SourceFile, Assignments>();
+  const sourceOf = (d: TypeScript.VariableDeclaration, use: Node) => {
+    if (!ts.isVariableDeclarationList(d.parent)) return;
+    if (d.parent.flags & ts.NodeFlags.Const) return d.initializer;
+    const sf = d.getSourceFile();
+    if (sf !== use.getSourceFile()) return;
+    let index = assignments.get(sf);
+    if (!index) {
+      const writes: Assignments = new Map();
+      index = writes;
+      assignments.set(sf, writes);
+      const visit = (n: Node) => {
+        if (ts.isBinaryExpression(n) && ts.isIdentifier(n.left) && assignment(n.operatorToken.kind)) {
+          const target = declarationOf(n.left);
+          if (target) {
+            const list = writes.get(target);
+            if (list) list.push(n);
+            else writes.set(target, [n]);
+          }
+        }
+        ts.forEachChild(n, visit);
+      };
+      visit(sf);
+    }
+    let source = d.initializer;
+    for (const write of index.get(d) ?? []) {
+      if (write.end > use.pos) break;
+      if (lifetime(write) !== lifetime(d)) continue;
+      source = ts.isExpressionStatement(write.parent) && write.parent.parent === d.parent.parent.parent && write.operatorToken.kind === ts.SyntaxKind.EqualsToken ? write.right : undefined;
+    }
+    return source;
+  };
+  const resolving = new Set<Node>();
   /**
    * The object an expression names, as a receiver of fields: `this`; a
    * variable; a `const` alias of either, which is the object it copies (an
@@ -146,7 +182,6 @@ export function stateSignals(ts: Ts, files: readonly BoundFile[], rel: (file: st
    * whose own fields fold into it; or a value made here (`new X()`, a call),
    * which lives as long as the function that made it.
    */
-  const resolving = new Set<Node>();
   const object = (e: TypeScript.Expression): { receiver: Receiver; life: Node; slot: Slot | null; path: boolean } => {
     e = unwrap(e);
     if (e.kind === ts.SyntaxKind.ThisKeyword) {
@@ -156,9 +191,10 @@ export function stateSignals(ts: Ts, files: readonly BoundFile[], rel: (file: st
     if (ts.isIdentifier(e)) {
       const d = declarationOf(e);
       // An alias that names itself (`const panel = panel.current`, an unfinished edit) is its own variable.
-      if (d && ts.isVariableDeclaration(d) && ts.isIdentifier(d.name) && d.initializer && !resolving.has(d) && ts.isVariableDeclarationList(d.parent) && d.parent.flags & ts.NodeFlags.Const) {
-        const init = unwrap(d.initializer);
-        if (init.kind === ts.SyntaxKind.ThisKeyword || ts.isIdentifier(init) || ts.isPropertyAccessExpression(init)) {
+      if (d && ts.isVariableDeclaration(d) && ts.isIdentifier(d.name) && !resolving.has(d)) {
+        const source = sourceOf(d, e);
+        const init = source && unwrap(source);
+        if (init && (init.kind === ts.SyntaxKind.ThisKeyword || ts.isIdentifier(init) || ts.isPropertyAccessExpression(init))) {
           resolving.add(d);
           try {
             return object(init);
@@ -217,6 +253,7 @@ export function stateSignals(ts: Ts, files: readonly BoundFile[], rel: (file: st
       obj = { ...v, path: false };
       next = 1;
     } else obj = object(base);
+    if (obj.path && obj.slot && obj.receiver.key === "this") return { slot: obj.slot, life: obj.life, receiver: obj.receiver };
     const at0 = chain[next];
     const decl = declarationOf(at0.name);
     if (classField(decl)) {
@@ -271,7 +308,8 @@ export function stateSignals(ts: Ts, files: readonly BoundFile[], rel: (file: st
   const conditions: { cond: Node; bound: BoundFile }[] = [];
   const callbackOwners = new Map<Fn, Fn>();
   const registrations = new Set<Node>();
-  type Local = { calls: [Fn, string][]; byName: Map<string, Fn[]> };
+  type Call = TypeScript.CallExpression;
+  type Local = { calls: Map<Call, Fn>; sites: Map<Fn, Call[]>; params: Write[] };
   const perFile = new Map<TypeScript.SourceFile, Local>();
   const assignment = (k: TypeScript.SyntaxKind) => k >= ts.SyntaxKind.FirstAssignment && k <= ts.SyntaxKind.LastAssignment;
   const testAttributes = (el: TypeScript.JsxOpeningLikeElement): TypeScript.Expression[] => {
@@ -295,14 +333,13 @@ export function stateSignals(ts: Ts, files: readonly BoundFile[], rel: (file: st
     bindWith(bound);
     const sf = bound.source;
     const file = rel(sf.fileName);
-    const local: Local = { calls: [], byName: new Map() };
+    const local: Local = { calls: new Map(), sites: new Map(), params: [] };
     perFile.set(sf, local);
     const push = (cond: Node) => conditions.push({ cond, bound });
     const visit = (n: Node) => {
       const w = owner(n);
       let target: TypeScript.Expression | null = null;
       let bump = false;
-      if (isFn(n) && fnName(n)) local.byName.set(fnName(n)!, [...(local.byName.get(fnName(n)!) ?? []), n]);
       if (ts.isIfStatement(n) || ts.isWhileStatement(n) || ts.isDoStatement(n)) push(n.expression);
       else if (ts.isConditionalExpression(n)) push(n.condition);
       else if (ts.isJsxOpeningElement(n) || ts.isJsxSelfClosingElement(n)) testAttributes(n).forEach(push);
@@ -316,7 +353,15 @@ export function stateSignals(ts: Ts, files: readonly BoundFile[], rel: (file: st
         bump = n.operator === ts.SyntaxKind.PlusPlusToken;
       } else if (ts.isCallExpression(n)) {
         const c = n.expression;
-        if (ts.isIdentifier(c) && w) local.calls.push([w, c.text]);
+        const named = ts.isIdentifier(c) ? c : ts.isPropertyAccessExpression(c) ? c.name : null;
+        const decl = named && declarationOf(named);
+        const callee = decl && (ts.isVariableDeclaration(decl) || ts.isPropertyDeclaration(decl)) ? decl.initializer : decl;
+        if (callee && isFn(callee) && callee.getSourceFile() === sf && fnName(callee)) {
+          local.calls.set(n, callee);
+          const sites = local.sites.get(callee);
+          if (sites) sites.push(n);
+          else local.sites.set(callee, [n]);
+        }
         if (w && ts.isPropertyAccessExpression(c) && ["then", "catch", "finally"].includes(c.name.text)) {
           registrations.add(n);
           for (const arg of n.arguments) {
@@ -349,6 +394,15 @@ export function stateSignals(ts: Ts, files: readonly BoundFile[], rel: (file: st
       if (target && w) {
         const s = written(target, w);
         if (s) record({ slot: s.slot, receiver: s.receiver, node: n, fn: w, file, own: false, bump });
+        else if (ts.isPropertyAccessExpression(target)) {
+          // Parameter writes are call effects, never slots living in the helper.
+          const a = access(target);
+          if (a && w.parameters.some((p) => at(p) === a.receiver.key)) {
+            const effect = { slot: a.slot, receiver: a.receiver, node: n, fn: w, file, own: false, bump };
+            local.params.push(effect);
+            writesAt.set(n, [effect]);
+          }
+        }
       }
       ts.forEachChild(n, visit);
     };
@@ -495,9 +549,30 @@ export function stateSignals(ts: Ts, files: readonly BoundFile[], rel: (file: st
     const sf = bound.source;
     const file = rel(sf.fileName);
     const inFile = writesIn.get(file) ?? [];
-    const bumps = inFile.filter((x) => x.bump && x.fn);
+    const { calls, sites, params } = perFile.get(sf)!;
+    // Bind fields to the argument of this invocation. For a plain object the
+    // slot key includes the variable. A class field keeps its declaration.
+    const bindWrite = (w: Write, site?: Call): Write => {
+      if (!site || !w.fn) return w;
+      const key = w.receiver.key;
+      const index = w.fn.parameters.findIndex((p) => at(p) === key);
+      const arg = index >= 0 ? site.arguments[index] : key === "this" && ts.isPropertyAccessExpression(site.expression) ? site.expression.expression : null;
+      if (!arg) return w;
+      const obj = object(arg);
+      const slot = obj.slot && w.slot.key.startsWith(key + ".")
+        ? { ...obj.slot, key: obj.slot.key + w.slot.key.slice(key.length), name: obj.slot.name + w.slot.key.slice(key.length) }
+        : w.slot;
+      return { ...w, slot, receiver: obj.receiver };
+    };
+    const bumps: Write[] = [];
+    for (const w of [...inFile, ...params]) {
+      if (!w.bump || !w.fn) continue;
+      const uses = sites.get(w.fn);
+      if (uses && (w.receiver.key === "this" || params.includes(w))) {
+        for (const site of uses) bumps.push(bindWrite(w, site));
+      } else if (!params.includes(w)) bumps.push(w);
+    }
     if (!bumps.length) continue;
-    const { calls, byName } = perFile.get(sf)!;
     /** A token: one declaration on one receiver. */
     type Token = { slot: string; receiver: Receiver };
     /** Whether two receivers may be one object: the same key, or `this` and anything that is not local. */
@@ -505,7 +580,13 @@ export function stateSignals(ts: Ts, files: readonly BoundFile[], rel: (file: st
     /** Whether an expression may be the token. */
     const isToken = (e: TypeScript.Expression, token: Token) => {
       const a = access(e);
-      return !!a && a.slot.key === token.slot && mayAlias(a.receiver, token.receiver);
+      if (!a || a.slot.key !== token.slot) return false;
+      if (mayAlias(a.receiver, token.receiver)) return true;
+      // A local instance can be this when the call names that instance.
+      const fn = owner(e);
+      return a.receiver.key === "this" && !!fn && !!sites.get(fn)?.some((site) =>
+        ts.isPropertyAccessExpression(site.expression) && object(site.expression.expression).receiver.key === token.receiver.key,
+      );
     };
     /** An `await` or `yield` in a node, outside the functions in it. */
     const suspends = (n: Node): boolean => {
@@ -607,10 +688,10 @@ export function stateSignals(ts: Ts, files: readonly BoundFile[], rel: (file: st
      * superseding call bumps the token at any `await`, so `await` drops the
      * proof; the body's own captured bump makes it.
      */
-    type Flow = { set: boolean; current: boolean };
+    type Flow = { set: boolean; current: boolean; bumped?: boolean };
     /** Ways a statement ends: on to the next one, `return`, `throw`, an unlabeled `break`/`continue`, or one to a label. */
     type Run = { normal: Flow[]; exits: Flow[]; throws: Flow[]; breaks: Flow[]; labeled: Map<string, Flow[]> };
-    const dedupe = (flows: Flow[]) => [...new Map(flows.map((f) => [`${f.set}${f.current}`, f])).values()];
+    const dedupe = (flows: Flow[]) => [...new Map(flows.map((f) => [`${f.set}${f.current}${!!f.bumped}`, f])).values()];
     const none = (normal: Flow[] = []): Run => ({ normal, exits: [], throws: [], breaks: [], labeled: new Map() });
     const join = (runs: Run[]): Run => {
       const labeled = new Map<string, Flow[]>();
@@ -623,13 +704,18 @@ export function stateSignals(ts: Ts, files: readonly BoundFile[], rel: (file: st
         labeled,
       };
     };
-    /**
-     * Whether some way out of `body` leaves `slot` set while the token may be
-     * superseded: a `return`, a `throw` or the end of the body, after any
-     * `finally`. Registering a callback cannot prove it will run. A promise
-     * can reject, or the registration itself can be skipped.
-     */
-    const leaves = (body: Fn, slot: string, token: Token, entry: Flow, snapshot: Node | null): boolean => {
+    // A superseding call has to take ownership on every exit after its
+    // bump. Reuse the writer's control flow for helpers, with actual arguments.
+    type Cancellation = { site?: Call; stack: Set<Fn>; busy: boolean };
+    /** Can any exit after finally leave the flag set? Registering a callback
+     * cannot prove cleanup. It may never run, even on the normal path. */
+    const leaves = (body: Fn, slot: string, token: Token, entry: Flow, snapshot: Node | null, cancel?: Cancellation): boolean => {
+      const actual = (e: TypeScript.Expression) => {
+        if (!cancel?.site || !ts.isIdentifier(e)) return e;
+        const d = declarationOf(e);
+        const index = body.parameters.findIndex((p) => p === d);
+        return cancel.site.arguments[index] ?? e;
+      };
       // Route suspension failures to the nearest enclosing try. Its catch and
       // finally run outside that handler, so their failures propagate outward.
       const uncaught: Flow[] = [];
@@ -647,11 +733,20 @@ export function stateSignals(ts: Ts, files: readonly BoundFile[], rel: (file: st
           if (rejected !== uncaught && ts.isCallExpression(x) && !writesAt.has(x)) rejected.push(out);
           if (registrations.has(x)) out = { ...out, current: false };
           if (ts.isAwaitExpression(x) || ts.isYieldExpression(x)) out = suspend(out);
-          for (const w of writesAt.get(x) ?? []) {
+          if (cancel && ts.isCallExpression(x) && !x.questionDotToken && !conditional(x, n)) {
+            const helper = calls.get(x);
+            if (helper && !cancel.stack.has(helper) && !(ts.getCombinedModifierFlags(helper) & ts.ModifierFlags.Async) && !ts.isOptionalChain(x)) {
+              const stack = new Set(cancel.stack).add(helper);
+              const missing = leaves(helper, slot, token, { set: true, current: false, bumped: true }, null, { ...cancel, site: x, stack });
+              if (!missing) out = { ...out, set: false };
+            }
+          }
+          for (const raw of writesAt.get(x) ?? []) {
+            const w = bindWrite(raw, cancel?.site);
             const maybe = conditional(x, n);
-            if (w.slot.key === token.slot && w.bump && mayAlias(w.receiver, token.receiver)) out = { ...out, current: captured(w.node, snapshot) && !maybe };
+            if (w.slot.key === token.slot && w.bump && mayAlias(w.receiver, token.receiver)) out = { ...out, current: captured(w.node, snapshot) && !maybe, bumped: true };
             else if (keyOfWrite(w) === slot) {
-              const cleared = resets(w.node);
+              const cleared = (cancel && !cancel.busy) || resets(w.node);
               out = { ...out, set: !cleared || (maybe && out.set) };
             }
           }
@@ -673,6 +768,9 @@ export function stateSignals(ts: Ts, files: readonly BoundFile[], rel: (file: st
         if (ts.isBlock(st)) return seq(st.statements, f);
         if (ts.isIfStatement(st)) {
           const g = effects(st.expression, f);
+          const condition = actual(unwrap(st.expression));
+          if (condition.kind === ts.SyntaxKind.TrueKeyword) return branch(st.thenStatement, g);
+          if (condition.kind === ts.SyntaxKind.FalseKeyword) return branch(st.elseStatement, g);
           return join([branch(st.thenStatement, { ...g, current: g.current || provesCurrent(st.expression, true, token, snapshot) }), branch(st.elseStatement, { ...g, current: g.current || provesCurrent(st.expression, false, token, snapshot) })]);
         }
         if (ts.isReturnStatement(st)) return { ...none(), exits: [st.expression ? effects(st.expression, f) : f] };
@@ -735,24 +833,24 @@ export function stateSignals(ts: Ts, files: readonly BoundFile[], rel: (file: st
       };
       const code = (body as TypeScript.FunctionLikeDeclaration).body;
       const result = code ? (ts.isBlock(code) ? seq(code.statements, entry) : none([effects(code, entry)])) : none([entry]);
-      return [...result.normal, ...result.exits, ...result.throws, ...rejected, ...result.breaks].some((x) => x.set && !x.current);
+      return [...result.normal, ...result.exits, ...result.throws, ...rejected, ...result.breaks].some((x) => x.set && (cancel ? x.bumped : !x.current));
     };
 
-    const reach = (f: Fn, seen = new Set<Fn>()): Set<Fn> => {
-      if (seen.has(f)) return seen;
-      seen.add(f);
-      for (const [caller, callee] of calls) if (caller === f) for (const g of byName.get(callee) ?? []) reach(g, seen);
-      return seen;
-    };
-    const byToken = new Map<string, { token: Token; bumpers: Set<Fn>; name: string }>();
+    const byToken = new Map<string, { token: Token; bumpers: Map<Fn, Set<Fn>>; name: string }>();
     for (const b of bumps) {
       const k = keyOfWrite(b);
       let entry = byToken.get(k);
-      if (!entry) byToken.set(k, (entry = { token: { slot: b.slot.key, receiver: b.receiver }, bumpers: new Set(), name: b.slot.name }));
-      entry.bumpers.add(b.fn!);
+      if (!entry) byToken.set(k, (entry = { token: { slot: b.slot.key, receiver: b.receiver }, bumpers: new Map(), name: b.slot.name }));
+      // Report the named owner, but check the body that actually increments
+      // the token. A callback can run after its owner has returned.
+      const body = lifetime(b.node);
+      if (!isFn(body)) continue;
+      const bodies = entry.bumpers.get(b.fn!);
+      if (bodies) bodies.add(body);
+      else entry.bumpers.set(b.fn!, new Set([body]));
     }
     for (const { token, bumpers, name: tokenName } of byToken.values()) {
-      type Use = { guarded: Map<string, { name: string; nodes: Node[]; snapshots: Set<Node | null> }>; sets: Map<string, Node[]> };
+      type Use = { guarded: Map<string, { name: string; nodes: Node[]; snapshots: Set<Node | null>; write: Write }>; sets: Map<string, Node[]> };
       const users = new Map<Fn, Use>();
       // A bumper is a guard user too (`const id = ++version`): it is left out only of its own `missing` list.
       for (const x of inFile) {
@@ -763,8 +861,12 @@ export function stateSignals(ts: Ts, files: readonly BoundFile[], rel: (file: st
         if (!u) users.set(writer, (u = { guarded: new Map(), sets: new Map() }));
         const snapshots = new Set<Node | null>();
         const when = guarded(x.node, token, x.fn, snapshots);
+        if (when && x.receiver.key === "this" && token.receiver.key !== "this") {
+          const uses = sites.get(writer);
+          if (uses && !uses.some((site) => mayAlias(bindWrite(x, site).receiver, token.receiver))) continue;
+        }
         if (when === "current") {
-          const g = u.guarded.get(k) ?? { name: x.slot.name, nodes: [], snapshots };
+          const g = u.guarded.get(k) ?? { name: x.slot.name, nodes: [], snapshots, write: x };
           for (const snapshot of snapshots) g.snapshots.add(snapshot);
           g.nodes.push(x.node);
           u.guarded.set(k, g);
@@ -772,16 +874,9 @@ export function stateSignals(ts: Ts, files: readonly BoundFile[], rel: (file: st
       }
       const guardUsers = [...users].filter(([, u]) => u.guarded.size);
       if (!guardUsers.length) continue;
-      // A bumper's writes include those of the file's functions it calls.
-      const bumperWrites = new Map(
-        [...bumpers].map((b) => {
-          const fns = reach(b);
-          return [b, new Set(inFile.filter((x) => x.fn && fns.has(x.fn)).map(keyOfWrite))];
-        }),
-      );
       const findings: StateToken["findings"] = [];
       for (const [f, u] of guardUsers) {
-        for (const [key, { name, nodes, snapshots }] of u.guarded) {
+        for (const [key, { name, nodes, snapshots, write }] of u.guarded) {
           // Dropped only when no way out of the work leaves the slot set while the token may be
           // superseded. The work is the function and each callback it hands the guarded writes to;
           // a path through the function that leaves before it reaches that callback counts too.
@@ -795,11 +890,18 @@ export function stateSignals(ts: Ts, files: readonly BoundFile[], rel: (file: st
           const left =
             leaves(f, key, token, { set: !stuck, current: false }, snapshot) || [...callbacks].some((b) => leaves(b as Fn, key, token, { set: true, current: false }, snapshot));
           if (!left) continue;
-          const missing = [...bumpers].filter((b) => b !== f && !bumperWrites.get(b)!.has(key)).map((b) => fnOf(b));
+          const target = write.receiver.key === "this" ? keyOfWrite({ slot: write.slot, receiver: token.receiver }) : key;
+          const missing = [...bumpers].filter(([b, bodies]) => {
+            if (b === f) return false;
+            return [...bodies].some((body) => {
+              const uses = sites.get(body) ?? [undefined];
+              return uses.some((site) => leaves(body, target, token, { set: true, current: false }, null, { site, stack: new Set([body]), busy: stuck }));
+            });
+          }).map(([b]) => fnOf(b));
           if (missing.length) findings.push({ slot: name, writer: fnOf(f), lines: unique(nodes.map(line)), stuck, missing });
         }
       }
-      tokens.push({ file, token: tokenName, bumpers: [...bumpers].map((b) => fnOf(b)), guardUsers: guardUsers.map(([f]) => fnOf(f)), findings });
+      tokens.push({ file, token: tokenName, bumpers: [...bumpers.keys()].map((b) => fnOf(b)), guardUsers: guardUsers.map(([f]) => fnOf(f)), findings });
     }
   }
 
