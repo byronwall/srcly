@@ -626,7 +626,9 @@ def history(root: Path, days: int = 90) -> Dict[str, Any]:
 
     days = max(1, min(int(days), 3650))
     since = f"--since-as-filter={days} days ago"
-    diff = ["--use-mailmap", "--raw", "--numstat", "-z", "-B", "--find-renames", f"--format={HEADER}"]
+    # -B breaks a rewritten file apart so a move that leaves a shim reads as a move (_promote_moves); /100%
+    # keeps its numstat the real edit, not "every line deleted and added" for a file rewritten past 60%.
+    diff = ["--use-mailmap", "--raw", "--numstat", "-z", "-B/100%", "--find-renames", f"--format={HEADER}"]
     try:
         if run_git(root, "rev-parse", "--is-shallow-repository").strip() == "true":
             return {"status": "unavailable", "lens": "history", "reason": SHALLOW_REASON}
