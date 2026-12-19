@@ -114,14 +114,25 @@ def copy_ignored(copy: Path, top: Path, folders: set[str]) -> None:
         src, dst = top / rel, copy / rel
         if set(Path(rel).parts) & sandbox.LINKED or src.is_symlink() or not src.is_dir():
             continue
-        if dst.exists() or dst.is_symlink():
-            continue
-        dst.parent.mkdir(parents=True, exist_ok=True)
-        # A copy-on-write clone where the file system has one (APFS, Btrfs); a plain copy otherwise.
-        flags = ["-cR"] if sys.platform == "darwin" else ["-R", "--reflink=auto"]
-        if subprocess.run(["cp", *flags, str(src), str(dst)], capture_output=True).returncode != 0:
-            shutil.rmtree(dst, ignore_errors=True)
-            shutil.copytree(src, dst, symlinks=True)
+        _clone(src, dst)
+
+
+def _clone(src: Path, dst: Path) -> None:
+    """Clone ``src`` to ``dst``. A folder the copy already holds (made for a linked venv) is filled with what it lacks."""
+    if dst.is_dir() and not dst.is_symlink():
+        for child in sorted(src.iterdir()):
+            if set(Path(child.name).parts) & sandbox.LINKED or child.is_symlink() and (dst / child.name).is_symlink():
+                continue
+            _clone(child, dst / child.name)
+        return
+    if dst.exists() or dst.is_symlink():
+        return
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    # A copy-on-write clone where the file system has one (APFS, Btrfs); a plain copy otherwise.
+    flags = ["-cR"] if sys.platform == "darwin" else ["-R", "--reflink=auto"]
+    if subprocess.run(["cp", *flags, str(src), str(dst)], capture_output=True).returncode != 0:
+        shutil.rmtree(dst, ignore_errors=True)
+        shutil.copytree(src, dst, symlinks=True) if src.is_dir() else shutil.copy2(src, dst, follow_symlinks=False)
 
 
 # -- scripts ------------------------------------------------------------------
