@@ -145,6 +145,13 @@ describe("changedShares", () => {
     expect(out.get("b")!.share).toBeCloseTo(1);
     expect(out.has("c")).toBe(false);
   });
+
+  it("keeps a claimed file that was emptied to 0 LOC, with a zero share when nothing else is allocated", () => {
+    const m: CapMap = { ...map, nodes: [node("a", null, [], 0, [["src/a.ts", 0]])] };
+    const out = changedShares(m, { "src/a.ts": [0, 5] });
+    expect(out.get("a")!.share).toBe(0);
+    expect(out.get("a")!.files.map((f) => f.path)).toEqual(["src/a.ts"]);
+  });
 });
 
 describe("layout, own files", () => {

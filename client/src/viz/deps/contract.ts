@@ -22,6 +22,8 @@ export interface GraphNode {
   /** For symbols: function, class, variable, type, ... */
   symbolKind?: string;
   line?: number;
+  /** A file the parser could not read: its imports are unknown, not none. */
+  unread?: boolean;
 }
 
 export interface GraphEdge {

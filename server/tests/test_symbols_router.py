@@ -297,7 +297,7 @@ def test_mixin_super_init_reaches_the_next_class_in_the_mro(client, tmp_path: Pa
         encoding="utf-8",
     )
     flows = {f["id"]: f["files"] for f in client.get("/api/symbols/flows", params={"path": str(tmp_path)}).json()["flows"]}
-    assert flows == {"p.py#make": [["p.py", 0], ["dep.py", 3]]}
+    assert flows == {"p.py#make": [["p.py", 0], ["dep.py", 2]]}
     assert _rows(client, (tmp_path, "tree-sitter"), "p.py#make") == [
         ("p.py#make", 0, "open", []),
         ("p.py#P", 1, "open", [16]),
@@ -330,12 +330,13 @@ def test_constructor_flow_follows_an_inherited_python_init(client, tmp_path: Pat
     )
     flows = {f["id"]: f["files"] for f in client.get("/api/symbols/flows", params={"path": str(tmp_path)}).json()["flows"]}
     # Base.__init__ is reached from each one, so it is no entry of its own. Deep runs the
-    # __init__ it inherits through Plain: the first one in its method resolution order.
+    # __init__ it inherits through Plain: the first one in its method resolution order. A class
+    # with no __init__ runs the inherited one at once (no hop); Own's own __init__ calls it (a hop).
     assert flows == {
-        "mk.py#plain": [["mk.py", 0], ["sub.py", 1], ["base.py", 2], ["dep.py", 3]],
-        "mk.py#deep": [["mk.py", 0], ["sub.py", 1], ["base.py", 2], ["dep.py", 3]],
+        "mk.py#plain": [["mk.py", 0], ["sub.py", 1], ["base.py", 1], ["dep.py", 2]],
+        "mk.py#deep": [["mk.py", 0], ["sub.py", 1], ["base.py", 1], ["dep.py", 2]],
         "mk.py#own": [["mk.py", 0], ["sub.py", 1], ["base.py", 2], ["dep.py", 3]],
-        "mk.py#both": [["mk.py", 0], ["mixed.py", 1], ["dep.py", 3]],
+        "mk.py#both": [["mk.py", 0], ["mixed.py", 1], ["dep.py", 2]],
     }
     assert _rows(client, (tmp_path, "tree-sitter"), "mk.py#plain") == [
         ("mk.py#plain", 0, "open", []),
@@ -350,6 +351,26 @@ def test_constructor_flow_follows_an_inherited_python_init(client, tmp_path: Pat
         ("mixed.py#Both", 1, "open", [14]),
         ("mixed.py#Mixin.__init__", 2, "open", [13]),
         ("dep.py#mixin_dep", 3, "open", [11]),
+    ]
+
+
+def test_a_chain_of_classes_without_constructors_costs_no_hops(client, flow_repo):
+    # 750: new E() runs A's constructor at once, however many classes lie between.
+    root, _ = flow_repo
+    (root / "dep.ts").write_text("export function dep() {}\n", encoding="utf-8")
+    (root / "a.ts").write_text('import { dep } from "./dep";\nexport class A {\n  constructor() {\n    dep();\n  }\n}\n', encoding="utf-8")
+    (root / "chain.ts").write_text(
+        'import { A } from "./a";\nexport class B extends A {}\nexport class C extends B {}\nexport class D extends C {}\nexport class E extends D {}\n',
+        encoding="utf-8",
+    )
+    (root / "make.ts").write_text('import { E } from "./chain";\nexport function make() {\n  return new E();\n}\n', encoding="utf-8")
+    flows = _flows(client, flow_repo)
+    # A's constructor is reached, so it is no entry of its own, and its call to dep() is inside the flow.
+    assert list(flows) == ["make.ts#make"]
+    assert flows["make.ts#make"]["files"] == [["make.ts", 0], ["chain.ts", 1], ["a.ts", 1], ["dep.ts", 2]]
+    assert flows["make.ts#make"]["cut"] == 0
+    assert [(i, d) for i, d, _, _ in _rows(client, flow_repo, "make.ts#make")] == [
+        ("make.ts#make", 0), ("chain.ts#E", 1), ("chain.ts#D", 2), ("chain.ts#C", 3), ("chain.ts#B", 4), ("a.ts#A.constructor", 5), ("dep.ts#dep", 6),
     ]
 
 

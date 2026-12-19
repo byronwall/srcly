@@ -99,7 +99,8 @@ def _build(root: Path) -> Tuple[Dict[str, Set[str]], Dict[str, Set[str]], Dict[s
                 files[n.id] = Path(n.abs_path).resolve().relative_to(root).as_posix()
             except ValueError:
                 continue
-    out: Dict[str, Set[str]] = {rel: set() for rel in files.values()}  # every file the graph read
+    unread = {n.id for n in graph.nodes if n.kind == "file" and n.unread}
+    out: Dict[str, Set[str]] = {rel: set() for f, rel in files.items() if f not in unread}  # every file the graph read
     barrels: Dict[str, Set[str]] = {}
     named: Dict[str, Set[str]] = {}
     for e in graph.edges:
