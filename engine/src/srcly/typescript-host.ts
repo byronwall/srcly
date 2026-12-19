@@ -5,7 +5,7 @@ import type * as TypeScript from "typescript";
 import { createCallSiteIndex, type CallSiteIndex } from "./call-sites";
 import { compilerSymbolId, importedCallee } from "../analysis/program-evidence-support";
 import { frameworkRow } from "../analysis/framework-flows";
-import { builtinTsModel } from "../analysis/library-models";
+import { builtinTsModel, type LibraryModelRow } from "../analysis/library-models";
 import { cellCall, cellHas, cellSite, pairShaped, storePath } from "../analysis/cells";
 import { scopeRole } from "./scope-roles";
 import { callSitesOfElement, enclosingFunction, functionName, nodeAtSpan } from "./facts";
@@ -218,7 +218,8 @@ export function createTypescriptHost(tier1: TsTier1): LanguageHost {
     const pattern = declaration.name;
     let out: StateEffect[] | null = null;
     // A setter that takes a path first (Solid's `setStore("doc", "title", v)`) merges a plain object into the old one, and its store is a read-only proxy.
-    const paths = !!site && cellHas(site.row, "writes", "ReturnValue.Member[1].Parameter[0..]");
+    const pathSetter = (row: LibraryModelRow) => cellHas(row, "writes", "ReturnValue.Member[1].Parameter[0..]");
+    const paths = !!site && pathSetter(site.row);
     // Every value the store holds is its own (no getter, no object two branches share), so a literal prefix can rule a read out.
     // With no initial value the store starts as an empty object.
     const ownInitial = paths && (site!.node.arguments.length === 0 || literalTree(site!.node.arguments[0]));
@@ -310,28 +311,47 @@ export function createTypescriptHost(tier1: TsTier1): LanguageHost {
           }
         }
       }
-      // A store proxy rejects direct writes, but a library call that passes its argument through (`unwrap(store)`) hands back
-      // the plain object, which the code can change.
-      // The store's handle, a field of it (`store.doc`), or a plain name for either (`const view = store`) can be handed there.
-      const unwrapped = (name: TypeScript.Identifier, seen: Set<TypeScript.Node>) => {
+      // A store proxy rejects writes. Its raw object and a second store seeded from it can both change the same branch.
+      // Follow local names and destructuring. After an unknown key, no later key can rule out a read.
+      const literalKey = (key: TypeScript.Node) => ts.isStringLiteralLike(key) || ts.isNumericLiteral(key) ? key.text : null;
+      const seen = new Set<TypeScript.BindingName>();
+      const storeAliases = (name: TypeScript.BindingName, prefix: string[] | null) => {
+        if (seen.has(name)) return;
+        seen.add(name);
+        if (!ts.isIdentifier(name)) {
+          name.elements.forEach((element, index) => {
+            if (!ts.isBindingElement(element)) return;
+            const key = element.propertyName ?? element.name;
+            const field = ts.isArrayBindingPattern(name) ? String(index) : ts.isIdentifier(key) ? key.text : literalKey(key);
+            storeAliases(element.name, prefix && field !== null && !element.dotDotDotToken && !element.initializer ? [...prefix, field] : null);
+          });
+          return;
+        }
         for (const use of usesOf(name)) {
           let top: TypeScript.Node = unwrap(use);
-          while ((ts.isPropertyAccessExpression(top.parent) || ts.isElementAccessExpression(top.parent)) && top.parent.expression === top) top = unwrap(top.parent);
+          let branch = prefix;
+          while ((ts.isPropertyAccessExpression(top.parent) || ts.isElementAccessExpression(top.parent)) && top.parent.expression === top) {
+            const access = top.parent;
+            const key = ts.isPropertyAccessExpression(access) ? access.name.text : literalKey(access.argumentExpression);
+            branch = branch && key !== null ? [...branch, key] : null;
+            top = unwrap(access);
+          }
           const up = top.parent;
-          if (ts.isVariableDeclaration(up) && up.initializer === top && ts.isIdentifier(up.name) && !seen.has(up)) {
-            seen.add(up);
-            unwrapped(up.name, seen);
+          if (ts.isVariableDeclaration(up) && up.initializer === top) {
+            // A reassigned name can refer to another branch by the time it escapes.
+            storeAliases(up.name, up.parent.flags & ts.NodeFlags.Const ? branch : null);
             continue;
           }
-          const call = ts.isCallExpression(up) ? up : null;
-          const index = call ? call.arguments.indexOf(top as TypeScript.Expression) : -1;
-          const imported = call && index >= 0 ? importedCallee(ts, checker, call.expression) : null;
+          if (!ts.isCallExpression(up)) continue;
+          const index = up.arguments.indexOf(top as TypeScript.Expression);
+          const imported = index >= 0 ? importedCallee(ts, checker, up.expression) : null;
           const row = imported ? frameworkRow(imported.module, imported.name) : null;
           const through = row?.model === "passes-through" && (row.flows ?? []).some((flow) => String(flow).replace(/\s/g, "") === `Argument[${index}]->ReturnValue`);
-          if (through && changes(call!, new Set())) add("alias", call!, false);
+          const seed = row?.model === "cell" && pathSetter(row) && cellHas(row, "init", `Argument[${index}]`);
+          if (seed || (through && changes(up, new Set()))) add("alias", up, false, null, branch ?? []);
         }
       };
-      if (getter && paths) unwrapped(getter, new Set());
+      if (getter && paths) storeAliases(getter, []);
     }
     // Where two paths may reach one object (a getter in the initial value, an object stored at two keys), a prefix rules nothing out.
     // A write the collector places at its literal path may also change an object another path reads (through a key, a merge or a draft):
