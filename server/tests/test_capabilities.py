@@ -998,7 +998,7 @@ def test_code_in_a_checked_out_submodule_is_eligible_and_new_only_since_base(rep
     _git(repo, "-c", "protocol.file.allow=always", "submodule", "add", "-q", str(lib), "other")
     r = check(repo, "base")
     assert sorted(d["path"] for d in r["diagnostics"] if d["rule"] == "unclaimed-new-code") == ["moved/added.ts", "other/old.ts"]
-def test_edges_come_from_imports_and_a_label_needs_one(repo):
+def test_edges_come_from_imports_and_a_label_needs_one(repo, monkeypatch):
     from app.services.capabilities.lenses import capability_edges
 
     _write(repo, {"src/Board.tsx": 'import { groupRows } from "./group";\nexport function Board() {\n  return groupRows([]);\n}\n'})
@@ -1028,6 +1028,14 @@ def test_edges_come_from_imports_and_a_label_needs_one(repo):
     unbacked = [d for d in result["diagnostics"] if d["rule"] == "unbacked-use"]
     assert [(d["node"], d["severity"]) for d in unbacked] == [("calendar", "warning")]
     assert next(n for n in result["nodes"] if n["id"] == "board")["uses"] == {"calendar": "Board rows share the date helpers."}
+    # A file the parser cannot read is not read: no importer list (n/a), never an empty one.
+    from app.services.deps import typescript_deps
+
+    parse = typescript_deps.parse_ts_file
+    monkeypatch.setattr(typescript_deps, "parse_ts_file", lambda f: (_ for _ in ()).throw(ValueError("bad bytes")) if f.name == "Board.tsx" else parse(f))
+    _write(repo, {"src/Board.tsx": "export function Board() {}\n"})
+    unread = capability_edges(repo, check(repo, None)["nodes"])
+    assert "src/Board.tsx" not in unread["importers"] and "src/group.ts" in unread["importers"]
 
 
 

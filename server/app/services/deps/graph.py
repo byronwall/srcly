@@ -112,6 +112,7 @@ def _assemble(root: Path, files: List[Path], edges: List[DepEdge], symbols: Opti
             abs_path=str(f),
             language=_language(f),
             is_test=is_test_path(r),
+            unread=True if symbols is not None and str(f) not in symbols else None,
         )
 
     defs = {path: {d.name: d for d in ds} for path, ds in (symbols or {}).items()}
