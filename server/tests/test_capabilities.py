@@ -768,10 +768,26 @@ def test_history_credits_a_merged_branch_and_follows_its_rename(repo, tmp_path):
     subprocess.run(["git", "-C", str(repo), "-c", "user.name=Dan", "-c", "user.email=dan@x", "merge", "-q", "--no-ff", "-m", "merge side", "side"], check=True)
     r = history(repo, 30)
     assert r["files"]["src/new.ts"] == [21, 0] and r["authors"]["src/new.ts"] == {"Ann <ann@x>": 20, "Eve <eve@x>": 1}
-    # A shallow clone cannot say what its oldest commit changed.
+    # A branch of several commits counts each one, newest first, so the edits after its rename land on the new name.
+    _write(repo, {"src/m.ts": body})
+    commit("Ann", "add m")
+    _git(repo, "switch", "-q", "-c", "two")
+    _git(repo, "mv", "src/m.ts", "src/n.ts")
+    _write(repo, {"src/n.ts": body + "export const n0 = 0;\n"})
+    commit("Fay", "move m to n")
+    for i in range(1, 9):
+        _write(repo, {"src/n.ts": (repo / "src/n.ts").read_text() + f"export const n{i} = {i};\n"})
+        commit("Fay", f"edit n {i}")
+    _git(repo, "switch", "-q", "main")
+    subprocess.run(["git", "-C", str(repo), "-c", "user.name=Dan", "-c", "user.email=dan@x", "merge", "-q", "--no-ff", "-m", "merge two", "two"], check=True)
+    r = history(repo, 30)
+    assert r["files"]["src/n.ts"] == [29, 0] and r["authors"]["src/n.ts"] == {"Ann <ann@x>": 20, "Fay <fay@x>": 9}
+    # A shallow clone cannot say what its oldest commit changed, and a folder outside Git has no history.
     clone = tmp_path / "shallow"
     subprocess.run(["git", "clone", "-q", "--depth", "1", f"file://{repo}", str(clone)], check=True)
     assert history(clone, 30)["status"] == "unavailable"
+    (tmp_path / "plain").mkdir()
+    assert history(tmp_path / "plain", 30)["status"] == "unavailable"
 
 
 def test_map_and_history_after_an_unstaged_case_only_rename(repo):
@@ -1919,7 +1935,7 @@ def test_history_counts_a_rewrite_by_its_real_edit(repo):
     r = history(repo, 30)
     assert r["files"]["src/big.ts"] == [72, 32]
     assert r["authors"]["src/big.ts"] == {"Ann <ann@x.example>": 40, "Bob <bob@x.example>": 64}
-def test_history_keeps_an_in_window_edit_when_the_rename_after_it_is_dated_before_the_window(repo):
+def test_history_keeps_an_in_window_edit_when_the_rename_after_it_is_dated_before_the_window(repo, tmp_path):
     import os
     from datetime import datetime, timedelta, timezone
 
@@ -1939,6 +1955,11 @@ def test_history_keeps_an_in_window_edit_when_the_rename_after_it_is_dated_befor
     commit_dated(300, "rename a to b, dated before the window")
     r = history(repo, 30)
     assert r["files"]["src/b.ts"] == [1, 0]
+    # A repository with no commit in the window has an empty history, not an error.
+    _git(repo, "update-ref", "-d", "HEAD")
+    commit_dated(400, "everything, dated before the window")
+    r = history(repo, 30)
+    assert r["status"] == "ok" and r["window"]["commits"] == 0 and r["files"] == {}
 
 
 def test_a_moved_and_edited_file_counts_its_edit_not_all_its_lines(repo):
