@@ -230,9 +230,9 @@ def apply(root: Path, answers: Any) -> Tuple[int, int, List[str]]:
     """
     if not isinstance(answers, list):
         return 0, 0, ["the answers must be a JSON list of {path, hash, summary} objects"]
-    from app.services.capabilities.check import _listed
+    from app.services.capabilities.check import _head_tree
 
-    listed = _listed(root)  # Git's own spelling of each path: the key the check looks up
+    listed = _head_tree(root).files  # Reject stale index spellings just as the map check does.
     with _locked(root):
         store = load(root)
         stored, stale, problems = _merge(root, answers, listed, store)
