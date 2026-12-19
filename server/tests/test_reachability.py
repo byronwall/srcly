@@ -507,6 +507,42 @@ def test_a_repo_below_a_folder_outside_git_vouches_for_its_own_hits(tmp_path: Pa
     }
     assert got["child/data/old.ts"][1] == "git cannot read the index: srcly cannot check that git can restore it"
 
+def test_a_repo_nested_in_a_repo_vouches_for_its_own_hits(tmp_path: Path) -> None:
+    """#827: inside git, a hit below a nested `.git` (no submodule) is checked against that repo's index."""
+    import subprocess
+
+    from app.services.findings.reachability import ReachabilityTool
+    from app.services.findings.tools import run
+
+    outer = tmp_path.resolve() / "outer"
+    inner = outer / "child"
+
+    def git(repo: Path, *args: str) -> None:
+        subprocess.run(["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@t", *args], check=True, capture_output=True)
+
+    _write(outer / "package.json", '{"name": "outer"}')
+    _write(outer / "src" / "routes" / "index.ts", "export default () => 1;\n")
+    _write(inner / "package.json", '{"name": "child"}')
+    _write(inner / "src" / "routes" / "index.ts", "export default () => 1;\n")
+    _write(inner / "data" / "old.ts", "export {};\n")
+    git(outer, "init", "-q")
+    git(inner, "init", "-q")
+    git(inner, "add", "-A")
+    git(inner, "commit", "-qm", "init")
+    _write(inner / "data" / "draft.ts", "export {};\n")
+    git(outer, "add", "package.json", "src")
+    git(outer, "commit", "-qm", "init")
+
+    tool = ReachabilityTool(outer)
+    got = {Path(f.path).relative_to(outer).as_posix(): f.confidence for f in run(tool)[1] if f.rule == "unreachable-file"}
+    # The child's commit holds old.ts; draft.ts is new work there.
+    assert got == {"child/data/old.ts": "high", "child/data/draft.ts": "low"}
+    # Staging the draft in the child changes nothing on disk, but the child's index is an input of the tier.
+    key = tool.signature()
+    git(inner, "add", "data/draft.ts")
+    assert ReachabilityTool(outer).signature() != key
+
+
 def test_next_app_router_files_are_entries(tmp_path: Path) -> None:
     """#772: Next.js app-router special files under app/ and the package middleware are entries."""
     site = tmp_path.resolve() / "site"
