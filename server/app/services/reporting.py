@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any, Iterable, Literal, Optional
 
 from app.models import AnalysisInfo, Metrics, Node
+from app.services.analysis_types import ACTIVITY_METRICS, FINDINGS_METRICS
 from app.services import activity, analysis, findings as lint_findings, metric_catalog, quadrants, scopes
 from app.services.capabilities import facts as capability_facts
 from app.services.findings import listing as rule_listing, stakes
@@ -37,6 +38,7 @@ def scan_tree(
     refresh: bool = False,
     dataflow: bool = False,
     state: bool = False,
+    reads: Optional[frozenset[str]] = None,
 ) -> Node:
     """
     Scan ``root_path`` and lay Git activity for ``activity_window`` (default
@@ -49,6 +51,8 @@ def scan_tree(
     and lays its metrics over the tree; ``tree._dataflow`` keeps the result.
     ``state`` runs the engine's implicit-state checks (tier 1, seconds) and
     lays their count over the tree; ``tree._state`` keeps the result.
+    ``reads`` names the metrics the caller reads: activity and findings that
+    none of them need are left off (N/A), and the checks never run.
     """
     from concurrent.futures import ThreadPoolExecutor
 
@@ -60,8 +64,10 @@ def scan_tree(
     from app.services.dataflow import state as dataflow_state
 
     with ThreadPoolExecutor(max_workers=3) as pool:
-        checks = pool.submit(
-            lambda: lint_findings.collect(root, fingerprint=fingerprint, use_cache=not refresh)
+        checks = (
+            pool.submit(lambda: lint_findings.collect(root, fingerprint=fingerprint, use_cache=not refresh))
+            if reads is None or reads & FINDINGS_METRICS
+            else None
         )
         machines = (
             pool.submit(lambda: dataflow_state.collect(root, fingerprint=fingerprint, use_cache=not refresh)) if state else None
@@ -73,9 +79,11 @@ def scan_tree(
             else None
         )
         data, entry, scanned_at, scan_seconds = load_or_scan(root, fingerprint, refresh=refresh, verbose=verbose)
-        data = activity.apply_to_scan(data, root, activity_window)
-        checked = checks.result()
-        lint_findings.apply_to_tree(data, checked)
+        if reads is None or reads & ACTIVITY_METRICS:
+            data = activity.apply_to_scan(data, root, activity_window)
+        checked = checks.result() if checks else None
+        if checked is not None:
+            lint_findings.apply_to_tree(data, checked)
         signals = flow.result() if flow else None
         if signals is not None:
             dataflow_signals.apply_to_tree(data, signals)

@@ -1056,7 +1056,9 @@ def _dispatch(args) -> None:
 
     if args.command == "hotspots":
         target_path = _resolve_target_path(args.path)
-        tree = reporting.scan_tree(target_path, activity_window=args.activity_window, verbose=args.verbose)
+        tree = reporting.scan_tree(
+            target_path, activity_window=args.activity_window, verbose=args.verbose, reads=frozenset({args.metric})
+        )
         result = reporting.rank_by_metric(tree, args.metric, cohort=args.cohort, root_path=target_path)
         result["ranked"] = result["ranked"][: args.limit]
         if args.format == "json":
