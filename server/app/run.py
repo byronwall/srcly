@@ -144,9 +144,6 @@ def _main(argv: list[str] | None = None) -> None:
     if not os.path.exists(target_path):
         raise SystemExit(f"Path does not exist: {target_path}")
 
-    # Change working directory so the API defaults to this path.
-    os.chdir(target_path)
-
     port = args.port
     if port is None:
         # Find a random free port
@@ -154,15 +151,18 @@ def _main(argv: list[str] | None = None) -> None:
             s.bind(("", 0))
             port = s.getsockname()[1]
 
+    # Resolve a relative launcher before changing to the repo the API will serve.
+    from app.services import server_info
+
+    server_info.record_cli_launch(target=target_path, host=args.host, port=port, argv=sys.argv)
+    os.chdir(target_path)
+
     url = f"http://{args.host}:{port}"
     if args.path is not None:
         # A path given on the command line is the one to analyze: open on it, not on the landing page.
         url += "/?repo=" + quote(target_path, safe="/")
     # Importing the app here finds the client build; uvicorn reuses the module.
     from app.main import static_dir
-    from app.services import server_info
-
-    server_info.record_cli_launch(target=target_path, host=args.host, port=port, argv=sys.argv)
 
     print(startup_info.banner(Path(target_path), source, url, static_dir), flush=True)
     if static_dir is None:

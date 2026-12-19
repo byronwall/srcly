@@ -2,11 +2,14 @@
 
 import os
 import shlex
+import shutil
 import stat
+import sys
 
 import pytest
 from fastapi.testclient import TestClient
 
+from app import run
 from app.main import app
 from app.services import server_info
 
@@ -27,22 +30,31 @@ def _fake_srcly(tmp_path, folder="bin"):
     return exe
 
 
-def test_cli_launch_pins_the_port_and_names_the_repo(tmp_path, monkeypatch):
-    exe = _fake_srcly(tmp_path)
+def test_cli_launch_keeps_the_executable_when_uv_only_adds_it_to_the_server_path(tmp_path, monkeypatch):
+    exe = _fake_srcly(tmp_path, "user's project/.venv/bin")
     monkeypatch.setenv("PATH", f"{exe.parent}{os.pathsep}{os.environ['PATH']}")
     server_info.record_cli_launch(target="/repos/my app", host="127.0.0.1", port=8876, argv=[str(exe)])
 
-    r = server_info.restart_command(port=8876)
+    r = TestClient(app).get("/api/server-info").json()["restart"]
 
+    # Outside uv run, the terminal has no srcly on PATH.
+    monkeypatch.setenv("PATH", "/usr/bin")
     assert r["kind"] == "srcly"
-    assert shlex.split(r["command"]) == ["srcly", "/repos/my app", "--port", "8876", "--no-open"]
+    launcher, *args = shlex.split(r["command"])
+    assert shutil.which(launcher) == str(exe.resolve())
+    assert args == ["/repos/my app", "--port", "8876", "--no-open"]
     assert "8876" in r["basis"]
 
 
-def test_a_srcly_not_on_path_is_named_by_its_full_path(tmp_path, monkeypatch):
+def test_relative_launcher_is_resolved_before_changing_to_the_repo(tmp_path, monkeypatch):
     exe = _fake_srcly(tmp_path, "checkout/.venv/bin")
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("PATH", "/usr/bin")
-    server_info.record_cli_launch(target="/r", host="0.0.0.0", port=9000, argv=[str(exe)])
+    monkeypatch.setattr(sys, "argv", [str(exe.relative_to(tmp_path))])
+    monkeypatch.setattr(run.uvicorn, "run", lambda *args, **kwargs: None)
+    run.main([str(repo), "--host", "0.0.0.0", "--port", "9000", "--no-open"])
 
     words = shlex.split(server_info.restart_command(port=9000)["command"])
 

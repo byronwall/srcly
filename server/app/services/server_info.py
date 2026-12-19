@@ -40,7 +40,8 @@ _CLIENT_ENV = {"SRCLY_CLIENT_PORT"}
 def record_cli_launch(*, target: str, host: str, port: int, argv: List[str]) -> None:
     """`srcly` calls this once it has resolved the repo, host and port it will serve."""
     global _launch
-    _launch = {"target": target, "host": host, "port": port, "argv": list(argv)}
+    launcher = _srcly_executable(argv[0] if argv else "")
+    _launch = {"target": target, "host": host, "port": port, "launcher": launcher}
 
 
 def _env_assignments(skip: set[str]) -> List[str]:
@@ -59,15 +60,15 @@ def _is_uvx(executable: str) -> bool:
 
 def _srcly_executable(argv0: str) -> tuple[str, str]:
     """How to name the srcly that is running now, and why that name is right."""
+    if argv0 and not os.path.dirname(argv0):
+        argv0 = shutil.which(argv0) or ""
     resolved = os.path.realpath(argv0) if argv0 else ""
     version = _srcly_version()
     if _is_uvx(resolved):
         return f"uvx srcly@{version}", f"uvx ran srcly {version}, so the command pins that version."
-    on_path = shutil.which("srcly")
-    if on_path and resolved and os.path.realpath(on_path) == resolved:
-        return "srcly", f"The srcly on your PATH is the one that was running ({version})."
     if resolved:
-        return shlex.quote(resolved), f"The srcly that was running ({version}) is not the one on your PATH, so the command names it."
+        # Tools like uv run add srcly to the server's PATH only for that process.
+        return shlex.quote(resolved), f"This path starts the same srcly ({version}) that served this tab."
     return "srcly", f"Srcly {version}."
 
 
@@ -82,7 +83,7 @@ def restart_command(port: Optional[int] = None) -> Dict[str, Any]:
         return {"kind": "dev-server", "command": cmd, "basis": "scripts/dev-server.sh in this checkout started it, on this port."}
 
     if _launch is not None:
-        exe, why = _srcly_executable(_launch["argv"][0] if _launch["argv"] else "")
+        exe, why = _launch["launcher"]
         parts = [*_env_assignments(_CLIENT_ENV), exe, shlex.quote(_launch["target"]), "--port", str(_launch["port"])]
         if _launch["host"] != "127.0.0.1":
             parts += ["--host", shlex.quote(_launch["host"])]
