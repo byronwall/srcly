@@ -27,6 +27,12 @@ from app.services.symbols.model import HTTP_METHODS, FileSymbols, HttpRequest, P
 
 # An anonymous function value: under `export default`, it is the declaration `default`.
 _FUNCTION_EXPRESSIONS = frozenset({"arrow_function", "function_expression", "function", "generator_function"})
+
+
+def _wraps_function(value: Node) -> bool:
+    """A call that takes a function expression: `memo(() => …)`, `forwardRef(function (…) {…})`."""
+    args = value.child_by_field_name("arguments") if value.type == "call_expression" else None
+    return args is not None and any(a.type in _FUNCTION_EXPRESSIONS for a in args.named_children)
 _FUNCTION_LIKE = {"function_declaration", "generator_function_declaration", "arrow_function", "function_expression", "function", "generator_function"}
 _CLASS_LIKE = {"class_declaration", "abstract_class_declaration"}
 _TYPE_DECLS: Dict[str, SymbolKind] = {"interface_declaration": "type", "type_alias_declaration": "type", "enum_declaration": "enum"}
@@ -293,10 +299,13 @@ class TsFileExtractor:
             if decl is None:
                 if any(c.type == "default" for c in stmt.children):
                     value = stmt.child_by_field_name("value")
-                    if value is not None and value.type in _FUNCTION_EXPRESSIONS:
-                        # `export default () => 1`: the function is `file#default`.
+                    if value is not None and (value.type in _FUNCTION_EXPRESSIONS or _wraps_function(value)):
+                        # `export default () => 1`, and `export default memo(() => …)`: the function is `file#default`.
                         self._declare("default", "function", value)
-                    elif value is not None and value.type not in _FUNCTION_LIKE and value.type not in _CLASS_LIKE and value.type != "class":
+                    elif value is not None and value.type == "class":
+                        # `export default class extends Base {}` is a class expression with no name.
+                        self._declare("default", "class", value)
+                    elif value is not None and value.type not in _FUNCTION_LIKE and value.type not in _CLASS_LIKE:
                         self._declare("default", "variable", value)
                 return
         for name, kind, node in self._declared_names(decl):
@@ -451,7 +460,7 @@ class TsFileExtractor:
                 self._push(self.top.get("default"))
                 self.visit(value)
                 self._pop()
-            elif value.type in _FUNCTION_LIKE or value.type in _CLASS_LIKE or value.type == "class":
+            elif value.type in _FUNCTION_LIKE or value.type in _CLASS_LIKE:
                 self.visit(value)
             else:
                 self._push(self.top.get("default"))
