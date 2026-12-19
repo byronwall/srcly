@@ -1613,11 +1613,14 @@ def test_the_map_endpoint_reads_summary_freshness_on_every_request(repo, tmp_pat
     assert next(n for n in r["nodes"] if n["id"] == "board")["descriptions"]["stale"] == 1
 
 
-def test_two_applies_at_once_keep_both_answers(repo, tmp_path, monkeypatch):
+@pytest.mark.parametrize("windows", [False, True], ids=["flock", "no-fcntl-windows-path"])
+def test_two_applies_at_once_keep_both_answers(repo, tmp_path, monkeypatch, windows):
     import threading
 
     from app.services.capabilities import summaries
 
+    if windows:  # #612: no fcntl, as on Windows. A lock file stands in.
+        monkeypatch.setattr(summaries, "fcntl", None)
     monkeypatch.setenv("SRCLY_CACHE_DIR", str(tmp_path / "cache"))
     real_load = summaries.load
     both_loaded = threading.Barrier(2, timeout=2)
