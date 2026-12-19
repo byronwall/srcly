@@ -258,6 +258,21 @@ def test_a_subfolder_scan_reads_the_evidence_outside_it(tmp_path: Path) -> None:
         got = sorted((Path(f.path).relative_to(root).as_posix(), f.line, f.rule) for f in analyze(root / "SRC" / "Runtime") or [])
         assert got == [hit for hit in whole if hit[0].startswith("src/runtime/")]
 
+def test_each_public_name_of_one_binding_is_its_own_export(tmp_path: Path) -> None:
+    """#688: an importer of `a` does not hide the unused `spare`. #686: a specifier's advice is to delete it from the clause."""
+    app = tmp_path.resolve() / "app"
+    _write(app / "package.json", '{"name": "app"}')
+    _write(app / "src" / "pair.ts", "export const a = 1;\nexport { a as spare };\n")
+    _write(app / "src" / "own.ts", "const option = 1;\nexport const read = () => option;\nexport { option as renamed };\n")
+    _write(app / "src" / "index.ts", 'import { a } from "./pair";\nimport { read } from "./own";\nread(a);\n')
+
+    got = {(Path(f.path).name, f.line, f.rule): f.message for f in analyze(tmp_path)}
+    assert got == {
+        ("pair.ts", 2, "unused-export"): "`spare` is exported but never used",
+        ("own.ts", 3, "export-used-in-file-only"): "`renamed` is used only in this file: delete it from the `export { }` clause",
+    }
+
+
 def test_messages_name_the_right_action(tmp_path: Path) -> None:
     """A re-export clause has no `export` to drop, and a test-only export says whether its file still needs the code."""
     app = tmp_path.resolve() / "app"
@@ -290,8 +305,8 @@ def test_messages_name_the_right_action(tmp_path: Path) -> None:
     assert held == ["`Domain` is used only in this file, but keep `export`: the type of `box` uses it, and declaration output can need the name (TS4058)"]
 
     assert got[("group.ts", 2, "unused-export")].endswith("is never imported from this file: delete it from the clause")
-    assert got[("alias.ts", 1, "test-only-export")] == "`spare` is imported only by tests; no production code uses it"
-    assert got[("own.ts", 1, "export-used-in-file-only")].startswith("`item` is used only in this file")
+    assert got[("alias.ts", 2, "test-only-export")] == "`spare` is imported only by tests; no production code uses it"
+    assert got[("own.ts", 4, "export-used-in-file-only")] == "`item` is used only in this file: delete it from the `export { }` clause"
     assert got[("own.ts", 3, "unused-export")] == "`default` is exported but never used"
     # A parameter of the same name: which `retry` the arrow reads is not resolved, so neither claim.
     assert got[("lib.ts", 4, "test-only-export")] == "`retry` is imported only by tests"
