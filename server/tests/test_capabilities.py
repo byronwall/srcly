@@ -1903,6 +1903,19 @@ def test_history_gives_a_moved_file_its_history_and_the_shim_left_behind_none(re
     assert "src/helpers.ts" not in r["files"]
 
 
+
+def test_history_counts_a_rewrite_by_its_real_edit(repo):
+    from app.services.capabilities.lenses import history
+
+    _write(repo, {"src/big.ts": "".join(f"export const bigValue{i} = {i};\n" for i in range(40))})
+    _commit_as(repo, "Ann", "add big")
+    # 32 of 40 lines replaced, no move: Git's numstat is 32 added, 32 deleted, not the whole file twice
+    # (break detection shows a file rewritten past 60% as every line deleted and added).
+    _write(repo, {"src/big.ts": "".join(f"export const bigValue{i} = {i if i < 8 else -i};\n" for i in range(40))})
+    _commit_as(repo, "Bob", "rewrite big")
+    r = history(repo, 30)
+    assert r["files"]["src/big.ts"] == [72, 32]
+    assert r["authors"]["src/big.ts"] == {"Ann <ann@x.example>": 40, "Bob <bob@x.example>": 64}
 def test_history_keeps_an_in_window_edit_when_the_rename_after_it_is_dated_before_the_window(repo):
     import os
     from datetime import datetime, timedelta, timezone
