@@ -384,13 +384,19 @@ def test_flow_reader_shows_direct_self_recursion(client, flow_repo):
         "  visit(depth: number) {\n"  # 14
         "    helper();\n"  # 15
         "    if (depth) this.visit(depth - 1);\n"  # 16
-        "  }\n}\n",
+        "  }\n}\n"
+        "export function outer(n: number) {\n"  # 19
+        "  const visit = (x: number): number => (x ? visit(x - 1) : 0);\n"  # 20
+        "  return visit(n);\n"  # 21
+        "}\n",
         encoding="utf-8",
     )
     assert _rows(client, flow_repo, "a.ts#walk") == [("a.ts#walk", 0, "open", []), ("a.ts#helper", 1, "open", [2]), ("a.ts#walk", 1, "recursion", [3])]
     # The callback's call back into its holder is recursion; the holder's call to its own callback is not.
     assert _rows(client, flow_repo, "a.ts#viaCallback") == [("a.ts#viaCallback", 0, "open", []), ("a.ts#viaCallback", 1, "recursion", [7]), ("a.ts#helper", 1, "open", [10])]
     assert _rows(client, flow_repo, "a.ts#Tree.visit") == [("a.ts#Tree.visit", 0, "open", []), ("a.ts#helper", 1, "open", [15]), ("a.ts#Tree.visit", 1, "recursion", [16])]
+    # 751: a nested helper that calls itself is recursion too, shown under its holder.
+    assert _rows(client, flow_repo, "a.ts#outer") == [("a.ts#outer", 0, "open", []), ("a.ts#outer.visit", 1, "recursion", [20])]
     # The grid's counts do not change: walk and helper.
     assert client.get("/api/symbols/flow", params={"path": str(root), "id": "a.ts#walk"}).json()["flow"]["functions"] == 2
 
