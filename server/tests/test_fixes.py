@@ -487,3 +487,11 @@ def test_a_delete_rechecks_git_and_the_bytes_with_the_file_held(tmp_path: Path, 
     out = fixes.run(root, {"unreachable-file", "export-used-in-file-only"}, apply=True)
     assert dead.read_text() == "export const saved = 1;\n", out
     assert "Not written: src/dead.ts: the file changed after srcly read it" in out, out
+
+
+def test_a_root_typed_in_another_case_is_spelled_as_on_disk(tmp_path: Path) -> None:
+    (tmp_path / "client").mkdir()
+    typed = tmp_path / "CLIENT"
+    if not typed.exists():
+        pytest.skip("case-sensitive volume: `CLIENT` is another folder")
+    assert fixes.on_disk(typed) == tmp_path / "client"

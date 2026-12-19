@@ -297,11 +297,19 @@ def _git_backs(path: Path, data: bytes) -> Optional[str]:
     return None
 
 
+def on_disk(path: Path) -> Path:
+    """``path`` with every name spelled as on disk (``CLIENT`` is ``client`` on a case-insensitive volume)."""
+    from app.services.findings.reachability import _as_on_disk
+
+    return _as_on_disk(path, Path(path.anchor)) if path.exists() else path
+
+
 def run(root: Path, rules: Optional[set[str]] = None, apply: bool = False, verify: bool = False) -> str:
     """Plan the fixes for ``root``, verify them when ``verify``, write them when ``apply``, and return what to print."""
     from app.services.findings.runner import run_tools
 
-    root = root.resolve()
+    # The reachability filter spells paths as on disk; `CLIENT` on macOS is `client` there, and `relative_to` needs one spelling.
+    root = on_disk(root.resolve())
     result = run_tools(root, fix_tools(root))
     failed = [t.reason for t in result.tools if not t.ok]
     fix_plan = plan(result.findings, rules)
