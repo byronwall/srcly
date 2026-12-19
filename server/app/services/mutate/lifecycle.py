@@ -14,6 +14,7 @@ import json
 import os
 import shutil
 import signal
+import subprocess
 import sys
 import tempfile
 import time
@@ -21,7 +22,8 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Callable
 
-from app.services.mutate import caller
+from app.services.mutate import caller, runners
+from app.services.mutate import reaper as reaper_file
 
 STATES = ("plan", "copy", "baseline", "mutate", "report")
 NEXT: dict[str, set[str]] = {
@@ -57,9 +59,37 @@ class Lifecycle:
         self.owned.append((name, close))
 
     def scratch(self) -> Path:
-        """The run's scratch folder (its copy, reports, cold copies), removed when the run ends."""
+        """
+        The run's scratch folder (its copy, reports, cold copies), removed when the run ends. Its ``owner`` file names
+        this process, and the reaper removes it, and kills the tests, if srcly is killed (#800).
+        """
+        sweep()
         # The real path: a runner that keys modules by real path (Vite) must see the file srcly writes.
         path = Path(tempfile.mkdtemp(prefix="srcly-mutate-")).resolve()
+        (path / OWNER).write_text(str(os.getpid()))
+        reaper = _start_reaper(path)
+        if reaper is not None:
+            def track(pgid: int, alive: bool) -> None:
+                try:
+                    reaper.stdin.write(f"{'+' if alive else '-'}{pgid}\n")
+                    reaper.stdin.flush()
+                except (OSError, ValueError):
+                    pass  # the reaper is gone: the start-up sweep still removes the folder
+
+            def done() -> None:
+                runners.on_group = None
+                try:
+                    reaper.stdin.write("done\n")
+                    reaper.stdin.close()
+                except (OSError, ValueError):
+                    pass
+                try:
+                    reaper.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    reaper.kill()
+
+            runners.on_group = track
+            self.own("reaper", done)  # closed last: the folder and the tests go first
         self.own("scratch", lambda: shutil.rmtree(path, ignore_errors=True))
         return path
 
@@ -141,6 +171,41 @@ def terminate_as_exit():
         yield
     finally:
         signal.signal(signal.SIGTERM, old)
+
+
+OWNER = "owner"  # the scratch folder's file that names the srcly process that made it
+
+
+def _start_reaper(scratch: Path) -> subprocess.Popen | None:
+    try:
+        return subprocess.Popen([sys.executable, str(Path(reaper_file.__file__)), str(scratch)], stdin=subprocess.PIPE,
+                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, text=True, start_new_session=True)
+    except OSError:
+        return None
+
+
+def _alive(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    return True
+
+
+def sweep() -> None:
+    """
+    Remove each scratch folder whose srcly is gone: a run killed with its reaper (a whole process group killed, a
+    reboot without a temp clean). A folder with no ``owner`` file is left alone: an older srcly may still use it.
+    """
+    for folder in Path(tempfile.gettempdir()).glob("srcly-mutate-*"):
+        try:
+            pid = int((folder / OWNER).read_text())
+        except (OSError, ValueError):
+            continue
+        if not _alive(pid):
+            shutil.rmtree(folder, ignore_errors=True)
 
 
 def end_of(exc: BaseException | None, result: dict, state: str) -> dict:

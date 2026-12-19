@@ -3,7 +3,7 @@ Runners: run the listed tests once against what is on disk in the copy, and name
 
 - ``Cold`` runs the user's command (tests appended) as a new process group, and is the only runner for
   ``node --test`` and ``bun test``; a timeout kills the group and
-  every descendant that left it (``_tree``), because a test pool's workers and a test's helpers outlive their
+  every descendant that left it (``reaper.tree``), because a test pool's workers and a test's helpers outlive their
   parent and keep spinning.
 - ``WarmVitest`` keeps one Vitest loaded (``warm_vitest.mjs``); 0.04–0.09 s per mutant against
   0.8–1.8 s cold on Visual Notes.
@@ -33,6 +33,8 @@ import time
 import xml.etree.ElementTree as ET
 from pathlib import Path
 from typing import Callable
+
+from app.services.mutate.reaper import tree
 
 HERE = Path(__file__).resolve().parent
 PLUGIN = HERE / "pytest_plugin"  # srcly_ran: the test files pytest selected
@@ -160,44 +162,29 @@ def _env(cwd: Path, base: dict[str, str]) -> dict[str, str]:
             "PYTHONPATH": os.pathsep.join(paths), **NO_INSTALL}
 
 
-def _tree(pgid: int) -> set[int]:
-    """
-    The processes in process group ``pgid`` and all their descendants, in any group or session: a test's helper
-    that called ``setsid`` is still its child (#719). Read before the kill, since a killed parent's children move
-    to init. A helper that forked away from its parent before the kill (a daemon) is not found.
-    """
-    try:
-        out = subprocess.run(["ps", "-A", "-o", "pid=", "-o", "ppid=", "-o", "pgid="], capture_output=True, text=True,
-                             stdin=subprocess.DEVNULL, timeout=10).stdout
-    except (OSError, subprocess.SubprocessError):
-        return set()
-    kids: dict[int, list[int]] = collections.defaultdict(list)
-    found: set[int] = set()
-    for line in out.splitlines():
-        try:
-            pid, ppid, group = map(int, line.split())
-        except ValueError:
-            continue
-        kids[ppid].append(pid)
-        if group == pgid:
-            found.add(pid)
-    todo = list(found)
-    while todo:
-        for kid in kids[todo.pop()]:
-            if kid not in found:
-                found.add(kid)
-                todo.append(kid)
-    return found - {os.getpid()}
+# Set by the run's lifecycle: told each test process group srcly starts (True) and kills (False), so the reaper can kill
+# what is left when srcly itself is killed (#800).
+on_group: Callable[[int, bool], None] | None = None
+
+
+def _started(p: subprocess.Popen) -> subprocess.Popen:
+    if on_group is not None:
+        on_group(p.pid, True)
+    return p
 
 
 def _kill(p: subprocess.Popen | None) -> None:
     """
-    SIGTERM the process group and every descendant that left it (``_tree``), then SIGKILL them. The pytest fork
+    SIGTERM the process group and every descendant that left it (``reaper.tree``), then SIGKILL them. The pytest fork
     server also kills its child's own group on SIGTERM.
     """
-    if p is None or p.poll() is not None:
+    if p is None:
         return
-    extra = _tree(p.pid) - {p.pid}
+    if p.poll() is not None:
+        if on_group is not None:
+            on_group(p.pid, False)
+        return
+    extra = tree(p.pid) - {p.pid}
     for sig, wait in ((signal.SIGTERM, 2), (signal.SIGKILL, None)):
         try:
             os.killpg(p.pid, sig)
@@ -214,6 +201,8 @@ def _kill(p: subprocess.Popen | None) -> None:
             except subprocess.TimeoutExpired:
                 pass
     p.wait()
+    if on_group is not None:
+        on_group(p.pid, False)
 
 
 def _short(text: str, n: int = 160) -> str:
@@ -699,12 +688,12 @@ class Cold:
             self.junit.unlink(missing_ok=True)
             full += ["--reporter=junit", f"--reporter-outfile={self.junit}"]
         try:
-            self.proc = subprocess.Popen(
+            self.proc = _started(subprocess.Popen(
                 full, cwd=self.cwd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
                 text=True, errors="replace",
                 env=_env(self.cwd, {**self.env, **extra}),
                 start_new_session=True,
-            )
+            ))
         except OSError as e:
             return "not-a-kill", f"the command did not start: {e}", 0
         try:
@@ -758,10 +747,10 @@ class _Worker:
         self.restarts = 0
 
     def start(self) -> dict:
-        self.proc = subprocess.Popen(
+        self.proc = _started(subprocess.Popen(
             self.argv, cwd=self.cwd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
             text=True, errors="replace", env=_env(self.cwd, self.env), start_new_session=True,
-        )
+        ))
         self.q: queue.Queue = queue.Queue()
         self.err: collections.deque[str] = collections.deque(maxlen=40)
         threading.Thread(target=self._pump, args=(self.proc, self.q), daemon=True).start()
