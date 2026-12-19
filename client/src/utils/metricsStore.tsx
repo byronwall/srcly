@@ -89,6 +89,12 @@ export type FindingsTool = {
   finding_count: number;
   error_count: number;
   files_checked: number | null;
+  /** How the run ended (`findings/model.py` `Outcome`); `status` is "ok" exactly when it is "ran". */
+  outcome: "ran" | "failed" | "timed-out" | "skipped";
+  /** Rules it ran but could not check, with why: their counts are not complete. */
+  unchecked: Record<string, string>;
+  /** Files it meant to check but could not (each reads N/A). */
+  unread: number;
 };
 
 /** Root-only `findings` on the analysis tree: whether the checks finished, and which tools ran. */
@@ -101,7 +107,13 @@ export type FindingsInfo = {
 
 /** Tools worth naming: the ones that failed or actually had files to check. */
 export const ranTools = (info: FindingsInfo | null | undefined): FindingsTool[] =>
-  (info?.tools ?? []).filter((t) => t.status !== "ok" || t.files_checked !== 0);
+  (info?.tools ?? []).filter((t) => t.status !== "ok" || t.files_checked !== 0 || notChecked(t).length > 0);
+
+/** What a tool that ran still left unchecked, one line each: `boundary: could not finish …`, `2 files could not be checked`. */
+export const notChecked = (t: FindingsTool): string[] => [
+  ...Object.entries(t.unchecked ?? {}).map(([rule, why]) => (why.startsWith(`\`${rule}\``) ? why : `${rule}: ${why}`)),
+  ...(t.unread ? [`${t.unread} ${t.unread === 1 ? "file" : "files"} could not be checked`] : []),
+];
 
 const [catalog, setCatalog] = createSignal<MetricCatalog>({ groups: [], metrics: [] });
 let byId = new Map<MetricId, MetricDef>();

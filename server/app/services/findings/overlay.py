@@ -45,6 +45,9 @@ def file_counts(path: str, result: FindingsResult, per_file: dict[str, list[int]
     failed = next((t for t in covering if not t.ok), None)
     if failed is not None:
         return None, None, failed.reason
+    unread = next((t for t in covering if path in t.unread), None)
+    if unread is not None:
+        return None, None, f"{unread.label} could not check this file: {unread.unread[path]}"
     count, errors = per_file.get(path, (0, 0))
     return count, errors, ""
 

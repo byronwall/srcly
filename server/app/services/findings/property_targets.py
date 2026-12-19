@@ -230,15 +230,13 @@ class PropertyTargetTool(Tool):
 
         registry = self.registry or dataflow_engine.registry
         root = self.root.resolve()
-        found = registry.probe(root)
-        # A root with no TypeScript or JavaScript: the rule does not apply, whether or not Node is there.
-        if availability.count_source_files(root, limit=1) == 0:
+        # A root with no TypeScript or JavaScript, or a Python root (a stray JS file in a Python backend): the rule
+        # does not apply, whether or not Node is there. It checked no file, so its own count is N/A and the total is not.
+        if availability.count_source_files(root, limit=1) == 0 or availability.provider(root) != "typescript":
             return [], []
+        found = registry.probe(root)
         if not found.available:
             raise ToolFailed(found.message or found.reason or "the data-flow engine is unavailable")
-        if found.language != "typescript":
-            # The rule does not apply to a Python root: it checked no file, so its own count is N/A and the total is not.
-            return [], []
         if found.launch is None:
             raise ToolFailed("the data-flow engine is unavailable")
         # Its own engine over the whole root: the registry's reads only `src/` when there is one.

@@ -7,6 +7,7 @@ import {
   metricDefs,
   metricGroups,
   metricLabel,
+  notChecked,
   ranTools,
   type ActivityInfo,
   type FindingsInfo,
@@ -142,15 +143,19 @@ export function FindingsStatus(props: { info: FindingsInfo; class?: string }) {
     if (info.status !== "ok") return [{ text: `N/A: ${info.reason}`, ok: false, title: info.reason }];
     const tools = ranTools(info);
     if (!tools.length) return [{ text: "No files any checker covers", ok: false, title: "" }];
-    return tools.map((t) =>
-      t.status === "ok"
+    return tools.map((t) => {
+      if (t.status !== "ok") return { text: `${t.label} · N/A`, ok: false, title: t.reason };
+      const gaps = notChecked(t);
+      const counted = `${t.label}: ${t.finding_count} findings, ${t.error_count} errors${t.files_checked != null ? ` in ${t.files_checked} files` : ""} (${t.seconds}s)`;
+      // A rule it could not check is not 0: the count is partial, and the line says what it lacks.
+      return gaps.length
         ? {
-            text: `${t.label} · ${t.finding_count.toLocaleString("en-US")}`,
-            ok: true,
-            title: `${t.label}: ${t.finding_count} findings, ${t.error_count} errors${t.files_checked != null ? ` in ${t.files_checked} files` : ""} (${t.seconds}s)`,
+            text: `${t.label} · ${t.finding_count.toLocaleString("en-US")} · ${gaps.length} not checked`,
+            ok: false,
+            title: [counted, ...gaps.map((g) => `Not checked: ${g}`)].join("\n"),
           }
-        : { text: `${t.label} · N/A`, ok: false, title: t.reason }
-    );
+        : { text: `${t.label} · ${t.finding_count.toLocaleString("en-US")}`, ok: true, title: counted };
+    });
   };
   return (
     <ul class={cx("mb-1 px-2", props.class)} aria-label="Checkers that ran">

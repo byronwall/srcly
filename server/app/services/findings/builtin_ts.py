@@ -202,12 +202,15 @@ class BuiltinTsTool(Tool):
         deadline = time.monotonic() + self.timeout
         findings: list[Finding] = []
         files = self._candidates()
+        self.unread = {}
         for path in files:
             if time.monotonic() > deadline:
                 raise ToolTimeout(f"after {self.timeout:g}s")
             try:
                 source = Path(path).read_bytes()
-            except OSError:
+            except OSError as exc:
+                # Not checked: no rule here reads 0 for it.
+                self.unread[path] = (exc.strerror or type(exc).__name__).lower()
                 continue
             findings.extend(check_source(path, source, self.id))
         return findings, files

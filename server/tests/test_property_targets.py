@@ -26,24 +26,31 @@ def _count(tool: property_targets.PropertyTargetTool) -> dict:
     return listing.build(tool.root, result, [tool], [property_targets.RULE])
 
 
+NO_NODE = Availability(False, "node-not-found", "Node.js was not found on PATH (set SRCLY_NODE to choose one).")
+
+
 @pytest.mark.parametrize(
-    "availability, reason, total",
+    "files, availability, reason, status, total",
     [
-        (Availability(False, "node-not-found", "Node.js was not found on PATH (set SRCLY_NODE to choose one)."), "Node.js was not found", None),
+        ({"tsconfig.json": "{}", "view.ts": "export const x = 1;\n"}, NO_NODE, "Node.js was not found", "failed", None),
         # The rule does not apply to a Python root, with or without Node: N/A for the rule, and the total keeps its number.
-        (Availability(True, language="python"), "no srcly property targets checked a file", 0),
-        (Availability(False, "node-not-found", "Node.js was not found on PATH.", language="python"), "no srcly property targets checked a file", 0),
+        ({}, Availability(True, language="python"), "no srcly property targets checked a file", "not-applicable", 0),
+        ({}, NO_NODE, "no srcly property targets checked a file", "not-applicable", 0),
+        # #773: a Python backend with one stray JS file and no Node. The provider is chosen from the files, not from Node.
+        ({"build.js": "module.exports = {};\n"}, NO_NODE, "no srcly property targets checked a file", "not-applicable", 0),
     ],
 )
-def test_without_a_typescript_engine_the_count_is_na_with_the_reason(tmp_path, availability, reason, total):
+def test_without_a_typescript_engine_the_count_is_na_with_the_reason(tmp_path, files, availability, reason, status, total):
     registry = EngineRegistry(probe=lambda root: availability)
     (tmp_path / "a.py").write_text("x = 1\n")
-    if availability.language == "typescript":
-        (tmp_path / "view.ts").write_text("export const x = 1;\n")
+    (tmp_path / "pyproject.toml").write_text("[project]\nname = 'x'\n")
+    for name, text in files.items():
+        (tmp_path / name).write_text(text)
     tool = property_targets.PropertyTargetTool(tmp_path, registry=registry)
     payload = _count(tool)
     assert payload["count"] is None and payload["rules"][0]["count"] is None
     assert reason in payload["reason"]
+    assert payload["rules"][0]["status"] == status
     other = Tool(id="other", tool="other", label="other", source="test", root=tmp_path, extensions=(".py",), timeout=10)
     other.rules = ("other-rule",)
     other.check = lambda: ([], [str(tmp_path / "a.py")])
