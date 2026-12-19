@@ -298,3 +298,24 @@ def test_unchecked_javascript_can_reach_a_function_exported_by_name_or_a_class_m
     found = sorted(line for (path, line), _ in findings_of(root)[1].items() if path == "src/read.ts")
     # Only the function nothing outside the file can call keeps its finding.
     assert found == [4]
+
+
+def test_a_change_to_a_declaration_under_node_modules_misses_the_cache(tmp_path: Path):
+    """#495: `prisma generate` rewrites a declaration under node_modules with no source edit."""
+    from app.services import cache
+    from app.services.findings.runner import FindingsCache, collect
+
+    root = project(tmp_path / "app")  # the cache folder sits outside it, so writing the cache moves no fingerprint
+    write(root, "node_modules/gen/package.json", '{"name": "gen", "types": "index.d.ts"}')
+    write(root, "node_modules/gen/index.d.ts", "export type Row = { name: string };\n")
+    write(root, "src/a.ts", 'import type { Row } from "gen";\nexport function label(r: Row) {\n  return r.name ?? "none";\n}\n')
+    store = FindingsCache(tmp_path / "cache")
+
+    def rules():
+        tools = copied_type_casts.plan(root, root)
+        return [f.rule for f in collect(root, fingerprint=cache.fingerprint(root), tools=tools, cache=store).findings]
+
+    assert rules() == [copied_type_casts.NULLISH]
+    write(root, "node_modules/gen/index.d.ts", "export type Row = { name?: string };\n")
+    os.utime(root / "node_modules/gen/index.d.ts", ns=(1, 10**9))
+    assert rules() == []

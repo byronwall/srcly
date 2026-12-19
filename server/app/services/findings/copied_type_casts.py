@@ -44,10 +44,11 @@ import hashlib
 import json
 import re
 import os
+import time
 from pathlib import Path
 from typing import Optional
 
-from app.services import srcly_config
+from app.services import inputs, srcly_config
 from app.services.deps.common import is_test_path
 from app.services.file_classes import classify
 from app.services.findings import typescript
@@ -210,14 +211,19 @@ class CopiedTypeCastTool(Tool):
         root = self.root.resolve()
         # A package that checks with tsgo or a newer TypeScript may name options this TypeScript does not know.
         extra = ["--allow-unknown-options"] if self.newer_options else []
+        started = time.time_ns()
         out = run_process([self.node, str(SCRIPT), str(self.config), str(root), *extra], self.config.parent, self.timeout)
         if out.returncode != 0:
             raise ToolFailed(first_line(out.stderr or out.stdout) or f"exit code {out.returncode}")
         found = parse_output(out.stdout, root, self.id, self.project)
         try:
-            self.unchecked = dict(json.loads(out.stdout).get("unchecked") or {})
-        except (json.JSONDecodeError, AttributeError):
-            self.unchecked = {}
+            data = json.loads(out.stdout)
+        except json.JSONDecodeError:
+            data = {}
+        self.unchecked = dict(data.get("unchecked") or {}) if isinstance(data, dict) else {}
+        # The declarations it read under node_modules are inputs of a cached result (#495).
+        for read in (data.get("inputs") or []) if isinstance(data, dict) else []:
+            inputs.note_read(Path(read), started)
         return found
 
 
