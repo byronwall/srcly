@@ -2,7 +2,7 @@
 ``srcly mutate``: the copy, the run loop and the report.
 
 The checkout is never written. One scratch copy per run holds the Git files (tracked and untracked, not
-ignored), with each ``node_modules`` linked back to the checkout. Each ``.venv`` and ``venv``, and each ignored
+ignored), with each ``node_modules`` the copy's own folder of links to the checkout's packages (#797). Each ``.venv`` and ``venv``, and each ignored
 venv by another name (``pyvenv.cfg`` at the top of an ignored folder or one level down, such as direnv's
 ``.direnv/python-3.x``, #732), is the copy's own folder of links to the checkout venv's entries, so a tool that
 removes and recreates the venv (``uv run`` when its interpreter is gone, #712) removes the copy's links, never
@@ -113,7 +113,19 @@ def _venvs(src: Path) -> list[Path]:
 
 
 def copy_checkout(top: Path, dest: Path) -> list[Path]:
-    """Copy the Git files of ``top`` into ``dest``; return the checkout's dependency folders it linked."""
+    """
+    Copy the Git files of ``top`` into ``dest``; return the checkout's dependency folders it linked. A folder that
+    another tool removes or rebuilds while srcly reads it (a venv, an install) stops the run with that reason (#824).
+    """
+    try:
+        return _copy_checkout(top, dest)
+    except OSError as e:
+        where = os.path.relpath(e.filename, top) if isinstance(e.filename, str) and e.filename.startswith(str(top)) else e.filename
+        raise SystemExit(f"srcly: {where} changed while srcly copied the checkout ({e.strerror or e}); another tool "
+                         "(an install, a venv rebuild) may be writing it. Run it again once that is done.") from None
+
+
+def _copy_checkout(top: Path, dest: Path) -> list[Path]:
     def lines(*args: str) -> list[str]:
         return [x for x in _git(top, *args).split("\0") if x]
 
@@ -148,9 +160,9 @@ def copy_checkout(top: Path, dest: Path) -> list[Path]:
     for rel in lines("ls-files", "-z", "-oi", "--exclude-standard", "--directory"):
         src, out = top / rel.rstrip("/"), dest / rel.rstrip("/")
         if src.name == "node_modules" and src.is_dir():
-            # A dependency folder (or a link to one): link it, never copy it.
+            # A dependency folder (or a link to one): the copy's own folder of links, never a copy (#797).
             if parent(out):
-                os.symlink(src, out)
+                _link_node_modules(src, out, dest, top)
                 linked.append(src)
         elif src.is_dir() and (venvs := [src] if src.name in LINKED else _venvs(src)):
             # A venv, or a folder of them: the copy's own folder, linking each entry, so removing it leaves the
@@ -172,6 +184,32 @@ def copy_checkout(top: Path, dest: Path) -> list[Path]:
         if parent(out):
             os.symlink(to_copy(os.readlink(src)), out)
     return linked
+
+
+# Dot entries of a ``node_modules`` that the copy links; the others (``.vite``, ``.vite-temp``, ``.cache``) are tool
+# caches, the copy's own, so a tool that writes them writes the copy, never the checkout (#797).
+NODE_KEEP = {".bin", ".pnpm", ".modules.yaml"}
+
+
+def _link_node_modules(src: Path, out: Path, copy: Path, top: Path, scoped: bool = False) -> None:
+    """
+    The copy's own ``node_modules`` folder ``out`` for the checkout's ``src``: a link to each package, a scoped
+    folder (``@types``) as a folder of links, and no tool cache. A workspace package (a link that resolves into the
+    checkout, outside any ``node_modules``) links to the copy's folder, so the tests import the copy's files.
+    """
+    out.mkdir()
+    for e in os.scandir(src):
+        if not scoped and e.name.startswith(".") and e.name not in NODE_KEEP:
+            continue
+        if not scoped and e.name.startswith("@") and e.is_dir(follow_symlinks=False):
+            _link_node_modules(Path(e.path), out / e.name, copy, top, scoped=True)
+            continue
+        target = Path(e.path)
+        if e.is_symlink():
+            real = target.resolve()
+            if real.is_relative_to(top) and "node_modules" not in real.relative_to(top).parts:
+                target = copy / real.relative_to(top)
+        os.symlink(target, out / e.name)
 
 
 def _link_venv(venv: Path, out: Path) -> None:

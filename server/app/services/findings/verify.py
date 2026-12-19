@@ -40,8 +40,6 @@ from app.services.mutate import lifecycle
 from app.services.mutate.runners import NO_INSTALL
 
 TYPE_CHECKS = ("check-types", "typecheck", "type-check")
-NODE_KEEP = {".bin", ".pnpm"}
-"""Dot entries of a ``node_modules`` that the copy links; others (``.cache``, ``.vite``) are tool caches."""
 MIN_TIMEOUT = 120.0
 _ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
 # `file(12,3): error TS1234: msg` (tsc, tsgo) and `file:12:3 - error TS1234: msg` (--pretty).
@@ -103,38 +101,6 @@ def _status(top: Path) -> str:
 
 
 # -- the copy -----------------------------------------------------------------
-
-
-def relink(copy: Path, top: Path, linked: list[Path]) -> None:
-    """
-    Make each ``node_modules`` link ``copy_checkout`` made a real folder of links: a workspace package (a link
-    that resolves into the checkout, outside any ``node_modules``) to the copy's folder, every other package to
-    the checkout's, and no tool cache.
-    """
-    for src in linked:
-        if src.name != "node_modules":
-            continue
-        out = copy / src.relative_to(top)
-        if not out.is_symlink():
-            continue
-        out.unlink()
-        _link_folder(src, out, copy, top, scoped=False)
-
-
-def _link_folder(src: Path, out: Path, copy: Path, top: Path, scoped: bool) -> None:
-    out.mkdir()
-    for e in os.scandir(src):
-        if not scoped and e.name.startswith(".") and e.name not in NODE_KEEP:
-            continue
-        if not scoped and e.name.startswith("@") and e.is_dir(follow_symlinks=False):
-            _link_folder(Path(e.path), out / e.name, copy, top, scoped=True)
-            continue
-        target = Path(e.path)
-        if e.is_symlink():
-            real = target.resolve()
-            if real.is_relative_to(top) and "node_modules" not in real.relative_to(top).parts:
-                target = copy / real.relative_to(top)
-        os.symlink(target, out / e.name)
 
 
 def copy_ignored(copy: Path, top: Path, folders: set[str]) -> None:
@@ -415,7 +381,6 @@ def run(root: Path, applied: list[Finding], planner: Callable) -> Outcome:
             copy = scratch / "repo"
             linked = sandbox.copy_checkout(top, copy)
             guard.watch(top, linked)
-            relink(copy, top, linked)
             scripts, setup, out.notes = plan_scripts(copy, packages, touched, deleting)
             copy_ignored(copy, top, {s.pkg.path for s in scripts + setup})
             out.scripts = [s.label for s in scripts]
