@@ -42,6 +42,18 @@ def test_a_folder_scan_counts_copies_outside_the_folder(tmp_path: Path):
     assert [(Path(s["path"]).relative_to(repo).as_posix(), s["line"]) for s in found[0].sites] == [("src/archive.ts", 2), ("src/uploads.ts", 2)]
 
 
+def test_a_folder_scan_lists_a_finding_anchored_outside_the_folder_on_its_copy_inside(tmp_path: Path):
+    repo = tmp_path.resolve() / "repo"
+    shutil.copytree(FIXTURE, repo)
+    (repo / "src" / "archive").mkdir()
+    (repo / "src" / "archive.ts").rename(repo / "src" / "archive" / "archive.ts")
+    subprocess.run(["git", "init", "-q", str(repo)], check=True)
+    tool_run, found = run(duplicate_helpers.DuplicateHelperTool(repo / "src" / "archive"))
+    assert tool_run.ok, tool_run.reason
+    # The anchor is admin.ts, the copy that differs; the copy in the folder must not read clean.
+    assert [(Path(f.path).relative_to(repo).as_posix(), f.line) for f in found] == [("src/archive/archive.ts", 2)]
+
+
 def test_string_text_counts_exactly_and_template_code_is_code():
     def body(code: str) -> str:
         return duplicate_helpers.helpers("a.ts", f"export function formatBytes(n: number) {{ {code} }}".encode())[0].body

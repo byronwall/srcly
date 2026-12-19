@@ -1925,3 +1925,15 @@ def test_co_changes_refuses_a_shallow_clone_like_history(repo, tmp_path):
     subprocess.run(["git", "clone", "-q", "--depth", "1", f"file://{repo}", str(clone)], check=True)
     out = co_changes(clone, [])
     assert out["status"] == "unavailable" and out["reason"] == history(clone, 30)["reason"]
+
+
+def test_a_finding_is_the_top_finding_of_every_capability_its_copies_belong_to(repo):
+    from app.services.capabilities.facts import report_section
+
+    nodes = [n for n in check(repo, None)["nodes"] if any(r["role"] != "tests" and r.get("loc") for r in n["refs"])]
+    first, second = nodes[0], nodes[1]
+    path = next(r["path"] for r in first["refs"] if r["role"] != "tests" and r.get("loc"))
+    copy = next(r["path"] for r in second["refs"] if r["role"] != "tests" and r.get("loc"))
+    finding = {"path": path, "copies": [copy], "score": 9.0, "priority": "P1", "reason": "twice"}
+    text = report_section(repo, [finding], lambda f: f["path"])
+    assert f"| `{first['id']}` | P1 |" in text and f"| `{second['id']}` | P1 |" in text
