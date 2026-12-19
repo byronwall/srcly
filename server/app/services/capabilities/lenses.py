@@ -69,14 +69,17 @@ def changed_files(root: Path, base: str = "pr", head: Optional[str] = None) -> D
             f = root / p
             if not p or f.is_symlink() or not f.is_file():
                 continue
-            if p in files:  # the base tracks it, so Git read the untracked copy as deleted
-                edit = _untracked_against_base(root, sha, p)
-                if edit:
-                    files[p] = edit
-                else:
-                    del files[p]
+            try:
+                if p in files:  # the base tracks it, so Git read the untracked copy as deleted
+                    edit = _untracked_against_base(root, sha, p)
+                    if edit:
+                        files[p] = edit
+                    else:
+                        del files[p]
+                    continue
+                data = f.read_bytes()
+            except OSError:  # gone since the listing: a deleted file adds nothing (a tracked one stays deleted)
                 continue
-            data = f.read_bytes()
             if b"\0" not in data[:8000]:  # Git's binary test
                 files[p] = [data.count(b"\n") + (1 if data and not data.endswith(b"\n") else 0), 0]
     return {
@@ -373,25 +376,25 @@ def _working_tree_renames(root: Path, claimed: Set[str]) -> List[Tuple[str, str]
             env = {**os.environ, "GIT_INDEX_FILE": str(index)}
             subprocess.run(["git", "-C", str(root), "add", "-N", "--", *untracked], env=env, capture_output=True, timeout=30, check=False)
         try:
-            out = subprocess.run(["git", "-C", str(root), "diff", "--name-status", "-z", "--find-renames", "HEAD"], env=env, capture_output=True, text=True, timeout=60).stdout
+            out = subprocess.run(["git", "-C", str(root), "diff", "--name-status", "-z", "-B", "--find-renames", "HEAD"], env=env, capture_output=True, text=True, timeout=60).stdout
         finally:
             if env:
                 shutil.rmtree(Path(env["GIT_INDEX_FILE"]).parent, ignore_errors=True)
     except (GitError, subprocess.SubprocessError, OSError):
         return []
     # NUL-separated: a status, then one path (two for a rename or copy), so quoted names never appear.
-    pairs = []
+    changes: List[Tuple[str, str, str]] = []
     tokens = out.split("\0")
     i = 0
     while i < len(tokens) and tokens[i]:
         status = tokens[i][:1]
         if status in "RC":
-            if status == "R":
-                pairs.append((tokens[i + 1], tokens[i + 2]))
+            changes.append((status, tokens[i + 1], tokens[i + 2]))
             i += 3
         else:
+            changes.append((status, tokens[i + 1], tokens[i + 1]))
             i += 2
-    return pairs
+    return [(old, new) for status, old, new in _promote_moves(changes) if status == "R"]
 
 
 class _TodayNames:
@@ -481,6 +484,34 @@ def co_changes(root: Path, nodes: List[Dict[str, Any]], unclaimed: Iterable[str]
     return {"status": "ok", "lens": "together", "commits": commits, "dropped": dropped, "scanned": scanned}
 
 
+def _promote_moves(changes: List[Tuple[str, str, str]], counts: Optional[Dict[str, Tuple[int, int]]] = None) -> List[Tuple[str, str, str]]:
+    """Read a move that leaves a shim behind as a move plus a new file.
+
+    With break detection (``-B``), Git reports a source that was moved away and replaced as a copy
+    (``C old new``) beside a modification of ``old``. When ``old`` has that one copy, the content went to
+    ``new`` and the file now at ``old`` is another, new file: ``R old new`` and ``A old``. The new file's
+    lines are the ones added; the lines the move took away were never deleted (``counts`` is updated).
+    """
+    copies: Dict[str, List[str]] = {}
+    for status, old, new in changes:
+        if status == "C":
+            copies.setdefault(old, []).append(new)
+    edited = {old for status, old, new in changes if status == "M" and old in copies and len(copies[old]) == 1}
+    if not edited:
+        return changes
+    out: List[Tuple[str, str, str]] = []
+    for status, old, new in changes:
+        if status == "C" and old in edited:
+            out.append(("R", old, new))
+        elif status == "M" and old in edited:
+            out.append(("A", old, new))
+            if counts is not None and old in counts:
+                counts[old] = (counts[old][0], 0)
+        else:
+            out.append((status, old, new))
+    return out
+
+
 def _log_records(out: str) -> List[Tuple[List[str], List[Tuple[str, str, str]], Dict[str, Tuple[int, int]]]]:
     """Parse ``git log -z --raw --numstat --format=%x01<NUL-separated header>%x00``.
 
@@ -515,7 +546,7 @@ def _log_records(out: str) -> List[Tuple[List[str], List[Tuple[str, str, str]], 
                     counts[path] = (int(added), int(deleted))
             else:
                 i += 1
-        records.append((header, changes, counts))
+        records.append((header, _promote_moves(changes, counts), counts))
     return records
 
 
@@ -578,7 +609,7 @@ def history(root: Path, days: int = 90) -> Dict[str, Any]:
 
     days = max(1, min(int(days), 3650))
     since = f"--since-as-filter={days} days ago"
-    diff = ["--use-mailmap", "--raw", "--numstat", "-z", "--find-renames", since, f"--format={HEADER}"]
+    diff = ["--use-mailmap", "--raw", "--numstat", "-z", "-B", "--find-renames", since, f"--format={HEADER}"]
     try:
         if run_git(root, "rev-parse", "--is-shallow-repository").strip() == "true":
             return {"status": "unavailable", "lens": "history", "reason": "the clone is shallow, so Git cannot tell what each commit changed; fetch the full history"}

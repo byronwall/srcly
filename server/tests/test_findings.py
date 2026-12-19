@@ -141,6 +141,19 @@ def test_builtin_ts_rules_flag_type_safety_escapes() -> None:
     assert "2 non-null assertions" in found[2].message
 
 
+def test_builtin_ts_rules_check_mts_and_cts_files(tmp_path: Path) -> None:
+    """#680: an .mts or .cts file is TypeScript too, so the built-in rules check it."""
+    from app.services.findings.tools import run
+
+    root = tmp_path.resolve()
+    files = [root / name for name in ("a.ts", "b.mts", "c.cts")]
+    for f in files:
+        f.write_text("export type A = any;\n", encoding="utf-8")
+    tool_run, found = run(builtin_ts.BuiltinTsTool(root, [str(f) for f in files]))
+    assert tool_run.ok, tool_run.reason
+    assert sorted((Path(f.path).name, f.rule) for f in found) == [("a.ts", "explicit-any"), ("b.mts", "explicit-any"), ("c.cts", "explicit-any")]
+
+
 def test_builtin_ts_rules_flag_ts_nocheck() -> None:
     found = builtin_ts.check_source("/x/a.tsx", b"// @ts-nocheck\nexport const A = () => <div />;\n", "srcly-ts")
     assert [f.rule for f in found] == ["ts-nocheck"]
