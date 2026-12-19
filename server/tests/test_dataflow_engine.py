@@ -99,6 +99,19 @@ def test_progress_keeps_a_working_query_alive(tmp_path):
     engine.close()
 
 
+def test_a_reply_after_the_total_deadline_is_a_timeout(tmp_path, monkeypatch):
+    # #745: progress restarts the silence deadline, never past the total one. With 0.8 s of silence
+    # and a 1.0 s total, the wait after the 0.8 s check once ran to about 1.6 s and took a 1.4 s reply.
+    from app.services.dataflow import engine as engine_module
+
+    monkeypatch.setattr(engine_module, "BUILD_TIMEOUT", 1.0)
+    engine = process(tmp_path, "--working", "routes=1.4")
+    engine.handshake()
+    with pytest.raises(EngineTimeout):
+        engine.request("routes", timeout=0.8)
+    engine.close()
+
+
 def test_cancelled_reply_after_timeout(tmp_path):
     engine = process(tmp_path, "--hang", "routes")
     engine.handshake()

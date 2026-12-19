@@ -235,10 +235,11 @@ class EngineProcess:
         effective = override if override is not None else timeout
         # The deadline is for silence, not work: each progress frame (a one-time build,
         # such as the caller catalog of a first backward trace) restarts it, up to BUILD_TIMEOUT.
-        started = time.monotonic()
-        while not pending.done.wait(max(0.0, pending.progressed + effective - time.monotonic())):
+        # A wait ends at the earlier of the two deadlines, so a reply after the total one is a timeout (#745).
+        total = time.monotonic() + max(effective, BUILD_TIMEOUT)
+        while not pending.done.wait(max(0.0, min(pending.progressed + effective, total) - time.monotonic())):
             now = time.monotonic()
-            if now - pending.progressed >= effective or now - started >= max(effective, BUILD_TIMEOUT):
+            if now - pending.progressed >= effective or now >= total:
                 return self._timed_out(request_id, pending, effective)
         self.last_used = time.monotonic()
         return self._result(pending)

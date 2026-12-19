@@ -1799,3 +1799,53 @@ def test_an_untracked_file_that_vanishes_mid_run_is_skipped(repo, monkeypatch):
     monkeypatch.setattr(Path, "read_bytes", vanish)
     files = changed_files(repo, "HEAD")["files"]
     assert "src/gone.ts" not in files and files["src/kept.ts"] == [1, 0]
+
+
+def _commit_as(repo, who: str, msg: str) -> None:
+    _git(repo, "add", "-A")
+    subprocess.run(["git", "-C", str(repo), "-c", f"user.name={who}", "-c", f"user.email={who.lower()}@x.example", "commit", "-q", "-m", msg], check=True)
+
+
+def test_history_gives_a_moved_file_its_history_and_the_shim_left_behind_none(repo):
+    from app.services.capabilities.lenses import history
+
+    body = "".join(f"export const h{i} = {i};\n" for i in range(30))
+    _write(repo, {"src/helpers.ts": body})
+    _commit_as(repo, "Ann", "add helpers")
+    _git(repo, "mv", "src/helpers.ts", "src/helpers-impl.ts")
+    _write(repo, {"src/helpers.ts": 'export * from "./helpers-impl";\n'})
+    _commit_as(repo, "Bob", "move helpers, leave a re-export")
+    r = history(repo, 30)
+    assert r["files"]["src/helpers-impl.ts"] == [30, 0]  # Ann's lines, moved: Bob rewrote none
+    assert r["files"]["src/helpers.ts"] == [1, 0]  # the shim is a new file
+    assert r["authors"]["src/helpers.ts"] == {"Bob <bob@x.example>": 1}
+
+    # Before the commit: the same move, still uncommitted.
+    _git(repo, "reset", "-q", "--hard", "HEAD~1")
+    _git(repo, "mv", "src/helpers.ts", "src/helpers-impl.ts")
+    _write(repo, {"src/helpers.ts": 'export * from "./helpers-impl";\n'})
+    r = history(repo, 30)
+    assert r["files"]["src/helpers-impl.ts"] == [30, 0]
+    assert "src/helpers.ts" not in r["files"]
+
+
+def test_history_keeps_an_in_window_edit_when_the_rename_after_it_is_dated_before_the_window(repo):
+    import os
+    from datetime import datetime, timedelta, timezone
+
+    from app.services.capabilities.lenses import history
+
+    def commit_dated(days_ago: int, msg: str) -> None:
+        when = (datetime.now(timezone.utc) - timedelta(days=days_ago)).isoformat()
+        _git(repo, "add", "-A")
+        env = {**os.environ, "GIT_COMMITTER_DATE": when, "GIT_AUTHOR_DATE": when}
+        subprocess.run(["git", "-C", str(repo), "-c", "user.name=T", "-c", "user.email=t@example.com", "commit", "-q", "-m", msg], check=True, env=env)
+
+    _write(repo, {"src/a.ts": "".join(f"export const a{i} = {i};\n" for i in range(20))})
+    commit_dated(200, "add a")
+    _write(repo, {"src/a.ts": (repo / "src/a.ts").read_text() + "export const more = 1;\n"})
+    commit_dated(5, "edit a, in the window")
+    _git(repo, "mv", "src/a.ts", "src/b.ts")
+    commit_dated(300, "rename a to b, dated before the window")
+    r = history(repo, 30)
+    assert r["files"]["src/b.ts"] == [1, 0]
