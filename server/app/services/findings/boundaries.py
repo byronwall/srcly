@@ -401,6 +401,7 @@ class _Group:
         self.targets: set[str] = set()
         self.froms: set[Path] = set()
         self.paths: dict[tuple[Path, int], tuple[Path, list[DepEdge]]] = {}  # leaving import → (from file, path)
+        self.proves: dict[tuple[Path, int], set[str]] = {}  # leaving import → the targets reached through it
 
 
 def _finding(g: _Graph, rule: srcly_config.Boundary, group: _Group, inside: Callable[[Path], bool], tool_id: str) -> Finding:
@@ -420,7 +421,8 @@ def _finding(g: _Graph, rule: srcly_config.Boundary, group: _Group, inside: Call
         else:
             text = f'"{rule.name}": {who} {name}, which matches {targets}: {listed}'
     else:
-        text = f'"{rule.name}": {g.rel(src)} reaches {targets}: {_chain(g, path)}'
+        # The targets this path proves: another import of the group can reach others.
+        text = f'"{rule.name}": {g.rel(src)} reaches {", ".join(sorted(group.proves[at]))}: {_chain(g, path)}'
         if len(sites) > 1:
             text += f"; {who} {name}: {listed}"
         others = len(group.froms) - 1
@@ -496,6 +498,8 @@ def analyze(
         blocked_from: set[Path] = set()
         # The file or package the leaving import lands on → its breaks: one fix, so one finding.
         hits: dict[tuple, _Group] = {}  # the fix → its breaks
+        # Each break before grouping: (fix key, its name, leaving import, from file, path, target).
+        breaks: list[tuple[tuple, str, tuple[Path, int], Path, list[DepEdge], str]] = []
 
         def hit(src: Path, path: list[DepEdge], target: str) -> None:
             # The leaving import: the first on the path that lands on a target. A target behind it
@@ -513,10 +517,7 @@ def analyze(
             else:
                 name = leave.target if isinstance(leave.target, str) else leave.spec
                 key = ("import", leave.source, leave.line, name)
-            group = hits.setdefault(key, _Group(name))
-            group.targets.add(target)
-            group.froms.add(src)
-            group.paths.setdefault((leave.source, leave.line), (src, path))
+            breaks.append((key, name, (leave.source, leave.line), src, path, target))
 
         for src in sources:
             if time.monotonic() > deadline:
@@ -555,6 +556,22 @@ def analyze(
                     if isinstance(e.target, Path) and e.target not in prev:
                         prev[e.target] = e
                         queue.append(e.target)
+        # One written import can give two edges (one per file that defines a name it imports): one lands on a
+        # forbidden file, the other matches only by the written specifier. Both are cut at that import, so the
+        # specifier's break joins the file's group: one finding per written import.
+        site_file: dict[tuple[Path, int], tuple[tuple, str]] = {}
+        for key, name, site, *_ in breaks:
+            if key[0] == "file":
+                site_file.setdefault(site, (key, name))
+        # File breaks first, so a folded import shows the path that lands on the file.
+        for key, name, site, src, path, target in sorted(breaks, key=lambda b: b[0][0] != "file"):
+            if key[0] == "import" and site in site_file:
+                key, name = site_file[site]
+            group = hits.setdefault(key, _Group(name))
+            group.targets.add(target)
+            group.froms.add(src)
+            group.paths.setdefault(site, (src, path))
+            group.proves.setdefault(site, set()).add(target)
         for group in hits.values():
             findings.append(_finding(g, rule, group, inside, tool_id))
         if blocked:
