@@ -382,10 +382,17 @@ function enclosing(ts: Ts, node: TypeScript.Node, home: TypeScript.SourceFile, i
     if (ts.isConstructorDeclaration(at)) return intern(at, home);
     // `export default () => …`, `export default function () {}` and `export default class {}`
     // have no name: each is the declaration `default`, where srcly's index puts `file#default`.
-    if (ts.isExportAssignment(at) && !at.isExportEquals && (ts.isArrowFunction(at.expression) || ts.isFunctionExpression(at.expression))) return intern(at, home);
+    // So is `export default memo(() => …)`, a call that takes a function, and an anonymous class.
+    if (ts.isExportAssignment(at) && !at.isExportEquals && defaultUnit(ts, at.expression)) return intern(at, home);
     if (((ts.isFunctionDeclaration(at) && at.body !== undefined) || ts.isClassDeclaration(at)) && !at.name) return intern(at, home);
   }
   return null;
+}
+
+/** A default export's value that srcly's index declares as `file#default`: a function, a call that takes one, or a class. */
+function defaultUnit(ts: Ts, value: TypeScript.Expression): boolean {
+  const fn = (e: TypeScript.Node) => ts.isArrowFunction(e) || ts.isFunctionExpression(e);
+  return fn(value) || ts.isClassExpression(value) || (ts.isCallExpression(value) && value.arguments.some(fn));
 }
 
 /**

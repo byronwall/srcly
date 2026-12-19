@@ -213,6 +213,24 @@ def test_flow_of_a_default_exported_arrow_component(client, flow_repo):
     assert flows["page.tsx#default"]["files"] == [["page.tsx", 0], ["child.tsx", 1], ["lib.ts", 2]]
 
 
+def test_flow_of_a_wrapped_default_component_and_an_anonymous_default_class(client, flow_repo):
+    # 752
+    root, _ = flow_repo
+    (root / "lib.ts").write_text("export function load() {}\n", encoding="utf-8")
+    (root / "memo.ts").write_text("export function memo<T>(c: T): T {\n  return c;\n}\n", encoding="utf-8")
+    (root / "child.tsx").write_text('import { load } from "./lib";\nexport const Child = () => { load(); return null; };\n', encoding="utf-8")
+    (root / "page.tsx").write_text('import { Child } from "./child";\nimport { memo } from "./memo";\nexport default memo(() => <Child />);\n', encoding="utf-8")
+    (root / "base.ts").write_text('import { load } from "./lib";\nexport class Base {\n  constructor() {\n    load();\n  }\n}\n', encoding="utf-8")
+    (root / "widget.ts").write_text('import { Base } from "./base";\nexport default class extends Base {}\n', encoding="utf-8")
+    (root / "make.ts").write_text('import W from "./widget";\nexport function make() {\n  return new W();\n}\n', encoding="utf-8")
+    flows = _flows(client, flow_repo)
+    # The wrapped component is the page's entry; Child is reached from it.
+    assert {f for f, _ in flows["page.tsx#default"]["files"]} == {"page.tsx", "memo.ts", "child.tsx", "lib.ts"}
+    # `new W()` runs the anonymous class, which runs Base's constructor.
+    assert [r[0] for r in _rows(client, flow_repo, "make.ts#make")] == ["make.ts#make", "widget.ts#default", "base.ts#Base.constructor", "lib.ts#load"]
+    assert set(flows) == {"page.tsx#default", "make.ts#make"}
+
+
 def _rows(client, flow_repo, entry):
     """A flow's rows as (id, depth, state, at). Every call line must be inside the span of the row that makes the call."""
     root, _ = flow_repo
