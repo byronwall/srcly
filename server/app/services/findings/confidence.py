@@ -77,8 +77,31 @@ def _git(repo: Path, *args: str, stdin: bytes = b"") -> Optional[bytes]:
 
 
 def _index(repo: Path) -> Optional[bytes]:
-    """``git ls-files -s -z``: each index entry's mode, blob, stage and path; None outside git."""
+    """
+    ``git ls-files -s -z``: each index entry's mode, blob, stage and path; None outside git. The index file is
+    stamped first (``inputs.note``), so a cached result holds only while the index is the one this read saw:
+    a stage or unstage between the cache key's read and this one is a miss (#821).
+    """
+    from app.services import inputs
+
+    if (index_file := _index_file(repo)) is not None:
+        inputs.note(index_file)
     return _git(repo, "ls-files", "-s", "-z")
+
+
+def _index_file(repo: Path) -> Optional[Path]:
+    """``.git/index``, or a linked worktree's own index (``.git`` is then a ``gitdir:`` file); None outside git."""
+    dot = repo / ".git"
+    if dot.is_dir():
+        return dot / "index"
+    try:
+        line = dot.read_text(encoding="utf-8").strip()
+    except OSError:
+        return None
+    if not line.startswith("gitdir:"):
+        return None
+    gitdir = Path(line.split(":", 1)[1].strip())
+    return (gitdir if gitdir.is_absolute() else repo / gitdir) / "index"
 
 
 def _tracked(index: Optional[bytes]) -> Optional[list[str]]:
