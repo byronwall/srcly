@@ -19,13 +19,10 @@ export function stateSignalsOp(session: EngineSession, params: { files?: unknown
     throw new EngineError("invalid-request", "stateSignals params.files must be a list of paths");
   }
   const { ts, program } = tier1;
-  const root = slash(path.resolve(tier1.root));
-  const rel = (file: string) => path.posix.relative(root, slash(file));
-  const wanted = params.files ? new Set((params.files as string[]).map((f) => path.posix.normalize(slash(f)))) : null;
+  const { rel, includes } = stateFilePaths(tier1.root, params.files as string[] | undefined, ts.sys.useCaseSensitiveFileNames);
   const sources = program
     .getSourceFiles()
-    .filter((source) => slash(source.fileName).startsWith(`${root}/`) && !source.fileName.includes("/node_modules/") && !source.isDeclarationFile)
-    .filter((source) => stateSignalsRead(rel(source.fileName)) && (!wanted || wanted.has(rel(source.fileName))))
+    .filter((source) => !source.isDeclarationFile && includes(source.fileName))
     .sort((a, b) => (a.fileName < b.fileName ? -1 : a.fileName > b.fileName ? 1 : 0));
 
   cancellation?.throwIfCancelled();
@@ -36,7 +33,7 @@ export function stateSignalsOp(session: EngineSession, params: { files?: unknown
     const routed = routedOf(source.fileName);
     return { source: routed?.program.getSourceFile(source.fileName) ?? source, checker: routed?.checker ?? primary };
   });
-  const found = stateSignals(ts, bound, (file) => rel(file));
+  const found = stateSignals(ts, bound, rel);
   const out: Pick<StateSignalsResult, "files" | "clusters" | "tokens" | "statuses"> = { files: sources.map((s) => rel(s.fileName)), ...found };
   out.clusters.sort((a, b) => b.score - a.score || (a.file < b.file ? -1 : 1));
   const findings = out.tokens.flatMap((t) => t.findings);
@@ -60,4 +57,24 @@ export function stateSignalsOp(session: EngineSession, params: { files?: unknown
   });
 }
 
-const slash = (file: string) => file.split(path.sep).join("/");
+/** Keep the Program's spelling for output. Compare names using the compiler host's case rules. */
+export function stateFilePaths(root: string, files: string[] | undefined, caseSensitive: boolean, paths = path) {
+  const slash = (file: string) => file.split(paths.sep).join("/");
+  const key = (file: string) => caseSensitive ? file : file.toLowerCase();
+  const wanted = files && new Set(files.map((file) => key(slash(paths.normalize(file)))));
+  const base = paths.resolve(root);
+  const rel = (file: string) => {
+    const name = slash(paths.relative(base, file));
+    // POSIX relative compares case even on a case-insensitive macOS volume.
+    if (!caseSensitive && paths.sep === "/" && name.startsWith("../")) {
+      const full = paths.resolve(file);
+      if (key(full.slice(0, base.length + 1)) === key(base + "/")) return full.slice(base.length + 1);
+    }
+    return name;
+  };
+  const includes = (file: string) => {
+    const name = rel(file);
+    return !slash(file).includes("/node_modules/") && !paths.isAbsolute(name) && !name.startsWith("../") && stateSignalsRead(name) && (!wanted || wanted.has(key(name)));
+  };
+  return { rel, includes };
+}
