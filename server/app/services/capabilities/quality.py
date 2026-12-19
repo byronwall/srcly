@@ -54,7 +54,7 @@ def _graph(root: Path) -> Tuple[Dict[str, Set[str]], Dict[str, Set[str]]]:
     from app.services.capabilities import links
 
     try:
-        return links.edges(root)
+        return links.imports(root), links.barrels_named(root)
     except Exception:  # the graph is a hint here; a parser failure must not fail the check
         return {}, {}
 
@@ -75,8 +75,7 @@ def assess(
         impact[id(d)] = loc
 
     deps: Optional[Dict[str, Set[str]]] = None
-    barrels: Dict[str, Set[str]] = {}
-    users: Dict[str, Set[str]] = {}
+    named: Dict[str, Set[str]] = {}
     subtree: Dict[str, Set[str]] = {}
 
     def code_below(cid: str) -> Set[str]:
@@ -118,17 +117,15 @@ def assess(
         unit = [r for r in tests if not E2E_DIRS & set(r["path"].split("/")[:-1])]
         if own and unit:
             if deps is None:
-                deps, barrels = _graph(root)
-                for src, targets in deps.items():
-                    for t in targets:
-                        users.setdefault(t, set()).add(src)
+                deps, named = _graph(root)
             for r in unit:
                 direct = deps.get(r["path"])
                 if not direct:
                     continue  # unread, or imports no repo file: nothing to judge
                 reach = direct.union(*(deps.get(x, set()) for x in direct))
-                # An import through a barrel names its defining file; the barrel the test wrote may be the claimed entry.
-                reach |= {b for t in barrels.get(r["path"], ()) for b in users.get(t, ())}
+                # An import through a barrel names its defining file; the barrel the test wrote may be the claimed
+                # entry. Only that barrel: not every other file that imports the same definition (#601).
+                reach |= named.get(r["path"], set())
                 if not reach & own:
                     add(
                         Diagnostic(

@@ -1350,6 +1350,8 @@ def test_map_quality_warns_and_lists_the_next_fixes(repo, monkeypatch):
             "src/impl.ts": "export function run() {\n  return 1;\n}\n",
             "src/api.test.ts": "import { run } from './api';\ntest('run', () => expect(run()).toBe(1));\n",
             "src/bare.test.ts": "test('nothing imported', () => {});\n",
+            # Another importer of the barrel's implementation: api.test.ts never imports it (#601).
+            "src/worker.ts": "import { run } from './impl';\nexport const w = run();\n",
         },
     )
     area = repo / "docs/capabilities/collections.yaml"
@@ -1358,6 +1360,7 @@ def test_map_quality_warns_and_lists_the_next_fixes(repo, monkeypatch):
     text = text.replace("  entry: [src/Board.tsx]\n", "  entry: [src/Board.tsx, src/legacy.ts]\n")
     text = text.replace("  promise: Arrange notes on a calendar.\n", "  promise: Arrange notes on a calendar, e.g. by week. Drag to move. Undo puts it back.\n  entry: [src/legacy.ts]\n")
     text += "\napi:\n  title: API\n  promise: Run it.\n  entry: [src/api.ts]\n  tests: [src/api.test.ts, src/bare.test.ts]\n"
+    text += "\nworker:\n  title: Worker\n  promise: Work.\n  entry: [src/worker.ts]\n  tests: [src/api.test.ts]\n"
     area.write_text(text)
     r = check(repo, None)  # src/misc.ts stays unclaimed: the test borrows it
     assert r["ok"], r["diagnostics"]
@@ -1367,13 +1370,14 @@ def test_map_quality_warns_and_lists_the_next_fixes(repo, monkeypatch):
         ("oversized-leaf", "board", None),
         ("shared-file", "board", "src/legacy.ts"),  # group.ts is shared too, but each claim names its parts
         ("unrelated-test", "board", "src/misc.test.ts"),  # group.test.ts imports its code; e2e is left out
+        ("unrelated-test", "worker", "src/api.test.ts"),  # it imports api.ts, not worker.ts
     ]
     assert "3 sentences" in next(d["message"] for d in r["diagnostics"] if d["rule"] == "long-promise")
     nodes = {n["id"]: n for n in r["nodes"]}
     assert nodes["board"]["quality"] == {"issues": 3, "rules": ["oversized-leaf", "shared-file", "unrelated-test"]}
     assert nodes["collections"]["quality"] == {"issues": 0, "rules": []}
-    assert [f["rule"] for f in r["next_fixes"]] == list(quality.RULES)
-    assert "Next fixes for the map (4 of 4 warnings):\n  1. [unrelated-test] board: tests: src/misc.test.ts" in render(r)
+    assert [f["rule"] for f in r["next_fixes"]] == [*quality.RULES, "unrelated-test"]
+    assert "Next fixes for the map (5 of 5 warnings):\n  1. [unrelated-test] board: tests: src/misc.test.ts" in render(r)
 
 
 @pytest.mark.parametrize(
