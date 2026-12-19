@@ -282,13 +282,13 @@ export function callsOf(rows: FlowRow[]): Map<number, Call[]> {
 }
 
 /**
- * The lines of a function's excerpt: its signature (`sig` lines from `line`), and each call line
- * with one line of context. Returns merged, sorted [from, to] ranges inside `line..end`; a short
- * function is shown whole.
+ * The lines of a function's excerpt: its signature (`sig` lines from `head`, where it is declared),
+ * and each call line with one line of context. Returns merged, sorted [from, to] ranges inside
+ * `line..end`; a short function is shown whole.
  */
-export function excerpt(line: number, end: number, calls: number[], sig = 1, whole = 8): [number, number][] {
+export function excerpt(line: number, end: number, calls: number[], sig = 1, whole = 8, head = line): [number, number][] {
   if (end - line + 1 <= whole) return [[line, end]];
-  const spans: [number, number][] = [[line, Math.min(end, line + Math.max(1, sig) - 1)]];
+  const spans: [number, number][] = [[head, Math.min(end, head + Math.max(1, sig) - 1)]];
   for (const c of calls) if (c >= line && c <= end) spans.push([Math.max(line, c - 1), Math.min(end, c + 1)]);
   spans.sort((a, b) => a[0] - b[0]);
   const out: [number, number][] = [];

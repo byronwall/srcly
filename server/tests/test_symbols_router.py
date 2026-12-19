@@ -274,6 +274,9 @@ def test_constructor_flow_follows_field_initializers_and_super(client, flow_repo
         ("base_dep.ts#baseDep", 3, "open", [4]),
         ("ctor_dep.ts#ctorDep", 2, "open", [10]),
     ]
+    # 749: the constructor is read from its first field initializer (6), but it is declared at 8.
+    ctor = client.get("/api/symbols/flow", params={"path": str(root), "id": "f.ts#makeW"}).json()["rows"][1]
+    assert (ctor["line"], ctor["declLine"]) == (6, 8)
     # No constructor of its own: the class is read for its field initializers, then the base constructor runs.
     assert _rows(client, flow_repo, "f.ts#makeV") == [
         ("f.ts#makeV", 0, "open", []),

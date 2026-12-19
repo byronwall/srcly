@@ -53,7 +53,7 @@ export function CodeBlock(props: {
     for (const c of props.calls) for (const n of c.lines) at.set(n, [...(at.get(n) ?? []), c]);
     return at;
   });
-  const cut = createMemo(() => excerpt(r().line, r().endLine, [...callLines().keys()], sigLines(text(), r().line, r().endLine)));
+  const cut = createMemo(() => excerpt(r().line, r().endLine, [...callLines().keys()], sigLines(text(), r().declLine, r().endLine), 8, r().declLine));
   const ranges = () => (props.full ? ([[r().line, r().endLine]] as [number, number][]) : cut());
   const partial = () => cut().reduce((n, [a, b]) => n + b - a + 1, 0) < len();
   const indent = () => `${Math.min(MAX_INDENT, r().depth) * INDENT}px`;
@@ -81,13 +81,13 @@ export function CodeBlock(props: {
           fallback={
             <button type="button" class="flow-code-fold" onClick={props.onUnfold} data-code-unfold="">
               <span class="font-medium text-[var(--plc-on-muted)]">{label(r())}</span>
-              <span class="font-mono text-[11px] tabular-nums text-[var(--plc-on-subtle)]">:{r().line} · {nf.format(len())}L · shared, click to read it here</span>
+              <span class="font-mono text-[11px] tabular-nums text-[var(--plc-on-subtle)]">:{r().declLine} · {nf.format(len())}L · shared, click to read it here</span>
             </button>
           }
         >
           <span class="flow-code-name">{label(r())}</span>
           <span class="font-mono text-[11px] tabular-nums text-[var(--plc-on-subtle)]">
-            :{r().line} · {nf.format(len())}L
+            :{r().declLine} · {nf.format(len())}L
           </span>
         </Show>
         {read()}
