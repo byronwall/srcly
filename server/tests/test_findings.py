@@ -293,6 +293,20 @@ def test_portable_mode_skips_project_tools(tools_repo: Path) -> None:
     assert [t.id for t in plan_tools(tools_repo, portable=True)] == ["ruff", "srcly-ts", "srcly-reach", "srcly-solid", "srcly-async", "srcly-effects", "srcly-dup-types", "srcly-dup-helpers", "srcly-import-cycles"]
 
 
+def test_a_git_ignored_app_gets_no_tsc(tmp_path: Path) -> None:
+    """#815: a tsconfig.json in a folder Git ignores is not a project of the repo, so tsc does not run there."""
+    import subprocess
+
+    root = tmp_path.resolve()
+    _write(root / ".gitignore", "scratch/\n")
+    _write(root / "tsconfig.json", '{ "include": ["src"] }')
+    _write(root / "scratch" / "app" / "tsconfig.json", '{ "include": ["src"] }')
+    _write(root / "web" / "tsconfig.json", '{ "include": ["src"] }')
+    assert [p.relative_to(root).as_posix() for p in typescript.tsconfigs(root, root)] == ["scratch/app/tsconfig.json", "tsconfig.json", "web/tsconfig.json"]
+    subprocess.run(["git", "init", "-q", str(root)], check=True)
+    assert [p.relative_to(root).as_posix() for p in typescript.tsconfigs(root, root)] == ["tsconfig.json", "web/tsconfig.json"]
+
+
 def test_solution_tsconfig_expands_to_its_references(tmp_path: Path) -> None:
     root = tmp_path.resolve()
     _write(root / "tsconfig.json", '{ "files": [], "references": [{ "path": "./tsconfig.app.json" }, { "path": "./tsconfig.node.json" }] }')
