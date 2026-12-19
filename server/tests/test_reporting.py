@@ -784,6 +784,19 @@ def test_byte_identical_files_are_one_finding(tmp_path: Path) -> None:
     assert len(reporting.build_findings(ranked)) == 3
 
 
+def test_empty_files_are_one_finding(tmp_path: Path) -> None:
+    """#678: empty files are byte-identical too: one slot, the others named as copies."""
+    nodes = []
+    for rel in ("a/__init__.py", "b/__init__.py", "c/__init__.py"):
+        (tmp_path / rel).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / rel).write_text("")
+        nodes.append(Node(name=rel, type="file", path=str(tmp_path / rel), metrics=Metrics(loc=900, complexity=26, file_count=1)))
+    tree = Node(name="root", type="folder", path=str(tmp_path), metrics=Metrics(loc=2700, file_count=3), children=nodes)
+    findings = reporting.build_findings(reporting.rank_nodes(tree, root_path=tmp_path), root_path=tmp_path, limit=2)
+    assert len(findings) == 1
+    assert sorted([findings[0]["path"], *findings[0]["copies"]]) == ["a/__init__.py", "b/__init__.py", "c/__init__.py"]
+
+
 def test_dataflow_markdown_keeps_the_top_of_each_list_and_counts_the_rest() -> None:
     items = "".join(f"### WORK ITEM DF-00{i}\n\n```\n- a code line\n- another\n```\n\n" for i in range(1, 5))
     sinks = "".join(f"  - `:{n}` div\n" for n in range(7))
