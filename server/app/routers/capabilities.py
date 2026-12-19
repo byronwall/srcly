@@ -16,7 +16,7 @@ from pydantic import BaseModel
 
 from app.services import srcly_config
 from app.services.capabilities import anchors, lenses, summaries
-from app.services.capabilities.check import _head_links, check
+from app.services.capabilities.check import _index_paths, check, disk_paths
 
 router = APIRouter(prefix="/api/capabilities", tags=["capabilities"])
 
@@ -64,13 +64,16 @@ def _tree_key(root: Path) -> Optional[Tuple[str, ...]]:
             text=True,
             timeout=30,
         ).stdout
-        links = _head_links(root)
+        tracked, links = _index_paths(root)
     except (OSError, subprocess.SubprocessError):
         return None
     if not head:
         return None
     # srcly.toml changes classes and layers even when Git ignores it or it is committed unchanged in status.
     parts = [head, repr(srcly_config.fingerprint(root))]
+    # Git status can stay clean after a case-only rename. The map requires exact spelling.
+    disk = disk_paths(root, tracked)
+    parts.append(repr(sorted(p for p in tracked if disk.get(p) != p)))
     for sub in sorted(links):
         parts.extend(f"{sub}/{part}" for part in _tree_key(root / sub) or ("?",))
     for entry in filter(None, status.split("\0")):

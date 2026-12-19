@@ -690,6 +690,19 @@ def test_history_follows_renames_applies_the_mailmap_and_drops_deleted_files(rep
     assert r["codeowners"]["owners"]["src/c.ts"] == ["@ann"] and r["codeowners"]["owners"]["src/group.ts"] == ["@team"]
 
 
+def test_history_uses_disk_spelling_after_unstaged_case_only_renames(repo):
+    from app.services.capabilities.lenses import history
+
+    (repo / "src/Board.tsx").rename(repo / "src/board.tsx")
+    (repo / "src").rename(repo / "Src")
+    _write(repo, {"CODEOWNERS": "Src/board.tsx @board\n"})
+    r = history(repo)
+    assert "src/Board.tsx" not in r["files"]
+    assert r["files"]["Src/board.tsx"] == [3, 0]
+    assert r["authors"]["Src/board.tsx"] == {"T <t@example.com>": 3}
+    assert r["codeowners"]["owners"]["Src/board.tsx"] == ["@board"]
+
+
 def test_history_credits_a_merged_branch_and_follows_its_rename(repo, tmp_path):
     from app.services.capabilities.lenses import history
 
@@ -741,6 +754,34 @@ def test_history_credits_a_merged_branch_and_follows_its_rename(repo, tmp_path):
     clone = tmp_path / "shallow"
     subprocess.run(["git", "clone", "-q", "--depth", "1", f"file://{repo}", str(clone)], check=True)
     assert history(clone, 30)["status"] == "unavailable"
+
+
+def test_map_and_history_after_an_unstaged_case_only_rename(repo):
+    from fastapi.testclient import TestClient
+
+    from app.main import app
+
+    client = TestClient(app)
+    params = {"path": str(repo)}
+
+    def snapshot():
+        return client.get("/api/capabilities", params=params).json()
+
+    assert snapshot()["ok"]
+    (repo / "src/Board.tsx").rename(repo / "src/board.tsx")
+    current = snapshot()
+    fresh = check(repo, None)
+    assert current["diagnostics"] == fresh["diagnostics"]
+    assert [d["path"] for d in current["diagnostics"] if d["rule"] == "stale-pointer"] == ["src/Board.tsx"]
+    history = client.get("/api/capabilities/history", params={**params, "days": 90}).json()
+    assert "src/Board.tsx" not in history["authors"]
+    assert history["authors"]["src/board.tsx"] == {"T <t@example.com>": 3}
+    (repo / "src/board.tsx").rename(repo / "src/Board.tsx")
+    assert snapshot()["ok"]
+    # A file at the root cannot inherit history from a missing folder.
+    (repo / "src").rename(repo.parent / "removed")
+    (repo / "Board.tsx").write_text("export const other = 0;\n")
+    assert "Board.tsx" not in client.get("/api/capabilities/history", params=params).json()["files"]
 
 
 def test_the_map_endpoint_reuses_a_result_until_the_tree_changes(repo):
