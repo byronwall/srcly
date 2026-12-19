@@ -509,3 +509,10 @@ def test_next_app_router_files_are_entries(tmp_path: Path) -> None:
     got = sorted(Path(f.path).relative_to(tmp_path).as_posix() for f in analyze(tmp_path) if f.rule == "unreachable-file")
 
     assert got == ["other/app/page.tsx", "site/app/dead.ts", "site/components/app/page.tsx"]
+
+
+def test_a_package_script_holding_a_double_slash_does_not_crash(tmp_path: Path) -> None:
+    root = tmp_path.resolve()
+    _write(root / "package.json", '{"name": "app", "scripts": {"ping": "curl https://example.com//x && echo // done"}}')
+    _write(root / "src" / "a.ts", "export const a = 1;\n")
+    analyze(root)
