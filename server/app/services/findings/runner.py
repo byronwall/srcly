@@ -5,6 +5,7 @@ from __future__ import annotations
 import gzip
 import hashlib
 import json
+import multiprocessing
 import os
 import sys
 import threading
@@ -207,6 +208,7 @@ def collect(
     tools: Optional[Sequence[Tool]] = None,
     cache: Optional[FindingsCache] = None,
     use_cache: bool = True,
+    isolate: bool = False,
 ) -> FindingsResult:
     """
     Findings for ``root``. Never raises for tool problems: each tool that is
@@ -216,7 +218,8 @@ def collect(
     A failed tool is cached with the rest: a tool that fails every time (a ``tsc``
     heap crash) must not make every call run every tool again. A served failure says
     so in its reason. ``use_cache=False`` (``--refresh``) runs every tool again and
-    stores that result.
+    stores that result. ``isolate=True`` (the server) runs the tools in a child process: in-process they hold
+    the GIL for seconds at a time and every request waits behind them.
     """
     root = root.resolve()
     tools = list(tools) if tools is not None else plan_tools(root, portable=portable)
@@ -226,11 +229,38 @@ def collect(
         hit = store.get(key)
         if hit is not None:
             return _kept(hit, {t.id for t in tools if isinstance(t, SkippedTool)})
-    with inputs.recording() as reads:
-        result = run_tools(root, tools)
+    result, reads = (_in_child if isolate else _measured)(root, tools)
     if key:
         store.put(key, result, reads)
     return result
+
+
+def _measured(root: Path, tools: Sequence[Tool]) -> tuple[FindingsResult, dict]:
+    """The tools' result and the stamps of the files they read beyond the scan."""
+    with inputs.recording() as reads:
+        result = run_tools(root, tools)
+    return result, reads
+
+
+def _child(send, root: Path, tools: Sequence[Tool]) -> None:
+    send.send(_measured(root, tools))
+
+
+def _in_child(root: Path, tools: Sequence[Tool]) -> tuple[FindingsResult, dict]:
+    """``_measured`` in a spawned process. Daemonic, so a server that exits does not wait for ``tsc``."""
+    ctx = multiprocessing.get_context("spawn")
+    recv, send = ctx.Pipe(duplex=False)
+    proc = ctx.Process(target=_child, args=(send, root, tools), name="srcly-findings", daemon=True)
+    proc.start()
+    send.close()
+    try:
+        return recv.recv()
+    except EOFError:
+        proc.join()
+        raise RuntimeError(f"the checks process exited with code {proc.exitcode}") from None
+    finally:
+        recv.close()
+        proc.join()
 
 
 KEPT = " (kept from the last run on these files; `srcly findings --refresh` runs it again)"
