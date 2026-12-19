@@ -91,6 +91,8 @@ class TsConfig:
     # Directory `paths` targets are relative to (baseUrl, or the config that declares `paths`).
     paths_base: Optional[Path] = None
     paths: Dict[str, List[str]] = field(default_factory=dict)
+    # `verbatimModuleSyntax` or `preserveValueImports`: only `import type` is erased, so `import { type X }` still loads.
+    verbatim: bool = False
 
     def candidates(self, spec: str) -> List[Path]:
         """Filesystem candidates for a bare specifier via `paths`, then `baseUrl`."""
@@ -142,8 +144,14 @@ def load_tsconfig(path: Path, _seen: Optional[set[Path]] = None) -> TsConfig:
             cfg.base_url = parent.base_url or cfg.base_url
             cfg.paths_base = parent.paths_base or cfg.paths_base
             cfg.paths.update(parent.paths)
+            cfg.verbatim = parent.verbatim or cfg.verbatim
 
     compiler = data.get("compilerOptions") or {}
+    for option in ("verbatimModuleSyntax", "preserveValueImports"):
+        if isinstance(compiler.get(option), bool):
+            cfg.verbatim = compiler[option]
+            if cfg.verbatim:
+                break
     base_url = compiler.get("baseUrl")
     if isinstance(base_url, str) and base_url.strip():
         cfg.base_url = (path.parent / base_url).resolve()
