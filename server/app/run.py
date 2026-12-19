@@ -208,11 +208,17 @@ def _resolve_scope(root: Path, at: str) -> str:
     if line_at and "::" not in at:
         return f"{_resolve_scope(root, line_at[1])}:{line_at[2]}{at.strip()[line_at.end(2):]}"
     file, sep, symbol = at.partition("::")
-    target = (root / file).resolve()
+    requested = root / file
+    target = requested.resolve()
     if not target.is_relative_to(root):
         raise SystemExit(f"--at {at} is outside the analyzed path {root}")
     if not target.exists():
         raise SystemExit(f"--at {at} does not exist under the analyzed path {root}")
+    # The scan lists file links under their own names. Check containment on the target first.
+    if requested.is_symlink() and target.is_file():
+        link = requested.parent.resolve() / requested.name
+        if link.is_relative_to(root):
+            target = link
     return f"{target.relative_to(root).as_posix() or '.'}{sep}{symbol}"
 
 

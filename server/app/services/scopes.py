@@ -39,7 +39,7 @@ def rel(path: str, root: Path) -> str:
     base = str(root)
     if path == base:
         return "."
-    return path[len(base) + 1 :] if path.startswith(base + "/") else path
+    return path.removeprefix(base.rstrip("/") + "/")
 
 
 def is_symbol(node: Node) -> bool:
