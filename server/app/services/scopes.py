@@ -21,7 +21,7 @@ import os
 import re
 import shlex
 from collections import Counter
-from pathlib import Path, PurePosixPath
+from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Any
 
 from app.services.analysis_types import is_measured_symbol, is_named
@@ -36,10 +36,13 @@ SYMBOL_KINDS = ("function", "class")
 
 def rel(path: str, root: Path) -> str:
     """Tree paths are absolute under the resolved root; strip it lexically (no filesystem calls)."""
-    base = str(root)
+    base = root.as_posix()
+    if isinstance(root, PureWindowsPath):
+        file, sep, symbol = path.partition("::")
+        path = file.replace("\\", "/") + sep + symbol
     if path == base:
         return "."
-    return path[len(base) + 1 :] if path.startswith(base + "/") else path
+    return path.removeprefix(base.rstrip("/") + "/")
 
 
 def is_symbol(node: Node) -> bool:

@@ -1,12 +1,12 @@
 import json
 import subprocess
-from pathlib import Path
+from pathlib import Path, PurePath, PurePosixPath, PureWindowsPath
 
 import pytest
 
 from app.models import Metrics, Node, Witness
 from app.run import main
-from app.services import metric_catalog, reporting
+from app.services import metric_catalog, reporting, srcly_config
 
 
 def _sample_tree(root_path: Path) -> Node:
@@ -68,6 +68,22 @@ def test_rank_nodes_prioritizes_metric_hotspots(tmp_path: Path) -> None:
     assert ranked[0]["score"] > 0
     assert ranked[0]["drivers"]
     assert ranked[0]["rank"] == 1
+
+
+@pytest.mark.parametrize("root", [PurePosixPath("/work/demo"), PureWindowsPath("C:/work/demo"), PureWindowsPath("C:/")])
+def test_rankings_use_scan_relative_paths_on_both_platforms(root, tmp_path, monkeypatch):
+    # Use native path syntax for each scan and the same on-disk config for both.
+    monkeypatch.setattr(PurePath, "resolve", lambda path: path, raising=False)
+    monkeypatch.setattr(srcly_config, "_locate", lambda _: (tmp_path, ""))
+    (tmp_path / "srcly.toml").write_text('[classes]\nconfig = ["client/src/*.tsx"]\n')
+    tree = _sample_tree(root)
+
+    [file] = reporting.rank_nodes(tree, root_path=root, focus_paths=["client/src"])
+    [hot] = reporting.rank_by_metric(tree, "complexity", root_path=root)["ranked"]
+    [symbol] = reporting.rank_by_metric(tree, "complexity", cohort="function", root_path=root)["ranked"]
+    assert file["path"] == hot["path"] == "client/src/Dashboard.tsx"
+    assert (file["file_class"], file["path_priority"]) == ("config", "focused")
+    assert symbol["path"] == "client/src/Dashboard.tsx::Dashboard"
 
 
 def test_rank_nodes_supports_focus_and_deprioritized_paths(tmp_path: Path) -> None:
@@ -715,15 +731,32 @@ def test_explain_symbol_shows_branch_shape_and_tests_and_takes_a_start_at_value(
     assert "Tests that import `route` (1): `tests/route.test.ts:1`." in capsys.readouterr().out
 
 
-@pytest.mark.parametrize("root", ["/", "PROJECT"])
-@pytest.mark.parametrize("path", ["{r}/src/board.ts", "{r}/src/board.ts::Board", "{r}/board.ts::Board", "{r}", "/elsewhere/x.ts::f", "{r}/src/link/x.ts::f"])
-def test_display_path_memo_matches_resolve(tmp_path, root, path):
-    # The ranked lists show tens of thousands of paths through a realpath memo; each must equal the plain answer.
-    (tmp_path / "src/real").mkdir(parents=True)
-    (tmp_path / "src/link").symlink_to(tmp_path / "src/real")
-    base = Path("/") if root == "/" else tmp_path
-    p = path.format(r=str(base).rstrip("/"))
-    assert reporting._display_path(p, base, {}) == reporting._display_path(p, base)
+def test_report_and_explain_keep_a_file_link_under_its_scan_path(tmp_path, capsys):
+    root = tmp_path / "repo"
+    target, link = "server/app/run.py", "tools/run.py"
+    (root / target).parent.mkdir(parents=True)
+    (root / link).parent.mkdir()
+    (root / target).write_text("def run(x):\n    if x:\n        return x\n    return 0\n")
+    (root / link).symlink_to(root / target)
+    (root / "srcly.toml").write_text('[classes]\nconfig = ["tools/**"]\n')
+    alias = tmp_path / "alias"
+    alias.symlink_to(root)
+
+    tree = reporting.scan_tree(alias)
+    for base in (root, alias):
+        ranked = reporting.rank_nodes(tree, root_path=base, focus_paths=["tools"], classes=["code"])
+        rows = [(r["path"], r["file_class"], r["path_priority"]) for r in ranked if r["name"] == "run.py"]
+        assert sorted(rows) == [(target, "code", "neutral"), (link, "config", "focused")]
+    report = reporting.build_report_payload(alias, metric="complexity")
+    assert sorted(row["path"] for row in report["hotspots"]["rankings"] if row["name"] == "run.py") == [target, link]
+
+    main(["explain", str(alias), "--at", link, "--format", "json"])
+    explained = json.loads(capsys.readouterr().out)
+    assert (explained["scope"], explained["class"]) == (link, "config")
+    (tmp_path / "outside.py").touch()
+    (root / "outside.py").symlink_to(tmp_path / "outside.py")
+    with pytest.raises(SystemExit, match="outside the analyzed path"):
+        main(["explain", str(alias), "--at", "outside.py"])
 
 
 def test_byte_identical_files_are_one_finding(tmp_path: Path) -> None:

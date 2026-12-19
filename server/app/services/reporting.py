@@ -1,10 +1,8 @@
 from __future__ import annotations
 
-import functools
 import hashlib
 import json
 import math
-import os
 import re
 import sys
 import time
@@ -169,6 +167,7 @@ def build_report_payload(
     if profile not in PROFILE_WEIGHTS:
         raise ValueError(f"Unknown profile: {profile}")
     metric = metric or metric_catalog.profile_lead(profile)
+    root_path = root_path.resolve()
 
     tree = scan_tree(
         root_path, verbose=verbose, activity_window=activity_window, refresh=refresh, dataflow=dataflow, state=state or dataflow
@@ -194,7 +193,7 @@ def build_report_payload(
             quadrant,
             cohort=quadrant_cohort,
             root_path=root_path,
-            display_path=lambda p: _display_path(p, root_path),
+            display_path=lambda p: scopes.rel(p, root_path),
         )
         if quadrant
         else None
@@ -214,13 +213,13 @@ def build_report_payload(
         if signals
         else None
     )
-    manifest["analysis"] = scopes.provenance(tree, root_path.resolve())
+    manifest["analysis"] = scopes.provenance(tree, root_path)
     manifest["cache_used"] = bool(tree._analysis and tree._analysis.reused)
     metrics_schema = build_metrics_schema()
     top_findings_limit = min(limit, 20 if agent_compact else 10)
     checks = tree._checks
     # Rule findings (lint, type and srcly's rules), ranked as `srcly findings` ranks them.
-    rule_rows = rule_listing.ranked(root_path.resolve(), checks.findings) if checks else []
+    rule_rows = rule_listing.ranked(root_path, checks.findings) if checks else []
     top_findings = {
         "findings": findings[:top_findings_limit],
         "rule_findings": rule_listing.pick(rule_rows, rule_listing.REPORT_TOP)["findings"],
@@ -413,14 +412,14 @@ def rank_by_metric(
     measured.sort(key=lambda item: (sign * item[0], item[1].path, item[1].start_line))
     top = max((value for value, _ in measured), default=0.0)
 
-    real: dict[str, str] = {}  # realpath memo: a big repo ranks tens of thousands of functions
+    base = root_path.resolve() if root_path is not None else None
     ranked = []
     for index, (value, node) in enumerate(measured, start=1):
         share = value / top if top > 0 else 0.0
         ranked.append(
             {
                 "rank": index,
-                "path": _display_path(node.path, root_path, real) if root_path is not None else node.path,
+                "path": scopes.rel(node.path, base) if base is not None else node.path,
                 "name": node.name,
                 "node_type": node.type,
                 "start_line": node.start_line,
@@ -456,16 +455,16 @@ def rank_nodes(
     """
     weights = PROFILE_WEIGHTS.get(profile, PROFILE_WEIGHTS["general"])
     nodes = cohort_nodes(root, cohort)
-    if classes is not None and root_path is not None:
+    base = root_path.resolve() if root_path is not None else None
+    if classes is not None and base is not None:
         keep = set(classes)
-        peers = [n for n in nodes if classify(_lexical_path(n.path, root_path), root_path)[0] in keep]
+        peers = [n for n in nodes if classify(scopes.rel(n.path, base), base)[0] in keep]
     else:
         peers = nodes
     maxima = _metric_maxima(peers, weights.keys())
     focus_prefixes = tuple(_normalize_path_filter(path) for path in (focus_paths or ()) if path)
     deprioritize_prefixes = tuple(_normalize_path_filter(path) for path in (deprioritize_paths or ()) if path)
     ranked: list[dict[str, Any]] = []
-    real: dict[str, str] = {}  # realpath memo for _display_path
 
     for node in nodes:
         drivers: list[dict[str, Any]] = []
@@ -494,11 +493,11 @@ def rank_nodes(
             continue
 
         score = weighted_sum / weight_sum
-        display_path = _display_path(node.path, root_path, real) if root_path is not None else node.path
+        display_path = scopes.rel(node.path, base) if base is not None else node.path
         path_priority = _path_priority(display_path, focus_prefixes=focus_prefixes, deprioritize_prefixes=deprioritize_prefixes)
         adjusted_score = max(0.0, min(1.0, score * path_priority["multiplier"]))
         witness = node.metrics.complexity_witness
-        file_class, class_reason = classify(_lexical_path(node.path, root_path) if root_path is not None else display_path, root_path)
+        file_class, class_reason = classify(display_path, base)
         ranked.append(
             {
                 "path": display_path,
@@ -781,7 +780,7 @@ def render_markdown_report(
 def _render_state_section(report: Any, root_path: Path) -> str:
     from app.services.dataflow import state as dataflow_state
 
-    prefix = _display_path(report.root, root_path)
+    prefix = scopes.rel(report.root, root_path.resolve())
     return dataflow_state.render_section(report, lambda f: f if prefix in (".", "") else f"{prefix}/{f}")
 
 
@@ -877,7 +876,7 @@ def render_dataflow_section(signals: Any, root_path: Path, limit: int = 15) -> s
     if result.unplacedDefenses:
         lines.append(f"{result.unplacedDefenses} more impossible guards could not be placed in a file and are not listed.")
     lines.extend(["", "| Rule | Where | Finding |", "| --- | --- | --- |"])
-    prefix = _display_path(signals.root, root_path)
+    prefix = scopes.rel(signals.root, root_path.resolve())
     for f in result.findings[:limit]:
         where = f.file if prefix in (".", "") else f"{prefix}/{f.file}"
         lines.append(f"| {f.rule} | `{where}:{f.line}` | {f.message.replace('|', '\\|')} |")
@@ -1230,45 +1229,6 @@ def _format_location(finding: dict[str, Any]) -> str:
     if finding.get("start_line") and finding.get("end_line"):
         return f"{finding['path']}:{finding['start_line']}-{finding['end_line']}"
     return finding["path"]
-
-
-def _display_path(path: str, root_path: Path, real: dict[str, str] | None = None) -> str:
-    """``path`` resolved, relative to the root.
-
-    ``real`` memoizes ``realpath`` for a caller that shows thousands of nodes. A ``file::symbol`` path
-    resolves its file's folder only: the last part names nothing on disk, so ``resolve`` keeps it.
-    """
-    file, sep, symbol = path.partition("::")
-    folder, _, name = file.rpartition("/")
-    # The fast path joins with "/" and needs a folder ("" would be the working directory).
-    if real is None or "/" in symbol or os.sep != "/" or not folder or not name:
-        try:
-            return str(Path(path).resolve().relative_to(_real_root(root_path)))
-        except Exception:
-            return path
-    key = folder if sep else file
-    if key not in real:
-        real[key] = os.path.realpath(key)
-    full = f"{real[key]}/{name}{sep}{symbol}" if sep else real[key]
-    root = str(_real_root(root_path))
-    prefix = root if root.endswith("/") else root + "/"  # the filesystem root is "/" already
-    if full.startswith(prefix):
-        return full[len(prefix) :]
-    return "." if full == root else path
-
-
-@functools.lru_cache(maxsize=8)
-def _real_root(root_path: Path) -> Path:
-    """The resolved root: ``_display_path`` runs once per ranked node, and the root does not move mid-report."""
-    return root_path.resolve()
-
-
-def _lexical_path(path: str, root_path: Path) -> str:
-    """The scan path relative to the root without following symlinks: what a ``[classes]`` glob names."""
-    try:
-        return Path(path).relative_to(root_path).as_posix()
-    except ValueError:
-        return _display_path(path, root_path)
 
 
 def _normalize_path_filter(path: str) -> str:
