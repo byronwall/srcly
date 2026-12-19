@@ -9,13 +9,14 @@ import shutil
 import signal
 import subprocess
 import sys
+import tempfile
 import time
 import types
 from pathlib import Path
 
 import pytest
 
-from app.services.mutate import command, mutants, runners
+from app.services.mutate import command, lifecycle, mutants, runners
 
 FIXTURES = Path(__file__).parent / "mutate_fixtures"  # outside fixtures/: the snapshot tests scan that
 
@@ -390,6 +391,57 @@ def test_na_when_no_test_is_listed_or_the_baseline_fails(repo, capsys):
     code, res = _run(capsys, "mod.py:clamp", cold=True)
     assert code == command.NA_EXIT and "the tests fail before any mutant" in res["na"]
     assert "rows" not in res
+
+
+def test_the_run_moves_only_along_its_table():
+    # The design's edges (lifecycle.py): mutate -> baseline is the next caller hop.
+    allowed = {("plan", "copy"), ("plan", "report"), ("copy", "baseline"), ("baseline", "mutate"),
+               ("baseline", "report"), ("mutate", "baseline"), ("mutate", "report")}
+    for a in lifecycle.STATES:
+        for b in lifecycle.STATES:
+            life = lifecycle.Lifecycle({}, None)
+            life.state = a
+            if (a, b) in allowed:
+                life.to(b)
+                assert life.state == b
+            else:
+                with pytest.raises(RuntimeError, match=f"from {a} to {b}"):
+                    life.to(b)
+    cases = [(None, {}, "finished"), (None, {"na": "x"}, "na"), (None, {"_list": True}, "planned"),
+             (SystemExit("srcly mutate: stop"), {}, "stopped"), (SystemExit(143), {}, "interrupted"),
+             (KeyboardInterrupt(), {}, "interrupted"), (ValueError("boom"), {}, "error")]
+    for exc, result, reason in cases:
+        assert lifecycle.end_of(exc, result, "mutate")["reason"] == reason, (exc, result)
+
+
+def test_every_exit_writes_its_receipt_and_the_planned_records(repo, tmp_path, capsys, monkeypatch):
+    # #844: an N/A run saves a --replay record for each planned mutant, and a stopped or crashed run writes its receipt.
+    tmp = tmp_path / "t"
+    tmp.mkdir()
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp))
+    command.run("mod.py:clamp", [], fmt="json", list_only=True)
+    mid = next(m["id"] for m in json.loads(capsys.readouterr().out)["planned"] if m["kind"] != "control")
+    (repo / "test_mod.py").write_text(TEST + "\n\ndef test_broken():\n    assert False\n")
+    receipt = tmp_path / "r.json"
+    code, res = _run(capsys, "mod.py:clamp", cold=True, receipt=str(receipt))
+    assert code == command.NA_EXIT
+    assert json.loads(receipt.read_text())["end"] == {"reason": "na", "state": "baseline"} == res["end"]
+    (repo / "test_mod.py").write_text(TEST)
+    code, again = _caller(capsys, cmd=[], cold=True, replay=mid)
+    assert code == 0 and again["replay"] == mid and len(again["rows"]) == 2, again
+    with pytest.raises(SystemExit, match="nope.py not found"):
+        command.run("mod.py:clamp", PYTEST, tests=["nope.py"], cold=True, fmt="json", receipt=str(receipt))
+    end = json.loads(receipt.read_text())["end"]
+    assert (end["reason"], end["state"]) == ("stopped", "plan") and "nope.py not found" in end["why"]
+
+    def boom(self, timeout):
+        raise ValueError("boom")
+
+    monkeypatch.setattr(runners.Cold, "run", boom)
+    with pytest.raises(ValueError):
+        command.run("mod.py:clamp", PYTEST, cold=True, fmt="json", receipt=str(receipt))
+    assert json.loads(receipt.read_text())["end"] == {"reason": "error", "state": "baseline", "why": "ValueError: boom"}
+    assert not list(tmp.glob("srcly-mutate-*"))  # the crash removed its copy
 
 
 def test_tests_through_callers_two_hops_up(repo, capsys):

@@ -28,18 +28,16 @@ import json
 import os
 import re
 import shutil
-import signal
 import subprocess
 import sys
 import tempfile
 import threading
 import time
-from contextlib import contextmanager
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Iterator
 
-from app.services.mutate import caller, callers
+from app.services.mutate import caller, callers, lifecycle
 from app.services.mutate import mutants as gen
 from app.services.mutate import runners
 
@@ -378,19 +376,6 @@ class Clock:
         os.utime(path, ns=(self.last, self.last))
 
 
-@contextmanager
-def _terminate_as_exit():
-    """SIGTERM unwinds like Ctrl+C, so ``finally`` restores the file and kills the tests."""
-    def handler(signum, frame):
-        raise SystemExit(128 + signum)
-
-    old = signal.signal(signal.SIGTERM, handler)
-    try:
-        yield
-    finally:
-        signal.signal(signal.SIGTERM, old)
-
-
 def _one_line(text: str, n: int = 60) -> str:
     text = " ".join(text.split())
     return text if len(text) <= n else text[: n - 1] + "…"
@@ -445,7 +430,38 @@ def run(at: str | list[str] | None, cmd: list[str], *, tests: list[str] | None =
     (``changed``) or several ``--at``. Every run prints its report (or JSON receipt), writes the receipt to
     ``receipt`` when given, and records each mutant it planned for ``--replay``.
     """
-    started = time.time()
+    here = Path.cwd().resolve()
+    # Paths the caller gave are the caller's, also when --replay runs from the recorded folder.
+    if receipt:
+        receipt = str(here / receipt)
+    result: dict = {"schema": SCHEMA}
+    # Every exit, a stop or a crash too, leaves through the lifecycle: it closes what the run made and writes the
+    # receipt and the --replay records (lifecycle.py).
+    with lifecycle.Lifecycle(result, receipt) as life:
+        code = _start(life, result, here, at, cmd, tests, cold, timeout, limit, fmt, list_only, patches, replaces, replay,
+                      jobs, changed, base, max_functions)
+        life.to("report")
+    planned = result.pop("_list", False)
+    try:
+        if fmt == "json":
+            report = lifecycle.receipt_json(result)
+        elif "functions" in result:
+            report = _format_many(result, planned)
+        else:
+            report = _format_plan(result) if planned else _format(result)
+    except Exception as e:  # noqa: BLE001 - whatever the formatter hit, the finished run is kept and named
+        kept = receipt or str(lifecycle.write_atomically(
+            Path(tempfile.gettempdir()) / f"srcly-mutate-{os.getpid()}.json", lifecycle.receipt_json(result)))
+        print(f"srcly mutate: the run finished but its report failed ({type(e).__name__}: {e}); the receipt is {kept}",
+              file=sys.stderr)
+        return code or 1
+    print(report)
+    return code
+
+
+def _start(life, result, here, at, cmd, tests, cold, timeout, limit, fmt, list_only, patches, replaces, replay, jobs,
+           changed, base, max_functions) -> int:
+    """The run from its arguments to its last mutant; ``run`` owns its end."""
     ats = [a for a in (at if isinstance(at, list) else [at]) if a]
     many = changed or len(ats) > 1
     if many and (patches or replaces or replay):
@@ -456,10 +472,6 @@ def run(at: str | list[str] | None, cmd: list[str], *, tests: list[str] | None =
     if max_functions and not changed:
         raise SystemExit("srcly mutate: --max-functions goes with --changed")
     at = ats[0] if ats else None
-    here = Path.cwd().resolve()
-    # Paths the caller gave are the caller's, also when --replay runs from the recorded folder.
-    if receipt:
-        receipt = str(here / receipt)
     if tests:
         tests = [str(here / t) for t in tests]
     record = None
@@ -475,47 +487,12 @@ def run(at: str | list[str] | None, cmd: list[str], *, tests: list[str] | None =
         tests = tests or record.get("tests") or None
         if record["source"] == "srcly":
             at = f"{record['file_shown']}:{record['symbol']}"
-    result: dict = {"schema": SCHEMA}
     jobs = jobs or default_jobs()
     if many:
-        code = _run_many(result, ats, changed, base, max_functions, cmd, tests, cold, timeout, limit, fmt, list_only, jobs)
-    else:
-        code = _run(result, at, cmd, tests, cold, timeout, limit, fmt, list_only, patches or [], replaces or [], record,
-                    jobs, base)
-    result["started"] = time.strftime("%Y-%m-%dT%H:%M:%S%z", time.localtime(started))
-    result["total_s"] = round(time.time() - started, 2)
-    caller.save(result.pop("_records", []))
-    planned = result.pop("_list", False)
-    # The receipt is the run's only copy of its results (a sweep can take an hour), so it is written before anything
-    # formats the report: a formatter that raises must not lose it.
-    if receipt:
-        _write_atomically(Path(receipt), json.dumps(result, indent=1))
-    try:
-        if fmt == "json":
-            report = json.dumps(result, indent=1)
-        elif "functions" in result:
-            report = _format_many(result, planned)
-        else:
-            report = _format_plan(result) if planned else _format(result)
-    except Exception as e:  # noqa: BLE001 - whatever the formatter hit, the finished run is kept and named
-        kept = receipt or str(_write_atomically(Path(tempfile.gettempdir()) / f"srcly-mutate-{os.getpid()}.json",
-                                                json.dumps(result, indent=1)))
-        print(f"srcly mutate: the run finished but its report failed ({type(e).__name__}: {e}); the receipt is {kept}",
-              file=sys.stderr)
-        return code or 1
-    print(report)
-    return code
-
-
-def _write_atomically(path: Path, text: str) -> Path:
-    """Write ``text`` to ``path`` so a reader (or a crash) sees the old file or the whole new one, never half."""
-    tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
-    try:
-        tmp.write_text(text)
-        os.replace(tmp, path)
-    finally:
-        tmp.unlink(missing_ok=True)
-    return path
+        return _run_many(result, ats, changed, base, max_functions, cmd, tests, cold, timeout, limit, fmt, list_only,
+                         jobs, life)
+    return _run(result, at, cmd, tests, cold, timeout, limit, fmt, list_only, patches or [], replaces or [], record,
+                jobs, life, base)
 
 
 def _checkout(top: Path) -> dict:
@@ -686,7 +663,7 @@ def _own_spans(own: list, plan, path: Path, src: bytes) -> dict[int, tuple[int, 
     return spans
 
 
-def _run(result: dict, at, cmd, tests, cold, timeout, limit, fmt, list_only, patches, replaces, record, jobs,
+def _run(result: dict, at, cmd, tests, cold, timeout, limit, fmt, list_only, patches, replaces, record, jobs, life,
          base=None) -> int:
     cwd = Path.cwd().resolve()
     top = git_top(cwd)
@@ -834,6 +811,8 @@ def _run(result: dict, at, cmd, tests, cold, timeout, limit, fmt, list_only, pat
             out["tags"], out["tag_why"] = list(m.tags), m.tag_why
         return out
 
+    # Every planned mutant gets a --replay record however the run ends (#844); a list-only run saves none.
+    life.planned = lambda: records([row(m) for m in ms])
     if list_only:
         # Planned only: no record, so a listing never replaces the command and tests a run recorded.
         result["planned"] = [{k: v for k, v in row(m).items() if k not in ("outcome", "why", "secs", "failed")}
@@ -869,21 +848,11 @@ def _run(result: dict, at, cmd, tests, cold, timeout, limit, fmt, list_only, pat
             f"no test file imports {shown} or a file of its callers, {callers.HOPS} hops up (the lists `srcly refs` "
             "gives); pass --tests <test file> ..."))
 
-    # The real path: a runner that keys modules by real path (Vite) must see the file srcly writes.
-    scratch = Path(tempfile.mkdtemp(prefix="srcly-mutate-")).resolve()
-    held, guard = _Held(), Integrity()
-    try:
-        with _terminate_as_exit():
-            by_id = {(m.id if isinstance(m, caller.CallerMutant) else sid(m)): m
-                     for m in [*ms, *(c for c in controls.values() if c is not None)]}
-            target = _Target(path, rel_top, shown, plan, ms, spans, controls, row, records, result, fn_start, changed,
-                             by_id)
-            return _run_in_copy(top, cwd, run_dir, [target], scratch, cmd, itertools.chain([first], cands), cold,
-                                timeout, result, notes, fmt, held.set, guard, jobs)
-    finally:
-        held.set(None)
-        shutil.rmtree(scratch, ignore_errors=True)
-        guard.check()  # after the processes are gone; replaces the result or error with the damage report
+    by_id = {(m.id if isinstance(m, caller.CallerMutant) else sid(m)): m
+             for m in [*ms, *(c for c in controls.values() if c is not None)]}
+    target = _Target(path, rel_top, shown, plan, ms, spans, controls, row, records, result, fn_start, changed, by_id)
+    return _run_in_copy(top, cwd, run_dir, [target], cmd, itertools.chain([first], cands), cold, timeout, result, notes,
+                        fmt, life, jobs)
 
 
 def _prepare_command(cmd: list[str], cwd: Path, top: Path, paths: list[Path], result: dict,
@@ -1020,7 +989,7 @@ def _own_target(path: Path, top: Path, cwd: Path, plan, limit: int | None, sessi
 
 
 def _run_many(result: dict, ats: list[str], changed: bool, base: str | None, max_functions: int | None, cmd, tests,
-              cold, timeout, limit, fmt, list_only, jobs) -> int:
+              cold, timeout, limit, fmt, list_only, jobs, life) -> int:
     """
     One session for several functions: every changed function of a diff (``--changed``), or each ``--at``. One copy,
     one runner start, one baseline (one coverage run for warm pytest), one control per function, and every mutant of
@@ -1105,6 +1074,8 @@ def _run_many(result: dict, ats: list[str], changed: bool, base: str | None, max
         result["changed"]["functions"] = len(targets)
     result["functions"] = [t.result for t in targets]
     result["notes"] = notes
+    # Every planned mutant gets a --replay record however the run ends (#844); a list-only run saves none.
+    life.planned = lambda: [r for t in targets for r in t.records([t.row(m) for m in t.ms])]
     if list_only:
         for t in targets:
             t.result["planned"] = [{k: v for k, v in t.row(m).items() if k not in ("outcome", "why", "secs", "failed")}
@@ -1139,16 +1110,7 @@ def _run_many(result: dict, ats: list[str], changed: bool, base: str | None, max
                 "no test file imports the changed files (the list `srcly refs` gives; a whole-diff run does not follow "
                 "callers); pass --tests <test file> ..."))
         cand = Candidate("refs", inside, [])
-    scratch = Path(tempfile.mkdtemp(prefix="srcly-mutate-")).resolve()
-    held, guard = _Held(), Integrity()
-    try:
-        with _terminate_as_exit():
-            _run_in_copy(top, cwd, run_dir, live, scratch, cmd, iter([cand]), cold, timeout, result, notes, fmt,
-                         held.set, guard, jobs, many=True)
-    finally:
-        held.set(None)
-        shutil.rmtree(scratch, ignore_errors=True)
-        guard.check()
+    _run_in_copy(top, cwd, run_dir, live, cmd, iter([cand]), cold, timeout, result, notes, fmt, life, jobs, many=True)
     return _finish_many(result, targets, na=result.get("na"))
 
 
@@ -1254,13 +1216,20 @@ class _Target:
     by_id: dict = field(default_factory=dict)  # mutant ID -> mutant
 
 
-def _run_in_copy(top, cwd, run_dir, targets, scratch, cmd, cands, cold, timeout, result, notes, fmt, set_runner, guard,
-                 jobs, many: bool = False) -> int:
+def _run_in_copy(top, cwd, run_dir, targets, cmd, cands, cold, timeout, result, notes, fmt, life, jobs,
+                 many: bool = False) -> int:
+    life.to("copy")
     t0 = time.perf_counter()
+    scratch = life.scratch()
+    held = _Held()
+    life.own("runner", lambda: held.set(None))  # closed before the scratch folder it runs in
+    set_runner = held.set
     copy = scratch / "repo"
     linked = copy_checkout(top, copy)
     named = {**os.environ, **{f"the test command's env word {k}": v for k, v in runners.env_pairs(cmd)}}
+    guard = Integrity()
     guard.watch(top, linked + link_named_venvs(top, copy, named))
+    life.guard = guard  # after watch: a run it stopped before anything ran has nothing to check
     for t in targets:
         # The mutants' offsets point into the bytes srcly planned from; both files must still hold them.
         target = copy / t.rel_top
@@ -1771,6 +1740,7 @@ def _run_in_copy(top, cwd, run_dir, targets, scratch, cmd, cands, cold, timeout,
     tried: list[dict] = []
     control = None
     for cand in cands:
+        life.to("baseline")
         run_tests = callers.rel_to(cand.tests, top, run_dir)
         result.update(tests=[os.path.relpath(top / t, cwd) for t in cand.tests], tests_from=cand.source)
         touched.clear()
@@ -1825,6 +1795,7 @@ def _run_in_copy(top, cwd, run_dir, targets, scratch, cmd, cands, cold, timeout,
             result["tried"] = tried
             return na_all(f"the tests fail before any mutant ({outcome}: {_one_line(why, 160)}); fix them or narrow "
                           f"--tests{detail}")
+        life.to("mutate")
         limit = timeout if timeout is not None else max(MIN_LIMIT, 10 * secs)
         result["timeout_s"] = round(limit, 2)
         if isinstance(runner, runners.WarmSession):
@@ -1900,7 +1871,6 @@ def _run_in_copy(top, cwd, run_dir, targets, scratch, cmd, cands, cold, timeout,
                         else mutant(m, limit, run_tests))
     flush(limit, run_tests)
     result["rows"] = rows
-    result["_records"] = t.records(rows)
     judge(t, rows)
     return _finish(result, fmt)
 
@@ -1947,14 +1917,11 @@ def _run_many_in_session(targets, result, fmt, limit, run_tests, runner, batch, 
     rows_of: dict[int, list[dict]] = {id(t): [] for t in alive}
     for (_, t), r in zip(rest, done):
         rows_of[id(t)].append(r)
-    records = []
     for t in alive:
         c = control_of.get(id(t))
         t.result["rows"] = [r for r in [c, *rows_of[id(t)]] if r is not None]
         judge(t, t.result["rows"])
-        records += t.records(t.result["rows"])
         _finish(t.result, fmt)
-    result["_records"] = records
     ran = [t for t in targets if "na" not in t.result]
     return _finish(result, fmt, na=None if ran else "no function's control died: the tests run none of them; pass "
                                                     "--tests with tests that call them")
