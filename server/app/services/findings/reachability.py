@@ -835,16 +835,22 @@ def _own_use(info: TsFileInfo, local: str) -> Optional[bool]:
 
 
 def _export_specifier(info: TsFileInfo, name: str):
-    """The ``x`` of an ``export { x }`` (or ``export { y as x }``) clause that exports ``name``."""
-    stack = [info.tree_root] if info.tree_root is not None else []
-    while stack:
-        node = stack.pop()
-        if node.type == "export_specifier":
-            shown = node.child_by_field_name("alias") or node.child_by_field_name("name")
-            if shown is not None and shown.text == name.encode():
-                return node
-        stack.extend(node.children)
-    return None
+    """The ``x`` of an ``export { x }`` (or ``export { y as x }``) clause that exports ``name``.
+
+    One walk of the tree per file, kept on ``info``: a walk per export cost a cold `srcly hotspots` 1.5 s (#985).
+    """
+    if info.export_specifiers is None:
+        found: dict = {}
+        stack = [info.tree_root] if info.tree_root is not None else []
+        while stack:
+            node = stack.pop()
+            if node.type == "export_specifier":
+                shown = node.child_by_field_name("alias") or node.child_by_field_name("name")
+                if shown is not None:
+                    found.setdefault(shown.text, node)
+            stack.extend(node.children)
+        info.export_specifiers = found
+    return info.export_specifiers.get(name.encode())
 
 
 def _export_line(info: TsFileInfo, name: str, local: str) -> tuple[int, int, int]:
