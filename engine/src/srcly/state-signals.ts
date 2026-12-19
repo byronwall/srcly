@@ -30,8 +30,8 @@ type Fn = TypeScript.SignatureDeclaration;
 export type StateSignals = { clusters: StateCluster[]; tokens: StateToken[]; statuses: StateStatus[] };
 
 /** Folders and files the rules skip: generated output, fixtures, docs and tests. */
-const SKIP_DIR = /(^|\/)(node_modules|dist|dist-[a-z]+|build|coverage|\.git|\.claude|tmp|docs|reference|examples|e2e)(\/|$)/;
-const SKIP_FILE = /\.d\.ts$|\.(test|spec|stories|probe)\.|\/tests?\//;
+const SKIP_DIR = /(^|\/)(node_modules|dist|dist-[a-z]+|build|coverage|\.git|\.claude|tmp|docs|reference|examples|e2e|tests?)(\/|$)/;
+const SKIP_FILE = /\.d\.ts$|\.(test|spec|stories|probe)\./;
 
 /** Whether the rules read a file, by its path relative to the root. */
 export function stateSignalsRead(rel: string): boolean {

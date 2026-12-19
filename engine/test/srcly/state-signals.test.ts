@@ -8,6 +8,7 @@ import * as resume from "../../examples/state-signals/src/review/resume";
 import { builtinLibraryModels, standardMemberModel } from "../../src/analysis/library-models";
 import { stateFilePaths, stateSignalsOp } from "../../src/srcly/ops/state-signals";
 import { createEngineSession } from "../../src/srcly/session";
+import { stateSignalsRead } from "../../src/srcly/state-signals";
 import { chooseTypescript } from "../../src/srcly/typescript-choice";
 
 // Golden fixtures: trimmed copies of the three files where TASK-0102's explicit
@@ -18,6 +19,11 @@ const source = path.join(root, "src");
 const result = stateSignalsOp(createEngineSession({ root, source, tsconfig: null, typescriptFrom: chooseTypescript(root, source).from }), {});
 
 describe("stateSignals", () => {
+  it("skips a test folder at the top of the scanned folder as it does one below it (#1011)", () => {
+    for (const rel of ["test/setup.ts", "tests/setup.ts", "src/test/setup.ts", "a/tests/b/c.ts"]) expect(stateSignalsRead(rel), rel).toBe(false);
+    for (const rel of ["src/testing.ts", "latest/a.ts", "contest/b.ts", "src/app.ts"]) expect(stateSignalsRead(rel), rel).toBe(true);
+  });
+
   it("lists every file it read, hits or not", () => {
     expect(result.outcome).toBe("ok");
     expect(result.files).toEqual(expect.arrayContaining(["src/saver.ts", "src/state/scanStore.ts", "src/state/file-session.ts", "src/services/scanJobs.ts", "src/App.tsx"]));
