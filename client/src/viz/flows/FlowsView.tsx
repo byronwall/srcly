@@ -61,6 +61,26 @@ export default function FlowsView(props: { rootPath: string; onOpenAt: (at: stri
     replace({ fgroup: name, fsel: undefined, ffile: undefined });
     setShown(PAGE);
   };
+  // Groups belong to the repository. Keep its picker available while a new grid loads.
+  const GroupPicker = () => (
+    <div role="radiogroup" aria-label="Entry group" class="flex shrink-0 rounded-md border border-[var(--plc-border)] bg-[var(--plc-surface-muted)] p-0.5">
+      <For each={map.latest?.groups}>
+        {(g) => (
+          <Button
+            variant="tab"
+            size="sm"
+            role="radio"
+            aria-checked={g.name === (group() ?? data()?.group)}
+            active={g.name === (group() ?? data()?.group)}
+            data-flow-group={g.name}
+            onClick={() => setGroup(g.name)}
+          >
+            {g.name} <span class="font-normal tabular-nums text-[var(--plc-on-subtle)]">{nf.format(g.flows)}</span>
+          </Button>
+        )}
+      </For>
+    </div>
+  );
   const setSelected = (id: string | null) => replace({ fsel: id ?? undefined, ffile: undefined });
   const setFile = (f: string | null) => replace({ ffile: f ?? undefined });
   // Read mode is its own step in history: Back returns to the grid.
@@ -196,6 +216,9 @@ export default function FlowsView(props: { rootPath: string; onOpenAt: (at: stri
           </Match>
           <Match when={!data()}>
             <div class="flex flex-col gap-1 py-6 text-[13px] text-[var(--plc-on-subtle)]" data-flows-loading="">
+              <Show when={map.state === "refreshing" && !map.error && map.latest?.root === props.rootPath}>
+                <div class="self-end"><GroupPicker /></div>
+              </Show>
               <span>Reading every entry's call tree…</span>
               <span class="text-[12px]">The first read builds the symbol index; a large repo takes about 15 seconds.</span>
             </div>
@@ -227,23 +250,7 @@ export default function FlowsView(props: { rootPath: string; onOpenAt: (at: stri
                       </Show>
                     </div>
                   </div>
-                  <div role="radiogroup" aria-label="Entry group" class="flex shrink-0 rounded-md border border-[var(--plc-border)] bg-[var(--plc-surface-muted)] p-0.5">
-                    <For each={m().groups}>
-                      {(g) => (
-                        <Button
-                          variant="tab"
-                          size="sm"
-                          role="radio"
-                          aria-checked={g.name === m().group}
-                          active={g.name === m().group}
-                          data-flow-group={g.name}
-                          onClick={() => setGroup(g.name)}
-                        >
-                          {g.name} <span class="font-normal tabular-nums text-[var(--plc-on-subtle)]">{nf.format(g.flows)}</span>
-                        </Button>
-                      )}
-                    </For>
-                  </div>
+                  <GroupPicker />
 
                   <Show when={m().flows.length}>
                     <div class="flex w-full flex-wrap items-center gap-x-3 gap-y-2" data-flows-toolbar="">

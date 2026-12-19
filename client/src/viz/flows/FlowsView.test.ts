@@ -20,7 +20,7 @@ function mount() {
     const group = url.searchParams.get("group") ?? "roots";
     const file = `${group}.ts`;
     const map = {
-      root: url.searchParams.get("path"), group, groups: [{ name: group, flows: 1 }], sharedAt: 2, together: [], depth: 4,
+      root: url.searchParams.get("path"), group, groups: ["a", "b", "roots"].map((name) => ({ name, flows: 1 })), sharedAt: 2, together: [], depth: 4,
       flows: [{ id: `${file}#run`, name: "run", file, line: 1, functions: 2, files: [[file, 0], ["lib.ts", 1]] }],
     };
     requests.push({
@@ -47,6 +47,8 @@ it("ignores the first visit's 404 after returning to the same group and clears o
     window.history.back();
     await vi.waitFor(() => expect(requests).toHaveLength(3));
     expect.soft(host.querySelector("[data-flow-row]")).toBeNull();
+    expect(host.querySelector('[data-flow-group="a"]')?.getAttribute("aria-checked")).toBe("true");
+    expect(host.querySelector('[data-flow-group="b"]')).toBeTruthy();
     await requests[2].reply(200);
     await requests[0].reply(404);
     expect(location().fgroup).toBe("a");
