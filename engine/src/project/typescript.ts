@@ -105,6 +105,15 @@ export function buildPrimaryProgram(args: AnalyzerArgs, reportProgress?: Analyze
   for (const warning of resolution.warnings) {
     console.warn(`tsx-dataflow: ${warning}`);
   }
+  const files = programRoots(resolution, args);
+  reportProgress?.({ step: "program", message: `Building TypeScript program for ${files.size} files`, completed: 0, total: files.size });
+  const program = ts.createProgram([...files], resolution.primary.options);
+  reportProgress?.({ step: "program", message: `TypeScript program ready (${files.size} files)`, completed: files.size, total: files.size });
+  return { ts, modulePath, program, resolution };
+}
+
+/** The Program's root files: the given roots of a scoped Program, else each analyzed file the configs name. */
+export function programRoots(resolution: ProgramResolution, args: AnalyzerArgs): Set<string> {
   const files = new Set<string>();
   if (args.rootFiles?.length) {
     // A scoped Program: the given roots and, through TypeScript's own resolution, what they import.
@@ -116,10 +125,7 @@ export function buildPrimaryProgram(args: AnalyzerArgs, reportProgress?: Analyze
       }
     }
   }
-  reportProgress?.({ step: "program", message: `Building TypeScript program for ${files.size} files`, completed: 0, total: files.size });
-  const program = ts.createProgram([...files], resolution.primary.options);
-  reportProgress?.({ step: "program", message: `TypeScript program ready (${files.size} files)`, completed: files.size, total: files.size });
-  return { ts, modulePath, program, resolution };
+  return files;
 }
 
 /** Whether the Program's types hold `null` and `undefined`, so one can prove a value is never null. */
