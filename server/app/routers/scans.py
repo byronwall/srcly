@@ -31,7 +31,7 @@ from pydantic import BaseModel
 
 from app.models import Node
 from app.routers import analysis as analysis_router
-from app.services import scan_jobs
+from app.services import dataflow_checks, scan_jobs
 from app.services.scan_jobs import TERMINAL_PHASES, ScanJob
 
 router = APIRouter(prefix="/api/scans", tags=["scans"])
@@ -96,6 +96,37 @@ def get_scan_result(job_id: str, request: Request, activity_window: Optional[str
 def get_scan_findings(job_id: str) -> dict:
     """The scan's lint/type-check status (``FindingsInfo``); poll until it isn't ``running``."""
     return _job_or_404(job_id).findings_result().info()
+
+
+class ChecksRequest(BaseModel):
+    kind: str
+
+
+@router.get("/{job_id}/checks")
+def get_checks(job_id: str) -> dict:
+    """The data-flow check last started for the scan's root, or ``{"status": "idle"}``."""
+    check = dataflow_checks.latest(_job_or_404(job_id).root_path)
+    return check.snapshot() if check else {"status": "idle"}
+
+
+@router.post("/{job_id}/checks", status_code=202)
+def start_checks(job_id: str, req: ChecksRequest) -> dict:
+    """Run a data-flow check for the scan's own files: ``state`` (seconds) or ``render`` (minutes on a big project)."""
+    job = _job_or_404(job_id)
+    if req.kind not in dataflow_checks.KINDS:
+        raise HTTPException(status_code=422, detail=f"Unknown check: {req.kind}")
+    if job.phase != "complete":
+        raise HTTPException(status_code=409, detail=f"Scan is {job.phase}, not complete")
+    try:
+        return dataflow_checks.start(job.root_path, job.fingerprint, req.kind).snapshot()
+    except RuntimeError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+
+@router.delete("/{job_id}/checks")
+def cancel_checks(job_id: str) -> dict:
+    check = dataflow_checks.cancel(_job_or_404(job_id).root_path)
+    return check.snapshot() if check else {"status": "idle"}
 
 
 @router.get("/{job_id}/events")
