@@ -42,7 +42,7 @@ class Lifecycle:
         self.owned: list[tuple[str, Callable[[], None]]] = []
         self.guard = None  # the run's Integrity: checked once everything it owns is closed
         self.planned: Callable[[], list[dict]] | None = None  # the --replay records of every planned mutant
-        self._old_term = None
+        self._old: dict = {}
 
     def to(self, state: str) -> None:
         if state not in NEXT[self.state]:
@@ -72,25 +72,32 @@ class Lifecycle:
 
     def __enter__(self) -> Lifecycle:
         def handler(signum, frame):
-            raise SystemExit(128 + signum)  # unwinds like Ctrl+C, so the end below runs
+            # The first Ctrl+C or SIGTERM ends the run; the end ignores the ones after it (an impatient second Ctrl+C), so
+            # it always kills the tests, removes the copy and writes the receipt, which takes seconds at most.
+            _ignore()
+            if signum == signal.SIGINT:
+                raise KeyboardInterrupt
+            raise SystemExit(128 + signum)
 
-        self._old_term = signal.signal(signal.SIGTERM, handler)
+        self._old = {s: signal.signal(s, handler) for s in (signal.SIGINT, signal.SIGTERM)}
         return self
 
     def __exit__(self, kind, exc, tb) -> bool:
+        _ignore()
+        try:
+            return self._end(exc)
+        finally:
+            for s, old in self._old.items():
+                signal.signal(s, old)
+
+    def _end(self, exc: BaseException | None) -> bool:
         given = exc
-        # A second Ctrl+C or SIGTERM must not cut the end short: it kills the tests and removes the copy in seconds.
-        old_int = signal.signal(signal.SIGINT, signal.SIG_IGN)
-        signal.signal(signal.SIGTERM, signal.SIG_IGN)
         try:
             self.close()  # the test processes first: the integrity check reads the checkout once they are gone
             if self.guard is not None:
                 self.guard.check()
         except SystemExit as e:
             exc = e  # the damage report replaces the result or the error
-        finally:
-            signal.signal(signal.SIGTERM, self._old_term)
-            signal.signal(signal.SIGINT, old_int)
         self.result["end"] = end_of(exc, self.result, self.reached)
         self.result["started"] = time.strftime("%Y-%m-%dT%H:%M:%S%z", time.localtime(self.started))
         self.result["total_s"] = round(time.time() - self.started, 2)
@@ -115,6 +122,11 @@ class Lifecycle:
         if exc is not given:
             raise exc
         return False  # the run's own exception, if any, goes on
+
+
+def _ignore() -> None:
+    for s in (signal.SIGINT, signal.SIGTERM):
+        signal.signal(s, signal.SIG_IGN)
 
 
 def end_of(exc: BaseException | None, result: dict, state: str) -> dict:
