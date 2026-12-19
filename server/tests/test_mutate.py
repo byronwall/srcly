@@ -639,6 +639,56 @@ def test_a_run_removes_the_copy_a_killed_run_left(repo, tmp_path, monkeypatch):
     assert sorted(p.name for p in tmp.iterdir()) == ["srcly-mutate-live", "srcly-mutate-old"]
 
 
+def _tree_state(root: Path) -> list[tuple[str, str]]:
+    """Every path under ``root`` (links not followed), with a link's target or a file's bytes."""
+    out = []
+    for dirpath, dirs, files in os.walk(root):
+        for name in sorted(dirs + files):
+            p = Path(dirpath) / name
+            out.append((str(p.relative_to(root)), os.readlink(p) if p.is_symlink() else
+                        p.read_text() if p.is_file() else "dir"))
+    return sorted(out)
+
+
+def test_a_tool_cache_in_node_modules_is_the_copys_own(repo, capsys):
+    # #797: Vite writes node_modules/.vite and .vite-temp; through the copy's linked node_modules they landed in the
+    # checkout. Now the copy's node_modules is its own folder of links, so the checkout stays byte-identical.
+    (repo / ".gitignore").write_text("node_modules\n")
+    (repo / "node_modules" / "dep").mkdir(parents=True)
+    (repo / "node_modules" / "dep" / "index.js").write_text("module.exports = 1\n")
+    subprocess.run(["git", "add", "-A"], cwd=repo, check=True)
+    (repo / "test_cache.py").write_text(
+        "import os\n\n\ndef test_writes_a_tool_cache():\n"
+        "    assert open('node_modules/dep/index.js').read() == 'module.exports = 1\\n'\n"
+        "    os.makedirs('node_modules/.vite/deps', exist_ok=True)\n"
+        "    open('node_modules/.vite/deps/_metadata.json', 'w').write('{}')\n")
+    before = subprocess.run(["git", "status", "--porcelain", "--ignored"], cwd=repo, capture_output=True).stdout
+    deps = _tree_state(repo / "node_modules")
+    code, res = _run(capsys, "mod.py:clamp", cold=True, tests=["test_mod.py", "test_cache.py"], limit=1)
+    assert code == 0 and res["rows"][0]["outcome"] == "killed", res
+    assert subprocess.run(["git", "status", "--porcelain", "--ignored"], cwd=repo, capture_output=True).stdout == before
+    assert _tree_state(repo / "node_modules") == deps  # no .vite in the checkout
+
+
+def test_a_venv_rebuilt_while_srcly_copies_stops_with_the_reason(repo, tmp_path, monkeypatch):
+    # #824: another tool removed the venv while srcly read it; the OSError was a traceback.
+    (repo / ".gitignore").write_text(".venv\n")
+    (repo / ".venv").mkdir()
+    (repo / ".venv" / "pyvenv.cfg").write_text("home = /usr/bin\n")
+    subprocess.run(["git", "add", "-A"], cwd=repo, check=True)
+    tmp = tmp_path / "t"
+    tmp.mkdir()
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp))
+
+    def gone(venv, out):
+        raise FileNotFoundError(2, "No such file or directory", str(venv / "lib"))
+
+    monkeypatch.setattr(command, "_link_venv", gone)
+    with pytest.raises(SystemExit, match=r"\.venv/lib changed while srcly copied the checkout \(No such file"):
+        command.run("mod.py:clamp", PYTEST, cold=True, fmt="json")
+    assert not list(tmp.glob("srcly-mutate-*"))
+
+
 def test_a_link_into_the_copy_stops_the_run_and_the_next_one(repo, capsys):
     # #692's damage from any installer: a test command that points a checkout link at its own copy.
     (repo / ".gitignore").write_text("node_modules\n")
@@ -750,11 +800,11 @@ def test_pnpm_installs_nothing_into_the_checkouts_node_modules(tmp_path, capsys,
     assert run() == 0, capsys.readouterr().out
     assert (os.readlink(link), (root / "node_modules/.pnpm-workspace-state-v1.json").read_bytes()) == state
 
-    # Without the setting, pnpm installs through the link, and the guard stops the run with the damage named.
+    # Without the setting pnpm installs in the copy, and since #797 that writes the copy's own node_modules folders,
+    # not the checkout's links (before, it re-pointed pkgs/a/node_modules/b at the copy and the guard stopped the run).
     monkeypatch.setattr(runners, "NO_INSTALL", {})
-    with pytest.raises(SystemExit, match=r"left 1 links in the checkout pointing into srcly's removed copy: pkgs/a/node_modules/b.*pnpm install --offline"):
-        run()
-    assert os.readlink(link) != state[0]
+    assert run() == 0, capsys.readouterr().out
+    assert (os.readlink(link), (root / "node_modules/.pnpm-workspace-state-v1.json").read_bytes()) == state
 
 
 @pytest.mark.skipif(shutil.which("uv") is None, reason="needs uv")
