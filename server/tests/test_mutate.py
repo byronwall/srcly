@@ -931,6 +931,32 @@ def vrepo(tmp_path, monkeypatch):
 
 
 @needs_vitest
+def test_a_warm_vitest_worker_that_does_not_restart_finishes_cold(vrepo, capsys, monkeypatch):
+    # #799: after a timeout the warm worker restarts; a restart that fails raised WarmError as a traceback mid-run.
+    (vrepo / "mod.js").write_text("export function countDown(x) {\n  let n = 0;\n  while (x > 0) {\n    x -= 1;\n"
+                                  "    n += 1;\n  }\n  return n;\n}\n")
+    (vrepo / "mod.test.js").write_text('import { test, expect } from "vitest";\nimport { countDown } from "./mod.js";\n'
+                                       'test("countDown", () => {\n  expect(countDown(0)).toBe(0);\n'
+                                       '  expect(countDown(3)).toBe(3);\n});\n')
+    subprocess.run(["git", "add", "-A"], cwd=vrepo, check=True)
+
+    def restart(self):
+        raise runners.WarmError("the warm worker did not start within 1 s")
+
+    monkeypatch.setattr(runners._Worker, "restart", restart)
+    code = command.run("mod.js:countDown", ["node_modules/.bin/vitest", "run"], tests=["mod.test.js"], timeout=3.0,
+                       fmt="json")
+    res = json.loads(capsys.readouterr().out)
+    assert code == 0, res
+    assert res["runner"] == "warm vitest then cold"
+    assert any("did not restart after the timeout" in n for n in res["notes"]), res["notes"]
+    hung = next(r for r in res["rows"] if r.get("warm") == "timeout")  # x -= 0: the first warm timeout
+    assert (hung["kind"], hung["outcome"], hung["runner"]) == ("swap-constant", "timeout", "cold"), hung
+    assert hung["went_cold"] == "the warm worker did not restart after it timed out"
+    assert next(r for r in res["rows"] if r["kind"] == "negate")["outcome"] == "timeout"  # run cold after the switch
+
+
+@needs_vitest
 @pytest.mark.parametrize("cold", [True, False], ids=["cold", "warm"])
 def test_vitest_gets_the_commands_env_words(vrepo, capsys, cold):
     # #744: the warm worker ran without the command's leading `env A=b` words, so an env-gated test was skipped
