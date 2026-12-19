@@ -86,6 +86,8 @@ export function createTypescriptHost(tier1: TsTier1): LanguageHost {
     let top: TypeScript.Node = unwrap(use);
     while ((ts.isPropertyAccessExpression(top.parent) || ts.isElementAccessExpression(top.parent)) && top.parent.expression === top) top = unwrap(top.parent);
     const up = top.parent;
+    // `export default (o.doc)`: the child object goes to every importer, which may change it.
+    if (ts.isExportAssignment(up) && !isPrimitive(checker.getTypeAtLocation(top))) return true;
     const assigned = ts.isBinaryExpression(up) && up.left === top && up.operatorToken.kind >= ts.SyntaxKind.FirstAssignment && up.operatorToken.kind <= ts.SyntaxKind.LastAssignment;
     const stepped = (ts.isPrefixUnaryExpression(up) || ts.isPostfixUnaryExpression(up)) && (up.operator === ts.SyntaxKind.PlusPlusToken || up.operator === ts.SyntaxKind.MinusMinusToken);
     const whole = top === unwrap(use);
@@ -506,15 +508,20 @@ export function createTypescriptHost(tier1: TsTier1): LanguageHost {
       let holder: TypeScript.Node = at.node;
       for (;;) {
         if (ts.isPropertyAssignment(holder.parent) && ts.isObjectLiteralExpression(holder.parent.parent)) holder = holder.parent.parent;
-        else if (ts.isAsExpression(holder.parent) || ts.isSatisfiesExpression(holder.parent) || ts.isParenthesizedExpression(holder.parent)) holder = holder.parent;
+        else if (ts.isAsExpression(holder.parent) || ts.isSatisfiesExpression(holder.parent) || ts.isParenthesizedExpression(holder.parent) || ts.isNonNullExpression(holder.parent)) holder = holder.parent;
         else break;
       }
       const parent = holder.parent;
       if (ts.isVariableDeclaration(parent) && parent.initializer === holder) return changedBinding(parent);
-      // Assigned after its declaration (`o = { … }`): the binding it lands in, checked the same way.
-      if (ts.isBinaryExpression(parent) && parent.right === holder && parent.operatorToken.kind === ts.SyntaxKind.EqualsToken && ts.isIdentifier(parent.left)) {
-        const declaration = checker.getSymbolAtLocation(parent.left)?.valueDeclaration;
-        return !!declaration && (ts.isVariableDeclaration(declaration) || ts.isParameter(declaration)) && changedBinding(declaration, parent.left);
+      // Assigned after its declaration (`o = { … }`, `o ??= { … }`): the binding it lands in, checked the same way.
+      const stores = [ts.SyntaxKind.EqualsToken, ts.SyntaxKind.QuestionQuestionEqualsToken, ts.SyntaxKind.BarBarEqualsToken, ts.SyntaxKind.AmpersandAmpersandEqualsToken];
+      if (ts.isBinaryExpression(parent) && parent.right === holder && stores.includes(parent.operatorToken.kind)) {
+        const target = inner(parent.left);
+        if (!ts.isIdentifier(target)) return false;
+        const declaration = checker.getSymbolAtLocation(target)?.valueDeclaration;
+        if (declaration && (ts.isVariableDeclaration(declaration) || ts.isParameter(declaration))) return changedBinding(declaration, parent.left);
+        // A name the walk cannot check (bound by a pattern: `let { o } = …`): it may be written anywhere.
+        return true;
       }
       return false;
     },
