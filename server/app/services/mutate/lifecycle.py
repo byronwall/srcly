@@ -17,6 +17,7 @@ import signal
 import sys
 import tempfile
 import time
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Callable
 
@@ -127,6 +128,19 @@ class Lifecycle:
 def _ignore() -> None:
     for s in (signal.SIGINT, signal.SIGTERM):
         signal.signal(s, signal.SIG_IGN)
+
+
+@contextmanager
+def terminate_as_exit():
+    """SIGTERM unwinds like Ctrl+C, so ``finally`` blocks run (``srcly fix --verify``'s copy)."""
+    def handler(signum, frame):
+        raise SystemExit(128 + signum)
+
+    old = signal.signal(signal.SIGTERM, handler)
+    try:
+        yield
+    finally:
+        signal.signal(signal.SIGTERM, old)
 
 
 def end_of(exc: BaseException | None, result: dict, state: str) -> dict:
