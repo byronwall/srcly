@@ -798,7 +798,9 @@ _BINDERS = frozenset({
     "generator_function_declaration", "class_declaration", "function_expression", "class", "import_specifier", "import_clause",
     "namespace_import", "array_pattern", "object_pattern", "pair_pattern", "rest_pattern", "assignment_pattern",
     "for_in_statement", "catch_clause", "type_alias_declaration", "interface_declaration", "enum_declaration", "type_parameter",
+    "internal_module",
 })
+_FUNCTIONS = frozenset({"function_declaration", "generator_function_declaration", "arrow_function", "function_expression", "generator_function"})
 _BINDER_FIELDS = ("name", "pattern", "parameter", "left", "alias")
 
 
@@ -806,8 +808,13 @@ def _own_use(info: TsFileInfo, local: str) -> Optional[bool]:
     """
     Whether the file reads its export ``local`` itself. None when the file binds that name more than
     once (a parameter or an inner ``const`` of the same name): which binding a use reads is then unknown.
+    A function's call to itself is no use (#687), as the symbol index keeps it apart (``self_calls``).
     """
     want = local.encode()
+    own = [
+        (d.start_byte, d.end_byte) for d in _top_decls(info).get(local, [])
+        if d.type in _FUNCTIONS or d.type == "variable_declarator" and (v := d.child_by_field_name("value")) is not None and v.type in _FUNCTIONS
+    ]
     binds = uses = 0
     stack = [info.tree_root] if info.tree_root is not None else []
     while stack:
@@ -829,7 +836,7 @@ def _own_use(info: TsFileInfo, local: str) -> Optional[bool]:
             any(h is not None and h.id == node.id for h in held) or parent.type in ("array_pattern", "import_clause", "namespace_import", "rest_pattern")
         ):
             binds += 1
-        else:
+        elif not any(start <= node.start_byte < end for start, end in own):
             uses += 1
     return uses > 0 if binds == 1 else None
 
