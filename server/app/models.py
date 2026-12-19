@@ -423,6 +423,9 @@ class FlowRow(BaseModel):
     file: str
     line: int
     end_line: int = Field(alias="endLine")
+    # Where the function itself is declared. A constructor's span (line..endLine) starts earlier,
+    # at its class's first field initializer.
+    decl_line: int = Field(alias="declLine")
     # Hops from the entry.
     depth: int
     # "open" (read here), "again" (read above), "later" (read below, under a nearer caller),
