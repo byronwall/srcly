@@ -78,10 +78,10 @@ jobs:
           path: server/dist/*
 
   # Data flow smoke in a real browser: the engine on examples/solid-route
-  # through the API and the client (client/e2e). Stays under 3 minutes.
+  # through the API and the client (client/e2e). About 9 minutes in Dec 2026 (76 tests, one worker).
   browser:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
