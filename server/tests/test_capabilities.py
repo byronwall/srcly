@@ -1910,3 +1910,12 @@ def test_a_claimed_file_emptied_to_zero_loc_is_still_touched(repo):
     node = {"id": "a", "refs": [{"role": "entry", "path": "src/a.ts", "loc": 0}, {"role": "implementation", "path": "src/ignored.md"}]}
     out = changed_shares([node], {"src/a.ts": (0, 5)})
     assert out == {"a": (0.0, ["src/a.ts"])}
+
+
+def test_co_changes_refuses_a_shallow_clone_like_history(repo, tmp_path):
+    from app.services.capabilities.lenses import co_changes, history
+
+    clone = tmp_path / "shallow"
+    subprocess.run(["git", "clone", "-q", "--depth", "1", f"file://{repo}", str(clone)], check=True)
+    out = co_changes(clone, [])
+    assert out["status"] == "unavailable" and out["reason"] == history(clone, 30)["reason"]
