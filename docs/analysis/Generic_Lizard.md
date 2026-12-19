@@ -2,7 +2,7 @@
 
 ## Overview
 
-For languages without a dedicated `tree-sitter` analyzer (e.g., Python, Java, C++, Go), the system falls back to [Lizard](https://github.com/terryyin/lizard), a language-agnostic Cyclomatic Complexity analyzer.
+For languages without a dedicated analyzer (e.g., Java, C++, Go), the system falls back to [Lizard](https://github.com/terryyin/lizard), a language-agnostic Cyclomatic Complexity analyzer. TypeScript, JavaScript, Python, CSS, Markdown and notebooks have their own analyzers (`analyze_single_file` in `server/app/services/analysis.py`).
 
 ## Catch-All Analysis
 
@@ -10,11 +10,9 @@ For languages without a dedicated `tree-sitter` analyzer (e.g., Python, Java, C+
 
 Lizard supports a wide variety of languages including:
 
-- Python
 - Java
 - C/C++
 - C#
-- JavaScript (fallback if specialized analyzer fails)
 - Go
 - Rust
 - Ruby
@@ -34,6 +32,17 @@ For these languages, metrics are limited to what Lizard provides:
 
 - **File Level**: Aggregate stats for the file.
 - **Function Level**: Lizard identifies functions and methods, providing a basic 1-level deep list of functions. Nested functions or classes are often flattened or not fully detected depending on the language support in Lizard.
+
+### Closures differ by reader
+
+Each language has its own Lizard reader, and they disagree on a closure inside a named function. Measured with Lizard 1.24.1 on one function that holds a closure with one `if`:
+
+| Reader | Functions | Where the closure's branch counts |
+| --- | --- | --- |
+| Go | 2: `outer` (CCN 1) and an unnamed one (CCN 2) | the closure's own function |
+| Java, C++, C#, PHP, Ruby, Rust, Swift | 1: `outer` (CCN 2) | the enclosing function |
+
+So the same code has one more function, and a lower worst CCN, in Go than in Java. Compare function counts and per-function CCN across these languages with care. srcly does not correct for it: a fix belongs in Lizard's readers, not in srcly. The analyzers srcly owns (TypeScript, JavaScript, Python) list each closure as a function nested in its holder, with its own CCN.
 
 ## Ignore Logic
 
