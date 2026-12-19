@@ -671,12 +671,16 @@ class Flow:
     def is_tx_client(self, b: Binding) -> bool:
         """A parameter that holds a transaction client: the client a transaction call passes its
         callback, a parameter typed as one and nothing else (no union, no default, not optional),
-        or an untyped parameter named ``tx``/``trx``. A local, a loop or catch variable, or a
-        destructured name is not."""
-        if b.kind != "param" or not b.whole:
+        or an untyped parameter named ``tx``/``trx``. A delegate destructured from a transaction
+        callback's client (``async ({ row: table }) => ...``) is one too. A local, a loop or catch
+        variable, or another destructured name is not."""
+        if b.kind != "param":
             return False
         params = _params(b.fn)
-        if tx_call_of(b.fn) is not None and params and params[0].id == b.decl.id:
+        first = tx_call_of(b.fn) is not None and params and params[0].id == b.decl.id
+        if not b.whole:
+            return bool(first) and _top_property(b.node, b.decl)
+        if first:
             return True
         p = b.decl
         if p.type == "optional_parameter" or p.child_by_field_name("value") is not None:
@@ -686,6 +690,14 @@ class Flow:
             text = typ.text.decode("utf-8", "replace")
             return _TX_TYPE.search(text) is not None and "|" not in text
         return _TX_NAME.fullmatch(b.name.decode("utf-8", "replace")) is not None
+
+
+def _top_property(ident, param) -> bool:
+    """``ident`` is bound by a property of the parameter's own object pattern, not a nested one:
+    ``row`` and ``table`` in ``{ row, user: table }``."""
+    node = ident.parent if ident.parent is not None and ident.parent.type == "pair_pattern" else ident
+    pattern = param.child_by_field_name("pattern") if param.type in ("required_parameter", "optional_parameter") else param
+    return node.parent is not None and pattern is not None and node.parent.id == pattern.id and pattern.type == "object_pattern"
 
 
 def tx_call_of(fn):
