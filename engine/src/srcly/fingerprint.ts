@@ -1,37 +1,58 @@
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+import { loadTypescript, programRoots } from "../project/typescript";
+import { resolveProjectConfigs } from "../project/tsconfig";
+import type { AnalyzerArgs } from "../types";
 
 /** Bump when a result's meaning changes, so old hashes never match new results. */
 export const ENGINE_VERSION = "0.1.0";
+
+/** The arguments a TypeScript Program's config resolution and root list read. */
+export type ProjectArgs = Pick<AnalyzerArgs, "root" | "source" | "tsconfig" | "tsconfigExplicit" | "inferProject" | "typescriptFrom" | "includeTests" | "rootFiles">;
 
 /**
  * What a Program was built from: its own source files, the tsconfigs that
  * governed it and the TypeScript that compiled it. Small enough to send from
  * the worker to the protocol thread, so `status` can rehash without waiting
- * on a running query.
+ * on a running query. A TypeScript Program also carries `project`, the
+ * arguments its build resolved configs and root files from, and
+ * `declarations`, the project's own `.d.ts` files it read.
  */
 export type ProgramInputs = {
   files: string[];
   tsconfigs: string[];
   typescript: string;
+  project?: ProjectArgs;
+  declarations?: string[];
 };
+
+/** The build's arguments as they were before it resolved its configs: the build writes the resolved ones back onto `args`. */
+export function projectArgs(args: AnalyzerArgs): ProjectArgs {
+  const { root, source, tsconfig, tsconfigExplicit, inferProject, typescriptFrom, includeTests, rootFiles } = args;
+  return { root, source, tsconfig, tsconfigExplicit, inferProject, typescriptFrom, includeTests, rootFiles };
+}
 
 /**
  * A stable hash over the sorted `(fileName, size, mtimeMs)` of every source
  * file, the text of every governing tsconfig, the TypeScript version and the
- * engine version. One `stat` per file: cheap enough to run on every `status`.
+ * engine version. One `stat` per file.
  *
- * It also hashes what each folder of the build lists with the build's own
- * extensions, so a file added since the build that nothing imports (#796)
- * changes the hash too: the result cache misses and a live session reads stale.
- * One `readdir` per folder. Other entries (`.DS_Store`, an editor's swap file,
- * an image) never change it.
+ * For a TypeScript Program it also hashes what a fresh build would start from,
+ * by running the build's own steps again (#1028): the configs
+ * `resolveProjectConfigs` picks, with their options after `extends`, and the
+ * root files `programRoots` takes from them. A file added in a new folder, the
+ * first `.tsx`, an edit to an extended config or a config discovery now finds
+ * changes the hash; a file the configs exclude, such as a test, does not. The
+ * `.d.ts` files of the project the Program read count by their stat too.
+ *
+ * A Python root has no such step here, so each folder of its build is listed
+ * with the build's own extensions instead (#796).
  */
 export function hashProgramInputs(inputs: ProgramInputs): string {
   const hash = createHash("sha256");
   hash.update(`engine:${ENGINE_VERSION}\0typescript:${inputs.typescript}\0`);
-  for (const file of [...inputs.files].sort()) {
+  for (const file of [...inputs.files, ...(inputs.declarations ?? [])].sort()) {
     hash.update(`${file}\0${statKey(file)}\0`);
   }
   for (const config of [...inputs.tsconfigs].sort()) {
@@ -43,11 +64,29 @@ export function hashProgramInputs(inputs: ProgramInputs): string {
     }
     hash.update(`${config}\0${text}\0`);
   }
-  const extensions = new Set(inputs.files.map(extension));
-  for (const folder of [...new Set(inputs.files.map((file) => path.dirname(file)))].sort()) {
-    hash.update(`${folder}\0${listed(folder, extensions)}\0`);
+  if (inputs.project) {
+    hash.update(`project\0${projectKey(inputs.project)}\0`);
+  } else {
+    const extensions = new Set(inputs.files.map(extension));
+    for (const folder of [...new Set(inputs.files.map((file) => path.dirname(file)))].sort()) {
+      hash.update(`${folder}\0${listed(folder, extensions)}\0`);
+    }
   }
   return hash.digest("hex").slice(0, 16);
+}
+
+/** The configs, their resolved options and the root files a fresh build of `project` would use. */
+function projectKey(project: ProjectArgs): string {
+  const args = { ...project } as AnalyzerArgs;
+  try {
+    const { ts } = loadTypescript(args);
+    const resolution = resolveProjectConfigs(ts, args);
+    const configs = resolution.configs.map((config) => [config.file, JSON.stringify(config.options, (key, value) => (key === "configFile" ? undefined : value))]);
+    return JSON.stringify({ primary: resolution.primary.file, configs, roots: [...programRoots(resolution, args)].sort() });
+  } catch (error) {
+    // The build would fail the same way: a config that no longer resolves is a change too.
+    return `unresolved:${error instanceof Error ? error.message : String(error)}`;
+  }
 }
 
 /** `.ts`, `.tsx`, `.py`; `.d.ts` stays apart from `.ts`. */

@@ -16,7 +16,7 @@ import { discoverSolidRouteCandidates } from "../analysis/scope-adapters/solid-r
 import { loadTypescript, strictNulls } from "../project/typescript";
 import { resolveProjectConfigs } from "../project/tsconfig";
 import type { AnalysisReport, AnalyzerArgs } from "../types";
-import { hashProgramInputs, type ProgramInputs } from "./fingerprint";
+import { hashProgramInputs, projectArgs, type ProgramInputs } from "./fingerprint";
 import type { LanguageHost } from "./host";
 import { createPythonTier1, type PythonTier1 } from "./python/session";
 import { alignDefaultExportEvidence } from "./route-identity";
@@ -142,6 +142,7 @@ export function createEngineSession(config: EngineConfig, progress?: AnalyzerPro
 
   const buildTypescript = (nextGeneration: number): TsTier1 => {
     const args = engineArgs(config);
+    const project = projectArgs(args);
     refuseUnanalyzable(args);
     const analyzer = createAnalyzer(args, progress);
     // `loadTypescript` returns the resolved module untyped; name its shape here.
@@ -164,6 +165,12 @@ export function createEngineSession(config: EngineConfig, progress?: AnalyzerPro
       files: sourceFiles.map((file) => path.normalize(file.fileName)),
       tsconfigs: args.tsconfigs ?? (args.tsconfig ? [args.tsconfig] : []),
       typescript: ts.version,
+      project,
+      // The project's own `.d.ts` files the Program read (`vite-env.d.ts`, an imported `types.d.ts`); not its dependencies'.
+      declarations: program
+        .getSourceFiles()
+        .filter((file) => file.isDeclarationFile && isWithin(file.fileName, root) && !file.fileName.split(/[\\/]/).includes("node_modules"))
+        .map((file) => path.normalize(file.fileName)),
     };
     const generation: Generation = {
       id: nextGeneration,

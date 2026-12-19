@@ -134,3 +134,63 @@ describe("engine session", () => {
     expect(engine.tier1().generation.id).toBe(first.generation.id + 1);
   }, 60_000);
 });
+
+// #1028: the hash reruns the build's own config resolution and root list, so it changes exactly when a fresh build would.
+describe("the Program hash follows what the build reads", () => {
+  const files: Record<string, string> = {
+    "tsconfig.base.json": JSON.stringify({ compilerOptions: { strict: true, target: "ES2022", module: "ESNext", moduleResolution: "Bundler", jsx: "preserve" } }),
+    "tsconfig.json": JSON.stringify({ extends: "./tsconfig.base.json", include: ["src"], exclude: ["src/**/*.test.ts"] }),
+    "src/app.ts": '/// <reference path="./types.d.ts" />\nexport const app = (n: Count) => n;\n',
+    "src/types.d.ts": "type Count = number;\n",
+  };
+  const built = () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "srcly-key-"));
+    temporary.push(root);
+    for (const [name, text] of Object.entries(files)) {
+      fs.mkdirSync(path.dirname(path.join(root, name)), { recursive: true });
+      fs.writeFileSync(path.join(root, name), text);
+    }
+    const engine = session(root);
+    const hash = engine.tier1().generation.programHash;
+    const write = (name: string, text: string) => {
+      fs.mkdirSync(path.dirname(path.join(root, name)), { recursive: true });
+      fs.writeFileSync(path.join(root, name), text);
+    };
+    return { root, engine, hash, write };
+  };
+
+  it.each([
+    ["a new file in a new folder", "src/routes/users/page.ts", "export const page = 1;\n"],
+    ["the first .tsx in a .ts-only project", "src/View.tsx", "export const View = () => <div />;\n"],
+    ["a nearer tsconfig the build now finds", "src/tsconfig.json", JSON.stringify({ extends: "../tsconfig.base.json", compilerOptions: { strict: false } })],
+    ["a file added beside one that nothing imports (#796)", "src/orphan.ts", "export const orphan = 1;\n"],
+  ])("changes for %s", (_case, name, text) => {
+    const { engine, hash, write } = built();
+    write(name, text);
+    expect(engine.currentHash()).not.toBe(hash);
+  }, 60_000);
+
+  it("changes for an edit to the config a tsconfig extends", () => {
+    const { engine, hash, write } = built();
+    write("tsconfig.base.json", JSON.stringify({ compilerOptions: { strict: false, target: "ES2022", module: "ESNext", moduleResolution: "Bundler", jsx: "preserve" } }));
+    expect(engine.currentHash()).not.toBe(hash);
+  }, 60_000);
+
+  it("changes for an edit to a .d.ts the Program reads", () => {
+    const { engine, hash, write } = built();
+    write("src/types.d.ts", "type Count = number | bigint;\n");
+    expect(engine.currentHash()).not.toBe(hash);
+  }, 60_000);
+
+  it("keeps the hash for files the build does not read: an excluded test, a .d.ts nothing references", () => {
+    const { root, engine, hash, write } = built();
+    write("src/app.test.ts", 'import { app } from "./app";\napp(1);\n');
+    write("src/globals.d.ts", "declare const BUILD: string;\n");
+    expect(engine.currentHash()).toBe(hash);
+    // A fresh build reads neither file, so the same hash is right.
+    const fresh = session(root).tier1();
+    expect(fresh.generation.programHash).toBe(hash);
+    expect(fresh.program.getSourceFiles().map((file) => path.basename(file.fileName))).not.toEqual(expect.arrayContaining(["app.test.ts"]));
+    expect(fresh.program.getSourceFiles().map((file) => path.basename(file.fileName))).not.toEqual(expect.arrayContaining(["globals.d.ts"]));
+  }, 60_000);
+});
