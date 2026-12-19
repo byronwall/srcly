@@ -23,8 +23,9 @@ not see. On explorEDA this demoted 43 of 51 live hits and 0 of 10 dead files
   git refuses): srcly cannot check what git holds, so no hit is ``high``;
 - a scan outside git (no ``.git`` at or above the root) reads every file, so
   a hit with no git around it can be ``high``. A hit below a folder that holds
-  a ``.git`` (a checkout in a folder of checkouts) is checked against that
-  repo's own index, as above: untracked work there is ``low``;
+  a ``.git`` (a checkout in a folder of checkouts, or a repo nested in the
+  scanned one and not tracked by it) is checked against that repo's own index,
+  as above: untracked work there is ``low``, committed work can be ``high``;
 - it names itself (a usage line in a hand-run script's header: 6 of 7 such
   hits on explorEDA were live, the 7th noise).
 
@@ -156,22 +157,20 @@ def _git_risk(repo: Path, index: Optional[bytes], rels: list[str]) -> tuple[set[
     """
     Which of ``rels`` (relative to ``repo``) git cannot vouch for: (unreadable, unrestorable).
     Unreadable: their repo has a ``.git`` whose index git cannot read. Unrestorable: git holds no
-    copy of their bytes. Outside git, a hit in a repo below ``repo`` is checked against that repo.
+    copy of their bytes. Each hit is checked against the repo that holds it: a repo below ``repo``
+    (a checkout in a folder of checkouts, or one nested in ``repo`` and not tracked by it), else ``repo``.
+    Outside git, a hit in no repo has nothing to check.
     """
-    if index is not None:
-        keep = _restorable(repo, index, rels)
-        return set(), {r for r in rels if r not in keep}
-    if os.path.lexists(repo / ".git"):
-        return set(rels), set()
     unreadable: set[str] = set()
     unrestorable: set[str] = set()
     by_owner: dict[str, list[str]] = {}
     for r in rels:
-        if (sub := _owner(repo, r)) is not None:
-            by_owner.setdefault(sub, []).append(r)
+        by_owner.setdefault(_owner(repo, r) or "", []).append(r)
     for sub, group in by_owner.items():
-        inner = {r: r[len(sub) + 1:] for r in group}
-        sub_index = _index(repo / sub)
+        if not sub and index is None and not os.path.lexists(repo / ".git"):
+            continue  # outside git: the walk read every file
+        inner = {r: r[len(sub) + 1:] if sub else r for r in group}
+        sub_index = _index(repo / sub) if sub else index
         if sub_index is None:
             unreadable |= set(group)
             continue
@@ -260,11 +259,15 @@ def signature(root: Path) -> str:
     # Staging, unstaging or `git add -N` changes what the check reads, and what git can restore, with no change on disk.
     index = _index(repo)
     digest = hashlib.blake2b(index or b"", digest_size=10)
-    if index is None and not os.path.lexists(repo / ".git"):
-        # Outside git, each repo below the root vouches for its own hits: its index is an input too.
-        for sub in _nested_repos(repo):
-            sub_index = _index(repo / sub)
-            digest.update(f"\0{sub}\0{'-' if sub_index is None else len(sub_index)}\0".encode() + (sub_index or b""))
+    # Each repo below the root vouches for its own hits: its index is an input too. Inside git, one the outer
+    # repo ignores holds no hit (the scan skips it), and a worktree's staging must not miss the cache.
+    nested = _nested_repos(repo)
+    if index is not None and nested:
+        ignored = _git(repo, "check-ignore", "-z", "--stdin", stdin="\0".join(nested).encode()) or b""
+        nested = [n for n in nested if n not in set(ignored.decode("utf-8", "replace").split("\0"))]
+    for sub in nested:
+        sub_index = _index(repo / sub)
+        digest.update(f"\0{sub}\0{'-' if sub_index is None else len(sub_index)}\0".encode() + (sub_index or b""))
     listed = digest.hexdigest()
     return listed if repo == root.resolve() else f"{listed}:{cache.fingerprint(repo)}"
 
@@ -312,9 +315,8 @@ def tier_reach(findings: list[Finding], root: Path) -> None:
     # the file walk would read their untracked work as restorable.
     hit_rels = sorted({rel[f.path] for f in hits})
     unreadable, unrestorable = _git_risk(repo, index, hit_rels)
-    # Outside git, the checkouts below the root are separate projects: a module path cannot import across them.
-    outside = index is None and not os.path.lexists(repo / ".git")
-    owner = {r: _owner(repo, r) for r in hit_rels} if outside else {}
+    # The checkouts below the root are separate projects: a module path cannot import across them.
+    owner = {r: _owner(repo, r) for r in hit_rels}
     _tier_unreachable(hits, rel, by_file, {rel[f.path]: stems[f.path] for f in hits}, text, unreadable, unrestorable, owner)
     for f, name in exports:
         # Another file imports the name from a path that ends in its module: an import the graph did not
