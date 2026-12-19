@@ -148,3 +148,17 @@ def test_two_file_pairs_weak_names_and_file_local_reads(tmp_path: Path):
         "Same body, but `KEY` differs per file: keep one that takes it as a parameter, and pass it in.",
         "`sha256Hex` is declared in 2 files with the same body: a.ts:1, b.ts:1. Keep one and import it.",
     ]
+
+
+def test_copies_that_differ_only_in_numbers_say_the_units_may_differ(tmp_path: Path):
+    # 839: one copy takes minutes, the other milliseconds; every parameter is a `number`.
+    body = "export function formatDuration(value: number) {{ const hours = Math.floor(value / {d}); return `${{hours}}h ${{value % {d}}}m`; }}\n"
+    (tmp_path / "minutes.ts").write_text(body.format(d=60))
+    (tmp_path / "millis.ts").write_text(body.format(d=3600000))
+    found, _ = duplicate_helpers.check_files(tmp_path.resolve(), ["millis.ts", "minutes.ts"], "t", float("inf"))
+    assert [f.message for f in found] == [
+        "`formatDuration` is declared in 2 files and no two bodies match: millis.ts:1, minutes.ts:1. "
+        "Compare them: callers in different files may get different answers for one input. "
+        "They differ only in their numbers (`3600000` against `60`): if those are units, the copies do different jobs, "
+        "so give them names that say the unit instead of keeping one."
+    ]
