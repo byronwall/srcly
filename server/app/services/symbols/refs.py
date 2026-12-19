@@ -11,7 +11,7 @@ from __future__ import annotations
 import json
 from collections import defaultdict
 from pathlib import Path
-from typing import Dict, List
+from typing import Dict, Iterable, List
 
 from app.services.symbols.index import SymbolIndex, build_symbol_index
 from app.services.symbols.model import Symbol
@@ -144,11 +144,32 @@ def payload_of(root: Path, file: str, name: str, line: int, idx: SymbolIndex | N
     holds the line. None when the index has none.
     """
     idx = idx or _index(root)
-    spans = [s for s in idx.symbols.values() if s.file == file and s.name == name and s.kind != "module" and s.line <= line <= s.end_line]
-    if not spans:
-        return None
-    found = max(spans, key=lambda s: s.line)
-    return build(idx, found.id)
+    found = _match(idx.symbols.values(), file, name, line)
+    return None if found is None else build(idx, found.id)
+
+
+def _match(symbols: Iterable[Symbol], file: str, name: str, line: int) -> Symbol | None:
+    """The innermost declaration of ``name`` in ``file`` whose span holds ``line``."""
+    spans = [s for s in symbols if s.file == file and s.name == name and s.kind != "module" and s.line <= line <= s.end_line]
+    return max(spans, key=lambda s: s.line) if spans else None
+
+
+def declared(root: Path, file: str, name: str, line: int) -> bool:
+    """
+    Whether the index declares ``name`` on ``file:line`` (``root``-relative), so ``payload_of`` can find
+    it. It reads that one file with the index's own extractor, without building the repo-wide index:
+    ``impact`` asks it before it pays for ``payload_of``.
+    """
+    path = root / file
+    if path.suffix == ".py":
+        from app.services.symbols.python import extract_py
+
+        parts, _ = extract_py(root, [path])
+    else:
+        from app.services.symbols.typescript import extract_ts
+
+        parts, _ = extract_ts(root, [path])
+    return _match((s for part in parts for s in part.symbols), file, name, line) is not None
 
 
 def files_of(root: Path, file: str, name: str, line: int, idx: SymbolIndex | None = None) -> set[str] | None:
