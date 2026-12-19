@@ -11,7 +11,8 @@ path in its environment that names the checkout names the copy (``runners.copy_e
 leading ``env A=b`` word of the test command (``runners.copy_cmd``, #733); ``Integrity`` stops the run loudly if
 the linked folders' links, their top files or ``git status`` change anyway. Each mutant is written into the
 copy's file, run, and the file is restored. Before each mutant the copy's file must equal the checkout's, or the
-run stops. SIGINT and SIGTERM restore the file, kill the test processes and remove the copy.
+run stops. Every end (SIGINT and SIGTERM too) passes through ``lifecycle.Lifecycle``, which kills the test processes,
+removes the copy and writes the receipt.
 
 The run is N/A, with the reason, never "0 survivors", when no test is listed, when the tests fail
 before any mutant, or when the control survives (the tests do not run the function).

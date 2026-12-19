@@ -79,6 +79,9 @@ class Lifecycle:
 
     def __exit__(self, kind, exc, tb) -> bool:
         given = exc
+        # A second Ctrl+C or SIGTERM must not cut the end short: it kills the tests and removes the copy in seconds.
+        old_int = signal.signal(signal.SIGINT, signal.SIG_IGN)
+        signal.signal(signal.SIGTERM, signal.SIG_IGN)
         try:
             self.close()  # the test processes first: the integrity check reads the checkout once they are gone
             if self.guard is not None:
@@ -87,10 +90,13 @@ class Lifecycle:
             exc = e  # the damage report replaces the result or the error
         finally:
             signal.signal(signal.SIGTERM, self._old_term)
+            signal.signal(signal.SIGINT, old_int)
         self.result["end"] = end_of(exc, self.result, self.reached)
         self.result["started"] = time.strftime("%Y-%m-%dT%H:%M:%S%z", time.localtime(self.started))
         self.result["total_s"] = round(time.time() - self.started, 2)
-        if not self.result.get("_list") and self.planned is not None:
+        # Only a run that reached the copy has a command and a test list to record: a stop while planning (a typo in
+        # --tests) must not replace the record of an earlier run that had them. A --list run never gets that far.
+        if self.reached != "plan" and self.planned is not None:
             try:
                 caller.save(self.planned())
             except Exception as e:  # noqa: BLE001 - the records must not hide the run's own end

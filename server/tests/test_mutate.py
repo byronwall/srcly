@@ -433,6 +433,7 @@ def test_every_exit_writes_its_receipt_and_the_planned_records(repo, tmp_path, c
         command.run("mod.py:clamp", PYTEST, tests=["nope.py"], cold=True, fmt="json", receipt=str(receipt))
     end = json.loads(receipt.read_text())["end"]
     assert (end["reason"], end["state"]) == ("stopped", "plan") and "nope.py not found" in end["why"]
+    assert command.caller.load(mid, repo)["tests"] == ["test_mod.py"]  # a stop while planning keeps the record
 
     def boom(self, timeout):
         raise ValueError("boom")
