@@ -41,7 +41,7 @@ class FindingsJob:
 
     def run(self) -> None:
         try:
-            self._result = runner.collect(self.root, fingerprint=self.fingerprint)
+            self._result = runner.collect(self.root, fingerprint=self.fingerprint, isolate=True)
         except Exception as exc:  # noqa: BLE001 - planning itself failed; say so
             self._result = FindingsResult(
                 root=str(self.root), status="na", reason=f"Checks failed to start: {type(exc).__name__}: {exc}"

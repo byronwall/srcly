@@ -12,7 +12,6 @@ from __future__ import annotations
 
 import gzip
 import json
-import os
 import sys
 import threading
 import time
@@ -311,10 +310,6 @@ class ScanJob(ScanObserver):
         return signature, data
 
     def start_findings(self) -> None:
-        # SRCLY_FINDINGS=0 leaves the checks off: the browser smoke reads none of them, and their
-        # in-process analyzers held the GIL against every request while its pages loaded.
-        if os.environ.get("SRCLY_FINDINGS") == "0":
-            return
         if self.findings_job is None:
             self.findings_job = findings.manager.start(self.root_path, self.fingerprint)
 
