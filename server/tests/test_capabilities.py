@@ -1849,3 +1849,18 @@ def test_history_keeps_an_in_window_edit_when_the_rename_after_it_is_dated_befor
     commit_dated(300, "rename a to b, dated before the window")
     r = history(repo, 30)
     assert r["files"]["src/b.ts"] == [1, 0]
+
+
+def test_a_moved_and_edited_file_counts_its_edit_not_all_its_lines(repo):
+    from app.services.capabilities.lenses import changed_files
+
+    body = "".join(f"export const r{i} = {i};\n" for i in range(40))
+    _write(repo, {"src/old-route.ts": body})
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-qm", "route")
+    _git(repo, "mv", "src/old-route.ts", "src/new-route.ts")
+    _write(repo, {"src/new-route.ts": body + "export const extra = 1;\n"})
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-qm", "move and edit")
+    files = changed_files(repo, "HEAD~1", "HEAD")["files"]
+    assert files == {"src/new-route.ts": [1, 0]}
