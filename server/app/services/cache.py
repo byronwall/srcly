@@ -100,7 +100,8 @@ def _is_pruned_dir(name: str) -> bool:
 
 def fingerprint(root: Path) -> str:
     """
-    Hash of everything a scan of ``root`` could depend on.
+    Hash of everything a scan of ``root`` could depend on: each listed file's path, mtime, size and
+    mode (a file that lost its read permission is a change).
 
     Inside a git work tree this hashes the same listing discovery uses, plus
     the ignore-rule files and the names of gitignored files, so editing an
@@ -114,14 +115,14 @@ def fingerprint(root: Path) -> str:
     digest.update(f"srcly={_srcly_version()};format={CACHE_FORMAT}\n".encode())
     if root.is_file():
         st = root.stat()
-        digest.update(f"{root.name}\0{st.st_mtime_ns}\0{st.st_size}\n".encode())
+        digest.update(f"{root.name}\0{st.st_mtime_ns}\0{st.st_size}\0{st.st_mode}\n".encode())
         return digest.hexdigest()
 
     inputs = analysis.git_fingerprint_inputs(root)
     if inputs is not None:
         for path in sorted(inputs.stats):
             st = inputs.stats[path]
-            digest.update(f"{os.path.relpath(path, root)}\0{st.st_mtime_ns}\0{st.st_size}\n".encode())
+            digest.update(f"{os.path.relpath(path, root)}\0{st.st_mtime_ns}\0{st.st_size}\0{st.st_mode}\n".encode())
         for name in sorted(set(inputs.names)):
             digest.update(f"ignored\0{os.path.relpath(name, root)}\n".encode())
         return digest.hexdigest()
@@ -134,7 +135,7 @@ def fingerprint(root: Path) -> str:
                 st = os.stat(os.path.join(dirpath, name))
             except OSError:
                 continue
-            digest.update(f"{rel_dir}/{name}\0{st.st_mtime_ns}\0{st.st_size}\n".encode())
+            digest.update(f"{rel_dir}/{name}\0{st.st_mtime_ns}\0{st.st_size}\0{st.st_mode}\n".encode())
     return digest.hexdigest()
 
 
@@ -170,12 +171,12 @@ def _derived_path(kind: str, root: Path) -> Path:
     return cache_dir().parent / "derived" / f"{kind}-{_entry_key(root)}.pickle"
 
 
-def load_derived(kind: str, root: Path, key: object, root_fingerprint: str) -> Optional[Any]:
+def load_derived(kind: str, root: Path, key: object, root_fingerprint: str) -> Optional[tuple[Any, dict]]:
     """
-    The value saved for ``root`` under ``key``, while the scan fingerprint (``fingerprint(root)``),
-    srcly's code and every stamped file are as they were; None on any miss or read problem.
+    The value saved for ``root`` under ``key`` and the stamps it was saved with, while the scan fingerprint
+    (``fingerprint(root)``), srcly's code and every stamped file are as they were; None on any miss or read problem.
     """
-    from app.services.deps.tsconfig import unchanged
+    from app.services.inputs import unchanged
 
     try:
         with _derived_path(kind, root).open("rb") as f:
@@ -184,14 +185,14 @@ def load_derived(kind: str, root: Path, key: object, root_fingerprint: str) -> O
                 return None
             if head["fingerprint"] != root_fingerprint or head["key"] != key or not unchanged(head["stamps"]):
                 return None
-            return pickle.load(f)
+            return pickle.load(f), {Path(p): st for p, st in head["stamps"].items()}
     except Exception:  # noqa: BLE001 - a cache problem is a miss
         return None
 
 
 def save_derived(kind: str, root: Path, key: object, stamps: dict, value: object, root_fingerprint: str) -> None:
     """
-    Save ``value`` for ``root``. ``root_fingerprint`` and ``stamps`` (path → ``tsconfig.stamp``) must be
+    Save ``value`` for ``root``. ``root_fingerprint`` and ``stamps`` (path → ``inputs.stamp``) must be
     taken before the value was built, so an edit during the build misses next time.
     """
     path = _derived_path(kind, root)

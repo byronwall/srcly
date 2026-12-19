@@ -15,7 +15,8 @@ import tree_sitter_typescript as tstypescript
 from tree_sitter import Language, Node, Parser
 
 from app.services.deps.common import DepEdge, ImportBinding, SymbolDef, emit_symbol_edges
-from app.services.deps.tsconfig import TsConfigResolver, note
+from app.services.deps.tsconfig import TsConfigResolver
+from app.services.inputs import note
 
 TS_EXTENSIONS = {".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".mts", ".cts"}
 _RESOLVE_EXTS = (".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs")
