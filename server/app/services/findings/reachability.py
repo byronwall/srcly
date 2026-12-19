@@ -71,6 +71,7 @@ import re
 import time
 from pathlib import Path
 from typing import Iterable, Iterator, Optional
+from urllib.parse import unquote
 
 from app.services import srcly_config
 from app.services.deps.common import is_test_path, walk_source_files
@@ -114,6 +115,7 @@ _BENCH = re.compile(r"\.bench\.[cm]?[jt]sx?$")
 # Vite's dev server loads this module path from its root: `server.ssrLoadModule("/src/docs/prerender.tsx")`.
 _SSR_LOAD = re.compile(r"""ssrLoadModule\(\s*["'`]([^"'`]+)["'`]""")
 _PATH_TOKEN = re.compile(r"[\w@.-]+(?:/[\w@.\[\]-]+)+")
+_WORD = re.compile(r""""[^"]*"|'[^']*'|`[^`]*`|\S+""")
 _IDENT = frozenset({"identifier", "type_identifier", "shorthand_property_identifier"})
 
 
@@ -347,31 +349,42 @@ def _extension_entries(folder: Path, graph: Graph) -> set[Path]:
     out: set[Path] = set()
     inside = {f.relative_to(folder).as_posix(): f for f in graph.infos if folder in f.parents}
 
-    def add(base: Path, name: str) -> None:
-        """A manifest path is relative to the extension root; a leading ``/`` is that root too."""
-        if "*" in name:  # `web_accessible_resources`: `*` spans folders, as in Chrome
-            pattern = re.compile(".*".join(re.escape(part) for part in name.lstrip("/").split("*")))
-            out.update(f for rel, f in inside.items() if pattern.fullmatch(rel))
-            return
-        hit = graph.resolver._try_module(folder / name.lstrip("/") if name.startswith("/") else base / name)
+    def add(path: Path) -> None:
+        hit = graph.resolver._try_module(path)
         if hit is not None:
             out.add(hit)
 
+    pages: set[Path] = set()
     for name in names:
-        add(folder, name)
+        if "*" in name:  # `web_accessible_resources`: `*` spans folders, as in Chrome
+            pattern = re.compile(".*".join(re.escape(part) for part in name.lstrip("/").split("*")))
+            out.update(f for rel, f in inside.items() if pattern.fullmatch(rel))
+            # A glob can expose pages too (`ui/*.html`); they are no source files, so match them on disk.
+            pages.update(f for rel, f in _html_files(folder).items() if pattern.fullmatch(rel))
+            continue
+        # A manifest path is relative to the extension root; a leading `/` is that root too.
+        add(folder / name.lstrip("/"))
         if name.endswith((".html", ".htm")):
-            # A page's own script URLs resolve from the page, as the browser does.
-            page = folder / name.lstrip("/")
-            try:
-                sources = _script_sources(page.read_text(encoding="utf-8", errors="replace"))
-            except OSError:
-                continue
-            for src in sources:
-                add(page.parent, src)
+            pages.add(folder / name.lstrip("/"))
+    for page in pages:
+        for path in _page_scripts(page, folder):
+            add(path)
     for f in inside.values():
         root = graph.infos[f].tree_root
         for name in _injected_files(root) if root is not None and b"files" in root.text else []:
-            add(folder, name)
+            add(folder / name.lstrip("/"))
+    return out
+
+
+def _html_files(folder: Path) -> dict[str, Path]:
+    """The ``.html`` pages under ``folder`` by path from it, outside ``node_modules`` and hidden folders."""
+    out: dict[str, Path] = {}
+    for top, dirs, files in os.walk(folder):
+        dirs[:] = [d for d in dirs if d != "node_modules" and not d.startswith(".")]
+        for name in files:
+            if name.endswith((".html", ".htm")):
+                path = Path(top) / name
+                out[path.relative_to(folder).as_posix()] = path
     return out
 
 
@@ -461,34 +474,77 @@ def _page_entries(graph: Graph) -> set[Path]:
                 pages.setdefault((f.parent / name).resolve(), f.parent)
     out: set[Path] = set()
     for page, base in pages.items():
-        try:
-            html = page.read_text(encoding="utf-8", errors="replace")
-        except OSError:
-            continue
-        for src in _script_sources(html):
-            hit = graph.resolver._try_module(base / src.lstrip("/") if src.startswith("/") else page.parent / src)
+        for path in _page_scripts(page, base):
+            hit = graph.resolver._try_module(path)
             if hit is not None:
                 out.add(hit)
     return out
 
 
-def _script_sources(html: str) -> list[str]:
-    """The local ``src`` paths of a page's ``<script>`` tags, with no query or fragment."""
+def _local(url: str) -> Optional[str]:
+    """A page URL as a local path with no query or fragment, or None for another origin."""
+    if "://" in url or url.startswith("//"):
+        return None
+    return unquote(re.split(r"[?#]", url, maxsplit=1)[0])
+
+
+def _page_scripts(page: Path, site: Path) -> list[Path]:
+    """
+    The files a page's ``<script src>`` tags load, as the browser resolves them: from the page's folder, or
+    from its first ``<base href>``. A ``/`` path is from ``site``, the folder the page is served from.
+    """
+    try:
+        html = page.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return []
     found: list[str] = []
+    base: list[str] = []
 
     class Page(HTMLParser):
         def handle_starttag(self, tag, attrs):
-            src = dict(attrs).get("src") if tag == "script" else None
-            if src and "://" not in src and not src.startswith("//"):
-                found.append(re.split(r"[?#]", src, maxsplit=1)[0])
+            url = _local(dict(attrs).get("src" if tag == "script" else "href") or "") if tag in ("script", "base") else None
+            if url is None:
+                return
+            if tag == "script" and url:
+                found.append(url)
+            elif tag == "base" and not base:
+                base.append(url)
 
     Page().feed(html)
-    return found
+
+    def at(folder: Path, url: str) -> Path:
+        return site / url.lstrip("/") if url.startswith("/") else folder / url
+
+    folder = page.parent
+    if base:
+        # `<base href="/assets/">` is a folder; `<base href="other.html">` is a page in one.
+        folder = at(page.parent, base[0]) if base[0].endswith("/") or not base[0] else at(page.parent, base[0]).parent
+    return [at(folder, src) for src in found]
+
+
+def _const_objects(root) -> dict[bytes, list]:
+    """The object literal of each ``const NAME = { ... }`` in a file, by name (one name can be declared in two scopes)."""
+    out: dict[bytes, list] = {}
+    stack = [root]
+    while stack:
+        node = stack.pop()
+        if node.type == "lexical_declaration" and node.children and node.children[0].type == "const":
+            for decl in node.named_children:
+                name, value = decl.child_by_field_name("name"), decl.child_by_field_name("value")
+                if name is not None and value is not None and name.type == "identifier" and value.type == "object":
+                    out.setdefault(name.text, []).append(value)
+        stack.extend(node.children)
+    return out
 
 
 def _injected_files(root) -> list[str]:
-    """The string literals of a ``files: [...]`` in the arguments of an injection call (``_INJECTORS``)."""
+    """
+    The string literals of a ``files: [...]`` in the arguments of an injection call (``_INJECTORS``), written
+    inline or in a ``const`` object the call passes by name (``executeScript(options)``).
+    """
     out: list[str] = []
+    consts: Optional[dict[bytes, list]] = None
+    seen: set[int] = set()
     stack = [(root, False)]
     while stack:
         node, injected = stack.pop()
@@ -496,6 +552,12 @@ def _injected_files(root) -> list[str]:
             fn = node.child_by_field_name("function")
             last = fn.child_by_field_name("property") if fn is not None and fn.type == "member_expression" else fn
             injected = injected or (last is not None and last.text.decode() in _INJECTORS)
+        if injected and node.type == "identifier" and node.parent is not None and node.parent.type == "arguments":
+            consts = _const_objects(root) if consts is None else consts
+            for obj in consts.get(node.text, []):
+                if obj.id not in seen:
+                    seen.add(obj.id)
+                    stack.append((obj, True))
         if injected and node.type == "pair":
             key, value = node.child_by_field_name("key"), node.child_by_field_name("value")
             if key is not None and value is not None and key.text.strip(b"\"'") == b"files" and value.type == "array":
@@ -513,7 +575,8 @@ def _run_tokens(command: str) -> set[str]:
     """
     out: set[str] = set()
     for part in re.split(r"&&|\|\||[;|]", command):
-        words = part.split()
+        # A quoted word is one word: `node "scripts/build assets.js"`.
+        words = _WORD.findall(part)
         i = 0
         while i < len(words) and (words[i] in _WRAPPERS or "=" in words[i] or words[i].startswith("-")):
             i += 2 if words[i] in _TAKES_VALUE else 1

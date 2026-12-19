@@ -134,6 +134,36 @@ def test_browser_extension_files_and_documented_scripts_are_entries(tmp_path: Pa
 
 
 
+def test_extension_entries_through_options_base_href_page_globs_and_quoted_doc_paths(tmp_path: Path) -> None:
+    """#670 #681 #682 #683: each of these files is loaded, so none is in the delete plan."""
+    root = tmp_path.resolve()
+    ext = root / "extension"
+    _write(
+        ext / "manifest.json",
+        '{"manifest_version": 3, "background": {"service_worker": "src/worker.js"}, "action": {"default_popup": "ui/popup.html"},'
+        ' "web_accessible_resources": [{"resources": ["ui/*.html"]}]}',
+    )
+    # #670: the injected file is named in a const options object, not in the call.
+    _write(ext / "src" / "worker.js", 'const options = { target: { tabId: 1 }, files: ["src/live.js"] };\nchrome.scripting.executeScript(options);\n')
+    _write(ext / "src" / "live.js", "document.title = 'live';\n")
+    # #682: the page's <base href> moves its scripts to `assets/`.
+    _write(ext / "ui" / "popup.html", '<base href="/assets/">\n<script src="main.js"></script>\n')
+    _write(ext / "assets" / "main.js", "document.title = 'main';\n")
+    _write(ext / "ui" / "main.js", "document.title = 'not loaded';\n")
+    # #681: a glob exposes `ui/help.html`, which loads `../src/help.js`.
+    _write(ext / "ui" / "help.html", '<script src="../src/help.js"></script>\n')
+    _write(ext / "src" / "help.js", "document.title = 'help';\n")
+    # #683: a quoted script path with a space.
+    _write(root / "README.md", 'Build: `node "scripts/sub/build assets.js"`\n')
+    _write(root / "scripts" / "sub" / "build assets.js", "console.log(1);\n")
+    _write(root / "scripts" / "sub" / "forgotten.js", "console.log(1);\n")
+
+    found = analyze(root)
+    got = sorted(Path(f.path).relative_to(root).as_posix() for f in found if f.rule == "unreachable-file")
+
+    assert got == ["extension/ui/main.js", "scripts/sub/forgotten.js"]
+
+
 def test_a_node_preload_is_no_main_script(tmp_path: Path) -> None:
     """#713: `node --import <preload> ... <script>` runs the preload and the script; the script's own arguments run nothing."""
     app = tmp_path.resolve() / "adapter-kit"
