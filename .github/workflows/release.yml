@@ -78,7 +78,7 @@ jobs:
           path: server/dist/*
 
   # Data flow smoke in a real browser: the engine on examples/solid-route
-  # through the API and the client (client/e2e). About 9 minutes in Dec 2026 (76 tests, one worker).
+  # through the API and the client (client/e2e). Two workers: dataflow.spec.ts on its own server pair (playwright.config.ts).
   browser:
     runs-on: ubuntu-latest
     timeout-minutes: 20
