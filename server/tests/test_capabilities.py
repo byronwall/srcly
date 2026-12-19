@@ -1894,3 +1894,11 @@ def test_the_week_preset_counts_back_from_an_old_head(repo):
     commit_dated(1, "recent")
     files = changed_files(repo, "week", head)["files"]
     assert files == {"src/head.ts": [1, 0]}  # the base is "mid", 40 days old: the last commit a week before the head
+
+
+def test_a_claimed_file_emptied_to_zero_loc_is_still_touched(repo):
+    from app.services.capabilities.facts import changed_shares
+
+    node = {"id": "a", "refs": [{"role": "entry", "path": "src/a.ts", "loc": 0}, {"role": "implementation", "path": "src/ignored.md"}]}
+    out = changed_shares([node], {"src/a.ts": (0, 5)})
+    assert out == {"a": (0.0, ["src/a.ts"])}
