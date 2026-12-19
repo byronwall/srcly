@@ -31,7 +31,7 @@ name alone can also point at the wrong method. The view says both.
 from __future__ import annotations
 
 import math
-from collections import defaultdict
+from collections import defaultdict, deque
 from dataclasses import dataclass, field
 from fnmatch import fnmatchcase
 from pathlib import PurePosixPath
@@ -98,6 +98,9 @@ class CallGraph:
         self.spans: Dict[str, Tuple[int, int]] = {}
         # Python class id -> its method resolution order (None: no consistent order).
         self.mros: Dict[str, Optional[List[str]]] = {}
+        # (class, base constructor): a class with no constructor of its own runs its base's at once,
+        # so the step costs no hop. Each class still costs one when it has code to read.
+        self.free: Set[Tuple[str, str]] = set()
         for r in index.references:
             if r.kind in ("call", "instantiate"):
                 self._add(r.source, r.target, r.line)
@@ -111,6 +114,7 @@ class CallGraph:
                 if base:
                     at = next((r.line for r in (index.references[n] for n in index.out.get(s.id, ())) if r.kind == "extends" and r.target == base), s.line)
                     self._add(s.id, base, at)
+                    self.free.add((s.id, self._callee(base)))
         # Python: `super().__init__()` runs the next class with an `__init__` in the constructed
         # class's order, which can be a sibling base (`P(Mixin, Task)`: Mixin's reaches Task's).
         for s in list(S.values()):
@@ -255,26 +259,25 @@ class CallGraph:
     def _reach(self, entry: str) -> Tuple[Dict[str, int], Dict[str, str], int]:
         """Breadth first from ``entry``, so each function gets its fewest hops: the hops of every
         function reached (in visit order), the caller that reached each first, and the calls not
-        followed because the tree stopped at DEPTH."""
+        followed because the tree stopped at DEPTH. A ``free`` step costs no hop."""
         hops: Dict[str, int] = {entry: 0}
         parent: Dict[str, str] = {}
         cut = 0
-        frontier = [entry]
-        d = 0
-        while frontier:
-            nxt: List[str] = []
-            for i in frontier:
-                for c in self.calls.get(i, ()):
-                    if c in hops:
-                        continue
-                    if d >= DEPTH:
-                        cut += 1
-                        continue
-                    hops[c] = d + 1
-                    parent[c] = i
-                    nxt.append(c)
-            frontier = nxt
-            d += 1
+        queue = deque([entry])
+        while queue:
+            i = queue.popleft()
+            d = hops[i]
+            for c in self.calls.get(i, ()):
+                free = (i, c) in self.free
+                h = d if free else d + 1
+                if c in hops and hops[c] <= h:
+                    continue
+                if h > DEPTH:
+                    cut += 1
+                    continue
+                hops[c] = h
+                parent[c] = i
+                queue.appendleft(c) if free else queue.append(c)
         return hops, parent, cut
 
     def walk(self, entry: str) -> Flow:
@@ -282,7 +285,7 @@ class CallGraph:
         hops, _, cut = self._reach(entry)
         files: Dict[str, int] = {}
         for i, d in hops.items():
-            files.setdefault(S[i].file, d)
+            files[S[i].file] = min(d, files.get(S[i].file, d))
         e = S[entry]
         return Flow(id=entry, name=e.name, file=e.file, line=e.line, functions=len(hops), files=list(files.items()), cut=cut)
 
@@ -295,25 +298,26 @@ class CallGraph:
         done: Set[str] = set()
         path: Set[str] = set()
 
-        def visit(i: str, at: List[int]) -> None:
-            rows.append(TreeRow(id=i, depth=hops[i], state="open", at=at))
+        # A row's depth is its place in the tree, one under its caller, also after a free step.
+        def visit(i: str, at: List[int], depth: int) -> None:
+            rows.append(TreeRow(id=i, depth=depth, state="open", at=at))
             done.add(i)
             path.add(i)
             own = self.recursion.get(i)
             first = lambda c: (own if c == i else self.sites[(i, c)])[0]  # noqa: E731
             for c in sorted([*self.calls.get(i, ()), *([i] if own else [])], key=lambda c: (first(c), c)):
                 if c == i:
-                    rows.append(TreeRow(id=i, depth=hops[i] + 1, state="recursion", at=own))
+                    rows.append(TreeRow(id=i, depth=depth + 1, state="recursion", at=own))
                     continue
                 lines = self.sites[(i, c)]
                 if parent.get(c) == i:
-                    visit(c, lines)
+                    visit(c, lines, depth + 1)
                     continue
                 state = "cut" if c not in hops else "recursion" if c in path else "again" if c in done else "later"
-                rows.append(TreeRow(id=c, depth=hops[i] + 1, state=state, at=lines))
+                rows.append(TreeRow(id=c, depth=depth + 1, state=state, at=lines))
             path.discard(i)
 
-        visit(entry, [])
+        visit(entry, [], 0)
         return rows
 
 
