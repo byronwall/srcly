@@ -398,7 +398,7 @@ export default function FlowReader(props: {
     return (
       <div class="mt-1 flex flex-col gap-0.5 text-[12px] tabular-nums">
         <div class="font-mono text-[11.5px] text-[var(--plc-on-muted)] [overflow-wrap:anywhere]">
-          {r.file}:{r.line}
+          {r.file}:{r.declLine}
         </div>
         <div class="text-[var(--plc-on-muted)]">
           {plural(r.endLine - r.line + 1, "line")} · {STATE_HINT[r.state]}

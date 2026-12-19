@@ -105,7 +105,7 @@ export async function flowMarkdown(o: {
     lines += src.length;
     const fence = src.some((l) => l.includes("```")) ? "````" : "```";
     const lang = r.file.match(/\.(\w+)$/)?.[1] ?? "";
-    out.push("", `### ${label(r)} — ${r.file}:${r.line}`, "", `${fence}${lang}`, ...src, fence);
+    out.push("", `### ${label(r)} — ${r.file}:${r.declLine}`, "", `${fence}${lang}`, ...src, fence);
   }
   // Calls not followed from a function left out (shared code) are left out with it.
   const cut = o.rows.map((r, i) => ({ r, i })).filter(({ r, i }) => r.state === "cut" && !(o.up[i] >= 0 && o.skip(o.rows[o.up[i]].file)));
@@ -113,7 +113,7 @@ export async function flowMarkdown(o: {
     out.push("", `## Calls not followed (${cut.length})`, "");
     for (const { r, i } of cut) {
       const p = o.up[i] >= 0 ? o.rows[o.up[i]] : undefined;
-      out.push(`- ${label(r)} — ${r.file}:${r.line}${p ? ` (called from ${label(p)}, line${r.at.length === 1 ? "" : "s"} ${r.at.join(", ")})` : ""}`);
+      out.push(`- ${label(r)} — ${r.file}:${r.declLine}${p ? ` (called from ${label(p)}, line${r.at.length === 1 ? "" : "s"} ${r.at.join(", ")})` : ""}`);
     }
   }
   return { text: out.join("\n") + "\n", functions: open.length, lines };

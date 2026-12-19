@@ -59,7 +59,7 @@ describe("Flows layout", () => {
     expect(preview(sc, new Set([0, 1])).read).toBe(sc.par);
     expect(sc.par).toBe(3);
     // A previewed merge draws its files as one column, named by its first file.
-    const rows = ["x.ts", "p.ts", "u.ts", "q.ts", "v.ts"].map((f, i): FlowRow => ({ id: `${f}#f`, name: "f", file: f, line: 1, endLine: 2, depth: i ? 1 : 0, state: "open", at: [] }));
+    const rows = ["x.ts", "p.ts", "u.ts", "q.ts", "v.ts"].map((f, i): FlowRow => ({ id: `${f}#f`, name: "f", file: f, line: 1, endLine: 2, declLine: 1, depth: i ? 1 : 0, state: "open", at: [] }));
     const st = stairs(rows, () => false, false, new Set(), joins(sc.merges, new Set([0])));
     expect(st.cols).toEqual(["x.ts", "p.ts", "u.ts", "v.ts"]);
     expect(st.members.get("p.ts")).toEqual(["p.ts", "q.ts"]);
@@ -67,7 +67,7 @@ describe("Flows layout", () => {
 });
 
 describe("Flow reader", () => {
-  const r = (name: string, file: string, depth: number, state: FlowRow["state"] = "open", at: number[] = []): FlowRow => ({ id: `${file}#${name}`, name, file, line: 1, endLine: 2, depth, state, at });
+  const r = (name: string, file: string, depth: number, state: FlowRow["state"] = "open", at: number[] = []): FlowRow => ({ id: `${file}#${name}`, name, file, line: 1, endLine: 2, declLine: 1, depth, state, at });
   const rows = [r("main", "a.ts", 0), r("log", "s.ts", 1, "open", [3]), r("fmt", "b.ts", 2, "open", [1]), r("x", "c.ts", 1, "cut", [4]), r("y", "c.ts", 1, "cut", [5]), r("log", "s.ts", 1, "again", [6]), r("go", "b.ts", 1, "open", [7])];
 
   it("draws one column per file read, first visit first, and drops shared rows and columns when hidden", () => {
@@ -86,6 +86,8 @@ describe("Flow reader", () => {
     expect(calls.get(1)!.map((c) => c.row.name)).toEqual(["fmt"]);
     expect(excerpt(10, 14, [12])).toEqual([[10, 14]]);
     expect(excerpt(10, 60, [20, 22, 40], 2)).toEqual([[10, 11], [19, 23], [39, 41]]);
+    // A constructor read from its first field initializer (line 10) starts its excerpt at its own declaration (30).
+    expect(excerpt(10, 60, [11, 40], 1, 8, 30)).toEqual([[10, 12], [30, 30], [39, 41]]);
   });
 
   it("finds rows by name or file and keeps their callers, so the tree still reads", () => {

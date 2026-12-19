@@ -200,6 +200,8 @@ export interface FlowRow {
   /** 1-based; the function's body is `line..endLine` of `file`. */
   line: number;
   endLine: number;
+  /** Where the function itself is declared: inside `line..endLine`, later than `line` for a constructor read with its class's field initializers. */
+  declLine: number;
   /** Hops from the entry. */
   depth: number;
   /** "open": read here (once per function); "again": read above; "later": read below under a nearer caller; "recursion": one of its own callers; "cut": past the depth limit, not read. */
