@@ -30,7 +30,7 @@ The legacy entry point built the full legacy report before it answered anything:
 
 - **Tier 1** builds the primary Program and a lazy evidence provider, and finds routes. It answers `routes`, `routeGraph`, `routePath`, `selectExpression`, `valueFlow`, `functionEffects`, `flowSignature`, `symbolRefs` and the anchor ops. `routes` never calls `buildRouteDataInventory`, which alone costs 17.5 s on visual-notes.
 - **Tier 2** is the legacy report (`fullReport()`), built only by `fileSignals`. It is slow, so only a batch caller asks for it: `srcly report --dataflow` and `srcly compare --dataflow`.
-- `programHash` hashes the sorted `(file, size, mtime)` of the Program's source files, every governing tsconfig, the TypeScript version and the engine version. `status` recomputes it with `stat` calls only. A rebuild bumps `generation`.
+- `programHash` hashes the sorted `(file, size, mtime)` of the Program's source files and of the project's own `.d.ts` files it read, every governing tsconfig, the TypeScript version and the engine version. For a TypeScript Program it also reruns the build's own config resolution (`resolveProjectConfigs`, `programRoots`) and hashes the configs, their options after `extends`, and the root files. So the hash changes when a fresh build would differ (a file in a new folder, an extended config edit, a newly found config) and not for a file the configs exclude. A Python root hashes each built folder's listing instead. A rebuild bumps `generation`.
 - Refresh drops both tiers. There is no incremental invalidation.
 
 ## Outcomes and positions
