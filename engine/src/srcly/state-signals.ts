@@ -269,6 +269,8 @@ export function stateSignals(ts: Ts, files: readonly BoundFile[], rel: (file: st
   const literalWrites: { slot: Slot; value: string; fn: Fn | null; node: Node }[] = [];
   /** Tests (for guards) with the file that binds them. */
   const conditions: { cond: Node; bound: BoundFile }[] = [];
+  const callbackOwners = new Map<Fn, Fn>();
+  const registrations = new Set<Node>();
   type Local = { calls: [Fn, string][]; byName: Map<string, Fn[]> };
   const perFile = new Map<TypeScript.SourceFile, Local>();
   const assignment = (k: TypeScript.SyntaxKind) => k >= ts.SyntaxKind.FirstAssignment && k <= ts.SyntaxKind.LastAssignment;
@@ -315,6 +317,15 @@ export function stateSignals(ts: Ts, files: readonly BoundFile[], rel: (file: st
       } else if (ts.isCallExpression(n)) {
         const c = n.expression;
         if (ts.isIdentifier(c) && w) local.calls.push([w, c.text]);
+        if (w && ts.isPropertyAccessExpression(c) && ["then", "catch", "finally"].includes(c.name.text)) {
+          registrations.add(n);
+          for (const arg of n.arguments) {
+            if (!ts.isIdentifier(arg)) continue;
+            const d = declarationOf(arg);
+            const cb = d && ts.isVariableDeclaration(d) ? d.initializer : d;
+            if (cb && isFn(cb) && owner(cb) === w) callbackOwners.set(cb, w);
+          }
+        }
         const p = pair(c);
         if (p?.role === "setter") {
           // A setter called in the body that makes its cell (an effect that loads a form) is a load, not a transition.
@@ -506,16 +517,23 @@ export function stateSignals(ts: Ts, files: readonly BoundFile[], rel: (file: st
       })(n);
       return hit;
     };
+    const snapshotOf = (e: TypeScript.BinaryExpression, token: Token) => {
+      const other = unwrap(isToken(e.left, token) ? e.right : e.left);
+      return ts.isIdentifier(other) ? declarationOf(other) : null;
+    };
     /**
      * How a test compares the token: `eq` (still current when true), `ne`
      * (superseded when true), or null. A function in the test runs later, or
      * not at all: its comparisons are not the test's.
      */
-    const compares = (cond: Node, token: Token): "eq" | "ne" | null => {
+    const compares = (cond: Node, token: Token, snapshots: Set<Node | null>): "eq" | "ne" | null => {
       let hit: "eq" | "ne" | null = null;
       (function v(x: Node) {
         if (hit || (x !== cond && ts.isFunctionLike(x))) return;
-        if (ts.isBinaryExpression(x) && EQ.has(x.operatorToken.kind) && (isToken(x.left, token) || isToken(x.right, token))) hit = NE.has(x.operatorToken.kind) ? "ne" : "eq";
+        if (ts.isBinaryExpression(x) && EQ.has(x.operatorToken.kind) && (isToken(x.left, token) || isToken(x.right, token))) {
+          snapshots.add(snapshotOf(x, token));
+          hit = NE.has(x.operatorToken.kind) ? "ne" : "eq";
+        }
         ts.forEachChild(x, v);
       })(cond);
       return hit;
@@ -525,30 +543,42 @@ export function stateSignals(ts: Ts, files: readonly BoundFile[], rel: (file: st
      * `id === token` true, `id !== token` false, through `!`, `&&` and `||`.
      * A test that awaits may compare before the await: it proves nothing.
      */
-    const provesCurrent = (cond: TypeScript.Expression, value: boolean, token: Token): boolean => {
-      if (suspends(cond)) return false;
+    const provesCurrent = (cond: TypeScript.Expression, value: boolean, token: Token, snapshot: Node | null): boolean => {
+      if (!snapshot || suspends(cond)) return false;
       const e = unwrap(cond);
-      if (ts.isPrefixUnaryExpression(e) && e.operator === ts.SyntaxKind.ExclamationToken) return provesCurrent(e.operand, !value, token);
+      if (ts.isPrefixUnaryExpression(e) && e.operator === ts.SyntaxKind.ExclamationToken) return provesCurrent(e.operand, !value, token, snapshot);
       if (!ts.isBinaryExpression(e)) return false;
       const op = e.operatorToken.kind;
-      if (EQ.has(op) && (isToken(e.left, token) || isToken(e.right, token))) return NE.has(op) ? !value : value;
-      if (op === ts.SyntaxKind.AmpersandAmpersandToken) return value && (provesCurrent(e.left, true, token) || provesCurrent(e.right, true, token));
-      if (op === ts.SyntaxKind.BarBarToken) return !value && (provesCurrent(e.left, false, token) || provesCurrent(e.right, false, token));
+      if (EQ.has(op) && (isToken(e.left, token) || isToken(e.right, token))) return snapshotOf(e, token) === snapshot && (NE.has(op) ? !value : value);
+      if (op === ts.SyntaxKind.AmpersandAmpersandToken) return value && (provesCurrent(e.left, true, token, snapshot) || provesCurrent(e.right, true, token, snapshot));
+      if (op === ts.SyntaxKind.BarBarToken) return !value && (provesCurrent(e.left, false, token, snapshot) || provesCurrent(e.right, false, token, snapshot));
       return false;
     };
     /** Whether a write runs only while the token is current (`current`), only once it is superseded (`stale`), or either way (null). */
-    const guarded = (n: Node, token: Token, w: Fn): "current" | "stale" | null => {
+    const guarded = (n: Node, token: Token, w: Fn, snapshots: Set<Node | null>): "current" | "stale" | null => {
+      const compare = (cond: Node) => compares(cond, token, snapshots);
       const when = (k: "eq" | "ne" | null) => (k === "eq" ? "current" : k === "ne" ? "stale" : null);
       for (let c: Node = n, p: Node | undefined = n.parent; p && c !== w; c = p, p = p.parent) {
-        if (ts.isIfStatement(p) && c === p.thenStatement && compares(p.expression, token)) return when(compares(p.expression, token));
-        if (ts.isIfStatement(p) && c === p.elseStatement && compares(p.expression, token)) return when(flip(compares(p.expression, token)));
-        if (ts.isConditionalExpression(p) && c === p.whenTrue && compares(p.condition, token)) return when(compares(p.condition, token));
-        if (ts.isBinaryExpression(p) && p.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken && c === p.right && compares(p.left, token)) return when(compares(p.left, token));
+        if (ts.isIfStatement(p) && c !== p.expression) {
+          const test = compare(p.expression);
+          if (test) return when(c === p.thenStatement ? test : flip(test));
+        }
+        if (ts.isConditionalExpression(p) && c !== p.condition) {
+          const test = compare(p.condition);
+          if (test) return when(c === p.whenTrue ? test : flip(test));
+        }
+        if (ts.isBinaryExpression(p) && p.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken && c === p.right) {
+          const test = compare(p.left);
+          if (test) return when(test);
+        }
         if (ts.isBlock(p) || ts.isSourceFile(p)) {
           for (const st of p.statements) {
             if (st === c) break;
             // Code after `if (stale) return;` runs only while the token is current.
-            if (ts.isIfStatement(st) && exitsBlock(st.thenStatement) && compares(st.expression, token)) return when(flip(compares(st.expression, token)));
+            if (ts.isIfStatement(st) && exitsBlock(st.thenStatement)) {
+              const test = compare(st.expression);
+              if (test) return when(flip(test));
+            }
           }
         }
       }
@@ -562,11 +592,13 @@ export function stateSignals(ts: Ts, files: readonly BoundFile[], rel: (file: st
       }
       return false;
     };
-    /** A bump whose value the body keeps (`const id = ++version`, `id = ++version`): the body's own request is the current one. */
-    const captured = (n: Node) => {
+    // Only prefix increment returns the new value, and only to the binding the guard reads.
+    const captured = (n: Node, snapshot: Node | null) => {
+      if (!snapshot || !ts.isPrefixUnaryExpression(n)) return false;
       let p = n.parent;
       while (ts.isParenthesizedExpression(p)) p = p.parent;
-      return (ts.isVariableDeclaration(p) && p.initializer !== undefined) || (ts.isBinaryExpression(p) && p.operatorToken.kind === ts.SyntaxKind.EqualsToken && p.right !== undefined);
+      if (ts.isVariableDeclaration(p)) return p === snapshot;
+      return ts.isBinaryExpression(p) && p.operatorToken.kind === ts.SyntaxKind.EqualsToken && unwrap(p.right) === n && declarationOf(p.left) === snapshot;
     };
 
     /**
@@ -575,10 +607,10 @@ export function stateSignals(ts: Ts, files: readonly BoundFile[], rel: (file: st
      * superseding call bumps the token at any `await`, so `await` drops the
      * proof; the body's own captured bump makes it.
      */
-    type Flow = { set: boolean; clear: boolean; current: boolean };
+    type Flow = { set: boolean; current: boolean };
     /** Ways a statement ends: on to the next one, `return`, `throw`, an unlabeled `break`/`continue`, or one to a label. */
     type Run = { normal: Flow[]; exits: Flow[]; throws: Flow[]; breaks: Flow[]; labeled: Map<string, Flow[]> };
-    const dedupe = (flows: Flow[]) => [...new Map(flows.map((f) => [`${f.set}${f.clear}${f.current}`, f])).values()];
+    const dedupe = (flows: Flow[]) => [...new Map(flows.map((f) => [`${f.set}${f.current}`, f])).values()];
     const none = (normal: Flow[] = []): Run => ({ normal, exits: [], throws: [], breaks: [], labeled: new Map() });
     const join = (runs: Run[]): Run => {
       const labeled = new Map<string, Flow[]>();
@@ -594,32 +626,35 @@ export function stateSignals(ts: Ts, files: readonly BoundFile[], rel: (file: st
     /**
      * Whether some way out of `body` leaves `slot` set while the token may be
      * superseded: a `return`, a `throw` or the end of the body, after any
-     * `finally`. Writes in a nested function run later, so they are not this
-     * body's, except that reaching a callback in `handoff` hands the slot's
-     * cleanup to it (that callback is checked on its own).
+     * `finally`. Registering a callback cannot prove it will run. A promise
+     * can reject, or the registration itself can be skipped.
      */
-    const leaves = (body: Fn, slot: string, token: Token, entry: Flow, handoff: ReadonlySet<Node> = new Set()): boolean => {
-      // States seen inside each open `try`: a rejected await or a throwing call reaches `catch` from any of them.
-      const seen: Flow[][] = [];
+    const leaves = (body: Fn, slot: string, token: Token, entry: Flow, snapshot: Node | null): boolean => {
+      // Route suspension failures to the nearest enclosing try. Its catch and
+      // finally run outside that handler, so their failures propagate outward.
+      const uncaught: Flow[] = [];
+      let rejected = uncaught;
+      const suspend = (f: Flow) => {
+        const resumed = { ...f, current: false };
+        rejected.push(resumed);
+        return resumed;
+      };
       const effects = (n: Node, f: Flow): Flow => {
         let out = f;
-        const note = () => seen.forEach((s) => s.push(out));
         (function v(x: Node) {
-          if (x !== n && ts.isFunctionLike(x)) {
-            if (handoff.has(x)) out = { set: false, clear: true, current: true };
-            return;
-          }
+          if (ts.isFunctionLike(x)) return;
           ts.forEachChild(x, v);
-          if (ts.isAwaitExpression(x) || ts.isYieldExpression(x)) out = { ...out, current: false };
+          if (rejected !== uncaught && ts.isCallExpression(x) && !writesAt.has(x)) rejected.push(out);
+          if (registrations.has(x)) out = { ...out, current: false };
+          if (ts.isAwaitExpression(x) || ts.isYieldExpression(x)) out = suspend(out);
           for (const w of writesAt.get(x) ?? []) {
             const maybe = conditional(x, n);
-            if (w.slot.key === token.slot && w.bump && mayAlias(w.receiver, token.receiver)) out = { ...out, current: captured(w.node) && !maybe };
+            if (w.slot.key === token.slot && w.bump && mayAlias(w.receiver, token.receiver)) out = { ...out, current: captured(w.node, snapshot) && !maybe };
             else if (keyOfWrite(w) === slot) {
               const cleared = resets(w.node);
-              out = maybe ? { ...out, set: out.set || !cleared, clear: out.clear || cleared } : { ...out, set: !cleared, clear: cleared };
+              out = { ...out, set: !cleared || (maybe && out.set) };
             }
           }
-          note();
         })(n);
         return out;
       };
@@ -638,20 +673,19 @@ export function stateSignals(ts: Ts, files: readonly BoundFile[], rel: (file: st
         if (ts.isBlock(st)) return seq(st.statements, f);
         if (ts.isIfStatement(st)) {
           const g = effects(st.expression, f);
-          return join([branch(st.thenStatement, { ...g, current: g.current || provesCurrent(st.expression, true, token) }), branch(st.elseStatement, { ...g, current: g.current || provesCurrent(st.expression, false, token) })]);
+          return join([branch(st.thenStatement, { ...g, current: g.current || provesCurrent(st.expression, true, token, snapshot) }), branch(st.elseStatement, { ...g, current: g.current || provesCurrent(st.expression, false, token, snapshot) })]);
         }
         if (ts.isReturnStatement(st)) return { ...none(), exits: [st.expression ? effects(st.expression, f) : f] };
         if (ts.isThrowStatement(st)) return { ...none(), throws: [effects(st.expression, f)] };
         if (ts.isBreakStatement(st) || ts.isContinueStatement(st)) return st.label ? { ...none(), labeled: new Map([[st.label.text, [f]]]) } : { ...none(), breaks: [f] };
         if (ts.isTryStatement(st)) {
-          const inside: Flow[] = [f];
-          seen.push(inside);
+          const outer = rejected;
+          rejected = [];
           const tried = run(st.tryBlock, f);
-          seen.pop();
-          const thrown = [...inside, ...tried.throws];
-          const caught = st.catchClause
-            ? join([{ ...tried, throws: [] }, run(st.catchClause.block, { set: thrown.some((x) => x.set), clear: thrown.some((x) => x.clear), current: false })])
-            : tried;
+          tried.throws = dedupe([...tried.throws, ...rejected]);
+          rejected = outer;
+          const handler = st.catchClause?.block;
+          const caught = handler ? join([{ ...tried, throws: [] }, ...tried.throws.map((x) => run(handler, x))]) : tried;
           if (!st.finallyBlock) return caught;
           const fin = st.finallyBlock;
           // A finally runs on every way out, then that way out goes on, unless the finally leaves itself.
@@ -669,10 +703,11 @@ export function stateSignals(ts: Ts, files: readonly BoundFile[], rel: (file: st
           const head = ts.isForStatement(st) ? [st.initializer, st.condition, st.incrementor] : ts.isForInStatement(st) || ts.isForOfStatement(st) || ts.isWhileStatement(st) || ts.isDoStatement(st) ? [st.expression] : [];
           // `for await` suspends at each pass.
           const waits = ts.isForOfStatement(st) && !!st.awaitModifier;
-          const g = head.reduce((x, h) => (h ? effects(h, x) : x), waits ? { ...f, current: false } : f);
+          const initial = head.reduce((x, h) => (h ? effects(h, x) : x), f);
+          const g = waits ? suspend(initial) : initial;
           const pass = run(st.statement, g);
           // Zero or more passes: the loop ends from the head, after a pass, or at a `break`.
-          const ends = [g, ...pass.normal, ...pass.breaks].map((x) => (waits ? { ...x, current: false } : x));
+          const ends = [g, ...pass.normal.map((x) => waits ? suspend(x) : x), ...pass.breaks.map((x) => waits ? suspend(x) : x)];
           return { ...pass, normal: dedupe(ends), breaks: [] };
         }
         if (ts.isSwitchStatement(st)) {
@@ -700,7 +735,7 @@ export function stateSignals(ts: Ts, files: readonly BoundFile[], rel: (file: st
       };
       const code = (body as TypeScript.FunctionLikeDeclaration).body;
       const result = code ? (ts.isBlock(code) ? seq(code.statements, entry) : none([effects(code, entry)])) : none([entry]);
-      return [...result.normal, ...result.exits, ...result.throws, ...result.breaks].some((x) => x.set && !x.current);
+      return [...result.normal, ...result.exits, ...result.throws, ...rejected, ...result.breaks].some((x) => x.set && !x.current);
     };
 
     const reach = (f: Fn, seen = new Set<Fn>()): Set<Fn> => {
@@ -717,17 +752,20 @@ export function stateSignals(ts: Ts, files: readonly BoundFile[], rel: (file: st
       entry.bumpers.add(b.fn!);
     }
     for (const { token, bumpers, name: tokenName } of byToken.values()) {
-      type Use = { guarded: Map<string, { name: string; nodes: Node[] }>; sets: Map<string, Node[]> };
+      type Use = { guarded: Map<string, { name: string; nodes: Node[]; snapshots: Set<Node | null> }>; sets: Map<string, Node[]> };
       const users = new Map<Fn, Use>();
       // A bumper is a guard user too (`const id = ++version`): it is left out only of its own `missing` list.
       for (const x of inFile) {
         if (!x.fn || x.slot.key === token.slot) continue;
         const k = keyOfWrite(x);
-        let u = users.get(x.fn);
-        if (!u) users.set(x.fn, (u = { guarded: new Map(), sets: new Map() }));
-        const when = guarded(x.node, token, x.fn);
+        const writer = callbackOwners.get(x.fn) ?? x.fn;
+        let u = users.get(writer);
+        if (!u) users.set(writer, (u = { guarded: new Map(), sets: new Map() }));
+        const snapshots = new Set<Node | null>();
+        const when = guarded(x.node, token, x.fn, snapshots);
         if (when === "current") {
-          const g = u.guarded.get(k) ?? { name: x.slot.name, nodes: [] };
+          const g = u.guarded.get(k) ?? { name: x.slot.name, nodes: [], snapshots };
+          for (const snapshot of snapshots) g.snapshots.add(snapshot);
           g.nodes.push(x.node);
           u.guarded.set(k, g);
         } else if (when === null && !resets(x.node)) u.sets.set(k, [...(u.sets.get(k) ?? []), x.node]);
@@ -743,7 +781,7 @@ export function stateSignals(ts: Ts, files: readonly BoundFile[], rel: (file: st
       );
       const findings: StateToken["findings"] = [];
       for (const [f, u] of guardUsers) {
-        for (const [key, { name, nodes }] of u.guarded) {
+        for (const [key, { name, nodes, snapshots }] of u.guarded) {
           // Dropped only when no way out of the work leaves the slot set while the token may be
           // superseded. The work is the function and each callback it hands the guarded writes to;
           // a path through the function that leaves before it reaches that callback counts too.
@@ -753,8 +791,9 @@ export function stateSignals(ts: Ts, files: readonly BoundFile[], rel: (file: st
           const first = Math.min(...nodes.map((n) => n.getStart()));
           const stuck = (u.sets.get(key) ?? []).some((n) => n.getStart() < first);
           const callbacks = new Set(nodes.map((n) => ts.findAncestor(n.parent, ts.isFunctionLike) as Node).filter((b) => b !== f));
+          const snapshot = snapshots.size === 1 ? [...snapshots][0] : null;
           const left =
-            leaves(f, key, token, { set: !stuck, clear: true, current: false }, callbacks) || [...callbacks].some((b) => leaves(b as Fn, key, token, { set: true, clear: true, current: false }));
+            leaves(f, key, token, { set: !stuck, current: false }, snapshot) || [...callbacks].some((b) => leaves(b as Fn, key, token, { set: true, current: false }, snapshot));
           if (!left) continue;
           const missing = [...bumpers].filter((b) => b !== f && !bumperWrites.get(b)!.has(key)).map((b) => fnOf(b));
           if (missing.length) findings.push({ slot: name, writer: fnOf(f), lines: unique(nodes.map(line)), stuck, missing });

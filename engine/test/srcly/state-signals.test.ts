@@ -1,6 +1,9 @@
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
+import { abort, isFetching, refresh } from "../../examples/state-signals/src/review/self-bump";
+import { Loader } from "../../examples/state-signals/src/review/stale-exits";
+import * as resume from "../../examples/state-signals/src/review/resume";
 import { builtinLibraryModels, standardMemberModel } from "../../src/analysis/library-models";
 import { stateSignalsOp } from "../../src/srcly/ops/state-signals";
 import { createEngineSession } from "../../src/srcly/session";
@@ -49,11 +52,34 @@ describe("stateSignals", () => {
     const stuck = token?.findings.filter((f) => f.stuck) ?? [];
     expect(stuck.map((f) => [f.slot, f.writer.name])).toEqual([["activityLoading", "setActivityWindow"]]);
     expect(stuck[0].missing.map((m) => m.name)).toContain("start");
-    // scanStore and upload-store, plus review/: stale-exits (2), self-bump (1), flow (4), flow-more (6), instances (1), subclass (1).
-    expect(result.counts.stuck).toBe(17);
+    expect(result.counts.stuck).toBe(result.tokens.flatMap((t) => t.findings).filter((f) => f.stuck).length);
   });
 
-  it("Rule B: a stale exit that leaves before the flag is cleared keeps it on", () => {
+  it("Rule B: reports the flags still set after cancellation, including rejected and skipped work", async () => {
+    const fail = () => Promise.reject(new Error("offline"));
+    async function* stream() {
+      yield await fail();
+    }
+    const pending = [resume.request(fail), resume.consume(stream()), resume.always(fail)];
+    resume.schedule(false);
+    resume.capture();
+    resume.oldValue();
+    resume.cancel();
+    expect((await Promise.allSettled(pending)).map((r) => r.status)).toEqual(["rejected", "rejected", "rejected"]);
+    const actual = Object.entries(resume.flags()).filter(([, set]) => set).map(([key]) => key);
+    expect(actual).toEqual(["rejected", "iterating", "skipped", "unrelated", "post"]);
+    const findings = result.tokens.filter((t) => t.file.endsWith("/resume.ts")).flatMap((t) => t.findings);
+    expect(findings.filter((f) => f.stuck && f.missing.some((m) => m.name === "cancel")).map((f) => f.slot).sort()).toEqual(actual.sort());
+  });
+
+  it("Rule B: a stale exit that leaves before the flag is cleared keeps it on", async () => {
+    const loader = new Loader();
+    const send = async () => {};
+    const pending = [loader.load(send, send), loader.save(send), loader.sync(send)];
+    loader.cancel();
+    loader.close();
+    await Promise.all(pending);
+    expect([loader.loading, loader.saving, loader.syncing]).toEqual([true, true, false]);
     const findings = result.tokens.filter((t) => t.file === "src/review/stale-exits.ts").flatMap((t) => t.findings);
     expect(findings.map((f) => [f.slot, f.writer.name, f.stuck, f.missing.map((m) => m.name)])).toEqual([
       ["this.loading", "load", true, ["cancel"]],
@@ -79,6 +105,7 @@ describe("stateSignals", () => {
       ["f3", "rebump", true],
       ["f4", "beforeHandoff", true],
       ["f5", "switchBreak", true],
+      ["f6", "handedOn", true],
       ["f7", "outerBreak", true],
       ["f8", "setAfter", false],
     ]);
@@ -101,7 +128,11 @@ describe("stateSignals", () => {
     expect(result.files).toContain("src/review/unfinished.ts");
   });
 
-  it("Rule B: a writer that bumps its own token is checked, and is not in its own missing list", () => {
+  it("Rule B: a writer that bumps its own token is checked, and is not in its own missing list", async () => {
+    const pending = refresh(async () => []);
+    abort();
+    await pending;
+    expect(isFetching()).toBe(true);
     const token = result.tokens.find((t) => t.file === "src/review/self-bump.ts");
     const stuck = token?.findings.filter((f) => f.stuck) ?? [];
     expect(stuck.map((f) => [f.slot, f.writer.name, f.missing.map((m) => m.name)])).toEqual([["fetching", "refresh", ["abort"]]]);

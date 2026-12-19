@@ -18,4 +18,5 @@ export function abort() {
   version++;
 }
 
+export const isFetching = () => fetching;
 export const shown = () => rows;
