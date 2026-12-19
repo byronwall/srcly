@@ -42,6 +42,8 @@ export function useHighlightedCode(args: {
       start?: number;
       end?: number;
       wasIndentationReduced?: boolean;
+      /** The top of a whole file, sent before the rest is highlighted. */
+      partial?: boolean;
       error?: string;
     }>) => {
       const result = event.data;
@@ -59,6 +61,10 @@ export function useHighlightedCode(args: {
         end: result.end ?? null,
         reduced: Boolean(result.wasIndentationReduced),
       };
+      if (result.partial) {
+        apply(r);
+        return;
+      }
       if (wholeRequest?.id === result.id) whole = { ...wholeRequest, result: r };
       apply(r);
     };
