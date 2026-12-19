@@ -379,7 +379,7 @@ def run(root: Path, applied: list[Finding], planner: Callable) -> Outcome:
     try:
         with lifecycle.terminate_as_exit():
             copy = scratch / "repo"
-            linked = sandbox.copy_checkout(top, copy)
+            linked = sandbox.copy_checkout(top, copy, workspace_in_copy=True)
             guard.watch(top, linked)
             scripts, setup, out.notes = plan_scripts(copy, packages, touched, deleting)
             copy_ignored(copy, top, {s.pkg.path for s in scripts + setup})
