@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import os
+
 from app.services.dataflow import state
 from app.services.dataflow.models import StateSignalsResult
 
@@ -119,13 +121,24 @@ def test_viewer_marks_only_from_the_run_behind_the_tree(tmp_path):
     store.write_text("x\n")
     report = _report()
     report.root, report.fingerprint, report.started = str(tmp_path), "fp", store.stat().st_mtime + 1
+    report.digests = state.file_digests(report)
     state.saved.save(state.KIND, tmp_path, report.as_dict())
     shown = report.key()
     assert _state_markers(store, str(tmp_path), shown)[state.METRIC]
     assert _state_markers(store, str(tmp_path), None) == {}
-    # A refresh of the same files replaces the saved run: the open tree's key no longer marks.
+    # 594: a refresh that finds the same things keeps the key, so the open tree keeps its marks.
     report.started += 1
     state.saved.save(state.KIND, tmp_path, report.as_dict())
+    assert _state_markers(store, str(tmp_path), shown)[state.METRIC]
+    # A refresh that finds something else is another result: the open tree's key no longer marks.
+    changed = state.StateReport.from_dict(report.as_dict())
+    changed.result.statuses = []
+    state.saved.save(state.KIND, tmp_path, changed.as_dict())
+    assert changed.key() != shown and _state_markers(store, str(tmp_path), shown) == {}
+    state.saved.save(state.KIND, tmp_path, report.as_dict())
+    # 595: a restore brings other bytes with an older mtime (`rsync -a`): no marks on lines that may have moved.
+    store.write_text("y\nx\n")
+    os.utime(store, (report.started - 10, report.started - 10))
     assert _state_markers(store, str(tmp_path), shown) == {}
 
 
