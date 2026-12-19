@@ -213,6 +213,30 @@ def test_a_vite_root_without_a_package_json_has_its_page_scripts_and_ssr_modules
     assert got == ["site/dead.ts"]
 
 
+def test_an_ssr_module_path_built_from_strings_is_read(tmp_path: Path) -> None:
+    """#835: draftably's `prove-frameworks.ts` writes a script that calls `ssrLoadModule(${JSON.stringify(...)})` with a
+    path built by `replace` on a `const` of two literals. A path srcly cannot read (a parameter) adds nothing."""
+    root = tmp_path.resolve()
+    _write(root / "package.json", '{"name": "studio", "scripts": {"prove": "node scripts/prove.ts"}}')
+    _write(root / "scripts" / "prove.ts", (
+        "import { existsSync, writeFileSync } from 'node:fs';\n"
+        "const entry = existsSync('src/entry-server.tsx') ? '/src/entry-server.tsx' : '/src/entry-server.ts';\n"
+        "writeFileSync('proof.mjs', `const vite = await createServer();\n"
+        "await vite.ssrLoadModule(${JSON.stringify(entry.replace('entry-server', 'proof-server'))});`);\n"
+        "export async function load(vite: { ssrLoadModule(p: string): unknown }, path: string) {\n"
+        "  await vite.ssrLoadModule(path);\n"
+        "  return vite.ssrLoadModule(true ? '/src/direct.ts' : `/src/direct.ts`);\n"
+        "}\n"
+    ))
+    _write(root / "src" / "proof-server.tsx", "export const render = () => '';\n")
+    _write(root / "src" / "direct.ts", "export {};\n")
+    _write(root / "src" / "dead.ts", "export {};\n")
+
+    got = sorted(Path(f.path).relative_to(root).as_posix() for f in analyze(root) if f.rule == "unreachable-file")
+
+    assert got == ["src/dead.ts"]
+
+
 def test_a_subfolder_scan_reads_the_evidence_outside_it(tmp_path: Path) -> None:
     """#716: a scan of a subfolder lists exactly what a scan of the repository lists there, for every reach rule."""
     import subprocess
