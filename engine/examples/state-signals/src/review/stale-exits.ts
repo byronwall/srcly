@@ -38,7 +38,12 @@ export class Loader {
   async sync(send: () => Promise<void>) {
     const request = this.request;
     this.syncing = true;
-    await send();
+    try {
+      await send();
+    } catch {
+      this.syncing = false;
+      return;
+    }
     if (request !== this.request) {
       this.syncing = false;
       return;

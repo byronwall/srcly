@@ -4,8 +4,8 @@
 // `canClear`), `rebump` (bumping again does not make an old request current),
 // `beforeHandoff` (returns before it schedules the callback that clears),
 // `switchBreak` (a stale case breaks before the clear).
-// Not stuck: `handedOn` (the callback clears on both branches, and every path
-// reaches it).
+// STUCK: `handedOn` clears on both branches of a success callback, but
+// rejection skips that callback altogether.
 let gen = 0;
 let f1 = false;
 let f2 = false;
