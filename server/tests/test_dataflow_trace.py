@@ -136,6 +136,22 @@ def test_impact_on_a_type_member_lists_the_uses_the_checker_binds(capsys):
     assert "## Uses the checker binds to this member (1 in 1 file: 1 read)" in text
 
 
+def test_impact_selects_a_quoted_type_member(capsys, tmp_path):
+    # #816, #741: `'aria-label'` is a member's name too; `--symbol aria-label` picks it and lists its bound uses.
+    (tmp_path / "tsconfig.json").write_text('{ "compilerOptions": { "strict": true, "target": "es2022" }, "include": ["src"] }\n')
+    src = tmp_path / "src"
+    src.mkdir()
+    (src / "props.ts").write_text("export type Props = {\n  'aria-label': string;\n  title: string;\n};\n")
+    # #741: `Props["aria-label"]` in a type is a use of the member too.
+    (src / "use.ts").write_text('import type { Props } from "./props";\nexport type Label = Props["aria-label"];\nexport const label = (p: Props): Label => p["aria-label"];\n')
+    status, text, err = _run(capsys, str(src / "props.ts"), command="impact", symbol="aria-label", root=str(tmp_path))
+    assert status == 0, err
+    assert "# Impact of type member aria-label (src/props.ts:2)" in text
+    assert "## Uses the checker binds to this member (2 in 1 file: 1 read, 1 type)" in text
+    assert "- src/use.ts:2 type `export type Label" in text
+    assert "- src/use.ts:3 read" in text
+
+
 def test_impact_lists_callers_that_discard_the_result(capsys, tmp_path):
     # #667: `await runDelete(id)` keeps no result, so Readers is 0; the call is still a proven caller.
     (tmp_path / "tsconfig.json").write_text('{ "compilerOptions": { "strict": true, "target": "es2022" }, "include": ["src"] }\n')
