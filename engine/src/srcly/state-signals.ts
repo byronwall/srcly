@@ -253,7 +253,7 @@ export function stateSignals(ts: Ts, files: readonly BoundFile[], rel: (file: st
       obj = { ...v, path: false };
       next = 1;
     } else obj = object(base);
-    if (obj.path && obj.slot) return { slot: obj.slot, life: obj.life, receiver: obj.receiver };
+    if (obj.path && obj.slot && obj.receiver.key === "this") return { slot: obj.slot, life: obj.life, receiver: obj.receiver };
     const at0 = chain[next];
     const decl = declarationOf(at0.name);
     if (classField(decl)) {
@@ -273,7 +273,7 @@ export function stateSignals(ts: Ts, files: readonly BoundFile[], rel: (file: st
     }
     if (!obj.slot) return null;
     // A field of a field path (`this.state.x`, or an alias of one) is the path's slot.
-    if (at0.name.text === "current") return { slot: obj.slot, life: obj.life, receiver: obj.receiver };
+    if (obj.path || at0.name.text === "current") return { slot: obj.slot, life: obj.life, receiver: obj.receiver };
     const name = at0.name.text;
     return { slot: { key: `${obj.slot.key}.${name}`, name: `${obj.slot.name}.${name}`, home: obj.slot.home, line: obj.slot.line }, life: obj.life, receiver: obj.receiver };
   };
@@ -580,7 +580,13 @@ export function stateSignals(ts: Ts, files: readonly BoundFile[], rel: (file: st
     /** Whether an expression may be the token. */
     const isToken = (e: TypeScript.Expression, token: Token) => {
       const a = access(e);
-      return !!a && a.slot.key === token.slot && mayAlias(a.receiver, token.receiver);
+      if (!a || a.slot.key !== token.slot) return false;
+      if (mayAlias(a.receiver, token.receiver)) return true;
+      // A local instance can be this when the call names that instance.
+      const fn = owner(e);
+      return a.receiver.key === "this" && !!fn && !!sites.get(fn)?.some((site) =>
+        ts.isPropertyAccessExpression(site.expression) && object(site.expression.expression).receiver.key === token.receiver.key,
+      );
     };
     /** An `await` or `yield` in a node, outside the functions in it. */
     const suspends = (n: Node): boolean => {
@@ -830,12 +836,18 @@ export function stateSignals(ts: Ts, files: readonly BoundFile[], rel: (file: st
       return [...result.normal, ...result.exits, ...result.throws, ...rejected, ...result.breaks].some((x) => x.set && (cancel ? x.bumped : !x.current));
     };
 
-    const byToken = new Map<string, { token: Token; bumpers: Set<Fn>; name: string }>();
+    const byToken = new Map<string, { token: Token; bumpers: Map<Fn, Set<Fn>>; name: string }>();
     for (const b of bumps) {
       const k = keyOfWrite(b);
       let entry = byToken.get(k);
-      if (!entry) byToken.set(k, (entry = { token: { slot: b.slot.key, receiver: b.receiver }, bumpers: new Set(), name: b.slot.name }));
-      entry.bumpers.add(b.fn!);
+      if (!entry) byToken.set(k, (entry = { token: { slot: b.slot.key, receiver: b.receiver }, bumpers: new Map(), name: b.slot.name }));
+      // Report the named owner, but check the body that actually increments
+      // the token. A callback can run after its owner has returned.
+      const body = lifetime(b.node);
+      if (!isFn(body)) continue;
+      const bodies = entry.bumpers.get(b.fn!);
+      if (bodies) bodies.add(body);
+      else entry.bumpers.set(b.fn!, new Set([body]));
     }
     for (const { token, bumpers, name: tokenName } of byToken.values()) {
       type Use = { guarded: Map<string, { name: string; nodes: Node[]; snapshots: Set<Node | null>; write: Write }>; sets: Map<string, Node[]> };
@@ -879,15 +891,17 @@ export function stateSignals(ts: Ts, files: readonly BoundFile[], rel: (file: st
             leaves(f, key, token, { set: !stuck, current: false }, snapshot) || [...callbacks].some((b) => leaves(b as Fn, key, token, { set: true, current: false }, snapshot));
           if (!left) continue;
           const target = write.receiver.key === "this" ? keyOfWrite({ slot: write.slot, receiver: token.receiver }) : key;
-          const missing = [...bumpers].filter((b) => {
+          const missing = [...bumpers].filter(([b, bodies]) => {
             if (b === f) return false;
-            const uses = sites.get(b) ?? [undefined];
-            return uses.some((site) => leaves(b, target, token, { set: true, current: false }, null, { site, stack: new Set([b]), busy: stuck }));
-          }).map((b) => fnOf(b));
+            return [...bodies].some((body) => {
+              const uses = sites.get(body) ?? [undefined];
+              return uses.some((site) => leaves(body, target, token, { set: true, current: false }, null, { site, stack: new Set([body]), busy: stuck }));
+            });
+          }).map(([b]) => fnOf(b));
           if (missing.length) findings.push({ slot: name, writer: fnOf(f), lines: unique(nodes.map(line)), stuck, missing });
         }
       }
-      tokens.push({ file, token: tokenName, bumpers: [...bumpers].map((b) => fnOf(b)), guardUsers: guardUsers.map(([f]) => fnOf(f)), findings });
+      tokens.push({ file, token: tokenName, bumpers: [...bumpers.keys()].map((b) => fnOf(b)), guardUsers: guardUsers.map(([f]) => fnOf(f)), findings });
     }
   }
 

@@ -163,7 +163,12 @@ describe("stateSignals", () => {
       await pending;
       if (panel.isBusy()) missing.push(cancel === panel.viaParameter ? "cancel" : cancel.name);
     }
-    expect(missing).toEqual(["cancel", "wrongReceiver", "shadow", "conditional"]);
+    const abort = panel.makeAbort();
+    const pending = panel.start();
+    abort();
+    await pending;
+    if (panel.isBusy()) missing.push("makeAbort");
+    expect(missing).toEqual(["cancel", "wrongReceiver", "shadow", "conditional", "makeAbort"]);
     const findings = result.tokens.filter((t) => t.file.endsWith("/call-receivers.ts")).flatMap((t) => t.findings);
     expect(findings.filter((f) => f.stuck).flatMap((f) => f.missing.map((b) => b.name)).sort()).toEqual(missing.sort());
   });

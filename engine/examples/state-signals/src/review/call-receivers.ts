@@ -58,4 +58,8 @@ export function conditional(clear = false) {
   if (clear) panel.busy = false;
 }
 
+export function makeAbort() {
+  return () => { panel.token++; };
+}
+
 export const isBusy = () => panel.busy;
