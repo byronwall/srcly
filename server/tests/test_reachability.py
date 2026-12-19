@@ -305,8 +305,11 @@ def test_messages_name_the_right_action(tmp_path: Path) -> None:
     _write(app / "src" / "group.ts", 'import { rankBetween } from "./rank";\nexport { rankBetween };\nexport const g = rankBetween;\n')
     _write(app / "src" / "lib.ts", "export function used() { return inner(); }\nexport function inner() { return 1; }\nexport function lone() { return 2; }\n"
         "export const retry = 1;\nexport const again = (retry: number) => retry + 1;\n"
-        "export type Element = {};\nexport const el = (): JSX.Element => null;\n")
-    _write(app / "src" / "lib.test.ts", 'import { inner, lone, retry, Element } from "./lib";\nimport { spare } from "./alias";\ninner(); lone(); spare; retry;\n')
+        "export type Element = {};\nexport const el = (): JSX.Element => null;\n"
+        # #687: a call to itself is no use by the file; a namespace merged into a function is a second binding.
+        "export function walk(n: number): number { return n ? walk(n - 1) : 0; }\n"
+        "export function tag() {}\nexport namespace tag { export const x = 1; }\n")
+    _write(app / "src" / "lib.test.ts", 'import { inner, lone, retry, Element, walk, tag } from "./lib";\nimport { spare } from "./alias";\ninner(); lone(); spare; retry;\n')
     _write(app / "src" / "alias.ts", 'import { rankBetween } from "./rank";\nexport { rankBetween as spare };\n')
     # A destructured local in an `export { }` clause is the file's own; a default export of a local is no use of it.
     _write(app / "src" / "own.ts", "const [item] = [1];\nconsole.log(item);\nconst feature = 1;\nexport { item };\nexport default feature;\n")
@@ -337,6 +340,8 @@ def test_messages_name_the_right_action(tmp_path: Path) -> None:
     assert got[("lib.ts", 6, "test-only-export")] == "`Element` is imported only by tests; no production code uses it"
     assert got[("lib.ts", 2, "test-only-export")] == "`inner` is imported only by tests; its own file uses it too"
     assert got[("lib.ts", 3, "test-only-export")] == "`lone` is imported only by tests; no production code uses it"
+    assert got[("lib.ts", 8, "test-only-export")] == "`walk` is imported only by tests; no production code uses it"
+    assert got[("lib.ts", 9, "test-only-export")] == "`tag` is imported only by tests"
 
 
 def test_a_published_library_keeps_its_api_through_its_build_config(tmp_path: Path) -> None:
