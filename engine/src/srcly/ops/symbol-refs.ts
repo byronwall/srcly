@@ -3,6 +3,7 @@ import path from "node:path";
 import type * as TypeScript from "typescript";
 import type { AnalysisCancellationToken } from "../../analysis/cancellation";
 import { symbolRefsResultSchema, type SymbolRef, type SymbolRefTarget, type SymbolRefsResult } from "../contracts/symbol-refs";
+import { nestedConfigs, type TsconfigInfo } from "../../project/tsconfig";
 import { EngineError } from "../protocol";
 import { checkGeneration, requireTypescript, type EngineSession, type TsTier1 } from "../session";
 
@@ -99,6 +100,7 @@ const slash = (file: string) => file.split(path.sep).join("/");
 
 export type Routed = { program: TypeScript.Program; checker: TypeScript.TypeChecker };
 const routedByTier = new WeakMap<TsTier1, Map<string, Routed>>();
+const nestedByTier = new WeakMap<TsTier1, TsconfigInfo[]>();
 
 /**
  * The Program a file binds in, when it is not the primary. The primary Program uses one
@@ -127,7 +129,11 @@ export function owners(tier1: TsTier1): (file: string) => Routed | undefined {
       o.jsxImportSource ?? null,
       o.types ?? null,
     ]);
-  const differs = resolution.configs.filter((c) => c.file !== primary.file && c.fileNames.length > 0 && resolves(c.options) !== resolves(primary.options));
+  // A config below the root that discovery never read (a root config with files of its own hides it) can
+  // still own files of the primary: the deepest config holding a file decides how its imports resolve.
+  let nested = nestedByTier.get(tier1);
+  if (!nested) nestedByTier.set(tier1, (nested = nestedConfigs(ts, tier1.args.root, resolution.configs.map((c) => c.file), primary.fileNames)));
+  const differs = [...resolution.configs, ...nested].filter((c) => c.file !== primary.file && c.fileNames.length > 0 && resolves(c.options) !== resolves(primary.options));
   if (!differs.length) return () => undefined;
   const nearest = new Map<string, (typeof differs)[number]>();
   for (const config of [primary, ...differs]) {
