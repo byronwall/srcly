@@ -405,6 +405,10 @@ class TsModuleResolver:
                 return q
         return None
 
+    def verbatim(self, file: Path) -> bool:
+        """Whether the config over ``file`` keeps every import but ``import type`` (``verbatimModuleSyntax``)."""
+        return any(cfg.verbatim for cfg in self.tsconfigs.for_dir(file.parent))
+
     def resolve(self, spec: str, from_file: Path) -> Optional[Path]:
         if spec.startswith("."):
             return self._try_module(from_file.parent / spec)
@@ -706,7 +710,9 @@ def build_ts_edges(
     Parse TS/JS files and return importer → imported edges (barrels passed through).
 
     An import whose names are used only in type positions (`x: Foo`, `typeof foo`) is a type edge, as
-    with the `type` keyword: TypeScript and bundlers drop it from the output. A relative or absolute
+    with the `type` keyword: TypeScript and bundlers drop it from the output. Under `verbatimModuleSyntax`
+    (or `preserveValueImports`) only `import type` is dropped: `import { type X } from "./a"` still loads
+    `./a`, so it is a value edge to that module. A relative or absolute
     import that resolves to no file goes to ``unresolved`` (``target`` is the specifier), when given.
     """
     program = TsProgram(root, files)
@@ -719,11 +725,15 @@ def build_ts_edges(
         bindings = program.bindings_for(f)
         locals_ = set(info.import_locals)
         usages, value_used = collect_ts_usages(info, locals_) if locals_ else ({}, set())
-        type_used = {local for refs in usages.values() for local, _ in refs} - value_used
+        verbatim = program.resolver.verbatim(f)
+        # Under verbatimModuleSyntax a name with no `type` keyword is kept, however it is used.
+        type_used = set() if verbatim else {local for refs in usages.values() for local, _ in refs} - value_used
         for local in type_used & set(bindings):
             bindings[local].type_only = True
 
         def types_only(imp: TsImport) -> bool:
+            if verbatim:
+                return imp.type_only
             return imp.type_only or (bool(imp.names) and all(n.type_only or n.local in type_used for n in imp.names))
 
         for imp in info.imports:
@@ -745,6 +755,10 @@ def build_ts_edges(
                 continue
             if target == f:
                 continue
+            if verbatim and not imp.type_only and imp.names and all(n.type_only for n in imp.names):
+                # `import { type X } from "./a"` / `export { type X } from "./a"`: emitted as `import {} from "./a"`,
+                # which loads the module though every name is erased.
+                edges.append(DepEdge(source=f, target=target, symbols=[], type_only=False, line=imp.line, spec=imp.source))
             if imp.kind in ("static", "namespace") and imp.names:
                 continue  # bound above
             if imp.kind == "reexport" and imp.names:

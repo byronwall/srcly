@@ -69,14 +69,17 @@ def changed_files(root: Path, base: str = "pr", head: Optional[str] = None) -> D
             f = root / p
             if not p or f.is_symlink() or not f.is_file():
                 continue
-            if p in files:  # the base tracks it, so Git read the untracked copy as deleted
-                edit = _untracked_against_base(root, sha, p)
-                if edit:
-                    files[p] = edit
-                else:
-                    del files[p]
+            try:
+                if p in files:  # the base tracks it, so Git read the untracked copy as deleted
+                    edit = _untracked_against_base(root, sha, p)
+                    if edit:
+                        files[p] = edit
+                    else:
+                        del files[p]
+                    continue
+                data = f.read_bytes()
+            except OSError:  # gone since the listing: a deleted file adds nothing (a tracked one stays deleted)
                 continue
-            data = f.read_bytes()
             if b"\0" not in data[:8000]:  # Git's binary test
                 files[p] = [data.count(b"\n") + (1 if data and not data.endswith(b"\n") else 0), 0]
     return {

@@ -162,3 +162,18 @@ def test_reporting_dependencies_use_new_contract(tmp_path: Path):
     payload = build_dependencies(tmp_path)
     assert payload["root"] == ""
     assert {"source": "a.ts#a", "target": "b.ts#b", "symbols": ["b"]} in payload["edges"]
+
+
+def test_verbatim_module_syntax_keeps_an_inline_type_import_as_a_load(tmp_path: Path):
+    """#793: with verbatimModuleSyntax, `import { type X }` still loads the module; only `import type` is erased."""
+    for app, options in (("on", '"verbatimModuleSyntax": true'), ("off", '"strict": true')):
+        write(tmp_path, f"{app}/tsconfig.base.json", '{ "compilerOptions": { %s } }' % options)
+        write(tmp_path, f"{app}/tsconfig.json", '{ "extends": "./tsconfig.base.json" }')
+        write(tmp_path, f"{app}/main.ts", 'import { type A } from "./a";\nimport type { B } from "./b";\nimport { C } from "./c";\nlet x: A | B | C;\n')
+        for name in "abc":
+            write(tmp_path, f"{app}/{name}.ts", f"export type {name.upper()} = 1;\n")
+    edges = edge_map(build_dependency_graph(tmp_path, use_cache=False))
+    assert edges[("on/main.ts", "on/a.ts")].type_only is None  # emitted as `import {} from "./a"`
+    assert edges[("on/main.ts", "on/b.ts")].type_only is True
+    assert edges[("on/main.ts", "on/c.ts")].type_only is None  # kept: no `type` keyword
+    assert all(edges[("off/main.ts", f"off/{n}.ts")].type_only is True for n in "abc")

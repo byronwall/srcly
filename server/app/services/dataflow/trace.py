@@ -898,11 +898,16 @@ def run_impact(session: Session, file: Path, rel: str, anchor: Anchor, limit: in
         return render_impact_function(Graph(forward), anchor.title, limit), forward, True, []
     graphs = [(anchor.title, graph)]
     name, at = anchor.params.get("name"), anchor.params.get("line")
+    missing = ""
     if result["outcome"] == "unsupported" and name and at and file.suffix != ".py" and any(d.kind == "type member" and d.line == at for d in declarations(file, name)):
         # A member declared in a type has no value of its own. The checker binds its uses in every file
         # (`s.updateChart` to the state type's `updateChart`, not to `crossfilter.updateChart`).
         progress(f"uses the checker binds to {name}")
-        bound = member_uses(session, rel, name, at)
+        try:
+            bound = member_uses(session, rel, name, at)
+        except TraceError as exc:
+            # The trace still answers: the bound uses are a part of their own, named when missing (#817).
+            bound, missing = [], f"\n## Uses the checker binds to this member\n- {exc.message}\n"
         if bound:
             # The reads in its own file are traced as before (a props type's `props.label`), the member's
             # own only; the bound uses in every file are listed beside them.
@@ -920,10 +925,10 @@ def run_impact(session: Session, file: Path, rel: str, anchor: Anchor, limit: in
         # A field or prop declared in a type has no value of its own: trace each `x.name` read instead.
         sites = member_reads(file, name)
         if not sites:
-            return render_trace(result, anchor.title, limit, None), result, False, []
+            return render_trace(result, anchor.title, limit, None) + missing, result, False, []
         graphs = _trace_reads(session, rel, sites, limit, name)
     text, drawn = render_impact_value(graphs, anchor.title, limit)
-    return text, [g.result for _, g in graphs], drawn, []
+    return text + missing, [g.result for _, g in graphs], drawn, []
 
 
 def _trace_reads(session: Session, rel: str, sites: list, limit: int, name: str) -> list[tuple[str, Graph]]:

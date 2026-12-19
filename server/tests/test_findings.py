@@ -141,6 +141,19 @@ def test_builtin_ts_rules_flag_type_safety_escapes() -> None:
     assert "2 non-null assertions" in found[2].message
 
 
+def test_builtin_ts_rules_check_mts_and_cts_files(tmp_path: Path) -> None:
+    """#680: an .mts or .cts file is TypeScript too, so the built-in rules check it."""
+    from app.services.findings.tools import run
+
+    root = tmp_path.resolve()
+    files = [root / name for name in ("a.ts", "b.mts", "c.cts")]
+    for f in files:
+        f.write_text("export type A = any;\n", encoding="utf-8")
+    tool_run, found = run(builtin_ts.BuiltinTsTool(root, [str(f) for f in files]))
+    assert tool_run.ok, tool_run.reason
+    assert sorted((Path(f.path).name, f.rule) for f in found) == [("a.ts", "explicit-any"), ("b.mts", "explicit-any"), ("c.cts", "explicit-any")]
+
+
 def test_builtin_ts_rules_flag_ts_nocheck() -> None:
     found = builtin_ts.check_source("/x/a.tsx", b"// @ts-nocheck\nexport const A = () => <div />;\n", "srcly-ts")
     assert [f.rule for f in found] == ["ts-nocheck"]
@@ -291,6 +304,20 @@ exit 1
 def test_portable_mode_skips_project_tools(tools_repo: Path) -> None:
     """Compare snapshots have no node_modules: both sides use only portable checkers."""
     assert [t.id for t in plan_tools(tools_repo, portable=True)] == ["ruff", "srcly-ts", "srcly-reach", "srcly-solid", "srcly-async", "srcly-effects", "srcly-dup-types", "srcly-dup-helpers", "srcly-import-cycles"]
+
+
+def test_a_git_ignored_app_gets_no_tsc(tmp_path: Path) -> None:
+    """#815: a tsconfig.json in a folder Git ignores is not a project of the repo, so tsc does not run there."""
+    import subprocess
+
+    root = tmp_path.resolve()
+    _write(root / ".gitignore", "scratch/\n")
+    _write(root / "tsconfig.json", '{ "include": ["src"] }')
+    _write(root / "scratch" / "app" / "tsconfig.json", '{ "include": ["src"] }')
+    _write(root / "web" / "tsconfig.json", '{ "include": ["src"] }')
+    assert [p.relative_to(root).as_posix() for p in typescript.tsconfigs(root, root)] == ["scratch/app/tsconfig.json", "tsconfig.json", "web/tsconfig.json"]
+    subprocess.run(["git", "init", "-q", str(root)], check=True)
+    assert [p.relative_to(root).as_posix() for p in typescript.tsconfigs(root, root)] == ["tsconfig.json", "web/tsconfig.json"]
 
 
 def test_solution_tsconfig_expands_to_its_references(tmp_path: Path) -> None:
