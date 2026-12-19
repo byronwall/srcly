@@ -752,6 +752,8 @@ export type History =
       mailmap: boolean;
       /** The first CODEOWNERS file GitHub would read, with each listed file's owners; null without one. */
       codeowners: { file: string; owners: Record<string, string[]> } | null;
+      /** Submodule paths: their history is their own, so churn under them is unknown, not zero. */
+      unmeasured: string[];
     }
   | { status: "unavailable"; reason: string };
 
@@ -811,17 +813,22 @@ export const TEST_GAPS: QuadrantPreset = {
 /**
  * One point per built capability with code of its own: x its churn, y its own test lines per 100 LOC.
  * Untested on purpose stays off the plot (its author said why). Unclaimed code is one point per
- * folder, as the treemap splits it, at 0 test lines: no capability links a test to it.
+ * folder, as the treemap splits it, at 0 test lines: no capability links a test to it. A point with
+ * any code in a submodule (`unmeasured`) is left out and listed in `unmeasured`: its churn is unknown.
  */
-export function testGapPoints(map: CapMap, files: Record<string, [number, number]>): { id: string; x: number; y: number }[] {
+export function testGapPoints(map: CapMap, files: Record<string, [number, number]>, submodules: string[]): { points: { id: string; x: number; y: number }[]; unmeasured: string[] } {
   const churn = churnPer100(map, files);
+  const inSub = (p: string) => submodules.some((s) => p === s || p.startsWith(`${s}/`));
+  const unmeasured: string[] = [];
+  const measured = (id: string, paths: string[]) => (paths.some(inSub) ? (unmeasured.push(id), false) : true);
   const claimed = map.nodes
     .filter((n) => n.state === "built" && churn.has(n.id) && n.tests.lines_per_100_loc !== null)
+    .filter((n) => measured(n.id, n.refs.filter((r) => r.role !== "tests" && (r.loc ?? 0) > 0).map((r) => r.path)))
     .map((n) => ({ id: n.id, x: churn.get(n.id)!, y: n.tests.lines_per_100_loc! }));
   const loose = unclaimedGroups(map)
-    .filter((g) => g.loc > 0)
+    .filter((g) => g.loc > 0 && measured(`${UNCLAIMED}:${g.folder}`, g.files.map((f) => f.path)))
     .map((g) => ({ id: `${UNCLAIMED}:${g.folder}`, x: (g.files.reduce((s, f) => s + (files[f.path] ? files[f.path][0] + files[f.path][1] : 0), 0) / g.loc) * 100, y: 0 }));
-  return [...claimed, ...loose];
+  return { points: [...claimed, ...loose], unmeasured };
 }
 
 // --- Ownership: who changed each capability's code over the window.

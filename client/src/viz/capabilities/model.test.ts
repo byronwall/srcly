@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { RECIPE_URL, SCHEMA_URL, UNCLAIMED, blastRadius, changedShares, draftPrompt, layout, riskScores, scanRisk, testLevel, type CapMap, type CapNode } from "./model";
+import { RECIPE_URL, SCHEMA_URL, UNCLAIMED, blastRadius, changedShares, draftPrompt, layout, riskScores, scanRisk, testGapPoints, testLevel, type CapMap, type CapNode } from "./model";
 
 const node = (id: string, parent: string | null, children: string[], direct: number, files: [string, number][] = []): CapNode => ({
   id,
@@ -219,6 +219,20 @@ describe("riskScores", () => {
     // A claimed file the scan lacks counts as unchecked code, so the inspector can say the rate is partial.
     const missing = riskScores({ ...map, nodes: [node("m", null, [], 200, [["src/x.ts", 100], ["src/gone.ts", 100]])] }, new Map([["src/x.ts", { ccn: 12, fn: null, findings: 0 }]]));
     expect(missing.detail.get("m")).toMatchObject({ perK: 0, checkedLoc: 100, loc: 200 });
+  });
+});
+
+describe("testGapPoints", () => {
+  it("leaves out a point with code in a submodule, whose churn the parent's history lacks, and lists it", () => {
+    const tested = (n: CapNode): CapNode => ({ ...n, tests: { ...n.tests, lines_per_100_loc: 10 } });
+    const m: CapMap = {
+      ...map,
+      nodes: [tested(node("app", null, [], 100, [["src/a.ts", 100]])), tested(node("lib", null, [], 100, [["vendor/lib/x.ts", 100]]))],
+      unclaimed: [{ path: "src/old.ts", loc: 10, new: false }, { path: "vendor/lib/helper.ts", loc: 10, new: false }],
+    };
+    const { points, unmeasured } = testGapPoints(m, { "src/a.ts": [30, 20], "src/old.ts": [5, 0] }, ["vendor/lib"]);
+    expect(points.map((p) => [p.id, p.x])).toEqual([["app", 50], [`${UNCLAIMED}:src`, 50]]);
+    expect(unmeasured).toEqual(["lib", `${UNCLAIMED}:vendor/lib`]);
   });
 });
 
