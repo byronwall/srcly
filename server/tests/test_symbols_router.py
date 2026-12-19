@@ -284,6 +284,30 @@ def test_constructor_flow_follows_field_initializers_and_super(client, flow_repo
     ]
 
 
+def test_mixin_super_init_reaches_the_next_class_in_the_mro(client, tmp_path: Path):
+    # 677: P(Mixin, Task) runs Mixin.__init__, whose super().__init__() runs Task.__init__.
+    (tmp_path / ".git").mkdir()
+    (tmp_path / "dep.py").write_text("def mixin_dep():\n    pass\n\ndef task_dep():\n    pass\n", encoding="utf-8")
+    (tmp_path / "p.py").write_text(
+        "from dep import mixin_dep, task_dep\n\n"
+        "class Mixin:\n    def __init__(self, *args):\n        mixin_dep()\n        super().__init__(*args)\n\n"  # 3
+        "class Task:\n    def __init__(self):\n        task_dep()\n\n"  # 8
+        "class P(Mixin, Task):\n    pass\n\n"  # 12
+        "def make():\n    return P()\n",  # 15
+        encoding="utf-8",
+    )
+    flows = {f["id"]: f["files"] for f in client.get("/api/symbols/flows", params={"path": str(tmp_path)}).json()["flows"]}
+    assert flows == {"p.py#make": [["p.py", 0], ["dep.py", 3]]}
+    assert _rows(client, (tmp_path, "tree-sitter"), "p.py#make") == [
+        ("p.py#make", 0, "open", []),
+        ("p.py#P", 1, "open", [16]),
+        ("p.py#Mixin.__init__", 2, "open", [12]),
+        ("dep.py#mixin_dep", 3, "open", [5]),
+        ("p.py#Task.__init__", 3, "open", [6]),
+        ("dep.py#task_dep", 4, "open", [10]),
+    ]
+
+
 def test_constructor_flow_follows_an_inherited_python_init(client, tmp_path: Path):
     # 646
     (tmp_path / ".git").mkdir()
