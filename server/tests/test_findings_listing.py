@@ -278,3 +278,19 @@ def test_a_tsc_project_error_is_kept_when_tsc_also_checked_files(tmp_path, monke
     findings, files = tool.check()
     assert files == [str(root / "a.ts")]
     assert [(f.rule, f.path) for f in findings] == [("TS6053", str(config))]
+
+
+def test_a_mistyped_tsc_code_after_a_clean_tsc_is_no_clean_zero(tmp_path):
+    """#491: `TS23222` is no TypeScript diagnostic, so a clean tsc says nothing about it; `TS2322` is a real 0."""
+    from app.services.findings.model import FindingsResult
+    from app.services.findings.tools import Tool, run
+
+    root = tmp_path.resolve()
+    (root / "a.ts").write_text("export const a = 1;\n", encoding="utf-8")
+    tsc = Tool(id="tsc:tsconfig.json", tool="tsc", label="tsc", source="project", root=root, extensions=(".ts",), timeout=10)
+    tsc.check = lambda: ([], [str(root / "a.ts")])
+    tool_run, _ = run(tsc)
+    got = listing.build(root, FindingsResult(root=str(root), status="ok", tools=[tool_run], findings=[]), [tsc], ["TS2322", "TS23222"])
+    assert [(r["rule"], r["count"], r["status"]) for r in got["rules"]] == [("TS2322", 0, "ran"), ("TS23222", None, "unknown")]
+    assert "not a TypeScript diagnostic code" in got["rules"][1]["reason"]
+    assert got["unknown_rules"] == ["TS23222"]
