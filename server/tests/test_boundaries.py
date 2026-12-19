@@ -129,3 +129,50 @@ def test_boundaries_find_value_paths_and_skip_types_and_server_files(tmp_path: P
     # No [boundaries] table: no tool, so no finding and no change for the project.
     (root / "srcly.toml").write_text('[layers]\nui = ["src/ui/**"]\n', encoding="utf-8")
     assert boundaries.plan(root) == []
+
+
+def test_one_written_import_is_one_finding_and_a_folded_reach_names_what_its_path_proves(tmp_path: Path):
+    """#794: X12, a specifier match and a file match on one import line are one fix; X13, the shown path's targets."""
+    root = tmp_path.resolve() / "repo"
+    files = {
+        "package.json": '{ "name": "root", "private": true }',
+        "pnpm-workspace.yaml": "packages:\n  - packages/*\n  - apps/*\n",
+        "packages/pkg/package.json": '{ "name": "pkg", "exports": { "./analysis": "./src/analysis/index.ts" } }',
+        "packages/pkg/src/analysis/index.ts": 'export { run } from "./run";\nexport { plan } from "./plan";\n',
+        "packages/pkg/src/analysis/run.ts": "export const run = 1;\n",
+        "packages/pkg/src/analysis/plan.ts": "export const plan = 2;\n",
+        "apps/app/package.json": '{ "name": "app", "dependencies": { "pkg": "workspace:*" } }',
+        "apps/app/src/main.ts": 'import { run, plan } from "pkg/analysis";\nconsole.log(run, plan);\n',
+        "apps/app/src/lib/index.ts": 'export { x } from "./x";\nexport { y } from "./y";\n',
+        "apps/app/src/lib/x.ts": "export const x = 1;\n",
+        "apps/app/src/lib/y.ts": "export const y = 2;\n",
+        "apps/app/src/a.ts": 'import { y } from "./lib";\nconsole.log(y);\n',
+        "apps/app/src/b.ts": 'import { x } from "./lib";\nconsole.log(x);\n',
+        "srcly.toml": "[boundaries]\n"
+        '"no analysis" = { from = ["apps/app/src/main.ts"], import = ["pkg/analysis", "packages/pkg/src/analysis/run.ts"] }\n'
+        '"no lib" = { from = ["apps/app/src/a.ts", "apps/app/src/b.ts"], reach = ["apps/app/src/lib/index.ts", "apps/app/src/lib/x.ts"] }\n',
+    }
+    for rel, text in files.items():
+        (root / rel).parent.mkdir(parents=True, exist_ok=True)
+        (root / rel).write_text(text, encoding="utf-8")
+    subprocess.run(["git", "init", "-q", str(root)], check=True)
+    [tool] = boundaries.plan(root)
+    tool_run, found = run(tool)
+    assert tool_run.ok, tool_run.reason
+    got = sorted((Path(f.path).relative_to(root).as_posix(), f.line, f.message) for f in found)
+    assert got == [
+        # a.ts's path ends at y.ts: it proves the barrel, not x.ts, which only b.ts reaches.
+        (
+            "apps/app/src/a.ts",
+            1,
+            '"no lib": apps/app/src/a.ts reaches apps/app/src/lib/index.ts: a.ts:1 ("./lib" → apps/app/src/lib/index.ts → apps/app/src/lib/y.ts); '
+            "2 files import apps/app/src/lib/index.ts: apps/app/src/a.ts:1, apps/app/src/b.ts:1 (also from 1 other from file)",
+        ),
+        # One import line: one finding, though run.ts matches as a file and plan.ts only by the written "pkg/analysis".
+        (
+            "apps/app/src/main.ts",
+            1,
+            '"no analysis": apps/app/src/main.ts:1 imports "pkg/analysis" → packages/pkg/src/analysis/index.ts → packages/pkg/src/analysis/run.ts, '
+            "which matches packages/pkg/src/analysis/run.ts, pkg/analysis",
+        ),
+    ]
