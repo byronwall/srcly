@@ -132,7 +132,35 @@ def _restorable(repo: Path, index: bytes, rels: Iterable[str]) -> set[str]:
     # --stdin-paths applies each path's clean filters (autocrlf, LFS), as `git add` would.
     out = _git(repo, "hash-object", "--stdin-paths", stdin="".join(f"{r}\n" for r in want).encode())
     hashes = out.decode().split() if out is not None else []
-    return {r for r, h in zip(want, hashes) if h == blobs[r]} if len(hashes) == len(want) else set()
+    if len(hashes) != len(want):
+        return set()
+    same = [r for r, h in zip(want, hashes) if h == blobs[r]]
+    # Equal blobs are not yet equal bytes after `git restore`: it skips a skip-worktree path and writes the file
+    # as the filters (`eol=lf`, autocrlf, LFS) smudge it. Keep what a restore would give back byte for byte.
+    flags = _git(repo, "ls-files", "-v", "-z")
+    skipped = {e[2:] for e in flags.decode("utf-8", "replace").split("\0") if e[:1] in ("S", "s")} if flags is not None else set(same)
+    same = [r for r in same if r not in skipped]
+    if not same:
+        return set()
+    out = _git(repo, "cat-file", "--batch", "--filters", stdin="".join(f"{blobs[r]} {r}\n" for r in same).encode())
+    given = _batch_blobs(out, len(same)) if out is not None else None
+    if given is None:
+        return set()
+    return {r for r, data in zip(same, given) if (repo / r).read_bytes() == data}
+
+
+def _batch_blobs(out: bytes, count: int) -> Optional[list[bytes]]:
+    """The contents in ``git cat-file --batch`` output (``<sha> blob <size>``, the bytes, a newline); None when it does not parse."""
+    blobs, pos = [], 0
+    for _ in range(count):
+        end = out.find(b"\n", pos)
+        head = out[pos:end].split() if end >= 0 else []
+        if len(head) != 3 or head[1] != b"blob":
+            return None
+        size = int(head[2])
+        blobs.append(out[end + 1 : end + 1 + size])
+        pos = end + 1 + size + 1
+    return blobs
 
 
 def _owner(root: Path, rel: str) -> Optional[str]:
