@@ -627,6 +627,11 @@ export function browserPropertyRead(member: { owner: string; name: string } | nu
   return Boolean(member && (member.owner === "Location" || (member.owner === "Document" && member.name === "cookie")));
 }
 
+/** A property write to `document.cookie` or the page's URL (`location.href = …`): the browser keeps it outside the program. */
+export function browserPropertyWrite(member: { owner: string; name: string } | null): boolean {
+  return browserPropertyRead(member);
+}
+
 export function assumedProof(detail: string, locations: ProgramEvidenceLocation[]): ProgramProof {
   return { kind: "external-call", detail, locations };
 }

@@ -2,7 +2,7 @@ import path from "node:path";
 import type * as TypeScript from "typescript";
 import type { AnalysisCancellationToken } from "../cancellation";
 import { boundaryRole, builtinLibraryModels, builtinTsModel, standardMemberModel } from "../library-models";
-import { browserCall, browserMember, calleeName, lastName } from "../program-evidence-support";
+import { browserCall, browserMember, browserPropertyWrite, calleeName, lastName } from "../program-evidence-support";
 
 /**
  * What a function touches (M6, T14). A walk over the callable's own body
@@ -46,7 +46,7 @@ export type EffectsReport = {
 export const EFFECTS_BUDGET = { callables: 64, depth: 6 };
 
 export const ASSUMPTIONS = [
-  "ECMAScript and DOM intrinsics (TypeScript's own lib) are taken as pure unless named here or by a library model row's role (`Storage.getItem` reads, `Storage.setItem` writes): console, fetch, timers, Promise, Date.now and Math.random are effects; Array.prototype.sort, push, splice, pop, shift, unshift, reverse and fill and Map and Set set, add, delete and clear write their receiver; a callback handed to map, filter, reduce, forEach, some, every or find runs at once.",
+  "ECMAScript and DOM intrinsics (TypeScript's own lib) are taken as pure unless named here or by a library model row's role (`Storage.getItem` reads, `Storage.setItem` writes); a write to `document.cookie` or to the page's URL (`location.href = …`) is an external effect; console, fetch, timers, Promise, Date.now and Math.random are effects; Array.prototype.sort, push, splice, pop, shift, unshift, reverse and fill and Map and Set set, add, delete and clear write their receiver; a callback handed to map, filter, reduce, forEach, some, every or find runs at once.",
   "An array literal, a lib method that returns a new array (Array slice, map, filter, concat, flat, flatMap, toSorted, toReversed, toSpliced and with; String split; Array.from and Array.of; Object.keys, values and entries), or `new` Array, Map, Set, WeakMap or WeakSet from TypeScript's lib makes a fresh receiver under standard collection behavior. Receiver ownership follows bounded local const aliases; other unresolved receiver origins stay partial.",
   "A call that resolves to a declaration file outside the program is external: that it runs is a fact; what it does is not followed.",
   "A function the callable returns or hands to another call runs later, if at all: its effects are latent.",
@@ -393,7 +393,9 @@ export function analyzeFunctionEffects(ts: typeof TypeScript, program: TypeScrip
         const receiver = receiverSymbol(node.left);
         const isParameter = receiver !== undefined && parameters.has(receiver) && !ts.isIdentifier(node.left);
         const own = isParameter ? "parameter" : receiver && isModuleLevel(receiver, moduleScope) ? "module" : node.left.kind === ts.SyntaxKind.ThisKeyword || (ts.isPropertyAccessExpression(node.left) && node.left.expression.kind === ts.SyntaxKind.ThisKeyword) ? "this" : "local";
-        if (own !== "local") push(out.facts, { id: nextId("fact"), family: "write", kind: `${own}-write`, label: clip(node.left.getText(sourceFile)), detail: own === "parameter" ? "Writes through a parameter the caller owns." : own === "module" ? "Writes module-level state." : "Writes this.", status: "proven", activation: activationNow(activation), via, witness: witnessOf(node.left), ...(isParameter ? { param: parameterIndex(receiver!) } : {}) });
+        // `document.cookie = …`, `location.href = …`: what the browser keeps outside the program.
+        if (browserPropertyWrite(browserMember(ts, checker, node.left))) push(out.facts, { id: nextId("fact"), family: "external", kind: "external-effect", label: clip(node.left.getText(sourceFile)), detail: "Changes state the browser keeps outside the program.", status: "proven", activation: activationNow(activation), via, witness: witnessOf(node.left) });
+        else if (own !== "local") push(out.facts, { id: nextId("fact"), family: "write", kind: `${own}-write`, label: clip(node.left.getText(sourceFile)), detail: own === "parameter" ? "Writes through a parameter the caller owns." : own === "module" ? "Writes module-level state." : "Writes this.", status: "proven", activation: activationNow(activation), via, witness: witnessOf(node.left), ...(isParameter ? { param: parameterIndex(receiver!) } : {}) });
       }
       if (ts.isIdentifier(node) && !ts.isPropertyAccessExpression(node.parent) || (ts.isPropertyAccessExpression(node.parent) && node.parent.expression === node && ts.isIdentifier(node))) {
         const symbol = resolvedSymbol(node);
