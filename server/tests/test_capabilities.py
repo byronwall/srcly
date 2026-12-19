@@ -1042,6 +1042,28 @@ def test_links_cache_sees_an_ignored_tsconfig_edit(repo, monkeypatch, tmp_path):
     _write(repo, {"tsconfig.json": alias % "b"})
     assert links.imports(repo)["src/main.ts"] == {"src/b.ts"}
 
+
+def test_links_cache_sees_a_resolver_input_created_or_edited_outside_the_scan(repo, monkeypatch, tmp_path):
+    """#619: an ``extends`` target that did not exist yet, and an ignored ``package.json`` entry field."""
+    from app.services.capabilities import links
+
+    monkeypatch.setenv("SRCLY_CACHE_DIR", str(tmp_path / "cache"))
+    _write(repo, {
+        ".gitignore": "base.json\npackages/lib/package.json\n",
+        "tsconfig.json": '{"extends": "./base.json"}',
+        "src/a.ts": "export const v = 1;\n",
+        "src/main.ts": 'import { v } from "@x";\nimport { w } from "lib";\nexport const m = v + w;\n',
+        "pnpm-workspace.yaml": "packages:\n  - packages/*\n",
+        "packages/lib/package.json": '{"name": "lib", "module": "a.ts"}',
+        "packages/lib/a.ts": "export const w = 1;\n",
+        "packages/lib/b.ts": "export const w = 2;\n",
+    })
+    assert links.imports(repo)["src/main.ts"] == {"packages/lib/a.ts"}
+    _write(repo, {"base.json": '{"compilerOptions": {"baseUrl": ".", "paths": {"@x": ["src/a.ts"]}}}'})
+    assert links.imports(repo)["src/main.ts"] == {"src/a.ts", "packages/lib/a.ts"}
+    _write(repo, {"packages/lib/package.json": '{"name": "lib", "module": "b.ts"}'})
+    assert links.imports(repo)["src/main.ts"] == {"src/a.ts", "packages/lib/b.ts"}
+
 def test_co_changes_lists_capabilities_per_commit(repo):
     from app.services.capabilities.lenses import co_changes
 
