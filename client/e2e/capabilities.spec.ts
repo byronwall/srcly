@@ -463,6 +463,24 @@ test("Changes with follows the selection and ranks what changed in the same comm
   await ring.dblclick({ force: true });
   await expect(page.locator("[data-cap-gaps]")).toHaveCount(0);
   await expect(page.locator('[data-cap-detail="unclaimed:spare-b"]')).toBeVisible();
+
+  // On a narrow view the inspector lies over the plot: a pick leaves it closed, so the spot can list its folders again.
+  await page.setViewportSize({ width: 960, height: 800 });
+  await page.locator("[data-cap-gaps-toggle]").click();
+  // The points settle once the plot has its size; a list opened before that closes with them.
+  await expect(async () => {
+    await ring.click({ force: true });
+    await expect(list).toBeVisible({ timeout: 1000 });
+  }).toPass();
+  await list.locator('[data-point-pick="__unclaimed:spare-a"]').click();
+  await expect(page.locator("[data-point-selected]")).toHaveAttribute("data-point-selected", "__unclaimed:spare-a");
+  await expect(page.locator("[data-cap-detail]")).toHaveCount(0);
+  await page.waitForTimeout(600);
+  await ring.click({ force: true });
+  await expect(list).toBeVisible();
+  await page.keyboard.press("Escape");
+  await page.locator("[data-cap-rail-toggle]").click();
+  await expect(page.locator('[data-cap-detail="unclaimed:spare-a"]')).toBeVisible();
 });
 
 test("an agent's summary shows as generated, and as may be stale once the file changes", async ({ page }) => {
