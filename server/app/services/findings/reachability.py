@@ -233,7 +233,7 @@ class Graph:
         source = info.tree_root.text.decode("utf-8", "replace") if info.tree_root is not None else ""
         for spec in _NEW_URL.findall(source):
             info.imports.append(TsImport(source=spec, kind="url"))
-        for spec in _SSR_LOAD.findall(source):
+        for spec in [*_SSR_LOAD.findall(source), *_ssr_paths(info.tree_root)]:
             # The path is from the server's root: the package folder, or a `root` a Vite config sets. Each one that
             # holds the file counts: keeping one too many is the safe side.
             pkg = next((d for d in f.parents if d == self.root or (d / "package.json").is_file()), self.root)
@@ -536,6 +536,90 @@ def _const_objects(root) -> dict[bytes, list]:
                     out.setdefault(name.text, []).append(value)
         stack.extend(node.children)
     return out
+
+
+# Values the `ssrLoadModule` path evaluator tries before it gives up on an argument.
+_MAX_PATHS = 16
+
+
+def _ssr_paths(root) -> list[str]:
+    """
+    The module paths a script builds for ``ssrLoadModule`` from strings it holds (#835): a call whose argument is
+    not a literal, and ``ssrLoadModule(${...})`` inside a template string the script writes to a file and runs
+    (draftably's ``prove-frameworks.ts``). ``_paths`` reads the argument; an argument it cannot read adds none.
+    """
+    if root is None or b"ssrLoadModule" not in root.text:
+        return []
+    out: list[str] = []
+    consts: Optional[dict[bytes, list]] = None
+    stack = [root]
+    while stack:
+        node = stack.pop()
+        stack.extend(node.children)
+        arg = None
+        if node.type == "call_expression" and (fn := node.child_by_field_name("function")) is not None and fn.text.endswith(b"ssrLoadModule"):
+            args = node.child_by_field_name("arguments")
+            arg = args.named_children[0] if args is not None and args.named_children else None
+            if arg is not None and arg.type == "string":
+                arg = None  # `_SSR_LOAD` reads a literal
+        elif node.type == "template_substitution" and node.prev_sibling is not None:
+            before = node.parent.text[: node.start_byte - node.parent.start_byte]
+            if re.search(rb"ssrLoadModule\(\s*$", before) and node.named_children:
+                arg = node.named_children[0]
+        if arg is not None:
+            consts = _consts(root) if consts is None else consts
+            out.extend(sorted(_paths(arg, consts, 0) or ()))
+    return out
+
+
+def _consts(root) -> dict[bytes, list]:
+    """The value of each ``const NAME = ...`` in a file, by name."""
+    out: dict[bytes, list] = {}
+    stack = [root]
+    while stack:
+        node = stack.pop()
+        if node.type == "lexical_declaration" and node.children and node.children[0].type == "const":
+            for decl in node.named_children:
+                name, value = decl.child_by_field_name("name"), decl.child_by_field_name("value")
+                if name is not None and value is not None and name.type == "identifier":
+                    out.setdefault(name.text, []).append(value)
+        stack.extend(node.children)
+    return out
+
+
+def _paths(node, consts: dict[bytes, list], depth: int) -> Optional[set[str]]:
+    """
+    Every string ``node`` can evaluate to, or None when it is not one srcly can read: a literal, a ``const`` of one
+    value, either branch of a ``?:``, ``JSON.stringify(x)`` (the template writes the quotes) and ``x.replace("a", "b")``.
+    """
+    if depth > 6:
+        return None
+    if node.type == "parenthesized_expression" and node.named_children:
+        return _paths(node.named_children[0], consts, depth + 1)
+    if node.type == "string" or node.type == "template_string" and not any(c.type == "template_substitution" for c in node.children):
+        return {node.text.decode("utf-8", "replace")[1:-1]}
+    if node.type == "identifier":
+        values = consts.get(node.text, [])
+        return _paths(values[0], consts, depth + 1) if len(values) == 1 else None
+    if node.type == "ternary_expression":
+        a = _paths(node.child_by_field_name("consequence"), consts, depth + 1)
+        b = _paths(node.child_by_field_name("alternative"), consts, depth + 1)
+        return a | b if a is not None and b is not None and len(a | b) <= _MAX_PATHS else None
+    if node.type == "call_expression":
+        fn, args = node.child_by_field_name("function"), node.child_by_field_name("arguments")
+        argv = args.named_children if args is not None else []
+        if fn is None:
+            return None
+        if fn.text == b"JSON.stringify" and len(argv) == 1:
+            return _paths(argv[0], consts, depth + 1)
+        if fn.type == "member_expression" and fn.child_by_field_name("property").text == b"replace" and len(argv) == 2:
+            base = _paths(fn.child_by_field_name("object"), consts, depth + 1)
+            old, new = (_paths(a, consts, depth + 1) if a.type == "string" else None for a in argv)
+            if base is None or old is None or new is None:
+                return None
+            # A string pattern replaces its first match, as JavaScript's `replace` does.
+            return {b.replace(next(iter(old)), next(iter(new)), 1) for b in base}
+    return None
 
 
 def _injected_files(root) -> list[str]:
