@@ -115,7 +115,8 @@ def test_written_names_decide_an_import_type_target_and_a_folded_primitive_opera
         "export declare function count(): Num;\n"
         "export declare const flag: boolean;\n"
         "export declare const ra: { get(): Id; id: Id };\n"
-        "export declare const rb: { get(): Num; id: Num };\n",
+        "export declare const rb: { get(): Num; id: Num };\n"
+        "export declare const u: { get(): Id; id: Id } | { get(): Num; id: Num };\n",
     )
     # A second `Doc`, which `Other` names under another name.
     write(root, "src/local.ts", "export type Doc = { id: string; title: string; local: true };\n")
@@ -123,7 +124,7 @@ def test_written_names_decide_an_import_type_target_and_a_folded_primitive_opera
         root,
         "src/view.ts",
         'import * as Local from "./local";\n'
-        'import { doc, id, nextId, row, findRow, count, flag, ra, rb } from "./api";\n'
+        'import { doc, id, nextId, row, findRow, count, flag, ra, rb, u } from "./api";\n'
         "export type Other = Local.Doc;\n"
         "type Id = number;\n"
         # False: an alias with another name, written plainly or through an inline import.
@@ -139,11 +140,20 @@ def test_written_names_decide_an_import_type_target_and_a_folded_primitive_opera
         # False: two producers, only one of which names `Id`.
         "export const h = (flag ? nextId : count)() as Id;\n"
         "export const i = (flag ? ra : rb).get() as Id;\n"
-        "export const j = (flag ? ra : rb).id as Id;\n",
+        "export const j = (flag ? ra : rb).id as Id;\n"
+        # False (#596): a union receiver has two producers, though the checker reads its first member's.
+        "export const k = u.id as Id;\n"
+        "export const l = u.get() as Id;\n"
+        # True (#620): an unannotated const takes its initializer's producer.
+        "const later = nextId();\n"
+        "export const m = later as Id;\n"
+        # False: a conditional initializer has two producers.
+        "const either = flag ? nextId() : count();\n"
+        "export const n = either as Id;\n",
     )
     result, got = findings_of(root)
     assert result.status == "ok", result.reason
-    assert list(got) == [("src/view.ts", 7), ("src/view.ts", 8), ("src/view.ts", 9)]
+    assert list(got) == [("src/view.ts", 7), ("src/view.ts", 8), ("src/view.ts", 9), ("src/view.ts", 18)]
     assert "`Id` from src/api.ts:3 to a different `Id`, declared in src/view.ts:4" in got[("src/view.ts", 7)]
 
 
