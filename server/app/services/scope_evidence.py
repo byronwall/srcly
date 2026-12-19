@@ -124,22 +124,36 @@ def named_by(root: Path, test_files: Iterable[str], wanted: Iterable[tuple[str, 
             importing.setdefault(reason["file"], set()).add((top / rel).resolve())
     scan = {(root / rel).resolve() for rel in test_files}
     index = {module: i for i, module in enumerate(modules)}
-    cache: dict[Path, list[str]] = {}
+    texts: dict[Path, str] = {}
+    words: dict[Path, set[str]] = {}
     out: dict[tuple[str, str], set[Path]] = {}
     for module, symbol in wanted:
-        word = re.compile(rf"\b{re.escape(symbol)}\b")
         candidates = importing.get(at[index[module]], set()) | scan
-        out[(module, symbol)] = {
-            path for path in candidates if any(word.search(line) for line in cache.setdefault(path, _lines(path)))
-        }
+        for path in candidates - texts.keys():
+            texts[path] = _text(path)
+        if WORD.fullmatch(symbol):
+            # `\bsymbol\b` on an all-word symbol matches exactly a whole run of word characters.
+            for path in candidates - words.keys():
+                words[path] = set(WORD.findall(texts[path]))
+            out[(module, symbol)] = {path for path in candidates if symbol in words[path]}
+        else:
+            word = re.compile(rf"\b{re.escape(symbol)}\b")
+            out[(module, symbol)] = {path for path in candidates if word.search(texts[path])}
     return out
 
 
-def _lines(path: Path) -> list[str]:
+WORD = re.compile(r"\w+")
+
+
+def _text(path: Path) -> str:
     try:
-        return path.read_text(encoding="utf-8", errors="ignore").splitlines()
+        return path.read_text(encoding="utf-8", errors="ignore")
     except OSError:
-        return []
+        return ""
+
+
+def _lines(path: Path) -> list[str]:
+    return _text(path).splitlines()
 
 
 def tests_line(t: dict[str, Any]) -> str:
