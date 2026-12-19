@@ -31,6 +31,8 @@ from app.services.file_classes import classify
         ("LICENSE-MIT", "docs"),
         ("docs/flows/pipeline.dot", "docs"),
         ("Makefile", "config"),
+        ("CODEOWNERS", "config"),
+        (".githooks/pre-push", "code"),
         ("client/vite.config.ts", "config"),
         ("client/.storybook/main.ts", "config"),
         ("client/.eslintrc.cjs", "config"),
@@ -47,12 +49,13 @@ def test_srcly_toml_classes_override_by_glob(tmp_path) -> None:
     from app.services import size_budget
 
     (tmp_path / ".git").mkdir()
-    (tmp_path / "srcly.toml").write_text('[classes]\nconfig = ["tools/**", "infra/*.ts"]\nfixture = "demo/**"\n')
+    (tmp_path / "srcly.toml").write_text('[classes]\nconfig = ["tools/**", "infra/*.ts"]\nfixture = "demo/**"\ncode = "CODEOWNERS"\n')
     # Without a root only the built-in rules apply; with one, the glob wins and the reason names it.
     assert classify("tools/gen/run.ts")[0] == "code"
     assert classify("tools/gen/run.ts", tmp_path) == ("config", 'srcly.toml [classes] config = "tools/**"')
     assert classify("infra/deep/x.ts", tmp_path)[0] == "code"  # `*` stays in one folder
     assert classify("demo/App.tsx::App", tmp_path)[0] == "fixture"
+    assert classify("CODEOWNERS", tmp_path)[0] == "code"
     # A scan of a subfolder matches the same Git-root globs.
     (tmp_path / "tools").mkdir()
     assert classify("gen/run.ts", tmp_path / "tools")[0] == "config"
