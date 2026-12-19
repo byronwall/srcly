@@ -152,6 +152,22 @@ def test_impact_selects_a_quoted_type_member(capsys, tmp_path):
     assert "- src/use.ts:3 read" in text
 
 
+def test_impact_keeps_its_trace_when_the_bound_uses_fail(capsys, monkeypatch):
+    # #817: a failed `symbolRefs` after a good trace names the missing part; the trace still prints.
+    query = trace.Session.query
+
+    def failing(self, op, params):
+        if op == "symbolRefs":
+            raise trace.TraceError("Data flow not analyzed (timed-out): symbolRefs did not answer")
+        return query(self, op, params)
+
+    monkeypatch.setattr(trace.Session, "query", failing)
+    status, text, err = _run(capsys, "solid-route/src/components/MetricCard.tsx:1", command="impact", symbol="label")
+    assert status == 0, err
+    assert '- src/components/RecordSummary.tsx:7 component-prop-binding `label="Visible records"`' in text
+    assert "## Uses the checker binds to this member\n- Data flow not analyzed (timed-out): symbolRefs did not answer" in text
+
+
 def test_impact_lists_callers_that_discard_the_result(capsys, tmp_path):
     # #667: `await runDelete(id)` keeps no result, so Readers is 0; the call is still a proven caller.
     (tmp_path / "tsconfig.json").write_text('{ "compilerOptions": { "strict": true, "target": "es2022" }, "include": ["src"] }\n')
