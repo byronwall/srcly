@@ -1,12 +1,12 @@
 import json
 import subprocess
-from pathlib import Path
+from pathlib import Path, PurePath, PurePosixPath, PureWindowsPath
 
 import pytest
 
 from app.models import Metrics, Node, Witness
 from app.run import main
-from app.services import metric_catalog, reporting
+from app.services import metric_catalog, reporting, srcly_config
 
 
 def _sample_tree(root_path: Path) -> Node:
@@ -68,6 +68,22 @@ def test_rank_nodes_prioritizes_metric_hotspots(tmp_path: Path) -> None:
     assert ranked[0]["score"] > 0
     assert ranked[0]["drivers"]
     assert ranked[0]["rank"] == 1
+
+
+@pytest.mark.parametrize("root", [PurePosixPath("/work/demo"), PureWindowsPath("C:/work/demo"), PureWindowsPath("C:/")])
+def test_rankings_use_scan_relative_paths_on_both_platforms(root, tmp_path, monkeypatch):
+    # Use native path syntax for each scan and the same on-disk config for both.
+    monkeypatch.setattr(PurePath, "resolve", lambda path: path, raising=False)
+    monkeypatch.setattr(srcly_config, "_locate", lambda _: (tmp_path, ""))
+    (tmp_path / "srcly.toml").write_text('[classes]\nconfig = ["client/src/*.tsx"]\n')
+    tree = _sample_tree(root)
+
+    [file] = reporting.rank_nodes(tree, root_path=root, focus_paths=["client/src"])
+    [hot] = reporting.rank_by_metric(tree, "complexity", root_path=root)["ranked"]
+    [symbol] = reporting.rank_by_metric(tree, "complexity", cohort="function", root_path=root)["ranked"]
+    assert file["path"] == hot["path"] == "client/src/Dashboard.tsx"
+    assert (file["file_class"], file["path_priority"]) == ("config", "focused")
+    assert symbol["path"] == "client/src/Dashboard.tsx::Dashboard"
 
 
 def test_rank_nodes_supports_focus_and_deprioritized_paths(tmp_path: Path) -> None:
