@@ -8,7 +8,7 @@ from typing import Dict, List, Optional, Tuple
 
 from app.models import DepGraph, DepGraphEdge, DepGraphNode
 from app.services.deps.common import DepEdge, SourceSignature, is_test_path, source_signature, unique, walk_source_files
-from app.services.deps.tsconfig import recording, unchanged
+from app.services.inputs import carry, recording, unchanged
 from app.services.deps.typescript_deps import TS_EXTENSIONS, build_ts_edges
 
 EXTERNAL_ROOT_ID = "ext:"
@@ -62,6 +62,7 @@ def build_dependency_graph(root: Path, use_cache: bool = True) -> DepGraph:
         with _lock:
             hit = _cache.get(root)
         if hit is not None and hit[0] == sig and unchanged(hit[1]):
+            carry(hit[1])
             return hit[2]
     with recording() as reads:
         edges, symbols = collect_edges(root, files)

@@ -16,7 +16,7 @@ from typing import Any, Dict, Iterable, List, Optional, Set, Tuple
 from app.models import SymbolGraph, SymbolGraphEdge, SymbolGraphNode, SymbolIndexInfo, SymbolPath, SymbolSearchHit, SymbolStats
 from app.services.cache import fingerprint, load_derived, save_derived
 from app.services.deps.common import SourceSignature, is_test_path, source_signature, walk_source_files
-from app.services.deps.tsconfig import note, recording
+from app.services.inputs import carry, note, recording, stamp, unchanged
 from app.services.deps.typescript_deps import TS_EXTENSIONS
 from app.services.dataflow.models import SymbolRefsResult as CheckerResult
 from app.services.symbols.checker import LASTING as LASTING_REASONS
@@ -672,7 +672,8 @@ def _demote(kind: RefKind) -> RefKind:
     return "write" if kind == "write" else "read"
 
 
-_cache: Dict[Tuple[Path, str], Tuple[Tuple[SourceSignature, Optional[SourceSignature]], SymbolIndex]] = {}
+_cache: Dict[Tuple[Path, str], Tuple[Tuple[SourceSignature, Optional[SourceSignature]], dict, SymbolIndex]] = {}
+"""(root, binder) → (source signature, the stamps of every other file the build read, index)."""
 _lock = threading.Lock()
 
 SOURCE_EXTENSIONS = TS_EXTENSIONS | {".py"}
@@ -690,6 +691,14 @@ def inputs(root: Path, binder: str) -> Tuple[List[Path], Tuple[Any, Any]]:
     # The checker's answer also depends on every tsconfig, an extended base included.
     configs = source_signature(_config_files(root)) if binder == "checker" else None
     return files, (source_signature(files), configs)
+
+
+def read_stamps(root: Path, binder: str) -> list:
+    """The current stamps of the files the cached index of ``root`` read beyond its listed sources (an ``extends``
+    base, ``node_modules`` markers), so a version token moves when one changes; empty before any build."""
+    with _lock:
+        hit = _cache.get((root.resolve(), binder))
+    return [(str(p), stamp(Path(p))) for p in sorted(hit[1], key=str)] if hit else []
 
 
 def _still_current(root: Path, index: SymbolIndex, registry) -> bool:
@@ -713,19 +722,23 @@ def build_symbol_index(root: Path, use_cache: bool = True, binder: str = "tree-s
     if use_cache:
         with _lock:
             hit = _cache.get((root, binder))
-        if hit is not None and hit[0] == sig and _still_current(root, hit[1], registry):
-            return hit[1]
+        # A config the build read outside the listed ones (a base it `extends`) is checked too.
+        fresh = hit is not None and hit[0] == sig and unchanged(hit[1])
+        if fresh and _still_current(root, hit[2], registry):
+            carry(hit[1])
+            return hit[2]
         # A source or config changed since the cached index: rebuild the engine's Program too.
         # Its own hash covers only the files it holds, so a new file that changes where an
         # import resolves, or an extended config, would not mark it stale.
-        refresh = hit is not None and hit[0] != sig
+        refresh = hit is not None and not fresh
         # A new process (a CLI command) gets the index saved by an earlier one, with no engine.
         root_fingerprint = fingerprint(root)
         stored = load_derived("symbols", root, (binder, sig), root_fingerprint)
         if stored is not None:
             with _lock:
-                _cache[(root, binder)] = (sig, stored)
-            return stored
+                _cache[(root, binder)] = (sig, stored[1], stored[0])
+            carry(stored[1])
+            return stored[0]
     parts: List[FileSymbols] = []
     ts_files = [f for f in files if f.suffix in TS_EXTENSIONS]
     with recording() as reads:
@@ -760,7 +773,7 @@ def build_symbol_index(root: Path, use_cache: bool = True, binder: str = "tree-s
     # A fallback for a passing cause (a crash, a timeout, the memory limit) is not kept: the next request tries the checker again.
     if use_cache and (index.binder == binder or reason in LASTING_REASONS):
         with _lock:
-            _cache[(root, binder)] = (sig, index)
+            _cache[(root, binder)] = (sig, reads, index)
     # A fallback is never saved, nor an index that reaches outside the root, where the fingerprint does not look.
     if use_cache and current_program and index.binder == binder and not any(f.startswith(("../", "/")) for f in index.checked_files):
         save_derived("symbols", root, (binder, sig), reads, index, root_fingerprint)

@@ -14,11 +14,12 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Optional, Sequence
 
+from app.services import inputs
 from app.services.findings import astgrep, async_loops, boundaries, builtin_ts, stakes, copied_type_casts, duplicate_helpers, duplicate_types, effects, import_cycles, reachability, ruff, solid, typescript
 from app.services.findings.model import Finding, FindingsResult, ToolRun
 from app.services.findings.tools import SkippedTool, Tool, run, timed_out
 
-FINDINGS_FORMAT = 6  # 5: Finding.sites; 6: ToolRun.outcome and unread
+FINDINGS_FORMAT = 7  # 5: Finding.sites; 6: ToolRun.outcome and unread; 7: entries keep the reads of their tools
 MAX_MEMORY_ENTRIES = 8
 MAX_DISK_ENTRIES = 40
 # A thread that outlives its tool's own timeout by this much is abandoned.
@@ -86,7 +87,8 @@ def run_tools(root: Path, tools: Sequence[Tool]) -> FindingsResult:
     findings: list[Finding] = []
     if tools:
         pool = ThreadPoolExecutor(max_workers=len(tools), thread_name_prefix="srcly-findings")
-        futures = [(tool, pool.submit(run, tool)) for tool in tools]
+        # Each thread notes its reads into the caller's `inputs.recording`.
+        futures = [(tool, pool.submit(inputs.bound(run), tool)) for tool in tools]
         for tool, future in futures:
             try:
                 tool_run, tool_findings = future.result(timeout=tool.timeout + GRACE_SECONDS)
@@ -116,11 +118,14 @@ def run_tools(root: Path, tools: Sequence[Tool]) -> FindingsResult:
 
 
 class FindingsCache:
-    """Results by root + file fingerprint + tool signatures, in memory and gzipped on disk."""
+    """
+    Results by root + srcly's code + file fingerprint + tool signatures, in memory and gzipped on disk. Each
+    entry keeps the stamps of the files its tools read beyond the scan (``inputs.note``); a hit needs them unchanged.
+    """
 
     def __init__(self, directory: Optional[Path] = None) -> None:
         self._directory = directory
-        self._memory: OrderedDict[str, FindingsResult] = OrderedDict()
+        self._memory: OrderedDict[str, tuple[FindingsResult, dict]] = OrderedDict()
         self._lock = threading.Lock()
 
     @property
@@ -136,23 +141,25 @@ class FindingsCache:
             hit = self._memory.get(key)
             if hit is not None:
                 self._memory.move_to_end(key)
-                return hit
-        try:
-            with gzip.open(self.directory / f"{key}.json.gz", "rt", encoding="utf-8") as fh:
-                result = FindingsResult.from_dict(json.load(fh))
-        except Exception:  # noqa: BLE001 - a bad entry is a miss
-            return None
-        self._remember(key, result)
-        return result
+        if hit is None:
+            try:
+                with gzip.open(self.directory / f"{key}.json.gz", "rt", encoding="utf-8") as fh:
+                    data = json.load(fh)
+                hit = (FindingsResult.from_dict(data), {Path(p): st for p, st in data["reads"].items()})
+            except Exception:  # noqa: BLE001 - a bad entry is a miss
+                return None
+            self._remember(key, *hit)
+        return hit[0] if inputs.unchanged(hit[1]) else None
 
-    def put(self, key: str, result: FindingsResult) -> None:
-        self._remember(key, result)
+    def put(self, key: str, result: FindingsResult, reads: Optional[dict] = None) -> None:
+        reads = dict(reads or {})
+        self._remember(key, result, reads)
         try:
             self.directory.mkdir(parents=True, exist_ok=True)
             target = self.directory / f"{key}.json.gz"
             tmp = target.with_suffix(f".{os.getpid()}.tmp")
             with gzip.open(tmp, "wt", encoding="utf-8") as fh:
-                json.dump(result.as_dict(), fh)
+                json.dump({**result.as_dict(), "reads": {str(p): st for p, st in reads.items()}}, fh)
             os.replace(tmp, target)
             entries = sorted(self.directory.glob("*.json.gz"), key=lambda p: p.stat().st_mtime, reverse=True)
             for stale in entries[MAX_DISK_ENTRIES:]:
@@ -160,9 +167,9 @@ class FindingsCache:
         except Exception as exc:  # noqa: BLE001 - the cache is best-effort
             print(f"⚠️  Could not cache findings: {exc}", file=sys.stderr, flush=True)
 
-    def _remember(self, key: str, result: FindingsResult) -> None:
+    def _remember(self, key: str, result: FindingsResult, reads: dict) -> None:
         with self._lock:
-            self._memory[key] = result
+            self._memory[key] = (result, reads)
             self._memory.move_to_end(key)
             while len(self._memory) > MAX_MEMORY_ENTRIES:
                 self._memory.popitem(last=False)
@@ -185,10 +192,10 @@ def tools_signature(root: Path) -> str:
 
 def cache_key(root: Path, fingerprint: str, tools: Sequence[Tool], portable: bool) -> str:
     signatures = "\n".join(sorted(t.signature() for t in tools))
-    # The srcly version is in the key: a release that changes a rule never serves the old answer.
-    from app.services.cache import _srcly_version
+    # srcly's code is in the key: a release, or an edit in a checkout, that changes a rule never serves the old answer.
+    from app.services.cache import code_stamp
 
-    raw = f"format={FINDINGS_FORMAT};{_srcly_version()};{root.resolve()};{fingerprint};{portable};{signatures}"
+    raw = f"format={FINDINGS_FORMAT};{code_stamp()};{root.resolve()};{fingerprint};{portable};{signatures}"
     return hashlib.sha256(raw.encode()).hexdigest()[:32]
 
 
@@ -219,9 +226,10 @@ def collect(
         hit = store.get(key)
         if hit is not None:
             return _kept(hit, {t.id for t in tools if isinstance(t, SkippedTool)})
-    result = run_tools(root, tools)
+    with inputs.recording() as reads:
+        result = run_tools(root, tools)
     if key:
-        store.put(key, result)
+        store.put(key, result, reads)
     return result
 
 

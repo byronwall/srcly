@@ -179,9 +179,10 @@ def version(root: Path, rel: str) -> str:
     # A proposal that names code is measured from the code: anything that rebuilds the symbol index (a new caller,
     # a retargeted tsconfig alias) moves it too.
     if measured:
-        from app.services.symbols.index import inputs
+        from app.services.symbols.index import inputs, read_stamps
 
         parts.append(repr(inputs(root, "checker")[1]))
+        parts.append(repr(read_stamps(root, "checker")))
     return content_hash("|".join(parts).encode("utf-8"))[:16]
 
 

@@ -4,11 +4,12 @@ from __future__ import annotations
 
 import json
 import re
-from contextlib import contextmanager
-from contextvars import ContextVar
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Dict, Iterator, List, Optional
+from typing import Dict, List, Optional
+
+from app.services import inputs
+from app.services.inputs import CONFIG_GLOB, note
 
 
 def strip_json_comments(text: str) -> str:
@@ -59,53 +60,13 @@ def parse_jsonc(text: str) -> dict:
     return data if isinstance(data, dict) else {}
 
 
-# A caller that caches what the resolver produced sets a dict here: path → ``stamp(path)`` taken
-# just before the resolver read each file (a config, a ``package.json``, a workspace file) or
-# searched each folder for configs. A file looked for and missing is stamped None.
-config_reads: ContextVar[Optional[dict]] = ContextVar("config_reads", default=None)
-CONFIG_GLOB = "tsconfig*.json"
-
-
-def stamp(path: Path) -> object:
-    """A config file's ``[mtime, size]``; for a folder, the config names in it; None when missing."""
-    try:
-        if path.is_dir():
-            return sorted(f.name for f in path.glob(CONFIG_GLOB))
-        st = path.stat()
-    except OSError:
-        return None
-    return [st.st_mtime_ns, st.st_size]
-
-
-def note(path: Path) -> None:
-    """Stamp a file the resolver reads or looks for, or a folder it searches, for a caller collecting ``config_reads``."""
-    if (reads := config_reads.get()) is not None and path not in reads:
-        reads[path] = stamp(path)
-
-
-@contextmanager
-def recording() -> Iterator[dict]:
-    """Collect ``config_reads`` for the block; an outer collector also gets them."""
-    outer = config_reads.get()
-    reads: dict = {}
-    token = config_reads.set(reads)
-    try:
-        yield reads
-    finally:
-        config_reads.reset(token)
-        if outer is not None:
-            for path, st in reads.items():
-                outer.setdefault(path, st)
-
-
-def unchanged(reads: dict) -> bool:
-    """Whether every file and folder in ``reads`` still has the stamp it had when read."""
-    return all(stamp(Path(p)) == st for p, st in reads.items())
+# The resolver notes each file it reads or looks for (a config, a ``package.json``, a workspace file),
+# and each folder it searches for configs, for a caller that caches what it produced (``inputs``).
 
 
 def _note_package_config(spec: str, start: Path) -> None:
     """Stamp the file a package-based ``extends`` names, where TypeScript finds it: the nearest ``node_modules`` that has it."""
-    if config_reads.get() is None:
+    if inputs.reads.get() is None:
         return
     for d in (start, *start.parents):
         base = d / "node_modules" / spec
