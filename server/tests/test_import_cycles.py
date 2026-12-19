@@ -246,3 +246,17 @@ def test_one_finding_per_cycle_on_the_import_that_breaks_it(tmp_path: Path):
         "beta.ts",
         "widget.ts",
     ]
+
+
+def test_verbatim_module_syntax_inline_type_import_closes_a_cycle(tmp_path: Path):
+    """#793: under verbatimModuleSyntax `import { type A }` loads its module, so it can close a cycle."""
+    repo = tmp_path.resolve() / "repo"
+    repo.mkdir()
+    (repo / "tsconfig.json").write_text('{ "compilerOptions": { "verbatimModuleSyntax": true } }', encoding="utf-8")
+    (repo / "a.ts").write_text('import { b } from "./b";\nexport type A = number;\nexport const a = b;\n', encoding="utf-8")
+    (repo / "b.ts").write_text('import { type A } from "./a";\nexport const b: A = 1;\n', encoding="utf-8")
+    subprocess.run(["git", "init", "-q", str(repo)], check=True)
+    tool_run, found = run(import_cycles.ImportCycleTool(repo))
+    assert tool_run.ok, tool_run.reason
+    assert [(Path(f.path).name, f.line) for f in found] == [("b.ts", 1)]
+    assert found[0].message.startswith("2 files import each other in a cycle: b.ts → a.ts → b.ts.")
