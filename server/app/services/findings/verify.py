@@ -36,6 +36,7 @@ from typing import Callable, Optional
 from app.services import packages as pkgs
 from app.services.findings.model import Finding
 from app.services.mutate import command as sandbox
+from app.services.mutate import lifecycle
 from app.services.mutate.runners import NO_INSTALL
 
 TYPE_CHECKS = ("check-types", "typecheck", "type-check")
@@ -410,7 +411,7 @@ def run(root: Path, applied: list[Finding], planner: Callable) -> Outcome:
     guard = sandbox.Integrity()
     before = _status(top)
     try:
-        with sandbox._terminate_as_exit():
+        with lifecycle.terminate_as_exit():
             copy = scratch / "repo"
             linked = sandbox.copy_checkout(top, copy)
             guard.watch(top, linked)
