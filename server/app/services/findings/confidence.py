@@ -254,7 +254,7 @@ def _imports_name(text: Optional[str], name: str, stem: str, resolves: Optional[
     if text is None:
         return False
     clause = rf"\{{[^{{}}]*(?<![\w$]){re.escape(name)}(?![\w$])[^{{}}]*\}}"
-    path = rf"['\"`][^'\"`\n]*(?<=[/'\"`]){re.escape(stem)}(?:\.[\w.]+)?['\"`]"
+
     def spec(group: str) -> str:
         return rf"['\"`](?P<{group}>[^'\"`\n]*(?<=[/'\"`]){re.escape(stem)}(?:\.[\w.]+)?)['\"`]"
 
