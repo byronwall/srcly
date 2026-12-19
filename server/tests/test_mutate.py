@@ -591,6 +591,54 @@ def test_sigterm_mid_run_kills_the_tests_and_removes_the_copy(repo, tmp_path, co
     assert (repo / "mod.py").read_text() == MOD
 
 
+@pytest.mark.parametrize("cold", [True, False], ids=["cold", "warm"])
+def test_sigkill_of_srcly_leaves_no_test_process_and_no_copy(repo, tmp_path, cold):
+    # #800: no process catches SIGKILL; the reaper beside srcly kills the tests and removes the copy.
+    (repo / "test_mod.py").write_text(SLOW)
+    tmp, mark = tmp_path / "t", tmp_path / "pid"
+    tmp.mkdir()
+    env = {**os.environ, "TMPDIR": str(tmp), "MARK": str(mark), "PYTHONPATH": str(Path(__file__).parents[1])}
+    argv = [sys.executable, "-c", "from app.run import main; main()", "mutate", "--at", "mod.py:clamp",
+            *(["--cold"] if cold else []), "--", *PYTEST]
+    p = subprocess.Popen(argv, cwd=repo, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    deadline = time.time() + 60
+    while not mark.exists():
+        assert p.poll() is None and time.time() < deadline, "the control's test never started"
+        time.sleep(0.1)
+    p.kill()
+    p.wait(timeout=30)
+    pid = int(mark.read_text())
+    for _ in range(100):
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            if not list(tmp.glob("srcly-mutate-*")):
+                break
+        time.sleep(0.1)
+    else:
+        try:
+            os.kill(pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        pytest.fail(f"after SIGKILL: test process alive or copy left: {list(tmp.glob('srcly-mutate-*'))}")
+    assert (repo / "mod.py").read_text() == MOD
+
+
+def test_a_run_removes_the_copy_a_killed_run_left(repo, tmp_path, monkeypatch):
+    # #800: when the reaper died too, the next run's start removes a folder whose owner is gone.
+    tmp = tmp_path / "t"
+    tmp.mkdir()
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp))
+    dead = subprocess.Popen([sys.executable, "-c", "pass"])
+    dead.wait()
+    for name, owner in (("srcly-mutate-dead", str(dead.pid)), ("srcly-mutate-live", str(os.getpid())), ("srcly-mutate-old", None)):
+        (tmp / name / "repo").mkdir(parents=True)
+        if owner:
+            (tmp / name / "owner").write_text(owner)
+    command.run("mod.py:clamp", PYTEST, cold=True, fmt="json", limit=1)
+    assert sorted(p.name for p in tmp.iterdir()) == ["srcly-mutate-live", "srcly-mutate-old"]
+
+
 def test_a_link_into_the_copy_stops_the_run_and_the_next_one(repo, capsys):
     # #692's damage from any installer: a test command that points a checkout link at its own copy.
     (repo / ".gitignore").write_text("node_modules\n")
