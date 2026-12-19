@@ -12,10 +12,11 @@ it while the files still match; the app never starts the engine for it.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Optional
 
@@ -41,10 +42,16 @@ class StateReport:
     fingerprint: Optional[str] = None
     started: float = 0.0
     """When the engine began reading the files: a file changed after it has lines this result does not match."""
+    digests: dict[str, str] = field(default_factory=dict)
+    """Absolute path → digest of each file the op read, taken when it finished: the code viewer marks a file only while its bytes match."""
 
     def key(self) -> Optional[str]:
-        """Which saved run this is: the tree carries it, so the code viewer marks from this very run or not at all."""
-        return f"{self.fingerprint}@{self.started}" if self.status == "ok" and self.fingerprint else None
+        """Which result this is: the tree carries it, so the code viewer marks from this very result or not at all.
+        A refresh that finds the same things keeps the key, so the open tree keeps its marks."""
+        if self.status != "ok" or not self.fingerprint or self.result is None:
+            return None
+        found = json.dumps(self.result.model_dump(exclude_unset=True), sort_keys=True)
+        return f"{self.fingerprint}@{hashlib.sha256(found.encode()).hexdigest()[:16]}"
 
     def path(self, rel: str) -> str:
         """An engine path (``/``-separated, relative to the root) as the scan spells absolute paths."""
@@ -80,6 +87,7 @@ class StateReport:
             "reason": self.reason,
             "fingerprint": self.fingerprint,
             "started": self.started,
+            "digests": self.digests,
             "result": self.result.model_dump(exclude_unset=True) if self.result else None,
         }
 
@@ -92,8 +100,23 @@ class StateReport:
             reason=data.get("reason", ""),
             fingerprint=data.get("fingerprint"),
             started=data.get("started", 0.0),
+            digests=data.get("digests") or {},
             result=StateSignalsResult.model_validate(result) if result else None,
         )
+
+
+def digest(path: str) -> Optional[str]:
+    """A file's content digest, or None when it cannot be read."""
+    try:
+        return hashlib.sha256(Path(path).read_bytes()).hexdigest()[:16]
+    except OSError:
+        return None
+
+
+def file_digests(report: StateReport) -> dict[str, str]:
+    """The digest of every file the op read, by absolute path."""
+    files = report.result.files if report.result else []
+    return {p: d for p in (report.path(f) for f in files) if (d := digest(p)) is not None}
 
 
 def cached(root: Path) -> Optional[StateReport]:
@@ -154,6 +177,8 @@ def collect(
     except EngineError as exc:
         report = StateReport(str(root), "na", f"Implicit state not analyzed: {exc.message}")
     report.fingerprint, report.started = fingerprint, started
+    # Taken after the run: a file written during it fails the viewer's mtime check instead.
+    report.digests = file_digests(report)
     # An N/A result is saved too, so the app can say why the count is missing; the next run tries again.
     if fingerprint:
         saved.save(KIND, root, report.as_dict())

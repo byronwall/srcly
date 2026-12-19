@@ -169,7 +169,11 @@ def _state_markers(file_path: Path, scan_root: str | None, snapshot: str | None)
             return {}
     except OSError:
         return {}
-    return state.markers_for(str(file_path.resolve()), report)
+    # A restore can bring other bytes with an older mtime: the bytes must be the ones read.
+    path = str(file_path.resolve())
+    if state.digest(path) != report.digests.get(path):
+        return {}
+    return state.markers_for(path, report)
 
 
 @router.get("/findings")
