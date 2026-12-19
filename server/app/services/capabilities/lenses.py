@@ -13,6 +13,7 @@ from __future__ import annotations
 import json
 import subprocess
 import tempfile
+from concurrent.futures import ThreadPoolExecutor
 from fractions import Fraction
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Set, Tuple
@@ -525,11 +526,12 @@ def _promote_moves(changes: List[Tuple[str, str, str]], counts: Optional[Dict[st
     return out
 
 
-def _log_records(out: str) -> List[Tuple[List[str], List[Tuple[str, str, str]], Dict[str, Tuple[int, int]]]]:
+def _log_records(out: str, raw: Optional[Dict[str, List[Tuple[str, str, str]]]] = None) -> List[Tuple[List[str], List[Tuple[str, str, str]], Dict[str, Tuple[int, int]]]]:
     """Parse ``git log -z --raw --numstat --format=%x01<NUL-separated header>%x00``.
 
     Each record is ``(header fields, [(status, old, new)], {path: (added, deleted)})``; a binary file
-    has no counts. Paths are split on NUL only, so tabs and newlines in names survive.
+    has no counts. Paths are split on NUL only, so tabs and newlines in names survive. With ``raw``,
+    each commit's raw lines (modes, blobs, status with its score, paths) are kept there by sha.
     """
     records = []
     for chunk in out.split("\x01")[1:]:
@@ -537,6 +539,9 @@ def _log_records(out: str) -> List[Tuple[List[str], List[Tuple[str, str, str]], 
         header, rest = tokens[:HEADER_FIELDS], tokens[HEADER_FIELDS:]
         changes: List[Tuple[str, str, str]] = []
         counts: Dict[str, Tuple[int, int]] = {}
+        lines: List[Tuple[str, str, str]] = []
+        if raw is not None:
+            raw[header[0]] = lines
         i = 0
         while i < len(rest):
             tok = rest[i].lstrip("\n")
@@ -544,9 +549,11 @@ def _log_records(out: str) -> List[Tuple[List[str], List[Tuple[str, str, str]], 
                 status = tok.rsplit(" ", 1)[-1][:1]
                 if status in "RC":
                     changes.append((status, rest[i + 1], rest[i + 2]))
+                    lines.append((tok, rest[i + 1], rest[i + 2]))
                     i += 3
                 else:
                     changes.append((status, rest[i + 1], rest[i + 1]))
+                    lines.append((tok, rest[i + 1], rest[i + 1]))
                     i += 2
             elif tok.count("\t") >= 2:
                 added, deleted, path = tok.split("\t", 2)
@@ -608,6 +615,34 @@ def _changes_between(root: Path, spans: List[Tuple[str, str]], *opts: str) -> Li
     return found
 
 
+# -B breaks a rewritten file apart so a move that leaves a shim reads as a move (_promote_moves); /100%
+# keeps its numstat the real edit, not "every line deleted and added" for a file rewritten past 60%.
+BREAKS = ["-B/100%"]
+
+
+def _read_log(root: Path, diff: List[str], *revs: str) -> List[Tuple[List[str], List[Tuple[str, str, str]], Dict[str, Tuple[int, int]]]]:
+    """``_log_records`` of ``git log <revs> <diff> --numstat``, each commit as ``-B`` reads it.
+
+    ``-B`` changes few commits, but its break check costs more than the whole numstat log. So the log
+    without it and a raw-only log with it run side by side, and only the commits whose raw lines
+    differ are read again with ``-B``. A commit with the same raw lines has the same numstat: under
+    /100% an unpaired broken file is merged back whole, and a rewrite score would show in its status.
+    """
+    with ThreadPoolExecutor(2) as pool:
+        plain = pool.submit(run_git, root, "log", *revs, *diff, "--numstat")
+        broken = pool.submit(run_git, root, "log", *revs, *diff, *BREAKS)
+        plain_out, broken_out = plain.result(), broken.result()
+    raw: Dict[str, List[Tuple[str, str, str]]] = {}
+    want: Dict[str, List[Tuple[str, str, str]]] = {}
+    records = _log_records(plain_out, raw)
+    _log_records(broken_out, want)
+    shas = [sha for sha, lines in raw.items() if want.get(sha) != lines]
+    if shas:
+        again = {h[0]: (ch, co) for h, ch, co in _log_records(run_git(root, "log", "--no-walk=unsorted", "--stdin", *diff, "--numstat", *BREAKS, input="".join(f"{s}\n" for s in shas)))}
+        records = [(h, *again[h[0]]) if h[0] in again else (h, ch, co) for h, ch, co in records]
+    return records
+
+
 SHALLOW_REASON = "the clone is shallow, so Git cannot tell what each commit changed; fetch the full history"
 
 
@@ -626,10 +661,7 @@ def history(root: Path, days: int = 90) -> Dict[str, Any]:
 
     days = max(1, min(int(days), 3650))
     since = f"--since-as-filter={days} days ago"
-    # -B breaks a rewritten file apart so a move that leaves a shim reads as a move (_promote_moves); /100%
-    # keeps its numstat the real edit, not "every line deleted and added" for a file rewritten past 60%.
-    breaks = ["-B/100%"]
-    diff = ["--use-mailmap", "--raw", "--numstat", "-z", *breaks, "--find-renames", f"--format={HEADER}"]
+    diff = ["--use-mailmap", "--raw", "-z", "--no-abbrev", "--find-renames", f"--format={HEADER}"]
     try:
         if run_git(root, "rev-parse", "--is-shallow-repository").strip() == "true":
             return {"status": "unavailable", "lens": "history", "reason": SHALLOW_REASON}
@@ -642,20 +674,19 @@ def history(root: Path, days: int = 90) -> Dict[str, Any]:
         position = {sha: i for i, sha in enumerate(topo)}
         on_line = [sha for sha in first if position[sha] < reach]
         # Every commit back to there, newest first in topological order; merges print no diff.
-        every = run_git(root, "log", "--topo-order", f"-n{reach}", *diff) if reach else ""
+        records = _read_log(root, diff, "--topo-order", f"-n{reach}") if reach else []
         listed = run_git(root, "ls-files", "-z", "--cached", "--others", "--exclude-standard")
         paths = disk_paths(root, set(filter(None, listed.split("\0"))))
         staged = run_git(root, "ls-files", "-z", "--stage")
     except (GitError, subprocess.SubprocessError, OSError) as exc:
         return {"status": "unavailable", "lens": "history", "reason": str(exc).strip() or "Git could not read the history"}
-    records = _log_records(every)
     order = {h[0]: i for i, (h, _, _) in enumerate(records)}
     graph = {h[0]: (h, changes, counts) for h, changes, counts in records}
     # The first-parent line is in that log too: each commit's own diff is already read. A merge's diff
     # against its first parent carries the renames made on its branch; it counts no lines.
     on_chain = set(on_line)
     merged = [(graph[sha][0][1].split()[0], sha) for sha in on_line if len(graph[sha][0][1].split()) > 1]
-    sides = dict(zip((b for _, b in merged), _changes_between(root, merged, *breaks)))
+    sides = dict(zip((b for _, b in merged), _changes_between(root, merged, *BREAKS)))
     chain = [(graph[sha][0], _promote_moves(sides[sha]), {}) if sha in sides else graph[sha] for sha in on_line]
 
     # The commits each merge brought in: reachable from its other parents, stopping at the first-parent
