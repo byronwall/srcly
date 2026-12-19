@@ -336,6 +336,51 @@ def parse_eslint(stdout: str, tool_id: str) -> tuple[list[Finding], list[str], d
     return findings, files, unread
 
 
+# A relative path written in a config: `import x from "./rules/a.js"`, `require("../base.cjs")`, `extends: "./base.json"`.
+_RELATIVE = re.compile(r"""["'`](\.{1,2}/[^"'`\s]+)["'`]""")
+_MODULE_SUFFIXES = ("", ".js", ".mjs", ".cjs", ".ts", ".mts", ".cts", ".json", "/index.js", "/index.mjs", "/index.cjs", "/index.ts")
+# Files a package manager rewrites on each install: a plugin upgrade under node_modules changes one of them.
+INSTALL_MARKERS = (".modules.yaml", ".package-lock.json", ".yarn-integrity", ".yarn-state.yml")
+
+
+def note_config_inputs(config: Path) -> None:
+    """
+    Stamp what an ESLint run reads beyond its binary and config (#492), for a cached result to check: each
+    local file the config names, followed through the files they name, its ignore file, and the install
+    markers of the ``node_modules`` its plugins come from. A named path that does not exist is stamped
+    too, so creating it is a change. Stamped before ESLint reads them.
+    """
+    from app.services import inputs
+
+    if inputs.reads.get() is None:
+        return
+    seen: set[Path] = set()
+    todo = [config]
+    while todo:
+        path = todo.pop()
+        if path in seen:
+            continue
+        seen.add(path)
+        inputs.note(path)
+        try:
+            text = path.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        for rel in _RELATIVE.findall(text):
+            base = (path.parent / rel).resolve()
+            found = next((Path(f"{base}{s}") for s in _MODULE_SUFFIXES if Path(f"{base}{s}").is_file()), None)
+            if found is None:
+                inputs.note(base)
+            elif "node_modules" not in found.parts and found.suffix in (".js", ".mjs", ".cjs", ".ts", ".mts", ".cts", ".json", ""):
+                todo.append(found)
+    inputs.note(config.parent / ".eslintignore")
+    for folder in (config.parent, *config.parent.parents):
+        if (folder / "node_modules").is_dir():
+            for marker in INSTALL_MARKERS:
+                inputs.note(folder / "node_modules" / marker)
+            break
+
+
 class EslintTool(Tool):
     def __init__(self, root: Path, config: Path, binary: Path, label_base: Path) -> None:
         name = rel_label(config, label_base)
@@ -355,6 +400,7 @@ class EslintTool(Tool):
     def check(self):
         cwd = self.config.parent
         target = str(self.root) if self.root != cwd and cwd in self.root.parents else "."
+        note_config_inputs(self.config)
         out = run_process([str(self.binary), "--format", "json", target], cwd, self.timeout)
         if out.returncode not in (0, 1):
             # ESLint's generic banner precedes the real error, which can contain
