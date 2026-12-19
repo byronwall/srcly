@@ -1781,3 +1781,21 @@ def test_affected_joins_files_to_capabilities_and_tests(tmp_path):
     assert out["capabilities"] is None
     assert [t["path"] for t in out["tests"]] == ["src/barrel.test.ts", "src/other.test.ts", "src/save.test.ts"]
     assert "Capabilities touched" not in affected.render(out)
+
+
+def test_an_untracked_file_that_vanishes_mid_run_is_skipped(repo, monkeypatch):
+    from pathlib import Path
+
+    from app.services.capabilities.lenses import changed_files
+
+    _write(repo, {"src/gone.ts": "export const gone = 1;\n", "src/kept.ts": "export const kept = 1;\n"})
+    real = Path.read_bytes
+
+    def vanish(self):
+        if self.name == "gone.ts":
+            raise FileNotFoundError(self)
+        return real(self)
+
+    monkeypatch.setattr(Path, "read_bytes", vanish)
+    files = changed_files(repo, "HEAD")["files"]
+    assert "src/gone.ts" not in files and files["src/kept.ts"] == [1, 0]
