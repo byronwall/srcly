@@ -652,3 +652,39 @@ def test_a_cached_result_misses_when_an_input_outside_the_scan_changes(plain_rep
 
     monkeypatch.setattr(cache, "code_stamp", lambda: "an edited checkout")
     assert again() == 5 and again() == 5
+
+
+def test_a_stage_during_a_run_never_caches_its_tier_under_the_old_index(tmp_path: Path) -> None:
+    """#821: the key reads the index before the run, the tier reads it again inside. A stage between the two,
+    then an unstage, must not serve the tier computed from the staged index."""
+    import subprocess
+
+    from app.services.findings import confidence
+
+    repo = (tmp_path / "repo").resolve()
+    _write(repo / "a.py", "x = 1\n")
+    _write(repo / "b.py", "y = 2\n")
+    git = lambda *a: subprocess.run(["git", *a], cwd=repo, check=True, capture_output=True)  # noqa: E731
+    git("init", "-q")
+    git("add", "a.py")
+    git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "init")
+
+    class _Tiering(_CountingTool):
+        calls = 0
+        stage = True
+
+        def signature(self) -> str:
+            return f"{super().signature()}|confidence={confidence.signature(self.root)}"
+
+        def check(self):
+            if type(self).stage:
+                git("add", "b.py")  # the user stages while the run is going
+            confidence._index(self.root)  # the tier's own read of the index
+            return super().check()
+
+    store = FindingsCache(tmp_path / "cache")
+    collect(repo, fingerprint="fp", tools=[_Tiering(repo)], cache=store)
+    git("reset", "-q", "b.py")  # unstaged again: the index the key was built from
+    _Tiering.stage = False
+    collect(repo, fingerprint="fp", tools=[_Tiering(repo)], cache=store)
+    assert _Tiering.calls == 2  # main served the first run, whose tier saw b.py staged
