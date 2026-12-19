@@ -312,3 +312,24 @@ export async function logAndRethrow(urls: string[]) {
     }),
   );
 }
+
+// A handler that only clears state and rethrows tells nobody.
+export async function cleanupAndRethrow(urls: string[], cache: Map<string, Response>) {
+  await Promise.allSettled(urls.map((url) => fetch(url).catch((error) => { cache.delete(url); throw error; }))); // flagged
+  await Promise.allSettled( // flagged
+    urls.map(async (url) => {
+      try {
+        await fetch(url);
+      } catch (error) {
+        pending = undefined;
+        setBusy(false);
+        throw error;
+      }
+    }),
+  );
+}
+
+// Skip: a cleanup and a log before the rethrow.
+export async function cleanupLogAndRethrow(urls: string[], cache: Map<string, Response>) {
+  await Promise.allSettled(urls.map((url) => fetch(url).catch((error) => { cache.delete(url); console.error(error); throw error; })));
+}
