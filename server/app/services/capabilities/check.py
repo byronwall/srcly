@@ -120,11 +120,10 @@ def _is_file(entry: os.DirEntry) -> bool:
         return False
 
 
-def _head_tree(root: Path) -> Tree:
-    # The index can keep an old spelling after a case-only rename; on a case-insensitive disk it
-    # would still open. Accept a path only when each part matches its directory entry, and it is a file.
+def disk_paths(root: Path, listed: Set[str]) -> Dict[str, str]:
+    """Git path → spelling on disk, for files that still exist. Git can miss a case-only rename."""
     entries: Dict[str, Dict[str, bool]] = {}  # folder ("" is the root) → {name: is a file}
-    spelled_dirs: Dict[str, bool] = {"": True}
+    dirs: Dict[str, Optional[str]] = {"": ""}
 
     def listing(rel_dir: str) -> Dict[str, bool]:
         if rel_dir not in entries:
@@ -135,17 +134,36 @@ def _head_tree(root: Path) -> Tree:
                 entries[rel_dir] = {}
         return entries[rel_dir]
 
-    def dir_spelled(rel_dir: str) -> bool:
-        if rel_dir not in spelled_dirs:
-            parent, _, name = rel_dir.rpartition("/")
-            spelled_dirs[rel_dir] = dir_spelled(parent) and name in listing(parent)
-        return spelled_dirs[rel_dir]
-
-    def spelled(rel: str) -> bool:
+    def spelling(rel: str, *, file: bool) -> Optional[str]:
         parent, _, name = rel.rpartition("/")
-        return dir_spelled(parent) and listing(parent).get(name, False)
+        if parent not in dirs:
+            dirs[parent] = spelling(parent, file=False)
+        folder = dirs[parent]
+        if folder is None:
+            return None
+        names = listing(folder)
+        if name not in names:
+            # A lookalike on a case-sensitive disk can be a different file. Require the OS to agree.
+            try:
+                path = root / rel
+                if not path.exists():
+                    return None
+                matches = [n for n in names if n.casefold() == name.casefold()]
+                if len(matches) != 1 or not path.samefile(root / folder / matches[0]):
+                    return None
+            except OSError:
+                return None
+            name = matches[0]
+        if file and not names[name]:
+            return None
+        return f"{folder}/{name}" if folder else name
 
-    files = {p for p in _listed(root) if spelled(p)}
+    return {p: actual for p in listed if (actual := spelling(p, file=True)) is not None}
+
+
+def _head_tree(root: Path) -> Tree:
+    # The map requires the exact spelling in both Git and the directory.
+    files = {p for p, actual in disk_paths(root, _listed(root)).items() if p == actual}
 
     def read(rel: str) -> Optional[str]:
         try:

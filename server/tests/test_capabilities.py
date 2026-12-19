@@ -682,6 +682,19 @@ def test_history_follows_renames_applies_the_mailmap_and_drops_deleted_files(rep
     assert r["codeowners"]["owners"]["src/c.ts"] == ["@ann"] and r["codeowners"]["owners"]["src/group.ts"] == ["@team"]
 
 
+def test_history_uses_disk_spelling_after_unstaged_case_only_renames(repo):
+    from app.services.capabilities.lenses import history
+
+    (repo / "src/Board.tsx").rename(repo / "src/board.tsx")
+    (repo / "src").rename(repo / "Src")
+    _write(repo, {"CODEOWNERS": "Src/board.tsx @board\n"})
+    r = history(repo)
+    assert "src/Board.tsx" not in r["files"]
+    assert r["files"]["Src/board.tsx"] == [3, 0]
+    assert r["authors"]["Src/board.tsx"] == {"T <t@example.com>": 3}
+    assert r["codeowners"]["owners"]["Src/board.tsx"] == ["@board"]
+
+
 def test_history_credits_a_merged_branch_and_follows_its_rename(repo, tmp_path):
     from app.services.capabilities.lenses import history
 
