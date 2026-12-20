@@ -1,4 +1,5 @@
 import { batch, createEffect, createMemo, createSignal, For, onCleanup, onMount, Show, untrack } from "solid-js";
+import { RightPanel } from "../../rightPanel";
 import { Crosshair, PanelRight, Redo2, Route, Search, Undo2, X } from "lucide-solid";
 import { EmptyState, ErrorState, LoadingState } from "../../../components/feedback/States";
 import { Button } from "../../../components/ui/Button";
@@ -451,6 +452,7 @@ export default function SymbolsView(props: { rootPath: string; onOpen: (at: stri
           </Show>
         </div>
         <Show when={inspector() && shown() && model()}>
+          <RightPanel>
           <SymbolInspector
             graph={shown()!}
             model={model()!}
@@ -464,6 +466,7 @@ export default function SymbolsView(props: { rootPath: string; onOpen: (at: stri
             stats={statsFetch.value() ?? null}
             onClose={toggleInspector}
           />
+          </RightPanel>
         </Show>
       </div>
 

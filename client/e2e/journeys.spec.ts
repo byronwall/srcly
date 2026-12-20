@@ -118,7 +118,7 @@ const box = async (page: Page, sel: string) => (await page.locator(sel).bounding
 test("the step's detail sits under its card and follows the selection", async ({ page }) => {
   await openScenario(page, { jstep: "2" });
   // The lanes take the full width: no rail beside an open scenario.
-  await expect(page.locator(".jr-body > .rail")).toHaveCount(0);
+  await expect(page.locator(".jr-rail-host > .rail")).toHaveCount(0);
   await expect(detail(page)).toHaveAttribute("data-journey-detail", "today:2");
   const centre = async (id: string) => {
     const c = await box(page, `[data-journey-card="${id}"]`);
@@ -201,7 +201,7 @@ test("a screen opens beside the step, and the next step or Esc clears it", async
   await page.keyboard.press("Escape");
   expect(param(page, "jscen")).toBeNull();
   // The scorecard keeps its rail.
-  await expect(page.locator(".jr-body > .rail")).toBeVisible();
+  await expect(page.locator(".jr-rail-host > .rail")).toBeVisible();
 });
 
 test("a cite opens the code, and closing it returns to the same step", async ({ page }) => {
