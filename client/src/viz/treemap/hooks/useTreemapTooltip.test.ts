@@ -97,10 +97,9 @@ describe("buildTooltipContent", () => {
     expect(content.childrenLabel).toBe("Largest scopes");
     expect(content.childMetricLabel).toBe("CCN");
     expect(content.moreLabel).toBe("");
-    expect(content.lines).toContainEqual({ label: "Python Imports", value: "9" });
+    // Only pinned metrics get a line (Comment Noise is pinned by default), and the coloring metric has its own.
     expect(content.lines).toContainEqual({ label: "Comment Noise", value: "1" });
-    // Zeros are noise, and the coloring metric has its own line.
-    expect(content.lines.some((l) => l.label === "TODOs")).toBe(false);
+    expect(content.lines.some((l) => l.label === "Python Imports")).toBe(false);
     expect(content.lines.some((l) => l.label === "Complexity (max)")).toBe(false);
     expect(content.primary).toMatchObject({ label: "Complexity (max)", value: "7" });
   });
@@ -123,7 +122,8 @@ describe("buildTooltipContent", () => {
     const content = buildTooltipContent(css, "complexity");
     expect(content.primary).toBeNull();
     expect(content.childMetricLabel).toBe("");
-    expect(content.lines).toEqual([{ label: "Size", value: "2.0 KB" }]);
+    // Comment Noise is pinned but has no value on this file; Size is not pinned.
+    expect(content.lines).toEqual([]);
   });
 });
 

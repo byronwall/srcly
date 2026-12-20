@@ -9,6 +9,7 @@ import { go } from "../../../navigation/store";
 import { dataflowHint, formatMetricValue, metricDef, metricLabel } from "../../../utils/metricsStore";
 import { witnessOf } from "../../../utils/explorerColumns";
 import { extractFilePath } from "../../../utils/dataProcessing";
+import { pinnedMetrics } from "../../../state/pinnedMetrics";
 import { nodeSignal } from "../../signal/cutoffs";
 import { signalFill, useCutoffs } from "../../signal/context";
 import type { CapMap, CapNode } from "../../capabilities/model";
@@ -104,65 +105,51 @@ export default function TreemapInspector(props: {
         </span>
       ),
     });
-    const ccn = num(m().complexity);
-    if (ccn !== null) {
-      const w = witnessOf(props.node, "complexity");
-      const avg = num(m().complexity_avg);
+    // The pinned metrics, then the map's color when it is not one of them.
+    const ids = [...pinnedMetrics().filter((id) => id !== "loc"), ...(pinnedMetrics().includes(props.metricId) || props.metricId === "loc" ? [] : [props.metricId])];
+    for (const id of ids) {
+      const v = m()[id];
+      if (v === undefined) continue;
+      if (id === "complexity" && num(v) !== null) {
+        const w = witnessOf(props.node, "complexity");
+        const avg = num(m().complexity_avg);
+        rows.push({
+          label: "Complexity",
+          value: (
+            <span class="tabular-nums">
+              {kind() === "folder" || kind() === "file" ? "max " : ""}
+              {formatMetricValue("complexity", v)}
+              <Show when={w}>
+                {(wit) => (
+                  <>
+                    {" in "}
+                    <button type="button" class="rail-link" title="Select it" onClick={() => selectPath(wit().path)} data-inspector-witness>
+                      {wit().name}
+                    </button>
+                  </>
+                )}
+              </Show>
+              <Show when={avg !== null && kind() !== "function"}>
+                <span class="text-[var(--plc-on-subtle)]"> · avg {formatMetricValue("complexity_avg", avg)}</span>
+              </Show>
+            </span>
+          ),
+        });
+        continue;
+      }
+      const isColor = id === props.metricId;
       rows.push({
-        label: "Complexity",
+        label: metricLabel(id),
         value: (
-          <span class="tabular-nums">
-            {kind() === "folder" || kind() === "file" ? "max " : ""}
-            {formatMetricValue("complexity", ccn)}
-            <Show when={w}>
-              {(wit) => (
-                <>
-                  {" in "}
-                  <button type="button" class="rail-link" title="Select it" onClick={() => selectPath(wit().path)} data-inspector-witness>
-                    {wit().name}
-                  </button>
-                </>
-              )}
-            </Show>
-            <Show when={avg !== null && kind() !== "function"}>
-              <span class="text-[var(--plc-on-subtle)]"> · avg {formatMetricValue("complexity_avg", avg)}</span>
+          <span class="flex items-center gap-1.5 tabular-nums">
+            <Show when={isColor}>{dot(props.node)}</Show>
+            {formatMetricValue(id, v)}
+            <Show when={v === null && dataflowHint(id)}>
+              <span class="text-[var(--plc-on-subtle)]" title={dataflowHint(id)}> · run srcly report --dataflow</span>
             </Show>
           </span>
         ),
       });
-    }
-    const commits = num(m().commit_count);
-    const churn = num(m().churn_lines);
-    if (commits !== null) {
-      rows.push({
-        label: "Activity",
-        value: (
-          <span class="tabular-nums">
-            {plural(commits, "commit")}
-            <Show when={churn !== null}>
-              <span class="text-[var(--plc-on-subtle)]"> · {plural(churn!, "line")} churned</span>
-            </Show>
-          </span>
-        ),
-      });
-    }
-    const findings = num(m().finding_count);
-    if (findings !== null && findings > 0) {
-      const errors = num(m().error_count) ?? 0;
-      rows.push({
-        label: "Findings",
-        value: (
-          <span class="tabular-nums" style={{ color: errors ? "var(--plc-error)" : undefined }}>
-            {plural(findings, "finding")}
-            {errors ? ` · ${plural(errors, "error")}` : ""}
-          </span>
-        ),
-      });
-    }
-    // The map's color, when it is not already a row above.
-    if (!["loc", "complexity", "commit_count", "churn_lines", "finding_count"].includes(props.metricId)) {
-      const v = m()[props.metricId];
-      if (v !== undefined) rows.push({ label: "Color", value: <span class="flex items-center gap-1.5">{dot(props.node)}{metricLabel(props.metricId)} {formatMetricValue(props.metricId, v)}{v === null && dataflowHint(props.metricId) ? <span class="text-[var(--plc-on-subtle)]" title={dataflowHint(props.metricId)}> · run srcly report --dataflow</span> : null}</span> });
     }
     return rows;
   });

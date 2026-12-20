@@ -1,4 +1,5 @@
 import { createSignal, createMemo, For, Show, createContext, createEffect, on, onCleanup } from "solid-js";
+import { pinnedMetrics, togglePinned } from "../state/pinnedMetrics";
 import {
   ArrowDown,
   ArrowUp,
@@ -166,7 +167,14 @@ export default function Explorer(props: {
   const [showColumnPicker, setShowColumnPicker] = createSignal(false);
   // One metric colors the treemap, ranks Hot Spots, and always shows as the table's last column.
   const { metric: colorMetric, setMetric } = useMetricsStore();
-  const [pickedColumns, setPickedColumns] = createSignal<string[]>(["loc"]);
+  // The table shows the pinned metrics (LOC first, then in pin order), then the color metric. The default 320px sidebar fits
+  // the name and three number columns, so only the first two pins besides the color metric get one.
+  const [extraColumns, setExtraColumns] = createSignal<string[]>([]);
+  const pinnedColumns = createMemo(() => {
+    const ids = pinnedMetrics().filter((id) => id !== colorMetric());
+    return [...ids.filter((id) => id === "loc"), ...ids.filter((id) => id !== "loc")].slice(0, 2);
+  });
+  const pickedColumns = createMemo(() => [...pinnedColumns(), ...extraColumns()]);
   const colorMetricDef = () => metricDef(colorMetric()) ?? metricDefs()[0];
   const columns = createMemo(() => visibleExplorerColumns(pickedColumns(), colorMetric()));
   const scopeNode = () => props.data ?? props.scopeRoot ?? null;
@@ -364,10 +372,10 @@ export default function Explorer(props: {
   };
 
   const toggleColumn = (col: string) => {
-    const current = pickedColumns();
-    setPickedColumns(
-      current.includes(col) ? current.filter((c) => c !== col) : [...current, col]
-    );
+    // A pinned metric is unpinned in the Color picker; the rest are the table's own extras.
+    if (pinnedColumns().includes(col)) return togglePinned(col);
+    const current = extraColumns();
+    setExtraColumns(current.includes(col) ? current.filter((c) => c !== col) : [...current, col]);
   };
 
   const SortIcon = (p: { field: SortField }) => (

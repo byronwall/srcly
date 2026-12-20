@@ -1,4 +1,5 @@
-import { Check, ChevronDown } from "lucide-solid";
+import { Check, ChevronDown, Pin } from "lucide-solid";
+import { isPinned, togglePinned } from "../state/pinnedMetrics";
 import { For, Show, createSignal } from "solid-js";
 import { scanStore } from "../state/scanStore";
 import {
@@ -101,25 +102,41 @@ export function MetricPicker(props: {
                   {(metric) => {
                     const isSelected = () => props.selected === metric.id;
                     return (
-                      <button
-                        type="button"
-                        role="option"
-                        aria-selected={isSelected()}
-                        title={metric.description}
-                        class={cx(
-                          "flex h-7 w-full min-w-0 items-center gap-2 rounded-md px-2 text-left text-xs hover:bg-[var(--plc-surface-hover)] focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--plc-border-focus)]",
-                          isSelected() ? "font-semibold text-[var(--plc-accent)]" : "text-[var(--plc-on-surface)]"
-                        )}
-                        onClick={() => pick(metric.id)}
-                      >
-                        <span class="flex w-3.5 shrink-0 justify-center">
-                          <Show when={isSelected()}>
-                            <Check size={14} aria-hidden="true" />
-                          </Show>
-                        </span>
-                        <span class="min-w-0 flex-1 truncate">{metric.label}</span>
-                        <span class="plc-data-sm shrink-0 font-normal text-[var(--plc-on-disabled)]">{metric.unit}</span>
-                      </button>
+                      <div class="group flex items-center rounded-md hover:bg-[var(--plc-surface-hover)]">
+                        <button
+                          type="button"
+                          role="option"
+                          aria-selected={isSelected()}
+                          title={metric.description}
+                          class={cx(
+                            "flex h-7 min-w-0 flex-1 items-center gap-2 rounded-md px-2 text-left text-xs focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--plc-border-focus)]",
+                            isSelected() ? "font-semibold text-[var(--plc-accent)]" : "text-[var(--plc-on-surface)]"
+                          )}
+                          onClick={() => pick(metric.id)}
+                        >
+                          <span class="flex w-3.5 shrink-0 justify-center">
+                            <Show when={isSelected()}>
+                              <Check size={14} aria-hidden="true" />
+                            </Show>
+                          </span>
+                          <span class="min-w-0 flex-1 truncate">{metric.label}</span>
+                          <span class="plc-data-sm shrink-0 font-normal text-[var(--plc-on-disabled)]">{metric.unit}</span>
+                        </button>
+                        <button
+                          type="button"
+                          class={cx(
+                            "mr-1 flex size-6 shrink-0 items-center justify-center rounded text-[var(--plc-on-subtle)] hover:text-[var(--plc-accent)] focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--plc-border-focus)]",
+                            isPinned(metric.id) ? "text-[var(--plc-accent)]" : "opacity-40 group-hover:opacity-100"
+                          )}
+                          aria-label={`${isPinned(metric.id) ? "Unpin" : "Pin"} ${metric.label}`}
+                          aria-pressed={isPinned(metric.id)}
+                          title={isPinned(metric.id) ? "Pinned: shown in hover cards, the inspector and the tree table. Click to unpin." : "Pin to show in hover cards, the inspector and the tree table"}
+                          data-pin-metric={metric.id}
+                          onClick={() => togglePinned(metric.id)}
+                        >
+                          <Pin size={12} fill={isPinned(metric.id) ? "currentColor" : "none"} aria-hidden="true" />
+                        </button>
+                      </div>
                     );
                   }}
                 </For>
@@ -128,7 +145,7 @@ export function MetricPicker(props: {
           </For>
         </div>
         <p class="mt-2 border-t border-[var(--plc-divider)] px-2 pt-2 text-[11px] leading-snug text-[var(--plc-on-subtle)]">
-          One metric colors the treemap and ranks Hot Spots. Hover a metric for what it counts.
+          One metric colors the treemap and ranks Hot Spots. Pin the ones you care about to show them in hover cards, the inspector and the tree table.
         </p>
       </PopoverPanel>
     </Popover>
