@@ -4,7 +4,7 @@ import { IconButton } from "./ui/IconButton";
 import { metricCellColor, metricCellText, witnessOf } from "../utils/explorerColumns";
 import { HeatSwatch } from "./ui/HeatSwatch";
 import { ancestorChain, scopeDisplayName, summarizeScope } from "../utils/explorerScope";
-import type { MetricDef } from "../utils/metricsStore";
+import { dataflowHint, type MetricDef } from "../utils/metricsStore";
 import { extractFilePath } from "../utils/dataProcessing";
 import type { Node, Witness } from "./Explorer";
 import { useCutoffs } from "../viz/signal/context";
@@ -89,10 +89,14 @@ export function ExplorerScopeBar(props: {
       </div>
       <Show when={props.showTop ?? true}>
         {/* Always reserved, so the tree below never shifts when the metric changes. */}
-        <div class="flex h-5 min-w-0 items-center pl-7">
+        <div class="flex min-h-5 min-w-0 items-center pl-7">
           <Show
             when={summary().worst}
-            fallback={<span class="truncate">No {props.colorMetric.label} in this folder</span>}
+            fallback={
+              <span class={dataflowHint(props.colorMetric.id) ? "leading-4" : "truncate"} title={dataflowHint(props.colorMetric.id) || undefined}>
+                {dataflowHint(props.colorMetric.id) || `No ${props.colorMetric.label} in this folder`}
+              </span>
+            }
           >
             {(top) => (
               <button
