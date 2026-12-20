@@ -1,6 +1,7 @@
 import { createSignal } from "solid-js";
 import * as d3 from "d3";
-import { formatMetricValue, metricDef, metricDefs, naReasonFor, type MetricId } from "../../../utils/metricsStore";
+import { pinnedMetrics } from "../../../state/pinnedMetrics";
+import { formatMetricValue, metricDef, naReasonFor, type MetricId } from "../../../utils/metricsStore";
 import { applicableMetrics, languageForPath } from "../../../utils/metricApplicability";
 import { witnessOf } from "../../../utils/explorerColumns";
 import { metricIsNA } from "../utils/colors";
@@ -227,26 +228,19 @@ export function languageMix(d: d3.HierarchyNode<any>, limit = 3): string {
     .join(" · ");
 }
 
-/**
- * Every metric that means something for this node and isn't zero, in
- * hot-spot order. A zero CCN on a JSX element or a 0% comment density on a
- * CSS file is noise, not information.
- */
+/** The pinned metrics that mean something for this node (folders roll everything up), but the color metric. */
 function metricLines(d: d3.HierarchyNode<any>, primaryMetricId: MetricId): TooltipLine[] {
   const type = String(d.data?.type ?? "");
   const metrics = d.data?.metrics ?? {};
-  const isFolder = type === "folder";
-  const isScope = !isFolder && type !== "file";
+  const isScope = type !== "folder" && type !== "file";
   const path = String(d.data?.path ?? d.data?.name ?? "");
-  const ids: string[] = isFolder
-    ? metricDefs().map((m) => m.id).filter((id) => id !== "parameter_count")
-    : applicableMetrics(path, isScope).map((m) => m.id);
+  const applicable = type === "folder" ? null : new Set(applicableMetrics(path, isScope).map((m) => m.id));
 
   const lines: TooltipLine[] = [];
-  for (const id of ids) {
-    if (id === "loc" || id === primaryMetricId) continue;
-    const value = Number(metrics[id] ?? 0);
-    if (!Number.isFinite(value) || value === 0) continue;
+  for (const id of pinnedMetrics()) {
+    if (id === "loc" || id === primaryMetricId || (applicable && !applicable.has(id))) continue;
+    const value = metrics[id];
+    if (typeof value !== "number" || !Number.isFinite(value)) continue;
     let label = metricDef(id)?.label ?? id;
     if (id === "complexity" && isScope) label = "CCN";
     lines.push({ label, value: formatValue(id, value) });
