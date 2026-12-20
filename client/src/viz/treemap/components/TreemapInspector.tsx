@@ -9,7 +9,8 @@ import { go } from "../../../navigation/store";
 import { formatMetricValue, metricDef, metricLabel } from "../../../utils/metricsStore";
 import { witnessOf } from "../../../utils/explorerColumns";
 import { extractFilePath } from "../../../utils/dataProcessing";
-import { treemapFillColor } from "../utils/colors";
+import { nodeSignal } from "../../signal/cutoffs";
+import { signalFill, useCutoffs } from "../../signal/context";
 import type { CapMap, CapNode } from "../../capabilities/model";
 
 const fmt = (n: number) => Math.round(n).toLocaleString("en-US");
@@ -68,7 +69,12 @@ export default function TreemapInspector(props: {
     return s && e && s > 0 ? (s === e ? `L${s}` : `L${s}–${e}`) : "";
   };
   const metricValue = (node: any) => num(node?.metrics?.[props.metricId]);
-  const dot = (node: any) => <i class="rail-dot" style={{ background: treemapFillColor(props.metricId, node?.metrics ?? {}, 0) }} aria-hidden="true" />;
+  const cutoffs = useCutoffs();
+  // A dot only where the scope's cutoffs flag the node, as on the treemap.
+  const dot = (node: any) => {
+    const fill = cutoffs().metricId === props.metricId ? signalFill(nodeSignal(cutoffs(), node)) : undefined;
+    return <i class="rail-dot" style={{ background: fill ?? "transparent" }} aria-hidden="true" />;
+  };
   const showMetric = () => props.metricId !== "loc";
 
   const signals = createMemo((): Signal[] => {

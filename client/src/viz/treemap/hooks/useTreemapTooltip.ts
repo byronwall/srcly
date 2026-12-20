@@ -3,7 +3,9 @@ import * as d3 from "d3";
 import { formatMetricValue, metricDef, metricDefs, naReasonFor, type MetricId } from "../../../utils/metricsStore";
 import { applicableMetrics, languageForPath } from "../../../utils/metricApplicability";
 import { witnessOf } from "../../../utils/explorerColumns";
-import { metricIsNA, TREEMAP_NA_BACKGROUND, treemapFillColor } from "../utils/colors";
+import { metricIsNA } from "../utils/colors";
+import { nodeSignal, type Cutoffs } from "../../signal/cutoffs";
+import { signalFill } from "../../signal/context";
 
 export type TooltipLine = {
   label: string;
@@ -17,8 +19,8 @@ export type TooltipChild = {
   isFolder: boolean;
   /** Share of the parent's LOC, 0–1. */
   share: number;
-  /** The child's tile color under the current metric. */
-  color: string;
+  /** The child's mention under the scope's cutoffs; undefined when calm. */
+  color?: string;
   /** The coloring metric's value, formatted; empty when coloring by LOC. */
   metric: string;
 };
@@ -27,7 +29,8 @@ export type TooltipChild = {
 export type TooltipPrimary = {
   label: string;
   value: string;
-  color: string;
+  /** The tile's mention under the scope's cutoffs; undefined when calm. */
+  color?: string;
   /** e.g. "#3 of 14 in components"; for N/A, why it is missing. */
   rank: string;
   /** For max complexity on a file or folder: the function that sets it, e.g. "parseArgs · L12". */
@@ -143,7 +146,8 @@ export function topChildren(
   d: d3.HierarchyNode<any>,
   primaryMetricId: MetricId = "loc",
   limit = TOOLTIP_CHILD_LIMIT,
-  showMetric = primaryMetricId !== "loc"
+  showMetric = primaryMetricId !== "loc",
+  cutoffs?: Cutoffs
 ): { children: TooltipChild[]; more: number } {
   const total = nodeLoc(d) || 1;
   const all = (d.children ?? [])
@@ -158,7 +162,7 @@ export function topChildren(
     loc: nodeLoc(c),
     isFolder: c.data?.type === "folder",
     share: nodeLoc(c) / total,
-    color: treemapFillColor(primaryMetricId, c.data?.metrics ?? {}, 0),
+    color: mention(cutoffs, primaryMetricId, c.data),
     metric: !showColumn
       ? ""
       : applies(c) && hasValue(c, primaryMetricId)
@@ -252,7 +256,11 @@ function metricLines(d: d3.HierarchyNode<any>, primaryMetricId: MetricId): Toolt
 
 const plural = (n: number, word: string) => `${fmt(n)} ${word}${n === 1 ? "" : "s"}`;
 
-export function buildTooltipContent(d: d3.HierarchyNode<any>, primaryMetricId: MetricId): TooltipContent {
+/** A node's mention for a swatch: only under cutoffs for the metric shown. */
+const mention = (cutoffs: Cutoffs | undefined, metricId: MetricId, node: unknown) =>
+  cutoffs && cutoffs.metricId === metricId ? signalFill(nodeSignal(cutoffs, node)) : undefined;
+
+export function buildTooltipContent(d: d3.HierarchyNode<any>, primaryMetricId: MetricId, cutoffs?: Cutoffs): TooltipContent {
   const title = String(d.data?.name ?? "");
   const type = String(d.data?.type ?? "");
   const metrics = d.data?.metrics ?? {};
@@ -262,7 +270,7 @@ export function buildTooltipContent(d: d3.HierarchyNode<any>, primaryMetricId: M
   // Coloring a CSS file by complexity paints every tile "fine"; don't repeat that as data.
   const primaryApplies = metricApplies(d, primaryMetricId);
   const childMetricId: MetricId = primaryApplies ? primaryMetricId : "loc";
-  const { children, more } = topChildren(d, primaryMetricId, TOOLTIP_CHILD_LIMIT, childMetricId !== "loc");
+  const { children, more } = topChildren(d, primaryMetricId, TOOLTIP_CHILD_LIMIT, childMetricId !== "loc", cutoffs);
   const showChildMetric = children.some((c) => c.metric !== "");
   const noun = scopeNoun(language);
 
@@ -293,7 +301,7 @@ export function buildTooltipContent(d: d3.HierarchyNode<any>, primaryMetricId: M
           label: primaryLabel,
           // The header already shows LOC.
           value: primaryMetricId === "loc" ? "" : primaryNA ? "N/A" : formatValue(primaryMetricId, metricValue(d, primaryMetricId)),
-          color: primaryNA ? TREEMAP_NA_BACKGROUND : treemapFillColor(primaryMetricId, metrics, 0),
+          color: primaryNA ? undefined : mention(cutoffs, primaryMetricId, d.data),
           rank: primaryNA ? naReasonFor(metrics, primaryMetricId) : siblingRank(d, primaryMetricId),
           witness: witness ? `${witness.name}${witness.start_line > 0 ? ` · L${witness.start_line}` : ""}` : "",
         };
@@ -340,7 +348,7 @@ export function placeFloating(
   return { left, top };
 }
 
-export function useTreemapTooltip(opts: { primaryMetricId: () => MetricId }) {
+export function useTreemapTooltip(opts: { primaryMetricId: () => MetricId; cutoffs: () => Cutoffs }) {
   const [tooltip, setTooltip] = createSignal<TreemapTooltipModel>({ visible: false });
 
   function hide() {
@@ -348,12 +356,13 @@ export function useTreemapTooltip(opts: { primaryMetricId: () => MetricId }) {
   }
 
   // Hover fires on every pointer move; rebuild only when the tile or metric changes.
-  let cached: { node: d3.HierarchyNode<any>; metric: MetricId; content: TooltipContent } | null = null;
+  let cached: { node: d3.HierarchyNode<any>; metric: MetricId; cutoffs: Cutoffs; content: TooltipContent } | null = null;
 
   function show(e: MouseEvent, d: d3.HierarchyNode<any>) {
     const metric = opts.primaryMetricId();
-    if (cached?.node !== d || cached.metric !== metric) {
-      cached = { node: d, metric, content: buildTooltipContent(d, metric) };
+    const cutoffs = opts.cutoffs();
+    if (cached?.node !== d || cached.metric !== metric || cached.cutoffs !== cutoffs) {
+      cached = { node: d, metric, cutoffs, content: buildTooltipContent(d, metric, cutoffs) };
     }
     setTooltip({ visible: true, x: e.clientX, y: e.clientY, ...cached.content });
   }

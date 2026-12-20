@@ -6,6 +6,7 @@
 
 import type { GraphIndex } from "./hierarchy";
 import type { ViewNode } from "./viewModel";
+import { nodeSignal, signalOf, type Cutoffs, type Signal } from "../signal/cutoffs";
 
 /** The parts of a treemap node this join reads. */
 export interface MetricsNode {
@@ -76,6 +77,30 @@ export interface ContentItem {
   kind: "folder" | "file";
   loc: number;
   metrics: Record<string, any>;
+  /** The treemap node, so the strip can ask the scope's cutoffs about it. */
+  node: MetricsNode;
+}
+
+/**
+ * Each box's mention under the scope's cutoffs, as the sidebar and treemap
+ * give it: a file by its value, a folder when it holds a flagged file, a
+ * symbol by its own scope's value. Boxes with no treemap match are absent.
+ */
+export function viewSignals(graph: GraphIndex, nodes: ViewNode[], index: MetricsIndex | undefined, cutoffs: Cutoffs): Map<string, Signal> {
+  const out = new Map<string, Signal>();
+  if (!index) return out;
+  for (const n of nodes) {
+    const g = graph.byId.get(n.graphId);
+    if (!g) continue;
+    if (g.kind === "symbol") {
+      const m = symbolMetrics(index, g.parent ? graph.byId.get(g.parent)?.absPath : undefined, g.name);
+      if (m) out.set(n.id, signalOf(cutoffs, m));
+      continue;
+    }
+    const node = g.absPath ? index.get(g.absPath) : undefined;
+    if (node) out.set(n.id, nodeSignal(cutoffs, node));
+  }
+  return out;
 }
 
 /**
@@ -90,7 +115,7 @@ export function viewContents(graph: GraphIndex, nodes: ViewNode[], index: Metric
     const kids = index.get(graph.byId.get(n.graphId)?.absPath ?? "")?.children ?? [];
     const items = kids
       .filter((c) => c.type === "folder" || c.type === "file")
-      .map((c): ContentItem => ({ name: c.name, kind: c.type as ContentItem["kind"], loc: Number(c.metrics?.loc) || 0, metrics: c.metrics ?? {} }))
+      .map((c): ContentItem => ({ name: c.name, kind: c.type as ContentItem["kind"], loc: Number(c.metrics?.loc) || 0, metrics: c.metrics ?? {}, node: c }))
       .filter((c) => c.loc > 0)
       .sort((a, b) => b.loc - a.loc || a.name.localeCompare(b.name));
     if (items.length) out.set(n.id, items);
