@@ -13,6 +13,7 @@ import {
 import { sortExplorerChildren } from "./explorerTree";
 import { ancestorChain, summarizeScope } from "./explorerScope";
 import { metricDef } from "./metricsStore";
+import { buildCutoffs, SIGNAL_FILL } from "../viz/signal/cutoffs";
 
 const def = (id: string) => metricDef(id)!;
 
@@ -34,14 +35,17 @@ describe("metricCellText", () => {
     expect(metricCellIsFaint(def("complexity"), md)).toBe(true);
     expect(metricCellTitle(def("complexity"), md)).toBe("Complexity (max): N/A (Not measured for Markdown files)");
     expect(metricCellText(def("loc"), md)).toBe("12");
-    expect(metricCellColor(def("complexity"), md)).toBeUndefined();
+    const ts = { path: "/r/a.ts", type: "file", metrics: { complexity: 14, todo_count: 0, file_size: 2048, loc: 40 } };
+    const cutoffs = buildCutoffs({ type: "folder", path: "/r", children: [md, ts] }, "complexity");
+    expect(metricCellColor(def("complexity"), md, cutoffs)).toBeUndefined();
 
-    const ts = { path: "/r/a.ts", type: "file", metrics: { complexity: 14, todo_count: 0, file_size: 2048 } };
     expect(metricCellText(def("complexity"), ts)).toBe("14");
     expect(metricCellText(def("todo_count"), ts)).toBe("0");
     expect(metricCellIsFaint(def("todo_count"), ts)).toBe(true);
     expect(metricCellText(def("file_size"), ts)).toBe("2.0 KB");
-    expect(metricCellColor(def("complexity"), ts)).toMatch(/^#/);
+    // The scope's hottest file above the floor is a mention; another metric's column carries none.
+    expect(metricCellColor(def("complexity"), ts, cutoffs)).toBe(SIGNAL_FILL.red);
+    expect(metricCellColor(def("loc"), ts, cutoffs)).toBeUndefined();
   });
 
   it("names the max-complexity witness on files and folders", () => {

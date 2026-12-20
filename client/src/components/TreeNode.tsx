@@ -5,6 +5,7 @@ import { useMetricsStore } from "../utils/metricsStore";
 import { metricCellColor, metricCellIsFaint, metricCellTitle, witnessOf } from "../utils/explorerColumns";
 import { HeatSwatch } from "./ui/HeatSwatch";
 import { setHoverFrom } from "../utils/hoverLink";
+import { useCutoffs } from "../viz/signal/context";
 
 export function TreeNode(props: {
   node: Node;
@@ -13,6 +14,7 @@ export function TreeNode(props: {
   expanded: boolean;
   parent?: Node;
 }) {
+  const cutoffs = useCutoffs();
   const ctx = useContext(ExplorerContext)!;
   const hasChildren = Boolean(props.node.children?.length);
   const { excludedPaths, toggleExcludedPath } = useMetricsStore();
@@ -144,7 +146,7 @@ export function TreeNode(props: {
       <For each={ctx.columns()}>
         {(column) => {
           const isColor = () => column.id === ctx.colorMetric() && Boolean(column.metric);
-          const color = () => (isColor() ? metricCellColor(column.metric!, props.node) : undefined);
+          const color = () => (isColor() ? metricCellColor(column.metric!, props.node, cutoffs()) : undefined);
           const faint = () => Boolean(column.metric) && metricCellIsFaint(column.metric!, props.node);
           // A file's or folder's max complexity opens the function that sets it.
           const witness = () => witnessOf(props.node, column.id);

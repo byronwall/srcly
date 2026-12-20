@@ -18,9 +18,10 @@ import { EmptyState, ErrorState, LoadingState } from "./components/feedback/Stat
 import FilePicker from "./components/FilePicker";
 import Treemap from "./components/Treemap";
 import { Button } from "./components/ui/Button";
-import { extractFilePath, filterTree, findScopeForSymbol, findTreeNodeByPath } from "./utils/dataProcessing";
+import { extractFilePath, filterData, filterTree, findScopeForSymbol, findTreeNodeByPath } from "./utils/dataProcessing";
+import { fileFilters } from "./viz/treemap/filters";
 import { describeResult, formatCount } from "./utils/scanProgress";
-import { MetricsStoreProvider, useMetricsStore } from "./utils/metricsStore";
+import { MetricsStoreProvider, metricDef, useMetricsStore } from "./utils/metricsStore";
 import { atFromTreePath, encodeCode, hasInspector, isDataFlow, isExternal, normalizeScopeName, parseCode, splitAt, treePathFromAt } from "./navigation/location";
 import { resolveTreeAt } from "./navigation/resolveTree";
 import { go, history, location, replace } from "./navigation/store";
@@ -35,6 +36,11 @@ import { scopeDisplayName } from "./utils/explorerScope";
 import { rememberPath } from "./utils/recentPaths";
 import { retryableLazy } from "./utils/retryableLazy";
 import { ConnectionStatus, OpeningNote, Recoverable } from "./components/feedback/Connection";
+import { buildCutoffs, keyScan, SIGNAL_FILL } from "./viz/signal/cutoffs";
+import { flattenExplorerTree } from "./utils/explorerTree";
+import { CutoffsProvider } from "./viz/signal/context";
+import { reportSignals, signalCheckOn, signalKey } from "./viz/signal/check";
+import { metricCellColor } from "./utils/explorerColumns";
 
 // Retryable: a code viewer that failed to load while the server was away loads again when it is back.
 const CodeModal = retryableLazy(() => import("./components/CodeModal/CodeModal.tsx"));
@@ -196,7 +202,7 @@ function AppContent(props: { active: boolean }) {
     createSignal<AnalysisContext | null>(null);
   const [contextLoading, setContextLoading] = createSignal(false);
   const [filterQuery, setFilterQuery] = createSignal("");
-  const { excludedPaths } = useMetricsStore();
+  const { excludedPaths, metric: colorMetric } = useMetricsStore();
   const sidebar = useSidebarLayout();
   // The file tree folds to its rail where it does not drive the view: Journeys, Capabilities and Flows have their own
   // lists and never follow a tree selection, and data flow needs its width on a narrow window. Not remembered: the
@@ -421,6 +427,8 @@ function AppContent(props: { active: boolean }) {
 
   const processedData = createMemo(() => {
     const data = visualizationData();
+    // Every node gets its scan key once, before any copy is made of it.
+    if (data) keyScan(data);
     return data ? filterTree(data, filterQuery(), excludedPaths()) : null;
   });
 
@@ -431,7 +439,37 @@ function AppContent(props: { active: boolean }) {
     return selectedPath ? findTreeNodeByPath(root, selectedPath) ?? root : root;
   });
 
+  // One set of color cutoffs for the scope the sidebar and the treemap show:
+  // every surface asks it, so a file has one color everywhere. They rank the
+  // files the treemap draws, so its own filters (extensions, LOC cap) count.
+  const cutoffs = createMemo(() => {
+    const root = explorerRoot();
+    const drawn = root && filterData(root, { ...fileFilters(root), excludedPaths: [] });
+    return buildCutoffs(drawn ?? null, colorMetric());
+  });
+  if (signalCheckOn) {
+    createEffect(() => {
+      const def = metricDef(colorMetric());
+      const c = cutoffs();
+      const map = new Map<string, string>();
+      const walk = (node: any, path: string) => {
+        if (def) map.set(path, metricCellColor(def, node, c) ?? "");
+        for (const child of node.children ?? []) walk(child, `${path}/${signalKey(child)}`);
+      };
+      const root = explorerRoot();
+      if (root) walk(root, signalKey(root));
+      // Rows the scan lacks: each folded group of same-named siblings must show its worst member.
+      const rows = flattenExplorerTree(root, { isExpanded: () => true, getValue: () => null, direction: "asc", groupRepeats: true });
+      const groups = rows.filter((r) => r.node.type === "group");
+      const order = ["", SIGNAL_FILL.yellow, SIGNAL_FILL.red];
+      const worst = (nodes: any[]) => nodes.map((n) => (def ? metricCellColor(def, n, c) ?? "" : "")).reduce((a, b) => (order.indexOf(b) > order.indexOf(a) ? b : a), "");
+      const groupMisses = groups.filter((r) => (def ? metricCellColor(def, r.node, c) ?? "" : "") !== worst(r.node.children ?? []));
+      reportSignals("sidebar", map, { groups: groups.length, misses: groupMisses.map((r) => r.node.name) });
+    });
+  }
+
   return (
+    <CutoffsProvider cutoffs={cutoffs}>
     <div
       class="plc-app-shell h-screen flex flex-col overflow-hidden"
       // For scripts and tests (`pnpm shot` waits on it): "ready" once a scan's tree has painted.
@@ -681,6 +719,7 @@ function AppContent(props: { active: boolean }) {
         }}
       </Show>
     </div>
+    </CutoffsProvider>
   );
 }
 

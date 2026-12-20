@@ -1,6 +1,7 @@
 import type { HierarchyRectangularNode } from "d3";
 import { metricIsNA, treemapRampPosition } from "./colors";
 import type { ArtStyle, PatternVar, TileTone } from "./artStyles";
+import { nodeSignal, type Cutoffs } from "../../signal/cutoffs";
 
 type Node = HierarchyRectangularNode<any>;
 
@@ -74,10 +75,20 @@ export const holdsFunctions = (n: Node) => !!n.children?.some((c) => area(c) > 0
  * One view's colors and patterns, worked out once so the canvas and the
  * legend read the same numbers.
  */
-export function buildArtModel(nodes: Node[], style: ArtStyle, metricId: string, pvar: PatternVar): ArtModel {
+export function buildArtModel(
+  nodes: Node[],
+  style: ArtStyle,
+  metricId: string,
+  pvar: PatternVar,
+  cutoffs?: Cutoffs
+): ArtModel {
+  // A style that reads the shared cutoffs colors a tile as every other
+  // surface colors the same file; the trial styles still rank on their own.
+  const shared = style.signalFill && cutoffs?.metricId === metricId ? style.signalFill : null;
   // The units colored and ranked: the view's files, except inside one file
   // (the view's root), where every function is, frames included.
-  const inFile = !style.chunkFill && nodes[0]?.data?.type === "file";
+  // With shared cutoffs this follows their unit, so a function scope colors its functions too.
+  const inFile = shared ? cutoffs!.unit === "function" : !style.chunkFill && nodes[0]?.data?.type === "file";
   const files = nodes.filter((n) =>
     n.depth > 0 && area(n) > 0 && !isBody(n) &&
     (inFile ? n.data?.type !== "file" : n.data?.type === "file")
@@ -128,7 +139,8 @@ export function buildArtModel(nodes: Node[], style: ArtStyle, metricId: string, 
     const na = metricIsNA(metricId, metrics);
     const t = na ? 0 : treemapRampPosition(metricId, metrics);
     const tone: TileTone = { t, rank: colorRank.get(n) ?? 0, na };
-    const fill = style.fileFill(tone);
+    // The model's answer for this unit (tiles are copies; the scan key finds it).
+    const fill = shared ? shared[nodeSignal(cutoffs!, n.data) ?? "calm"] : style.fileFill(tone);
     // A mark needs room to read; below 8px a tile stays plain.
     const level = Math.min(n.x1 - n.x0, n.y1 - n.y0) >= 8 ? levelOf.get(n) ?? 0 : 0;
     tiles.set(n, { fill, tone, level });
