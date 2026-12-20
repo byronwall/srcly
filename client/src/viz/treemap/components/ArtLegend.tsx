@@ -1,5 +1,5 @@
 import { For, Show } from "solid-js";
-import { metricDef, metricLabel, type MetricId } from "../../../utils/metricsStore";
+import { dataflowHint, metricDef, metricLabel, type MetricId } from "../../../utils/metricsStore";
 import { MetricPicker } from "../../../components/MetricPicker";
 import { PATTERN_VARS, patternVar, patternVarId, setPatternVarId } from "../utils/artStyles";
 import type { ArtModel, PatternLevel } from "../utils/artModel";
@@ -65,7 +65,7 @@ export default function ArtLegend(props: {
             {(c) => (
               <span class="flex items-center gap-1" title={`${files(c.files)} drawn in this color`}>
                 <span class="inline-block h-3.5 w-3.5 shrink-0 border border-[#121212]" style={{ background: c.fill }} />
-                <span class="font-mono tabular-nums">{c.na ? "N/A" : `${short()} ${range(c.min, c.max)}`}</span>
+                <span class="font-mono tabular-nums">{c.na ? (dataflowHint(props.metricId) ? "N/A · run srcly report --dataflow" : "N/A") : `${short()} ${range(c.min, c.max)}`}</span>
                 <span class="text-[var(--plc-on-subtle)]">{fmt(c.files)}</span>
               </span>
             )}
