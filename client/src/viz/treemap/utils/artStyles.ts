@@ -248,7 +248,7 @@ export const PATTERNS: { id: PatternId; label: string }[] = [
 export const [patternId, setPatternId] = setting<PatternId>(
   "pat",
   PATTERNS.map((p) => p.id),
-  "dots"
+  "pips"
 );
 
 /** What the pattern shows: a metric ranked by area, or a kind of file. */

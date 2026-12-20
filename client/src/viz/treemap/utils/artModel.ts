@@ -45,32 +45,36 @@ const num = (value: unknown) => {
 };
 
 /**
- * Rank files by the share of drawn area below them, so a style that rations
- * by rank rations area: the hot files are usually the big ones. Ties keep
- * the order of `key`, then the raw value.
+ * Rank units by a weight: drawn area for files, so a style that rations by
+ * rank rations area (the hot files are usually the big ones), and 1 for
+ * functions, where a file's few units would let one big one take the whole
+ * top band. Ties keep the order of `key`, then the raw value.
  */
-function rankByArea(items: { node: Node; key: number; raw: number }[], out: Map<Node, number>) {
+function rankBy(items: { node: Node; key: number; raw: number }[], weight: (n: Node) => number, out: Map<Node, number>) {
   items.sort((a, b) => a.key - b.key || a.raw - b.raw);
-  const total = items.reduce((sum, i) => sum + area(i.node), 0) || 1;
-  // A unit's rank is where its area ends, so the view's hottest unit reaches 1.
-  items.reduce((sum, i) => (out.set(i.node, (sum + area(i.node)) / total), sum + area(i.node)), 0);
+  const total = items.reduce((sum, i) => sum + weight(i.node), 0) || 1;
+  // A unit's rank is where its weight ends, so the view's hottest unit reaches 1.
+  items.reduce((sum, i) => (out.set(i.node, (sum + weight(i.node)) / total), sum + weight(i.node)), 0);
 }
+
+/** A function drawn as a frame around other functions (not just its own body). */
+export const holdsFunctions = (n: Node) => !!n.children?.some((c) => area(c) > 0 && !isBody(c));
 
 /**
  * One view's colors and patterns, worked out once so the canvas and the
  * legend read the same numbers.
  */
 export function buildArtModel(nodes: Node[], style: ArtStyle, metricId: string, pvar: PatternVar): ArtModel {
-  // The units colored and ranked: the view's drawn leaves. Files, except
-  // inside one file (the view's root), where its innermost functions are.
+  // The units colored and ranked: the view's files, except inside one file
+  // (the view's root), where every function is, frames included.
   const inFile = !style.chunkFill && nodes[0]?.data?.type === "file";
   const files = nodes.filter((n) =>
-    n.depth > 0 && area(n) > 0 &&
-    (inFile ? n.data?.type !== "file" && !n.children?.some((c) => area(c) > 0 && !isBody(c)) : n.data?.type === "file")
+    n.depth > 0 && area(n) > 0 && !isBody(n) &&
+    (inFile ? n.data?.type !== "file" : n.data?.type === "file")
   );
 
   const colorRank = new Map<Node, number>();
-  rankByArea(
+  rankBy(
     files
       .filter((n) => !metricIsNA(metricId, n.data?.metrics))
       .map((n) => ({
@@ -78,6 +82,7 @@ export function buildArtModel(nodes: Node[], style: ArtStyle, metricId: string, 
         key: treemapRampPosition(metricId, n.data?.metrics ?? {}),
         raw: num(n.data?.metrics?.[metricId]) ?? 0,
       })),
+    inFile ? () => 1 : area,
     colorRank
   );
 
@@ -92,8 +97,9 @@ export function buildArtModel(nodes: Node[], style: ArtStyle, metricId: string, 
     const measured = files.filter((n) => num(n.data?.metrics?.[metric]) !== null);
     patternMissing = measured.length === 0;
     const rank = new Map<Node, number>();
-    rankByArea(
+    rankBy(
       measured.map((n) => ({ node: n, key: num(n.data.metrics[metric])!, raw: 0 })),
+      inFile ? () => 1 : area,
       rank
     );
     for (const n of measured) {

@@ -17,7 +17,7 @@ import {
 } from "../utils/colors";
 import * as d3 from "d3";
 import { artStyle, patternId, type ArtStyle, type PatternId } from "../utils/artStyles";
-import type { ArtModel, PatternLevel } from "../utils/artModel";
+import { holdsFunctions, type ArtModel, type PatternLevel } from "../utils/artModel";
 import {
   buildTileHitIndex,
   findTileAt,
@@ -304,11 +304,19 @@ function paintArt(
       context.fillRect(x, y, w, h);
       continue;
     }
-    if (!style.chunkFill && chunk && !model.tiles.has(node)) {
+    if (!style.chunkFill && chunk && holdsFunctions(node)) {
       const outer = style.outer(node);
       const band = style.band(node);
-      context.fillStyle = CODE_FIELD;
+      // A hot frame shows its color in its name band; with no band, in its whole field.
+      const fill = model.tiles.get(node)?.fill;
+      const accent = fill && style.accents.includes(fill) ? fill : null;
+      context.fillStyle = accent && !band ? accent : CODE_FIELD;
       context.fillRect(x, y, w, h);
+      if (accent && band) {
+        context.fillStyle = accent;
+        context.fillRect(x + outer, y + outer, Math.max(0, w - 2 * outer), band);
+      }
+      if (accent && !band) unnamed += 1;
       context.strokeStyle = style.ground;
       context.lineWidth = 1;
       context.strokeRect(x + 0.5, y + 0.5, Math.max(0, w - 1), Math.max(0, h - 1));
@@ -319,7 +327,7 @@ function paintArt(
         context.rect(x + outer, y + outer, Math.max(0, w - 2 * outer - 4), band);
         context.clip();
         context.textBaseline = "middle";
-        context.fillStyle = inkFor(CODE_FIELD);
+        context.fillStyle = inkFor(accent ?? CODE_FIELD);
         context.font = `650 10.5px ${FOLDER_FONT}`;
         const vw = v ? context.measureText(v).width + 8 : 0;
         context.fillText(truncateTextToWidth(String(node.data?.name ?? ""), w - 2 * outer - 12 - vw, context.font), x + outer + 4, y + outer + band / 2 + 0.5);
