@@ -12,10 +12,13 @@ export const signalCheckOn = mode !== null;
 export const signalKey = (node: any) => `${node?.name ?? ""}${node?.start_line ? `@${node.start_line}` : ""}`;
 
 const sides: { sidebar?: Map<string, string>; treemap?: Map<string, string> } = {};
+let folded: { groups: number; misses: string[] } = { groups: 0, misses: [] };
 
-export function reportSignals(side: "sidebar" | "treemap", map: Map<string, string>) {
+/** `groups`: the sidebar's folded rows, and the ones whose chip is not their worst member's. */
+export function reportSignals(side: "sidebar" | "treemap", map: Map<string, string>, groups?: { groups: number; misses: string[] }) {
   if (!signalCheckOn) return;
   sides[side] = map;
+  if (groups) folded = groups;
   const { treemap } = sides;
   let sidebar = sides.sidebar;
   if (!sidebar || !treemap) return;
@@ -31,9 +34,11 @@ export function reportSignals(side: "sidebar" | "treemap", map: Map<string, stri
   // An empty comparison is not agreement: a map that draws no unit while the
   // sidebar flags some, or a mutation with nothing to plant, fails.
   const empty = treemap.size === 0 && sidebarFlagged > 0;
-  const fail = misses.length > 0 || empty || (mode === "mutate" && !planted);
+  const fail = misses.length > 0 || empty || (mode === "mutate" && !planted) || folded.misses.length > 0;
   document.documentElement.dataset.signalCheck =
     `${fail ? "FAIL" : "ok"} units=${treemap.size} flagged=${flagged} sidebarFlagged=${sidebarFlagged} mismatches=${misses.length}` +
+    ` groups=${folded.groups} groupMismatches=${folded.misses.length}` +
+    (folded.misses.length ? ` groupFirst=${folded.misses.slice(0, 3).join(",")}` : "") +
     (empty ? " treemap-reported-no-units" : "") +
     (mode === "mutate" && !planted ? " nothing-to-mutate" : "") +
     (misses.length

@@ -19,7 +19,7 @@ import FilePicker from "./components/FilePicker";
 import Treemap from "./components/Treemap";
 import { Button } from "./components/ui/Button";
 import { extractFilePath, filterData, filterTree, findScopeForSymbol, findTreeNodeByPath } from "./utils/dataProcessing";
-import { activeExtensions, maxLoc } from "./viz/treemap/filters";
+import { fileFilters } from "./viz/treemap/filters";
 import { describeResult, formatCount } from "./utils/scanProgress";
 import { MetricsStoreProvider, metricDef, useMetricsStore } from "./utils/metricsStore";
 import { atFromTreePath, encodeCode, hasInspector, isDataFlow, isExternal, normalizeScopeName, parseCode, splitAt, treePathFromAt } from "./navigation/location";
@@ -36,7 +36,8 @@ import { scopeDisplayName } from "./utils/explorerScope";
 import { rememberPath } from "./utils/recentPaths";
 import { retryableLazy } from "./utils/retryableLazy";
 import { ConnectionStatus, OpeningNote, Recoverable } from "./components/feedback/Connection";
-import { buildCutoffs } from "./viz/signal/cutoffs";
+import { buildCutoffs, keyScan, SIGNAL_FILL } from "./viz/signal/cutoffs";
+import { flattenExplorerTree } from "./utils/explorerTree";
 import { CutoffsProvider } from "./viz/signal/context";
 import { reportSignals, signalCheckOn, signalKey } from "./viz/signal/check";
 import { metricCellColor } from "./utils/explorerColumns";
@@ -426,6 +427,8 @@ function AppContent(props: { active: boolean }) {
 
   const processedData = createMemo(() => {
     const data = visualizationData();
+    // Every node gets its scan key once, before any copy is made of it.
+    if (data) keyScan(data);
     return data ? filterTree(data, filterQuery(), excludedPaths()) : null;
   });
 
@@ -441,8 +444,7 @@ function AppContent(props: { active: boolean }) {
   // files the treemap draws, so its own filters (extensions, LOC cap) count.
   const cutoffs = createMemo(() => {
     const root = explorerRoot();
-    // The file filters apply to a folder scope; inside one file there is nothing to filter.
-    const drawn = root?.type === "folder" ? filterData(root, { extensions: activeExtensions(), maxLoc: maxLoc(), excludedPaths: [] }) : root;
+    const drawn = root && filterData(root, { ...fileFilters(root), excludedPaths: [] });
     return buildCutoffs(drawn ?? null, colorMetric());
   });
   if (signalCheckOn) {
@@ -456,7 +458,13 @@ function AppContent(props: { active: boolean }) {
       };
       const root = explorerRoot();
       if (root) walk(root, signalKey(root));
-      reportSignals("sidebar", map);
+      // Rows the scan lacks: each folded group of same-named siblings must show its worst member.
+      const rows = flattenExplorerTree(root, { isExpanded: () => true, getValue: () => null, direction: "asc", groupRepeats: true });
+      const groups = rows.filter((r) => r.node.type === "group");
+      const order = ["", SIGNAL_FILL.yellow, SIGNAL_FILL.red];
+      const worst = (nodes: any[]) => nodes.map((n) => (def ? metricCellColor(def, n, c) ?? "" : "")).reduce((a, b) => (order.indexOf(b) > order.indexOf(a) ? b : a), "");
+      const groupMisses = groups.filter((r) => (def ? metricCellColor(def, r.node, c) ?? "" : "") !== worst(r.node.children ?? []));
+      reportSignals("sidebar", map, { groups: groups.length, misses: groupMisses.map((r) => r.node.name) });
     });
   }
 

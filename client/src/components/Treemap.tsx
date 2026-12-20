@@ -40,7 +40,7 @@ import ArtLegend from "../viz/treemap/components/ArtLegend";
 import { useCutoffs } from "../viz/signal/context";
 import { reportSignals, signalCheckOn, signalKey } from "../viz/signal/check";
 import { SIGNAL_FILL } from "../viz/signal/cutoffs";
-import { activeExtensions, maxLoc, setActiveExtensions, setMaxLoc } from "../viz/treemap/filters";
+import { activeExtensions, fileFilters, maxLoc, setActiveExtensions, setMaxLoc } from "../viz/treemap/filters";
 
 // Retryable: a view whose code failed to load while the server was away loads again when it is back.
 const DependencyView = retryableLazy(() => import("../viz/deps/DependencyView"));
@@ -274,11 +274,7 @@ export default function Treemap(props: TreemapProps) {
   const processedData = createMemo(() => {
     const rootData = currentRoot();
     if (!rootData) return null;
-    const filteredData = filterData(rootData, {
-      extensions: activeExtensions(),
-      maxLoc: maxLoc(),
-      excludedPaths: excludedPaths(),
-    });
+    const filteredData = filterData(rootData, { ...fileFilters(rootData), excludedPaths: excludedPaths() });
     return filteredData ? addScopeBodyDummyNodes(filteredData) : null;
   });
 

@@ -151,8 +151,21 @@ describe("nodeSignal", () => {
     expect(root.children.map((n) => nodeSignal(c, n))).toEqual([null, "red", "yellow", "na", null]);
     expect(nodeSignal(c, root)).toBe("red");
     expect(nodeSignal(c, hot)).toBe("red");
-    // A function under a folder scope answers with its own value.
-    expect(hot.children.map((n) => nodeSignal(c, n))).toEqual(["red", null]);
+    // A folder scope ranks files: a function in it gets no mention, as the treemap draws it.
+    expect(hot.children.map((n) => nodeSignal(c, n))).toEqual([null, null]);
+  });
+
+  it("answers a copy of a node and a group row the scan lacks", () => {
+    const hot = fn("cb", { complexity: 50 }, [fn("deep", { complexity: 1 })]);
+    const members = [fn("cb", { complexity: 1 }), hot, fn("cb", { complexity: 2 })].map((f, i) => ({ ...f, start_line: i + 1 }));
+    const scope = file("a.tsx", { complexity: 50, loc: 300 }, [...members, ...Array.from({ length: 40 }, (_, i) => fn(`f${i}`, { complexity: 1 }))]);
+    const c = buildCutoffs(scope, "complexity");
+    expect(nodeSignal(c, scope.children[1])).toBe("red");
+    // The treemap draws spread copies (with a "(body)" child added): same answer.
+    expect(nodeSignal(c, { ...scope.children[1], children: [...scope.children[1].children, body()] })).toBe("red");
+    // The sidebar folds same-named siblings into a row the scan lacks: it shows its worst member.
+    expect(nodeSignal(c, { name: "cb", type: "group", children: scope.children.slice(0, 3) })).toBe("red");
+    expect(nodeSignal(c, { name: "cb", type: "group", children: [scope.children[0], scope.children[2]] })).toBe(null);
   });
 
   it("gives no mention to a file the ranking left out, as the treemap's filters do", () => {

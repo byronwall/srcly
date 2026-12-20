@@ -1,7 +1,7 @@
 import type { HierarchyRectangularNode } from "d3";
 import { metricIsNA, treemapRampPosition } from "./colors";
 import type { ArtStyle, PatternVar, TileTone } from "./artStyles";
-import { signalOf, type Cutoffs } from "../../signal/cutoffs";
+import { nodeSignal, type Cutoffs } from "../../signal/cutoffs";
 
 type Node = HierarchyRectangularNode<any>;
 
@@ -139,7 +139,8 @@ export function buildArtModel(
     const na = metricIsNA(metricId, metrics);
     const t = na ? 0 : treemapRampPosition(metricId, metrics);
     const tone: TileTone = { t, rank: colorRank.get(n) ?? 0, na };
-    const fill = shared ? shared[signalOf(cutoffs!, metrics) ?? "calm"] : style.fileFill(tone);
+    // The model's answer for this unit (tiles are copies; the scan key finds it).
+    const fill = shared ? shared[nodeSignal(cutoffs!, n.data) ?? "calm"] : style.fileFill(tone);
     // A mark needs room to read; below 8px a tile stays plain.
     const level = Math.min(n.x1 - n.x0, n.y1 - n.y0) >= 8 ? levelOf.get(n) ?? 0 : 0;
     tiles.set(n, { fill, tone, level });

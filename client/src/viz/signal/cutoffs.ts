@@ -5,9 +5,12 @@ import { metricIsNA } from "../treemap/utils/colors";
 /**
  * The calm color rule, as numbers. In one scope (a folder, or one file) only
  * the hottest few units get a color. The rank that decides "hottest" is
- * worked out here once, from data, and kept as two badness bounds. Every
- * screen then asks one question of one value (`signalOf`), so the treemap,
- * the sidebar, Hot Spots and the Graph agree by construction.
+ * worked out here once, from data, and kept as two badness bounds. The same
+ * pass records the answer for every unit and container in the scope, keyed
+ * by the unit's scan identity (`sigKey`), so the treemap, the sidebar, Hot
+ * Spots, the Graph and tooltips read one model and agree by construction,
+ * even on copies of a node (the treemap clones scopes) and on rows the scan
+ * does not have (a group of same-named siblings shows its worst member).
  *
  * Badness is one number per unit: the unit's own raw value, negated for a
  * lower-worse metric, so "worse" is always "greater".
@@ -53,12 +56,35 @@ export type Cutoffs = {
   redMin: number;
   yellowMin: number;
   /**
-   * The unit nodes that were ranked. A unit the scope shows but the ranking
-   * left out (a file the treemap's filters hide) gets no mention from
-   * `nodeSignal`, since these cutoffs never measured it against its peers.
+   * The model: each ranked unit's level, and each container's worst level,
+   * by `sigKey`. A unit the ranking left out (a file the treemap's filters
+   * hide) is in neither map, so it gets no mention.
    */
-  ranked: WeakSet<object>;
+  levels: Map<string, Level>;
 };
+
+/** 0 nothing ranked, 1 all N/A, 2 calm, 3 yellow, 4 red. */
+export type Level = 0 | 1 | 2 | 3 | 4;
+const LEVEL = { na: 1, calm: 2, yellow: 3, red: 4 } as const;
+const SIGNAL_AT: Signal[] = [null, "na", null, "yellow", "red"];
+
+/** A node's scan identity: its path for a folder or file, else its parent's key and `name@line`. Copies keep it. */
+export const SIG_KEY = "sigKey";
+const keyOf = (n: any): string | undefined => n?.[SIG_KEY];
+
+/**
+ * Gives every node under `root` its `sigKey`, once. App runs it on each scan
+ * as it arrives; `buildCutoffs` runs it on a scope that has none (tests,
+ * synthetic scopes). Spread copies of a keyed node carry the key.
+ */
+export function keyScan(root: any, parentKey = ""): void {
+  if (!root || typeof root !== "object" || keyOf(root) !== undefined) return;
+  {
+    const own = root.type === "folder" || root.type === "file" ? root.path : undefined;
+    root[SIG_KEY] = own ?? `${parentKey}/${root.name ?? ""}${root.start_line ? `@${root.start_line}` : ""}`;
+  }
+  for (const child of root.children ?? []) keyScan(child, keyOf(root)!);
+}
 
 /** Red: the hottest 3% of the scope's weight. Yellow: the next 5%. */
 export const RED_RANK = 0.97;
@@ -103,7 +129,7 @@ function walkUnits(unit: Cutoffs["unit"], node: any, out: any[]) {
 }
 
 const EMPTY = (metricId: string, unit: Cutoffs["unit"], worse: Cutoffs["worse"]): Cutoffs => ({
-  metricId, unit, worse, bands: [], red: null, yellow: null, redMin: Infinity, yellowMin: Infinity, ranked: new WeakSet(),
+  metricId, unit, worse, bands: [], red: null, yellow: null, redMin: Infinity, yellowMin: Infinity, levels: new Map(),
 });
 
 /**
@@ -117,6 +143,7 @@ export function buildCutoffs(scope: any | null, metricId: string): Cutoffs {
   const unit: Cutoffs["unit"] = scope?.type && scope.type !== "folder" ? "function" : "file";
   const c = EMPTY(metricId, unit, worse);
   if (!scope) return c;
+  if (keyOf(scope) === undefined) keyScan(scope);
 
   const nodes: any[] = [];
   walkUnits(unit, scope, nodes);
@@ -124,7 +151,6 @@ export function buildCutoffs(scope: any | null, metricId: string): Cutoffs {
   let naCount = 0;
   const units: Unit[] = [];
   for (const node of nodes) {
-    if (node && typeof node === "object") c.ranked.add(node);
     if (metricIsNA(metricId, node.metrics)) {
       naCount += 1;
       continue;
@@ -174,6 +200,7 @@ export function buildCutoffs(scope: any | null, metricId: string): Cutoffs {
     b.max = b.max === null ? u.raw : Math.max(b.max, u.raw);
   }
   c.bands = [bands.red, bands.yellow, bands.calm, bands.na].filter((b) => b.count > 0);
+  record(c, scope);
   return c;
 }
 
@@ -186,36 +213,54 @@ export function signalOf(c: Cutoffs, metrics: Record<string, unknown> | undefine
   return null;
 }
 
-// Worst signal among a node's descendant units: 0 none, 1 all N/A, 2 calm, 3 yellow, 4 red.
-const LEVEL = { na: 1, calm: 2, yellow: 3, red: 4 } as const;
-const held = new WeakMap<Cutoffs, WeakMap<object, number>>();
-
-function heldLevel(c: Cutoffs, node: any, memo: WeakMap<object, number>): number {
-  const hit = memo.get(node);
-  if (hit !== undefined) return hit;
-  let level = 0;
+/**
+ * Fills `levels`: each ranked unit's own level, and each node that holds
+ * units the worst of them. Walks the scope as `walkUnits` does.
+ */
+function record(c: Cutoffs, node: any): Level {
+  let level: Level = 0;
   for (const child of node?.children ?? []) {
-    if (level === 4) break;
     if (isBody(child)) continue;
-    if (isUnit(c.unit, child) && c.ranked.has(child)) level = Math.max(level, LEVEL[signalOf(c, child.metrics) ?? "calm"]);
-    if (c.unit === "function" || child?.type !== "file") level = Math.max(level, heldLevel(c, child, memo));
+    if (isUnit(c.unit, child)) {
+      const own = LEVEL[signalOf(c, child.metrics) ?? "calm"];
+      c.levels.set(keyOf(child)!, own);
+      // A function unit can hold functions: it shows its own level, and its holder sees theirs too.
+      const inner = c.unit === "function" ? record(c, child) : 0;
+      level = Math.max(level, own, inner) as Level;
+    } else if (c.unit === "function" || child?.type !== "file") {
+      const held = record(c, child);
+      if (held > level) level = held;
+    }
   }
-  memo.set(node, level);
+  const key = keyOf(node);
+  if (key !== undefined && !(isUnit(c.unit, node) && c.levels.has(key))) c.levels.set(key, level);
+  return level;
+}
+
+/** A node's level in the model; a row the scan lacks (no key) takes its worst member. */
+function levelOf(c: Cutoffs, node: any): Level {
+  if (!node || isBody(node)) return 0;
+  const key = keyOf(node);
+  if (key !== undefined) {
+    const hit = c.levels.get(key);
+    if (hit !== undefined) return hit;
+    // A keyed node the scope did not rank (filtered out, or outside it).
+    if (isUnit(c.unit, node) || !node.children?.length) return 0;
+  }
+  let level: Level = 0;
+  for (const child of node.children ?? []) {
+    const l = levelOf(c, child);
+    if (l > level) level = l;
+  }
   return level;
 }
 
 /**
- * What a row or box shows. A ranked unit (and any function) shows its own
- * signal. A container (a folder, or a file when functions are ranked) shows
- * the worst signal it holds, so a folder chip means "holds a flagged file":
+ * What a row, tile or box shows. A ranked unit shows its own signal. A node
+ * that holds units (a folder, a file when functions are ranked) shows the
+ * worst signal it holds, so a folder chip means "holds a flagged file":
  * "na" only when every unit inside is N/A, and null when it holds none.
  */
 export function nodeSignal(c: Cutoffs, node: any): Signal {
-  if (!node || isBody(node)) return null;
-  if (isUnit(c.unit, node)) return c.ranked.has(node) ? signalOf(c, node.metrics) : null;
-  if (!isContainer(node)) return signalOf(c, node.metrics);
-  let memo = held.get(c);
-  if (!memo) held.set(c, (memo = new WeakMap()));
-  const level = heldLevel(c, node, memo);
-  return level === 4 ? "red" : level === 3 ? "yellow" : level === 1 ? "na" : null;
+  return SIGNAL_AT[levelOf(c, node)];
 }
