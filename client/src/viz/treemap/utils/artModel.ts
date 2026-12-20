@@ -48,13 +48,23 @@ const num = (value: unknown) => {
  * Rank units by a weight: drawn area for files, so a style that rations by
  * rank rations area (the hot files are usually the big ones), and 1 for
  * functions, where a file's few units would let one big one take the whole
- * top band. Ties keep the order of `key`, then the raw value.
+ * top band. Units order by `key`, then the raw value.
  */
 function rankBy(items: { node: Node; key: number; raw: number }[], weight: (n: Node) => number, out: Map<Node, number>) {
   items.sort((a, b) => a.key - b.key || a.raw - b.raw);
   const total = items.reduce((sum, i) => sum + weight(i.node), 0) || 1;
-  // A unit's rank is where its weight ends, so the view's hottest unit reaches 1.
-  items.reduce((sum, i) => (out.set(i.node, (sum + weight(i.node)) / total), sum + weight(i.node)), 0);
+  // A unit's rank is where its group's weight ends, so the view's hottest
+  // unit reaches 1 and equal values always share a rank (and so a color).
+  let sum = 0;
+  for (let start = 0; start < items.length; ) {
+    let end = start;
+    while (end < items.length && items[end].key === items[start].key && items[end].raw === items[start].raw) {
+      sum += weight(items[end].node);
+      end += 1;
+    }
+    for (let i = start; i < end; i++) out.set(items[i].node, sum / total);
+    start = end;
+  }
 }
 
 /** A function drawn as a frame around other functions (not just its own body). */
