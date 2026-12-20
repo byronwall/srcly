@@ -413,6 +413,22 @@ Color usage rules:
 - Never rely on color alone for status. Pair color with labels, icons, or shape.
 - Keep chart colors consistent across the product. Do not remap series colors casually.
 
+### Metric color: calm by default
+
+A metric gets color only when a value is worth a look. Every other unit is calm, and its value is text. One rule decides this for every surface, so a unit has the same color on the treemap, the sidebar, the Graph view, tooltips and the inspector.
+
+- **Two signal colors only:** red `#D63A2A` and yellow `#F4CB2C`. Calm is the warm field `#F7F5EF`; N/A is `#ECE9E1`.
+- **Cutoffs per scope:** `buildCutoffs(scope, metric)` (`client/src/viz/signal/cutoffs.ts`) ranks the scope's units by the raw value. A folder ranks its files by LOC; a file ranks its functions, one vote each. Red is the hottest 3% of the weight, yellow the next 5%.
+- **A floor keeps it honest:** red also needs the value at the metric's `color_domain` midpoint, yellow at 30% of the way there. A clean scope shows no color.
+- **Equal values share a color.** A strictly worse value never gets a calmer color.
+- **A folder** shows the worst color among the units it holds.
+- **Every colored surface states its cutoffs** with `CutoffLegend` ("CCN 78–135 · 7").
+- **Changes view:** the same rule over the selection's rises. A fall is never colored; the tile prints its before → after.
+- **Compare:** a changed file gets the head repo's cutoffs, the same on both sides.
+- **Category views:** one hue, and only for the category that needs a look: both-high on the 2×2, no tests in Capabilities, boundary and frontier in flows. Everything else is ink or gray. Blue stays the focus and selection color.
+- **A second variable** is a pattern, never a second color: 1–3 corner dots ("Dots: count").
+- `?signalcheck` (dev only) compares the sidebar's chip with the treemap's tile for every drawn unit and writes `units=N flagged=F mismatches=M` to `<html data-signal-check>`.
+
 Contrast expectations:
 
 - Normal body text must meet WCAG AA contrast guidance.
