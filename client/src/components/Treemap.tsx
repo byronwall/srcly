@@ -40,6 +40,7 @@ import ArtLegend from "../viz/treemap/components/ArtLegend";
 import { useCutoffs } from "../viz/signal/context";
 import { reportSignals, signalCheckOn, signalKey } from "../viz/signal/check";
 import { SIGNAL_FILL } from "../viz/signal/cutoffs";
+import { activeExtensions, maxLoc, setActiveExtensions, setMaxLoc } from "../viz/treemap/filters";
 
 // Retryable: a view whose code failed to load while the server was away loads again when it is back.
 const DependencyView = retryableLazy(() => import("../viz/deps/DependencyView"));
@@ -100,8 +101,6 @@ export default function Treemap(props: TreemapProps) {
   const [rowWidth, setRowWidth] = createSignal(1600);
   const [dimensions, setDimensions] = createSignal({ width: 0, height: 0 });
   const [currentRoot, setCurrentRoot] = createSignal<any>(null);
-  const [activeExtensions, setActiveExtensions] = createSignal<string[]>([]);
-  const [maxLoc, setMaxLoc] = createSignal<number | undefined>(undefined);
   const [showLegend, setShowLegend] = createSignal(false);
   const [isAltPressed, setIsAltPressed] = createSignal(false);
   const [isIsolateMode, setIsIsolateMode] = createSignal(false);

@@ -19,15 +19,23 @@ export function reportSignals(side: "sidebar" | "treemap", map: Map<string, stri
   const { treemap } = sides;
   let sidebar = sides.sidebar;
   if (!sidebar || !treemap) return;
+  let planted = false;
   if (mode === "mutate") {
     // Drop the sidebar's mention of the first unit the treemap flags.
     const hit = [...treemap].find(([, fill]) => fill);
-    if (hit) sidebar = new Map(sidebar).set(hit[0], "");
+    if (hit) (sidebar = new Map(sidebar).set(hit[0], "")), (planted = true);
   }
   const misses = [...treemap].filter(([key, fill]) => (sidebar.get(key) ?? "") !== fill);
   const flagged = [...treemap.values()].filter(Boolean).length;
+  const sidebarFlagged = [...sidebar.values()].filter(Boolean).length;
+  // An empty comparison is not agreement: a map that draws no unit while the
+  // sidebar flags some, or a mutation with nothing to plant, fails.
+  const empty = treemap.size === 0 && sidebarFlagged > 0;
+  const fail = misses.length > 0 || empty || (mode === "mutate" && !planted);
   document.documentElement.dataset.signalCheck =
-    `units=${treemap.size} flagged=${flagged} mismatches=${misses.length}` +
+    `${fail ? "FAIL" : "ok"} units=${treemap.size} flagged=${flagged} sidebarFlagged=${sidebarFlagged} mismatches=${misses.length}` +
+    (empty ? " treemap-reported-no-units" : "") +
+    (mode === "mutate" && !planted ? " nothing-to-mutate" : "") +
     (misses.length
       ? ` first=${misses.slice(0, 3).map(([k, fill]) => `${k} treemap:${fill || "calm"} sidebar:${sidebar.get(k) || "calm"}`).join(", ")}`
       : "");

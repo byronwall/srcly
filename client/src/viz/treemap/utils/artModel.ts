@@ -87,7 +87,8 @@ export function buildArtModel(
   const shared = style.signalFill && cutoffs?.metricId === metricId ? style.signalFill : null;
   // The units colored and ranked: the view's files, except inside one file
   // (the view's root), where every function is, frames included.
-  const inFile = !style.chunkFill && nodes[0]?.data?.type === "file";
+  // With shared cutoffs this follows their unit, so a function scope colors its functions too.
+  const inFile = shared ? cutoffs!.unit === "function" : !style.chunkFill && nodes[0]?.data?.type === "file";
   const files = nodes.filter((n) =>
     n.depth > 0 && area(n) > 0 && !isBody(n) &&
     (inFile ? n.data?.type !== "file" : n.data?.type === "file")

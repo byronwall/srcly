@@ -18,7 +18,8 @@ import { EmptyState, ErrorState, LoadingState } from "./components/feedback/Stat
 import FilePicker from "./components/FilePicker";
 import Treemap from "./components/Treemap";
 import { Button } from "./components/ui/Button";
-import { extractFilePath, filterTree, findScopeForSymbol, findTreeNodeByPath } from "./utils/dataProcessing";
+import { extractFilePath, filterData, filterTree, findScopeForSymbol, findTreeNodeByPath } from "./utils/dataProcessing";
+import { activeExtensions, maxLoc } from "./viz/treemap/filters";
 import { describeResult, formatCount } from "./utils/scanProgress";
 import { MetricsStoreProvider, metricDef, useMetricsStore } from "./utils/metricsStore";
 import { atFromTreePath, encodeCode, hasInspector, isDataFlow, isExternal, normalizeScopeName, parseCode, splitAt, treePathFromAt } from "./navigation/location";
@@ -436,8 +437,13 @@ function AppContent(props: { active: boolean }) {
   });
 
   // One set of color cutoffs for the scope the sidebar and the treemap show:
-  // every surface asks it, so a file has one color everywhere.
-  const cutoffs = createMemo(() => buildCutoffs(explorerRoot(), colorMetric()));
+  // every surface asks it, so a file has one color everywhere. They rank the
+  // files the treemap draws, so its own filters (extensions, LOC cap) count.
+  const cutoffs = createMemo(() => {
+    const root = explorerRoot();
+    const drawn = root && filterData(root, { extensions: activeExtensions(), maxLoc: maxLoc(), excludedPaths: [] });
+    return buildCutoffs(drawn ?? null, colorMetric());
+  });
   if (signalCheckOn) {
     createEffect(() => {
       const def = metricDef(colorMetric());
