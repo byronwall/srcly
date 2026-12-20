@@ -169,8 +169,8 @@ export function TreeNode(props: {
               <Show when={column.id === "loc" && locShare() >= 0.01}>
                 <span
                   aria-hidden="true"
-                  class="absolute inset-y-[3px] right-0.5 rounded-sm bg-[var(--plc-on-subtle)] opacity-[0.12]"
-                  style={{ width: `${locShare() * (column.width - 4)}px` }}
+                  class="absolute inset-y-[3px] right-1 rounded-sm bg-[var(--plc-on-subtle)] opacity-[0.12]"
+                  style={{ width: `${locShare() * (column.width - 8)}px` }}
                 />
               </Show>
               <Show
