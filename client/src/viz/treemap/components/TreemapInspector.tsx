@@ -216,6 +216,10 @@ export default function TreemapInspector(props: {
     window.history.replaceState(window.history.state, "", `${window.location.pathname}?${params}${window.location.hash}`);
     go({ view: "capabilities" });
   };
+  const meta = (n: any) => {
+    if (n.type === "folder") props.onAct(n);
+    else props.onOpenAt(atFromTreePath(String(n.path ?? ""), props.rootPath) ?? "", num(n.start_line) ?? undefined);
+  };
   const symbol = () => (isCode() ? symbolIdOf(at()) : null);
   const commitsPath = () => (isCode() ? extractFilePath(props.node?.path, props.node?.type) : null);
 
@@ -269,7 +273,7 @@ export default function TreemapInspector(props: {
       </Show>
       <Show when={folders().length}>
         <RailSection title="Folders" count={folders().length}>
-          <NodeRows nodes={folders()} sub={(f) => plural(f.metrics?.file_count ?? 0, "file")} right={(f) => <span class="rail-loc">{fmt(f.metrics?.loc ?? 0)}</span>} lead={dot} onSelect={props.onSelect} onAct={props.onAct} />
+          <NodeRows nodes={folders()} sub={(f) => plural(f.metrics?.file_count ?? 0, "file")} right={(f) => <span class="rail-loc">{fmt(f.metrics?.loc ?? 0)}</span>} lead={dot} onSelect={props.onSelect} onMeta={meta} />
         </RailSection>
       </Show>
       <Show when={topFiles().length}>
@@ -295,7 +299,7 @@ export default function TreemapInspector(props: {
             )}
             lead={dot}
             onSelect={props.onSelect}
-            onAct={props.onAct}
+            onMeta={meta}
           />
         </RailSection>
       </Show>
@@ -328,7 +332,8 @@ function NodeRows(props: {
   right: (n: any) => JSX.Element;
   lead: (n: any) => JSX.Element;
   onSelect: (n: any) => void;
-  onAct: (n: any) => void;
+  /** ⌘/Ctrl-click: a folder zooms, anything else opens its code. */
+  onMeta: (n: any) => void;
 }) {
   const [all, setAll] = createSignal(false);
   const shown = () => (all() || props.nodes.length <= LIST + 1 ? props.nodes : props.nodes.slice(0, LIST));
@@ -342,7 +347,7 @@ function NodeRows(props: {
               sub={props.sub(n)}
               right={props.right(n)}
               lead={props.lead(n)}
-              onClick={(e) => ((e.metaKey || e.ctrlKey) ? props.onAct(n) : props.onSelect(n))}
+              onClick={(e) => ((e.metaKey || e.ctrlKey) ? props.onMeta(n) : props.onSelect(n))}
               data-inspector-row={String(n.path ?? "")}
             />
           </li>
