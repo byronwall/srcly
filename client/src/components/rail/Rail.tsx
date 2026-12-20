@@ -69,6 +69,8 @@ export function RailRow(props: {
   right?: JSX.Element;
   lead?: JSX.Element;
   current?: boolean;
+  /** Put `sub` after the title on one line, muted. */
+  inline?: boolean;
   onClick: (e: MouseEvent) => void;
   onPointerEnter?: (e: PointerEvent & { currentTarget: HTMLButtonElement }) => void;
   onPointerLeave?: () => void;
@@ -88,15 +90,15 @@ export function RailRow(props: {
     >
       <span class="flex min-w-0 items-center gap-2">
         {props.lead}
-        <span class="min-w-0">
+        <span class="min-w-0" classList={{ "flex items-baseline gap-2": !!props.inline }}>
           <span class="block truncate">{props.title}</span>
           <Show when={props.sub}>
-            <span class="block truncate text-[11.5px] text-[var(--plc-on-subtle)]">{props.sub}</span>
+            <span class="block truncate text-[11.5px] text-[var(--plc-on-subtle)]" classList={{ "shrink-0": !!props.inline }}>{props.sub}</span>
           </Show>
         </span>
       </span>
       <Show when={props.right}>
-        <span class="flex shrink-0 flex-col items-end gap-1">{props.right}</span>
+        <span class="flex shrink-0 items-end gap-1" classList={{ "flex-col": !props.inline }}>{props.right}</span>
       </Show>
     </button>
   );

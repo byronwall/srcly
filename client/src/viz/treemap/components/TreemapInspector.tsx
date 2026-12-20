@@ -29,6 +29,13 @@ const kindOf = (node: any): string => {
   if (t === "folder" || t === "file") return t;
   return t || "scope";
 };
+/** A scope's name and kind: classes and interfaces carry theirs in the name, `(class) X` or `X (interface)`. */
+export function scopeLabel(node: any): { name: string; kind: string } {
+  const name = String(node?.name ?? "");
+  const m = /^\((class|interface)\) (.+)$/.exec(name) ?? /^(.+) \((class|interface)\)$/.exec(name);
+  if (!m) return { name, kind: kindOf(node) };
+  return m[1] === "class" || m[1] === "interface" ? { name: m[2], kind: m[1] } : { name: m[1], kind: m[2] };
+}
 const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 const plural = (n: number, one: string, many = `${one}s`) => `${fmt(n)} ${n === 1 ? one : many}`;
 const num = (v: unknown): number | null => (typeof v === "number" && Number.isFinite(v) ? v : null);
@@ -239,7 +246,7 @@ export default function TreemapInspector(props: {
           <p class="rail-path" title={at()}>{at()}</p>
         </Show>
       </div>
-      <div class="rail-actions">
+      <div class="rail-actions" style={{ "flex-wrap": "nowrap" }}>
         <Show when={isCode()}>
           <ActionButton icon={<Code2 size={13} />} label="Open code" onClick={() => props.onOpenAt(at(), num(props.node?.start_line) ?? undefined)} data-inspector-open="" />
         </Show>
@@ -285,7 +292,7 @@ export default function TreemapInspector(props: {
         <RailSection title="Inside" count={scopes().length}>
           <NodeRows
             nodes={scopes()}
-            sub={(s) => [cap(kindOf(s)), num(s.start_line) ? `L${s.start_line}` : ""].filter(Boolean).join(" · ")}
+            sub={(s) => [cap(scopeLabel(s).kind), num(s.start_line) ? `L${s.start_line}` : ""].filter(Boolean).join(" · ")}
             right={(s) => (
               <span class="flex items-baseline gap-2">
                 <Show when={showMetric() && metricValue(s) !== null}>
@@ -294,7 +301,7 @@ export default function TreemapInspector(props: {
                     <span class="text-[var(--plc-on-subtle)]"> {metricDef(props.metricId)?.short_label}</span>
                   </span>
                 </Show>
-                <span class="rail-loc">{fmt(s.metrics?.loc ?? 0)}</span>
+                <span class="rail-loc">{fmt(s.metrics?.loc ?? 0)} LOC</span>
               </span>
             )}
             lead={dot}
@@ -315,9 +322,8 @@ const baseNameOf = (p: string) => p.split("/").filter(Boolean).pop() ?? p;
 function ActionButton(props: { icon: JSX.Element; label: string; title?: string; onClick: () => void } & Record<`data-${string}`, string | undefined>) {
   const data = () => Object.fromEntries(Object.entries(props).filter(([k]) => k.startsWith("data-")));
   return (
-    <button type="button" class="rail-action" title={props.title} onClick={() => props.onClick()} {...data()}>
+    <button type="button" class="rail-action rail-action-icon" title={props.title ?? props.label} aria-label={props.label} onClick={() => props.onClick()} {...data()}>
       {props.icon}
-      {props.label}
     </button>
   );
 }
@@ -343,8 +349,9 @@ function NodeRows(props: {
         {(n) => (
           <li>
             <RailRow
-              title={<span class={n.type === "folder" ? "" : "font-mono text-[12.5px]"}>{String(n.name ?? "")}{n.type === "folder" ? "/" : ""}</span>}
+              title={<span class={n.type === "folder" ? "" : "font-mono text-[12.5px]"}>{scopeLabel(n).name}{n.type === "folder" ? "/" : ""}</span>}
               sub={props.sub(n)}
+              inline
               right={props.right(n)}
               lead={props.lead(n)}
               onClick={(e) => ((e.metaKey || e.ctrlKey) ? props.onMeta(n) : props.onSelect(n))}
