@@ -23,7 +23,7 @@ function PipSwatch(props: { level: PatternLevel }) {
 /** The variable behind the dots, as the title of the dots' key. */
 function DotsPicker() {
   return (
-    <label class="flex shrink-0 items-center gap-1 font-semibold uppercase tracking-wide text-[10px]" title={patternVar().unit}>
+    <label class="ml-2 flex shrink-0 items-center gap-1 font-semibold uppercase tracking-wide text-[10px]" title={patternVar().unit}>
       Dots
       <select
         aria-label="What the dots show"
@@ -42,6 +42,10 @@ function DotsPicker() {
  * what each color means here, then the Dots picker and what each pip count
  * means, each with its real value range and file count. A picker is the
  * title of the key it changes, so the choice and its meaning sit together.
+ *
+ * The strip is one line. When it is short of room the dots key gives way
+ * first: its entries, then its picker, drop out whole from the right onto a
+ * second line that the fixed height hides. The color key keeps its room.
  */
 export default function ArtLegend(props: {
   model: ArtModel | null;
@@ -52,10 +56,10 @@ export default function ArtLegend(props: {
   const pvar = () => patternVar();
   return (
     <div
-      class="flex min-h-9 shrink-0 flex-wrap items-center gap-x-5 gap-y-1 border-b border-[var(--plc-border)] bg-[var(--plc-surface)] px-2 py-1 text-[11px] text-[var(--plc-on-surface)]"
+      class="flex h-9 shrink-0 flex-wrap content-start items-center gap-x-3 gap-y-3 overflow-hidden border-b border-[var(--plc-border)] bg-[var(--plc-surface)] px-2 py-1.5 text-[11px] text-[var(--plc-on-surface)]"
       data-treemap-legend
     >
-      <div class="flex flex-wrap items-center gap-x-3 gap-y-1">
+      <div class="flex shrink-0 items-center gap-x-3 whitespace-nowrap">
         <MetricPicker prefix="Color" placement="bottom-start" selected={props.metricId} onChange={props.onMetricChange} class="max-w-[220px]" />
         <Show when={props.model?.unit === "function"}>
           <span class="text-[var(--plc-on-subtle)]">per function</span>
@@ -73,20 +77,20 @@ export default function ArtLegend(props: {
         </Show>
       </div>
 
-      <div class="flex flex-wrap items-center gap-x-3 gap-y-1">
-        <DotsPicker />
+      {/* The dots key's picker and entries are items of the strip itself: each wraps whole onto the hidden second line. */}
+      <DotsPicker />
         <Show when={props.model}>
           <Show when={!props.model!.patternMissing} fallback={
-              <span class="text-[var(--plc-on-subtle)]">
+              <span class="whitespace-nowrap text-[var(--plc-on-subtle)]">
                 {props.model!.unit === "function"
                   ? `${pvar().label} is measured per file, not per function`
                   : `No ${pvar().label.toLowerCase()} data in this scan`}
               </span>
             }>
-            <Show when={props.model!.levels.length} fallback={<span class="text-[var(--plc-on-subtle)]">None drawn here</span>}>
+            <Show when={props.model!.levels.length} fallback={<span class="whitespace-nowrap text-[var(--plc-on-subtle)]">None drawn here</span>}>
               <For each={props.model!.levels}>
                 {(l) => (
-                  <span class="flex items-center gap-1" title={`${files(l.files)} with this mark`}>
+                  <span class="flex shrink-0 items-center gap-1 whitespace-nowrap" title={`${files(l.files)} with this mark`}>
                     <PipSwatch level={l.level} />
                     <span class="font-mono tabular-nums">{pvar().kind === "test" ? "Test file" : range(l.min, l.max)}</span>
                     <span class="text-[var(--plc-on-subtle)]">{fmt(l.files)}</span>
@@ -96,7 +100,6 @@ export default function ArtLegend(props: {
             </Show>
           </Show>
         </Show>
-      </div>
     </div>
   );
 }
