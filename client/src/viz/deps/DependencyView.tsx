@@ -24,7 +24,6 @@ import { layoutWithHubs } from "./hubs";
 import type { ViewLayout } from "./layout";
 import { viewContents, viewMetrics, viewSignals, type MetricsIndex } from "./metrics";
 import { useCutoffs } from "../signal/context";
-import { CutoffLegend } from "../signal/CutoffLegend";
 import { buildViewModel, DEFAULT_BUDGET, type ViewNode } from "./viewModel";
 import { folderOf, graphIdFor, isDataFlow, isSymbols, splitAt } from "../../navigation/location";
 import { addAnchorPatch, refsPatch, tracePatch } from "../../navigation/nodeActions";
@@ -487,9 +486,6 @@ function ImportView(props: {
                 colorMetric={props.colorMetric}
               />
               <DependencyLegend />
-              <div class="pointer-events-none absolute bottom-3 left-3 z-10 rounded border border-[var(--plc-border)] bg-[var(--plc-surface)]/95 px-2 py-1 shadow-sm">
-                <CutoffLegend />
-              </div>
             </>
           )}
         </Show>
