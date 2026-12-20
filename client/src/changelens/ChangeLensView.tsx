@@ -19,6 +19,7 @@ import { ChunkInspector, CommitRail, HunkDiff, ReviewBuckets } from "./panel";
 import type { ChangeLensPayload, LensChunk, LensHunkDiff, LensPathDiff, LensSourceLocation } from "./types";
 import { lens, setLens } from "./urlState";
 import WindowBar from "./WindowBar";
+import { lensCutoffs } from "./colors";
 import { ChangedPaths } from "./panel/ChangedPaths";
 import { enterPathCompare, readCompareParam } from "../compare/api";
 
@@ -133,6 +134,8 @@ export default function ChangeLensView(props: {
     const sha = commit()?.sha;
     return sha && activePath()?.commits.includes(sha) ? sha : undefined;
   };
+  // One set of cutoffs for the selection: the map, its tooltip and the legend all read it.
+  const cutoffs = createMemo(() => lensCutoffs(payload()?.chunks ?? [], { metric: lens().metric, color: lens().color }));
   const inView = createMemo(() => payload()?.chunks.filter((c) => inScope(c.path, scope())).length ?? 0);
   const zoom = (path: string) => go({ at: scanPath(base(), path) });
 
@@ -486,6 +489,7 @@ export default function ChangeLensView(props: {
                   layout={lens().layout}
                   scope={scope()}
                   lens={{ metric: lens().metric, color: lens().color }}
+                  cutoffs={cutoffs()}
                   selected={lens().chunk}
                   commit={commit()}
                   tree={scan().tree}
@@ -505,7 +509,7 @@ export default function ChangeLensView(props: {
                   </div>
                 </Show>
               </div>
-              <Legend lens={{ metric: lens().metric, color: lens().color }} layout={lens().layout} />
+              <Legend lens={{ metric: lens().metric, color: lens().color }} layout={lens().layout} cutoffs={cutoffs()} />
               <Show when={activePath()}>
                 {(row) => (
                   <section class="flex h-[50%] min-h-[220px] shrink-0 flex-col border-t border-[var(--plc-border)]" aria-label="Changed path evidence" data-path-evidence={row().path}>

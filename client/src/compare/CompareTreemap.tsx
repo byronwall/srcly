@@ -2,7 +2,9 @@ import { ChevronRight } from "lucide-solid";
 import { createMemo, createSignal, For, onCleanup, onMount, Show } from "solid-js";
 import { CheckboxRow } from "../components/ui/CheckboxRow";
 import { cx } from "../components/ui/classes";
-import { TREEMAP_GRADIENT, treemapFillColor } from "../viz/treemap/utils/colors";
+import { buildCutoffs, signalOf, type Cutoffs } from "../viz/signal/cutoffs";
+import { signalFill } from "../viz/signal/context";
+import { CutoffLegend } from "../viz/signal/CutoffLegend";
 import { DiffStat, StatusIcon } from "./bits";
 import { compareMetricLabel, formatDelta, formatValue, STATUS_COLOR, STATUS_LABEL, VERDICT_TEXT } from "./metrics";
 import { collectFiles, indexFiles } from "./rows";
@@ -24,6 +26,8 @@ function Pane(props: {
   width: number;
   height: number;
   metric: string;
+  /** The head repo's cutoffs: a changed file gets a color only where they flag it. */
+  cutoffs: Cutoffs;
   selected: string | null;
   hovered: string | null;
   onHover: (path: string | null, e?: MouseEvent) => void;
@@ -106,7 +110,7 @@ function Pane(props: {
                       y={s().fill.y0}
                       width={Math.max(0, s().fill.x1 - s().fill.x0)}
                       height={Math.max(0, s().fill.y1 - s().fill.y0)}
-                      fill={tile.status === "unchanged" ? "var(--plc-surface-muted)" : treemapFillColor(props.metric, s().metrics, 0)}
+                      fill={tile.status === "unchanged" ? "var(--plc-surface-muted)" : (signalFill(signalOf(props.cutoffs, s().metrics)) ?? "#F7F5EF")}
                       opacity={tile.status === "unchanged" ? 0.9 : 1}
                     />
                   )}
@@ -242,6 +246,12 @@ export function CompareTreemap(props: {
   const layout = createMemo(() =>
     size().width ? layoutCompareTreemap(rows(), size(), zoom()) : { files: [], folders: [] }
   );
+  // Ranked over the head repo, as the main treemap ranks it, so a file has one color on both sides.
+  const cutoffs = createMemo(() => {
+    const head = props.payload.trees?.head;
+    const scope = head ?? { type: "folder", children: rows().map((r) => ({ type: "file", metrics: r.change?.after ?? r.metrics ?? {} })) };
+    return buildCutoffs(scope, props.metric);
+  });
   const tileByPath = createMemo(() => new Map(layout().files.map((f) => [f.path, f])));
   const metrics = createMemo(() =>
     props.payload.metrics
@@ -289,14 +299,7 @@ export function CompareTreemap(props: {
             <For each={metrics()}>{(m) => <option value={m}>{compareMetricLabel(m)}</option>}</For>
           </select>
         </label>
-        <span class="flex items-center gap-1.5 text-[11px] text-[var(--plc-on-subtle)]" aria-hidden="true">
-          low
-          <span
-            class="h-2 w-16 rounded-sm"
-            style={{ background: TREEMAP_GRADIENT }}
-          />
-          high
-        </span>
+        <CutoffLegend cutoffs={cutoffs()} title={compareMetricLabel(props.metric)} />
         <span class="flex items-center gap-3 text-[11px] text-[var(--plc-on-subtle)]">
           <span class="flex items-center gap-1">
             <span class="h-2.5 w-2.5 rounded-sm border-[1.5px] border-[var(--plc-error)]" />
@@ -325,6 +328,7 @@ export function CompareTreemap(props: {
                 width={size().width}
                 height={size().height}
                 metric={props.metric}
+                cutoffs={cutoffs()}
                 selected={props.selected}
                 hovered={hover()?.path ?? null}
                 onHover={onHover}

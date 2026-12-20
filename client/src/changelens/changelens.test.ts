@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { parseLocation, toSearch } from "../navigation/location";
-import { deltaColor, tileLook } from "./colors";
+import { CALM_FILL, lensCutoffs, tileLook } from "./colors";
+import { SIGNAL_FILL } from "../viz/signal/cutoffs";
 import { folderLabel } from "./labels";
 import { bandRect, flooredWeights, layoutEdits, MIN_TILE_AREA, MIN_TILE_SIDE } from "./layout";
 import touched from "./fixture.json";
@@ -141,10 +142,26 @@ describe("tile state under a lens", () => {
     expect(tileLook(chunk({ status: "moved", match: "renamed-file", metrics: { complexity: { before: 5, after: 5 } } }), delta)).toMatchObject({ state: "moved", value: 0 });
   });
 
-  it("colors an added chunk by its value at head, as a rise from nothing in a delta lens", () => {
+  it("reads an added chunk's value at head as a rise from nothing in a delta lens", () => {
     const added = chunk({ status: "added", match: "none", metrics: { complexity: { before: null, after: 12 } } });
-    expect(tileLook(added, delta)).toEqual({ state: "added", fill: deltaColor(12, 10), value: 12 });
+    expect(tileLook(added, delta)).toMatchObject({ state: "added", value: 12 });
     expect(tileLook(added, now)).toMatchObject({ state: "added", value: 12 });
+  });
+
+  it("colors only the notable rises; a fall of any size stays calm", () => {
+    const small = Array.from({ length: 40 }, (_, i) => chunk({ id: `s${i}`, metrics: { complexity: { before: 4, after: 5 } } }));
+    const rose = chunk({ id: "rose", metrics: { complexity: { before: 3, after: 23 } } });
+    const fell = chunk({ id: "fell", metrics: { complexity: { before: 30, after: 2 } } });
+    const added = chunk({ id: "new", status: "added", match: "none", metrics: { complexity: { before: null, after: 15 } } });
+    const all = [...small, rose, fell, added];
+    const cutoffs = lensCutoffs(all, delta);
+    expect(tileLook(rose, delta, cutoffs).fill).toBe(SIGNAL_FILL.red);
+    expect([SIGNAL_FILL.red, SIGNAL_FILL.yellow]).toContain(tileLook(added, delta, cutoffs).fill);
+    expect(tileLook(fell, delta, cutoffs)).toMatchObject({ fill: CALM_FILL, value: -28 });
+    expect(tileLook(small[0], delta, cutoffs).fill).toBe(CALM_FILL);
+    // Nothing rose past the floor: no color at all.
+    const quiet = lensCutoffs([...small, fell], delta);
+    expect([...small, fell].every((c) => tileLook(c, delta, quiet).fill === CALM_FILL)).toBe(true);
   });
 
   it("never draws a missing value as a number", () => {
