@@ -34,6 +34,7 @@ import { go, location, replace } from "../navigation/store";
 import { fetchCapabilities } from "../viz/capabilities/model";
 import { buildMetricsIndex } from "../viz/deps/metrics";
 import { linkedPathFor, setHoverFrom } from "../utils/hoverLink";
+import { artStyle } from "../viz/treemap/utils/artStyles";
 
 // Retryable: a view whose code failed to load while the server was away loads again when it is back.
 const DependencyView = retryableLazy(() => import("../viz/deps/DependencyView"));
@@ -290,14 +291,19 @@ export default function Treemap(props: TreemapProps) {
         return (b.value || 0) - (a.value || 0);
       });
 
-    d3
-      .treemap()
-      .size([width, height])
-      .paddingOuter(3)
-      .paddingTop(20)
-      .paddingInner(1)
-      .round(true)
-      .tile(d3.treemapBinary)(root);
+    const art = artStyle();
+    const layout = d3.treemap().size([width, height]).round(true).tile(d3.treemapBinary);
+    if (art.id === "current") layout.paddingOuter(3).paddingTop(20).paddingInner(1);
+    else {
+      const node = (n: unknown) => n as d3.HierarchyRectangularNode<any>;
+      layout
+        .paddingInner((n) => art.inner(node(n)))
+        .paddingRight((n) => art.outer(node(n)))
+        .paddingBottom((n) => art.outer(node(n)))
+        .paddingLeft((n) => art.outer(node(n)))
+        .paddingTop((n) => art.outer(node(n)) + art.band(node(n)));
+    }
+    layout(root);
     return root as d3.HierarchyRectangularNode<any>;
   });
 

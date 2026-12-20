@@ -13,7 +13,10 @@ import {
   metricIsNA,
   treemapFillColor,
   treemapLabelColor,
+  treemapRampPosition,
 } from "../utils/colors";
+import { artStyle, type ArtStyle } from "../utils/artStyles";
+import { getContrastingTextColor } from "../../../utils/color";
 import {
   buildTileHitIndex,
   findTileAt,
@@ -128,6 +131,145 @@ function labelStyle(node: TreemapTile) {
   };
 }
 
+/** Its file's depth when the tile is a function inside a file; -1 otherwise. */
+function fileDepthOf(node: TreemapTile): number {
+  if (node.data?.type === "folder" || node.data?.type === "file") return -1;
+  let current = node.parent as TreemapTile | null;
+  while (current) {
+    if (current.data?.type === "file") return current.depth;
+    current = current.parent as TreemapTile | null;
+  }
+  return -1;
+}
+
+let grainTile: HTMLCanvasElement | null = null;
+/** A small tile of paper noise, made once and repeated over the surface. */
+function grainPattern(context: CanvasRenderingContext2D): CanvasPattern | null {
+  if (!grainTile) {
+    grainTile = document.createElement("canvas");
+    grainTile.width = grainTile.height = 160;
+    const g = grainTile.getContext("2d");
+    if (!g) return null;
+    const image = g.createImageData(160, 160);
+    for (let i = 0; i < image.data.length; i += 4) {
+      const v = Math.random() < 0.5 ? 0 : 255;
+      image.data[i] = image.data[i + 1] = image.data[i + 2] = v;
+      image.data[i + 3] = Math.random() * 16;
+    }
+    g.putImageData(image, 0, 0);
+  }
+  return context.createPattern(grainTile, "repeat");
+}
+
+/**
+ * Paint one view in an art style: ground first (its gaps are the lines),
+ * then folder bands and labels, then file planes.
+ */
+function paintArt(
+  context: CanvasRenderingContext2D,
+  nodes: TreemapTile[],
+  style: ArtStyle,
+  metricId: string,
+  hovered: TreemapTile | null,
+  width: number,
+  height: number
+) {
+  context.fillStyle = style.ground;
+  context.fillRect(0, 0, width, height);
+
+  // Rank each file by the share of drawn area that is calmer, so a style that
+  // rations color rations area: hot files are usually the big ones.
+  // The raw value breaks ties among files clamped at the ramp's ends.
+  const ranked = nodes
+    .filter((n) => n.data?.type === "file" && !metricIsNA(metricId, n.data?.metrics))
+    .map((n) => ({
+      node: n,
+      t: treemapRampPosition(metricId, n.data?.metrics ?? {}),
+      raw: Number(n.data?.metrics?.[metricId] ?? 0),
+      area: (n.x1 - n.x0) * (n.y1 - n.y0),
+    }))
+    .sort((a, b) => a.t - b.t || a.raw - b.raw);
+  const total = ranked.reduce((sum, r) => sum + r.area, 0) || 1;
+  const rank = new Map<TreemapTile, number>();
+  ranked.reduce((sum, r) => (rank.set(r.node, sum / total), sum + r.area), 0);
+
+  for (const node of nodes) {
+    const x = node.x0;
+    const y = node.y0;
+    const w = node.x1 - node.x0;
+    const h = node.y1 - node.y0;
+    const type = node.data?.type;
+    if (type === "folder") {
+      if (node.depth === 0) continue;
+      const outer = style.outer(node);
+      const band = style.band(node);
+      if (style.doubleLine && node.depth === 1) {
+        context.fillStyle = style.folderFill ?? style.ground;
+        context.fillRect(x, y, w, h);
+        if (w >= 100 && h >= 100) {
+          context.strokeStyle = style.doubleLine;
+          context.lineWidth = 1;
+          context.strokeRect(x + 2.5, y + 2.5, Math.max(0, w - 5), Math.max(0, h - 5));
+        }
+        context.fillStyle = style.ground;
+        context.fillRect(x + outer, y + outer + band, Math.max(0, w - 2 * outer), Math.max(0, h - 2 * outer - band));
+      } else if (style.folderFill && !style.doubleLine) {
+        context.fillStyle = style.folderFill;
+        context.fillRect(x, y, w, h);
+      }
+      if (band > 0) {
+        const size = band >= 17 ? 10.5 : 10;
+        const font = `650 ${size}px ${FOLDER_FONT}`;
+        const name = String(node.data?.name ?? "");
+        const label = style.folderCaps ? name.toUpperCase() : name;
+        context.save();
+        context.beginPath();
+        context.rect(x + outer, y + outer, Math.max(0, w - 2 * outer - 4), band);
+        context.clip();
+        context.font = font;
+        if (style.folderCaps) context.letterSpacing = "0.08em";
+        context.fillStyle = style.folderText;
+        context.textBaseline = "middle";
+        context.fillText(label, x + outer + 4, y + outer + band / 2 + 0.5);
+        context.restore();
+      }
+      continue;
+    }
+
+    const metrics = node.data?.metrics ?? {};
+    const na = metricIsNA(metricId, metrics);
+    const t = na ? 0 : treemapRampPosition(metricId, metrics);
+    const tone = { t, rank: rank.get(node) ?? 0, na };
+    const fill = type === "file" ? style.fileFill(tone) : style.chunkFill?.(tone) ?? style.fileFill(tone);
+    context.save();
+    if (node === hovered) context.filter = "brightness(1.08) saturate(1.1)";
+    context.fillStyle = fill;
+    context.fillRect(x, y, w, h);
+    context.restore();
+
+    if (type === "file" && w >= style.fileLabelMin.w && h >= style.fileLabelMin.h) {
+      const font = `500 10.5px ${CODE_FONT}`;
+      const text = truncateTextToWidth(String(node.data?.name ?? ""), w - 12, font);
+      if (text) {
+        context.font = font;
+        context.textBaseline = "alphabetic";
+        context.fillStyle = getContrastingTextColor(fill, 0.72);
+        context.fillText(text, x + 6, y + h - 7);
+      }
+    }
+  }
+
+  if (style.grain) {
+    const pattern = grainPattern(context);
+    if (pattern) {
+      context.save();
+      context.fillStyle = pattern;
+      context.fillRect(0, 0, width, height);
+      context.restore();
+    }
+  }
+}
+
 export default function TreemapCanvas(props: TreemapCanvasProps) {
   let canvas: HTMLCanvasElement | undefined;
   let snapshot: HTMLCanvasElement | undefined;
@@ -151,9 +293,17 @@ export default function TreemapCanvas(props: TreemapCanvasProps) {
   const [hovered, setHovered] = createSignal<TreemapTile | null>(null);
   const [activeKey, setActiveKey] = createSignal<string | null>(null);
 
-  const visibleNodes = createMemo(() =>
-    getVisibleTiles(props.nodes(), props.width(), props.height(), props.minNodeSize())
-  );
+  const visibleNodes = createMemo(() => {
+    const tiles = getVisibleTiles(props.nodes(), props.width(), props.height(), props.minNodeSize());
+    // Styles that paint a file as one plane drop its functions, unless the view is that file.
+    if (artStyle().id === "current" || artStyle().chunkFill) return tiles;
+    return tiles.filter((node) => fileDepthOf(node) <= 0);
+  });
+  // Art styles paint every tile down to 1px, so a dense region reads as texture, not a hole.
+  const paintNodes = createMemo(() => {
+    const tiles = getVisibleTiles(props.nodes(), props.width(), props.height(), 1);
+    return artStyle().chunkFill ? tiles : tiles.filter((node) => fileDepthOf(node) <= 0);
+  });
   const hitIndex = createMemo(() =>
     buildTileHitIndex(visibleNodes(), props.width(), props.height())
   );
@@ -207,8 +357,11 @@ export default function TreemapCanvas(props: TreemapCanvasProps) {
     context.clearRect(0, 0, width, height);
     const nodes = visibleNodes();
     const hoveredNode = hovered();
+    const style = artStyle();
+    const art = style.id !== "current";
+    if (art) paintArt(context, paintNodes(), style, props.metricId(), hoveredNode, width, height);
 
-    for (const node of nodes) {
+    for (const node of art ? [] : nodes) {
       const data = node.data;
       const isFolder = data?.type === "folder";
       const isHovered = hoveredNode === node;
@@ -267,7 +420,7 @@ export default function TreemapCanvas(props: TreemapCanvasProps) {
     // The keyboard's place, when it is not the selection (arrow keys select as they move).
     if (activeNode && activeNode.depth > 0 && nodes.includes(activeNode) && activeNode !== selectedTile()) {
       context.lineWidth = 2.5;
-      context.strokeStyle = ACTIVE_STROKE;
+      context.strokeStyle = art ? style.selection : ACTIVE_STROKE;
       context.strokeRect(
         activeNode.x0 + 1.25,
         activeNode.y0 + 1.25,
@@ -281,7 +434,7 @@ export default function TreemapCanvas(props: TreemapCanvasProps) {
       const w = sel.x1 - sel.x0;
       const h = sel.y1 - sel.y0;
       context.lineWidth = 3;
-      context.strokeStyle = ACTIVE_STROKE;
+      context.strokeStyle = art ? style.selection : ACTIVE_STROKE;
       context.strokeRect(sel.x0 + 1.5, sel.y0 + 1.5, Math.max(0, w - 3), Math.max(0, h - 3));
       if (w > 10 && h > 10) {
         context.lineWidth = 1;
@@ -406,6 +559,7 @@ export default function TreemapCanvas(props: TreemapCanvasProps) {
       props.onHover(null, null);
     }
     props.metricId();
+    artStyle();
     props.altPressed();
     props.isolateMode();
     schedulePaint();

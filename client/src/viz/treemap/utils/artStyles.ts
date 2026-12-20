@@ -1,0 +1,221 @@
+import { createSignal } from "solid-js";
+import type { HierarchyRectangularNode } from "d3";
+
+/**
+ * Trial looks for the treemap's main surface, after De Stijl painting.
+ *
+ * Each style paints the canvas ground first and lets the layout's padding
+ * show through as the structural lines, so a boundary between two top-level
+ * folders is thicker than one between two files: the hierarchy draws the
+ * line weights. "current" is the shipped heat map, unchanged.
+ */
+export type ArtStyleId = "current" | "classic" | "moss" | "boogie" | "print";
+
+type Node = HierarchyRectangularNode<any>;
+
+/** What a file (or function) tile is, for picking its fill. */
+export type TileTone = {
+  /** Where the color metric sits on the attention ramp: 0 fine … 1 needs attention. */
+  t: number;
+  /** Share of the drawn files' area that is calmer than this one: 0 calmest … 1 hottest. */
+  rank: number;
+  na: boolean;
+};
+
+export type ArtStyle = {
+  id: ArtStyleId;
+  label: string;
+  /** Canvas ground; the gaps between tiles show it, so it is the line color. */
+  ground: string;
+  /** Gap between sibling tiles (paddingInner of the parent). */
+  inner: (node: Node) => number;
+  /** Gap between a container's edge and its children. */
+  outer: (node: Node) => number;
+  /** Band above a folder's children that holds its label; 0 for none. */
+  band: (node: Node) => number;
+  /** Folder fill; null leaves the ground showing. */
+  folderFill: string | null;
+  folderText: string;
+  /** Uppercase, letter-spaced folder labels. */
+  folderCaps: boolean;
+  fileFill: (tone: TileTone) => string;
+  /** Function tiles: null hides them, so a file is one flat plane. */
+  chunkFill: ((tone: TileTone) => string) | null;
+  /** Smallest tile, in px, that gets a file name. Infinity for none. */
+  fileLabelMin: { w: number; h: number };
+  selection: string;
+  /** Extra line drawn inside top-level folders (Marlow Moss's double line). */
+  doubleLine?: string;
+  /** Paper grain over the whole surface. */
+  grain?: boolean;
+};
+
+const kind = (node: Node) => {
+  const type = node.data?.type;
+  return type === "folder" ? "folder" : type === "file" ? "file" : "chunk";
+};
+
+/** A folder (not the root) wide and tall enough to carry its name in a band. */
+const roomForLabel = (node: Node, minW: number, minH: number) =>
+  kind(node) === "folder" && node.depth > 0 && node.x1 - node.x0 >= minW && node.y1 - node.y0 >= minH;
+
+/** Children's mean side in px: small means a dense region, which gets thinner lines. */
+const childSide = (node: Node) =>
+  Math.sqrt(((node.x1 - node.x0) * (node.y1 - node.y0)) / Math.max(1, node.children?.length ?? 1));
+
+/** A gap that thins to 1px where the tiles are small, so dense regions stay light. */
+const gap = (node: Node, weight: number) => (childSide(node) < 26 ? 1 : childSide(node) < 48 ? Math.min(weight, 2) : weight);
+
+// Screen readings of the De Stijl pigments.
+const RED = "#D63A2A";
+const BLUE = "#1E4FA8";
+const YELLOW = "#F4CB2C";
+const WHITE = "#FBFAF6";
+const BONE = "#EFECE4";
+const GRAY = "#D6D3CB";
+const INK = "#121212";
+
+const CURRENT: ArtStyle = {
+  id: "current",
+  label: "Current heat map",
+  ground: "#ffffff",
+  inner: () => 1,
+  outer: () => 3,
+  band: () => 20,
+  folderFill: "#ffffff",
+  folderText: "",
+  folderCaps: false,
+  fileFill: () => "",
+  chunkFill: () => "",
+  fileLabelMin: { w: 40, h: 15 },
+  selection: "#2563eb",
+};
+
+/**
+ * Classic: thick black lines weighted by depth, black folder bands with the
+ * name reversed out, white planes, and the primaries rationed by rank: the
+ * hottest 5% of files red, the next 8% yellow, files with nothing to measure blue.
+ */
+const CLASSIC: ArtStyle = {
+  id: "classic",
+  label: "De Stijl classic",
+  ground: INK,
+  inner: (node) => gap(node, node.depth === 0 ? 7 : node.depth === 1 ? 5 : node.depth === 2 ? 3 : 2),
+  outer: (node) => (node.depth === 0 ? 0 : 1),
+  band: (node) => (roomForLabel(node, 80, 60) && node.depth <= 2 ? 16 : 0),
+  folderFill: null,
+  folderText: "#F5F3EC",
+  folderCaps: true,
+  fileFill: ({ t, rank, na }) => {
+    if (na) return GRAY;
+    if (rank >= 0.93) return RED;
+    if (rank >= 0.84) return YELLOW;
+    if (t <= 0.02) return BLUE;
+    return rank >= 0.6 ? BONE : WHITE;
+  },
+  chunkFill: null,
+  fileLabelMin: { w: 90, h: 34 },
+  selection: BLUE,
+};
+
+/**
+ * Marlow Moss: warm white field, hairline black rules, a double line inside
+ * each top-level folder, and color only for the hottest few files by rank.
+ */
+const MOSS: ArtStyle = {
+  id: "moss",
+  label: "Marlow Moss minimal",
+  ground: INK,
+  inner: (node) => (node.depth === 0 ? 3 : 1),
+  outer: (node) => (node.depth === 0 ? 0 : node.depth === 1 ? 6 : 0),
+  band: (node) => (roomForLabel(node, 70, 50) && node.depth === 1 ? 16 : 0),
+  folderFill: "#F7F5EF",
+  folderText: INK,
+  folderCaps: true,
+  fileFill: ({ rank, na }) => {
+    if (na) return "#ECE9E1";
+    if (rank >= 0.97) return RED;
+    if (rank >= 0.92) return YELLOW;
+    return "#F7F5EF";
+  },
+  chunkFill: null,
+  fileLabelMin: { w: Infinity, h: Infinity },
+  selection: BLUE,
+  doubleLine: INK,
+};
+
+/**
+ * Broadway Boogie Woogie: yellow streets, cream files, and each function that
+ * needs a look as a small block (gray, then blue, then red), so hot code reads
+ * as traffic. Calm functions stay cream.
+ */
+const BOOGIE: ArtStyle = {
+  id: "boogie",
+  label: "Broadway Boogie Woogie",
+  ground: "#EFC81E",
+  inner: (node) => (kind(node) === "file" ? 1 : gap(node, node.depth === 0 ? 6 : node.depth === 1 ? 4 : 2)),
+  outer: (node) => (kind(node) === "file" ? 2 : 0),
+  band: (node) => (roomForLabel(node, 90, 70) && node.depth <= 2 ? 15 : 0),
+  folderFill: null,
+  folderText: "#2A2520",
+  folderCaps: true,
+  fileFill: ({ na }) => (na ? "#ECE7DA" : "#F6F3EA"),
+  chunkFill: ({ t, na }) => {
+    if (na || t < 0.45) return "#F6F3EA";
+    if (t >= 0.85) return "#C9372A";
+    if (t >= 0.65) return "#2B4FA0";
+    return "#C8C3B8";
+  },
+  fileLabelMin: { w: Infinity, h: Infinity },
+  selection: INK,
+};
+
+/**
+ * Printed modernism: charcoal lines on grained paper, muted pigments, and
+ * the ramp kept as five steps (two grays for the calm middle, after Glarner),
+ * so the map stays as readable as today's. N/A is an ultramarine plane.
+ */
+const PRINT: ArtStyle = {
+  id: "print",
+  label: "Printed modernism",
+  ground: "#24211E",
+  inner: (node) => gap(node, node.depth === 0 ? 5 : node.depth === 1 ? 3 : 2),
+  outer: (node) => (node.depth === 0 ? 0 : 1),
+  band: (node) => (roomForLabel(node, 80, 60) && node.depth <= 3 ? 16 : 0),
+  folderFill: null,
+  folderText: "#EDE6D6",
+  folderCaps: true,
+  fileFill: ({ t, na }) => {
+    if (na) return "#30508A";
+    if (t >= 0.85) return "#BF4330";
+    if (t >= 0.65) return "#DFA93A";
+    if (t >= 0.45) return "#CFC7B5";
+    if (t >= 0.2) return "#E3DCCB";
+    return "#EFE9DB";
+  },
+  chunkFill: null,
+  fileLabelMin: { w: 90, h: 34 },
+  selection: "#30508A",
+  grain: true,
+};
+
+export const ART_STYLES: ArtStyle[] = [CURRENT, CLASSIC, MOSS, BOOGIE, PRINT];
+
+const KEY = "srcly.treemapArt";
+
+function initialStyle(): ArtStyleId {
+  const fromUrl = new URLSearchParams(window.location.search).get("art");
+  const stored = fromUrl ?? window.localStorage.getItem(KEY);
+  return ART_STYLES.some((s) => s.id === stored) ? (stored as ArtStyleId) : "current";
+}
+
+const [artStyleId, setArtStyleIdSignal] = createSignal<ArtStyleId>(initialStyle());
+
+export { artStyleId };
+
+export function setArtStyleId(id: ArtStyleId) {
+  window.localStorage.setItem(KEY, id);
+  setArtStyleIdSignal(id);
+}
+
+export const artStyle = () => ART_STYLES.find((s) => s.id === artStyleId()) ?? CURRENT;

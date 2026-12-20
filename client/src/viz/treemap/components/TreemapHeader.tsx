@@ -12,6 +12,7 @@ import type { View } from "../../../navigation/location";
 import { ViewToolSlot } from "../../viewToolbar";
 import { Button } from "../../../components/ui/Button";
 import { segmentedKeyDown } from "../../../components/ui/segmentedKeys";
+import { ART_STYLES, artStyleId, setArtStyleId, type ArtStyleId } from "../utils/artStyles";
 
 export type TreemapHeaderProps = {
   data: any;
@@ -99,6 +100,19 @@ export default function TreemapHeader(props: TreemapHeaderProps) {
           onMaxLocChange={props.onMaxLocChange}
         />
       </div>
+
+      {/* Trial looks for the map surface. */}
+      <Show when={props.view() === "treemap"}>
+        <select
+          aria-label="Treemap style"
+          title="Treemap style"
+          class="h-7 shrink-0 rounded-md border border-[var(--plc-border)] bg-[var(--plc-surface)] px-1.5 text-xs text-[var(--plc-on-surface)]"
+          value={artStyleId()}
+          onChange={(e) => setArtStyleId(e.currentTarget.value as ArtStyleId)}
+        >
+          <For each={ART_STYLES}>{(s) => <option value={s.id}>{s.label}</option>}</For>
+        </select>
+      </Show>
 
       {/* Color Metric (linked to Hot Spot metrics) */}
       <div
