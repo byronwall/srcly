@@ -13,19 +13,6 @@ export type TooltipLine = {
   value: string;
 };
 
-/** A child listed in the tooltip: a file's scopes, or a folder's entries. */
-export type TooltipChild = {
-  name: string;
-  loc: number;
-  isFolder: boolean;
-  /** Share of the parent's LOC, 0–1. */
-  share: number;
-  /** The child's mention under the scope's cutoffs; undefined when calm. */
-  color?: string;
-  /** The coloring metric's value, formatted; empty when coloring by LOC. */
-  metric: string;
-};
-
 /** The metric the treemap is colored by, for the hovered tile. */
 export type TooltipPrimary = {
   label: string;
@@ -47,25 +34,13 @@ export type TooltipContent = {
   path: string;
   /** Last edit, e.g. "edited 3d ago"; empty when unknown. */
   edited: string;
-  /** Folder language mix, e.g. "tsx 62% · ts 31% · py 7%". */
-  mix: string;
   primary: TooltipPrimary | null;
   lines: TooltipLine[];
-  /** Header for the coloring metric's column in the children table. */
-  childMetricLabel: string;
-  childrenLabel: string;
-  children: TooltipChild[];
-  /** Children not listed. */
-  moreChildren: number;
-  /** e.g. "+25 more scopes"; empty when everything is listed. */
-  moreLabel: string;
 };
 
 export type TreemapTooltipModel =
   | { visible: false }
   | ({ visible: true; x: number; y: number } & TooltipContent);
-
-export const TOOLTIP_CHILD_LIMIT = 8;
 
 // Files whose analyzer timed out or failed, or that are over the size cap, stay
 // in the tree with a plain line count; say so, since their other metrics are
@@ -142,37 +117,6 @@ function scopeNoun(language: string): string {
   return language === "markdown" ? "section" : language === "css" ? "rule" : "scope";
 }
 
-/** The biggest direct children by LOC: what's actually inside this tile. */
-export function topChildren(
-  d: d3.HierarchyNode<any>,
-  primaryMetricId: MetricId = "loc",
-  limit = TOOLTIP_CHILD_LIMIT,
-  showMetric = primaryMetricId !== "loc",
-  cutoffs?: Cutoffs
-): { children: TooltipChild[]; more: number } {
-  const total = nodeLoc(d) || 1;
-  const all = (d.children ?? [])
-    .filter((c) => !isSynthetic(c) && nodeLoc(c) > 0)
-    .sort((a, b) => nodeLoc(b) - nodeLoc(a));
-  const listed = all.slice(0, limit);
-  const applies = (c: d3.HierarchyNode<any>) => metricApplies(c, primaryMetricId);
-  // A column of zeros (Python imports in a TS folder) says nothing.
-  const showColumn = showMetric && listed.some((c) => applies(c) && metricValue(c, primaryMetricId) !== 0);
-  const children = listed.map((c) => ({
-    name: String(c.data?.name ?? ""),
-    loc: nodeLoc(c),
-    isFolder: c.data?.type === "folder",
-    share: nodeLoc(c) / total,
-    color: mention(cutoffs, primaryMetricId, c.data),
-    metric: !showColumn
-      ? ""
-      : applies(c) && hasValue(c, primaryMetricId)
-        ? formatValue(primaryMetricId, metricValue(c, primaryMetricId))
-        : "–",
-  }));
-  return { children, more: Math.max(0, all.length - limit) };
-}
-
 /** Where the node sits among its siblings by the coloring metric, worst first. */
 export function siblingRank(d: d3.HierarchyNode<any>, id: MetricId): string {
   const parent = d.parent;
@@ -203,29 +147,6 @@ export function pathWithin(d: d3.HierarchyNode<any>): string {
     out = out ? `${out}${inFile ? " › " : "/"}${name}` : name;
   }
   return out;
-}
-
-/** Folder LOC by file extension, biggest first: "tsx 62% · ts 31% · other 7%". */
-export function languageMix(d: d3.HierarchyNode<any>, limit = 3): string {
-  const byExt = new Map<string, number>();
-  let total = 0;
-  for (const leaf of d.descendants()) {
-    if (leaf.data?.type !== "file") continue;
-    const name = String(leaf.data?.name ?? "");
-    const dot = name.lastIndexOf(".");
-    const ext = dot > 0 ? name.slice(dot + 1).toLowerCase() : "other";
-    const loc = nodeLoc(leaf);
-    byExt.set(ext, (byExt.get(ext) ?? 0) + loc);
-    total += loc;
-  }
-  if (total <= 0 || byExt.size < 2) return "";
-  const sorted = [...byExt.entries()].sort((a, b) => b[1] - a[1]);
-  const shown = sorted.slice(0, limit);
-  const rest = sorted.slice(limit).reduce((sum, [, loc]) => sum + loc, 0);
-  if (rest > 0) shown.push(["other", rest]);
-  return shown
-    .map(([ext, loc]) => `${ext} ${Math.max(1, Math.round((loc / total) * 100))}%`)
-    .join(" · ");
 }
 
 /** The pinned metrics that mean something for this node (folders roll everything up), but the color metric. */
@@ -263,9 +184,6 @@ export function buildTooltipContent(d: d3.HierarchyNode<any>, primaryMetricId: M
   const language = languageForPath(nodePath(d));
   // Coloring a CSS file by complexity paints every tile "fine"; don't repeat that as data.
   const primaryApplies = metricApplies(d, primaryMetricId);
-  const childMetricId: MetricId = primaryApplies ? primaryMetricId : "loc";
-  const { children, more } = topChildren(d, primaryMetricId, TOOLTIP_CHILD_LIMIT, childMetricId !== "loc", cutoffs);
-  const showChildMetric = children.some((c) => c.metric !== "");
   const noun = scopeNoun(language);
 
   let subtitle: string;
@@ -306,18 +224,8 @@ export function buildTooltipContent(d: d3.HierarchyNode<any>, primaryMetricId: M
     loc: nodeLoc(d),
     path: pathWithin(d),
     edited: type === "folder" || type === "file" ? formatAge(Number(metrics.last_modified ?? 0)) : "",
-    mix: type === "folder" ? languageMix(d) : "",
     primary,
     lines: [...metricLines(d, primaryMetricId), ...notAnalyzedLines(metrics)],
-    childMetricLabel: !showChildMetric
-      ? ""
-      : childMetricId === "complexity" && type !== "folder"
-        ? "CCN"
-        : def?.short_label ?? childMetricId,
-    childrenLabel: type === "folder" ? "Largest" : type === "file" ? `Largest ${noun}s` : "Inside",
-    children,
-    moreChildren: more,
-    moreLabel: more > 0 ? `+${fmt(more)} more${type === "file" ? ` ${noun}${more === 1 ? "" : "s"}` : ""}` : "",
   };
 }
 
