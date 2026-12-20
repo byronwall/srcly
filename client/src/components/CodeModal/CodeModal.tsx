@@ -411,14 +411,17 @@ export default function CodeModal(props: CodeModalProps) {
   createEffect(
     on(activeMetric, (id) => {
       if (!id) return;
-      // The default mark keeps a line the viewer was opened at.
-      if (autoMarked) {
+      // The default mark keeps a line the viewer was opened at, and only scrolls:
+      // moving the cursor would pick a function for Effects before the user does.
+      const auto = autoMarked;
+      if (auto) {
         autoMarked = false;
         if (targetStartLine() !== null) return;
       }
       queueMicrotask(() => {
         const first = visibleHits().find((h) => !h.context) ?? visibleHits()[0];
-        if (first) goToHit(first.line);
+        if (first && auto) scrollToLine(first.line);
+        else if (first) goToHit(first.line);
       });
     })
   );
