@@ -132,8 +132,11 @@ export function explorerColumn(id: ExplorerColumn["id"]): ExplorerColumn | undef
 export function visibleExplorerColumns(picked: readonly string[], colorMetric: MetricId) {
   const columns = explorerColumns().filter((column) => column.id !== colorMetric && picked.includes(column.id));
   const color = explorerColumn(colorMetric);
-  return color ? [...columns, color] : columns;
+  // The color column's chip sits in the cell's left edge; give it room so it never covers a digit.
+  return color ? [...columns, { ...color, width: color.width + CHIP_ROOM }] : columns;
 }
+
+const CHIP_ROOM = 14;
 
 /** Sort value for a row under a column (or the name); null (N/A) sorts last either way. */
 export function explorerSortValue(
