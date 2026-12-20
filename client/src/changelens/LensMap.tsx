@@ -7,6 +7,7 @@ import { ChevronDown, ChevronRight } from "lucide-solid";
 import type { Rect } from "../compare/treemapLayout";
 import { metricLabel } from "../utils/metricsStore";
 import { ADDED_OUTLINE, STATE_GLYPH, tileLook, type Lens, type TileLook } from "./colors";
+import type { Cutoffs } from "../viz/signal/cutoffs";
 import { beforeAfter, folderLabel, matchNote, plural, signed, STATUS_LABEL } from "./labels";
 import { inScope, layoutEdits, pooledChunks, layoutRepo, neighbour, repoTreeFromFiles, type ChunkTile, type GroupTile, type RepoFileTile, type RepoNode } from "./layout";
 import { WORKTREE, type ChangeLensPayload, type LensChunk, type LensCommit } from "./types";
@@ -45,6 +46,8 @@ export default function LensMap(props: {
   /** The folder or file the map is zoomed to; "" is the repo. */
   scope: string;
   lens: Lens;
+  /** The selection's cutoffs for the lens: only a tile they flag gets a color. */
+  cutoffs: Cutoffs;
   selected: string | null;
   commit: LensCommit | null;
   /** The scan's file tree, repo-relative; null before a scan is loaded. */
@@ -130,7 +133,7 @@ export default function LensMap(props: {
 
   const ChunkBox = (p: { tile: ChunkTile; band?: boolean }) => {
     const chunk = p.tile.chunk;
-    const look = createMemo(() => tileLook(chunk, props.lens));
+    const look = createMemo(() => tileLook(chunk, props.lens, props.cutoffs));
     const w = widthOf(p.tile.rect);
     const h = heightOf(p.tile.rect);
     const selected = () => props.selected === chunk.id;
@@ -373,12 +376,12 @@ export default function LensMap(props: {
           </>
         )}
       </Show>
-      <Show when={hover()}>{(h) => <MapTooltip hover={h()} lens={props.lens} payload={props.payload} />}</Show>
+      <Show when={hover()}>{(h) => <MapTooltip hover={h()} lens={props.lens} cutoffs={props.cutoffs} payload={props.payload} />}</Show>
     </div>
   );
 }
 
-function MapTooltip(props: { hover: Hover; lens: Lens; payload: ChangeLensPayload }) {
+function MapTooltip(props: { hover: Hover; lens: Lens; cutoffs: Cutoffs; payload: ChangeLensPayload }) {
   const W = 320;
   const style = (): JSX.CSSProperties => ({
     left: `${props.hover.x + W + 24 > window.innerWidth ? props.hover.x - W - 12 : props.hover.x + 14}px`,
@@ -389,7 +392,7 @@ function MapTooltip(props: { hover: Hover; lens: Lens; payload: ChangeLensPayloa
     <div class="plc-floating pointer-events-none fixed z-50 rounded-lg border px-3 py-2 text-[12px]" style={style()} data-lens-tooltip>
       <Show when={props.hover.chunk}>
         {(chunk) => {
-          const look = () => tileLook(chunk(), props.lens);
+          const look = () => tileLook(chunk(), props.lens, props.cutoffs);
           const pair = () => chunk().metrics[props.lens.metric];
           const delta = () => (pair() && pair()!.before !== null && pair()!.after !== null ? pair()!.after! - pair()!.before! : null);
           const last = () => chunk().touches[chunk().touches.length - 1];
