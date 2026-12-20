@@ -41,6 +41,8 @@ export type ArtStyle = {
   fileFill: (tone: TileTone) => string;
   /** Function tiles: null hides them, so a file is one flat plane. */
   chunkFill: ((tone: TileTone) => string) | null;
+  /** Fills by the scope's shared signal; a style with these ignores `fileFill`'s own ranking. */
+  signalFill?: { red: string; yellow: string; calm: string; na: string };
   /** Fills that are color, not ground: every tile in one gets its name where it fits. */
   accents: string[];
   /** Smallest uncolored tile, in px, that gets a file name. Infinity for none. */
@@ -156,6 +158,7 @@ const MOSS: ArtStyle = {
     if (rank >= 0.92 && t >= YELLOW_FLOOR) return YELLOW;
     return "#F7F5EF";
   },
+  signalFill: { red: RED, yellow: YELLOW, calm: "#F7F5EF", na: "#ECE9E1" },
   chunkFill: null,
   accents: [RED, YELLOW],
   // Any tile with room for a 10px name gets one, so a zoomed view reads as text.
@@ -231,7 +234,7 @@ function setting<T extends string>(param: string, ids: readonly T[], fallback: T
 }
 
 const STYLE_IDS = ["current", "classic", "moss", "boogie", "print"] as const;
-export const [artStyleId, setArtStyleId] = setting<ArtStyleId>("art", STYLE_IDS, "current");
+export const [artStyleId, setArtStyleId] = setting<ArtStyleId>("art", STYLE_IDS, "moss");
 
 /**
  * A pattern drawn over a file to show a second variable, so color keeps the

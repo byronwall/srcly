@@ -37,6 +37,10 @@ import { linkedPathFor, setHoverFrom } from "../utils/hoverLink";
 import { artStyle, patternVar } from "../viz/treemap/utils/artStyles";
 import { buildArtModel } from "../viz/treemap/utils/artModel";
 import ArtLegend from "../viz/treemap/components/ArtLegend";
+import { useCutoffs } from "../viz/signal/context";
+import { reportSignals, signalCheckOn, signalKey } from "../viz/signal/check";
+import { SIGNAL_FILL } from "../viz/signal/cutoffs";
+import { activeExtensions, fileFilters, maxLoc, setActiveExtensions, setMaxLoc } from "../viz/treemap/filters";
 
 // Retryable: a view whose code failed to load while the server was away loads again when it is back.
 const DependencyView = retryableLazy(() => import("../viz/deps/DependencyView"));
@@ -97,8 +101,11 @@ export default function Treemap(props: TreemapProps) {
   const [rowWidth, setRowWidth] = createSignal(1600);
   const [dimensions, setDimensions] = createSignal({ width: 0, height: 0 });
   const [currentRoot, setCurrentRoot] = createSignal<any>(null);
-  const [activeExtensions, setActiveExtensions] = createSignal<string[]>([]);
-  const [maxLoc, setMaxLoc] = createSignal<number | undefined>(undefined);
+  // The filters outlive this component (App reads them for the cutoffs); a new treemap starts unfiltered.
+  onCleanup(() => {
+    setActiveExtensions([]);
+    setMaxLoc(undefined);
+  });
   const [showLegend, setShowLegend] = createSignal(false);
   const [isAltPressed, setIsAltPressed] = createSignal(false);
   const [isIsolateMode, setIsIsolateMode] = createSignal(false);
@@ -267,11 +274,7 @@ export default function Treemap(props: TreemapProps) {
   const processedData = createMemo(() => {
     const rootData = currentRoot();
     if (!rootData) return null;
-    const filteredData = filterData(rootData, {
-      extensions: activeExtensions(),
-      maxLoc: maxLoc(),
-      excludedPaths: excludedPaths(),
-    });
+    const filteredData = filterData(rootData, { ...fileFilters(rootData), excludedPaths: excludedPaths() });
     return filteredData ? addScopeBodyDummyNodes(filteredData) : null;
   });
 
@@ -317,7 +320,18 @@ export default function Treemap(props: TreemapProps) {
       ) ?? []
   );
   // Art styles: each file's fill and pattern, and the legend's numbers, worked out once.
-  const artModel = createMemo(() => buildArtModel(layoutNodes(), artStyle(), primaryMetric(), patternVar()));
+  const cutoffs = useCutoffs();
+  const artModel = createMemo(() => buildArtModel(layoutNodes(), artStyle(), primaryMetric(), patternVar(), cutoffs()));
+  if (signalCheckOn) {
+    createEffect(() => {
+      const map = new Map<string, string>();
+      for (const [node, tile] of artModel().tiles) {
+        const path = node.ancestors().reverse().map((a) => signalKey(a.data)).join("/");
+        map.set(path, tile.fill === SIGNAL_FILL.red || tile.fill === SIGNAL_FILL.yellow ? tile.fill : "");
+      }
+      reportSignals("treemap", map);
+    });
+  }
   /** The selected node's tile, where one is drawn: the Open / Zoom chip sits on it. */
   const selectedTile = createMemo(() => {
     const path = selectedPath();

@@ -1,5 +1,6 @@
 import { formatMetricValue, metricDef, metricDefs, naReasonFor, type MetricDef, type MetricId } from "./metricsStore";
-import { treemapFillColor } from "../viz/treemap/utils/colors";
+import { nodeSignal, type Cutoffs } from "../viz/signal/cutoffs";
+import { signalFill } from "../viz/signal/context";
 
 export type ExplorerColumnNode = {
   path: string;
@@ -74,10 +75,14 @@ export function witnessOf(node: ExplorerColumnNode, metricId: string = "complexi
   return w && typeof w.path === "string" ? w : null;
 }
 
-/** The treemap's fill color for a cell's value, or undefined when it is N/A or zero. */
-export function metricCellColor(def: MetricDef, node: ExplorerColumnNode): string | undefined {
-  if (metricCellIsFaint(def, node)) return undefined;
-  return treemapFillColor(def.id, node.metrics ?? {}, 0);
+/**
+ * The chip for a cell: red or yellow when the scope's cutoffs flag the node
+ * (a folder when it holds a flagged file), else undefined. Only the color
+ * metric's column carries one.
+ */
+export function metricCellColor(def: MetricDef, node: ExplorerColumnNode, cutoffs: Cutoffs): string | undefined {
+  if (def.id !== cutoffs.metricId || metricCellIsFaint(def, node)) return undefined;
+  return signalFill(nodeSignal(cutoffs, node));
 }
 
 const metricColumn = (def: MetricDef): ExplorerColumn => ({

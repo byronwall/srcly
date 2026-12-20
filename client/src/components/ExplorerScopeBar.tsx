@@ -7,6 +7,7 @@ import { ancestorChain, scopeDisplayName, summarizeScope } from "../utils/explor
 import type { MetricDef } from "../utils/metricsStore";
 import { extractFilePath } from "../utils/dataProcessing";
 import type { Node, Witness } from "./Explorer";
+import { useCutoffs } from "../viz/signal/context";
 
 const count = (n: number) => n.toLocaleString("en-US");
 
@@ -34,6 +35,7 @@ export function ExplorerScopeBar(props: {
   onSelect: (path: string, startLine?: number, endLine?: number, node?: Node) => void;
   onOpenWitness: (witness: Witness) => void;
 }) {
+  const cutoffs = useCutoffs();
   const chain = createMemo(() => {
     const full = props.fullRoot;
     const found = full ? ancestorChain(full, props.root.path) : [];
@@ -114,7 +116,7 @@ export function ExplorerScopeBar(props: {
                   )}
                 </Show>
                 <span class="plc-data-sm ml-auto flex shrink-0 items-center gap-1.5 pr-0.5 text-[var(--plc-on-surface)]">
-                  <Show when={metricCellColor(props.colorMetric, top().node)}>
+                  <Show when={metricCellColor(props.colorMetric, top().node, cutoffs())}>
                     {(fill) => <HeatSwatch color={fill()} />}
                   </Show>
                   {metricCellText(props.colorMetric, top().node) || "0"}
