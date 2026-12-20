@@ -6,7 +6,7 @@ import { RecentCommits } from "../../../components/CodeModal/RecentCommits";
 import { atFromTreePath, splitAt, symbolIdOf } from "../../../navigation/location";
 import { refsPatch } from "../../../navigation/nodeActions";
 import { go } from "../../../navigation/store";
-import { formatMetricValue, metricDef, metricLabel } from "../../../utils/metricsStore";
+import { dataflowHint, formatMetricValue, metricDef, metricLabel } from "../../../utils/metricsStore";
 import { witnessOf } from "../../../utils/explorerColumns";
 import { extractFilePath } from "../../../utils/dataProcessing";
 import { nodeSignal } from "../../signal/cutoffs";
@@ -162,7 +162,7 @@ export default function TreemapInspector(props: {
     // The map's color, when it is not already a row above.
     if (!["loc", "complexity", "commit_count", "churn_lines", "finding_count"].includes(props.metricId)) {
       const v = m()[props.metricId];
-      if (v !== undefined) rows.push({ label: "Color", value: <span class="flex items-center gap-1.5">{dot(props.node)}{metricLabel(props.metricId)} {formatMetricValue(props.metricId, v)}</span> });
+      if (v !== undefined) rows.push({ label: "Color", value: <span class="flex items-center gap-1.5">{dot(props.node)}{metricLabel(props.metricId)} {formatMetricValue(props.metricId, v)}{v === null && dataflowHint(props.metricId) ? <span class="text-[var(--plc-on-subtle)]" title={dataflowHint(props.metricId)}> · run srcly report --dataflow</span> : null}</span> });
     }
     return rows;
   });

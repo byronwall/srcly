@@ -1,5 +1,5 @@
 import { For, Show } from "solid-js";
-import { formatMetricValue, metricDef } from "../../utils/metricsStore";
+import { dataflowHint, formatMetricValue, metricDef } from "../../utils/metricsStore";
 import { SIGNAL_FILL, type Cutoffs, type SignalBand } from "./cutoffs";
 import { useCutoffs } from "./context";
 
@@ -49,9 +49,9 @@ export function CutoffLegend(props: {
       </Show>
       <For each={cutoffs().bands}>
         {(b) => (
-          <span class="inline-flex items-center gap-1 tabular-nums">
+          <span class="inline-flex items-center gap-1 tabular-nums" title={b.signal === "na" ? dataflowHint(cutoffs().metricId) || undefined : undefined}>
             <span class="inline-block h-2.5 w-2.5 border border-black/40" style={{ background: SWATCH[b.signal] }} />
-            {b.signal === "na" ? "N/A" : `${def()?.short_label ?? ""} ${range(b)}`}
+            {b.signal === "na" ? (dataflowHint(cutoffs().metricId) ? "N/A · run srcly report --dataflow" : "N/A") : `${def()?.short_label ?? ""} ${range(b)}`}
             <span class="text-[var(--plc-on-subtle)]">{b.count.toLocaleString()}</span>
           </span>
         )}
