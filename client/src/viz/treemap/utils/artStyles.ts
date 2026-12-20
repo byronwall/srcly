@@ -55,9 +55,26 @@ const kind = (node: Node) => {
   return type === "folder" ? "folder" : type === "file" ? "file" : "chunk";
 };
 
-/** A folder (not the root) wide and tall enough to carry its name in a band. */
+/**
+ * A folder (not the root) wide and tall enough to carry its name in a band.
+ */
 const roomForLabel = (node: Node, minW: number, minH: number) =>
   kind(node) === "folder" && node.depth > 0 && node.x1 - node.x0 >= minW && node.y1 - node.y0 >= minH;
+
+/**
+ * A function that holds others gets a name band at any depth where it has
+ * room, so a zoomed-in file reads as named frames, not empty boxes.
+ */
+const chunkBand = (node: Node) =>
+  kind(node) === "chunk" && node.depth > 0 && node.x1 - node.x0 >= 48 && node.y1 - node.y0 >= 34 ? 16 : 0;
+
+/**
+ * Rank rations color to a view's hottest share, and the floor keeps it
+ * honest: red needs the metric at its catalog midpoint (t 0.5), yellow
+ * part way there, so a clean file's "worst" function stays white.
+ */
+const RED_FLOOR = 0.5;
+const YELLOW_FLOOR = 0.3;
 
 /** Children's mean side in px: small means a dense region, which gets thinner lines. */
 const childSide = (node: Node) =>
@@ -103,14 +120,14 @@ const CLASSIC: ArtStyle = {
   ground: INK,
   inner: (node) => gap(node, node.depth === 0 ? 7 : node.depth === 1 ? 5 : node.depth === 2 ? 3 : 2),
   outer: (node) => (node.depth === 0 ? 0 : 1),
-  band: (node) => (roomForLabel(node, 80, 60) && node.depth <= 2 ? 16 : 0),
+  band: (node) => chunkBand(node) || ((roomForLabel(node, 80, 60) && node.depth <= 2 ? 16 : 0)),
   folderFill: null,
   folderText: "#F5F3EC",
   folderCaps: true,
-  fileFill: ({ rank, na }) => {
+  fileFill: ({ t, rank, na }) => {
     if (na) return GRAY;
-    if (rank >= 0.93) return RED;
-    if (rank >= 0.84) return YELLOW;
+    if (rank >= 0.93 && t >= RED_FLOOR) return RED;
+    if (rank >= 0.84 && t >= YELLOW_FLOOR) return YELLOW;
     return rank >= 0.6 ? BONE : WHITE;
   },
   chunkFill: null,
@@ -129,19 +146,20 @@ const MOSS: ArtStyle = {
   ground: INK,
   inner: (node) => (node.depth === 0 ? 3 : 1),
   outer: (node) => (node.depth === 0 ? 0 : node.depth === 1 ? 6 : 0),
-  band: (node) => (roomForLabel(node, 70, 50) && node.depth === 1 ? 16 : 0),
+  band: (node) => chunkBand(node) || ((roomForLabel(node, 70, 50) && node.depth === 1 ? 16 : 0)),
   folderFill: "#F7F5EF",
   folderText: INK,
   folderCaps: true,
-  fileFill: ({ rank, na }) => {
+  fileFill: ({ t, rank, na }) => {
     if (na) return "#ECE9E1";
-    if (rank >= 0.97) return RED;
-    if (rank >= 0.92) return YELLOW;
+    if (rank >= 0.97 && t >= RED_FLOOR) return RED;
+    if (rank >= 0.92 && t >= YELLOW_FLOOR) return YELLOW;
     return "#F7F5EF";
   },
   chunkFill: null,
   accents: [RED, YELLOW],
-  fileLabelMin: { w: Infinity, h: Infinity },
+  // Any tile with room for a 10px name gets one, so a zoomed view reads as text.
+  fileLabelMin: { w: 36, h: 18 },
   selection: BLUE,
   doubleLine: INK,
 };
@@ -157,7 +175,7 @@ const BOOGIE: ArtStyle = {
   ground: "#EFC81E",
   inner: (node) => (kind(node) === "file" ? 1 : gap(node, node.depth === 0 ? 6 : node.depth === 1 ? 4 : 2)),
   outer: (node) => (kind(node) === "file" ? 2 : 0),
-  band: (node) => (roomForLabel(node, 90, 70) && node.depth <= 2 ? 15 : 0),
+  band: (node) => chunkBand(node) || ((roomForLabel(node, 90, 70) && node.depth <= 2 ? 15 : 0)),
   folderFill: null,
   folderText: "#2A2520",
   folderCaps: true,
@@ -184,7 +202,7 @@ const PRINT: ArtStyle = {
   ground: "#24211E",
   inner: (node) => gap(node, node.depth === 0 ? 5 : node.depth === 1 ? 3 : 2),
   outer: (node) => (node.depth === 0 ? 0 : 1),
-  band: (node) => (roomForLabel(node, 80, 60) && node.depth <= 3 ? 16 : 0),
+  band: (node) => chunkBand(node) || ((roomForLabel(node, 80, 60) && node.depth <= 3 ? 16 : 0)),
   folderFill: null,
   folderText: "#EDE6D6",
   folderCaps: true,

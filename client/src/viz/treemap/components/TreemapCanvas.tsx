@@ -145,6 +145,9 @@ function fileDepthOf(node: TreemapTile): number {
   return -1;
 }
 
+/** The field a file's functions sit on: code outside any function. */
+const CODE_FIELD = "#E6E2D8";
+
 /** Ink for marks and text on a fill: white on dark fills, near-black on light ones. */
 function inkFor(fill: string): string {
   const c = d3.rgb(fill);
@@ -282,6 +285,10 @@ function paintArt(
   context.fillStyle = style.ground;
   context.fillRect(0, 0, width, height);
   let unnamed = 0;
+  const value = (node: TreemapTile) => {
+    const v = Number(node.data?.metrics?.[metricId]);
+    return metricIsNA(metricId, node.data?.metrics) || !Number.isFinite(v) ? "" : Math.round(v).toLocaleString();
+  };
 
   for (const node of nodes) {
     const x = node.x0;
@@ -289,6 +296,42 @@ function paintArt(
     const w = node.x1 - node.x0;
     const h = node.y1 - node.y0;
     const type = node.data?.type;
+    // Inside one file: the file itself is the field (code outside any function),
+    // and a function that holds others is a frame with its name in a band.
+    const chunk = type !== "folder" && type !== "file";
+    if (!style.chunkFill && node.depth === 0 && type === "file") {
+      context.fillStyle = CODE_FIELD;
+      context.fillRect(x, y, w, h);
+      continue;
+    }
+    if (!style.chunkFill && chunk && !model.tiles.has(node)) {
+      const outer = style.outer(node);
+      const band = style.band(node);
+      context.fillStyle = CODE_FIELD;
+      context.fillRect(x, y, w, h);
+      context.strokeStyle = style.ground;
+      context.lineWidth = 1;
+      context.strokeRect(x + 0.5, y + 0.5, Math.max(0, w - 1), Math.max(0, h - 1));
+      if (band > 0) {
+        const v = value(node);
+        context.save();
+        context.beginPath();
+        context.rect(x + outer, y + outer, Math.max(0, w - 2 * outer - 4), band);
+        context.clip();
+        context.textBaseline = "middle";
+        context.fillStyle = inkFor(CODE_FIELD);
+        context.font = `650 10.5px ${FOLDER_FONT}`;
+        const vw = v ? context.measureText(v).width + 8 : 0;
+        context.fillText(truncateTextToWidth(String(node.data?.name ?? ""), w - 2 * outer - 12 - vw, context.font), x + outer + 4, y + outer + band / 2 + 0.5);
+        if (v) {
+          context.font = `500 10px ${CODE_FONT}`;
+          context.textAlign = "right";
+          context.fillText(v, x + w - outer - 5, y + outer + band / 2 + 0.5);
+        }
+        context.restore();
+      }
+      continue;
+    }
     if (type === "folder") {
       if (node.depth === 0) continue;
       const outer = style.outer(node);
@@ -326,7 +369,7 @@ function paintArt(
       continue;
     }
 
-    const tile = type === "file" ? model.tiles.get(node) : undefined;
+    const tile = model.tiles.get(node);
     let fill: string;
     let level: PatternLevel = 0;
     if (tile) {
@@ -335,7 +378,7 @@ function paintArt(
     } else {
       const metrics = node.data?.metrics ?? {};
       const na = metricIsNA(metricId, metrics);
-      const tone = { t: na ? 0 : treemapRampPosition(metricId, metrics), rank: 0, na, nameable: false };
+      const tone = { t: na ? 0 : treemapRampPosition(metricId, metrics), rank: 0, na };
       fill = type === "file" ? style.fileFill(tone) : style.chunkFill?.(tone) ?? style.fileFill(tone);
     }
     context.save();
@@ -343,16 +386,34 @@ function paintArt(
     context.fillStyle = fill;
     context.fillRect(x, y, w, h);
     context.restore();
+    // Functions drawn on the code field need their own edge; files use the ground's gaps.
+    if (tile && chunk) {
+      context.strokeStyle = style.ground;
+      context.lineWidth = 1;
+      context.strokeRect(x + 0.5, y + 0.5, Math.max(0, w - 1), Math.max(0, h - 1));
+    }
     const ink = inkFor(fill);
     drawPattern(context, pattern, level, x, y, w, h, ink);
 
     const accent = style.accents.includes(fill);
     const marked = level > 0 && pattern !== "none";
     const big = w >= style.fileLabelMin.w && h >= style.fileLabelMin.h;
-    if (accent || marked || (type === "file" && big)) {
+    if (accent || marked || (tile && big)) {
       const reserve = pattern === "pips" && marked ? pipsWidth(level) : 0;
       const named = drawTileLabel(context, String(node.data?.name ?? ""), x, y, w, h, fill, reserve, marked && pattern !== "pips");
       if (!named && accent) unnamed += 1;
+      // The color metric's value in the far corner, where the tile has room for both.
+      const v = named && w >= 44 && h >= 30 ? value(node) : "";
+      if (v) {
+        context.save();
+        context.font = `500 10px ${CODE_FONT}`;
+        context.textAlign = "right";
+        context.textBaseline = "alphabetic";
+        context.fillStyle = ink;
+        context.globalAlpha = 0.75;
+        context.fillText(v, x + w - 5, y + h - 5);
+        context.restore();
+      }
     }
   }
   return unnamed;

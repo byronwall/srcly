@@ -19,8 +19,10 @@ export type ArtModel = {
   tiles: Map<Node, ArtTile>;
   colors: LegendColor[];
   levels: LegendLevel[];
-  /** No drawn file has a value for the pattern's variable (no Git history, findings not run). */
+  /** No drawn unit has a value for the pattern's variable (no Git history, not measured per function). */
   patternMissing: boolean;
+  /** What one colored tile is: a file, or a function when the view is inside one file. */
+  unit: "file" | "function";
 };
 
 const LEVEL_CUTS: [PatternLevel, number][] = [
@@ -32,6 +34,9 @@ const LEVEL_CUTS: [PatternLevel, number][] = [
 const TEST_PATH = /(^|\/)(tests?|__tests__|spec|e2e)(\/|$)|\.(test|spec)\.[cm]?[jt]sx?$|(^|\/)test_[^/]*\.py$|_test\.(py|go)$/;
 
 export const isTestPath = (path: string) => TEST_PATH.test(path);
+
+/** The filler for a function's own lines beside its nested scopes. */
+const isBody = (n: Node) => n.data?.type === "function_body" || n.data?.name === "(body)";
 
 const area = (n: Node) => (n.x1 - n.x0) * (n.y1 - n.y0);
 const num = (value: unknown) => {
@@ -47,7 +52,8 @@ const num = (value: unknown) => {
 function rankByArea(items: { node: Node; key: number; raw: number }[], out: Map<Node, number>) {
   items.sort((a, b) => a.key - b.key || a.raw - b.raw);
   const total = items.reduce((sum, i) => sum + area(i.node), 0) || 1;
-  items.reduce((sum, i) => (out.set(i.node, sum / total), sum + area(i.node)), 0);
+  // A unit's rank is where its area ends, so the view's hottest unit reaches 1.
+  items.reduce((sum, i) => (out.set(i.node, (sum + area(i.node)) / total), sum + area(i.node)), 0);
 }
 
 /**
@@ -55,7 +61,13 @@ function rankByArea(items: { node: Node; key: number; raw: number }[], out: Map<
  * legend read the same numbers.
  */
 export function buildArtModel(nodes: Node[], style: ArtStyle, metricId: string, pvar: PatternVar): ArtModel {
-  const files = nodes.filter((n) => n.data?.type === "file" && area(n) > 0);
+  // The units colored and ranked: the view's drawn leaves. Files, except
+  // inside one file (the view's root), where its innermost functions are.
+  const inFile = !style.chunkFill && nodes[0]?.data?.type === "file";
+  const files = nodes.filter((n) =>
+    n.depth > 0 && area(n) > 0 &&
+    (inFile ? n.data?.type !== "file" && !n.children?.some((c) => area(c) > 0 && !isBody(c)) : n.data?.type === "file")
+  );
 
   const colorRank = new Map<Node, number>();
   rankByArea(
@@ -134,5 +146,6 @@ export function buildArtModel(nodes: Node[], style: ArtStyle, metricId: string, 
       .map(({ tSum: _t, ...c }) => c),
     levels: [...levels.values()].sort((a, b) => b.level - a.level),
     patternMissing,
+    unit: inFile ? "function" : "file",
   };
 }

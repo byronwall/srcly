@@ -94,7 +94,10 @@ export default function ArtLegend(props: { model: ArtModel | null; metricId: str
       data-treemap-legend
     >
       <div class="flex flex-wrap items-center gap-x-3 gap-y-1">
-        <span class="font-semibold uppercase tracking-wide text-[10px]" title={metricLabel(props.metricId)}>Color · {short()}</span>
+        <span class="font-semibold uppercase tracking-wide text-[10px]" title={metricLabel(props.metricId)}>
+          Color · {short()}
+          <Show when={art() && props.model?.unit === "function"}> · per function</Show>
+        </span>
         <Show
           when={art() && props.model}
           fallback={
@@ -124,7 +127,13 @@ export default function ArtLegend(props: { model: ArtModel | null; metricId: str
           <span class="font-semibold uppercase tracking-wide text-[10px]" title={pvar().unit}>
             Pattern · {pvar().label}
           </span>
-          <Show when={!props.model!.patternMissing} fallback={<span class="text-[var(--plc-on-subtle)]">No {pvar().label.toLowerCase()} data in this scan</span>}>
+          <Show when={!props.model!.patternMissing} fallback={
+              <span class="text-[var(--plc-on-subtle)]">
+                {props.model!.unit === "function"
+                  ? `${pvar().label} is measured per file, not per function`
+                  : `No ${pvar().label.toLowerCase()} data in this scan`}
+              </span>
+            }>
             <Show when={props.model!.levels.length} fallback={<span class="text-[var(--plc-on-subtle)]">None drawn here</span>}>
               <For each={props.model!.levels}>
                 {(l) => (
