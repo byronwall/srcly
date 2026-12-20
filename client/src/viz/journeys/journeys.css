@@ -354,7 +354,7 @@
 
 
 /* A drag-resizable rail, for Journeys only: the shared rail keeps its own width everywhere else. */
-.jr-body > .rail { width: var(--jr-rail-w, 360px); }
+.jr-rail-host > .rail { width: var(--jr-rail-w, 360px); }
 .jr-rail-grip { position: relative; flex: none; width: 0; z-index: 5; outline: none; }
 .jr-rail-grip::before { content: ""; position: absolute; top: 0; bottom: 0; left: -4px; width: 8px; cursor: col-resize; }
 .jr-rail-grip::after { content: ""; position: absolute; top: 0; bottom: 0; left: -1px; width: 2px; background: transparent; transition: background-color 120ms ease; pointer-events: none; }

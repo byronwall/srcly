@@ -3,6 +3,7 @@ import "../../components/ui/toolbar.css";
 import { PanelRight, Search, ZoomIn, ZoomOut } from "lucide-solid";
 import { ViewTools } from "../viewToolbar";
 import { setCapTrail } from "./trail";
+import { RightPanel, viewAreaWidth } from "../rightPanel";
 import Neighborhood, { NEIGHBORHOOD_CSS } from "./Neighborhood";
 import LensBar, { LENS_BAR_CSS, type LensCount } from "./LensBar";
 import ScatterPlot from "../scatter/ScatterPlot";
@@ -167,7 +168,6 @@ export default function CapabilitiesView(props: {
   let root: HTMLDivElement | undefined;
   let searchInput: HTMLInputElement | undefined;
   const [size, setSize] = createSignal({ w: 0, h: 0 });
-  const [viewWidth, setViewWidth] = createSignal(1600);
   const [zoom, setZoomSignal] = createSignal<string | null>(readParam("capzoom"));
   const [selected, setSelectedSignal] = createSignal<string | null>(readParam("cap"));
   const [query, setQuery] = createSignal("");
@@ -247,10 +247,8 @@ export default function CapabilitiesView(props: {
   onMount(() => {
     const ro = new ResizeObserver(() => {
       if (canvas) setSize({ w: canvas.clientWidth, h: canvas.clientHeight });
-      if (root) setViewWidth(root.clientWidth);
     });
     if (canvas) ro.observe(canvas);
-    if (root) ro.observe(root);
     const barRo = new ResizeObserver(fitToolbar);
     if (lensBar) barRo.observe(lensBar);
     onCleanup(() => barRo.disconnect());
@@ -302,7 +300,7 @@ export default function CapabilitiesView(props: {
     if (!m || m.status !== "checked" || w < 10 || h < 10) return null;
     return layout(m, focus(), w, h, LABEL_PX, measure());
   });
-  const narrow = () => viewWidth() < NARROW_PX;
+  const narrow = () => viewAreaWidth() < NARROW_PX;
   /**
    * The lens strip never scrolls sideways: its sentence gives way first, then the row goes compact
    * (short key labels, a narrower picker) whenever the full row does not fit; it leaves compact once
@@ -1406,6 +1404,7 @@ export default function CapabilitiesView(props: {
       </div>
 
       <Show when={railOpen()}>
+        <RightPanel inline={narrow()}>
         {/* With something selected, × clears it (back to the overview); on a narrow view it also closes the panel. */}
         <RailPanel
           over={narrow()}
@@ -1467,6 +1466,7 @@ export default function CapabilitiesView(props: {
             />
           </Show>
         </RailPanel>
+        </RightPanel>
       </Show>
 
       <Show when={linksMode() && current() && links() && linksOf(current()!.id).state === "ok" && size().w > 10}>

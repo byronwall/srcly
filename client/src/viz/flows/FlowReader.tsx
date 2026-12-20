@@ -1,6 +1,7 @@
 // The flow reader: one flow's whole call tree as one scroll in call order. The flow list picks
 // the flow, the staircase shows each jump to another file, the code column reads every function
 // once with a marker at each hop, and "Get to par" previews the merges that shorten it. `fread=1`.
+import { RightPanel, viewAreaWidth } from "../rightPanel";
 import { For, Show, createEffect, createMemo, createResource, createSignal, on, onCleanup, onMount, untrack } from "solid-js";
 import { ArrowLeft, Check, Copy, EyeOff, Info, LayoutGrid, Search } from "lucide-solid";
 import "../../components/ui/toolbar.css";
@@ -172,8 +173,9 @@ export default function FlowReader(props: {
     ro.observe(scroller);
     onCleanup(() => ro.disconnect());
   });
-  const railBeside = () => width() >= RAIL_PX;
-  const area = () => width() - LIST_W - (railBeside() ? 320 : 0);
+  // The rail sits beside the view, in the view area's right panel; the view area's width includes it.
+  const railBeside = () => viewAreaWidth() >= RAIL_PX;
+  const area = () => viewAreaWidth() - LIST_W - (railBeside() ? 320 : 0);
   const stacked = () => area() < STACK_PX;
   const nameW = () => (stacked() ? 200 : 150);
   // The staircase box takes its width from every file the flow reads, capped so the code keeps
@@ -185,7 +187,7 @@ export default function FlowReader(props: {
   };
   /** The code column's width: under 640px a callee follows its call instead of pinning to the right edge over the code. */
   const codeW = () => (stacked() ? area() : area() - stairW()) - 32;
-  const narrow = () => width() < 1000;
+  const narrow = () => viewAreaWidth() < 1000;
   // The head is as tall as the longest file stem needs (40 to 120px), from every file, so nothing it shows moves the rows.
   const headH = createMemo(() => Math.round(Math.min(120, Math.max(64, ...allFiles().map((c) => stem(c).length * 6.2 + 10)))));
 
@@ -722,7 +724,9 @@ export default function FlowReader(props: {
         </div>
       </div>
 
-      <Show when={railBeside()}>{par(false)}</Show>
+      <Show when={railBeside()}>
+        <RightPanel>{par(false)}</RightPanel>
+      </Show>
       <Show when={!railBeside() && railOpen()}>
         <div class="absolute z-[30]" style={{ left: `${popAt().left}px`, top: `${popAt().top}px` }}>
           {par(true)}
