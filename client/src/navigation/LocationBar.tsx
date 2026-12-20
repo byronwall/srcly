@@ -138,7 +138,7 @@ export function UpButton(props: { rootPath: string }) {
     <Show when={pathShown()}>
       <button
         type="button"
-        class={`${crumbClass} w-[8.5rem] shrink-0 gap-1.5 text-[13px] text-[var(--plc-on-muted)] disabled:opacity-45 disabled:hover:bg-transparent`}
+        class={`${crumbClass} plc-up shrink-0 gap-1.5 text-[13px] text-[var(--plc-on-muted)] disabled:opacity-45 disabled:hover:bg-transparent`}
         disabled={!p.up()}
         aria-label={p.up() ? `Up to ${p.up()!.label}` : "At the top level"}
         title={p.up() ? `Up to ${p.up()!.label} (Esc)` : "At the top level"}
@@ -149,7 +149,7 @@ export function UpButton(props: { rootPath: string }) {
         data-crumb-up
       >
         <CornerLeftUp size={14} class="shrink-0" aria-hidden="true" />
-        <span class="truncate">{p.up() ? `Up: ${p.up()!.label}` : "Top level"}</span>
+        <span class="plc-up-label truncate">{p.up() ? `Up: ${p.up()!.label}` : "Top level"}</span>
       </button>
     </Show>
   );

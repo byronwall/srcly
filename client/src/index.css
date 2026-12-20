@@ -648,6 +648,20 @@ samp {
 .plc-view-toolbar {
   container-type: inline-size;
 }
+/* Up names where it goes while the toolbar has room; a narrow toolbar keeps the arrow and gives the path the room. */
+.plc-up {
+  width: 8.5rem;
+}
+@container (max-width: 60rem) {
+  .plc-up {
+    width: 1.75rem;
+    justify-content: center;
+    padding: 0;
+  }
+  .plc-up-label {
+    display: none;
+  }
+}
 @container (max-width: 36rem) {
   .plc-view-toolbar .plc-collapsible-label {
     display: none;
