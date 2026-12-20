@@ -441,7 +441,8 @@ function AppContent(props: { active: boolean }) {
   // files the treemap draws, so its own filters (extensions, LOC cap) count.
   const cutoffs = createMemo(() => {
     const root = explorerRoot();
-    const drawn = root && filterData(root, { extensions: activeExtensions(), maxLoc: maxLoc(), excludedPaths: [] });
+    // The file filters apply to a folder scope; inside one file there is nothing to filter.
+    const drawn = root?.type === "folder" ? filterData(root, { extensions: activeExtensions(), maxLoc: maxLoc(), excludedPaths: [] }) : root;
     return buildCutoffs(drawn ?? null, colorMetric());
   });
   if (signalCheckOn) {

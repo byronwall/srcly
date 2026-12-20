@@ -101,6 +101,11 @@ export default function Treemap(props: TreemapProps) {
   const [rowWidth, setRowWidth] = createSignal(1600);
   const [dimensions, setDimensions] = createSignal({ width: 0, height: 0 });
   const [currentRoot, setCurrentRoot] = createSignal<any>(null);
+  // The filters outlive this component (App reads them for the cutoffs); a new treemap starts unfiltered.
+  onCleanup(() => {
+    setActiveExtensions([]);
+    setMaxLoc(undefined);
+  });
   const [showLegend, setShowLegend] = createSignal(false);
   const [isAltPressed, setIsAltPressed] = createSignal(false);
   const [isIsolateMode, setIsIsolateMode] = createSignal(false);

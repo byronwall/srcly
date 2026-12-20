@@ -52,6 +52,12 @@ export type Cutoffs = {
   /** The same cutoffs as badness bounds (`Infinity` = none). `signalOf` reads these. */
   redMin: number;
   yellowMin: number;
+  /**
+   * The unit nodes that were ranked. A unit the scope shows but the ranking
+   * left out (a file the treemap's filters hide) gets no mention from
+   * `nodeSignal`, since these cutoffs never measured it against its peers.
+   */
+  ranked: WeakSet<object>;
 };
 
 /** Red: the hottest 3% of the scope's weight. Yellow: the next 5%. */
@@ -97,7 +103,7 @@ function walkUnits(unit: Cutoffs["unit"], node: any, out: any[]) {
 }
 
 const EMPTY = (metricId: string, unit: Cutoffs["unit"], worse: Cutoffs["worse"]): Cutoffs => ({
-  metricId, unit, worse, bands: [], red: null, yellow: null, redMin: Infinity, yellowMin: Infinity,
+  metricId, unit, worse, bands: [], red: null, yellow: null, redMin: Infinity, yellowMin: Infinity, ranked: new WeakSet(),
 });
 
 /**
@@ -118,6 +124,7 @@ export function buildCutoffs(scope: any | null, metricId: string): Cutoffs {
   let naCount = 0;
   const units: Unit[] = [];
   for (const node of nodes) {
+    if (node && typeof node === "object") c.ranked.add(node);
     if (metricIsNA(metricId, node.metrics)) {
       naCount += 1;
       continue;
@@ -190,7 +197,7 @@ function heldLevel(c: Cutoffs, node: any, memo: WeakMap<object, number>): number
   for (const child of node?.children ?? []) {
     if (level === 4) break;
     if (isBody(child)) continue;
-    if (isUnit(c.unit, child)) level = Math.max(level, LEVEL[signalOf(c, child.metrics) ?? "calm"]);
+    if (isUnit(c.unit, child) && c.ranked.has(child)) level = Math.max(level, LEVEL[signalOf(c, child.metrics) ?? "calm"]);
     if (c.unit === "function" || child?.type !== "file") level = Math.max(level, heldLevel(c, child, memo));
   }
   memo.set(node, level);
@@ -205,7 +212,8 @@ function heldLevel(c: Cutoffs, node: any, memo: WeakMap<object, number>): number
  */
 export function nodeSignal(c: Cutoffs, node: any): Signal {
   if (!node || isBody(node)) return null;
-  if (isUnit(c.unit, node) || !isContainer(node)) return signalOf(c, node.metrics);
+  if (isUnit(c.unit, node)) return c.ranked.has(node) ? signalOf(c, node.metrics) : null;
+  if (!isContainer(node)) return signalOf(c, node.metrics);
   let memo = held.get(c);
   if (!memo) held.set(c, (memo = new WeakMap()));
   const level = heldLevel(c, node, memo);
