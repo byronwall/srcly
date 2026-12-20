@@ -1,6 +1,6 @@
 import type { HierarchyRectangularNode } from "d3";
 import { metricIsNA, treemapRampPosition } from "./colors";
-import type { ArtStyle, PatternVar, TileTone } from "./artStyles";
+import { ART, type PatternVar } from "./artStyles";
 import { nodeSignal, type Cutoffs } from "../../signal/cutoffs";
 
 type Node = HierarchyRectangularNode<any>;
@@ -8,7 +8,7 @@ type Node = HierarchyRectangularNode<any>;
 /** 0 no pattern; 1–3 the second variable's top 30%, 15% and 5% of area. */
 export type PatternLevel = 0 | 1 | 2 | 3;
 
-export type ArtTile = { fill: string; tone: TileTone; level: PatternLevel };
+export type ArtTile = { fill: string; level: PatternLevel };
 
 /** One color on the map: its real value range and file count, for the legend. */
 export type LegendColor = { fill: string; min: number; max: number; files: number; na: boolean };
@@ -46,10 +46,9 @@ const num = (value: unknown) => {
 };
 
 /**
- * Rank units by a weight: drawn area for files, so a style that rations by
- * rank rations area (the hot files are usually the big ones), and 1 for
- * functions, where a file's few units would let one big one take the whole
- * top band. Units order by `key`, then the raw value.
+ * Rank units by a weight: drawn area for files (the hot files are usually
+ * the big ones), and 1 for functions, where a file's few units would let one
+ * big one take the whole top band. Units order by `key`, then the raw value.
  */
 function rankBy(items: { node: Node; key: number; raw: number }[], weight: (n: Node) => number, out: Map<Node, number>) {
   items.sort((a, b) => a.key - b.key || a.raw - b.raw);
@@ -77,34 +76,19 @@ export const holdsFunctions = (n: Node) => !!n.children?.some((c) => area(c) > 0
  */
 export function buildArtModel(
   nodes: Node[],
-  style: ArtStyle,
   metricId: string,
   pvar: PatternVar,
   cutoffs?: Cutoffs
 ): ArtModel {
-  // A style that reads the shared cutoffs colors a tile as every other
-  // surface colors the same file; the trial styles still rank on their own.
-  const shared = style.signalFill && cutoffs?.metricId === metricId ? style.signalFill : null;
+  // A tile is colored as every other surface colors the same file.
+  const shared = cutoffs?.metricId === metricId ? cutoffs : null;
   // The units colored and ranked: the view's files, except inside one file
   // (the view's root), where every function is, frames included.
   // With shared cutoffs this follows their unit, so a function scope colors its functions too.
-  const inFile = shared ? cutoffs!.unit === "function" : !style.chunkFill && nodes[0]?.data?.type === "file";
+  const inFile = shared ? shared.unit === "function" : nodes[0]?.data?.type === "file";
   const files = nodes.filter((n) =>
     n.depth > 0 && area(n) > 0 && !isBody(n) &&
     (inFile ? n.data?.type !== "file" : n.data?.type === "file")
-  );
-
-  const colorRank = new Map<Node, number>();
-  rankBy(
-    files
-      .filter((n) => !metricIsNA(metricId, n.data?.metrics))
-      .map((n) => ({
-        node: n,
-        key: treemapRampPosition(metricId, n.data?.metrics ?? {}),
-        raw: num(n.data?.metrics?.[metricId]) ?? 0,
-      })),
-    inFile ? () => 1 : area,
-    colorRank
   );
 
   const levelOf = new Map<Node, PatternLevel>();
@@ -138,12 +122,12 @@ export function buildArtModel(
     const metrics = n.data?.metrics ?? {};
     const na = metricIsNA(metricId, metrics);
     const t = na ? 0 : treemapRampPosition(metricId, metrics);
-    const tone: TileTone = { t, rank: colorRank.get(n) ?? 0, na };
     // The model's answer for this unit (tiles are copies; the scan key finds it).
-    const fill = shared ? shared[nodeSignal(cutoffs!, n.data) ?? "calm"] : style.fileFill(tone);
+    const signal = shared ? nodeSignal(shared, n.data) : na ? "na" : null;
+    const fill = ART.signalFill[signal ?? "calm"];
     // A mark needs room to read; below 8px a tile stays plain.
     const level = Math.min(n.x1 - n.x0, n.y1 - n.y0) >= 8 ? levelOf.get(n) ?? 0 : 0;
-    tiles.set(n, { fill, tone, level });
+    tiles.set(n, { fill, level });
 
     const raw = num(metrics[metricId]) ?? 0;
     const c = colors.get(fill) ?? { fill, min: Infinity, max: -Infinity, files: 0, na, tSum: 0 };

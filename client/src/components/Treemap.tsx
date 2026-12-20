@@ -34,7 +34,7 @@ import { go, location, replace } from "../navigation/store";
 import { fetchCapabilities } from "../viz/capabilities/model";
 import { buildMetricsIndex } from "../viz/deps/metrics";
 import { linkedPathFor, setHoverFrom } from "../utils/hoverLink";
-import { artStyle, patternVar } from "../viz/treemap/utils/artStyles";
+import { ART, patternVar } from "../viz/treemap/utils/artStyles";
 import { buildArtModel } from "../viz/treemap/utils/artModel";
 import ArtLegend from "../viz/treemap/components/ArtLegend";
 import { useCutoffs } from "../viz/signal/context";
@@ -106,7 +106,6 @@ export default function Treemap(props: TreemapProps) {
     setActiveExtensions([]);
     setMaxLoc(undefined);
   });
-  const [showLegend, setShowLegend] = createSignal(false);
   const [isAltPressed, setIsAltPressed] = createSignal(false);
   const [isIsolateMode, setIsIsolateMode] = createSignal(false);
   const [showMetricPopover, setShowMetricPopover] = createSignal(false);
@@ -298,18 +297,15 @@ export default function Treemap(props: TreemapProps) {
         return (b.value || 0) - (a.value || 0);
       });
 
-    const art = artStyle();
+    const art = ART;
     const layout = d3.treemap().size([width, height]).round(true).tile(d3.treemapBinary);
-    if (art.id === "current") layout.paddingOuter(3).paddingTop(20).paddingInner(1);
-    else {
-      const node = (n: unknown) => n as d3.HierarchyRectangularNode<any>;
-      layout
-        .paddingInner((n) => art.inner(node(n)))
-        .paddingRight((n) => art.outer(node(n)))
-        .paddingBottom((n) => art.outer(node(n)))
-        .paddingLeft((n) => art.outer(node(n)))
-        .paddingTop((n) => art.outer(node(n)) + art.band(node(n)));
-    }
+    const node = (n: unknown) => n as d3.HierarchyRectangularNode<any>;
+    layout
+      .paddingInner((n) => art.inner(node(n)))
+      .paddingRight((n) => art.outer(node(n)))
+      .paddingBottom((n) => art.outer(node(n)))
+      .paddingLeft((n) => art.outer(node(n)))
+      .paddingTop((n) => art.outer(node(n)) + art.band(node(n)));
     layout(root);
     return root as d3.HierarchyRectangularNode<any>;
   });
@@ -322,7 +318,7 @@ export default function Treemap(props: TreemapProps) {
       ) ?? []
   );
   // Art styles: each file's fill and pattern, and the legend's numbers, worked out once.
-  const artModel = createMemo(() => buildArtModel(layoutNodes(), artStyle(), primaryMetric(), patternVar(), cutoffs()));
+  const artModel = createMemo(() => buildArtModel(layoutNodes(), primaryMetric(), patternVar(), cutoffs()));
   if (signalCheckOn) {
     createEffect(() => {
       const map = new Map<string, string>();
@@ -357,8 +353,6 @@ export default function Treemap(props: TreemapProps) {
         onMaxLocChange={setMaxLoc}
         primaryMetricId={primaryMetric}
         setMetric={setMetric}
-        showLegend={showLegend}
-        setShowLegend={setShowLegend}
         showMetricPopover={showMetricPopover}
         setShowMetricPopover={setShowMetricPopover}
         view={() => location().view}
