@@ -6,7 +6,7 @@ import { useMetricMarkers } from "../../hooks/useMetricMarkers";
 import { guessLangFromPath } from "../../utils/guessLangFromPath";
 import { getEffectiveChildren } from "../../utils/structureTree";
 import { groupHits, hasMarkers, hitsInRange, markMetric, stepHit, type ScopeSpan } from "../../utils/metricMarkers";
-import { metricDef } from "../../utils/metricsStore";
+import { metricDef, useMetricsStore } from "../../utils/metricsStore";
 import { languageForPath } from "../../utils/metricApplicability";
 import { witnessOf } from "../../utils/explorerColumns";
 import { CodeModalHeader } from "./CodeModalHeader";
@@ -390,10 +390,32 @@ export default function CodeModal(props: CodeModalProps) {
     setActiveMetric(activeMetric() === id ? null : id);
   };
 
+  // Opening a file marks the map's color metric by default, as picking it in the list would.
+  const { metric: colorMetric } = useMetricsStore();
+  let autoMarkedFor: string | null = null;
+  let autoId: string | null = null;
+  let autoMarked = false;
+  createEffect(() => {
+    const m = markers();
+    const path = props.filePath ?? null;
+    if (!m || !path || autoMarkedFor === path) return;
+    autoMarkedFor = path;
+    const id = colorMetric();
+    if (!hasMarkers(m, id) || activeMetric() || ledgerMarked()) return;
+    autoMarked = true;
+    autoId = id;
+    setActiveMetric(id);
+  });
+
   // Picking a metric lands on its first hit once the lines are marked.
   createEffect(
     on(activeMetric, (id) => {
       if (!id) return;
+      // The default mark keeps a line the viewer was opened at.
+      if (autoMarked) {
+        autoMarked = false;
+        if (targetStartLine() !== null) return;
+      }
       queueMicrotask(() => {
         const first = visibleHits().find((h) => !h.context) ?? visibleHits()[0];
         if (first) goToHit(first.line);
@@ -415,7 +437,8 @@ export default function CodeModal(props: CodeModalProps) {
     if (!props.isOpen) return;
     if (event.key === "Escape") {
       event.stopPropagation();
-      if (activeMetric()) setActiveMetric(null);
+      // The default mark is not a choice: Escape still closes the viewer.
+      if (activeMetric() && activeMetric() !== autoId) setActiveMetric(null);
       else if (showLedger()) setLedgerMarked(false);
       else props.onClose();
       return;
