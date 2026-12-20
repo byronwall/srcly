@@ -29,8 +29,6 @@ function Value(props: { text: string }) {
   );
 }
 
-const formatShare = (share: number) => (share < 0.01 ? "<1" : String(Math.round(share * 100)));
-
 export default function TreemapTooltip(props: { model: Accessor<TreemapTooltipModel> }) {
   let card: HTMLDivElement | undefined;
   const visibleModel = () => {
@@ -76,9 +74,6 @@ export default function TreemapTooltip(props: { model: Accessor<TreemapTooltipMo
           <Show when={m().path}>
             <div class="plc-data-sm truncate !font-normal text-[var(--plc-on-subtle)]">{tailPath(m().path)}</div>
           </Show>
-          <Show when={m().mix}>
-            <div class="plc-data-sm !font-normal text-[var(--plc-on-subtle)]">{m().mix}</div>
-          </Show>
 
           <Show when={m().primary}>
             {(p) => (
@@ -118,56 +113,6 @@ export default function TreemapTooltip(props: { model: Accessor<TreemapTooltipMo
             </div>
           </Show>
 
-          <Show when={m().children.length > 0}>
-            <div class="mt-1.5 border-t border-[var(--plc-divider)] pt-1">
-              <div
-                class="grid items-baseline gap-x-2 gap-y-px"
-                style={{
-                  "grid-template-columns": m().childMetricLabel
-                    ? "minmax(0,1fr) auto auto 30px"
-                    : "minmax(0,1fr) auto 30px",
-                }}
-              >
-                <span class="plc-label-sm text-[var(--plc-on-subtle)]">{m().childrenLabel}</span>
-                <Show when={m().childMetricLabel}>
-                  <span class="text-right text-[10px] text-[var(--plc-on-subtle)]">{m().childMetricLabel}</span>
-                </Show>
-                <span class="text-right text-[10px] text-[var(--plc-on-subtle)]">LOC</span>
-                <span class="text-right text-[10px] text-[var(--plc-on-subtle)]">%</span>
-                <For each={m().children}>
-                  {(child) => (
-                    <>
-                      <span class="flex min-w-0 items-center gap-1.5">
-                        <span
-                          class="size-2 shrink-0 rounded-[2px]"
-                          classList={{ "border border-black/15": !!child.color }}
-                          style={{ background: child.color ?? "transparent" }}
-                        />
-                        <span class="plc-data-sm truncate text-[var(--plc-on-surface)]">
-                          {child.name}
-                          <Show when={child.isFolder}>
-                            <span class="text-[var(--plc-on-subtle)]">/</span>
-                          </Show>
-                        </span>
-                      </span>
-                      <Show when={m().childMetricLabel}>
-                        <span class="plc-data-sm text-right text-[var(--plc-on-surface)]">{child.metric}</span>
-                      </Show>
-                      <span class="plc-data-sm text-right text-[var(--plc-on-muted)]">
-                        {child.loc.toLocaleString("en-US")}
-                      </span>
-                      <span class="plc-data-sm text-right text-[var(--plc-on-subtle)]">
-                        {formatShare(child.share)}
-                      </span>
-                    </>
-                  )}
-                </For>
-              </div>
-              <Show when={m().moreLabel}>
-                <div class="text-[11px] text-[var(--plc-on-subtle)]">{m().moreLabel}</div>
-              </Show>
-            </div>
-          </Show>
           {/* The same foot as the Capabilities cards: how a click works here. */}
           <div class="rail-card-foot !mt-2">
             {CLICK_HINT}
