@@ -26,25 +26,26 @@ const files = (n: number) => `${fmt(n)} ${n === 1 ? "file" : "files"}`;
 function PatternSwatch(props: { pattern: PatternId; level: PatternLevel }) {
   const marks = (): JSX.Element => {
     const l = props.level;
+    // A grid of square dots across the swatch, as the canvas centers them.
+    const grid = (step: number, side: number) => {
+      const cols = Math.max(1, Math.floor((20 - side) / step));
+      const rows = Math.max(1, Math.floor((14 - side) / step));
+      const ox = 1 + (20 - (cols - 1) * step - side) / 2;
+      const oy = 1 + (14 - (rows - 1) * step - side) / 2;
+      const pts = Array.from({ length: rows * cols }, (_, k) => [ox + (k % cols) * step, oy + Math.floor(k / cols) * step]);
+      return <For each={pts}>{([x, y]) => <rect x={x} y={y} width={side} height={side} fill="#121212" />}</For>;
+    };
     switch (props.pattern) {
-      case "corner": {
-        const s = [0, 4, 6, 8][l];
-        return <rect x={22 - s} y={0} width={s} height={s} fill="#121212" />;
-      }
-      case "stripes": {
-        const step = [0, 5, 3.5, 2.5][l];
-        const ys = Array.from({ length: Math.floor(15 / step) }, (_, i) => (i + 1) * step);
-        return <For each={ys}>{(y) => <rect x={0} y={y - 0.5} width={22} height={0.8} fill="#121212" />}</For>;
-      }
-      case "dots": {
-        const s = [0, 1.2, 1.8, 2.6][l];
-        const pts = [3, 9, 15].flatMap((x) => [3, 9].map((y) => [x, y]));
-        return <For each={pts}>{([x, y]) => <rect x={x} y={y} width={s} height={s} fill="#121212" />}</For>;
-      }
-      case "frame": {
-        const w = [0, 1, 1.6, 2.6][l];
-        return <rect x={2.5} y={2.5} width={17} height={11} fill="none" stroke="#121212" stroke-width={w} />;
-      }
+      case "dots":
+        return grid(5, [0, 1.1, 1.8, 2.8][l]);
+      case "density":
+        return grid([0, 7, 4.5, 3][l], 1.3);
+      case "pips":
+        return (
+          <For each={Array.from({ length: l }, (_, i) => i)}>
+            {(i) => <rect x={22 - 2.5 - (i + 1) * 3.5 - i * 1.5} y={2.5} width={3.5} height={3.5} fill="#121212" />}
+          </For>
+        );
       default:
         return null;
     }

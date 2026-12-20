@@ -20,8 +20,6 @@ export type TileTone = {
   /** Share of the drawn files' area that is calmer than this one: 0 calmest … 1 hottest. */
   rank: number;
   na: boolean;
-  /** The tile is big enough to carry its name. */
-  nameable: boolean;
 };
 
 export type ArtStyle = {
@@ -97,7 +95,7 @@ const CURRENT: ArtStyle = {
 /**
  * Classic: thick black lines weighted by depth, black folder bands with the
  * name reversed out, white planes, and the primaries rationed by rank: the
- * hottest 5% of files red, the next 8% yellow, files with nothing to measure blue.
+ * hottest 7% of area red, the next 9% yellow. Blue is kept for the selection.
  */
 const CLASSIC: ArtStyle = {
   id: "classic",
@@ -109,16 +107,14 @@ const CLASSIC: ArtStyle = {
   folderFill: null,
   folderText: "#F5F3EC",
   folderCaps: true,
-  fileFill: ({ t, rank, na, nameable }) => {
+  fileFill: ({ rank, na }) => {
     if (na) return GRAY;
     if (rank >= 0.93) return RED;
     if (rank >= 0.84) return YELLOW;
-    // Blue marks "nothing to measure", worth showing only where it can be named.
-    if (t <= 0.02 && nameable) return BLUE;
     return rank >= 0.6 ? BONE : WHITE;
   },
   chunkFill: null,
-  accents: [RED, YELLOW, BLUE],
+  accents: [RED, YELLOW],
   fileLabelMin: { w: 90, h: 34 },
   selection: BLUE,
 };
@@ -224,18 +220,17 @@ export const [artStyleId, setArtStyleId] = setting<ArtStyleId>("art", STYLE_IDS,
  * color metric and the pattern says something orthogonal to it. Crisp marks
  * only: no blur, no noise.
  */
-export type PatternId = "none" | "corner" | "stripes" | "dots" | "frame";
+export type PatternId = "none" | "dots" | "density" | "pips";
 export const PATTERNS: { id: PatternId; label: string }[] = [
   { id: "none", label: "No pattern" },
-  { id: "corner", label: "Corner block" },
-  { id: "stripes", label: "Pinstripes" },
-  { id: "dots", label: "Dots" },
-  { id: "frame", label: "Inner frame" },
+  { id: "dots", label: "Dots: size" },
+  { id: "density", label: "Dots: density" },
+  { id: "pips", label: "Dots: count" },
 ];
 export const [patternId, setPatternId] = setting<PatternId>(
   "pat",
   PATTERNS.map((p) => p.id),
-  "corner"
+  "dots"
 );
 
 /** What the pattern shows: a metric ranked by area, or a kind of file. */

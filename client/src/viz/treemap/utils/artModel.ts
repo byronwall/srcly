@@ -33,13 +33,6 @@ const TEST_PATH = /(^|\/)(tests?|__tests__|spec|e2e)(\/|$)|\.(test|spec)\.[cm]?[
 
 export const isTestPath = (path: string) => TEST_PATH.test(path);
 
-/** Room for a 9px name across or up the side (the canvas label's own minimum). */
-const canName = (n: Node) => {
-  const w = n.x1 - n.x0;
-  const h = n.y1 - n.y0;
-  return Math.min(w, h) >= 11 && Math.max(w, h) >= 34;
-};
-
 const area = (n: Node) => (n.x1 - n.x0) * (n.y1 - n.y0);
 const num = (value: unknown) => {
   const n = Number(value);
@@ -106,7 +99,7 @@ export function buildArtModel(nodes: Node[], style: ArtStyle, metricId: string, 
     const metrics = n.data?.metrics ?? {};
     const na = metricIsNA(metricId, metrics);
     const t = na ? 0 : treemapRampPosition(metricId, metrics);
-    const tone: TileTone = { t, rank: colorRank.get(n) ?? 0, na, nameable: canName(n) };
+    const tone: TileTone = { t, rank: colorRank.get(n) ?? 0, na };
     const fill = style.fileFill(tone);
     // A mark needs room to read; below 8px a tile stays plain.
     const level = Math.min(n.x1 - n.x0, n.y1 - n.y0) >= 8 ? levelOf.get(n) ?? 0 : 0;

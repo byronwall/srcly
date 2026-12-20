@@ -156,11 +156,15 @@ function inkFor(fill: string): string {
   return luminance < 0.3 ? "#FFFFFF" : "#121212";
 }
 
-/** Corner block side for a pattern level, capped to the tile. */
-const cornerSide = (level: PatternLevel, w: number, h: number) =>
-  level ? Math.max(4, Math.min([0, 7, 11, 16][level], Math.floor(Math.min(w, h) * 0.45))) : 0;
+/** Pip side and gap for the "count" dots, capped to the tile. */
+const PIP = 4;
+const pipsWidth = (level: PatternLevel) => (level ? level * PIP + (level - 1) * 2 + 3 : 0);
 
-/** The second variable's mark: crisp, pixel-aligned, in the fill's ink. */
+/**
+ * The second variable as dots, in the fill's ink. "dots" grows each dot,
+ * "density" packs a fixed dot closer, and "pips" counts 1–3 squares in the
+ * top-right corner.
+ */
 function drawPattern(
   context: CanvasRenderingContext2D,
   pattern: PatternId,
@@ -171,27 +175,25 @@ function drawPattern(
   h: number,
   ink: string
 ) {
-  if (!level || pattern === "none" || w < 3 || h < 3) return;
+  if (!level || pattern === "none" || w < 6 || h < 6) return;
   context.save();
   context.fillStyle = ink;
-  context.strokeStyle = ink;
-  if (pattern === "corner") {
-    const side = cornerSide(level, w, h);
-    context.fillRect(x + w - side, y, side, side);
-  } else if (pattern === "stripes") {
-    const step = [0, 7, 4.5, 3][level];
-    for (let yy = y + step - 1; yy < y + h; yy += step) context.fillRect(x, Math.round(yy), w, 1);
-  } else if (pattern === "dots") {
-    const step = 7;
-    const side = [0, 1.5, 2.5, 3.5][level];
-    for (let yy = y + 3; yy + side <= y + h - 1; yy += step)
-      for (let xx = x + 3; xx + side <= x + w - 1; xx += step) context.fillRect(xx, yy, side, side);
-  } else if (pattern === "frame") {
-    const weight = [0, 1, 2, 3.5][level];
-    const inset = 3 + weight / 2;
-    if (w > 2 * inset + 2 && h > 2 * inset + 2) {
-      context.lineWidth = weight;
-      context.strokeRect(x + inset, y + inset, w - 2 * inset, h - 2 * inset);
+  const grid = (step: number, side: number) => {
+    // Center the grid in the tile so the margins match on both sides.
+    const cols = Math.max(1, Math.floor((w - side) / step));
+    const rows = Math.max(1, Math.floor((h - side) / step));
+    const ox = x + Math.round((w - (cols - 1) * step - side) / 2);
+    const oy = y + Math.round((h - (rows - 1) * step - side) / 2);
+    for (let r = 0; r < rows; r++)
+      for (let c = 0; c < cols; c++) context.fillRect(ox + c * step, oy + r * step, side, side);
+  };
+  if (pattern === "dots") grid(8, [0, 1.5, 2.5, 4][level]);
+  else if (pattern === "density") grid([0, 11, 7, 4.5][level], 2);
+  else if (pattern === "pips") {
+    const top = y + 3;
+    for (let i = 0; i < level; i++) {
+      const left = x + w - 3 - (i + 1) * PIP - i * 2;
+      if (left >= x + 2 && top + PIP <= y + h - 2) context.fillRect(left, top, PIP, PIP);
     }
   }
   context.restore();
@@ -348,8 +350,8 @@ function paintArt(
     const marked = level > 0 && pattern !== "none";
     const big = w >= style.fileLabelMin.w && h >= style.fileLabelMin.h;
     if (accent || marked || (type === "file" && big)) {
-      const reserve = pattern === "corner" && marked ? cornerSide(level, w, h) + 2 : 0;
-      const named = drawTileLabel(context, String(node.data?.name ?? ""), x, y, w, h, fill, reserve, marked && pattern !== "corner");
+      const reserve = pattern === "pips" && marked ? pipsWidth(level) : 0;
+      const named = drawTileLabel(context, String(node.data?.name ?? ""), x, y, w, h, fill, reserve, marked && pattern !== "pips");
       if (!named && accent) unnamed += 1;
     }
   }
