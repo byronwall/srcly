@@ -2,9 +2,9 @@
 // says why there is no value, or what happened to the chunk. A missing value
 // is never drawn as 0.
 
-import * as d3 from "d3";
-import { metricDef } from "../utils/metricsStore";
-import { TREEMAP_NA_BACKGROUND, TREEMAP_RAMP, treemapFillColor } from "../viz/treemap/utils/colors";
+import { TREEMAP_NA_BACKGROUND } from "../viz/treemap/utils/colors";
+import { buildCutoffs, signalOf, type Cutoffs } from "../viz/signal/cutoffs";
+import { signalFill } from "../viz/signal/context";
 import type { LensChunk } from "./types";
 import type { ColorMode } from "./urlState";
 
@@ -35,41 +35,45 @@ export const DELETED_FILL = "repeating-linear-gradient(135deg, rgba(190, 60, 60,
 /** Dots on white: work that came and went. It must not read as an empty part of the map. */
 export const REVERTED_FILL = "radial-gradient(rgba(100, 116, 139, 0.34) 0.8px, transparent 1.1px) 0 0 / 6px 6px, #fbfcfd";
 export const NOT_MEASURED_FILL = TREEMAP_NA_BACKGROUND;
+/** A measured tile with nothing worth a look: the calm field, its value as text. */
+export const CALM_FILL = "#F7F5EF";
 
-// The delta scale keeps the treemap's meaning: the ramp's pale middle is "no
-// change", its warm stops are a rise, and its calm blue is a fall.
-const NO_CHANGE = TREEMAP_RAMP[1];
-const fell = d3.piecewise(d3.interpolateLab, [NO_CHANGE, TREEMAP_RAMP[0], "#8ec0fb"]);
-const rose = d3.piecewise(d3.interpolateLab, [NO_CHANGE, TREEMAP_RAMP[2], TREEMAP_RAMP[3], TREEMAP_RAMP[4]]);
-
-/** The delta at which the scale is full: the metric's "worth a look" stop. */
-export const deltaSpan = (metric: string): number => metricDef(metric)?.color_domain?.[1] || 10;
-
-/** Fill for a signed change. The curve keeps a +1 visible without making a +3 look like a +10. */
-export function deltaColor(delta: number, span: number): string {
-  const t = Math.min(1, Math.abs(delta) / Math.max(span, 1e-9)) ** 0.7;
-  return d3.color((delta < 0 ? fell : rose)(t))?.formatHex() ?? NO_CHANGE;
+/** A chunk's state and the number the lens reads from it (the value now, or its change). */
+function lensValue(chunk: LensChunk, lens: Lens): { state: TileState; value: number | null } {
+  if (chunk.status === "deleted") return { state: "deleted", value: null };
+  if (chunk.status === "reverted") return { state: "reverted", value: null };
+  const pair = chunk.measured ? chunk.metrics[lens.metric] : undefined;
+  if (!pair || pair.after === null) return { state: "not-measured", value: null };
+  const state: TileState = chunk.status === "added" ? "added" : chunk.status === "moved" ? "moved" : "value";
+  if (lens.color === "now") return { state, value: pair.after };
+  // New code adds all of its value: a delta lens reads it as a rise from nothing, so a hard new function can flag.
+  if (chunk.status === "added") return { state, value: pair.after };
+  // A chunk that exists at base without a base value has no delta to read.
+  if (pair.before === null) return { state: "not-measured", value: null };
+  return { state, value: pair.after - pair.before };
 }
 
-export const deltaGradient = (side: "fell" | "rose") =>
-  `linear-gradient(90deg, ${d3
-    .range(0, 1.0001, 0.2)
-    .map((t) => d3.color((side === "fell" ? fell : rose)(side === "fell" ? 1 - t : t))?.formatHex())
-    .join(", ")})`;
+/**
+ * The selection's cutoffs, by the same rule as the treemap: each measured
+ * chunk is one vote, ranked by the lens's number. In a delta lens only the
+ * largest rises can pass the rank and the floor, so a fall is never colored;
+ * its size stays in the tile's text.
+ */
+export function lensCutoffs(chunks: LensChunk[], lens: Lens): Cutoffs {
+  const children = chunks.flatMap((chunk) => {
+    const { value } = lensValue(chunk, lens);
+    return value === null ? [] : [{ type: "function", name: chunk.id, metrics: { [lens.metric]: value } }];
+  });
+  return buildCutoffs({ type: "file", children }, lens.metric);
+}
 
-export function tileLook(chunk: LensChunk, lens: Lens): TileLook {
-  if (chunk.status === "deleted") return { state: "deleted", fill: DELETED_FILL, value: null };
-  if (chunk.status === "reverted") return { state: "reverted", fill: REVERTED_FILL, value: null };
-  const pair = chunk.measured ? chunk.metrics[lens.metric] : undefined;
-  if (!pair || pair.after === null) return { state: "not-measured", fill: NOT_MEASURED_FILL, value: null };
-  const state: TileState = chunk.status === "added" ? "added" : chunk.status === "moved" ? "moved" : "value";
-  if (lens.color === "now") return { state, fill: treemapFillColor(lens.metric, { [lens.metric]: pair.after }, 0), value: pair.after };
-  // New code adds all of its value: a delta lens draws it as a rise from nothing, so a hard new file reads hot.
-  if (chunk.status === "added") return { state, fill: deltaColor(pair.after, deltaSpan(lens.metric)), value: pair.after };
-  // A chunk that exists at base without a base value has no delta to draw.
-  if (pair.before === null) return { state: "not-measured", fill: NOT_MEASURED_FILL, value: null };
-  const delta = pair.after - pair.before;
-  return { state, fill: deltaColor(delta, deltaSpan(lens.metric)), value: delta };
+export function tileLook(chunk: LensChunk, lens: Lens, cutoffs?: Cutoffs): TileLook {
+  const { state, value } = lensValue(chunk, lens);
+  if (state === "deleted") return { state, fill: DELETED_FILL, value };
+  if (state === "reverted") return { state, fill: REVERTED_FILL, value };
+  if (state === "not-measured") return { state, fill: NOT_MEASURED_FILL, value };
+  const signal = cutoffs && cutoffs.metricId === lens.metric ? signalOf(cutoffs, { [lens.metric]: value }) : null;
+  return { state, fill: signalFill(signal) ?? CALM_FILL, value };
 }
 
 export const STATE_LABEL: Record<Exclude<TileState, "value">, string> = {

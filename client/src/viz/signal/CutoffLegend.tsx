@@ -1,6 +1,6 @@
 import { For, Show } from "solid-js";
 import { formatMetricValue, metricDef } from "../../utils/metricsStore";
-import { SIGNAL_FILL, type SignalBand } from "./cutoffs";
+import { SIGNAL_FILL, type Cutoffs, type SignalBand } from "./cutoffs";
 import { useCutoffs } from "./context";
 
 const SWATCH: Record<SignalBand["signal"], string> = {
@@ -15,10 +15,20 @@ const SWATCH: Record<SignalBand["signal"], string> = {
  * band's real range and count. Every surface that colors by the cutoffs can
  * show it, so a mention is always explained where it appears.
  */
-export function CutoffLegend(props: { class?: string }) {
-  const cutoffs = useCutoffs();
+export function CutoffLegend(props: {
+  class?: string;
+  /** Other cutoffs than the scope's (the Changes view's own selection). */
+  cutoffs?: Cutoffs;
+  /** Title after "Color ·"; defaults to the metric's short label. */
+  title?: string;
+  /** Values are changes: print a sign on a rise. */
+  signed?: boolean;
+}) {
+  const scope = useCutoffs();
+  const cutoffs = () => props.cutoffs ?? scope();
   const def = () => metricDef(cutoffs().metricId);
-  const fmt = (v: number | null) => (v === null ? "" : formatMetricValue(cutoffs().metricId, v));
+  const fmt = (v: number | null) =>
+    v === null ? "" : `${props.signed && v > 0 ? "+" : ""}${formatMetricValue(cutoffs().metricId, v)}`;
   const range = (b: SignalBand) =>
     b.signal === "na" ? "N/A" : b.min === b.max ? fmt(b.min) : `${fmt(b.min)}–${fmt(b.max)}`;
   return (
@@ -27,8 +37,8 @@ export function CutoffLegend(props: { class?: string }) {
       class={`flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-[var(--plc-on-muted)] ${props.class ?? ""}`}
     >
       <span class="font-semibold uppercase tracking-wide text-[10px]" title={def()?.label}>
-        Color · {def()?.short_label ?? cutoffs().metricId}
-        <Show when={cutoffs().unit === "function"}> · per function</Show>
+        Color · {props.title ?? def()?.short_label ?? cutoffs().metricId}
+        <Show when={!props.title && cutoffs().unit === "function"}> · per function</Show>
       </span>
       <For each={cutoffs().bands}>
         {(b) => (
