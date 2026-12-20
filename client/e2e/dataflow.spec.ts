@@ -393,12 +393,14 @@ test.describe("Data flow on solid-route", () => {
     const svg = page.getByLabel("Dependency graph");
     const camera = svg.locator("> g[transform]").first();
     // Leave the route graph as a particular place: zoomed in, a box selected, another metric.
-    const rect = (await svg.boundingBox())!;
-    await page.mouse.move(rect.x + rect.width / 2, rect.y + rect.height / 2);
+    // The render slot in ViewerCard.tsx: O opens that file, where the trace starts.
+    // Zoom at that box, so it stays under the pointer and clear of the status bar.
+    const slot = boxLabelled(page, "props.viewer?.name");
+    const at = (await slot.boundingBox())!;
+    await page.mouse.move(at.x + at.width / 2, at.y + at.height / 2);
     await page.mouse.wheel(0, -400);
     await page.waitForTimeout(400);
-    // The render slot in ViewerCard.tsx: O opens that file, where the trace starts.
-    await boxLabelled(page, "props.viewer?.name").click();
+    await slot.click();
     await expect(svg.locator("[data-selected-ring]")).toHaveCount(1);
     const metricButton = page.getByRole("button", { name: /^Color/ });
     await metricButton.click();
