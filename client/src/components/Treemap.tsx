@@ -130,7 +130,6 @@ export default function Treemap(props: TreemapProps) {
   // Read the value only once it exists: a first read of a resource suspends the boundary above it.
   const capMap = () => (capabilities.state === "ready" || capabilities.state === "refreshing" ? capabilities.latest : undefined);
   // A repo with no map still gets the switch: the view then says how to start one.
-  const hasCapabilities = () => capMap()?.status === "checked" || capMap()?.status === "no-map";
   // A repo with a map opens on it, unless the URL already names a view; one without stays on the treemap.
   let landedFor = "";
   createEffect(() => {
@@ -344,7 +343,10 @@ export default function Treemap(props: TreemapProps) {
   });
 
   return (
-    <div class="plc-panel relative flex h-full w-full flex-col overflow-hidden rounded-none">
+    // MOCKUP (TASK-0190): the inspector is a sibling of the whole view column, so it runs from under
+    // the top bar's tabs to the bottom. `rowRef` measures the row with the inspector, as before.
+    <div ref={rowRef} class="plc-panel relative flex h-full w-full overflow-hidden rounded-none">
+    <div class="relative flex min-w-0 flex-1 flex-col">
       <TreemapHeader
         data={props.data}
         activeExtensions={activeExtensions}
@@ -353,8 +355,7 @@ export default function Treemap(props: TreemapProps) {
         maxLoc={maxLoc}
         onMaxLocChange={setMaxLoc}
         view={() => location().view}
-        onViewChange={(view) => go({ view, pinned: view === "treemap" })}
-        hasCapabilities={hasCapabilities}
+        rootPath={props.rootPath}
       />
       {/* The color key and its pickers, at the top of every view that colors by the metric. */}
       <Show when={!covered() && layoutRoot()}>
@@ -367,7 +368,7 @@ export default function Treemap(props: TreemapProps) {
         </div>
       </Show>
 
-      <div ref={rowRef} class="relative flex min-h-0 flex-1">
+      <div class="relative flex min-h-0 flex-1">
       <div ref={containerRef} class="relative min-w-0 flex-1 overflow-hidden" data-treemap-canvas>
           <Show when={showDependencyGraph()}>
             <ViewSlot what="Graph" match={/^\/api\/analysis\//}>
@@ -456,6 +457,8 @@ export default function Treemap(props: TreemapProps) {
           </div>
         </Show>
       </div>
+      </div>
+    </div>
       <Show when={inspectorOpen() && inspected().node}>
         <RailPanel
           over={narrow()}
@@ -474,7 +477,6 @@ export default function Treemap(props: TreemapProps) {
           />
         </RailPanel>
       </Show>
-      </div>
       <TreemapTooltip model={tooltip} />
       <Show when={menu()}>
         {(m) => (

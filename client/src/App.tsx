@@ -27,7 +27,8 @@ import { resolveTreeAt } from "./navigation/resolveTree";
 import { go, history, location, replace } from "./navigation/store";
 import { scanStore } from "./state/scanStore";
 import HistoryMenu from "./navigation/HistoryMenu";
-import LocationBar from "./navigation/LocationBar";
+import { RepoMenu } from "./navigation/LocationBar";
+import { ViewTabs } from "./viz/treemap/components/TreemapHeader";
 import { enterCompare, readCompareParam } from "./compare/api";
 import { useSidebarLayout } from "./hooks/useSidebarLayout";
 import { SidebarRail } from "./components/SidebarRail";
@@ -490,14 +491,21 @@ function AppContent(props: { active: boolean }) {
           }
         >
           {(data) => (
-            <LocationBar
-              rootPath={rootPath()}
-              menu={{
-                summary: `${formatCount(data().metrics?.file_count ?? 0)} files · ${formatCount(data().metrics?.loc ?? 0)} LOC`,
-                onAnalyze: handleFileSelect,
-                onRescan: () => analyze(scannedPath() ?? "", { force: true }),
-              }}
-            />
+            // MOCKUP (TASK-0190): the top row says which codebase and how you look at it. Where you
+            // are inside it (the path) moved down into the view's toolbar.
+            <div class="flex min-w-0 flex-1 items-center gap-3">
+              <RepoMenu
+                rootPath={rootPath()}
+                menu={{
+                  summary: `${formatCount(data().metrics?.file_count ?? 0)} files · ${formatCount(data().metrics?.loc ?? 0)} LOC`,
+                  onAnalyze: handleFileSelect,
+                  onRescan: () => analyze(scannedPath() ?? "", { force: true }),
+                }}
+              />
+              <span class="h-5 w-px shrink-0 bg-[var(--plc-border)]" aria-hidden="true" />
+              <ViewTabs view={() => location().view} onViewChange={(view) => go({ view, pinned: view === "treemap" })} />
+              <div class="min-w-0 flex-1" />
+            </div>
           )}
         </Show>
         <div class="flex shrink-0 items-center gap-0.5">

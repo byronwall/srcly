@@ -5,6 +5,7 @@ import type { View } from "../../../navigation/location";
 import { ViewToolSlot } from "../../viewToolbar";
 import { Button } from "../../../components/ui/Button";
 import { segmentedKeyDown } from "../../../components/ui/segmentedKeys";
+import { PATH_VIEWS, PathCrumbs, UpButton } from "../../../navigation/LocationBar";
 
 export type TreemapHeaderProps = {
   data: any;
@@ -17,9 +18,7 @@ export type TreemapHeaderProps = {
   onMaxLocChange: (v: number | undefined) => void;
 
   view: Accessor<View>;
-  onViewChange: (view: View) => void;
-  /** The capabilities map was read (a map, or none yet), so the Capabilities view is offered. */
-  hasCapabilities: Accessor<boolean>;
+  rootPath: string;
 };
 
 const VIEWS: { id: View; label: string; icon: typeof GitFork }[] = [
@@ -32,40 +31,54 @@ const VIEWS: { id: View; label: string; icon: typeof GitFork }[] = [
   { id: "journeys", label: "Journeys", icon: Route },
 ];
 
+/**
+ * MOCKUP (TASK-0190): the view tabs, moved out of the view toolbar into the app's top bar. Labels always
+ * show: the top bar is as wide as the window.
+ */
+export function ViewTabs(props: { view: Accessor<View>; onViewChange: (view: View) => void }) {
+  const viewIds = () => VIEWS.map((v) => v.id);
+  return (
+    <div
+      role="radiogroup"
+      aria-label="View"
+      onKeyDown={(e) => segmentedKeyDown(e, viewIds(), props.view(), props.onViewChange)}
+      class="flex shrink-0 rounded-md border border-[var(--plc-border)] bg-[var(--plc-surface-muted)] p-0.5"
+      data-view-tabs
+    >
+      <For each={VIEWS}>
+        {(v) => (
+          <Button
+            variant="tab"
+            size="sm"
+            role="radio"
+            aria-checked={props.view() === v.id}
+            tabIndex={props.view() === v.id ? 0 : -1}
+            active={props.view() === v.id}
+            class="gap-1.5 px-2"
+            title={v.label}
+            data-view-option={v.id}
+            onClick={() => props.onViewChange(v.id)}
+          >
+            <v.icon size={13} aria-hidden="true" />
+            <span>{v.label}</span>
+          </Button>
+        )}
+      </For>
+    </div>
+  );
+}
+
+/**
+ * The view toolbar: the folder path at its left (path views only), the view's own tools, the file
+ * filter, and Up at its right end (path views only).
+ */
 export default function TreemapHeader(props: TreemapHeaderProps) {
-  // Offered once the map is read: with no map, the view says how to start one.
-  const views = () => VIEWS.filter((v) => v.id !== "capabilities" || props.hasCapabilities());
-  const viewIds = () => views().map((v) => v.id);
+  const pathView = () => PATH_VIEWS.has(props.view());
   return (
     <div class="plc-toolbar plc-view-toolbar flex items-center gap-1.5 overflow-x-auto px-2 border-b scrollbar-hide">
-      {/* One switch for both projections of the same place. */}
-      <div
-        role="radiogroup"
-        aria-label="View"
-        onKeyDown={(e) => segmentedKeyDown(e, viewIds(), props.view(), props.onViewChange)}
-        class="flex shrink-0 rounded-md border border-[var(--plc-border)] bg-[var(--plc-surface-muted)] p-0.5"
-      >
-        <For each={views()}>
-          {(v) => (
-            <Button
-              variant="tab"
-              size="sm"
-              role="radio"
-              aria-checked={props.view() === v.id}
-              tabIndex={props.view() === v.id ? 0 : -1}
-              active={props.view() === v.id}
-              class="gap-1.5 px-2"
-              title={v.label}
-              data-view-option={v.id}
-              onClick={() => props.onViewChange(v.id)}
-            >
-              <v.icon size={13} aria-hidden="true" />
-              {/* Icons alone when the toolbar is narrow; the title keeps the name. */}
-              <span class="plc-view-label">{v.label}</span>
-            </Button>
-          )}
-        </For>
-      </div>
+      <Show when={pathView()}>
+        <PathCrumbs rootPath={props.rootPath} />
+      </Show>
 
       <ViewToolSlot />
       <div class="min-w-0 flex-1" />
@@ -82,6 +95,9 @@ export default function TreemapHeader(props: TreemapHeaderProps) {
           onMaxLocChange={props.onMaxLocChange}
         />
       </div>
+      </Show>
+      <Show when={pathView()}>
+        <UpButton rootPath={props.rootPath} />
       </Show>
     </div>
   );
