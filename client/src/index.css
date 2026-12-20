@@ -633,22 +633,33 @@ samp {
   }
 }
 
+/* The view tabs in the top bar drop their labels when the bar is narrow; each tab's title keeps the name. */
+.plc-topbar {
+  container-type: inline-size;
+}
+@container (max-width: 62rem) {
+  .plc-view-label {
+    display: none;
+  }
+}
+
 /* The view toolbar sizes its labels to its own width, not the window's: the
    sidebar and the active view's tools both change how much room it has. */
 .plc-view-toolbar {
   container-type: inline-size;
 }
-.plc-view-label {
-  display: none;
+/* Up names where it goes while the toolbar has room; a narrow toolbar keeps the arrow and gives the path the room. */
+.plc-up {
+  width: 8.5rem;
 }
-@container (min-width: 34rem) {
-  .plc-view-toolbar:not(:has(.plc-view-tools:not(:empty))) .plc-view-label {
-    display: inline;
+@container (max-width: 60rem) {
+  .plc-up {
+    width: 1.75rem;
+    justify-content: center;
+    padding: 0;
   }
-}
-@container (min-width: 54rem) {
-  .plc-view-label {
-    display: inline;
+  .plc-up-label {
+    display: none;
   }
 }
 @container (max-width: 36rem) {

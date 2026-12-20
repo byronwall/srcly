@@ -21,6 +21,7 @@ import TreemapCanvas, {
 } from "../viz/treemap/components/TreemapCanvas";
 import type { TreemapTile } from "../viz/treemap/utils/hitTest";
 import TreemapHeader from "../viz/treemap/components/TreemapHeader";
+import { setCapabilitiesOffered } from "../navigation/ViewTabs";
 import TreemapTooltip from "../viz/treemap/components/TreemapTooltip";
 import { useTreemapTooltip } from "../viz/treemap/hooks/useTreemapTooltip";
 import { atFromTreePath, baseName, folderOf, hasInspector, parentAt, treePathFromAt } from "../navigation/location";
@@ -129,7 +130,8 @@ export default function Treemap(props: TreemapProps) {
   // Read the value only once it exists: a first read of a resource suspends the boundary above it.
   const capMap = () => (capabilities.state === "ready" || capabilities.state === "refreshing" ? capabilities.latest : undefined);
   // A repo with no map still gets the switch: the view then says how to start one.
-  const hasCapabilities = () => capMap()?.status === "checked" || capMap()?.status === "no-map";
+  // The Capabilities tab is offered once the map was read: a map, or none yet (its view says how to start one).
+  createEffect(() => setCapabilitiesOffered(capMap()?.status === "checked" || capMap()?.status === "no-map"));
   // A repo with a map opens on it, unless the URL already names a view; one without stays on the treemap.
   let landedFor = "";
   createEffect(() => {
@@ -350,8 +352,7 @@ export default function Treemap(props: TreemapProps) {
         maxLoc={maxLoc}
         onMaxLocChange={setMaxLoc}
         view={() => location().view}
-        onViewChange={(view) => go({ view, pinned: view === "treemap" })}
-        hasCapabilities={hasCapabilities}
+        rootPath={props.rootPath}
       />
       {/* The color key and its pickers, at the top of every view that colors by the metric. */}
       <Show when={!covered() && layoutRoot()}>

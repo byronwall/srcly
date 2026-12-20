@@ -38,10 +38,10 @@ test.describe("Changes view on the acceptance repo", () => {
     await expect(chunk(page, "src/scheduler.ts::isIdle")).toHaveCount(0);
     await expect(chunk(page, "src/scheduler.ts::pickNext")).toHaveAttribute("data-state", "reverted");
 
-    // A click selects the chunk: the breadcrumbs and the inspector follow it.
+    // A click selects the chunk: the inspector follows it. Changes has no folder path, so no breadcrumb shows.
     await chunk(page, "src/worker.ts::retryJob").click();
     await expect(chunk(page, "src/worker.ts::retryJob")).toHaveAttribute("data-selected", "");
-    await expect(page.locator('[data-crumb="src/worker.ts"]')).toBeVisible();
+    await expect(page.locator('nav[aria-label="Location"]')).toHaveCount(0);
     const inspector = page.locator('[data-chunk-inspector="src/worker.ts::retryJob"]');
     await expect(inspector.locator('[data-metric="complexity"]')).toContainText("5");
 
