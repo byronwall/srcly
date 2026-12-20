@@ -1,7 +1,7 @@
 import { createSignal } from "solid-js";
 
 /**
- * Where you are in the capabilities map, for the app's one breadcrumb (`LocationBar`): the area
+ * Where you are in the capabilities map, for the view toolbar's trail (`PathCrumbs`): the area
  * chain down to the selected capability, or to the zoomed area when nothing is selected. The view
  * owns the state and publishes it here; `go` moves there (null: all areas).
  */

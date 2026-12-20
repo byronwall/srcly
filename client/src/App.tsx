@@ -27,7 +27,8 @@ import { resolveTreeAt } from "./navigation/resolveTree";
 import { go, history, location, replace } from "./navigation/store";
 import { scanStore } from "./state/scanStore";
 import HistoryMenu from "./navigation/HistoryMenu";
-import LocationBar from "./navigation/LocationBar";
+import { RepoMenu } from "./navigation/LocationBar";
+import ViewTabs from "./navigation/ViewTabs";
 import { enterCompare, readCompareParam } from "./compare/api";
 import { useSidebarLayout } from "./hooks/useSidebarLayout";
 import { SidebarRail } from "./components/SidebarRail";
@@ -475,7 +476,7 @@ function AppContent(props: { active: boolean }) {
       // For scripts and tests (`pnpm shot` waits on it): "ready" once a scan's tree has painted.
       data-scan-state={loading() ? "scanning" : error() ? "error" : visualizationData() ? "ready" : "idle"}
     >
-      {/* Where you are. How you look at it lives in the view toolbar below. */}
+      {/* Which codebase and how you look at it. Where you are inside it is the path in the view toolbar below. */}
       <header class="plc-topbar flex items-center gap-2 border-b pl-4 pr-2">
         <h1 class="mr-2 flex shrink-0 items-center gap-2 text-[15px] font-semibold tracking-[-0.01em] text-[var(--plc-primary)]">
           <img src="/favicon.svg" alt="" class="h-5 w-5" />
@@ -490,14 +491,19 @@ function AppContent(props: { active: boolean }) {
           }
         >
           {(data) => (
-            <LocationBar
-              rootPath={rootPath()}
-              menu={{
-                summary: `${formatCount(data().metrics?.file_count ?? 0)} files · ${formatCount(data().metrics?.loc ?? 0)} LOC`,
-                onAnalyze: handleFileSelect,
-                onRescan: () => analyze(scannedPath() ?? "", { force: true }),
-              }}
-            />
+            <div class="flex min-w-0 flex-1 items-center gap-3">
+              <RepoMenu
+                rootPath={rootPath()}
+                menu={{
+                  summary: `${formatCount(data().metrics?.file_count ?? 0)} files · ${formatCount(data().metrics?.loc ?? 0)} LOC`,
+                  onAnalyze: handleFileSelect,
+                  onRescan: () => analyze(scannedPath() ?? "", { force: true }),
+                }}
+              />
+              <span class="h-5 w-px shrink-0 bg-[var(--plc-border)]" aria-hidden="true" />
+              <ViewTabs />
+              <div class="min-w-0 flex-1" />
+            </div>
           )}
         </Show>
         <div class="flex shrink-0 items-center gap-0.5">
