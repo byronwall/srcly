@@ -154,7 +154,8 @@ function grainPattern(context: CanvasRenderingContext2D): CanvasPattern | null {
     for (let i = 0; i < image.data.length; i += 4) {
       const v = Math.random() < 0.5 ? 0 : 255;
       image.data[i] = image.data[i + 1] = image.data[i + 2] = v;
-      image.data[i + 3] = Math.random() * 16;
+      // Full strength; a style's texture amount scales it with globalAlpha.
+      image.data[i + 3] = Math.random() * 96;
     }
     g.putImageData(image, 0, 0);
   }
@@ -174,8 +175,27 @@ function paintArt(
   width: number,
   height: number
 ) {
+  const grain = grainPattern(context);
+  const texture = (amount: number, x: number, y: number, w: number, h: number) => {
+    if (!grain || amount <= 0) return;
+    context.save();
+    context.globalAlpha = Math.min(1, amount);
+    context.fillStyle = grain;
+    context.fillRect(x, y, w, h);
+    context.restore();
+  };
   context.fillStyle = style.ground;
   context.fillRect(0, 0, width, height);
+  if (style.groundTexture) texture(style.groundTexture.amount, 0, 0, width, height);
+
+  // Churn rank by share of area, like color: big files churn most.
+  const churned = nodes
+    .filter((n) => n.data?.type === "file" && Number.isFinite(Number(n.data?.metrics?.churn_lines ?? NaN)))
+    .sort((a, b) => Number(a.data.metrics.churn_lines) - Number(b.data.metrics.churn_lines));
+  const areaOf = (n: TreemapTile) => (n.x1 - n.x0) * (n.y1 - n.y0);
+  const churnTotal = churned.reduce((sum, n) => sum + areaOf(n), 0) || 1;
+  const churn = new Map<TreemapTile, number>();
+  churned.reduce((sum, n) => (churn.set(n, sum / churnTotal), sum + areaOf(n)), 0);
 
   // Rank each file by the share of drawn area that is calmer, so a style that
   // rations color rations area: hot files are usually the big ones.
@@ -239,13 +259,15 @@ function paintArt(
     const metrics = node.data?.metrics ?? {};
     const na = metricIsNA(metricId, metrics);
     const t = na ? 0 : treemapRampPosition(metricId, metrics);
-    const tone = { t, rank: rank.get(node) ?? 0, na };
+    const tone = { t, rank: rank.get(node) ?? 0, na, churn: churn.get(node) ?? null };
     const fill = type === "file" ? style.fileFill(tone) : style.chunkFill?.(tone) ?? style.fileFill(tone);
     context.save();
     if (node === hovered) context.filter = "brightness(1.08) saturate(1.1)";
     context.fillStyle = fill;
     context.fillRect(x, y, w, h);
     context.restore();
+    const grainAmount = style.texture?.(tone, fill)?.amount ?? 0;
+    if (grainAmount > 0) texture(grainAmount, x, y, w, h);
 
     if (type === "file" && w >= style.fileLabelMin.w && h >= style.fileLabelMin.h) {
       const font = `500 10.5px ${CODE_FONT}`;
@@ -256,16 +278,6 @@ function paintArt(
         context.fillStyle = getContrastingTextColor(fill, 0.72);
         context.fillText(text, x + 6, y + h - 7);
       }
-    }
-  }
-
-  if (style.grain) {
-    const pattern = grainPattern(context);
-    if (pattern) {
-      context.save();
-      context.fillStyle = pattern;
-      context.fillRect(0, 0, width, height);
-      context.restore();
     }
   }
 }

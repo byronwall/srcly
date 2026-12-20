@@ -9,7 +9,7 @@ import type { HierarchyRectangularNode } from "d3";
  * folders is thicker than one between two files: the hierarchy draws the
  * line weights. "current" is the shipped heat map, unchanged.
  */
-export type ArtStyleId = "current" | "classic" | "moss" | "boogie" | "print";
+export type ArtStyleId = "current" | "classic" | "churn" | "moss" | "boogie" | "print";
 
 type Node = HierarchyRectangularNode<any>;
 
@@ -20,7 +20,15 @@ export type TileTone = {
   /** Share of the drawn files' area that is calmer than this one: 0 calmest … 1 hottest. */
   rank: number;
   na: boolean;
+  /** Share of the drawn files' area that churned less in Git (0 least … 1 most); null without history. */
+  churn: number | null;
 };
+
+/**
+ * Paper grain laid over a tile, a channel like color. `amount` is 0 (flat)
+ * to 1 (the heaviest grain); a style can spend it on emphasis or on a metric.
+ */
+export type Texture = { amount: number } | null;
 
 export type ArtStyle = {
   id: ArtStyleId;
@@ -46,8 +54,10 @@ export type ArtStyle = {
   selection: string;
   /** Extra line drawn inside top-level folders (Marlow Moss's double line). */
   doubleLine?: string;
-  /** Paper grain over the whole surface. */
-  grain?: boolean;
+  /** Grain on a file or function tile, given its tone and the fill it got. */
+  texture?: (tone: TileTone, fill: string) => Texture;
+  /** Grain on the ground, so the lines read as paint too. */
+  groundTexture?: Texture;
 };
 
 const kind = (node: Node) => {
@@ -116,6 +126,21 @@ const CLASSIC: ArtStyle = {
   chunkFill: null,
   fileLabelMin: { w: 90, h: 34 },
   selection: BLUE,
+  // Grain only where there is color, so texture adds weight where the eye already goes.
+  texture: (_tone, fill) => (fill === RED || fill === YELLOW || fill === BLUE ? { amount: 0.32 } : null),
+};
+
+/**
+ * Classic with churn as grain: the colors still show the color metric, and
+ * the grain shows how much a file changed in Git. A calm white file that
+ * churns a lot reads as worn paper; one nobody touches stays flat.
+ */
+const CHURN: ArtStyle = {
+  ...CLASSIC,
+  id: "churn",
+  label: "De Stijl + churn grain",
+  // The most-churned 15% of the area; grain deepens toward the top.
+  texture: ({ churn }) => (churn === null || churn < 0.85 ? null : { amount: 0.2 + ((churn - 0.85) / 0.15) * 0.45 }),
 };
 
 /**
@@ -196,10 +221,11 @@ const PRINT: ArtStyle = {
   chunkFill: null,
   fileLabelMin: { w: 90, h: 34 },
   selection: "#30508A",
-  grain: true,
+  texture: () => ({ amount: 0.17 }),
+  groundTexture: { amount: 0.17 },
 };
 
-export const ART_STYLES: ArtStyle[] = [CURRENT, CLASSIC, MOSS, BOOGIE, PRINT];
+export const ART_STYLES: ArtStyle[] = [CURRENT, CLASSIC, CHURN, MOSS, BOOGIE, PRINT];
 
 const KEY = "srcly.treemapArt";
 
