@@ -77,13 +77,16 @@ const keyOf = (n: any): string | undefined => n?.[SIG_KEY];
  * as it arrives; `buildCutoffs` runs it on a scope that has none (tests,
  * synthetic scopes). Spread copies of a keyed node carry the key.
  */
-export function keyScan(root: any, parentKey = ""): void {
+export function keyScan(root: any, parentKey = "", taken?: Set<string>): void {
   if (!root || typeof root !== "object" || keyOf(root) !== undefined) return;
-  {
-    const own = root.type === "folder" || root.type === "file" ? root.path : undefined;
-    root[SIG_KEY] = own ?? `${parentKey}/${root.name ?? ""}${root.start_line ? `@${root.start_line}` : ""}`;
-  }
-  for (const child of root.children ?? []) keyScan(child, keyOf(root)!);
+  const own = root.type === "folder" || root.type === "file" ? root.path : undefined;
+  let key = own ?? `${parentKey}/${root.name ?? ""}${root.start_line ? `@${root.start_line}` : ""}`;
+  // Siblings can share a name and a line (two `object` literals on line 81): number the repeats.
+  for (let n = 2; taken?.has(key); n++) key = `${key.replace(/#\d+$/, "")}#${n}`;
+  taken?.add(key);
+  root[SIG_KEY] = key;
+  const siblings = new Set<string>();
+  for (const child of root.children ?? []) keyScan(child, key, siblings);
 }
 
 /** Red: the hottest 3% of the scope's weight. Yellow: the next 5%. */

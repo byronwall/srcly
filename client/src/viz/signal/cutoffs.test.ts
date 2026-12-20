@@ -168,6 +168,16 @@ describe("nodeSignal", () => {
     expect(nodeSignal(c, { name: "cb", type: "group", children: [scope.children[0], scope.children[2]] })).toBe(null);
   });
 
+  it("keeps siblings with the same name and line apart", () => {
+    // Two `map(ƒ)` callbacks on one line: one hot, one calm. Either order.
+    for (const order of [[60, 1], [1, 60]]) {
+      const twins = order.map((v) => ({ ...fn("map(ƒ)", { complexity: v }), start_line: 10 }));
+      const scope = file("a.ts", { complexity: 60, loc: 300 }, [...twins, ...Array.from({ length: 30 }, (_, i) => fn(`f${i}`, { complexity: 1 }))]);
+      const c = buildCutoffs(scope, "complexity");
+      expect(twins.map((t) => nodeSignal(c, t))).toEqual(order.map((v) => (v === 60 ? "red" : null)));
+    }
+  });
+
   it("gives no mention to a file the ranking left out, as the treemap's filters do", () => {
     const big = file("big", { complexity: 90, loc: 5000 }, [fn("worst", { complexity: 90 })]);
     const root = folder("r", [folder("bigs", [big]), folder("rest", [file("hot", { complexity: 70, loc: 100 }), ...calm(60)])]);

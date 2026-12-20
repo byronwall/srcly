@@ -1,3 +1,4 @@
+import { SIG_KEY } from "./cutoffs";
 /**
  * Dev-only agreement check (`?signalcheck`): the sidebar's chip and the
  * treemap's tile must give every drawn unit the same mention. Each side
@@ -9,7 +10,8 @@ const mode = import.meta.env.DEV ? new URLSearchParams(window.location.search).g
 export const signalCheckOn = mode !== null;
 
 /** A node's step in a unit's key: its name, plus its first line, since JSX callbacks share names. */
-export const signalKey = (node: any) => `${node?.name ?? ""}${node?.start_line ? `@${node.start_line}` : ""}`;
+// The scan key when the node has one (siblings can share a name and a line), else name@line.
+export const signalKey = (node: any) => node?.[SIG_KEY] ?? `${node?.name ?? ""}${node?.start_line ? `@${node.start_line}` : ""}`;
 
 const sides: { sidebar?: Map<string, string>; treemap?: Map<string, string> } = {};
 let folded: { groups: number; misses: string[] } = { groups: 0, misses: [] };
