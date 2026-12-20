@@ -227,6 +227,9 @@ function record(c: Cutoffs, node: any): Level {
       // A function unit can hold functions: it shows its own level, and its holder sees theirs too.
       const inner = c.unit === "function" ? record(c, child) : 0;
       level = Math.max(level, own, inner) as Level;
+      // A ranked file's functions each show their own value (which one makes the file red),
+      // but they do not raise the file: it shows its own.
+      if (c.unit === "file") recordOwn(c, child);
     } else if (c.unit === "function" || child?.type !== "file") {
       const held = record(c, child);
       if (held > level) level = held;
@@ -235,6 +238,16 @@ function record(c: Cutoffs, node: any): Level {
   const key = keyOf(node);
   if (key !== undefined && !(isUnit(c.unit, node) && c.levels.has(key))) c.levels.set(key, level);
   return level;
+}
+
+/** Each function under a ranked file, by its own value against the file cutoffs. */
+function recordOwn(c: Cutoffs, node: any) {
+  for (const child of node?.children ?? []) {
+    if (isBody(child) || isContainer(child)) continue;
+    const key = keyOf(child);
+    if (key !== undefined) c.levels.set(key, LEVEL[signalOf(c, child.metrics) ?? "calm"]);
+    recordOwn(c, child);
+  }
 }
 
 /** A node's level in the model; a row the scan lacks (no key) takes its worst member. */

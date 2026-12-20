@@ -151,8 +151,8 @@ describe("nodeSignal", () => {
     expect(root.children.map((n) => nodeSignal(c, n))).toEqual([null, "red", "yellow", "na", null]);
     expect(nodeSignal(c, root)).toBe("red");
     expect(nodeSignal(c, hot)).toBe("red");
-    // A folder scope ranks files: a function in it gets no mention, as the treemap draws it.
-    expect(hot.children.map((n) => nodeSignal(c, n))).toEqual([null, null]);
+    // A function under a folder scope answers with its own value.
+    expect(hot.children.map((n) => nodeSignal(c, n))).toEqual(["red", null]);
   });
 
   it("answers a copy of a node and a group row the scan lacks", () => {
@@ -169,13 +169,14 @@ describe("nodeSignal", () => {
   });
 
   it("gives no mention to a file the ranking left out, as the treemap's filters do", () => {
-    const big = file("big", { complexity: 90, loc: 5000 });
+    const big = file("big", { complexity: 90, loc: 5000 }, [fn("worst", { complexity: 90 })]);
     const root = folder("r", [folder("bigs", [big]), folder("rest", [file("hot", { complexity: 70, loc: 100 }), ...calm(60)])]);
     // The cutoffs rank only what the treemap draws: here, everything but `big`.
     const drawn = { ...root, children: [root.children[1]] };
     const c = buildCutoffs(drawn, "complexity");
     expect(nodeSignal(c, root.children[1].children[0])).toBe("red");
     expect(nodeSignal(c, big)).toBe(null);
+    expect(nodeSignal(c, big.children[0])).toBe(null);
     expect(nodeSignal(c, root.children[0])).toBe(null);
   });
 });
