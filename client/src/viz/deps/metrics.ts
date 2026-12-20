@@ -6,7 +6,7 @@
 
 import type { GraphIndex } from "./hierarchy";
 import type { ViewNode } from "./viewModel";
-import { nodeSignal, signalOf, type Cutoffs, type Signal } from "../signal/cutoffs";
+import { nodeSignal, type Cutoffs, type Signal } from "../signal/cutoffs";
 
 /** The parts of a treemap node this join reads. */
 export interface MetricsNode {
@@ -47,12 +47,17 @@ export function symbolMetrics(
   fileAbsPath: string | undefined,
   name: string,
 ): Record<string, any> | undefined {
+  return symbolScope(index, fileAbsPath, name)?.metrics;
+}
+
+/** The scan scope a symbol box stands for: its file's top-level scope of that name. */
+function symbolScope(index: MetricsIndex | undefined, fileAbsPath: string | undefined, name: string): MetricsNode | undefined {
   if (!index || !fileAbsPath) return undefined;
   const scopes = index.get(fileAbsPath)?.children ?? [];
-  const hit =
+  return (
     scopes.find((s) => s.name === name) ??
-    scopes.find((s) => s.name.startsWith(`${name} (`) || /^\([^)]*\) /.test(s.name) && s.name.replace(/^\([^)]*\) /, "") === name);
-  return hit?.metrics;
+    scopes.find((s) => s.name.startsWith(`${name} (`) || /^\([^)]*\) /.test(s.name) && s.name.replace(/^\([^)]*\) /, "") === name)
+  );
 }
 
 /** Metrics per box id for the boxes that have a treemap match. */
@@ -93,8 +98,8 @@ export function viewSignals(graph: GraphIndex, nodes: ViewNode[], index: Metrics
     const g = graph.byId.get(n.graphId);
     if (!g) continue;
     if (g.kind === "symbol") {
-      const m = symbolMetrics(index, g.parent ? graph.byId.get(g.parent)?.absPath : undefined, g.name);
-      if (m) out.set(n.id, signalOf(cutoffs, m));
+      const scope = symbolScope(index, g.parent ? graph.byId.get(g.parent)?.absPath : undefined, g.name);
+      if (scope) out.set(n.id, nodeSignal(cutoffs, scope));
       continue;
     }
     const node = g.absPath ? index.get(g.absPath) : undefined;
