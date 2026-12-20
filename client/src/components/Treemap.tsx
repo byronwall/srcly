@@ -165,8 +165,10 @@ export default function Treemap(props: TreemapProps) {
   } = useMetricsStore();
   // absPath → treemap node for the dependency graph's LOC and colors; once per scan.
   const metricsIndex = createMemo(() => buildMetricsIndex(props.data));
+  const cutoffs = useCutoffs();
   const { tooltip, show: showTooltip, hide: hideTooltip } = useTreemapTooltip({
     primaryMetricId: primaryMetric,
+    cutoffs,
   });
 
   onMount(() => {
@@ -320,7 +322,6 @@ export default function Treemap(props: TreemapProps) {
       ) ?? []
   );
   // Art styles: each file's fill and pattern, and the legend's numbers, worked out once.
-  const cutoffs = useCutoffs();
   const artModel = createMemo(() => buildArtModel(layoutNodes(), artStyle(), primaryMetric(), patternVar(), cutoffs()));
   if (signalCheckOn) {
     createEffect(() => {

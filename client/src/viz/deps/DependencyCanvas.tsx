@@ -4,7 +4,8 @@ import { makeTextMeasurer, truncateTextToWidth } from "../../utils/svgText";
 import { formatMetricValue, metricLabel, type MetricId } from "../../utils/metricsStore";
 import { tokenColor } from "./flow/marks";
 import { LABEL_FONT_PX, placeEdgeLabels, type LabelPlacement } from "./edgeLabels";
-import { treemapFillColor, treemapRampPosition, rampColor } from "../treemap/utils/colors";
+import { nodeSignal, type Signal } from "../signal/cutoffs";
+import { signalFill, useCutoffs } from "../signal/context";
 import { tailPath } from "../treemap/components/TreemapTooltip";
 import { placeFloating } from "../treemap/hooks/useTreemapTooltip";
 import { boxInfo, type BoxInfo } from "./boxInfo";
@@ -47,12 +48,15 @@ const LINE1_Y = 18;
 const LINE2_Y = 34;
 const LINE3_Y = 50;
 const ROW4_Y = 60.5;
-const METRIC_BAR_W = 28;
-/**
- * Treemap color mixed into the box fill: enough to read at a glance, soft
- * enough that the bar and the contents strip carry the exact colors.
- */
+/** The flag chip beside a box's metric value. */
+const CHIP = 8;
+/** A flow node's kind color mixed into its box fill. */
 const TINT = 0.22;
+/**
+ * A flagged box's fill: the mention's red or yellow, mixed in strongly enough
+ * to read across the graph while the box's text stays legible.
+ */
+const FLAG_TINT = 0.45;
 /** A box fill with a color mixed in at `TINT`: the treemap's metric color, or a flow node's kind color, over the surface token (T21). */
 const tintFill = (color: string) => d3.interpolateLab(tokenColor("--plc-surface", "#ffffff"), color)(TINT);
 const MUTED_TEXT = "var(--plc-on-muted)";
@@ -250,6 +254,8 @@ export function DependencyCanvas(props: {
   ref?: (api: CanvasApi) => void;
   /** Treemap metrics per box id (boxes without a treemap match are absent). */
   metrics?: Map<string, Record<string, any>>;
+  /** Each box's mention under the scope's cutoffs (the treemap's and sidebar's). */
+  signals?: Map<string, Signal>;
   /** The treemap's color metric; boxes are tinted with the treemap's colors. */
   colorMetric?: string;
   /** Folder boxes' children, largest first: the contents strip and the card's list. */
@@ -602,10 +608,8 @@ export function DependencyCanvas(props: {
     const metric = props.colorMetric;
     const m = props.metrics?.get(n.id);
     if (!metric || !m || m[metric] === undefined || m[metric] === null) return null;
-    const t = treemapRampPosition(metric, m);
     return {
-      t,
-      color: rampColor(t),
+      color: signalFill(props.signals?.get(n.id) ?? null),
       value: metric === "loc" ? "" : formatMetricValue(metric, m[metric]),
       label: metricLabel(metric as MetricId),
       full: formatMetricValue(metric, m[metric]),
@@ -647,7 +651,9 @@ export function DependencyCanvas(props: {
         };
 
   const contentsOf = (n: PositionedNode) => props.contents?.get(n.id);
-  const itemColor = (c: ContentItem) => (props.colorMetric ? treemapFillColor(props.colorMetric, c.metrics, 0) : "var(--plc-tertiary)");
+  const cutoffs = useCutoffs();
+  // A strip segment is calm gray unless the scope's cutoffs flag that child.
+  const itemColor = (c: ContentItem) => signalFill(nodeSignal(cutoffs(), c.node)) ?? "var(--plc-border-strong)";
   const stripTip = (n: PositionedNode, seg: StripSegment): Tip => {
     const total = (contentsOf(n) ?? []).reduce((a, c) => a + c.loc, 0) || 1;
     const share = (loc: number) => `${Math.max(1, Math.round((100 * loc) / total))}% of ${n.node.label}`;
@@ -703,17 +709,16 @@ export function DependencyCanvas(props: {
     );
   };
 
-  // Treemap colors, kept apart from layout: changing the color metric only
-  // repaints. Boxes without a treemap match keep the neutral styling.
-  // Color has one job per channel: the metric ramp tints the fill (and draws
-  // the bar and strip); borders stay neutral so blue (focus, selection,
+  // Mentions, kept apart from layout: changing the color metric only
+  // repaints. Only a box the scope's cutoffs flag gets a color; the rest keep
+  // the neutral styling, and borders stay neutral so blue (focus, selection,
   // hover) is the only colored outline.
   const paint = createMemo(() => {
     const out = new Map<string, { fill: string }>();
-    const metric = props.colorMetric;
-    if (!metric || !props.metrics) return out;
-    for (const [id, m] of props.metrics) {
-      out.set(id, { fill: tintFill(treemapFillColor(metric, m, 0)) });
+    const base = tokenColor("--plc-surface", "#ffffff");
+    for (const [id, s] of props.signals ?? []) {
+      const fill = signalFill(s);
+      if (fill) out.set(id, { fill: d3.interpolateLab(base, fill)(FLAG_TINT) });
     }
     return out;
   });
@@ -1298,12 +1303,18 @@ export function DependencyCanvas(props: {
                   </Show>
                   <Show when={metricRow(n)}>
                     {(m) => (
-                      <g {...iconHover(() => ({ title: `${m().label}: ${m().full}`, lines: ["The bar and the box tint use the treemap's color scale."] }))}>
-                        <rect x={n.width - PAD_X - METRIC_BAR_W - 22} y={LINE3_Y - 12} width={METRIC_BAR_W + 24} height={16} fill="transparent" />
-                        <rect x={n.width - PAD_X - METRIC_BAR_W} y={LINE3_Y - 6} width={METRIC_BAR_W} height={5} rx={2.5} fill="var(--plc-surface-muted)" stroke="var(--plc-border)" stroke-width="0.5" />
-                        <rect x={n.width - PAD_X - METRIC_BAR_W} y={LINE3_Y - 6} width={Math.max(3, METRIC_BAR_W * m().t)} height={5} rx={2.5} fill={m().color} />
+                      <g
+                        {...iconHover(() => ({
+                          title: `${m().label}: ${m().full}`,
+                          lines: [m().color ? "Flagged in this scope, as on the treemap." : "Not flagged in this scope."],
+                        }))}
+                      >
+                        <rect x={n.width - PAD_X - CHIP - 40} y={LINE3_Y - 12} width={CHIP + 40} height={16} fill="transparent" />
+                        <Show when={m().color}>
+                          {(fill) => <rect x={n.width - PAD_X - CHIP} y={LINE3_Y - CHIP} width={CHIP} height={CHIP} rx={1.5} fill={fill()} stroke="rgba(0,0,0,0.25)" stroke-width="0.5" />}
+                        </Show>
                         <Show when={m().value}>
-                          <text x={n.width - PAD_X - METRIC_BAR_W - 5} y={LINE3_Y} text-anchor="end" class="text-[11px] tabular-nums" fill={MUTED_TEXT}>
+                          <text x={n.width - PAD_X - CHIP - 5} y={LINE3_Y} text-anchor="end" class="text-[11px] tabular-nums" fill={MUTED_TEXT}>
                             {m().value}
                           </text>
                         </Show>
@@ -1553,7 +1564,7 @@ function NodeCard(props: {
   /** The box is the focus itself, so a click stays put. */
   focused: boolean;
   info?: BoxInfo;
-  metric?: { label: string; full: string; color: string } | null;
+  metric?: { label: string; full: string; color?: string } | null;
   loc?: number;
   hub?: { importers: number };
   /** A folder's children, largest first. */
@@ -1610,7 +1621,9 @@ function NodeCard(props: {
       <Show when={props.metric}>
         {(m) => (
           <div class="mt-1.5 flex items-center gap-1.5">
-            <span class="size-2.5 shrink-0 rounded-[2px] border border-black/15" style={{ background: m().color }} />
+            <Show when={m().color}>
+              {(fill) => <span class="size-2.5 shrink-0 rounded-[2px] border border-black/15" style={{ background: fill() }} />}
+            </Show>
             <span class="text-[var(--plc-on-muted)]">{m().label}</span>
             <span class="plc-data-sm font-semibold text-[var(--plc-on-surface)]">{m().full}</span>
           </div>

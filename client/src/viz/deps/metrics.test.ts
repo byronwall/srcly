@@ -110,7 +110,7 @@ describe("treemap metrics join", () => {
   });
 
   it("splits a contents strip by LOC, folding slivers into one tail segment", () => {
-    const item = (name: string, loc: number) => ({ name, kind: "file" as const, loc, metrics: {} });
+    const item = (name: string, loc: number) => ({ name, kind: "file" as const, loc, metrics: {}, node: { name, path: name, type: "file" } });
     const segs = stripSegments([item("a", 600), item("b", 380), item("c", 10), item("d", 10)], 100);
     expect(segs.map((s) => [s.item?.name ?? `+${s.rest?.length}`, Math.round(s.x), Math.round(s.w)])).toEqual([
       ["a", 0, 60],
