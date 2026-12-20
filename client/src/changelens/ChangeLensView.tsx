@@ -2,7 +2,7 @@
 // It owns the fetches and the URL state; the map and the panel pieces get
 // everything through props.
 
-import { createEffect, createMemo, createSignal, For, lazy, on, onCleanup, onMount, Show, untrack, type JSX } from "solid-js";
+import { createEffect, createMemo, createSignal, For, lazy, on, onCleanup, Show, untrack, type JSX } from "solid-js";
 import { ArrowRight } from "lucide-solid";
 import { Button } from "../components/ui/Button";
 import { atFromTreePath, baseName, splitAt } from "../navigation/location";
@@ -16,6 +16,7 @@ import { inScope, type RepoNode } from "./layout";
 import Legend from "./Legend";
 import LensMap from "./LensMap";
 import { ChunkInspector, CommitRail, HunkDiff, ReviewBuckets } from "./panel";
+import { RightPanel, viewAreaWidth } from "../viz/rightPanel";
 import type { ChangeLensPayload, LensChunk, LensHunkDiff, LensPathDiff, LensSourceLocation } from "./types";
 import { lens, setLens } from "./urlState";
 import WindowBar from "./WindowBar";
@@ -315,14 +316,27 @@ export default function ChangeLensView(props: {
     )
   );
 
-  let rootRef: HTMLDivElement | undefined;
-  const [narrow, setNarrow] = createSignal(false);
-  onMount(() => {
-    if (!rootRef) return;
-    const observer = new ResizeObserver((entries) => setNarrow((entries[entries.length - 1]?.contentRect.width ?? 0) < NARROW_PX));
-    observer.observe(rootRef);
-    onCleanup(() => observer.disconnect());
-  });
+  // Measured on the whole view area, panel included: docking the panel never makes the view narrow.
+  const narrow = () => viewAreaWidth() < NARROW_PX;
+
+  /** The review buckets and the chunk inspector, or the changed paths. */
+  const panel = (p: ChangeLensPayload) => (
+            <aside class="flex min-h-0 shrink-0 flex-col border-[var(--plc-border)] bg-[var(--plc-surface)]" classList={{ "w-[340px] border-l": !narrow(), "h-[42%] border-t": narrow() }} data-lens-panel>
+              <Show when={lens().changedPaths} fallback={<>
+              <div class="max-h-[45%] shrink-0 overflow-auto border-b border-[var(--plc-border)]">
+                <ReviewBuckets payload={p} selected={lens().chunk} onSelect={(chunk) => setLens({ chunk })} />
+              </div>
+              <div class="min-h-0 flex-1 overflow-auto">
+                <ChunkInspector payload={p} chunk={selected()} onOpenHunk={openHunk} onOpenCode={openCode} sourceBusy={sourceLoading() || loading()} />
+                <Show when={sourceError()}>
+                  <p role="alert" class="px-3 pb-3 text-[12px] text-[var(--plc-warning)]">{sourceError()}</p>
+                </Show>
+              </div>
+              </>}>
+                <ChangedPaths inventory={inventory()} rows={pathRows()} selected={lens().changedPath} busy={loading()} onSelect={choosePath} />
+              </Show>
+            </aside>
+  );
 
   /** For an empty window off main: the button that reads main's history instead, when main has commits there. */
   const mainOffer = createMemo(() => {
@@ -352,7 +366,7 @@ export default function ChangeLensView(props: {
   });
 
   return (
-    <div ref={rootRef} class="flex h-full w-full flex-col bg-[var(--plc-surface)]" data-change-lens data-lens-state={state()}>
+    <div class="flex h-full w-full flex-col bg-[var(--plc-surface)]" data-change-lens data-lens-state={state()}>
       <ViewTools>
         <WindowBar state={lens()} metricIds={payload()?.metricIds ?? []} onChange={(patch) => setLens(patch)} />
         <Show when={lens().committedOnly || inventory()?.requiresCommittedRange}>
@@ -556,21 +570,8 @@ export default function ChangeLensView(props: {
                 <CommitRail commits={p().commits} selected={commit()?.sha ?? null} onSelect={(sha) => setLens({ commit: sha })} highlightChunk={lens().chunk} />
               </div>
             </div>
-            <aside class="flex min-h-0 shrink-0 flex-col border-[var(--plc-border)]" classList={{ "w-[340px] border-l": !narrow(), "h-[42%] border-t": narrow() }} data-lens-panel>
-              <Show when={lens().changedPaths} fallback={<>
-              <div class="max-h-[45%] shrink-0 overflow-auto border-b border-[var(--plc-border)]">
-                <ReviewBuckets payload={p()} selected={lens().chunk} onSelect={(chunk) => setLens({ chunk })} />
-              </div>
-              <div class="min-h-0 flex-1 overflow-auto">
-                <ChunkInspector payload={p()} chunk={selected()} onOpenHunk={openHunk} onOpenCode={openCode} sourceBusy={sourceLoading() || loading()} />
-                <Show when={sourceError()}>
-                  <p role="alert" class="px-3 pb-3 text-[12px] text-[var(--plc-warning)]">{sourceError()}</p>
-                </Show>
-              </div>
-              </>}>
-                <ChangedPaths inventory={inventory()} rows={pathRows()} selected={lens().changedPath} busy={loading()} onSelect={choosePath} />
-              </Show>
-            </aside>
+            {/* Wide, the panel runs the full height beside the view; narrow, it sits under the map. */}
+            <RightPanel inline={narrow()}>{panel(p())}</RightPanel>
           </div>
         )}
       </Show>

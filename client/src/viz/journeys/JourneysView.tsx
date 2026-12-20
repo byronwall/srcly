@@ -1,4 +1,5 @@
 import { For, Show, createEffect, createMemo, createResource, createSignal, on, onCleanup, onMount } from "solid-js";
+import { RightPanel } from "../rightPanel";
 import { isOutageError, phase, recoveries } from "../../services/connection";
 import { ViewTools } from "../viewToolbar";
 import { go, location, replace } from "../../navigation/store";
@@ -582,6 +583,9 @@ export default function JourneysView(props: { rootPath: string; onOpenAt: (at: s
             {/* An open scenario's lanes take the full width: the step's detail sits under its card and a screen opens
                 beside it, so the rail stays for the scorecard, the graph and Build. */}
             <Show when={!laneView()}>
+              <RightPanel>
+              {/* The grip and the rail run the full height beside the view; the host only carries their width. */}
+              <div class="jr-rail-host contents" classList={{ "jr-resizing": resizing() }} style={{ "--jr-rail-w": `${railW()}px` }}>
               <div
                 class="jr-rail-grip"
                 role="separator"
@@ -598,6 +602,8 @@ export default function JourneysView(props: { rootPath: string; onOpenAt: (at: s
                 data-journey-rail-grip
               />
               <JourneyRail {...railProps(m())} />
+              </div>
+              </RightPanel>
             </Show>
             <Lightbox />
           </div>

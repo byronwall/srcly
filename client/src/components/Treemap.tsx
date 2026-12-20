@@ -22,6 +22,7 @@ import TreemapCanvas, {
 import type { TreemapTile } from "../viz/treemap/utils/hitTest";
 import TreemapHeader from "../viz/treemap/components/TreemapHeader";
 import { setCapabilitiesOffered } from "../navigation/ViewTabs";
+import { RightPanel, RightPanelSlot, setViewAreaWidth } from "../viz/rightPanel";
 import TreemapTooltip from "../viz/treemap/components/TreemapTooltip";
 import { useTreemapTooltip } from "../viz/treemap/hooks/useTreemapTooltip";
 import { atFromTreePath, baseName, folderOf, hasInspector, parentAt, treePathFromAt } from "../navigation/location";
@@ -206,7 +207,11 @@ export default function Treemap(props: TreemapProps) {
       });
     });
     observer.observe(containerRef);
-    const rowObserver = new ResizeObserver(() => rowRef && setRowWidth(rowRef.clientWidth));
+    const rowObserver = new ResizeObserver(() => {
+      if (!rowRef) return;
+      setRowWidth(rowRef.clientWidth);
+      setViewAreaWidth(rowRef.clientWidth);
+    });
     if (rowRef) rowObserver.observe(rowRef);
     onCleanup(() => {
       observer.disconnect();
@@ -343,7 +348,10 @@ export default function Treemap(props: TreemapProps) {
   });
 
   return (
-    <div class="plc-panel relative flex h-full w-full flex-col overflow-hidden rounded-none">
+    // The view area: the view column (toolbar, key, canvas), then the active view's right panel, which
+    // runs the full height. `rowRef` measures both, so docking the panel never makes the view narrow.
+    <div ref={rowRef} class="plc-panel relative flex h-full w-full overflow-hidden rounded-none">
+    <div class="relative flex min-w-0 flex-1 flex-col">
       <TreemapHeader
         data={props.data}
         activeExtensions={activeExtensions}
@@ -365,7 +373,8 @@ export default function Treemap(props: TreemapProps) {
         </div>
       </Show>
 
-      <div ref={rowRef} class="relative flex min-h-0 flex-1">
+      {/* The canvas, and the inspector laid over it on a narrow view; wide, the inspector docks in the right panel. */}
+      <div class="relative flex min-h-0 flex-1">
       <div ref={containerRef} class="relative min-w-0 flex-1 overflow-hidden" data-treemap-canvas>
           <Show when={showDependencyGraph()}>
             <ViewSlot what="Graph" match={/^\/api\/analysis\//}>
@@ -442,6 +451,7 @@ export default function Treemap(props: TreemapProps) {
         </Show>
       </div>
       <Show when={inspectorOpen() && inspected().node}>
+        <RightPanel inline={narrow()}>
         <RailPanel
           over={narrow()}
           close={location().sel !== undefined ? { label: "Clear the selection", onClick: () => replace({ sel: undefined }) } : undefined}
@@ -458,8 +468,11 @@ export default function Treemap(props: TreemapProps) {
             onOpenAt={props.onOpenAt}
           />
         </RailPanel>
+        </RightPanel>
       </Show>
       </div>
+    </div>
+      <RightPanelSlot />
       <TreemapTooltip model={tooltip} />
       <Show when={menu()}>
         {(m) => (

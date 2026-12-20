@@ -1,4 +1,5 @@
 import { batch, createEffect, createMemo, createSignal, For, onCleanup, onMount, Show, untrack } from "solid-js";
+import { RightPanel } from "../../rightPanel";
 import { ChevronDown, Crosshair, PanelRight, Redo2, RefreshCw, Undo2, X } from "lucide-solid";
 import { EmptyState, ErrorState } from "../../../components/feedback/States";
 import { Button } from "../../../components/ui/Button";
@@ -784,6 +785,7 @@ export default function FlowView(props: {
         </Show>
       </div>
       <Show when={inspector() && !graphFetch.loading() && !anchorFetch.loading() && (anchorKey() ? anchorGraph()?.graph : graph()?.graph) && model()}>
+        <RightPanel>
         <FlowInspector
           graph={anchorKey() ? null : (graph()?.graph ?? null)}
           anchor={anchorKey() ? (anchorGraph()?.graph ?? null) : null}
@@ -809,6 +811,7 @@ export default function FlowView(props: {
           onTraceFrom={anchorKey() && !exportsSpec() ? traceFrom : undefined}
           onClose={toggleInspector}
         />
+        </RightPanel>
       </Show>
       </div>
 

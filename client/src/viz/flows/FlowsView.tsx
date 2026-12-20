@@ -2,6 +2,7 @@
 // A row is an entry function; a square is a file its static call tree reaches, darker when
 // reached sooner. A full column is shared code; a lone square is a file one flow needs.
 // Group (`fgroup`), flow (`fsel`) and file (`ffile`) live in the URL, like Capabilities' `cap`.
+import { RightPanel, viewAreaWidth } from "../rightPanel";
 import { For, Match, Show, Switch, createEffect, createMemo, createResource, createSignal, on, onCleanup, onMount } from "solid-js";
 import { Search } from "lucide-solid";
 import "../../components/ui/toolbar.css";
@@ -136,11 +137,9 @@ export default function FlowsView(props: { rootPath: string; onOpenAt: (at: stri
   let root!: HTMLDivElement;
   let scroller!: HTMLDivElement;
   let search!: HTMLInputElement;
-  const [width, setWidth] = createSignal(1200);
   // The heads above the grid stay put while it scrolls sideways: they take the visible width.
   const [visible, setVisible] = createSignal(800);
   const ro = new ResizeObserver(() => {
-    setWidth(root.clientWidth);
     if (scroller?.isConnected) setVisible(scroller.clientWidth - 40);
   });
   onMount(() => ro.observe(root));
@@ -149,7 +148,8 @@ export default function FlowsView(props: { rootPath: string; onOpenAt: (at: stri
     scroller = el;
     ro.observe(el);
   };
-  const narrow = () => width() < NARROW_PX;
+  // Measured on the whole view area, rail included: docking the rail never makes the view narrow.
+  const narrow = () => viewAreaWidth() < NARROW_PX;
   const railOpen = () => !!data() && !!current() && (!narrow() || !!selected() || !!file());
 
   const scrollToRow = (id: string) =>
@@ -360,6 +360,7 @@ export default function FlowsView(props: { rootPath: string; onOpenAt: (at: stri
       </div>
 
       <Show when={railOpen()}>
+        <RightPanel inline={narrow()}>
         <Show
           when={file()}
           fallback={
@@ -395,6 +396,7 @@ export default function FlowsView(props: { rootPath: string; onOpenAt: (at: stri
             />
           )}
         </Show>
+        </RightPanel>
       </Show>
       </>}>
         <FlowReader
