@@ -1,11 +1,14 @@
 import { formatAxisValue, type QuadrantAxis, type QuadrantId } from "./quadrants";
 
-/** One hue per quadrant. Both-high reads as the alarm; both-low recedes. */
+/**
+ * Only both-high gets a hue: it is the one quadrant worth a look. One high
+ * axis is ink, both low recedes to gray; the plot position says which axis.
+ */
 export const QUADRANT_COLORS: Record<QuadrantId, string> = {
-  high_both: "#dc2626",
-  high_x: "#ea580c",
-  high_y: "#7c3aed",
-  low_both: "#94a3b8",
+  high_both: "#D63A2A",
+  high_x: "#57534e",
+  high_y: "#57534e",
+  low_both: "#b8b2aa",
 };
 
 /** Where each quadrant sits on the plot (and in the summary grid): x grows right, y grows up. */
