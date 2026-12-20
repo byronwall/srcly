@@ -421,13 +421,15 @@ A metric gets color only when a value is worth a look. Every other unit is calm,
 - **Cutoffs per scope:** `buildCutoffs(scope, metric)` (`client/src/viz/signal/cutoffs.ts`) ranks the scope's units by the raw value. A folder ranks its files by LOC; a file ranks its functions, one vote each. Red is the hottest 3% of the weight, yellow the next 5%.
 - **A floor keeps it honest:** red also needs the value at the metric's `color_domain` midpoint, yellow at 30% of the way there. A clean scope shows no color.
 - **Equal values share a color.** A strictly worse value never gets a calmer color.
-- **A folder** shows the worst color among the units it holds.
+- **A folder** shows the worst color among the units it holds. A folded row of same-named siblings shows its worst member.
+- **One model:** `buildCutoffs` records every unit's color by its scan key, and every surface asks `nodeSignal`. Never compare a scan node's value to the cutoffs yourself: copies and folded rows would drift.
 - **Every colored surface states its cutoffs** with `CutoffLegend` ("CCN 78–135 · 7").
+- **The key and its pickers sit together, at the top:** on the Treemap and the Graph, the strip under the view toolbar starts with the Color picker, then the key. The treemap's strip also has the Dots picker and the pip key.
 - **Changes view:** the same rule over the selection's rises. A fall is never colored; the tile prints its before → after.
 - **Compare:** a changed file gets the head repo's cutoffs, the same on both sides.
 - **Category views:** one hue, and only for the category that needs a look: both-high on the 2×2, no tests in Capabilities, boundary and frontier in flows. Everything else is ink or gray. Blue stays the focus and selection color.
-- **A second variable** is a pattern, never a second color: 1–3 corner dots ("Dots: count").
-- `?signalcheck` (dev only) compares the sidebar's chip with the treemap's tile for every drawn unit and writes `units=N flagged=F mismatches=M` to `<html data-signal-check>`.
+- **A second variable** is a pattern, never a second color: 1–3 corner pips. The user picks the variable (churn, commits, findings, TODOs, test files), not the mark.
+- `?signalcheck` (dev only) compares the sidebar's chip with the treemap's tile for every drawn unit, and each folded row with its members, and writes `units=N flagged=F mismatches=M groups=G groupMismatches=X` to `<html data-signal-check>`.
 
 Contrast expectations:
 

@@ -23,6 +23,8 @@ export function CutoffLegend(props: {
   title?: string;
   /** Values are changes: print a sign on a rise. */
   signed?: boolean;
+  /** A Color picker sits before it and names the metric: leave the title out. */
+  untitled?: boolean;
 }) {
   const scope = useCutoffs();
   const cutoffs = () => props.cutoffs ?? scope();
@@ -36,10 +38,15 @@ export function CutoffLegend(props: {
       data-cutoff-legend
       class={`flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-[var(--plc-on-muted)] ${props.class ?? ""}`}
     >
-      <span class="font-semibold uppercase tracking-wide text-[10px]" title={def()?.label}>
-        Color · {props.title ?? def()?.short_label ?? cutoffs().metricId}
-        <Show when={!props.title && cutoffs().unit === "function"}> · per function</Show>
-      </span>
+      <Show
+        when={!props.untitled}
+        fallback={<Show when={cutoffs().unit === "function"}><span class="text-[var(--plc-on-subtle)]">per function</span></Show>}
+      >
+        <span class="font-semibold uppercase tracking-wide text-[10px]" title={def()?.label}>
+          Color · {props.title ?? def()?.short_label ?? cutoffs().metricId}
+          <Show when={!props.title && cutoffs().unit === "function"}> · per function</Show>
+        </span>
+      </Show>
       <For each={cutoffs().bands}>
         {(b) => (
           <span class="inline-flex items-center gap-1 tabular-nums">

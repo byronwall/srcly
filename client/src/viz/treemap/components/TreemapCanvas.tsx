@@ -12,7 +12,7 @@ import {
   metricIsNA,
 } from "../utils/colors";
 import * as d3 from "d3";
-import { ART, patternId, type ArtStyle, type PatternId } from "../utils/artStyles";
+import { ART, type ArtStyle } from "../utils/artStyles";
 import { holdsFunctions, type ArtModel, type PatternLevel } from "../utils/artModel";
 import {
   buildTileHitIndex,
@@ -98,41 +98,15 @@ function inkFor(fill: string): string {
 const PIP = 4;
 const pipsWidth = (level: PatternLevel) => (level ? level * PIP + (level - 1) * 2 + 3 : 0);
 
-/**
- * The second variable as dots, in the fill's ink. "dots" grows each dot,
- * "density" packs a fixed dot closer, and "pips" counts 1–3 squares in the
- * top-right corner.
- */
-function drawPattern(
-  context: CanvasRenderingContext2D,
-  pattern: PatternId,
-  level: PatternLevel,
-  x: number,
-  y: number,
-  w: number,
-  h: number,
-  ink: string
-) {
-  if (!level || pattern === "none" || w < 6 || h < 6) return;
+/** The second variable as 1–3 square pips in the tile's top-right corner, in the fill's ink. */
+function drawPips(context: CanvasRenderingContext2D, level: PatternLevel, x: number, y: number, w: number, h: number, ink: string) {
+  if (!level || w < 6 || h < 6) return;
   context.save();
   context.fillStyle = ink;
-  const grid = (step: number, side: number) => {
-    // Center the grid in the tile so the margins match on both sides.
-    const cols = Math.max(1, Math.floor((w - side) / step));
-    const rows = Math.max(1, Math.floor((h - side) / step));
-    const ox = x + Math.round((w - (cols - 1) * step - side) / 2);
-    const oy = y + Math.round((h - (rows - 1) * step - side) / 2);
-    for (let r = 0; r < rows; r++)
-      for (let c = 0; c < cols; c++) context.fillRect(ox + c * step, oy + r * step, side, side);
-  };
-  if (pattern === "dots") grid(8, [0, 1.5, 2.5, 4][level]);
-  else if (pattern === "density") grid([0, 11, 7, 4.5][level], 2);
-  else if (pattern === "pips") {
-    const top = y + 3;
-    for (let i = 0; i < level; i++) {
-      const left = x + w - 3 - (i + 1) * PIP - i * 2;
-      if (left >= x + 2 && top + PIP <= y + h - 2) context.fillRect(left, top, PIP, PIP);
-    }
+  const top = y + 3;
+  for (let i = 0; i < level; i++) {
+    const left = x + w - 3 - (i + 1) * PIP - i * 2;
+    if (left >= x + 2 && top + PIP <= y + h - 2) context.fillRect(left, top, PIP, PIP);
   }
   context.restore();
 }
@@ -152,9 +126,8 @@ const shown = (text: string) => text.replace(/…$|\.\.\.$/, "").length;
 
 /**
  * A tile's name, across or up its side, at the largest size (11 down to 8px)
- * that shows the most of it. With `plate`, the text sits on a patch of the
- * fill so a pattern under it stays out of the way. Returns false when the
- * tile is too small for any readable label.
+ * that shows the most of it, clear of the `reserve` px the pips take.
+ * Returns false when the tile is too small for any readable label.
  */
 function drawTileLabel(
   context: CanvasRenderingContext2D,
@@ -164,8 +137,7 @@ function drawTileLabel(
   w: number,
   h: number,
   fill: string,
-  reserve: number,
-  plate: boolean
+  reserve: number
 ): boolean {
   let best: { text: string; size: number; across: boolean } | null = null;
   for (const across of [true, false]) {
@@ -190,10 +162,6 @@ function drawTileLabel(
     context.translate(x, y + h);
     context.rotate(-Math.PI / 2);
   } else context.translate(x, y);
-  if (plate) {
-    context.fillStyle = fill;
-    context.fillRect(1, 1, context.measureText(text).width + 5, size + 4);
-  }
   context.fillStyle = inkFor(fill);
   context.fillText(text, 3, 3);
   context.restore();
@@ -211,7 +179,6 @@ function paintArt(
   nodes: TreemapTile[],
   style: ArtStyle,
   model: ArtModel,
-  pattern: PatternId,
   metricId: string,
   hovered: TreemapTile | null,
   width: number,
@@ -335,14 +302,14 @@ function paintArt(
       context.strokeRect(x + 0.5, y + 0.5, Math.max(0, w - 1), Math.max(0, h - 1));
     }
     const ink = inkFor(fill);
-    drawPattern(context, pattern, level, x, y, w, h, ink);
+    drawPips(context, level, x, y, w, h, ink);
 
     const accent = style.accents.includes(fill);
-    const marked = level > 0 && pattern !== "none";
+    const marked = level > 0;
     const big = w >= style.fileLabelMin.w && h >= style.fileLabelMin.h;
     if (accent || marked || (tile && big)) {
-      const reserve = pattern === "pips" && marked ? pipsWidth(level) : 0;
-      const named = drawTileLabel(context, String(node.data?.name ?? ""), x, y, w, h, fill, reserve, marked && pattern !== "pips");
+      const reserve = marked ? pipsWidth(level) : 0;
+      const named = drawTileLabel(context, String(node.data?.name ?? ""), x, y, w, h, fill, reserve);
       if (!named && accent) unnamed += 1;
       // The color metric's value in the far corner, where the tile has room for both.
       const v = named && w >= 44 && h >= 30 ? value(node) : "";
@@ -449,7 +416,7 @@ export default function TreemapCanvas(props: TreemapCanvasProps) {
     const style = ART;
     const model = props.artModel?.();
     if (model) {
-      const unnamed = paintArt(context, paintNodes(), style, model, patternId(), props.metricId(), hoveredNode, width, height);
+      const unnamed = paintArt(context, paintNodes(), style, model, props.metricId(), hoveredNode, width, height);
       canvas.dataset.unnamedTiles = String(unnamed);
     }
 
@@ -596,7 +563,6 @@ export default function TreemapCanvas(props: TreemapCanvasProps) {
       props.onHover(null, null);
     }
     props.metricId();
-    patternId();
     props.artModel?.();
     props.altPressed();
     props.isolateMode();

@@ -1,96 +1,65 @@
-import { For, Show, type JSX } from "solid-js";
-import { metricDef, metricLabel } from "../../../utils/metricsStore";
-import {
-  PATTERNS,
-  PATTERN_VARS,
-  patternId,
-  patternVar,
-  patternVarId,
-  setPatternId,
-  setPatternVarId,
-  type PatternId,
-} from "../utils/artStyles";
+import { For, Show } from "solid-js";
+import { metricDef, metricLabel, type MetricId } from "../../../utils/metricsStore";
+import { MetricPicker } from "../../../components/MetricPicker";
+import { PATTERN_VARS, patternVar, patternVarId, setPatternVarId } from "../utils/artStyles";
 import type { ArtModel, PatternLevel } from "../utils/artModel";
 
 const fmt = (n: number) => n.toLocaleString();
 const range = (min: number, max: number) => (min === max ? fmt(min) : `${fmt(min)}–${fmt(max)}`);
 const files = (n: number) => `${fmt(n)} ${n === 1 ? "file" : "files"}`;
 
-/** A small white tile with the pattern at one level, drawn as the canvas draws it. */
-function PatternSwatch(props: { pattern: PatternId; level: PatternLevel }) {
-  const marks = (): JSX.Element => {
-    const l = props.level;
-    // A grid of square dots across the swatch, as the canvas centers them.
-    const grid = (step: number, side: number) => {
-      const cols = Math.max(1, Math.floor((20 - side) / step));
-      const rows = Math.max(1, Math.floor((14 - side) / step));
-      const ox = 1 + (20 - (cols - 1) * step - side) / 2;
-      const oy = 1 + (14 - (rows - 1) * step - side) / 2;
-      const pts = Array.from({ length: rows * cols }, (_, k) => [ox + (k % cols) * step, oy + Math.floor(k / cols) * step]);
-      return <For each={pts}>{([x, y]) => <rect x={x} y={y} width={side} height={side} fill="#121212" />}</For>;
-    };
-    switch (props.pattern) {
-      case "dots":
-        return grid(5, [0, 1.1, 1.8, 2.8][l]);
-      case "density":
-        return grid([0, 7, 4.5, 3][l], 1.3);
-      case "pips":
-        return (
-          <For each={Array.from({ length: l }, (_, i) => i)}>
-            {(i) => <rect x={22 - 2.5 - (i + 1) * 3.5 - i * 1.5} y={2.5} width={3.5} height={3.5} fill="#121212" />}
-          </For>
-        );
-      default:
-        return null;
-    }
-  };
+/** A small white tile with 1–3 pips, drawn as the canvas draws them. */
+function PipSwatch(props: { level: PatternLevel }) {
   return (
     <svg width="22" height="16" viewBox="0 0 22 16" class="shrink-0" aria-hidden="true">
       <rect x="0.5" y="0.5" width="21" height="15" fill="#FBFAF6" stroke="#121212" />
-      {marks()}
+      <For each={Array.from({ length: props.level }, (_, i) => i)}>
+        {(i) => <rect x={22 - 2.5 - (i + 1) * 3.5 - i * 1.5} y={2.5} width={3.5} height={3.5} fill="#121212" />}
+      </For>
     </svg>
   );
 }
 
-function Picker<T extends string>(props: {
-  label: string;
-  value: T;
-  options: { id: string; label: string }[];
-  onChange: (id: T) => void;
-}) {
+/** The variable behind the dots, as the title of the dots' key. */
+function DotsPicker() {
   return (
-    <label class="flex shrink-0 items-center gap-1 text-[11px] text-[var(--plc-on-subtle)]">
-      {props.label}
+    <label class="flex shrink-0 items-center gap-1 font-semibold uppercase tracking-wide text-[10px]" title={patternVar().unit}>
+      Dots
       <select
-        aria-label={`Treemap ${props.label.toLowerCase()}`}
-        class="h-6 rounded border border-[var(--plc-border)] bg-[var(--plc-surface)] px-1 text-[11px] text-[var(--plc-on-surface)]"
-        value={props.value}
-        onChange={(e) => props.onChange(e.currentTarget.value as T)}
+        aria-label="What the dots show"
+        class="h-6 rounded border border-[var(--plc-border)] bg-[var(--plc-surface)] px-1 text-[11px] font-normal normal-case tracking-normal text-[var(--plc-on-surface)]"
+        value={patternVarId()}
+        onChange={(e) => setPatternVarId(e.currentTarget.value)}
       >
-        <For each={props.options}>{(o) => <option value={o.id}>{o.label}</option>}</For>
+        <For each={PATTERN_VARS}>{(o) => <option value={o.id}>{o.label}</option>}</For>
       </select>
     </label>
   );
 }
 
 /**
- * The map's key, always on screen under it: what each color and each
- * pattern step means here, with the real value range and file count, plus
- * the pattern and pattern-variable pickers.
+ * The map's key, a strip at the top of the treemap: the Color picker and
+ * what each color means here, then the Dots picker and what each pip count
+ * means, each with its real value range and file count. A picker is the
+ * title of the key it changes, so the choice and its meaning sit together.
  */
-export default function ArtLegend(props: { model: ArtModel | null; metricId: string }) {
+export default function ArtLegend(props: {
+  model: ArtModel | null;
+  metricId: MetricId;
+  onMetricChange: (id: MetricId) => void;
+}) {
   const short = () => metricDef(props.metricId)?.short_label ?? metricLabel(props.metricId);
   const pvar = () => patternVar();
   return (
     <div
-      class="flex min-h-9 shrink-0 flex-wrap items-center gap-x-4 gap-y-1 border-t border-[var(--plc-border)] bg-[var(--plc-surface)] px-3 py-1.5 text-[11px] text-[var(--plc-on-surface)]"
+      class="flex min-h-9 shrink-0 flex-wrap items-center gap-x-5 gap-y-1 border-b border-[var(--plc-border)] bg-[var(--plc-surface)] px-2 py-1 text-[11px] text-[var(--plc-on-surface)]"
       data-treemap-legend
     >
       <div class="flex flex-wrap items-center gap-x-3 gap-y-1">
-        <span class="font-semibold uppercase tracking-wide text-[10px]" title={metricLabel(props.metricId)}>
-          Color · {short()}
-          <Show when={props.model?.unit === "function"}> · per function</Show>
-        </span>
+        <MetricPicker prefix="Color" placement="bottom-start" selected={props.metricId} onChange={props.onMetricChange} class="max-w-[220px]" />
+        <Show when={props.model?.unit === "function"}>
+          <span class="text-[var(--plc-on-subtle)]">per function</span>
+        </Show>
         <Show when={props.model}>
           <For each={props.model!.colors}>
             {(c) => (
@@ -104,11 +73,9 @@ export default function ArtLegend(props: { model: ArtModel | null; metricId: str
         </Show>
       </div>
 
-      <Show when={props.model && patternId() !== "none"}>
-        <div class="flex flex-wrap items-center gap-x-3 gap-y-1">
-          <span class="font-semibold uppercase tracking-wide text-[10px]" title={pvar().unit}>
-            Pattern · {pvar().label}
-          </span>
+      <div class="flex flex-wrap items-center gap-x-3 gap-y-1">
+        <DotsPicker />
+        <Show when={props.model}>
           <Show when={!props.model!.patternMissing} fallback={
               <span class="text-[var(--plc-on-subtle)]">
                 {props.model!.unit === "function"
@@ -120,7 +87,7 @@ export default function ArtLegend(props: { model: ArtModel | null; metricId: str
               <For each={props.model!.levels}>
                 {(l) => (
                   <span class="flex items-center gap-1" title={`${files(l.files)} with this mark`}>
-                    <PatternSwatch pattern={patternId()} level={l.level} />
+                    <PipSwatch level={l.level} />
                     <span class="font-mono tabular-nums">{pvar().kind === "test" ? "Test file" : range(l.min, l.max)}</span>
                     <span class="text-[var(--plc-on-subtle)]">{fmt(l.files)}</span>
                   </span>
@@ -128,13 +95,6 @@ export default function ArtLegend(props: { model: ArtModel | null; metricId: str
               </For>
             </Show>
           </Show>
-        </div>
-      </Show>
-
-      <div class="ml-auto flex items-center gap-2">
-        <Picker<PatternId> label="Pattern" value={patternId()} options={PATTERNS} onChange={setPatternId} />
-        <Show when={patternId() !== "none"}>
-          <Picker<string> label="Shows" value={patternVarId()} options={PATTERN_VARS} onChange={setPatternVarId} />
         </Show>
       </div>
     </div>
