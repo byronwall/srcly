@@ -1,0 +1,145 @@
+import type { HierarchyRectangularNode } from "d3";
+import { metricIsNA, treemapRampPosition } from "./colors";
+import type { ArtStyle, PatternVar, TileTone } from "./artStyles";
+
+type Node = HierarchyRectangularNode<any>;
+
+/** 0 no pattern; 1–3 the second variable's top 30%, 15% and 5% of area. */
+export type PatternLevel = 0 | 1 | 2 | 3;
+
+export type ArtTile = { fill: string; tone: TileTone; level: PatternLevel };
+
+/** One color on the map: its real value range and file count, for the legend. */
+export type LegendColor = { fill: string; min: number; max: number; files: number; na: boolean };
+
+/** One pattern step: the second variable's real range and file count. */
+export type LegendLevel = { level: PatternLevel; min: number; max: number; files: number };
+
+export type ArtModel = {
+  tiles: Map<Node, ArtTile>;
+  colors: LegendColor[];
+  levels: LegendLevel[];
+  /** No drawn file has a value for the pattern's variable (no Git history, findings not run). */
+  patternMissing: boolean;
+};
+
+const LEVEL_CUTS: [PatternLevel, number][] = [
+  [3, 0.95],
+  [2, 0.85],
+  [1, 0.7],
+];
+
+const TEST_PATH = /(^|\/)(tests?|__tests__|spec|e2e)(\/|$)|\.(test|spec)\.[cm]?[jt]sx?$|(^|\/)test_[^/]*\.py$|_test\.(py|go)$/;
+
+export const isTestPath = (path: string) => TEST_PATH.test(path);
+
+/** Room for a 9px name across or up the side (the canvas label's own minimum). */
+const canName = (n: Node) => {
+  const w = n.x1 - n.x0;
+  const h = n.y1 - n.y0;
+  return Math.min(w, h) >= 11 && Math.max(w, h) >= 34;
+};
+
+const area = (n: Node) => (n.x1 - n.x0) * (n.y1 - n.y0);
+const num = (value: unknown) => {
+  const n = Number(value);
+  return value === null || value === undefined || !Number.isFinite(n) ? null : n;
+};
+
+/**
+ * Rank files by the share of drawn area below them, so a style that rations
+ * by rank rations area: the hot files are usually the big ones. Ties keep
+ * the order of `key`, then the raw value.
+ */
+function rankByArea(items: { node: Node; key: number; raw: number }[], out: Map<Node, number>) {
+  items.sort((a, b) => a.key - b.key || a.raw - b.raw);
+  const total = items.reduce((sum, i) => sum + area(i.node), 0) || 1;
+  items.reduce((sum, i) => (out.set(i.node, sum / total), sum + area(i.node)), 0);
+}
+
+/**
+ * One view's colors and patterns, worked out once so the canvas and the
+ * legend read the same numbers.
+ */
+export function buildArtModel(nodes: Node[], style: ArtStyle, metricId: string, pvar: PatternVar): ArtModel {
+  const files = nodes.filter((n) => n.data?.type === "file" && area(n) > 0);
+
+  const colorRank = new Map<Node, number>();
+  rankByArea(
+    files
+      .filter((n) => !metricIsNA(metricId, n.data?.metrics))
+      .map((n) => ({
+        node: n,
+        key: treemapRampPosition(metricId, n.data?.metrics ?? {}),
+        raw: num(n.data?.metrics?.[metricId]) ?? 0,
+      })),
+    colorRank
+  );
+
+  const levelOf = new Map<Node, PatternLevel>();
+  let patternMissing = false;
+  if (pvar.kind === "test") {
+    // Scan nodes can lack a path, so read the folder names above each file.
+    const pathOf = (n: Node) => n.ancestors().reverse().map((a) => String(a.data?.name ?? "")).join("/");
+    for (const n of files) if (isTestPath(pathOf(n))) levelOf.set(n, 2);
+  } else if (pvar.metric) {
+    const metric = pvar.metric;
+    const measured = files.filter((n) => num(n.data?.metrics?.[metric]) !== null);
+    patternMissing = measured.length === 0;
+    const rank = new Map<Node, number>();
+    rankByArea(
+      measured.map((n) => ({ node: n, key: num(n.data.metrics[metric])!, raw: 0 })),
+      rank
+    );
+    for (const n of measured) {
+      if ((num(n.data.metrics[metric]) ?? 0) <= 0) continue;
+      const r = rank.get(n) ?? 0;
+      const hit = LEVEL_CUTS.find(([, cut]) => r >= cut);
+      if (hit) levelOf.set(n, hit[0]);
+    }
+  }
+
+  const tiles = new Map<Node, ArtTile>();
+  const colors = new Map<string, LegendColor & { tSum: number }>();
+  const levels = new Map<PatternLevel, LegendLevel>();
+  for (const n of files) {
+    const metrics = n.data?.metrics ?? {};
+    const na = metricIsNA(metricId, metrics);
+    const t = na ? 0 : treemapRampPosition(metricId, metrics);
+    const tone: TileTone = { t, rank: colorRank.get(n) ?? 0, na, nameable: canName(n) };
+    const fill = style.fileFill(tone);
+    // A mark needs room to read; below 8px a tile stays plain.
+    const level = Math.min(n.x1 - n.x0, n.y1 - n.y0) >= 8 ? levelOf.get(n) ?? 0 : 0;
+    tiles.set(n, { fill, tone, level });
+
+    const raw = num(metrics[metricId]) ?? 0;
+    const c = colors.get(fill) ?? { fill, min: Infinity, max: -Infinity, files: 0, na, tSum: 0 };
+    c.files += 1;
+    c.tSum += t;
+    if (!na) {
+      c.min = Math.min(c.min, raw);
+      c.max = Math.max(c.max, raw);
+      c.na = false;
+    }
+    colors.set(fill, c);
+
+    if (level > 0) {
+      const second = pvar.metric ? num(metrics[pvar.metric]) ?? 0 : 0;
+      const l = levels.get(level) ?? { level, min: Infinity, max: -Infinity, files: 0 };
+      l.files += 1;
+      l.min = Math.min(l.min, second);
+      l.max = Math.max(l.max, second);
+      levels.set(level, l);
+    }
+  }
+
+  return {
+    tiles,
+    // Hottest first; N/A last.
+    colors: [...colors.values()]
+      .sort((a, b) => Number(a.na) - Number(b.na) || b.tSum / b.files - a.tSum / a.files || b.max - a.max)
+      .map(({ tSum: _t, ...c }) => c),
+    levels: [...levels.values()].sort((a, b) => b.level - a.level),
+    patternMissing,
+  };
+}

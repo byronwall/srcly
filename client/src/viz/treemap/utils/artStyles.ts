@@ -9,7 +9,7 @@ import type { HierarchyRectangularNode } from "d3";
  * folders is thicker than one between two files: the hierarchy draws the
  * line weights. "current" is the shipped heat map, unchanged.
  */
-export type ArtStyleId = "current" | "classic" | "churn" | "moss" | "boogie" | "print";
+export type ArtStyleId = "current" | "classic" | "moss" | "boogie" | "print";
 
 type Node = HierarchyRectangularNode<any>;
 
@@ -20,15 +20,9 @@ export type TileTone = {
   /** Share of the drawn files' area that is calmer than this one: 0 calmest … 1 hottest. */
   rank: number;
   na: boolean;
-  /** Share of the drawn files' area that churned less in Git (0 least … 1 most); null without history. */
-  churn: number | null;
+  /** The tile is big enough to carry its name. */
+  nameable: boolean;
 };
-
-/**
- * Paper grain laid over a tile, a channel like color. `amount` is 0 (flat)
- * to 1 (the heaviest grain); a style can spend it on emphasis or on a metric.
- */
-export type Texture = { amount: number } | null;
 
 export type ArtStyle = {
   id: ArtStyleId;
@@ -49,15 +43,13 @@ export type ArtStyle = {
   fileFill: (tone: TileTone) => string;
   /** Function tiles: null hides them, so a file is one flat plane. */
   chunkFill: ((tone: TileTone) => string) | null;
-  /** Smallest tile, in px, that gets a file name. Infinity for none. */
+  /** Fills that are color, not ground: every tile in one gets its name where it fits. */
+  accents: string[];
+  /** Smallest uncolored tile, in px, that gets a file name. Infinity for none. */
   fileLabelMin: { w: number; h: number };
   selection: string;
   /** Extra line drawn inside top-level folders (Marlow Moss's double line). */
   doubleLine?: string;
-  /** Grain on a file or function tile, given its tone and the fill it got. */
-  texture?: (tone: TileTone, fill: string) => Texture;
-  /** Grain on the ground, so the lines read as paint too. */
-  groundTexture?: Texture;
 };
 
 const kind = (node: Node) => {
@@ -97,6 +89,7 @@ const CURRENT: ArtStyle = {
   folderCaps: false,
   fileFill: () => "",
   chunkFill: () => "",
+  accents: [],
   fileLabelMin: { w: 40, h: 15 },
   selection: "#2563eb",
 };
@@ -116,31 +109,18 @@ const CLASSIC: ArtStyle = {
   folderFill: null,
   folderText: "#F5F3EC",
   folderCaps: true,
-  fileFill: ({ t, rank, na }) => {
+  fileFill: ({ t, rank, na, nameable }) => {
     if (na) return GRAY;
     if (rank >= 0.93) return RED;
     if (rank >= 0.84) return YELLOW;
-    if (t <= 0.02) return BLUE;
+    // Blue marks "nothing to measure", worth showing only where it can be named.
+    if (t <= 0.02 && nameable) return BLUE;
     return rank >= 0.6 ? BONE : WHITE;
   },
   chunkFill: null,
+  accents: [RED, YELLOW, BLUE],
   fileLabelMin: { w: 90, h: 34 },
   selection: BLUE,
-  // Grain only where there is color, so texture adds weight where the eye already goes.
-  texture: (_tone, fill) => (fill === RED || fill === YELLOW || fill === BLUE ? { amount: 0.32 } : null),
-};
-
-/**
- * Classic with churn as grain: the colors still show the color metric, and
- * the grain shows how much a file changed in Git. A calm white file that
- * churns a lot reads as worn paper; one nobody touches stays flat.
- */
-const CHURN: ArtStyle = {
-  ...CLASSIC,
-  id: "churn",
-  label: "De Stijl + churn grain",
-  // The most-churned 15% of the area; grain deepens toward the top.
-  texture: ({ churn }) => (churn === null || churn < 0.85 ? null : { amount: 0.2 + ((churn - 0.85) / 0.15) * 0.45 }),
 };
 
 /**
@@ -164,6 +144,7 @@ const MOSS: ArtStyle = {
     return "#F7F5EF";
   },
   chunkFill: null,
+  accents: [RED, YELLOW],
   fileLabelMin: { w: Infinity, h: Infinity },
   selection: BLUE,
   doubleLine: INK,
@@ -191,12 +172,13 @@ const BOOGIE: ArtStyle = {
     if (t >= 0.65) return "#2B4FA0";
     return "#C8C3B8";
   },
+  accents: ["#C9372A", "#2B4FA0"],
   fileLabelMin: { w: Infinity, h: Infinity },
   selection: INK,
 };
 
 /**
- * Printed modernism: charcoal lines on grained paper, muted pigments, and
+ * Printed modernism: charcoal lines on paper, muted pigments, and
  * the ramp kept as five steps (two grays for the calm middle, after Glarner),
  * so the map stays as readable as today's. N/A is an ultramarine plane.
  */
@@ -219,29 +201,57 @@ const PRINT: ArtStyle = {
     return "#EFE9DB";
   },
   chunkFill: null,
+  accents: ["#BF4330", "#DFA93A", "#30508A"],
   fileLabelMin: { w: 90, h: 34 },
   selection: "#30508A",
-  texture: () => ({ amount: 0.17 }),
-  groundTexture: { amount: 0.17 },
 };
 
-export const ART_STYLES: ArtStyle[] = [CURRENT, CLASSIC, CHURN, MOSS, BOOGIE, PRINT];
+export const ART_STYLES: ArtStyle[] = [CURRENT, CLASSIC, MOSS, BOOGIE, PRINT];
 
-const KEY = "srcly.treemapArt";
-
-function initialStyle(): ArtStyleId {
-  const fromUrl = new URLSearchParams(window.location.search).get("art");
-  const stored = fromUrl ?? window.localStorage.getItem(KEY);
-  return ART_STYLES.some((s) => s.id === stored) ? (stored as ArtStyleId) : "current";
+/** A setting read from the URL (for links and screenshots), then local storage. */
+function setting<T extends string>(param: string, ids: readonly T[], fallback: T) {
+  const key = `srcly.treemapArt.${param}`;
+  const raw = new URLSearchParams(window.location.search).get(param) ?? window.localStorage.getItem(key);
+  const [get, set] = createSignal<T>(ids.includes(raw as T) ? (raw as T) : fallback);
+  return [get, (id: T) => (window.localStorage.setItem(key, id), set(() => id))] as const;
 }
 
-const [artStyleId, setArtStyleIdSignal] = createSignal<ArtStyleId>(initialStyle());
+const STYLE_IDS = ["current", "classic", "moss", "boogie", "print"] as const;
+export const [artStyleId, setArtStyleId] = setting<ArtStyleId>("art", STYLE_IDS, "current");
 
-export { artStyleId };
+/**
+ * A pattern drawn over a file to show a second variable, so color keeps the
+ * color metric and the pattern says something orthogonal to it. Crisp marks
+ * only: no blur, no noise.
+ */
+export type PatternId = "none" | "corner" | "stripes" | "dots" | "frame";
+export const PATTERNS: { id: PatternId; label: string }[] = [
+  { id: "none", label: "No pattern" },
+  { id: "corner", label: "Corner block" },
+  { id: "stripes", label: "Pinstripes" },
+  { id: "dots", label: "Dots" },
+  { id: "frame", label: "Inner frame" },
+];
+export const [patternId, setPatternId] = setting<PatternId>(
+  "pat",
+  PATTERNS.map((p) => p.id),
+  "corner"
+);
 
-export function setArtStyleId(id: ArtStyleId) {
-  window.localStorage.setItem(KEY, id);
-  setArtStyleIdSignal(id);
-}
+/** What the pattern shows: a metric ranked by area, or a kind of file. */
+export type PatternVar = { id: string; label: string; metric?: string; unit?: string; kind?: "test" };
+export const PATTERN_VARS: PatternVar[] = [
+  { id: "churn", label: "Churn", metric: "churn_lines", unit: "lines changed" },
+  { id: "commits", label: "Commits", metric: "commit_count", unit: "commits" },
+  { id: "findings", label: "Findings", metric: "finding_count", unit: "findings" },
+  { id: "todos", label: "TODOs", metric: "todo_count", unit: "TODOs" },
+  { id: "tests", label: "Test files", kind: "test" },
+];
+export const [patternVarId, setPatternVarId] = setting<string>(
+  "by",
+  PATTERN_VARS.map((v) => v.id),
+  "churn"
+);
+export const patternVar = () => PATTERN_VARS.find((v) => v.id === patternVarId()) ?? PATTERN_VARS[0];
 
 export const artStyle = () => ART_STYLES.find((s) => s.id === artStyleId()) ?? CURRENT;

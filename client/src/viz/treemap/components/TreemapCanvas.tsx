@@ -15,8 +15,9 @@ import {
   treemapLabelColor,
   treemapRampPosition,
 } from "../utils/colors";
-import { artStyle, type ArtStyle } from "../utils/artStyles";
-import { getContrastingTextColor } from "../../../utils/color";
+import * as d3 from "d3";
+import { artStyle, patternId, type ArtStyle, type PatternId } from "../utils/artStyles";
+import type { ArtModel, PatternLevel } from "../utils/artModel";
 import {
   buildTileHitIndex,
   findTileAt,
@@ -48,6 +49,8 @@ type TreemapCanvasProps = {
   onPaint?: () => void;
   /** A path hovered elsewhere (the explorer); its tile, or nearest drawn ancestor, is outlined. */
   linkedPath?: () => string | null;
+  /** Fills, patterns and legend numbers for the art styles. */
+  artModel?: () => ArtModel;
 };
 
 const FOLDER_STROKE = "#cbd5e1";
@@ -142,76 +145,141 @@ function fileDepthOf(node: TreemapTile): number {
   return -1;
 }
 
-let grainTile: HTMLCanvasElement | null = null;
-/** A small tile of paper noise, made once and repeated over the surface. */
-function grainPattern(context: CanvasRenderingContext2D): CanvasPattern | null {
-  if (!grainTile) {
-    grainTile = document.createElement("canvas");
-    grainTile.width = grainTile.height = 160;
-    const g = grainTile.getContext("2d");
-    if (!g) return null;
-    const image = g.createImageData(160, 160);
-    for (let i = 0; i < image.data.length; i += 4) {
-      const v = Math.random() < 0.5 ? 0 : 255;
-      image.data[i] = image.data[i + 1] = image.data[i + 2] = v;
-      // Full strength; a style's texture amount scales it with globalAlpha.
-      image.data[i + 3] = Math.random() * 96;
+/** Ink for marks and text on a fill: white on dark fills, near-black on light ones. */
+function inkFor(fill: string): string {
+  const c = d3.rgb(fill);
+  const lin = (v: number) => {
+    const s = v / 255;
+    return s <= 0.04045 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
+  };
+  const luminance = 0.2126 * lin(c.r) + 0.7152 * lin(c.g) + 0.0722 * lin(c.b);
+  return luminance < 0.3 ? "#FFFFFF" : "#121212";
+}
+
+/** Corner block side for a pattern level, capped to the tile. */
+const cornerSide = (level: PatternLevel, w: number, h: number) =>
+  level ? Math.max(4, Math.min([0, 7, 11, 16][level], Math.floor(Math.min(w, h) * 0.45))) : 0;
+
+/** The second variable's mark: crisp, pixel-aligned, in the fill's ink. */
+function drawPattern(
+  context: CanvasRenderingContext2D,
+  pattern: PatternId,
+  level: PatternLevel,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  ink: string
+) {
+  if (!level || pattern === "none" || w < 3 || h < 3) return;
+  context.save();
+  context.fillStyle = ink;
+  context.strokeStyle = ink;
+  if (pattern === "corner") {
+    const side = cornerSide(level, w, h);
+    context.fillRect(x + w - side, y, side, side);
+  } else if (pattern === "stripes") {
+    const step = [0, 7, 4.5, 3][level];
+    for (let yy = y + step - 1; yy < y + h; yy += step) context.fillRect(x, Math.round(yy), w, 1);
+  } else if (pattern === "dots") {
+    const step = 7;
+    const side = [0, 1.5, 2.5, 3.5][level];
+    for (let yy = y + 3; yy + side <= y + h - 1; yy += step)
+      for (let xx = x + 3; xx + side <= x + w - 1; xx += step) context.fillRect(xx, yy, side, side);
+  } else if (pattern === "frame") {
+    const weight = [0, 1, 2, 3.5][level];
+    const inset = 3 + weight / 2;
+    if (w > 2 * inset + 2 && h > 2 * inset + 2) {
+      context.lineWidth = weight;
+      context.strokeRect(x + inset, y + inset, w - 2 * inset, h - 2 * inset);
     }
-    g.putImageData(image, 0, 0);
   }
-  return context.createPattern(grainTile, "repeat");
+  context.restore();
+}
+
+/** Longest readable form of a file name in `max` px: the name, then its stem, cut with an ellipsis. */
+function fitName(name: string, max: number, font: string): string {
+  const stem = name.replace(/\.[^.]+$/, "");
+  for (const candidate of [name, stem]) {
+    const text = truncateTextToWidth(candidate, max, font);
+    if (text === candidate) return text;
+  }
+  const cut = truncateTextToWidth(stem, max, font);
+  return cut.replace(/…$|\.\.\.$/, "").length >= 2 ? cut : "";
+}
+
+const shown = (text: string) => text.replace(/…$|\.\.\.$/, "").length;
+
+/**
+ * A tile's name, across or up its side, at the largest size (11 down to 8px)
+ * that shows the most of it. With `plate`, the text sits on a patch of the
+ * fill so a pattern under it stays out of the way. Returns false when the
+ * tile is too small for any readable label.
+ */
+function drawTileLabel(
+  context: CanvasRenderingContext2D,
+  name: string,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  fill: string,
+  reserve: number,
+  plate: boolean
+): boolean {
+  let best: { text: string; size: number; across: boolean } | null = null;
+  for (const across of [true, false]) {
+    const long = (across ? w : h) - 6 - reserve;
+    const short = across ? h : w;
+    for (const size of [11, 10, 9, 8]) {
+      if (short < size + 3 || (size === 11 && (short < 26 || long < 64))) continue;
+      const text = fitName(name, long, `600 ${size}px ${FOLDER_FONT}`);
+      if (!text) continue;
+      if (!best || shown(text) > shown(best.text) || (shown(text) === shown(best.text) && size > best.size))
+        best = { text, size, across };
+      if (text === name) break;
+    }
+  }
+  if (!best) return false;
+  const { text, size, across } = best;
+  context.save();
+  // The UI face: narrower than mono, so more of each name fits.
+  context.font = `600 ${size}px ${FOLDER_FONT}`;
+  context.textBaseline = "top";
+  if (!across) {
+    context.translate(x, y + h);
+    context.rotate(-Math.PI / 2);
+  } else context.translate(x, y);
+  if (plate) {
+    context.fillStyle = fill;
+    context.fillRect(1, 1, context.measureText(text).width + 5, size + 4);
+  }
+  context.fillStyle = inkFor(fill);
+  context.fillText(text, 3, 3);
+  context.restore();
+  return true;
 }
 
 /**
  * Paint one view in an art style: ground first (its gaps are the lines),
- * then folder bands and labels, then file planes.
+ * then folder bands and labels, then file planes with their patterns and
+ * names. Every colored or patterned tile gets a name where one can fit.
+ * Returns how many such tiles were too small to name.
  */
 function paintArt(
   context: CanvasRenderingContext2D,
   nodes: TreemapTile[],
   style: ArtStyle,
+  model: ArtModel,
+  pattern: PatternId,
   metricId: string,
   hovered: TreemapTile | null,
   width: number,
   height: number
-) {
-  const grain = grainPattern(context);
-  const texture = (amount: number, x: number, y: number, w: number, h: number) => {
-    if (!grain || amount <= 0) return;
-    context.save();
-    context.globalAlpha = Math.min(1, amount);
-    context.fillStyle = grain;
-    context.fillRect(x, y, w, h);
-    context.restore();
-  };
+): number {
   context.fillStyle = style.ground;
   context.fillRect(0, 0, width, height);
-  if (style.groundTexture) texture(style.groundTexture.amount, 0, 0, width, height);
-
-  // Churn rank by share of area, like color: big files churn most.
-  const churned = nodes
-    .filter((n) => n.data?.type === "file" && Number.isFinite(Number(n.data?.metrics?.churn_lines ?? NaN)))
-    .sort((a, b) => Number(a.data.metrics.churn_lines) - Number(b.data.metrics.churn_lines));
-  const areaOf = (n: TreemapTile) => (n.x1 - n.x0) * (n.y1 - n.y0);
-  const churnTotal = churned.reduce((sum, n) => sum + areaOf(n), 0) || 1;
-  const churn = new Map<TreemapTile, number>();
-  churned.reduce((sum, n) => (churn.set(n, sum / churnTotal), sum + areaOf(n)), 0);
-
-  // Rank each file by the share of drawn area that is calmer, so a style that
-  // rations color rations area: hot files are usually the big ones.
-  // The raw value breaks ties among files clamped at the ramp's ends.
-  const ranked = nodes
-    .filter((n) => n.data?.type === "file" && !metricIsNA(metricId, n.data?.metrics))
-    .map((n) => ({
-      node: n,
-      t: treemapRampPosition(metricId, n.data?.metrics ?? {}),
-      raw: Number(n.data?.metrics?.[metricId] ?? 0),
-      area: (n.x1 - n.x0) * (n.y1 - n.y0),
-    }))
-    .sort((a, b) => a.t - b.t || a.raw - b.raw);
-  const total = ranked.reduce((sum, r) => sum + r.area, 0) || 1;
-  const rank = new Map<TreemapTile, number>();
-  ranked.reduce((sum, r) => (rank.set(r.node, sum / total), sum + r.area), 0);
+  let unnamed = 0;
 
   for (const node of nodes) {
     const x = node.x0;
@@ -256,30 +324,36 @@ function paintArt(
       continue;
     }
 
-    const metrics = node.data?.metrics ?? {};
-    const na = metricIsNA(metricId, metrics);
-    const t = na ? 0 : treemapRampPosition(metricId, metrics);
-    const tone = { t, rank: rank.get(node) ?? 0, na, churn: churn.get(node) ?? null };
-    const fill = type === "file" ? style.fileFill(tone) : style.chunkFill?.(tone) ?? style.fileFill(tone);
+    const tile = type === "file" ? model.tiles.get(node) : undefined;
+    let fill: string;
+    let level: PatternLevel = 0;
+    if (tile) {
+      fill = tile.fill;
+      level = tile.level;
+    } else {
+      const metrics = node.data?.metrics ?? {};
+      const na = metricIsNA(metricId, metrics);
+      const tone = { t: na ? 0 : treemapRampPosition(metricId, metrics), rank: 0, na, nameable: false };
+      fill = type === "file" ? style.fileFill(tone) : style.chunkFill?.(tone) ?? style.fileFill(tone);
+    }
     context.save();
     if (node === hovered) context.filter = "brightness(1.08) saturate(1.1)";
     context.fillStyle = fill;
     context.fillRect(x, y, w, h);
     context.restore();
-    const grainAmount = style.texture?.(tone, fill)?.amount ?? 0;
-    if (grainAmount > 0) texture(grainAmount, x, y, w, h);
+    const ink = inkFor(fill);
+    drawPattern(context, pattern, level, x, y, w, h, ink);
 
-    if (type === "file" && w >= style.fileLabelMin.w && h >= style.fileLabelMin.h) {
-      const font = `500 10.5px ${CODE_FONT}`;
-      const text = truncateTextToWidth(String(node.data?.name ?? ""), w - 12, font);
-      if (text) {
-        context.font = font;
-        context.textBaseline = "alphabetic";
-        context.fillStyle = getContrastingTextColor(fill, 0.72);
-        context.fillText(text, x + 6, y + h - 7);
-      }
+    const accent = style.accents.includes(fill);
+    const marked = level > 0 && pattern !== "none";
+    const big = w >= style.fileLabelMin.w && h >= style.fileLabelMin.h;
+    if (accent || marked || (type === "file" && big)) {
+      const reserve = pattern === "corner" && marked ? cornerSide(level, w, h) + 2 : 0;
+      const named = drawTileLabel(context, String(node.data?.name ?? ""), x, y, w, h, fill, reserve, marked && pattern !== "corner");
+      if (!named && accent) unnamed += 1;
     }
   }
+  return unnamed;
 }
 
 export default function TreemapCanvas(props: TreemapCanvasProps) {
@@ -371,7 +445,11 @@ export default function TreemapCanvas(props: TreemapCanvasProps) {
     const hoveredNode = hovered();
     const style = artStyle();
     const art = style.id !== "current";
-    if (art) paintArt(context, paintNodes(), style, props.metricId(), hoveredNode, width, height);
+    const model = props.artModel?.();
+    if (art && model) {
+      const unnamed = paintArt(context, paintNodes(), style, model, patternId(), props.metricId(), hoveredNode, width, height);
+      canvas.dataset.unnamedTiles = String(unnamed);
+    }
 
     for (const node of art ? [] : nodes) {
       const data = node.data;
@@ -572,6 +650,8 @@ export default function TreemapCanvas(props: TreemapCanvasProps) {
     }
     props.metricId();
     artStyle();
+    patternId();
+    props.artModel?.();
     props.altPressed();
     props.isolateMode();
     schedulePaint();
