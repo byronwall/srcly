@@ -1,13 +1,10 @@
 import { For, Show, type Accessor } from "solid-js";
 import { Blocks, ChartScatter, GitCommitHorizontal, GitFork, LayoutGrid, Route, Waypoints } from "lucide-solid";
 import {
-  metricLabel,
   type MetricId,
 } from "../../../utils/metricsStore";
 import FileTypeFilter from "../../../components/FileTypeFilter";
-import { isAnyPopoverOpen } from "../../../components/Popover";
 import { MetricPicker } from "../../../components/MetricPicker";
-import { TREEMAP_GRADIENT, TREEMAP_NA_BACKGROUND } from "../utils/colors";
 import type { View } from "../../../navigation/location";
 import { ViewToolSlot } from "../../viewToolbar";
 import { Button } from "../../../components/ui/Button";
@@ -26,8 +23,6 @@ export type TreemapHeaderProps = {
   primaryMetricId: Accessor<MetricId>;
   setMetric: (id: MetricId) => void;
 
-  showLegend: Accessor<boolean>;
-  setShowLegend: (v: boolean) => void;
 
   showMetricPopover: Accessor<boolean>;
   setShowMetricPopover: (v: boolean) => void;
@@ -103,8 +98,6 @@ export default function TreemapHeader(props: TreemapHeaderProps) {
       {/* Color Metric (linked to Hot Spot metrics) */}
       <div
         class="relative flex min-w-[5.5rem] items-center gap-1.5"
-        onMouseEnter={() => props.setShowLegend(true)}
-        onMouseLeave={() => props.setShowLegend(false)}
       >
         <MetricPicker
           prefix="Color"
@@ -115,31 +108,6 @@ export default function TreemapHeader(props: TreemapHeaderProps) {
           class="max-w-[220px]"
         />
       </div>
-      </Show>
-
-      {/* Legend: shown while hovering the Color control */}
-      <Show when={props.showLegend() && !isAnyPopoverOpen()}>
-        <div class="plc-floating pointer-events-none absolute right-3 top-11 z-50 w-56 rounded-lg border p-3 text-xs">
-          <div class="mb-2 font-semibold text-[var(--plc-on-surface)]">
-            {metricLabel(props.primaryMetricId())}
-          </div>
-          <div
-            class="h-2.5 rounded-full border border-[var(--plc-border)]"
-            style={{ background: TREEMAP_GRADIENT }}
-          />
-          <div class="mt-1 flex justify-between text-[11px] text-[var(--plc-on-subtle)]">
-            <span>Fine</span>
-            <span>Needs attention</span>
-          </div>
-          <div class="mt-2 flex items-center gap-1.5 text-[11px] text-[var(--plc-on-subtle)]">
-            <span
-              aria-hidden="true"
-              class="inline-block h-2.5 w-4 rounded-sm border border-[var(--plc-border)]"
-              style={{ background: TREEMAP_NA_BACKGROUND }}
-            />
-            N/A: doesn't apply, skipped, or failed
-          </div>
-        </div>
       </Show>
     </div>
   );

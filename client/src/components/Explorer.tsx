@@ -34,7 +34,6 @@ import {
 import { ExplorerScopeBar } from "./ExplorerScopeBar";
 import { linkedPathFor, nearestLinked, setHoverFrom } from "../utils/hoverLink";
 import { ColumnPickerPanel, ExplorerEmpty, ExplorerFilter } from "./ExplorerControls";
-import { TREEMAP_GRADIENT } from "../viz/treemap/utils/colors";
 
 /** The function that sets a file's or folder's max complexity. */
 export interface Witness {
@@ -546,13 +545,6 @@ export default function Explorer(props: {
                 >
                   <SortIcon field={column.id} />
                   <span class="truncate">{column.header}</span>
-                  <Show when={column.id === colorMetric()}>
-                    <span
-                      aria-hidden="true"
-                      class="absolute bottom-0 left-1.5 right-1.5 h-[2px] rounded-full"
-                      style={{ background: TREEMAP_GRADIENT }}
-                    />
-                  </Show>
                 </button>
               )}
             </For>

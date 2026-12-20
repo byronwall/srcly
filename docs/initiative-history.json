@@ -249,5 +249,22 @@
     "follow_ups": [
       "Open from #487: per-file tsconfig ownership when a root config overlaps an app's; a verified source for built packages without declaration maps; a retry policy after an engine crash."
     ]
+  },
+  {
+    "title": "Calm color",
+    "slug": "calm-color",
+    "outcome": "completed",
+    "retired_at": "2026-12-19",
+    "summary": "Every surface colors a metric by one rule: per-scope cutoffs give red to the hottest 3% and yellow to the next 5% above a color_domain floor; everything else is calm with its value as text. The treemap (Moss style, dot-count pattern), sidebar, Graph view, tooltips, inspector, Changes (rises only) and Compare share it; category views keep one hue. The heat ramp and the trial art styles are gone. ?signalcheck found 0 mismatches between the sidebar and the treemap at four scopes (up to 1,586 units).",
+    "reason": "All five milestones shipped as one stack (calm-color/1 to 5).",
+    "documentation": [
+      "DESIGN.md",
+      "docs/CODE_MAP.md",
+      "docs/adding-a-metric.md"
+    ],
+    "revision": "",
+    "follow_ups": [
+      "Changes view: falls show as text only; revisit a mark for falls if the view gets more use."
+    ]
   }
 ]
