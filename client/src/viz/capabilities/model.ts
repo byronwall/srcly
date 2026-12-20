@@ -157,18 +157,18 @@ export function testLevel(n: CapNode): TestLevel {
 }
 
 /** Fill and edge for each level, from the theme tokens. */
-// Color only what needs attention: tested capabilities share one calm neutral, and the two weak
-// levels get soft amber and red fills. `mark` is the saturated color for small data marks.
+// Color only what needs attention: a capability with no test is the one red; every other level,
+// thin included, is neutral and says its level in text. `mark` is the color for small data marks.
 const tint = (token: string, pct: number) => `color-mix(in oklab, var(${token}) ${pct}%, var(--plc-surface))`;
 export const LEVEL_STYLE: Record<TestLevel, { bg: string; hover: string; mark: string }> = {
-  solid: { bg: "var(--plc-surface)", hover: tint("--plc-on-surface", 5), mark: "var(--plc-success)" },
-  some: { bg: "var(--plc-surface)", hover: tint("--plc-on-surface", 5), mark: "var(--plc-accent)" },
-  thin: { bg: tint("--plc-warning", 22), hover: tint("--plc-warning", 32), mark: "var(--plc-warning)" },
+  solid: { bg: "var(--plc-surface)", hover: tint("--plc-on-surface", 5), mark: "var(--plc-on-subtle)" },
+  some: { bg: "var(--plc-surface)", hover: tint("--plc-on-surface", 5), mark: "var(--plc-on-subtle)" },
+  thin: { bg: "var(--plc-surface)", hover: tint("--plc-on-surface", 5), mark: "var(--plc-on-muted)" },
   none: { bg: tint("--plc-error", 20), hover: tint("--plc-error", 30), mark: "var(--plc-error)" },
   group: { bg: "var(--plc-surface)", hover: tint("--plc-on-surface", 5), mark: "var(--plc-on-subtle)" },
   // Stated on purpose: a quiet grey, never the weak colors.
   untested: { bg: tint("--plc-on-surface", 7), hover: tint("--plc-on-surface", 12), mark: "var(--plc-on-muted)" },
-  inherited: { bg: "var(--plc-surface)", hover: tint("--plc-on-surface", 5), mark: "var(--plc-accent)" },
+  inherited: { bg: "var(--plc-surface)", hover: tint("--plc-on-surface", 5), mark: "var(--plc-on-subtle)" },
 };
 
 /** Weak capabilities worth a look, worst first: no test, then the fewest test lines per LOC. Tiny ones (under `minLoc`) are left out. */

@@ -21,18 +21,21 @@ export interface FlowMarkSpec {
   color: string;
 }
 
+// Marks tell kinds apart by glyph. Only the focus (route, anchor) keeps the
+// accent, and only where the proof stops (boundary, frontier) keeps a warning
+// hue: every other kind is one ink.
 export const FLOW_MARKS: Record<FlowMark, FlowMarkSpec> = {
   route: { label: "route", hint: "the page component this flow starts from", token: "--plc-accent", color: "#2563eb" },
   anchor: { label: "anchor", hint: "the expression this flow is traced from", token: "--plc-accent", color: "#2563eb" },
-  origin: { label: "origin", hint: "where a value enters: a fetch, resource or file read", token: "--plc-success", color: "#15803d" },
-  state: { label: "state", hint: "where data is held: a signal, store, resource, memo or context", token: "--plc-chart-7", color: "#db2777" },
-  value: { label: "value", hint: "a carrier: a variable, parameter, field read or call result", token: "--plc-tertiary", color: "#64748b" },
-  transform: { label: "transform", hint: "a reshaping step: map, filter, pack, parse, a one-site call", token: "--plc-chart-2", color: "#0891b2" },
+  origin: { label: "origin", hint: "where a value enters: a fetch, resource or file read", token: "--plc-secondary", color: "#475569" },
+  state: { label: "state", hint: "where data is held: a signal, store, resource, memo or context", token: "--plc-secondary", color: "#475569" },
+  value: { label: "value", hint: "a carrier: a variable, parameter, field read or call result", token: "--plc-secondary", color: "#475569" },
+  transform: { label: "transform", hint: "a reshaping step: map, filter, pack, parse, a one-site call", token: "--plc-secondary", color: "#475569" },
   frame: { label: "function", hint: "a folded function: its role and the symbols that go in and come out", token: "--plc-secondary", color: "#475569" },
-  server: { label: "server", hint: "code that runs on the server: a \"use server\" body, a query or an action", token: "--plc-server", color: "#0f766e" },
-  component: { label: "component", hint: "one occurrence of a component", token: "--plc-tertiary", color: "#64748b" },
-  control: { label: "control", hint: "a Show, For, Suspense or portal boundary", token: "--plc-chart-4", color: "#ca8a04" },
-  terminal: { label: "terminal", hint: "where a value reaches the DOM", token: "--plc-chart-6", color: "#7c3aed" },
+  server: { label: "server", hint: "code that runs on the server: a \"use server\" body, a query or an action", token: "--plc-secondary", color: "#475569" },
+  component: { label: "component", hint: "one occurrence of a component", token: "--plc-secondary", color: "#475569" },
+  control: { label: "control", hint: "a Show, For, Suspense or portal boundary", token: "--plc-secondary", color: "#475569" },
+  terminal: { label: "terminal", hint: "where a value reaches the DOM", token: "--plc-secondary", color: "#475569" },
   boundary: { label: "boundary", hint: "where the proof cannot follow: external code, or a callee with many call sites", token: "--plc-warning", color: "#b45309" },
   frontier: { label: "frontier", hint: "where the proof stops", token: "--plc-warning", color: "#b45309" },
 };
