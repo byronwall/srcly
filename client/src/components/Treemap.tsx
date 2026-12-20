@@ -37,6 +37,8 @@ import { linkedPathFor, setHoverFrom } from "../utils/hoverLink";
 import { ART, patternVar } from "../viz/treemap/utils/artStyles";
 import { buildArtModel } from "../viz/treemap/utils/artModel";
 import ArtLegend from "../viz/treemap/components/ArtLegend";
+import { MetricPicker } from "./MetricPicker";
+import { CutoffLegend } from "../viz/signal/CutoffLegend";
 import { useCutoffs } from "../viz/signal/context";
 import { reportSignals, signalCheckOn, signalKey } from "../viz/signal/check";
 import { SIGNAL_FILL } from "../viz/signal/cutoffs";
@@ -108,7 +110,6 @@ export default function Treemap(props: TreemapProps) {
   });
   const [isAltPressed, setIsAltPressed] = createSignal(false);
   const [isIsolateMode, setIsIsolateMode] = createSignal(false);
-  const [showMetricPopover, setShowMetricPopover] = createSignal(false);
   const showDependencyGraph = () => location().view === "graph";
   const showScatter = () => location().view === "scatter";
   /** The treemap canvas is covered by another view. */
@@ -351,14 +352,20 @@ export default function Treemap(props: TreemapProps) {
         onClearExtensions={() => setActiveExtensions([])}
         maxLoc={maxLoc}
         onMaxLocChange={setMaxLoc}
-        primaryMetricId={primaryMetric}
-        setMetric={setMetric}
-        showMetricPopover={showMetricPopover}
-        setShowMetricPopover={setShowMetricPopover}
         view={() => location().view}
         onViewChange={(view) => go({ view, pinned: view === "treemap" })}
         hasCapabilities={hasCapabilities}
       />
+      {/* The color key and its pickers, at the top of every view that colors by the metric. */}
+      <Show when={!covered() && layoutRoot()}>
+        <ArtLegend model={artModel()} metricId={primaryMetric()} onMetricChange={setMetric} />
+      </Show>
+      <Show when={showDependencyGraph()}>
+        <div class="flex min-h-9 shrink-0 flex-wrap items-center gap-x-3 gap-y-1 border-b border-[var(--plc-border)] bg-[var(--plc-surface)] px-2 py-1" data-graph-legend>
+          <MetricPicker prefix="Color" placement="bottom-start" selected={primaryMetric()} onChange={setMetric} class="max-w-[220px]" />
+          <CutoffLegend untitled />
+        </div>
+      </Show>
 
       <div ref={rowRef} class="relative flex min-h-0 flex-1">
       <div ref={containerRef} class="relative min-w-0 flex-1 overflow-hidden" data-treemap-canvas>
@@ -468,9 +475,6 @@ export default function Treemap(props: TreemapProps) {
         </RailPanel>
       </Show>
       </div>
-      <Show when={!covered() && layoutRoot()}>
-        <ArtLegend model={artModel()} metricId={primaryMetric()} />
-      </Show>
       <TreemapTooltip model={tooltip} />
       <Show when={menu()}>
         {(m) => (

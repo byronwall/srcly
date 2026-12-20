@@ -1,10 +1,6 @@
 import { For, Show, type Accessor } from "solid-js";
 import { Blocks, ChartScatter, GitCommitHorizontal, GitFork, LayoutGrid, Route, Waypoints } from "lucide-solid";
-import {
-  type MetricId,
-} from "../../../utils/metricsStore";
 import FileTypeFilter from "../../../components/FileTypeFilter";
-import { MetricPicker } from "../../../components/MetricPicker";
 import type { View } from "../../../navigation/location";
 import { ViewToolSlot } from "../../viewToolbar";
 import { Button } from "../../../components/ui/Button";
@@ -19,13 +15,6 @@ export type TreemapHeaderProps = {
 
   maxLoc: Accessor<number | undefined>;
   onMaxLocChange: (v: number | undefined) => void;
-
-  primaryMetricId: Accessor<MetricId>;
-  setMetric: (id: MetricId) => void;
-
-
-  showMetricPopover: Accessor<boolean>;
-  setShowMetricPopover: (v: boolean) => void;
 
   view: Accessor<View>;
   onViewChange: (view: View) => void;
@@ -81,9 +70,8 @@ export default function TreemapHeader(props: TreemapHeaderProps) {
       <ViewToolSlot />
       <div class="min-w-0 flex-1" />
 
-      {/* Changes and Flows color by their own rules, and Capabilities by its lenses: none use these two. */}
+      {/* The file filters pick files to draw: Changes, Flows, Journeys and Capabilities have their own selections. */}
       <Show when={props.view() !== "changes" && props.view() !== "capabilities" && props.view() !== "flows" && props.view() !== "journeys"}>
-      {/* Filters */}
       <div class="shrink-0">
         <FileTypeFilter
           data={props.data}
@@ -92,20 +80,6 @@ export default function TreemapHeader(props: TreemapHeaderProps) {
           onClearExtensions={props.onClearExtensions}
           maxLoc={props.maxLoc()}
           onMaxLocChange={props.onMaxLocChange}
-        />
-      </div>
-
-      {/* Color Metric (linked to Hot Spot metrics) */}
-      <div
-        class="relative flex min-w-[5.5rem] items-center gap-1.5"
-      >
-        <MetricPicker
-          prefix="Color"
-          placement="bottom-end"
-          selected={props.primaryMetricId()}
-          onChange={props.setMetric}
-          onOpenChange={props.setShowMetricPopover}
-          class="max-w-[220px]"
         />
       </div>
       </Show>

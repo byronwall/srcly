@@ -87,24 +87,10 @@ function setting<T extends string>(param: string, ids: readonly T[], fallback: T
 }
 
 /**
- * A pattern drawn over a file to show a second variable, so color keeps the
- * color metric and the pattern says something orthogonal to it. Crisp marks
- * only: no blur, no noise.
+ * Dots over a file show a second variable, so color keeps the color metric
+ * and the dots say something orthogonal to it: 1-3 square pips in the
+ * tile's top-right corner. The variable is the user's choice; the mark is not.
  */
-export type PatternId = "none" | "dots" | "density" | "pips";
-export const PATTERNS: { id: PatternId; label: string }[] = [
-  { id: "none", label: "No pattern" },
-  { id: "dots", label: "Dots: size" },
-  { id: "density", label: "Dots: density" },
-  { id: "pips", label: "Dots: count" },
-];
-export const [patternId, setPatternId] = setting<PatternId>(
-  "pat",
-  PATTERNS.map((p) => p.id),
-  "pips"
-);
-
-/** What the pattern shows: a metric ranked by area, or a kind of file. */
 export type PatternVar = { id: string; label: string; metric?: string; unit?: string; kind?: "test" };
 export const PATTERN_VARS: PatternVar[] = [
   { id: "churn", label: "Churn", metric: "churn_lines", unit: "lines changed" },
