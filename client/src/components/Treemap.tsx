@@ -34,6 +34,9 @@ import { go, location, replace } from "../navigation/store";
 import { fetchCapabilities } from "../viz/capabilities/model";
 import { buildMetricsIndex } from "../viz/deps/metrics";
 import { linkedPathFor, setHoverFrom } from "../utils/hoverLink";
+import { artStyle, patternVar } from "../viz/treemap/utils/artStyles";
+import { buildArtModel } from "../viz/treemap/utils/artModel";
+import ArtLegend from "../viz/treemap/components/ArtLegend";
 
 // Retryable: a view whose code failed to load while the server was away loads again when it is back.
 const DependencyView = retryableLazy(() => import("../viz/deps/DependencyView"));
@@ -290,14 +293,19 @@ export default function Treemap(props: TreemapProps) {
         return (b.value || 0) - (a.value || 0);
       });
 
-    d3
-      .treemap()
-      .size([width, height])
-      .paddingOuter(3)
-      .paddingTop(20)
-      .paddingInner(1)
-      .round(true)
-      .tile(d3.treemapBinary)(root);
+    const art = artStyle();
+    const layout = d3.treemap().size([width, height]).round(true).tile(d3.treemapBinary);
+    if (art.id === "current") layout.paddingOuter(3).paddingTop(20).paddingInner(1);
+    else {
+      const node = (n: unknown) => n as d3.HierarchyRectangularNode<any>;
+      layout
+        .paddingInner((n) => art.inner(node(n)))
+        .paddingRight((n) => art.outer(node(n)))
+        .paddingBottom((n) => art.outer(node(n)))
+        .paddingLeft((n) => art.outer(node(n)))
+        .paddingTop((n) => art.outer(node(n)) + art.band(node(n)));
+    }
+    layout(root);
     return root as d3.HierarchyRectangularNode<any>;
   });
 
@@ -308,6 +316,8 @@ export default function Treemap(props: TreemapProps) {
         (node) => node.data?.type !== "function_body" && node.data?.name !== "(body)"
       ) ?? []
   );
+  // Art styles: each file's fill and pattern, and the legend's numbers, worked out once.
+  const artModel = createMemo(() => buildArtModel(layoutNodes(), artStyle(), primaryMetric(), patternVar()));
   /** The selected node's tile, where one is drawn: the Open / Zoom chip sits on it. */
   const selectedTile = createMemo(() => {
     const path = selectedPath();
@@ -407,6 +417,7 @@ export default function Treemap(props: TreemapProps) {
               setHoverFrom("treemap", node?.data?.path);
             }}
             linkedPath={() => linkedPathFor("treemap")}
+            artModel={artModel}
             onPaint={() => props.onPaint?.()}
           />
         </Show>
@@ -448,6 +459,9 @@ export default function Treemap(props: TreemapProps) {
         </RailPanel>
       </Show>
       </div>
+      <Show when={!covered() && layoutRoot()}>
+        <ArtLegend model={artModel()} metricId={primaryMetric()} />
+      </Show>
       <TreemapTooltip model={tooltip} />
       <Show when={menu()}>
         {(m) => (

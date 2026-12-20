@@ -13,7 +13,11 @@ import {
   metricIsNA,
   treemapFillColor,
   treemapLabelColor,
+  treemapRampPosition,
 } from "../utils/colors";
+import * as d3 from "d3";
+import { artStyle, patternId, type ArtStyle, type PatternId } from "../utils/artStyles";
+import { holdsFunctions, type ArtModel, type PatternLevel } from "../utils/artModel";
 import {
   buildTileHitIndex,
   findTileAt,
@@ -45,6 +49,8 @@ type TreemapCanvasProps = {
   onPaint?: () => void;
   /** A path hovered elsewhere (the explorer); its tile, or nearest drawn ancestor, is outlined. */
   linkedPath?: () => string | null;
+  /** Fills, patterns and legend numbers for the art styles. */
+  artModel?: () => ArtModel;
 };
 
 const FOLDER_STROKE = "#cbd5e1";
@@ -128,6 +134,299 @@ function labelStyle(node: TreemapTile) {
   };
 }
 
+/** Its file's depth when the tile is a function inside a file; -1 otherwise. */
+function fileDepthOf(node: TreemapTile): number {
+  if (node.data?.type === "folder" || node.data?.type === "file") return -1;
+  let current = node.parent as TreemapTile | null;
+  while (current) {
+    if (current.data?.type === "file") return current.depth;
+    current = current.parent as TreemapTile | null;
+  }
+  return -1;
+}
+
+/** The field a file's functions sit on: code outside any function. */
+const CODE_FIELD = "#E6E2D8";
+
+/** Ink for marks and text on a fill: white on dark fills, near-black on light ones. */
+function inkFor(fill: string): string {
+  const c = d3.rgb(fill);
+  const lin = (v: number) => {
+    const s = v / 255;
+    return s <= 0.04045 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
+  };
+  const luminance = 0.2126 * lin(c.r) + 0.7152 * lin(c.g) + 0.0722 * lin(c.b);
+  return luminance < 0.3 ? "#FFFFFF" : "#121212";
+}
+
+/** Pip side and gap for the "count" dots, capped to the tile. */
+const PIP = 4;
+const pipsWidth = (level: PatternLevel) => (level ? level * PIP + (level - 1) * 2 + 3 : 0);
+
+/**
+ * The second variable as dots, in the fill's ink. "dots" grows each dot,
+ * "density" packs a fixed dot closer, and "pips" counts 1–3 squares in the
+ * top-right corner.
+ */
+function drawPattern(
+  context: CanvasRenderingContext2D,
+  pattern: PatternId,
+  level: PatternLevel,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  ink: string
+) {
+  if (!level || pattern === "none" || w < 6 || h < 6) return;
+  context.save();
+  context.fillStyle = ink;
+  const grid = (step: number, side: number) => {
+    // Center the grid in the tile so the margins match on both sides.
+    const cols = Math.max(1, Math.floor((w - side) / step));
+    const rows = Math.max(1, Math.floor((h - side) / step));
+    const ox = x + Math.round((w - (cols - 1) * step - side) / 2);
+    const oy = y + Math.round((h - (rows - 1) * step - side) / 2);
+    for (let r = 0; r < rows; r++)
+      for (let c = 0; c < cols; c++) context.fillRect(ox + c * step, oy + r * step, side, side);
+  };
+  if (pattern === "dots") grid(8, [0, 1.5, 2.5, 4][level]);
+  else if (pattern === "density") grid([0, 11, 7, 4.5][level], 2);
+  else if (pattern === "pips") {
+    const top = y + 3;
+    for (let i = 0; i < level; i++) {
+      const left = x + w - 3 - (i + 1) * PIP - i * 2;
+      if (left >= x + 2 && top + PIP <= y + h - 2) context.fillRect(left, top, PIP, PIP);
+    }
+  }
+  context.restore();
+}
+
+/** Longest readable form of a file name in `max` px: the name, then its stem, cut with an ellipsis. */
+function fitName(name: string, max: number, font: string): string {
+  const stem = name.replace(/\.[^.]+$/, "");
+  for (const candidate of [name, stem]) {
+    const text = truncateTextToWidth(candidate, max, font);
+    if (text === candidate) return text;
+  }
+  const cut = truncateTextToWidth(stem, max, font);
+  return cut.replace(/…$|\.\.\.$/, "").length >= 2 ? cut : "";
+}
+
+const shown = (text: string) => text.replace(/…$|\.\.\.$/, "").length;
+
+/**
+ * A tile's name, across or up its side, at the largest size (11 down to 8px)
+ * that shows the most of it. With `plate`, the text sits on a patch of the
+ * fill so a pattern under it stays out of the way. Returns false when the
+ * tile is too small for any readable label.
+ */
+function drawTileLabel(
+  context: CanvasRenderingContext2D,
+  name: string,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  fill: string,
+  reserve: number,
+  plate: boolean
+): boolean {
+  let best: { text: string; size: number; across: boolean } | null = null;
+  for (const across of [true, false]) {
+    const long = (across ? w : h) - 6 - reserve;
+    const short = across ? h : w;
+    for (const size of [11, 10, 9, 8]) {
+      if (short < size + 3 || (size === 11 && (short < 26 || long < 64))) continue;
+      const text = fitName(name, long, `600 ${size}px ${FOLDER_FONT}`);
+      if (!text) continue;
+      if (!best || shown(text) > shown(best.text) || (shown(text) === shown(best.text) && size > best.size))
+        best = { text, size, across };
+      if (text === name) break;
+    }
+  }
+  if (!best) return false;
+  const { text, size, across } = best;
+  context.save();
+  // The UI face: narrower than mono, so more of each name fits.
+  context.font = `600 ${size}px ${FOLDER_FONT}`;
+  context.textBaseline = "top";
+  if (!across) {
+    context.translate(x, y + h);
+    context.rotate(-Math.PI / 2);
+  } else context.translate(x, y);
+  if (plate) {
+    context.fillStyle = fill;
+    context.fillRect(1, 1, context.measureText(text).width + 5, size + 4);
+  }
+  context.fillStyle = inkFor(fill);
+  context.fillText(text, 3, 3);
+  context.restore();
+  return true;
+}
+
+/**
+ * Paint one view in an art style: ground first (its gaps are the lines),
+ * then folder bands and labels, then file planes with their patterns and
+ * names. Every colored or patterned tile gets a name where one can fit.
+ * Returns how many such tiles were too small to name.
+ */
+function paintArt(
+  context: CanvasRenderingContext2D,
+  nodes: TreemapTile[],
+  style: ArtStyle,
+  model: ArtModel,
+  pattern: PatternId,
+  metricId: string,
+  hovered: TreemapTile | null,
+  width: number,
+  height: number
+): number {
+  context.fillStyle = style.ground;
+  context.fillRect(0, 0, width, height);
+  let unnamed = 0;
+  const value = (node: TreemapTile) => {
+    const v = Number(node.data?.metrics?.[metricId]);
+    return metricIsNA(metricId, node.data?.metrics) || !Number.isFinite(v) ? "" : Math.round(v).toLocaleString();
+  };
+
+  for (const node of nodes) {
+    const x = node.x0;
+    const y = node.y0;
+    const w = node.x1 - node.x0;
+    const h = node.y1 - node.y0;
+    const type = node.data?.type;
+    // Inside one file: the file itself is the field (code outside any function),
+    // and a function that holds others is a frame with its name in a band.
+    const chunk = type !== "folder" && type !== "file";
+    if (!style.chunkFill && node.depth === 0 && type === "file") {
+      context.fillStyle = CODE_FIELD;
+      context.fillRect(x, y, w, h);
+      continue;
+    }
+    if (!style.chunkFill && chunk && holdsFunctions(node)) {
+      const outer = style.outer(node);
+      const band = style.band(node);
+      // A hot frame shows its color in its name band; with no band, in its whole field.
+      const fill = model.tiles.get(node)?.fill;
+      const accent = fill && style.accents.includes(fill) ? fill : null;
+      context.fillStyle = accent && !band ? accent : CODE_FIELD;
+      context.fillRect(x, y, w, h);
+      if (accent && band) {
+        context.fillStyle = accent;
+        context.fillRect(x + outer, y + outer, Math.max(0, w - 2 * outer), band);
+      }
+      if (accent && !band) unnamed += 1;
+      context.strokeStyle = style.ground;
+      context.lineWidth = 1;
+      context.strokeRect(x + 0.5, y + 0.5, Math.max(0, w - 1), Math.max(0, h - 1));
+      if (band > 0) {
+        const v = value(node);
+        context.save();
+        context.beginPath();
+        context.rect(x + outer, y + outer, Math.max(0, w - 2 * outer - 4), band);
+        context.clip();
+        context.textBaseline = "middle";
+        context.fillStyle = inkFor(accent ?? CODE_FIELD);
+        context.font = `650 10.5px ${FOLDER_FONT}`;
+        const vw = v ? context.measureText(v).width + 8 : 0;
+        context.fillText(truncateTextToWidth(String(node.data?.name ?? ""), w - 2 * outer - 12 - vw, context.font), x + outer + 4, y + outer + band / 2 + 0.5);
+        if (v) {
+          context.font = `500 10px ${CODE_FONT}`;
+          context.textAlign = "right";
+          context.fillText(v, x + w - outer - 5, y + outer + band / 2 + 0.5);
+        }
+        context.restore();
+      }
+      continue;
+    }
+    if (type === "folder") {
+      if (node.depth === 0) continue;
+      const outer = style.outer(node);
+      const band = style.band(node);
+      if (style.doubleLine && node.depth === 1) {
+        context.fillStyle = style.folderFill ?? style.ground;
+        context.fillRect(x, y, w, h);
+        if (w >= 100 && h >= 100) {
+          context.strokeStyle = style.doubleLine;
+          context.lineWidth = 1;
+          context.strokeRect(x + 2.5, y + 2.5, Math.max(0, w - 5), Math.max(0, h - 5));
+        }
+        context.fillStyle = style.ground;
+        context.fillRect(x + outer, y + outer + band, Math.max(0, w - 2 * outer), Math.max(0, h - 2 * outer - band));
+      } else if (style.folderFill && !style.doubleLine) {
+        context.fillStyle = style.folderFill;
+        context.fillRect(x, y, w, h);
+      }
+      if (band > 0) {
+        const size = band >= 17 ? 10.5 : 10;
+        const font = `650 ${size}px ${FOLDER_FONT}`;
+        const name = String(node.data?.name ?? "");
+        const label = style.folderCaps ? name.toUpperCase() : name;
+        context.save();
+        context.beginPath();
+        context.rect(x + outer, y + outer, Math.max(0, w - 2 * outer - 4), band);
+        context.clip();
+        context.font = font;
+        if (style.folderCaps) context.letterSpacing = "0.08em";
+        context.fillStyle = style.folderText;
+        context.textBaseline = "middle";
+        context.fillText(label, x + outer + 4, y + outer + band / 2 + 0.5);
+        context.restore();
+      }
+      continue;
+    }
+
+    const tile = model.tiles.get(node);
+    let fill: string;
+    let level: PatternLevel = 0;
+    if (tile) {
+      fill = tile.fill;
+      level = tile.level;
+    } else {
+      const metrics = node.data?.metrics ?? {};
+      const na = metricIsNA(metricId, metrics);
+      const tone = { t: na ? 0 : treemapRampPosition(metricId, metrics), rank: 0, na };
+      fill = type === "file" ? style.fileFill(tone) : style.chunkFill?.(tone) ?? style.fileFill(tone);
+    }
+    context.save();
+    if (node === hovered) context.filter = "brightness(1.08) saturate(1.1)";
+    context.fillStyle = fill;
+    context.fillRect(x, y, w, h);
+    context.restore();
+    // Functions drawn on the code field need their own edge; files use the ground's gaps.
+    if (tile && chunk) {
+      context.strokeStyle = style.ground;
+      context.lineWidth = 1;
+      context.strokeRect(x + 0.5, y + 0.5, Math.max(0, w - 1), Math.max(0, h - 1));
+    }
+    const ink = inkFor(fill);
+    drawPattern(context, pattern, level, x, y, w, h, ink);
+
+    const accent = style.accents.includes(fill);
+    const marked = level > 0 && pattern !== "none";
+    const big = w >= style.fileLabelMin.w && h >= style.fileLabelMin.h;
+    if (accent || marked || (tile && big)) {
+      const reserve = pattern === "pips" && marked ? pipsWidth(level) : 0;
+      const named = drawTileLabel(context, String(node.data?.name ?? ""), x, y, w, h, fill, reserve, marked && pattern !== "pips");
+      if (!named && accent) unnamed += 1;
+      // The color metric's value in the far corner, where the tile has room for both.
+      const v = named && w >= 44 && h >= 30 ? value(node) : "";
+      if (v) {
+        context.save();
+        context.font = `500 10px ${CODE_FONT}`;
+        context.textAlign = "right";
+        context.textBaseline = "alphabetic";
+        context.fillStyle = ink;
+        context.globalAlpha = 0.75;
+        context.fillText(v, x + w - 5, y + h - 5);
+        context.restore();
+      }
+    }
+  }
+  return unnamed;
+}
+
 export default function TreemapCanvas(props: TreemapCanvasProps) {
   let canvas: HTMLCanvasElement | undefined;
   let snapshot: HTMLCanvasElement | undefined;
@@ -151,9 +450,17 @@ export default function TreemapCanvas(props: TreemapCanvasProps) {
   const [hovered, setHovered] = createSignal<TreemapTile | null>(null);
   const [activeKey, setActiveKey] = createSignal<string | null>(null);
 
-  const visibleNodes = createMemo(() =>
-    getVisibleTiles(props.nodes(), props.width(), props.height(), props.minNodeSize())
-  );
+  const visibleNodes = createMemo(() => {
+    const tiles = getVisibleTiles(props.nodes(), props.width(), props.height(), props.minNodeSize());
+    // Styles that paint a file as one plane drop its functions, unless the view is that file.
+    if (artStyle().id === "current" || artStyle().chunkFill) return tiles;
+    return tiles.filter((node) => fileDepthOf(node) <= 0);
+  });
+  // Art styles paint every tile down to 1px, so a dense region reads as texture, not a hole.
+  const paintNodes = createMemo(() => {
+    const tiles = getVisibleTiles(props.nodes(), props.width(), props.height(), 1);
+    return artStyle().chunkFill ? tiles : tiles.filter((node) => fileDepthOf(node) <= 0);
+  });
   const hitIndex = createMemo(() =>
     buildTileHitIndex(visibleNodes(), props.width(), props.height())
   );
@@ -207,8 +514,15 @@ export default function TreemapCanvas(props: TreemapCanvasProps) {
     context.clearRect(0, 0, width, height);
     const nodes = visibleNodes();
     const hoveredNode = hovered();
+    const style = artStyle();
+    const art = style.id !== "current";
+    const model = props.artModel?.();
+    if (art && model) {
+      const unnamed = paintArt(context, paintNodes(), style, model, patternId(), props.metricId(), hoveredNode, width, height);
+      canvas.dataset.unnamedTiles = String(unnamed);
+    }
 
-    for (const node of nodes) {
+    for (const node of art ? [] : nodes) {
       const data = node.data;
       const isFolder = data?.type === "folder";
       const isHovered = hoveredNode === node;
@@ -267,7 +581,7 @@ export default function TreemapCanvas(props: TreemapCanvasProps) {
     // The keyboard's place, when it is not the selection (arrow keys select as they move).
     if (activeNode && activeNode.depth > 0 && nodes.includes(activeNode) && activeNode !== selectedTile()) {
       context.lineWidth = 2.5;
-      context.strokeStyle = ACTIVE_STROKE;
+      context.strokeStyle = art ? style.selection : ACTIVE_STROKE;
       context.strokeRect(
         activeNode.x0 + 1.25,
         activeNode.y0 + 1.25,
@@ -281,7 +595,7 @@ export default function TreemapCanvas(props: TreemapCanvasProps) {
       const w = sel.x1 - sel.x0;
       const h = sel.y1 - sel.y0;
       context.lineWidth = 3;
-      context.strokeStyle = ACTIVE_STROKE;
+      context.strokeStyle = art ? style.selection : ACTIVE_STROKE;
       context.strokeRect(sel.x0 + 1.5, sel.y0 + 1.5, Math.max(0, w - 3), Math.max(0, h - 3));
       if (w > 10 && h > 10) {
         context.lineWidth = 1;
@@ -406,6 +720,9 @@ export default function TreemapCanvas(props: TreemapCanvasProps) {
       props.onHover(null, null);
     }
     props.metricId();
+    artStyle();
+    patternId();
+    props.artModel?.();
     props.altPressed();
     props.isolateMode();
     schedulePaint();

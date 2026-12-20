@@ -1,0 +1,101 @@
+{
+  "schema_version": "0.4.0",
+  "initiative": {
+    "title": "Calm color across srcly",
+    "slug": "calm-color",
+    "scale": "capability",
+    "current_phase": "plan",
+    "last_updated": "2026-12-19",
+    "summary": "One shared cutoff rule decides metric color on every surface: calm Moss white by default, red or yellow only for values worth a mention."
+  },
+  "artifacts": {
+    "intent_brief": { "path": "intent-brief.md", "status": "review-ready", "updated_at": "2026-12-19" },
+    "brainstorm": { "path": "brainstorm.md", "status": "not-requested", "updated_at": null },
+    "shape_brief": { "path": "shape-brief.md", "status": "review-ready", "updated_at": "2026-12-19" },
+    "implementation_plan": { "path": "implementation-plan.md", "status": "review-ready", "updated_at": "2026-12-19" }
+  },
+  "sources": [
+    { "id": "S1", "type": "chat", "location": "Claude session: Mondrian treemap art", "anchor": "Moss minimal is good with the dot count ... calmer 'color only when there's a relevant mention' ... old approach had way too much color change", "authority": "direct-request" },
+    { "id": "S2", "type": "chat", "location": "Claude session: Mondrian treemap art", "anchor": "Dots is the only pattern that is legible ... drawn to the Moss minimal style ... confused by the blue color in the classic view", "authority": "direct-decision" },
+    { "id": "S3", "type": "chat", "location": "Claude session: Mondrian treemap art", "anchor": "all colored things have a text label ... color legend visible on screen at all times", "authority": "direct-requirement" },
+    { "id": "S4", "type": "chat", "location": "Claude session: Mondrian treemap art", "anchor": "How do I end up with 2 color scales both at 13?", "authority": "observed-defect" },
+    { "id": "S5", "type": "repository", "location": "client/src (color survey, 2026-12-19)", "anchor": "colors.ts ramp drives TreeNode/HotSpotItem chips, DependencyCanvas tintFill, CompareTreemap, changelens deltaColor", "authority": "repository-fact" }
+  ],
+  "intent": {
+    "claims": [
+      { "id": "I1", "text": "Most of the screen carries no metric color; color is a mention of something worth noticing.", "sources": ["S1"], "status": "settled" },
+      { "id": "I2", "text": "One rule decides color on every surface; the same file gets the same color everywhere in a scope.", "sources": ["S1", "S4"], "status": "settled" },
+      { "id": "I3", "text": "Moss minimal look with red and yellow only; dot count pips for a second variable.", "sources": ["S1", "S2"], "status": "settled" },
+      { "id": "I4", "text": "Colored things carry names; the legend is always visible and states the cutoffs.", "sources": ["S3"], "status": "settled" },
+      { "id": "I5", "text": "Blue is not a metric color.", "sources": ["S2"], "status": "settled" }
+    ],
+    "themes": ["calm by default", "one rule", "text carries detail"],
+    "conflicts": [],
+    "human_questions": [
+      "Should the Changes view mark improvements, or color only what got worse?",
+      "Are categorical colors (scatter quadrants, capability lenses, flow marks) in scope?"
+    ]
+  },
+  "brainstorm": { "status": "not-requested", "requested_count": 7, "options": [], "selected_option": null },
+  "shape": {
+    "status": "review-ready",
+    "appetite": "About a week of agent work as a gh stack of small PRs; no server change.",
+    "problem": "The calm rule exists only inside treemap drawing; every other surface shades every item on the old continuous ramp.",
+    "recommended_shape": "Compute value cutoffs once per scope and color metric from data (LOC-weighted Moss rank plus catalog floor); every surface asks signalOf(cutoffs, value).",
+    "success_moves": [
+      "Share value cutoffs, not the ranking rule, so surfaces agree by derivation.",
+      "Rank from data (LOC), not canvas pixels, so non-treemap surfaces and unit tests can use it.",
+      "Prove agreement on every file in four real scopes with a mismatch count.",
+      "Move one surface family per PR through existing seams; delete the ramp last.",
+      "Keep deltas (Changes, Compare) in their own milestone."
+    ],
+    "first_proof": {
+      "question": "Do LOC-based cutoffs reproduce the Moss treemap, and can the sidebar match it exactly?",
+      "artifact": "cutoffs module wired to the treemap and the sidebar tree chip, Moss default, plus a dev agreement check",
+      "decision_rule": "Zero sidebar/treemap mismatches in four scopes and root red/yellow counts within 2 of today's 6/16 pass; larger drift means the cutoffs must read the treemap's filtered tree."
+    },
+    "rabbit_holes": [
+      "Per-surface ranking of visible rows",
+      "Per-style or per-surface rationing",
+      "Redrawing categorical palettes",
+      "Server changes",
+      "Absolute thresholds only"
+    ],
+    "open_decisions": [
+      "Mark improvements in the Changes view, or text only",
+      "Include categorical colors"
+    ]
+  },
+  "implementation": {
+    "status": "review-ready",
+    "repository_snapshot": {
+      "root": "/Users/byronwall/Projects/srcly",
+      "revision": "0de242ba",
+      "worktree_status": "branch art/mondrian-treemap-styles, not pushed",
+      "subsystems": ["viz/treemap", "components/TreeNode", "components/HotSpotItem", "utils/explorerColumns", "viz/deps", "changelens", "compare", "viz/scatter", "viz/capabilities", "viz/deps/flow"],
+      "test_commands": ["pnpm exec tsc --noEmit -p tsconfig.app.json", "pnpm exec vitest run src/viz/treemap src/viz/signal"],
+      "deployment_surfaces": []
+    },
+    "dependencies": [],
+    "fast_local_loop": {
+      "command": "pnpm exec vitest run src/viz/signal",
+      "notes": "Then the dev server at localhost:5173 with ?repo=<srcly>&art=moss&at=<scope>."
+    },
+    "milestones": [
+      { "id": "M1", "title": "Treemap and sidebar share one rule", "outcome": "Treemap tiles and sidebar chips read one cutoffs object; Moss is default; legend prints cutoffs.", "proof": "Zero mismatches over every file in root, components, viz and one file scope.", "valid_intermediate_state": "Other surfaces still on the old ramp and working.", "rollback": "Revert the M1 PR." },
+      { "id": "M2", "title": "Graph view, tooltips and the inspector", "outcome": "Graph boxes white unless flagged; single chips use signalOf.", "proof": "Flagged Graph boxes equal flagged treemap tiles in viz/deps.", "valid_intermediate_state": "Changes and Compare still on the ramp.", "rollback": "Revert the M2 PR." },
+      { "id": "M3", "title": "Changes and Compare", "outcome": "Only notable rises are colored.", "proof": "Known commit range: flagged tiles are the largest rises; a clean range shows no color.", "valid_intermediate_state": "Categorical colors unchanged.", "rollback": "Revert the M3 PR." },
+      { "id": "M4", "title": "Calm budget for categorical color", "outcome": "At most two hues per categorical view.", "proof": "Before/after screenshots and on-screen colored-item counts.", "valid_intermediate_state": "Ramp code still present but unused by value surfaces.", "rollback": "Revert the M4 PR." },
+      { "id": "M5", "title": "Retire the ramp, the trial styles and this plan", "outcome": "One color rule and one look in the codebase.", "proof": "No ramp imports remain; type check and tests pass.", "valid_intermediate_state": "Final state.", "rollback": "Revert the M5 PR to restore the styles." }
+    ],
+    "cut_line": ["Pips outside the treemap", "User setting for rationing shares", "Server-computed cutoffs", "Dark theme", "Animated color transitions"],
+    "open_decisions": [
+      "Spike: owner of the shared scope memo",
+      "Improvements in the Changes view",
+      "Categorical scope"
+    ]
+  },
+  "history": [
+    { "date": "2026-12-19", "event": "Full pass: intent, shape and plan written from the session's feedback and a client color survey." }
+  ]
+}
