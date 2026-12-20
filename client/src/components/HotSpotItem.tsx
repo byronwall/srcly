@@ -9,6 +9,7 @@ import { isSameOrAncestor, linkedPathFor, setHoverFrom } from "../utils/hoverLin
 import { ExplorerContext, findNodeByPath } from "./Explorer";
 import type { Node } from "./Explorer";
 import type { CellWitness } from "../utils/explorerColumns";
+import { useCutoffs } from "../viz/signal/context";
 
 /**
  * What a row needs from its list. The explorer provides it through
@@ -49,6 +50,7 @@ export function HotSpotItem(props: {
   /** Replaces the value cell (and its swatch), e.g. both axes of a 2x2 point. */
   valueText?: string;
 }) {
+  const cutoffs = useCutoffs();
   const ctx: RowContext = useContext(HotSpotRowContext) ?? useContext(ExplorerContext)!;
   const def = () => metricDef(props.metric);
   const witness = () => witnessOf(props.node, props.metric);
@@ -155,7 +157,7 @@ export function HotSpotItem(props: {
             classList={{ "!font-normal !text-[var(--plc-on-disabled)]": value() === null }}
             title={def() ? metricCellTitle(def()!, props.node) : undefined}
           >
-            <Show when={props.valueText === undefined && def() && metricCellColor(def()!, props.node)}>
+            <Show when={props.valueText === undefined && def() && metricCellColor(def()!, props.node, cutoffs())}>
               {(fill) => <HeatSwatch color={fill() as string} />}
             </Show>
             {props.valueText ?? (value() === null ? "N/A" : formatMetricWithUnit(props.metric, value()!))}

@@ -37,6 +37,9 @@ import { linkedPathFor, setHoverFrom } from "../utils/hoverLink";
 import { artStyle, patternVar } from "../viz/treemap/utils/artStyles";
 import { buildArtModel } from "../viz/treemap/utils/artModel";
 import ArtLegend from "../viz/treemap/components/ArtLegend";
+import { useCutoffs } from "../viz/signal/context";
+import { reportSignals, signalCheckOn, signalKey } from "../viz/signal/check";
+import { SIGNAL_FILL } from "../viz/signal/cutoffs";
 
 // Retryable: a view whose code failed to load while the server was away loads again when it is back.
 const DependencyView = retryableLazy(() => import("../viz/deps/DependencyView"));
@@ -317,7 +320,18 @@ export default function Treemap(props: TreemapProps) {
       ) ?? []
   );
   // Art styles: each file's fill and pattern, and the legend's numbers, worked out once.
-  const artModel = createMemo(() => buildArtModel(layoutNodes(), artStyle(), primaryMetric(), patternVar()));
+  const cutoffs = useCutoffs();
+  const artModel = createMemo(() => buildArtModel(layoutNodes(), artStyle(), primaryMetric(), patternVar(), cutoffs()));
+  if (signalCheckOn) {
+    createEffect(() => {
+      const map = new Map<string, string>();
+      for (const [node, tile] of artModel().tiles) {
+        const path = node.ancestors().reverse().map((a) => signalKey(a.data)).join("/");
+        map.set(path, tile.fill === SIGNAL_FILL.red || tile.fill === SIGNAL_FILL.yellow ? tile.fill : "");
+      }
+      reportSignals("treemap", map);
+    });
+  }
   /** The selected node's tile, where one is drawn: the Open / Zoom chip sits on it. */
   const selectedTile = createMemo(() => {
     const path = selectedPath();
