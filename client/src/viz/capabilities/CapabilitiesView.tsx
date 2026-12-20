@@ -967,8 +967,10 @@ export default function CapabilitiesView(props: {
   );
   // A new layout replaces the tiles a card could be anchored to.
   createEffect(on(boxes, () => setHover(null), { defer: true }));
-  // The app's breadcrumb shows the area chain down to the selection (or the zoomed area).
+  // The view toolbar's trail shows the area chain down to the selection (or the zoomed area). With no
+  // map read yet there are no areas, and no trail.
   createEffect(() => {
+    if (props.map?.status !== "checked") return setCapTrail(null);
     const sel = selected();
     const folder = folderOfUnclaimed(sel ?? "");
     const crumbs =
