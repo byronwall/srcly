@@ -75,8 +75,7 @@ export function ExplorerScopeBar(props: {
         <span class="min-w-0 truncate px-1 font-semibold leading-5 text-[var(--plc-on-surface)]" title={props.root.path}>
           {scopeDisplayName(props.root, scanRootPath())}
         </span>
-      </div>
-      <div class="flex h-5 min-w-0 items-center gap-2.5 pl-7">
+        <div class="ml-auto flex shrink-0 items-center gap-2 pl-2 text-[12px] font-normal">
         <Stat value={summary().loc} unit="LOC" title="Lines of code" />
         <Stat
           value={summary().files}
@@ -86,6 +85,7 @@ export function ExplorerScopeBar(props: {
         <Show when={summary().functions > 0}>
           <Stat value={summary().functions} unit="fns" title="Executable functions (classes, types, JSX and bodies not counted)" />
         </Show>
+        </div>
       </div>
       <Show when={props.showTop ?? true}>
         {/* Always reserved, so the tree below never shifts when the metric changes. */}
@@ -101,8 +101,8 @@ export function ExplorerScopeBar(props: {
                 title={witness() ? `Open ${witness()!.name} in ${witnessFile()}` : `Open ${top().node.path}`}
                 onClick={openTop}
               >
-                <span class="shrink-0">
-                  Top {props.colorMetric.short_label}
+                <span class="min-w-0 max-w-[55%] shrink truncate" title={`Top ${props.colorMetric.label}`}>
+                  Top {props.colorMetric.label}
                 </span>
                 <Show
                   when={witness()}

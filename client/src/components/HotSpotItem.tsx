@@ -173,33 +173,33 @@ export function HotSpotItem(props: {
           <span class="min-w-0 truncate" title={displayPath()}>
             {displayPath()}
           </span>
-        </div>
-        <Show
-          when={props.rank !== null}
-          fallback={
-            <div class="plc-data-sm truncate text-[var(--plc-on-disabled)]" title={naReason()}>
-              {naReason()}
-            </div>
-          }
-        >
-          <Show when={witness()}>
-            {(w) => (
-              <button
-                type="button"
-                tabIndex={-1}
-                class="plc-data-sm block max-w-full truncate text-left text-[var(--plc-on-subtle)] hover:text-[var(--plc-accent)] active:text-[var(--plc-accent-pressed)]"
-                title={`Open ${w().name}, which sets this ${def()?.label ?? props.metric} (Shift+Enter)`}
-                onClick={(e) => {
-                  e.stopPropagation();
-                  openWitness();
-                }}
-              >
-                in <span class="text-[var(--plc-on-muted)] underline decoration-dotted underline-offset-2">{w().name}</span>
-                {w().start_line > 0 ? ` · L${w().start_line}` : ""}
-              </button>
-            )}
+          <Show
+            when={props.rank !== null}
+            fallback={
+              <span class="shrink-0 truncate text-[var(--plc-on-disabled)]" title={naReason()}>
+                · {naReason()}
+              </span>
+            }
+          >
+            <Show when={witness()}>
+              {(w) => (
+                <button
+                  type="button"
+                  tabIndex={-1}
+                  class="ml-auto max-w-[50%] shrink-0 truncate text-left text-[var(--plc-on-subtle)] hover:text-[var(--plc-accent)] active:text-[var(--plc-accent-pressed)]"
+                  title={`Open ${w().name}, which sets this ${def()?.label ?? props.metric} (Shift+Enter)`}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    openWitness();
+                  }}
+                >
+                  in <span class="text-[var(--plc-on-muted)] underline decoration-dotted underline-offset-2">{w().name}</span>
+                  {w().start_line > 0 ? ` · L${w().start_line}` : ""}
+                </button>
+              )}
+            </Show>
           </Show>
-        </Show>
+        </div>
       </div>
       {/* Always laid out, shown on hover or focus, so the value and path never move. */}
       <button
