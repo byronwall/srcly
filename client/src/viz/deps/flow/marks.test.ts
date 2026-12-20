@@ -11,9 +11,10 @@ describe("flow marks", () => {
     const kinds: RouteGraphResult["nodes"][number]["kind"][] = ["route", "occurrence", "control", "origin", "field", "terminal", "frontier"];
     for (const kind of kinds) expect(isFlowMark(MARK_OF_KIND[kind]), kind).toBe(true);
     expect([...FLOW_MARK_ORDER].sort()).toEqual(Object.keys(FLOW_MARKS).sort());
-    // Anchor graphs reuse the route's accent for the anchor and the frontier's warning for a boundary.
     expect(Object.values(FLOW_MARKS).every((m) => /^#[0-9a-f]{6}$/.test(m.color))).toBe(true);
-    expect(new Set(Object.values(FLOW_MARKS).map((m) => m.color)).size).toBeGreaterThanOrEqual(6);
+    // A hue means "look here": the focus and where the proof stops. Every other kind shares one ink.
+    const hued = Object.entries(FLOW_MARKS).filter(([, m]) => m.token !== "--plc-secondary").map(([k]) => k).sort();
+    expect(hued).toEqual(["anchor", "boundary", "frontier", "route"]);
   });
 
   it("is not a mark for the import graph's symbol kinds", () => {
