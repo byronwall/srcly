@@ -170,7 +170,7 @@ export default function TreemapTooltip(props: { model: Accessor<TreemapTooltipMo
           </Show>
           {/* The same foot as the Capabilities cards: how a click works here. */}
           <div class="rail-card-foot !mt-2">
-            {m().children.length > 0 || m().moreChildren > 0 ? CLICK_HINT : "Click to select · ⌘-click or double-click to open the code"}
+            {CLICK_HINT}
           </div>
         </div>
       )}
