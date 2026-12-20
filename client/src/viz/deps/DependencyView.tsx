@@ -22,7 +22,9 @@ import {
 } from "./hierarchy";
 import { layoutWithHubs } from "./hubs";
 import type { ViewLayout } from "./layout";
-import { viewContents, viewMetrics, type MetricsIndex } from "./metrics";
+import { viewContents, viewMetrics, viewSignals, type MetricsIndex } from "./metrics";
+import { useCutoffs } from "../signal/context";
+import { CutoffLegend } from "../signal/CutoffLegend";
 import { buildViewModel, DEFAULT_BUDGET, type ViewNode } from "./viewModel";
 import { folderOf, graphIdFor, isDataFlow, isSymbols, splitAt } from "../../navigation/location";
 import { addAnchorPatch, refsPatch, tracePatch } from "../../navigation/nodeActions";
@@ -325,6 +327,14 @@ function ImportView(props: {
     return l && idx ? viewMetrics(idx, l.nodes.map((n) => n.node), props.metricsIndex) : undefined;
   });
 
+  // Each box's mention under the scope's cutoffs: recoloring repaints only.
+  const cutoffs = useCutoffs();
+  const boxSignals = createMemo(() => {
+    const l = layout();
+    const idx = index();
+    return l && idx ? viewSignals(idx, l.nodes.map((n) => n.node), props.metricsIndex, cutoffs()) : undefined;
+  });
+
   // Folder boxes' children by size, for their contents strip and card.
   const boxContents = createMemo(() => {
     const l = layout();
@@ -472,10 +482,14 @@ function ImportView(props: {
                 onMenu={openMenu}
                 ref={(api) => (canvas = api)}
                 metrics={boxMetrics()}
+                signals={boxSignals()}
                 contents={boxContents()}
                 colorMetric={props.colorMetric}
               />
               <DependencyLegend />
+              <div class="pointer-events-none absolute bottom-3 left-3 z-10 rounded border border-[var(--plc-border)] bg-[var(--plc-surface)]/95 px-2 py-1 shadow-sm">
+                <CutoffLegend />
+              </div>
             </>
           )}
         </Show>

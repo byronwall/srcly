@@ -12,6 +12,7 @@ import {
   topChildren,
 } from "./useTreemapTooltip";
 import { formatBytes } from "../../../utils/metricsStore";
+import { buildCutoffs, signalOf, SIGNAL_FILL } from "../../signal/cutoffs";
 
 describe("notAnalyzedLines", () => {
   it("is empty for analyzed files", () => {
@@ -74,11 +75,15 @@ describe("topChildren", () => {
     expect(more).toBe(1);
   });
 
-  it("gives each child its share of the parent, tile color and coloring-metric value", () => {
-    const { children } = topChildren(fileNode(), "complexity");
+  it("gives each child its share of the parent, mention and coloring-metric value", () => {
+    const file = fileNode();
+    const cutoffs = buildCutoffs(file.data, "complexity");
+    const { children } = topChildren(file, "complexity", undefined, undefined, cutoffs);
     const run = children[0];
     expect(run.share).toBeCloseTo(120 / 245);
-    expect(run.color).toMatch(/^#[0-9a-f]{6}$/);
+    // The swatch is the scope's mention for that scope, as the treemap draws it.
+    const signal = signalOf(cutoffs, file.children!.find((c) => c.data.name === "run_pipeline")!.data.metrics);
+    expect(run.color).toBe(signal === "red" || signal === "yellow" ? SIGNAL_FILL[signal] : undefined);
     expect(run.metric).toBe("7");
     expect(topChildren(fileNode(), "loc").children[0].metric).toBe("");
   });

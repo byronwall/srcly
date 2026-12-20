@@ -83,10 +83,9 @@ export default function TreemapTooltip(props: { model: Accessor<TreemapTooltipMo
           <Show when={m().primary}>
             {(p) => (
               <div class="mt-1.5 flex items-center gap-1.5">
-                <span
-                  class="size-2.5 shrink-0 rounded-[2px] border border-black/15"
-                  style={{ background: p().color }}
-                />
+                <Show when={p().color}>
+                  {(fill) => <span class="size-2.5 shrink-0 rounded-[2px] border border-black/15" style={{ background: fill() }} />}
+                </Show>
                 <span class="text-[var(--plc-on-muted)]">{p().label}</span>
                 <Show when={p().value}>
                   <span class="plc-data-sm font-semibold text-[var(--plc-on-surface)]">{p().value}</span>
@@ -140,8 +139,9 @@ export default function TreemapTooltip(props: { model: Accessor<TreemapTooltipMo
                     <>
                       <span class="flex min-w-0 items-center gap-1.5">
                         <span
-                          class="size-2 shrink-0 rounded-[2px] border border-black/15"
-                          style={{ background: child.color }}
+                          class="size-2 shrink-0 rounded-[2px]"
+                          classList={{ "border border-black/15": !!child.color }}
+                          style={{ background: child.color ?? "transparent" }}
                         />
                         <span class="plc-data-sm truncate text-[var(--plc-on-surface)]">
                           {child.name}

@@ -8,9 +8,9 @@ import {
   edgeStrokeWidth,
   EXTERNAL_BOX_DASH,
 } from "./encoding";
-import { TREEMAP_RAMP, rampColor } from "../treemap/utils/colors";
 import { CycleIcon, FlowIcon, HubGlyph } from "./DependencyCanvas";
 import { HUB_STYLES } from "./hubs";
+import { SIGNAL_FILL } from "../signal/cutoffs";
 
 const COLLAPSED_KEY = "srcly.depsLegendCollapsed";
 
@@ -90,24 +90,23 @@ function FrameSwatch(props: { opened?: boolean }) {
   );
 }
 
-/** Box fill: the treemap's color ramp. */
-function FillSwatch() {
+/** A flagged box: the mention's color mixed into the fill. */
+function FlagSwatch() {
   return (
     <svg width={SW} height={SH} viewBox={`0 0 ${SW} ${SH}`} aria-hidden="true">
-      <For each={TREEMAP_RAMP}>
-        {(c, i) => <rect x={1 + i() * ((SW - 2) / TREEMAP_RAMP.length)} y="2" width={(SW - 2) / TREEMAP_RAMP.length} height={SH - 4} fill={c} />}
-      </For>
+      <rect x="1" y="2" width={SW / 2 - 2} height={SH - 4} rx="2.5" fill="#EFA79F" stroke="var(--plc-border-strong)" stroke-width="0.75" />
+      <rect x={SW / 2 + 1} y="2" width={SW / 2 - 2} height={SH - 4} rx="2.5" fill="#F8E29C" stroke="var(--plc-border-strong)" stroke-width="0.75" />
     </svg>
   );
 }
 
-/** A folder's contents strip: children by LOC, on a white track. */
+/** A folder's contents strip: children by LOC, calm gray with one flagged child. */
 function StripSwatch() {
   return (
     <svg width={SW} height={SH} viewBox={`0 0 ${SW} ${SH}`} aria-hidden="true">
       <rect x="1" y="4.5" width={SW - 2} height="5" rx="2" fill="var(--plc-surface)" stroke="var(--plc-border)" stroke-width="0.5" />
-      <For each={[[0, 11, 0.85], [11, 8, 0.6], [19, 5, 0.3], [24, 4, 0.1]] as const}>
-        {([x, w, t]) => <rect x={1.5 + x} y="5" width={w - 1} height="4" rx="1.2" fill={rampColor(t)} />}
+      <For each={[[0, 11, SIGNAL_FILL.red], [11, 8, "var(--plc-border-strong)"], [19, 5, "var(--plc-border-strong)"], [24, 4, "var(--plc-border-strong)"]] as const}>
+        {([x, w, fill]) => <rect x={1.5 + x} y="5" width={w - 1} height="4" rx="1.2" fill={fill} />}
       </For>
     </svg>
   );
@@ -141,23 +140,12 @@ function FlowSwatch() {
   );
 }
 
-/** The metric bar: how far along the treemap's ramp a box sits. */
-function MetricSwatch() {
-  return (
-    <svg width={SW} height={SH} viewBox={`0 0 ${SW} ${SH}`} aria-hidden="true">
-      <rect x="1" y="4.5" width={SW - 2} height="5" rx="2.5" fill="var(--plc-surface-muted)" stroke="var(--plc-border)" stroke-width="0.5" />
-      <rect x="1" y="4.5" width={(SW - 2) * 0.7} height="5" rx="2.5" fill={rampColor(0.7)} />
-    </svg>
-  );
-}
-
 const GROUPS: { title: string; items: { swatch: () => JSX.Element; label: string }[] }[] = [
   {
     title: "Color",
     items: [
-      { swatch: () => <FillSwatch />, label: "Tint: the color metric, on the treemap's scale" },
-      { swatch: () => <MetricSwatch />, label: "Bar: that metric's value" },
-      { swatch: () => <StripSwatch />, label: "Strip: what a folder holds, sized by LOC, colored by the metric" },
+      { swatch: () => <FlagSwatch />, label: "Red or yellow: flagged by the color metric's cutoffs, as on the treemap (key at the bottom left)" },
+      { swatch: () => <StripSwatch />, label: "Strip: what a folder holds, sized by LOC; flagged children in red or yellow" },
       { swatch: () => <AccentSwatch />, label: "Blue: the focus, the selection and hovered edges" },
     ],
   },
