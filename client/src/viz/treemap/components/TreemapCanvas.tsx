@@ -9,14 +9,10 @@ import type { HierarchyRectangularNode } from "d3";
 import { zoomTransforms } from "../utils/zoom";
 import { truncateTextToWidth } from "../../../utils/svgText";
 import {
-  TREEMAP_NA_HATCH,
   metricIsNA,
-  treemapFillColor,
-  treemapLabelColor,
-  treemapRampPosition,
 } from "../utils/colors";
 import * as d3 from "d3";
-import { artStyle, patternId, type ArtStyle, type PatternId } from "../utils/artStyles";
+import { ART, patternId, type ArtStyle, type PatternId } from "../utils/artStyles";
 import { holdsFunctions, type ArtModel, type PatternLevel } from "../utils/artModel";
 import {
   buildTileHitIndex,
@@ -53,20 +49,11 @@ type TreemapCanvasProps = {
   artModel?: () => ArtModel;
 };
 
-const FOLDER_STROKE = "#cbd5e1";
-const LEAF_STROKE = "#ffffff";
 const ACTIVE_STROKE = "#2563eb";
 const HIT_KEYS = new Set(["ArrowDown", "ArrowLeft", "ArrowRight", "ArrowUp"]);
 // Folder headers stay in the UI face; file and scope names are code, so mono.
 const FOLDER_FONT = '"Inter Variable", Inter, ui-sans-serif, system-ui, sans-serif';
 const CODE_FONT = '"IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, monospace';
-const FALLBACK_FOLDER_LABEL = "#0f172a";
-
-/** The design token for strong text, read once (canvas can't use CSS vars). */
-function folderLabelColor(): string {
-  const value = getComputedStyle(document.documentElement).getPropertyValue("--plc-on-surface").trim();
-  return value || FALLBACK_FOLDER_LABEL;
-}
 
 function tileKey(node: TreemapTile | null): string | null {
   if (!node) return null;
@@ -80,58 +67,6 @@ function tileKey(node: TreemapTile | null): string | null {
     current = current.parent as TreemapTile | null;
   }
   return segments.reverse().join("/");
-}
-
-/** Diagonal hatch over an N/A tile, clipped to it, so N/A never looks like a measured value. */
-function drawNAHatch(context: CanvasRenderingContext2D, x: number, y: number, w: number, h: number) {
-  context.save();
-  context.beginPath();
-  context.rect(x, y, w, h);
-  context.clip();
-  context.strokeStyle = TREEMAP_NA_HATCH;
-  context.lineWidth = 1;
-  context.beginPath();
-  for (let d = -h; d < w; d += 5) {
-    context.moveTo(x + d, y + h);
-    context.lineTo(x + d + h, y);
-  }
-  context.stroke();
-  context.restore();
-}
-
-function relativeDepth(node: TreemapTile): number {
-  let current: TreemapTile | null = node;
-  while (current) {
-    if (current.data?.type === "file") return node.depth - current.depth;
-    current = current.parent as TreemapTile | null;
-  }
-  return node.depth;
-}
-
-function labelStyle(node: TreemapTile) {
-  const width = Math.max(0, node.x1 - node.x0);
-  const height = Math.max(0, node.y1 - node.y0);
-  const type = node.data?.type;
-  const kind = type === "folder" ? "folder" : type === "file" ? "file" : "chunk";
-  const minDim = Math.min(width, height);
-  const fontSize = kind === "folder"
-    ? Math.min(14, Math.max(9, minDim / 6))
-    : kind === "file"
-      ? Math.min(12, Math.max(8, minDim / 7))
-      : Math.min(13, Math.max(8, minDim / 6));
-  const roundedFontSize = Math.round(fontSize * 2) / 2;
-  const weight = kind === "folder" ? "650" : kind === "file" ? "500" : "400";
-  const x = kind === "chunk" ? 2 : 4;
-  const y = kind === "chunk" ? 10 : 13;
-  const maxWidth = width - x - 4;
-  return {
-    kind,
-    x,
-    y,
-    maxWidth,
-    fontSize: roundedFontSize,
-    font: `${weight} ${roundedFontSize}px ${kind === "folder" ? FOLDER_FONT : CODE_FONT}`,
-  };
 }
 
 /** Its file's depth when the tile is a function inside a file; -1 otherwise. */
@@ -299,12 +234,12 @@ function paintArt(
     // Inside one file: the file itself is the field (code outside any function),
     // and a function that holds others is a frame with its name in a band.
     const chunk = type !== "folder" && type !== "file";
-    if (!style.chunkFill && node.depth === 0 && type === "file") {
+    if (node.depth === 0 && type === "file") {
       context.fillStyle = CODE_FIELD;
       context.fillRect(x, y, w, h);
       continue;
     }
-    if (!style.chunkFill && chunk && holdsFunctions(node)) {
+    if (chunk && holdsFunctions(node)) {
       const outer = style.outer(node);
       const band = style.band(node);
       // A hot frame shows its color in its name band; with no band, in its whole field.
@@ -386,8 +321,7 @@ function paintArt(
     } else {
       const metrics = node.data?.metrics ?? {};
       const na = metricIsNA(metricId, metrics);
-      const tone = { t: na ? 0 : treemapRampPosition(metricId, metrics), rank: 0, na };
-      fill = type === "file" ? style.fileFill(tone) : style.chunkFill?.(tone) ?? style.fileFill(tone);
+      fill = na ? style.signalFill.na : style.signalFill.calm;
     }
     context.save();
     if (node === hovered) context.filter = "brightness(1.08) saturate(1.1)";
@@ -436,7 +370,6 @@ export default function TreemapCanvas(props: TreemapCanvasProps) {
   let paintedMetric = "";
   let animations: Animation[] = [];
   const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
-  const folderLabel = folderLabelColor();
 
   function finishMotion() {
     for (const animation of animations) animation.cancel();
@@ -452,14 +385,13 @@ export default function TreemapCanvas(props: TreemapCanvasProps) {
 
   const visibleNodes = createMemo(() => {
     const tiles = getVisibleTiles(props.nodes(), props.width(), props.height(), props.minNodeSize());
-    // Styles that paint a file as one plane drop its functions, unless the view is that file.
-    if (artStyle().id === "current" || artStyle().chunkFill) return tiles;
+    // A file is one plane: drop its functions, unless the view is that file.
     return tiles.filter((node) => fileDepthOf(node) <= 0);
   });
   // Art styles paint every tile down to 1px, so a dense region reads as texture, not a hole.
   const paintNodes = createMemo(() => {
     const tiles = getVisibleTiles(props.nodes(), props.width(), props.height(), 1);
-    return artStyle().chunkFill ? tiles : tiles.filter((node) => fileDepthOf(node) <= 0);
+    return tiles.filter((node) => fileDepthOf(node) <= 0);
   });
   const hitIndex = createMemo(() =>
     buildTileHitIndex(visibleNodes(), props.width(), props.height())
@@ -514,74 +446,18 @@ export default function TreemapCanvas(props: TreemapCanvasProps) {
     context.clearRect(0, 0, width, height);
     const nodes = visibleNodes();
     const hoveredNode = hovered();
-    const style = artStyle();
-    const art = style.id !== "current";
+    const style = ART;
     const model = props.artModel?.();
-    if (art && model) {
+    if (model) {
       const unnamed = paintArt(context, paintNodes(), style, model, patternId(), props.metricId(), hoveredNode, width, height);
       canvas.dataset.unnamedTiles = String(unnamed);
-    }
-
-    for (const node of art ? [] : nodes) {
-      const data = node.data;
-      const isFolder = data?.type === "folder";
-      const isHovered = hoveredNode === node;
-      context.save();
-      if (isHovered && !props.altPressed() && !props.isolateMode()) {
-        context.filter = "brightness(1.1)";
-      }
-      context.fillStyle = isFolder
-        ? "#ffffff"
-        : treemapFillColor(props.metricId(), data?.metrics ?? {}, relativeDepth(node));
-      context.fillRect(node.x0, node.y0, node.x1 - node.x0, node.y1 - node.y0);
-      if (!isFolder && metricIsNA(props.metricId(), data?.metrics)) {
-        drawNAHatch(context, node.x0, node.y0, node.x1 - node.x0, node.y1 - node.y0);
-      }
-      context.restore();
-
-      context.lineWidth = isHovered
-        ? props.altPressed() || props.isolateMode() ? 2 : 1.5
-        : isFolder ? 1 : 0.5;
-      context.strokeStyle = isHovered && props.altPressed()
-        ? "#ef4444"
-        : isHovered && props.isolateMode()
-          ? "#ffffff"
-          : isFolder ? FOLDER_STROKE : LEAF_STROKE;
-      const halfPixel = context.lineWidth / 2;
-      context.strokeRect(
-        node.x0 + halfPixel,
-        node.y0 + halfPixel,
-        Math.max(0, node.x1 - node.x0 - context.lineWidth),
-        Math.max(0, node.y1 - node.y0 - context.lineWidth)
-      );
-
-      const widthPx = node.x1 - node.x0;
-      const heightPx = node.y1 - node.y0;
-      const label = labelStyle(node);
-      if (
-        (label.kind === "folder" && widthPx > 30 && heightPx > 20) ||
-        (label.kind === "file" && widthPx > 40 && heightPx > 15) ||
-        (label.kind === "chunk" && widthPx > 50 && heightPx > 20)
-      ) {
-        const name = String(data?.name ?? "");
-        const text = truncateTextToWidth(name, label.maxWidth, label.font);
-        if (text) {
-          context.font = label.font;
-          context.textBaseline = "alphabetic";
-          const textColor = label.kind === "folder"
-            ? folderLabel
-            : treemapLabelColor(props.metricId(), data?.metrics ?? {}, relativeDepth(node));
-          context.fillStyle = textColor;
-          context.fillText(text, node.x0 + label.x, node.y0 + label.y);
-        }
-      }
     }
 
     const activeNode = active();
     // The keyboard's place, when it is not the selection (arrow keys select as they move).
     if (activeNode && activeNode.depth > 0 && nodes.includes(activeNode) && activeNode !== selectedTile()) {
       context.lineWidth = 2.5;
-      context.strokeStyle = art ? style.selection : ACTIVE_STROKE;
+      context.strokeStyle = style.selection;
       context.strokeRect(
         activeNode.x0 + 1.25,
         activeNode.y0 + 1.25,
@@ -595,7 +471,7 @@ export default function TreemapCanvas(props: TreemapCanvasProps) {
       const w = sel.x1 - sel.x0;
       const h = sel.y1 - sel.y0;
       context.lineWidth = 3;
-      context.strokeStyle = art ? style.selection : ACTIVE_STROKE;
+      context.strokeStyle = style.selection;
       context.strokeRect(sel.x0 + 1.5, sel.y0 + 1.5, Math.max(0, w - 3), Math.max(0, h - 3));
       if (w > 10 && h > 10) {
         context.lineWidth = 1;
@@ -720,7 +596,6 @@ export default function TreemapCanvas(props: TreemapCanvasProps) {
       props.onHover(null, null);
     }
     props.metricId();
-    artStyle();
     patternId();
     props.artModel?.();
     props.altPressed();

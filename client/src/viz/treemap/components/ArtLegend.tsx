@@ -1,19 +1,13 @@
 import { For, Show, type JSX } from "solid-js";
 import { metricDef, metricLabel } from "../../../utils/metricsStore";
-import { TREEMAP_GRADIENT, TREEMAP_NA_BACKGROUND } from "../utils/colors";
 import {
-  ART_STYLES,
   PATTERNS,
   PATTERN_VARS,
-  artStyle,
-  artStyleId,
   patternId,
   patternVar,
   patternVarId,
-  setArtStyleId,
   setPatternId,
   setPatternVarId,
-  type ArtStyleId,
   type PatternId,
 } from "../utils/artStyles";
 import type { ArtModel, PatternLevel } from "../utils/artModel";
@@ -82,11 +76,10 @@ function Picker<T extends string>(props: {
 /**
  * The map's key, always on screen under it: what each color and each
  * pattern step means here, with the real value range and file count, plus
- * the style, pattern and pattern-variable pickers.
+ * the pattern and pattern-variable pickers.
  */
 export default function ArtLegend(props: { model: ArtModel | null; metricId: string }) {
   const short = () => metricDef(props.metricId)?.short_label ?? metricLabel(props.metricId);
-  const art = () => artStyle().id !== "current";
   const pvar = () => patternVar();
   return (
     <div
@@ -96,20 +89,9 @@ export default function ArtLegend(props: { model: ArtModel | null; metricId: str
       <div class="flex flex-wrap items-center gap-x-3 gap-y-1">
         <span class="font-semibold uppercase tracking-wide text-[10px]" title={metricLabel(props.metricId)}>
           Color · {short()}
-          <Show when={art() && props.model?.unit === "function"}> · per function</Show>
+          <Show when={props.model?.unit === "function"}> · per function</Show>
         </span>
-        <Show
-          when={art() && props.model}
-          fallback={
-            <span class="flex items-center gap-1.5">
-              <span>Fine</span>
-              <span class="inline-block h-2.5 w-24 rounded-sm" style={{ background: TREEMAP_GRADIENT }} />
-              <span>Needs attention</span>
-              <span class="ml-2 inline-block h-2.5 w-4 rounded-sm border border-[var(--plc-border)]" style={{ background: TREEMAP_NA_BACKGROUND }} />
-              <span>N/A</span>
-            </span>
-          }
-        >
+        <Show when={props.model}>
           <For each={props.model!.colors}>
             {(c) => (
               <span class="flex items-center gap-1" title={`${files(c.files)} drawn in this color`}>
@@ -122,7 +104,7 @@ export default function ArtLegend(props: { model: ArtModel | null; metricId: str
         </Show>
       </div>
 
-      <Show when={art() && props.model && patternId() !== "none"}>
+      <Show when={props.model && patternId() !== "none"}>
         <div class="flex flex-wrap items-center gap-x-3 gap-y-1">
           <span class="font-semibold uppercase tracking-wide text-[10px]" title={pvar().unit}>
             Pattern · {pvar().label}
@@ -150,12 +132,9 @@ export default function ArtLegend(props: { model: ArtModel | null; metricId: str
       </Show>
 
       <div class="ml-auto flex items-center gap-2">
-        <Picker<ArtStyleId> label="Style" value={artStyleId()} options={ART_STYLES} onChange={setArtStyleId} />
-        <Show when={art()}>
-          <Picker<PatternId> label="Pattern" value={patternId()} options={PATTERNS} onChange={setPatternId} />
-          <Show when={patternId() !== "none"}>
-            <Picker<string> label="Shows" value={patternVarId()} options={PATTERN_VARS} onChange={setPatternVarId} />
-          </Show>
+        <Picker<PatternId> label="Pattern" value={patternId()} options={PATTERNS} onChange={setPatternId} />
+        <Show when={patternId() !== "none"}>
+          <Picker<string> label="Shows" value={patternVarId()} options={PATTERN_VARS} onChange={setPatternVarId} />
         </Show>
       </div>
     </div>
