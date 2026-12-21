@@ -203,6 +203,14 @@ export function MetricsTable(props: {
                             </button>
                           )}
                         </Show>
+                        {/* Why the file has no value: the reason the server gave, not a bare N/A. */}
+                        <Show when={row.file === null && naReasonFor(props.fileNode?.metrics, row.id)}>
+                          {(reason) => (
+                            <span data-na-row-reason class="plc-data-sm block truncate font-normal text-[var(--plc-on-subtle)]" title={reason()}>
+                              {reason()}
+                            </span>
+                          )}
+                        </Show>
                         {/* How far the value sits from the file's other functions; text, so it survives a saturated color. */}
                         <Show when={rank(row.id, row.scope)}>
                           {(r) => (
