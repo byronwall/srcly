@@ -212,6 +212,30 @@ def test_files_that_keep_changing_start_at_most_one_more_run_per_scan(engine, mo
     assert checks.latest(tmp_path) is third and len(engine.queries) == 6
 
 
+def test_a_scan_that_loses_the_start_race_still_gets_a_run(engine, monkeypatch, tmp_path):
+    # TASK-0191 break-it X17: another run takes the slot between auto_start's test and its start.
+    prints = {"fp": "f1"}
+    monkeypatch.setattr(checks.cache, "fingerprint", lambda root: prints["fp"])
+    gate = threading.Event()
+    engine.on_query = lambda: gate.wait(5)
+    real = checks.facts.snapshot
+    taken = []
+
+    def snapshot(root, fingerprint):
+        if not taken:
+            taken.append(checks.start(root, "f1", "facts"))  # a Run check click lands in the gap
+        return real(root, fingerprint)
+
+    monkeypatch.setattr(checks.facts, "snapshot", snapshot)
+    prints["fp"] = "f2"
+    assert checks.auto_start(tmp_path, "f2") is None  # lost the race: f2 is left pending
+    gate.set()
+    first = _wait(taken[0])
+    assert first.status == "stale"
+    follow = _wait(_started(tmp_path, after=first))
+    assert follow.status == "done" and real(tmp_path, "f2").status == "ok"
+
+
 def test_an_auto_run_leaves_open_an_engine_the_tab_used_meanwhile(engine, monkeypatch, tmp_path):
     # TASK-0191 break-it C4: the tab opens the Data flow view while the auto run holds the engine it started.
     monkeypatch.setattr(checks.cache, "fingerprint", lambda root: "f1")

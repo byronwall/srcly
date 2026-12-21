@@ -70,12 +70,20 @@ def latest(root: Path) -> Optional[Check]:
     return _checks.get(root.resolve())
 
 
-def start(root: Path, fingerprint: Optional[str], kind: str, *, registry: Any = None, auto: bool = False) -> Check:
-    """Start a run on a thread. Raises ``RuntimeError`` while one is running for ``root``."""
+def start(
+    root: Path, fingerprint: Optional[str], kind: str, *, registry: Any = None, auto: bool = False, pending: Optional[str] = None
+) -> Check:
+    """
+    Start a run on a thread. Raises ``RuntimeError`` while one is running for
+    ``root``; then ``pending``, if given, is left for that run to check when it
+    ends, in the same lock step as the test, so no scan's files are lost.
+    """
     root = root.resolve()
     with _lock:
         current = _checks.get(root)
         if current is not None and current.status == "running":
+            if pending is not None:
+                _pending[root] = pending
             raise RuntimeError(f"The {current.kind} check is still running")
         check = Check(kind, auto=auto)
         _checks[root] = check
@@ -106,8 +114,9 @@ def auto_start(root: Path, fingerprint: Optional[str], registry: Any = None) -> 
         found = (registry or dataflow_engine.registry).probe(root)
         if not found.available or found.language != "typescript":
             return None
-        # Marked once the run starts: a start that raises (another run began) leaves this fingerprint to the run's end.
-        check = start(root, fingerprint, "facts", registry=registry, auto=True)
+        # Marked once the run starts. If another run began since the test above, start leaves this fingerprint
+        # pending for that run's end (break-it X17) and raises.
+        check = start(root, fingerprint, "facts", registry=registry, auto=True, pending=fingerprint)
         _auto_tried[root] = fingerprint
         return check
     except Exception:  # noqa: BLE001 - a scan never fails for its background check
