@@ -379,7 +379,7 @@ def package_gate(config: Path, stop: Optional[Path]) -> tuple[str, bool]:
 
 
 class TscTool(Tool):
-    def __init__(self, root: Path, config: Path, binary: Path, label_base: Path, newer_options: bool = False) -> None:
+    def __init__(self, root: Path, config: Path, binary: Path, label_base: Path, newer_options: bool = False, home: Optional[Path] = None) -> None:
         name = rel_label(config, label_base)
         super().__init__(
             id=f"tsc:{name}",
@@ -390,6 +390,7 @@ class TscTool(Tool):
             extensions=TS_EXTENSIONS,
             timeout=timeout_for("tsc"),
             signature_paths=(binary, config),
+            home=home,
         )
         self.config = config
         self.binary = binary
@@ -603,7 +604,9 @@ def eslint_scopes(config: Path, files: list[str], timeout: float) -> tuple[Optio
 
 
 class EslintTool(Tool):
-    def __init__(self, root: Path, config: Path, binary: Path, label_base: Path, nested: tuple[Path, ...] = ()) -> None:
+    def __init__(
+        self, root: Path, config: Path, binary: Path, label_base: Path, home: Optional[Path] = None, nested: tuple[Path, ...] = (),
+    ) -> None:
         name = rel_label(config, label_base)
         super().__init__(
             id=f"eslint:{name}",
@@ -614,16 +617,17 @@ class EslintTool(Tool):
             extensions=ESLINT_EXTENSIONS,
             timeout=timeout_for("eslint"),
             signature_paths=(binary, config),
+            home=home,
+            home_exclude=nested,
         )
         self.config = config
         self.binary = binary
-        self.nested = nested
 
     def check(self):
         cwd = self.config.parent
         target = str(self.root) if self.root != cwd and cwd in self.root.parents else "."
         note_config_inputs(self.config)
-        skip = [arg for d in self.nested for arg in ("--ignore-pattern", f"{d.relative_to(cwd).as_posix()}/**")]
+        skip = [arg for d in self.home_exclude for arg in ("--ignore-pattern", f"{d.relative_to(cwd).as_posix()}/**")]
         out = run_process([str(self.binary), "--format", "json", *skip, target], cwd, self.timeout)
         if out.returncode not in (0, 1):
             # ESLint's generic banner precedes the real error, which can contain
@@ -632,9 +636,7 @@ class EslintTool(Tool):
                 raise ToolFailed("all selected files are ignored; check ignore and file patterns in the ESLint config")
             raise ToolFailed(f"exit code {out.returncode}; run ESLint directly for details")
         findings, files, unread = parse_eslint(out.stdout or "[]", self.id)
-        scope = str(self.root)
-        nested = tuple(str(d) + os.sep for d in self.nested)
-        mine = lambda path: path.startswith(scope) and not path.startswith(nested)  # noqa: E731
+        mine = self.meant
         self.unread = {p: why for p, why in unread.items() if mine(p)}
         files = [f for f in files if mine(f)]
         self.scopes, self.reports = eslint_scopes(self.config, files, self.timeout)
@@ -678,26 +680,27 @@ def plan(root: Path, stop: Optional[Path] = None) -> list[Tool]:
     configured = _configured(root, stop)
     eslint = [config for tool, config, *_ in configured if tool == "eslint"]
     for tool, config, binary, why, skip, newer in configured:
-        if skip or binary is None:
+        # One scope per config, set here and shared by its run, its failure and its skip: the config's folder,
+        # less the folders of nested flat ESLint configs, which their own run decides.
+        home = home_of(config, root)
+        nested = tuple(nested_flat(config, eslint)) if tool == "eslint" else ()
+        if why:
             # Planned, so the skip is named wherever the results go (report, overlay, findings), and its files read
-            # as not checked by it: a count there is a lower bound. A package without its dependencies, or a
-            # configured tsc or eslint with no binary.
+            # as not checked by it: a count there is a lower bound. A package without its dependencies, a config
+            # with no binary, or one over the limit.
             name = rel_label(config, label_base)
             exts = TS_EXTENSIONS if tool == "tsc" else ESLINT_EXTENSIONS
-            out.append(SkippedTool(f"{tool}:{name}", tool, f"{tool} ({name})", config.parent, exts, skip or why))
-        elif not why:
+            out.append(SkippedTool(f"{tool}:{name}", tool, f"{tool} ({name})", root, exts, why, home=home, home_exclude=nested))
+        else:
             out.append(
-                TscTool(root, config, binary, label_base, newer) if tool == "tsc"
-                else EslintTool(root, config, binary, label_base, tuple(nested_flat(config, eslint)))
+                TscTool(root, config, binary, label_base, newer, home) if tool == "tsc"
+                else EslintTool(root, config, binary, label_base, home, nested)
             )
     return out
 
 
-def unscheduled(root: Path, stop: Optional[Path] = None) -> list[tuple[str, str, str]]:
-    """Configured checks that ``plan`` leaves out: (tool, label, reason)."""
-    label_base = stop or root
-    return [
-        (tool, f"{tool} ({rel_label(config, label_base)})", why)
-        for tool, config, binary, why, skip, _ in _configured(root, stop)
-        if why and not skip and binary is not None
-    ]
+def home_of(config: Path, root: Path) -> Optional[Path]:
+    """The folder a config's run is meant to check under ``root``: the config's folder, or ``root`` (``None``) when
+    the config sits above it."""
+    folder = config.parent
+    return folder if folder == root or root in folder.parents else None

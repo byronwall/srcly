@@ -15,13 +15,10 @@ from __future__ import annotations
 
 from collections import Counter
 from pathlib import PurePosixPath
-from typing import Any, Optional, Sequence
+from typing import Any, Optional
 
 from app.services.findings import listing, stakes
 from app.services.findings.projection import STATUS, Projection, holders
-
-Skipped = Sequence[tuple[str, str, str]]
-
 
 def under(path: Optional[str], at: str) -> bool:
     """Whether the relative ``path`` is ``at`` or inside it, by path components: ``app-old`` is not under ``app``."""
@@ -70,7 +67,7 @@ def rows(view: Projection, at: str = "") -> list[dict[str, Any]]:
     return out
 
 
-def payload(view: Projection, skipped: Skipped = (), at: str = "") -> dict[str, Any]:
+def payload(view: Projection, at: str = "") -> dict[str, Any]:
     """
     The Findings view's whole answer for one scan and folder: status, the checks that ran, the rules (one entry
     per rule and stakes level, its count and status the projection's cell for the rule at ``at``), the ranked
@@ -101,7 +98,7 @@ def payload(view: Projection, skipped: Skipped = (), at: str = "") -> dict[str, 
         c = view.cell(rule, level, at)
         rules.append({"rule": rule, "stakes": level, "source": source, "count": c["count"] or 0, "outside": skipped_here[key],
                       "status": STATUS.get(c["state"], c["state"]), "reason": c["reason"]})
-    gaps = view.gaps(skipped)
+    gaps = view.gaps()
     return {
         "status": "ok",
         "reason": "",

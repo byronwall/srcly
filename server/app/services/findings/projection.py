@@ -323,14 +323,13 @@ class Projection:
                 partial[at] = c["reason"]
         return {"counts": counts, "errors": errors, "na": na, "partial": partial}
 
-    def gaps(self, skipped=()) -> list[dict[str, str]]:
+    def gaps(self) -> list[dict[str, str]]:
         """What did not run in full, checker by checker: the view's "N not checked" (tool outcomes, not files)."""
         from app.services.findings.listing import _unchecked, _unread
 
         tools = self.result.tools
         return (
             [{"checker": t.label, "reason": t.reason} for t in tools if not t.ok]
-            + [{"checker": label, "reason": reason} for _, label, reason in skipped]
             + [{"checker": t.label, "reason": _unchecked(rule, why)} for t in tools if t.ok for rule, why in t.unchecked.items()]
             + [{"checker": t.label, "reason": _unread(t.unread)} for t in tools if t.ok and t.unread]
             + [{"checker": t.label, "reason": "did not say which rules it ran on which files: its rules read N/A (coverage unknown)"}

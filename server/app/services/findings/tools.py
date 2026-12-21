@@ -10,7 +10,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import ClassVar, Optional, Sequence
 
-from app.services.findings.model import Finding, Source, ToolRun
+from app.services.findings.model import Finding, Source, ToolRun, _under
 
 
 class ToolFailed(Exception):
@@ -65,6 +65,11 @@ class Tool:
     """Binary and config files whose change should invalidate cached findings."""
     exclude_dirs: tuple[Path, ...] = field(default_factory=tuple)
     """Folders left to other tools."""
+    home: Optional[Path] = None
+    """The folder this run is meant to check (``None``: ``root``), less ``home_exclude``: what a run that fails or is
+    skipped leaves unchecked, and what a project tool keeps of its output. The plan sets both once, so the run, its
+    failure and its skip agree (a tsc or eslint config's folder, less the nested flat ESLint configs' folders)."""
+    home_exclude: tuple[Path, ...] = field(default_factory=tuple)
     rules: ClassVar[tuple[str, ...]] = ()
     """Every rule this tool can report, when known ahead (srcly's own tools and
     the ast-grep pack). Empty for tsc, eslint and ruff."""
@@ -86,8 +91,12 @@ class Tool:
         """Run and return (findings, files checked or None). Raise ``ToolFailed``."""
         raise NotImplementedError
 
+    def meant(self, path: str) -> bool:
+        """Whether ``path`` is in the folder this run is meant to check (``home`` less ``home_exclude``)."""
+        return _under(path, str(self.home or self.root)) and not any(_under(path, str(d)) for d in self.home_exclude)
+
     def signature(self) -> str:
-        parts = [self.id, self.label]
+        parts = [self.id, self.label, str(self.home or ""), *map(str, self.home_exclude)]
         for path in self.signature_paths:
             try:
                 parts.append(f"{path}:{path.stat().st_mtime_ns}")
@@ -104,6 +113,8 @@ class Tool:
             root=str(self.root),
             extensions=list(self.extensions),
             exclude_dirs=[str(d) for d in self.exclude_dirs],
+            home=str(self.home) if self.home else None,
+            home_exclude=[str(d) for d in self.home_exclude],
             rules=list(self.rules) if self.rules else None,
         )
 
@@ -155,8 +166,11 @@ class SkippedTool(Tool):
     checks line lists it. ``rules``: what it would have reported.
     """
 
-    def __init__(self, id: str, tool: str, label: str, root: Path, extensions: Sequence[str], reason: str, rules: tuple[str, ...] = ()) -> None:
-        super().__init__(id=id, tool=tool, label=label, source="project", root=root, extensions=tuple(extensions))
+    def __init__(
+        self, id: str, tool: str, label: str, root: Path, extensions: Sequence[str], reason: str, rules: tuple[str, ...] = (),
+        home: Optional[Path] = None, home_exclude: tuple[Path, ...] = (),
+    ) -> None:
+        super().__init__(id=id, tool=tool, label=label, source="project", root=root, extensions=tuple(extensions), home=home, home_exclude=home_exclude)
         self.reason = reason
         self.rules = rules
 

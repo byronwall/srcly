@@ -208,11 +208,13 @@ def test_configs_it_cannot_check_make_the_rule_na(tmp_path: Path):
     root = tmp_path.resolve()
     for name in "abcdefg":
         write(root, f"{name}/tsconfig.json", "{}\n")
-    assert copied_type_casts.plan(root) == []
-    skipped = copied_type_casts.unscheduled(root)
-    assert skipped[0] == ("srcly-casts", "srcly type-checked rules (a/tsconfig.json)", "no node_modules/typescript")
-    assert skipped[-1][2] == "over the limit of 6 projects"
-    got = listing.build(root, FindingsResult(root=str(root), status="ok"), [], ["copied-type-cast", "dead-nullish-fallback"], skipped)
+    # Planned as skipped, each over its own folder, so its files read as not checked by the rule.
+    skipped = copied_type_casts.plan(root)
+    assert [(t.label, t.reason, t.home) for t in (skipped[0], skipped[-1])] == [
+        ("srcly type-checked rules (a/tsconfig.json)", "no node_modules/typescript", root / "a"),
+        ("srcly type-checked rules (g/tsconfig.json)", "over the limit of 6 projects", root / "g"),
+    ]
+    got = listing.build(root, run_tools(root, skipped), skipped, ["copied-type-cast", "dead-nullish-fallback"])
     assert [r["count"] for r in got["rules"]] == [None, None]
     assert got["unknown_rules"] == []
     assert "srcly type-checked rules (g/tsconfig.json) not run: over the limit of 6 projects" in got["rules"][0]["reason"]

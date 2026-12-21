@@ -20,7 +20,7 @@ from app.services.findings import astgrep, async_loops, boundaries, builtin_ts, 
 from app.services.findings.model import Finding, FindingsResult, ToolRun
 from app.services.findings.tools import SkippedTool, Tool, run, timed_out
 
-FINDINGS_FORMAT = 8  # 5: Finding.sites; 6: ToolRun.outcome and unread; 7: entries keep the reads of their tools; 8: ToolRun.rules and scopes
+FINDINGS_FORMAT = 9  # 5: Finding.sites; 6: ToolRun.outcome and unread; 7: entries keep the reads of their tools; 8: ToolRun.rules and scopes; 9: ToolRun.home, every unrun config planned as skipped
 MAX_MEMORY_ENTRIES = 8
 MAX_DISK_ENTRIES = 40
 # A thread that outlives its tool's own timeout by this much is abandoned.

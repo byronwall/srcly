@@ -114,6 +114,10 @@ class ToolRun:
     ``extensions`` under ``root``."""
     exclude_dirs: list[str] = field(default_factory=list)
     """Folders it leaves to other tools (srcly's TS rules skip tsc projects)."""
+    home: Optional[str] = None
+    """The folder it was meant to check (``None``: ``root``), less ``home_exclude`` (``Tool.home``): what it covers
+    when it did not say which files it checked, because it failed, was skipped or does not list them."""
+    home_exclude: list[str] = field(default_factory=list)
     unchecked: dict[str, str] = field(default_factory=dict)
     """Rules this run did not check although it ran, with why (``dead-nullish-fallback`` without strictNullChecks)."""
     unread: dict[str, str] = field(default_factory=dict)
@@ -194,7 +198,7 @@ class ToolRun:
             return False
         if self.ok and self.files is not None:
             return path in self._file_set
-        return True
+        return _under(path, self.home or self.root) and not any(_under(path, d) for d in self.home_exclude)
 
     @property
     def _file_set(self) -> frozenset[str]:

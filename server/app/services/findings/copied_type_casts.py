@@ -184,7 +184,7 @@ def project_inputs(directory: Path) -> str:
 class CopiedTypeCastTool(Tool):
     rules = RULES
 
-    def __init__(self, root: Path, config: Path, node: str, label_base: Path, newer_options: bool = False) -> None:
+    def __init__(self, root: Path, config: Path, node: str, label_base: Path, newer_options: bool = False, home: Optional[Path] = None) -> None:
         name = rel_label(config, label_base)
         super().__init__(
             id=f"srcly-casts:{name}",
@@ -196,6 +196,7 @@ class CopiedTypeCastTool(Tool):
             timeout=timeout_for("srcly-casts"),
             # `[classes]` in srcly.toml can hide a file's fallbacks; it sits outside a scoped scan's folder.
             signature_paths=(config, SCRIPT, srcly_config.load(root).repo / srcly_config.FILE_NAME),
+            home=home,
         )
         self.config = config
         self.node = node
@@ -258,22 +259,16 @@ def plan(root: Path, stop: Optional[Path] = None) -> list[Tool]:
 
     label_base = stop or root
     found = _configs(root, stop)
-    configs = [(config, newer) for config, why, _, newer in found if not why]
-    node = locate_node() if configs else None
-    skipped: list[Tool] = [
-        SkippedTool(f"srcly-casts:{rel_label(config, label_base)}", "srcly-casts", f"srcly type-checked rules ({rel_label(config, label_base)})",
-                    config.parent, typescript.TS_EXTENSIONS, skip, RULES)
-        for config, _, skip, _ in found
-        if skip
-    ]
-    return skipped + ([CopiedTypeCastTool(root, config, node, label_base, newer) for config, newer in configs] if node else [])
-
-
-def unscheduled(root: Path, stop: Optional[Path] = None) -> list[tuple[str, str, str]]:
-    """Configs ``plan`` leaves out: (tool, label, reason). ``srcly findings`` reads the rule's count as N/A for them."""
-    label_base = stop or root
-    return [
-        ("srcly-casts", f"srcly type-checked rules ({rel_label(config, label_base)})", why)
-        for config, why, skip, _ in _configs(root, stop)
-        if why and not skip
-    ]
+    node = locate_node() if any(not why for _, why, _, _ in found) else None
+    out: list[Tool] = []
+    for config, why, _, newer in found:
+        # One scope per config, shared by its run, its failure and its skip (``typescript.plan``).
+        home = typescript.home_of(config, root)
+        name = rel_label(config, label_base)
+        if why:
+            # Planned, so its files read as not checked by the rule: a count there is a lower bound.
+            out.append(SkippedTool(f"srcly-casts:{name}", "srcly-casts", f"srcly type-checked rules ({name})",
+                                   root, typescript.TS_EXTENSIONS, why, RULES, home=home))
+        else:
+            out.append(CopiedTypeCastTool(root, config, node, label_base, newer, home))
+    return out

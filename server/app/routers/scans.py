@@ -99,27 +99,6 @@ def get_scan_findings(job_id: str) -> dict:
     return _job_or_404(job_id).findings_result().info()
 
 
-_SKIPPED: dict[int, tuple[object, list]] = {}
-"""The configured checks each finished result's plan left out (over the limit, no binary), by result."""
-
-
-def _skipped(result) -> list:
-    """The checks ``result``'s root has configured but did not run, worked out once per result."""
-    from app.services.analysis import find_repo_root
-    from app.services.findings import copied_type_casts, typescript
-
-    hit = _SKIPPED.get(id(result))
-    if hit is not None and hit[0] is result:
-        return hit[1]
-    root = Path(result.root)
-    stop = find_repo_root(root)
-    skipped = typescript.unscheduled(root, stop) + copied_type_casts.unscheduled(root, stop)
-    if len(_SKIPPED) > 16:
-        _SKIPPED.clear()
-    _SKIPPED[id(result)] = (result, skipped)
-    return skipped
-
-
 @router.get("/{job_id}/findings/rows")
 def get_findings_rows(job_id: str, at: str = "") -> dict:
     """
@@ -130,7 +109,7 @@ def get_findings_rows(job_id: str, at: str = "") -> dict:
 
     job = _job_or_404(job_id)
     view = _projection(job)
-    return surface.payload(view, _skipped(view.result) if view.result.status == "ok" else [], at.strip("/"))
+    return surface.payload(view, at.strip("/"))
 
 
 @router.get("/{job_id}/findings/counts")
