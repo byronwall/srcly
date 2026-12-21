@@ -6,8 +6,8 @@ would only find the same holes, and the code in them is TypeScript, which srcly 
 Each region is parsed at its own byte offsets (``included_ranges``), so lines, scopes and markers
 point at the original file. A region the scanner misses gets no metrics; the scan goes on.
 
-Astro compiles the frontmatter and the template into one render function, so those regions are the
-component's ``body``; a ``<script>`` is a separate browser module.
+srcly reads the whole file as one component: every region's branches count on it, a ``<script>``'s
+module-level code included.
 """
 
 from bisect import bisect_right
@@ -16,7 +16,7 @@ import re
 
 from tree_sitter import Language, Node, Parser, Range
 
-# Code regions: (start, end, kind). ``body`` and ``script`` parse as TS programs; an ``expression``
+# Code regions: (start, end, kind). A ``body`` parses as a TS program; an ``expression``
 # span includes its braces and parses with TSX as one expression.
 Region = tuple[int, int, str]
 
@@ -150,7 +150,7 @@ def _tag(src: bytes, tag: re.Match, regions: list[Region], expression) -> int:
         return j
     close = re.compile(rb"</" + name + rb"\s*>", re.I).search(src, j)
     if name == b"script" and attrs.get(b"type", b"") in _SCRIPT_TYPES:
-        regions.append((j, close.start() if close else n, "script"))
+        regions.append((j, close.start() if close else n, "body"))
     return close.end() if close else n
 
 

@@ -92,18 +92,16 @@ class TreeSitterAnalyzer:
             regions = astro_regions(content)
             roots = list(parse_regions(content, regions, TYPESCRIPT_LANGUAGE, TSX_LANGUAGE))
             # The file is one component: Astro compiles the frontmatter and template into one render
-            # function, so their branches count on it, as a .tsx component's own body does. Every
+            # function, so every region's branches count on it, as a .tsx component's own body does
+            # (a <script>'s module-level code too, so a scope's value and its lines agree). Every
             # other scope in the file nests inside it, so treemap areas never overlap. The name is
             # fixed: a file at a git ref is parsed from a temporary path.
             component = FunctionMetrics(
                 name="(component)", cyclomatic_complexity=1, nloc=len(lines),
                 start_line=1, end_line=max(len(lines), 1), origin_type="component",
             )
-            # Each root and whether its branches count on the component (a <script> is its own module).
-            scanned = [(root, kind != "script") for root, (_, _, kind) in zip(roots, regions)]
         else:
             roots = [parser.parse(content).root_node]
-            scanned = [(roots[0], False)]
         
         nloc = len([l for l in lines if l.strip()])
         
@@ -131,9 +129,9 @@ class TreeSitterAnalyzer:
         if component is not None:
             top_level_functions.append(component)
             scopes = component.children
-        for root, in_component in scanned:
-            active = [{'metrics': component, 'base_nesting': 0, 'visiting_jsx_root': None}] if in_component else []
-            self._scan_tree(root, scopes, active, 0)
+        active = [{'metrics': component, 'base_nesting': 0, 'visiting_jsx_root': None}] if component else []
+        for root in roots:
+            self._scan_tree(root, scopes, list(active), 0)
         
         # Compute derived metrics
         import_scope = self._compute_import_scope(roots, content)

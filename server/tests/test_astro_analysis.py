@@ -68,14 +68,16 @@ def test_astro_template_only_and_embedded_script(tmp_path) -> None:
 <script>
   const handle = (value: any) => value || "default";
   // TODO: wire up
+  if (document.body) handle(1);
 </script>
 """)
     markers = collect_markers(str(path))
-    # A <script> is its own browser module, so its callback is not inside the component.
+    # The whole file is the component: a <script>'s module-level branch counts on it too.
     assert _scopes(markers["complexity"]) == [
         (2, "??", "map(ƒ)"),
         (3, "??", "(component)"),
         (6, "||", "handle"),
+        (8, "if", "(component)"),
     ]
     assert _lines(markers["ts_any_usage_count"]) == [(6, "any")]
     assert _lines(markers["todo_count"]) == [(7, "TODO")]
