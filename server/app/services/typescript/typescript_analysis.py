@@ -1,5 +1,6 @@
 import tree_sitter_typescript as tstypescript
 from tree_sitter import Language, Parser, Node
+from pathlib import Path
 from typing import List, Set, Dict
 
 # Load TypeScript and TSX grammars
@@ -84,14 +85,26 @@ class TreeSitterAnalyzer:
         # Components only in .tsx/.jsx; plain JS still parses with the TSX grammar, since it may hold JSX.
         is_tsx = file_path.endswith('x')
         parser = self.ts_parser if file_path.endswith('ts') else self.tsx_parser
+        lines = content.splitlines()
+        component = None
         if file_path.lower().endswith('.astro'):
             from app.services.typescript.template_regions import astro_regions, parse_regions
 
-            roots = list(parse_regions(content, astro_regions(content), TYPESCRIPT_LANGUAGE, TSX_LANGUAGE))
+            regions = astro_regions(content)
+            roots = list(parse_regions(content, regions, TYPESCRIPT_LANGUAGE, TSX_LANGUAGE))
+            if any(kind != "script" for _, _, kind in regions):
+                # Astro compiles the frontmatter and template into one render function: give their
+                # branches a component scope, as a .tsx component's own body has.
+                component = FunctionMetrics(
+                    name=Path(file_path).stem, cyclomatic_complexity=1, nloc=len(lines),
+                    start_line=1, end_line=max(len(lines), 1), origin_type="component",
+                )
+            # Each root with the scope it is scanned in; None is the file's top level.
+            scanned = [(root, None if kind == "script" else component) for root, (_, _, kind) in zip(roots, regions)]
         else:
             roots = [parser.parse(content).root_node]
+            scanned = [(roots[0], None)]
         
-        lines = content.splitlines()
         nloc = len([l for l in lines if l.strip()])
         
         # Initialize file-level counters
@@ -114,8 +127,13 @@ class TreeSitterAnalyzer:
         # Run single-pass traversal
         top_level_functions: List[FunctionMetrics] = []
         
-        for root in roots:
-            self._scan_tree(root, top_level_functions, [], 0)
+        if component is not None:
+            top_level_functions.append(component)
+        for root, scope in scanned:
+            if scope is None:
+                self._scan_tree(root, top_level_functions, [], 0)
+            else:
+                self._scan_tree(root, scope.children, [{'metrics': scope, 'base_nesting': 0, 'visiting_jsx_root': None}], 0)
         
         # Compute derived metrics
         import_scope = self._compute_import_scope(roots, content)

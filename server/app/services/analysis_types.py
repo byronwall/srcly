@@ -69,6 +69,8 @@ _KIND_BY_ORIGIN: dict[str, str] = {
     "jsx_self_closing_element": "jsx",
     "jsx_fragment": "jsx",
     "jsx_virtual_root": "jsx",
+    # A component file's render body (an .astro file's frontmatter and template).
+    "component": "function",
     # Python
     "function_definition": "function",
     "async_function_definition": "function",

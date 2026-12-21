@@ -5,6 +5,9 @@ in attributes, and ``<script>`` blocks. A scanner finds those regions: a grammar
 would only find the same holes, and the code in them is TypeScript, which srcly already parses.
 Each region is parsed at its own byte offsets (``included_ranges``), so lines, scopes and markers
 point at the original file. A region the scanner misses gets no metrics; the scan goes on.
+
+Astro compiles the frontmatter and the template into one render function, so those regions are the
+component's ``body``; a ``<script>`` is a separate browser module.
 """
 
 from bisect import bisect_right
@@ -13,8 +16,9 @@ import re
 
 from tree_sitter import Language, Node, Parser, Range
 
-# Code regions: (start, end, is_expression). An expression span includes its braces.
-Region = tuple[int, int, bool]
+# Code regions: (start, end, kind). ``body`` and ``script`` parse as TS programs; an ``expression``
+# span includes its braces and parses with TSX as one expression.
+Region = tuple[int, int, str]
 
 _SCRIPT_TYPES = {b"", b"module", b"text/javascript", b"application/javascript", b"text/typescript"}
 _TAG = re.compile(rb"<([A-Za-z][\w:.\-]*)")
@@ -86,13 +90,18 @@ def astro_regions(src: bytes) -> list[Region]:
 
     def expression(open_at: int) -> int:
         close = _match_brace(src, open_at + 1)
-        if src[open_at + 1 : close].strip():
-            regions.append((open_at, min(close + 1, n), True))
+        inner = src[open_at + 1 : close]
+        if not _COMMENTS.sub(b"", inner).strip():
+            # Only comments ({/* TODO */}): "( )" would not parse, but the comments still count.
+            if inner.strip():
+                regions.append((open_at + 1, close, "body"))
+        else:
+            regions.append((open_at, min(close + 1, n), "expression"))
         return close + 1
 
     if m := _FRONTMATTER_OPEN.match(src):
         end = _FRONTMATTER_CLOSE.search(src, m.end())
-        regions.append((m.end(), end.start() if end else n, False))
+        regions.append((m.end(), end.start() if end else n, "body"))
         i = end.end() if end else n
     while i < n:
         if src.startswith(b"<!--", i):
@@ -104,8 +113,7 @@ def astro_regions(src: bytes) -> list[Region]:
             i = _tag(src, tag, regions, expression)
         else:
             i += 1
-    # A region of only comments ({/* note */}) holds no code, and "( )" would not parse.
-    return [r for r in regions if _COMMENTS.sub(b"", src[r[0] : r[1]]).strip(b"{} \t\r\n")]
+    return regions
 
 
 def _tag(src: bytes, tag: re.Match, regions: list[Region], expression) -> int:
@@ -142,15 +150,15 @@ def _tag(src: bytes, tag: re.Match, regions: list[Region], expression) -> int:
         return j
     close = re.compile(rb"</" + name + rb"\s*>", re.I).search(src, j)
     if name == b"script" and attrs.get(b"type", b"") in _SCRIPT_TYPES:
-        regions.append((j, close.start() if close else n, False))
+        regions.append((j, close.start() if close else n, "script"))
     return close.end() if close else n
 
 
 def parse_regions(content: bytes, regions: list[Region], ts: Language, tsx: Language) -> Iterator[Node]:
-    """Parse each region in place: scripts with TS, expressions with TSX as one parenthesized expression."""
+    """Parse each region in place: programs with TS, expressions with TSX as one parenthesized expression."""
     expressions = bytearray(content)
-    for start, end, is_expression in regions:
-        if is_expression:
+    for start, end, kind in regions:
+        if kind == "expression":
             # "(…)" makes an object literal an expression. Same width, so every offset stays.
             expressions[start] = ord("(")
             if content[end - 1] == 0x7D:
@@ -165,7 +173,8 @@ def parse_regions(content: bytes, regions: list[Region], ts: Language, tsx: Lang
         return row, offset - line_starts[row]
 
     script_parser, expression_parser = Parser(ts), Parser(tsx)
-    for start, end, is_expression in regions:
+    for start, end, kind in regions:
+        is_expression = kind == "expression"
         parser = expression_parser if is_expression else script_parser
         parser.included_ranges = [Range(point(start), point(end), start, end)]
         yield parser.parse(expression_source if is_expression else content).root_node

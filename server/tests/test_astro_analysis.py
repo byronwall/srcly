@@ -1,12 +1,19 @@
+import pytest
+
 from app.services.analysis import scan_codebase
 from app.services.markers import collect_markers
+from app.services.typescript.template_regions import astro_regions
 
 
 def _lines(markers: list[dict]) -> list[tuple[int, str]]:
     return [(m["line"], m["note"]) for m in markers]
 
 
-def test_astro_scan_measures_frontmatter_and_nested_template_callbacks(tmp_path) -> None:
+def _scopes(markers: list[dict]) -> list[tuple[int, str, str]]:
+    return [(m["line"], m["note"], m["scope"]["name"]) for m in markers]
+
+
+def test_astro_scan_measures_the_component_body_and_its_callbacks(tmp_path) -> None:
     path = tmp_path / "index.astro"
     path.write_text("""---
 import { getGroups } from "./data";
@@ -14,8 +21,10 @@ function label(name: string) {
   return name ? name : "empty";
 }
 const groups = await getGroups();
+if (!groups.length) throw new Error("none");
 ---
-<section>
+{/* TODO: group by year */}
+<section class={groups.length > 3 ? "wide" : "narrow"}>
   {groups.map((group) => <ul>
     {group.items.map((item) => <li>
       {item.visible && <span>{label(item.name)}</span>}
@@ -26,14 +35,22 @@ const groups = await getGroups();
 
     tree = scan_codebase(tmp_path, verbose=False)
     file = next(node for node in tree.children if node.name == path.name)
-    assert file.metrics.function_count == 3
+    # Astro compiles frontmatter and template into one render function: the component, plus
+    # label and the two map callbacks.
+    assert file.metrics.function_count == 4
     assert file.metrics.ts_import_coupling_count == 1
-    assert file.metrics.complexity == 2
+    # The component's own branches: the frontmatter `if` and the class ternary.
+    assert file.metrics.complexity == 3
+    assert file.metrics.todo_count == 1
     assert file.metrics.component_loc is None
-    assert _lines(collect_markers(str(path))["complexity"]) == [
-        (4, "?:"),
-        (11, "&&"),
+    markers = collect_markers(str(path))
+    assert _scopes(markers["complexity"]) == [
+        (4, "?:", "label"),
+        (7, "if", "index"),
+        (10, "?:", "index"),
+        (13, "&&", "map(ƒ)"),
     ]
+    assert _lines(markers["todo_count"]) == [(9, "TODO")]
 
 
 def test_astro_template_only_and_embedded_script(tmp_path) -> None:
@@ -44,12 +61,51 @@ def test_astro_template_only_and_embedded_script(tmp_path) -> None:
 <script type="application/ld+json">{"example": "v => v || fallback"}</script>
 <script>
   const handle = (value: any) => value || "default";
+  // TODO: wire up
 </script>
 """)
     markers = collect_markers(str(path))
-    assert _lines(markers["complexity"]) == [
-        (2, "??"),
-        (3, "??"),
-        (6, "||"),
+    # A <script> is its own browser module, so its callback is not inside the component.
+    assert _scopes(markers["complexity"]) == [
+        (2, "??", "map(ƒ)"),
+        (3, "??", "Panel"),
+        (6, "||", "handle"),
     ]
     assert _lines(markers["ts_any_usage_count"]) == [(6, "any")]
+    assert _lines(markers["todo_count"]) == [(7, "TODO")]
+
+
+# Each source holds exactly the code an Astro compiler would hand to TypeScript, marked by «».
+# The scanner must find those regions and nothing else, whatever the text around them holds.
+REGIONS = {
+    "braces in strings": '<p>{«a ? "}" : \'{\'»}</p>',
+    "template literal holes": "<p>{«`${a}}` + `{${b ? `}` : c}`»}</p>",
+    "regex with a quote and brace": "<p>{«s.replace(/['}]/g, \"\")»}</p>",
+    "comment with a brace": "<p>{«a /* } */ + b»}</p>",
+    "apostrophe in JSX text": "{«ok && <p>Don't {x}</p>»}",
+    "html comment": "<!-- {not code} --><p>{«a»}</p>",
+    "url in JSX text": "{«ok && <a>https://x.dev/{y}</a>»}",
+    "attribute forms": '<a x="{no}" y={«b»} {«...rest»} {«c»} z=plain>t</a>',
+    "style body and define:vars": "<style define:vars={«{ c }»}>a { b: c }</style>",
+    "script kinds": '<script type="application/ld+json">{"a": 1}</script><script type=module>«x()»</script>',
+    "frontmatter": "---\n«const a = { b: 1 };\n»---\n<p>{«a.b»}</p>",
+}
+
+
+@pytest.mark.parametrize("name", REGIONS)
+def test_scanner_finds_exactly_the_code_regions(name: str) -> None:
+    marked = REGIONS[name].encode()
+    src, expected = b"", []
+    for i, part in enumerate(marked.split("«".encode())):
+        if i == 0:
+            src += part
+            continue
+        code, rest = part.split("»".encode())
+        expected.append(code)
+        src += code + rest
+    found = []
+    for start, end, kind in astro_regions(src):
+        text = src[start:end]
+        found.append(text[1:-1] if kind == "expression" else text)
+    assert found == expected
+
