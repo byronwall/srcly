@@ -1,0 +1,89 @@
+"""Projection cells from runs shaped as their checkers record them (``tools.run``, ``tsc_scopes``, ``RuffTool.coverage``).
+
+Expected states come from the design's state table (coverage/design.md): a rule a checker could not check reads N/A
+with why; off only where every checker that covers the file has it off; a folder is partial when some file below
+was measured and others were not, even at 0; a file outside every checker's domain is N/A without making its folder
+partial; with no rule picked, a file every covering checker read is measured. The CLI reads the same cells.
+"""
+
+from pathlib import Path
+
+from app.services.findings import listing, surface
+from app.services.findings.model import Finding, FindingsResult, ToolRun
+from app.services.findings.projection import Projection
+from app.services.findings.tools import Tool
+
+NOCHECK = "The file starts with // @ts-nocheck: tsc checks only its syntax"
+UNCHECKED = "layer `app` matches no file"
+
+
+class _Boundaries(Tool):
+    rules = ("boundary",)
+
+
+def _finding(path: Path, rule: str, tool: str, severity: str = "warning") -> Finding:
+    return Finding(path=str(path), line=1, end_line=1, column=1, rule=rule, message="m", severity=severity, tool=tool)
+
+
+def _scan(root: Path):
+    a, b, c = (root / "web" / n for n in ("a.ts", "b.ts", "c.ts"))
+    m, bad, doc = root / "py" / "m.py", root / "py" / "bad.py", root / "docs" / "readme.md"
+    web = [str(a), str(b), str(c)]
+    tsc = ToolRun(id="tsc:web/tsconfig.json", tool="tsc", label="tsc (web/tsconfig.json)", source="project", root=str(root),
+                  extensions=[".ts"], files=web, scopes=[
+                      {"files": [str(c)], "on": ["TS1005"], "why": NOCHECK},
+                      {"files": None, "on": None, "off": {}, "partial": {"TS6133": "Only noUnusedLocals is on: unused parameters are not reported"}},
+                  ])
+    # A second program over a.ts (a test tsconfig) with both unused options off.
+    tests = ToolRun(id="tsc:web/tsconfig.test.json", tool="tsc", label="tsc (web/tsconfig.test.json)", source="project", root=str(root),
+                    extensions=[".ts"], files=[str(a)], scopes=[
+                        {"files": None, "on": None, "off": {"TS6133": "noUnusedLocals and noUnusedParameters are off"}, "partial": {}}])
+    ruff = ToolRun(id="ruff", tool="ruff", label="ruff", source="srcly defaults", root=str(root), extensions=[".py"], files=[str(m)],
+                   rules=["F401", "F841"], unread={str(bad): "syntax error"},
+                   scopes=[{"files": [str(m)], "on": ["F401", "F841", "syntax", "invalid-syntax"], "off": {}, "unknown": {}}])
+    bounds = ToolRun(id="srcly-boundaries", tool="srcly-boundaries", label="srcly boundaries", source="project", root=str(root),
+                     extensions=[".py", ".ts"], files=[str(a), str(b)], rules=["boundary"], unchecked={"boundary": UNCHECKED},
+                     scopes=[{"files": None, "on": None}])
+    found = [_finding(a, "boundary", "srcly-boundaries"), _finding(a, "TS2345", "tsc:web/tsconfig.json", "error")]
+    result = FindingsResult(root=str(root), status="ok", tools=[tsc, tests, ruff, bounds], findings=found)
+    return result, frozenset(str(p) for p in (a, b, c, m, bad, doc))
+
+
+def test_cells_read_each_checkers_coverage(tmp_path: Path):
+    root = tmp_path.resolve()
+    result, files = _scan(root)
+    view = Projection(root, result, None, files)
+
+    # A rule its checker could not check: N/A with why, and a lower bound where it found something.
+    b = view.cell("boundary", at="web/b.ts")
+    assert (b["count"], b["state"]) == (None, "unchecked") and UNCHECKED in b["reason"]
+    a = view.cell("boundary", at="web/a.ts")
+    assert (a["count"], a["state"]) == (1, "partial") and UNCHECKED in a["reason"]
+    # Two programs over one file: partial in one and off in the other is partial, not off.
+    assert view.cell("TS6133", at="web/a.ts")["state"] == "partial"
+    assert view.cell("TS6133", at="web/b.ts")["state"] == "partial"
+    # A folder where the rule ran on some files (a.ts, b.ts) and not on the nocheck file: partial, at 0.
+    web = view.cell("TS2322", at="web")
+    assert (web["count"], web["state"]) == (0, "partial") and "@ts-nocheck" in web["reason"]
+    # With no rule picked, a file every covering checker read is measured, whatever rules its config has on.
+    assert view.cell(at="py/m.py") == {"count": 0, "errors": 0, "state": "measured", "reason": ""}
+    # Errors count where the error is.
+    assert view.cells("TS2345")["counts"] == {"": 1, "web": 1, "web/a.ts": 1}
+
+
+def test_the_view_and_the_cli_read_the_same_cells(tmp_path: Path):
+    root = tmp_path.resolve()
+    result, files = _scan(root)
+    view = Projection(root, result, None, files)
+
+    # The Findings view: N/A where no checker reads the files, partial where one could not read a file.
+    docs = surface.payload(view, at="docs")
+    assert (docs["total"], docs["partial"]) == (0, None) and ".md" in docs["here"]
+    py = surface.payload(view, at="py")
+    assert (py["total"], py["here"]) == (0, None) and "could not check" in py["partial"]
+
+    # The CLI: a srcly rule with a count while its checker could not check it in full reads partial, with why.
+    tools = [_Boundaries(id="srcly-boundaries", tool="srcly-boundaries", label="srcly boundaries", source="project", root=root,
+                         extensions=(".py", ".ts"))]
+    (entry,) = listing.build(root, result, tools, rules=["boundary"])["rules"]
+    assert (entry["status"], entry["found"], entry["partial"]) == ("partial", 1, True) and UNCHECKED in entry["reason"]
