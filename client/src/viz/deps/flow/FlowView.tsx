@@ -10,6 +10,7 @@ import { availabilityFor, ensureStarted, refresh as refreshEngine, statusFor, wa
 import { ASSUMED_LABEL, labelFor, reasonText } from "../../../dataflow/outcome";
 import { atFromTreePath, encodeAnchor, encodeAnchors, MAX_ANCHORS, parseAnchor, parseAnchors, type Anchor, type Direction } from "../../../navigation/location";
 import { canReturn, go, location, replace, returnBack } from "../../../navigation/store";
+import { fetchFlows } from "../../../symbols/api";
 import { registerViewState } from "../../../navigation/viewState";
 import { ViewTools } from "../../viewToolbar";
 import { DependencyCanvas, type Camera, type CanvasApi } from "../DependencyCanvas";
@@ -29,7 +30,8 @@ import { FlowProgress } from "./FlowProgress";
 import { canAnchorBox, stopsOf } from "./inspectorModel";
 import { PythonApps } from "./PythonApps";
 import { reachFrom, REACH_MODES, type ReachMode } from "./reach";
-import { RoutePicker } from "./RoutePicker";
+import { StartPicker, type StartSection } from "./StartPicker";
+import { startPoints, type Start } from "./startPoints";
 
 const INSPECTOR_KEY = "srcly.flowInspector";
 function readInspector(): boolean {
@@ -135,7 +137,6 @@ export default function FlowView(props: {
     const spec = anchorSpec();
     return spec && "exports" in spec ? spec : null;
   };
-  const python = () => status()?.language === "python";
   const exportsKey = createMemo(() => (availability() === "ready" && exportsSpec() ? `${root()}\n${exportsSpec()!.file}\n${generation() ?? ""}` : null));
   const exportsFetch = createFetch(exportsKey, (key) => {
     const [path, file, gen] = key.split("\n");
@@ -282,10 +283,41 @@ export default function FlowView(props: {
   });
 
   const [picker, setPicker] = createSignal(false);
-  // No route yet: offer the picker as soon as there are routes to pick.
+  // No route and no anchor: the start list is the first screen, for every repo.
+  const startListShown = () => !routeKey() && !anchorKey() && !requestError() && availability() === "ready";
+  // The lists are fetched once the list is first wanted (inline, or `/`), then kept for the root and build.
+  const [listWanted, setListWanted] = createSignal(false);
   createEffect(() => {
-    if (!routeKey() && !anchorKey() && routeList().length > 0) untrack(() => setPicker(true));
+    if (startListShown() || picker()) setListWanted(true);
   });
+  const listKey = createMemo(() => (availability() === "ready" && listWanted() ? `${root()}\n${generation() ?? ""}` : null));
+  const flowsFetch = createFetch(listKey, (key) => fetchFlows({ path: key.split("\n")[0] }));
+  const rootExportsFetch = createFetch(listKey, (key) => {
+    const [path, gen] = key.split("\n");
+    return fetchFileExports({ path, file: ".", ...(gen ? { expectedGeneration: Number(gen) } : {}) });
+  });
+  const starts = createMemo(() => startPoints(routeList(), flowsFetch.value(), rootExportsFetch.value()?.exports ?? undefined));
+  const failure = (fetch: { error: () => Error | null }, reply?: { outcome: "ok" | "assumed" | "partial" | "not-analyzed" | "unsupported" | "stale" | "cancelled" | "budget"; reason?: string | null; message?: string | null; exports?: unknown }) =>
+    fetch.error()?.message ?? (reply && !reply.exports ? labelFor(reply.outcome, reply.reason as NaReason | null, reply.message) : null);
+  const sections = createMemo((): StartSection[] => [
+    { title: "Routes", items: starts().routes, loading: routesFetch.loading(), error: routesFetch.error()?.message },
+    { title: "Entry points", items: starts().entries, loading: flowsFetch.loading(), error: flowsFetch.error()?.message },
+    { title: "Files with exports", items: starts().files, loading: rootExportsFetch.loading(), error: failure(rootExportsFetch, rootExportsFetch.value()) },
+  ]);
+  /** The start now drawn, to select when the list opens. */
+  const currentStart = () => {
+    const spec = anchorSpec();
+    if (spec && "exports" in spec) return `file:${spec.file}`;
+    if (spec && "name" in spec) return `entry:${spec.file}@${spec.name}:${spec.line}`;
+    const route = currentRoute();
+    return route ? `route:${route.key}` : undefined;
+  };
+  const pickStart = (s: Start) => {
+    setSelected(null);
+    if (s.kind === "route") return pickRoute(s.key);
+    const next = s.kind === "entry" ? { anchor: encodeAnchor({ file: s.file, name: s.name, line: s.line }), dir: "both" as const } : { anchor: encodeAnchor({ file: s.file, exports: true }), dir: undefined };
+    go({ ...next, flow: undefined, open: undefined, field: undefined, dest: undefined });
+  };
 
   const model = createMemo(() => {
     if (exportsSpec()) {
@@ -436,11 +468,6 @@ export default function FlowView(props: {
     setSelected(null);
     go({ ...routeTarget(key), open: undefined, field: undefined, dest: undefined });
   };
-  /** Leave anchor mode for the route picker. */
-  const toRoutes = () => {
-    setSelected(null);
-    go({ flow: "", anchor: undefined, dir: undefined, open: undefined, field: undefined, dest: undefined });
-  };
   /** Pick an origin (or clear it): its proven destinations light up. No Back step. */
   const pickOrigin = (id: string | undefined) => {
     holdCamera = true;
@@ -496,7 +523,10 @@ export default function FlowView(props: {
       if (e.metaKey || e.ctrlKey || e.altKey) return;
       const key = e.key.length === 1 ? e.key.toLowerCase() : e.key;
       const n = layout()?.nodes.find((p) => p.id === selected())?.node ?? hovered();
-      if (key === "/") setPicker(true);
+      if (key === "/") {
+        if (startListShown()) document.querySelector<HTMLInputElement>("[data-start-search]")?.focus();
+        else setPicker(true);
+      }
       else if (key === "0") canvas?.fit();
       else if (key === "i") toggleInspector();
       else if (key === "r" && selected() && !anchorKey()) setReachMode(REACH_MODES[(REACH_MODES.findIndex((m) => m.id === reachMode()) + 1) % REACH_MODES.length].id);
@@ -586,7 +616,6 @@ export default function FlowView(props: {
 
   const requestError = () => startError() ?? graphFetch.error()?.message ?? anchorFetch.error()?.message ??
     exportsFetch.error()?.message ?? expansionFetch.error()?.message ?? routesFetch.error()?.message;
-  const noRoutes = () => !requestError() && !routeKey() && !anchorKey() && routes()?.outcome === "ok" && routeList().length === 0;
 
   return (
     <div class="flex h-full flex-col bg-[var(--plc-surface)]">
@@ -648,16 +677,15 @@ export default function FlowView(props: {
           </Show>
           <DirectionSwitch dir={dir()} onChange={(d) => replace({ dir: d === "both" ? undefined : d })} />
           <ModelSwitch model={location().model ?? "symbols"} onChange={(m) => replace({ model: m === "steps" ? "steps" : undefined, depth: undefined, open: undefined })} />
-          <Button variant="ghost" class="px-2" onClick={toRoutes} title="Trace a route instead (/)">
-            Routes
-          </Button>
         </Show>
-        <Show when={!anchorSpec()}>
-        <Button variant="ghost" class="gap-1 px-2" onClick={() => setPicker(true)} title="Pick a route (/)" disabled={!routeList().length}>
-          <span class="text-[var(--plc-on-muted)]">Route</span>
-          <span class="font-medium">{currentRoute()?.pathPattern ?? "none"}</span>
-          <ChevronDown size={13} aria-hidden="true" />
+        <Button variant="ghost" class="max-w-[18rem] gap-1 px-2" onClick={() => setPicker(true)} title="Start from a route, entry point or file (/)">
+          <span class="text-[var(--plc-on-muted)]">Start</span>
+          <Show when={!anchorSpec()}>
+            <span class="min-w-0 truncate font-medium">{currentRoute()?.pathPattern ?? "none"}</span>
+          </Show>
+          <ChevronDown size={13} aria-hidden="true" class="shrink-0" />
         </Button>
+        <Show when={!anchorSpec()}>
         <label class="flex shrink-0 items-center gap-1 px-1 text-[12px]">
           <span class="text-[var(--plc-on-muted)]">Origin</span>
           <select
@@ -705,19 +733,10 @@ export default function FlowView(props: {
         <Show when={!requestError() && availability() !== "na" && waitingOn()}>
           {(what) => <FlowProgress title={what()} progress={status()?.progress} class="absolute inset-0" />}
         </Show>
-        <Show when={noRoutes()}>
-          <EmptyState
-            class="absolute inset-0"
-            title="No routes here"
-            description={
-              python()
-                ? "Data flow found no FastAPI or Flask route here. Trace any value instead: open a file, right-click a line, and pick Trace where it goes."
-                : "No route components were found here. Trace a value instead: open a file, right-click a line, and pick Trace where it goes."
-            }
-            actions={<PythonApps root={root()} apps={status()?.pythonApps} class="justify-center" />}
-          />
+        <Show when={startListShown()}>
+          <StartPicker inline sections={sections()} current={currentStart()} onPick={pickStart} aside={<PythonApps root={root()} apps={status()?.pythonApps} />} />
         </Show>
-        <Show when={!requestError() && !noRoutes() && unanswered()}>
+        <Show when={!requestError() && unanswered()}>
           {(u) => (
             <EmptyState
               class="absolute inset-0"
@@ -826,7 +845,7 @@ export default function FlowView(props: {
         </span>
       </div>
 
-      <RoutePicker open={picker()} routes={routeList()} current={currentRoute()?.key} onClose={() => setPicker(false)} onPick={(r) => pickRoute(r.key)} aside={<PythonApps root={root()} apps={status()?.pythonApps} />} />
+      <StartPicker open={picker() && !startListShown()} sections={sections()} current={currentStart()} onClose={() => setPicker(false)} onPick={pickStart} aside={<PythonApps root={root()} apps={status()?.pythonApps} />} />
     </div>
   );
 }

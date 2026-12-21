@@ -101,7 +101,7 @@ test.describe("Flow across folders", () => {
       await page.getByRole("textbox", { name: "Folder to analyze" }).fill(otherRepo);
       await page.getByRole("button", { name: "Analyze", exact: true }).click();
       await expect(page).toHaveURL((u) => u.searchParams.get("repo") === otherRepo && u.searchParams.get("flow") === "" && !u.searchParams.has("anchor") && !u.searchParams.has("lens"));
-      const empty = page.getByRole("heading", { name: "No routes here" });
+      const empty = page.locator("[data-start-list]");
       await expect(empty).toBeVisible();
       const oldReply = page.waitForResponse((r) => new URL(r.url()).pathname.endsWith(`/dataflow/${graphEndpoint}`) && r.status() === 503);
       release();
@@ -196,12 +196,12 @@ test.describe("Data flow on solid-route", () => {
     await expect(status(page)).not.toContainText("backbone");
     await shot(page, "route-graph");
 
-    // The route picker opens on `/` and closes on Escape.
+    // The start list opens on `/` and closes on Escape.
     await page.keyboard.press("/");
-    await expect(page.getByRole("dialog", { name: "Pick a route" })).toBeVisible();
-    await expect(page.getByRole("dialog", { name: "Pick a route" })).toContainText("/records");
+    await expect(page.getByRole("dialog", { name: "Start a data flow" })).toBeVisible();
+    await expect(page.getByRole("dialog", { name: "Start a data flow" })).toContainText("/records");
     await page.keyboard.press("Escape");
-    await expect(page.getByRole("dialog", { name: "Pick a route" })).toBeHidden();
+    await expect(page.getByRole("dialog", { name: "Start a data flow" })).toBeHidden();
 
     // Selecting an origin lights its proven destinations and lands in the URL.
     const origin = page.getByLabel("Origin whose proven destinations light up");
@@ -443,10 +443,10 @@ test.describe("Data flow on solid-route", () => {
   test("the Recent menu lists the anchors and routes traced in this tab, and walks back to one", async ({ page }) => {
     await page.goto(url({ view: "graph", anchor: "src/components/ViewerCard.tsx@ViewerCard:3", dir: "forward" }));
     await expect(status(page)).toContainText("downstream", { timeout: 90_000 });
-    // The route picker is an in-app move: a second place in this tab.
-    await page.getByRole("button", { name: "Routes", exact: true }).filter({ hasText: /^Routes$/ }).first().click();
+    // The start list is an in-app move: a second place in this tab.
+    await page.getByRole("button", { name: /^Start/ }).first().click();
     // A page route opens on its component's data; its render tree is one click away.
-    await page.getByRole("dialog", { name: "Pick a route" }).getByRole("option", { name: /\/records/ }).click();
+    await page.getByRole("dialog", { name: "Start a data flow" }).getByRole("option", { name: /\/records/ }).click();
     await expect(page).toHaveURL(/anchor=.*RecordsRoute/);
     await page.getByRole("radiogroup", { name: "Route lens" }).getByRole("radio", { name: "Components" }).click();
     await expect(status(page)).toContainText("7 occurrences", { timeout: 90_000 });
