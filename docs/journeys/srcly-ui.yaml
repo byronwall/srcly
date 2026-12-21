@@ -73,7 +73,7 @@ surfaces:
     group: views
     controls: [route picker, trace question, lit origins and ends, inspector]
     note: Needs Node and the data-flow engine; says why by name when it cannot run.
-    files: [client/src/viz/deps/flow/FlowView.tsx, client/src/viz/deps/flow/RoutePicker.tsx]
+    files: [client/src/viz/deps/flow/FlowView.tsx, client/src/viz/deps/flow/StartPicker.tsx]
   scatter:
     title: 2x2
     group: views
