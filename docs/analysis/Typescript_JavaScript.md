@@ -14,7 +14,9 @@ An `.astro` file holds TypeScript and an HTML template in one file. A scanner fi
 
 Each part is parsed at its own byte offsets in the file, so every line number, scope and marker points at the `.astro` source. HTML, `<style>` and HTML comments are not code. They count toward LOC only.
 
-Astro files get the TypeScript metrics (language `astro`). They get no React/Solid component metrics: the template is not a component function. The Imports, Symbols and Data flow views and the findings checkers do not read `.astro` files.
+Astro compiles the frontmatter and template into one render function, so srcly reads each file as one scope, `(component)`, that holds every other scope. Every branch in the file counts on it, the inline scripts' module-level code included, so a scope's value and the lines Code View marks for it agree. A callback in the template or a function in the frontmatter is its own scope inside it.
+
+Astro files get the TypeScript metrics (language `astro`). They get no React/Solid component metrics: those measure a component function's hooks and props. The Imports, Symbols and Data flow views and the findings checkers do not read `.astro` files.
 
 ## Static Analysis
 
