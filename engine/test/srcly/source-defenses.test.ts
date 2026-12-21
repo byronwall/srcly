@@ -39,4 +39,8 @@ describe("impossible defenses need a non-null proof", () => {
     expect(expected.length).toBeGreaterThan(20);
     expect(answers).toEqual(expected);
   });
+
+  // Open finding X2 (TASK-0191 break-it): the lib types `JSON.stringify` as `string`, but it returns undefined for
+  // undefined, a function or a symbol, so `JSON.stringify(v) ?? "null"` can run. Not seen in real data yet.
+  it.todo("does not prove `JSON.stringify(v) ?? \"null\"` when `v` can be undefined");
 });
