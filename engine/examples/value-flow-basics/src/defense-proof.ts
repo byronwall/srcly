@@ -79,3 +79,13 @@ export function accessors(row: Row) {
   const same = createMemo(() => row);
   return [preset()?.kind ?? "none", same()?.kind]; // expect: unchecked-index boundary; unchecked-index boundary; impossible
 }
+
+// TASK-0191 break-it C2: a check narrowed a nullable field; code ran before the second read, so it can be null again.
+const diff = { pr: null as Row | null };
+declare function post(): Promise<void>;
+export async function narrowed() {
+  if (!diff.pr) return "";
+  const before = diff.pr?.kind; // expect: impossible
+  await post();
+  return diff.pr?.kind ?? before; // expect: narrowed-field boundary; narrowed-field boundary
+}

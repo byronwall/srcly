@@ -198,6 +198,9 @@ export function unprovenNonNull(ts: typeof TypeScript, checker: TypeScript.TypeC
       if (hostOnly(property)) return presence("host-api");
       // `field!: T` asserts the field is set before any read.
       if (property?.valueDeclaration && ts.isPropertyDeclaration(property.valueDeclaration) && property.valueDeclaration.exclamationToken) return presence("asserted-type");
+      // `if (!diff.pr) return; await post(); diff.pr?.key`: a check narrowed a nullable field, and other code ran
+      // before this read, so the field can be null again.
+      if (property && holdsNullish(checker.getTypeOfSymbol(property)) && !holdsNullish(typeOf(node)) && ranSinceCheck(node)) return presence("narrowed-field");
       return null;
     }
     if (ts.isCallExpression(node)) return callReason(node, depth, claimOnly, false);
@@ -239,6 +242,26 @@ export function unprovenNonNull(ts: typeof TypeScript, checker: TypeScript.TypeC
     const async = (ts.getCombinedModifierFlags(declaration as TypeScript.Declaration) & ts.ModifierFlags.Async) !== 0;
     if ((declaration as TypeScript.FunctionLikeDeclaration).asteriskToken || (async && !awaited)) return null;
     return returnsReason(body, depth, claimOnly);
+  };
+
+  // True when an `await`, a `yield` or a call lies between the first read of this field in its function (the check
+  // that narrowed it) and this read. Nested functions do not run here.
+  const ranSinceCheck = (read: TypeScript.PropertyAccessExpression) => {
+    const key = (node: TypeScript.Node) => node.getText().replace(/\s+|\?(?=\.)/g, "");
+    const text = key(read);
+    const start = read.getStart();
+    let scope: TypeScript.Node = read.parent;
+    while (!ts.isFunctionLike(scope) && !ts.isSourceFile(scope)) scope = scope.parent;
+    let checked = -1;
+    let ran = false;
+    const visit = (node: TypeScript.Node) => {
+      if (ran || node.getStart() >= start || (node !== scope && ts.isFunctionLike(node))) return;
+      if (checked < 0 && ts.isPropertyAccessExpression(node) && node.end <= start && key(node) === text) checked = node.end;
+      else if (checked >= 0 && (ts.isAwaitExpression(node) || ts.isYieldExpression(node) || ts.isCallExpression(node)) && node.getStart() >= checked && node.end <= start) ran = true;
+      ts.forEachChild(node, visit);
+    };
+    visit(scope);
+    return ran;
   };
 
   const firstParty = (node: TypeScript.Node) => {
