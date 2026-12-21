@@ -1,5 +1,6 @@
 """The Findings payload, the picked-rule counts and the tree's folder N/A, pinned where the break-it sweep found survivors."""
 
+import pytest
 from pathlib import Path
 
 from app.services.findings import surface
@@ -152,3 +153,21 @@ def test_a_rule_is_na_where_none_of_its_checkers_read_a_file(tmp_path: Path):
     plain = _view(root, FindingsResult(root=str(root), status="ok"), app, page, flow=FactsReport(str(root), "ok", result=_result(null_proof=False)))
     assert plain.cells("repeated-fork")["na"].get("src/app.ts") == NO_JSX and "src/View.tsx" not in plain.cells("repeated-fork")["na"]
     assert plain.cells("impossible-defense")["na"].get("src/View.tsx") == NO_NULL_PROOF
+
+
+@pytest.mark.parametrize("outcome", ["failed", "timed-out", "skipped"])
+def test_a_failed_tsc_leaves_every_file_a_lower_bound_and_a_skipped_one_only_its_folder(tmp_path: Path, outcome):
+    # web's program imports shared's source; when web's tsc fails it never said which files it read,
+    # so shared's count is "at least" (X12). A planned skip never ran past its own folder.
+    root = tmp_path.resolve()
+    web, value = root / "web" / "src" / "index.ts", root / "shared" / "src" / "value.ts"
+    failed = ToolRun(id="tsc:web/tsconfig.json", tool="tsc", label="tsc (web/tsconfig.json)", source="project",
+                     root=str(root), extensions=[".ts"], home=str(root / "web"), outcome=outcome,
+                     status="na", reason="tsc (web/tsconfig.json) failed: out of memory")
+    shared = ToolRun(id="tsc:shared/tsconfig.json", tool="tsc", label="tsc (shared/tsconfig.json)", source="project",
+                     root=str(root), extensions=[".ts"], home=str(root / "shared"), files=[str(value)])
+    result = FindingsResult(root=str(root), status="ok", tools=[failed, shared], findings=[_finding(value, rule="TS2322")])
+    cells = _view(root, result, web, value).cells("TS2322")
+
+    assert cells["counts"]["shared"] == 1
+    assert ("web/tsconfig.json" in cells["partial"].get("shared", "")) == (outcome != "skipped")

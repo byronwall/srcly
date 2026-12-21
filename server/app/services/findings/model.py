@@ -14,6 +14,8 @@ Stakes = Literal["bug", "dead", "style"]
 """How much a finding costs when it is right (``stakes.py`` defines each level)."""
 Source = Literal["project", "srcly defaults"]
 Outcome = Literal["ran", "failed", "timed-out", "skipped"]
+PROGRAM_TOOLS = frozenset({"tsc", "srcly-casts"})
+"""Tools that build a TypeScript program, which checks imported files outside the config's folder."""
 """How one tool run ended. ``ran``: it finished (its rules may still be ``unchecked``, its files ``unread``).
 ``failed``: it crashed or gave no usable result. ``timed-out``: it passed its limit. ``skipped``: the plan kept
 it but it cannot run here for a known reason (its package is not installed). Set where the run ends
@@ -198,6 +200,14 @@ class ToolRun:
             return False
         if self.ok and self.files is not None:
             return path in self._file_set
+        if self.outcome in ("failed", "timed-out") and self.tool in PROGRAM_TOOLS:
+            # The one place a run reaches past its planned home: a TypeScript program
+            # also checks the files its sources import, wherever they are, and a run
+            # that failed never said which those were. So it may have missed a finding
+            # anywhere in the scan, and every file it reaches reads as a lower bound.
+            # A skipped run keeps its home: planned over the limit, nothing says it
+            # would have checked more, and the whole repo would read partial.
+            return True
         return _under(path, self.home or self.root) and not any(_under(path, d) for d in self.home_exclude)
 
     @property
