@@ -47,7 +47,10 @@ export interface RuleEntry {
   rule: string;
   stakes: Stakes;
   source: "checks" | "dataflow";
+  /** Its findings on scanned files: the tree's count, and the rule column's at the root. */
   count: number;
+  /** Its findings on files the scan skips: listed, in no count. */
+  outside: number;
   /** `ran` is a complete count; anything else names why in `reason`. */
   status: string;
   reason: string;
@@ -59,7 +62,7 @@ export interface FindingsPayload {
   at: string;
   /** The checks' findings found here (the tree's count); null until the checks finish. */
   total: number | null;
-  /** The checks' findings listed here that name no scanned file, so the tree (and `total`) has none of them. */
+  /** The findings listed here (checks' and data flow's) that name no scanned file, so the tree (and every total) has none of them. */
   outside: number;
   /** Every checker that could report one ran in full. */
   complete: boolean;
@@ -92,12 +95,21 @@ export function naAt(tree: TreeNode | null | undefined, at: string, metric: stri
   return typeof metrics?.[metric] === "number" ? null : naReasonFor(metrics, metric) || "Not measured here";
 }
 
-/** How many findings of a rule (and stakes) each file and folder holds, relative to the scan root; null while checks run. */
-export async function fetchFindingCounts(scanId: string, rule: string, stakes: string): Promise<Record<string, number> | null> {
+/**
+ * How many findings of a rule (and stakes) each file and folder holds, relative to the scan root, and where
+ * nothing could report the rule (`na`: path → why; N/A there, never 0). Null while the checks run.
+ */
+export interface FindingCounts {
+  counts: Record<string, number>;
+  na: Record<string, string>;
+}
+
+export async function fetchFindingCounts(scanId: string, rule: string, stakes: string): Promise<FindingCounts | null> {
   const q = new URLSearchParams({ rule, stakes });
   const res = await fetch(`/api/scans/${encodeURIComponent(scanId)}/findings/counts?${q}`);
   if (!res.ok) throw new Error(`Couldn't read the finding counts (${res.status})`);
-  return ((await res.json()) as { counts: Record<string, number> | null }).counts;
+  const body = (await res.json()) as { counts: Record<string, number> | null; na?: Record<string, string> };
+  return body.counts ? { counts: body.counts, na: body.na ?? {} } : null;
 }
 
 /** The folder a location's `at` names: a file's scope (`a.ts#fn`) scopes to its file. */

@@ -198,10 +198,12 @@ export default function Explorer(props: {
   const findingCount = (node: { path: string; metrics?: Record<string, unknown> }) => {
     const counts = findingPick() && findingCounts.state === "ready" ? findingCounts() : undefined;
     if (!counts) return undefined;
-    const at = relativeToRoot(node.path, props.scanRoot?.path ?? "");
-    const n = counts[at === "." ? "" : at] ?? 0;
-    // Where the tree reads N/A (no checker covered it), nothing found is not a clean 0.
-    return n === 0 && typeof node.metrics?.finding_count !== "number" ? null : n;
+    const rel = relativeToRoot(node.path, props.scanRoot?.path ?? "");
+    const at = rel === "." ? "" : rel;
+    const n = counts.counts[at] ?? 0;
+    // Where nothing could report the picked rule (or, for a stakes level, the tree reads N/A), nothing found is not a clean 0.
+    const na = findingPick()!.rule ? at in counts.na : typeof node.metrics?.finding_count !== "number";
+    return n === 0 && na ? null : n;
   };
   const ruleColumn = createMemo(() => {
     const pick = findingPick();

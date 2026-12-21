@@ -114,6 +114,47 @@ def counts(
     return dict(out)
 
 
+def unchecked(
+    root: Path, result: FindingsResult, rule: str, tools: Sequence[Tool], flow: "Optional[FactsReport]" = None, files: Files = None
+) -> dict[str, str]:
+    """
+    Every file and folder of the scan (relative to ``root``) where nothing could report ``rule``, with why: a file
+    no checker of the rule read (a TypeScript file in no tsconfig, for a ``TS`` code), or outside the data-flow
+    program for a data-flow rule; a folder where no file below was read. The rule column and the view show N/A
+    there, never 0. Empty when the scan's files are not known.
+    """
+    from app.services.dataflow.facts import LISTED
+
+    if not rule or files is None:
+        return {}
+    if rule in LISTED:
+        read = set(flow.per_file()) if flow is not None and flow.status == "ok" else set()
+        why = (flow.reason if flow is not None and flow.status != "ok" else "") or "Not in the data-flow program (outside its tsconfig)"
+    else:
+        reporters = {f.tool for f in result.findings if f.rule == rule}
+        checkers = listing.checkers_of(rule, tools, (), [t.id for t in result.tools if t.tool in reporters])[0]
+        ids = {t.id for t in checkers}
+        runs = [t for t in result.tools if t.id in ids and t.ok and rule not in t.unchecked]
+        read = {p for p in files if any(t.covers(p) and p not in t.unread for t in runs)}
+        why = f"{' or '.join(t.label for t in checkers) or 'No checker of ' + rule} did not check this file"
+    out: dict[str, str] = {}
+    checked: set[str] = set()
+    for path in files:
+        here = rel(root, path)
+        if here is None:
+            continue
+        if path in read:
+            checked |= holders([(here, 0)])
+        else:
+            out[here] = why
+    for here in list(out):
+        for folder in PurePosixPath(here).parents:
+            key = folder.as_posix() if folder.as_posix() != "." else ""
+            if key not in checked:
+                out[key] = f"No file here was checked for {rule}"
+    return out
+
+
 def rows(root: Path, result: FindingsResult, at: str = "", flow: "Optional[FactsReport]" = None, files: Files = None) -> list[dict[str, Any]]:
     """
     The ranked rows of the findings in ``at`` (relative to ``root``; ``""`` is the whole scan). A row's ``id`` is
@@ -172,11 +213,15 @@ def payload(
         dataflow["total"] = sum(r["source"] == "dataflow" and not r["outside"] for r in found)
     built = listing.build(root, result, tools, (), skipped)
     by_rule = {e["rule"]: e for e in built["rules"]}
-    counts = Counter((r["rule"], r["stakes"], r["source"]) for r in found)
+    # A rule counts what the tree counts; its rows on skipped files are listed beside, as ``outside``.
+    listed = Counter((r["rule"], r["stakes"], r["source"]) for r in found)
+    skipped_here = Counter((r["rule"], r["stakes"], r["source"]) for r in found if r["outside"])
     rules = []
-    for (rule, level, source), n in sorted(counts.items(), key=lambda kv: (stakes.LEVELS.index(kv[0][1]), stakes.rule_key(kv[0][0]))):
+    for key, n in sorted(listed.items(), key=lambda kv: (stakes.LEVELS.index(kv[0][1]), stakes.rule_key(kv[0][0]))):
+        rule, level, source = key
         e = by_rule.get(rule, {})
-        rules.append({"rule": rule, "stakes": level, "source": source, "count": n, "status": e.get("status", "ran"), "reason": e.get("reason", "")})
+        rules.append({"rule": rule, "stakes": level, "source": source, "count": n - skipped_here[key], "outside": skipped_here[key],
+                      "status": e.get("status", "ran"), "reason": e.get("reason", "")})
     return {
         "status": "ok",
         "reason": "",
@@ -185,10 +230,10 @@ def payload(
         # whether every checker that could report one ran in full.
         "total": sum(r["source"] == "checks" and not r["outside"] for r in found),
         "complete": built["status"] == "ran",
-        # The checks' findings listed here that name no scanned file (a git-ignored file in a tsconfig, a file
-        # outside the root): in no folder of the tree, so not in ``total``; named beside it, never dropped.
-        "outside": sum(r["source"] == "checks" and r["outside"] for r in found),
-        "levels": dict(Counter(r["stakes"] for r in found)),
+        # The findings listed here, checks' and data flow's, that name no scanned file (a git-ignored file in a
+        # tsconfig, a file outside the root): in no folder of the tree, so in no total; named beside it, never dropped.
+        "outside": sum(r["outside"] for r in found),
+        "levels": dict(Counter(r["stakes"] for r in found if not r["outside"])),
         "checks": checks,
         "not_checked": built["not_checked"],
         "dataflow": dataflow,

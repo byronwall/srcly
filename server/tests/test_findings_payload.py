@@ -57,11 +57,11 @@ def test_rows_say_where_below_a_folder_keep_the_message_and_name_an_outside_site
 
 
 def test_dataflow_rows_are_warnings(tmp_path: Path):
-    from tests.test_dataflow_signals import _result
-    from app.services.dataflow.signals import Signals
+    from tests.test_dataflow_facts import _result
+    from app.services.dataflow.facts import FactsReport
 
     root = tmp_path.resolve()
-    got = surface.payload(root, FindingsResult(root=str(root), status="ok"), [], flow=Signals(str(root), "ok", result=_result()))
+    got = surface.payload(root, FindingsResult(root=str(root), status="ok"), [], flow=FactsReport(str(root), "ok", result=_result()))
     assert got["rows"] and {r["severity"] for r in got["rows"]} == {"warning"}
 
 
@@ -96,3 +96,44 @@ def test_payload_names_each_part_sorts_rules_and_carries_a_partial_rule(tmp_path
     result.tools[0].unread = {str(root / "a" / "broken.ts"): "parse error"}
     (rule,) = surface.payload(root, result, tools)["rules"]
     assert rule["status"] == "partial" and "broken.ts (parse error)" in rule["reason"]
+
+
+def test_a_rule_counts_what_the_tree_counts_and_names_its_rows_on_skipped_files(tmp_path: Path):
+    from tests.test_dataflow_facts import _result
+    from app.services.dataflow.facts import FactsReport
+
+    root = tmp_path.resolve()
+    seen, skipped = root / "src" / "a.ts", root / "ignored" / "b.ts"
+    flow = FactsReport(str(root), "ok", result=_result())
+    result = FindingsResult(root=str(root), status="ok", findings=[_finding(seen, rule="TS2322"), _finding(skipped, rule="TS2322")])
+    got = surface.payload(root, result, [], flow=flow, files=frozenset({str(seen)}))
+    (ts,) = [r for r in got["rules"] if r["rule"] == "TS2322"]
+    # The rule's count is the column's at the root; the row on the skipped file is listed and named apart.
+    assert (ts["count"], ts["outside"]) == (surface.counts(root, result, "TS2322", files=frozenset({str(seen)}))[""], 1)
+    # Data flow's rows on skipped files are named too: every data-flow file is skipped in this scan.
+    flow_rows = [r for r in got["rows"] if r["source"] == "dataflow"]
+    assert got["outside"] == 1 + len(flow_rows) and got["dataflow"]["total"] == 0
+
+
+def test_a_rule_is_na_where_none_of_its_checkers_read_a_file(tmp_path: Path):
+    from tests.test_dataflow_facts import _result
+    from app.services.dataflow.facts import FactsReport
+
+    root = tmp_path.resolve()
+    src, extras, py = root / "src" / "a.ts", root / "extras" / "c.ts", root / "tools" / "x.py"
+    tsc = ToolRun(id="tsc:tsconfig.json", tool="tsc", label="tsc (tsconfig.json)", source="project", root=str(root),
+                  extensions=[".ts"], files=[str(src)])
+    own = ToolRun(id="srcly-ts", tool="srcly-ts", label="srcly TS rules", source="srcly defaults", root=str(root), extensions=[".ts"])
+    result = FindingsResult(root=str(root), status="ok", tools=[tsc, own], findings=[_finding(src, rule="TS2322")])
+    files = frozenset({str(src), str(extras), str(py)})
+
+    class Planned:  # the planned tool the rule list reads: tsc names TS codes
+        id, tool, label, rules = "tsc:tsconfig.json", "tsc", "tsc (tsconfig.json)", ()
+
+    na = surface.unchecked(root, result, "TS2322", [Planned()], files=files)
+    # tsc read only src: extras and tools are N/A for TS2322 though srcly's own rules read extras.
+    assert set(na) == {"extras", "extras/c.ts", "tools", "tools/x.py"} and "tsc (tsconfig.json)" in na["extras/c.ts"]
+    # A data-flow rule is N/A outside the data-flow program.
+    flow = FactsReport(str(root), "ok", result=_result())
+    assert set(surface.unchecked(root, result, "impossible-defense", [], flow, files)) == {"", "src", "src/a.ts", "extras", "extras/c.ts", "tools", "tools/x.py"}
+    assert surface.unchecked(root, result, "TS2322", [Planned()]) == {}

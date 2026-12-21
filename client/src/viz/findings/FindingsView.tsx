@@ -3,7 +3,7 @@ import { go, location, replace } from "../../navigation/store";
 import { scanStore } from "../../state/scanStore";
 import { ViewTools } from "../viewToolbar";
 import { DataflowChecks } from "../../components/CodeModal/DataflowChecks";
-import { byFolder, fetchFindingRows, filterRows, naAt, scopeOf, STAKES, type FindingRow, type FindingsPayload, type RuleEntry, type Stakes } from "./model";
+import { byFolder, fetchFindingCounts, fetchFindingRows, filterRows, naAt, scopeOf, STAKES, type FindingRow, type FindingsPayload, type RuleEntry, type Stakes } from "./model";
 
 const PAGE = 50;
 const nf = new Intl.NumberFormat("en-US");
@@ -25,12 +25,21 @@ export default function FindingsView(props: { rootPath: string; onOpenAt: (at: s
   const rule = () => location().frule;
   const stakes = () => location().fstakes as Stakes | undefined;
   const rows = createMemo(() => filterRows(latest()?.rows ?? [], rule(), stakes()));
+  // The rows a count holds: those on files the scan skips are listed, named apart, and counted nowhere.
+  const skippedRows = createMemo(() => rows().filter((r) => r.outside).length);
+  // A picked rule's own coverage, from the route the Explorer column reads: N/A where nothing could report it.
+  const [ruleCounts] = createResource(
+    () => (rule() && scanStore.scanId() ? { id: scanStore.scanId()!, rule: rule()!, stakes: stakes() ?? "", status: status() } : null),
+    (k) => fetchFindingCounts(k.id, k.rule, k.stakes),
+  );
   // No check covered this scope (the tree reads N/A here): say why rather than "0 findings".
   const unchecked = createMemo(() => naAt(scanStore.data() as any, scope(), "finding_count"));
   // Data flow ran, but no file in this scope is in its program (the tree's data-flow metrics are N/A here): not a 0.
   const flowUnchecked = createMemo(() =>
     latest()?.dataflow.status === "ok" && !latest()?.dataflow.total ? naAt(scanStore.data() as any, scope(), "dataflow_impossible_defenses") : null,
   );
+  // Why the listed rows are not a clean 0 here: the picked rule's checkers never read this scope, or no check did.
+  const listUnchecked = () => (rule() ? (ruleCounts.state === "ready" ? ruleCounts()?.na[scope()] ?? null : null) : unchecked());
   const [shown, setShown] = createSignal(PAGE);
   createEffect(on([rule, stakes, scope], () => setShown(PAGE), { defer: true }));
 
@@ -47,7 +56,7 @@ export default function FindingsView(props: { rootPath: string; onOpenAt: (at: s
         <ViewTools>
           <div class="flex min-w-0 items-baseline gap-2 whitespace-nowrap px-1 text-[12px] tabular-nums text-[var(--plc-on-muted)]" data-findings-summary>
             <span class="font-semibold text-[var(--plc-on-surface)]" title={unchecked() ?? undefined}>
-              {!latest()!.total && unchecked() ? "Not checked here" : `${nf.format(latest()!.total ?? 0)} findings`}
+              {!latest()!.total && unchecked() ? "Not checked here" : `${nf.format(latest()!.total ?? 0)} ${latest()!.total === 1 ? "finding" : "findings"}`}
             </span>
             <Show when={latest()!.outside}>
               <span title="Checkers reported these on files the scan skips (git-ignored, or outside this folder): listed below, in no folder's count" data-findings-outside>
@@ -92,9 +101,14 @@ export default function FindingsView(props: { rootPath: string; onOpenAt: (at: s
               <RuleList data={d()} rule={rule()} stakes={stakes()} onPick={pick} onDataflow={() => void refetch()} flowUnchecked={flowUnchecked()} />
               <section class="min-w-0 flex-1 overflow-y-auto px-4 py-3" aria-label="Findings" data-findings-list>
                 <div class="mb-2 flex items-baseline gap-2 text-[13px] tabular-nums">
-                  <span class="font-semibold" data-findings-shown title={unchecked() ?? undefined}>
-                    {rows().length === 0 && unchecked() ? "Not checked" : `${nf.format(rows().length)} ${rows().length === 1 ? "finding" : "findings"}`}
+                  <span class="font-semibold" data-findings-shown title={listUnchecked() ?? undefined}>
+                    {rows().length === 0 && listUnchecked()
+                      ? "Not checked"
+                      : `${nf.format(rows().length - skippedRows())} ${rows().length - skippedRows() === 1 ? "finding" : "findings"}`}
                   </span>
+                  <Show when={skippedRows()}>
+                    <span class="text-[var(--plc-on-subtle)]" data-findings-shown-outside>+ {nf.format(skippedRows())} on skipped files</span>
+                  </Show>
                   <span class="truncate text-[var(--plc-on-subtle)]">
                     {rule() ? (stakes() ? `${rule()} · ${stakes()}` : rule()) : stakes() ? STAKES.find((s) => s.id === stakes())!.label : "all rules"}
                     {scope() ? ` in ${scope()}` : ""}
@@ -109,8 +123,8 @@ export default function FindingsView(props: { rootPath: string; onOpenAt: (at: s
                   <Where rows={rows()} onPick={(name) => go({ at: scope() ? `${scope()}/${name}` : name })} />
                 </Show>
                 <Show when={rows().length} fallback={
-                    <p class="text-[13px] text-[var(--plc-on-muted)]" data-findings-empty={unchecked() ? "na" : "clean"}>
-                      {unchecked() ? `Not checked here: ${unchecked()}` : "No findings here."}
+                    <p class="text-[13px] text-[var(--plc-on-muted)]" data-findings-empty={listUnchecked() ? "na" : "clean"}>
+                      {listUnchecked() ? `Not checked here: ${listUnchecked()}` : "No findings here."}
                     </p>
                   }
                 >
@@ -212,7 +226,10 @@ function RuleList(props: {
                         class="group relative flex w-full items-baseline gap-2 rounded px-1.5 py-[3px] text-left text-[12px] hover:bg-[var(--plc-surface-hover)]"
                         classList={{ "bg-[var(--plc-surface-muted)] font-semibold": on() }}
                         aria-pressed={on()}
-                        title={r.source === "dataflow" ? `${r.rule}: from the saved data-flow run` : r.status === "ran" ? r.rule : `${r.rule}: ${r.reason}`}
+                        title={[
+                          r.source === "dataflow" ? `${r.rule}: from the saved data-flow run` : r.status === "ran" ? r.rule : `${r.rule}: ${r.reason}`,
+                          r.outside ? `+ ${nf.format(r.outside)} on skipped files, listed, in no count` : "",
+                        ].filter(Boolean).join("\n")}
                         data-rule={r.rule}
                         data-rule-stakes={r.stakes}
                         onClick={() => props.onPick(on() ? undefined : r)}
