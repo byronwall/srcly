@@ -144,6 +144,11 @@ class AstGrepTool(Tool):
         files = [f for f in discover_files(self.root).files if f.endswith(self.extensions)] if self.extensions else []
         # A rule gets no credit for files in another rule's language: with none of its own here, it checked nothing.
         self.idle = sorted(r for r, exts in self.languages.items() if not any(f.endswith(exts) for f in files))
+        # Each file gets the rules of its own language only (``ToolRun.scopes``).
+        by_rules: dict[tuple[str, ...], list[str]] = {}
+        for f in files:
+            by_rules.setdefault(tuple(sorted(r for r, exts in self.languages.items() if f.endswith(exts))), []).append(f)
+        self.scopes = [{"files": fs, "on": list(on), "why": "No rule of the pack is in this file's language"} for on, fs in by_rules.items()]
         return parse_output(out.stdout, cwd, self.id), files
 
 

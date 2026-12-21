@@ -13,12 +13,13 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 from functools import lru_cache
 from pathlib import Path
 from typing import Optional
 
-from app.services.findings.model import Finding
+from app.services.findings.model import Finding, rel_label
 from app.services.findings.tools import MissingTool, Tool, ToolFailed, find_within, first_line, run_process, timeout_for
 
 # Rules that point at bugs, not style: syntax errors, pyflakes (unused and
@@ -177,7 +178,143 @@ class RuffTool(Tool):
         out = run_process(self.command("--output-format", "json", "--exit-zero"), cwd, self.timeout)
         if out.returncode != 0:
             raise ToolFailed(first_line(out.stderr) or f"exit code {out.returncode}")
-        return parse_output(out.stdout, self.id), [f for f in files if f.endswith(PY_EXTENSIONS)]
+        files = [f for f in files if f.endswith(PY_EXTENSIONS)]
+        self.scopes, self.reports = self.coverage(files, cwd)
+        return parse_output(out.stdout, self.id), files
+
+    def coverage(self, files: list[str], cwd: Path) -> tuple[Optional[list[dict]], Optional[list[str]]]:
+        """
+        (``ToolRun.scopes``, the rules on somewhere) from ``ruff check --show-settings``, once for each config that
+        applies: its enabled rules, and the codes its ``per-file-ignores`` turn off for each file. Nones when ruff
+        does not answer.
+        """
+        groups: dict[str, list[str]] = {}
+        dirs = sorted((str(c.parent) for c in self.configs), key=len, reverse=True)
+        for f in files:
+            groups.setdefault(next((d for d in dirs if f.startswith(d + os.sep)), ""), []).append(f)
+        scopes: list[dict] = []
+        every: set[str] = set()
+        for config_dir, members in groups.items():
+            out = run_process([*self.command("--show-settings")[:-1], members[0]], cwd, self.timeout)
+            if out.returncode != 0:
+                return None, None
+            enabled, ignores = parse_settings(out.stdout)
+            if enabled is None:
+                return None, None
+            every |= set(enabled)
+            name = next((rel_label(c, self.root) for c in self.configs if str(c.parent) == config_dir), "the ruff config")
+            # A pattern srcly cannot read the way ruff does leaves its rules unknown under this config, never measured.
+            unread = sorted({code for matcher, codes in ignores if matcher is None for code in codes})
+            by_off: dict[frozenset[str], list[str]] = {}
+            for f in members:
+                off = frozenset(code for matcher, codes in ignores if matcher is not None and matcher(f) for code in codes)
+                by_off.setdefault(off, []).append(f)
+            for off, fs in by_off.items():
+                why = f"per-file-ignores in {name} turns this rule off for this file"
+                scopes.append({"files": fs, "on": [*enabled, *_PSEUDO], "off": {c: why for c in sorted(off)},
+                               "unknown": {c: f"Coverage unknown: srcly cannot read a per-file-ignores pattern in {name}" for c in unread}})
+        return scopes, sorted(every)
+
+
+# Rule ids ruff gives a file it cannot parse: on wherever it checks.
+_PSEUDO = ("syntax", "invalid-syntax")
+_CODE = re.compile(r"\(([A-Z]+[0-9]+)\)")
+
+
+def parse_settings(text: str) -> tuple[Optional[list[str]], list[tuple]]:
+    """``ruff check --show-settings`` → (enabled codes, [(matcher of an absolute path, codes it turns off)])."""
+    enabled: Optional[list[str]] = None
+    ignores: list[tuple] = []
+    lines = iter(text.splitlines())
+    entry: dict = {}
+    for line in lines:
+        if line.startswith("linter.rules.enabled = ["):
+            enabled = []
+            for item in lines:
+                if item.startswith("]"):
+                    break
+                enabled += _CODE.findall(item)
+        elif line.lstrip().startswith("absolute_matcher = "):
+            entry = {"absolute": _quoted(line)}
+        elif line.startswith("basename_matcher = "):
+            entry["basename"] = _quoted(line)
+        elif line.startswith("negated = "):
+            entry["negated"] = line.split("=", 1)[1].strip() == "true"
+        elif line.startswith("data = [") and entry:
+            codes = []
+            for item in lines:
+                if item.startswith("]"):
+                    break
+                codes += _CODE.findall(item)
+            ignores.append((_matcher(entry), tuple(codes)))
+            entry = {}
+    return enabled, ignores
+
+
+def _quoted(line: str) -> str:
+    value = line.split("=", 1)[1].strip()
+    return json.loads(value) if value.startswith('"') else value
+
+
+def _translate(pattern: str) -> str:
+    """
+    A ``globset`` glob as ruff compiles it (``Glob::new``: ``*`` and ``?`` cross ``/``, ``**`` as a whole path
+    component matches zero or more folders, ``[..]``/``[!..]`` classes, ``{a,b}`` alternatives that may hold globs,
+    ``\\`` escapes) as a regex body.
+    """
+    out, i, n = "", 0, len(pattern)
+    while i < n:
+        c = pattern[i]
+        if c == "\\" and i + 1 < n:
+            out, i = out + re.escape(pattern[i + 1]), i + 2
+            continue
+        if pattern.startswith("**", i):
+            start = i == 0 or pattern[i - 1] == "/"
+            end = i + 2 == n or pattern[i + 2] == "/"
+            if start and end and i + 2 < n:
+                # ``**/`` at the start, or ``/**/`` inside: zero or more folders.
+                out, i = out + "(?:.*/)?", i + 3
+                continue
+            out, i = out + ".*", i + 2
+            continue
+        if c == "*":
+            out += ".*"
+        elif c == "?":
+            out += "."
+        elif c == "[":
+            close = pattern.find("]", i + 2 if pattern.startswith(("[!", "[^"), i) else i + 1)
+            if close < 0:
+                raise ValueError(f"unclosed class in {pattern!r}")
+            body = pattern[i + 1 : close]
+            body = "^" + body[1:] if body.startswith("!") else body
+            out, i = out + "[" + body.replace("\\", "\\\\") + "]", close + 1
+            continue
+        elif c == "{":
+            close = pattern.find("}", i)
+            if close < 0 or "{" in pattern[i + 1 : close]:
+                raise ValueError(f"unsupported alternatives in {pattern!r}")
+            out, i = out + "(?:" + "|".join(_translate(p) for p in pattern[i + 1 : close].split(",")) + ")", close + 1
+            continue
+        else:
+            out += re.escape(c)
+        i += 1
+    return out
+
+
+def _glob(pattern: str) -> re.Pattern:
+    """A whole-string matcher for a ``globset`` glob (``_translate``). ``ValueError`` for one it cannot read."""
+    return re.compile("(?s:" + _translate(pattern) + r")\Z")
+
+
+def _matcher(entry: dict):
+    """Whether a ``per-file-ignores`` entry applies to an absolute path: its absolute pattern or its pattern on the
+    file name matches (the opposite when negated)."""
+    try:
+        absolute, base = _glob(entry.get("absolute", "")), _glob(entry.get("basename", ""))
+    except (ValueError, re.error):
+        return None
+    negated = entry.get("negated", False)
+    return lambda path: bool(absolute.match(path) or base.match(os.path.basename(path))) != negated
 
 
 def plan(root: Path, stop: Optional[Path] = None) -> list[Tool]:
