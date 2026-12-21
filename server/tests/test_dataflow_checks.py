@@ -166,8 +166,14 @@ def test_auto_start_runs_once_per_fingerprint_saves_both_and_closes_what_it_open
     assert engine.open == {tmp_path.resolve()} and engine.closed == 1
     assert facts.snapshot(tmp_path, "f2").status == "na"
 
-    # The source moves while the run reads it: nothing is saved for f3, and a run for the files now (f4) follows.
-    engine.on_query = lambda: prints.update(fp="f4")
+    # The source moves while the run reads it, and a scan sees it (break-it C3): nothing is saved for f3, and a run
+    # for that scan's files (f4) follows.
+    def edit_and_scan():
+        engine.on_query = lambda: None
+        prints.update(fp="f4")
+        assert checks.auto_start(tmp_path, "f4") is None  # the run is going: the scan leaves f4 pending
+
+    engine.on_query = edit_and_scan
     stale = _wait(checks.auto_start(tmp_path, "f3"))
     assert stale.status == "stale"
     assert _wait(_started(tmp_path, after=stale)).status == "done"
@@ -176,6 +182,34 @@ def test_auto_start_runs_once_per_fingerprint_saves_both_and_closes_what_it_open
 
     monkeypatch.setenv("SRCLY_DATAFLOW_AUTO", "0")
     assert checks.auto_start(tmp_path, "f5") is None
+
+
+def test_files_that_keep_changing_start_at_most_one_more_run_per_scan(engine, monkeypatch, tmp_path):
+    # TASK-0191 break-it X14: every run ends stale while a file keeps changing. Only a scan starts another run.
+    prints = {"n": 0}
+    monkeypatch.setattr(checks.cache, "fingerprint", lambda root: f"f{prints['n']}")
+    engine.on_query = lambda: prints.update(n=prints["n"] + 1)
+    first = _wait(checks.auto_start(tmp_path, "f0"))
+    assert first.status == "stale"
+    threading.Event().wait(0.3)
+    assert checks.latest(tmp_path) is first and len(engine.queries) == 2  # no scan meanwhile: no second run
+
+    # Two scans end during the next run: the last one's files get one more run, and then nothing.
+    scans = [2]
+
+    def edit():
+        prints.update(n=prints["n"] + 1)
+        if scans[0]:
+            scans[0] -= 1
+            assert checks.auto_start(tmp_path, f"f{prints['n']}") is None
+
+    engine.on_query = edit
+    second = _wait(checks.auto_start(tmp_path, "f100"))
+    assert second.status == "stale"
+    third = _wait(_started(tmp_path, after=second))
+    assert third.status == "stale"
+    threading.Event().wait(0.3)
+    assert checks.latest(tmp_path) is third and len(engine.queries) == 6
 
 
 def test_an_auto_run_leaves_open_an_engine_the_tab_used_meanwhile(engine, monkeypatch, tmp_path):

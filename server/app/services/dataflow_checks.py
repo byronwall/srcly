@@ -11,7 +11,9 @@ one whose files changed meanwhile, publishes nothing, and each result is saved o
 
 An engine that was open before the run (the Data flow tab's) is rebuilt first when its Program is
 older than the files, and a result is saved only when the Program that gave it matches the files
-now. An auto run that ends stale starts again for the files as they are now.
+now. A scan that ends while a run is going starts no run of its own: it leaves its fingerprint
+pending for the root, and the run starts the auto check for it when it ends. With no scan
+meanwhile, a run starts nothing more, so files that keep changing cost at most one run per scan.
 """
 
 from __future__ import annotations
@@ -60,6 +62,8 @@ _lock = threading.Lock()
 _checks: dict[Path, Check] = {}
 # Root → the fingerprint an auto run was last started for: a failed run is not retried on every scan.
 _auto_tried: dict[Path, str] = {}
+# Root → the fingerprint of the last scan that ended while a run was going: that run checks it when it ends.
+_pending: dict[Path, str] = {}
 
 
 def latest(root: Path) -> Optional[Check]:
@@ -90,9 +94,11 @@ def auto_start(root: Path, fingerprint: Optional[str], registry: Any = None) -> 
         if not auto_enabled() or fingerprint is None:
             return None
         root = root.resolve()
-        current = _checks.get(root)
-        if current is not None and current.status == "running":
-            return None
+        with _lock:
+            current = _checks.get(root)
+            if current is not None and current.status == "running":
+                _pending[root] = fingerprint
+                return None
         if _auto_tried.get(root) == fingerprint:
             return None
         if facts.snapshot(root, fingerprint).status == "ok" and state.snapshot(root, fingerprint).status == "ok":
@@ -150,6 +156,7 @@ def _run(root: Path, fingerprint: Optional[str], check: Check, registry: Any) ->
     # user opened (the Data flow tab, a route graph) stays open.
     opened = engines.get(root) is None and not engines.warming(root)
     used = engines.used(root)
+    status, message = "failed", ""
     try:
         # An engine that was open before this run still holds the Program from before the edit: rebuild it first.
         status = None if opened else _status(engines, root)
@@ -164,24 +171,27 @@ def _run(root: Path, fingerprint: Optional[str], check: Check, registry: Any) ->
             results = [signals.collect(root, fingerprint=None, use_cache=False, registry=registry)]
         failed = next((r for r in results if r.status != "ok"), None)
         if check.cancel_requested:
-            check.status, check.message = "cancelled", "Cancelled. No result was saved."
+            status, message = "cancelled", "Cancelled. No result was saved."
         elif fingerprint is None or cache.fingerprint(root) != fingerprint or not _read_current_files(engines, root, results):
-            check.status, check.message = "stale", "The source changed while the check ran. Run it again."
+            status, message = "stale", "The source changed while the check ran. Run it again."
         else:
             for result in results:
                 if result.status == "ok":
                     result.fingerprint = fingerprint
                     saved.save(result.KIND, root, result.as_dict())
             if failed is not None:
-                check.status, check.message = "failed", failed.reason or "The check did not finish."
+                status, message = "failed", failed.reason or "The check did not finish."
             else:
-                check.status = "done"
+                status = "done"
     except Exception as exc:  # noqa: BLE001 - a run never takes the server down
-        check.status, check.message = "failed", f"The check failed: {exc}"
+        status, message = "failed", f"The check failed: {exc}"
     finally:
         if check.auto and opened and engines.used(root) == used:
             engines.close(root)
-        check.finished = time.time()
-    # A scan that ended during this run found a check running and started none: check its files now.
-    if check.auto and check.status == "stale":
-        auto_start(root, cache.fingerprint(root), registry)
+        # Under the lock: a scan that ends now either sees this run going and leaves its fingerprint, or starts its own.
+        with _lock:
+            check.status, check.message, check.finished = status, message, time.time()
+            pending = _pending.pop(root, None)
+    # A scan that ended during this run started none: check its files now. Without such a scan, start nothing.
+    if pending is not None and status != "cancelled":
+        auto_start(root, pending, registry)
