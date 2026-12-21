@@ -194,11 +194,14 @@ export default function Explorer(props: {
     return { id: scanStore.scanId()!, rule: loc.frule ?? "", stakes: loc.fstakes ?? "", status };
   };
   const [findingCounts] = createResource(findingPick, (k) => fetchFindingCounts(k.id, k.rule, k.stakes));
-  const findingCount = (node: { path: string }) => {
-    const counts = findingPick() ? findingCounts.latest : undefined;
+  // Counts for the rule picked now: while the next rule's counts load, the cells wait rather than show the last rule's.
+  const findingCount = (node: { path: string; metrics?: Record<string, unknown> }) => {
+    const counts = findingPick() && findingCounts.state === "ready" ? findingCounts() : undefined;
     if (!counts) return undefined;
     const at = relativeToRoot(node.path, props.scanRoot?.path ?? "");
-    return counts[at === "." ? "" : at] ?? 0;
+    const n = counts[at === "." ? "" : at] ?? 0;
+    // Where the tree reads N/A (no checker covered it), nothing found is not a clean 0.
+    return n === 0 && typeof node.metrics?.finding_count !== "number" ? null : n;
   };
   const ruleColumn = createMemo(() => {
     const pick = findingPick();
@@ -247,7 +250,7 @@ export default function Explorer(props: {
     const field = sortField();
     return flattenExplorerTree<Node>(props.data, {
       isExpanded,
-      getValue: (node) => (field === "finding_rule" ? findingCount(node) ?? null : explorerSortValue(node, field)),
+      getValue: (node) => (field === "finding_rule" ? findingCount(node as any) ?? null : explorerSortValue(node, field)),
       direction: sortDirection(),
       // The scope bar above names the root, so the rows start at its children.
       includeRoot: false,

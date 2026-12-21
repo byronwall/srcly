@@ -141,9 +141,10 @@ const CHIP_ROOM = 14;
 
 /**
  * The column for a rule picked in the Findings view: how many of its findings each file and folder holds, a
- * finding once per folder, as the view counts them. `count` is undefined until the counts arrive.
+ * finding once per folder, as the view counts them. `count` is undefined until the counts arrive, and null
+ * where no checker covered the node (shown as N/A, never 0).
  */
-export function findingRuleColumn(label: string, count: (node: ExplorerColumnNode) => number | undefined): ExplorerColumn {
+export function findingRuleColumn(label: string, count: (node: ExplorerColumnNode) => number | null | undefined): ExplorerColumn {
   return {
     id: "finding_rule",
     header: label,
@@ -151,7 +152,7 @@ export function findingRuleColumn(label: string, count: (node: ExplorerColumnNod
     width: 46,
     value: (node) => {
       const n = count(node);
-      return n === undefined ? "" : n.toLocaleString("en-US");
+      return n === undefined ? "" : n === null ? NA_TEXT : n.toLocaleString("en-US");
     },
   };
 }
