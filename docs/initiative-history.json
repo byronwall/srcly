@@ -266,5 +266,23 @@
     "follow_ups": [
       "Changes view: falls show as text only; revisit a mark for falls if the view gets more use."
     ]
+  },
+  {
+    "title": "Findings as a first-class surface",
+    "slug": "findings-surface",
+    "outcome": "completed",
+    "retired_at": "2026-12-21",
+    "summary": "One Findings view lists, ranks and opens every finding for the folder in view, with rule and data-flow sources. Each checker records which rules it ran on which files (tsc resolved options, eslint per-file config, ruff settings and per-file-ignores), and one projection per scan snapshot turns findings and that coverage into the cell every surface reads: the tree overlay, the Findings view, the Explorer rule column, /findings/counts, /findings/rows and the CLI's rule status. A rule a config turns off reads N/A with the config as its reason, never 0; a count from a checker that failed or was skipped reads as a lower bound (partial, with why). On 10 repos and fixtures the tree, the view, the column and the code viewer agreed on every cell (211,124 column cells).",
+    "reason": "All milestones shipped as one stack (findings M1 view, M2 count, M3 data flow, M4 entry, M5 coverage projection).",
+    "documentation": [
+      "docs/CODE_MAP.md",
+      "docs/journeys/srcly-ui/findings-view.yaml"
+    ],
+    "revision": "",
+    "follow_ups": [
+      "A Python file ruff cannot parse reads 0 for every ruff rule; mark it unread (break-it X3).",
+      "A stakes pick with no rule uses all-checks coverage, so a folder where no checker runs any rule of that level reads 0 (break-it X2).",
+      "ruff lint.exclude and nested configs srcly does not find are not read into coverage (break-it C9)."
+    ]
   }
 ]

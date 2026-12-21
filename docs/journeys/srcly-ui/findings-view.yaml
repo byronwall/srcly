@@ -1,4 +1,4 @@
-# Findings plan M1 + M2 (docs/intent/findings-surface/implementation-plan.md): a Findings view and one count everywhere.
+# Findings surface (retired 2026-12-21; docs/initiative-history.json, slug findings-surface): a Findings view and one count everywhere.
 proposal: Findings view
 summary: >-
   A Findings tab beside Treemap and Graph lists every finding the scan's checks found, in the order the CLI ranks
