@@ -15,11 +15,12 @@ server/app/routers/dataflow.py  /api/dataflow/*
 client/src/dataflow/            generated contract types, API calls, outcome labels
 ```
 
-Three surfaces read the engine: the route graph in the dependency view, the value ledger from the code viewer, and the effects panel. srcly's batch pipelines (metrics, findings, marks, reports, compare) read it through `fileSignals` and `flowSignature`.
+Three surfaces read the engine: the route graph in the dependency view, the value ledger from the code viewer, and the effects panel. srcly's batch pipelines (metrics, findings, marks, reports, compare) read it through `fileFacts`, `stateSignals`, `fileSignals` and `flowSignature`. No metric needs a route.
 
 ## Invariants
 
-1. **The base scan never waits.** The engine starts on first explicit use: Data flow mode, Inspect value flow, the effects panel, Symbols mode and Show references, `srcly refs`, or a `--dataflow` CLI flag. The treemap, explorer and import graph are the same with or without Node.
+1. **The base scan never waits.** The engine starts on first explicit use: Data flow mode, Inspect value flow, the effects panel, Symbols mode and Show references, `srcly refs`, `srcly report` (unless `--no-dataflow`), or a `--dataflow` CLI flag. The app also starts the engine after each scan for the background facts check (invariant 1a below), and closes the engine it started when the check ends. The treemap, explorer and import graph are the same with or without Node.
+1a. **The background check never blocks the scan.** After a scan ends, the app runs one `facts` check per root and fingerprint: `fileFacts`, then `stateSignals`, in one engine session. `SRCLY_DATAFLOW_AUTO=0` turns it off. A scan on a root that is not TypeScript, or without Node, starts nothing.
 2. **Evidence is bound to a generation.** Every result carries `generation` and `programHash`. A query with an older `expectedGeneration` gets `stale`, and the client does not draw stale rows over current source.
 3. **Not analyzed is never 0.** Each surface shows the query outcome by name. A metric the engine did not measure is `None` with an `na_reason`.
 4. **One answer per expression.** The anchor graph decides where a value goes, ends and stops. The value-flow ledger is that graph laid out as rows; it never walks a slice of its own or copies a stop rule (ESLint refuses both imports in `value-flow.ts`). A new end or stop rule goes in `anchor-graph.ts` only, and both views get it. `pnpm parity-probe` compares the two on every selectable expression in a fixture root; run it after any change to either op. Before this rule, the ledger's copied rules passed every fixture test and still differed on 145 of 6,032 selections.
@@ -28,8 +29,8 @@ Three surfaces read the engine: the route graph in the dependency view, the valu
 
 The legacy entry point built the full legacy report before it answered anything: 130 s on srcly's `client/`. So the session has two tiers that share one Program.
 
-- **Tier 1** builds the primary Program and a lazy evidence provider, and finds routes. It answers `routes`, `routeGraph`, `routePath`, `selectExpression`, `valueFlow`, `functionEffects`, `flowSignature`, `symbolRefs` and the anchor ops. `routes` never calls `buildRouteDataInventory`, which alone costs 17.5 s on visual-notes.
-- **Tier 2** is the legacy report (`fullReport()`), built only by `fileSignals`. It is slow, so only a batch caller asks for it: `srcly report --dataflow` and `srcly compare --dataflow`.
+- **Tier 1** builds the primary Program and a lazy evidence provider, and finds routes. It answers `routes`, `routeGraph`, `routePath`, `selectExpression`, `valueFlow`, `functionEffects`, `flowSignature`, `symbolRefs`, `fileFacts`, `stateSignals` and the anchor ops. `routes` never calls `buildRouteDataInventory`, which alone costs 17.5 s on visual-notes.
+- **Tier 2** is the legacy report (`fullReport()`), built only by `fileSignals`. It is slow, so only a batch caller asks for it: `srcly report --dataflow`, `srcly compare --dataflow` and the render-path check in the code viewer. It now computes only the four render-path metrics.
 - `programHash` hashes the sorted `(file, size, mtime)` of the Program's source files and of the project's own `.d.ts` files it read, every governing tsconfig, the TypeScript version and the engine version. For a TypeScript Program it also reruns the build's own config resolution (`resolveProjectConfigs`, `programRoots`) and hashes the configs, their options after `extends`, and the root files. So the hash changes when a fresh build would differ (a file in a new folder, an extended config edit, a newly found config) and not for a file the configs exclude. A Python root hashes each built folder's listing instead. A rebuild bumps `generation`.
 - Refresh drops both tiers. There is no incremental invalidation.
 
@@ -49,19 +50,28 @@ The Zod schemas in `engine/src/srcly/contracts/` are the source of truth. `pnpm 
 - The child runs in its own process group and is killed as a group. Its argv is fixed: `node`, the entry path and fixed flags. There is no shell.
 - The engine never runs target code. It only parses and type-checks it.
 
-## Batch evidence (`fileSignals`)
+## File facts (`fileFacts`)
 
-`fileSignals` builds the tier 2 report once and returns:
+`fileFacts` is a tier 1 op. It needs no route. It reads every TS and TSX file of the Program, in about 4.5 s on a 150 to 250 file program, and returns per file:
 
-- per TS/TSX file: impossible defenses, relay hops, fan-out, shape changes and path depth. Python adds repeated forks from the findings. These are the six `dataflow_*` catalog metrics (`server/app/services/dataflow/signals.py`), overlay metrics like findings and activity.
 - findings, one per site:
-  - `impossible-defense`: a `??` or `?.` whose guarded type is never null or undefined;
-  - `repeated-fork`: a component that tests one discriminant at several sibling branch sites;
-  - `context-relay`: a parent that reads a context hook and passes context-like props (`settings`, `selection`, `on*`, …) to a child in the same feature;
-  - `broad-prop-bundle`: the same, with three or more plain props.
-- `dataflow.md`: the legacy CLI's work packets, defensive ledger, repeated forks, prop relay, context relay and fan-out views.
+  - `impossible-defense`: a `??` or `?.` whose guarded value the types say is never null or undefined, and whose type the code proves (`unprovenNonNull`): not an unchecked index read, an asserted type, a `let` or a host API. The fallback never runs. With `strictNullChecks` off, the file has no finding and the metric is N/A;
+  - `repeated-fork`: a component that tests one discriminant at several sibling branch sites. N/A in a file with no JSX;
+  - `context-relay` and `broad-prop-bundle`: marks and report lines only; no metric counts them;
+  - `dropped-promise`: a call that returns a promise that nothing awaits, returns, stores or catches;
+  - `outside-write`: a write to a field of a parameter, or to module state;
+  - `io-site`: a call the engine proves is I/O (network, filesystem, console, process exit, browser storage, URL).
+- five `dataflow_*` catalog metrics, the count of findings per rule: `dataflow_impossible_defenses`, `dataflow_repeated_forks`, `dataflow_dropped_promises`, `dataflow_outside_writes` and `dataflow_io_sites` (`server/app/services/dataflow/facts.py`). They are overlay metrics, like findings and activity. Each catalog entry has a `check` field (`facts`) that tells the client which check fills it.
 
-The last result per root is saved on disk. The app colors the treemap and marks code-viewer lines from it while the file is unchanged. The app never starts tier 2 itself.
+The server saves the last result per root (`dataflow/saved.py`, one freshness rule for facts and state). The app colors the treemap and marks code-viewer lines from it while the file is unchanged.
+
+A TS file always has a value or a reason. A test file or a file outside the tsconfig is N/A "Not in the data-flow program". A `.d.ts` file is N/A. A file the check has not read is N/A "Not checked yet". N/A is never 0.
+
+## Render-path evidence (`fileSignals`, tier 2)
+
+`fileSignals` builds the tier 2 report once and returns the four render-path metrics per TS and TSX file: relay hops, fan-out, shape changes and path depth (`dataflow_relay_hops`, `dataflow_fan_out`, `dataflow_representation_changes`, `dataflow_path_depth`; `server/app/services/dataflow/signals.py`). A file with no JSX is N/A. It also writes `dataflow.md`: the legacy CLI's work packets, defensive ledger, repeated forks, prop relay, context relay and fan-out views.
+
+Tier 2 takes minutes on a big app, so the app never starts it by itself. `srcly report --dataflow` and the render-path check in the code viewer ask for it. `srcly report` alone runs `fileFacts` and `stateSignals`; `--no-dataflow` skips both.
 
 ## Symbol binding (`symbolRefs`)
 
@@ -88,7 +98,7 @@ An implicit state machine is a set of slots that outlive one call (class fields,
 - Rule B, `tokens`: a counter that some functions bump (`++activeRequest`) and others compare before they write. Check each superseding call on its own receiver. If an exit after the bump can skip a write to the guarded slot, report the old value. For a busy flag, require a reset. Resolve synchronous helpers by declaration and bind parameter writes to the call arguments. A bumper is a guard user too (`const id = ++version`); it is left out only of its own `missing` list. A comparison inside a callback in the test is not the test's. `stuck` means the same function also set the slot to a value before the guard (a clear such as `setError(null)` does not count): a busy flag that stays on. A finding is dropped only when no way out of the work leaves the slot set while the token may be superseded. A short walk over the work's statements decides it: every `return`, `throw` and the end of the body, after any `finally`, with the slot's last write on that path. A comparison proves the token current only on the branch it implies (through `!`, `&&` and `||`, never in a test that awaits); the next `await` ends that proof, and only a bump the body keeps (`const id = ++version`) makes it. A write on the right of `&&`/`||`/`??` or in an arm of `?:` may not run. An await, including the head of `for await`, can resume or reject. A rejection reaches the nearest handler and runs each intervening `finally`. Only a prefix increment stored in the guard’s own binding restores its proof. Registering a callback does not clear the slot. A rejected promise can skip a success callback. So an earlier `if (stale) return`, an `if (this.disposed) return`, or a stale branch that clears only sometimes leaves the finding; a `finally` that always clears drops it. Report `stuck` first; the rest are low-priority detail (most are `dispose`, which only tests and HMR call).
 - Rule C, `statuses`: one cell set to 4+ short string values by 4+ functions. Several concerns usually share the field, and one concern's write erases another's. Top-level code is one `<module>` writer per file, at the write's line, so a value set from another file's top level gets a mark there.
 - Every file the rules read is in `files`, so a file with no hit reads as analyzed, never as missing. Tests, stories, fixtures (`examples/`, `e2e/`) and generated folders are skipped.
-- Surfaces: `srcly state [path]` prints the `report.md` section (`--format json` prints the engine result), and `srcly report --state` (or `--dataflow`) adds it to `report.md` with a work packet: model the top file's slots as one explicit machine, one probe test per wrong cell. Stuck flags, status cells and clusters come first; stale token values are one low-priority line. The last result per root is saved (`server/app/services/dataflow/state.py`, `saved.py`). The tree reads `state.snapshot(scan root, fingerprint)` and puts that run's key (`state_snapshot`, its fingerprint and start time) on its root. The code viewer sends the key back (`/api/files/markers?root=&stateSnapshot=`) and gets marks only from that run, so a result saved for a nested folder, a newer scan or a refresh never marks a tree drawn from another run. The app lays the `dataflow_implicit_state` count (clusters, stuck flags and status cells that live in the file) over the tree and marks the code viewer's writes, outside guards, stuck flags and status values while the file is unchanged. A TS file the op did not read, or a run without Node, is N/A with the reason, never 0.
+- Surfaces: `srcly state [path]` prints the `report.md` section (`--format json` prints the engine result), and `srcly report` adds it to `report.md` with a work packet (`--no-dataflow` leaves it out): model the top file's slots as one explicit machine, one probe test per wrong cell. Stuck flags, status cells and clusters come first; stale token values are one low-priority line. The last result per root is saved (`server/app/services/dataflow/state.py`, `saved.py`). The tree reads `state.snapshot(scan root, fingerprint)` and puts that run's key (`state_snapshot`, its fingerprint and start time) on its root. The code viewer sends the key back (`/api/files/markers?root=&stateSnapshot=`) and gets marks only from that run, so a result saved for a nested folder, a newer scan or a refresh never marks a tree drawn from another run. The app lays the `dataflow_implicit_state` count (clusters, stuck flags and status cells that live in the file) over the tree and marks the code viewer's writes, outside guards, stuck flags and status values while the file is unchanged. A TS file the op did not read, or a run without Node, is N/A with the reason, never 0.
 - Proof: `cd engine && pnpm state-probe --root <repo>` prints the counts per rule and every hit. The golden fixtures in `engine/examples/state-signals/` are trimmed copies of the three files where the explicit models found bugs, plus `src/review/`: one file per review case (stale exits, every way out of the work and more of them, a self-bumping writer, a class chain, receivers and two instances, `const` and namespace aliases, an alias that names itself, a top-level writer in another file). `test/srcly/state-signals.test.ts` checks them.
 
 ## Library models
@@ -112,6 +122,7 @@ To support a library, add rows. If a library needs a new shape, add the shape to
 | --- | --- | --- |
 | TypeScript instance | The bundled TypeScript; the project's copy only when its major.minor matches | A real project that does not parse with the bundled version |
 | Tier 2 | Opt-in through `--dataflow` only | Tier 2 under 10 s on a 50K-line app |
+| File facts | On by default: after each scan in the app, and in `srcly report`. About 4.5 s on a 150 to 250 file program. The check closes the engine it started. `SRCLY_DATAFLOW_AUTO=0` and `--no-dataflow` turn it off | A program where the check costs more than 30 s or 3 GB |
 | Process | Resident child, closed after 15 idle minutes, at most two alive | Tier 1 under 2 s (per-query spawn), or RSS above 3 GB (a cap of one) |
 | Back and Return | A view-state registry (`client/src/navigation/viewState.ts`): snapshots in `sessionStorage` under a token in `history.state`, so a copied URL opens plain | Nothing expected |
 | Progress | The client polls `status` every 250 ms | Polling that shows up in profiles (then an SSE endpoint) |
@@ -125,10 +136,10 @@ To support a library, add rows. If a library needs a new shape, add the shape to
 
 These were dropped from the plan:
 
-- Warming the engine at scan time: memory and CPU on every scan. The engine starts only when someone opens a data-flow surface.
+- Warming the engine at scan time, for the route graph: memory and CPU on every scan. This changed for the facts check only: it runs once per fingerprint, takes seconds, and closes the engine it started. An engine the user opened stays open.
 - A full-page investigation workspace and a pinned preview. Back and Return use the view-state registry instead.
 - `dataflow_defensive_ops`: the legacy count is per sink, and one guard feeds many sinks, so a sum per file counts a guard many times. `dataflow.md`'s defensive ledger lists the guards.
-- A `findings/dataflow.py` tool: data-flow findings go to `report.md` and code-viewer marks from the saved `fileSignals` result. They are not in the file-findings panel.
+- A `findings/dataflow.py` tool: data-flow findings go to `report.md` and code-viewer marks from the saved `fileFacts` result. They are not in the file-findings panel.
 
 ## Measurements
 
@@ -138,6 +149,8 @@ Development Mac, Node 22, TypeScript 5.9.3, one cold run each (2026-10-23 and 20
 | --- | ---: | ---: | ---: |
 | srcly `client/` (26K lines, 126 files) | 3.0 s | 130 s | 2.4 GB |
 | visual-notes `app/` (65K lines, 487 files, 43 routes) | 13.9 s | 44 s | 2.0 GB |
+
+`fileFacts` through the server, one run each (2026-12-20; `server/scripts/dataflow_coverage.py <root>`): plan-viewer, 156 of 205 TS files have a value for each facts metric (49 are N/A "Not in the data-flow program"); srcly `client/`, 246 of 339. The probe runs in about 5 s without tier 2.
 
 `symbolRefs`, one cold run each (2026-11-27), heap after a full GC: srcly 2.1 s build and 4.1 s walk, 783 MB; visual-notes 3.4 s and 5.0 s, 1,051 MB; explorEDA 3.0 s and 10.8 s, 1,389 MB (two extra Programs for its apps).
 

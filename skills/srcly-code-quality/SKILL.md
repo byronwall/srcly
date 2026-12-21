@@ -65,7 +65,7 @@ Use `uvx srcly scan . --out -` only when a caller explicitly wants raw tree JSON
 - Drill into a folder, file or `file::symbol`: `uvx srcly explain . --at <path>` (relative to the analyzed path, not the cwd; `--file` still works)
 - Rank another file class too: `--include-class test` (also `docs`, `fixture`, `generated`, `vendored`, `config`, `data`)
 - Compare two refs: `uvx srcly compare` (merge-base → working tree) or `uvx srcly compare pr:<n>`
-- TypeScript/TSX data flow (needs Node 18+, takes minutes on a big app): `uvx srcly report . --out .srcly --dataflow`; diff its metrics with `uvx srcly compare --dataflow`
+- TypeScript/TSX data flow (needs Node 18+): `srcly report` runs the data-flow facts by default (about 5 s); `--no-dataflow` skips them. Add `--dataflow` for the render-path report (minutes on a big app): `uvx srcly report . --out .srcly --dataflow`; diff its metrics with `uvx srcly compare --dataflow`
 - Full raw tree: `uvx srcly scan . --out .srcly/tree.json`
 - CI gate: `uvx srcly report . --out .srcly --fail-on high`
 
@@ -102,18 +102,19 @@ Progress, version banners and cache warnings go to stderr, so stdout stays parse
 
 ## Data Flow
 
-`--dataflow` runs the TypeScript checker over every render path, from a prop, signal or local to the JSX that renders it. It adds:
+`srcly report` runs the data-flow facts by default: the findings below, and the metrics `dataflow_impossible_defenses`, `dataflow_repeated_forks`, `dataflow_dropped_promises`, `dataflow_outside_writes` and `dataflow_io_sites`. `--no-dataflow` skips them. `--dataflow` also runs the TypeScript checker over every render path, from a prop, signal or local to the JSX that renders it. It adds:
 
 - `dataflow.md`: ranked work packets with candidate edits and the risk queue, then the defensive ledger, repeated forks, prop relay, context relay and fan-out.
 - A `## Data flow` section in `report.md` that lists each finding by line.
-- Metrics per TS/TSX file: `dataflow_impossible_defenses`, `dataflow_repeated_forks`, `dataflow_relay_hops`, `dataflow_representation_changes`, `dataflow_path_depth` and `dataflow_fan_out`. The app colors the treemap and marks the code viewer from them while the files stay unchanged.
+- The render-path metrics per TS/TSX file: `dataflow_relay_hops`, `dataflow_representation_changes`, `dataflow_path_depth` and `dataflow_fan_out`. The app colors the treemap and marks the code viewer from them while the files stay unchanged.
 
 The finding rules:
 
 - `impossible-defense`: a `??` or `?.` whose guarded value the types say is never null or undefined. Remove it only when the runtime contract agrees with the types (no external JSON, no unchecked cast, no SSR first render).
 - `repeated-fork`: a component tests the same discriminant at several sibling branch sites (ternary, `&&`, Solid `<Show>` or `<Match>`). Split it into one sub-component per branch, and move each branch-only value into its sub-component.
 - `context-relay`: a parent that reads a context hook passes context-like props (`settings`, `selection`, `on*` handlers and similar) to a child in the same feature. Let the child read them from context. The code viewer marks it under Prop Relay.
-- `broad-prop-bundle`: the same, with three or more plain props. Pass one model, or read shared values from context.
+- `broad-prop-bundle`: the same, with three or more plain props.
+- `dropped-promise`: a call returns a promise that nothing awaits, returns, stores or catches. A rejection there is lost. Await it, return it, or catch it on purpose. Pass one model, or read shared values from context.
 
 Read `dataflow.md` in this order, and fix one slice at a time:
 
