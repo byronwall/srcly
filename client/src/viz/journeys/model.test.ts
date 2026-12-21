@@ -88,6 +88,12 @@ describe("graphInput", () => {
     expect(g.nodes.find((n) => n.id === "home")).toMatchObject({ parent: "g:start" });
     expect(g.edges.find((e) => e.id === "t3")?.dashed).toBe(true);
   });
+
+  it("leaves out the moves of a surface on every screen, which would cross the whole canvas", () => {
+    const g = graphInput({ ...map, surfaces: map.surfaces.map((s) => (s.id === "sidebar" ? { ...s, global: true } : s)) } as JourneyMap);
+    expect(g.edges.map((e) => e.id)).not.toContain("t2");
+    expect(g.edges.map((e) => e.id)).toContain("t1");
+  });
 });
 
 describe("stepProblems", () => {
