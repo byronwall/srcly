@@ -363,7 +363,7 @@ def _headless_parser() -> argparse.ArgumentParser:
         "--dataflow",
         action="store_true",
         help=(
-            "Also run the TypeScript data-flow engine (needs Node 18+): data-flow metrics and findings, "
+            "Also run the render-path report (needs Node 18+): the four render-path metrics, "
             "and dataflow.md with ranked work packets. Takes minutes on a big app."
         ),
     )
@@ -373,11 +373,11 @@ def _headless_parser() -> argparse.ArgumentParser:
         help="--dataflow, and write every work packet and row in dataflow.md (default: the first 3 of each list, 5 rows per list).",
     )
     report_parser.add_argument(
-        "--state",
+        "--no-dataflow",
         action="store_true",
         help=(
-            "Also run the implicit-state checks (needs Node 18+, seconds): state clusters, stuck busy flags and "
-            "overloaded status fields, with a work packet in report.md. --dataflow includes them."
+            "Skip the data-flow facts and implicit-state checks that report runs by default on a TypeScript project "
+            "(Node 18+, about 5 s the first time, reused while the files match). Their metrics are then N/A."
         ),
     )
     report_parser.add_argument("--tree-depth", type=_positive_int, default=3, help="Maximum depth in tree.summary.json.")
@@ -983,6 +983,8 @@ def _dispatch(args) -> None:
         return
 
     if args.command == "report":
+        if args.no_dataflow and (args.dataflow or args.dataflow_full):
+            raise SystemExit("srcly report: --no-dataflow skips the data-flow engine; --dataflow needs it. Pass one.")
         target_path = _resolve_target_path(args.path)
         if args.stdout:
             payload = reporting.build_report_payload(
@@ -1004,9 +1006,9 @@ def _dispatch(args) -> None:
                 quadrant=args.quadrant,
                 quadrant_cohort=args.quadrant_cohort,
                 include_classes=("code", *args.include_class),
+                facts=not args.no_dataflow,
                 dataflow=args.dataflow or args.dataflow_full,
                 dataflow_full=args.dataflow_full,
-                state=args.state,
             )
             # Static reference (metric schema, agent guide) and the findings_top prefix are artifacts,
             # not per-run evidence; `report --out` still writes them.
@@ -1035,9 +1037,9 @@ def _dispatch(args) -> None:
                 quadrant=args.quadrant,
                 quadrant_cohort=args.quadrant_cohort,
                 include_classes=("code", *args.include_class),
+                facts=not args.no_dataflow,
                 dataflow=args.dataflow or args.dataflow_full,
                 dataflow_full=args.dataflow_full,
-                state=args.state,
             )
             written = reporting.write_artifacts(payload, out_dir, output_format=output_format)
             if args.verbose:

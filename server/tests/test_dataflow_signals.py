@@ -5,7 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from app.services import reporting
-from app.services.dataflow import facts, signals
+from app.services.dataflow import facts, signals, state
 from app.services.dataflow.models import FileFactsResult, FileSignalsResult
 
 ROOT = "/repo"
@@ -101,8 +101,15 @@ def test_report_dataflow_writes_dataflow_md(tmp_path: Path, monkeypatch):
             "counts": {"files": 1, "guards": 1, "unproven": {}, "units": 2, "stops": 0},
         }
     )
+    ran = []
+
+    def fake_facts(path, **_kwargs):
+        ran.append(path)
+        return facts.FactsReport(str(path), "ok", result=found)
+
     monkeypatch.setattr(signals, "collect", fake_collect)
-    monkeypatch.setattr(facts, "collect", lambda path, **_kwargs: facts.FactsReport(str(path), "ok", result=found))
+    monkeypatch.setattr(facts, "collect", fake_facts)
+    monkeypatch.setattr(state, "collect", lambda path, **_kwargs: state.StateReport(str(path), "na", "no engine here"))
     written = reporting.write_report(root, tmp_path / "out", verbose=False, dataflow=True)
     assert written["dataflow"].read_text() == "# Data flow\n"
     report = written["report"].read_text()
@@ -110,6 +117,17 @@ def test_report_dataflow_writes_dataflow_md(tmp_path: Path, monkeypatch):
     assert "Read `dataflow.md`" in report
     assert asked == [root.resolve()]
 
+    # By default report runs the file facts, not the render-path report: counts and findings, no dataflow.md.
     plain = reporting.write_report(root, tmp_path / "plain", verbose=False)
     assert "dataflow" not in plain
-    assert len(asked) == 1
+    assert len(asked) == 1 and len(ran) == 2
+    text = plain["report"].read_text()
+    assert "| impossible-defense | `src/a.tsx:3` |" in text and "dataflow.md" not in text
+
+    # --no-dataflow: the engine never runs, and the facts metrics are N/A "Not checked yet".
+    payload = reporting.build_report_payload(root, verbose=False, facts=False, include_tree=True)
+    assert len(ran) == 2 and "## Data flow" not in payload["report_markdown"]
+    a = payload["tree"]["children"][0]["children"][0]
+    assert a["metrics"]["dataflow_impossible_defenses"] is None
+    assert a["metrics"]["na_reasons"]["dataflow_impossible_defenses"].startswith("Not checked yet")
+    assert a["metrics"]["na_reasons"]["dataflow_implicit_state"].startswith("Not checked yet")

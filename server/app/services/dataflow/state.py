@@ -4,10 +4,10 @@ Implicit state machines from the engine's tier-1 ``stateSignals`` op
 that a superseding call never clears (Rule B, ``stuck``), and overloaded status
 cells (Rule C).
 
-``srcly state`` and ``srcly report --state`` (or ``--dataflow``) run it. The
-last result per root is kept on disk, so the app lays the
-``dataflow_implicit_state`` count over the tree and marks the code viewer from
-it while the files still match; the app never starts the engine for it.
+``srcly state``, ``srcly report`` and the app's data-flow check run it, each
+with the file facts. The last result per root is kept on disk, so the app lays
+the ``dataflow_implicit_state`` count over the tree and marks the code viewer
+from it while the files still match.
 """
 
 from __future__ import annotations
@@ -18,7 +18,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, Optional
 
-from app.services.dataflow import saved
+from app.services.dataflow import facts, saved
 from app.services.dataflow.models import StateCluster, StateSignalsResult
 from app.services.dataflow.saved import RUNNING, TS_SUFFIXES
 
@@ -27,8 +27,9 @@ METRIC = "dataflow_implicit_state"
 # Tier 1 reads the Program and its checker: seconds, but a cold Program on a big app takes longer.
 STATE_TIMEOUT = 600.0
 
-NOT_RUN = "Not checked yet: run `srcly state` (or `srcly report --state`) on this folder"
-STALE = "Checked on older source: run `srcly state` again"
+# The data-flow check runs it with the file facts, so a missing count says the same as theirs.
+NOT_RUN = facts.NOT_RUN
+STALE = facts.STALE
 
 
 @dataclass

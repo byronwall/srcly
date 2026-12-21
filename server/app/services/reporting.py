@@ -36,9 +36,8 @@ def scan_tree(
     verbose: bool = False,
     activity_window: str | None = None,
     refresh: bool = False,
-    facts: bool = False,
+    facts: bool = True,
     dataflow: bool = False,
-    state: bool = False,
     reads: Optional[frozenset[str]] = None,
 ) -> Node:
     """
@@ -48,11 +47,12 @@ def scan_tree(
     The analysis tree is shared with the app's cache: while no file under the
     root has changed, a second command (or the app) reuses it instead of
     rescanning. ``refresh`` rescans and reruns the checks. ``facts`` runs the
-    data-flow engine's file facts (tier 1, seconds) and lays their counts over
-    the tree; ``tree._facts`` keeps the result. ``state`` runs its
-    implicit-state checks (tier 1) the same way; ``tree._state`` keeps it.
-    ``dataflow`` also runs the render-path report (minutes on a big app) and
-    lays its metrics over the tree; ``tree._dataflow`` keeps the result.
+    data-flow engine's file facts and implicit-state checks (tier 1, about
+    5 s on the first run, then reused while the files match) and lays their
+    counts over the tree; ``tree._facts`` and ``tree._state`` keep the
+    results. Without it, their metrics are N/A "Not checked yet". ``dataflow``
+    also runs the render-path report (minutes on a big app) and lays its
+    metrics over the tree; ``tree._dataflow`` keeps the result.
     ``reads`` names the metrics the caller reads: activity and findings that
     none of them need are left off (N/A), and the checks never run.
     """
@@ -66,10 +66,12 @@ def scan_tree(
     from app.services.dataflow import signals as dataflow_signals
     from app.services.dataflow import state as dataflow_state
 
+    facts = facts and (reads is None or bool(reads & (FACTS_METRICS | STATE_METRICS)))
+
     def run_engine() -> tuple[Any, Any, Any]:
         # The engine answers one request at a time: the seconds-long tier-1 ops go before the minutes-long legacy report.
         found = dataflow_facts.collect(root, fingerprint=fingerprint, use_cache=not refresh) if facts else None
-        machines = dataflow_state.collect(root, fingerprint=fingerprint, use_cache=not refresh) if state else None
+        machines = dataflow_state.collect(root, fingerprint=fingerprint, use_cache=not refresh) if facts else None
         flow = dataflow_signals.collect(root, fingerprint=fingerprint, use_cache=not refresh) if dataflow else None
         return found, machines, flow
 
@@ -79,7 +81,7 @@ def scan_tree(
             if reads is None or reads & FINDINGS_METRICS
             else None
         )
-        engine = pool.submit(run_engine) if facts or state or dataflow else None
+        engine = pool.submit(run_engine) if facts or dataflow else None
         data, entry, scanned_at, scan_seconds = load_or_scan(root, fingerprint, refresh=refresh, verbose=verbose)
         if reads is None or reads & ACTIVITY_METRICS:
             data = activity.apply_to_scan(data, root, activity_window)
@@ -87,12 +89,10 @@ def scan_tree(
         if checked is not None:
             lint_findings.apply_to_tree(data, checked)
         facts_report, state_report, signals = engine.result() if engine else (None, None, None)
-        if facts_report is not None:
-            dataflow_facts.apply_to_tree(data, facts_report)
-        if signals is not None:
-            dataflow_signals.apply_to_tree(data, signals)
-        if state_report is not None:
-            dataflow_state.apply_to_tree(data, state_report)
+        # Not run: each TS file's data-flow metrics are N/A "Not checked yet", never unmeasured.
+        dataflow_facts.apply_to_tree(data, facts_report or dataflow_facts.FactsReport(str(root), "na", dataflow_facts.NOT_RUN))
+        dataflow_state.apply_to_tree(data, state_report or dataflow_state.StateReport(str(root), "na", dataflow_state.NOT_RUN))
+        dataflow_signals.apply_to_tree(data, signals or dataflow_signals.Signals(str(root), "na", dataflow_signals.NOT_RUN))
     tree = Node.model_validate(data)
     tree._facts = facts_report
     tree._dataflow = signals
@@ -172,8 +172,8 @@ def build_report_payload(
     quadrant: str | None = None,
     quadrant_cohort: str | None = None,
     include_classes: Iterable[str] = ("code",),
+    facts: bool = True,
     dataflow: bool = False,
-    state: bool = False,
     dataflow_full: bool = False,
 ) -> dict[str, Any]:
     if profile not in PROFILE_WEIGHTS:
@@ -182,8 +182,7 @@ def build_report_payload(
     root_path = root_path.resolve()
 
     tree = scan_tree(
-        root_path, verbose=verbose, activity_window=activity_window, refresh=refresh,
-        facts=dataflow, dataflow=dataflow, state=state or dataflow,
+        root_path, verbose=verbose, activity_window=activity_window, refresh=refresh, facts=facts, dataflow=dataflow
     )
     rank_options = dict(
         profile=profile,
@@ -222,6 +221,10 @@ def build_report_payload(
     manifest["checks"] = tree.findings.model_dump() if tree.findings else None
     signals = tree._dataflow
     facts_report = tree._facts
+    # The data-flow sections are for TypeScript roots: a Python or docs repo's report does not say the engine skipped it.
+    from app.services.dataflow import availability
+
+    typescript = availability.provider(root_path) == "typescript"
     manifest["dataflow"] = (
         {"status": facts_report.status, "reason": facts_report.reason, "findings": len(facts_report.result.findings) if facts_report.result else 0}
         if facts_report
@@ -271,8 +274,8 @@ def build_report_payload(
             rule_findings=rule_listing.report_section(rule_rows, checks),
         )
         + (f"\n{quadrants.render_markdown(quadrant_result)}" if quadrant_result else "")
-        + (f"\n{_render_facts_section(facts_report, root_path, render_ran=signals is not None and signals.status == 'ok')}" if facts_report else "")
-        + (f"\n{_render_state_section(tree._state, root_path)}" if tree._state else ""),
+        + (f"\n{_render_facts_section(facts_report, root_path, render_ran=signals is not None and signals.status == 'ok')}" if facts_report and typescript else "")
+        + (f"\n{_render_state_section(tree._state, root_path)}" if tree._state and typescript else ""),
         "action_plan_markdown": action_plan_markdown,
         "agent_skill_markdown": render_agent_skill(),
     }
@@ -317,6 +320,7 @@ def write_report(
     quadrant: str | None = None,
     quadrant_cohort: str | None = None,
     include_classes: Iterable[str] = ("code",),
+    facts: bool = True,
     dataflow: bool = False,
     dataflow_full: bool = False,
 ) -> dict[str, Path]:
@@ -339,6 +343,7 @@ def write_report(
         quadrant=quadrant,
         quadrant_cohort=quadrant_cohort,
         include_classes=include_classes,
+        facts=facts,
         dataflow=dataflow,
         dataflow_full=dataflow_full,
     )
