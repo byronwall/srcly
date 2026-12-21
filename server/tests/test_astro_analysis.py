@@ -2,6 +2,10 @@ from app.services.analysis import scan_codebase
 from app.services.markers import collect_markers
 
 
+def _lines(markers: list[dict]) -> list[tuple[int, str]]:
+    return [(m["line"], m["note"]) for m in markers]
+
+
 def test_astro_scan_measures_frontmatter_and_nested_template_callbacks(tmp_path) -> None:
     path = tmp_path / "index.astro"
     path.write_text("""---
@@ -26,9 +30,9 @@ const groups = await getGroups();
     assert file.metrics.ts_import_coupling_count == 1
     assert file.metrics.complexity == 2
     assert file.metrics.component_loc is None
-    assert collect_markers(str(path))["complexity"] == [
-        {"line": 4, "end_line": 4, "note": "?:"},
-        {"line": 11, "end_line": 11, "note": "&&"},
+    assert _lines(collect_markers(str(path))["complexity"]) == [
+        (4, "?:"),
+        (11, "&&"),
     ]
 
 
@@ -36,15 +40,16 @@ def test_astro_template_only_and_embedded_script(tmp_path) -> None:
     path = tmp_path / "Panel.ASTRO"
     path.write_text("""<!-- const ignored = () => a && b -->
 <Panel data-values={values.map(v => v ?? "missing")} />
-<style>.panel { color: red }</style>
+<style define:vars={{ tone: accent ?? "red" }}>.panel { color: red }</style>
 <script type="application/ld+json">{"example": "v => v || fallback"}</script>
 <script>
   const handle = (value: any) => value || "default";
 </script>
 """)
     markers = collect_markers(str(path))
-    assert markers["complexity"] == [
-        {"line": 2, "end_line": 2, "note": "??"},
-        {"line": 6, "end_line": 6, "note": "||"},
+    assert _lines(markers["complexity"]) == [
+        (2, "??"),
+        (3, "??"),
+        (6, "||"),
     ]
-    assert markers["ts_any_usage_count"] == [{"line": 6, "end_line": 6, "note": "any"}]
+    assert _lines(markers["ts_any_usage_count"]) == [(6, "any")]

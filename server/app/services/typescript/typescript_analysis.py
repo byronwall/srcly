@@ -85,9 +85,9 @@ class TreeSitterAnalyzer:
         is_tsx = file_path.endswith('x')
         parser = self.ts_parser if file_path.endswith('ts') else self.tsx_parser
         if file_path.lower().endswith('.astro'):
-            from app.services.typescript.astro import parse_astro
+            from app.services.typescript.template_regions import astro_regions, parse_regions
 
-            roots = list(parse_astro(content, TYPESCRIPT_LANGUAGE, TSX_LANGUAGE))
+            roots = list(parse_regions(content, astro_regions(content), TYPESCRIPT_LANGUAGE, TSX_LANGUAGE))
         else:
             roots = [parser.parse(content).root_node]
         
