@@ -27,7 +27,8 @@ from starlette.requests import Request
 from starlette.responses import Response
 
 from app.models import Metrics, Node
-from app.services import activity, analysis, cache, findings
+from app.services import activity, analysis, cache, dataflow_checks, findings
+from app.services.dataflow import facts as dataflow_facts
 from app.services.dataflow import signals as dataflow_signals
 from app.services.dataflow import state as dataflow_state
 from app.services.scan_progress import ScanObserver
@@ -284,14 +285,19 @@ class ScanJob(ScanObserver):
         window = activity.normalize_window(window)
         result = activity.collect(self.root_path, window)
         checks = self.findings_result()
-        # Data-flow metrics only from a `--dataflow` run on these very files: the engine never starts here.
-        # With none, each TS file's six metrics are N/A with why (never run, older source, or the failure).
+        # Data-flow metrics only from saved runs on these very files: the engine never starts here.
+        # With none, each TS file's metrics are N/A with why (never run, running, older source, or the failure).
+        facts = dataflow_facts.snapshot(self.root_path, self.fingerprint)
         flow = dataflow_signals.snapshot(self.root_path, self.fingerprint)
-        # No result for these files: the count is N/A with how to get one, never "not measured".
         machines = dataflow_state.snapshot(self.root_path, self.fingerprint)
+        check = dataflow_checks.latest(self.root_path)
+        facts_running = check is not None and check.kind == "facts" and check.status == "running"
         signature = (
             result.status, result.reason, result.note, result.head, result.repo_root, len(result.files),
-            checks.status, id(self.findings_job), (flow.status, flow.reason, flow.fingerprint, id(flow.result)), (machines.status, machines.fingerprint, machines.started),
+            checks.status, id(self.findings_job),
+            *((r.status, r.reason, r.fingerprint, r.started) for r in (facts, flow, machines)),
+            # A check that starts or ends changes the N/A reasons, and its result lands in the saved stores above.
+            (check.kind, check.status) if check else None,
         )
         with self._result_json_lock:
             hit = self._overlay_json.get(window)
@@ -300,10 +306,13 @@ class ScanJob(ScanObserver):
         tree = json.loads(self.result_json())
         activity.apply_to_tree(tree, result, activity.scan_path_mapper(self.root_path, result))
         findings.apply_to_tree(tree, checks)
+        dataflow_facts.apply_to_tree(tree, facts, running=facts_running)
         dataflow_signals.apply_to_tree(tree, flow)
-        dataflow_state.apply_to_tree(tree, machines)
-        # The code viewer sends this back, so its marks come from the run behind these counts.
+        dataflow_state.apply_to_tree(tree, machines, running=facts_running)
+        # The code viewer sends these back, so its marks come from the runs behind these counts.
+        tree["facts_snapshot"] = facts.key()
         tree["state_snapshot"] = machines.key()
+        tree["dataflow_check"] = check.snapshot() if check else None
         data = json.dumps(compact_tree(tree), separators=(",", ":")).encode()
         with self._result_json_lock:
             self._overlay_json[window] = (signature, data)

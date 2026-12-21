@@ -622,23 +622,14 @@ export type FileSignalsResult = {
   reason: string | null;
   files: {
     file: string;
+    jsx: boolean;
     metrics: {
-      impossibleDefenses: number;
       relayHops: number;
       fanOut: number;
       representationChanges: number;
       pathDepth: number;
     };
   }[];
-  findings: {
-    rule: "impossible-defense" | "repeated-fork" | "context-relay" | "broad-prop-bundle";
-    file: string;
-    line: number;
-    column: number;
-    endLine: number;
-    message: string;
-  }[];
-  unplacedDefenses: number;
   markdown: string;
 };
 

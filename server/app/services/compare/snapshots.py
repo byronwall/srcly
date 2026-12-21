@@ -233,27 +233,32 @@ def _with_checks(tree_json: dict[str, Any], root: Path, *, fingerprint: Optional
     return findings.apply_to_tree(tree_json, result)
 
 
-def with_dataflow(repo: Path, side: Side, then: Optional[Callable[[Path, Any, bool], None]] = None) -> None:
+def with_dataflow(repo: Path, side: Side, then: Optional[Callable[[Path, Any, Any, bool], None]] = None) -> None:
     """
-    Lay data-flow metrics over a loaded side (``compare --dataflow``). A
+    Lay data-flow metrics over a loaded side (``compare --dataflow``): the
+    file facts (impossible defenses, repeated forks and the rest) and the
+    render-path report. A
     commit side gets its own throwaway checkout, since the side cache keeps no
     files; its engine is closed after. Like compare's checks, a checkout has
     no ``node_modules``, so both sides use srcly's bundled TypeScript.
-    ``then(root, signals, close)`` runs while the side's files are still on
+    ``then(root, signals, facts, close)`` runs while the side's files are still on
     disk (the data-flow changes read flow signatures there); ``close`` says
     the checkout is a throwaway whose engines it must stop.
     """
     from app.services.dataflow import engine as dataflow_engine
-    from app.services.dataflow import signals
+    from app.services.dataflow import facts, signals
 
     def apply(root: Path, *, fingerprint: Optional[str], close: bool) -> None:
+        found = facts.collect(root, fingerprint=fingerprint)
         result = signals.collect(root, fingerprint=fingerprint, close_after=close and then is None)
         root_str = str(root.resolve())
-        signals.apply_to_tree(side.tree, result, lambda p: os.path.join(root_str, p) if p else root_str)
+        path_of = lambda p: os.path.join(root_str, p) if p else root_str  # noqa: E731
+        facts.apply_to_tree(side.tree, found, path_of)
+        signals.apply_to_tree(side.tree, result, path_of)
         if then is None:
             return
         try:
-            then(root, result, close)
+            then(root, result, found, close)
         finally:
             if close:
                 dataflow_engine.registry.close(root)

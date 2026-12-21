@@ -939,11 +939,13 @@ class AnchorGraphResponse(BaseModel):
     graph: AnchorGraphResult | None = None
 
 
-# ---- file signals (contracts/fileSignals.schema.json) ------------------------
+# ---- file facts (contracts/fileFacts.schema.json) ----------------------------
+
+FactRule = Literal["impossible-defense", "repeated-fork", "context-relay", "broad-prop-bundle", "dropped-promise", "outside-write", "io-site"]
 
 
-class DataflowFinding(BaseModel):
-    rule: Literal["impossible-defense", "repeated-fork", "context-relay", "broad-prop-bundle"]
+class FactFinding(BaseModel):
+    rule: FactRule
     file: str
     line: int
     column: int
@@ -951,8 +953,37 @@ class DataflowFinding(BaseModel):
     message: str
 
 
+class FactFile(BaseModel):
+    file: str
+    jsx: bool
+    units: int
+
+
+class FactCounts(BaseModel):
+    files: int
+    guards: int
+    unproven: dict[str, int]
+    units: int
+    stops: int
+
+
+class FileFactsResult(BaseModel):
+    outcome: Outcome
+    generation: int
+    programHash: str
+    tsconfig: str
+    typescript: str
+    nullProof: bool
+    reason: str | None
+    files: list[FactFile]
+    findings: list[FactFinding]
+    counts: FactCounts
+
+
+# ---- file signals (contracts/fileSignals.schema.json) ------------------------
+
+
 class DataflowFileMetrics(BaseModel):
-    impossibleDefenses: int
     relayHops: int
     fanOut: int
     representationChanges: int
@@ -961,6 +992,7 @@ class DataflowFileMetrics(BaseModel):
 
 class DataflowFileSignals(BaseModel):
     file: str
+    jsx: bool
     metrics: DataflowFileMetrics
 
 
@@ -973,8 +1005,6 @@ class FileSignalsResult(BaseModel):
     nullProof: bool
     reason: str | None
     files: list[DataflowFileSignals]
-    findings: list[DataflowFinding]
-    unplacedDefenses: int
     markdown: str
 
 

@@ -50,6 +50,8 @@ export type MetricDef = {
   viewer_label: string | null;
   /** False for bookkeeping the explorer shows elsewhere (file count). */
   picker: boolean;
+  /** The data-flow check that fills it: "facts" (after each scan) or "render" (on request); null for every other metric. */
+  check: "facts" | "render" | null;
 };
 
 export type MetricGroup = { id: string; description: string };

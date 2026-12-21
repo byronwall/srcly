@@ -92,10 +92,13 @@ class Metrics(BaseModel):
     finding_count: int | None = None
     error_count: int | None = None
 
-    # Data-flow signals (``services/dataflow/signals``), laid over the tree
-    # after ``srcly report --dataflow``: TS/TSX files and folders; scopes N/A.
+    # Data-flow metrics (``services/dataflow/facts``, ``signals``, ``state``), laid
+    # over the tree from the saved engine runs: TS/TSX files and folders; scopes N/A.
     dataflow_impossible_defenses: int | None = None
     dataflow_repeated_forks: int | None = None
+    dataflow_dropped_promises: int | None = None
+    dataflow_outside_writes: int | None = None
+    dataflow_io_sites: int | None = None
     dataflow_relay_hops: int | None = None
     dataflow_fan_out: int | None = None
     dataflow_representation_changes: int | None = None
@@ -202,7 +205,8 @@ class Node(BaseModel):
     dataflow: DataflowInfo | None = None
     # Root only, CLI only (never on the wire): whether ``reporting.scan_tree`` reused the saved scan.
     _analysis: AnalysisInfo | None = PrivateAttr(default=None)
-    # Root only, CLI only: the data-flow signals ``scan_tree(dataflow=True)`` laid over the tree.
+    # Root only, CLI only: the data-flow runs ``scan_tree`` laid over the tree (file facts, render path, implicit state).
+    _facts: Any = PrivateAttr(default=None)
     _dataflow: Any = PrivateAttr(default=None)
     _state: Any = PrivateAttr(default=None)
     # Root only, CLI only: the lint and rule findings ``scan_tree`` laid over the tree (a ``FindingsResult``).

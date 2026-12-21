@@ -26,7 +26,7 @@ SPAN = {"startLine": 1, "startColumn": 42, "endLine": 1, "endColumn": 58}
 
 
 def fake(root: str = "/fixture") -> FakeEngine:
-    return FakeEngine(argparse.Namespace(root=root, source=f"{root}/src", protocol=1, outcome=[], stale=False))
+    return FakeEngine(argparse.Namespace(root=root, source=f"{root}/src", protocol=2, outcome=[], stale=False))
 
 
 def params_for(op: str) -> dict:
@@ -113,7 +113,7 @@ def test_router_reports_each_shape_as_its_outcome(client, use_fake, tmp_path, op
 
 @pytest.mark.parametrize("op", GRAPH_OPS)
 def test_protocol_mismatch_is_not_analyzed_for_every_op(client, use_fake, tmp_path, op):
-    use_fake("--protocol", "2")
+    use_fake("--protocol", "1")
     (tmp_path / "src").mkdir()
     (tmp_path / "src" / "f.tsx").write_text("export const x = 1;\n")
     body = request(client, op, tmp_path).json()

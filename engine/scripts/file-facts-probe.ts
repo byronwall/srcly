@@ -2,9 +2,9 @@ import path from "node:path";
 import type * as TypeScript from "typescript";
 import { analyzeFunctionEffects, describeCallable, directEffects, type Fact } from "../src/analysis/effects/function-effects";
 import { fileFactsOp, guardPlace } from "../src/srcly/ops/file-facts";
-import { fileSignalsOp } from "../src/srcly/ops/file-signals";
 import { owners } from "../src/srcly/ops/symbol-refs";
 import { createEngineSession, requireTypescript } from "../src/srcly/session";
+import type { DefenseRecord, Sink } from "../src/types";
 
 // `fileFacts` on one root at product scale: timings, counts per rule, files
 // with a non-zero value per rule. Exit 1 when a program file is missing from
@@ -84,16 +84,64 @@ function operatorsAt(file: string, line: number, column: number): string[] {
   return found;
 }
 
+/**
+ * Tier 2's impossible defenses, placed in a file. The legacy report records a
+ * defense's line and column but not its file, so each is placed in the first
+ * file on its sink's path whose text at that spot is the defense (a helper's
+ * guard lives in the helper's file, not the sink's). Unplaced ones are counted.
+ */
+function tier2Defenses() {
+  const report = tier1.fullReport();
+  const seen = new Set<string>();
+  const placed: { file: string; line: number; column: number }[] = [];
+  let unplaced = 0;
+  for (const sink of report.sinks as Sink[]) {
+    for (const defense of sink.defenses) {
+      if (defense.verdict !== "impossible") continue;
+      const candidates = [sink.file, ...sink.representativeSteps.map((step) => step.file).filter((file): file is string => Boolean(file))];
+      const place = candidates.map((file) => placeDefense(file, defense)).find((span) => span !== null) ?? null;
+      const key = place ? `${place.file}:${place.line}:${place.column}` : `?${sink.file}:${defense.location.line}:${defense.location.column}|${defense.expression}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      if (place) placed.push(place);
+      else unplaced += 1;
+    }
+  }
+  return { placed, unplaced };
+}
+
+/** The defense's place in `file` when the source there reads as its expression (whitespace aside). */
+function placeDefense(file: string, defense: DefenseRecord) {
+  const source = tier1.program.getSourceFile(path.resolve(tier1.root, file));
+  if (!source) return null;
+  const { line, column } = defense.location;
+  const starts = source.getLineStarts();
+  if (line < 1 || line > starts.length || column < 1) return null;
+  const start = starts[line - 1] + column - 1;
+  if (start >= (starts[line] ?? source.text.length + 1)) return null;
+  const wanted = defense.expression.replace(/\s+/g, "");
+  let end = start;
+  let matched = 0;
+  const text = source.text;
+  while (end < text.length && matched < wanted.length) {
+    const char = text[end];
+    end += 1;
+    if (/\s/.test(char)) continue;
+    if (char !== wanted[matched]) return null;
+    matched += 1;
+  }
+  return matched < wanted.length ? null : { file, line, column };
+}
+
 let tier2: Record<string, unknown> | undefined;
 if (args.get("tier2")) {
   t = performance.now();
-  const signals = fileSignalsOp(session, {});
-  const legacy = signals.findings.filter((f) => f.rule === "impossible-defense");
+  const legacy = tier2Defenses();
   // Tier 2 places a guard at the start of its expression; fileFacts at its operator. Map one to the other through the source:
   // the guards whose expression starts there (`a?.b?.c` holds two), any of them found.
-  const missing = legacy.filter((f) => !operatorsAt(f.file, f.line, f.column).some((place) => places.has(`impossible-defense:${f.file}:${place}`))).map((f) => `${f.file}:${f.line}:${f.column}`);
+  const missing = legacy.placed.filter((f) => !operatorsAt(f.file, f.line, f.column).some((place) => places.has(`impossible-defense:${f.file}:${place}`))).map((f) => `${f.file}:${f.line}:${f.column}`);
   for (const place of missing) failures.push(`tier-2 impossible defense with no finding: ${place}`);
-  tier2 = { ms: Math.round(performance.now() - t), defenses: legacy.length, unplaced: signals.unplacedDefenses, missing: missing.length };
+  tier2 = { ms: Math.round(performance.now() - t), defenses: legacy.placed.length, unplaced: legacy.unplaced, missing: missing.length };
 }
 
 console.log(JSON.stringify({

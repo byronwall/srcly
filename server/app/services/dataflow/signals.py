@@ -1,127 +1,74 @@
 """
-Data-flow signals for srcly's pipelines (M7): per-file metrics, findings and
-``dataflow.md``, from the engine's tier-2 ``fileSignals`` op.
+Render-path metrics for srcly's pipelines (M7): the four per-file metrics that
+need a traced path to a JSX sink, and ``dataflow.md``, from the engine's
+tier-2 ``fileSignals`` op. Every rule that needs only the checker (impossible
+defenses, repeated forks, relays) is ``facts.py``'s.
 
 Tier 2 builds the legacy render-path report, which takes minutes on a big
-app, so nothing runs it by default: ``srcly report --dataflow`` and
-``srcly compare --dataflow`` ask for it. The last result per root is kept on
-disk, so the app colors the treemap and marks the code viewer from it while
-the files still match.
+app, so nothing runs it by default: ``srcly report --dataflow``,
+``srcly compare --dataflow`` and the app's render-path check ask for it. The
+last result per root is kept on disk, so the app colors the treemap from it
+while the files still match.
 """
 
 from __future__ import annotations
 
-import os
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, Optional
 
-from app.services.analysis_types import DATAFLOW_METRICS
+from app.services.analysis_types import RENDER_METRICS
 from app.services.dataflow import saved
-from app.services.dataflow.engine import EngineError
 from app.services.dataflow.models import FileSignalsResult
+from app.services.dataflow.saved import TS_SUFFIXES
 
 # The legacy report on a big app takes minutes; ``SRCLY_DATAFLOW_TIMEOUT`` still overrides it.
 SIGNALS_TIMEOUT = 1800.0
-TS_SUFFIXES = (".ts", ".tsx", ".mts", ".cts")
+KIND = "dataflow-signals"
 
-# Engine field → catalog metric id, and how a folder rolls it up.
-FIELDS: dict[str, tuple[str, str]] = {
-    "dataflow_impossible_defenses": ("impossibleDefenses", "sum"),
-    "dataflow_relay_hops": ("relayHops", "max"),
-    "dataflow_fan_out": ("fanOut", "max"),
-    "dataflow_representation_changes": ("representationChanges", "max"),
-    "dataflow_path_depth": ("pathDepth", "max"),
+# Catalog metric id → engine field. A folder holds the worst (max) of its files.
+FIELDS: dict[str, str] = {
+    "dataflow_relay_hops": "relayHops",
+    "dataflow_fan_out": "fanOut",
+    "dataflow_representation_changes": "representationChanges",
+    "dataflow_path_depth": "pathDepth",
 }
-REPEATED_FORKS = "dataflow_repeated_forks"
-# Rule → the metric whose code-viewer marks show it. Relay findings mark under Prop Relay.
-RULE_METRIC = {
-    "impossible-defense": "dataflow_impossible_defenses",
-    "repeated-fork": REPEATED_FORKS,
-    "context-relay": "dataflow_relay_hops",
-    "broad-prop-bundle": "dataflow_relay_hops",
-}
+assert set(FIELDS) == RENDER_METRICS
+
+NOT_RUN = "Not checked yet: run the render-path check (or `srcly report --dataflow`)"
+STALE = "Checked on older source: run the render-path check again (or `srcly report --dataflow`)"
+NO_JSX = "No JSX in this file: render-path metrics do not apply"
 
 
 @dataclass
-class Signals:
-    root: str
-    """The engine root, absolute; result paths are relative to it."""
-    status: str
-    """``ok`` or ``na``."""
-    reason: str = ""
-    result: Optional[FileSignalsResult] = None
-    fingerprint: Optional[str] = None
+class Signals(saved.Report):
+    KIND = KIND
+    OP = "fileSignals"
+    MODEL = FileSignalsResult
+    NOT_RUN = NOT_RUN
+    STALE = STALE
 
-    def per_file(self) -> dict[str, dict[str, int]]:
-        """Absolute path → metric id → value, for every file the engine analyzed."""
+    def read_files(self) -> list[str]:
+        return [item.file for item in self.result.files] if self.result else []
+
+    def per_file(self) -> dict[str, Optional[dict[str, int]]]:
+        """Absolute path → metric id → value for every file the engine analyzed; None for a file with no JSX."""
         if self.result is None:
             return {}
-        out: dict[str, dict[str, int]] = {}
+        out: dict[str, Optional[dict[str, int]]] = {}
         for item in self.result.files:
             m = item.metrics.model_dump()
-            values = {metric: m[field] for metric, (field, _) in FIELDS.items()}
-            values[REPEATED_FORKS] = 0
-            out[os.path.join(self.root, item.file)] = values
-        for f in self.result.findings:
-            if f.rule == "repeated-fork":
-                values = out.get(os.path.join(self.root, f.file))
-                if values is not None:
-                    values[REPEATED_FORKS] += 1
+            out[self.path(item.file)] = {metric: m[name] for metric, name in FIELDS.items()} if item.jsx else None
         return out
-
-    def findings_in(self, path: str) -> list[dict[str, Any]]:
-        if self.result is None:
-            return []
-        return [f.model_dump() for f in self.result.findings if os.path.join(self.root, f.file) == path]
-
-    def as_dict(self) -> dict[str, Any]:
-        return {
-            "root": self.root,
-            "status": self.status,
-            "reason": self.reason,
-            "fingerprint": self.fingerprint,
-            "result": self.result.model_dump() if self.result else None,
-        }
-
-    @classmethod
-    def from_dict(cls, data: dict[str, Any]) -> "Signals":
-        result = data.get("result")
-        return cls(
-            root=data["root"],
-            status=data["status"],
-            reason=data.get("reason", ""),
-            fingerprint=data.get("fingerprint"),
-            result=FileSignalsResult.model_validate(result) if result else None,
-        )
-
-
-# -- running and caching ------------------------------------------------------
-
-KIND = "dataflow-signals"
 
 
 def cached(root: Path) -> Optional[Signals]:
-    """The last finished result for ``root``, whatever its fingerprint."""
-    return saved.load(KIND, root, Signals.from_dict)
-
-
-NOT_RUN = "Not checked yet: run `srcly report --dataflow` on this folder"
-STALE = "Checked on older source: run `srcly report --dataflow` again"
+    return saved.cached(Signals, root)
 
 
 def snapshot(root: Path, fingerprint: Optional[str]) -> Signals:
-    """
-    The saved result for exactly this scan root and these files: ``ok`` with
-    counts, or N/A naming why (never checked, checked on older source, or the
-    saved failure). The scan overlay reads it; the engine never starts here.
-    """
-    hit = cached(root)
-    if hit is None or fingerprint is None:
-        return Signals(str(root.resolve()), "na", NOT_RUN)
-    if hit.fingerprint != fingerprint:
-        return Signals(str(root.resolve()), "na", STALE)
-    return hit
+    """The saved result for exactly this scan root and these files, or N/A naming why. The engine never starts here."""
+    return saved.snapshot(Signals, root, fingerprint)
 
 
 def collect(
@@ -133,55 +80,31 @@ def collect(
     registry: Any = None,
 ) -> Signals:
     """
-    Signals for ``root``. Never raises: no Node, no engine, a Python root, a
-    crash or a timeout comes back N/A with the reason. Reuses the saved result
-    when ``fingerprint`` matches it. ``close_after`` stops the engine when done
-    (compare's throwaway checkouts).
+    Signals for ``root`` (``saved.collect``): never raises, N/A with the
+    reason. ``close_after`` stops the engine when done (compare's throwaway
+    checkouts).
     """
     from app.services.dataflow import engine as dataflow_engine
 
-    root = root.resolve()
-    if use_cache and fingerprint:
-        hit = cached(root)
-        if hit is not None and hit.fingerprint == fingerprint and hit.status == "ok":
-            return hit
-    registry = registry or dataflow_engine.registry
     try:
-        found = registry.probe(root)
-        if not found.available:
-            signals = Signals(str(root), "na", found.message or found.reason or "The data-flow engine is unavailable")
-        elif found.language != "typescript":
-            signals = Signals(str(root), "na", "Data-flow signals cover TypeScript and TSX only")
-        else:
-            timeout = dataflow_engine.timeout_override() or SIGNALS_TIMEOUT
-            raw = registry.query(root, "fileSignals", {}, timeout=timeout)
-            signals = Signals(str(root), "ok", result=FileSignalsResult.model_validate(raw))
-    except EngineError as exc:
-        signals = Signals(str(root), "na", f"Data flow not analyzed: {exc.message}")
+        return saved.collect(
+            Signals, root, params={}, timeout=SIGNALS_TIMEOUT, fingerprint=fingerprint, use_cache=use_cache, registry=registry,
+            not_typescript="Data-flow signals cover TypeScript and TSX only", failed="Data flow not analyzed",
+        )
     finally:
         if close_after:
-            registry.close(root)
-    signals.fingerprint = fingerprint
-    # An N/A result is saved too, so the app can say why the counts are missing; the next run tries again.
-    if fingerprint:
-        saved.save(KIND, root, signals.as_dict())
-    return signals
+            (registry or dataflow_engine.registry).close(root.resolve())
 
 
 # -- tree overlay ---------------------------------------------------------------
 
 
-def _set_na(metrics: dict[str, Any], reason: str) -> None:
-    for name in DATAFLOW_METRICS:
-        metrics[name] = None
-    reasons = dict(metrics.get("na_reasons") or {})
-    reasons.update({name: reason for name in DATAFLOW_METRICS})
-    metrics["na_reasons"] = reasons
-
-
-def _set_values(metrics: dict[str, Any], values: dict[str, int]) -> None:
-    metrics.update(values)
-    reasons = {k: v for k, v in (metrics.get("na_reasons") or {}).items() if k not in DATAFLOW_METRICS}
+def _set(metrics: dict[str, Any], values: Optional[dict[str, int]], reason: Optional[str]) -> None:
+    for name in RENDER_METRICS:
+        metrics[name] = values[name] if values else None
+    reasons = {k: v for k, v in (metrics.get("na_reasons") or {}).items() if k not in RENDER_METRICS}
+    if reason:
+        reasons.update({name: reason for name in RENDER_METRICS})
     metrics["na_reasons"] = reasons or None
 
 
@@ -191,17 +114,13 @@ def apply_to_tree(
     path_of: Callable[[str], Optional[str]] = lambda p: p,
 ) -> dict[str, Any]:
     """
-    Set the data-flow metrics on every TS/TSX file of a ``Node`` JSON tree and
-    roll them into folders (sums for counts, maxes for the worst path). A TS
-    file the engine did not analyze is N/A with the reason, never 0; other
+    Set the render-path metrics on every TS/TSX file of a ``Node`` JSON tree
+    and roll them into folders (the worst path below). A TS file the engine did
+    not analyze, or one with no JSX, is N/A with the reason, never 0; other
     languages stay unmeasured. The root gets ``dataflow`` (status and reason).
     """
     per_file = signals.per_file()
-    rollup = {metric: agg for metric, (_, agg) in FIELDS.items()} | {REPEATED_FORKS: "sum"}
-    if signals.status != "ok":
-        missing = signals.reason
-    else:
-        missing = "Not in the data-flow program (outside its tsconfig)"
+    missing = signals.reason if signals.status != "ok" else "Not in the data-flow program (a test, or outside its tsconfig)"
 
     def visit(node: dict[str, Any]) -> Optional[dict[str, int]]:
         metrics = node.setdefault("metrics", {})
@@ -210,47 +129,22 @@ def apply_to_tree(
             path = path_of(node.get("path", ""))
             if path is None or not path.endswith(TS_SUFFIXES) or path.endswith(".d.ts"):
                 return None
-            values = per_file.get(path)
-            if values is None:
-                _set_na(metrics, missing)
+            if path not in per_file:
+                _set(metrics, None, missing)
                 return None
-            _set_values(metrics, values)
+            values = per_file[path]
+            _set(metrics, values, None if values else NO_JSX)
             return values
         if kind != "folder":
             return None
         total: Optional[dict[str, int]] = None
         for child in node.get("children") or []:
             values = visit(child)
-            if values is None:
-                continue
-            if total is None:
-                total = dict(values)
-                continue
-            for metric, agg in rollup.items():
-                total[metric] = total[metric] + values[metric] if agg == "sum" else max(total[metric], values[metric])
-        if total is None:
-            for name in DATAFLOW_METRICS:
-                metrics[name] = None
-        else:
-            _set_values(metrics, total)
+            if values is not None:
+                total = dict(values) if total is None else {m: max(total[m], values[m]) for m in RENDER_METRICS}
+        _set(metrics, total, None)
         return total
 
     visit(tree)
     tree["dataflow"] = {"status": signals.status, "reason": signals.reason}
     return tree
-
-
-def markers_for(path: str, signals: Optional[Signals]) -> dict[str, list[dict]]:
-    """Code viewer lines behind each finding: the dead guards, repeated forks and prop relays."""
-    if signals is None or signals.status != "ok":
-        return {}
-    out: dict[str, list[dict]] = {}
-    for f in signals.findings_in(path):
-        marker = {"line": f["line"], "end_line": f["endLine"], "note": f"dataflow {f['rule']}: {f['message']}"}
-        out.setdefault(RULE_METRIC[f["rule"]], []).append(marker)
-    return out
-
-
-def latest_for_file(path: Path) -> Optional[Signals]:
-    """The saved result above ``path``, while the file is unchanged since (so the lines still match)."""
-    return saved.latest_for_file(KIND, path, Signals.from_dict)

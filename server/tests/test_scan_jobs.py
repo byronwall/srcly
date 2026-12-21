@@ -8,7 +8,7 @@ from fastapi.testclient import TestClient
 from app.main import app
 from app.models import Metrics, Node
 from app.services import scan_jobs
-from app.services.dataflow import signals as dataflow_signals
+from app.services.dataflow import facts as dataflow_facts
 from app.services.scan_jobs import ScanJobManager
 
 
@@ -198,7 +198,7 @@ def test_real_scan_job_end_to_end(fresh_manager, tmp_path: Path) -> None:
     # #876: with no data-flow run, the TS file's data-flow metrics are N/A with how to get them; others get none.
     tree = json.loads(job.result_json_overlaid(None))
     reasons = {c["name"]: (c.get("metrics") or {}).get("na_reasons") or {} for c in tree["children"]}
-    assert reasons["b.ts"]["dataflow_impossible_defenses"] == dataflow_signals.NOT_RUN
+    assert reasons["b.ts"]["dataflow_impossible_defenses"] == dataflow_facts.NOT_RUN
     assert "dataflow_impossible_defenses" not in reasons["a.py"] and "dataflow_impossible_defenses" not in reasons["c.js"]
 
 

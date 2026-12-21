@@ -44,7 +44,7 @@
       "id": "Findings"
     },
     {
-      "description": "Render-path evidence from the TypeScript checker, after `srcly report --dataflow`: dead `??` guards, repeated forks and the worst value path in each TS/TSX file.",
+      "description": "Evidence from the TypeScript checker for each TS/TSX file: dead `??` guards, dropped promises, outside writes, I/O and implicit state from the data-flow check the app runs after a scan; repeated forks and the render path (JSX) for components.",
       "id": "Data flow"
     },
     {
@@ -55,6 +55,7 @@
   "metrics": [
     {
       "aggregation": "max",
+      "check": null,
       "color_domain": [
         0,
         10,
@@ -84,6 +85,7 @@
     },
     {
       "aggregation": "max",
+      "check": null,
       "color_domain": [
         0,
         15,
@@ -112,6 +114,7 @@
     },
     {
       "aggregation": "mean",
+      "check": null,
       "color_domain": [
         0,
         10,
@@ -141,6 +144,7 @@
     },
     {
       "aggregation": "sum",
+      "check": null,
       "color_domain": [
         0,
         200,
@@ -163,6 +167,7 @@
     },
     {
       "aggregation": "sum",
+      "check": null,
       "color_domain": [
         0,
         10000,
@@ -185,6 +190,7 @@
     },
     {
       "aggregation": "sum",
+      "check": null,
       "color_domain": [
         0,
         1,
@@ -213,6 +219,7 @@
     },
     {
       "aggregation": "max",
+      "check": null,
       "color_domain": [
         0,
         3,
@@ -241,6 +248,7 @@
     },
     {
       "aggregation": "sum",
+      "check": null,
       "color_domain": [
         0,
         10,
@@ -270,6 +278,7 @@
     },
     {
       "aggregation": "mean",
+      "check": null,
       "color_domain": [
         0,
         30,
@@ -299,6 +308,7 @@
     },
     {
       "aggregation": "max",
+      "check": null,
       "color_domain": [
         0,
         150,
@@ -324,6 +334,7 @@
     },
     {
       "aggregation": "max",
+      "check": null,
       "color_domain": [
         0,
         5,
@@ -349,6 +360,7 @@
     },
     {
       "aggregation": "max",
+      "check": null,
       "color_domain": [
         0,
         2,
@@ -374,6 +386,7 @@
     },
     {
       "aggregation": "max",
+      "check": null,
       "color_domain": [
         0,
         6,
@@ -399,6 +412,7 @@
     },
     {
       "aggregation": "max",
+      "check": null,
       "color_domain": [
         0,
         8,
@@ -424,6 +438,7 @@
     },
     {
       "aggregation": "max",
+      "check": null,
       "color_domain": [
         0,
         5,
@@ -449,6 +464,7 @@
     },
     {
       "aggregation": "max",
+      "check": null,
       "color_domain": [
         0,
         5,
@@ -474,6 +490,7 @@
     },
     {
       "aggregation": "sum",
+      "check": null,
       "color_domain": [
         0,
         3,
@@ -499,6 +516,7 @@
     },
     {
       "aggregation": "sum",
+      "check": null,
       "color_domain": [
         0,
         1,
@@ -524,6 +542,7 @@
     },
     {
       "aggregation": "sum",
+      "check": null,
       "color_domain": [
         0,
         1,
@@ -548,6 +567,7 @@
     },
     {
       "aggregation": "sum",
+      "check": null,
       "color_domain": [
         0,
         5,
@@ -570,6 +590,7 @@
     },
     {
       "aggregation": "sum",
+      "check": null,
       "color_domain": [
         0,
         200,
@@ -592,6 +613,7 @@
     },
     {
       "aggregation": "sum",
+      "check": null,
       "color_domain": [
         0,
         3,
@@ -620,6 +642,7 @@
     },
     {
       "aggregation": "sum",
+      "check": null,
       "color_domain": [
         0,
         1,
@@ -648,13 +671,14 @@
     },
     {
       "aggregation": "sum",
+      "check": "facts",
       "color_domain": [
         0,
         1,
         5
       ],
       "color_per_file": true,
-      "description": "`??` and `?.` whose guarded value the TypeScript types say is never null or undefined, so the fallback never runs. Only a type checker can prove this.",
+      "description": "`??` and `?.` whose guarded value the types say is never null or undefined, and whose type the code proves: not an unchecked index read, an asserted type, a `let`, or a host API. The fallback never runs.",
       "direction": "higher-worse",
       "group": "Data flow",
       "id": "dataflow_impossible_defenses",
@@ -673,6 +697,7 @@
     },
     {
       "aggregation": "sum",
+      "check": "facts",
       "color_domain": [
         0,
         1,
@@ -698,6 +723,85 @@
     },
     {
       "aggregation": "sum",
+      "check": "facts",
+      "color_domain": [
+        0,
+        1,
+        5
+      ],
+      "color_per_file": true,
+      "description": "Calls that return a promise which nothing awaits, returns, stores or catches. A rejection there is lost.",
+      "direction": "higher-worse",
+      "group": "Data flow",
+      "id": "dataflow_dropped_promises",
+      "label": "Dropped Promises",
+      "languages": [
+        "ts",
+        "tsx"
+      ],
+      "picker": true,
+      "scope": "file",
+      "short_label": "Drop",
+      "unit": "promises",
+      "unit_one": "promise",
+      "viewer_label": null,
+      "witness": false
+    },
+    {
+      "aggregation": "sum",
+      "check": "facts",
+      "color_domain": [
+        0,
+        5,
+        25
+      ],
+      "color_per_file": true,
+      "description": "Places where a function writes what outlives its call: a field of a parameter the caller owns, or module-level state. Found writes only; a write through an unknown owner is not counted.",
+      "direction": "neutral",
+      "group": "Data flow",
+      "id": "dataflow_outside_writes",
+      "label": "Outside Writes",
+      "languages": [
+        "ts",
+        "tsx"
+      ],
+      "picker": true,
+      "scope": "file",
+      "short_label": "OutW",
+      "unit": "writes",
+      "unit_one": "write",
+      "viewer_label": null,
+      "witness": false
+    },
+    {
+      "aggregation": "sum",
+      "check": "facts",
+      "color_domain": [
+        0,
+        5,
+        25
+      ],
+      "color_per_file": true,
+      "description": "Calls the engine proves are I/O: network, filesystem, console, process exit, browser storage and URL. Calls into packages with no model are not counted.",
+      "direction": "neutral",
+      "group": "Data flow",
+      "id": "dataflow_io_sites",
+      "label": "I/O Sites",
+      "languages": [
+        "ts",
+        "tsx"
+      ],
+      "picker": true,
+      "scope": "file",
+      "short_label": "I/O",
+      "unit": "sites",
+      "unit_one": "site",
+      "viewer_label": null,
+      "witness": false
+    },
+    {
+      "aggregation": "sum",
+      "check": "facts",
       "color_domain": [
         0,
         1,
@@ -723,13 +827,14 @@
     },
     {
       "aggregation": "max",
+      "check": "render",
       "color_domain": [
         0,
         3,
         8
       ],
       "color_per_file": false,
-      "description": "The most component boundaries a value crosses on its way to one of the file's render sinks.",
+      "description": "On the render path (JSX): the most component boundaries a value crosses on its way to one of the file's render sinks.",
       "direction": "higher-worse",
       "group": "Data flow",
       "id": "dataflow_relay_hops",
@@ -748,13 +853,14 @@
     },
     {
       "aggregation": "max",
+      "check": "render",
       "color_domain": [
         0,
         3,
         8
       ],
       "color_per_file": false,
-      "description": "The most representation-only steps (alias, object pack, spread) on one of the file's render paths.",
+      "description": "On the render path (JSX): the most representation-only steps (alias, object pack, spread) on one of the file's render paths.",
       "direction": "higher-worse",
       "group": "Data flow",
       "id": "dataflow_representation_changes",
@@ -773,13 +879,14 @@
     },
     {
       "aggregation": "max",
+      "check": "render",
       "color_domain": [
         0,
         6,
         15
       ],
       "color_per_file": false,
-      "description": "The most steps from a source (prop, signal, local) to one of the file's JSX sinks.",
+      "description": "On the render path (JSX): the most steps from a source (prop, signal, local) to one of the file's JSX sinks.",
       "direction": "higher-worse",
       "group": "Data flow",
       "id": "dataflow_path_depth",
@@ -798,13 +905,14 @@
     },
     {
       "aggregation": "max",
+      "check": "render",
       "color_domain": [
         0,
         5,
         20
       ],
       "color_per_file": false,
-      "description": "The most render sinks that one of the file's sink sources also feeds. Wide reach is a fact, not a fault.",
+      "description": "On the render path (JSX): the most render sinks that one of the file's sink sources also feeds. Wide reach is a fact, not a fault.",
       "direction": "neutral",
       "group": "Data flow",
       "id": "dataflow_fan_out",
@@ -823,6 +931,7 @@
     },
     {
       "aggregation": "sum",
+      "check": null,
       "color_domain": [
         0,
         1,
@@ -851,6 +960,7 @@
     },
     {
       "aggregation": "sum",
+      "check": null,
       "color_domain": [
         0,
         1,
@@ -879,6 +989,7 @@
     },
     {
       "aggregation": "sum",
+      "check": null,
       "color_domain": [
         0,
         1,
@@ -907,6 +1018,7 @@
     },
     {
       "aggregation": "sum",
+      "check": null,
       "color_domain": [
         0,
         1,
@@ -935,6 +1047,7 @@
     },
     {
       "aggregation": "sum",
+      "check": null,
       "color_domain": [
         0,
         100,
@@ -963,6 +1076,7 @@
     },
     {
       "aggregation": "sum",
+      "check": null,
       "color_domain": [
         0,
         15,
@@ -992,6 +1106,7 @@
     },
     {
       "aggregation": "sum",
+      "check": null,
       "color_domain": [
         0,
         3,
@@ -1020,6 +1135,7 @@
     },
     {
       "aggregation": "sum",
+      "check": null,
       "color_domain": [
         0,
         10,
@@ -1045,6 +1161,7 @@
     },
     {
       "aggregation": "sum",
+      "check": null,
       "color_domain": [
         0,
         5,
@@ -1070,6 +1187,7 @@
     },
     {
       "aggregation": "sum",
+      "check": null,
       "color_domain": [
         0,
         10,
@@ -1095,6 +1213,7 @@
     },
     {
       "aggregation": "sum",
+      "check": null,
       "color_domain": [
         0,
         10,
@@ -1119,6 +1238,7 @@
     },
     {
       "aggregation": "sum",
+      "check": null,
       "color_domain": [
         0,
         10,

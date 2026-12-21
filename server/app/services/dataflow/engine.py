@@ -25,7 +25,7 @@ from app.services.cache import cache_dir
 from app.services.dataflow import availability
 from app.services.dataflow.availability import Availability, Launch
 
-PROTOCOL_VERSION = 1
+PROTOCOL_VERSION = 2
 TIMEOUT_ENV = "SRCLY_DATAFLOW_TIMEOUT"
 
 HELLO_TIMEOUT = 10.0

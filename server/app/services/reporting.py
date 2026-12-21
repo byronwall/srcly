@@ -8,7 +8,7 @@ import sys
 import time
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Iterable, Literal, Optional
+from typing import Any, Callable, Iterable, Literal, Optional
 
 from app.models import AnalysisInfo, Metrics, Node
 from app.services.analysis_types import ACTIVITY_METRICS, FINDINGS_METRICS
@@ -36,6 +36,7 @@ def scan_tree(
     verbose: bool = False,
     activity_window: str | None = None,
     refresh: bool = False,
+    facts: bool = False,
     dataflow: bool = False,
     state: bool = False,
     reads: Optional[frozenset[str]] = None,
@@ -46,11 +47,12 @@ def scan_tree(
 
     The analysis tree is shared with the app's cache: while no file under the
     root has changed, a second command (or the app) reuses it instead of
-    rescanning. ``refresh`` rescans and reruns the checks. ``dataflow`` also
-    runs the data-flow engine's render-path report (minutes on a big app)
-    and lays its metrics over the tree; ``tree._dataflow`` keeps the result.
-    ``state`` runs the engine's implicit-state checks (tier 1, seconds) and
-    lays their count over the tree; ``tree._state`` keeps the result.
+    rescanning. ``refresh`` rescans and reruns the checks. ``facts`` runs the
+    data-flow engine's file facts (tier 1, seconds) and lays their counts over
+    the tree; ``tree._facts`` keeps the result. ``state`` runs its
+    implicit-state checks (tier 1) the same way; ``tree._state`` keeps it.
+    ``dataflow`` also runs the render-path report (minutes on a big app) and
+    lays its metrics over the tree; ``tree._dataflow`` keeps the result.
     ``reads`` names the metrics the caller reads: activity and findings that
     none of them need are left off (N/A), and the checks never run.
     """
@@ -60,37 +62,39 @@ def scan_tree(
 
     root = root_path.resolve()
     fingerprint = cache.fingerprint(root)
+    from app.services.dataflow import facts as dataflow_facts
     from app.services.dataflow import signals as dataflow_signals
     from app.services.dataflow import state as dataflow_state
 
-    with ThreadPoolExecutor(max_workers=3) as pool:
+    def run_engine() -> tuple[Any, Any, Any]:
+        # The engine answers one request at a time: the seconds-long tier-1 ops go before the minutes-long legacy report.
+        found = dataflow_facts.collect(root, fingerprint=fingerprint, use_cache=not refresh) if facts else None
+        machines = dataflow_state.collect(root, fingerprint=fingerprint, use_cache=not refresh) if state else None
+        flow = dataflow_signals.collect(root, fingerprint=fingerprint, use_cache=not refresh) if dataflow else None
+        return found, machines, flow
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
         checks = (
             pool.submit(lambda: lint_findings.collect(root, fingerprint=fingerprint, use_cache=not refresh))
             if reads is None or reads & FINDINGS_METRICS
             else None
         )
-        machines = (
-            pool.submit(lambda: dataflow_state.collect(root, fingerprint=fingerprint, use_cache=not refresh)) if state else None
-        )
-        # The engine answers one request at a time: the seconds-long state checks go before the minutes-long legacy report.
-        flow = (
-            pool.submit(lambda: (machines.result() if machines else None, dataflow_signals.collect(root, fingerprint=fingerprint, use_cache=not refresh))[1])
-            if dataflow
-            else None
-        )
+        engine = pool.submit(run_engine) if facts or state or dataflow else None
         data, entry, scanned_at, scan_seconds = load_or_scan(root, fingerprint, refresh=refresh, verbose=verbose)
         if reads is None or reads & ACTIVITY_METRICS:
             data = activity.apply_to_scan(data, root, activity_window)
         checked = checks.result() if checks else None
         if checked is not None:
             lint_findings.apply_to_tree(data, checked)
-        signals = flow.result() if flow else None
+        facts_report, state_report, signals = engine.result() if engine else (None, None, None)
+        if facts_report is not None:
+            dataflow_facts.apply_to_tree(data, facts_report)
         if signals is not None:
             dataflow_signals.apply_to_tree(data, signals)
-        state_report = machines.result() if machines else None
         if state_report is not None:
             dataflow_state.apply_to_tree(data, state_report)
     tree = Node.model_validate(data)
+    tree._facts = facts_report
     tree._dataflow = signals
     tree._checks = checked
     tree._state = state_report
@@ -178,7 +182,8 @@ def build_report_payload(
     root_path = root_path.resolve()
 
     tree = scan_tree(
-        root_path, verbose=verbose, activity_window=activity_window, refresh=refresh, dataflow=dataflow, state=state or dataflow
+        root_path, verbose=verbose, activity_window=activity_window, refresh=refresh,
+        facts=dataflow, dataflow=dataflow, state=state or dataflow,
     )
     rank_options = dict(
         profile=profile,
@@ -216,9 +221,10 @@ def build_report_payload(
     manifest["activity"] = tree.activity.model_dump() if tree.activity else None
     manifest["checks"] = tree.findings.model_dump() if tree.findings else None
     signals = tree._dataflow
+    facts_report = tree._facts
     manifest["dataflow"] = (
-        {"status": signals.status, "reason": signals.reason, "findings": len(signals.result.findings) if signals.result else 0}
-        if signals
+        {"status": facts_report.status, "reason": facts_report.reason, "findings": len(facts_report.result.findings) if facts_report.result else 0}
+        if facts_report
         else None
     )
     manifest["analysis"] = scopes.provenance(tree, root_path)
@@ -265,7 +271,7 @@ def build_report_payload(
             rule_findings=rule_listing.report_section(rule_rows, checks),
         )
         + (f"\n{quadrants.render_markdown(quadrant_result)}" if quadrant_result else "")
-        + (f"\n{render_dataflow_section(signals, root_path)}" if signals else "")
+        + (f"\n{_render_facts_section(facts_report, root_path, render_ran=signals is not None and signals.status == 'ok')}" if facts_report else "")
         + (f"\n{_render_state_section(tree._state, root_path)}" if tree._state else ""),
         "action_plan_markdown": action_plan_markdown,
         "agent_skill_markdown": render_agent_skill(),
@@ -797,11 +803,22 @@ def render_markdown_report(
     return "\n".join(lines) + "\n"
 
 
+def _under(report: Any, root_path: Path) -> Callable[[str], str]:
+    """An engine path (relative to the engine root) as a path relative to the report's root."""
+    prefix = scopes.rel(report.root, root_path.resolve())
+    return lambda f: f if prefix in (".", "") else f"{prefix}/{f}"
+
+
 def _render_state_section(report: Any, root_path: Path) -> str:
     from app.services.dataflow import state as dataflow_state
 
-    prefix = scopes.rel(report.root, root_path.resolve())
-    return dataflow_state.render_section(report, lambda f: f if prefix in (".", "") else f"{prefix}/{f}")
+    return dataflow_state.render_section(report, _under(report, root_path))
+
+
+def _render_facts_section(report: Any, root_path: Path, *, render_ran: bool) -> str:
+    from app.services.dataflow import facts as dataflow_facts
+
+    return dataflow_facts.render_section(report, _under(report, root_path), render_ran=render_ran)
 
 
 DATAFLOW_ITEMS = 3
@@ -876,35 +893,6 @@ def cut_dataflow_markdown(markdown: str, items: int = DATAFLOW_ITEMS, rows: int 
     flush_runs()
     close_view()
     return "\n".join(out)
-
-
-def render_dataflow_section(signals: Any, root_path: Path, limit: int = 15) -> str:
-    """``report.md``'s data-flow section: the findings by line, then where the work packets are."""
-    lines = ["## Data flow", ""]
-    if signals.status != "ok" or signals.result is None:
-        return "\n".join([*lines, f"Not analyzed: {signals.reason}", ""])
-    result = signals.result
-    rules = ("impossible-defense", "repeated-fork", "context-relay", "broad-prop-bundle")
-    counts = {rule: sum(1 for f in result.findings if f.rule == rule) for rule in rules}
-    relays = counts["context-relay"] + counts["broad-prop-bundle"]
-    lines.append(
-        f"The TypeScript checker found {counts['impossible-defense']} type-impossible `??`/`?.` guards, "
-        f"{counts['repeated-fork']} repeated {'fork' if counts['repeated-fork'] == 1 else 'forks'} and "
-        f"{relays} prop {'relay' if relays == 1 else 'relays'} to same-feature children. Read `dataflow.md` for ranked work packets, candidate edits, "
-        "the risk queue and the stop recommendation."
-    )
-    if result.unplacedDefenses:
-        lines.append(f"{result.unplacedDefenses} more impossible guards could not be placed in a file and are not listed.")
-    lines.extend(["", "| Rule | Where | Finding |", "| --- | --- | --- |"])
-    prefix = scopes.rel(signals.root, root_path.resolve())
-    for f in result.findings[:limit]:
-        where = f.file if prefix in (".", "") else f"{prefix}/{f.file}"
-        lines.append(f"| {f.rule} | `{where}:{f.line}` | {f.message.replace('|', '\\|')} |")
-    if not result.findings:
-        lines.append("| – | | No data-flow findings |")
-    elif len(result.findings) > limit:
-        lines.append(f"| +{len(result.findings) - limit} more | | Each one is also a code-viewer mark. |")
-    return "\n".join([*lines, ""])
 
 
 def _activity_line(info: dict[str, Any] | None) -> str:
