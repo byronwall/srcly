@@ -1,19 +1,19 @@
-# Improvement found by walking dataflow_findings: the UI already starts data flow checks (state, render) through
-# /api/scans/{id}/checks; a signals kind lets the Findings view start the run it says is missing.
+# Improvement found by walking dataflow_findings: the render-path check (dataflow_checks, kind "render") already
+# runs and saves the signal rules (signals.collect). The not-checked row starts that same check.
 proposal: Run data flow from the Findings view
 summary: >-
-  The not-checked Data flow group gets a Run button that starts the signal rules through the existing checks job
-  (a third kind beside state and render), with the same progress and Retry the code viewer shows today.
+  The not-checked Data flow group gets a Run button that starts the existing render-path check, with its own
+  confirmation, progress, cancel and retry, then shows its findings in the list.
 closes:
   - Data flow findings are not listed
 uses:
   - findings-dataflow
 concepts:
-  - server/app/services/dataflow_checks.py::KINDS
+  - server/app/services/dataflow_checks.py::_run
 work:
-  - id: signals-check-kind
-    title: A signals kind in dataflow_checks that runs and saves the signal rules for the scan root
-    effort: M
+  - id: dataflow-run-button
+    title: A Run button on the not-checked row that starts the render-path check and refetches when it ends
+    effort: S
 paths:
   dataflow_findings:
     name: Run it from the view
@@ -28,11 +28,18 @@ paths:
         adds: Exists in findings-view
       - at: p_findings
         verbs: [Click]
-        do: Run in the Data flow group, then wait
-        see: Progress with seconds, then the data flow findings in the list
+        do: Run in the Data flow group
+        see: The note that it analyzes every TypeScript file and can take minutes
         p: 0.95
         why: A visible control labelled in the person's own words, on the row that says what is missing.
-        adds: A Run button on the not-checked row, using the checks job with a signals kind
+        adds: A Run button on the not-checked row
+      - at: p_findings
+        verbs: [Click]
+        do: Run on <root> to confirm, then wait
+        see: Progress in seconds, then the data flow findings in the list
+        p: 0.95
+        why: A visible control labelled in the person's own words.
+        adds: The existing confirmation and progress, then a refetch
       - at: p_findings
         verbs: [Read]
         do: the impossible-defense rows under Dead

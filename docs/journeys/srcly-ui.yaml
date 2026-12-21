@@ -175,6 +175,12 @@ gaps:
   - title: Data flow findings are not listed
     detail: Impossible defenses and the other data flow signals show only as line marks and metrics, and only after `srcly report --dataflow`. The UI cannot start that run.
     scenarios: [dataflow_findings]
+  - title: Findings do not update while checks run
+    detail: The code viewer's Findings section reads once per file, so a file opened during the checks keeps saying they are running.
+    scenarios: [findings_during_scan]
+  - title: Other sites are text, not links
+    detail: A duplicate helper or a cycle names its other places in the message; opening one means finding that file by hand.
+    scenarios: [follow_site]
   - title: A finding cannot be dismissed
     detail: Findings have no stable id and no saved state, so a false positive counts and ranks on every scan.
     scenarios: [dismiss_false_positive]
@@ -343,15 +349,15 @@ scenarios:
             do: the Flagged tangle list
             see: Files with high complexity and three or more findings, ranked by complexity and count
             p: 0.85
-            why: A ranked list; but it ranks files by count, not findings by stakes, so a file with one bug ranks below a file with five style rows.
+            why: A ranked list; but it is one member list for the picked quadrant, ranked by distance past both cut-offs, so a file with one bug ranks below a file with five style rows.
             outcome: wrong-result
-            cite: server/app/services/quadrants.py::build_quadrants
+            cite: client/src/viz/scatter/quadrants.ts::groupByQuadrant
           - at: code
             verbs: [Click]
             do: a file in the list, opened with a double-click
             see: The code viewer on that file
-            p: 0.55
-            why: The same double-click as Compare's file table; nothing hints at it.
+            p: 0.4
+            why: An unmarked double-click never shown; the table's never-shown row. A single click zooms the treemap into the file instead.
             hidden: unmarked
             told: false
           - at: code
@@ -369,16 +375,16 @@ scenarios:
             why: Tally more than five rows by hand. No screen ranks findings across files.
             outcome: blocked
             cite: server/app/routers/scans.py::get_scan_findings
-      - name: Color by a checker today
+      - name: Color by Findings today
         kind: click
         steps:
           - at: treemap
             via: [view_switch]
             verbs: [Click]
-            do: the color metric menu, then a checker's finding count
-            see: Tiles colored by that checker's findings; the menu shows each checker's repo total
+            do: the color metric menu, then Findings
+            see: Tiles colored by every finding; each checker's total is text in the menu, not a choice
             p: 0.65
-            why: The menu groups metrics by name, and finding counts sit among about 60 metrics; not the person's words.
+            why: Findings sits among about 60 metrics; not the person's words.
           - at: code
             verbs: [Click]
             do: the hottest tile with a double-click
@@ -396,13 +402,16 @@ scenarios:
             outcome: friction
           - at: code
             verbs: [Scan, Work out]
-            do: the next files, one checker at a time, to find the finding most worth fixing
-            see: One file and one checker at a time
+            do: the next files, one by one, to find the finding most worth fixing
+            see: One file's findings at a time
             p: 0.05
-            why: Tally more than five rows by hand, across 11 checkers.
+            why: Tally more than five rows by hand; the color says how many, not which one matters.
             outcome: blocked
             cite: server/app/routers/scans.py::get_scan_findings
     wrong_turns:
+      - at: scatter
+        turn: Clicks a row in the quadrant list expecting the code to open
+        cost: The treemap zooms into the file (App.tsx actNode) and the list stays where it was
       - at: treemap
         turn: Opens view=treemap&preset=findings from a link
         cost: The preset belongs to the 2x2, so the treemap shows complexity with no word that the preset was ignored
@@ -430,10 +439,12 @@ scenarios:
           - at: treemap
             via: [view_switch]
             verbs: [Click]
-            do: the color metric menu
-            see: A finding count per checker (srcly-async 91), not per rule
-            p: 0.65
-            why: The same menu as the color path; the count is per checker, and one checker can own several rules.
+            do: the color metric menu, looking for the rule
+            see: Findings and Errors totals, and each checker's total as text (srcly-async 91); no count per rule
+            p: 0.05
+            why: No screen counts one rule; a checker's total mixes its rules.
+            outcome: blocked
+            cite: client/src/components/MetricPicker.tsx::FindingsStatus
           - at: explorer
             verbs: [Read]
             do: each folder's finding count in the tree
@@ -467,6 +478,15 @@ scenarios:
             why: The same scroll as the other findings paths.
             outcome: friction
           - at: code
+            verbs: [Hover, Read]
+            do: a finding for its full message
+            see: The first line of the message in the row; the rest only in the hover title
+            p: 0.7
+            why: A hover done before; the row shows the message's first line, clamped to two lines.
+            hidden: hover
+            told: true
+            outcome: friction
+          - at: code
             verbs: [Click]
             do: a finding to jump to its line
             see: The line marked in the code
@@ -486,17 +506,29 @@ scenarios:
         where: The rows `srcly report --dataflow` writes
         means: Not checked is never 0
     paths:
-      - name: Line marks today
+      - name: Render-path check today
         kind: click
         steps:
           - at: code
-            verbs: [Work out]
-            do: run `srcly report --dataflow` in a terminal, then open files to see the marks
-            see: Marks on lines in files they happen to open; no list
+            verbs: [Click]
+            do: Run render-path check in an open file's metrics rail
+            see: A note that it analyzes every TypeScript file and can take minutes
+            p: 0.65
+            why: The label is not the person's words for "find dead guards"; it fills the render-path rows, impossible defenses among them.
+          - at: code
+            verbs: [Click]
+            do: Run on <root> to confirm
+            see: Progress in seconds, then the render-path rows filled
+            p: 0.95
+            why: A visible control labelled in the person's own words.
+          - at: code
+            verbs: [Scan, Work out]
+            do: open files one by one to find the impossible defenses
+            see: A per-file count and line marks; no list across files, and none in the Findings section
             p: 0.05
-            why: The UI cannot start the signal rules (it starts only the state and render checks), and no screen lists the results.
+            why: Tally more than five rows by hand.
             outcome: blocked
-            cite: server/app/services/dataflow_checks.py::KINDS
+            cite: server/app/services/findings/overlay.py::file_findings
     gaps:
       - Data flow findings are not listed
 
@@ -524,3 +556,78 @@ scenarios:
             cite: server/app/services/findings/model.py::Finding
     gaps:
       - A finding cannot be dismissed
+
+  - id: findings_during_scan
+    title: Read the findings while the checks still run
+    who: A developer who opened the app right after a scan, before the checks finished
+    question: What has been found so far, and when is the count final?
+    story: >-
+      The scan tree is ready; the checks take longer. Done when they read the final findings without reloading the page.
+    expect:
+      - value: A running state that turns into the final rows and counts by itself
+        where: Wherever findings are read
+    paths:
+      - name: Code viewer today
+        kind: click
+        steps:
+          - at: code
+            verbs: [Read]
+            do: the Findings section of a file opened while checks run
+            see: Checks are still running…, which stays after the checks finish
+            p: 0.97
+            why: Read a labelled value; but the section reads once per file path and never again.
+            outcome: wrong-result
+            cite: client/src/components/CodeModal/FileFindings.tsx::FileFindings
+    gaps:
+      - Findings do not update while checks run
+
+  - id: follow_site
+    title: Follow a finding to its other place
+    who: A developer reading a duplicate-helper finding that names two copies
+    question: Where is the other copy?
+    story: >-
+      The finding sits on one copy and names the other in its message. Done when they read the other copy.
+    expect:
+      - value: The other copy open at its line
+        where: The finding's sites
+    paths:
+      - name: By hand today
+        kind: click
+        steps:
+          - at: code
+            verbs: [Read]
+            do: the message for the other file and line
+            see: The other place as text in the hover title
+            p: 0.7
+            why: The same hover as reading a full message.
+            hidden: hover
+            told: true
+          - at: code
+            verbs: [Work out]
+            do: open that file by hand (close the viewer, find it in the tree, double-click)
+            see: The other file, at its top, not at the line
+            p: 0.4
+            why: Several moves through surfaces that know nothing of the finding; an estimate.
+            outcome: friction
+    gaps:
+      - Other sites are text, not links
+
+  - id: back_to_row
+    title: Come back from the code to the same place in the list
+    who: A developer working down a list of findings, one at a time
+    question: After reading one finding's code, where was I?
+    story: >-
+      They opened a finding from a list, read the code, and closed the viewer. Done when the next finding is one click away.
+    expect:
+      - value: The same list, filter and scroll, with the last row marked
+        where: The list they came from
+    paths:
+      - name: 2x2 list today
+        kind: click
+        steps:
+          - at: scatter
+            verbs: [Click, Read]
+            do: close the code viewer and find the next file in the quadrant list
+            see: The same preset and quadrant; the row they opened is not marked
+            p: 0.85
+            why: Interpret a ranked list; nothing marks where they were.

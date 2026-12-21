@@ -436,6 +436,10 @@
     {
       "date": "2026-12-20",
       "event": "journeys walk (docs/journeys/srcly-ui.yaml, srcly-ui/findings-*.yaml) added three moves to the plan: a count on the Findings tab (M1), a picked rule drives the tree's counts (M2), a Run button for the signal rules (M3, moved above the cut line)"
+    },
+    {
+      "date": "2026-12-20",
+      "event": "Astra (gpt-6.3-astra) review folded in: route under the scan's own job, row id and open target, path-component scope, total = found with gaps named, rules per (rule, stakes), Run reuses the render-path check, CLI parity on full JSON rows; journeys corrected and three scenarios added"
     }
   ]
 }

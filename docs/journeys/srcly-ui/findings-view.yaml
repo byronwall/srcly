@@ -7,6 +7,8 @@ summary: >-
 closes:
   - No list of findings across files
   - Folder counts double-count shared findings
+  - Findings do not update while checks run
+  - Other sites are text, not links
 concepts:
   - server/app/services/findings/listing.py::ranked
   - server/app/services/findings/overlay.py::apply_to_tree
@@ -86,3 +88,34 @@ paths:
         why: Tally rows by hand; the tree's finding counts are not per rule, so the person clicks folder after folder. Between the table's 0.05 for more than five rows and 0.85 for a click, since a few folders often decide it.
         outcome: friction
         adds: The tree sidebar sets the view's folder
+  findings_during_scan:
+    name: Findings view while checks run
+    steps:
+      - at: p_findings
+        via: [view_switch]
+        verbs: [Read]
+        do: the Findings view while the checks run
+        see: Checks are still running, then the rows and counts once they finish, with no reload
+        p: 0.97
+        why: Read a labelled value.
+        adds: The view refetches its rows when the scan's findings status leaves running
+  follow_site:
+    name: Sites as links
+    steps:
+      - at: p_findings
+        verbs: [Click]
+        do: the other site under the finding's row
+        see: The code viewer at the other copy's line
+        p: 0.85
+        why: A visible link that opens something, told about once.
+        adds: Each row lists its other sites as links, keyboard reachable
+  back_to_row:
+    name: Findings view keeps its place
+    steps:
+      - at: p_findings
+        verbs: [Click, Read]
+        do: close the code viewer and click the next row
+        see: The same filter and scroll, the last-opened row marked
+        p: 0.95
+        why: A visible control in the person's own words; the URL keeps the filter and the row.
+        adds: The opened row stays selected (frow in the URL)
