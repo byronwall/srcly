@@ -98,6 +98,42 @@ def get_scan_findings(job_id: str) -> dict:
     return _job_or_404(job_id).findings_result().info()
 
 
+_PLANS: dict[int, tuple[object, list, list]] = {}
+"""The tools each finished result was planned with, by result: rule status needs the planned tools."""
+
+
+def _planned(result) -> tuple[list, list]:
+    """The tools and skipped checks for ``result``'s root, planned once per result."""
+    from app.services.analysis import find_repo_root
+    from app.services.findings import copied_type_casts, runner, typescript
+
+    hit = _PLANS.get(id(result))
+    if hit is not None and hit[0] is result:
+        return hit[1], hit[2]
+    root = Path(result.root)
+    stop = find_repo_root(root)
+    tools = runner.plan_tools(root, stop=stop)
+    skipped = typescript.unscheduled(root, stop) + copied_type_casts.unscheduled(root, stop)
+    if len(_PLANS) > 16:
+        _PLANS.clear()
+    _PLANS[id(result)] = (result, tools, skipped)
+    return tools, skipped
+
+
+@router.get("/{job_id}/findings/rows")
+def get_findings_rows(job_id: str, at: str = "") -> dict:
+    """
+    Every finding of this scan's own checks, ranked as ``srcly findings`` ranks them, in folder ``at``
+    (relative to the scan root; empty is the whole scan): the Findings view's rows, rules and checks.
+    """
+    from app.services.findings import surface
+
+    job = _job_or_404(job_id)
+    result = job.findings_result()
+    tools, skipped = _planned(result) if result.status == "ok" else ([], [])
+    return surface.payload(Path(result.root), result, tools, skipped, at.strip("/"))
+
+
 class ChecksRequest(BaseModel):
     kind: str
 
