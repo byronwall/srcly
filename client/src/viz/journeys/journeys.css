@@ -453,6 +453,11 @@ p.jr-noted .jr-kind-icon { margin-top: 2px; }
 .jr-build-measured code, .jr-build-code-name { font-size: 11.5px; }
 .jr-build-row.jr-build-code { grid-template-columns: minmax(0, 1fr) 80px 150px; max-width: 720px; cursor: default; }
 .jr-build-code-name { font-family: var(--plc-font-mono, ui-monospace, monospace); font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* A page's rows in the build list: its total on the head row, then the page itself and its parts, indented. */
+.jr-build-parts { margin: 0; max-width: none; }
+.jr-build-row.jr-build-part .jr-build-title { padding-left: 16px; font-weight: 500; }
+.jr-build-self { font-style: italic; }
+.jr-build-page-head .jr-build-title { color: var(--plc-on-surface); }
 .jr-build-headrow { display: grid; grid-template-columns: minmax(180px, 260px) 150px 84px 130px minmax(0, 1fr); gap: 12px; max-width: 1180px; padding: 6px 8px 2px; font-size: 11px; }
 .jr-build-on { background: color-mix(in oklab, var(--jr-proposed) 10%, transparent); }
 .jr-build-from { font-weight: 400; font-size: 11.5px; }

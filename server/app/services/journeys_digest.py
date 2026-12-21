@@ -429,7 +429,7 @@ def _decision(s: Dict[str, Any], build: Dict[str, Dict[str, Any]], used: List[Di
         return None
     today = paths.get(s["best_today"] or "")
     click = paths.get(s["best_click"] or "")
-    screens = list(dict.fromkeys(x for n in s["needs"] if n["new_surface"] for x in [n["at"], *_new_pages(n["at"], surfaces or {})]))
+    screens = list(dict.fromkeys(x for n in s["needs"] if n["new_surface"] for x in [*reversed(_new_pages(n["at"], surfaces or {})), n["at"]]))
     changes = list(dict.fromkeys(n["at"] for n in s["needs"] if not n["new_surface"]))
     sizes = [(build.get(at, {}).get("effort") or {}).get("size") for at in screens]
     sized = f" ({' + '.join(sizes)})" if screens and all(sizes) else ""

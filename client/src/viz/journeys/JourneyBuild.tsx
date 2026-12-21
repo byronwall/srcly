@@ -67,6 +67,58 @@ export default function JourneyBuild(props: {
     const need = f?.needs.find((n) => n.at === surface);
     props.onScenario(scen, f?.best_proposed ? { path: f.best_proposed, step: need?.step } : undefined);
   };
+  // One new screen's row; inside a page, `part` indents it and `self` names the page's own row.
+  const BuildRow = (b: Build, part = false, self = false) => (
+    <div
+      role="button"
+      tabIndex={0}
+      class="jr-build-row"
+      data-journey-build-part={part ? "yes" : undefined}
+      classList={{ "jr-build-on": props.selected === b.surface, "jr-build-for": forOpen(b.scenarios), "jr-build-part": part }}
+      onClick={() => props.onSurface(b.surface)}
+      onKeyDown={(e) => rowKeys(e, b.surface)}
+      data-journey-build={b.surface}
+    >
+      <span class="jr-build-title">
+        {self ? <span class="jr-build-self">the page itself</span> : b.title}
+        <Show when={props.map.proposal === "all" || (row() && props.map.surfaces.find((s) => s.id === b.surface)?.proposal !== props.map.proposal)}>
+          <span class="jr-muted jr-build-from"> · {proposalTitle(props.map.surfaces.find((s) => s.id === b.surface)?.proposal)}</span>
+        </Show>
+      </span>
+      <span class="jr-build-lift tabular-nums">
+        <span class="jr-build-bar" style={{ width: `${Math.round((barOf(b) / maxBar()) * 100)}%` }} />
+        <span>{byValue() ? `${fmtValue(b.value!)} a unit` : `+${Math.round(b.lift * 100)}`}</span>
+      </span>
+      <span class="jr-build-size tabular-nums" data-journey-effort={b.effort?.size ?? ""}>
+        <Show when={b.effort} fallback={<span class="jr-build-nosize">size?</span>}>
+          <Show when={byValue()} fallback={<span>{b.effort!.size}</span>}>
+            <span class="jr-muted">+{Math.round(b.lift * 100)} for</span> <span>{b.effort!.size}</span>
+          </Show>
+        </Show>
+      </span>
+      <span class="jr-muted tabular-nums">
+        {plural(b.scenarios.length, "scenario")} · {plural(b.steps, "step")}
+      </span>
+      <Scenarios list={b.scenarios} surface={b.surface} />
+    </div>
+  );
+  // The build list with each page's rows rolled up under it, where its best row ranks.
+  const items = createMemo(() => {
+    const pages = new Map((a().pages ?? []).map((p) => [p.surface, p]));
+    const rows = new Map(a().build.map((b) => [b.surface, b]));
+    const out: ({ page: NonNullable<JourneyMap["analysis"]["pages"]>[number]; rows: Build[] } | { row: Build })[] = [];
+    const done = new Set<string>();
+    for (const b of a().build) {
+      const top = b.page ?? b.surface;
+      const p = pages.get(top);
+      if (!p) out.push({ row: b });
+      else if (!done.has(top)) {
+        done.add(top);
+        out.push({ page: p, rows: p.rows.map((id) => rows.get(id)!).filter(Boolean) });
+      }
+    }
+    return out;
+  });
   // The scenarios a row serves, each a link to its step; the open scenario's own is marked.
   const Scenarios = (p: { list: string[]; surface: string }) => (
     <span class="jr-muted jr-small jr-build-scen tabular-nums">
@@ -282,42 +334,42 @@ export default function JourneyBuild(props: {
             <span>Scenarios</span>
           </div>
           <ol class="jr-build">
-            <For each={a().build}>
-              {(b) => (
-                <li>
-                  <div
-                    role="button"
-                    tabIndex={0}
-                    class="jr-build-row"
-                    classList={{ "jr-build-on": props.selected === b.surface, "jr-build-for": forOpen(b.scenarios) }}
-                    onClick={() => props.onSurface(b.surface)}
-                    onKeyDown={(e) => rowKeys(e, b.surface)}
-                    data-journey-build={b.surface}
-                  >
-                    <span class="jr-build-title">
-                      {b.title}
-                      <Show when={props.map.proposal === "all" || (row() && props.map.surfaces.find((s) => s.id === b.surface)?.proposal !== props.map.proposal)}>
-                        <span class="jr-muted jr-build-from"> · {proposalTitle(props.map.surfaces.find((s) => s.id === b.surface)?.proposal)}</span>
-                      </Show>
-                    </span>
-                    <span class="jr-build-lift tabular-nums">
-                      <span class="jr-build-bar" style={{ width: `${Math.round((barOf(b) / maxBar()) * 100)}%` }} />
-                      <span>{byValue() ? `${fmtValue(b.value!)} a unit` : `+${Math.round(b.lift * 100)}`}</span>
-                    </span>
-                    <span class="jr-build-size tabular-nums" data-journey-effort={b.effort?.size ?? ""}>
-                      <Show when={b.effort} fallback={<span class="jr-build-nosize">size?</span>}>
-                        <Show when={byValue()} fallback={<span>{b.effort!.size}</span>}>
-                          <span class="jr-muted">+{Math.round(b.lift * 100)} for</span> <span>{b.effort!.size}</span>
+            <For each={items()}>
+              {(it) =>
+                "row" in it ? (
+                  <li>{BuildRow(it.row)}</li>
+                ) : (
+                  <li class="jr-build-page" data-journey-build-page={it.page.surface}>
+                    <div
+                      role="button"
+                      tabIndex={0}
+                      class="jr-build-row jr-build-page-head"
+                      classList={{ "jr-build-on": props.selected === it.page.surface, "jr-build-for": it.rows.some((b) => forOpen(b.scenarios)) }}
+                      onClick={() => props.onSurface(it.page.surface)}
+                      onKeyDown={(e) => rowKeys(e, it.page.surface)}
+                    >
+                      <span class="jr-build-title">
+                        {it.page.title} <span class="jr-muted jr-build-from">· page of {plural(it.rows.length, "screen")}</span>
+                      </span>
+                      <span class="jr-build-lift tabular-nums">
+                        <span>{byValue() && it.page.value != null ? `${fmtValue(it.page.value)} a unit` : `+${Math.round(it.page.lift * 100)}`}</span>
+                      </span>
+                      <span class="jr-build-size tabular-nums" data-journey-page-units={it.page.units}>
+                        <Show when={!it.page.unsized.length} fallback={<span class="jr-build-nosize">{it.page.units} units so far</span>}>
+                          <Show when={byValue()} fallback={<span>{it.page.units} units</span>}>
+                            <span class="jr-muted">+{Math.round(it.page.lift * 100)} for</span> <span>{it.page.units} units</span>
+                          </Show>
                         </Show>
-                      </Show>
-                    </span>
-                    <span class="jr-muted tabular-nums">
-                      {plural(b.scenarios.length, "scenario")} · {plural(b.steps, "step")}
-                    </span>
-                    <Scenarios list={b.scenarios} surface={b.surface} />
-                  </div>
-                </li>
-              )}
+                      </span>
+                      <span class="jr-muted tabular-nums">{plural(new Set(it.rows.flatMap((b) => b.scenarios)).size, "scenario")}</span>
+                      <span />
+                    </div>
+                    <ol class="jr-build jr-build-parts">
+                      <For each={it.rows}>{(b) => <li>{BuildRow(b, true, b.surface === it.page.surface)}</li>}</For>
+                    </ol>
+                  </li>
+                )
+              }
             </For>
           </ol>
         </Show>
