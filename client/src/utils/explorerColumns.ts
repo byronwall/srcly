@@ -8,7 +8,8 @@ export type ExplorerColumnNode = {
   metrics?: Record<string, unknown>;
 };
 
-export type ExplorerSortField = "name" | "file_count" | "gitignored" | MetricId;
+/** `finding_rule` is the Findings view's picked rule, counted per file and folder (`findingRuleColumn`). */
+export type ExplorerSortField = "name" | "file_count" | "gitignored" | "finding_rule" | MetricId;
 
 export type ExplorerColumn = {
   id: Exclude<ExplorerSortField, "name">;
@@ -137,6 +138,23 @@ export function visibleExplorerColumns(picked: readonly string[], colorMetric: M
 }
 
 const CHIP_ROOM = 14;
+
+/**
+ * The column for a rule picked in the Findings view: how many of its findings each file and folder holds, a
+ * finding once per folder, as the view counts them. `count` is undefined until the counts arrive.
+ */
+export function findingRuleColumn(label: string, count: (node: ExplorerColumnNode) => number | undefined): ExplorerColumn {
+  return {
+    id: "finding_rule",
+    header: label,
+    title: `${label} findings here, each counted once per folder`,
+    width: 46,
+    value: (node) => {
+      const n = count(node);
+      return n === undefined ? "" : n.toLocaleString("en-US");
+    },
+  };
+}
 
 /** Sort value for a row under a column (or the name); null (N/A) sorts last either way. */
 export function explorerSortValue(

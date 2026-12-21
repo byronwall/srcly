@@ -1,4 +1,4 @@
-import { createSignal, createMemo, For, Show, createContext, createEffect, on, onCleanup } from "solid-js";
+import { createSignal, createMemo, createResource, For, Show, createContext, createEffect, on, onCleanup } from "solid-js";
 import { pinnedMetrics, togglePinned } from "../state/pinnedMetrics";
 import {
   ArrowDown,
@@ -29,12 +29,17 @@ import {
 import {
   explorerSortValue,
   visibleExplorerColumns,
+  findingRuleColumn,
   type ExplorerColumn,
   type ExplorerSortField,
 } from "../utils/explorerColumns";
 import { ExplorerScopeBar } from "./ExplorerScopeBar";
 import { linkedPathFor, nearestLinked, setHoverFrom } from "../utils/hoverLink";
 import { ColumnPickerPanel, ExplorerEmpty, ExplorerFilter } from "./ExplorerControls";
+import { location } from "../navigation/store";
+import { scanStore } from "../state/scanStore";
+import { fetchFindingCounts, STAKES } from "../viz/findings/model";
+import { relativeToRoot } from "../utils/scanProgress";
 
 /** The function that sets a file's or folder's max complexity. */
 export interface Witness {
@@ -180,7 +185,34 @@ export default function Explorer(props: {
   });
   const pickedColumns = createMemo(() => [...pinnedColumns(), ...extraColumns()]);
   const colorMetricDef = () => metricDef(colorMetric()) ?? metricDefs()[0];
-  const columns = createMemo(() => visibleExplorerColumns(pickedColumns(), colorMetric()));
+  // In the Findings view, a picked rule (or stakes level) gets its own column, ahead of the color metric, so the
+  // visible-column limit never hides it: which folder holds most of it is then a sort, not a click per folder.
+  const findingPick = () => {
+    const loc = location();
+    if (loc.view !== "findings" || !(loc.frule || loc.fstakes) || !scanStore.scanId()) return null;
+    const status = (scanStore.data()?.findings as { status?: string } | undefined)?.status;
+    return { id: scanStore.scanId()!, rule: loc.frule ?? "", stakes: loc.fstakes ?? "", status };
+  };
+  const [findingCounts] = createResource(findingPick, (k) => fetchFindingCounts(k.id, k.rule, k.stakes));
+  const findingCount = (node: { path: string }) => {
+    const counts = findingPick() ? findingCounts.latest : undefined;
+    if (!counts) return undefined;
+    const at = relativeToRoot(node.path, props.scanRoot?.path ?? "");
+    return counts[at === "." ? "" : at] ?? 0;
+  };
+  const ruleColumn = createMemo(() => {
+    const pick = findingPick();
+    if (!pick) return null;
+    return findingRuleColumn(pick.rule || STAKES.find((s) => s.id === pick.stakes)?.label || "Rule", findingCount);
+  });
+  createEffect(() => {
+    if (!ruleColumn() && sortField() === "finding_rule") setSortField("loc");
+  });
+  const columns = createMemo(() => {
+    const base = visibleExplorerColumns(pickedColumns(), colorMetric());
+    const rule = ruleColumn();
+    return rule ? [...base.slice(0, -1), rule, ...base.slice(-1)] : base;
+  });
   const scopeNode = () => props.data ?? props.scopeRoot ?? null;
   const [expandedPaths, setExpandedPaths] = createSignal<Set<string>>(new Set());
   const [collapsedPaths, setCollapsedPaths] = createSignal<Set<string>>(new Set());
@@ -215,7 +247,7 @@ export default function Explorer(props: {
     const field = sortField();
     return flattenExplorerTree<Node>(props.data, {
       isExpanded,
-      getValue: (node) => explorerSortValue(node, field),
+      getValue: (node) => (field === "finding_rule" ? findingCount(node) ?? null : explorerSortValue(node, field)),
       direction: sortDirection(),
       // The scope bar above names the root, so the rows start at its children.
       includeRoot: false,

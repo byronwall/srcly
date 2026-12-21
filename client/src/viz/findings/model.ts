@@ -34,6 +34,8 @@ export interface FindingRow {
   pushed_down: string;
   source: "checks" | "dataflow";
   sites: Site[];
+  /** The entries directly inside the view's folder that hold this finding, each once. */
+  under: string[];
   /** Where a click opens: its own line when in scope, else its first site in scope; null outside the scan. */
   open: { path: string; line: number } | null;
   has_safe_fix: boolean;
@@ -83,8 +85,23 @@ export function naAt(tree: TreeNode | null | undefined, at: string, metric: stri
   return typeof metrics?.[metric] === "number" ? null : naReasonFor(metrics, metric) || "Not measured here";
 }
 
+/** How many findings of a rule (and stakes) each file and folder holds, relative to the scan root; null while checks run. */
+export async function fetchFindingCounts(scanId: string, rule: string, stakes: string): Promise<Record<string, number> | null> {
+  const q = new URLSearchParams({ rule, stakes });
+  const res = await fetch(`/api/scans/${encodeURIComponent(scanId)}/findings/counts?${q}`);
+  if (!res.ok) throw new Error(`Couldn't read the finding counts (${res.status})`);
+  return ((await res.json()) as { counts: Record<string, number> | null }).counts;
+}
+
 /** The folder a location's `at` names: a file's scope (`a.ts#fn`) scopes to its file. */
 export const scopeOf = (at: string) => at.split("#")[0];
+
+/** How many of `rows` sit in each entry one level below the folder, most first: a shared finding counts in each, once. */
+export function byFolder(rows: FindingRow[]): { name: string; count: number }[] {
+  const counts = new Map<string, number>();
+  for (const r of rows) for (const name of r.under) counts.set(name, (counts.get(name) ?? 0) + 1);
+  return [...counts].map(([name, count]) => ({ name, count })).sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
+}
 
 /** The rows a rule and stakes pick leaves: the picked rule's rows at the picked level, or every row of the level. */
 export function filterRows(rows: FindingRow[], rule?: string, stakes?: string): FindingRow[] {

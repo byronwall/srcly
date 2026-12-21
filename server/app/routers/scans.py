@@ -134,6 +134,21 @@ def get_findings_rows(job_id: str, at: str = "") -> dict:
     return surface.payload(Path(result.root), result, tools, skipped, at.strip("/"))
 
 
+@router.get("/{job_id}/findings/counts")
+def get_findings_counts(job_id: str, rule: str = "", stakes: str = "") -> dict:
+    """
+    How many findings of ``rule`` (and ``stakes``) each file and folder holds, relative to the scan root, each
+    finding once per folder: the Explorer's column for a rule picked in the Findings view. Null while the
+    checks run or when they did not.
+    """
+    from app.services.findings import surface
+
+    result = _job_or_404(job_id).findings_result()
+    if result.status != "ok":
+        return {"status": result.status, "counts": None}
+    return {"status": "ok", "counts": surface.counts(Path(result.root), result, rule, stakes)}
+
+
 class ChecksRequest(BaseModel):
     kind: str
 

@@ -37,9 +37,38 @@ def places(root: Path, f: Finding) -> list[tuple[Optional[str], int]]:
     return [(rel(root, f.path), f.line), *((rel(root, s["path"]), s["line"]) for s in f.sites)]
 
 
+def holders(here: list[tuple[Optional[str], int]]) -> set[str]:
+    """
+    Every file a finding names inside the root and every folder above one (``""`` is the root): the places it
+    counts in, once each. The view's scope, its per-folder counts and the Explorer's rule column all read this.
+    """
+    out: set[str] = set()
+    for path, _ in here:
+        if path is not None:
+            p = PurePosixPath(path)
+            out.update({path, "", *(q.as_posix() for q in p.parents if q.as_posix() != ".")})
+    return out
+
+
 def in_scope(root: Path, f: Finding, at: str) -> bool:
     """A finding is in a folder when its own file or any of its sites is. At the root every finding is."""
-    return not at or any(under(path, at) for path, _ in places(root, f))
+    return not at or at in holders(places(root, f))
+
+
+def children(held: set[str], at: str) -> list[str]:
+    """The entries directly inside ``at`` (folders or files) among ``held``, sorted."""
+    depth = len(PurePosixPath(at).parts) if at else 0
+    return sorted({PurePosixPath(h).parts[depth] for h in held if h != at and under(h, at)})
+
+
+def counts(root: Path, result: FindingsResult, rule: str = "", level: str = "") -> dict[str, int]:
+    """How many findings (of ``rule`` and ``level`` when given) each file and folder holds, each counted once."""
+    out: Counter[str] = Counter()
+    for f in result.findings:
+        if (rule and f.rule != rule) or (level and stakes.of(f) != level):
+            continue
+        out.update(holders(places(root, f)) | {""})
+    return dict(out)
 
 
 def rows(root: Path, result: FindingsResult, at: str = "") -> list[dict[str, Any]]:
@@ -61,6 +90,8 @@ def rows(root: Path, result: FindingsResult, at: str = "") -> list[dict[str, Any
                 "message": f.message,
                 "sites": [{"path": p or s["path"], "line": line, "inside": p is not None} for (p, line), s in zip(here[1:], f.sites)],
                 "open": {"path": target[0], "line": target[1]} if target else None,
+                # Where it sits one level below ``at``: the view counts a rule per child folder from this, once each.
+                "under": children(holders(here), at),
                 "has_safe_fix": f.fix is not None and f.confidence == "high",
             }
         )

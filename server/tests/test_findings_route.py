@@ -57,3 +57,46 @@ def test_payload_counts_what_was_found_and_names_a_checker_that_did_not_run(tmp_
 
     running = surface.payload(root, FindingsResult(root=str(root), status="running"), [])
     assert (running["status"], running["total"], running["rows"]) == ("running", None, [])
+
+
+def test_a_folder_counts_a_shared_finding_once_and_agrees_with_the_view(tmp_path: Path):
+    from app.services.findings.overlay import apply_to_tree
+    from app.services.findings.model import ToolRun
+
+    root = tmp_path.resolve()
+    a1, a2, b = root / "a" / "one.ts", root / "a" / "two.ts", root / "b" / "three.ts"
+    for f in (a1, a2, b):
+        f.parent.mkdir(exist_ok=True)
+        f.write_text("export {};\n", encoding="utf-8")
+    findings = [_finding(a1, 1, sites=[(a2, 1), (b, 1)]), _finding(a2, 3)]
+    run = ToolRun(id="srcly-dup-helpers", tool="srcly-dup-helpers", label="dup", source="srcly defaults", root=str(root), extensions=[".ts"])
+    result = FindingsResult(root=str(root), status="ok", tools=[run], findings=findings)
+
+    def node(path: Path, children=None):
+        n = {"name": path.name, "path": str(path), "type": "folder" if children is not None else "file", "metrics": {}}
+        return {**n, "children": children} if children is not None else n
+
+    tree = node(root, [node(root / "a", [node(a1), node(a2)]), node(root / "b", [node(b)])])
+    apply_to_tree(tree, result)
+    count = lambda n: n["metrics"]["finding_count"]
+    a, bb = tree["children"]
+    # A file counts every finding that names it; a folder counts a finding once.
+    assert [count(f) for f in a["children"]] == [1, 2]
+    assert (count(a), count(bb), count(tree)) == (2, 1, 2)
+    # The view's total at each folder is the tree's count there.
+    for folder, n in (("", tree), ("a", a), ("b", bb)):
+        assert surface.payload(root, result, [], (), folder)["total"] == count(n)
+    # One level below the root, the shared finding sits in both folders.
+    assert sorted((r["id"], tuple(r["under"])) for r in surface.rows(root, result)) == [(0, ("a", "b")), (1, ("a",))]
+    # The rule column counts the same way: once per folder, on every file named.
+    assert surface.counts(root, result) == {"": 2, "a": 2, "a/one.ts": 1, "a/two.ts": 2, "b": 1, "b/three.ts": 1}
+
+    # A tool that skipped `b` makes its file N/A, but what the other tool found there still counts in `b`.
+    skipped = ToolRun(id="tsc:b", tool="tsc", label="tsc (b)", source="project", root=str(root / "b"), extensions=[".ts"],
+                      status="na", reason="not installed")
+    partial = FindingsResult(root=str(root), status="ok", tools=[run, skipped], findings=findings)
+    tree = node(root, [node(root / "a", [node(a1), node(a2)]), node(root / "b", [node(b)])])
+    apply_to_tree(tree, partial)
+    b_folder = tree["children"][1]
+    assert b_folder["children"][0]["metrics"]["finding_count"] is None
+    assert (count(b_folder), count(tree)) == (1, 2) == (surface.counts(root, partial)["b"], surface.payload(root, partial, [])["total"])
