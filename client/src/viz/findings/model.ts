@@ -64,6 +64,8 @@ export interface FindingsPayload {
   total: number | null;
   /** Why no checker read a file here (the tree's N/A), else null: "Not checked here", never "0 findings". */
   here: string | null;
+  /** Why `total` is only a lower bound here (a checker failed or could not read a file), else null. */
+  partial: string | null;
   /** The findings listed here (checks' and data flow's) that name no scanned file, so the tree (and every total) has none of them. */
   outside: number;
   /** Every checker that could report one ran in full. */

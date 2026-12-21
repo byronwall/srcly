@@ -82,6 +82,8 @@ export interface Node {
     na_reason?: string;
     /** Per-metric N/A reasons that override `na_reason` (Git activity). */
     na_reasons?: Record<string, string> | null;
+    /** Per-metric reasons a count is only a lower bound (findings: a checker failed or could not read a file). */
+    partial_reasons?: Record<string, string> | null;
     // "ok" | "timeout" | "error" | "crash" | "too_large"; failed files keep fallback LOC.
     analysis_status?: string;
     analysis_error?: string;

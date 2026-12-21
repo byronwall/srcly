@@ -107,9 +107,11 @@ def payload(view: Projection, skipped: Skipped = (), at: str = "") -> dict[str, 
         "reason": "",
         "at": at,
         # The checks' findings found here (the tree's cell); ``dataflow.total`` is beside it. ``here``: why the cell
-        # is N/A (no checker read a file here), else null. ``complete``: every checker ran in full.
+        # is N/A (no checker read a file here), else null. ``partial``: why ``total`` is only a lower bound, else
+        # null. ``complete``: every checker ran in full.
         "total": here["count"] or 0,
         "here": here["reason"] if here["count"] is None else None,
+        "partial": here["reason"] if here["state"] == "partial" else None,
         "complete": not gaps,
         # The findings listed here, checks' and data flow's, that name no scanned file (a git-ignored file in a
         # tsconfig, a file outside the root): in no folder of the tree, so in no total; named beside it, never dropped.

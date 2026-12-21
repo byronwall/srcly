@@ -38,7 +38,13 @@ export const NA_TEXT = "–";
 export function metricCellText(def: MetricDef, node: ExplorerColumnNode): string {
   const value = numberAt(node, def.id);
   if (value === undefined) return NA_TEXT;
-  return formatMetricValue(def.id, value);
+  return `${formatMetricValue(def.id, value)}${partialReasonFor(node, def.id) ? "*" : ""}`;
+}
+
+/** Why a count is only a lower bound here (a checker failed or could not read a file), else null. */
+export function partialReasonFor(node: ExplorerColumnNode, metricId: string): string | null {
+  const reasons = node.metrics?.partial_reasons as Record<string, string> | null | undefined;
+  return reasons?.[metricId] ?? null;
 }
 
 /** True when a cell shows nothing worth reading: N/A or a measured zero. */
@@ -54,6 +60,8 @@ export function metricCellTitle(def: MetricDef, node: ExplorerColumnNode): strin
     const reason = naReasonFor(node.metrics as Parameters<typeof naReasonFor>[0], def.id);
     return `${def.label}: N/A${reason ? ` (${reason})` : ""}`;
   }
+  const partial = partialReasonFor(node, def.id);
+  if (partial) return `${def.label}: at least ${formatMetricValue(def.id, value)} (${partial})`;
   const witness = witnessOf(node, def.id);
   const text = `${def.label}: ${metricCellText(def, node)}`;
   return witness ? `${text} in ${witness.name}${witness.start_line > 0 ? ` (line ${witness.start_line})` : ""}; click to open it` : text;

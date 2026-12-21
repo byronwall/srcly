@@ -21,14 +21,19 @@ def _na(metrics: dict[str, Any], reason: str) -> None:
     metrics["na_reasons"] = reasons
 
 
-def _measured(metrics: dict[str, Any], findings: int, errors: int) -> None:
+def _measured(metrics: dict[str, Any], findings: int, errors: int, partial: str = "") -> None:
     metrics["finding_count"], metrics["error_count"] = findings, errors
     reasons = {k: v for k, v in (metrics.get("na_reasons") or {}).items() if k not in FINDINGS_METRICS}
     metrics["na_reasons"] = reasons or None
+    # A partial cell is a lower bound: the count stands, with why it may be more.
+    metrics["partial_reasons"] = {name: partial for name in FINDINGS_METRICS} if partial else None
 
 
 def file_counts(path: str, result: FindingsResult) -> tuple[Optional[int], Optional[int], str]:
-    """(findings, errors, N/A reason) for one file with every rule, as the projection reads it."""
+    """
+    (findings, errors, why) for one file with every rule, as the projection reads it: why is the N/A reason when
+    the count is None, why the count is only a lower bound when it is partial, else empty.
+    """
     view = projection.Projection(Path(result.root), result, None, frozenset({path}))
     here = projection.rel(view.root, path)
     if here is None:
@@ -69,7 +74,7 @@ def apply_to_tree(tree: dict[str, Any], result: FindingsResult, view: Optional[p
         if c["count"] is None:
             _na(metrics, c["reason"])
         else:
-            _measured(metrics, c["count"], c["errors"] or 0)
+            _measured(metrics, c["count"], c["errors"] or 0, c["reason"] if c["state"] == "partial" else "")
         for child in node.get("children") or []:
             visit(child)
 
@@ -85,12 +90,12 @@ def file_findings(path: str, result: Optional[FindingsResult]) -> dict[str, Any]
     path = os.path.realpath(path)
     count, _errors, reason = file_counts(path, result)
     tools = [t.summary() for t in result.covering(path)] if result.status == "ok" else []
-    # A tool that failed partway keeps what it found in the files it read: shown, but the count stays N/A.
+    # A tool that failed partway keeps what it found in the files it read: shown, as a lower bound (``partial``).
     findings = [here.as_dict() for f in result.findings if (here := f.on(path)) is not None]
     if count is None:
         status = "running" if result.status == "running" else "na"
         return {"status": status, "reason": reason, "tools": tools, "findings": findings}
-    return {"status": "ok", "reason": "", "tools": tools, "findings": findings}
+    return {"status": "partial" if reason else "ok", "reason": reason, "tools": tools, "findings": findings}
 
 
 def markers_for(path: str, result: Optional[FindingsResult]) -> dict[str, list[dict]]:

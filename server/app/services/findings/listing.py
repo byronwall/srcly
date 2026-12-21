@@ -105,6 +105,12 @@ def _blockers(
             why = [(kind, cell["reason"])]
         elif cell["state"] == "partial":
             why, partial = [("incomplete", cell["reason"])], True
+    if view is not None:
+        # A count the projection calls partial is a lower bound here too (a checker failed, was skipped or could
+        # not read a file): shown with why, never as N/A and never as complete.
+        cell = view.cell(rule or "")
+        if cell["count"] is not None and cell["state"] == "partial":
+            why, partial = why or [("incomplete", cell["reason"])], True
     return why, partial
 
 

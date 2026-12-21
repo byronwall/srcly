@@ -170,7 +170,8 @@ def _rule_findings(tree: Node, root: Path, file: str, lines: list[int] | None, l
     ranked as ``srcly findings`` ranks them: each rule's first, then the next
     by rank, ``limit`` in all unless more rules are here. ``None`` when no
     checks ran. ``count`` is ``None`` (N/A, with ``reason``) when no checker
-    covered the file or one failed on it; the findings it has are still listed.
+    covered the file; with a ``reason`` beside a count, the count is a lower
+    bound (a checker failed on the file). The findings it has are listed.
     """
     from app.services.findings import listing, overlay
 
@@ -588,10 +589,10 @@ def _rule_finding_lines(found: dict[str, Any] | None) -> list[str]:
     if found is None or not (found["findings"] or found["count"] is not None):
         return []
     if not found["findings"]:
-        return ["", "No lint or rule findings here."]
+        return ["", "No lint or rule findings here" + (f" (partial: {found['reason']})." if found["reason"] else ".")]
     total = sum(found["rules"].values())
     rules = ", ".join(f"{rule} {n}" for rule, n in sorted(found["rules"].items(), key=lambda kv: (-kv[1], kv[0])))
-    partial = f", partial: {found['reason']}" if found["count"] is None else ""
+    partial = f", partial: {found['reason']}" if found["reason"] else ""
     lines = ["", f"## Rule findings, {total} ({rules}{partial})", ""]
     if found["shown"] < total:
         lines += [f"{found['shown']} of them, ranked as `srcly findings` ranks them, with each rule's first. `--limit N` lists more.", ""]

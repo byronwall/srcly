@@ -263,12 +263,11 @@ class Projection:
         if kind == "pending":
             return {"count": None, "errors": None, "state": kind, "reason": why}
         if kind in COUNTED or n:
-            # Something was found, or the rule ran: a number. Without a full run it is partial (a rule pick only:
-            # with every rule, a project's own config choices are no gap).
-            if rule and kind != "measured":
+            # Something was found, or the rule ran: a number. Without a full run it is partial: a lower bound, with
+            # why. With every rule, the config is not consulted (``_file_state``), so only a checker that failed,
+            # was skipped or could not read a file here makes it partial.
+            if kind != "measured":
                 kind = "partial"
-            elif not rule:
-                kind, why = "measured", ""
             return {"count": n, "errors": errors.get(at, 0), "state": kind, "reason": why}
         return {"count": None, "errors": None, "state": kind, "reason": why}
 
@@ -304,8 +303,8 @@ class Projection:
     def cells(self, rule: str = "", level: str = "") -> dict[str, Any]:
         """
         Every file's and folder's cell for a pick, by relative path, as ``/findings/counts`` returns it:
-        ``{"counts", "errors", "na", "partial"}``. A path in ``na`` is N/A with why; ``partial`` (a rule pick only)
-        names why its number is not a full count.
+        ``{"counts", "errors", "na", "partial"}``. A path in ``na`` is N/A with why; ``partial`` names why its number
+        is only a lower bound.
         """
         counts: dict[str, int] = {}
         errors: dict[str, int] = {}

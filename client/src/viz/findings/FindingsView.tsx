@@ -55,8 +55,10 @@ export default function FindingsView(props: { rootPath: string; onOpenAt: (at: s
       <Show when={latest()?.status === "ok"}>
         <ViewTools>
           <div class="flex min-w-0 items-baseline gap-2 whitespace-nowrap px-1 text-[12px] tabular-nums text-[var(--plc-on-muted)]" data-findings-summary>
-            <span class="font-semibold text-[var(--plc-on-surface)]" title={unchecked() ?? undefined}>
-              {!latest()!.total && unchecked() ? "Not checked here" : `${nf.format(latest()!.total ?? 0)} ${latest()!.total === 1 ? "finding" : "findings"}`}
+            <span class="font-semibold text-[var(--plc-on-surface)]" title={unchecked() ?? latest()!.partial ?? undefined} data-findings-total>
+              {!latest()!.total && unchecked()
+                ? "Not checked here"
+                : `${latest()!.partial ? "At least " : ""}${nf.format(latest()!.total ?? 0)} ${latest()!.total === 1 ? "finding" : "findings"}`}
             </span>
             <Show when={latest()!.outside}>
               <span title="Checkers reported these on files the scan skips (git-ignored, or outside this folder): listed below, in no folder's count" data-findings-outside>

@@ -109,6 +109,9 @@ class Metrics(BaseModel):
     # Per-metric reasons that override ``na_reason`` (activity has its own:
     # "Not a Git repository", "Shallow clone", ...).
     na_reasons: dict[str, str] | None = None
+    # Per-metric reasons a count is only a lower bound (findings: a checker failed, was skipped or could not read
+    # a file here). The count stands; the reason says it may be more.
+    partial_reasons: dict[str, str] | None = None
 
     # Analysis outcome. Files whose analyzer timed out, crashed, or raised stay
     # in the tree with fallback LOC/size; ``analysis_status`` says why
@@ -124,7 +127,7 @@ class Metrics(BaseModel):
 # ``analysis.aggregate_metrics``.
 OPTIONAL_METRIC_FIELDS: tuple[str, ...] = tuple(
     name for name, field in Metrics.model_fields.items()
-    if name not in ("complexity_witness", "witnesses", "na_reasons") and field.default is None
+    if name not in ("complexity_witness", "witnesses", "na_reasons", "partial_reasons") and field.default is None
 )
 
 
