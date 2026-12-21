@@ -1,6 +1,7 @@
 import type { z } from "zod";
 import { anchorGraphResultSchema } from "./anchor-graph";
 import { fileExportsResultSchema } from "./file-exports";
+import { fileFactsResultSchema } from "./file-facts";
 import { fileSignalsResultSchema } from "./file-signals";
 import { flowSignatureResultSchema } from "./flow-signature";
 import { functionEffectsResultSchema } from "./function-effects";
@@ -34,5 +35,6 @@ export const CONTRACTS: { op: string; typeName: string; schema: z.ZodType }[] = 
   { op: "flowSignature", typeName: "FlowSignatureResult", schema: flowSignatureResultSchema },
   { op: "symbolRefs", typeName: "SymbolRefsResult", schema: symbolRefsResultSchema },
   { op: "stateSignals", typeName: "StateSignalsResult", schema: stateSignalsResultSchema },
+  { op: "fileFacts", typeName: "FileFactsResult", schema: fileFactsResultSchema },
   { op: "propertyTargets", typeName: "PropertyTargetsResult", schema: propertyTargetsResultSchema },
 ];

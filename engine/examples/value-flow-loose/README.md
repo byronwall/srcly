@@ -4,3 +4,4 @@ A project whose jsconfig leaves `strictNullChecks` off. The engine analyzes it a
 
 - `loose-flow.js`: a value through a helper, in plain JavaScript.
 - `loose-props.tsx`: `mergeProps` keeps a prop when a later value is not a literal, because `string` here may be undefined.
+- `loose-guard.ts`: `name ?? "none"` on a `string`: the type reads never nullish, but with no null proof `fileFacts` names no impossible defense.

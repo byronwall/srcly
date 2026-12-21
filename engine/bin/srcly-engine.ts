@@ -109,6 +109,7 @@ function workerOperation(frame: RequestFrame): AnalysisOperation | null {
   if (frame.op === "propertyTargets") return { kind: "property-targets", params };
   if (frame.op === "symbolRefs") return { kind: "symbol-refs", params };
   if (frame.op === "stateSignals") return { kind: "state-signals", params };
+  if (frame.op === "fileFacts") return { kind: "file-facts", params };
   if (frame.op === "routePath") return { kind: "route-path", params };
   if (frame.op === "fileSignals") return { kind: "file-signals", params };
   if (frame.op === "flowSignature") return { kind: "flow-signature", params };

@@ -89,6 +89,18 @@ export default tseslint.config(
     },
   },
   {
+    // Tier 1: file facts read the Program and its checker, never the legacy report.
+    files: ["src/srcly/ops/file-facts.ts"],
+    rules: {
+      "no-restricted-imports": ["error", {
+        paths: [
+          { name: "../../analysis/report-builder", message: "fileFacts is tier 1: it never builds the legacy report." },
+          { name: "../../core", message: "fileFacts is tier 1: it never builds the legacy report." },
+        ],
+      }],
+    },
+  },
+  {
     files: ["**/*.d.mts"],
     rules: {
       "@typescript-eslint/no-explicit-any": "off",

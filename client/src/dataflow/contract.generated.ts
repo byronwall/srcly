@@ -845,6 +845,37 @@ export type StateSignalsResult = {
   };
 };
 
+/** Result of the `fileFacts` op. */
+export type FileFactsResult = {
+  outcome: "ok" | "assumed" | "partial" | "not-analyzed" | "unsupported" | "stale" | "cancelled" | "budget";
+  generation: number;
+  programHash: string;
+  tsconfig: string;
+  typescript: string;
+  nullProof: boolean;
+  reason: string | null;
+  files: {
+    file: string;
+    jsx: boolean;
+    units: number;
+  }[];
+  findings: {
+    rule: "impossible-defense" | "repeated-fork" | "context-relay" | "broad-prop-bundle" | "dropped-promise" | "outside-write" | "io-site";
+    file: string;
+    line: number;
+    column: number;
+    endLine: number;
+    message: string;
+  }[];
+  counts: {
+    files: number;
+    guards: number;
+    unproven: Record<string, number>;
+    units: number;
+    stops: number;
+  };
+};
+
 /** Result of the `propertyTargets` op. */
 export type PropertyTargetsResult = {
   outcome: "ok" | "assumed" | "partial" | "not-analyzed" | "unsupported" | "stale" | "cancelled" | "budget";
