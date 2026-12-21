@@ -51,6 +51,10 @@ export interface Node {
   name: string;
   /** On the scan's root only: the saved implicit-state run behind its counts, which the code viewer sends back for marks. */
   state_snapshot?: string | null;
+  /** On the scan's root only: the saved data-flow facts run behind its counts, which the code viewer sends back for marks. */
+  facts_snapshot?: string | null;
+  /** On the scan's root only: the background data-flow check, while it runs (the store polls until it ends). */
+  dataflow_check?: { status: string; kind?: string } | null;
   path: string;
   /** "group" is the Tree's summary row for repeated scope names; never a scan node. */
   type: "folder" | "file" | "function" | "function_body" | "group";

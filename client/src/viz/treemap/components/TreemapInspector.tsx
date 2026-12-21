@@ -6,7 +6,7 @@ import { RecentCommits } from "../../../components/CodeModal/RecentCommits";
 import { atFromTreePath, splitAt, symbolIdOf } from "../../../navigation/location";
 import { refsPatch } from "../../../navigation/nodeActions";
 import { go } from "../../../navigation/store";
-import { dataflowHint, formatMetricValue, metricDef, metricLabel } from "../../../utils/metricsStore";
+import { dataflowAction, dataflowHint, formatMetricValue, metricDef, metricLabel } from "../../../utils/metricsStore";
 import { witnessOf } from "../../../utils/explorerColumns";
 import { extractFilePath } from "../../../utils/dataProcessing";
 import { pinnedMetrics } from "../../../state/pinnedMetrics";
@@ -145,7 +145,7 @@ export default function TreemapInspector(props: {
             <Show when={isColor}>{dot(props.node)}</Show>
             {formatMetricValue(id, v)}
             <Show when={v === null && dataflowHint(id)}>
-              <span class="text-[var(--plc-on-subtle)]" title={dataflowHint(id)}> · run srcly report --dataflow</span>
+              <span class="text-[var(--plc-on-subtle)]" title={dataflowHint(id)}> · {dataflowAction(id)}</span>
             </Show>
           </span>
         ),
