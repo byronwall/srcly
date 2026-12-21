@@ -129,13 +129,16 @@ def create_node(name: str, node_type: str, path: str) -> Node:
     )
 
 JS_SUFFIXES = (".js", ".mjs", ".cjs")
+# Component files whose code typescript/template_regions.py finds.
+TEMPLATE_SUFFIXES = (".astro", ".svelte", ".vue")
 
 
 def language_for_path(path: str) -> str:
     """Which analyzer handles ``path``; mirrors ``analyze_single_file``."""
     lower = path.lower()
-    if lower.endswith(".astro"):
-        return "astro"
+    for suffix in TEMPLATE_SUFFIXES:
+        if lower.endswith(suffix):
+            return suffix[1:]
     if lower.endswith(".tsx"):
         return "tsx"
     if lower.endswith(".ts"):
@@ -947,7 +950,7 @@ def analyze_single_file(file_path: str):
     try:
         # Lizard misreads JS template literals (a one-line arrow function took in 1,300 lines),
         # so JS goes through the same tree-sitter analyzer as TypeScript.
-        if file_path.endswith((".ts", ".tsx", ".jsx", *JS_SUFFIXES)) or file_path.lower().endswith(".astro"):
+        if file_path.endswith((".ts", ".tsx", ".jsx", *JS_SUFFIXES)) or file_path.lower().endswith(TEMPLATE_SUFFIXES):
             analyzer = get_ts_analyzer()
             return analyzer.analyze_file(file_path)
         if file_path.endswith(".css") or file_path.endswith(".scss"):

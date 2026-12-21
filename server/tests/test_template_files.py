@@ -3,7 +3,7 @@ import pytest
 from app.services.analysis import scan_codebase
 from app.services.changelens.blobs import parse_text
 from app.services.markers import collect_markers, collect_markers_for_text
-from app.services.typescript.template_regions import astro_regions, parse_regions
+from app.services.typescript.template_regions import REGION_SCANNERS, astro_regions, parse_regions
 from app.services.typescript.typescript_analysis import TSX_LANGUAGE, TYPESCRIPT_LANGUAGE, TreeSitterAnalyzer
 
 
@@ -13,6 +13,19 @@ def _lines(markers: list[dict]) -> list[tuple[int, str]]:
 
 def _scopes(markers: list[dict]) -> list[tuple[int, str, str]]:
     return [(m["line"], m["note"], m["scope"]["name"]) for m in markers]
+
+
+def _unmark(marked: str) -> tuple[bytes, list[bytes]]:
+    """The source without its «» marks, and the code between each pair."""
+    src, expected = b"", []
+    for i, part in enumerate(marked.encode().split("«".encode())):
+        if i == 0:
+            src += part
+            continue
+        code, rest = part.split("»".encode())
+        expected.append(code)
+        src += code + rest
+    return src, expected
 
 
 def test_astro_scan_measures_the_component_body_and_its_callbacks(tmp_path) -> None:
@@ -150,15 +163,7 @@ REGIONS = {
 
 @pytest.mark.parametrize("name", REGIONS)
 def test_scanner_finds_exactly_the_code_regions(name: str) -> None:
-    marked = REGIONS[name].encode()
-    src, expected = b"", []
-    for i, part in enumerate(marked.split("«".encode())):
-        if i == 0:
-            src += part
-            continue
-        code, rest = part.split("»".encode())
-        expected.append(code)
-        src += code + rest
+    src, expected = _unmark(REGIONS[name])
     regions = astro_regions(src)
     found = []
     for start, end, kind in regions:
@@ -193,3 +198,85 @@ def test_astro_component_scope_matches_a_ts_function(tmp_path) -> None:
     [component] = TreeSitterAnalyzer().analyze_file(str(astro)).function_list
     assert (component.name, component.origin_type, component.start_line) == ("(component)", "component", 1)
     assert component.max_nesting_depth == expected == 2
+
+
+SVELTE = """<script lang="ts">
+  let { items, open = false } = $props();
+  const n = $derived(items.length ?? 0);
+</script>
+<div class="box {open ? 'on' : 'off'}" onclick={() => open = !open}>
+{#if n > 2}
+  {#each items.filter((i) => i.ok) as item, i (item.id)}<p>{item.name || i}</p>{/each}
+{:else if n}
+  <span>{@html items[0]}</span>
+{:else}<p>none</p>{/if}
+</div>
+<style>.box { color: red; }</style>
+"""
+
+VUE = """<script setup lang="ts">
+const props = defineProps<{ items: string[] }>();
+const open = ref(false);
+</script>
+<template>
+  <ul v-if="props.items.length > 0" :class="{ on: open }" @click="open = !open; save()">
+    <li v-for="(item, i) in props.items" :key="i">{{ item || 'empty' }}</li>
+  </ul>
+  <p v-else-if="open">{{ /* TODO: empty state */ }}</p>
+</template>
+"""
+
+
+@pytest.mark.parametrize(
+    ("name", "source", "complexity"),
+    [
+        (
+            "List.svelte",
+            SVELTE,
+            # Template blocks are decisions on the component, as the compiled render function's ifs and loops are.
+            [(3, "??"), (5, "?:"), (6, "{#if}"), (7, "{#each}"), (7, "||"), (8, "{:else if}")],
+        ),
+        ("List.vue", VUE, [(6, "v-if"), (7, "v-for"), (7, "||"), (9, "v-else-if")]),
+    ],
+    ids=["svelte", "vue"],
+)
+def test_svelte_and_vue_count_template_blocks_on_the_component(tmp_path, name, source, complexity) -> None:
+    path = tmp_path / name
+    path.write_text(source)
+
+    tree = scan_codebase(tmp_path, verbose=False)
+    file = next(node for node in tree.children if node.name == name)
+    assert [child.name for child in file.children] == ["(component)"]
+    assert file.metrics.complexity == 1 + len(complexity)
+    markers = collect_markers(str(path))
+    assert _scopes(markers["complexity"]) == [(line, note, "(component)") for line, note in complexity]
+    assert len(markers.get("todo_count", [])) == file.metrics.todo_count == (1 if name.endswith(".vue") else 0)
+
+
+SFC_REGIONS = {
+    "svelte scripts": (".svelte", '<script lang="ts">«let a = 1;»</script><script context="module">«export const b = 2;»</script>'
+                       '<script type="application/ld+json">{"x": 1}</script>'),
+    "svelte blocks": (".svelte", "{#if «a > 1»}x{:else if «b»}y{:else}z{/if}{#each «items.filter(f)» as item, i (item.id)}"
+                      "{«item.name»}{/each}{#await «load()» then v}{«v»}{/await}{@html «raw»}{@«const t = a * 2»}"),
+    "svelte attributes": (".svelte", "<div class=\"box {«open ? 'on' : 'off'»}\" onclick={«() => open = !open»} {«...rest»} {«hidden»}>"),
+    "svelte snippets and comments": (".svelte", "{#snippet row(item)}<td>{«item»}</td>{/snippet}<!-- {not} -->{@render «row(x)»}"),
+    "vue scripts": (".vue", '<script>«export default {}»</script><script setup lang="ts">«const a = 1»</script>'
+                    '<script lang="coffee">x</script>'),
+    "vue template": (".vue", "<template><ul v-if=\"«a > 0»\" :class=\"«{ on: a }»\" @click=\"«a++; save()»\">"
+                     "<li v-for=\"(x, i) in «xs»\" :key=\"«i»\">{{« x || 'none' »}}</li></ul><p v-else>{not code}</p>"
+                     "<C #default=\"{ row }\" v-slot:item=\"{ it }\" title=\"{{ plain }}\" /></template>"),
+}
+
+
+@pytest.mark.parametrize("name", SFC_REGIONS)
+def test_svelte_and_vue_scanners_find_exactly_the_code_regions(name: str) -> None:
+    suffix, marked = SFC_REGIONS[name]
+    src, expected = _unmark(marked)
+    found = []
+    regions = REGION_SCANNERS[suffix](src)
+    for start, end, kind in regions:
+        text = src[start:end]
+        found.append(text if kind == "body" else text[1:-1])
+    assert found == expected
+    roots = parse_regions(src, regions, TYPESCRIPT_LANGUAGE, TSX_LANGUAGE)
+    assert [root.has_error for root in roots] == [False] * len(regions)
