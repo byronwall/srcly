@@ -212,7 +212,7 @@ def render_pack(root: Path, files: List[Tuple[str, List[str]]]) -> str:
 
 
 def _lang(rel: str) -> str:
-    return {".py": "python", ".ts": "ts", ".tsx": "tsx", ".js": "js", ".jsx": "jsx"}.get(Path(rel).suffix, "")
+    return {".py": "python", ".ts": "ts", ".tsx": "tsx", ".js": "js", ".jsx": "jsx", ".astro": "astro"}.get(Path(rel).suffix, "")
 
 
 # -- applying answers -----------------------------------------------------------------

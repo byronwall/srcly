@@ -26,7 +26,7 @@ from typing import Any, Dict, List, Optional
 _STRING = re.compile(r"""(?<![\w$])(?:"([^"\\\n]{2,80})"|'([^'\\\n]{2,80})'|`([^`$\\\n]{2,80})`)""")
 _JSX_TEXT = re.compile(r">\s*([^<>{}\n]*[A-Za-z][^<>{}\n]*?)\s*<")
 _IMPORT = re.compile(r"""(?:from|import)\s*\(?\s*["'](\.{1,2}/[^"']+)["']""")
-_CODE_EXT = (".tsx", ".ts", ".jsx", ".js", ".vue", ".svelte", ".py")
+_CODE_EXT = (".tsx", ".ts", ".jsx", ".js", ".vue", ".svelte", ".astro", ".py")
 
 
 def _is_test(name: str) -> bool:

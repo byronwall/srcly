@@ -1,6 +1,7 @@
 import pytest
 
 from app.services.analysis import scan_codebase
+from app.services.changelens.blobs import parse_text
 from app.services.markers import collect_markers, collect_markers_for_text
 from app.services.typescript.template_regions import astro_regions, parse_regions
 from app.services.typescript.typescript_analysis import TSX_LANGUAGE, TYPESCRIPT_LANGUAGE, TreeSitterAnalyzer
@@ -84,7 +85,6 @@ def test_astro_template_only_and_embedded_script(tmp_path) -> None:
     assert _lines(markers["todo_count"]) == [(7, "TODO")]
 
 
-
 def test_astro_inline_script_counts_on_the_component(tmp_path) -> None:
     script = "<p>Hi</p>\n<script>\n  if (el) {\n    for (const k of ks) {\n      if (k) go();\n    }\n  }\n</script>\n"
     files = []
@@ -99,6 +99,20 @@ def test_astro_inline_script_counts_on_the_component(tmp_path) -> None:
     assert plain.children[0].metrics.max_nesting_depth == max(m["amount"] for m in marks) == 3
     # A comment in the template adds no function.
     assert todo.metrics.function_count == plain.metrics.function_count == 1
+
+
+def test_change_lens_names_astro_scopes() -> None:
+    parsed = parse_text("""---
+function label(name: string) {
+  return name ? name : "empty";
+}
+---
+<p>{label("x")}</p>
+""", "src/pages/index.astro")
+    assert parsed.reason is None
+    # Every scope nests in the file's component, as a function nested in a .tsx component does.
+    assert parsed.owner[3] == "(component).label"
+
 
 # Each source holds exactly the code an Astro compiler would hand to TypeScript, marked by «».
 # The scanner must find those regions and nothing else, whatever the text around them holds.
