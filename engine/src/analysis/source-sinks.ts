@@ -324,3 +324,11 @@ function classifyAttribute(name: string) {
   if (["when", "each"].includes(name)) return "render-control";
   return "attribute";
 }
+
+/** The file has a JSX element or fragment: what render-path and component rules read. */
+export function hasJsx(ts: typeof TypeScript, sourceFile: TypeScript.SourceFile) {
+  if (sourceFile.languageVariant !== ts.LanguageVariant.JSX) return false;
+  const visit = (node: TypeScript.Node): boolean =>
+    ts.isJsxElement(node) || ts.isJsxSelfClosingElement(node) || ts.isJsxFragment(node) || Boolean(ts.forEachChild(node, visit));
+  return visit(sourceFile);
+}

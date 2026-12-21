@@ -84,6 +84,8 @@ export type AnalysisOperation =
   | { kind: "symbol-refs"; params: Record<string, unknown> }
   /** Implicit state machines: rules A, B and C per file. */
   | { kind: "state-signals"; params: Record<string, unknown> }
+  /** Tier 1: the route-free data-flow rules per file (impossible defenses, forks, relay, effects counts). */
+  | { kind: "file-facts"; params: Record<string, unknown> }
   /** Tier 2: the legacy report as per-file metrics, findings and `dataflow.md`. */
   | { kind: "file-signals"; params: Record<string, unknown> }
   /** A file's functions as flow signatures, for the compare report's data-flow changes. */

@@ -460,7 +460,8 @@ function leadingCommentText(ts: typeof TypeScript, node: TypeScript.Node) {
   return ranges.map((range) => fullText.slice(range.pos, range.end)).join(" ");
 }
 
-function getNullishStatus(ts: typeof TypeScript, checker: TypeScript.TypeChecker, expression: TypeScript.Node) {
+/** What the type alone says about a guarded value: `impossible` when it holds no null or undefined. */
+export function getNullishStatus(ts: typeof TypeScript, checker: TypeScript.TypeChecker, expression: TypeScript.Node) {
   const type = checker.getTypeAtLocation(expression);
   const members = type.isUnion() ? type.types : [type];
   const uncertain = members.some(
