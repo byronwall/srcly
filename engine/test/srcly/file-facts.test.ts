@@ -48,7 +48,13 @@ describe("fileFacts", () => {
     const root = example("value-flow-basics");
     const { result } = factsFor(root);
     expect(result.nullProof).toBe(true);
-    expect(lines(result, "impossible-defense", "src/defense-proof.ts")).toEqual(linesWhere(root, "src/defense-proof.ts", (text) => text.endsWith("// expect: impossible")));
+    // One finding per `impossible` answer in the fixture's `// expect:` comments; a line can hold several guards.
+    const impossible = fs.readFileSync(path.join(root, "src/defense-proof.ts"), "utf8").split("\n").flatMap((text, index) => {
+      const answers = /\/\/ expect: (.+)$/.exec(text)?.[1].split(";") ?? [];
+      return answers.filter((answer) => answer.trim() === "impossible").map(() => index + 1);
+    });
+    expect(impossible.length).toBeGreaterThan(10);
+    expect(lines(result, "impossible-defense", "src/defense-proof.ts")).toEqual(impossible);
     expect(result.files.find((f) => f.file === "src/direct-property.tsx")?.jsx).toBe(true);
     expect(result.files.find((f) => f.file === "src/defense-proof.ts")?.jsx).toBe(false);
 
