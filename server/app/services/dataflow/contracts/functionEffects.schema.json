@@ -385,6 +385,7 @@
               "returned",
               "assigned",
               "passed",
+              "caught",
               "discarded"
             ]
           },

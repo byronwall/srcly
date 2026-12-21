@@ -70,10 +70,10 @@ export const effectFrontierSchema = z.strictObject({
   witness: effectWitnessSchema,
 });
 
-/** How a call that yields a promise is handled where it is made. */
+/** How a call that yields a promise is handled where it is made. `caught`: a statement whose own `.then`/`.catch` chain handles a rejection (`.catch(fn)`, `.then(a, b)`); `discarded`: one that does not. */
 export const resultHandlingSchema = z.strictObject({
   callee: z.string(),
-  handling: z.enum(["awaited", "returned", "assigned", "passed", "discarded"]),
+  handling: z.enum(["awaited", "returned", "assigned", "passed", "caught", "discarded"]),
   witness: effectWitnessSchema,
 });
 

@@ -473,7 +473,7 @@ export type FunctionEffectsResult = {
   }[];
   resultHandling: {
     callee: string;
-    handling: "awaited" | "returned" | "assigned" | "passed" | "discarded";
+    handling: "awaited" | "returned" | "assigned" | "passed" | "caught" | "discarded";
     witness: {
       file: string;
       absPath: string;

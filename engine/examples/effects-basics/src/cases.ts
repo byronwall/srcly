@@ -229,3 +229,21 @@ export function saveConsent(value: string) {
 export function goTo(url: string) {
   location.href = url;
 }
+
+// A helper declared in the function and called there: its fetch is latent where it is declared, and direct through the call.
+export function callsLocalHelper(url: string) {
+  const helper = () => {
+    fetch(url);
+  };
+  helper();
+}
+
+// A statement's own promise chain catches a rejection with `.catch(fn)` or `.then(a, b)`; `.then(a)`, `.catch()` and `void` do not.
+export function caughtPromises(url: string) {
+  fetch(url).catch(() => undefined);
+  fetch(url).then(() => undefined, () => undefined);
+  fetch(url).then(() => undefined).catch(() => undefined).finally(() => undefined);
+  fetch(url).then(() => undefined);
+  fetch(url).catch();
+  void fetch(url);
+}

@@ -21,7 +21,11 @@ export type Witness = { file: string; absPath: string; line: number; span: { sta
 export type Via = { callable: string; file: string; line: number };
 export type Fact = { id: string; family: Family; kind: string; label: string; detail: string; status: "proven" | "partial"; activation: Activation; via: Via[]; witness: Witness; /** For a parameter write: which parameter, so a caller can say what it handed in. Internal. */ param?: number };
 export type Frontier = { id: string; reason: string; label: string; detail: string; via: Via[]; witness: Witness };
-export type Handling = { callee: string; handling: "awaited" | "returned" | "assigned" | "passed" | "discarded"; witness: Witness };
+export type Handling = { callee: string; handling: "awaited" | "returned" | "assigned" | "passed" | "caught" | "discarded"; witness: Witness };
+/** One walk's lists, with the keys it already holds: each list dedupes on its own, so a callee walk never loses a fact the root already named. */
+type Out = { facts: Fact[]; frontiers: Frontier[]; seen: Set<string> };
+/** What a unit's walk finds. */
+export type UnitEffects = { facts: Fact[]; frontiers: Frontier[]; resultHandling: Handling[] };
 
 export type CallableInfo = {
   node: TypeScript.SignatureDeclaration;
@@ -91,12 +95,27 @@ export function describeCallable(ts: typeof TypeScript, node: TypeScript.Signatu
 }
 
 export function analyzeFunctionEffects(ts: typeof TypeScript, program: TypeScript.Program, root: string, callable: CallableInfo, cancellation?: AnalysisCancellationToken): EffectsReport {
+  const { facts, frontiers, resultHandling, callables } = effectsOf(ts, program, root, callable.node, true, cancellation);
+  return { callable, facts, frontiers, resultHandling, callables };
+}
+
+/**
+ * One unit's own effects: callees are not followed (a first-party call adds
+ * nothing). `unit` is a callable with a body, whose nested functions are
+ * walked as `analyzeFunctionEffects` walks them, or a source file: its
+ * top-level statements, never entering a function, so each top-level
+ * function-like is its own unit. The same walk as `analyzeFunctionEffects`:
+ * its facts are that report's `via = []` facts.
+ */
+export function directEffects(ts: typeof TypeScript, program: TypeScript.Program, root: string, unit: TypeScript.SignatureDeclaration | TypeScript.SourceFile, cancellation?: AnalysisCancellationToken): UnitEffects {
+  const { facts, frontiers, resultHandling } = effectsOf(ts, program, root, unit, false, cancellation);
+  return { facts, frontiers, resultHandling };
+}
+
+function effectsOf(ts: typeof TypeScript, program: TypeScript.Program, root: string, unit: TypeScript.SignatureDeclaration | TypeScript.SourceFile, followCalls: boolean, cancellation?: AnalysisCancellationToken): UnitEffects & { callables: number } {
   const checker = program.getTypeChecker();
-  const facts: Fact[] = [];
-  const frontiers: Frontier[] = [];
   const resultHandling: Handling[] = [];
-  const seen = new Set<string>();
-  const memo = new Map<TypeScript.Node, { facts: Fact[]; frontiers: Frontier[] }>();
+  const memo = new Map<TypeScript.Node, Out>();
   const inProgress = new Set<TypeScript.Node>();
   let callables = 0;
 
@@ -105,11 +124,12 @@ export function analyzeFunctionEffects(ts: typeof TypeScript, program: TypeScrip
     const { line, span } = spanOf(sourceFile, node);
     return { file: relativeTo(root, sourceFile.fileName), absPath: sourceFile.fileName, line, span, text: clip(node.getText(sourceFile)) };
   };
-  const push = (list: Fact[] | Frontier[], item: Fact | Frontier) => {
+  const push = (out: Out, item: Fact | Frontier) => {
     const key = `${"family" in item ? `${item.family}|${item.kind}` : `frontier|${item.reason}`}|${item.witness.file}:${item.witness.span.startLine}:${item.witness.span.startColumn}|${item.via.map((v) => `${v.file}:${v.line}`).join(">")}`;
-    if (seen.has(key)) return;
-    seen.add(key);
-    (list as (Fact | Frontier)[]).push(item);
+    if (out.seen.has(key)) return;
+    out.seen.add(key);
+    if ("family" in item) out.facts.push(item);
+    else out.frontiers.push(item);
   };
   const nextId = (() => {
     let n = 0;
@@ -183,18 +203,32 @@ export function analyzeFunctionEffects(ts: typeof TypeScript, program: TypeScrip
     if (ts.isReturnStatement(parent) || (ts.isArrowFunction(parent) && parent.body === node)) return "returned";
     if (ts.isVariableDeclaration(parent) || ts.isBinaryExpression(parent) || ts.isPropertyAssignment(parent)) return "assigned";
     if (ts.isCallExpression(parent) || ts.isNewExpression(parent)) return "passed";
-    if (ts.isExpressionStatement(parent)) return "discarded";
+    if (ts.isExpressionStatement(parent)) return handledInChain(call) ? "caught" : "discarded";
     return "passed";
   };
+  /** The call's own `.then`/`.catch`/`.finally` chain has a rejection handler: `.catch(fn)` or `.then(a, b)`. */
+  const handledInChain = (call: TypeScript.CallExpression): boolean => {
+    let current: TypeScript.Expression = call;
+    while (ts.isCallExpression(current) && ts.isPropertyAccessExpression(current.expression)) {
+      const method = current.expression.name.text;
+      if (method !== "then" && method !== "catch" && method !== "finally") return false;
+      if ((method === "catch" && current.arguments.length >= 1) || (method === "then" && current.arguments.length >= 2)) return true;
+      current = unparen(ts, current.expression.expression);
+    }
+    return false;
+  };
 
-  /** Walk one callable's body; nested functions are walked with their own activation. */
-  const walk = (fn: TypeScript.SignatureDeclaration, via: Via[], depth: number, out: { facts: Fact[]; frontiers: Frontier[] }, seedHandling: boolean) => {
+  /** Walk one unit: a callable's body, nested functions with their own activation; or a module's top level, entering no function. */
+  const walk = (fn: TypeScript.SignatureDeclaration | TypeScript.SourceFile, via: Via[], depth: number, out: Out, seedHandling: boolean) => {
     const sourceFile = fn.getSourceFile();
     const moduleScope = sourceFile;
+    const isModule = ts.isSourceFile(fn);
+    const fnParameters: readonly TypeScript.ParameterDeclaration[] = isModule ? [] : fn.parameters;
+    const body = isModule ? undefined : (fn as TypeScript.FunctionLikeDeclaration).body;
     const own = new Set<TypeScript.Symbol>();
-    for (const parameter of fn.parameters) collectBindings(ts, parameter.name, (id) => { const s = checker.getSymbolAtLocation(id); if (s) own.add(s); });
+    for (const parameter of fnParameters) collectBindings(ts, parameter.name, (id) => { const s = checker.getSymbolAtLocation(id); if (s) own.add(s); });
     const parameters = new Set(own);
-    const parameterIndex = (symbol: TypeScript.Symbol): number => fn.parameters.findIndex((parameter) => { let hit = false; collectBindings(ts, parameter.name, (id) => { if (checker.getSymbolAtLocation(id) === symbol) hit = true; }); return hit; });
+    const parameterIndex = (symbol: TypeScript.Symbol): number => fnParameters.findIndex((parameter) => { let hit = false; collectBindings(ts, parameter.name, (id) => { if (checker.getSymbolAtLocation(id) === symbol) hit = true; }); return hit; });
     let yielded = false;
     const activationNow = (base: Activation): Activation => (base === "direct" && yielded ? "after-await" : base);
 
@@ -216,8 +250,8 @@ export function analyzeFunctionEffects(ts: typeof TypeScript, program: TypeScrip
       const witness = witnessOf(call);
       const act = activationNow(activation);
       const fact = (family: Family, kind: string, label: string, detail: string, status: Fact["status"] = "proven") =>
-        push(out.facts, { id: nextId("fact"), family, kind, label, detail, status, activation: act, via, witness });
-      const frontier = (reason: string, label: string, detail: string) => push(out.frontiers, { id: nextId("frontier"), reason, label, detail, via, witness });
+        push(out, { id: nextId("fact"), family, kind, label, detail, status, activation: act, via, witness });
+      const frontier = (reason: string, label: string, detail: string) => push(out, { id: nextId("frontier"), reason, label, detail, via, witness });
 
       if (seedHandling && returnsPromise(call) && via.length === 0) resultHandling.push({ callee: name, handling: handlingOf(call), witness });
 
@@ -264,7 +298,7 @@ export function analyzeFunctionEffects(ts: typeof TypeScript, program: TypeScrip
           const origin = receiverOrigin(expression.expression);
           if (origin.kind === "fresh") return;
           if (origin.kind === "unknown") return frontier("receiver-ownership", clip(expression.getText(sourceFile)), `${method} writes its receiver, but the analysis could not tell who owns it.`);
-          push(out.facts, { id: nextId("fact"), family: "write", kind: `${origin.kind}-write`, label: clip(expression.getText(sourceFile)), detail: `${method} writes its receiver, ${origin.kind === "parameter" ? "a parameter the caller owns" : "module-level state"}.`, status: "proven", activation: act, via, witness, ...(origin.kind === "parameter" ? { param: origin.index } : {}) });
+          push(out, { id: nextId("fact"), family: "write", kind: `${origin.kind}-write`, label: clip(expression.getText(sourceFile)), detail: `${method} writes its receiver, ${origin.kind === "parameter" ? "a parameter the caller owns" : "module-level state"}.`, status: "proven", activation: act, via, witness, ...(origin.kind === "parameter" ? { param: origin.index } : {}) });
           return;
         }
         if (place === "none") return frontier("unresolved-callee", name, "The callee has no compiler-resolved symbol.");
@@ -278,7 +312,7 @@ export function analyzeFunctionEffects(ts: typeof TypeScript, program: TypeScrip
       if (!target) return frontier("unresolved-callee", name, `${name} resolves to a value, not a function declaration.`);
       if (!hasBody(target.node) && (ts.isMethodSignature(target.node) || ts.getCombinedModifierFlags(target.node as TypeScript.Declaration) & ts.ModifierFlags.Abstract)) return frontier("dynamic-dispatch", name, `${name} is an interface or abstract method: the implementation is chosen at run time.`);
       if (!hasBody(target.node)) return frontier("implementation-unavailable", name, `Cannot determine effects past ${name}; implementation unavailable (declared at ${relativeTo(root, target.node.getSourceFile().fileName)}:${spanOf(target.node.getSourceFile(), target.node).line}).`);
-      follow(target.node, name, call, via, depth, out, act);
+      if (followCalls) follow(target.node, name, call, via, depth, out, act);
     };
 
     const receiverSymbol = (node: TypeScript.Expression): TypeScript.Symbol | undefined => {
@@ -328,7 +362,6 @@ export function analyzeFunctionEffects(ts: typeof TypeScript, program: TypeScrip
         if ((ts.isForInStatement(node) || ts.isForOfStatement(node)) && !ts.isVariableDeclarationList(node.initializer)) collectTarget(node.initializer);
         ts.forEachChild(node, collect);
       };
-      const body = (fn as TypeScript.FunctionLikeDeclaration).body;
       if (body) collect(body);
       return rebound = writes;
     };
@@ -349,7 +382,7 @@ export function analyzeFunctionEffects(ts: typeof TypeScript, program: TypeScrip
         if (!symbol) break;
         if (parameters.has(symbol)) {
           const index = parameterIndex(symbol);
-          if (fn.parameters[index]?.dotDotDotToken || reboundParameters().has(symbol)) break;
+          if (fnParameters[index]?.dotDotDotToken || reboundParameters().has(symbol)) break;
           return { kind: "parameter", index };
         }
         // Keep direct module receivers; captured prior values of mutable
@@ -373,68 +406,71 @@ export function analyzeFunctionEffects(ts: typeof TypeScript, program: TypeScrip
     const visit = (node: TypeScript.Node, activation: Activation) => {
       cancellation?.throwIfCancelled();
       if (ts.isFunctionLike(node) && node !== fn) {
+        // A module's top level enters no function: each is its own unit.
+        if (isModule) return;
         // A nested function: its activation is how it is used.
         const nested = nestedActivation(ts, node, activation);
         if (nested !== null) ts.forEachChild(node, (child) => visit(child, nested));
         return;
       }
       if (ts.isAwaitExpression(node)) {
-        push(out.facts, { id: nextId("fact"), family: "promise", kind: "await", label: clip(node.expression.getText(sourceFile)), detail: "The function yields here; what follows runs after the awaited promise settles.", status: "proven", activation: activationNow(activation), via, witness: witnessOf(node) });
+        push(out, { id: nextId("fact"), family: "promise", kind: "await", label: clip(node.expression.getText(sourceFile)), detail: "The function yields here; what follows runs after the awaited promise settles.", status: "proven", activation: activationNow(activation), via, witness: witnessOf(node) });
         ts.forEachChild(node, (child) => visit(child, activation));
         if (activation === "direct") yielded = true;
         return;
       }
-      if (ts.isThrowStatement(node)) push(out.facts, { id: nextId("fact"), family: "throw", kind: "throw", label: clip(node.expression.getText(sourceFile)), detail: "The function can throw here.", status: "proven", activation: activationNow(activation), via, witness: witnessOf(node) });
+      if (ts.isThrowStatement(node)) push(out, { id: nextId("fact"), family: "throw", kind: "throw", label: clip(node.expression.getText(sourceFile)), detail: "The function can throw here.", status: "proven", activation: activationNow(activation), via, witness: witnessOf(node) });
       if (ts.isCallExpression(node)) classifyCall(node, activation);
       if (ts.isNewExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === "Promise" && placeOf(resolvedSymbol(node.expression)) !== "first-party") {
-        push(out.facts, { id: nextId("fact"), family: "promise", kind: "promise-executor", label: "new Promise", detail: "The executor runs at once; what it settles runs later.", status: "proven", activation: activationNow(activation), via, witness: witnessOf(node) });
+        push(out, { id: nextId("fact"), family: "promise", kind: "promise-executor", label: "new Promise", detail: "The executor runs at once; what it settles runs later.", status: "proven", activation: activationNow(activation), via, witness: witnessOf(node) });
       }
       if (ts.isBinaryExpression(node) && isAssignment(ts, node.operatorToken.kind)) {
         const receiver = receiverSymbol(node.left);
         const isParameter = receiver !== undefined && parameters.has(receiver) && !ts.isIdentifier(node.left);
         const own = isParameter ? "parameter" : receiver && isModuleLevel(receiver, moduleScope) ? "module" : node.left.kind === ts.SyntaxKind.ThisKeyword || (ts.isPropertyAccessExpression(node.left) && node.left.expression.kind === ts.SyntaxKind.ThisKeyword) ? "this" : "local";
         // `document.cookie = …`, `location.href = …`: what the browser keeps outside the program.
-        if (browserPropertyWrite(browserMember(ts, checker, node.left))) push(out.facts, { id: nextId("fact"), family: "external", kind: "external-effect", label: clip(node.left.getText(sourceFile)), detail: "Changes state the browser keeps outside the program.", status: "proven", activation: activationNow(activation), via, witness: witnessOf(node.left) });
-        else if (own !== "local") push(out.facts, { id: nextId("fact"), family: "write", kind: `${own}-write`, label: clip(node.left.getText(sourceFile)), detail: own === "parameter" ? "Writes through a parameter the caller owns." : own === "module" ? "Writes module-level state." : "Writes this.", status: "proven", activation: activationNow(activation), via, witness: witnessOf(node.left), ...(isParameter ? { param: parameterIndex(receiver!) } : {}) });
+        if (browserPropertyWrite(browserMember(ts, checker, node.left))) push(out, { id: nextId("fact"), family: "external", kind: "external-effect", label: clip(node.left.getText(sourceFile)), detail: "Changes state the browser keeps outside the program.", status: "proven", activation: activationNow(activation), via, witness: witnessOf(node.left) });
+        else if (own !== "local") push(out, { id: nextId("fact"), family: "write", kind: `${own}-write`, label: clip(node.left.getText(sourceFile)), detail: own === "parameter" ? "Writes through a parameter the caller owns." : own === "module" ? "Writes module-level state." : "Writes this.", status: "proven", activation: activationNow(activation), via, witness: witnessOf(node.left), ...(isParameter ? { param: parameterIndex(receiver!) } : {}) });
       }
       if (ts.isIdentifier(node) && !ts.isPropertyAccessExpression(node.parent) || (ts.isPropertyAccessExpression(node.parent) && node.parent.expression === node && ts.isIdentifier(node))) {
         const symbol = resolvedSymbol(node);
-        if (symbol && !parameters.has(symbol) && (symbol.flags & ts.SymbolFlags.Variable) && isModuleLevel(symbol, moduleScope) && !isWriteTarget(ts, node) && !(ts.isCallExpression(node.parent) && node.parent.expression === node)) {
+        // A declaration's own name is not a read (a module's top level declares its module-level state).
+        const declaredHere = (ts.isVariableDeclaration(node.parent) || ts.isBindingElement(node.parent)) && node.parent.name === node;
+        if (symbol && !declaredHere && !parameters.has(symbol) && (symbol.flags & ts.SymbolFlags.Variable) && isModuleLevel(symbol, moduleScope) && !isWriteTarget(ts, node) && !(ts.isCallExpression(node.parent) && node.parent.expression === node)) {
           const declaration = symbol.valueDeclaration;
           const isConst = declaration && ts.isVariableDeclaration(declaration) && ts.isVariableDeclarationList(declaration.parent) && (declaration.parent.flags & ts.NodeFlags.Const) !== 0 && declaration.initializer !== undefined && (ts.isStringLiteral(declaration.initializer) || ts.isNumericLiteral(declaration.initializer) || ts.isObjectLiteralExpression(declaration.initializer) && false);
-          if (!isConst) push(out.facts, { id: nextId("fact"), family: "input", kind: "module-read", label: node.text, detail: "Reads module-level state the function did not receive.", status: "proven", activation: activationNow(activation), via, witness: witnessOf(node) });
+          if (!isConst) push(out, { id: nextId("fact"), family: "input", kind: "module-read", label: node.text, detail: "Reads module-level state the function did not receive.", status: "proven", activation: activationNow(activation), via, witness: witnessOf(node) });
         }
       }
       ts.forEachChild(node, (child) => visit(child, activation));
     };
-    const body = (fn as TypeScript.FunctionLikeDeclaration).body;
-    if (body) visit(body, "direct");
+    for (const statement of isModule ? fn.statements : body ? [body] : []) visit(statement, "direct");
   };
 
   /** Follow a first-party callee: memoized per declaration, bounded, cycle-safe. */
-  const follow = (target: TypeScript.SignatureDeclaration, name: string, call: TypeScript.CallExpression, via: Via[], depth: number, out: { facts: Fact[]; frontiers: Frontier[] }, activation: Activation) => {
+  const follow = (target: TypeScript.SignatureDeclaration, name: string, call: TypeScript.CallExpression, via: Via[], depth: number, out: Out, activation: Activation) => {
     const step: Via = { callable: name, file: relativeTo(root, call.getSourceFile().fileName), line: spanOf(call.getSourceFile(), call).line };
     const chain = [...via, step];
     const witness = witnessOf(call);
     if (depth >= EFFECTS_BUDGET.depth || callables >= EFFECTS_BUDGET.callables) {
-      push(out.frontiers, { id: nextId("frontier"), reason: "budget", label: name, detail: `Not followed: ${depth >= EFFECTS_BUDGET.depth ? `the call chain is ${depth} deep` : `${EFFECTS_BUDGET.callables} callables already followed`}.`, via, witness });
+      push(out, { id: nextId("frontier"), reason: "budget", label: name, detail: `Not followed: ${depth >= EFFECTS_BUDGET.depth ? `the call chain is ${depth} deep` : `${EFFECTS_BUDGET.callables} callables already followed`}.`, via, witness });
       return;
     }
-    if (inProgress.has(target) || target === callable.node) {
-      push(out.frontiers, { id: nextId("frontier"), reason: "recursion", label: name, detail: `${name} is already on the call chain: its effects are the ones listed for it.`, via, witness });
+    if (inProgress.has(target) || target === unit) {
+      push(out, { id: nextId("frontier"), reason: "recursion", label: name, detail: `${name} is already on the call chain: its effects are the ones listed for it.`, via, witness });
       return;
     }
     let result = memo.get(target);
     if (!result) {
       callables += 1;
       inProgress.add(target);
-      result = { facts: [], frontiers: [] };
+      result = { facts: [], frontiers: [], seen: new Set() };
       walk(target, [], depth + 1, result, false);
       inProgress.delete(target);
       memo.set(target, result);
     }
-    for (const fact of result.facts) push(out.facts, { ...fact, ...relocateWrite(fact, call), id: nextId("fact"), via: [...chain, ...fact.via], activation: combine(activation, fact.activation) });
-    for (const frontier of result.frontiers) push(out.frontiers, { ...frontier, id: nextId("frontier"), via: [...chain, ...frontier.via] });
+    for (const fact of result.facts) push(out, { ...fact, ...relocateWrite(fact, call), id: nextId("fact"), via: [...chain, ...fact.via], activation: combine(activation, fact.activation) });
+    for (const frontier of result.frontiers) push(out, { ...frontier, id: nextId("frontier"), via: [...chain, ...frontier.via] });
   };
 
   /** A callee's parameter write, seen from the call: a write to what this caller handed in. */
@@ -459,8 +495,9 @@ export function analyzeFunctionEffects(ts: typeof TypeScript, program: TypeScrip
     return { status: "partial", detail: `${fact.detail} What was handed in here is not followed.`, param: undefined };
   };
 
-  walk(callable.node, [], 0, { facts, frontiers }, true);
-  return { callable, facts, frontiers, resultHandling, callables: callables + 1 };
+  const out: Out = { facts: [], frontiers: [], seen: new Set() };
+  walk(unit, [], 0, out, true);
+  return { facts: out.facts, frontiers: out.frontiers, resultHandling, callables: callables + 1 };
 }
 
 /** A nested function's activation: an IIFE runs now, a timer or promise executor by its host, anything else later if at all. */

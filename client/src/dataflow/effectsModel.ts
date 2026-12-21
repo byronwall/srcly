@@ -31,6 +31,7 @@ export const HANDLING_WORDS: Record<FunctionEffectsResult["resultHandling"][numb
   returned: "returned",
   assigned: "assigned",
   passed: "passed along",
+  caught: "caught",
   discarded: "discarded",
 };
 

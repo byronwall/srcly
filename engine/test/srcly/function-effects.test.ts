@@ -3,9 +3,11 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { freshSliceThenSort, inputAliasThenSort } from "../../examples/effects-basics/src/cases";
+import type * as TypeScript from "typescript";
+import { analyzeFunctionEffects, describeCallable, directEffects, type Fact } from "../../src/analysis/effects/function-effects";
 import type { FunctionEffectsResult } from "../../src/srcly/contracts/function-effects";
 import { functionEffectsOp } from "../../src/srcly/ops/function-effects";
-import { createEngineSession } from "../../src/srcly/session";
+import { createEngineSession, requireTypescript } from "../../src/srcly/session";
 import { chooseTypescript } from "../../src/srcly/typescript-choice";
 
 const basics = fileURLToPath(new URL("../../examples/effects-basics", import.meta.url));
@@ -127,6 +129,41 @@ describe("functionEffects on effects-basics", () => {
     expect(summary(effects("export function discardedPromise")).handling).toEqual(["fetch discarded"]);
     expect(summary(effects("export async function awaitedPromise")).handling).toEqual(["fetch awaited"]);
     expect(summary(effects("export function returnedPromise")).handling).toEqual(["fetch returned"]);
+  });
+
+  it("a statement's own promise chain catches with .catch(fn) or .then(a, b); .then(a), .catch() and void do not", () => {
+    // Per statement, the outer call first, then the calls inside its chain (passed along).
+    expect(effects("export function caughtPromises").resultHandling.map((h) => h.handling)).toEqual([
+      "caught", "passed",
+      "caught", "passed",
+      "caught", "passed", "passed", "passed",
+      "discarded", "passed",
+      "discarded", "passed",
+      "passed",
+    ]);
+  });
+
+  it("a helper declared and called in the function: latent where it is declared, direct through the call", () => {
+    expect(summary(effects("export function callsLocalHelper")).facts).toEqual(["network-request latent", "network-request direct via helper"]);
+  });
+
+  it("directEffects is the followed walk's own facts, for every callable; a module's top level enters no function", () => {
+    const { ts, program } = requireTypescript(session.tier1(), "test");
+    const key = (f: Fact) => `${f.family}|${f.kind}|${f.witness.file}:${f.witness.span.startLine}:${f.witness.span.startColumn}`;
+    let compared = 0;
+    for (const file of program.getSourceFiles().filter((s) => !s.isDeclarationFile && s.fileName.startsWith(basics))) {
+      const visit = (node: TypeScript.Node) => {
+        if (ts.isFunctionLike(node) && (node as TypeScript.FunctionLikeDeclaration).body) {
+          const followed = analyzeFunctionEffects(ts, program, basics, describeCallable(ts, node, basics)).facts.filter((f) => f.via.length === 0).map(key).sort();
+          expect(directEffects(ts, program, basics, node).facts.map(key).sort(), `${file.fileName}:${node.pos}`).toEqual(followed);
+          compared += 1;
+        }
+        ts.forEachChild(node, visit);
+      };
+      visit(file);
+    }
+    expect(compared).toBeGreaterThan(50);
+    expect(directEffects(ts, program, basics, program.getSourceFile(path.join(basics, "src/cases.ts"))!).facts).toEqual([]);
   });
 
   it("17 and 18 identity, never a name: a local arrow called fetch is first party, a parameter called fetch is a callback frontier", () => {
