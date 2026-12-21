@@ -2,7 +2,8 @@ import pytest
 
 from app.services.analysis import scan_codebase
 from app.services.markers import collect_markers, collect_markers_for_text
-from app.services.typescript.template_regions import astro_regions
+from app.services.typescript.template_regions import astro_regions, parse_regions
+from app.services.typescript.typescript_analysis import TSX_LANGUAGE, TYPESCRIPT_LANGUAGE
 
 
 def _lines(markers: list[dict]) -> list[tuple[int, str]]:
@@ -89,13 +90,30 @@ REGIONS = {
     "braces in strings": '<p>{«a ? "}" : \'{\'»}</p>',
     "template literal holes": "<p>{«`${a}}` + `{${b ? `}` : c}`»}</p>",
     "regex with a quote and brace": "<p>{«s.replace(/['}]/g, \"\")»}</p>",
-    "comment with a brace": "<p>{«a /* } */ + b»}</p>",
+    "comment with a brace": "<p>{«a /* x } */ + b»}</p>",
+    "line comment with a brace": "<p>{«a // }\n + b»}</p>",
+    "regex with a class": "<p>{«s.split(/[/}]/)»}</p>",
+    "escaped quote": '<p>{«"a\\"}" + b»}</p>',
+    "escaped backtick": "<p>{«`\\`}` + c»}</p>",
+    "code after an html comment": "<!-- c -->{«x»}",
+    "quoted value on a component": '<Card title="a {no} b" a={«1»} />',
+    "valueless and stray attributes": '<input disabled a={«b»} "x" / c={«d»} />',
+    "object literal attribute": '<p style={«{ color: "red", top: 0 }»} />',
+    "nested template literal": "<p>{«`a ${`}`} b`»}</p>",
+    "dollar and brace in template text": "<p>{«`$a` + `a{` + c»}</p>",
+    "escaped backslash": '<p>{«"a\\\\" + b»}</p>',
+    "plain and escaped regex": "<p>{«s.split(/a/) + s.split(/\\/}/)»}</p>",
+    "frontmatter with tabs": "--- \t\n«const a = 1;\n»--- \t\n<p>{«a»}</p>",
+    "frontmatter with dashes inside": "---\n«// ---\nconst t = `\n----\n`;\n»---\n<p>{«t»}</p>",
+    "comment-only expressions": "{«// note\n»}{«//\n»}<p>{«/* TODO */»}</p>",
     "apostrophe in JSX text": "{«ok && <p>Don't {x}</p>»}",
-    "html comment": "<!-- {not code} --><p>{«a»}</p>",
+    "html comment": "<!-- note: {not code} --><p>{«a»}</p>",
+    "empty html comment": "<!----><p>{«a»}</p><!-- b -->",
     "url in JSX text": "{«ok && <a>https://x.dev/{y}</a>»}",
     "attribute forms": '<a x="{no}" y={«b»} {«...rest»} {«c»} z=plain>t</a>',
     "style body and define:vars": "<style define:vars={«{ c }»}>a { b: c }</style>",
-    "script kinds": '<script type="application/ld+json">{"a": 1}</script><script type=module>«x()»</script>',
+    "script kinds": '<script type="application/ld+json">{"a": 1}</script><script type=module>«x()»</script>'
+                    '<script type=application/ld+json>{"b": 2}</script><script type="module">«y()»</script>',
     "frontmatter": "---\n«const a = { b: 1 };\n»---\n<p>{«a.b»}</p>",
 }
 
@@ -111,9 +129,23 @@ def test_scanner_finds_exactly_the_code_regions(name: str) -> None:
         code, rest = part.split("»".encode())
         expected.append(code)
         src += code + rest
+    regions = astro_regions(src)
     found = []
-    for start, end, kind in astro_regions(src):
+    for start, end, kind in regions:
         text = src[start:end]
         found.append(text[1:-1] if kind == "expression" else text)
     assert found == expected
+    # Each region parses clean in place: programs as TS, expressions as one TSX expression.
+    roots = parse_regions(src, regions, TYPESCRIPT_LANGUAGE, TSX_LANGUAGE)
+    assert [root.has_error for root in roots] == [False] * len(regions)
 
+
+@pytest.mark.parametrize("src", [
+    b"<p>{a", b"<p>{`a", b"<p>{`${a", b"<p>{`$", b"<p>{'a", b"<p>{(/a", b"<p>{(/", b"<p>{a /",
+    b"<p>{a /* x", b"<p>{a // x", b"<a ", b"<a b", b"<a b=", b'<a b="x', b"<a b=c", b"---\nx", b"<!-- x", b"<script>x",
+])
+def test_scanner_reads_a_file_cut_mid_edit(src: bytes) -> None:
+    # A file saved mid-edit ends inside an expression, a string or a tag: the open region runs to the end.
+    regions = astro_regions(src)
+    assert all(0 <= start <= end <= len(src) for start, end, _ in regions)
+    assert len(list(parse_regions(src, regions, TYPESCRIPT_LANGUAGE, TSX_LANGUAGE))) == len(regions)
