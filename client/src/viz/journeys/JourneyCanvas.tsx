@@ -1,6 +1,6 @@
 import { For, Show, createEffect, createMemo, createSignal, on, onCleanup, onMount, type JSX } from "solid-js";
 import { Maximize2 } from "lucide-solid";
-import { NODE_H, NODE_W, graphInput, graphSignature, usageIndex, type JourneyMap, type JourneyPath, type LitPath, type Scenario } from "./model";
+import { graphInput, graphSignature, usageIndex, type JourneyMap, type JourneyPath, type LitPath, type Scenario } from "./model";
 
 // The surface graph: groups as frames, surfaces as boxes, transitions as labeled lines, laid out by
 // draftably's graph layout (`@draftably/runtime/graph`, loaded only when this view opens) and drawn here,
@@ -11,7 +11,7 @@ import { NODE_H, NODE_W, graphInput, graphSignature, usageIndex, type JourneyMap
 type Box = { x: number; y: number; width: number; height: number };
 
 /** A straight segment between two boxes, from border to border along the line joining their centres. */
-function hop(a: Box, b: Box) {
+function hopLine(a: Box, b: Box) {
   const ca = { x: a.x + a.width / 2, y: a.y + a.height / 2 };
   const cb = { x: b.x + b.width / 2, y: b.y + b.height / 2 };
   const clip = (c: { x: number; y: number }, box: Box, dx: number, dy: number) => {
@@ -96,7 +96,7 @@ export default function JourneyCanvas(props: {
     const x = Math.min(...boxes.map((b) => b.x));
     const y = Math.min(...boxes.map((b) => b.y));
     // Step badges stick out above the top-left corner, and edge labels between boxes: frame those too.
-    return { x: x - 24, y: y - 30, width: Math.max(...boxes.map((b) => b.x + NODE_W)) - x + 48, height: Math.max(...boxes.map((b) => b.y + NODE_H)) - y + 54 };
+    return { x: x - 24, y: y - 30, width: Math.max(...boxes.map((b) => b.x + b.width)) - x + 48, height: Math.max(...boxes.map((b) => b.y + b.height)) - y + 54 };
   };
   const fit = () => {
     const p = placed();
@@ -195,6 +195,19 @@ export default function JourneyCanvas(props: {
     if (g) return surfaces().get(id)?.group === g;
     return true;
   };
+  // A move from a surface on every screen is not laid out (graphInput): draw it as a straight hop, and only while a
+  // path walks it, it is picked, or one of its ends is hovered or selected.
+  const hop = (p: Placed, t: { from: string; to: string; label?: string | null }) => {
+    const seg = hopLine(p.nodes[t.from], p.nodes[t.to]);
+    const w = (t.label?.length ?? 0) * 6.2 + 12;
+    return { path: `M${seg.x1},${seg.y1} L${seg.x2},${seg.y2}`, label: t.label ? { x: seg.mx - w / 2, y: seg.my - 9, width: w, height: 18 } : null };
+  };
+  const hopOn = (t: { id: string; from: string; to: string }) =>
+    props.lit.edges.has(t.id) ||
+    props.selectedEdge === t.id ||
+    hoverEdge()?.id === t.id ||
+    props.focusEdge === t.id ||
+    [hover(), props.selected].some((id) => !!id && (id === t.from || id === t.to));
   const kindClass = () => `jr-kind-${props.pathKind ?? "click"}`;
   const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
   const scenNo = createMemo(() => new Map(props.map.scenarios.map((s, i) => [s.id, i + 1])));
@@ -238,15 +251,16 @@ export default function JourneyCanvas(props: {
                   );
                 }}
               </For>
-              <For each={props.map.transitions.filter((t) => p().edges[t.id])}>
+              <For each={props.map.transitions.filter((t) => p().edges[t.id] || (t.from !== t.to && p().nodes[t.from] && p().nodes[t.to]))}>
                 {(t) => {
-                  const e = () => p().edges[t.id];
+                  const routed = () => !!p().edges[t.id];
+                  const e = () => p().edges[t.id] ?? hop(p(), t);
                   return (
                     <g
                       class="jr-edge"
                       classList={{
                         "jr-off": !edgeOn(t),
-                        "jr-hidden": lighting() && !props.lit.edges.has(t.id),
+                        "jr-hidden": (lighting() && !props.lit.edges.has(t.id)) || (!routed() && !hopOn(t)),
                         "jr-lit": props.lit.edges.has(t.id),
                         "jr-proposed": t.status === "proposed",
                         "jr-edge-on": props.selectedEdge === t.id || hoverEdge()?.id === t.id,
@@ -279,7 +293,7 @@ export default function JourneyCanvas(props: {
                 ].filter((j) => p().nodes[j.from] && p().nodes[j.to])}
               >
                 {(j) => {
-                  const seg = () => hop(p().nodes[j.from], p().nodes[j.to]);
+                  const seg = () => hopLine(p().nodes[j.from], p().nodes[j.to]);
                   const label = j.label;
                   const w = label.length * 6.2 + 12;
                   return (
@@ -313,8 +327,8 @@ export default function JourneyCanvas(props: {
                       onPointerEnter={() => setHover(id)}
                       onPointerLeave={() => setHover(null)}
                     >
-                      <rect x={b.x} y={b.y} width={NODE_W} height={NODE_H} rx="6" />
-                      <foreignObject x={b.x} y={b.y} width={NODE_W} height={NODE_H}>
+                      <rect x={b.x} y={b.y} width={b.width} height={b.height} rx="6" />
+                      <foreignObject x={b.x} y={b.y} width={b.width} height={b.height}>
                         <div class="jr-node-body">
                           <span class="jr-node-title">{s().title}</span>
                           <span class="jr-node-sub">
@@ -326,7 +340,7 @@ export default function JourneyCanvas(props: {
                         </div>
                       </foreignObject>
                       <Show when={props.stale.has(id)}>
-                        <path class="jr-stale" d={`M${b.x + NODE_W - 14},${b.y} h8 a6,6 0 0 1 6,6 v8 z`}>
+                        <path class="jr-stale" d={`M${b.x + b.width - 14},${b.y} h8 a6,6 0 0 1 6,6 v8 z`}>
                           <title>A linked file changed since this map was stamped</title>
                         </path>
                       </Show>

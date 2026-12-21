@@ -627,27 +627,36 @@ export function litPath(map: JourneyMap, path: JourneyPath | null): LitPath {
 }
 
 // About 1.8:1, so a box's sides are long enough for several moves to land apart, and a title gets two lines.
-export const NODE_W = 152;
-export const NODE_H = 84;
+export const NODE_W = 136;
+export const NODE_H = 52;
+/** A proposed screen also shows its summary, on two more lines. */
+const NODE_H_PROPOSED = 76;
 
-/** The layout input for @draftably/runtime/graph: groups are frames, surfaces fixed-size boxes, transitions labeled lines. */
+/**
+ * The layout input for @draftably/runtime/graph: groups are frames, surfaces fixed-size boxes, transitions labeled lines.
+ * Groups sit side by side in one row, each a column, so a move reads left to right and no group folds under another.
+ * A surface on every screen (a top bar, a sidebar) leads everywhere: its moves are not laid out, since they would cross
+ * the whole canvas. The canvas draws one as a straight hop when a path walks it or its ends are hovered or selected.
+ */
 export function graphInput(map: JourneyMap) {
   const groupIds = new Set(map.groups.map((g) => g.id));
   const used = new Set(map.surfaces.map((s) => s.group).filter((g): g is string => !!g && groupIds.has(g)));
   const ids = new Set(map.surfaces.map((s) => s.id));
-  // Wide: the view sits beside a rail on a large monitor, and moves read left to right.
+  const globals = new Set(map.surfaces.filter((s) => s.global).map((s) => s.id));
   return {
     fit: "wide" as const,
+    arrange: "row" as const,
+    fold: "never" as const,
     groups: map.groups.filter((g) => used.has(g.id)).map((g) => ({ id: `g:${g.id}`, label: g.label })),
     nodes: map.surfaces.map((s) => ({
       id: s.id,
       label: s.title,
       width: NODE_W,
-      height: NODE_H,
+      height: s.status === "proposed" && s.summary ? NODE_H_PROPOSED : NODE_H,
       ...(s.group && used.has(s.group) ? { parent: `g:${s.group}` } : {}),
     })),
     edges: map.transitions
-      .filter((t) => ids.has(t.from) && ids.has(t.to) && t.from !== t.to)
+      .filter((t) => ids.has(t.from) && ids.has(t.to) && t.from !== t.to && !globals.has(t.from))
       .map((t) => ({ id: t.id, source: t.from, target: t.to, label: t.label ?? undefined, dashed: t.status === "proposed" })),
   };
 }
