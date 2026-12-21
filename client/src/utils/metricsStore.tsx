@@ -154,15 +154,15 @@ export function naReasonFor(
   metrics: { na_reason?: string; na_reasons?: Record<string, string> | null } | undefined,
   metricId: MetricId
 ): string {
-  return metrics?.na_reasons?.[metricId] ?? metrics?.na_reason ?? dataflowHint(metricId);
+  return metrics?.na_reasons?.[metricId] ?? metrics?.na_reason ?? "";
 }
 
-/** Data-flow metrics exist only after `srcly report --dataflow` (tier-2 analysis runs on request). */
+/** Data-flow metrics wait on a check: the facts check runs after each scan, the render-path check runs on request. */
 export const isDataflowMetric = (id: MetricId): boolean => id.startsWith("dataflow_");
 
-/** How to get a data-flow metric's numbers, or "" for any other metric. */
-export function dataflowHint(id: MetricId): string {
-  return isDataflowMetric(id) ? "Not measured yet. Run `srcly report --dataflow` to measure data-flow metrics." : "";
+/** What to do about a data-flow metric that has not been checked, for legends. */
+export function dataflowAction(id: MetricId): string {
+  return metricDef(id)?.check === "render" ? "run srcly report --dataflow" : "run the data-flow check";
 }
 
 export const metricDef = (id: MetricId): MetricDef | undefined => byId.get(id);

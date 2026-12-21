@@ -6,7 +6,8 @@ import { RecentCommits } from "../../../components/CodeModal/RecentCommits";
 import { atFromTreePath, splitAt, symbolIdOf } from "../../../navigation/location";
 import { refsPatch } from "../../../navigation/nodeActions";
 import { go } from "../../../navigation/store";
-import { dataflowHint, formatMetricValue, metricDef, metricLabel } from "../../../utils/metricsStore";
+import { formatMetricValue, metricDef, metricLabel, naReasonFor } from "../../../utils/metricsStore";
+import { naTail } from "../../../utils/dataflowNa";
 import { witnessOf } from "../../../utils/explorerColumns";
 import { extractFilePath } from "../../../utils/dataProcessing";
 import { pinnedMetrics } from "../../../state/pinnedMetrics";
@@ -144,8 +145,11 @@ export default function TreemapInspector(props: {
           <span class="flex items-center gap-1.5 tabular-nums">
             <Show when={isColor}>{dot(props.node)}</Show>
             {formatMetricValue(id, v)}
-            <Show when={v === null && dataflowHint(id)}>
-              <span class="text-[var(--plc-on-subtle)]" title={dataflowHint(id)}> · run srcly report --dataflow</span>
+            <Show when={v === null && naTail(id, naReasonFor(m() as Parameters<typeof naReasonFor>[0], id))}>
+              <span class="text-[var(--plc-on-subtle)]" title={naReasonFor(m() as Parameters<typeof naReasonFor>[0], id)}>
+                {" · "}
+                {naTail(id, naReasonFor(m() as Parameters<typeof naReasonFor>[0], id))}
+              </span>
             </Show>
           </span>
         ),

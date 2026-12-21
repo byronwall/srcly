@@ -2,6 +2,7 @@ import { createEffect, createRoot, createSignal, on } from "solid-js";
 import {
   cancelScan,
   emptySnapshot,
+  fetchCheck,
   fetchScanFindings,
   fetchScanResult,
   startScan,
@@ -14,6 +15,7 @@ import { defaultActivityWindow, type FindingsInfo } from "../utils/metricsStore"
 import { nameScanRoot } from "../utils/explorerScope";
 
 const FINDINGS_POLL_MS = 2000;
+const CHECK_POLL_MS = 1000;
 
 const ACTIVITY_WINDOW_KEY = "srcly.activityWindow";
 
@@ -72,9 +74,13 @@ export function createScanStore() {
   let stopWatching: (() => void) | null = null;
   let findingsTimer: ReturnType<typeof setTimeout> | null = null;
 
+  let checkTimer: ReturnType<typeof setTimeout> | null = null;
+
   const stopFindingsPoll = () => {
     if (findingsTimer) clearTimeout(findingsTimer);
     findingsTimer = null;
+    if (checkTimer) clearTimeout(checkTimer);
+    checkTimer = null;
   };
 
   // Lint/type checks run beside the scan and can outlast it (tsc on a big
@@ -100,6 +106,29 @@ export function createScanStore() {
         if (request === activeRequest) pollFindings(request, id);
       }
     }, FINDINGS_POLL_MS);
+  };
+
+  // The app runs the data-flow check after each scan. While the tree says it runs, poll it and fetch the
+  // tree again when it ends, so the treemap fills in. Same request and scan-id guards as pollFindings.
+  const pollCheck = (request: number, id: string) => {
+    if (checkTimer) clearTimeout(checkTimer);
+    checkTimer = null;
+    if (data()?.dataflow_check?.status !== "running") return;
+    checkTimer = setTimeout(async () => {
+      checkTimer = null;
+      if (request !== activeRequest || completedScanId !== id) return;
+      if (phase() !== "online") return pollCheck(request, id);
+      try {
+        const check = await fetchCheck(id);
+        if (request !== activeRequest || completedScanId !== id) return;
+        if (check.status === "running") return pollCheck(request, id);
+        const result = await fetchScanResult<any>(id, currentActivityWindow());
+        if (request === activeRequest && completedScanId === id) setData(nameScanRoot(result));
+      } catch (err) {
+        console.warn("Couldn't read the data-flow check's status", err);
+        if (request === activeRequest) pollCheck(request, id);
+      }
+    }, CHECK_POLL_MS);
   };
 
   /** Fetch the finished tree again: a data-flow check saved new values for the same scan (#877). */
@@ -130,6 +159,7 @@ export function createScanStore() {
       if (request === activeRequest && completedScanId === id) {
         setData(nameScanRoot(result));
         pollFindings(request, id);
+        pollCheck(request, id);
       }
     } catch (err) {
       if (request === activeRequest) setError(String(err instanceof Error ? err.message : err));
@@ -157,6 +187,7 @@ export function createScanStore() {
         setScanId(snapshot.id);
         setData(nameScanRoot(result));
         pollFindings(request, snapshot.id);
+        pollCheck(request, snapshot.id);
         await painted;
         if (request !== activeRequest) return;
         options.onComplete?.(snapshot);

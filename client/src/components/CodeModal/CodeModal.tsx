@@ -42,6 +42,8 @@ interface CodeModalProps {
   rootPath?: string;
   /** The saved implicit-state run behind the scan's tree (`state_snapshot` on its root): the viewer marks from it. */
   stateSnapshot?: string;
+  /** The saved data-flow facts run behind the scan's tree (`facts_snapshot` on its root). */
+  factsSnapshot?: string;
   /** Open another file of the scan at a line (a ledger row elsewhere); the viewer keeps its ledger. */
   onOpenSource?: (absPath: string, line: number) => void;
 }
@@ -92,6 +94,7 @@ export default function CodeModal(props: CodeModalProps) {
     gitRef: () => props.gitRef,
     repoRoot: () => props.rootPath,
     stateSnapshot: () => props.stateSnapshot,
+    factsSnapshot: () => props.factsSnapshot,
   });
 
   const {

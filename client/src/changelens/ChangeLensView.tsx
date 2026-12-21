@@ -35,6 +35,8 @@ interface ScanNode {
   children?: ScanNode[];
   /** On the root: the saved implicit-state run behind the tree's counts (see `Node.state_snapshot`). */
   state_snapshot?: string | null;
+  /** On the root: the saved data-flow facts run behind the tree (see `Node.facts_snapshot`). */
+  facts_snapshot?: string | null;
   metrics?: { loc?: number; file_count?: number };
 }
 
@@ -584,6 +586,7 @@ export default function ChangeLensView(props: {
               filePath={filePath}
               rootPath={target.revision ? target.repoRoot : props.rootPath}
               stateSnapshot={target.revision ? undefined : (props.data?.state_snapshot ?? undefined)}
+              factsSnapshot={target.revision ? undefined : (props.data?.facts_snapshot ?? undefined)}
               gitRef={target.revision}
               revisionSide={target.side}
               startLine={target.startLine}

@@ -4,7 +4,8 @@ import { IconButton } from "./ui/IconButton";
 import { metricCellColor, metricCellText, witnessOf } from "../utils/explorerColumns";
 import { HeatSwatch } from "./ui/HeatSwatch";
 import { ancestorChain, scopeDisplayName, summarizeScope } from "../utils/explorerScope";
-import { dataflowHint, type MetricDef } from "../utils/metricsStore";
+import type { MetricDef } from "../utils/metricsStore";
+import { naNote } from "../utils/dataflowNa";
 import { extractFilePath } from "../utils/dataProcessing";
 import type { Node, Witness } from "./Explorer";
 import { useCutoffs } from "../viz/signal/context";
@@ -93,8 +94,8 @@ export function ExplorerScopeBar(props: {
           <Show
             when={summary().worst}
             fallback={
-              <span class={dataflowHint(props.colorMetric.id) ? "leading-4" : "truncate"} title={dataflowHint(props.colorMetric.id) || undefined}>
-                {dataflowHint(props.colorMetric.id) || `No ${props.colorMetric.label} in this folder`}
+              <span class={naNote(props.colorMetric.id, props.root).text ? "leading-4" : "truncate"} title={naNote(props.colorMetric.id, props.root).text || undefined}>
+                {naNote(props.colorMetric.id, props.root).text || `No ${props.colorMetric.label} in this folder`}
               </span>
             }
           >

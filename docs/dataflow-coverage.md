@@ -90,6 +90,11 @@ The work came from the data-flow experience audit (October 2026). The audit trac
 - A hook's result holds only what its row names. A `useMemo` dependency list and a `useQuery` options object end in place as a hook input. Before, a dependency and a `queryKey` reached the result as `ok`.
 - Row fields `hands`, `observers` and `contextFrom` join option callbacks: `queryKey` reaches `queryFn`, `getNextPageParam` reaches `pageParam`, and a mutation's variables, result and `onMutate` context reach `onSuccess`, `onError` and `onSettled`. An observer with a destructured parameter gets no binding yet.
 
+## Rules behind the file facts
+
+- A `??` or `?.` is an impossible defense only when the code proves the guarded type is non-null (`unprovenNonNull`, in `engine/src/analysis/source-defenses.ts`). An unchecked index read, an asserted type, a `let` and a host API are not proof. An unknown form is `unclassified`, never impossible.
+- Function effects dedupe per list: a fact found through a helper shows once, as direct through that helper. A `caught` promise is decided once, in `handlingOf`, for the effects panel and for the dropped-promise metric.
+
 ## Symbol view of an anchor trace
 
 The symbol view is the default drawing of an anchor trace. `?model=steps` (the Steps toggle in `FlowTools.tsx`) keeps the old one-box-per-step view.

@@ -715,6 +715,7 @@ function AppContent(props: { active: boolean }) {
           scopeNode={view().scopeNode}
           rootPath={rootPath()}
           stateSnapshot={visualizationData()?.state_snapshot ?? undefined}
+          factsSnapshot={visualizationData()?.facts_snapshot ?? undefined}
           onOpenSource={(absPath, line) => {
             const at = atFromTreePath(absPath, rootPath());
             if (at) openAt(at, line);
