@@ -71,6 +71,17 @@ export function methodCalls(names: string[], i: number, row: Row) {
   return [names[i]?.trim() ?? "fallback", row.kind?.trim() ?? ""]; // expect: unchecked-index boundary; unchecked-index boundary; impossible; impossible
 }
 
+// TASK-0191 break-it X6: an optional call reads its callee as a value. A `Record` table can miss a key, so the
+// fallback runs; a declared entry is always there.
+type Handler = (edges: number[]) => number[];
+const handlers = { run: (edges: number[]) => edges };
+export function tableCalls(table: Record<number, Handler>, state: number, edges: number[]) {
+  const missing = table[state]?.(edges) ?? []; // expect: unchecked-index boundary
+  const declared = handlers.run?.(edges) ?? []; // expect: impossible
+  const literal = handlers["run"]?.(edges) ?? []; // expect: impossible
+  return [missing, declared, literal];
+}
+
 // TASK-0191 break-it C5: calling a library accessor reads what its first-party function returns. The list starts
 // empty, so the memo's index read is missing until it loads.
 export function accessors(row: Row) {

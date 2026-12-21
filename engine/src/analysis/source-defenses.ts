@@ -233,6 +233,11 @@ export function unprovenNonNull(ts: typeof TypeScript, checker: TypeScript.TypeC
       const claim = reason(callee.expression, depth + 1, claimOnly || !ts.isOptionalChain(call));
       if (claim) return claim;
     }
+    // `table[k]?.()` gives undefined when `table[k]` is missing, so its own `?.` reads the callee as a value.
+    if (call.questionDotToken) {
+      const missing = reason(callee, depth + 1, claimOnly);
+      if (missing) return missing;
+    }
     const accessor = accessorReason(callee, depth, claimOnly);
     if (accessor) return accessor;
     const declaration = checker.getResolvedSignature(call)?.declaration;
