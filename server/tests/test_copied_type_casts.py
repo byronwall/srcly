@@ -8,7 +8,6 @@ import pytest
 
 from app.services.dataflow.availability import ENGINE_DIR
 from app.services.findings import copied_type_casts, listing
-from app.services.findings.model import FindingsResult
 from app.services.findings.runner import run_tools
 from app.services.findings.tools import run
 
