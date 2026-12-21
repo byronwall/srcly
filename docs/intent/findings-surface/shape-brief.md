@@ -39,12 +39,13 @@ FindingsResult (scan job, cached)          saved data flow signals (per root)
 
 **The row.** It is the existing `listing.ranked` dict: path, line, column, rule, severity, tool, message, confidence, why, stakes, pushed_down. Two fields are added. `source` says where the row came from (`checks` or `dataflow`). `sites` lists the other `file:line` places the finding names. The server makes rows and ranks them. The client keeps no ranking of its own. One TypeScript type mirrors the route's row, and `FileFindings` uses the same type.
 
-**Scope and counting.** One server function decides whether a finding is inside a folder: its own file or any site is under the folder. A finding counts once. The route uses this function for the view, and the tree overlay uses it for folder `finding_count`. One rule serves both, so the treemap, Hot Spots and the Findings view cannot disagree. A file keeps its own count as today.
+**Scope and counting.** One server function decides whether a finding is inside a folder: its own file or any site is under the folder. A finding counts once. The route uses this function for the view, and the tree overlay uses it for folder `finding_count`. One rule serves both, so the treemap, Hot Spots and the Findings view cannot disagree. A file keeps its own count as today. While a rule is picked, the tree's finding column counts that rule, so the folder where it clusters is the top of a sorted column.
 
 **Status.** The route returns each check with its outcome (`ran`, `partial`, `failed`, `skipped`, `not checked`). The rule list shows a check that did not run by name. A missing source never reads as 0.
 
 **The view.**
 
+- **Tab:** the view switch shows the total, "Findings 202", so the tab says what it holds before a click.
 - **Toolbar:** one summary line, for example "202 findings · 11 checks ran · data flow not checked". The checks popover lists each check and its outcome.
 - **Rule list (left column):** rules grouped under small-caps Bug, Dead and Style headers. Each row shows the rule, a count and a thin bar. Clicking a rule filters the list, and the counts stay true for the filters set. This is the summary that keeps 91 `await-in-loop` rows from burying 16 `silent-catch-effect` bugs.
 - **Ranked list (main column):** one row per finding. A stakes dot sits on the left rail. The title is the full message. One muted meta line shows `rule · file:line · tool`, with "low confidence" when it applies. About 50 rows, then "Show N more". A hover card holds `why`, the other sites and "has a fix".
@@ -91,7 +92,7 @@ FindingsResult (scan job, cached)          saved data flow signals (per root)
 - **Large repos.** A big repo (visual-notes) may have thousands of findings. Page on the client from one response. Measure the response size on visual-notes before adding server paging.
 - **Stable finding ids for triage.** A finding moves when the code above it changes. Leave this out until triage is asked for. The selected row rides on `code=file@line`.
 - **Merging capability and journey problems now.** They describe map files, not code, and already have views with true counts.
-- **Running data flow signals from the view.** They take minutes on large apps. M3 offers the existing check runner pattern. It does not start a run by itself.
+- **Running data flow signals from the view.** They take minutes on large apps. M3 puts a Run button on the not-checked row, through the existing check runner (`POST /api/scans/{id}/checks`). It never starts a run by itself.
 - **No:** a second ranking in the client, a 0 for a check that did not run, or inline row expansion that pushes the list.
 
 ## Serious alternative
