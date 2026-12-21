@@ -93,8 +93,9 @@ export default function FlowView(props: {
   };
 
   // A memo: every status poll writes a new status object, and `routes` must not be asked again on each.
-  const routesKey = createMemo(() => (availability() === "ready" ? root() : null));
-  const routesFetch = createFetch(routesKey, (r) => fetchRoutes(r));
+  // Keyed by the generation too: a refresh adds or removes routes without leaving `ready` (TASK-0191 X9).
+  const routesKey = createMemo(() => (availability() === "ready" ? `${root()}\n${generation() ?? ""}` : null));
+  const routesFetch = createFetch(routesKey, (key) => fetchRoutes(key.split("\n")[0]));
   const routes = routesFetch.value;
   // Memos, so a change elsewhere in the URL (the code view's `code`) neither rebuilds the layout nor refits the camera.
   const routeKey = createMemo(() => location().flow ?? "");
