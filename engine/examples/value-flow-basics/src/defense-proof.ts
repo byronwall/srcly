@@ -63,3 +63,8 @@ export function proofs(rows: Row[], byKey: Record<string, Row>, pair: Point, row
   out.push(String.raw`x` ?? ""); // expect: unclassified boundary
   return out;
 }
+
+// TASK-0191 break-it X1: a method call's receiver is read as a property's is.
+export function methodCalls(names: string[], i: number, row: Row) {
+  return [names[i]?.trim() ?? "fallback", row.kind?.trim() ?? ""]; // expect: unchecked-index boundary; unchecked-index boundary; impossible; impossible
+}

@@ -224,6 +224,12 @@ export function unprovenNonNull(ts: typeof TypeScript, checker: TypeScript.TypeC
   // generator function's call is a new promise or iterator; awaiting it reads what the body returns.
   const callReason = (call: TypeScript.CallExpression, depth: number, claimOnly: boolean, awaited: boolean): string | null => {
     if (call.typeArguments?.length) return "asserted-type";
+    // A method's receiver is read as a property's is: `rows[i]?.trim()` gives undefined when `rows[i]` is missing.
+    const callee = paren(call.expression);
+    if (ts.isPropertyAccessExpression(callee) || ts.isElementAccessExpression(callee)) {
+      const claim = reason(callee.expression, depth + 1, claimOnly || !ts.isOptionalChain(call));
+      if (claim) return claim;
+    }
     const declaration = checker.getResolvedSignature(call)?.declaration;
     if (!declaration || !ts.isFunctionLike(declaration) || ts.isJSDocSignature(declaration)) return null;
     const body = (declaration as TypeScript.FunctionLikeDeclaration).body;
