@@ -401,8 +401,10 @@ class ScanJob(ScanObserver):
         except Exception as exc:  # noqa: BLE001 - surfaced to the client
             self._finish("failed", error=f"{type(exc).__name__}: {exc}")
         else:
-            self._finish("complete", result=tree)
+            # Before the result is published: the client fetches the tree the moment the scan reports done, and that
+            # tree must already say the check runs, or the client never polls it.
             dataflow_checks.auto_start(self.root_path, self.fingerprint)
+            self._finish("complete", result=tree)
             self._save_to_cache()
 
     def _save_to_cache(self) -> None:

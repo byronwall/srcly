@@ -288,3 +288,20 @@ def test_one_server_session_scan_check_edit_rescan_never_shows_the_old_result(en
     assert value == 0 and tree["facts_snapshot"] != shown
     # The first job's tree is for the old files: its cached overlay no longer shows the old count.
     assert metric(first)[1].startswith("Checked on older source")
+
+
+def test_the_check_is_marked_running_before_the_scan_reports_done(engine, monkeypatch, tmp_path):
+    # The client fetches the tree the moment the scan is done; that tree must already say the check runs.
+    monkeypatch.setattr(scan_jobs, "manager", scan_jobs.ScanJobManager())
+    (tmp_path / "a.ts").write_text("export const a = 1;\n")
+    seen = []
+    real = scan_jobs.ScanJob._finish
+
+    def finish(self, phase, **changes):
+        seen.append((phase, checks.latest(tmp_path)))
+        return real(self, phase, **changes)
+
+    monkeypatch.setattr(scan_jobs.ScanJob, "_finish", finish)
+    assert scan_jobs.manager.start(tmp_path).wait(60)
+    phase, check = seen[0]
+    assert phase == "complete" and check is not None and check.status == "running"
