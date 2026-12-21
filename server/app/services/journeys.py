@@ -442,15 +442,18 @@ def _normalize(
             "effort": _effort(raw.get("effort"), str(sid), warn),
             # The proposal a proposed screen comes from (a file beside the map, or "in-map"); None for today's screens.
             "proposal": raw.get(proposals_mod.TAG),
+            # The page this surface is a part of: the graph draws the page as a frame around its parts.
+            "part_of": str(raw["part_of"]) if raw.get("part_of") is not None else None,
         }
         # Keep any optional field the renderer does not know, so nothing an agent wrote is lost on the way.
         for key, value in raw.items():
-            if key not in ("title", "group", "status", "controls", "note", "files", "capability", "capabilities", "shots", "summary", "global", "effort") and not str(key).startswith("_"):
+            if key not in ("title", "group", "status", "controls", "note", "files", "capability", "capabilities", "shots", "summary", "global", "effort", "part_of") and not str(key).startswith("_"):
                 surface.setdefault("extra", {})[str(key)] = value
         if surface["group"] is not None and surface["group"] not in group_ids:
             warn(f"surface {sid!r} names group {surface['group']!r}, which groups does not list", str(sid), code="unknown-group", fix=f"groups:\n  {surface['group']}: <region title>")
         surfaces.append(surface)
     surface_ids = {s["id"] for s in surfaces}
+    _check_pages(surfaces, warn)
 
     transitions: List[Dict[str, Any]] = []
     for i, raw in enumerate(_as_list(data.get("transitions"))):
@@ -554,9 +557,10 @@ def _normalize(
     # Every move a path makes must be a transition on the map; name the step that makes one that is not.
     titles = {s["id"]: s["title"] for s in surfaces}
     global_ids = {s["id"] for s in surfaces if s["global"]}
+    roots = page_roots(surfaces)
     for scen in scenarios:
         for p in scen["paths"]:
-            for u in unmapped_moves(transitions, p["steps"], global_ids):
+            for u in unmapped_moves(transitions, p["steps"], global_ids, roots):
                 warn(
                     f"{scen['id']} · {p['name']} step {u['step']}: no move from {titles.get(u['from'], u['from'])} to {titles.get(u['to'], u['to'])} on the map",
                     scen["id"],
@@ -808,15 +812,73 @@ def _effort(raw: Any, sid: str, warn: Callable[..., None]) -> Optional[Dict[str,
     return {"size": key, "units": EFFORT_UNITS[key], "reason": str(reason).strip() if reason else None}
 
 
-def unmapped_moves(transitions: List[Dict[str, Any]], steps: List[Dict[str, Any]], global_ids: Optional[set] = None) -> List[Dict[str, Any]]:
+def page_roots(surfaces: List[Dict[str, Any]]) -> Dict[str, str]:
+    """Each part (``part_of``) → the page at the top of its chain. Surfaces that are no part are left out."""
+    up = {s["id"]: s["part_of"] for s in surfaces if s.get("part_of")}
+    roots: Dict[str, str] = {}
+    for sid in up:
+        top, seen = sid, {sid}
+        while top in up and up[top] not in seen:
+            top = up[top]
+            seen.add(top)
+        roots[sid] = top
+    return roots
+
+
+def _check_pages(surfaces: List[Dict[str, Any]], warn: Callable[..., None]) -> None:
+    """
+    A ``part_of`` must name another surface (``unknown-page``) and must not loop back to itself (``page-cycle``).
+    Either is an error, and the bad ``part_of`` is dropped, so the graph never draws a frame it cannot place.
+    """
+    by_id = {s["id"]: s for s in surfaces}
+    for s in surfaces:
+        page = s.get("part_of")
+        if page is not None and (page not in by_id or page == s["id"]):
+            warn(
+                f"surface {s['id']!r} is part_of {page!r}, which is not another surface",
+                s["id"],
+                code="unknown-page",
+                severity="error",
+                fix=lint.closest_hint(page, set(by_id) - {s["id"]}) or "part_of: <the id of the page this surface sits on>",
+            )
+            s["part_of"] = None
+    cyclic = []
+    for s in surfaces:
+        chain = [s["id"]]
+        while by_id[chain[-1]].get("part_of") and by_id[chain[-1]]["part_of"] not in chain:
+            chain.append(by_id[chain[-1]]["part_of"])
+        if by_id[chain[-1]].get("part_of") == s["id"]:
+            cyclic.append(s)
+            warn(
+                f"surface {s['id']!r} is part of itself: {' → '.join(chain + [s['id']])}",
+                s["id"],
+                code="page-cycle",
+                severity="error",
+                fix="part_of: remove it from the surface that is the page, at the top of this chain",
+            )
+    for s in cyclic:
+        s["part_of"] = None
+    # A part with no group of its own sits in its page's group: the page's frame is drawn there.
+    for s in surfaces:
+        page = by_id.get(s.get("part_of") or "")
+        while page and not s.get("group"):
+            s["group"] = page.get("group")
+            page = by_id.get(page.get("part_of") or "")
+
+
+def unmapped_moves(
+    transitions: List[Dict[str, Any]], steps: List[Dict[str, Any]], global_ids: Optional[set] = None, roots: Optional[Dict[str, str]] = None
+) -> List[Dict[str, Any]]:
     """
     The moves between consecutive steps on different surfaces that the map has no transition for. A step's
     ``via`` surfaces are walked first and start the move (a sidebar click needs no move from the last screen).
     A global surface (``global: true``) is reachable from anywhere, and a move onward from it counts from any
-    screen: ``record → convo`` is fine when the global ask box has ``composer → convo``.
+    screen: ``record → convo`` is fine when the global ask box has ``composer → convo``. A move between a page and
+    its parts (``roots``, from ``page_roots``), or between two parts of one page, stays on the page and needs none.
     Mirrors ``litPath`` in the client's ``viz/journeys/model.ts``.
     """
     global_ids = global_ids or set()
+    roots = roots or {}
     pairs = {(t["from"], t["to"]) for t in transitions}
     via_global = {t["to"] for t in transitions if t["from"] in global_ids}
     out: List[Dict[str, Any]] = []
@@ -832,7 +894,7 @@ def unmapped_moves(transitions: List[Dict[str, Any]], steps: List[Dict[str, Any]
         if start:
             hops.append((start, at))
         for a, b in hops:
-            if a != b and (a, b) not in pairs and b not in global_ids and b not in via_global:
+            if a != b and (a, b) not in pairs and b not in global_ids and b not in via_global and roots.get(a, a) != roots.get(b, b):
                 out.append({"step": i + 1, "from": a, "to": b})
         prev = at
     return out

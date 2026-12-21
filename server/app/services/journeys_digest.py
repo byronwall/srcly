@@ -201,6 +201,15 @@ def analyze(m: Dict[str, Any]) -> Dict[str, Any]:
     walked_ids = set()
     stood: Dict[str, List[Dict[str, Any]]] = {}
     build: Dict[str, Dict[str, Any]] = {}
+
+    def need(at: str, scen_id: str) -> Dict[str, Any]:
+        """A new screen the scenario needs built, with its page (``part_of``) when the page is new too."""
+        entry = build.setdefault(
+            at, {"surface": at, "title": surfaces[at]["title"], "scenarios": [], "steps": 0, "adds": [], "effort": surfaces[at].get("effort"), "page": _page(at, surfaces)}
+        )
+        if scen_id not in entry["scenarios"]:
+            entry["scenarios"].append(scen_id)
+        return entry
     for scen in m["scenarios"]:
         paths = [_path(p, verbs, unmapped.get((scen["id"], p["id"]), 0)) for p in scen["paths"]]
         today = [p for p in paths if p["kind"] != "proposed" and p["odds"] is not None]
@@ -235,14 +244,13 @@ def analyze(m: Dict[str, Any]) -> Dict[str, Any]:
                 if adds and adds.lower().rstrip(".") != EXISTS_TODAY or new_surface:
                     needs.append({"step": i + 1, "at": at, "adds": adds or None, "new_surface": new_surface})
                 if new_surface:
-                    entry = build.setdefault(
-                        at, {"surface": at, "title": surfaces[at]["title"], "scenarios": [], "steps": 0, "adds": [], "effort": surfaces[at].get("effort")}
-                    )
-                    if scen["id"] not in entry["scenarios"]:
-                        entry["scenarios"].append(scen["id"])
+                    entry = need(at, scen["id"])
                     entry["steps"] += 1
                     if adds and adds not in entry["adds"]:
                         entry["adds"].append(adds)
+                    # A part cannot ship without its page: a new page is needed by every scenario that needs a part.
+                    for page in _new_pages(at, surfaces):
+                        need(page, scen["id"])
         best_click = _best([p for p in today if p["kind"] == "click"])
         stale = set(m["freshness"].get("stale_surfaces") or [])
         # A step also goes stale when code it cites changed: its outcome may no longer hold.
@@ -287,7 +295,7 @@ def analyze(m: Dict[str, Any]) -> Dict[str, Any]:
         share = 0.0
         for s in scenarios:
             if s["id"] in b["scenarios"]:
-                screens = {n["at"] for n in s["needs"] if n["new_surface"]}
+                screens = [x for x in build.values() if s["id"] in x["scenarios"]]
                 share += max(s["lift"] or 0, 0) / max(len(screens), 1)
         b["lift"] = round(share, 4)
         # Points a unit of work buys (an S is one unit, M two, L four, XL eight). None when the screen has no size.
@@ -298,7 +306,7 @@ def analyze(m: Dict[str, Any]) -> Dict[str, Any]:
     for s in scenarios:
         pid = of_path.get((s["id"], s["best_proposed"]))
         uses = set(closures.get(pid) or []) - {pid}
-        s["decision"] = _decision(s, build, [x for x in m["surfaces"] if x.get("proposal") in uses])
+        s["decision"] = _decision(s, build, [x for x in m["surfaces"] if x.get("proposal") in uses], surfaces)
 
     unused = [t["id"] for t in m["transitions"] if (t["from"], t["to"]) not in walked and t["id"] not in walked_ids]
     # Ranking by value for cost mixes badly with unsized screens (an unsized +40 would sink under a sized +3), so the
@@ -317,10 +325,13 @@ def analyze(m: Dict[str, Any]) -> Dict[str, Any]:
             if still:
                 headline += f"; {still} {'is' if still == 1 else 'are'} still not possible or wrong with the proposal"
         headline += "."
+    ranked = sorted(build.values(), key=lambda b: (-(b["value"] if rank == "value" else b["lift"]), -b["lift"], -len(b["scenarios"]), b["title"]))
     return {
         "headline": headline,
         "scenarios": scenarios,
-        "build": sorted(build.values(), key=lambda b: (-(b["value"] if rank == "value" else b["lift"]), -b["lift"], -len(b["scenarios"]), b["title"])),
+        "build": ranked,
+        # Each page whose parts are in the build list, with the page's own row (when it is new) and its parts.
+        "pages": _pages(ranked, surfaces),
         # "value" when every screen has an effort size, so the list ranks by points per unit of work; else "lift".
         "build_rank": rank,
         "unsized": [b["surface"] for b in build.values() if b["value"] is None],
@@ -355,7 +366,58 @@ def _plural(n: int, one: str) -> str:
     return f"{n} {one}{'' if n == 1 else 's'}"
 
 
-def _decision(s: Dict[str, Any], build: Dict[str, Dict[str, Any]], used: List[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+def _page(sid: str, surfaces: Dict[str, Dict[str, Any]]) -> Optional[str]:
+    """The page at the top of a part's ``part_of`` chain; None for a surface that is no part."""
+    page = surfaces.get(sid, {}).get("part_of")
+    seen = {sid}
+    while page and surfaces.get(page, {}).get("part_of") and page not in seen:
+        seen.add(page)
+        page = surfaces[page]["part_of"]
+    return page
+
+
+def _new_pages(sid: str, surfaces: Dict[str, Dict[str, Any]]) -> List[str]:
+    """The proposed pages a surface is a part of, nearest first: they must be built with it."""
+    out: List[str] = []
+    page = surfaces.get(sid, {}).get("part_of")
+    while page and page in surfaces and page not in out and page != sid:
+        if surfaces[page].get("status") == "proposed":
+            out.append(page)
+        page = surfaces[page].get("part_of")
+    return out
+
+
+def _pages(ranked: List[Dict[str, Any]], surfaces: Dict[str, Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """
+    The build list rolled up by page: each page with parts in the list, in the order its best row ranks, with the
+    rows it holds (the page's own row first when the page is new), and their points and units together.
+    """
+    tops = list(dict.fromkeys(b["page"] or b["surface"] for b in ranked))
+    out = []
+    for top in tops:
+        rows = [b for b in ranked if b["page"] == top]
+        if not rows:
+            continue
+        rows = [b for b in ranked if b["surface"] == top] + rows
+        sized = all(b.get("effort") for b in rows)
+        units = sum(b["effort"]["units"] for b in rows if b.get("effort"))
+        lift = round(sum(b["lift"] for b in rows), 4)
+        out.append(
+            {
+                "surface": top,
+                "title": surfaces.get(top, {}).get("title", top),
+                "status": surfaces.get(top, {}).get("status"),
+                "rows": [b["surface"] for b in rows],
+                "lift": lift,
+                "units": units,
+                "unsized": [b["surface"] for b in rows if not b.get("effort")],
+                "value": round(lift * 100 / units, 1) if sized and units else None,
+            }
+        )
+    return out
+
+
+def _decision(s: Dict[str, Any], build: Dict[str, Dict[str, Any]], used: List[Dict[str, Any]], surfaces: Optional[Dict[str, Dict[str, Any]]] = None) -> Optional[Dict[str, Any]]:
     """
     Should the proposal be built, in one sentence: the odds it buys against the best path today, what it costs in
     new screens and changes (and the screens of the proposals it uses, which must be built first), and whether other
@@ -367,7 +429,7 @@ def _decision(s: Dict[str, Any], build: Dict[str, Dict[str, Any]], used: List[Di
         return None
     today = paths.get(s["best_today"] or "")
     click = paths.get(s["best_click"] or "")
-    screens = list(dict.fromkeys(n["at"] for n in s["needs"] if n["new_surface"]))
+    screens = list(dict.fromkeys(x for n in s["needs"] if n["new_surface"] for x in [*reversed(_new_pages(n["at"], surfaces or {})), n["at"]]))
     changes = list(dict.fromkeys(n["at"] for n in s["needs"] if not n["new_surface"]))
     sizes = [(build.get(at, {}).get("effort") or {}).get("size") for at in screens]
     sized = f" ({' + '.join(sizes)})" if screens and all(sizes) else ""
@@ -545,11 +607,29 @@ def render_map(m: Dict[str, Any]) -> str:
         out.append("")
         order = "points per unit of work (S 1, M 2, L 4, XL 8)" if a["build_rank"] == "value" else "points"
         out.append(f"PROPOSED SURFACES, what the proposals need built, by {order}; a scenario's lift is split among the new screens it needs")
-        for b in a["build"]:
+        rows = {b["surface"]: b for b in a["build"]}
+        pages = {p["surface"]: p for p in a.get("pages") or []}
+        in_page = {sid for p in pages.values() for sid in p["rows"]}
+
+        def row(b: Dict[str, Any], indent: str) -> str:
             size = f"{b['effort']['size']:<2} {b['value']:>5.1f}/unit" if b.get("effort") else "size?        "
-            out.append(
-                f"  {b['surface']:<16} {b['title']:<32} +{round(b['lift'] * 100):>3} points · {size} · {_plural(len(b['scenarios']), 'scenario')} ({', '.join(b['scenarios'])}) · {_plural(b['steps'], 'step')}"
+            title = "(the page itself)" if b["surface"] in pages else b["title"]
+            return (
+                f"{indent}{b['surface']:<16} {title[:32]:<32} +{round(b['lift'] * 100):>3} points · {size} · "
+                f"{_plural(len(b['scenarios']), 'scenario')} ({', '.join(b['scenarios'])}) · {_plural(b['steps'], 'step')}"
             )
+
+        for b in a["build"]:
+            top = b["page"] or b["surface"]
+            if top in pages:
+                if b["surface"] != pages[top]["rows"][0]:
+                    continue
+                p = pages[top]
+                total = f"{p['units']} units, {p['value']:.1f}/unit" if p["value"] is not None else f"{p['units']} units so far, {len(p['unsized'])} unsized"
+                out.append(f"  {p['surface']:<16} {p['title'][:32]:<32} +{round(p['lift'] * 100):>3} points · page of {_plural(len(p['rows']), 'screen')}: {total}")
+                out.extend(row(rows[sid], "    ") for sid in p["rows"])
+            elif b["surface"] not in in_page:
+                out.append(row(b, "  "))
         if a["unsized"]:
             out.append(f"  {_plural(len(a['unsized']), 'screen')} without an effort size ({', '.join(a['unsized'])}): give each `effort: S|M|L|XL` to rank by value for cost")
     out.append("")
@@ -699,6 +779,11 @@ def render_surface(m: Dict[str, Any], sid: str) -> str:
         out.append(str(s["summary"]))
     if s["controls"]:
         out.append(f"Controls: {'; '.join(s['controls'])}")
+    if s.get("part_of"):
+        out.append(f"Part of: {titles.get(s['part_of'], s['part_of'])} ({s['part_of']})")
+    parts = [x for x in m["surfaces"] if x.get("part_of") == sid]
+    if parts:
+        out.append("Parts: " + ", ".join(f"{x['title']} ({x['id']})" for x in parts))
     if s.get("note"):
         out.append(f"Note: {' '.join(str(s['note']).split())}")
     states = {f["path"]: f["state"] for f in m["freshness"]["files"]}
@@ -728,7 +813,7 @@ def render_json(m: Dict[str, Any], scenario: Optional[str], surface: Optional[st
         keep["surface"] = next((s for s in m["surfaces"] if s["id"] == surface), None)
         keep["transitions"] = [t for t in m["transitions"] if surface in (t["from"], t["to"])]
     else:
-        keep["surfaces"] = [{k: s[k] for k in ("id", "title", "group", "status", "global", "controls", "files", "capabilities")} for s in m["surfaces"]]
+        keep["surfaces"] = [{k: s[k] for k in ("id", "title", "group", "status", "global", "controls", "files", "capabilities", "part_of")} for s in m["surfaces"]]
         keep["transitions"] = m["transitions"]
     return json.dumps(keep, indent=2, default=str)
 
@@ -736,9 +821,12 @@ def render_json(m: Dict[str, Any], scenario: Optional[str], surface: Optional[st
 def route(m: Dict[str, Any], start: str, end: str, proposed: bool = False) -> Optional[List[Dict[str, Any]]]:
     """
     The fewest moves from ``start`` to ``end`` over the map's transitions (today's only unless ``proposed``). A global
-    surface is reachable from anywhere, so a route may step onto one at any point. None when there is no route.
+    surface is reachable from anywhere, so a route may step onto one at any point, and a page's parts are reachable
+    from the page and from each other. None when there is no route.
     """
     by_id = {s["id"]: s for s in m["surfaces"]}
+    live = {sid for sid, s in by_id.items() if proposed or s.get("status") != "proposed"}
+    page = {sid: _page(sid, by_id) or sid for sid in by_id}
     edges: Dict[str, List[Dict[str, Any]]] = {}
     for t in m["transitions"]:
         if proposed or t.get("status") != "proposed":
@@ -751,6 +839,7 @@ def route(m: Dict[str, Any], start: str, end: str, proposed: bool = False) -> Op
         if here == end:
             break
         nxt = list(edges.get(here, [])) + [{"from": here, "to": g, "label": "(on every screen)", "status": "global"} for g in globals_]
+        nxt += [{"from": here, "to": sid, "label": "(on the page)", "status": "page"} for sid in live if sid != here and page[sid] == page.get(here)]
         for t in nxt:
             if t["to"] in by_id and t["to"] not in prev:
                 prev[t["to"]] = t
@@ -822,7 +911,7 @@ def render_route_yaml(m: Dict[str, Any], start: str, end: str, proposed: bool = 
             out += [f"    - at: {t['to']}"]
         out += [
             "      verbs: [Click]",
-            f"      do: {q(t.get('label') or 'move to ' + titles[t['to']])}",
+            f"      do: {q((t.get('status') != 'page' and t.get('label')) or 'move to ' + titles[t['to']])}",
             '      see: ""',
             '      why: ""',
         ]

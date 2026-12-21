@@ -171,7 +171,7 @@ export function IntoLine(props: { into?: Into; step: number; name: (id?: string)
             <span class="jr-muted">from {props.name(i().from)} · </span>
             {i().how === "missing"
               ? "no move on the map"
-              : i().label ?? (i().how === "everywhere" ? "on every screen" : i().how === "on-screen" ? "on the same screen" : "a move with no label")}
+              : i().label ?? (i().how === "everywhere" ? "on every screen" : i().how === "on-screen" ? "on the same screen" : i().how === "on-page" ? "on the same page" : "a move with no label")}
           </>
         )}
       </Show>

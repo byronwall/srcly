@@ -30,6 +30,8 @@ export interface Surface {
   effort?: Effort | null;
   /** The proposal a proposed screen comes from (a file beside the map, or "in-map"); null for today's screens. */
   proposal?: string | null;
+  /** The page this surface is a part of: the graph draws the page as a frame around its parts. */
+  part_of?: string | null;
   extra?: Record<string, unknown>;
 }
 
@@ -248,7 +250,23 @@ export interface Analysis {
    * Proposed surfaces: what the proposals need built. `lift` is each needing scenario's lift split evenly among
    * its new screens; `value` is lift points per unit of effort (null when the screen has no size).
    */
-  build: { surface: string; title: string; scenarios: string[]; steps: number; adds: string[]; lift: number; effort: Effort | null; value: number | null }[];
+  build: {
+    surface: string;
+    title: string;
+    scenarios: string[];
+    steps: number;
+    adds: string[];
+    lift: number;
+    effort: Effort | null;
+    value: number | null;
+    /** The page at the top of the screen's `part_of` chain; null for a screen that is no part. */
+    page?: string | null;
+  }[];
+  /**
+   * The build list rolled up by page: each page with parts in the list, in the order its best row ranks. `rows` are
+   * build screens, the page's own first when the page is new; `value` is null while any of them has no size.
+   */
+  pages?: { surface: string; title: string; status: string; rows: string[]; lift: number; units: number; unsized: string[]; value: number | null }[];
   /** "value" (points per unit of work) once every build screen has a size; "lift" while any lacks one. */
   build_rank: "value" | "lift";
   /** Build screens with no effort size. */
@@ -544,7 +562,20 @@ export interface LitPath {
   walks: { step: number; edge: string }[];
 }
 
-export type Into = { from: string; label: string | null; how: "move" | "everywhere" | "on-screen" | "missing"; edge?: string };
+export type Into = { from: string; label: string | null; how: "move" | "everywhere" | "on-screen" | "on-page" | "missing"; edge?: string };
+
+/** Each part (`part_of`) → the page at the top of its chain; a surface that is no part maps to itself. */
+export function pageRoots(map: JourneyMap): Map<string, string> {
+  const up = new Map(map.surfaces.filter((s) => s.part_of).map((s) => [s.id, s.part_of!]));
+  const roots = new Map<string, string>();
+  for (const s of map.surfaces) {
+    let top = s.id;
+    const seen = new Set([top]);
+    while (up.has(top) && !seen.has(up.get(top)!)) seen.add((top = up.get(top)!));
+    roots.set(s.id, top);
+  }
+  return roots;
+}
 
 /**
  * What a path lights on the graph: its surfaces with step numbers, and the transitions between consecutive
@@ -560,6 +591,7 @@ export function litPath(map: JourneyMap, path: JourneyPath | null): LitPath {
   const walks: LitPath["walks"] = [];
   if (!path) return { badges, passes, edges, unmapped, jumps, into, walks };
   const globals = new Set(map.surfaces.filter((s) => s.global).map((s) => s.id));
+  const roots = pageRoots(map);
   let prev: string | undefined;
   // `sel` is a step's `via` label and the transition the server resolved it to: an unresolved label is a missing move.
   const move = (from: string, to: string, step: number, sel?: { move: string | null }) => {
@@ -578,6 +610,8 @@ export function litPath(map: JourneyMap, path: JourneyPath | null): LitPath {
       walks.push({ step, edge: pick.id });
       return void note({ from, label: pick.label ?? null, how: "move", edge: pick.id });
     }
+    // Between a page and its parts, or two parts of one page: the person stays on the page. The frame shows it; no line.
+    if (roots.get(from) === roots.get(to)) return void note({ from, label: null, how: "on-page" });
     if (globals.has(to)) {
       jumps.push({ step, from, to, how: "everywhere" });
       return void note({ from, label: null, how: "everywhere" });
@@ -631,6 +665,25 @@ export const NODE_W = 136;
 export const NODE_H = 52;
 /** A proposed screen also shows its summary, on two more lines. */
 const NODE_H_PROPOSED = 76;
+/** A proposed screen lists its controls, one line each: the first three, then "+N more". */
+export const CONTROL_LINES = 3;
+const CONTROL_H = 14;
+
+/** The controls a proposed screen's box lists, and how many more it has. Today's screens list none. */
+export function boxControls(s: Surface): { shown: string[]; more: number } {
+  if (s.status !== "proposed") return { shown: [], more: 0 };
+  return { shown: s.controls.slice(0, CONTROL_LINES), more: Math.max(0, s.controls.length - CONTROL_LINES) };
+}
+
+/** A box's height: title and status line, then a proposed screen's controls (or, with none, its summary). */
+export function nodeHeight(s: Surface): number {
+  const c = boxControls(s);
+  if (c.shown.length) return NODE_H + 4 + CONTROL_H * (c.shown.length + (c.more ? 1 : 0));
+  return s.status === "proposed" && s.summary ? NODE_H_PROPOSED : NODE_H;
+}
+
+/** The layout id of a page's frame. */
+export const pageFrame = (id: string) => `page:${id}`;
 
 /**
  * The layout input for @draftably/runtime/graph: groups are frames, surfaces fixed-size boxes, transitions labeled lines.
@@ -643,17 +696,35 @@ export function graphInput(map: JourneyMap) {
   const used = new Set(map.surfaces.map((s) => s.group).filter((g): g is string => !!g && groupIds.has(g)));
   const ids = new Set(map.surfaces.map((s) => s.id));
   const globals = new Set(map.surfaces.filter((s) => s.global).map((s) => s.id));
+  const byId = new Map(map.surfaces.map((s) => [s.id, s]));
+  // A page (a surface some part names in `part_of`) is a frame: its own box first, then its parts, in a column.
+  const parts = new Map<string, Surface[]>();
+  for (const s of map.surfaces) if (s.part_of && ids.has(s.part_of)) parts.set(s.part_of, [...(parts.get(s.part_of) ?? []), s]);
+  const frame = (s: Surface): string | undefined =>
+    s.part_of && parts.has(s.part_of) ? pageFrame(s.part_of) : s.group && used.has(s.group) ? `g:${s.group}` : undefined;
+  // Each page before its parts, so the page's box heads its frame; the rest keep the map's order.
+  const order: Surface[] = [];
+  const put = (s: Surface) => {
+    if (order.includes(s)) return;
+    order.push(s);
+    (parts.get(s.id) ?? []).forEach(put);
+  };
+  map.surfaces.filter((s) => !(s.part_of && byId.has(s.part_of))).forEach(put);
+  map.surfaces.forEach(put);
   return {
     fit: "wide" as const,
     arrange: "row" as const,
     fold: "never" as const,
-    groups: map.groups.filter((g) => used.has(g.id)).map((g) => ({ id: `g:${g.id}`, label: g.label })),
-    nodes: map.surfaces.map((s) => ({
+    groups: [
+      ...map.groups.filter((g) => used.has(g.id)).map((g) => ({ id: `g:${g.id}`, label: g.label })),
+      ...order.filter((s) => parts.has(s.id)).map((s) => ({ id: pageFrame(s.id), arrange: "column" as const, ...(frame(s) ? { parent: frame(s) } : {}) })),
+    ],
+    nodes: order.map((s) => ({
       id: s.id,
       label: s.title,
       width: NODE_W,
-      height: s.status === "proposed" && s.summary ? NODE_H_PROPOSED : NODE_H,
-      ...(s.group && used.has(s.group) ? { parent: `g:${s.group}` } : {}),
+      height: nodeHeight(s),
+      ...(parts.has(s.id) ? { parent: pageFrame(s.id) } : frame(s) ? { parent: frame(s) } : {}),
     })),
     edges: map.transitions
       .filter((t) => ids.has(t.from) && ids.has(t.to) && t.from !== t.to && !globals.has(t.from))
