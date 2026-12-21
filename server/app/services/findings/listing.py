@@ -96,20 +96,16 @@ def _blockers(
         why = [("not-applicable", f"no {name} checked a file")]
     if not why and rule is not None and not reporters and not owners and fam == "tsc" and _no_ts_code(rule):
         why = [("unknown", f"{rule} is not a TypeScript diagnostic code: check the spelling")]
-    elif not why and rule is not None and not owners and fam is not None and view is not None:
-        # tsc, eslint and ruff record which rules they ran on which files (their coverage): the count stands only
-        # where the rule ran on every file here, the same cell the Findings view and the Explorer column show.
-        cell = view.cell(rule)
-        if cell["count"] is None:
-            kind = "not-applicable" if cell["state"] in ("off", "none") else "unknown"
-            why = [(kind, cell["reason"])]
-        elif cell["state"] == "partial":
-            why, partial = [("incomplete", cell["reason"])], True
-    if view is not None:
-        # A count the projection calls partial is a lower bound here too (a checker failed, was skipped or could
-        # not read a file): shown with why, never as N/A and never as complete.
+    elif view is not None:
+        # The projection's root cell decides, as the Findings view and the Explorer column show it: N/A where no
+        # file here ran the rule (off by config, no checker, not run), partial where the count is a lower bound
+        # (the rule did not run on every file, or a checker failed, was skipped or could not read one).
         cell = view.cell(rule or "")
-        if cell["count"] is not None and cell["state"] == "partial":
+        if cell["count"] is None:
+            partial = False
+            if not why:
+                why = [("not-applicable" if cell["state"] in ("off", "none") else "unknown", cell["reason"])]
+        elif cell["state"] == "partial":
             why, partial = why or [("incomplete", cell["reason"])], True
     return why, partial
 

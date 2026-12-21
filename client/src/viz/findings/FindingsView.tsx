@@ -39,7 +39,8 @@ export default function FindingsView(props: { rootPath: string; onOpenAt: (at: s
   // The picked rule's cell here, else the scope's: why the listed rows are not a clean 0, or only a partial count.
   const ruleCell = () => (rule() && ruleCounts.state === "ready" && ruleCounts() ? cellAt(ruleCounts()!, scope()) : null);
   const listUnchecked = () => (rule() ? (ruleCell() && ruleCell()!.n === null ? ruleCounts()!.na[scope()] : null) : unchecked());
-  const listPartial = () => ruleCell()?.partial ?? null;
+  // Why the list here is only a lower bound: the picked rule's cell, else the folder's own (a checker failed or was skipped).
+  const listPartial = () => (rule() ? (ruleCell()?.partial ?? null) : (latest()?.partial ?? null));
   const [shown, setShown] = createSignal(PAGE);
   createEffect(on([rule, stakes, scope], () => setShown(PAGE), { defer: true }));
 

@@ -78,6 +78,13 @@ def test_findings_lists_one_rule_with_a_count_and_never_reads_a_failed_checker_a
     assert not re.search(r"^Total: \d", out, re.M)
     total = next(line for line in out.splitlines() if line.startswith("Total"))
     assert total.startswith("Total (partial): 2 (from the checkers that ran; not counted: ") and "tsc (tsconfig.json) not run" in total
+    # The tsc that cannot run is planned as skipped, so the code viewer reads the file's count as a lower bound (X7).
+    from app.services.findings import overlay
+    from app.services.findings.runner import plan_tools
+
+    planned = plan_tools(root)
+    shown = overlay.file_findings(str(root / "view.ts"), run_tools(root, planned))
+    assert shown["status"] == "partial" and shown["findings"] and "tsc (tsconfig.json) not run: no node_modules/.bin/tsc" in shown["reason"]
 
     # ruff says which rules its settings turn on: one it has on and found nothing for is 0 (srcly's defaults
     # select B), one it has off is N/A, never 0.

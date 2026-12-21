@@ -678,10 +678,13 @@ def plan(root: Path, stop: Optional[Path] = None) -> list[Tool]:
     configured = _configured(root, stop)
     eslint = [config for tool, config, *_ in configured if tool == "eslint"]
     for tool, config, binary, why, skip, newer in configured:
-        if skip:
-            # Planned, so the skip is named wherever the results go (report, overlay, findings).
+        if skip or binary is None:
+            # Planned, so the skip is named wherever the results go (report, overlay, findings), and its files read
+            # as not checked by it: a count there is a lower bound. A package without its dependencies, or a
+            # configured tsc or eslint with no binary.
             name = rel_label(config, label_base)
-            out.append(SkippedTool(f"tsc:{name}", "tsc", f"tsc ({name})", config.parent, TS_EXTENSIONS, skip))
+            exts = TS_EXTENSIONS if tool == "tsc" else ESLINT_EXTENSIONS
+            out.append(SkippedTool(f"{tool}:{name}", tool, f"{tool} ({name})", config.parent, exts, skip or why))
         elif not why:
             out.append(
                 TscTool(root, config, binary, label_base, newer) if tool == "tsc"
@@ -695,6 +698,6 @@ def unscheduled(root: Path, stop: Optional[Path] = None) -> list[tuple[str, str,
     label_base = stop or root
     return [
         (tool, f"{tool} ({rel_label(config, label_base)})", why)
-        for tool, config, _, why, skip, _ in _configured(root, stop)
-        if why and not skip
+        for tool, config, binary, why, skip, _ in _configured(root, stop)
+        if why and not skip and binary is not None
     ]
