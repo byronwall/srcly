@@ -1,11 +1,34 @@
-"""Running a data-flow check from the app publishes a result only when the run finished on the same files (#877)."""
+"""Running a data-flow check from the app publishes a result only when the run finished on the same files (#877).
+The app starts the data-flow check after each scan; its result replaces the old one on the tree and in the marks."""
 
+import json
 import threading
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
 from app.services import dataflow_checks as checks
+from app.services import scan_jobs
+from app.services.dataflow import facts
+
+
+def _started(root, after=None):
+    """The check the scan started after it finished (the job is done before the check starts)."""
+    for _ in range(500):
+        check = checks.latest(root)
+        if check is not None and check is not after:
+            return check
+        threading.Event().wait(0.01)
+    raise AssertionError("no check started")
+
+
+def _wait(check):
+    for _ in range(500):
+        if check.status != "running":
+            break
+        threading.Event().wait(0.01)
+    return check
 
 
 @pytest.fixture
@@ -15,37 +38,40 @@ def run(monkeypatch, tmp_path):
     prints = {"fp": "f1"}
     monkeypatch.setattr(checks.cache, "fingerprint", lambda root: prints["fp"])
     gate = threading.Event()
+    registry = SimpleNamespace(get=lambda root: None, close=lambda root: None)
 
     def make(status="ok", reason="", wait=False, on_run=None):
-        def collect(root, **kw):
-            assert kw["fingerprint"] is None  # nothing is saved by the run itself
-            if wait:
-                gate.wait(5)
-            if on_run:
-                on_run()
-            out = SimpleNamespace(status=status, reason=reason, fingerprint=None)
-            out.as_dict = lambda: {"fingerprint": out.fingerprint}
-            return out
+        def collector(kind):
+            def collect(root, **kw):
+                assert kw["fingerprint"] is None  # nothing is saved by the run itself
+                if wait:
+                    gate.wait(5)
+                if on_run:
+                    on_run()
+                out = SimpleNamespace(status=status, reason=reason, fingerprint=None, KIND=kind)
+                out.as_dict = lambda: {"fingerprint": out.fingerprint}
+                return out
 
-        monkeypatch.setattr(checks.state, "collect", collect)
-        monkeypatch.setattr(checks.signals, "collect", collect)
+            return collect
 
-    def go(kind="state", fingerprint="f1"):
-        check = checks.start(tmp_path, fingerprint, kind)
+        monkeypatch.setattr(checks.facts, "collect", collector(checks.facts.KIND))
+        monkeypatch.setattr(checks.state, "collect", collector(checks.state.KIND))
+        monkeypatch.setattr(checks.signals, "collect", collector(checks.signals.KIND))
+
+    def go(kind="facts", fingerprint="f1"):
+        check = checks.start(tmp_path, fingerprint, kind, registry=registry)
         gate.set()
-        for _ in range(200):
-            if check.status != "running":
-                break
-            threading.Event().wait(0.01)
-        return check
+        return _wait(check)
 
-    return SimpleNamespace(make=make, go=go, saved=saved_calls, prints=prints, gate=gate)
+    return SimpleNamespace(make=make, go=go, saved=saved_calls, prints=prints, gate=gate, registry=registry)
 
 
 def test_a_finished_run_on_the_same_files_is_saved(run):
     run.make()
-    check = run.go("render")
-    assert check.status == "done" and run.saved == [("dataflow-signals", "f1")]
+    assert run.go("render").status == "done" and run.saved == [("dataflow-signals", "f1")]
+    run.saved.clear()
+    # The data-flow check saves both of its stores.
+    assert run.go("facts").status == "done" and run.saved == [("dataflow-facts", "f1"), ("dataflow-state", "f1")]
 
 
 def test_a_failed_run_publishes_nothing_and_says_why(run):
@@ -62,13 +88,126 @@ def test_a_source_edit_during_the_run_publishes_nothing(run):
 
 def test_a_cancelled_run_publishes_nothing_and_a_second_start_waits(run, tmp_path):
     run.make(wait=True, on_run=None)
-    check = checks.start(tmp_path, "f1", "state")
+    check = checks.start(tmp_path, "f1", "facts", registry=run.registry)
     with pytest.raises(RuntimeError):
         checks.start(tmp_path, "f1", "render")
-    checks.cancel(tmp_path, registry=SimpleNamespace(get=lambda root: None))
+    checks.cancel(tmp_path, registry=run.registry)
     run.gate.set()
-    for _ in range(200):
-        if check.status != "running":
-            break
-        threading.Event().wait(0.01)
-    assert check.status == "cancelled" and run.saved == []
+    assert _wait(check).status == "cancelled" and run.saved == []
+
+
+# -- the check the app starts after a scan, through a fake engine ----------------
+
+
+class FakeRegistry:
+    """The engine registry's surface the checks use: one result per op, and which engines are open."""
+
+    def __init__(self, root: Path):
+        self.root = root.resolve()
+        self.open: set[Path] = set()
+        self.closed = 0
+        self.queries: list[str] = []
+        self.defenses = [1]  # lines of a.ts with an impossible defense
+        self.on_query = lambda: None
+
+    def probe(self, root):
+        return SimpleNamespace(available=True, language="typescript", message=None, reason=None)
+
+    def get(self, root):
+        return object() if root.resolve() in self.open else None
+
+    def close(self, root):
+        self.closed += 1
+        return self.open.discard(root.resolve()) is None
+
+    def query(self, root, op, params, timeout=None):
+        self.open.add(root.resolve())
+        self.queries.append(op)
+        self.on_query()
+        head = {"outcome": "ok", "generation": 1, "programHash": "h", "tsconfig": "tsconfig.json", "typescript": "5.9.3", "nullProof": True, "reason": None}
+        if op == "fileFacts":
+            found = [{"rule": "impossible-defense", "file": "a.ts", "line": n, "column": 1, "endLine": n, "message": f"guard {n}"} for n in self.defenses]
+            return {**head, "files": [{"file": "a.ts", "jsx": False, "units": 1}], "findings": found,
+                    "counts": {"files": 1, "guards": len(found), "unproven": {}, "units": 1, "stops": 0}}
+        assert op == "stateSignals"
+        return {**head, "files": ["a.ts"], "clusters": [], "tokens": [], "statuses": [],
+                "counts": {"files": 1, "clusters": 0, "tokens": 0, "stuck": 0, "stale": 0, "statuses": 0}}
+
+
+@pytest.fixture
+def engine(monkeypatch, tmp_path):
+    fake = FakeRegistry(tmp_path)
+    monkeypatch.setattr(checks.dataflow_engine, "registry", fake)
+    monkeypatch.setenv("SRCLY_DATAFLOW_AUTO", "1")
+    return fake
+
+
+def test_auto_start_runs_once_per_fingerprint_saves_both_and_closes_what_it_opened(engine, monkeypatch, tmp_path):
+    (tmp_path / "a.ts").write_text("x\n")
+    prints = {"fp": "f1"}
+    monkeypatch.setattr(checks.cache, "fingerprint", lambda root: prints["fp"])
+    check = _wait(checks.auto_start(tmp_path, "f1"))
+    assert check.status == "done" and engine.queries == ["fileFacts", "stateSignals"]
+    assert facts.snapshot(tmp_path, "f1").status == "ok" and checks.state.snapshot(tmp_path, "f1").status == "ok"
+    assert engine.open == set() and engine.closed == 1  # it started the engine, so it closed it
+    assert checks.auto_start(tmp_path, "f1") is None  # once per fingerprint
+
+    # An engine the user already opened stays open.
+    engine.open.add(tmp_path.resolve())
+    assert _wait(checks.auto_start(tmp_path, "f2")).status == "stale"  # the files are still at f1: nothing saved for f2
+    assert engine.open == {tmp_path.resolve()} and engine.closed == 1
+    assert facts.snapshot(tmp_path, "f2").status == "na"
+
+    # The source moves while the run reads it: nothing is saved, and the old result stays the one for f1.
+    engine.on_query = lambda: prints.update(fp="f4")
+    assert _wait(checks.auto_start(tmp_path, "f3")).status == "stale"
+    assert facts.snapshot(tmp_path, "f3").reason.startswith("Checked on older source")
+
+    monkeypatch.setenv("SRCLY_DATAFLOW_AUTO", "0")
+    assert checks.auto_start(tmp_path, "f5") is None
+
+
+def test_one_server_session_scan_check_edit_rescan_never_shows_the_old_result(engine, monkeypatch, tmp_path):
+    from app.routers.files import _facts_markers
+
+    monkeypatch.setattr(scan_jobs, "manager", scan_jobs.ScanJobManager())
+    source = tmp_path / "a.ts"
+    source.write_text("export const a = 1;\n")
+
+    def metric(job):
+        tree = json.loads(job.result_json_overlaid(None))
+        node = next(c for c in tree["children"] if c["name"] == "a.ts")
+        m = node.get("metrics") or {}
+        return m.get("dataflow_impossible_defenses"), (m.get("na_reasons") or {}).get("dataflow_impossible_defenses"), tree
+
+    gate = threading.Event()
+    engine.on_query = lambda: gate.wait(5)
+    first = scan_jobs.manager.start(tmp_path)
+    assert first.wait(60)
+    started = _started(tmp_path)
+    # The check runs after the scan; the tree says so, and its cached bytes are rebuilt when the check ends.
+    value, reason, _ = metric(first)
+    assert (value, reason) == (None, "Calculating: the data-flow check is running")
+    gate.set()
+    _wait(started)
+    value, _, tree = metric(first)
+    assert value == 1
+    shown = tree["facts_snapshot"]
+    assert _facts_markers(source.resolve(), str(tmp_path), shown)["dataflow_impossible_defenses"]
+
+    # Edit the file: the next scan runs the check again, which now finds nothing.
+    engine.defenses = []
+    gate.clear()
+    source.write_text("export const a: number | null = 1;\n")
+    second = scan_jobs.manager.start(tmp_path)
+    assert second is not first and second.wait(60)
+    again = _started(tmp_path, after=started)
+    value, reason, _ = metric(second)
+    assert value is None and reason == "Calculating: the data-flow check is running"
+    assert _facts_markers(source.resolve(), str(tmp_path), shown) == {}  # the file changed after the old run read it
+    gate.set()
+    assert _wait(again).status == "done"
+    value, _, tree = metric(second)
+    assert value == 0 and tree["facts_snapshot"] != shown
+    # The first job's tree is for the old files: its cached overlay no longer shows the old count.
+    assert metric(first)[1].startswith("Checked on older source")

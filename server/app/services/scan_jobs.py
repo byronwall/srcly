@@ -381,6 +381,8 @@ class ScanJob(ScanObserver):
         job._result_json = entry.data
         job._done.set()
         job.start_findings()
+        # The data-flow check fills the tree's data-flow metrics in the background; the result never waits for it.
+        dataflow_checks.auto_start(job.root_path, job.fingerprint)
         return job
 
     def run(self) -> None:
@@ -400,6 +402,7 @@ class ScanJob(ScanObserver):
             self._finish("failed", error=f"{type(exc).__name__}: {exc}")
         else:
             self._finish("complete", result=tree)
+            dataflow_checks.auto_start(self.root_path, self.fingerprint)
             self._save_to_cache()
 
     def _save_to_cache(self) -> None:

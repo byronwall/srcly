@@ -17,6 +17,12 @@ def no_inherited_git_env(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def no_dataflow_auto_check(monkeypatch):
+    """No scan starts the data-flow check (and Node) by itself; a test that wants it turns it on."""
+    monkeypatch.setenv("SRCLY_DATAFLOW_AUTO", "0")
+
+
+@pytest.fixture(autouse=True)
 def isolated_analysis_cache(tmp_path_factory, monkeypatch):
     """Keep every test's analysis cache out of the real user cache dir."""
     monkeypatch.setenv(cache.CACHE_DIR_ENV, str(tmp_path_factory.mktemp("srcly-cache")))
