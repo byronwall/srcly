@@ -1045,3 +1045,54 @@ def test_an_expectation_shows_its_recorded_test_result_and_goes_stale_on_a_new_c
     assert journeys.record(root, rel, "s1", 1, "pass")["evidence"]["why"] == "recorded with uncommitted changes (src/home.ts)"
     _git(root, "checkout", "-q", "src/home.ts")
     assert journeys.load(root, rel)["scenarios"][0]["expect"][0]["evidence"]["state"] == "stale"
+
+
+PAGES = """
+map: pages
+groups: {app: App}
+surfaces:
+  start: {title: Start, group: app}
+  page: {title: My page, group: app, status: proposed, effort: S}
+  part_a: {title: Part A, part_of: page, status: proposed, effort: M, controls: [One, Two, Three, Four]}
+  part_b: {title: Part B, part_of: page, status: proposed, effort: S}
+transitions:
+  - {from: start, to: page, label: Open the page}
+scenarios:
+  - id: s1
+    title: Use both parts
+    paths:
+      - {name: Today, kind: click, steps: [{at: start, verbs: [Read], p: 0.2}]}
+      - name: Proposed
+        kind: proposed
+        steps:
+          - {at: start, verbs: [Read], p: 1, adds: exists today}
+          - {at: part_a, via: [page], verbs: [Click], do: Open the page, p: 0.9, adds: part a}
+          - {at: part_b, verbs: [Read], p: 0.9, adds: part b}
+"""
+
+
+def test_a_page_frames_its_parts_moves_inside_it_are_free_and_the_build_list_rolls_up(tmp_path: Path) -> None:
+    (tmp_path / "docs/journeys").mkdir(parents=True)
+    path = tmp_path / "docs/journeys/pages.yaml"
+    path.write_text(PAGES)
+    m = journeys.load(tmp_path, "docs/journeys/pages.yaml", proposal="all")
+    # A part takes its page's group; a move from the page into a part, or between parts, needs no transition.
+    part_a = next(s for s in m["surfaces"] if s["id"] == "part_a")
+    assert (part_a["part_of"], part_a["group"]) == ("page", "app")
+    assert {"missing-move", "unknown-field", "unknown-page"}.isdisjoint(_codes(m))
+    # The page is needed by the scenario that stands only on its parts, and heads their roll-up with the total.
+    a = m["analysis"]
+    assert {b["surface"]: b["page"] for b in a["build"]} == {"page": None, "part_a": "page", "part_b": "page"}
+    (page,) = a["pages"]
+    assert (page["surface"], page["rows"][0], sorted(page["rows"]), page["units"]) == ("page", "page", ["page", "part_a", "part_b"], 4)
+    assert "3 new screens (S + M + S)" in a["scenarios"][0]["decision"]["sentence"]
+    text = journeys_digest.render_map(m)
+    assert "page of 3 screens: 4 units" in text and "(the page itself)" in text
+    assert [t["to"] for t in journeys_digest.route(m, "start", "part_b", proposed=True)] == ["page", "part_b"]
+
+    # A part_of that names no surface, and a loop of part_of, are errors; the bad part_of is dropped.
+    path.write_text(PAGES.replace("part_of: page, status: proposed, effort: S", "part_of: pgae, status: proposed, effort: S").replace("page: {title: My page,", "page: {title: My page, part_of: part_a,"))
+    m = journeys.load(tmp_path, "docs/journeys/pages.yaml", proposal="all")
+    bad = {p["code"]: p for p in m["problems"] if p["severity"] == "error"}
+    assert set(bad) == {"unknown-page", "page-cycle"} and "did you mean 'page'?" in bad["unknown-page"]["fix"]
+    assert all(s["part_of"] is None for s in m["surfaces"] if s["id"] in ("page", "part_a", "part_b"))

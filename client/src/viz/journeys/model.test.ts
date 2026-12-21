@@ -49,6 +49,28 @@ describe("litPath", () => {
   });
 });
 
+describe("a page and its parts (part_of)", () => {
+  const part = (id: string, extra = {}) => ({ id, title: id, status: "proposed", part_of: "find", controls: ["A", "B", "C", "D"], files: [], capabilities: [], shots: [], ...extra });
+  // The parts come before their page in the file; the page still heads its frame.
+  const paged = { ...map, surfaces: [part("a", { group: "start" }), part("b"), ...map.surfaces] } as JourneyMap;
+
+  it("stays on the page between the page and its parts: no move is missing and no hop is drawn", () => {
+    const lit = litPath(paged, path([step("home"), step("find"), step("a"), step("b")]));
+    expect(lit.unmapped).toEqual([]);
+    expect(lit.jumps).toEqual([]);
+    expect([3, 4].map((n) => lit.into.get(n)?.how)).toEqual(["on-page", "on-page"]);
+  });
+
+  it("lays the page out as a frame in its group, its own box first, then its parts", () => {
+    const g = graphInput(paged);
+    expect(g.groups).toContainEqual({ id: "page:find", arrange: "column" });
+    const inFrame = g.nodes.filter((n) => n.parent === "page:find").map((n) => n.id);
+    expect(inFrame).toEqual(["find", "a", "b"]);
+    // A proposed part lists three controls and "+1 more": four lines under its title.
+    expect(g.nodes.find((n) => n.id === "a")!.height).toBeGreaterThan(g.nodes.find((n) => n.id === "home")!.height + 3 * 14);
+  });
+});
+
 describe("via label", () => {
   // Two moves from home to list; the server resolves the step's `via` label to one of them (resolve_via).
   const two = { ...map, transitions: [...map.transitions, { id: "t4", from: "home", to: "list", label: "Quick view", status: "today" }] } as JourneyMap;
