@@ -3,18 +3,18 @@ import type { DefenseRecord, SinkMetrics } from "../types";
 import { locationOf } from "./graph";
 
 export function isCertaintyBoundaryDefense(defense: DefenseRecord) {
-  return /parser-boundary|compatibility|optional|solid prop default|api-choice/i.test(
+  return /boundary|compatibility|optional|solid prop default|api-choice/i.test(
     defense.origin ?? "",
   );
 }
 
 export function defenseRecord(ts: typeof TypeScript, checker: TypeScript.TypeChecker, guardedExpression: TypeScript.Expression, node: TypeScript.Node, operation: string): DefenseRecord {
-  const runtimeBoundary = runtimeBoundaryFallback(
-    ts,
-    checker,
-    guardedExpression,
-  );
   const typeVerdict = getNullishStatus(ts, checker, guardedExpression);
+  // A type that holds no null is a claim; "impossible" needs the code to prove it too.
+  // The parser row names its origin whatever the type says, as it always has.
+  const runtimeBoundary = typeVerdict === "impossible"
+    ? unprovenNonNull(ts, checker, guardedExpression)
+    : runtimeBoundaryFallback(ts, checker, guardedExpression);
   const verdict =
     typeVerdict === "impossible" && runtimeBoundary ? "possible" : typeVerdict;
   const sourceFile = node.getSourceFile();
@@ -138,6 +138,156 @@ function expressionHasIdentifierOrPropertyRead(ts: typeof TypeScript, expression
   };
   visit(expression);
   return found;
+}
+
+/**
+ * Why a type with no null in it is a claim the code does not prove; null when
+ * every step is on the trusted list. Closed by allow-list: a form the list does
+ * not name is `unclassified`, so it never reads "impossible".
+ *
+ * A `presence` reason (the value may be missing at run time: an unchecked index
+ * read, a `let`, a global, a host API) counts for the guarded value and for a
+ * receiver inside an optional chain; outside a chain a missing receiver throws
+ * before the guard runs. A `claim` reason (an asserted or untyped source: the
+ * type itself may be wrong) counts for every receiver.
+ *
+ * Whether index reads are checked (`noUncheckedIndexedAccess`) is read from the
+ * read's own type, so each checker answers with its own Program's options: a
+ * read through an index signature whose type holds no null or undefined is
+ * unchecked.
+ */
+export function unprovenNonNull(ts: typeof TypeScript, checker: TypeScript.TypeChecker, expression: TypeScript.Expression): { origin: string } | null {
+  const parser = runtimeBoundaryFallback(ts, checker, expression);
+  if (parser) return parser;
+  const typeOf = (node: TypeScript.Node) => checker.getTypeAtLocation(node);
+  const holdsNullish = (type: TypeScript.Type) =>
+    (type.isUnion() ? type.types : [type]).some((member) => (member.flags & (ts.TypeFlags.Null | ts.TypeFlags.Undefined | ts.TypeFlags.Any | ts.TypeFlags.Unknown)) !== 0);
+  const untyped = (node: TypeScript.Node) => (typeOf(node).flags & (ts.TypeFlags.Any | ts.TypeFlags.Unknown)) !== 0;
+  const hostOnly = (symbol: TypeScript.Symbol | undefined) => {
+    const declarations = symbol?.declarations ?? [];
+    return declarations.length > 0 && declarations.every((d) => /[/\\]lib\.(?:dom|webworker)[^/\\]*\.d\.ts$/.test(d.getSourceFile().fileName));
+  };
+  const paren = (node: TypeScript.Expression): TypeScript.Expression => (ts.isParenthesizedExpression(node) ? paren(node.expression) : node);
+
+  const reason = (expression: TypeScript.Expression, depth: number, claimOnly: boolean): string | null => {
+    if (depth > 8) return "unclassified";
+    const node = paren(expression);
+    const presence = (why: string) => (claimOnly ? null : why);
+    if (ts.isAsExpression(node) || ts.isTypeAssertionExpression(node) || ts.isNonNullExpression(node)) return "asserted-type";
+    if (ts.isAwaitExpression(node) && ts.isCallExpression(paren(node.expression))) return callReason(paren(node.expression) as TypeScript.CallExpression, depth, claimOnly, true);
+    if (ts.isSatisfiesExpression(node) || ts.isAwaitExpression(node)) return reason(node.expression, depth + 1, claimOnly);
+    if (ts.isElementAccessExpression(node)) {
+      // Inside an optional chain a missing receiver gives undefined instead of throwing, so its presence counts
+      // too, unless only claims count here already.
+      const claim = reason(node.expression, depth + 1, claimOnly || !ts.isOptionalChain(node));
+      if (claim) return claim;
+      const receiver = checker.getNonNullableType(typeOf(node.expression));
+      const index = paren(node.argumentExpression);
+      if (checker.isTupleType(receiver) && ts.isNumericLiteral(index)) return null;
+      if (ts.isStringLiteralLike(index) && receiver.getProperty(index.text)) return null;
+      return holdsNullish(typeOf(node)) ? null : presence("unchecked-index");
+    }
+    if (ts.isPropertyAccessExpression(node)) {
+      if (ts.isIdentifier(node.expression) && ["globalThis", "window", "self"].includes(node.expression.text)) return presence("ambient-global");
+      const claim = reason(node.expression, depth + 1, claimOnly || !ts.isOptionalChain(node));
+      if (claim) return claim;
+      const receiver = checker.getNonNullableType(typeOf(node.expression));
+      const declared = receiver.isUnion() ? receiver.types.every((t) => t.getProperty(node.name.text)) : Boolean(receiver.getProperty(node.name.text));
+      if (!declared) return holdsNullish(typeOf(node)) ? null : presence("unchecked-index");
+      const property = checker.getSymbolAtLocation(node.name);
+      if (hostOnly(property)) return presence("host-api");
+      // `field!: T` asserts the field is set before any read.
+      if (property?.valueDeclaration && ts.isPropertyDeclaration(property.valueDeclaration) && property.valueDeclaration.exclamationToken) return presence("asserted-type");
+      return null;
+    }
+    if (ts.isCallExpression(node)) return callReason(node, depth, claimOnly, false);
+    if (ts.isNewExpression(node)) return node.typeArguments?.length ? "asserted-type" : null;
+    if (ts.isBinaryExpression(node)) {
+      const operator = node.operatorToken.kind;
+      if (operator === ts.SyntaxKind.BarBarToken || operator === ts.SyntaxKind.QuestionQuestionToken || operator === ts.SyntaxKind.AmpersandAmpersandToken) {
+        return reason(node.left, depth + 1, claimOnly) ?? reason(node.right, depth + 1, claimOnly);
+      }
+      if (operator === ts.SyntaxKind.CommaToken || (operator >= ts.SyntaxKind.FirstAssignment && operator <= ts.SyntaxKind.LastAssignment)) return reason(node.right, depth + 1, claimOnly);
+      return null; // arithmetic, comparison, `in`, `instanceof`: a primitive the operator makes
+    }
+    if (ts.isConditionalExpression(node)) return reason(node.whenTrue, depth + 1, claimOnly) ?? reason(node.whenFalse, depth + 1, claimOnly);
+    if (ts.isLiteralExpression(node) || ts.isTemplateExpression(node) || ts.isObjectLiteralExpression(node) || ts.isArrayLiteralExpression(node) ||
+        ts.isArrowFunction(node) || ts.isFunctionExpression(node) || ts.isClassExpression(node) || ts.isPrefixUnaryExpression(node) ||
+        ts.isPostfixUnaryExpression(node) || ts.isTypeOfExpression(node) || ts.isJsxElement(node) || ts.isJsxSelfClosingElement(node) || ts.isJsxFragment(node) ||
+        node.kind === ts.SyntaxKind.ThisKeyword || node.kind === ts.SyntaxKind.TrueKeyword || node.kind === ts.SyntaxKind.FalseKeyword) return null;
+    if (ts.isIdentifier(node)) return identifierReason(node, depth, claimOnly, presence);
+    return "unclassified";
+  };
+
+  // A call is proven by its callee's return type, unless the callee is first-party code: then by what its body returns,
+  // since `const at = (i: number) => rows[i]` returns an unchecked index read whatever its type says. An async or
+  // generator function's call is a new promise or iterator; awaiting it reads what the body returns.
+  const callReason = (call: TypeScript.CallExpression, depth: number, claimOnly: boolean, awaited: boolean): string | null => {
+    if (call.typeArguments?.length) return "asserted-type";
+    const declaration = checker.getResolvedSignature(call)?.declaration;
+    if (!declaration || !ts.isFunctionLike(declaration) || ts.isJSDocSignature(declaration)) return null;
+    const body = (declaration as TypeScript.FunctionLikeDeclaration).body;
+    const file = declaration.getSourceFile();
+    if (!body || file.isDeclarationFile || /[/\\]node_modules[/\\]/.test(file.fileName)) return null;
+    const async = (ts.getCombinedModifierFlags(declaration as TypeScript.Declaration) & ts.ModifierFlags.Async) !== 0;
+    if ((declaration as TypeScript.FunctionLikeDeclaration).asteriskToken || (async && !awaited)) return null;
+    if (!ts.isBlock(body)) return reason(body, depth + 1, claimOnly);
+    const returned: TypeScript.Expression[] = [];
+    const collect = (node: TypeScript.Node) => {
+      if (ts.isFunctionLike(node) || ts.isClassLike(node)) return;
+      if (ts.isReturnStatement(node) && node.expression) returned.push(node.expression);
+      ts.forEachChild(node, collect);
+    };
+    collect(body);
+    for (const expression of returned) {
+      const why = reason(expression, depth + 1, claimOnly);
+      if (why) return why;
+    }
+    return null;
+  };
+
+  const identifierReason = (node: TypeScript.Identifier, depth: number, claimOnly: boolean, presence: (why: string) => string | null): string | null => {
+    let symbol = checker.getSymbolAtLocation(node);
+    if (symbol && symbol.flags & ts.SymbolFlags.Alias) symbol = checker.getAliasedSymbol(symbol);
+    const declaration = symbol?.valueDeclaration;
+    if (!declaration) return "unclassified";
+    if (declaration.getSourceFile().isDeclarationFile) return presence("ambient-global");
+    if (ts.isParameter(declaration) || ts.isFunctionDeclaration(declaration) || ts.isClassDeclaration(declaration) || ts.isEnumDeclaration(declaration) || ts.isModuleDeclaration(declaration)) return null;
+    if (ts.isBindingElement(declaration)) {
+      const pattern = declaration.parent;
+      const array = ts.isArrayBindingPattern(pattern);
+      let holder: TypeScript.Node = pattern.parent;
+      while (ts.isBindingElement(holder)) holder = holder.parent.parent;
+      // An array pattern reads by index: unchecked unless the source is a tuple or the binding's type holds undefined.
+      const arrayRead = () => (checker.isTupleType(checker.getNonNullableType(typeOf(pattern))) || holdsNullish(typeOf(declaration)) ? null : presence("unchecked-index"));
+      if (ts.isParameter(holder)) return array ? arrayRead() : null;
+      if (!ts.isVariableDeclaration(holder) || !holder.initializer) return "unclassified";
+      if (untyped(holder.initializer)) return "untyped-source";
+      const claim = reason(holder.initializer, depth + 1, true);
+      if (claim) return claim;
+      if (array) return arrayRead();
+      if (declaration.dotDotDotToken) return null;
+      // An object pattern reads a declared property, or an index signature.
+      const key = declaration.propertyName ?? declaration.name;
+      if (!ts.isIdentifier(key) && !ts.isStringLiteralLike(key)) return "unclassified";
+      const source = checker.getNonNullableType(typeOf(pattern));
+      return source.getProperty(key.text) || holdsNullish(typeOf(declaration)) ? null : presence("unchecked-index");
+    }
+    if (ts.isVariableDeclaration(declaration)) {
+      const list = declaration.parent;
+      if (ts.isCatchClause(list)) return null;
+      if (!ts.isVariableDeclarationList(list)) return "unclassified";
+      if (ts.isForOfStatement(list.parent) || ts.isForInStatement(list.parent)) return null;
+      if (!(list.flags & ts.NodeFlags.Const)) return presence("reassigned-binding");
+      if (!declaration.initializer) return "unclassified";
+      if (untyped(declaration.initializer)) return "untyped-source";
+      return reason(declaration.initializer, depth + 1, claimOnly);
+    }
+    return "unclassified";
+  };
+
+  const why = reason(expression, 0, false);
+  return why ? { origin: `${why} boundary` } : null;
 }
 
 // TypeScript usually reports `array[index]` as the element type unless the

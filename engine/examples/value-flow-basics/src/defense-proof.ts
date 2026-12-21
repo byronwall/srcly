@@ -1,0 +1,65 @@
+// Impossible defenses need a proof (`unprovenNonNull` in source-defenses.ts).
+// Every guard here is a `??` or a `?.` read whose guarded value has a type with
+// no null or undefined in it. The comment on each line is what `defenseRecord`
+// must answer: `impossible` only when the code proves the value is there, else
+// the boundary that leaves it open, one answer per guard in source order.
+
+type Row = { kind: string; node: { path: string } };
+type Point = [number, number];
+
+function pick<T>(items: unknown[]): T {
+  return items[0] as T;
+}
+
+function make(): Row {
+  return { kind: "made", node: { path: "" } };
+}
+
+class Holder {
+  field!: Row;
+  read() {
+    return this.field?.kind; // expect: asserted-type boundary
+  }
+}
+
+export function proofs(rows: Row[], byKey: Record<string, Row>, pair: Point, row: Row, input: unknown) {
+  const out: unknown[] = [new Holder().read()];
+  const local = row.kind;
+  const raw: Row = JSON.parse("{}");
+  const { anything } = byKey;
+  const [first] = rows;
+  const at = (index: number) => rows[index];
+  let current = row;
+  current = rows.length ? row : row;
+  for (const item of rows) out.push(item?.kind); // expect: impossible
+
+  out.push(row.kind ?? "none"); // expect: impossible
+  out.push(row?.kind); // expect: impossible
+  out.push(pair[0] ?? 0); // expect: impossible
+  out.push(row["kind"] ?? ""); // expect: impossible
+  out.push(row.kind.trim() ?? ""); // expect: impossible
+  out.push(local ?? ""); // expect: impossible
+  out.push(make()?.kind); // expect: impossible
+  out.push((row.kind || "x") ?? ""); // expect: impossible
+
+  out.push(rows[0]?.kind); // expect: parser-boundary fallback
+  out.push(rows[rows.length - 1]?.kind); // expect: unchecked-index boundary
+  out.push(byKey[row.kind] ?? row); // expect: unchecked-index boundary
+  out.push(byKey.anything?.kind); // expect: unchecked-index boundary
+  out.push(rows[0]?.node.path ?? ""); // expect: unchecked-index boundary; parser-boundary fallback
+  out.push(anything ?? row); // expect: unchecked-index boundary
+  out.push(first?.kind); // expect: unchecked-index boundary
+  out.push(at(1)?.kind); // expect: unchecked-index boundary
+  out.push((input as Row)?.kind); // expect: asserted-type boundary
+  out.push((input as Row).kind ?? ""); // expect: asserted-type boundary
+  out.push(row!.kind ?? ""); // expect: asserted-type boundary
+  out.push(pick<Row>(rows)?.kind); // expect: asserted-type boundary
+  out.push(current?.kind); // expect: reassigned-binding boundary
+  out.push(raw?.kind); // expect: untyped-source boundary
+  out.push(globalThis.document?.title); // expect: ambient-global boundary
+  out.push(window.location?.href); // expect: ambient-global boundary
+  out.push(document?.title); // expect: ambient-global boundary
+  out.push(document.body?.tagName); // expect: host-api boundary
+  out.push(String.raw`x` ?? ""); // expect: unclassified boundary
+  return out;
+}
