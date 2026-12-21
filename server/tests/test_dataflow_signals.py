@@ -44,15 +44,17 @@ def _tree() -> dict:
         "path": ROOT,
         "metrics": {},
         "children": [
-            {"name": "src", "type": "folder", "path": f"{ROOT}/src", "metrics": {}, "children": [file("a.tsx"), file("b.ts"), file("c.tsx"), file("d.py"), file("e.tsx")]}
+            {"name": "src", "type": "folder", "path": f"{ROOT}/src", "metrics": {}, "children": [file("a.tsx"), file("b.ts"), file("c.tsx"), file("d.py"), file("e.tsx"), file("f.d.ts")]}
         ],
     }
 
 
 def test_overlay_paths_max_and_a_file_without_jsx_or_outside_the_program_is_na():
     tree = signals.apply_to_tree(_tree(), signals.Signals(ROOT, "ok", result=_result()))
-    a, b, c, py, e = tree["children"][0]["children"]
+    a, b, c, py, e, decl = tree["children"][0]["children"]
     assert (a["metrics"]["dataflow_path_depth"], a["metrics"]["dataflow_relay_hops"]) == (9, 1)
+    # A declaration file: N/A with the same reason the facts metrics give (TASK-0191 break-it X8).
+    assert decl["metrics"]["na_reasons"] == {m: facts.DECLARATION for m in signals.FIELDS}
     # No JSX: never 0, N/A with why, for each of the four.
     assert {m: b["metrics"][m] for m in signals.FIELDS} == {m: None for m in signals.FIELDS}
     assert b["metrics"]["na_reasons"] == {m: signals.NO_JSX for m in signals.FIELDS}

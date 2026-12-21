@@ -27,6 +27,8 @@ R = TypeVar("R", bound="Report")
 TS_SUFFIXES = (".ts", ".tsx", ".mts", ".cts")
 # The N/A reason of a tier-1 metric while the data-flow check (facts and state) runs for the root.
 RUNNING = "Calculating: the data-flow check is running"
+# The N/A reason every data-flow metric gives a `.d.ts` file.
+DECLARATION = "Declaration files hold no code to check"
 
 # Saved file → (its mtime, the parsed result): the app reads it on every tree request.
 _memo: dict[Path, tuple[float, Any]] = {}

@@ -20,7 +20,7 @@ from typing import Any, Callable, Optional
 from app.services.analysis_types import RENDER_METRICS
 from app.services.dataflow import saved
 from app.services.dataflow.models import FileSignalsResult
-from app.services.dataflow.saved import TS_SUFFIXES
+from app.services.dataflow.saved import DECLARATION, TS_SUFFIXES
 
 # The legacy report on a big app takes minutes; ``SRCLY_DATAFLOW_TIMEOUT`` still overrides it.
 SIGNALS_TIMEOUT = 1800.0
@@ -116,7 +116,7 @@ def apply_to_tree(
     """
     Set the render-path metrics on every TS/TSX file of a ``Node`` JSON tree
     and roll them into folders (the worst path below). A TS file the engine did
-    not analyze, or one with no JSX, is N/A with the reason, never 0; other
+    not analyze, one with no JSX, or a ``.d.ts``, is N/A with the reason, never 0; other
     languages stay unmeasured. The root gets ``dataflow`` (status and reason).
     """
     per_file = signals.per_file()
@@ -127,7 +127,10 @@ def apply_to_tree(
         kind = node.get("type")
         if kind == "file":
             path = path_of(node.get("path", ""))
-            if path is None or not path.endswith(TS_SUFFIXES) or path.endswith(".d.ts"):
+            if path is None or not path.endswith(TS_SUFFIXES):
+                return None
+            if path.endswith(".d.ts"):
+                _set(metrics, None, DECLARATION)
                 return None
             if path not in per_file:
                 _set(metrics, None, missing)

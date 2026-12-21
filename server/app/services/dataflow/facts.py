@@ -21,7 +21,7 @@ from typing import Any, Callable, Optional
 from app.services.analysis_types import FACTS_METRICS
 from app.services.dataflow import saved
 from app.services.dataflow.models import FileFactsResult
-from app.services.dataflow.saved import RUNNING, TS_SUFFIXES
+from app.services.dataflow.saved import DECLARATION, RUNNING, TS_SUFFIXES
 
 KIND = "dataflow-facts"
 # Tier 1 reads the Program and its checker: about 5 s on a 250-file app; a cold Program on a big app takes longer.
@@ -44,7 +44,6 @@ assert set(COUNTED.values()) == FACTS_METRICS
 
 NOT_RUN = "Not checked yet: run the data-flow check (the app runs it after a scan; or `srcly report`)"
 STALE = "Checked on older source: run the data-flow check again"
-DECLARATION = "Declaration files hold no code to check"
 NOT_IN_PROGRAM = "Not in the data-flow program (a test, or outside its tsconfig)"
 NO_JSX = "No JSX in this file: this metric reads components"
 NO_NULL_PROOF = "No null proof: strictNullChecks is off"
