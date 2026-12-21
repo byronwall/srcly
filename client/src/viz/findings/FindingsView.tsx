@@ -1,0 +1,230 @@
+import { createEffect, createMemo, createResource, createSignal, For, Match, on, Show, Switch } from "solid-js";
+import { location, replace } from "../../navigation/store";
+import { scanStore } from "../../state/scanStore";
+import { ViewTools } from "../viewToolbar";
+import { fetchFindingRows, filterRows, scopeOf, STAKES, type FindingRow, type FindingsPayload, type RuleEntry, type Stakes } from "./model";
+
+const PAGE = 50;
+const nf = new Intl.NumberFormat("en-US");
+const DOT: Record<Stakes, string> = { bug: "var(--plc-error)", dead: "var(--plc-warning)", style: "var(--plc-on-disabled)" };
+
+/**
+ * Every finding of the scan's checks in one place, ranked as `srcly findings` ranks them: a rule list grouped by
+ * stakes, and the rows with full messages. The file tree sets the folder (`at`); a row opens the code at its line.
+ */
+export default function FindingsView(props: { rootPath: string; onOpenAt: (at: string, line?: number) => void }) {
+  const scope = () => scopeOf(location().at);
+  // The tree's findings status changes when the checks finish: read the rows again then.
+  const status = () => (scanStore.data()?.findings as { status?: string } | undefined)?.status;
+  const [data] = createResource(
+    () => (scanStore.scanId() ? { id: scanStore.scanId()!, at: scope(), status: status() } : null),
+    (k) => fetchFindingRows(k.id, k.at),
+  );
+  const latest = () => data.latest as FindingsPayload | undefined;
+  const rule = () => location().frule;
+  const stakes = () => location().fstakes as Stakes | undefined;
+  const rows = createMemo(() => filterRows(latest()?.rows ?? [], rule(), stakes()));
+  const [shown, setShown] = createSignal(PAGE);
+  createEffect(on([rule, stakes, scope], () => setShown(PAGE), { defer: true }));
+
+  const pick = (r?: RuleEntry, level?: Stakes) => replace({ frule: r?.rule, fstakes: r?.stakes ?? level, frow: undefined });
+  const open = (row: FindingRow, at = row.open) => {
+    if (!at) return;
+    replace({ frow: String(row.id) });
+    props.onOpenAt(at.path, at.line);
+  };
+
+  return (
+    <div class="flex h-full min-h-0 w-full bg-[var(--plc-surface)]" data-view="findings" data-findings-status={latest()?.status ?? "loading"}>
+      <Show when={latest()?.status === "ok"}>
+        <ViewTools>
+          <div class="flex min-w-0 items-baseline gap-2 whitespace-nowrap px-1 text-[12px] tabular-nums text-[var(--plc-on-muted)]" data-findings-summary>
+            <span class="font-semibold text-[var(--plc-on-surface)]">{nf.format(latest()!.total ?? 0)} findings</span>
+            <span>{latest()!.checks.filter((c) => c.status === "ok").length} checks ran</span>
+            <Show when={!latest()!.complete}>
+              <span
+                class="text-[var(--plc-warning)]"
+                title={latest()!.not_checked.map((c) => `${c.checker}: ${c.reason}`).join("\n")}
+                data-findings-incomplete
+              >
+                {latest()!.not_checked.length} not checked
+              </span>
+            </Show>
+          </div>
+        </ViewTools>
+      </Show>
+      <Switch>
+        <Match when={!latest() && data.error}>
+          <Note>{String(data.error?.message ?? data.error)}</Note>
+        </Match>
+        <Match when={!latest()}>
+          <Note>Reading the findings…</Note>
+        </Match>
+        <Match when={latest()!.status === "running"}>
+          <Note>Checks are still running. The findings show here when they finish.</Note>
+        </Match>
+        <Match when={latest()!.status !== "ok"}>
+          <Note>Not checked: {latest()!.reason || "the checks did not run"}.</Note>
+        </Match>
+        <Match when={latest()}>
+          {(d) => (
+            <>
+              <RuleList data={d()} rule={rule()} stakes={stakes()} onPick={pick} />
+              <section class="min-w-0 flex-1 overflow-y-auto px-4 py-3" aria-label="Findings" data-findings-list>
+                <div class="mb-2 flex items-baseline gap-2 text-[13px] tabular-nums">
+                  <span class="font-semibold" data-findings-shown>
+                    {nf.format(rows().length)} {rows().length === 1 ? "finding" : "findings"}
+                  </span>
+                  <span class="truncate text-[var(--plc-on-subtle)]">
+                    {rule() ? `${rule()} · ${stakes()}` : stakes() ? STAKES.find((s) => s.id === stakes())!.label : "all rules"}
+                    {scope() ? ` in ${scope()}` : ""}
+                  </span>
+                  <Show when={rule() || stakes()}>
+                    <button type="button" class="rail-more !text-[12px]" onClick={() => pick()} data-findings-clear>
+                      Show all
+                    </button>
+                  </Show>
+                </div>
+                <Show when={rows().length} fallback={<p class="text-[13px] text-[var(--plc-on-muted)]">No findings here.</p>}>
+                  <ol class="flex flex-col">
+                    <For each={rows().slice(0, shown())}>
+                      {(row) => <Row row={row} selected={location().frow === String(row.id)} onOpen={open} />}
+                    </For>
+                  </ol>
+                  <Show when={rows().length > shown()}>
+                    <button type="button" class="rail-more mt-1" onClick={() => setShown((n) => n + PAGE)} data-findings-more>
+                      Show {Math.min(PAGE, rows().length - shown())} more of {nf.format(rows().length - shown())}
+                    </button>
+                  </Show>
+                </Show>
+              </section>
+            </>
+          )}
+        </Match>
+      </Switch>
+    </div>
+  );
+}
+
+function Note(props: { children: any }) {
+  return <p class="px-4 py-6 text-[13px] text-[var(--plc-on-muted)]" data-findings-note>{props.children}</p>;
+}
+
+/** Bug, Dead, Style, each with its rules and true counts. A click picks a rule; a group head picks the level. */
+function RuleList(props: { data: FindingsPayload; rule?: string; stakes?: Stakes; onPick: (r?: RuleEntry, level?: Stakes) => void }) {
+  const max = () => Math.max(1, ...props.data.rules.map((r) => r.count));
+  return (
+    <nav class="w-[248px] shrink-0 overflow-y-auto border-r border-[var(--plc-border)] px-2 py-3" aria-label="Rules" data-findings-rules>
+      <For each={STAKES}>
+        {(level) => {
+          const rules = () => props.data.rules.filter((r) => r.stakes === level.id);
+          return (
+            <Show when={rules().length}>
+              <div class="mb-3">
+                <button
+                  type="button"
+                  class="flex w-full items-baseline gap-2 rounded px-1.5 py-0.5 text-left text-[11px] font-semibold uppercase tracking-wide hover:bg-[var(--plc-surface-hover)]"
+                  classList={{ "text-[var(--plc-accent)]": props.stakes === level.id && !props.rule, "text-[var(--plc-on-subtle)]": !(props.stakes === level.id && !props.rule) }}
+                  title={level.hint}
+                  aria-pressed={props.stakes === level.id && !props.rule}
+                  data-stakes={level.id}
+                  onClick={() => props.onPick(undefined, props.stakes === level.id && !props.rule ? undefined : level.id)}
+                >
+                  <i class="h-[7px] w-[7px] shrink-0 self-center rounded-full" style={{ background: DOT[level.id] }} />
+                  {level.label}
+                  <span class="plc-data-sm ml-auto font-normal">{nf.format(props.data.levels[level.id] ?? 0)}</span>
+                </button>
+                <For each={rules()}>
+                  {(r) => {
+                    const on = () => props.rule === r.rule && props.stakes === r.stakes;
+                    return (
+                      <button
+                        type="button"
+                        class="group relative flex w-full items-baseline gap-2 rounded px-1.5 py-[3px] text-left text-[12px] hover:bg-[var(--plc-surface-hover)]"
+                        classList={{ "bg-[var(--plc-surface-muted)] font-semibold": on() }}
+                        aria-pressed={on()}
+                        title={r.status === "ran" ? r.rule : `${r.rule}: ${r.reason}`}
+                        data-rule={r.rule}
+                        data-rule-stakes={r.stakes}
+                        onClick={() => props.onPick(on() ? undefined : r)}
+                      >
+                        <span class="min-w-0 flex-1 truncate font-mono text-[11.5px]">{r.rule}</span>
+                        <span class="plc-data-sm shrink-0 tabular-nums text-[var(--plc-on-muted)]" data-rule-count>
+                          {nf.format(r.count)}
+                          {r.status === "ran" ? "" : "*"}
+                        </span>
+                        <i
+                          class="absolute bottom-0 left-1.5 h-[2px] rounded-full opacity-60"
+                          style={{ width: `${(r.count / max()) * 100 * 0.85}%`, background: DOT[r.stakes] }}
+                        />
+                      </button>
+                    );
+                  }}
+                </For>
+              </div>
+            </Show>
+          );
+        }}
+      </For>
+    </nav>
+  );
+}
+
+function Row(props: { row: FindingRow; selected: boolean; onOpen: (row: FindingRow, at?: FindingRow["open"]) => void }) {
+  const r = () => props.row;
+  return (
+    <li
+      class="border-b border-[var(--plc-divider)] border-l-2"
+      classList={{ "border-l-[var(--plc-accent)] bg-[var(--plc-surface-muted)]": props.selected, "border-l-transparent": !props.selected }}
+      data-finding={r().id}
+      data-finding-rule={r().rule}
+    >
+      <button
+        type="button"
+        class="block w-full px-2 py-1.5 text-left hover:bg-[var(--plc-surface-hover)] focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--plc-border-focus)] disabled:cursor-default"
+        disabled={!r().open}
+        title={r().open ? `Open ${r().open!.path} at line ${r().open!.line}` : "Outside the scan: no code to open"}
+        onClick={() => props.onOpen(r())}
+      >
+        <div class="flex items-baseline gap-2 text-[11.5px] text-[var(--plc-on-subtle)]">
+          <i class="h-[7px] w-[7px] shrink-0 self-center rounded-full" style={{ background: DOT[r().stakes] }} title={r().stakes} />
+          <span class="font-mono text-[var(--plc-on-muted)]">{r().rule}</span>
+          <span class="min-w-0 truncate font-mono">
+            {r().path}:{r().line}
+          </span>
+          <span class="ml-auto shrink-0">
+            {r().confidence !== "medium" ? `${r().confidence} · ` : ""}
+            {r().has_safe_fix ? "safe fix · " : ""}
+            {r().tool.split(":")[0]}
+          </span>
+        </div>
+        <div class="whitespace-pre-line text-[12.5px] leading-snug text-[var(--plc-on-surface)]">{r().message}</div>
+        <Show when={r().why || r().pushed_down}>
+          <div class="text-[11.5px] text-[var(--plc-on-subtle)]">
+            {r().why}
+            {r().why && r().pushed_down ? " · " : ""}
+            {r().pushed_down ? `ranked last: ${r().pushed_down}` : ""}
+          </div>
+        </Show>
+      </button>
+      <Show when={r().sites.length}>
+        <div class="flex flex-wrap gap-x-3 px-2 pb-1.5 pl-[23px] text-[11.5px]" data-finding-sites>
+          <span class="text-[var(--plc-on-subtle)]">Also at</span>
+          <For each={r().sites}>
+            {(s) => (
+              <button
+                type="button"
+                class="rail-link font-mono !text-[11.5px] disabled:no-underline"
+                disabled={!s.inside}
+                onClick={() => props.onOpen(r(), { path: s.path, line: s.line })}
+                data-finding-site
+              >
+                {s.path}:{s.line}
+              </button>
+            )}
+          </For>
+        </div>
+      </Show>
+    </li>
+  );
+}

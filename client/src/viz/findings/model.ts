@@ -1,0 +1,77 @@
+// The Findings view's data: GET /api/scans/{id}/findings/rows (server/app/services/findings/surface.py).
+import type { FindingsTool } from "../../utils/metricsStore";
+
+export type Stakes = "bug" | "dead" | "style";
+export const STAKES: { id: Stakes; label: string; hint: string }[] = [
+  { id: "bug", label: "Bug", hint: "Likely wrong at run time when the finding is right" },
+  { id: "dead", label: "Dead", hint: "Code nothing needs: unused, unreachable or always the same" },
+  { id: "style", label: "Style", hint: "Works, but costs reading or changing it" },
+];
+
+/** One place a finding names, relative to the scan root; `inside` is false for a file outside it. */
+export interface Site {
+  path: string;
+  line: number;
+  inside: boolean;
+}
+
+/** One finding, ranked as `srcly findings` ranks it. */
+export interface FindingRow {
+  /** The finding's index in the scan's result: two findings on one line are two ids. */
+  id: number;
+  path: string;
+  line: number;
+  column: number;
+  rule: string;
+  severity: "error" | "warning";
+  tool: string;
+  message: string;
+  confidence: "high" | "medium" | "low";
+  why: string;
+  stakes: Stakes;
+  /** Why it ranks last (a test or docs folder); empty when it does not. */
+  pushed_down: string;
+  source: "checks" | "dataflow";
+  sites: Site[];
+  /** Where a click opens: its own line when in scope, else its first site in scope; null outside the scan. */
+  open: { path: string; line: number } | null;
+  has_safe_fix: boolean;
+}
+
+export interface RuleEntry {
+  rule: string;
+  stakes: Stakes;
+  count: number;
+  /** `ran` is a complete count; anything else names why in `reason`. */
+  status: string;
+  reason: string;
+}
+
+export interface FindingsPayload {
+  status: "ok" | "running" | "na";
+  reason: string;
+  at: string;
+  /** The findings found here; null until the checks finish. */
+  total: number | null;
+  /** Every checker that could report one ran in full. */
+  complete: boolean;
+  levels: Partial<Record<Stakes, number>>;
+  checks: FindingsTool[];
+  not_checked: { checker: string; reason: string }[];
+  rules: RuleEntry[];
+  rows: FindingRow[];
+}
+
+export async function fetchFindingRows(scanId: string, at: string): Promise<FindingsPayload> {
+  const res = await fetch(`/api/scans/${encodeURIComponent(scanId)}/findings/rows?at=${encodeURIComponent(at)}`);
+  if (!res.ok) throw new Error(`Couldn't read the findings (${res.status})`);
+  return (await res.json()) as FindingsPayload;
+}
+
+/** The folder a location's `at` names: a file's scope (`a.ts#fn`) scopes to its file. */
+export const scopeOf = (at: string) => at.split("#")[0];
+
+/** The rows a rule and stakes pick leaves: the picked rule's rows at the picked level, or every row of the level. */
+export function filterRows(rows: FindingRow[], rule?: string, stakes?: string): FindingRow[] {
+  return rows.filter((r) => (!rule || r.rule === rule) && (!stakes || r.stakes === stakes));
+}
