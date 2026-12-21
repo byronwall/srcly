@@ -453,8 +453,9 @@ def test_a_crashing_tool_is_na_and_others_still_count(plain_repo: Path) -> None:
     assert exited.reason == "exit-lint failed: config is broken"
     assert ruff_run.ok and ruff_run.finding_count == 3
     tree = findings.apply_to_tree(_tree(plain_repo), result)
-    # One failed checker on a file makes its count unknown, so N/A.
-    assert _file(tree, "util.py")["metrics"]["finding_count"] is None
+    # One failed checker on a file leaves what the others found counted (a lower bound, never hidden or 0); the
+    # Findings view names the failed checker under "not checked".
+    assert _file(tree, "util.py")["metrics"]["finding_count"] == 3
     assert tree["findings"]["tools"][0]["status"] == "na"
 
 

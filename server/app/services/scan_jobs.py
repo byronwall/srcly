@@ -174,6 +174,7 @@ class ScanJob(ScanObserver):
     _result_json: Optional[bytes] = None
     _result_json_lock: threading.Lock = field(default_factory=threading.Lock)
     _file_paths: Optional[frozenset[str]] = None
+    _projection: Optional[tuple] = None
     # window -> (activity + findings state the bytes were built with, bytes)
     _overlay_json: dict = field(default_factory=dict)
     # window -> (the overlay bytes it compressed, gzip of them)
@@ -306,7 +307,7 @@ class ScanJob(ScanObserver):
                 return hit
         tree = json.loads(self.result_json())
         activity.apply_to_tree(tree, result, activity.scan_path_mapper(self.root_path, result))
-        findings.apply_to_tree(tree, checks)
+        findings.apply_to_tree(tree, checks, self.findings_projection(checks, facts))
         dataflow_facts.apply_to_tree(tree, facts, running=facts_running)
         dataflow_signals.apply_to_tree(tree, flow)
         dataflow_state.apply_to_tree(tree, machines, running=facts_running)
@@ -325,16 +326,31 @@ class ScanJob(ScanObserver):
         Findings view counts a finding only where the tree has its file.
         """
         if self._file_paths is None:
-            out: set[str] = set()
-            stack = [json.loads(self.result_json())]
-            while stack:
-                node = stack.pop()
-                if node.get("type") == "file":
-                    out.add(node.get("path", ""))
-                elif node.get("type") == "folder":
-                    stack.extend(node.get("children") or [])
-            self._file_paths = frozenset(out)
+            from app.services.findings.overlay import tree_files
+
+            self._file_paths = tree_files(json.loads(self.result_json()))
         return self._file_paths
+
+    def findings_projection(self, checks: Any, flow: Any) -> Any:
+        """
+        The one findings projection for this scan's tree, its checks and its data-flow snapshot: the tree's counts,
+        the Findings view and the Explorer's rule column all read it. Built again only when the checks or the
+        data-flow snapshot change.
+        """
+        from app.services.findings.projection import Projection
+
+        # A facts check running for this root: its N/A cells are pending, as the facts metric column shows them.
+        check = dataflow_checks.latest(self.root_path)
+        running = check is not None and check.kind == "facts" and check.status == "running"
+        key = (id(checks), checks.status, flow.status, flow.reason, flow.fingerprint, id(flow.result), running)
+        with self._result_json_lock:
+            hit = self._projection
+            if hit is not None and hit[0] == key and hit[1].result is checks:
+                return hit[1]
+        view = Projection(Path(checks.root), checks, flow, self.file_paths(), running)
+        with self._result_json_lock:
+            self._projection = (key, view)
+        return view
 
     def start_findings(self) -> None:
         if self.findings_job is None:

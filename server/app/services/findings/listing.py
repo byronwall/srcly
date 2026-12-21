@@ -19,7 +19,7 @@ from pathlib import Path
 from typing import Optional, Sequence
 
 from app.services.findings import boundaries, copied_type_casts, property_targets, stakes, typescript
-from app.services.findings.model import Finding, FindingsResult, RuleStatus, ToolRun
+from app.services.findings.model import Finding, FindingsResult, RuleStatus, ToolRun, family
 from app.services.findings.runner import collect, plan_tools
 from app.services.findings.tools import Tool, run as run_tool
 
@@ -36,7 +36,7 @@ def _no_ts_code(rule: str) -> bool:
     from app.services.findings.typescript import diagnostic_codes
 
     codes = diagnostic_codes()
-    return _family(rule) == "tsc" and codes is not None and rule not in codes
+    return family(rule) == "tsc" and codes is not None and rule not in codes
 
 
 def _unknown_code(rule: str, counted: bool) -> bool:
@@ -44,46 +44,16 @@ def _unknown_code(rule: str, counted: bool) -> bool:
     A tsc code is checked against TypeScript's own table when srcly has it."""
     from app.services.findings.typescript import diagnostic_codes
 
-    family = _family(rule)
-    if family == "tsc" and diagnostic_codes() is not None:
+    fam = family(rule)
+    if fam == "tsc" and diagnostic_codes() is not None:
         return _no_ts_code(rule)
-    return family == "eslint" or counted
+    return fam == "eslint" or counted
 
 
-def _family(rule: str) -> str:
-    """The project tool that names rules this way."""
-    if re.fullmatch(r"TS\d+", rule):
-        return "tsc"
-    if re.fullmatch(r"[A-Z]+\d+", rule) or rule in ("syntax", "invalid-syntax"):
-        return "ruff"
-    return "eslint"
 
 
 Blocker = tuple[RuleStatus, str]
 """One reason a count is not complete, with the status it gives the rule."""
-
-
-def checkers_of(
-    rule: Optional[str], tools: Sequence[Tool], skipped: Skipped = (), reporters: Sequence[str] = ()
-) -> tuple[list[Tool], list, str, list[Tool], Optional[str]]:
-    """
-    The tools that could report ``rule`` (``None``: every tool), the skipped checkers that could have, the name
-    to give them, the tools that declare the rule, and the project tool family that names rules this way.
-    The rule list's status and the Findings view's per-rule N/A both read this.
-    """
-    if rule is None:
-        return list(tools), list(skipped), "checker", [], None
-    owners = [t for t in tools if rule in t.rules]
-    skipped_owners = [s for s in skipped if rule in SKIPPED_RULES.get(s[0], ())]
-    # An ast-grep id is the project's choice, so it may also be an eslint rule's name.
-    shared = all(t.tool == "ast-grep" for t in owners)
-    family = None if owners or skipped_owners else _family(rule)
-    if owners and shared:
-        # The tool that names rules this way may report it too (an id `F401` is also ruff's), so its failure blocks it.
-        family = _family(rule)
-    checkers = [t for t in tools if t in owners or t.tool == family or t.id in reporters]
-    left_out = [s for s in skipped if s[0] == family or s in skipped_owners]
-    return checkers, left_out, " or ".join(t.label for t in owners) or f"{family} run", owners, family
 
 
 def _blockers(
@@ -95,7 +65,19 @@ def _blockers(
     it, so the count is partial, not N/A. ``reporters``: the tools that found
     something for ``rule``.
     """
-    checkers, left_out, name, owners, family = checkers_of(rule, tools, skipped, reporters)
+    if rule is None:
+        checkers, left_out, name, owners, fam = list(tools), list(skipped), "checker", [], None
+    else:
+        owners = [t for t in tools if rule in t.rules]
+        skipped_owners = [s for s in skipped if rule in SKIPPED_RULES.get(s[0], ())]
+        fam = None if owners or skipped_owners else family(rule)
+        if owners and all(t.tool == "ast-grep" for t in owners):
+            # An ast-grep id is the project's choice: the tool that names rules this way (an id `F401` is also
+            # ruff's) may report it too, so its failure blocks it.
+            fam = family(rule)
+        checkers = [t for t in tools if t in owners or t.tool == fam or t.id in reporters]
+        left_out = [s for s in skipped if s[0] == fam or s in skipped_owners]
+        name = " or ".join(t.label for t in owners) or f"{fam} run"
     why: list[Blocker] = [(runs[t.id].outcome, runs[t.id].reason) for t in checkers if not runs[t.id].ok]
     why += [
         ("incomplete", f"{runs[t.id].label}: {reason}")
@@ -110,10 +92,18 @@ def _blockers(
     # ``files`` is None when a tool does not say what it checked. An idle rule's checker checked other rules' files only.
     if not why and not any(runs[t.id].files != [] and rule not in runs[t.id].idle for t in checkers):
         why = [("not-applicable", f"no {name} checked a file")]
-    if not why and rule is not None and not reporters and not owners and family == "tsc" and _no_ts_code(rule):
+    if not why and rule is not None and not reporters and not owners and fam == "tsc" and _no_ts_code(rule):
         why = [("unknown", f"{rule} is not a TypeScript diagnostic code: check the spelling")]
-    elif not why and rule is not None and not reporters and not owners and family != "tsc":
-        why = [("unknown", f"no finding, and srcly cannot tell whether {family} has this rule switched on")]
+    elif not why and rule is not None and not reporters and not owners and fam != "tsc":
+        # eslint and ruff say which rules the project's config turns on (``ToolRun.rules``): a rule one of them has
+        # on counts a real 0; one every run has off is not-applicable. A run that did not say leaves it unknown.
+        said = [runs[t.id] for t in checkers if runs[t.id].rules is not None]
+        if any(rule in r.rules for r in said):
+            pass
+        elif said and len(said) == len(checkers):
+            why = [("not-applicable", f"{rule} is off in every {fam} config here")]
+        else:
+            why = [("unknown", f"no finding, and srcly cannot tell whether {fam} has this rule switched on")]
     return why, partial
 
 

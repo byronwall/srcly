@@ -99,26 +99,25 @@ def get_scan_findings(job_id: str) -> dict:
     return _job_or_404(job_id).findings_result().info()
 
 
-_PLANS: dict[int, tuple[object, list, list]] = {}
-"""The tools each finished result was planned with, by result: rule status needs the planned tools."""
+_SKIPPED: dict[int, tuple[object, list]] = {}
+"""The configured checks each finished result's plan left out (over the limit, no binary), by result."""
 
 
-def _planned(result) -> tuple[list, list]:
-    """The tools and skipped checks for ``result``'s root, planned once per result."""
+def _skipped(result) -> list:
+    """The checks ``result``'s root has configured but did not run, worked out once per result."""
     from app.services.analysis import find_repo_root
-    from app.services.findings import copied_type_casts, runner, typescript
+    from app.services.findings import copied_type_casts, typescript
 
-    hit = _PLANS.get(id(result))
+    hit = _SKIPPED.get(id(result))
     if hit is not None and hit[0] is result:
-        return hit[1], hit[2]
+        return hit[1]
     root = Path(result.root)
     stop = find_repo_root(root)
-    tools = runner.plan_tools(root, stop=stop)
     skipped = typescript.unscheduled(root, stop) + copied_type_casts.unscheduled(root, stop)
-    if len(_PLANS) > 16:
-        _PLANS.clear()
-    _PLANS[id(result)] = (result, tools, skipped)
-    return tools, skipped
+    if len(_SKIPPED) > 16:
+        _SKIPPED.clear()
+    _SKIPPED[id(result)] = (result, skipped)
+    return skipped
 
 
 @router.get("/{job_id}/findings/rows")
@@ -130,43 +129,40 @@ def get_findings_rows(job_id: str, at: str = "") -> dict:
     from app.services.findings import surface
 
     job = _job_or_404(job_id)
-    result = _findings_once_scanned(job)
-    tools, skipped = _planned(result) if result.status == "ok" else ([], [])
-    flow = dataflow_facts.snapshot(job.root_path, job.fingerprint)
-    return surface.payload(Path(result.root), result, tools, skipped, at.strip("/"), flow, job.file_paths() if result.status == "ok" else None)
+    view = _projection(job)
+    return surface.payload(view, _skipped(view.result) if view.result.status == "ok" else [], at.strip("/"))
 
 
 @router.get("/{job_id}/findings/counts")
 def get_findings_counts(job_id: str, rule: str = "", stakes: str = "") -> dict:
     """
     How many findings of ``rule`` (and ``stakes``) each file and folder holds, relative to the scan root, each
-    finding once per folder: the Explorer's column for a rule picked in the Findings view. Null while the
-    checks run or when they did not. ``na``: where nothing could report ``rule`` (N/A, with why), never 0.
+    finding once per folder: the Explorer's column for a pick in the Findings view, from the scan's findings
+    projection. Null while the checks run or when they did not. ``na``: where nothing measured ``rule`` (N/A,
+    with why), never 0. ``partial``: counted, but the rule was checked in part.
     """
-    from app.services.findings import surface
-
-    job = _job_or_404(job_id)
-    result = _findings_once_scanned(job)
-    if result.status != "ok":
-        return {"status": result.status, "counts": None, "na": {}}
-    flow = dataflow_facts.snapshot(job.root_path, job.fingerprint)
-    root, files = Path(result.root), job.file_paths()
-    return {
-        "status": "ok",
-        "counts": surface.counts(root, result, rule, stakes, flow, files),
-        "na": surface.unchecked(root, result, rule, _planned(result)[0], flow, files),
-    }
+    view = _projection(_job_or_404(job_id))
+    if view.result.status != "ok":
+        return {"status": view.result.status, "counts": None, "na": {}, "partial": {}}
+    cells = view.cells(rule, stakes)
+    return {"status": "ok", "counts": cells["counts"], "na": cells["na"], "partial": cells["partial"]}
 
 
-def _findings_once_scanned(job: ScanJob):
-    """The scan's checks, read as still running until the scan has a tree: the view counts only the tree's files."""
+def _projection(job: ScanJob):
+    """
+    The scan's findings projection, read as still running until the scan has a tree: the views count only the
+    tree's files.
+    """
     from app.services.findings.model import FindingsResult
+    from app.services.findings.projection import Projection
 
     if job.phase != "complete":
         if job.phase in TERMINAL_PHASES:
-            return FindingsResult(root=str(job.root_path), status="na", reason=f"The scan did not finish ({job.phase})")
-        return FindingsResult(root=str(job.root_path), status="running")
-    return job.findings_result()
+            result = FindingsResult(root=str(job.root_path), status="na", reason=f"The scan did not finish ({job.phase})")
+        else:
+            result = FindingsResult(root=str(job.root_path), status="running")
+        return Projection(job.root_path, result)
+    return job.findings_projection(job.findings_result(), dataflow_facts.snapshot(job.root_path, job.fingerprint))
 
 
 class ChecksRequest(BaseModel):

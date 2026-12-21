@@ -3,13 +3,14 @@
 from __future__ import annotations
 
 import os
-from typing import Any, Callable, Optional
+from pathlib import Path
+from typing import Any, Optional
 
 from app.services.analysis_types import FINDINGS_METRICS
+from app.services.findings import projection
 from app.services.findings.model import FindingsResult
-from app.services.findings.typescript import TS_EXTENSIONS
 
-RUNNING_REASON = "Checks are still running"
+RUNNING_REASON = projection.RUNNING_REASON
 
 
 def _na(metrics: dict[str, Any], reason: str) -> None:
@@ -26,86 +27,51 @@ def _measured(metrics: dict[str, Any], findings: int, errors: int) -> None:
     metrics["na_reasons"] = reasons or None
 
 
-def uncovered_reason(path: str, result: FindingsResult) -> str:
-    ext = os.path.splitext(path)[1].lower()
-    if ext in TS_EXTENSIONS and any(t.tool == "tsc" for t in result.tools):
-        return "Not part of any checked tsconfig project"
-    return f"No checker for {ext or 'extensionless'} files"
+def file_counts(path: str, result: FindingsResult) -> tuple[Optional[int], Optional[int], str]:
+    """(findings, errors, N/A reason) for one file with every rule, as the projection reads it."""
+    view = projection.Projection(Path(result.root), result, None, frozenset({path}))
+    here = projection.rel(view.root, path)
+    if here is None:
+        return None, None, "Outside the checked folder"
+    c = view.cell(at=here)
+    return c["count"], c["errors"], c["reason"]
 
 
-def file_counts(path: str, result: FindingsResult, per_file: dict[str, set[int]]) -> tuple[Optional[int], Optional[int], str]:
-    """(findings, errors, N/A reason) for one file; ``per_file`` maps a file to the ids of the findings that name it."""
-    if result.status == "running":
-        return None, None, RUNNING_REASON
-    if result.status != "ok":
-        return None, None, result.reason or "Checks did not run"
-    covering = result.covering(path)
-    if not covering:
-        return None, None, uncovered_reason(path, result)
-    failed = next((t for t in covering if not t.ok), None)
-    if failed is not None:
-        return None, None, failed.reason
-    unread = next((t for t in covering if path in t.unread), None)
-    if unread is not None:
-        return None, None, f"{unread.label} could not check this file: {unread.unread[path]}"
-    ids = per_file.get(path, set())
-    return len(ids), sum(result.findings[i].severity == "error" for i in ids), ""
+def tree_files(tree: dict[str, Any]) -> frozenset[str]:
+    """The file paths of a ``Node`` JSON tree."""
+    out: set[str] = set()
+    stack = [tree]
+    while stack:
+        node = stack.pop()
+        if node.get("type") == "file":
+            out.add(node.get("path", ""))
+        elif node.get("type") == "folder":
+            stack.extend(node.get("children") or [])
+    return frozenset(out)
 
 
-def apply_to_tree(
-    tree: dict[str, Any],
-    result: FindingsResult,
-    path_of: Callable[[str], Optional[str]] = lambda p: p,
-) -> dict[str, Any]:
+def apply_to_tree(tree: dict[str, Any], result: FindingsResult, view: Optional[projection.Projection] = None) -> dict[str, Any]:
     """
-    Set ``finding_count`` / ``error_count`` on every file of a ``Node`` JSON
-    tree, and on each folder the findings found in it. A finding counts on
-    each file it names (its own and its sites'), but once in a folder however
-    many of its files are inside, as the Findings view counts it
-    (``surface.in_scope``). A file no tool covers, or whose tool failed or
-    timed out, is N/A with the reason, never 0; what other tools found there
-    still counts in its folders. A folder is N/A only when nothing below it
-    was checked and nothing was found. ``path_of`` maps a node's path to the absolute path the tools
-    reported (identity by default). Scopes keep N/A: findings are per file.
-    The root gets ``findings`` (status and the tools that ran). Mutates and
-    returns ``tree``.
+    Set ``finding_count`` / ``error_count`` on every file and folder of a ``Node`` JSON tree from the findings
+    projection (``view``, else one built for this tree's files), with no rule picked: the cells the Findings view
+    and the Explorer read too. Each node takes its own cell; nothing here decides a count or an N/A. The root gets
+    ``findings`` (status and the tools that ran). Mutates and returns ``tree``.
     """
-    per_file: dict[str, set[int]] = {}
-    for i, f in enumerate(result.findings):
-        for path in f.files():
-            per_file.setdefault(path, set()).add(i)
+    view = view or projection.for_tree(result, tree_files(tree))
 
-    def visit(node: dict[str, Any]) -> Optional[set[int]]:
-        """
-        The ids of the findings found under ``node``; ``None`` when nothing below was checked and nothing found.
-        A file whose count is N/A (a covering tool failed or skipped it) still passes up what other tools found
-        there, so a folder counts every finding found in it, as the Findings view does.
-        """
-        metrics = node.setdefault("metrics", {})
+    def visit(node: dict[str, Any]) -> None:
         kind = node.get("type")
-        if kind == "file":
-            path = path_of(node.get("path", ""))
-            if path is None:
-                _na(metrics, "Outside the checked folder")
-                return None
-            count, errors, reason = file_counts(path, result, per_file)
-            if count is None:
-                _na(metrics, reason)
-                return per_file.get(path) or None
-            _measured(metrics, count, errors or 0)
-            return per_file.get(path, set())
-        if kind != "folder":
-            return None
-        found: Optional[set[int]] = None
+        if kind not in ("file", "folder"):
+            return
+        metrics = node.setdefault("metrics", {})
+        here = projection.rel(view.root, node["path"]) if node.get("path") is not None else None
+        c = view.cell(at=here) if here is not None else {"count": None, "reason": "Outside the checked folder"}
+        if c["count"] is None:
+            _na(metrics, c["reason"])
+        else:
+            _measured(metrics, c["count"], c["errors"] or 0)
         for child in node.get("children") or []:
-            ids = visit(child)
-            if ids is not None:
-                found = ids if found is None else found | ids
-        if found is None:
-            _na(metrics, RUNNING_REASON if result.status == "running" else "No file below was checked")
-            return None
-        _measured(metrics, len(found), sum(result.findings[i].severity == "error" for i in found))
-        return found
+            visit(child)
 
     visit(tree)
     tree["findings"] = result.info()
@@ -117,7 +83,7 @@ def file_findings(path: str, result: Optional[FindingsResult]) -> dict[str, Any]
     if result is None:
         return {"status": "na", "reason": "No scan has run checks on this file", "tools": [], "findings": []}
     path = os.path.realpath(path)
-    count, _errors, reason = file_counts(path, result, {})
+    count, _errors, reason = file_counts(path, result)
     tools = [t.summary() for t in result.covering(path)] if result.status == "ok" else []
     # A tool that failed partway keeps what it found in the files it read: shown, but the count stays N/A.
     findings = [here.as_dict() for f in result.findings if (here := f.on(path)) is not None]
