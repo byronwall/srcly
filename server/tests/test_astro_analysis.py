@@ -3,7 +3,7 @@ import pytest
 from app.services.analysis import scan_codebase
 from app.services.markers import collect_markers, collect_markers_for_text
 from app.services.typescript.template_regions import astro_regions, parse_regions
-from app.services.typescript.typescript_analysis import TSX_LANGUAGE, TYPESCRIPT_LANGUAGE
+from app.services.typescript.typescript_analysis import TSX_LANGUAGE, TYPESCRIPT_LANGUAGE, TreeSitterAnalyzer
 
 
 def _lines(markers: list[dict]) -> list[tuple[int, str]]:
@@ -149,3 +149,17 @@ def test_scanner_reads_a_file_cut_mid_edit(src: bytes) -> None:
     regions = astro_regions(src)
     assert all(0 <= start <= end <= len(src) for start, end, _ in regions)
     assert len(list(parse_regions(src, regions, TYPESCRIPT_LANGUAGE, TSX_LANGUAGE))) == len(regions)
+
+
+def test_astro_component_scope_matches_a_ts_function(tmp_path) -> None:
+    # The component is the file's function: its nesting matches the same body in a .ts function.
+    body = "if (a) {\n  if (b) {\n    go();\n  }\n}\n"
+    ts = tmp_path / "f.ts"
+    ts.write_text(f"function f() {{\n{body}}}\n")
+    expected = TreeSitterAnalyzer().analyze_file(str(ts)).function_list[0].max_nesting_depth
+
+    astro = tmp_path / "C.astro"
+    astro.write_text(f"---\n{body}---\n<ul>{{a && <li>{{b ? 1 : 2}}</li>}}</ul>\n")
+    [component] = TreeSitterAnalyzer().analyze_file(str(astro)).function_list
+    assert (component.name, component.origin_type, component.start_line) == ("(component)", "component", 1)
+    assert component.max_nesting_depth == expected == 2
