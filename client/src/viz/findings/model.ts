@@ -1,5 +1,6 @@
 // The Findings view's data: GET /api/scans/{id}/findings/rows (server/app/services/findings/surface.py).
-import type { FindingsTool } from "../../utils/metricsStore";
+import { naReasonFor, type FindingsTool } from "../../utils/metricsStore";
+import { resolveTreeAt } from "../../navigation/resolveTree";
 
 export type Stakes = "bug" | "dead" | "style";
 export const STAKES: { id: Stakes; label: string; hint: string }[] = [
@@ -66,6 +67,20 @@ export async function fetchFindingRows(scanId: string, at: string): Promise<Find
   const res = await fetch(`/api/scans/${encodeURIComponent(scanId)}/findings/rows?at=${encodeURIComponent(at)}`);
   if (!res.ok) throw new Error(`Couldn't read the findings (${res.status})`);
   return (await res.json()) as FindingsPayload;
+}
+
+type TreeNode = { path?: string; name?: string; children?: TreeNode[]; metrics?: Record<string, unknown> };
+
+/**
+ * Why `metric` is N/A on the scan tree's node at `at`, or null when the tree measured it there (or has no node).
+ * The view reads it so a scope the checks never covered shows its reason, never "0 findings": the tree decides.
+ */
+export function naAt(tree: TreeNode | null | undefined, at: string, metric: string): string | null {
+  if (!tree) return null;
+  const hit = resolveTreeAt(tree as TreeNode & { path: string }, tree.path ?? "", at);
+  if (hit.match !== "exact") return null;
+  const metrics = hit.node.metrics as Parameters<typeof naReasonFor>[0] & Record<string, unknown>;
+  return typeof metrics?.[metric] === "number" ? null : naReasonFor(metrics, metric) || "Not measured here";
 }
 
 /** The folder a location's `at` names: a file's scope (`a.ts#fn`) scopes to its file. */

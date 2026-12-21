@@ -2,7 +2,7 @@ import { createEffect, createMemo, createResource, createSignal, For, Match, on,
 import { location, replace } from "../../navigation/store";
 import { scanStore } from "../../state/scanStore";
 import { ViewTools } from "../viewToolbar";
-import { fetchFindingRows, filterRows, scopeOf, STAKES, type FindingRow, type FindingsPayload, type RuleEntry, type Stakes } from "./model";
+import { fetchFindingRows, filterRows, naAt, scopeOf, STAKES, type FindingRow, type FindingsPayload, type RuleEntry, type Stakes } from "./model";
 
 const PAGE = 50;
 const nf = new Intl.NumberFormat("en-US");
@@ -24,6 +24,8 @@ export default function FindingsView(props: { rootPath: string; onOpenAt: (at: s
   const rule = () => location().frule;
   const stakes = () => location().fstakes as Stakes | undefined;
   const rows = createMemo(() => filterRows(latest()?.rows ?? [], rule(), stakes()));
+  // No check covered this scope (the tree reads N/A here): say why rather than "0 findings".
+  const unchecked = createMemo(() => naAt(scanStore.data() as any, scope(), "finding_count"));
   const [shown, setShown] = createSignal(PAGE);
   createEffect(on([rule, stakes, scope], () => setShown(PAGE), { defer: true }));
 
@@ -39,7 +41,9 @@ export default function FindingsView(props: { rootPath: string; onOpenAt: (at: s
       <Show when={latest()?.status === "ok"}>
         <ViewTools>
           <div class="flex min-w-0 items-baseline gap-2 whitespace-nowrap px-1 text-[12px] tabular-nums text-[var(--plc-on-muted)]" data-findings-summary>
-            <span class="font-semibold text-[var(--plc-on-surface)]">{nf.format(latest()!.total ?? 0)} findings</span>
+            <span class="font-semibold text-[var(--plc-on-surface)]" title={unchecked() ?? undefined}>
+              {!latest()!.total && unchecked() ? "Not checked here" : `${nf.format(latest()!.total ?? 0)} findings`}
+            </span>
             <span>{latest()!.checks.filter((c) => c.status === "ok").length} checks ran</span>
             <Show when={!latest()!.complete}>
               <span
@@ -72,8 +76,8 @@ export default function FindingsView(props: { rootPath: string; onOpenAt: (at: s
               <RuleList data={d()} rule={rule()} stakes={stakes()} onPick={pick} />
               <section class="min-w-0 flex-1 overflow-y-auto px-4 py-3" aria-label="Findings" data-findings-list>
                 <div class="mb-2 flex items-baseline gap-2 text-[13px] tabular-nums">
-                  <span class="font-semibold" data-findings-shown>
-                    {nf.format(rows().length)} {rows().length === 1 ? "finding" : "findings"}
+                  <span class="font-semibold" data-findings-shown title={unchecked() ?? undefined}>
+                    {rows().length === 0 && unchecked() ? "Not checked" : `${nf.format(rows().length)} ${rows().length === 1 ? "finding" : "findings"}`}
                   </span>
                   <span class="truncate text-[var(--plc-on-subtle)]">
                     {rule() ? `${rule()} · ${stakes()}` : stakes() ? STAKES.find((s) => s.id === stakes())!.label : "all rules"}
@@ -85,7 +89,12 @@ export default function FindingsView(props: { rootPath: string; onOpenAt: (at: s
                     </button>
                   </Show>
                 </div>
-                <Show when={rows().length} fallback={<p class="text-[13px] text-[var(--plc-on-muted)]">No findings here.</p>}>
+                <Show when={rows().length} fallback={
+                    <p class="text-[13px] text-[var(--plc-on-muted)]" data-findings-empty={unchecked() ? "na" : "clean"}>
+                      {unchecked() ? `Not checked here: ${unchecked()}` : "No findings here."}
+                    </p>
+                  }
+                >
                   <ol class="flex flex-col">
                     <For each={rows().slice(0, shown())}>
                       {(row) => <Row row={row} selected={location().frow === String(row.id)} onOpen={open} />}
