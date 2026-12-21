@@ -39,6 +39,8 @@ export interface FindingRow {
   /** Where a click opens: its own line when in scope, else its first site in scope; null outside the scan. */
   open: { path: string; line: number } | null;
   has_safe_fix: boolean;
+  /** Names no scanned file (a git-ignored file a checker read, a file outside the root): listed at the root only, in no total. */
+  outside: boolean;
 }
 
 export interface RuleEntry {
@@ -57,6 +59,8 @@ export interface FindingsPayload {
   at: string;
   /** The checks' findings found here (the tree's count); null until the checks finish. */
   total: number | null;
+  /** The checks' findings listed here that name no scanned file, so the tree (and `total`) has none of them. */
+  outside: number;
   /** Every checker that could report one ran in full. */
   complete: boolean;
   levels: Partial<Record<Stakes, number>>;

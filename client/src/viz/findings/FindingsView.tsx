@@ -49,6 +49,11 @@ export default function FindingsView(props: { rootPath: string; onOpenAt: (at: s
             <span class="font-semibold text-[var(--plc-on-surface)]" title={unchecked() ?? undefined}>
               {!latest()!.total && unchecked() ? "Not checked here" : `${nf.format(latest()!.total ?? 0)} findings`}
             </span>
+            <Show when={latest()!.outside}>
+              <span title="Checkers reported these on files the scan skips (git-ignored, or outside this folder): listed below, in no folder's count" data-findings-outside>
+                + {nf.format(latest()!.outside)} on skipped files
+              </span>
+            </Show>
             <span>{latest()!.checks.filter((c) => c.status === "ok").length} checks ran</span>
             <Show
               when={latest()!.dataflow.status === "ok" && !flowUnchecked()}

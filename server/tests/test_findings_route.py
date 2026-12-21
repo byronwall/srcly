@@ -32,6 +32,13 @@ def test_rows_scope_by_folder_open_an_in_scope_place_and_keep_two_findings_on_on
     assert sorted(r["id"] for r in every) == [0, 1, 2, 3]
     outside = next(r for r in every if r["id"] == 3)
     assert outside["open"] is None  # outside the scan: listed, with no jump
+    assert outside["outside"] and not any(r["outside"] for r in every if r["id"] != 3)
+    # The root's total is the tree's: a finding on no scanned file is named beside it, never in it.
+    assert (surface.payload(root, result, [])["total"], surface.payload(root, result, [])["outside"]) == (3, 1)
+    assert surface.counts(root, result)[""] == 3
+    # A file the scan skipped (git-ignored) is no place, as the tree has no node for it: `lib` holds nothing.
+    scanned = frozenset({str(app), str(old)})
+    assert surface.rows(root, result, "lib", files=scanned) == [] and "lib" not in surface.counts(root, result, files=scanned)
 
     # `app-old` is not under `app`.
     assert sorted(r["id"] for r in surface.rows(root, result, "app")) == [1, 2]

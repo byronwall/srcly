@@ -25,6 +25,8 @@ if TYPE_CHECKING:
     from app.services.dataflow.signals import Signals
 
 Skipped = Sequence[tuple[str, str, str]]
+# The scan tree's files (absolute paths), when known: a finding counts only on these, as the tree counts it.
+Files = Optional[frozenset[str]]
 DATAFLOW_TOOL = "data flow"
 
 
@@ -55,9 +57,15 @@ def under(path: Optional[str], at: str) -> bool:
     return not at or PurePosixPath(path).is_relative_to(PurePosixPath(at))
 
 
-def places(root: Path, f: Finding) -> list[tuple[Optional[str], int]]:
-    """Every place a finding names, relative to ``root`` (``None`` outside it): its own line, then each site."""
-    return [(rel(root, f.path), f.line), *((rel(root, s["path"]), s["line"]) for s in f.sites)]
+def places(root: Path, f: Finding, files: Files = None) -> list[tuple[Optional[str], int]]:
+    """
+    Every place a finding names, relative to ``root``: its own line, then each site. ``None`` for a place outside
+    the root, or not among the scan's ``files`` (a git-ignored file a checker read): the tree has no node there.
+    """
+    def at(path: str) -> Optional[str]:
+        return rel(root, path) if files is None or path in files else None
+
+    return [(at(f.path), f.line), *((at(s["path"]), s["line"]) for s in f.sites)]
 
 
 def holders(here: list[tuple[Optional[str], int]]) -> set[str]:
@@ -73,9 +81,12 @@ def holders(here: list[tuple[Optional[str], int]]) -> set[str]:
     return out
 
 
-def in_scope(root: Path, f: Finding, at: str) -> bool:
-    """A finding is in a folder when its own file or any of its sites is. At the root every finding is."""
-    return not at or at in holders(places(root, f))
+def in_scope(root: Path, f: Finding, at: str, files: Files = None) -> bool:
+    """
+    A finding is in a folder when its own file or any of its sites is a scanned file there: the folders the tree
+    counts it in. At the root every finding is listed; one that names no scanned file is ``outside``.
+    """
+    return not at or at in holders(places(root, f, files))
 
 
 def children(held: set[str], at: str) -> list[str]:
@@ -84,7 +95,9 @@ def children(held: set[str], at: str) -> list[str]:
     return sorted({PurePosixPath(h).parts[depth] for h in held if h != at and under(h, at)})
 
 
-def counts(root: Path, result: FindingsResult, rule: str = "", level: str = "", flow: "Optional[Signals]" = None) -> dict[str, int]:
+def counts(
+    root: Path, result: FindingsResult, rule: str = "", level: str = "", flow: "Optional[Signals]" = None, files: Files = None
+) -> dict[str, int]:
     """
     How many of the rows the view lists (of ``rule`` and ``level`` when given) each file and folder holds, each
     finding once per folder.
@@ -93,22 +106,22 @@ def counts(root: Path, result: FindingsResult, rule: str = "", level: str = "", 
     for f in every(result, flow):
         if (rule and f.rule != rule) or (level and stakes.of(f) != level):
             continue
-        out.update(holders(places(root, f)) | {""})
+        out.update(holders(places(root, f, files)))
     return dict(out)
 
 
-def rows(root: Path, result: FindingsResult, at: str = "", flow: "Optional[Signals]" = None) -> list[dict[str, Any]]:
+def rows(root: Path, result: FindingsResult, at: str = "", flow: "Optional[Signals]" = None, files: Files = None) -> list[dict[str, Any]]:
     """
     The ranked rows of the findings in ``at`` (relative to ``root``; ``""`` is the whole scan). A row's ``id`` is
     its index in ``every(result, flow)``: the checks' findings first, so their ids do not move with data flow.
     """
     found = every(result, flow)
-    picked = [i for i, f in enumerate(found) if in_scope(root, f, at)]
+    picked = [i for i, f in enumerate(found) if in_scope(root, f, at, files)]
     out = []
     for row in listing.ranked(root, [found[i] for i in picked]):
         i = picked[row["id"]]
         f = found[i]
-        here = places(root, f)
+        here = places(root, f, files)
         # A click opens the finding's own line when it is in scope, else its first site that is.
         target = next(((p, line) for p, line in here if p is not None and under(p, at)), None)
         out.append(
@@ -123,13 +136,22 @@ def rows(root: Path, result: FindingsResult, at: str = "", flow: "Optional[Signa
                 # Where it sits one level below ``at``: the view counts a rule per child folder from this, once each.
                 "under": children(holders(here), at),
                 "has_safe_fix": f.fix is not None and f.confidence == "high",
+                # Names no scanned file (a git-ignored file a checker read, a file outside the root): listed at the
+                # root only, in no folder of the tree and so in no total.
+                "outside": not holders(here),
             }
         )
     return out
 
 
 def payload(
-    root: Path, result: FindingsResult, tools: Sequence[Tool], skipped: Skipped = (), at: str = "", flow: "Optional[Signals]" = None
+    root: Path,
+    result: FindingsResult,
+    tools: Sequence[Tool],
+    skipped: Skipped = (),
+    at: str = "",
+    flow: "Optional[Signals]" = None,
+    files: Files = None,
 ) -> dict[str, Any]:
     """
     The Findings view's whole answer for one scan and folder: status, the checks that ran, the rules (one
@@ -140,10 +162,10 @@ def payload(
     dataflow = {"status": flow.status if flow else "na", "reason": flow.reason if flow else "", "total": None}
     if result.status != "ok":
         return {"status": result.status, "reason": result.reason or "", "at": at, "total": None, "complete": False,
-                "levels": {}, "checks": checks, "not_checked": [], "dataflow": dataflow, "rules": [], "rows": []}
-    found = rows(root, result, at, flow)
+                "outside": 0, "levels": {}, "checks": checks, "not_checked": [], "dataflow": dataflow, "rules": [], "rows": []}
+    found = rows(root, result, at, flow, files)
     if dataflow["status"] == "ok":
-        dataflow["total"] = sum(r["source"] == "dataflow" for r in found)
+        dataflow["total"] = sum(r["source"] == "dataflow" and not r["outside"] for r in found)
     built = listing.build(root, result, tools, (), skipped)
     by_rule = {e["rule"]: e for e in built["rules"]}
     counts = Counter((r["rule"], r["stakes"], r["source"]) for r in found)
@@ -157,8 +179,11 @@ def payload(
         "at": at,
         # The checks' findings found here (the tree's count); ``dataflow.total`` is beside it. ``complete`` says
         # whether every checker that could report one ran in full.
-        "total": sum(r["source"] == "checks" for r in found),
+        "total": sum(r["source"] == "checks" and not r["outside"] for r in found),
         "complete": built["status"] == "ran",
+        # The checks' findings listed here that name no scanned file (a git-ignored file in a tsconfig, a file
+        # outside the root): in no folder of the tree, so not in ``total``; named beside it, never dropped.
+        "outside": sum(r["source"] == "checks" and r["outside"] for r in found),
         "levels": dict(Counter(r["stakes"] for r in found)),
         "checks": checks,
         "not_checked": built["not_checked"],
