@@ -430,6 +430,8 @@ export default function CodeModal(props: CodeModalProps) {
   createEffect(
     on(visibleHits, (hits) => {
       const c = cursorLine();
+      // While the file loads the shown range is line 1 only, so every hit looks out of range.
+      if (totalLines() === null) return;
       if (c !== null && !hits.some((h) => h.line === c)) setCursorLine(null);
     })
   );

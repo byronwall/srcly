@@ -111,7 +111,7 @@ def get_checks(job_id: str) -> dict:
 
 @router.post("/{job_id}/checks", status_code=202)
 def start_checks(job_id: str, req: ChecksRequest) -> dict:
-    """Run a data-flow check for the scan's own files: ``state`` (seconds) or ``render`` (minutes on a big project)."""
+    """Run a data-flow check for the scan's own files: ``facts`` (file facts and implicit state, seconds) or ``render`` (minutes on a big project)."""
     job = _job_or_404(job_id)
     if req.kind not in dataflow_checks.KINDS:
         raise HTTPException(status_code=422, detail=f"Unknown check: {req.kind}")

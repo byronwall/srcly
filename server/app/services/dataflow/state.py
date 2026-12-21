@@ -4,58 +4,44 @@ Implicit state machines from the engine's tier-1 ``stateSignals`` op
 that a superseding call never clears (Rule B, ``stuck``), and overloaded status
 cells (Rule C).
 
-``srcly state`` and ``srcly report --state`` (or ``--dataflow``) run it. The
-last result per root is kept on disk, so the app lays the
-``dataflow_implicit_state`` count over the tree and marks the code viewer from
-it while the files still match; the app never starts the engine for it.
+``srcly state``, ``srcly report`` and the app's data-flow check run it, each
+with the file facts. The last result per root is kept on disk, so the app lays
+the ``dataflow_implicit_state`` count over the tree and marks the code viewer
+from it while the files still match.
 """
 
 from __future__ import annotations
 
-import hashlib
 import json
 import os
-import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, Optional
 
-from app.services.dataflow import saved
-from app.services.dataflow.engine import EngineError
+from app.services.dataflow import facts, saved
 from app.services.dataflow.models import StateCluster, StateSignalsResult
+from app.services.dataflow.saved import RUNNING, TS_SUFFIXES
 
 KIND = "dataflow-state"
 METRIC = "dataflow_implicit_state"
 # Tier 1 reads the Program and its checker: seconds, but a cold Program on a big app takes longer.
 STATE_TIMEOUT = 600.0
-TS_SUFFIXES = (".ts", ".tsx", ".mts", ".cts")
+
+# The data-flow check runs it with the file facts, so a missing count says the same as theirs.
+NOT_RUN = facts.NOT_RUN
+STALE = facts.STALE
 
 
 @dataclass
-class StateReport:
-    root: str
-    """The engine root, absolute; result paths are relative to it."""
-    status: str
-    """``ok`` or ``na``."""
-    reason: str = ""
-    result: Optional[StateSignalsResult] = None
-    fingerprint: Optional[str] = None
-    started: float = 0.0
-    """When the engine began reading the files: a file changed after it has lines this result does not match."""
-    digests: dict[str, str] = field(default_factory=dict)
-    """Absolute path → digest of each file the op read, taken when it finished: the code viewer marks a file only while its bytes match."""
+class StateReport(saved.Report):
+    KIND = KIND
+    OP = "stateSignals"
+    MODEL = StateSignalsResult
+    NOT_RUN = NOT_RUN
+    STALE = STALE
 
-    def key(self) -> Optional[str]:
-        """Which result this is: the tree carries it, so the code viewer marks from this very result or not at all.
-        A refresh that finds the same things keeps the key, so the open tree keeps its marks."""
-        if self.status != "ok" or not self.fingerprint or self.result is None:
-            return None
-        found = json.dumps(self.result.model_dump(exclude_unset=True), sort_keys=True)
-        return f"{self.fingerprint}@{hashlib.sha256(found.encode()).hexdigest()[:16]}"
-
-    def path(self, rel: str) -> str:
-        """An engine path (``/``-separated, relative to the root) as the scan spells absolute paths."""
-        return os.path.normpath(os.path.join(self.root, rel))
+    def read_files(self) -> list[str]:
+        return list(self.result.files) if self.result else []
 
     def stuck(self) -> list[tuple[str, Any]]:
         """``(file, finding)`` for every busy flag a superseding call never clears."""
@@ -80,67 +66,13 @@ class StateReport:
                 out[key] += 1
         return out
 
-    def as_dict(self) -> dict[str, Any]:
-        return {
-            "root": self.root,
-            "status": self.status,
-            "reason": self.reason,
-            "fingerprint": self.fingerprint,
-            "started": self.started,
-            "digests": self.digests,
-            "result": self.result.model_dump(exclude_unset=True) if self.result else None,
-        }
-
-    @classmethod
-    def from_dict(cls, data: dict[str, Any]) -> "StateReport":
-        result = data.get("result")
-        return cls(
-            root=data["root"],
-            status=data["status"],
-            reason=data.get("reason", ""),
-            fingerprint=data.get("fingerprint"),
-            started=data.get("started", 0.0),
-            digests=data.get("digests") or {},
-            result=StateSignalsResult.model_validate(result) if result else None,
-        )
-
-
-def digest(path: str) -> Optional[str]:
-    """A file's content digest, or None when it cannot be read."""
-    try:
-        return hashlib.sha256(Path(path).read_bytes()).hexdigest()[:16]
-    except OSError:
-        return None
-
-
-def file_digests(report: StateReport) -> dict[str, str]:
-    """The digest of every file the op read, by absolute path."""
-    files = report.result.files if report.result else []
-    return {p: d for p in (report.path(f) for f in files) if (d := digest(p)) is not None}
-
 
 def cached(root: Path) -> Optional[StateReport]:
-    """The last saved result for ``root``; an entry from before ``started`` was recorded is a miss, so the next run recomputes it."""
-    hit = saved.load(KIND, root, StateReport.from_dict)
-    return hit if hit is not None and hit.started else None
-
-
-NOT_RUN = "Not checked yet: run `srcly state` (or `srcly report --state`) on this folder"
-STALE = "Checked on older source: run `srcly state` again"
+    return saved.cached(StateReport, root)
 
 
 def snapshot(root: Path, fingerprint: Optional[str]) -> StateReport:
-    """
-    The saved result for exactly this scan root and these files, or N/A with
-    how to get one. The tree and the code viewer both read it, so a result
-    saved for a nested folder never stands in for the scan's own.
-    """
-    hit = cached(root)
-    if hit is None or fingerprint is None:
-        return StateReport(str(root.resolve()), "na", NOT_RUN)
-    if hit.fingerprint != fingerprint:
-        return StateReport(str(root.resolve()), "na", STALE)
-    return hit
+    return saved.snapshot(StateReport, root, fingerprint)
 
 
 def collect(
@@ -150,52 +82,29 @@ def collect(
     use_cache: bool = True,
     registry: Any = None,
 ) -> StateReport:
-    """
-    The implicit-state report for ``root``. Never raises: no Node, no engine, a
-    Python root, a crash or a timeout comes back N/A with the reason. Reuses the
-    saved result when ``fingerprint`` matches it, and saves a new one.
-    """
-    from app.services.dataflow import engine as dataflow_engine
-
-    root = root.resolve()
-    if use_cache and fingerprint:
-        hit = cached(root)
-        if hit is not None and hit.fingerprint == fingerprint and hit.status == "ok":
-            return hit
-    registry = registry or dataflow_engine.registry
-    started = time.time()
-    try:
-        found = registry.probe(root)
-        if not found.available:
-            report = StateReport(str(root), "na", found.message or found.reason or "The data-flow engine is unavailable")
-        elif found.language != "typescript":
-            report = StateReport(str(root), "na", "Implicit-state checks cover TypeScript and TSX only")
-        else:
-            timeout = dataflow_engine.timeout_override() or STATE_TIMEOUT
-            result = StateSignalsResult.model_validate(registry.query(root, "stateSignals", {}, timeout=timeout))
-            report = StateReport(str(root), "ok", result=result)
-    except EngineError as exc:
-        report = StateReport(str(root), "na", f"Implicit state not analyzed: {exc.message}")
-    report.fingerprint, report.started = fingerprint, started
-    # Taken after the run: a file written during it fails the viewer's mtime check instead.
-    report.digests = file_digests(report)
-    # An N/A result is saved too, so the app can say why the count is missing; the next run tries again.
-    if fingerprint:
-        saved.save(KIND, root, report.as_dict())
-    return report
+    """The implicit-state report for ``root`` (``saved.collect``): never raises, N/A with the reason."""
+    return saved.collect(
+        StateReport, root, params={}, timeout=STATE_TIMEOUT, fingerprint=fingerprint, use_cache=use_cache, registry=registry,
+        not_typescript="Implicit-state checks cover TypeScript and TSX only", failed="Implicit state not analyzed",
+    )
 
 
 # -- tree overlay and code-viewer marks ----------------------------------------
 
 
-def apply_to_tree(tree: dict[str, Any], report: StateReport, path_of: Callable[[str], Optional[str]] = lambda p: p) -> dict[str, Any]:
+def apply_to_tree(
+    tree: dict[str, Any], report: StateReport, path_of: Callable[[str], Optional[str]] = lambda p: p, *, running: bool = False
+) -> dict[str, Any]:
     """
     Set ``dataflow_implicit_state`` on every TS/TSX file of a ``Node`` JSON tree
     and sum it into folders. A TS file the op did not read is N/A with the
-    reason, never 0.
+    reason, never 0. ``running``: the data-flow check runs for this root.
     """
     per_file = report.per_file()
-    missing = report.reason if report.status != "ok" else "Not read by the implicit-state checks (outside the tsconfig, or a test or fixture)"
+    if report.status != "ok":
+        missing = RUNNING if running else report.reason
+    else:
+        missing = "Not read by the implicit-state checks (outside the tsconfig, or a test or fixture)"
 
     def set_value(metrics: dict[str, Any], value: Optional[int], reason: Optional[str]) -> None:
         metrics[METRIC] = value

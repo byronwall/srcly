@@ -14,7 +14,7 @@ describe("the result cache across engine processes", () => {
     const env = { SRCLY_DATAFLOW_CACHE_DIR: dir };
     // First process: builds, and writes what it answers.
     const first = startEngine(solidRoute, [], env);
-    await first.request(1, "hello", { protocol: 1 });
+    await first.request(1, "hello", { protocol: 2 });
     const routes = (await first.request(2, "routes")).result as { programHash: string; generation: number };
     const graph = (await first.request(3, "routeGraph", { route: "/records" })).result as { nodes: unknown[]; generation: number };
     await first.request(4, "routeSurface", { route: "/records" });
@@ -23,7 +23,7 @@ describe("the result cache across engine processes", () => {
 
     // Second process: ready at once, and the same answers, as generation 1 of this process.
     const second = startEngine(solidRoute, [], env);
-    await second.request(1, "hello", { protocol: 1 });
+    await second.request(1, "hello", { protocol: 2 });
     const status = (await second.request(2, "status")).result as { built: boolean; generation: number; programHash: string; stale: boolean };
     expect(status).toMatchObject({ built: true, generation: 1, programHash: routes.programHash, stale: false });
     const started = performance.now();
@@ -44,7 +44,7 @@ describe("the result cache across engine processes", () => {
     fs.writeFileSync(file, `${original}\n// touched\n`);
     try {
       const third = startEngine(solidRoute, [], env);
-      await third.request(1, "hello", { protocol: 1 });
+      await third.request(1, "hello", { protocol: 2 });
       const cold = (await third.request(2, "status")).result as { built: boolean };
       expect(cold.built).toBe(false);
       await third.close();
@@ -54,7 +54,7 @@ describe("the result cache across engine processes", () => {
 
     // A new file that nothing imports (#796): a running session reads stale, and the cache misses.
     const fourth = startEngine(solidRoute, [], env);
-    await fourth.request(1, "hello", { protocol: 1 });
+    await fourth.request(1, "hello", { protocol: 2 });
     await fourth.request(2, "anchorGraph", { file: "src/components/ViewerCard.tsx", name: "ViewerCard", line: 3, direction: "forward" });
     expect((await fourth.request(2, "status")).result).toMatchObject({ built: true, stale: false });
     const orphan = path.join(solidRoute, "src/components/Orphan.tsx");
@@ -63,7 +63,7 @@ describe("the result cache across engine processes", () => {
       expect((await fourth.request(3, "status")).result).toMatchObject({ stale: true });
       await fourth.close();
       const fifth = startEngine(solidRoute, [], env);
-      await fifth.request(1, "hello", { protocol: 1 });
+      await fifth.request(1, "hello", { protocol: 2 });
       expect(((await fifth.request(2, "status")).result as { built: boolean }).built).toBe(false);
       await fifth.close();
     } finally {

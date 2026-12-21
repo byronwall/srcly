@@ -1,10 +1,9 @@
 import path from "node:path";
-import type * as TypeScript from "typescript";
+import { hasJsx } from "../../analysis/source-sinks";
 import { renderMarkdownView } from "../../reports/markdown-views";
-import type { AnalysisReport, DefenseRecord, Sink } from "../../types";
-import { fileSignalsResultSchema, type DataflowFinding, type FileMetrics, type FileSignalsResult } from "../contracts/file-signals";
+import type { AnalysisReport, Sink } from "../../types";
+import { fileSignalsResultSchema, type FileMetrics, type FileSignalsResult } from "../contracts/file-signals";
 import { checkGeneration, requireTypescript, type EngineSession, type TsTier1 } from "../session";
-import { defenseMessage, forkFinding, relayFinding } from "./file-facts";
 
 /** Items per view: what the checked-in example reports use, so the two stay comparable. */
 export const DATAFLOW_MAX_ITEMS = 8;
@@ -14,32 +13,29 @@ export const DATAFLOW_VIEWS = ["work-packets", "defensive-ledger", "repeated-for
 
 /**
  * Tier 2 (M7): build the legacy report once and project it for srcly's
- * pipelines. Metrics and findings are per file; the Markdown is the old
- * CLI's views, unchanged except for who made them and how to rerun them.
+ * pipelines: the four render-path metrics per file, and the old CLI's views
+ * as Markdown, unchanged except for who made them and how to rerun them.
+ * Findings (impossible defenses, repeated forks, relays) are `fileFacts`'.
  */
 export function fileSignalsOp(session: EngineSession, params: { expectedGeneration?: unknown }): FileSignalsResult {
   const tier1 = requireTypescript(session.tier1(), "Data-flow signals");
   checkGeneration(tier1, params.expectedGeneration);
   const report = tier1.fullReport();
   const rel = (file: string) => path.relative(tier1.root, file).split(path.sep).join("/");
-  const files = new Map<string, FileMetrics>(
-    tier1.inputs.files.map((file) => [rel(file), { impossibleDefenses: 0, relayHops: 0, fanOut: 0, representationChanges: 0, pathDepth: 0 }]),
+  const files = new Map<string, { jsx: boolean; metrics: FileMetrics }>(
+    tier1.inputs.files.map((file) => {
+      const source = tier1.program.getSourceFile(file);
+      return [rel(file), { jsx: source ? hasJsx(tier1.ts, source) : false, metrics: { relayHops: 0, fanOut: 0, representationChanges: 0, pathDepth: 0 } }];
+    }),
   );
-  const { findings: defenses, unplaced } = impossibleDefenses(tier1, report);
-  const findings: DataflowFinding[] = [...defenses, ...repeatedForks(report), ...contextRelays(report)];
-  for (const finding of defenses) {
-    const metrics = files.get(finding.file);
-    if (metrics) metrics.impossibleDefenses += 1;
-  }
   for (const sink of report.rankings.all as Sink[]) {
-    const metrics = files.get(sink.file);
+    const metrics = files.get(sink.file)?.metrics;
     if (!metrics) continue;
     metrics.relayHops = Math.max(metrics.relayHops, sink.metrics.mergeWidth - 1);
     metrics.fanOut = Math.max(metrics.fanOut, sink.metrics.reachableSinks);
     metrics.representationChanges = Math.max(metrics.representationChanges, sink.metrics.representationChurn);
     metrics.pathDepth = Math.max(metrics.pathDepth, sink.metrics.maximumPathDepth);
   }
-  findings.sort((a, b) => (a.file < b.file ? -1 : a.file > b.file ? 1 : a.line - b.line || a.column - b.column));
   return fileSignalsResultSchema.parse({
     outcome: "ok",
     generation: tier1.generation.id,
@@ -48,75 +44,9 @@ export function fileSignalsOp(session: EngineSession, params: { expectedGenerati
     typescript: tier1.generation.typescript,
     nullProof: tier1.generation.nullProof,
     reason: null,
-    files: [...files].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)).map(([file, metrics]) => ({ file, metrics })),
-    findings,
-    unplacedDefenses: unplaced,
+    files: [...files].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)).map(([file, entry]) => ({ file, ...entry })),
     markdown: dataflowMarkdown(tier1, report),
   });
-}
-
-/**
- * One finding per type-impossible `??` or `?.`, however many sinks it feeds.
- * The legacy report records a defense's line and column but not its file, so
- * it is placed in the first file on the sink's path whose text at that spot is
- * the defense (a helper's guard lives in the helper's file, not the sink's).
- */
-function impossibleDefenses(tier1: TsTier1, report: AnalysisReport) {
-  const seen = new Set<string>();
-  const findings: DataflowFinding[] = [];
-  let unplaced = 0;
-  for (const sink of report.sinks as Sink[]) {
-    for (const defense of sink.defenses) {
-      if (defense.verdict !== "impossible") continue;
-      const candidates = [sink.file, ...sink.representativeSteps.map((step) => step.file).filter((file): file is string => Boolean(file))];
-      const placed = candidates.map((file) => placeDefense(tier1, file, defense)).find((span) => span !== null) ?? null;
-      const key = placed ? `${placed.file}:${placed.line}:${placed.column}` : `?${sink.file}:${defense.location.line}:${defense.location.column}|${defense.expression}`;
-      if (seen.has(key)) continue;
-      seen.add(key);
-      if (!placed) {
-        unplaced += 1;
-        continue;
-      }
-      findings.push({ rule: "impossible-defense", ...placed, message: defenseMessage(defense) });
-    }
-  }
-  return { findings, unplaced };
-}
-
-/** The defense's span in `file` when the source there reads as its expression (whitespace aside). */
-function placeDefense(tier1: TsTier1, file: string, defense: DefenseRecord) {
-  const source = tier1.program.getSourceFile(path.resolve(tier1.root, file));
-  if (!source) return null;
-  const { line, column } = defense.location;
-  const starts = source.getLineStarts();
-  if (line < 1 || line > starts.length || column < 1) return null;
-  const start = starts[line - 1] + column - 1;
-  if (start >= (starts[line] ?? source.text.length + 1)) return null;
-  const wanted = defense.expression.replace(/\s+/g, "");
-  let end = start;
-  let matched = 0;
-  const text = source.text;
-  while (end < text.length && matched < wanted.length) {
-    const char = text[end];
-    end += 1;
-    if (/\s/.test(char)) continue;
-    if (char !== wanted[matched]) return null;
-    matched += 1;
-  }
-  if (matched < wanted.length) return null;
-  return { file, line, column, endLine: lineOf(tier1.ts, source, end) };
-}
-
-function lineOf(ts: typeof TypeScript, source: TypeScript.SourceFile, position: number) {
-  return ts.getLineAndCharacterOfPosition(source, position).line + 1;
-}
-
-function repeatedForks(report: AnalysisReport): DataflowFinding[] {
-  return (report.repeatedForks ?? []).map(forkFinding);
-}
-
-function contextRelays(report: AnalysisReport): DataflowFinding[] {
-  return (report.contextRelay ?? []).map(relayFinding);
 }
 
 /**

@@ -105,6 +105,7 @@ def get_file_markers(
     pinned_root: str | None = Query(None, alias="repoRoot", description="Worktree root for an exact historical object"),
     scan_root: str | None = Query(None, alias="root", description="The scan root the viewer was opened from"),
     state_snapshot: str | None = Query(None, alias="stateSnapshot", description="The saved implicit-state run behind the scan's tree (its `state_snapshot`)"),
+    facts_snapshot: str | None = Query(None, alias="factsSnapshot", description="The saved data-flow facts run behind the scan's tree (its `facts_snapshot`)"),
 ):
     """
     Where each metric fires in a file: ``{metric_id: [{line, end_line, note}]}``.
@@ -121,7 +122,7 @@ def get_file_markers(
         else:
             markers = collect_markers(str(file_path))
             markers.update(_findings_markers(file_path))
-            markers.update(_dataflow_markers(file_path))
+            markers.update(_facts_markers(file_path, scan_root, facts_snapshot))
             markers.update(_state_markers(file_path, scan_root, state_snapshot))
     except HTTPException:
         raise
@@ -144,36 +145,25 @@ def _findings_markers(file_path: Path) -> dict:
     return findings.markers_for(str(file_path), _findings_job_result(file_path))
 
 
-def _dataflow_markers(file_path: Path) -> dict:
-    """Lines behind the data-flow counts, from the last ``--dataflow`` result, while the file is unchanged."""
-    from app.services.dataflow import signals
+def _facts_markers(file_path: Path, scan_root: str | None, snapshot: str | None) -> dict:
+    """Lines behind the data-flow facts counts: the saved ``fileFacts`` run the scan's tree was drawn from, while the file is unchanged."""
+    from app.services.dataflow import facts, saved
 
-    return signals.markers_for(str(file_path.resolve()), signals.latest_for_file(file_path))
+    report = saved.for_marks(facts.FactsReport, file_path, scan_root, snapshot)
+    return facts.markers_for(str(file_path.resolve()), report) if report else {}
 
 
 def _state_markers(file_path: Path, scan_root: str | None, snapshot: str | None) -> dict:
     """
     Lines behind the implicit-state count: the saved ``stateSignals`` run the
-    scan's tree was drawn from, while the file is unchanged. A newer run for
-    the root (a rescan, ``srcly state --refresh``) marks nothing until the
-    tree reloads, so the count and its marks never come from different runs.
+    scan's tree was drawn from, while the file is unchanged (``saved.for_marks``).
+    A newer run for the root marks nothing until the tree reloads, so the count
+    and its marks never come from different runs.
     """
-    from app.services.dataflow import state
+    from app.services.dataflow import saved, state
 
-    report = state.cached(Path(scan_root)) if scan_root and snapshot else None
-    if report is None or report.key() != snapshot:
-        return {}
-    try:
-        # A file changed after the engine read it: its lines may have moved.
-        if file_path.stat().st_mtime > report.started:
-            return {}
-    except OSError:
-        return {}
-    # A restore can bring other bytes with an older mtime: the bytes must be the ones read.
-    path = str(file_path.resolve())
-    if state.digest(path) != report.digests.get(path):
-        return {}
-    return state.markers_for(path, report)
+    report = saved.for_marks(state.StateReport, file_path, scan_root, snapshot)
+    return state.markers_for(str(file_path.resolve()), report) if report else {}
 
 
 @router.get("/findings")

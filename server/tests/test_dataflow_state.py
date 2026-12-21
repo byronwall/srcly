@@ -121,7 +121,7 @@ def test_viewer_marks_only_from_the_run_behind_the_tree(tmp_path):
     store.write_text("x\n")
     report = _report()
     report.root, report.fingerprint, report.started = str(tmp_path), "fp", store.stat().st_mtime + 1
-    report.digests = state.file_digests(report)
+    report.digests = state.saved.file_digests(report)
     state.saved.save(state.KIND, tmp_path, report.as_dict())
     shown = report.key()
     assert _state_markers(store, str(tmp_path), shown)[state.METRIC]

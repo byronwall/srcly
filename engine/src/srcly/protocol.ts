@@ -4,7 +4,7 @@
 // `{id, progress}` and may arrive any number of times before the reply.
 // `{op: "cancel", params: {id}}` has no id and no reply of its own.
 
-export const PROTOCOL_VERSION = 1;
+export const PROTOCOL_VERSION = 2;
 
 /** Mirrored by `server/app/services/dataflow/models.py:EngineErrorCode`. */
 export const ENGINE_ERROR_CODES = [

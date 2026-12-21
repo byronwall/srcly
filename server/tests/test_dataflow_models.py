@@ -26,6 +26,7 @@ CONTRACTS = Path(models.__file__).with_name("contracts")
         ("symbolRefs", models.SymbolRefsResult),
         ("stateSignals", models.StateSignalsResult),
         ("fileSignals", models.FileSignalsResult),
+        ("fileFacts", models.FileFactsResult),
         ("flowSignature", models.FlowSignatureResult),
         ("propertyTargets", models.PropertyTargetsResult),
     ],
@@ -113,7 +114,12 @@ def test_anchor_graph_nested_fields_match():
     )
 
 
-def test_file_signals_nested_fields_match():
+def test_file_signals_and_facts_nested_fields_match():
     schema = json.loads((CONTRACTS / "fileSignals.schema.json").read_text())["properties"]
-    assert set(models.DataflowFinding.model_fields) == set(schema["findings"]["items"]["properties"])
+    assert set(models.DataflowFileSignals.model_fields) == set(schema["files"]["items"]["properties"])
     assert set(models.DataflowFileMetrics.model_fields) == set(schema["files"]["items"]["properties"]["metrics"]["properties"])
+    facts = json.loads((CONTRACTS / "fileFacts.schema.json").read_text())["properties"]
+    assert set(models.FactFinding.model_fields) == set(facts["findings"]["items"]["properties"])
+    assert set(models.FactFinding.model_fields["rule"].annotation.__args__) == set(facts["findings"]["items"]["properties"]["rule"]["enum"])
+    assert set(models.FactFile.model_fields) == set(facts["files"]["items"]["properties"])
+    assert set(models.FactCounts.model_fields) == set(facts["counts"]["properties"])

@@ -151,7 +151,7 @@ def build_compare(
         lines = dataflow_changes.changed_lines(repo, base_ref, head_ref, changes)
         by_head = {change.path: change for change in changes}
 
-        def signatures(name: str, root: Path, signals: Any, close: bool) -> None:
+        def signatures(name: str, root: Path, signals: Any, facts: Any, close: bool) -> None:
             # Each side is keyed by its own path; the head also traces the functions the base traced.
             files: dict[str, Any] = {}
             names: dict[str, list[str]] = {}
@@ -163,10 +163,10 @@ def build_compare(
                     files[path] = new
                     traced = flow["base"]["signatures"].get(change.old_path or path) or {}
                     names[path] = list(traced.get("scopes") or {})
-            flow[name] = {"signals": signals, "signatures": dataflow_changes.collect_side(root, files, names=names, close_after=close)}
+            flow[name] = {"signals": signals, "facts": facts, "signatures": dataflow_changes.collect_side(root, files, names=names, close_after=close)}
 
         for name, side in (("base", base_side), ("head", head_side)):
-            with_dataflow(repo, side, lambda root, signals, close, name=name: signatures(name, root, signals, close))
+            with_dataflow(repo, side, lambda root, signals, facts, close, name=name: signatures(name, root, signals, facts, close))
 
     phase("diffing")
     # The same classes `changes` leaves out of structural review: listed here, never judged.

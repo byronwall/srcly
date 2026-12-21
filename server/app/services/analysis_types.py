@@ -221,12 +221,21 @@ ACTIVITY_METRICS = frozenset({"commit_count", "churn_lines"})
 # Lint and type-check findings: from external tools (``services/findings``),
 # laid over the tree when it is served, per file.
 FINDINGS_METRICS = frozenset({"finding_count", "error_count"})
-# Data-flow signals from the engine's tier-2 report (``services/dataflow/signals``):
-# TypeScript and TSX only, laid over the tree when a ``--dataflow`` run left a result.
-DATAFLOW_METRICS = frozenset(
+# Data-flow file facts from the engine's tier-1 ``fileFacts`` (``services/dataflow/facts``):
+# TypeScript and TSX only, laid over the tree from the data-flow check the app runs after a scan.
+FACTS_METRICS = frozenset(
     {
         "dataflow_impossible_defenses",
         "dataflow_repeated_forks",
+        "dataflow_dropped_promises",
+        "dataflow_outside_writes",
+        "dataflow_io_sites",
+    }
+)
+# Render-path metrics from the engine's tier-2 report (``services/dataflow/signals``): files with JSX,
+# laid over the tree when a render-path check (``srcly report --dataflow``) left a result.
+RENDER_METRICS = frozenset(
+    {
         "dataflow_relay_hops",
         "dataflow_fan_out",
         "dataflow_representation_changes",
@@ -234,10 +243,10 @@ DATAFLOW_METRICS = frozenset(
     }
 )
 # Implicit state machines from the engine's tier-1 ``stateSignals`` (``services/dataflow/state``):
-# TypeScript and TSX only, laid over the tree when ``srcly state`` or ``report --state`` left a result.
+# TypeScript and TSX only, run with the file facts.
 STATE_METRICS = frozenset({"dataflow_implicit_state"})
 # Filled after the scan, so never "not measured for <language>".
-OVERLAY_METRICS = ACTIVITY_METRICS | FINDINGS_METRICS | DATAFLOW_METRICS | STATE_METRICS
+OVERLAY_METRICS = ACTIVITY_METRICS | FINDINGS_METRICS | FACTS_METRICS | RENDER_METRICS | STATE_METRICS
 
 # Means over a file's functions; with no functions there is nothing to average.
 MEAN_OVER_FUNCTIONS = frozenset({"complexity_avg", "average_function_length"})

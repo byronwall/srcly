@@ -287,6 +287,18 @@ def test_cli_hotspots_subcommand_prints_ranked_nodes(
     assert captured.out.startswith("1. 10 CCN client/src/Dashboard.tsx")
 
 
+def test_cli_hotspots_runs_a_real_scan(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    # TASK-0191 break-it X1: the real scan (not a stub) runs for `srcly hotspots`.
+    root = tmp_path / "repo"
+    root.mkdir()
+    (root / "a.py").write_text("def f(x):\n    if x:\n        return 1\n    return 0\n", encoding="utf-8")
+
+    main(["hotspots", str(root), "--metric", "complexity", "--format", "json"])
+
+    rows = json.loads(capsys.readouterr().out)
+    assert [(row["name"], row["value"]) for row in rows["ranked"]] == [("a.py", 2)]
+
+
 def test_cli_explain_subcommand_prints_file_tree(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,

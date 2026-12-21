@@ -26,7 +26,7 @@ def process(tmp_path: Path, *flags: str) -> EngineProcess:
 def test_handshake_reports_the_engine(tmp_path):
     engine = process(tmp_path)
     hello = engine.handshake()
-    assert hello["protocol"] == 1 and hello["root"] == str(tmp_path)
+    assert hello["protocol"] == 2 and hello["root"] == str(tmp_path)
     engine.close()
     assert not engine.alive
 
@@ -40,7 +40,7 @@ def test_registry_gives_the_engine_a_result_cache_directory(monkeypatch, tmp_pat
 
 
 def test_protocol_mismatch_is_refused(tmp_path):
-    engine = process(tmp_path, "--protocol", "2")
+    engine = process(tmp_path, "--protocol", "1")
     with pytest.raises(EngineError) as info:
         engine.handshake()
     assert info.value.code == "engine-protocol-mismatch"
@@ -83,7 +83,7 @@ def test_timeout_cancels_and_drops_the_late_reply(tmp_path):
     with pytest.raises(EngineTimeout):
         engine.request("routes", timeout=0.1)
     assert engine.alive
-    assert engine.request("status", timeout=5)["protocol"] == 1
+    assert engine.request("status", timeout=5)["protocol"] == 2
     engine.close()
 
 

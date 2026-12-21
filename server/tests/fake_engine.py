@@ -115,7 +115,7 @@ class FakeEngine:
         if op == "status":
             built = self.state["built"]
             stale = built and self.state["stale"]
-            return {**example(schema_for("status")), "protocol": 1, "built": built, "generation": self.state["generation"] or None,
+            return {**example(schema_for("status")), "protocol": self.args.protocol, "built": built, "generation": self.state["generation"] or None,
                     "programHash": self.hash() if built else None, "currentHash": ("hash-next" if stale else self.hash()) if built else None,
                     "stale": stale, "rssBytes": 1234, "progress": None}
         if op == "routes":
@@ -362,7 +362,7 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--ignore-cancel", action="store_true")
     parser.add_argument("--crash", action="append", default=[])
     parser.add_argument("--garbage", action="append", default=[])
-    parser.add_argument("--protocol", type=int, default=1)
+    parser.add_argument("--protocol", type=int, default=2)
     parser.add_argument("--refuse", default=None)
     parser.add_argument("--outcome", action="append", default=[])
     parser.add_argument("--stale", action="store_true")

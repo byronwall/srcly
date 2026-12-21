@@ -300,26 +300,36 @@ def _finding_key(finding: dict[str, Any]) -> tuple[str, str]:
     return finding["rule"], match[1] if match else re.sub(r"\d+", "#", finding["message"])
 
 
-def _findings_delta(base: Any, head: Any, changes: list[FileChange], not_measured: list[dict]) -> list[dict[str, Any]]:
-    """Added and removed ``fileSignals`` findings, and relay-hop moves, in the changed files."""
-    if base is None or head is None or base.status != "ok" or head.status != "ok":
-        reason = next((s.reason for s in (base, head) if s is not None and s.status != "ok"), "Data-flow signals were not run")
-        not_measured.append({"file": None, "scope": None, "what": "findings (impossible defenses, repeated forks, prop relays)", "reason": reason})
-        return []
+def _ok(base: Any, head: Any, what: str, missing: str, not_measured: list[dict]) -> bool:
+    if base is not None and head is not None and base.status == "ok" and head.status == "ok":
+        return True
+    reason = next((s.reason for s in (base, head) if s is not None and s.status != "ok"), missing)
+    not_measured.append({"file": None, "scope": None, "what": what, "reason": reason})
+    return False
+
+
+def _findings_delta(
+    base_facts: Any, head_facts: Any, base_signals: Any, head_signals: Any, changes: list[FileChange], not_measured: list[dict]
+) -> list[dict[str, Any]]:
+    """Added and removed ``fileFacts`` findings (the rules report.md lists), and ``fileSignals`` relay-hop moves, in the changed files."""
+    from app.services.dataflow.facts import LISTED
+
+    findings = _ok(base_facts, head_facts, "findings (impossible defenses, repeated forks, prop relays, dropped promises)", "Data-flow facts were not run", not_measured)
+    relays = _ok(base_signals, head_signals, "relay hops", "The render-path report was not run", not_measured)
     out: list[dict[str, Any]] = []
-    b_metrics = {item.file: item.metrics for item in base.result.files}
-    h_metrics = {item.file: item.metrics for item in head.result.files}
+    b_metrics = {item.file: item.metrics for item in base_signals.result.files} if relays else {}
+    h_metrics = {item.file: item.metrics for item in head_signals.result.files} if relays else {}
     for change in changes:
         old_path = change.old_path or change.path
 
-        def keyed(signals: Any, path: str) -> dict[tuple[str, str], list[dict]]:
+        def keyed(facts: Any, path: str) -> dict[tuple[str, str], list[dict]]:
             found: dict[tuple[str, str], list[dict]] = {}
-            for finding in signals.result.findings:
-                if finding.file == path:
+            for finding in facts.result.findings if findings else []:
+                if finding.file == path and finding.rule in LISTED:
                     found.setdefault(_finding_key(finding.model_dump()), []).append(finding.model_dump())
             return found
 
-        before, after = keyed(base, old_path), keyed(head, change.path)
+        before, after = keyed(base_facts, old_path), keyed(head_facts, change.path)
         for key in sorted(set(before) | set(after)):
             delta = len(after.get(key, [])) - len(before.get(key, []))
             if delta == 0:
@@ -371,6 +381,8 @@ def diff_sides(
     base_text: Any = lambda path: None,
     base_signals: Any = None,
     head_signals: Any = None,
+    base_facts: Any = None,
+    head_facts: Any = None,
     with_findings: bool = True,
 ) -> dict[str, Any]:
     """
@@ -404,7 +416,7 @@ def diff_sides(
             scopes_compared += 1
             items += _scope_changes(name, b_scope, h_scope, not_measured)
     if with_findings:
-        items += _findings_delta(base_signals, head_signals, changes, not_measured)
+        items += _findings_delta(base_facts, head_facts, base_signals, head_signals, changes, not_measured)
     items.sort(key=lambda item: (item["rank"], item["file"] or "", item["scope"] or "", item["key"]))
     counts: dict[str, int] = {}
     for item in items:
@@ -420,7 +432,7 @@ def diff_sides(
 
 
 def build(repo: Path, base_ref: ResolvedRef, head_ref: ResolvedRef, changes: list[FileChange], sides: dict[str, Any]) -> dict[str, Any]:
-    """``sides`` holds what each side's checkout produced: ``{"base": {"signatures", "signals"}, "head": …}``."""
+    """``sides`` holds what each side's checkout produced: ``{"base": {"signatures", "signals", "facts"}, "head": …}``."""
 
     def base_text(path: str) -> Optional[str]:
         try:
@@ -435,6 +447,8 @@ def build(repo: Path, base_ref: ResolvedRef, head_ref: ResolvedRef, changes: lis
         base_text=base_text,
         base_signals=sides["base"].get("signals"),
         head_signals=sides["head"].get("signals"),
+        base_facts=sides["base"].get("facts"),
+        head_facts=sides["head"].get("facts"),
     )
 
 

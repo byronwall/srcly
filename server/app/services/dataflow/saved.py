@@ -1,7 +1,13 @@
 """
 The last engine result per root, kept on disk for batch results the app shows
-but never starts itself (``fileSignals``, ``stateSignals``). The app colors the
-treemap and marks the code viewer from it while the files still match.
+but does not wait for (``fileFacts``, ``stateSignals``, ``fileSignals``). The
+app colors the treemap and marks the code viewer from it while the files still
+match.
+
+``Report`` and the functions below it are the one freshness rule for the
+tier-1 results (``facts.py`` and ``state.py``): which saved run belongs to a
+scan (root and fingerprint), which run a tree was drawn from (``key``), and
+whether a file still has the bytes the run read (``started`` and ``digests``).
 """
 
 from __future__ import annotations
@@ -10,10 +16,19 @@ import gzip
 import hashlib
 import json
 import os
+import time
+from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Callable, Optional, TypeVar
+from typing import Any, Callable, ClassVar, Optional, TypeVar
 
 T = TypeVar("T")
+R = TypeVar("R", bound="Report")
+
+TS_SUFFIXES = (".ts", ".tsx", ".mts", ".cts")
+# The N/A reason of a tier-1 metric while the data-flow check (facts and state) runs for the root.
+RUNNING = "Calculating: the data-flow check is running"
+# The N/A reason every data-flow metric gives a `.d.ts` file.
+DECLARATION = "Declaration files hold no code to check"
 
 # Saved file → (its mtime, the parsed result): the app reads it on every tree request.
 _memo: dict[Path, tuple[float, Any]] = {}
@@ -54,20 +69,173 @@ def save(kind: str, root: Path, data: dict[str, Any]) -> None:
         pass  # the cache is best-effort
 
 
-def latest_for_file(kind: str, path: Path, parse: Callable[[dict[str, Any]], T]) -> Optional[T]:
+# -- one tier-1 run, and whether it still holds --------------------------------
+
+
+@dataclass
+class Report:
     """
-    The saved result for the nearest folder above ``path`` that has one, when
-    the file has not changed since it was computed (so the lines still match).
+    One run of a tier-1 engine op for a root. Subclasses name the op and its
+    result model, and which files the result says the op read.
     """
-    path = path.resolve()
-    for folder in path.parents:
-        hit = load(kind, folder, parse)
-        if hit is None:
-            continue
-        try:
-            if path.stat().st_mtime > cache_file(kind, folder).stat().st_mtime:
-                return None
-        except OSError:
+
+    root: str
+    """The engine root, absolute; result paths are relative to it."""
+    status: str
+    """``ok`` or ``na``."""
+    reason: str = ""
+    result: Optional[Any] = None
+    fingerprint: Optional[str] = None
+    started: float = 0.0
+    """When the engine began reading the files: a file changed after it has lines this result does not match."""
+    digests: dict[str, str] = field(default_factory=dict)
+    """Absolute path → digest of each file the op read, taken when it finished: the code viewer marks a file only while its bytes match."""
+
+    KIND: ClassVar[str]
+    OP: ClassVar[str]
+    MODEL: ClassVar[Any]
+    NOT_RUN: ClassVar[str]
+    STALE: ClassVar[str]
+
+    def read_files(self) -> list[str]:
+        """The files the op read, relative to ``root``."""
+        raise NotImplementedError
+
+    def key(self) -> Optional[str]:
+        """Which result this is: the tree carries it, so the code viewer marks from this very result or not at all.
+        A refresh that finds the same things keeps the key, so the open tree keeps its marks."""
+        if self.status != "ok" or not self.fingerprint or self.result is None:
             return None
-        return hit
-    return None
+        found = json.dumps(self.result.model_dump(exclude_unset=True), sort_keys=True)
+        return f"{self.fingerprint}@{hashlib.sha256(found.encode()).hexdigest()[:16]}"
+
+    def path(self, rel: str) -> str:
+        """An engine path (``/``-separated, relative to the root) as the scan spells absolute paths."""
+        return os.path.normpath(os.path.join(self.root, rel))
+
+    def as_dict(self) -> dict[str, Any]:
+        return {
+            "root": self.root,
+            "status": self.status,
+            "reason": self.reason,
+            "fingerprint": self.fingerprint,
+            "started": self.started,
+            "digests": self.digests,
+            "result": self.result.model_dump(exclude_unset=True) if self.result else None,
+        }
+
+    @classmethod
+    def from_dict(cls: type[R], data: dict[str, Any]) -> R:
+        result = data.get("result")
+        return cls(
+            root=data["root"],
+            status=data["status"],
+            reason=data.get("reason", ""),
+            fingerprint=data.get("fingerprint"),
+            started=data.get("started", 0.0),
+            digests=data.get("digests") or {},
+            result=cls.MODEL.model_validate(result) if result else None,
+        )
+
+
+def digest(path: str) -> Optional[str]:
+    """A file's content digest, or None when it cannot be read."""
+    try:
+        return hashlib.sha256(Path(path).read_bytes()).hexdigest()[:16]
+    except OSError:
+        return None
+
+
+def file_digests(report: Report) -> dict[str, str]:
+    """The digest of every file the op read, by absolute path."""
+    return {p: d for p in (report.path(f) for f in report.read_files()) if (d := digest(p)) is not None}
+
+
+def cached(cls: type[R], root: Path) -> Optional[R]:
+    """The last saved result for ``root``; an entry from before ``started`` was recorded is a miss, so the next run recomputes it."""
+    hit = load(cls.KIND, root, cls.from_dict)
+    return hit if hit is not None and hit.started else None
+
+
+def snapshot(cls: type[R], root: Path, fingerprint: Optional[str]) -> R:
+    """
+    The saved result for exactly this scan root and these files, or N/A with
+    how to get one. The tree and the code viewer both read it, so a result
+    saved for a nested folder never stands in for the scan's own.
+    """
+    hit = cached(cls, root)
+    if hit is None or fingerprint is None:
+        return cls(str(root.resolve()), "na", cls.NOT_RUN)
+    if hit.fingerprint != fingerprint:
+        return cls(str(root.resolve()), "na", cls.STALE)
+    return hit
+
+
+def for_marks(cls: type[R], file_path: Path, scan_root: Optional[str], key: Optional[str]) -> Optional[R]:
+    """
+    The saved run the scan's tree was drawn from (its ``key``), while
+    ``file_path`` still has the bytes that run read; else None. A newer run for
+    the root (a rescan, a refresh) marks nothing until the tree reloads, so a
+    count and its marks never come from different runs.
+    """
+    report = cached(cls, Path(scan_root)) if scan_root and key else None
+    if report is None or report.key() != key:
+        return None
+    try:
+        # A file changed after the engine read it: its lines may have moved.
+        if file_path.stat().st_mtime > report.started:
+            return None
+    except OSError:
+        return None
+    # A restore can bring other bytes with an older mtime: the bytes must be the ones read.
+    path = str(file_path.resolve())
+    if digest(path) != report.digests.get(path):
+        return None
+    return report
+
+
+def collect(
+    cls: type[R],
+    root: Path,
+    *,
+    params: dict[str, Any],
+    timeout: float,
+    fingerprint: Optional[str],
+    use_cache: bool,
+    registry: Any,
+    not_typescript: str,
+    failed: str,
+) -> R:
+    """
+    Run ``cls.OP`` on ``root``. Never raises: no Node, no engine, a Python
+    root, a crash or a timeout comes back N/A with the reason. Reuses the saved
+    result when ``fingerprint`` matches it, and saves a new one when given one.
+    """
+    from app.services.dataflow import engine as dataflow_engine
+    from app.services.dataflow.engine import EngineError
+
+    root = root.resolve()
+    if use_cache and fingerprint:
+        hit = cached(cls, root)
+        if hit is not None and hit.fingerprint == fingerprint and hit.status == "ok":
+            return hit
+    registry = registry or dataflow_engine.registry
+    started = time.time()
+    try:
+        found = registry.probe(root)
+        if not found.available:
+            report = cls(str(root), "na", found.message or found.reason or "The data-flow engine is unavailable")
+        elif found.language != "typescript":
+            report = cls(str(root), "na", not_typescript)
+        else:
+            raw = registry.query(root, cls.OP, params, timeout=dataflow_engine.timeout_override() or timeout)
+            report = cls(str(root), "ok", result=cls.MODEL.model_validate(raw))
+    except EngineError as exc:
+        report = cls(str(root), "na", f"{failed}: {exc.message}")
+    report.fingerprint, report.started = fingerprint, started
+    # Taken after the run: a file written during it fails the viewer's mtime check instead.
+    report.digests = file_digests(report)
+    # An N/A result is saved too, so the app can say why the count is missing; the next run tries again.
+    if fingerprint:
+        save(cls.KIND, root, report.as_dict())
+    return report

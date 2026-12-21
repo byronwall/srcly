@@ -16,7 +16,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any, Literal
 
-from app.services.analysis_types import DATAFLOW_METRICS, FINDINGS_METRICS, MEASURED_FILE_METRICS, MEASURED_SCOPE_METRICS, OVERLAY_METRICS, STATE_METRICS
+from app.services.analysis_types import FACTS_METRICS, FINDINGS_METRICS, MEASURED_FILE_METRICS, MEASURED_SCOPE_METRICS, OVERLAY_METRICS, RENDER_METRICS, STATE_METRICS
 
 Direction = Literal["higher-worse", "lower-worse", "neutral"]
 Aggregation = Literal["sum", "max", "mean"]
@@ -30,7 +30,7 @@ GROUPS: tuple[tuple[str, str], ...] = (
     ("Markdown", "Markdown documents."),
     ("Activity", "Git history per file in the selected window (90 days by default). On whenever the folder is a Git repo."),
     ("Findings", "Lint and type-check results: the project's own tsc and eslint when it has them, otherwise srcly's bundled ruff and TS rules. No setup."),
-    ("Data flow", "Render-path evidence from the TypeScript checker, after `srcly report --dataflow`: dead `??` guards, repeated forks and the worst value path in each TS/TSX file."),
+    ("Data flow", "Evidence from the TypeScript checker for each TS/TSX file: dead `??` guards, dropped promises, outside writes, I/O and implicit state from the data-flow check the app runs after a scan; repeated forks and the render path (JSX) for components."),
     ("Detail", "Counts that describe code without saying it needs work: shown and colorable, never ranked."),
 )
 
@@ -67,12 +67,21 @@ class MetricSpec:
     """Report profile weights for the composite findings ranking. Risk metrics only."""
 
     @property
+    def check(self) -> str | None:
+        """The data-flow check that fills it: ``facts`` (after each scan, seconds) or ``render`` (on request, minutes)."""
+        if self.id in FACTS_METRICS | STATE_METRICS:
+            return "facts"
+        if self.id in RENDER_METRICS:
+            return "render"
+        return None
+
+    @property
     def languages(self) -> list[str] | None:
         """Languages whose analyzers measure it; ``None`` when every file has it."""
         if self.id in FINDINGS_METRICS:
             # Checkers exist for these: tsc and eslint, eslint for plain JS, ruff.
             return ["ts", "tsx", "js", "jsx", "python"]
-        if self.id in DATAFLOW_METRICS | STATE_METRICS:
+        if self.id in FACTS_METRICS | RENDER_METRICS | STATE_METRICS:
             return ["ts", "tsx"]
         langs = [lang for lang, measured in MEASURED_FILE_METRICS.items() if self.id in measured]
         return langs or None
@@ -111,6 +120,7 @@ class MetricSpec:
             "color_per_file": self.color_per_file,
             "viewer_label": self.viewer_label,
             "picker": self.picker,
+            "check": self.check,
         }
 
 
@@ -264,10 +274,11 @@ METRICS: tuple[MetricSpec, ...] = (
         "Findings the checker calls errors: type errors, eslint errors, syntax errors and undefined names. Warnings aren't counted.",
         color_domain=(0, 1, 5), color_per_file=True,
     ),
-    # Data flow: from the engine's render-path report (services/dataflow/signals), per file.
+    # Data flow, per file. The first five and Implicit State come from the data-flow check (services/dataflow/facts
+    # and state); the four render-path (JSX) metrics from the render-path report (services/dataflow/signals).
     MetricSpec(
         "dataflow_impossible_defenses", "Impossible Defenses", "Dead?", "guards", "guard", "Data flow", "higher-worse", "sum",
-        "`??` and `?.` whose guarded value the TypeScript types say is never null or undefined, so the fallback never runs. Only a type checker can prove this.",
+        "`??` and `?.` whose guarded value the types say is never null or undefined, and whose type the code proves: not an unchecked index read, an asserted type, a `let`, or a host API. The fallback never runs.",
         color_domain=(0, 1, 5), color_per_file=True,
         weights={"frontend": 0.8, "typescript": 0.8},
     ),
@@ -277,6 +288,22 @@ METRICS: tuple[MetricSpec, ...] = (
         color_domain=(0, 1, 3), color_per_file=True,
         weights={"frontend": 0.5},
     ),
+    # No weights: no profile ranks by these until their top cases are read (docs/adding-a-metric.md).
+    MetricSpec(
+        "dataflow_dropped_promises", "Dropped Promises", "Drop", "promises", "promise", "Data flow", "higher-worse", "sum",
+        "Calls that return a promise which nothing awaits, returns, stores or catches. A rejection there is lost.",
+        color_domain=(0, 1, 5), color_per_file=True,
+    ),
+    MetricSpec(
+        "dataflow_outside_writes", "Outside Writes", "OutW", "writes", "write", "Data flow", "neutral", "sum",
+        "Places where a function writes what outlives its call: a field of a parameter the caller owns, or module-level state. Found writes only; a write through an unknown owner is not counted.",
+        color_domain=(0, 5, 25), color_per_file=True, compare="neutral",
+    ),
+    MetricSpec(
+        "dataflow_io_sites", "I/O Sites", "I/O", "sites", "site", "Data flow", "neutral", "sum",
+        "Calls the engine proves are I/O: network, filesystem, console, process exit, browser storage and URL. Calls into packages with no model are not counted.",
+        color_domain=(0, 5, 25), color_per_file=True, compare="neutral",
+    ),
     MetricSpec(
         "dataflow_implicit_state", "Implicit State", "State", "hits", "hit", "Data flow", "higher-worse", "sum",
         "Implicit state machines that live in the file: slots several functions write together, busy flags a newer call never clears, and status fields with many values. Each wants one explicit state field.",
@@ -285,22 +312,22 @@ METRICS: tuple[MetricSpec, ...] = (
     ),
     MetricSpec(
         "dataflow_relay_hops", "Prop Relay", "Relay", "boundaries", "boundary", "Data flow", "higher-worse", "max",
-        "The most component boundaries a value crosses on its way to one of the file's render sinks.",
+        "On the render path (JSX): the most component boundaries a value crosses on its way to one of the file's render sinks.",
         color_domain=(0, 3, 8),
     ),
     MetricSpec(
         "dataflow_representation_changes", "Shape Changes", "Shape", "steps", "step", "Data flow", "higher-worse", "max",
-        "The most representation-only steps (alias, object pack, spread) on one of the file's render paths.",
+        "On the render path (JSX): the most representation-only steps (alias, object pack, spread) on one of the file's render paths.",
         color_domain=(0, 3, 8),
     ),
     MetricSpec(
         "dataflow_path_depth", "Path Depth", "Depth", "steps", "step", "Data flow", "higher-worse", "max",
-        "The most steps from a source (prop, signal, local) to one of the file's JSX sinks.",
+        "On the render path (JSX): the most steps from a source (prop, signal, local) to one of the file's JSX sinks.",
         color_domain=(0, 6, 15),
     ),
     MetricSpec(
         "dataflow_fan_out", "Value Fan-Out", "FanO", "sinks", "sink", "Data flow", "neutral", "max",
-        "The most render sinks that one of the file's sink sources also feeds. Wide reach is a fact, not a fault.",
+        "On the render path (JSX): the most render sinks that one of the file's sink sources also feeds. Wide reach is a fact, not a fault.",
         color_domain=(0, 5, 20), compare="neutral",
     ),
     # Detail: describes code without saying it needs work.

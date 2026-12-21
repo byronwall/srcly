@@ -22,8 +22,8 @@ function tempProject(files: Record<string, string>) {
 describe("srcly-engine stdio protocol", () => {
   it("answers hello and status without building, then lists routes on solid-route", async () => {
     const engine = startEngine(solidRoute);
-    const hello = await engine.request(1, "hello", { protocol: 1 });
-    expect(hello).toMatchObject({ id: 1, ok: true, result: { protocol: 1, typescriptFrom: "bundled" } });
+    const hello = await engine.request(1, "hello", { protocol: 2 });
+    expect(hello).toMatchObject({ id: 1, ok: true, result: { protocol: 2, typescriptFrom: "bundled" } });
     const before = await engine.request(2, "status");
     expect(before.result).toMatchObject({ built: false, generation: null, stale: false });
 

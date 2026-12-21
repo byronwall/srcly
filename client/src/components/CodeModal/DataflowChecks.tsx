@@ -4,7 +4,7 @@ import { scanStore } from "../../state/scanStore";
 import { offeredChecks } from "./checksModel";
 
 const COPY: Record<CheckKind, { title: string; scope: string }> = {
-  state: { title: "implicit-state check", scope: "usually takes seconds" },
+  facts: { title: "data-flow check", scope: "usually takes seconds" },
   render: { title: "render-path check", scope: "can take minutes on a large project" },
 };
 
@@ -69,7 +69,7 @@ export function DataflowChecks(props: { fileNode: any }) {
         <Show when={running()}>
           <div class="flex items-center gap-2" role="status">
             <span>
-              Running the {COPY[snap().kind ?? "state"].title}… {Math.round(snap().elapsed_seconds ?? 0)} s
+              Running the {COPY[snap().kind ?? "facts"].title}… {Math.round(snap().elapsed_seconds ?? 0)} s
             </span>
             <button type="button" class={btn} onClick={() => void stop()}>
               Cancel
@@ -94,7 +94,7 @@ export function DataflowChecks(props: { fileNode: any }) {
                 >
                   <p class="text-[var(--plc-on-muted)]">
                     This analyzes every TypeScript file under {rootName()} and {COPY[o.kind].scope}. It fills the
-                    six render-path rows for all files.
+                    four render-path rows for all files.
                   </p>
                   <div class="mt-1 flex gap-1">
                     <button type="button" class={btn} onClick={() => void run(o.kind)}>
