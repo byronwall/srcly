@@ -16,7 +16,7 @@ vi.mock("../../../dataflow/availability", () => ({
   watchProgress: <T,>(_root: string, promise: Promise<T>) => promise,
   watchStaleness: () => () => {},
 }));
-const fetchRoutes = vi.fn(async () => ({ outcome: "ok", routes: structuredClone(routes) }));
+const fetchRoutes = vi.fn(async (_path: string) => ({ outcome: "ok", routes: structuredClone(routes) }));
 vi.mock("../../../dataflow/api", () => ({
   fetchRoutes: (path: string) => fetchRoutes(path),
   fetchAnchorGraph: () => new Promise(() => {}),
