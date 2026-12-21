@@ -27,6 +27,12 @@ test("the Findings view lists every finding, filters by rule and opens the code 
   expect(total).toBeGreaterThan(0);
   await expect(page.locator("[data-findings-shown]")).toHaveText(`${total} ${total === 1 ? "finding" : "findings"}`);
 
+  // Data flow never ran here: named, with the check that saves its findings, and never a 0.
+  const flow = page.locator("[data-findings-dataflow]");
+  await expect(flow).toHaveAttribute("data-findings-dataflow", "na");
+  await expect(flow).toContainText("not checked");
+  await expect(flow.getByRole("button", { name: /Run render-path check/ })).toBeVisible();
+
   // A rule's count is the rows it leaves.
   const rule = page.locator('[data-rule="duplicate-type"]');
   await expect(rule).toBeVisible();

@@ -59,6 +59,11 @@ RULES: dict[str, Stakes] = {
     "non-null-chain": "style",
     "explicit-any": "style",
     "export-used-in-file-only": "style",  # the code is used; only its `export` is not
+    # Data-flow signal rules (``srcly report --dataflow``).
+    "impossible-defense": "dead",  # a guard the types and producers say can never fire
+    "repeated-fork": "style",
+    "context-relay": "style",
+    "broad-prop-bundle": "style",
 }
 
 # Project tools' rules, by pattern, after srcly's own in their level. A tsc error is a bug;

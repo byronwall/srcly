@@ -44,6 +44,7 @@ export interface FindingRow {
 export interface RuleEntry {
   rule: string;
   stakes: Stakes;
+  source: "checks" | "dataflow";
   count: number;
   /** `ran` is a complete count; anything else names why in `reason`. */
   status: string;
@@ -54,13 +55,15 @@ export interface FindingsPayload {
   status: "ok" | "running" | "na";
   reason: string;
   at: string;
-  /** The findings found here; null until the checks finish. */
+  /** The checks' findings found here (the tree's count); null until the checks finish. */
   total: number | null;
   /** Every checker that could report one ran in full. */
   complete: boolean;
   levels: Partial<Record<Stakes, number>>;
   checks: FindingsTool[];
   not_checked: { checker: string; reason: string }[];
+  /** Saved data-flow findings for these files: `ok` with their subtotal here, or N/A naming why (never run, older source). */
+  dataflow: { status: "ok" | "na"; reason: string; total: number | null };
   rules: RuleEntry[];
   rows: FindingRow[];
 }
