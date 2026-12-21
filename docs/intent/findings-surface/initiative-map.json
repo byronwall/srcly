@@ -35,7 +35,7 @@
       "id": "S1",
       "type": "direct-request",
       "location": "the request (Byron quote)",
-      "anchor": "\"nearly impossible to see/read the findings\u2026 no central place\u2026 first class\"",
+      "anchor": "\"nearly impossible to see/read the findings… no central place… first class\"",
       "authority": "user"
     },
     {
@@ -420,7 +420,6 @@
       "Capabilities, journeys, mutation as sources",
       "Hot spots as findings",
       "Stakes treemap lens, sidebar mode",
-      "Starting data flow runs from the view",
       "Server paging unless needed"
     ],
     "open_decisions": [
@@ -433,6 +432,10 @@
     {
       "date": "2026-12-20",
       "event": "intent, brainstorm, shape and plan written from UI walk, code inventory and API counts"
+    },
+    {
+      "date": "2026-12-20",
+      "event": "journeys walk (docs/journeys/srcly-ui.yaml, srcly-ui/findings-*.yaml) added three moves to the plan: a count on the Findings tab (M1), a picked rule drives the tree's counts (M2), a Run button for the signal rules (M3, moved above the cut line)"
     }
   ]
 }

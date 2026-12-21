@@ -1,0 +1,88 @@
+# Findings plan M1 + M2 (docs/intent/findings-surface/implementation-plan.md): a Findings view and one count everywhere.
+proposal: Findings view
+summary: >-
+  A Findings tab beside Treemap and Graph lists every finding the scan's checks found, in the order the CLI ranks
+  them (listing.ranked), with a rule list grouped Bug, Dead and Style, full messages, and one click to the code at
+  the line. Folders count each finding once, so the tree, the tab and `srcly findings --summary` agree.
+closes:
+  - No list of findings across files
+  - Folder counts double-count shared findings
+concepts:
+  - server/app/services/findings/listing.py::ranked
+  - server/app/services/findings/overlay.py::apply_to_tree
+work:
+  - id: findings-route
+    title: "GET /api/findings over listing.ranked, with checks, rules and rows"
+    effort: S
+  - id: one-count
+    title: One in_scope rule shared by the route and the tree overlay (folders count a finding once)
+    effort: M
+surfaces:
+  p_findings:
+    title: Findings view
+    group: views
+    effort: {size: M, reason: "a new view: rule list grouped by stakes, ranked rows, the tree sidebar sets the folder, URL state"}
+    controls: [rule list grouped Bug Dead Style with true counts, ranked finding rows with full messages, a row opens the code at its line, not checked named per check]
+transitions:
+  - {from: view_switch, to: p_findings, label: Findings}
+  - {from: p_findings, to: code, label: Click a finding (opens its line)}
+paths:
+  fix_worst_finding:
+    name: Findings view
+    steps:
+      - at: p_findings
+        via: [view_switch]
+        verbs: [Click]
+        do: Findings in the view switch
+        see: The rule list grouped Bug, Dead and Style, and the findings ranked the way the CLI ranks them
+        p: 0.95
+        why: A visible control labelled in the person's own words.
+        adds: A Findings tab in the view switch
+        uptake: {aware: 0.6, chooses: 0.9, source: estimate}
+      - at: p_findings
+        verbs: [Read]
+        do: the top row under Bug
+        see: The rule, the file and line, and the full message
+        p: 0.85
+        why: Interpret a ranked list; the order is the CLI's, so the top row is the answer.
+        adds: Ranked rows from listing.ranked, full messages, no two-line clamp
+      - at: code
+        verbs: [Click]
+        do: the top finding
+        see: The code viewer at the finding's line, the line marked
+        p: 0.85
+        why: A visible row that opens something, told about once.
+        adds: "A row opens code=<file>@<line>"
+      - at: code
+        verbs: [Read]
+        do: the code at the marked line
+        see: The flagged code, with the message still in the list behind
+        p: 0.85
+        why: The viewer lands on the line; the message is in the row they just clicked.
+        adds: Exists today
+  count_rule:
+    name: Findings view, then the tree
+    steps:
+      - at: p_findings
+        via: [view_switch]
+        verbs: [Click]
+        do: Findings in the view switch
+        see: The rule list with a count on each rule
+        p: 0.95
+        why: The same tab as the fix path.
+        adds: A Findings tab in the view switch
+      - at: p_findings
+        verbs: [Read]
+        do: await-in-loop's count in the rule list
+        see: The rule's true count, equal to `srcly findings --summary`
+        p: 0.97
+        why: Read a labelled value.
+        adds: Per-rule counts from listing.build, each finding counted once
+      - at: explorer
+        verbs: [Click, Scan, Work out]
+        do: each big folder in the tree, reading the rule's count after each click
+        see: The view's count for one folder at a time; the tree's own counts cover every rule
+        p: 0.3
+        why: Tally rows by hand; the tree's finding counts are not per rule, so the person clicks folder after folder. Between the table's 0.05 for more than five rows and 0.85 for a click, since a few folders often decide it.
+        outcome: friction
+        adds: The tree sidebar sets the view's folder

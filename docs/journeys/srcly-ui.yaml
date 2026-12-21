@@ -44,7 +44,7 @@ surfaces:
     group: shell
     controls: [Capabilities, Treemap, Graph, 2x2, Changes, Flows, Journeys, file-type filter, color metric]
     global: true
-    files: [client/src/viz/treemap/components/TreemapHeader.tsx]
+    files: [client/src/viz/treemap/components/TreemapHeader.tsx, client/src/navigation/ViewTabs.tsx]
 
   capabilities:
     title: Capabilities
@@ -100,7 +100,7 @@ surfaces:
     title: Code viewer
     group: detail
     controls: [outline with /, metrics rail, "metric overlay, stepped with [ and ]", findings, recent commits, in journeys]
-    files: [client/src/components/CodeModal/CodeModal.tsx, client/src/components/CodeModal/MetricsSidebar.tsx, client/src/components/CodeModal/FileJourneys.tsx]
+    files: [client/src/components/CodeModal/CodeModal.tsx, client/src/components/CodeModal/MetricsSidebar.tsx, client/src/components/CodeModal/FileJourneys.tsx, client/src/components/CodeModal/FileFindings.tsx, client/src/components/CodeModal/DataflowChecks.tsx]
   node_menu:
     title: Node actions menu
     group: detail
@@ -163,6 +163,21 @@ gaps:
   - title: Row click does not open code
     detail: A Hot Spots row click selects and zooms the treemap; opening code takes a double-click, Enter, or the small "in <function>" link.
     scenarios: [find_worst_function]
+  - title: No list of findings across files
+    detail: The checks find every finding on each scan, but only the code viewer lists them, one file at a time, below the metrics. Every other screen shows a count.
+    scenarios: [fix_worst_finding, count_rule]
+  - title: Folder counts double-count shared findings
+    detail: A finding that names several files counts once on each file, and folders sum the files, so the root says 219 where the checks found 202.
+    scenarios: [count_rule]
+  - title: Findings sit below the metrics
+    detail: In the code viewer the Findings section comes after about 25 metric rows, and each message is cut to two lines.
+    scenarios: [file_findings]
+  - title: Data flow findings are not listed
+    detail: Impossible defenses and the other data flow signals show only as line marks and metrics, and only after `srcly report --dataflow`. The UI cannot start that run.
+    scenarios: [dataflow_findings]
+  - title: A finding cannot be dismissed
+    detail: Findings have no stable id and no saved state, so a false positive counts and ranks on every scan.
+    scenarios: [dismiss_false_positive]
 
 context: >-
   Scenario odds are estimates for a read-in person (uses srcly, told about each feature once), written from the client code under client/src
@@ -294,3 +309,218 @@ scenarios:
         turn: Reads the Size totals as the verdict
         cost: Growth is expected and says nothing about quality
     gaps: [No function-level view of a change]
+
+  - id: fix_worst_finding
+    title: Find the finding most worth fixing and read it at its line
+    who: A developer who has scanned their repo and wants to act on what srcly's checks found
+    question: What did the checks flag, and which finding should I fix first?
+    story: >-
+      They know srcly runs checks on each scan (202 findings on plan-viewer from 11 checks). They want the one
+      that is most likely a real bug, its full message, and the code. Done when they read that finding at its line.
+    expect:
+      - value: The top bug-stakes finding (stakes, then confidence, then rule order), with its full message
+        where: The ranked rows that `srcly findings` and the report print (listing.ranked)
+        means: The same order as the CLI, so the UI and the report agree on what to fix first
+    paths:
+      - name: 2x2 Findings preset today
+        kind: click
+        steps:
+          - at: scatter
+            via: [view_switch]
+            verbs: [Click]
+            do: 2x2 in the view switch
+            see: The 2x2 view on its default preset, Activity
+            p: 0.65
+            why: The label is not in the person's words; nothing says findings live in the 2x2.
+          - at: scatter
+            verbs: [Click]
+            do: the preset picker, then Findings
+            see: Files plotted by complexity against finding count, with four quadrant lists
+            p: 0.85
+            why: A control in a menu.
+          - at: scatter
+            verbs: [Read]
+            do: the Flagged tangle list
+            see: Files with high complexity and three or more findings, ranked by complexity and count
+            p: 0.85
+            why: A ranked list; but it ranks files by count, not findings by stakes, so a file with one bug ranks below a file with five style rows.
+            outcome: wrong-result
+            cite: server/app/services/quadrants.py::build_quadrants
+          - at: code
+            verbs: [Click]
+            do: a file in the list, opened with a double-click
+            see: The code viewer on that file
+            p: 0.55
+            why: The same double-click as Compare's file table; nothing hints at it.
+            hidden: unmarked
+            told: false
+          - at: code
+            verbs: [Scroll]
+            do: past the metrics rail to Findings
+            see: The file's findings, each message cut to two lines
+            p: 0.7
+            why: Below the fold and past about 25 metric rows; the table's below-the-fold row, down for the distance.
+            outcome: friction
+          - at: code
+            verbs: [Scan, Work out]
+            do: the next files, one by one, to find the finding most worth fixing
+            see: One file's findings at a time; 67 files have findings on plan-viewer
+            p: 0.05
+            why: Tally more than five rows by hand. No screen ranks findings across files.
+            outcome: blocked
+            cite: server/app/routers/scans.py::get_scan_findings
+      - name: Color by a checker today
+        kind: click
+        steps:
+          - at: treemap
+            via: [view_switch]
+            verbs: [Click]
+            do: the color metric menu, then a checker's finding count
+            see: Tiles colored by that checker's findings; the menu shows each checker's repo total
+            p: 0.65
+            why: The menu groups metrics by name, and finding counts sit among about 60 metrics; not the person's words.
+          - at: code
+            verbs: [Click]
+            do: the hottest tile with a double-click
+            see: The code viewer on that file
+            p: 0.7
+            why: Hover, right-click or drag done before; a double-click on a tile.
+            hidden: unmarked
+            told: true
+          - at: code
+            verbs: [Scroll]
+            do: past the metrics rail to Findings
+            see: The file's findings, each message cut to two lines
+            p: 0.7
+            why: The same scroll as the 2x2 path.
+            outcome: friction
+          - at: code
+            verbs: [Scan, Work out]
+            do: the next files, one checker at a time, to find the finding most worth fixing
+            see: One file and one checker at a time
+            p: 0.05
+            why: Tally more than five rows by hand, across 11 checkers.
+            outcome: blocked
+            cite: server/app/routers/scans.py::get_scan_findings
+    wrong_turns:
+      - at: treemap
+        turn: Opens view=treemap&preset=findings from a link
+        cost: The preset belongs to the 2x2, so the treemap shows complexity with no word that the preset was ignored
+      - at: explorer
+        turn: Opens Hot Spots and ranks by Findings
+        cost: Files ranked by count; the messages are still one file and one scroll away
+    gaps:
+      - No list of findings across files
+
+  - id: count_rule
+    title: Count one rule's findings and see where they cluster
+    who: A lead deciding whether one rule (await-in-loop) is worth a cleanup pass
+    question: How many await-in-loop findings are there, and which folder has most of them?
+    story: >-
+      They want one true number for the rule, then the folder to start in. Done when they can say the count
+      and the folder, and the count matches `srcly findings --summary`.
+    expect:
+      - value: The rule's count, equal to the CLI's, and the count in each folder
+        where: "`srcly findings --summary`, per rule"
+        means: A count that differs from the CLI's is a count nobody can trust
+    paths:
+      - name: Metric picker and tree today
+        kind: click
+        steps:
+          - at: treemap
+            via: [view_switch]
+            verbs: [Click]
+            do: the color metric menu
+            see: A finding count per checker (srcly-async 91), not per rule
+            p: 0.65
+            why: The same menu as the color path; the count is per checker, and one checker can own several rules.
+          - at: explorer
+            verbs: [Read]
+            do: each folder's finding count in the tree
+            see: Folder counts that sum each file's count
+            p: 0.97
+            why: A labelled value; but a finding that names several files counts on each, so the root says 219 where the checks found 202.
+            outcome: wrong-result
+            cite: server/app/services/findings/overlay.py::apply_to_tree
+    gaps:
+      - No list of findings across files
+      - Folder counts double-count shared findings
+
+  - id: file_findings
+    title: See what the checks flagged in the file I am reading
+    who: A developer who opened a file in the code viewer from any view
+    question: Did the checks flag anything in this file, and where?
+    story: >-
+      They are reading a file for another reason. Done when they know the file's findings and have jumped to one.
+    expect:
+      - value: The file's findings, with full messages, and a jump to each line
+        where: Code viewer › Findings
+    paths:
+      - name: Code viewer today
+        kind: click
+        steps:
+          - at: code
+            verbs: [Scroll]
+            do: past the metrics rail to Findings
+            see: The file's findings, each message cut to two lines
+            p: 0.7
+            why: The same scroll as the other findings paths.
+            outcome: friction
+          - at: code
+            verbs: [Click]
+            do: a finding to jump to its line
+            see: The line marked in the code
+            p: 0.85
+            why: A visible row that opens something, told about once.
+    gaps:
+      - Findings sit below the metrics
+
+  - id: dataflow_findings
+    title: Find the defensive checks that can never fire
+    who: A developer cleaning dead guards out of a Solid app, once data flow works without routes
+    question: Which null checks and fallbacks guard values that can never be missing?
+    story: >-
+      Data flow's impossible-defense rule finds them. Done when they read the list and open one at its line.
+    expect:
+      - value: Every impossible-defense finding, or a named reason the rule did not run
+        where: The rows `srcly report --dataflow` writes
+        means: Not checked is never 0
+    paths:
+      - name: Line marks today
+        kind: click
+        steps:
+          - at: code
+            verbs: [Work out]
+            do: run `srcly report --dataflow` in a terminal, then open files to see the marks
+            see: Marks on lines in files they happen to open; no list
+            p: 0.05
+            why: The UI cannot start the signal rules (it starts only the state and render checks), and no screen lists the results.
+            outcome: blocked
+            cite: server/app/services/dataflow_checks.py::KINDS
+    gaps:
+      - Data flow findings are not listed
+
+  - id: dismiss_false_positive
+    title: Dismiss a false positive so it stops counting
+    who: A developer who read a finding and decided it is wrong for their code
+    question: How do I stop this finding from ranking at the top on every scan?
+    story: >-
+      This stays hard after every proposal: the plan keeps triage state below its cut line, because findings
+      have no stable id yet. Done when the finding no longer counts or ranks.
+    expect:
+      - value: The finding leaves the ranked list and the counts, and a dismissed count says how many are hidden
+        where: Nowhere today
+    paths:
+      - name: Not possible today
+        kind: click
+        steps:
+          - at: code
+            verbs: [Work out]
+            do: find a control that dismisses the finding
+            see: None; only a suppression comment in the code, if the checker reads one
+            p: 0.05
+            why: No screen or command stores a dismissal.
+            outcome: blocked
+            cite: server/app/services/findings/model.py::Finding
+    gaps:
+      - A finding cannot be dismissed

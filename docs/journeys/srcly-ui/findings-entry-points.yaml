@@ -1,0 +1,35 @@
+# Findings plan M4: reach the findings from everywhere, and see a file's findings first.
+proposal: Findings first in the code viewer
+summary: >-
+  The code viewer shows a file's findings above its metrics, with full messages and the same row as the Findings
+  view, and counts elsewhere (2x2 quadrants, Hot Spots, the file panel) link into the Findings view.
+closes:
+  - Findings sit below the metrics
+uses:
+  - findings-view
+work:
+  - id: findings-entry-links
+    title: Count links from QuadrantPanel, Hot Spots and the file panel into the Findings view
+    effort: S
+  - id: file-findings-first
+    title: FileFindings above the metrics in MetricsSidebar, sharing the Findings view's row
+    effort: S
+paths:
+  file_findings:
+    name: Findings first
+    steps:
+      - at: code
+        verbs: [Read]
+        do: the Findings section at the top of the rail
+        see: The file's findings with full messages, above the metrics
+        p: 0.97
+        why: Read a labelled value; nothing to scroll past.
+        adds: FileFindings above the metrics, full messages
+        uptake: {aware: 0.9, chooses: 1.0, source: estimate}
+      - at: code
+        verbs: [Click]
+        do: a finding to jump to its line
+        see: The line marked in the code
+        p: 0.85
+        why: The same row as today.
+        adds: Exists today

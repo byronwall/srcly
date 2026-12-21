@@ -1,0 +1,49 @@
+# Improvement found by walking dataflow_findings: the UI already starts data flow checks (state, render) through
+# /api/scans/{id}/checks; a signals kind lets the Findings view start the run it says is missing.
+proposal: Run data flow from the Findings view
+summary: >-
+  The not-checked Data flow group gets a Run button that starts the signal rules through the existing checks job
+  (a third kind beside state and render), with the same progress and Retry the code viewer shows today.
+closes:
+  - Data flow findings are not listed
+uses:
+  - findings-dataflow
+concepts:
+  - server/app/services/dataflow_checks.py::KINDS
+work:
+  - id: signals-check-kind
+    title: A signals kind in dataflow_checks that runs and saves the signal rules for the scan root
+    effort: M
+paths:
+  dataflow_findings:
+    name: Run it from the view
+    steps:
+      - at: p_findings
+        via: [view_switch]
+        verbs: [Click]
+        do: Findings in the view switch
+        see: A Data flow group that says not checked, with a Run button
+        p: 0.95
+        why: The same tab as the other findings paths.
+        adds: Exists in findings-view
+      - at: p_findings
+        verbs: [Click]
+        do: Run in the Data flow group, then wait
+        see: Progress with seconds, then the data flow findings in the list
+        p: 0.95
+        why: A visible control labelled in the person's own words, on the row that says what is missing.
+        adds: A Run button on the not-checked row, using the checks job with a signals kind
+      - at: p_findings
+        verbs: [Read]
+        do: the impossible-defense rows under Dead
+        see: Each guard, its file and line, and why it can never fire
+        p: 0.85
+        why: Interpret a ranked list.
+        adds: Exists in findings-dataflow
+      - at: code
+        verbs: [Click]
+        do: a row
+        see: The code viewer at the guard's line
+        p: 0.85
+        why: The same row click as the fix path.
+        adds: Exists in findings-view

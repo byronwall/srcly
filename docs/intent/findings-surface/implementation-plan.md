@@ -52,6 +52,7 @@ This is the fastest proof that can change the shape. If the ranked list reads as
   - Verify: one test, `tests/test_findings_route.py`, on the fixture. Rows are in `listing.ranked` order. The total equals `len(result.findings)`. A failed tool appears as a named check, never 0.
 - **Change — `view=findings` in the client**
   - Add `findings` to `View` and `parseLocation` (`navigation/location.ts`), an entry in `VIEWS` (`ViewTabs.tsx`), and a lazy branch in `Treemap.tsx`. The view lives in `client/src/viz/findings/`.
+  - The tab carries the total, `Findings 202`, so the view switch says what the tab holds before a click. The journeys walk puts awareness of a new tab at about 60%, and the count is the cheapest way to raise it.
   - The toolbar (`ViewTools`) holds the summary line, for example "202 findings · 11 checks ran", and a checks popover.
   - The left column holds the rule list: groups under Bug, Dead and Style, each row with rule, count and bar. A click sets `frule`, and `fstakes` filters a group.
   - The main column holds the ranked rows: a stakes dot, the full message, and a meta line `rule · file:line · tool`. It shows 50 rows, then "Show N more". Counts are computed from the filtered rows.
@@ -76,6 +77,9 @@ The Findings view and the treemap must not show two totals for the same folder. 
   - `in_scope(finding, folder)` is true when its own file or any site is under the folder. The route's `at` and `overlay.apply_to_tree`'s folder rollup both call it. Folders count each finding once. A file keeps its count, including findings that name it as a site.
   - Behavior change to report: folder `finding_count` and `error_count` drop where findings have sites. The treemap's Findings color and folder rows in the Explorer move with them. Link issue #1060, whose report-column problem is close to this one.
   - Verify: extend `tests/test_findings_route.py` with the fixture's two-folder duplicate helper. It counts once in each folder and once at the root.
+- **Change — a picked rule drives the tree's counts**
+  - While `frule` is set, the Explorer's finding column counts that rule only, through the same `in_scope`, and its header names the rule. "Which folder has most await-in-loop" becomes a sorted column, not a click per folder.
+  - Verify: on plan-viewer with `frule=await-in-loop`, the root reads 91 and the folder counts match the route's `total` with `at` at each folder.
 - **Change — product-scope count check**
   - Run a small script against a running API. For every folder in the tree, compare the route's `total` at that folder with the tree's `finding_count` for that folder. Do this for plan-viewer and srcly. Record how many folders were checked and how many differ (must be 0) in the PR.
 
@@ -97,13 +101,17 @@ Data flow findings are the source that will grow (route-free data flow). They mu
   - With signals from an older generation, return `stale`. Show its rows marked stale, or hide them; pick one in review.
   - The rule list shows that state. It never shows 0.
   - Verify: pytest with constructed `Signals` for ok, none and stale.
+- **Change — run the signal rules from the view**
+  - Add a `signals` kind to `dataflow_checks.KINDS`. The UI already starts the `state` and `render` kinds through `POST /api/scans/{id}/checks` (`DataflowChecks.tsx`), with progress and Retry.
+  - The not-checked row gets a Run button that starts that kind. When the run ends, the view refetches. The CLI command stays named beside it.
+  - Verify: pytest that the kind saves signals for the root, and the e2e spec clicks Run with the fake engine.
 - **Change — confirm with real saved signals**
   - Run `srcly report --dataflow` on `engine/examples/value-flow-basics` and open the view. When data flow works without routes, open one repo without file routes and confirm its findings appear with no client change.
 
 ### Desired end state
 
 - A repo with saved signals shows data flow findings ranked among rule findings, filterable by rule.
-- A repo without them shows "data flow · not checked" with the command.
+- A repo without them shows "data flow · not checked" with a Run button and the command.
 - Route-free data-flow findings need no Findings-view change.
 
 ## Milestone 4: Reach it from everywhere
@@ -128,6 +136,10 @@ The reader is proven. Now every count in srcly leads to it, and the screen meets
 - From the 2×2, Hot Spots, the file panel or a code view, one click reaches the same findings, drawn the same way.
 - The layout-shift check and the 100ms click pass with real data.
 
+## Journeys check
+
+The findings jobs are walked in `docs/journeys/srcly-ui.yaml` (scenarios `fix_worst_finding`, `count_rule`, `file_findings`, `dataflow_findings`, `dismiss_false_positive`). Each milestone is a proposal in `docs/journeys/srcly-ui/findings-*.yaml`. Recompute the odds with `cd server && uv run srcly journeys show .. --map docs/journeys/srcly-ui.yaml`. The odds are estimates written from the code, not measurements.
+
 ## Open decisions and spikes
 
 - **Ranked list or rule groups first.** The decision is made after Byron reads M1. Evidence: his use of the M1 view on plan-viewer. Fallback: rule groups with findings under each, using the same rows and counts.
@@ -141,5 +153,4 @@ The reader is proven. Now every count in srcly leads to it, and the screen meets
 - Capability diagnostics, journey problems and mutation survivors as sources.
 - Hot spots or quadrants as findings.
 - A treemap lens colored by stakes, and a sidebar Findings mode.
-- Starting a data flow run from the Findings view.
 - Server-side paging, unless the M1 spike needs it.

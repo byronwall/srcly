@@ -1,0 +1,39 @@
+# Improvement found by walking count_rule: with a rule picked, the tree's finding counts show that rule.
+proposal: Picked rule drives the tree counts
+summary: >-
+  When a rule is picked in the Findings view (frule in the URL), the tree sidebar's finding count column counts
+  that rule only, so the folder with most of it is the top of a sorted column, not a click per folder.
+closes:
+  - No list of findings across files
+uses:
+  - findings-view
+work:
+  - id: rule-tree-counts
+    title: Per-rule folder counts from the route's rows (same in_scope), shown in the tree column while a rule is picked
+    effort: S
+paths:
+  count_rule:
+    name: Findings view, rule drives the tree
+    steps:
+      - at: p_findings
+        via: [view_switch]
+        verbs: [Click]
+        do: Findings in the view switch
+        see: The rule list with a count on each rule
+        p: 0.95
+        why: The same tab as the fix path.
+        adds: Exists in findings-view
+      - at: p_findings
+        verbs: [Click, Read]
+        do: await-in-loop in the rule list
+        see: Its true count, and its rows
+        p: 0.85
+        why: A control in a side column.
+        adds: Exists in findings-view
+      - at: explorer
+        verbs: [Click, Read]
+        do: the Findings column header to sort the tree, then the top folder
+        see: Folders sorted by the picked rule's count
+        p: 0.8
+        why: A control in a side column, 0.85, a little down because the column changing meaning with the rule must be noticed; the column header names the rule.
+        adds: The tree's finding column counts the picked rule and its header names it
