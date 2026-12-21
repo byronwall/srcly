@@ -1,6 +1,5 @@
 import tree_sitter_typescript as tstypescript
 from tree_sitter import Language, Parser, Node
-from pathlib import Path
 from typing import List, Set, Dict
 
 # Load TypeScript and TSX grammars
@@ -92,18 +91,19 @@ class TreeSitterAnalyzer:
 
             regions = astro_regions(content)
             roots = list(parse_regions(content, regions, TYPESCRIPT_LANGUAGE, TSX_LANGUAGE))
-            if any(kind != "script" for _, _, kind in regions):
-                # Astro compiles the frontmatter and template into one render function: give their
-                # branches a component scope, as a .tsx component's own body has.
-                component = FunctionMetrics(
-                    name=Path(file_path).stem, cyclomatic_complexity=1, nloc=len(lines),
-                    start_line=1, end_line=max(len(lines), 1), origin_type="component",
-                )
-            # Each root with the scope it is scanned in; None is the file's top level.
-            scanned = [(root, None if kind == "script" else component) for root, (_, _, kind) in zip(roots, regions)]
+            # The file is one component: Astro compiles the frontmatter and template into one render
+            # function, so their branches count on it, as a .tsx component's own body does. Every
+            # other scope in the file nests inside it, so treemap areas never overlap. The name is
+            # fixed: a file at a git ref is parsed from a temporary path.
+            component = FunctionMetrics(
+                name="(component)", cyclomatic_complexity=1, nloc=len(lines),
+                start_line=1, end_line=max(len(lines), 1), origin_type="component",
+            )
+            # Each root and whether its branches count on the component (a <script> is its own module).
+            scanned = [(root, kind != "script") for root, (_, _, kind) in zip(roots, regions)]
         else:
             roots = [parser.parse(content).root_node]
-            scanned = [(roots[0], None)]
+            scanned = [(roots[0], False)]
         
         nloc = len([l for l in lines if l.strip()])
         
@@ -127,18 +127,18 @@ class TreeSitterAnalyzer:
         # Run single-pass traversal
         top_level_functions: List[FunctionMetrics] = []
         
+        scopes = top_level_functions
         if component is not None:
             top_level_functions.append(component)
-        for root, scope in scanned:
-            if scope is None:
-                self._scan_tree(root, top_level_functions, [], 0)
-            else:
-                self._scan_tree(root, scope.children, [{'metrics': scope, 'base_nesting': 0, 'visiting_jsx_root': None}], 0)
+            scopes = component.children
+        for root, in_component in scanned:
+            active = [{'metrics': component, 'base_nesting': 0, 'visiting_jsx_root': None}] if in_component else []
+            self._scan_tree(root, scopes, active, 0)
         
         # Compute derived metrics
         import_scope = self._compute_import_scope(roots, content)
         if import_scope is not None:
-             top_level_functions.insert(0, import_scope)
+             scopes.insert(0, import_scope)
              
         self._attach_tsx_fragments(top_level_functions)
         

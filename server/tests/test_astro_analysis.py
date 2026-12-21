@@ -1,7 +1,7 @@
 import pytest
 
 from app.services.analysis import scan_codebase
-from app.services.markers import collect_markers
+from app.services.markers import collect_markers, collect_markers_for_text
 from app.services.typescript.template_regions import astro_regions
 
 
@@ -43,11 +43,17 @@ if (!groups.length) throw new Error("none");
     assert file.metrics.complexity == 3
     assert file.metrics.todo_count == 1
     assert file.metrics.component_loc is None
+    # The component holds every other scope, so treemap areas never count a line twice.
+    assert [child.name for child in file.children] == ["(component)"]
+    assert [child.name for child in file.children[0].children][:2] == ["(imports)", "label"]
     markers = collect_markers(str(path))
+    # A file at a git ref is parsed from a temporary path; its scopes keep the same names.
+    from_ref = collect_markers_for_text(path.read_text(), ".astro")
+    assert _scopes(from_ref["complexity"]) == _scopes(markers["complexity"])
     assert _scopes(markers["complexity"]) == [
         (4, "?:", "label"),
-        (7, "if", "index"),
-        (10, "?:", "index"),
+        (7, "if", "(component)"),
+        (10, "?:", "(component)"),
         (13, "&&", "map(ƒ)"),
     ]
     assert _lines(markers["todo_count"]) == [(9, "TODO")]
@@ -68,7 +74,7 @@ def test_astro_template_only_and_embedded_script(tmp_path) -> None:
     # A <script> is its own browser module, so its callback is not inside the component.
     assert _scopes(markers["complexity"]) == [
         (2, "??", "map(ƒ)"),
-        (3, "??", "Panel"),
+        (3, "??", "(component)"),
         (6, "||", "handle"),
     ]
     assert _lines(markers["ts_any_usage_count"]) == [(6, "any")]
