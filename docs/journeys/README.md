@@ -22,6 +22,8 @@ Run every command from `server/` as `uv run srcly journeys <command> ..` (or `sr
 | `unknown-surface` | error | A step, `via` or transition names a surface the map does not have. |
 | `bad-odds` | error | A step's `p` is not an estimate from 0 to 1. |
 | `bad-transition` | error | A transition lacks `from` or `to`. |
+| `unknown-page` | error | A surface's `part_of` names no other surface on the map or in the proposals it uses. The fix names the closest id. |
+| `page-cycle` | error | Surfaces' `part_of` form a loop, so no surface is the page at the top. The bad `part_of` is dropped. |
 | `bad-outcome` | error | A step's `outcome` is not `blocked`, `wrong-result` or `friction`. |
 | `uncited-outcome` | error | A `blocked` or `wrong-result` step has no `cite`. |
 | `bad-told` | error | A step's `told` is not `true`, `false` or a string that says how the person learned the move. |
@@ -67,6 +69,13 @@ A problem that only one proposal causes is checked against today and carries tha
   ```
 - **Verbs** come from the map's own `verbs:` list (`show --route … --yaml` prints it at the top). A verb not in the list is an `unknown-verb` warning.
 - **Proposed screens** are surfaces with `status: proposed`, in whichever `group` they would live in once built. A proposed step on a screen that exists today says what it changes in `adds`. Give each proposed screen an `effort` size, `effort: M` or `effort: {size: L, reason: "<what makes it that big>"}`: S is one unit of work, M two, L four, XL eight. Once every screen in the build list has a size, the list ranks by points per unit of work, not by points alone; until then it ranks by points and names the screens that still need a size. Sizes are estimates, like `p`.
+- **A page with parts.** When one page holds several parts a person uses in turn (a resume preview, a match list, a fit check), give each part its own surface with `part_of: <page id>`, its own `controls` and its own `effort`. The page stays a surface: moves land on it ("Open Job Hunt"), and a step can stand on it. The graph draws the page as a frame in its group, the page's box first and its parts below it in the map's order; a click on the frame picks the page. A part with no `group` takes its page's. A move between the page and a part, or between two parts of one page, stays on the page: it needs no transition, and the view says "on the same page". A move from another screen into a part does need one, or a step on the page first (`via: [page]`). A proposal's part may name a page on the map or in a proposal it `uses`. The build list rolls the parts up under their page: each part's points and size, and the page's total in units, in `show` and in Build. A new page is needed by every scenario that needs one of its parts, so its size counts in their cost. A part names the page, never the other way.
+
+  ```yaml
+  surfaces:
+    p_web: {title: My matches, group: app, status: proposed, effort: S}
+    p_web_fit: {title: Fit check, part_of: p_web, status: proposed, effort: M, controls: ["Paste an employer link", "Duty beside its source quote"]}
+  ```
 - **Proposed paths say what they need.** Each proposed step gets `adds:` (what must be built), or `adds: Exists today` when nothing is needed. New screens are surfaces with `status: proposed`; moves to them are transitions with `status: proposed`.
 - **Labels are what the screen says.** Write a move's label and a control as the code writes them (`All in`, not `Mark all in`), so `check` can find them. When the map describes a control instead of naming it, write it in lower case: `a game row`, `the Active switch`.
 - **Link the files that draw each surface.** That is what freshness checks. A map that links no files is shown as "Not linked to code" and never goes stale.
