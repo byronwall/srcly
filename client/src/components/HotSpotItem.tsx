@@ -10,6 +10,9 @@ import { ExplorerContext, findNodeByPath } from "./Explorer";
 import type { Node } from "./Explorer";
 import type { CellWitness } from "../utils/explorerColumns";
 import { useCutoffs } from "../viz/signal/context";
+import { go } from "../navigation/store";
+import { scanStore } from "../state/scanStore";
+import { relativeToRoot } from "../utils/scanProgress";
 
 /**
  * What a row needs from its list. The explorer provides it through
@@ -49,6 +52,8 @@ export function HotSpotItem(props: {
   ref?: (el: HTMLDivElement) => void;
   /** Replaces the value cell (and its swatch), e.g. both axes of a 2x2 point. */
   valueText?: string;
+  /** The list ranks by findings: a file or folder with any links to them in the Findings view. */
+  findings?: boolean;
 }) {
   const cutoffs = useCutoffs();
   const ctx: RowContext = useContext(HotSpotRowContext) ?? useContext(ExplorerContext)!;
@@ -86,6 +91,17 @@ export function HotSpotItem(props: {
     if (lastSlash === -1 || !ctx.rootData) return;
     const parentNode = findNodeByPath(ctx.rootData, fileOrFolderPath.substring(0, lastSlash));
     if (parentNode) ctx.onZoom(parentNode);
+  };
+
+  const findingCount = () => {
+    if (!props.findings || (props.node.type !== "file" && props.node.type !== "folder")) return 0;
+    const n = (props.node.metrics as Record<string, unknown> | undefined)?.finding_count;
+    return typeof n === "number" ? n : 0;
+  };
+  const showFindings = (e: MouseEvent) => {
+    e.stopPropagation();
+    const at = relativeToRoot(props.node.path, String(scanStore.data()?.path ?? ""));
+    go({ view: "findings", at: at === "." ? "" : at });
   };
 
   const displayPath = () => {
@@ -181,6 +197,18 @@ export function HotSpotItem(props: {
               </span>
             }
           >
+            <Show when={findingCount() > 0}>
+              <button
+                type="button"
+                tabIndex={-1}
+                class="ml-auto shrink-0 text-[var(--plc-accent)] hover:underline active:text-[var(--plc-accent-pressed)]"
+                title="List them in the Findings view"
+                data-hotspot-findings
+                onClick={showFindings}
+              >
+                {findingCount().toLocaleString("en-US")} {findingCount() === 1 ? "finding" : "findings"} →
+              </button>
+            </Show>
             <Show when={witness()}>
               {(w) => (
                 <button

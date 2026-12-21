@@ -105,6 +105,7 @@ export default function QuadrantPanel(props: {
               cohort={props.cohort === "file" ? "file" : "function"}
               score={reach().max > 0 ? reach().of(p) / reach().max : 0}
               valueText={`${withUnit(props.preset.x, p.x)} · ${withUnit(props.preset.y, p.y)}`}
+              findings={[props.preset.x.id, props.preset.y.id].includes("finding_count")}
               tabbable={i() === Math.min(active(), members().length - 1)}
               onFocus={() => setActive(i())}
               onKeyDown={(e) => onRowKey(i(), e)}

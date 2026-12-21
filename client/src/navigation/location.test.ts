@@ -65,6 +65,13 @@ describe("parseLocation / toSearch", () => {
     expect(toSearch({ ...loc, jsurf: undefined, jmode: undefined }, toSearch(loc))).not.toMatch(/jsurf|jmode/);
   });
 
+  it("keeps the Findings rule, stakes and row in the Findings view only; a 2x2 preset opens the 2x2", () => {
+    const loc = { repo: "/r", at: "src", view: "findings" as const, frule: "await-in-loop", fstakes: "style", frow: "12" };
+    expect(parseLocation(toSearch(loc))).toEqual(loc);
+    expect(parseLocation("?view=treemap&frule=await-in-loop").frule).toBeUndefined();
+    expect(parseLocation("?view=treemap&preset=findings").view).toBe("scatter");
+    expect(parseLocation("?preset=findings").view).toBe("scatter");
+  });
   it("keeps the Flows group and selection in the Flows view only", () => {
     const loc = { repo: "/r", at: "", view: "flows" as const, fgroup: "MCP tools", fsel: "a.ts#run", ffile: "src/b.ts" };
     expect(parseLocation(toSearch(loc))).toEqual(loc);
