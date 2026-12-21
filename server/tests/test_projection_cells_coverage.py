@@ -87,3 +87,31 @@ def test_the_view_and_the_cli_read_the_same_cells(tmp_path: Path):
                          extensions=(".py", ".ts"))]
     (entry,) = listing.build(root, result, tools, rules=["boundary"])["rules"]
     assert (entry["status"], entry["found"], entry["partial"]) == ("partial", 1, True) and UNCHECKED in entry["reason"]
+
+
+def test_the_cli_reads_the_projections_root_cell_for_every_rule(tmp_path: Path):
+    # One rule at a time, the CLI's status and count are the root cell's: measured is ran, a lower bound is
+    # partial, and no count is never a number. TS6133 is a real code (its diag() call spans lines in typescript.js).
+    from app.services.findings.typescript import TscTool, diagnostic_codes
+
+    root = tmp_path.resolve()
+    result, files = _scan(root)
+    view = Projection(root, result, None, files)
+    tools = []
+    for run in result.tools:
+        if run.tool == "tsc":
+            tools.append(TscTool(root, root / run.id.split(":", 1)[1], Path("tsc"), root))
+        else:
+            tool = Tool(id=run.id, tool=run.tool, label=run.label, source=run.source, root=root, extensions=tuple(run.extensions))
+            tool.rules = tuple(run.rules or ())
+            tools.append(tool)
+    rules = ["boundary", "TS2345", "TS2322", "TS6133", "TS6196", "TS1005", "F401", "F841", "E501"]
+    for rule in rules:
+        (entry,) = listing.build(root, result, tools, rules=[rule])["rules"]
+        cell = view.cell(rule)
+        got = (entry["found"] if cell["count"] is not None else None, entry["status"])
+        want = {"measured": "ran", "partial": "partial"}.get(cell["state"])
+        assert got[0] == cell["count"], rule
+        assert (got[1] == want) if want else got[1] not in ("ran", "partial"), (rule, entry["status"], cell)
+    codes = diagnostic_codes()
+    assert codes is None or {"TS6133", "TS6196", "TS6198"} <= codes

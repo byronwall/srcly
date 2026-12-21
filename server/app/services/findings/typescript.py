@@ -168,7 +168,7 @@ def diagnostic_codes() -> Optional[frozenset[str]]:
         text = script.read_text(encoding="utf-8", errors="replace") if script else ""
     except OSError:
         return None
-    codes = frozenset(f"TS{n}" for n in re.findall(r"\bdiag\((\d+),", text))
+    codes = frozenset(f"TS{n}" for n in re.findall(r"\bdiag\(\s*(\d+),", text))
     return codes or None
 
 
