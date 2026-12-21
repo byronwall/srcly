@@ -1,0 +1,438 @@
+{
+  "schema_version": "0.4.0",
+  "initiative": {
+    "title": "Findings as a first-class surface",
+    "slug": "findings-surface",
+    "scale": "capability",
+    "current_phase": "plan",
+    "last_updated": "2026-12-20",
+    "summary": "One Findings view tab that reads every finding for the scope in view, ranked by the server's existing ranking, with true counts and one-click jump to code; rule findings first, data flow next."
+  },
+  "artifacts": {
+    "intent_brief": {
+      "path": "intent-brief.md",
+      "status": "current",
+      "updated_at": "2026-12-20"
+    },
+    "brainstorm": {
+      "path": "brainstorm.md",
+      "status": "current",
+      "updated_at": "2026-12-20"
+    },
+    "shape_brief": {
+      "path": "shape-brief.md",
+      "status": "current",
+      "updated_at": "2026-12-20"
+    },
+    "implementation_plan": {
+      "path": "implementation-plan.md",
+      "status": "current",
+      "updated_at": "2026-12-20"
+    }
+  },
+  "sources": [
+    {
+      "id": "S1",
+      "type": "direct-request",
+      "location": "the request (Byron quote)",
+      "anchor": "\"nearly impossible to see/read the findings\u2026 no central place\u2026 first class\"",
+      "authority": "user"
+    },
+    {
+      "id": "S2",
+      "type": "session-brief",
+      "location": "parent session task text",
+      "anchor": "one place to list, filter, rank, read and jump to every finding, with true counts; route-free data flow findings are an upcoming source",
+      "authority": "agent-relayed user intent"
+    },
+    {
+      "id": "S3",
+      "type": "ui-walk",
+      "location": "UI walk screenshots 01-09 (kept outside the repo)",
+      "anchor": "srcly 1.27.0 on plan-viewer",
+      "authority": "repository reality"
+    },
+    {
+      "id": "S4",
+      "type": "api-measure",
+      "location": "GET /api/scans/7853f95e8d95/findings and /result",
+      "anchor": "202 true findings; root finding_count 219",
+      "authority": "repository reality"
+    },
+    {
+      "id": "S5",
+      "type": "code",
+      "location": "server/app/services/findings/{model,listing,stakes,overlay}.py",
+      "anchor": "Finding, listing.ranked, rank_key, apply_to_tree",
+      "authority": "repository reality"
+    },
+    {
+      "id": "S6",
+      "type": "preferences",
+      "location": "the byron-ui-taste skill",
+      "anchor": "hard rules 1,3,4,6,7,9",
+      "authority": "user (standing)"
+    },
+    {
+      "id": "S7",
+      "type": "repo-rules",
+      "location": "AGENTS.md",
+      "anchor": "Not analyzed is never 0",
+      "authority": "user (standing)"
+    }
+  ],
+  "intent": {
+    "claims": [
+      {
+        "id": "C1",
+        "type": "outcome",
+        "statement": "One central place in the UI to see and read every finding srcly computes",
+        "commitment": "explicit",
+        "importance": "core",
+        "status": "active",
+        "time_horizon": "first release",
+        "sources": [
+          "S1"
+        ]
+      },
+      {
+        "id": "C2",
+        "type": "problem",
+        "statement": "Findings are visible only per file, buried in the code view; elsewhere only counts",
+        "commitment": "derived",
+        "importance": "core",
+        "status": "active",
+        "time_horizon": "proof",
+        "sources": [
+          "S1",
+          "S3"
+        ]
+      },
+      {
+        "id": "C3",
+        "type": "required behavior",
+        "statement": "List, filter, rank, read in full, and jump to code",
+        "commitment": "explicit",
+        "importance": "core",
+        "status": "active",
+        "time_horizon": "first release",
+        "sources": [
+          "S2"
+        ]
+      },
+      {
+        "id": "C4",
+        "type": "constraint",
+        "statement": "Counts are true for the scope and filters on screen",
+        "commitment": "repeated",
+        "importance": "core",
+        "status": "active",
+        "time_horizon": "first release",
+        "sources": [
+          "S2",
+          "S6"
+        ]
+      },
+      {
+        "id": "C5",
+        "type": "constraint",
+        "statement": "A check that did not run is named, never shown as 0",
+        "commitment": "repeated",
+        "importance": "core",
+        "status": "active",
+        "time_horizon": "first release",
+        "sources": [
+          "S7"
+        ]
+      },
+      {
+        "id": "C6",
+        "type": "required behavior",
+        "statement": "Data flow findings, including route-free ones, appear in the same surface",
+        "commitment": "explicit",
+        "importance": "core",
+        "status": "active",
+        "time_horizon": "first release",
+        "sources": [
+          "S2"
+        ]
+      },
+      {
+        "id": "C7",
+        "type": "current repository reality",
+        "statement": "Root finding_count 219 vs true total 202 because multi-site findings count per file",
+        "commitment": "derived",
+        "importance": "supporting",
+        "status": "active",
+        "time_horizon": "proof",
+        "sources": [
+          "S4",
+          "S5"
+        ]
+      },
+      {
+        "id": "C8",
+        "type": "current repository reality",
+        "statement": "await-in-loop is 91 of 202 findings on plan-viewer",
+        "commitment": "derived",
+        "importance": "supporting",
+        "status": "active",
+        "time_horizon": "proof",
+        "sources": [
+          "S4"
+        ]
+      },
+      {
+        "id": "C9",
+        "type": "implementation hypothesis",
+        "statement": "Triage state (dismiss, not a bug)",
+        "commitment": "tentative",
+        "importance": "peripheral",
+        "status": "active",
+        "time_horizon": "later",
+        "sources": [
+          "S2"
+        ]
+      },
+      {
+        "id": "C10",
+        "type": "implementation hypothesis",
+        "statement": "Hot spots as findings",
+        "commitment": "tentative",
+        "importance": "peripheral",
+        "status": "active",
+        "time_horizon": "later",
+        "sources": [
+          "S3"
+        ]
+      }
+    ],
+    "themes": [
+      "central place",
+      "readable",
+      "ranked",
+      "true counts",
+      "jump to code",
+      "new sources without redesign"
+    ],
+    "conflicts": [
+      {
+        "id": "K1",
+        "statement": "'Findings' names both located rule findings and the report's per-file triage queue",
+        "resolution": "Only located rule hits with a message are findings in this surface"
+      }
+    ],
+    "human_questions": [
+      {
+        "id": "Q1",
+        "question": "Should complexity hot spots appear as findings, or stay in Hot Spots?",
+        "default": "Stay in Hot Spots"
+      },
+      {
+        "id": "Q2",
+        "question": "Is triage state wanted in the first release?",
+        "default": "No"
+      }
+    ]
+  },
+  "brainstorm": {
+    "status": "complete",
+    "requested_count": 7,
+    "options": [
+      {
+        "id": "O1",
+        "name": "Fix the existing paths",
+        "premise": "No new place; surface per-file findings first"
+      },
+      {
+        "id": "O2",
+        "name": "Sidebar Findings mode",
+        "premise": "A ranked findings list beside any view"
+      },
+      {
+        "id": "O3",
+        "name": "Findings view tab",
+        "premise": "A destination with rule list and ranked rows"
+      },
+      {
+        "id": "O4",
+        "name": "Treemap as findings surface",
+        "premise": "Spatial lens: color and hover by findings"
+      },
+      {
+        "id": "O5",
+        "name": "Render the report",
+        "premise": "UI reads srcly report artifacts"
+      },
+      {
+        "id": "O6",
+        "name": "One finding feed for everything",
+        "premise": "Registry of every kind plus persisted triage"
+      },
+      {
+        "id": "O7",
+        "name": "Findings view on one ranked row",
+        "premise": "Option 3 fed by listing.ranked; sources added one at a time"
+      }
+    ],
+    "selected_option": "O7"
+  },
+  "shape": {
+    "status": "current",
+    "appetite": "Small capability, about four stacked PRs",
+    "problem": "Findings are computed every scan but only readable one file at a time",
+    "recommended_shape": {
+      "view": "view=findings tab",
+      "route": "GET /api/findings?path=&at=",
+      "row": "listing.ranked + source + sites",
+      "scope": "one in_scope function shared with overlay",
+      "sources": [
+        "checks (M1)",
+        "dataflow (M3)"
+      ]
+    },
+    "success_moves": [
+      "Ship the reader on data every scan already has",
+      "Server ranks; client only filters",
+      "Derive every count from one scoping function",
+      "Prove counts on every folder of real repos",
+      "Data flow is one adapter into the same row",
+      "Keep the tab removable"
+    ],
+    "first_proof": {
+      "question": "Is one ranked, rule-grouped list of plan-viewer's 202 findings readable?",
+      "artifact": "Route plus bare Findings view on plan-viewer",
+      "decision_rule": "Pass if a bug-stakes finding opens in under 10s and counts match the API and CLI; else make rule groups the main list"
+    },
+    "rabbit_holes": [
+      "Large repos",
+      "Stable ids for triage",
+      "Merging capability and journey problems now",
+      "Starting data flow runs from the view"
+    ],
+    "open_decisions": [
+      "Q1 hot spots as findings",
+      "Q2 triage state"
+    ]
+  },
+  "implementation": {
+    "status": "current",
+    "repository_snapshot": {
+      "root": "a srcly checkout",
+      "revision": "99b92d24",
+      "worktree_status": "clean except this plan",
+      "subsystems": [
+        "services/findings",
+        "routers",
+        "navigation/location.ts",
+        "ViewTabs.tsx",
+        "Treemap.tsx",
+        "CodeModal/FileFindings.tsx",
+        "services/dataflow/signals.py"
+      ],
+      "test_commands": [
+        "cd server && uv run pytest tests/test_findings_route.py",
+        "cd client && pnpm e2e -g findings",
+        "scripts/check.sh --changed"
+      ],
+      "deployment_surfaces": [
+        "local srcly server and client"
+      ]
+    },
+    "dependencies": [
+      {
+        "id": "D1",
+        "name": "data flow engine signals",
+        "material": true,
+        "application_seam": "adapter from saved DataflowFinding to the ranked row, behind GET /api/findings",
+        "failure_modes": [
+          "no saved signals (not checked)",
+          "stale generation",
+          "engine missing (not-analyzed)",
+          "minutes-long run on large apps"
+        ],
+        "proof_rungs": [
+          "constructed Signals in pytest",
+          "srcly report --dataflow on engine/examples/value-flow-basics",
+          "a route-free repo"
+        ],
+        "first_proof_role": {
+          "mode": "absent",
+          "rationale": "M1 reads rule findings only; the engine is not needed to prove the reader"
+        },
+        "local_proof": "pytest with constructed Signals for ok, none and stale",
+        "live_proof": "saved signals on value-flow-basics, then one route-free repo",
+        "rollout": "source appears as one check; with no results it reads 'not checked'"
+      }
+    ],
+    "fast_local_loop": {
+      "command": "cd server && uv run pytest tests/test_findings_route.py && cd ../client && pnpm e2e -g findings",
+      "workflow": "preview_start srcly-api then srcly-client; open ?repo=<fixture>&view=findings",
+      "failure_injection": "Fixture repo has one tool forced to fail (named check, never 0); constructed Signals cover ok, none and stale; URL fixture toggle serves 0, 1, 51 and 1,000+ rows"
+    },
+    "milestones": [
+      {
+        "id": "M1",
+        "title": "Read plan-viewer's findings in one tab",
+        "outcome": "202 findings ranked with a rule list and row-to-code",
+        "dependencies_introduced": [],
+        "proof": "view total equals /api/scans/{id}/findings; rule counts equal srcly findings --summary; e2e on fixture; Byron reads it",
+        "valid_intermediate_state": "New tab works; all other views unchanged",
+        "rollback": "Remove the VIEWS entry and router",
+        "status": "not-started"
+      },
+      {
+        "id": "M2",
+        "title": "One count everywhere",
+        "outcome": "Folders count each finding once; tree and view agree",
+        "dependencies_introduced": [],
+        "proof": "every folder of plan-viewer and srcly compared, 0 differences",
+        "valid_intermediate_state": "Treemap Findings metric shows true folder totals",
+        "rollback": "Revert the rollup in overlay.apply_to_tree",
+        "status": "not-started"
+      },
+      {
+        "id": "M3",
+        "title": "Data flow findings in the same list",
+        "outcome": "Saved signals appear as rows; missing ones read not checked",
+        "dependencies_introduced": [
+          "D1"
+        ],
+        "proof": "pytest ok/none/stale; value-flow-basics in browser; a route-free repo",
+        "valid_intermediate_state": "Rule findings unchanged; data flow is one more check",
+        "rollback": "Drop the adapter from the route",
+        "status": "not-started"
+      },
+      {
+        "id": "M4",
+        "title": "Reach it from everywhere",
+        "outcome": "Counts link into the view; one row component in view and code view",
+        "dependencies_introduced": [],
+        "proof": "layout-shift check, 100ms click, full e2e, screenshots",
+        "valid_intermediate_state": "All entry points lead to the same rows",
+        "rollback": "Revert entry-point links; view stays",
+        "status": "not-started"
+      }
+    ],
+    "cut_line": [
+      "Triage state and stable ids",
+      "srcly fix from UI",
+      "Capabilities, journeys, mutation as sources",
+      "Hot spots as findings",
+      "Stakes treemap lens, sidebar mode",
+      "Starting data flow runs from the view",
+      "Server paging unless needed"
+    ],
+    "open_decisions": [
+      "Ranked list or rule groups first (after M1)",
+      "Data flow stakes levels",
+      "Big-repo response size"
+    ]
+  },
+  "history": [
+    {
+      "date": "2026-12-20",
+      "event": "intent, brainstorm, shape and plan written from UI walk, code inventory and API counts"
+    }
+  ]
+}
