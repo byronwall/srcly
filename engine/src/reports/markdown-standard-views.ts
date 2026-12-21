@@ -157,7 +157,7 @@ function defensiveActionFor(defense: DefenseRecord) {
   if (/api-choice/i.test(defense.origin ?? "")) {
     return "keep caller-precedence fallback";
   }
-  if (/parser-boundary|compatibility|optional/i.test(defense.origin ?? "")) {
+  if (/boundary|compatibility|optional/i.test(defense.origin ?? "")) {
     return "keep as certainty boundary";
   }
   if (defense.verdict === "unknown") return "inspect runtime shape";

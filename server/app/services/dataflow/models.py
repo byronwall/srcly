@@ -753,7 +753,7 @@ class EffectFrontier(BaseModel):
 
 class ResultHandling(BaseModel):
     callee: str
-    handling: Literal["awaited", "returned", "assigned", "passed", "discarded"]
+    handling: Literal["awaited", "returned", "assigned", "passed", "caught", "discarded"]
     witness: EffectWitness
 
 
