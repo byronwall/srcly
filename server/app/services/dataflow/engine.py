@@ -393,6 +393,8 @@ class EngineRegistry:
         self._warming: dict[Path, threading.Thread] = {}
         # Closes idle children while any are alive (``_start_reaper``).
         self._reaper: threading.Thread | None = None
+        # Root → how many times the user (the Data flow tab, a route graph) asked for its engine.
+        self._used: dict[Path, int] = {}
 
     @staticmethod
     def key(root: Path) -> Path:
@@ -438,6 +440,16 @@ class EngineRegistry:
             engine.retired = True
             engine.close()
         return True
+
+    def mark_used(self, root: Path) -> None:
+        """The user asked for this root's engine: a background check must not close it."""
+        key = self.key(root)
+        with self._lock:
+            self._used[key] = self._used.get(key, 0) + 1
+
+    def used(self, root: Path) -> int:
+        with self._lock:
+            return self._used.get(self.key(root), 0)
 
     def warming(self, root: Path) -> bool:
         with self._lock:
@@ -525,6 +537,8 @@ class EngineRegistry:
             self._failed.pop(key, None)
         if engine is None:
             return False
+        # Closed on purpose: a request still in flight fails, and that is not a crash to record.
+        engine.retired = True
         engine.close()
         return True
 

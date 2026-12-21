@@ -38,7 +38,7 @@ def run(monkeypatch, tmp_path):
     prints = {"fp": "f1"}
     monkeypatch.setattr(checks.cache, "fingerprint", lambda root: prints["fp"])
     gate = threading.Event()
-    registry = SimpleNamespace(get=lambda root: None, close=lambda root: None)
+    registry = SimpleNamespace(get=lambda root: None, close=lambda root: None, warming=lambda root: False, used=lambda root: 0)
 
     def make(status="ok", reason="", wait=False, on_run=None):
         def collector(kind):
@@ -109,12 +109,20 @@ class FakeRegistry:
         self.queries: list[str] = []
         self.defenses = [1]  # lines of a.ts with an impossible defense
         self.on_query = lambda: None
+        self.uses = 0  # the Data flow tab's requests
 
     def probe(self, root):
         return SimpleNamespace(available=True, language="typescript", message=None, reason=None)
 
     def get(self, root):
-        return object() if root.resolve() in self.open else None
+        status = {"stale": False, "currentHash": "h"}
+        return SimpleNamespace(request=lambda op, timeout: status) if root.resolve() in self.open else None
+
+    def warming(self, root):
+        return False
+
+    def used(self, root):
+        return self.uses
 
     def close(self, root):
         self.closed += 1
@@ -158,13 +166,24 @@ def test_auto_start_runs_once_per_fingerprint_saves_both_and_closes_what_it_open
     assert engine.open == {tmp_path.resolve()} and engine.closed == 1
     assert facts.snapshot(tmp_path, "f2").status == "na"
 
-    # The source moves while the run reads it: nothing is saved, and the old result stays the one for f1.
+    # The source moves while the run reads it: nothing is saved for f3, and a run for the files now (f4) follows.
     engine.on_query = lambda: prints.update(fp="f4")
-    assert _wait(checks.auto_start(tmp_path, "f3")).status == "stale"
+    stale = _wait(checks.auto_start(tmp_path, "f3"))
+    assert stale.status == "stale"
+    assert _wait(_started(tmp_path, after=stale)).status == "done"
     assert facts.snapshot(tmp_path, "f3").reason.startswith("Checked on older source")
+    assert facts.snapshot(tmp_path, "f4").status == "ok"
 
     monkeypatch.setenv("SRCLY_DATAFLOW_AUTO", "0")
     assert checks.auto_start(tmp_path, "f5") is None
+
+
+def test_an_auto_run_leaves_open_an_engine_the_tab_used_meanwhile(engine, monkeypatch, tmp_path):
+    # TASK-0191 break-it C4: the tab opens the Data flow view while the auto run holds the engine it started.
+    monkeypatch.setattr(checks.cache, "fingerprint", lambda root: "f1")
+    engine.on_query = lambda: setattr(engine, "uses", 1)
+    assert _wait(checks.auto_start(tmp_path, "f1")).status == "done"
+    assert engine.open == {tmp_path.resolve()} and engine.closed == 0
 
 
 def test_one_server_session_scan_check_edit_rescan_never_shows_the_old_result(engine, monkeypatch, tmp_path):

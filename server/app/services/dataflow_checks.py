@@ -8,6 +8,10 @@ fingerprint; ``SRCLY_DATAFLOW_AUTO=0`` turns that off. One run per scan root at 
 ``collect`` without a fingerprint, so nothing is saved until the run is judged: a cancelled run, or
 one whose files changed meanwhile, publishes nothing, and each result is saved only when it is
 ``ok``. The scan overlay reads the saved results, so the next tree request carries the new values.
+
+An engine that was open before the run (the Data flow tab's) is rebuilt first when its Program is
+older than the files, and a result is saved only when the Program that gave it matches the files
+now. An auto run that ends stale starts again for the files as they are now.
 """
 
 from __future__ import annotations
@@ -96,8 +100,10 @@ def auto_start(root: Path, fingerprint: Optional[str], registry: Any = None) -> 
         found = (registry or dataflow_engine.registry).probe(root)
         if not found.available or found.language != "typescript":
             return None
+        # Marked once the run starts: a start that raises (another run began) leaves this fingerprint to the run's end.
+        check = start(root, fingerprint, "facts", registry=registry, auto=True)
         _auto_tried[root] = fingerprint
-        return start(root, fingerprint, "facts", registry=registry, auto=True)
+        return check
     except Exception:  # noqa: BLE001 - a scan never fails for its background check
         return None
 
@@ -114,11 +120,41 @@ def cancel(root: Path, *, registry: Any = None) -> Optional[Check]:
     return check
 
 
+def _status(engines: Any, root: Path) -> Optional[dict[str, Any]]:
+    """The live engine's status for ``root``; None when no engine answers. Never starts one."""
+    engine = engines.get(root)
+    if engine is None:
+        return None
+    try:
+        return engine.request("status", timeout=5.0)
+    except dataflow_engine.EngineError:
+        return None
+
+
+def _read_current_files(engines: Any, root: Path, results: list[Any]) -> bool:
+    """
+    Whether each result came from a Program built on the files as they are
+    now: its ``programHash`` equals the engine's hash of those files today.
+    With no engine left to ask, the fingerprint check stands alone.
+    """
+    status = _status(engines, root)
+    if status is None:
+        return True
+    hashes = {getattr(r.result, "programHash", None) for r in results if r.status == "ok" and r.result is not None}
+    return not status.get("stale") and hashes <= {status.get("currentHash")}
+
+
 def _run(root: Path, fingerprint: Optional[str], check: Check, registry: Any) -> None:
     engines = registry or dataflow_engine.registry
-    # An auto run closes the engine only when it started it; an engine the user opened stays open.
-    opened = engines.get(root) is None
+    # An auto run closes the engine only when it started it and nobody else used it meanwhile; an engine the
+    # user opened (the Data flow tab, a route graph) stays open.
+    opened = engines.get(root) is None and not engines.warming(root)
+    used = engines.used(root)
     try:
+        # An engine that was open before this run still holds the Program from before the edit: rebuild it first.
+        status = None if opened else _status(engines, root)
+        if status is not None and status.get("stale"):
+            engines.query(root, "refresh", {}, timeout=dataflow_engine.BUILD_TIMEOUT)
         if check.kind == "facts":
             # One engine session: the file facts, then the implicit state.
             results = [facts.collect(root, fingerprint=None, use_cache=False, registry=registry)]
@@ -129,7 +165,7 @@ def _run(root: Path, fingerprint: Optional[str], check: Check, registry: Any) ->
         failed = next((r for r in results if r.status != "ok"), None)
         if check.cancel_requested:
             check.status, check.message = "cancelled", "Cancelled. No result was saved."
-        elif fingerprint is None or cache.fingerprint(root) != fingerprint:
+        elif fingerprint is None or cache.fingerprint(root) != fingerprint or not _read_current_files(engines, root, results):
             check.status, check.message = "stale", "The source changed while the check ran. Run it again."
         else:
             for result in results:
@@ -143,6 +179,9 @@ def _run(root: Path, fingerprint: Optional[str], check: Check, registry: Any) ->
     except Exception as exc:  # noqa: BLE001 - a run never takes the server down
         check.status, check.message = "failed", f"The check failed: {exc}"
     finally:
-        if check.auto and opened:
+        if check.auto and opened and engines.used(root) == used:
             engines.close(root)
         check.finished = time.time()
+    # A scan that ended during this run found a check running and started none: check its files now.
+    if check.auto and check.status == "stale":
+        auto_start(root, cache.fingerprint(root), registry)

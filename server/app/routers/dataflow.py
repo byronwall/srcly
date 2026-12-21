@@ -132,6 +132,7 @@ def start(body: StartRequest):
     """Start the engine and build tier 1 in the background; poll ``status`` for progress."""
     root = _root(body.path)
     if _registry().probe(root).available:
+        _registry().mark_used(root)
         _registry().start_background(root)
     return _json(_status(root))
 
@@ -148,6 +149,7 @@ def _query(root: Path, op: str, params: dict, expected_generation: int | None) -
     known = registry.failure(root)
     if known is not None:
         return _na(known)
+    registry.mark_used(root)
     try:
         return {"result": registry.query(root, op, params, expected_generation=expected_generation)}
     except EngineCrashed as exc:

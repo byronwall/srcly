@@ -1,6 +1,7 @@
 """The real engine on engine/examples/solid-route. Skips without Node or engine/node_modules."""
 
 import shutil
+import threading
 from pathlib import Path
 
 import pytest
@@ -164,3 +165,57 @@ def test_srcly_server_handler_body_reaches_its_reads(monkeypatch):
         assert reads.get("body.path") == "str"
     finally:
         registry.close_all()
+
+
+DROPPED = "export async function save(): Promise<void> {}\nexport function fire() {\n  save();\n  save();\n}\n"
+AWAITED = "export async function save(): Promise<void> {}\nexport async function fire() {\n  await save();\n  await save();\n}\n"
+
+
+def test_a_check_on_an_engine_open_across_an_edit_agrees_with_a_fresh_run(monkeypatch, tmp_path):
+    """TASK-0191 break-it X2: the Data flow tab keeps its engine across an edit; the check after the rescan reads the new files."""
+    import os
+
+    from app.services import cache
+    from app.services import dataflow_checks as checks
+    from app.services.dataflow import facts
+
+    monkeypatch.setenv("SRCLY_ENGINE_DEV", "1")
+    monkeypatch.setenv("SRCLY_DATAFLOW_AUTO", "1")
+    root = (tmp_path / "repo").resolve()
+    (root / "src").mkdir(parents=True)
+    (root / "tsconfig.json").write_text('{ "compilerOptions": { "strict": true, "target": "ES2022", "noEmit": true }, "include": ["src"] }\n')
+    source = root / "src" / "a.ts"
+    source.write_text(DROPPED)
+    registry = EngineRegistry()
+    fresh = EngineRegistry()
+    monkeypatch.setattr(dataflow_engine, "registry", registry)
+
+    def wait(check):
+        for _ in range(1200):
+            if check.status != "running":
+                return check
+            threading.Event().wait(0.05)
+        raise AssertionError("the check did not end")
+
+    def dropped(report):
+        return sorted(f.line for f in report.result.findings if f.rule == "dropped-promise")
+
+    try:
+        client = TestClient(app)
+        assert client.get("/api/dataflow/routes", params={"path": str(root)}).json()["outcome"] == "ok"  # the tab's engine
+        assert wait(checks.auto_start(root, cache.fingerprint(root))).status == "done"
+        assert dropped(facts.snapshot(root, cache.fingerprint(root))) == [3, 4]
+
+        source.write_text(AWAITED)
+        later = source.stat().st_mtime + 2
+        os.utime(source, (later, later))
+        fingerprint = cache.fingerprint(root)
+        assert wait(checks.auto_start(root, fingerprint)).status == "done"
+        checked = facts.snapshot(root, fingerprint)
+        expected = facts.collect(root, fingerprint=None, use_cache=False, registry=fresh)
+        assert dropped(checked) == dropped(expected) == []
+        assert [f.model_dump() for f in checked.result.findings] == [f.model_dump() for f in expected.result.findings]
+        assert registry.get(root) is not None  # the check leaves the tab's engine open
+    finally:
+        registry.close_all()
+        fresh.close_all()
