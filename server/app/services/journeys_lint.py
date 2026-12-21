@@ -21,7 +21,7 @@ from app.services.journeys_cite import tree
 # (``sees:`` for ``see:``), which a renderer would silently drop.
 FIELDS = {
     "map": {"map", "title", "subtitle", "about", "modalities", "groups", "surfaces", "transitions", "scenarios", "verbs", "app", "repo", "source", "provenance", "shots_base", "schema", "context", "sources", "gaps", "layout_hints"},
-    "surface": {"title", "group", "status", "controls", "note", "files", "capability", "capabilities", "shots", "summary", "global", "effort"},
+    "surface": {"title", "group", "status", "controls", "note", "files", "capability", "capabilities", "shots", "summary", "global", "effort", "part_of"},
     "transition": {"id", "from", "to", "label", "status", "kind", "note"},
     "scenario": {"id", "title", "who", "question", "story", "expect", "paths", "wrong_turns", "gaps", "context", "note"},
     "path": {"id", "name", "kind", "steps", "end_shot", "note", "summary"},
@@ -50,6 +50,8 @@ RULES = {
     "unknown-field": "A field the schema does not have; usually a typo a renderer drops without a word.",
     "unknown-verb": "A step verb that is neither a default verb nor one the map declares.",
     "unknown-group": "A surface names a group the map does not list.",
+    "unknown-page": "A surface's part_of names no other surface on the map or in the proposals it uses.",
+    "page-cycle": "Surfaces' part_of form a loop, so no surface is the page at the top.",
     "unknown-capability": "A surface or a proposal's touches names a capability ID that docs/capabilities does not have.",
     "today-on-proposed": "A path that works today stands on a surface that does not exist yet.",
     "lonely-surface": "A surface no transition reaches or leaves, and no step stands on.",

@@ -415,6 +415,20 @@ p.jr-noted .jr-kind-icon { margin-top: 2px; }
 .jr-svg .jr-group:active rect.jr-group-hit { fill: var(--plc-surface-pressed); }
 .jr-svg .jr-group.jr-group-on > rect:first-child { stroke: var(--plc-on-surface); stroke-width: 2; }
 .jr-group.jr-off { opacity: 0.35; }
+/* A page's frame: inside its group, around the page's own box and its parts. A click on it selects the page. */
+.jr-page { cursor: pointer; transition: opacity 120ms ease; }
+.jr-page > rect { fill: var(--plc-surface-subtle, var(--plc-surface)); stroke: var(--plc-border-strong); stroke-width: 1; }
+.jr-page.jr-proposed > rect { fill: color-mix(in oklab, var(--jr-proposed-subtle) 45%, var(--plc-surface)); stroke: var(--jr-proposed); stroke-dasharray: 5 3; }
+@media (hover: hover) { .jr-page:hover > rect { stroke-width: 1.6; } }
+.jr-page.jr-selected > rect { stroke: var(--plc-on-surface); stroke-width: 2; stroke-dasharray: none; }
+.jr-page text { font-size: 11px; font-weight: 600; letter-spacing: 0.02em; fill: var(--plc-on-subtle); pointer-events: none; }
+.jr-page.jr-off { opacity: 0.35; }
+/* A proposed screen's controls: what it adds, one per line, the first three, then how many more. */
+.jr-node-controls { margin: 3px 0 0; padding: 0; list-style: none; font-size: 10.5px; line-height: 14px; color: var(--plc-on-muted); }
+.jr-node-controls li { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.jr-node-controls li::before { content: "▸ "; color: var(--jr-proposed); }
+.jr-node-controls li.jr-node-more { color: var(--plc-on-subtle); }
+.jr-node-controls li.jr-node-more::before { content: ""; }
 .jr-canvas-scen { position: absolute; left: 10px; top: 10px; max-width: calc(100% - 20px); padding: 3px 8px; border-radius: 5px; font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; background: color-mix(in oklab, var(--plc-surface) 92%, transparent); box-shadow: 0 0 0 1px var(--plc-border); pointer-events: none; }
 .jr-canvas-scen b { font-weight: 600; }
 .jr-edge-card { position: absolute; z-index: 10; width: 286px; padding: 7px 10px; border-radius: 6px; font-size: 12.5px; line-height: 1.4; background: var(--plc-surface); box-shadow: var(--plc-menu-shadow, 0 4px 16px rgb(0 0 0 / 0.14)), 0 0 0 1px var(--plc-border); pointer-events: none; }

@@ -1,10 +1,12 @@
 import { For, Show, createEffect, createMemo, createSignal, on, onCleanup, onMount, type JSX } from "solid-js";
 import { Maximize2 } from "lucide-solid";
-import { graphInput, graphSignature, usageIndex, type JourneyMap, type JourneyPath, type LitPath, type Scenario } from "./model";
+import { boxControls, graphInput, graphSignature, pageFrame, usageIndex, type JourneyMap, type JourneyPath, type LitPath, type Scenario } from "./model";
 
 // The surface graph: groups as frames, surfaces as boxes, transitions as labeled lines, laid out by
 // draftably's graph layout (`@draftably/runtime/graph`, loaded only when this view opens) and drawn here,
 // so a lit path, step badges, freshness marks and selection are ours. Proposed surfaces and moves are dashed.
+// A page with parts (`part_of`) is a frame inside its group: the page's own box heads it, its parts follow in order,
+// and a click on the frame selects the page.
 // Every click selects something and lands in the URL: a box (`jsurf`), a move (`jedge`) or a group (`jgroup`);
 // a click on empty canvas clears it. Hovering a move lights its two ends and names it in full.
 
@@ -161,6 +163,20 @@ export default function JourneyCanvas(props: {
   };
 
   const groupLabel = (gid: string) => props.map.groups.find((g) => `g:${g.id}` === gid)?.label ?? gid;
+  // Groups first, then page frames outermost first, so a frame is drawn over the group that holds it.
+  const frames = (p: Placed) => {
+    const depth = (id: string) => (props.map.surfaces.find((s) => pageFrame(s.id) === id)?.part_of ? 1 : 0);
+    const all = Object.entries(p.groups);
+    return {
+      groups: all.filter(([id]) => id.startsWith("g:")),
+      pages: all.filter(([id]) => id.startsWith("page:")).sort((a, b) => depth(a[0]) - depth(b[0])),
+    };
+  };
+  const partsOf = createMemo(() => {
+    const out = new Map<string, string[]>();
+    for (const s of props.map.surfaces) if (s.part_of) out.set(s.part_of, [...(out.get(s.part_of) ?? []), s.id]);
+    return out;
+  });
   const surfaces = createMemo(() => new Map(props.map.surfaces.map((s) => [s.id, s])));
   const transitions = createMemo(() => new Map(props.map.transitions.map((t) => [t.id, t])));
   const usage = createMemo(() => usageIndex(props.map));
@@ -236,7 +252,7 @@ export default function JourneyCanvas(props: {
               </marker>
             </defs>
             <g transform={`translate(${cam().x},${cam().y}) scale(${cam().k})`}>
-              <For each={Object.entries(p().groups)}>
+              <For each={frames(p()).groups}>
                 {([gid, b]) => {
                   const id = gid.replace(/^g:/, "");
                   return (
@@ -246,6 +262,30 @@ export default function JourneyCanvas(props: {
                       <rect class="jr-group-hit" x={b.x + 4} y={b.y + 4} width={Math.min(b.width - 8, groupLabel(gid).length * 7.2 + 20)} height="22" rx="4" />
                       <text x={b.x + 12} y={b.y + 19}>
                         {groupLabel(gid)}
+                      </text>
+                    </g>
+                  );
+                }}
+              </For>
+              <For each={frames(p()).pages}>
+                {([fid, b]) => {
+                  const id = fid.slice("page:".length);
+                  const parts = () => partsOf().get(id) ?? [];
+                  const s = () => surfaces().get(id);
+                  return (
+                    <g
+                      class="jr-page"
+                      classList={{
+                        "jr-proposed": s()?.status === "proposed",
+                        "jr-selected": props.selected === id,
+                        "jr-off": !nodeOn(id) && !parts().some(nodeOn),
+                      }}
+                      data-surface={id}
+                      data-journey-page-frame={id}
+                    >
+                      <rect x={b.x} y={b.y} width={b.width} height={b.height} rx="8" />
+                      <text x={b.x + 12} y={b.y + 19}>
+                        Page · {parts().length} {parts().length === 1 ? "part" : "parts"}
                       </text>
                     </g>
                   );
@@ -334,8 +374,21 @@ export default function JourneyCanvas(props: {
                           <span class="jr-node-sub">
                             {s().status === "proposed" ? `Proposed${s().effort ? ` · ${s().effort!.size}` : ""}` : (s().summary ?? (s().controls.length ? `${s().controls.length} controls` : s().files.length ? `${s().files.length} files` : ""))}
                           </span>
-                          <Show when={s().status === "proposed" && s().summary}>
-                            <span class="jr-node-sub">{s().summary}</span>
+                          {/* A proposed screen names what it adds: its controls, the first three, then how many more. */}
+                          <Show
+                            when={boxControls(s()).shown.length}
+                            fallback={
+                              <Show when={s().status === "proposed" && s().summary}>
+                                <span class="jr-node-sub">{s().summary}</span>
+                              </Show>
+                            }
+                          >
+                            <ul class="jr-node-controls" data-journey-node-controls={s().controls.length}>
+                              <For each={boxControls(s()).shown}>{(c) => <li>{c}</li>}</For>
+                              <Show when={boxControls(s()).more}>
+                                <li class="jr-node-more">+{boxControls(s()).more} more</li>
+                              </Show>
+                            </ul>
                           </Show>
                         </div>
                       </foreignObject>
