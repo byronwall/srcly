@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Any, Callable, Iterable, Literal, Optional
 
 from app.models import AnalysisInfo, Metrics, Node
-from app.services.analysis_types import ACTIVITY_METRICS, FINDINGS_METRICS
+from app.services.analysis_types import ACTIVITY_METRICS, FACTS_METRICS, FINDINGS_METRICS, STATE_METRICS
 from app.services import activity, analysis, findings as lint_findings, metric_catalog, quadrants, scopes
 from app.services.capabilities import facts as capability_facts
 from app.services.findings import listing as rule_listing, stakes
