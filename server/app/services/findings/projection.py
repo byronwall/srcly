@@ -20,7 +20,7 @@ from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, Any, Optional
 
 from app.services.findings import stakes
-from app.services.findings.model import Finding, FindingsResult
+from app.services.findings.model import Finding, FindingsResult, family
 
 if TYPE_CHECKING:
     from app.services.dataflow.facts import FactsReport
@@ -124,7 +124,7 @@ class Projection:
         self.places = [places(root, f, files) for f in self.found]
         self.held = [holders(p) for p in self.places]
         self.reported = frozenset((f.tool, f.rule) for f in result.findings)
-        # srcly's own rules: a project tool with no rule list (a failed eslint) claims rules by family, never these.
+        # srcly's own rules: a project tool claims rules by family, never these.
         # An ast-grep id is the project's own name, which eslint or ruff may use too, so it stays claimable (#491),
         # as ``listing._blockers`` has it.
         self.owned = frozenset(
@@ -163,7 +163,12 @@ class Projection:
         t = self.result.tools[i]
         if rule is None or (t.id, rule) in self.reported:
             return True
-        return t.speaks(rule) and (t.rules is not None or rule not in self.owned)
+        if t.tool in ("tsc", "eslint", "ruff"):
+            # A project checker claims its family's names (never srcly's own rules); its coverage scopes then say
+            # whether its config turns the rule on for each file, so a rule its config leaves off reads off, not
+            # "no checker".
+            return family(rule) == t.tool and rule not in self.owned
+        return t.speaks(rule)
 
     def state(self, sig: tuple, rule: Optional[str] = None) -> tuple[str, str]:
         """How a file with signature ``sig`` was checked for ``rule`` (every rule when None), with why when not measured."""

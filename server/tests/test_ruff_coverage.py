@@ -26,7 +26,7 @@ FILES = ["src/app.py", "src/__init__.py", "src/pkg/__init__.py", "src/pkg/gen_mo
          "tests/deep/test_b.py", "alpha/x.py", "beta/x.py", "gamma/x.py", "scripts/run.py", "scripts/sub/deep.py"]
 
 
-def test_ruff_coverage_matches_what_ruff_reports(tmp_path):
+def test_ruff_coverage_matches_what_ruff_reports(tmp_path, capsys):
     binary = ruff.ruff_bin()
     if binary is None:
         pytest.skip("needs ruff")
@@ -49,3 +49,13 @@ def test_ruff_coverage_matches_what_ruff_reports(tmp_path):
     assert wrong == {}, f"(coverage state, ruff reported it) that disagree: {wrong}"
     # The fixture reaches both answers for both rules.
     assert {v for v in seen.values()} == {("measured", True), ("off", False)}
+
+    # The CLI reads the same coverage: in tests/, where per-file-ignores turns F401 off, it is N/A, never 0 (X1);
+    # over the whole fixture the count is partial.
+    from app.run import main
+
+    main(["findings", str(tmp_path / "tests"), "--rule", "F401"])
+    assert "F401: N/A (per-file-ignores in pyproject.toml turns this rule off" in capsys.readouterr().out
+    main(["findings", str(tmp_path), "--rule", "F401"])
+    line = next(line for line in capsys.readouterr().out.splitlines() if line.startswith("F401"))
+    assert line.startswith(f"F401 (partial): {sum(rule == 'F401' for _, rule in reported)} ") and "per-file-ignores" in line

@@ -20,6 +20,7 @@ from typing import Optional, Sequence
 
 from app.services.findings import boundaries, copied_type_casts, property_targets, stakes, typescript
 from app.services.findings.model import Finding, FindingsResult, RuleStatus, ToolRun, family
+from app.services.findings.projection import Projection
 from app.services.findings.runner import collect, plan_tools
 from app.services.findings.tools import Tool, run as run_tool
 
@@ -57,7 +58,8 @@ Blocker = tuple[RuleStatus, str]
 
 
 def _blockers(
-    rule: Optional[str], tools: Sequence[Tool], runs: dict[str, ToolRun], skipped: Skipped, reporters: set[str]
+    rule: Optional[str], tools: Sequence[Tool], runs: dict[str, ToolRun], skipped: Skipped, reporters: set[str],
+    view: Optional[Projection] = None,
 ) -> tuple[list[Blocker], bool]:
     """
     Why the count for ``rule`` (``None``: all rules) is not complete, empty
@@ -94,16 +96,15 @@ def _blockers(
         why = [("not-applicable", f"no {name} checked a file")]
     if not why and rule is not None and not reporters and not owners and fam == "tsc" and _no_ts_code(rule):
         why = [("unknown", f"{rule} is not a TypeScript diagnostic code: check the spelling")]
-    elif not why and rule is not None and not reporters and not owners and fam != "tsc":
-        # eslint and ruff say which rules the project's config turns on (``ToolRun.rules``): a rule one of them has
-        # on counts a real 0; one every run has off is not-applicable. A run that did not say leaves it unknown.
-        said = [runs[t.id] for t in checkers if runs[t.id].rules is not None]
-        if any(rule in r.rules for r in said):
-            pass
-        elif said and len(said) == len(checkers):
-            why = [("not-applicable", f"{rule} is off in every {fam} config here")]
-        else:
-            why = [("unknown", f"no finding, and srcly cannot tell whether {fam} has this rule switched on")]
+    elif not why and rule is not None and not owners and fam is not None and view is not None:
+        # tsc, eslint and ruff record which rules they ran on which files (their coverage): the count stands only
+        # where the rule ran on every file here, the same cell the Findings view and the Explorer column show.
+        cell = view.cell(rule)
+        if cell["count"] is None:
+            kind = "not-applicable" if cell["state"] in ("off", "none") else "unknown"
+            why = [(kind, cell["reason"])]
+        elif cell["state"] == "partial":
+            why, partial = [("incomplete", cell["reason"])], True
     return why, partial
 
 
@@ -176,8 +177,11 @@ def build(
     for row in rows:
         reporters.setdefault(row["rule"], set()).add(row["tool"])
 
+    # The project checkers' files under the root: the projection the CLI's rule status reads.
+    view = Projection(root, result, None, frozenset(f for t in result.tools if t.files for f in t.files if f.startswith(str(root))))
+
     def entry(of: Sequence[Optional[str]], n: int) -> dict:
-        blocked = [_blockers(rule, tools, runs, skipped, reporters.get(rule, set())) for rule in of]
+        blocked = [_blockers(rule, tools, runs, skipped, reporters.get(rule, set()), view) for rule in of]
         why = list(dict.fromkeys(reason for reasons, _ in blocked for _, reason in reasons))
         status = _status(blocked)
         # A number only when the status is `ran`: every other status names why.

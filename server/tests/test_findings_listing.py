@@ -84,7 +84,7 @@ def test_findings_lists_one_rule_with_a_count_and_never_reads_a_failed_checker_a
     (root / "ok.py").write_text("x = 1\n", encoding="utf-8")
     main(["findings", str(root), "--rule", "B006", "--rule", "D100"])
     out = capsys.readouterr().out
-    assert "B006: 0" in out and "D100: N/A (D100 is off in every ruff config here" in out
+    assert "B006: 0" in out and "D100: N/A (D100 is off for this file in ruff" in out
 
     # A checker that found no file to check says nothing about the code.
     (root / "api.ts").unlink()
