@@ -204,8 +204,8 @@ export function watchScan(
   return stop;
 }
 
-/** A data-flow check run from the code viewer for a scan's root (`state` takes seconds, `render` minutes). */
-export type CheckKind = "state" | "render";
+/** A data-flow check for a scan's root: `facts` takes seconds and the app runs it after each scan; `render` takes minutes and runs on request. */
+export type CheckKind = "facts" | "render";
 export interface CheckSnapshot {
   status: "idle" | "running" | "done" | "failed" | "cancelled" | "stale";
   kind?: CheckKind;
