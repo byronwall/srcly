@@ -230,13 +230,24 @@ export function unprovenNonNull(ts: typeof TypeScript, checker: TypeScript.TypeC
       const claim = reason(callee.expression, depth + 1, claimOnly || !ts.isOptionalChain(call));
       if (claim) return claim;
     }
+    const accessor = accessorReason(callee, depth, claimOnly);
+    if (accessor) return accessor;
     const declaration = checker.getResolvedSignature(call)?.declaration;
     if (!declaration || !ts.isFunctionLike(declaration) || ts.isJSDocSignature(declaration)) return null;
     const body = (declaration as TypeScript.FunctionLikeDeclaration).body;
-    const file = declaration.getSourceFile();
-    if (!body || file.isDeclarationFile || /[/\\]node_modules[/\\]/.test(file.fileName)) return null;
+    if (!body || !firstParty(declaration)) return null;
     const async = (ts.getCombinedModifierFlags(declaration as TypeScript.Declaration) & ts.ModifierFlags.Async) !== 0;
     if ((declaration as TypeScript.FunctionLikeDeclaration).asteriskToken || (async && !awaited)) return null;
+    return returnsReason(body, depth, claimOnly);
+  };
+
+  const firstParty = (node: TypeScript.Node) => {
+    const file = node.getSourceFile();
+    return !file.isDeclarationFile && !/[/\\]node_modules[/\\]/.test(file.fileName);
+  };
+
+  // The first reason among the values a body returns.
+  const returnsReason = (body: TypeScript.ConciseBody, depth: number, claimOnly: boolean): string | null => {
     if (!ts.isBlock(body)) return reason(body, depth + 1, claimOnly);
     const returned: TypeScript.Expression[] = [];
     const collect = (node: TypeScript.Node) => {
@@ -247,6 +258,27 @@ export function unprovenNonNull(ts: typeof TypeScript, checker: TypeScript.TypeC
     collect(body);
     for (const expression of returned) {
       const why = reason(expression, depth + 1, claimOnly);
+      if (why) return why;
+    }
+    return null;
+  };
+
+  // `const preset = createMemo(() => list()[0]); preset()`: a library call that wraps a first-party function gives an
+  // accessor whose type the library inferred from that function, so calling it reads what the function returns.
+  const accessorReason = (callee: TypeScript.Expression, depth: number, claimOnly: boolean): string | null => {
+    if (!ts.isIdentifier(callee)) return null;
+    const declaration = checker.getSymbolAtLocation(callee)?.valueDeclaration;
+    if (!declaration || !ts.isVariableDeclaration(declaration) || !declaration.initializer) return null;
+    if (!ts.isVariableDeclarationList(declaration.parent) || !(declaration.parent.flags & ts.NodeFlags.Const)) return null;
+    const wrapper = paren(declaration.initializer);
+    if (!ts.isCallExpression(wrapper)) return null;
+    const library = checker.getResolvedSignature(wrapper)?.declaration;
+    if (!library || firstParty(library)) return null;
+    for (const argument of wrapper.arguments) {
+      const fn = paren(argument);
+      if (!ts.isArrowFunction(fn) && !ts.isFunctionExpression(fn)) continue;
+      if (fn.asteriskToken || (ts.getCombinedModifierFlags(fn) & ts.ModifierFlags.Async) !== 0) continue;
+      const why = returnsReason(fn.body, depth + 1, claimOnly);
       if (why) return why;
     }
     return null;

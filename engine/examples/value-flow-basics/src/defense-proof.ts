@@ -4,6 +4,8 @@
 // must answer: `impossible` only when the code proves the value is there, else
 // the boundary that leaves it open, one answer per guard in source order.
 
+import { createMemo, createSignal } from "solid-js";
+
 type Row = { kind: string; node: { path: string } };
 type Point = [number, number];
 
@@ -67,4 +69,13 @@ export function proofs(rows: Row[], byKey: Record<string, Row>, pair: Point, row
 // TASK-0191 break-it X1: a method call's receiver is read as a property's is.
 export function methodCalls(names: string[], i: number, row: Row) {
   return [names[i]?.trim() ?? "fallback", row.kind?.trim() ?? ""]; // expect: unchecked-index boundary; unchecked-index boundary; impossible; impossible
+}
+
+// TASK-0191 break-it C5: calling a library accessor reads what its first-party function returns. The list starts
+// empty, so the memo's index read is missing until it loads.
+export function accessors(row: Row) {
+  const [list] = createSignal<Row[]>([]);
+  const preset = createMemo(() => list()[0]);
+  const same = createMemo(() => row);
+  return [preset()?.kind ?? "none", same()?.kind]; // expect: unchecked-index boundary; unchecked-index boundary; impossible
 }
