@@ -144,15 +144,18 @@ const CHIP_ROOM = 14;
  * finding once per folder, as the view counts them. `count` is undefined until the counts arrive, and null
  * where no checker covered the node (shown as N/A, never 0).
  */
-export function findingRuleColumn(label: string, count: (node: ExplorerColumnNode) => number | null | undefined): ExplorerColumn {
+/** The picked rule's cell at a node: a count, null where N/A, and why a count is only partial. */
+export type FindingCell = { n: number | null; partial: string | null };
+
+export function findingRuleColumn(label: string, cell: (node: ExplorerColumnNode) => FindingCell | undefined): ExplorerColumn {
   return {
     id: "finding_rule",
     header: label,
-    title: `${label} findings here, each counted once per folder`,
+    title: `${label} findings here, each counted once per folder. – : the rule did not run here. * : it ran on part of the files.`,
     width: 46,
     value: (node) => {
-      const n = count(node);
-      return n === undefined ? "" : n === null ? NA_TEXT : n.toLocaleString("en-US");
+      const c = cell(node);
+      return c === undefined ? "" : c.n === null ? NA_TEXT : `${c.n.toLocaleString("en-US")}${c.partial ? "*" : ""}`;
     },
   };
 }

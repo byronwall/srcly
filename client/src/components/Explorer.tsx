@@ -38,7 +38,7 @@ import { linkedPathFor, nearestLinked, setHoverFrom } from "../utils/hoverLink";
 import { ColumnPickerPanel, ExplorerEmpty, ExplorerFilter } from "./ExplorerControls";
 import { location } from "../navigation/store";
 import { scanStore } from "../state/scanStore";
-import { fetchFindingCounts, STAKES } from "../viz/findings/model";
+import { cellAt, fetchFindingCounts, STAKES } from "../viz/findings/model";
 import { relativeToRoot } from "../utils/scanProgress";
 import { openFindings } from "../viz/findings/open";
 
@@ -197,21 +197,19 @@ export default function Explorer(props: {
     return { id: scanStore.scanId()!, rule: loc.frule ?? "", stakes: loc.fstakes ?? "", status };
   };
   const [findingCounts] = createResource(findingPick, (k) => fetchFindingCounts(k.id, k.rule, k.stakes));
-  // Counts for the rule picked now: while the next rule's counts load, the cells wait rather than show the last rule's.
-  const findingCount = (node: { path: string; metrics?: Record<string, unknown> }) => {
+  // The server's cell for the pick (its findings projection): a count, null where N/A, and why a count is partial.
+  // While the next pick's counts load, the cells wait rather than show the last pick's.
+  const findingCell = (node: { path: string }) => {
     const counts = findingPick() && findingCounts.state === "ready" ? findingCounts() : undefined;
     if (!counts) return undefined;
     const rel = relativeToRoot(node.path, props.scanRoot?.path ?? "");
-    const at = rel === "." ? "" : rel;
-    const n = counts.counts[at] ?? 0;
-    // Where nothing could report the picked rule (or, for a stakes level, the tree reads N/A), nothing found is not a clean 0.
-    const na = findingPick()!.rule ? at in counts.na : typeof node.metrics?.finding_count !== "number";
-    return n === 0 && na ? null : n;
+    return cellAt(counts, rel === "." ? "" : rel);
   };
+  const findingCount = (node: { path: string }) => findingCell(node)?.n;
   const ruleColumn = createMemo(() => {
     const pick = findingPick();
     if (!pick) return null;
-    return findingRuleColumn(pick.rule || STAKES.find((s) => s.id === pick.stakes)?.label || "Rule", findingCount);
+    return findingRuleColumn(pick.rule || STAKES.find((s) => s.id === pick.stakes)?.label || "Rule", findingCell);
   });
   createEffect(() => {
     if (!ruleColumn() && sortField() === "finding_rule") setSortField("loc");

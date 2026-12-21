@@ -1,6 +1,6 @@
-// The Findings view's data: GET /api/scans/{id}/findings/rows (server/app/services/findings/surface.py).
-import { naReasonFor, type FindingsTool } from "../../utils/metricsStore";
-import { resolveTreeAt } from "../../navigation/resolveTree";
+// The Findings view's data: GET /api/scans/{id}/findings/rows (server/app/services/findings/surface.py). Every count
+// and N/A here is a cell of the scan's findings projection (projection.py): the tree and the Explorer read the same.
+import type { FindingsTool } from "../../utils/metricsStore";
 
 export type Stakes = "bug" | "dead" | "style";
 export const STAKES: { id: Stakes; label: string; hint: string }[] = [
@@ -51,7 +51,7 @@ export interface RuleEntry {
   count: number;
   /** Its findings on files the scan skips: listed, in no count. */
   outside: number;
-  /** `ran` is a complete count; anything else names why in `reason`. */
+  /** `ran`: a complete count here. `partial`: counted, but the rule did not run on every file here (why in `reason`). */
   status: string;
   reason: string;
 }
@@ -62,6 +62,8 @@ export interface FindingsPayload {
   at: string;
   /** The checks' findings found here (the tree's count); null until the checks finish. */
   total: number | null;
+  /** Why no checker read a file here (the tree's N/A), else null: "Not checked here", never "0 findings". */
+  here: string | null;
   /** The findings listed here (checks' and data flow's) that name no scanned file, so the tree (and every total) has none of them. */
   outside: number;
   /** Every checker that could report one ran in full. */
@@ -70,7 +72,7 @@ export interface FindingsPayload {
   checks: FindingsTool[];
   not_checked: { checker: string; reason: string }[];
   /** Saved data-flow findings for these files: `ok` with their subtotal here, or N/A naming why (never run, older source). */
-  dataflow: { status: "ok" | "na"; reason: string; total: number | null };
+  dataflow: { status: "ok" | "na"; reason: string; total: number | null; here: string };
   rules: RuleEntry[];
   rows: FindingRow[];
 }
@@ -81,35 +83,29 @@ export async function fetchFindingRows(scanId: string, at: string): Promise<Find
   return (await res.json()) as FindingsPayload;
 }
 
-type TreeNode = { path?: string; name?: string; children?: TreeNode[]; metrics?: Record<string, unknown> };
-
-/**
- * Why `metric` is N/A on the scan tree's node at `at`, or null when the tree measured it there (or has no node).
- * The view reads it so a scope the checks never covered shows its reason, never "0 findings": the tree decides.
- */
-export function naAt(tree: TreeNode | null | undefined, at: string, metric: string): string | null {
-  if (!tree) return null;
-  const hit = resolveTreeAt(tree as TreeNode & { path: string }, tree.path ?? "", at);
-  if (hit.match !== "exact") return null;
-  const metrics = hit.node.metrics as Parameters<typeof naReasonFor>[0] & Record<string, unknown>;
-  return typeof metrics?.[metric] === "number" ? null : naReasonFor(metrics, metric) || "Not measured here";
-}
-
 /**
  * How many findings of a rule (and stakes) each file and folder holds, relative to the scan root, and where
- * nothing could report the rule (`na`: path → why; N/A there, never 0). Null while the checks run.
+ * nothing measured the rule (`na`: path → why; N/A there, never 0). Null while the checks run.
  */
 export interface FindingCounts {
   counts: Record<string, number>;
   na: Record<string, string>;
+  /** Counted, but the rule did not run on every file there (a rule pick only): path → why. */
+  partial: Record<string, string>;
 }
 
 export async function fetchFindingCounts(scanId: string, rule: string, stakes: string): Promise<FindingCounts | null> {
   const q = new URLSearchParams({ rule, stakes });
   const res = await fetch(`/api/scans/${encodeURIComponent(scanId)}/findings/counts?${q}`);
   if (!res.ok) throw new Error(`Couldn't read the finding counts (${res.status})`);
-  const body = (await res.json()) as { counts: Record<string, number> | null; na?: Record<string, string> };
-  return body.counts ? { counts: body.counts, na: body.na ?? {} } : null;
+  const body = (await res.json()) as { counts: Record<string, number> | null; na?: Record<string, string>; partial?: Record<string, string> };
+  return body.counts ? { counts: body.counts, na: body.na ?? {}, partial: body.partial ?? {} } : null;
+}
+
+/** A node's cell for a pick, as the server laid it out: its count, null where N/A, and why a count is partial. */
+export function cellAt(counts: FindingCounts, at: string): { n: number | null; partial: string | null } {
+  if (at in counts.na) return { n: null, partial: null };
+  return { n: counts.counts[at] ?? 0, partial: counts.partial[at] ?? null };
 }
 
 /** The folder a location's `at` names: a file's scope (`a.ts#fn`) scopes to its file. */

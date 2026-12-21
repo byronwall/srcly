@@ -3,7 +3,7 @@ import { go, location, replace } from "../../navigation/store";
 import { scanStore } from "../../state/scanStore";
 import { ViewTools } from "../viewToolbar";
 import { DataflowChecks } from "../../components/CodeModal/DataflowChecks";
-import { byFolder, fetchFindingCounts, fetchFindingRows, filterRows, naAt, scopeOf, STAKES, type FindingRow, type FindingsPayload, type RuleEntry, type Stakes } from "./model";
+import { byFolder, cellAt, fetchFindingCounts, fetchFindingRows, filterRows, scopeOf, STAKES, type FindingRow, type FindingsPayload, type RuleEntry, type Stakes } from "./model";
 
 const PAGE = 50;
 const nf = new Intl.NumberFormat("en-US");
@@ -27,19 +27,19 @@ export default function FindingsView(props: { rootPath: string; onOpenAt: (at: s
   const rows = createMemo(() => filterRows(latest()?.rows ?? [], rule(), stakes()));
   // The rows a count holds: those on files the scan skips are listed, named apart, and counted nowhere.
   const skippedRows = createMemo(() => rows().filter((r) => r.outside).length);
-  // A picked rule's own coverage, from the route the Explorer column reads: N/A where nothing could report it.
+  // A picked rule's cells, from the route the Explorer column reads: N/A where the rule did not run, partial where it ran on part.
   const [ruleCounts] = createResource(
     () => (rule() && scanStore.scanId() ? { id: scanStore.scanId()!, rule: rule()!, stakes: stakes() ?? "", status: status() } : null),
     (k) => fetchFindingCounts(k.id, k.rule, k.stakes),
   );
-  // No check covered this scope (the tree reads N/A here): say why rather than "0 findings".
-  const unchecked = createMemo(() => naAt(scanStore.data() as any, scope(), "finding_count"));
-  // Data flow ran, but no file in this scope is in its program (the tree's data-flow metrics are N/A here): not a 0.
-  const flowUnchecked = createMemo(() =>
-    latest()?.dataflow.status === "ok" && !latest()?.dataflow.total ? naAt(scanStore.data() as any, scope(), "dataflow_impossible_defenses") : null,
-  );
-  // Why the listed rows are not a clean 0 here: the picked rule's checkers never read this scope, or no check did.
-  const listUnchecked = () => (rule() ? (ruleCounts.state === "ready" ? ruleCounts()?.na[scope()] ?? null : null) : unchecked());
+  // No check covered this scope (its cell, the tree's too, is N/A): say why rather than "0 findings".
+  const unchecked = () => latest()?.here ?? null;
+  // Data flow ran, but no file in this scope is in its program: not a 0.
+  const flowUnchecked = () => (latest()?.dataflow.status === "ok" && latest()?.dataflow.here) || null;
+  // The picked rule's cell here, else the scope's: why the listed rows are not a clean 0, or only a partial count.
+  const ruleCell = () => (rule() && ruleCounts.state === "ready" && ruleCounts() ? cellAt(ruleCounts()!, scope()) : null);
+  const listUnchecked = () => (rule() ? (ruleCell() && ruleCell()!.n === null ? ruleCounts()!.na[scope()] : null) : unchecked());
+  const listPartial = () => ruleCell()?.partial ?? null;
   const [shown, setShown] = createSignal(PAGE);
   createEffect(on([rule, stakes, scope], () => setShown(PAGE), { defer: true }));
 
@@ -123,8 +123,12 @@ export default function FindingsView(props: { rootPath: string; onOpenAt: (at: s
                   <Where rows={rows()} onPick={(name) => go({ at: scope() ? `${scope()}/${name}` : name })} />
                 </Show>
                 <Show when={rows().length} fallback={
-                    <p class="text-[13px] text-[var(--plc-on-muted)]" data-findings-empty={listUnchecked() ? "na" : "clean"}>
-                      {listUnchecked() ? `Not checked here: ${listUnchecked()}` : "No findings here."}
+                    <p class="text-[13px] text-[var(--plc-on-muted)]" data-findings-empty={listUnchecked() ? "na" : listPartial() ? "partial" : "clean"}>
+                      {listUnchecked()
+                        ? `Not checked here: ${listUnchecked()}`
+                        : listPartial()
+                          ? `No findings in the files checked here. ${listPartial()}`
+                          : "No findings here."}
                     </p>
                   }
                 >
