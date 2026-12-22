@@ -132,3 +132,12 @@ def test_a_type_that_lacks_fields_is_not_offered_as_a_replacement(tmp_path: Path
 
     write(tmp_path, "steps.ts", "interface Base { parent?: string; ready?: boolean }\nexport interface Step extends Base { id: string; title: string; status: string; deps: string[] }\n")
     assert "extends another type, which may" in run(tmp_path, [steps, streams])[("streams.ts", 1)]
+
+
+def test_a_copy_with_another_field_type_is_not_told_to_import(tmp_path: Path) -> None:
+    """Break-it X3: every field name is there, but `status` holds something else."""
+    write(tmp_path, "src/public.ts", "export interface Box { id: string; owner: string; at: string; status: number }\n")
+    files = [write(tmp_path, "src/local.ts", "interface Box { id: string; owner: string; at: string; status: string }\n"), "src/public.ts"]
+    found, _ = check_files(tmp_path.resolve(), files, "srcly-duplicate-types", float("inf"))
+    assert len(found) == 1 and "`status` has another declared type there" in found[0].message
+    assert "Import that type" not in found[0].message

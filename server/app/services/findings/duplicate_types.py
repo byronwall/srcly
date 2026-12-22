@@ -218,6 +218,11 @@ def _advice(local: ObjectType, orig: ObjectType, types: list[ObjectType]) -> str
         differ = sorted((local.optional ^ other.optional) & names & {n for n, _ in other.fields})
         return f" {_quoted(differ)} {'is' if len(differ) == 1 else 'are'} optional in only one of the two: keep what this file needs." if differ else ""
 
+    def clash(other: ObjectType) -> str:
+        theirs = dict(other.fields)
+        differ = sorted(n for n, text in local.fields if n in theirs and theirs[n] != text)
+        return f" {_quoted(differ)} {'has' if len(differ) == 1 else 'have'} another declared type there: check which one is right." if differ else ""
+
     if missing:
         full = sorted(
             (t for t in types if t.exported and t.path != local.path and local.fields <= t.fields),
@@ -226,8 +231,10 @@ def _advice(local: ObjectType, orig: ObjectType, types: list[ObjectType]) -> str
         lack = f"does not declare {_quoted(missing)} itself (it extends another type, which may)" if orig.extends else f"has no {_quoted(missing)}"
         text = f"`{orig.name}` there {lack}, so importing it does not give this file every field it uses. "
         if full:
-            return text + f"The exported `{full[0].name}` in {full[0].path}:{full[0].line} has all of them: derive this type from it if it is the same data." + apart(full[0])
-        return text + "Derive the shared fields from the type whose data this file reads (Pick, then add the rest), or rename this one if it is another contract."
+            return text + f"The exported `{full[0].name}` in {full[0].path}:{full[0].line} has all of them: derive this type from it if it is the same data." + clash(full[0]) + apart(full[0])
+        return text + "Derive the shared fields from the type whose data this file reads (Pick, then add the rest), or rename this one if it is another contract." + clash(orig)
+    if clash(orig):
+        return "Importing it changes this file's contract." + clash(orig) + " Then derive this type from it (Pick, then add the rest)." + apart(orig)
     return "Import that type, or derive this one from it (Pick, Omit), so a change to it reaches this file." + apart(orig)
 
 
