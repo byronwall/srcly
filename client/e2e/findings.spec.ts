@@ -62,4 +62,31 @@ test("the Findings view lists every finding, filters by rule and opens the code 
   await expect(page).not.toHaveURL(/code=/);
   await expect(page.locator(`[data-finding="${id}"]`)).toHaveClass(/border-l-\[var\(--plc-accent\)\]/);
   await page.screenshot({ path: "../tmp/e2e/findings.png" });
+
+  // The path over the rows: Escape steps up one folder, a segment jumps to it, × clears it. The rule stays picked.
+  const at = () => new URL(page.url()).searchParams.get("at") ?? "";
+  const open = async (to: string) => {
+    await page.goto(`/?${new URLSearchParams({ repo, view: "findings", at: to, frule: "duplicate-type" })}`);
+    await expect(page.locator("[data-findings-path]")).toContainText("view.ts");
+  };
+  await open("src/b/view.ts");
+  // One Escape closes the code view only.
+  await page.locator("[data-finding] button").first().click();
+  await expect(page.getByRole("dialog")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  expect(at()).toBe("src/b/view.ts");
+  for (const up of ["src/b", "src", "", ""]) {
+    await page.keyboard.press("Escape");
+    await expect.poll(at).toBe(up);
+  }
+  await expect(page.locator("[data-findings-clear-path]")).toHaveCount(0);
+  await open("src/b/view.ts");
+  await page.locator('[data-findings-crumb="src"]').click();
+  await expect.poll(at).toBe("src");
+  await page.locator("[data-findings-clear-path]").click();
+  await expect.poll(at).toBe("");
+  await expect(page).toHaveURL(/frule=duplicate-type/);
+  await page.locator("[data-findings-clear]").click();
+  await expect(page).not.toHaveURL(/frule=/);
 });
