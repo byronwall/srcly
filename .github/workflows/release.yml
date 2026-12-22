@@ -67,7 +67,7 @@ jobs:
         run: uv run --locked ruff check
       - name: Test server
         working-directory: server
-        run: uv run --locked pytest
+        run: uv run --locked pytest -n 4
       - name: Build client and Python package
         run: bash build-srcly.sh
       - name: Test installed wheel
