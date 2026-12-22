@@ -84,7 +84,7 @@ export function FileFindings(props: { path: string; onJump: (line: number) => vo
             </For>
             <Show when={res().status === "partial" || (res().status === "na" && res().findings.length > 0)}>
               {/* A checker that failed partway: what it found stands as a lower bound; the file is not fully checked. */}
-              <p class="pl-1.5 text-[11px] text-[var(--plc-warning)]" data-findings-partial>
+              <p class="pl-1.5 text-[11px] text-[var(--plc-warning)] [overflow-wrap:anywhere]" data-findings-partial>
                 {res().status === "partial" ? `At least ${res().findings.length}: ${res().reason}` : `N/A: ${res().reason}`}
               </p>
             </Show>
@@ -124,7 +124,7 @@ export function FileFindings(props: { path: string; onJump: (line: number) => vo
                           <span class="truncate">{toolName(res().tools, f.tool)}</span>
                           <span class="plc-data-sm ml-auto shrink-0">L{f.line}</span>
                         </div>
-                        <div class="whitespace-pre-line text-[12px] leading-snug text-[var(--plc-on-surface)]">{f.message}</div>
+                        <div class="whitespace-pre-line [overflow-wrap:anywhere] text-[12px] leading-snug text-[var(--plc-on-surface)]">{f.message}</div>
                       </button>
                     </li>
                   )}
