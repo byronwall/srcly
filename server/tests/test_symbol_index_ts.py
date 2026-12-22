@@ -367,3 +367,26 @@ def test_an_edit_to_an_extended_tsconfig_rebuilds_the_index(tmp_path: Path):
     again = build_symbol_index(tmp_path)
     assert again is not first
     assert any(r.target == "src/b.ts#tick" for r in again.references) and not any(r.target == "src/a.ts#tick" for r in again.references)
+
+
+def test_uses_in_template_strings_typed_reads_and_forward_destructured_names_are_references(tmp_path: Path):
+    """#1040: three shapes a sweep against the TypeScript checker found missing."""
+    write(
+        tmp_path,
+        "src/a.ts",
+        "export const SITE = 'x';\n"
+        "export function esc(v: string) { return v; }\n"
+        "export function link(id: string) { return `${SITE}/d/${esc(id)}`; }\n"
+        "interface Options { gap: number }\n"
+        "export const DEFAULTS: Options = { gap: 1 };\n"
+        "export function gap() { return DEFAULTS.gap; }\n"
+        "export function open() { setKind('pdf'); }\n"
+        "export const [kind, setKind] = createSignal('png');\n",
+    )
+    r = refs(build_symbol_index(tmp_path, use_cache=False))
+    assert {
+        ("src/a.ts#link", "read", "src/a.ts#SITE", "exact"),
+        ("src/a.ts#link", "call", "src/a.ts#esc", "exact"),
+        ("src/a.ts#gap", "read", "src/a.ts#DEFAULTS", "exact"),
+        ("src/a.ts#open", "call", "src/a.ts#setKind", "exact"),
+    } <= r

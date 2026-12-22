@@ -671,6 +671,9 @@ def _settle(p: PendingMember, symbols: Dict[str, Symbol], members_by_name: Dict[
         candidates = members_by_name.get(p.member, [])
         if len(candidates) == 1:
             return Reference(p.source, candidates[0], p.kind, p.line, "name")
+    if receiver is not None and receiver.kind == "variable" and p.receiver_note == "":
+        # `DEFAULTS.window` where `DEFAULTS: Options`: the type's member is no symbol, but the variable is read.
+        return Reference(p.source, receiver.id, _demote(p.kind), p.line, "exact")
     return None
 
 

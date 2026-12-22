@@ -322,7 +322,12 @@ class TsFileExtractor:
                 if d.type != "variable_declarator":
                     continue
                 name_node = d.child_by_field_name("name")
-                if name_node is None or name_node.type != "identifier":
+                if name_node is None:
+                    continue
+                if name_node.type != "identifier":
+                    # `const [kind, setKind] = createSignal()`: a function above it can use both names.
+                    for name in pattern_names(name_node):
+                        yield name, "variable", d
                     continue
                 value = d.child_by_field_name("value")
                 is_fn = value is not None and value.type in _FUNCTION_LIKE
@@ -330,8 +335,8 @@ class TsFileExtractor:
 
     def visit(self, n: Node) -> None:
         t = n.type
-        if t in ("import_statement", "comment", "string", "template_string", "number", "regex"):
-            return
+        if t in ("import_statement", "comment", "string", "number", "regex"):
+            return  # not a template string: the code in its `${…}` parts names things too
         if t == "export_statement":
             self._visit_export(n)
             return
