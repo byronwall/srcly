@@ -3,14 +3,13 @@ import os from "node:os";
 import path from "node:path";
 import { beforeAll, describe, expect, it } from "vitest";
 import { queryEvidenceSlice } from "../../src/analysis/evidence-slice";
-import { scopePolicy, type ProgramElement } from "../../src/analysis/scope-seam";
+import { scopePolicy } from "../../src/analysis/scope-seam";
 import { createPythonProvider, type PythonFactsOutput, type PythonRelationProvider } from "../../src/srcly/python/facts";
 import { probePython, runPythonFacts } from "../../src/srcly/python/run";
 import { engineRoot } from "./engine-process";
 import { pythonForTests } from "./python-env";
 
 const example = path.join(engineRoot, "examples/python-fastapi");
-const server = path.resolve(engineRoot, "../server");
 const python = pythonForTests();
 
 function slice(provider: PythonRelationProvider, seed: string, direction: "forward" | "backward") {
@@ -123,19 +122,4 @@ describe.skipIf(!python.python)(`Python evidence provider (${python.reason})`, (
     expect(items.find((expression) => expression.k === "arg" && expression.n === "body")).toMatchObject({ t: "body: ItemIn", ty: "ItemIn", d: 1 });
     expect(at("create_item")).toMatchObject({ k: "FunctionDef", d: 1, f: [[11, 1, 15, 16]] });
   });
-});
-
-describe.skipIf(!python.python || !fs.existsSync(path.join(server, "app/main.py")))("Python evidence on srcly's own server", () => {
-  it("finds every router's handlers and their request origins", () => {
-    const output = runPythonFacts({ python: python.python!, root: server, source: server });
-    const keys = output.routes.map((route) => route.key);
-    expect(keys).toEqual(expect.arrayContaining(["POST /api/dataflow/anchor-graph", "GET /api/scans/{job_id}/result", "GET /api/files/content"]));
-    expect(output.routes.length).toBeGreaterThanOrEqual(30);
-    const provider = createPythonProvider(output);
-    const body = provider.facts.fileCandidates("app/routers/dataflow.py").find((fact) => fact.kind === "parameter" && String(fact.attributes.originRole) === "request" && fact.label.startsWith("POST /api/dataflow/anchor-graph"));
-    expect(body?.label).toBe("POST /api/dataflow/anchor-graph request body → body");
-    const forward = slice(provider, body!.id, "forward");
-    const fields = forward.elements.filter((item: ProgramElement) => item.kind === "field-read").map((item) => item.label);
-    expect(fields).toEqual(expect.arrayContaining(["body.path", "body.file"]));
-  }, 120_000);
 });

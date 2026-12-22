@@ -86,11 +86,12 @@ def test_partial_trace_names_its_stop_and_impact_claims_nothing_safe(capsys):
     result = _json(capsys, "symbol-graph/src/lib/notes.ts", symbol="toDetail")
     assert result["outcome"] == "partial"
     assert {n["reason"] for n in trace.Graph(result).stops()} == {"unproven-handoff", "framework-runtime"}
-    status, text, _ = _run(capsys, "symbol-graph/src/lib/notes.ts", command="impact", symbol="toDetail")
+    # `root` scopes the refs index to the example: the Git root would index all of srcly (about 40 s).
+    status, text, _ = _run(capsys, "symbol-graph/src/lib/notes.ts", command="impact", symbol="toDetail", root=str(EXAMPLES / "symbol-graph"))
     assert status == 0
     # The uses `srcly refs` binds are listed too, each with how it was bound.
     assert "## References (1 outside tests, 0 in tests; each row says how it was bound" in text
-    assert [line for line in text.splitlines() if "fetchNote · call" in line] == ["- engine/examples/symbol-graph/src/server/notes.ts:8 fetchNote · call exact"]
+    assert [line for line in text.splitlines() if "fetchNote · call" in line] == ["- src/server/notes.ts:8 fetchNote · call exact"]
     assert "fields read: `id`, `sourceId`, `tagsJson`, `title`" in text
     assert "- src/server/notes.ts: fetchNote:8" in text
     assert "- Safe to change (0):\n  - nothing proven safe" in text
@@ -99,7 +100,7 @@ def test_partial_trace_names_its_stop_and_impact_claims_nothing_safe(capsys):
 
 def test_impact_on_a_type_alias_lists_its_references(capsys):
     # `refs` declares a type alias (and an interface); impact asks it for the References it lists (#689).
-    status, text, _ = _run(capsys, "symbol-graph/src/lib/notes.ts:3", command="impact", symbol="NoteDetail")
+    status, text, _ = _run(capsys, "symbol-graph/src/lib/notes.ts:3", command="impact", symbol="NoteDetail", root=str(EXAMPLES / "symbol-graph"))
     assert "## References (" in text
     assert "toDetail · type" in text
 
