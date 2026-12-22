@@ -1,0 +1,325 @@
+{
+ "case": "written-answers",
+ "brief": "cold",
+ "n": 1,
+ "model": "claude-sonnet-5-5",
+ "commit": "6f4cbe83104e324e2e386261e49ef22f255532b1",
+ "cost": 0.31475120000000006,
+ "end": {
+  "outcome": "done",
+  "answer": "The Writing page lists two employers that got a written answer from you. Both were open-question answers.\n1. Lumen Ledger (Senior Full-Stack Engineer, Reports), Dec 3. The question was \"Why are you interested in Lumen Ledger?\" The answer rests on your Acme Logistics reporting dashboard, claim ACME-01 (\"Reporting dashboard in React\"). It cites export support tickets falling about 70%.\n2. Quillmark (Frontend Engineer, Developer Experience), Dec 6. The question was \"What interests you about developer tools?\" The answer rests on Chartlet, your 6 KB chart library, which is claim PROJ-02. I got that from the answer text and the source tag. I didn't open PROJ-02 to confirm.\n\nTwo things could make this incomplete. The Writing list defaulted to showing only Dec 6, and I had to widen the date range to see both answers. My widened range showed \"Dec 22 – Dec 22\" because the start year got typed in wrong, so I can't be sure it covered every earlier date. Also, the Pipeline page has an \"Answers sent\" link on the Tidewater Logistics offer, which suggests there may be answers I didn't see. I couldn't get that link to open the answers.",
+  "ease": 3,
+  "hardest": "Writing opened with a hidden date filter (only Dec 6), so just one answer showed. I had to find the date-range control to see the others. I expected a plain list of all answers with their employers and sources.",
+  "ok": true,
+  "url": "/writing?scope=range&from=0002-12-22&to=2026-12-22&sel=quill",
+  "actions": 23,
+  "seconds": 75
+ },
+ "log": [
+  {
+   "act": "click",
+   "expect": "open Writing",
+   "last": "first_action",
+   "ms": 3220,
+   "label": "a: Writing",
+   "editable": false,
+   "x": 67,
+   "y": 316,
+   "url": "/writing",
+   "hits": [
+    0
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "pipeline",
+   "last": "as_expected",
+   "ms": 6045,
+   "label": "a: Pipeline",
+   "editable": false,
+   "x": 69,
+   "y": 115,
+   "url": "/",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "answers sent for Tidewater",
+   "last": "as_expected",
+   "ms": 8233,
+   "label": "a: Answers sent 0",
+   "editable": false,
+   "x": 349,
+   "y": 676,
+   "url": "/postings?status=active&sel=postings%2Ftidewater-logistics%2Fsenior-software-engineer-fleet-dashboards.md#po-answers",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "pipeline",
+   "last": "surprised",
+   "ms": 10742,
+   "label": "a: Pipeline",
+   "editable": false,
+   "x": 69,
+   "y": 115,
+   "url": "/",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "open Tidewater answers sent",
+   "last": "as_expected",
+   "ms": 12961,
+   "label": "a: Answers sent 0",
+   "editable": false,
+   "x": 349,
+   "y": 676,
+   "url": "/postings?status=active&sel=postings%2Ftidewater-logistics%2Fsenior-software-engineer-fleet-dashboards.md#po-answers",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "writing",
+   "last": "as_expected",
+   "ms": 16541,
+   "label": "a: Writing",
+   "editable": false,
+   "x": 67,
+   "y": 316,
+   "url": "/writing",
+   "hits": [
+    0
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "filter options",
+   "last": "as_expected",
+   "ms": 19084,
+   "label": "button: Filter review, section, group",
+   "editable": false,
+   "x": 541,
+   "y": 97,
+   "url": "/writing",
+   "hits": [
+    0
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "companies",
+   "last": "as_expected",
+   "ms": 22270,
+   "label": "a: Companies",
+   "editable": false,
+   "x": 79,
+   "y": 182,
+   "url": "/companies",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "focus search",
+   "last": "as_expected",
+   "ms": 25394,
+   "label": "input: Search",
+   "editable": true,
+   "x": 90,
+   "y": 70,
+   "url": "/companies",
+   "hits": []
+  },
+  {
+   "act": "type",
+   "expect": "search results",
+   "last": "as_expected",
+   "ms": 27837,
+   "text": "answer",
+   "url": "/companies",
+   "hits": []
+  },
+  {
+   "act": "press",
+   "expect": "results",
+   "last": "as_expected",
+   "ms": 30128,
+   "key": "Enter",
+   "url": "/companies",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "claims",
+   "last": "nothing_happened",
+   "ms": 32564,
+   "label": "a: Claims",
+   "editable": false,
+   "x": 66,
+   "y": 216,
+   "url": "/claims",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "saved answers",
+   "last": "as_expected",
+   "ms": 34941,
+   "label": "button: Saved answers 6",
+   "editable": false,
+   "x": 243,
+   "y": 377,
+   "url": "/claims",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "saved answers",
+   "last": "nothing_happened",
+   "ms": 39478,
+   "label": "button: Saved answers 6",
+   "editable": false,
+   "x": 243,
+   "y": 377,
+   "url": "/claims",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "saved answers",
+   "last": "nothing_happened",
+   "ms": 44145,
+   "label": "button: Saved answers 6",
+   "editable": false,
+   "x": 352,
+   "y": 377,
+   "url": "/claims",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "writing",
+   "last": "nothing_happened",
+   "ms": 49783,
+   "label": "a: Writing",
+   "editable": false,
+   "x": 67,
+   "y": 316,
+   "url": "/writing",
+   "hits": [
+    0
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "sort options",
+   "last": "as_expected",
+   "ms": 52462,
+   "label": "button: Dec 6 · newest",
+   "editable": false,
+   "x": 325,
+   "y": 30,
+   "url": "/writing",
+   "hits": [
+    0,
+    1
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "date range",
+   "last": "as_expected",
+   "ms": 54835,
+   "label": "button: Date range",
+   "editable": false,
+   "x": 406,
+   "y": 70,
+   "url": "/writing?scope=range&from=2026-12-06&to=2026-12-06",
+   "hits": [
+    0,
+    1,
+    2
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "edit month",
+   "last": "as_expected",
+   "ms": 57418,
+   "label": "input: From",
+   "editable": true,
+   "x": 282,
+   "y": 106,
+   "url": "/writing?scope=range&from=2026-12-06&to=2026-12-06",
+   "hits": [
+    0,
+    1,
+    2
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "edit end",
+   "last": "as_expected",
+   "ms": 58502,
+   "label": "input: To",
+   "editable": true,
+   "x": 441,
+   "y": 106,
+   "url": "/writing?scope=range&from=2026-12-06&to=2026-12-06",
+   "hits": [
+    0,
+    1,
+    2
+   ]
+  },
+  {
+   "act": "type",
+   "expect": "end Dec 22",
+   "last": "as_expected",
+   "ms": 61157,
+   "text": "12222026",
+   "url": "/writing?scope=range&from=0002-12-22&to=2026-12-22",
+   "hits": [
+    0,
+    1,
+    2,
+    3,
+    4
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "close popup",
+   "last": "as_expected",
+   "ms": 64402,
+   "label": "article: Why are you interested in Lumen Ledger? Pin Posting Lumen Ledger · Senior Full-Stack Engineer, Reports · Dec 3 · Answer #1 · applied Dec 3 I like owning a featu",
+   "editable": false,
+   "x": 900,
+   "y": 350,
+   "url": "/writing?scope=range&from=0002-12-22&to=2026-12-22",
+   "hits": [
+    0,
+    2,
+    3,
+    4
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "Quillmark answer",
+   "last": "as_expected",
+   "ms": 69069,
+   "label": "button: What interests you about developer tools? Dec 6 Quillmark · Frontend Engineer, Developer Experience I maintain Chartlet, a 6 KB chart library, so I know what it",
+   "editable": false,
+   "x": 400,
+   "y": 214,
+   "url": "/writing?scope=range&from=0002-12-22&to=2026-12-22&sel=quill",
+   "hits": [
+    0,
+    2,
+    3
+   ]
+  }
+ ]
+}

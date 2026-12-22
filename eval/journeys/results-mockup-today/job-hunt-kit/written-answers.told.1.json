@@ -1,0 +1,399 @@
+{
+ "case": "written-answers",
+ "brief": "told",
+ "n": 1,
+ "model": "claude-sonnet-5-5",
+ "commit": "6f4cbe83104e324e2e386261e49ef22f255532b1",
+ "cost": 0.42614840000000004,
+ "end": {
+  "outcome": "done",
+  "answer": "I found two employers where you sent a written answer. The Writing page covers Nov 1 – Dec 22 once the date range is widened.\n\n1. **Lumen Ledger** (Senior Full-Stack Engineer, Reports): you answered \"Why are you interested in Lumen Ledger?\" on Dec 3. The answer rests on claim ACME-01, \"Reporting dashboard in React\", from your Acme Logistics job. It cites the roughly 70% drop in export support tickets.\n2. **Quillmark** (Frontend Engineer, Developer Experience): you answered \"What interests you about developer tools?\" on Dec 6. The answer rests on PROJ-02, your Chartlet chart library project. I didn't open PROJ-02 itself. I matched it to Chartlet from the answer text, which says you maintain Chartlet.\n\nBoth answers also list ANS-02 as a source. I took that to be an answer reference and didn't check it.\n\nWriting opens on Dec 6 only, so it showed just the Quillmark answer at first. The Pipeline page shows an \"Answers sent\" link on the Tidewater offer, but I couldn't open it. Tidewater doesn't appear among the written answers.",
+  "ease": 3,
+  "hardest": "The Writing page opened scoped to a single day (Dec 6), so it looked like only one answer existed. I had to find the date-range control to see all of them. Several clicks also seemed to do nothing. I expected an unfiltered list of all written answers with the employer and source work on each.",
+  "ok": false,
+  "url": "/writing?scope=range&from=2026-11-01&to=2026-12-22",
+  "actions": 28,
+  "seconds": 91
+ },
+ "log": [
+  {
+   "act": "click",
+   "expect": "open Writing",
+   "last": "first_action",
+   "ms": 3054,
+   "label": "a: Writing",
+   "editable": false,
+   "x": 67,
+   "y": 316,
+   "url": "/writing",
+   "hits": [
+    0
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "back to pipeline",
+   "last": "as_expected",
+   "ms": 6306,
+   "label": "a: Pipeline",
+   "editable": false,
+   "x": 69,
+   "y": 115,
+   "url": "/",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "open answers sent",
+   "last": "as_expected",
+   "ms": 8555,
+   "label": "a: Answers sent 0",
+   "editable": false,
+   "x": 349,
+   "y": 676,
+   "url": "/postings?status=active&sel=postings%2Ftidewater-logistics%2Fsenior-software-engineer-fleet-dashboards.md#po-answers",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "Writing",
+   "last": "surprised",
+   "ms": 11456,
+   "label": "a: Writing",
+   "editable": false,
+   "x": 67,
+   "y": 316,
+   "url": "/writing",
+   "hits": [
+    0
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "pipeline",
+   "last": "as_expected",
+   "ms": 14500,
+   "label": "a: Pipeline",
+   "editable": false,
+   "x": 69,
+   "y": 115,
+   "url": "/",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "answers sent view",
+   "last": "as_expected",
+   "ms": 16831,
+   "label": "a: Answers sent 0",
+   "editable": false,
+   "x": 349,
+   "y": 676,
+   "url": "/postings?status=active&sel=postings%2Ftidewater-logistics%2Fsenior-software-engineer-fleet-dashboards.md#po-answers",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "open Tidewater posting",
+   "last": "surprised",
+   "ms": 19640,
+   "label": "div: Software Engineer, Routing UI",
+   "editable": false,
+   "x": 330,
+   "y": 476,
+   "url": "/postings?status=active&sel=postings%2Ftidewater-logistics%2Fsenior-software-engineer-fleet-dashboards.md#po-answers",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "Writing",
+   "last": "nothing_happened",
+   "ms": 22345,
+   "label": "a: Writing",
+   "editable": false,
+   "x": 67,
+   "y": 316,
+   "url": "/writing",
+   "hits": [
+    0
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "filter options",
+   "last": "as_expected",
+   "ms": 25089,
+   "label": "button: Filter review, section, group",
+   "editable": false,
+   "x": 541,
+   "y": 97,
+   "url": "/writing",
+   "hits": [
+    0
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "companies",
+   "last": "nothing_happened",
+   "ms": 27921,
+   "label": "a: Companies",
+   "editable": false,
+   "x": 79,
+   "y": 182,
+   "url": "/companies",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "Tidewater details",
+   "last": "as_expected",
+   "ms": 30501,
+   "label": "button: T Tidewater Logistics Pursue 1000–5000 public Fleet and routing software; Sam knows logistics from Acme, and the offer is strong. 1 applied 1 · Offer 1 person",
+   "editable": false,
+   "x": 291,
+   "y": 281,
+   "url": "/companies",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "claims page",
+   "last": "nothing_happened",
+   "ms": 35709,
+   "label": "a: Claims",
+   "editable": false,
+   "x": 66,
+   "y": 215,
+   "url": "/claims",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "saved answers",
+   "last": "as_expected",
+   "ms": 38236,
+   "label": "button: Saved answers 6",
+   "editable": false,
+   "x": 243,
+   "y": 376,
+   "url": "/claims",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "saved answers list",
+   "last": "nothing_happened",
+   "ms": 42510,
+   "label": "button: Saved answers 6",
+   "editable": false,
+   "x": 260,
+   "y": 377,
+   "url": "/claims",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "known gaps opens (test responsiveness)",
+   "last": "nothing_happened",
+   "ms": 47086,
+   "label": "button: Known gaps 3",
+   "editable": false,
+   "x": 243,
+   "y": 409,
+   "url": "/claims",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "select Tracking event API claim",
+   "last": "nothing_happened",
+   "ms": 49780,
+   "label": "span: Tracking event API",
+   "editable": false,
+   "x": 500,
+   "y": 191,
+   "url": "/claims",
+   "hits": []
+  },
+  {
+   "act": "press",
+   "expect": "reload page",
+   "last": "nothing_happened",
+   "ms": 52174,
+   "key": "F5",
+   "url": "/claims",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "Writing page",
+   "last": "nothing_happened",
+   "ms": 54595,
+   "label": "a: Writing",
+   "editable": false,
+   "x": 67,
+   "y": 316,
+   "url": "/writing",
+   "hits": [
+    0
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "filter menu opens",
+   "last": "as_expected",
+   "ms": 58133,
+   "label": "button: Filter review, section, group",
+   "editable": false,
+   "x": 632,
+   "y": 97,
+   "url": "/writing",
+   "hits": [
+    0
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "sort/date options",
+   "last": "nothing_happened",
+   "ms": 62028,
+   "label": "button: Dec 6 · newest",
+   "editable": false,
+   "x": 325,
+   "y": 30,
+   "url": "/writing",
+   "hits": [
+    0,
+    1
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "date range view",
+   "last": "as_expected",
+   "ms": 64819,
+   "label": "button: Date range",
+   "editable": false,
+   "x": 406,
+   "y": 70,
+   "url": "/writing?scope=range&from=2026-12-06&to=2026-12-06",
+   "hits": [
+    0,
+    1,
+    2
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "focus month part",
+   "last": "as_expected",
+   "ms": 67631,
+   "label": "input: From",
+   "editable": true,
+   "x": 279,
+   "y": 106,
+   "url": "/writing?scope=range&from=2026-12-06&to=2026-12-06",
+   "hits": [
+    0,
+    1,
+    2
+   ]
+  },
+  {
+   "act": "type",
+   "expect": "start date Nov 1",
+   "last": "as_expected",
+   "ms": 70305,
+   "text": "11012026",
+   "url": "/writing?scope=range&from=2026-11-01&to=2026-12-06",
+   "hits": [
+    0,
+    1,
+    2,
+    3,
+    4
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "focus end month",
+   "last": "as_expected",
+   "ms": 72824,
+   "label": "input: To",
+   "editable": true,
+   "x": 441,
+   "y": 106,
+   "url": "/writing?scope=range&from=2026-11-01&to=2026-12-06",
+   "hits": [
+    0,
+    1,
+    2,
+    3,
+    4
+   ]
+  },
+  {
+   "act": "type",
+   "expect": "end date Dec 22",
+   "last": "as_expected",
+   "ms": 75194,
+   "text": "12222026",
+   "url": "/writing?scope=range&from=0002-12-22&to=2026-12-22",
+   "hits": [
+    0,
+    1,
+    2,
+    3,
+    4
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "focus start month",
+   "last": "surprised",
+   "ms": 77906,
+   "label": "input: From",
+   "editable": true,
+   "x": 279,
+   "y": 106,
+   "url": "/writing?scope=range&from=0002-12-22&to=2026-12-22",
+   "hits": [
+    0,
+    1,
+    2,
+    3,
+    4
+   ]
+  },
+  {
+   "act": "type",
+   "expect": "start Nov 1 2026",
+   "last": "as_expected",
+   "ms": 80279,
+   "text": "11012026",
+   "url": "/writing?scope=range&from=2026-11-01&to=2026-12-22",
+   "hits": [
+    0,
+    1,
+    2,
+    3,
+    4
+   ]
+  },
+  {
+   "act": "press",
+   "expect": "close popover",
+   "last": "as_expected",
+   "ms": 84019,
+   "key": "Escape",
+   "url": "/writing?scope=range&from=2026-11-01&to=2026-12-22",
+   "hits": [
+    0,
+    2,
+    3,
+    4
+   ]
+  }
+ ]
+}

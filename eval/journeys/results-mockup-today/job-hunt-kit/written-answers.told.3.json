@@ -1,0 +1,266 @@
+{
+ "case": "written-answers",
+ "brief": "told",
+ "n": 3,
+ "model": "claude-sonnet-5-5",
+ "commit": "6f4cbe83104e324e2e386261e49ef22f255532b1",
+ "cost": 0.22255199999999997,
+ "end": {
+  "outcome": "done",
+  "answer": "The Writing section lists one written answer, and it went to one employer, Quillmark. The question was \"What interests you about developer tools?\", for the Frontend Engineer, Developer Experience role. I wrote it on Dec 6, and I applied that day. It rests on PROJ-02, Chartlet, a small chart library. That's a personal side project from 2022 to now. The app marks it confirmed. It has about 900 GitHub stars and is used in 40 public repos, and I maintain it solo with a few contributors. The card also lists ANS-02 as a source, but I didn't open it. I don't know what it holds.\n\nI may have missed other answers. The Pipeline's \"Answers sent\" links only opened the Postings list. In Claims, \"Saved answers (6)\" wouldn't open. Companies and Postings lead to the same data, but I didn't check each posting. So this is the complete list in Writing, and I couldn't confirm that no other answers exist.",
+  "ease": 3,
+  "hardest": "Finding all the written answers. The Pipeline's \"Answers sent\" link only opened the Postings list, and the \"Saved answers 6\" link in Claims did nothing when I clicked it. I expected either one to list every answer with the employer and source.",
+  "ok": false,
+  "url": "/writing",
+  "actions": 20,
+  "seconds": 62
+ },
+ "log": [
+  {
+   "act": "click",
+   "expect": "open Writing",
+   "last": "first_action",
+   "ms": 3488,
+   "label": "a: Writing",
+   "editable": false,
+   "x": 67,
+   "y": 316,
+   "url": "/writing",
+   "hits": [
+    0
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "Answers tab",
+   "last": "as_expected",
+   "ms": 6885,
+   "label": "button: Answers 1",
+   "editable": false,
+   "x": 415,
+   "y": 59,
+   "url": "/writing",
+   "hits": [
+    0
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "pipeline",
+   "last": "as_expected",
+   "ms": 9533,
+   "label": "a: Pipeline",
+   "editable": false,
+   "x": 69,
+   "y": 115,
+   "url": "/",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "open answers sent",
+   "last": "as_expected",
+   "ms": 11599,
+   "label": "a: Answers sent 0",
+   "editable": false,
+   "x": 349,
+   "y": 676,
+   "url": "/postings?status=active&sel=postings%2Ftidewater-logistics%2Fsenior-software-engineer-fleet-dashboards.md#po-answers",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "search",
+   "last": "as_expected",
+   "ms": 14932,
+   "label": "input: Search",
+   "editable": true,
+   "x": 95,
+   "y": 70,
+   "url": "/postings?status=active&sel=postings%2Ftidewater-logistics%2Fsenior-software-engineer-fleet-dashboards.md#po-answers",
+   "hits": []
+  },
+  {
+   "act": "type",
+   "expect": "results",
+   "last": "as_expected",
+   "ms": 16925,
+   "text": "answer",
+   "url": "/postings?status=active&sel=postings%2Ftidewater-logistics%2Fsenior-software-engineer-fleet-dashboards.md#po-answers",
+   "hits": []
+  },
+  {
+   "act": "press",
+   "expect": "search results for \"answer\"",
+   "last": "as_expected",
+   "ms": 19076,
+   "key": "Enter",
+   "url": "/postings?status=active&sel=postings%2Ftidewater-logistics%2Fsenior-software-engineer-fleet-dashboards.md#po-answers",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "pipeline",
+   "last": "as_expected",
+   "ms": 22209,
+   "label": "a: Pipeline",
+   "editable": false,
+   "x": 69,
+   "y": 115,
+   "url": "/",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "answers for Tidewater",
+   "last": "as_expected",
+   "ms": 24506,
+   "label": "a: Answers sent 0",
+   "editable": false,
+   "x": 349,
+   "y": 676,
+   "url": "/postings?status=active&sel=postings%2Ftidewater-logistics%2Fsenior-software-engineer-fleet-dashboards.md#po-answers",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "claims list",
+   "last": "as_expected",
+   "ms": 28194,
+   "label": "a: Claims",
+   "editable": false,
+   "x": 65,
+   "y": 215,
+   "url": "/claims",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "saved answers",
+   "last": "as_expected",
+   "ms": 30812,
+   "label": "button: Saved answers 6",
+   "editable": false,
+   "x": 242,
+   "y": 376,
+   "url": "/claims",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "saved answers list",
+   "last": "nothing_happened",
+   "ms": 33157,
+   "label": "button: Saved answers 6",
+   "editable": false,
+   "x": 242,
+   "y": 377,
+   "url": "/claims",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "saved answers list",
+   "last": "nothing_happened",
+   "ms": 36637,
+   "label": "button: Saved answers 6",
+   "editable": false,
+   "x": 350,
+   "y": 377,
+   "url": "/claims",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "Writing",
+   "last": "nothing_happened",
+   "ms": 39271,
+   "label": "a: Writing",
+   "editable": false,
+   "x": 67,
+   "y": 316,
+   "url": "/writing",
+   "hits": [
+    0
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "filter options",
+   "last": "as_expected",
+   "ms": 41687,
+   "label": "button: Filter review, section, group",
+   "editable": false,
+   "x": 541,
+   "y": 97,
+   "url": "/writing",
+   "hits": [
+    0
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "claims",
+   "last": "nothing_happened",
+   "ms": 44636,
+   "label": "a: Claims",
+   "editable": false,
+   "x": 65,
+   "y": 215,
+   "url": "/claims",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "saved answers",
+   "last": "as_expected",
+   "ms": 47152,
+   "label": "button: Saved answers 6",
+   "editable": false,
+   "x": 242,
+   "y": 376,
+   "url": "/claims",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "companies",
+   "last": "nothing_happened",
+   "ms": 50204,
+   "label": "a: Companies",
+   "editable": false,
+   "x": 79,
+   "y": 182,
+   "url": "/companies",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "writing",
+   "last": "as_expected",
+   "ms": 54078,
+   "label": "a: Writing",
+   "editable": false,
+   "x": 67,
+   "y": 316,
+   "url": "/writing",
+   "hits": [
+    0
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "PROJ-02 detail",
+   "last": "as_expected",
+   "ms": 56404,
+   "label": "a: PROJ-02",
+   "editable": false,
+   "x": 982,
+   "y": 144,
+   "url": "/writing",
+   "hits": [
+    0
+   ]
+  }
+ ]
+}
