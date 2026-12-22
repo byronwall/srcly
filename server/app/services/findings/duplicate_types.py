@@ -9,7 +9,9 @@ gap from tsc.
 The rule compares top-level object types by name, then their fields by name
 and declared type text (whitespace and the optional ``?`` ignored). It does not
 prove the two types are the same contract: it names the exported type and how
-many of the copy's fields match it, and the agent decides.
+many of the copy's fields match it, and the agent decides. When the exported type
+lacks some of the copy's fields, the finding names them and does not say to import
+it; it names the exported type that has every field, when one does.
 
 A copy is reported when all of these hold:
 
@@ -50,6 +52,10 @@ class ObjectType:
     exported: bool
     fields: frozenset[tuple[str, str]]
     """(name, declared type text) per property or method."""
+    optional: frozenset[str] = frozenset()
+    """The fields written with `?`."""
+    extends: bool = False
+    """An interface that extends another type: it can have fields this list does not show."""
 
 
 def _parser(path: str):
@@ -114,6 +120,13 @@ def _fields(body) -> frozenset[tuple[str, str]]:
     return frozenset(fields)
 
 
+def _optional(body) -> frozenset[str]:
+    return frozenset(
+        name for m in body.named_children
+        if m.type in _MEMBERS and any(c.type == "?" for c in m.children) and (name := _field_name(m))
+    )
+
+
 def _object_body(decl):
     if decl.type == "interface_declaration":
         return decl.child_by_field_name("body")
@@ -159,6 +172,8 @@ def object_types(path: str, source: bytes, rel: str) -> list[ObjectType]:
                 column=decl.start_point.column + 1,
                 exported=exported or text in exported_names,
                 fields=_fields(body),
+                optional=_optional(body),
+                extends=any(c.type == "extends_type_clause" for c in decl.children),
             )
         )
     return types
@@ -188,6 +203,39 @@ def find_copies(types: list[ObjectType], deadline: float = float("inf")) -> list
             if shared >= MIN_SHARED and shared * 2 >= len(local.fields):
                 copies.append((local, orig, shared))
     return sorted(copies, key=lambda c: (c[0].path, c[0].line))
+
+
+def _quoted(names) -> str:
+    return ", ".join(f"`{n}`" for n in names)
+
+
+def _advice(local: ObjectType, orig: ObjectType, types: list[ObjectType]) -> str:
+    """What to do about a copy: import the type only when it can stand in for the copy."""
+    names = {n for n, _ in local.fields}
+    missing = sorted(names - {n for n, _ in orig.fields})
+
+    def apart(other: ObjectType) -> str:
+        differ = sorted((local.optional ^ other.optional) & names & {n for n, _ in other.fields})
+        return f" {_quoted(differ)} {'is' if len(differ) == 1 else 'are'} optional in only one of the two: keep what this file needs." if differ else ""
+
+    def clash(other: ObjectType) -> str:
+        theirs = dict(other.fields)
+        differ = sorted(n for n, text in local.fields if n in theirs and theirs[n] != text)
+        return f" {_quoted(differ)} {'has' if len(differ) == 1 else 'have'} another declared type there: check which one is right." if differ else ""
+
+    if missing:
+        full = sorted(
+            (t for t in types if t.exported and t.path != local.path and local.fields <= t.fields),
+            key=lambda t: (len(t.fields), t.path, t.line),
+        )
+        lack = f"does not declare {_quoted(missing)} itself (it extends another type, which may)" if orig.extends else f"has no {_quoted(missing)}"
+        text = f"`{orig.name}` there {lack}, so importing it does not give this file every field it uses. "
+        if full:
+            return text + f"The exported `{full[0].name}` in {full[0].path}:{full[0].line} has all of them: derive this type from it if it is the same data." + clash(full[0]) + apart(full[0])
+        return text + "Derive the shared fields from the type whose data this file reads (Pick, then add the rest), or rename this one if it is another contract." + clash(orig)
+    if clash(orig):
+        return "Importing it changes this file's contract." + clash(orig) + " Then derive this type from it (Pick, then add the rest)." + apart(orig)
+    return "Import that type, or derive this one from it (Pick, Omit), so a change to it reaches this file." + apart(orig)
 
 
 def check_files(root: Path, files: list[str], tool_id: str, deadline: float) -> tuple[list[Finding], list[str]]:
@@ -228,8 +276,7 @@ def check_files(root: Path, files: list[str], tool_id: str, deadline: float) -> 
                 local.column,
                 "duplicate-type",
                 f"`{local.name}` copies the exported `{orig.name}` in {orig.path}:{orig.line} "
-                f"({shared} of its {len(local.fields)} fields have the same name and type). Import that type, "
-                f"or derive this one from it (Pick, Omit), so a change to it reaches this file.",
+                f"({shared} of its {len(local.fields)} fields have the same name and type). {_advice(local, orig, types)}",
                 "warning",
                 tool_id,
             )

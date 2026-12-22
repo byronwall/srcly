@@ -174,3 +174,20 @@ def test_copies_that_differ_only_in_numbers_say_the_units_may_differ(tmp_path: P
         "They differ only in their numbers (`3600000` against `60`): if those are units, the copies do different jobs, "
         "so give them names that say the unit instead of keeping one."
     ]
+
+
+def test_a_function_its_file_assigns_again_is_a_slot_not_a_helper(tmp_path: Path):
+    """#1046: a setter cannot assign an imported binding, so "import it" breaks these files."""
+    root = tmp_path.resolve()
+    installs = ["notify = fn;", "[notify] = [fn];", "({ notify } = { notify: fn });", "notify ??= fn;"]
+    for i, install in enumerate(installs):
+        (root / f"slot{i}.ts").write_text(
+            "let notify = (text: string) => {};\n"
+            f"export function setHost{i}(fn: (text: string) => void) {{ {install} }}\n"
+            "export const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? '' : 's'}`;\n"
+            # Another binding of the name: the top-level one is still a helper.
+            f"export function count{i}() {{ let plural = 0; plural = 1; return plural; }}\n"
+        )
+    files = [f"slot{i}.ts" for i in range(4)]
+    found, _ = duplicate_helpers.check_files(root, files, "t", float("inf"))
+    assert [f.message.split(" is ")[0] for f in found] == ["`plural`"]
