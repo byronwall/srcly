@@ -113,6 +113,11 @@ describe("explorer scope", () => {
     expect(summary).toMatchObject({ files: 3, folders: 1, functions: 1, loc: 30 });
     // notes.md's complexity is N/A, so it can't be the worst.
     expect(summary.worst?.node.name).toBe("b.ts");
+    // Inside a file, the worst function: never "none" beside a function that has a value.
+    const fn = (name: string, complexity: number, children: any[] = []): any =>
+      ({ name, path: `/r/c.ts::${name}`, type: "function", kind: "function", metrics: { complexity }, children });
+    const inside = { name: "c.ts", path: "/r/c.ts", type: "file", children: [fn("outer", 3, [fn("inner", 17)])] } as any;
+    expect(summarizeScope(inside, def("complexity"))).toMatchObject({ files: 0, functions: 2, worst: { value: 17, node: { name: "inner" } } });
   });
 });
 

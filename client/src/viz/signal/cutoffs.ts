@@ -3,8 +3,8 @@ import { metricDef } from "../../utils/metricsStore";
 import { metricIsNA } from "../treemap/utils/colors";
 
 /**
- * The calm color rule, as numbers. In one scope (a folder, or one file) only
- * the hottest few units get a color. The rank that decides "hottest" is
+ * The calm color rule, as numbers. In one scope (the repo, or the folder or
+ * file in view) only the hottest few units get a color. The rank that decides "hottest" is
  * worked out here once, from data, and kept as two badness bounds. The same
  * pass records the answer for every unit and container in the scope, keyed
  * by the unit's scan identity (`sigKey`), so the treemap, the sidebar, Hot
@@ -43,7 +43,7 @@ export type SignalBand = {
 
 export type Cutoffs = {
   metricId: string;
-  /** What was ranked: files in a folder scope, functions inside a file. */
+  /** What the key counts: files in a folder, functions inside a file. */
   unit: "file" | "function";
   /** For the legend: red, yellow, calm, na; only the non-empty ones, hottest first. */
   bands: SignalBand[];
@@ -131,6 +131,9 @@ function walkUnits(unit: Cutoffs["unit"], node: any, out: any[]) {
   }
 }
 
+/** What one vote is in a scope: a file of a folder, or a function of a file. */
+const unitOf = (scope: any | null): Cutoffs["unit"] => (scope?.type && scope.type !== "folder" ? "function" : "file");
+
 const EMPTY = (metricId: string, unit: Cutoffs["unit"], worse: Cutoffs["worse"]): Cutoffs => ({
   metricId, unit, worse, bands: [], red: null, yellow: null, redMin: Infinity, yellowMin: Infinity, levels: new Map(),
 });
@@ -143,7 +146,7 @@ const EMPTY = (metricId: string, unit: Cutoffs["unit"], worse: Cutoffs["worse"])
 export function buildCutoffs(scope: any | null, metricId: string): Cutoffs {
   const sign: 1 | -1 = metricDef(metricId)?.direction === "lower-worse" ? -1 : 1;
   const worse = sign === 1 ? "higher" : "lower";
-  const unit: Cutoffs["unit"] = scope?.type && scope.type !== "folder" ? "function" : "file";
+  const unit = unitOf(scope);
   const c = EMPTY(metricId, unit, worse);
   if (!scope) return c;
   if (keyOf(scope) === undefined) keyScan(scope);
@@ -151,13 +154,9 @@ export function buildCutoffs(scope: any | null, metricId: string): Cutoffs {
   const nodes: any[] = [];
   walkUnits(unit, scope, nodes);
 
-  let naCount = 0;
   const units: Unit[] = [];
   for (const node of nodes) {
-    if (metricIsNA(metricId, node.metrics)) {
-      naCount += 1;
-      continue;
-    }
+    if (metricIsNA(metricId, node.metrics)) continue;
     const raw = rawOf(metricId, node.metrics);
     const loc = Number(node.metrics?.loc);
     // `+ 0` turns -0 into 0, so a measured 0 is one group under either sign.
@@ -193,18 +192,36 @@ export function buildCutoffs(scope: any | null, metricId: string): Cutoffs {
   c.red = c.redMin === Infinity ? null : sign * c.redMin + 0;
   c.yellow = c.yellowMin === Infinity || c.yellowMin >= c.redMin ? null : sign * c.yellowMin + 0;
 
-  const band = (signal: SignalBand["signal"]): SignalBand => ({ signal, min: null, max: null, count: 0 });
-  const bands = { red: band("red"), yellow: band("yellow"), calm: band("calm"), na: band("na") };
-  bands.na.count = naCount;
-  for (const u of units) {
-    const b = bands[signalOf(c, u.node.metrics) ?? "calm"];
-    b.count += 1;
-    b.min = b.min === null ? u.raw : Math.min(b.min, u.raw);
-    b.max = b.max === null ? u.raw : Math.max(b.max, u.raw);
-  }
-  c.bands = [bands.red, bands.yellow, bands.calm, bands.na].filter((b) => b.count > 0);
+  c.bands = bandsOf(c, nodes);
   record(c, scope);
   return c;
+}
+
+/** The key's bands for some units: each color's real range and count. */
+function bandsOf(c: Cutoffs, nodes: any[]): SignalBand[] {
+  const band = (signal: SignalBand["signal"]): SignalBand => ({ signal, min: null, max: null, count: 0 });
+  const bands = { red: band("red"), yellow: band("yellow"), calm: band("calm"), na: band("na") };
+  for (const node of nodes) {
+    const b = bands[signalOf(c, node.metrics) ?? "calm"];
+    b.count += 1;
+    if (b.signal === "na") continue;
+    const raw = rawOf(c.metricId, node.metrics);
+    b.min = b.min === null ? raw : Math.min(b.min, raw);
+    b.max = b.max === null ? raw : Math.max(b.max, raw);
+  }
+  return [bands.red, bands.yellow, bands.calm, bands.na].filter((b) => b.count > 0);
+}
+
+/**
+ * A wider scope's cutoffs (the repo's), as one view inside it shows them: the
+ * colors stay the wider scope's, and the key counts only the view's units,
+ * which are functions when the view is inside one file.
+ */
+export function cutoffsInView(c: Cutoffs, view: any | null): Cutoffs {
+  const unit = unitOf(view);
+  const nodes: any[] = [];
+  walkUnits(unit, view, nodes);
+  return { ...c, unit, bands: bandsOf(c, nodes) };
 }
 
 /** The signal for ONE node's own value: a comparison, no ranking. */

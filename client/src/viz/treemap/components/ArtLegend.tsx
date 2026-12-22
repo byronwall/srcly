@@ -2,6 +2,7 @@ import { For, Show } from "solid-js";
 import { naLegendLabel } from "../../../utils/dataflowNa";
 import { metricDef, metricLabel, type MetricId } from "../../../utils/metricsStore";
 import { MetricPicker } from "../../../components/MetricPicker";
+import { ScalePicker } from "../../signal/ScalePicker";
 import { PATTERN_VARS, patternVar, patternVarId, setPatternVarId } from "../utils/artStyles";
 import type { ArtModel, PatternLevel } from "../utils/artModel";
 
@@ -62,6 +63,7 @@ export default function ArtLegend(props: {
     >
       <div class="flex shrink-0 items-center gap-x-3 whitespace-nowrap">
         <MetricPicker prefix="Color" placement="bottom-start" selected={props.metricId} onChange={props.onMetricChange} class="max-w-[220px]" />
+        <ScalePicker />
         <Show when={props.model?.unit === "function"}>
           <span class="text-[var(--plc-on-subtle)]">per function</span>
         </Show>

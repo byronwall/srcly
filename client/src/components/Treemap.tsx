@@ -41,6 +41,7 @@ import ArtLegend from "../viz/treemap/components/ArtLegend";
 import { MetricPicker } from "./MetricPicker";
 import { CutoffLegend } from "../viz/signal/CutoffLegend";
 import { useCutoffs } from "../viz/signal/context";
+import { ScalePicker } from "../viz/signal/ScalePicker";
 import { reportSignals, signalCheckOn, signalKey } from "../viz/signal/check";
 import { SIGNAL_FILL } from "../viz/signal/cutoffs";
 import { activeExtensions, fileFilters, maxLoc, setActiveExtensions, setMaxLoc } from "../viz/treemap/filters";
@@ -371,7 +372,8 @@ export default function Treemap(props: TreemapProps) {
       <Show when={showDependencyGraph()}>
         <div class="flex min-h-9 shrink-0 flex-wrap items-center gap-x-3 gap-y-1 border-b border-[var(--plc-border)] bg-[var(--plc-surface)] px-2 py-1" data-graph-legend>
           <MetricPicker prefix="Color" placement="bottom-start" selected={primaryMetric()} onChange={setMetric} class="max-w-[220px]" />
-          <CutoffLegend untitled />
+          <ScalePicker />
+          <CutoffLegend untitled thresholds />
         </div>
       </Show>
 

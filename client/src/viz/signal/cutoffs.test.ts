@@ -1,7 +1,7 @@
 import { beforeAll, describe, expect, it } from "vitest";
 import { setMetricCatalog } from "../../utils/metricsStore";
 import { treemapRampPosition } from "../treemap/utils/colors";
-import { buildCutoffs, nodeSignal, signalOf, type Signal } from "./cutoffs";
+import { buildCutoffs, cutoffsInView, nodeSignal, signalOf, type Signal } from "./cutoffs";
 
 const def = (id: string, direction: string, color_domain: number[], color_per_file = false) =>
   ({ id, direction, color_domain, color_per_file, picker: true }) as any;
@@ -166,6 +166,18 @@ describe("nodeSignal", () => {
     // The sidebar folds same-named siblings into a row the scan lacks: it shows its worst member.
     expect(nodeSignal(c, { name: "cb", type: "group", children: scope.children.slice(0, 3) })).toBe("red");
     expect(nodeSignal(c, { name: "cb", type: "group", children: [scope.children[0], scope.children[2]] })).toBe(null);
+  });
+
+  it("keeps the repo's colors in a view, and counts only the view's units", () => {
+    // `warm` is the worst of its own folder, but nothing beside the repo's hot file.
+    const warm = file("warm", { complexity: 12, loc: 100 }, [fn("w", { complexity: 12 }), fn("x", { complexity: 1 })]);
+    const quiet = folder("quiet", [warm, ...calm(5)]);
+    const root = folder("r", [quiet, folder("loud", [file("hot", { complexity: 80, loc: 900 }), ...calm(40)])]);
+    expect(nodeSignal(buildCutoffs(quiet, "complexity"), warm)).toBe("red");
+    const repo = buildCutoffs(root, "complexity");
+    for (const view of [root, quiet, warm]) expect(nodeSignal(cutoffsInView(repo, view), warm)).toBe(null);
+    expect(cutoffsInView(repo, quiet)).toMatchObject({ unit: "file", red: repo.red, bands: [{ signal: "calm", min: 1, max: 12, count: 6 }] });
+    expect(cutoffsInView(repo, warm)).toMatchObject({ unit: "function", bands: [{ signal: "calm", count: 2 }] });
   });
 
   it("keeps siblings with the same name and line apart", () => {
