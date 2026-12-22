@@ -17,7 +17,9 @@ export type ProjectArgs = Pick<AnalyzerArgs, "root" | "source" | "tsconfig" | "t
  * the worker to the protocol thread, so `status` can rehash without waiting
  * on a running query. A TypeScript Program also carries `project`, the
  * arguments its build resolved configs and root files from, and
- * `declarations`, the project's own `.d.ts` files it read.
+ * `declarations`, every other file it read except TypeScript's own library:
+ * the `.d.ts` files of the project and its packages, and a linked package's
+ * source outside the root.
  */
 export type ProgramInputs = {
   files: string[];
@@ -44,7 +46,7 @@ export function projectArgs(args: AnalyzerArgs): ProjectArgs {
  * root files `programRoots` takes from them. A file added in a new folder, the
  * first `.tsx`, an edit to an extended config or a config discovery now finds
  * changes the hash; a file the configs exclude, such as a test, does not. The
- * `.d.ts` files of the project the Program read count by their stat too.
+ * `.d.ts` files the Program read, a package's included, count by their stat too.
  *
  * A Python root has no such step here, so each folder of its build is listed
  * with the build's own extensions instead (#796).

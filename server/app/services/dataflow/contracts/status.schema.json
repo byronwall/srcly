@@ -84,6 +84,12 @@
           "type": "null"
         }
       ]
+    },
+    "declarations": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
     }
   },
   "required": [

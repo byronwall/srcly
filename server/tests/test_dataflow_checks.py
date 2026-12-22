@@ -2,6 +2,7 @@
 The app starts the data-flow check after each scan; its result replaces the old one on the tree and in the marks."""
 
 import json
+import os
 import threading
 from pathlib import Path
 from types import SimpleNamespace
@@ -110,13 +111,14 @@ class FakeRegistry:
         self.defenses = [1]  # lines of a.ts with an impossible defense
         self.on_query = lambda: None
         self.uses = 0  # the Data flow tab's requests
+        self.declarations: list[str] = []  # the package types its Program read
 
     def probe(self, root):
         return SimpleNamespace(available=True, language="typescript", message=None, reason=None)
 
     def get(self, root):
-        status = {"stale": False, "currentHash": "h"}
-        return SimpleNamespace(request=lambda op, timeout: status) if root.resolve() in self.open else None
+        status = {"stale": False, "currentHash": "h", "declarations": self.declarations}
+        return SimpleNamespace(request=lambda op, params=None, timeout=None: status) if root.resolve() in self.open else None
 
     def warming(self, root):
         return False
@@ -182,6 +184,23 @@ def test_auto_start_runs_once_per_fingerprint_saves_both_and_closes_what_it_open
 
     monkeypatch.setenv("SRCLY_DATAFLOW_AUTO", "0")
     assert checks.auto_start(tmp_path, "f5") is None
+
+
+def test_a_rebuilt_package_makes_the_saved_result_old_and_a_scan_checks_it_again(engine, monkeypatch, tmp_path):
+    # #1146: the scan fingerprint does not cover node_modules, so the result keeps its own stamp of each type file it read.
+    types = tmp_path / "node_modules" / "dep" / "index.d.ts"
+    types.parent.mkdir(parents=True)
+    types.write_text("export declare const x: number;\n")
+    os.utime(types, (1, 1))
+    engine.declarations = [str(types)]
+    monkeypatch.setattr(checks.cache, "fingerprint", lambda root: "f1")
+    assert _wait(checks.auto_start(tmp_path, "f1")).status == "done"
+    assert facts.snapshot(tmp_path, "f1").status == "ok" and checks.auto_start(tmp_path, "f1") is None
+    types.write_text("export declare const x: number | null;\n")
+    os.utime(types, (2, 2))
+    assert facts.snapshot(tmp_path, "f1").reason.startswith("Checked on older source")
+    assert _wait(checks.auto_start(tmp_path, "f1")).status == "done"
+    assert facts.snapshot(tmp_path, "f1").status == "ok"
 
 
 def test_files_that_keep_changing_start_at_most_one_more_run_per_scan(engine, monkeypatch, tmp_path):

@@ -27,6 +27,7 @@ export type StatusResult = {
     completed?: number;
     total?: number;
   } | null;
+  declarations?: string[];
 };
 
 /** Result of the `routes` op. */
