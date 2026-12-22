@@ -707,3 +707,20 @@ def test_a_dispatch_table_a_static_page_and_a_spawned_preload_are_followed(tmp_p
 
     got = {Path(f.path).relative_to(root).as_posix() for f in analyze(root) if f.rule == "unreachable-file"}
     assert got == {"orphan.ts", "other.ts", "scripts/demo/data.ts", "site/unused.ts", "web/src/page.ts"}
+
+
+def test_a_worker_started_in_another_folder_and_a_rebuilt_ignored_page_are_followed(tmp_path: Path) -> None:
+    """Break-it X1, X2: a `cwd` moves the folder a script path is from, and a page Git ignores can change between runs."""
+    from app.services import inputs
+
+    root = tmp_path.resolve()
+    _write(root / "package.json", '{"name": "app", "main": "src/main.mjs"}')
+    _write(root / "src" / "main.mjs", 'import { spawnSync } from "node:child_process";\n'
+           'spawnSync(process.execPath, ["worker.mjs"], { cwd: jobs });\n')
+    _write(root / "jobs" / "worker.mjs", "console.log(1);\n")
+    _write(root / "jobs" / "idle.mjs", "console.log(2);\n")
+    _write(root / "dist" / "preview.html", "<p>no script</p>\n")
+    with inputs.recording() as stamps:
+        got = {Path(f.path).relative_to(root).as_posix() for f in analyze(root) if f.rule == "unreachable-file"}
+    assert got == {"jobs/idle.mjs"}
+    assert root / "dist" / "preview.html" in stamps

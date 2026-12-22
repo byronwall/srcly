@@ -80,7 +80,7 @@ from pathlib import Path
 from typing import Iterable, Iterator, Optional
 from urllib.parse import unquote
 
-from app.services import srcly_config
+from app.services import inputs, srcly_config
 from app.services.deps.common import is_test_path, walk_source_files
 from app.services.deps.typescript_deps import _JSON_IMPORT, TS_EXTENSIONS, TsFileInfo, TsImport, TsModuleResolver, parse_ts_file
 from app.services.findings import confidence
@@ -242,8 +242,14 @@ class Graph:
             info.imports.append(TsImport(source=spec, kind="url"))
         for spec in _table_paths(info.tree_root):
             info.imports.append(TsImport(source=spec if spec.startswith((".", "/")) else f"./{spec}", kind="url"))
-        for spec in _spawned_scripts(info.tree_root):
-            # `join(repo, "scripts/x.ts")`: the folder is a value srcly cannot read, so the usual ones are tried.
+        for spec, elsewhere in _spawned_scripts(info.tree_root):
+            if elsewhere:
+                tail = "/" + spec.lstrip("./")
+                for other in self.infos:
+                    if other.as_posix().endswith(tail):
+                        info.imports.append(TsImport(source="./" + os.path.relpath(other, f.parent), kind="url"))
+            # `join(repo, "scripts/x.ts")`, or a `cwd` option: the folder is a value srcly cannot read, so the usual
+            # ones are tried, and with a `cwd` every file whose path ends so.
             pkg = next((d for d in f.parents if d == self.root or (d / "package.json").is_file()), self.root)
             for base in dict.fromkeys((f.parent, pkg, self.root)):
                 info.imports.append(TsImport(source="./" + os.path.relpath(base / spec.lstrip("/"), f.parent), kind="url"))
@@ -458,6 +464,7 @@ def _static_pages(graph: Graph) -> set[Path]:
     for rel, page in _html_files(graph.root).items():
         if _sample_data(rel) or is_test_path(rel):
             continue
+        inputs.note(page)  # a built page can be ignored by Git, so the saved result cannot see it change otherwise
         try:
             if page.stat().st_size > _MAX_PAGE_BYTES:
                 continue
@@ -762,15 +769,16 @@ def _script_path(node, consts: dict[bytes, list]) -> list[str]:
     return out
 
 
-def _spawned_scripts(root) -> list[str]:
+def _spawned_scripts(root) -> list[tuple[str, bool]]:
     """
     The scripts a file starts as another process: the first argument of ``fork``, and for a JavaScript runner
     (``process.execPath``, ``"node"``, ``"tsx"``) the script and the modules it preloads. Other arguments are the
-    script's own, and name no script.
+    script's own, and name no script. Each comes with whether it is a
+    plain path in a call that sets a ``cwd``, which the path is then from.
     """
     if root is None or not any(s.encode() in root.text for s in _SPAWNERS):
         return []
-    out: list[str] = []
+    out: list[tuple[str, bool]] = []
     consts: Optional[dict[bytes, list]] = None
     for call in _calls(root):
         fn = call.child_by_field_name("function") if call.type == "call_expression" else None
@@ -780,8 +788,10 @@ def _spawned_scripts(root) -> list[str]:
         if last is None or last.text.decode("utf-8", "replace") not in _SPAWNERS or not argv:
             continue
         consts = _consts(root) if consts is None else consts
+        moved = any(_literal(k) == "cwd" or k.text == b"cwd" for a in argv[1:] for o in _choices(a, consts) if o.type == "object"
+                    for p in o.named_children for k in [p.child_by_field_name("key") or p])
         if last.text == b"fork":
-            out += _script_path(argv[0], consts)
+            out += [(s, moved and _literal(argv[0]) is not None) for s in _script_path(argv[0], consts)]
             continue
         if argv[0].text != b"process.execPath" and not any(_literal(c) in _RUNNERS for c in _choices(argv[0], consts)):
             continue
@@ -789,14 +799,14 @@ def _spawned_scripts(root) -> list[str]:
         for word in (w for a in (_choices(argv[1], consts) if len(argv) > 1 else []) if a.type == "array" for w in a.named_children):
             text = _literal(word) or ""
             if flag in _PRELOAD_FLAGS:
-                out += _script_path(word, consts)
+                out += [(s, moved and _literal(word) is not None) for s in _script_path(word, consts)]
                 flag = ""
             elif text in _EVAL_FLAGS:
                 break
             elif text.startswith("-"):
                 flag = text
             elif word.type != "spread_element" and (found := _script_path(word, consts)):
-                out += found
+                out += [(s, moved and _literal(word) is not None) for s in found]
                 break
             elif word.type != "spread_element" and not flag and text not in ("run", "watch"):
                 break
