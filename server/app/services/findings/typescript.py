@@ -72,8 +72,48 @@ def expand_solution(config: Path, depth: int = 0) -> list[Path]:
     return out
 
 
+# `tsc -p tsconfig.site.json`, `tsgo --project=site`, `vue-tsc -b tsconfig.node.json` in a package.json script.
+_TSC_COMMAND = re.compile(r"(?:^|[\s/])(?:tsc|tsgo|vue-tsc)(?=\s)([^&|;]*)")
+_TSC_PROJECT = re.compile(r"""(?:^|\s)(?:-p|--project|-b|--build)(?:\s+|=)(["']?)([^\s"'-][^\s"']*)\1""")
+
+
+def script_configs(folder: Path) -> list[Path]:
+    """The tsconfigs that the scripts of ``folder``'s ``package.json`` give to tsc by name."""
+    try:
+        scripts = json.loads((folder / "package.json").read_text(encoding="utf-8")).get("scripts")
+        commands = [c for c in scripts.values() if isinstance(c, str)]
+    except (OSError, ValueError, AttributeError):
+        return []
+    out: list[Path] = []
+    for command in commands:
+        for args in _TSC_COMMAND.findall(command):
+            for _, named in _TSC_PROJECT.findall(args):
+                target = (folder / named).resolve()
+                target = target / "tsconfig.json" if target.is_dir() else target
+                if target.is_file() and target not in out:
+                    out.append(target)
+    return out
+
+
+def _adds_no_file(config: Path, listed: list[Path]) -> bool:
+    """Whether ``config`` extends a listed config of its folder and picks no files itself (``tsconfig.build.json``):
+    every file it checks is already checked."""
+    try:
+        data = read_jsonc(config)
+    except (OSError, ValueError):
+        return False
+    bases = data.get("extends")
+    bases = bases if isinstance(bases, list) else [bases]
+    return "files" not in data and "include" not in data and any(
+        isinstance(b, str) and b.startswith(".") and base.parent == config.parent and (config.parent / b).resolve() in (base, base.with_suffix(""))
+        for b in bases for base in listed)
+
+
 def tsconfigs(root: Path, stop: Optional[Path]) -> list[Path]:
-    """tsconfig.json files under ``root`` or, failing that, the nearest above it; solutions expanded."""
+    """
+    tsconfig.json files under ``root`` or, failing that, the nearest above it; solutions expanded. Then the other
+    configs their packages' scripts give to tsc (``tsc -p tsconfig.site.json``), when they can add files (#1042).
+    """
     found = find_within(root, frozenset({"tsconfig.json"}))
     if not found:
         start = root if root.is_dir() else root.parent
@@ -84,7 +124,37 @@ def tsconfigs(root: Path, stop: Optional[Path]) -> list[Path]:
         for project in expand_solution(config):
             if project not in out:
                 out.append(project)
+    folders = dict.fromkeys([*(c.parent for c in found), *(p.parent for p in find_within(root, frozenset({"package.json"})))])
+    named = [p for folder in folders for config in script_configs(folder) for p in expand_solution(config)]
+    for project in named:
+        if project not in out and (stop is None or stop.resolve() in project.parents) and not _adds_no_file(project, out):
+            out.append(project)
     return out
+
+
+def checks_js(config: Path, depth: int = 0) -> bool:
+    """Whether ``config`` turns ``checkJs`` on, itself or through a relative ``extends``; False when it cannot be read."""
+    try:
+        data = read_jsonc(config)
+    except (OSError, ValueError):
+        return False
+    options = data.get("compilerOptions")
+    if isinstance(options, dict) and "checkJs" in options:
+        return options["checkJs"] is True
+    bases = data.get("extends")
+    # A later base wins over an earlier one.
+    for base in reversed(bases if isinstance(bases, list) else [bases]):
+        if isinstance(base, str) and base.startswith(".") and depth < 8:
+            target = (config.parent / base).resolve()
+            target = target if target.is_file() else Path(f"{target}.json")
+            if checks_js(target, depth + 1):
+                return True
+    return False
+
+
+def tsc_extensions(config: Path) -> tuple[str, ...]:
+    """The files a tsc run on ``config`` finds type errors in: JavaScript too with ``checkJs``."""
+    return ESLINT_EXTENSIONS if checks_js(config) else TS_EXTENSIONS
 
 
 # -- tsc ---------------------------------------------------------------------
@@ -387,7 +457,7 @@ class TscTool(Tool):
             label=f"tsc ({name})",
             source="project",
             root=root,
-            extensions=TS_EXTENSIONS,
+            extensions=tsc_extensions(config),
             timeout=timeout_for("tsc"),
             signature_paths=(binary, config),
             home=home,
@@ -569,8 +639,9 @@ const eslintPkg = createRequire(cwd + "/noop.js")("eslint");
     const on = Object.entries(config.rules || {})
       .filter(([, v]) => { const s = Array.isArray(v) ? v[0] : v; return s !== 0 && s !== "off" && s !== "0"; })
       .map(([k]) => k).sort();
-    const key = on.join(",");
-    if (!keys.has(key)) { keys.set(key, sets.length); sets.push(on); }
+    const inline = !(config.linterOptions?.noInlineConfig ?? config.noInlineConfig);
+    const key = `${inline} ${on.join(",")}`;
+    if (!keys.has(key)) { keys.set(key, sets.length); sets.push({ on, inline }); }
     out.push(keys.get(key));
   }
   console.log(JSON.stringify({ sets, files: out }));
@@ -578,6 +649,47 @@ const eslintPkg = createRequire(cwd + "/noop.js")("eslint");
 """
 # Rule ids ESLint gives a message with no rule (a parse error, an unused disable directive): on wherever it lints.
 _ESLINT_PSEUDO = ("parse", "eslint")
+
+
+_BLOCK_COMMENT = re.compile(r"/\*(.*?)\*/", re.S)
+# What may stand before a file-level comment: other comments, a shebang and directives ("use client").
+_BEFORE_CODE = re.compile(r"""(?:\s+|\#![^\n]*|//[^\n]*|/\*.*?\*/|(?:"[^"\n]*"|'[^'\n]*')\s*(?:;|(?=\n)))*""", re.S)
+_INLINE_OFF = re.compile(r"""(["']?)([@\w][@\w/-]*)\1\s*:\s*\[?\s*(?:0|(["']?)off\3)(?![\w.])""")
+
+
+def _named_rules(comment: str, word: str) -> Optional[list[str]]:
+    """The rules of an ``eslint-disable`` or ``eslint-enable`` comment, ``["*"]`` for all; None when it is another comment."""
+    body = re.split(r"\s-{2,}\s", comment, maxsplit=1)[0].strip()
+    if body != word and not re.match(rf"{word}\s", body):
+        return None
+    return [r.strip() for r in body[len(word):].split(",") if r.strip()] or ["*"]
+
+
+def inline_off(path: str) -> dict[str, str]:
+    """
+    Rule → ``off`` or ``partial`` from a file's own comments (``*``: every rule). ``/* eslint-disable x */`` before the
+    code turns ``x`` off for the file, for a part of it when a later ``eslint-enable`` names it or all;
+    ``/* eslint x: off */`` turns it off wherever it stands.
+    """
+    try:
+        text = Path(path).read_text(encoding="utf-8", errors="replace").lstrip("\ufeff")
+    except OSError:
+        return {}
+    if "eslint" not in text:
+        return {}
+    out: dict[str, str] = {}
+    code = _BEFORE_CODE.match(text).end()
+    comments = [(m.start(), m.group(1)) for m in _BLOCK_COMMENT.finditer(text)]
+    for at, comment in comments:
+        if at < code:
+            out.update({rule: "off" for rule in _named_rules(comment, "eslint-disable") or ()})
+        if re.match(r"\s*eslint\s", comment):
+            out.update({m[2]: "off" for m in _INLINE_OFF.finditer(re.split(r"\s-{2,}\s", comment, maxsplit=1)[0])})
+    for at, comment in comments:
+        for rule in (_named_rules(comment, "eslint-enable") or ()) if out else ():
+            for off in (list(out) if rule == "*" else [rule] if rule in out or "*" in out else []):
+                out[off] = "partial"
+    return out
 
 
 def eslint_scopes(config: Path, files: list[str], timeout: float) -> tuple[Optional[list[dict]], Optional[list[str]]]:
@@ -596,11 +708,21 @@ def eslint_scopes(config: Path, files: list[str], timeout: float) -> tuple[Optio
         sets, picks = data["sets"], data["files"]
     except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError):
         return None, None
-    grouped: dict[int, list[str]] = {}
+    grouped: dict[tuple, list[str]] = {}
     for f, i in zip(files, picks):
-        grouped.setdefault(i, []).append(f)
-    scopes = [{"files": fs, "on": [*sets[i], *_ESLINT_PSEUDO] if i >= 0 else []} for i, fs in grouped.items()]
-    return scopes, sorted({r for s in sets for r in s})
+        own = tuple(sorted(inline_off(f).items())) if i >= 0 and sets[i]["inline"] else ()
+        grouped.setdefault((i, own), []).append(f)
+    scopes: list[dict] = []
+    for (i, own), fs in grouped.items():
+        on = sets[i]["on"] if i >= 0 else []
+        # A rule with its own entry (`eslint-enable x` after `eslint-disable`) wins over the one for every rule.
+        state = {r: own_state for r in on if (own_state := dict(own).get(r) or dict(own).get("*"))}
+        scopes.append({
+            "files": fs, "on": [*on, *_ESLINT_PSEUDO] if i >= 0 else [],
+            "off": {r: f"A comment in this file turns {r} off" for r, s in state.items() if s == "off"},
+            "partial": {r: f"A comment in this file turns {r} off for a part of it" for r, s in state.items() if s == "partial"},
+        })
+    return scopes, sorted({r for s in sets for r in s["on"]})
 
 
 class EslintTool(Tool):
@@ -689,7 +811,7 @@ def plan(root: Path, stop: Optional[Path] = None) -> list[Tool]:
             # as not checked by it: a count there is a lower bound. A package without its dependencies, a config
             # with no binary, or one over the limit.
             name = rel_label(config, label_base)
-            exts = TS_EXTENSIONS if tool == "tsc" else ESLINT_EXTENSIONS
+            exts = tsc_extensions(config) if tool == "tsc" else ESLINT_EXTENSIONS
             out.append(SkippedTool(f"{tool}:{name}", tool, f"{tool} ({name})", root, exts, why, home=home, home_exclude=nested))
         else:
             out.append(

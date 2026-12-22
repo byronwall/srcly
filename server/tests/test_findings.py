@@ -330,6 +330,31 @@ def test_solution_tsconfig_expands_to_its_references(tmp_path: Path) -> None:
     assert [p.name for p in typescript.tsconfigs(root, root)] == ["tsconfig.app.json", "tsconfig.node.json"]
 
 
+def test_a_tsconfig_a_script_gives_to_tsc_is_checked_too(tmp_path: Path) -> None:
+    """#1042: `tsc -p tsconfig.site.json` checks files that tsconfig.json leaves out."""
+    root = tmp_path.resolve()
+    _write(root / "package.json", json.dumps({"scripts": {
+        "typecheck": "tsc -p tsconfig.json && node_modules/.bin/tsc --project=tsconfig.site.json --noEmit",
+        "build": "tsc -p tsconfig.build.json", "gone": "tsc -p tsconfig.gone.json", "other": "mytsc -p tsconfig.unused.json", "w": "tsc -b web"}}))
+    _write(root / "tsconfig.json", '{ "include": ["src"] }')
+    _write(root / "tsconfig.site.json", '{ "files": ["site/a.ts"] }')
+    _write(root / "tsconfig.build.json", '{ "extends": "./tsconfig.json", "exclude": ["src/x.ts"] }')  # adds no file
+    _write(root / "tsconfig.unused.json", "{}")
+    _write(root / "web" / "tsconfig.json", "{}")
+    assert [p.relative_to(root).as_posix() for p in typescript.tsconfigs(root, root)] == ["tsconfig.json", "web/tsconfig.json", "tsconfig.site.json"]
+
+
+def test_a_skipped_tsc_that_checks_javascript_covers_it(tmp_path: Path) -> None:
+    """#1106: with checkJs, a .js file that tsc did not check is not complete because ESLint read it."""
+    root = tmp_path.resolve()
+    _write(root / "base.json", '{ "compilerOptions": { "allowJs": true, "checkJs": true } }')
+    _write(root / "a" / "tsconfig.json", '{ "extends": "../base.json" }')
+    _write(root / "b" / "tsconfig.json", '{ "extends": "../base", "compilerOptions": { "checkJs": false } }')
+    tools = {t.id: t for t in typescript.plan(root, root)}
+    assert tools["tsc:a/tsconfig.json"].new_run().covers(str(root / "a" / "x.js"))
+    assert not tools["tsc:b/tsconfig.json"].new_run().covers(str(root / "b" / "x.js"))
+
+
 def test_tsc_global_config_error_is_a_failure() -> None:
     _findings, files, errors = typescript.parse_tsc("error TS5058: The specified path does not exist: 'nope'.\n", Path("/x"), "tsc")
     assert files == [] and errors == ["TS5058: The specified path does not exist: 'nope'."]

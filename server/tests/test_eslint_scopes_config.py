@@ -62,6 +62,32 @@ def test_eslint_coverage_follows_each_files_config(tmp_path: Path):
     assert (view.cell("no-console", at="scripts")["count"], view.cell("no-console", at="scripts")["state"]) == (None, "off")
 
 
+def test_a_rule_a_files_own_comment_turns_off_is_not_measured(tmp_path: Path):
+    """#1148: ESLint reports nothing for it there, so 0 would hide what it skipped."""
+    root = tmp_path.resolve()
+    config, _ = _fixture(root)
+    config.write_text(CONFIG.replace("];", '  { files: ["locked.js"], linterOptions: { noInlineConfig: true } },\n];'), encoding="utf-8")
+    texts = {
+        "off.js": '"use strict";\n// first\n/* eslint-disable no-console -- it prints, no-debugger */\n',
+        "all.js": "#!/usr/bin/env node\n/* eslint-disable */\n",
+        "part.js": "/* eslint-disable */\nfoo();\n/* eslint-enable no-console */\n",
+        "set.js": 'foo();\n/* eslint no-console: "off", no-debugger: 2 */\n',
+        "late.js": "foo();\n/* eslint-disable no-console */\n",
+        "line.js": "/* eslint-disable-next-line no-console */\nfoo();\n",
+        "locked.js": "/* eslint-disable no-console */\n",
+    }
+    for name, text in texts.items():
+        (root / name).write_text(text, encoding="utf-8")
+    files = [str(root / n) for n in texts]
+    scopes, reports = typescript.eslint_scopes(config, files, 60)
+    run = ToolRun(id="eslint", tool="eslint", label="eslint", source="project", root=str(root), extensions=[".js"], files=files, scopes=scopes, rules=reports)
+    got = {n: tuple(run.coverage(run.scope_index(str(root / n)), r)[0] for r in ("no-console", "no-debugger", "parse")) for n in texts}
+    assert got == {
+        "off.js": ("off", "measured", "measured"), "all.js": ("off", "off", "measured"), "part.js": ("partial", "off", "measured"),
+        "set.js": ("off", "measured", "measured"), "late.js": ("measured",) * 3, "line.js": ("measured",) * 3, "locked.js": ("measured",) * 3,
+    }
+
+
 def test_eslint_coverage_with_no_file_or_no_node(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     from app.services.dataflow import availability
 

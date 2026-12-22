@@ -15,6 +15,7 @@ import json
 import os
 import re
 import subprocess
+import tomllib
 from functools import lru_cache
 from pathlib import Path
 from typing import Optional
@@ -180,13 +181,21 @@ class RuffTool(Tool):
             raise ToolFailed(first_line(out.stderr) or f"exit code {out.returncode}")
         files = [f for f in files if f.endswith(PY_EXTENSIONS)]
         self.scopes, self.reports = self.coverage(files, cwd)
-        return parse_output(out.stdout, self.id), files
+        findings, self.unread = parse_output(out.stdout, self.id), {}
+        for f in findings:
+            # On a file it cannot parse, ruff runs line rules alone. Syntax too new for the target version still parses.
+            if f.rule in _PSEUDO and not _NEWER_SYNTAX.search(f.message):
+                self.unread.setdefault(f.path, f"parse error at line {f.line}")
+        for f in findings:
+            if re.match(r"F\d", f.rule):  # pyflakes reads the tree: the file did parse
+                self.unread.pop(f.path, None)
+        return findings, files
 
     def coverage(self, files: list[str], cwd: Path) -> tuple[Optional[list[dict]], Optional[list[str]]]:
         """
         (``ToolRun.scopes``, the rules on somewhere) from ``ruff check --show-settings``, once for each config that
-        applies: its enabled rules, and the codes its ``per-file-ignores`` turn off for each file. Nones when ruff
-        does not answer.
+        applies: its enabled rules, the codes its ``per-file-ignores`` turn off for each file, and the files its
+        ``lint.exclude`` leaves out (``--show-files`` lists them all the same). Nones when ruff does not answer.
         """
         groups: dict[str, list[str]] = {}
         dirs = sorted((str(c.parent) for c in self.configs), key=len, reverse=True)
@@ -198,15 +207,23 @@ class RuffTool(Tool):
             out = run_process([*self.command("--show-settings")[:-1], members[0]], cwd, self.timeout)
             if out.returncode != 0:
                 return None, None
-            enabled, ignores = parse_settings(out.stdout)
+            enabled, ignores, excluded = parse_settings(out.stdout)
             if enabled is None:
                 return None, None
             every |= set(enabled)
             name = next((rel_label(c, self.root) for c in self.configs if str(c.parent) == config_dir), "the ruff config")
             # A pattern srcly cannot read the way ruff does leaves its rules unknown under this config, never measured.
             unread = sorted({code for matcher, codes in ignores if matcher is None for code in codes})
+            config = next((c for c in self.configs if str(c.parent) == config_dir), self.configs[0] if self.configs else None)
+            left_out = _excluder(excluded, _exclude_home(config) if config else cwd)
+            if left_out is None:
+                return None, None
+            if skipped := [f for f in members if left_out(f)]:
+                scopes.append({"files": skipped, "on": [], "why": f"lint.exclude in {name} leaves this file out"})
             by_off: dict[frozenset[str], list[str]] = {}
             for f in members:
+                if left_out(f):
+                    continue
                 off = frozenset(code for matcher, codes in ignores if matcher is not None and matcher(f) for code in codes)
                 by_off.setdefault(off, []).append(f)
             for off, fs in by_off.items():
@@ -219,10 +236,12 @@ class RuffTool(Tool):
 # Rule ids ruff gives a file it cannot parse: on wherever it checks.
 _PSEUDO = ("syntax", "invalid-syntax")
 _CODE = re.compile(r"\(([A-Z]+[0-9]+)\)")
+_NEWER_SYNTAX = re.compile(r" on Python 3\.\d+ \(syntax was ")
 
 
-def parse_settings(text: str) -> tuple[Optional[list[str]], list[tuple]]:
-    """``ruff check --show-settings`` → (enabled codes, [(matcher of an absolute path, codes it turns off)])."""
+def parse_settings(text: str) -> tuple[Optional[list[str]], list[tuple], list[str]]:
+    """``ruff check --show-settings`` → (enabled codes, [(matcher of an absolute path, codes it turns off)], ``lint.exclude`` patterns)."""
+    excluded: list[str] = []
     enabled: Optional[list[str]] = None
     ignores: list[tuple] = []
     lines = iter(text.splitlines())
@@ -234,6 +253,11 @@ def parse_settings(text: str) -> tuple[Optional[list[str]], list[tuple]]:
                 if item.startswith("]"):
                     break
                 enabled += _CODE.findall(item)
+        elif line.startswith("linter.exclude = [") and not line.rstrip().endswith("]"):
+            for item in lines:
+                if item.startswith("]"):
+                    break
+                excluded.append(_unquoted(item.strip().rstrip(",")))
         elif line.lstrip().startswith("absolute_matcher = "):
             entry = {"absolute": _quoted(line)}
         elif line.startswith("basename_matcher = "):
@@ -248,12 +272,16 @@ def parse_settings(text: str) -> tuple[Optional[list[str]], list[tuple]]:
                 codes += _CODE.findall(item)
             ignores.append((_matcher(entry), tuple(codes)))
             entry = {}
-    return enabled, ignores
+    return enabled, ignores, excluded
 
 
 def _quoted(line: str) -> str:
-    value = line.split("=", 1)[1].strip()
-    return json.loads(value) if value.startswith('"') else value
+    return _unquoted(line.split("=", 1)[1].strip())
+
+
+def _unquoted(value: str) -> str:
+    """The text between the quotes: ruff prints it as it is, so a backslash is one character, not an escape."""
+    return value[1:-1] if len(value) > 1 and value[0] == value[-1] == '"' else value
 
 
 def _translate(pattern: str) -> str:
@@ -304,6 +332,33 @@ def _translate(pattern: str) -> str:
 def _glob(pattern: str) -> re.Pattern:
     """A whole-string matcher for a ``globset`` glob (``_translate``). ``ValueError`` for one it cannot read."""
     return re.compile("(?s:" + _translate(pattern) + r")\Z")
+
+
+def _excluder(patterns: list[str], home: Path):
+    """Whether ``lint.exclude`` leaves a file out: a pattern matches its name or its path from ``home``, never a folder
+    above it. None when srcly cannot read a pattern."""
+    try:
+        globs = [(_glob(p), _glob(p if p.startswith("/") else f"{_escaped(home)}/{p}")) for p in patterns]
+    except (ValueError, re.error):
+        return None
+    return lambda path: any(base.match(os.path.basename(path)) or absolute.match(path) for base, absolute in globs)
+
+
+def _exclude_home(config: Path, depth: int = 0) -> Path:
+    """The folder ``lint.exclude`` counts from: the config that sets it, which can be one that ``config`` extends."""
+    try:
+        data = tomllib.loads(config.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return config.parent
+    if config.name == "pyproject.toml":
+        data = data.get("tool", {}).get("ruff", {})
+    if "exclude" in data.get("lint", {}) or not isinstance(data.get("extend"), str) or depth > 8:
+        return config.parent
+    return _exclude_home((config.parent / os.path.expanduser(data["extend"])).resolve(), depth + 1)
+
+
+def _escaped(path: Path) -> str:
+    return re.sub(r"([*?\[\]{}\\])", r"\\\1", str(path))
 
 
 def _matcher(entry: dict):
