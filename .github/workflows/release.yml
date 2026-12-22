@@ -113,7 +113,8 @@ jobs:
           path: server/dist/*
 
   build:
-    if: always()
+    # A cancelled run (a newer push took over) skips the summary instead of failing it.
+    if: ${{ !cancelled() }}
     needs: [changes, server, engine, package]
     runs-on: ubuntu-latest
     steps:
@@ -165,7 +166,7 @@ jobs:
           if-no-files-found: ignore
 
   browser:
-    if: always()
+    if: ${{ !cancelled() }}
     needs: [changes, e2e]
     runs-on: ubuntu-latest
     steps:
