@@ -92,6 +92,7 @@ scenarios:
     - {at: steps, via: [rail], verbs: [Click], do: Steps, see: The steps that wait on you, p: 0.85, why: Sidebar control.}
     - {at: steps, verbs: [Click], do: Agent, see: Steps whose prerequisites are done, p: 0.65, why: The person looks for ready work. The label names who moves next.}
     - {at: steps, verbs: [Scan], do: the rows whose status is Open, see: "Three open steps, and one that is active", p: 0.85, why: A ranked list to interpret. Blocked steps are already left out and status is a column.}
+    # post-golden: the active step (TASK-0101 W2.2) is not here. Its review draft puts it under You. The list is the three open steps and one saved note, so nothing has to be ruled out by status and the step is easier than mapped.
   wrong_turns:
   - {at: steps, turn: Stays on the opening list, cost: It holds only steps that wait on Alex.}
   - {at: doc, turn: Opens each task and reads its breakdown, cost: Three documents and their dependencies by hand.}
@@ -115,6 +116,8 @@ scenarios:
       why: Nothing marks the title as editable. A single click opens the step dialog. The hint is a browser tooltip on the title.
       hidden: unmarked
       told: "tooltip on the title: Double-click to edit the title"
+      # post-golden: this step cannot be done in a 1280 px window. Under 1000 px of page width the first click opens the step dialog over the table (public/app.ts::selectStepRow), so the second click never reaches the title.
+      # The way left is F2 on the focused row, a shortcut only the keyboard guide lists: 0.2 in the Odds table, not 0.7.
     - {at: steps, verbs: [Type, Press], do: the new wording and Enter, see: The row shows the new title, p: 0.95, why: A focused text box that holds the old title. Enter or leaving the box saves.}
   wrong_turns:
   - {at: steps, turn: Clicks the title once, cost: The step dialog opens and has no title field.}
@@ -149,6 +152,7 @@ scenarios:
     steps:
     - {at: needs, via: [rail], verbs: [Click], do: Needs you, see: Waiting on you and other groups., p: 0.85, why: Sidebar control.}
     - {at: decision, verbs: [Click], do: the slow invitations recommendation, see: The current suggestion., p: 0.95, why: Visible control uses the reader’s words.}
+    # post-golden: the recommendation is not visible when Needs you opens. The list starts with six Focus streams, so it takes a scroll of the inner list or the Waiting on you filter, a move this path leaves out.
     - {at: decision, verbs: [Click], do: Give feedback, see: A note addressed to the routine owner., p: 0.95, why: Visible control uses the reader’s words.}
     - {at: decision, verbs: [Type], do: Include the existing owner next time, see: The comment is tied to this run., p: 0.9, why: Asking an agent in own words.}
     - {at: decision, verbs: [Click], do: Save note, see: Saved for retrospective. This item is still pending., p: 0.95, why: Visible control uses the reader’s words.}
