@@ -216,6 +216,7 @@ viewport:
     treemap:
       title: Treemap
       shows: {side: explorer, main: treemap, detail: inspector}
+      pick: null
       shot: shots/srcly-ui/treemap.jpg
     picked:
       title: Folder picked

@@ -98,7 +98,7 @@ One file per proposal in `docs/journeys/<map>/`, with `proposal:`, `summary:`, `
 Skip this step for a page-by-page app and for a clean sheet. Do it when a sidebar, a main view, an inspector or overlays are on screen together and a click changes some of them. Read "A whole viewport" in the README for the schema.
 
 1. Run the app. Walk each state at one window size, and save one screenshot per state in `docs/journeys/shots/<map>/`.
-2. In each state, note what each pane marks as picked. Write `null` for a pane that marks nothing.
+2. In each state, note what each pane marks as picked. Write `null` for a pane that marks nothing. Write `pick: null` on the first state when the app opens with nothing picked; without it srcly cannot say that a pick was lost.
 3. Try click, double-click and right-click on the same object in every pane that shows it. Write `does: nothing` when nothing happens. This is where a missing context menu shows.
 4. Open the command palette with nothing picked, then with a pick. Record `uses_pick`, `results` and `tells`.
 5. For each action record `back` and `hint`. `false` means you looked and there is none. Leave a field out when you did not look.
