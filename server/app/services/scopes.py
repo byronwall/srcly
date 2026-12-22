@@ -45,6 +45,16 @@ def rel(path: str, root: Path) -> str:
     return path.removeprefix(base.rstrip("/") + "/")
 
 
+# What ``analysis._sibling_paths`` adds to a scope that shares its name with a sibling.
+_AT_LINE = re.compile(r"@\d+(?:\.\d+)?(?=::|$)")
+
+
+def bare(path: str) -> str:
+    """A symbol path with no ``@line`` parts: ``a.ts::App::useEffect(ƒ)@295`` → ``a.ts::App::useEffect(ƒ)``."""
+    file, sep, symbol = path.partition("::")
+    return file + sep + _AT_LINE.sub("", symbol)
+
+
 def is_symbol(node: Node) -> bool:
     """Functions and classes that are symbols of their own (``is_measured_symbol``)."""
     if node.type != "function" or node.kind not in SYMBOL_KINDS:
@@ -64,29 +74,29 @@ def symbols_below(node: Node) -> list[Node]:
 
 
 def find(tree: Node, root: Path, at: str) -> Node | None:
-    """Exact scope first. ``file::name`` also finds a method or nested function by its last name
-    (``file::(class) Parser::parse``) when exactly one symbol in the file has it."""
+    """The scope with that path, else the one symbol of the file with that name or path less its ``@line``
+    parts: ``file::name`` finds the method ``file::(class) Parser::parse``. ``name@line`` picks one of several."""
     target = at.strip().strip("/") or "."
     if target == ".":
         return tree
-    target, at_sep, line = target.rpartition("@") if "::" in target and target.rpartition("@")[2].isdigit() else (target, "", "")
-    exact = [node for node in _walk(tree) if rel(node.path, root) == target]
-    if at_sep:
-        exact = [node for node in exact if node.start_line == int(line)]
-    # Two closures can share a line; @line then takes the first, which is the one the tables list.
-    if len(exact) == 1 or (exact and (at_sep or exact[0].type != "function")):
-        return exact[0]
-    if exact:
-        return None  # same-named siblings: ``_not_found`` lists each with its @line
+    exact = next((node for node in _walk(tree) if rel(node.path, root) == target), None)
     file, sep, name = target.partition("::")
-    if sep and "::" not in name:
-        parent = find(tree, root, file)
-        matches = [n for n in _all_symbols(parent) if n.name == name] if parent is not None else []
-        if at_sep:
-            matches = [n for n in matches if n.start_line == int(line)]
-        if len(matches) == 1 or (matches and at_sep):
-            return matches[0]
-    return None
+    if exact is not None or not sep:
+        return exact
+    parent = find(tree, root, file)
+    symbols = _all_symbols(parent) if parent is not None else []
+    matches = _named(symbols, root, target)
+    head, at_sep, line = target.rpartition("@")
+    if not matches and at_sep and line.isdigit():
+        # Two closures can share a line; take the first, which is the one the tables list.
+        return next((n for n in _named(symbols, root, head) if n.start_line == int(line)), None)
+    return matches[0] if len(matches) == 1 else None  # several: ``_not_found`` lists each
+
+
+def _named(symbols: list[Node], root: Path, at: str) -> list[Node]:
+    """The symbols of a file that ``at`` (``file::name`` or ``file::outer::name``) can mean."""
+    name = at.partition("::")[2]
+    return [s for s in symbols if s.name == name or bare(rel(s.path, root)) == at]
 
 
 # ``path:line`` or a whole "Start at" value (``path:line name in owner``).
@@ -270,7 +280,7 @@ def _not_found(tree: Node, root: Path, at: str) -> str:
     if parent is not None:
         symbols = _all_symbols(parent)
         same = sorted(
-            (s for s in symbols if rel(s.path, root) == at or s.name == name),
+            _named(symbols, root, at),
             key=lambda s: (-(s.metrics.complexity or 0), s.start_line),
         )
         if len(same) > 1:
@@ -356,7 +366,7 @@ def start_at(item: dict[str, Any]) -> str:
         return item["path"]
     where = f"{item['path']}:{witness['start_line']} {witness['name']}"
     if not is_named(witness["name"]):
-        owner = next((part for part in reversed(witness["path"].split("::")[1:-1]) if is_named(part)), None)
+        owner = next((part for part in reversed(bare(witness["path"]).split("::")[1:-1]) if is_named(part)), None)
         if owner:
             where += f" in {owner}"
     return where
@@ -395,11 +405,10 @@ def _all_symbols(node: Node) -> list[Node]:
 
 def _at(node: Node, root: Path, file: str, peers: list[Node]) -> str:
     """The shortest ``--at`` that finds ``node``: ``file::name`` when the name is unique in the file,
-    else its full path, else the full path ``@`` its first line."""
+    else its full path."""
     if sum(1 for p in peers if p.name == node.name) == 1 and is_named(node.name):
         return f"{file}::{node.name}"
-    path = rel(node.path, root)
-    return path if sum(1 for p in peers if p.path == node.path) == 1 else f"{path}@{node.start_line}"
+    return rel(node.path, root)
 
 
 def _symbol_row(node: Node, root: Path, file: str, peers: list[Node]) -> dict[str, Any]:

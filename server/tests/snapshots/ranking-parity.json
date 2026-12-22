@@ -1257,7 +1257,7 @@
                                       "parameter_count": 0
                                     },
                                     "name": "onClick",
-                                    "path": "components/react/OrderDashboard.tsx::OrderDashboard::<section>::<section>::<button>::onClick",
+                                    "path": "components/react/OrderDashboard.tsx::OrderDashboard::<section>::<section>::<button>@52::onClick",
                                     "start_line": 52,
                                     "type": "function"
                                   }
@@ -1275,7 +1275,7 @@
                                   "parameter_count": 0
                                 },
                                 "name": "<button>",
-                                "path": "components/react/OrderDashboard.tsx::OrderDashboard::<section>::<section>::<button>",
+                                "path": "components/react/OrderDashboard.tsx::OrderDashboard::<section>::<section>::<button>@52",
                                 "start_line": 52,
                                 "type": "function"
                               },
@@ -1296,7 +1296,7 @@
                                       "parameter_count": 0
                                     },
                                     "name": "onClick",
-                                    "path": "components/react/OrderDashboard.tsx::OrderDashboard::<section>::<section>::<button>::onClick",
+                                    "path": "components/react/OrderDashboard.tsx::OrderDashboard::<section>::<section>::<button>@53::onClick",
                                     "start_line": 53,
                                     "type": "function"
                                   }
@@ -1314,7 +1314,7 @@
                                   "parameter_count": 0
                                 },
                                 "name": "<button>",
-                                "path": "components/react/OrderDashboard.tsx::OrderDashboard::<section>::<section>::<button>",
+                                "path": "components/react/OrderDashboard.tsx::OrderDashboard::<section>::<section>::<button>@53",
                                 "start_line": 53,
                                 "type": "function"
                               },
@@ -1335,7 +1335,7 @@
                                       "parameter_count": 0
                                     },
                                     "name": "onClick",
-                                    "path": "components/react/OrderDashboard.tsx::OrderDashboard::<section>::<section>::<button>::onClick",
+                                    "path": "components/react/OrderDashboard.tsx::OrderDashboard::<section>::<section>::<button>@83::onClick",
                                     "start_line": 83,
                                     "type": "function"
                                   }
@@ -1353,7 +1353,7 @@
                                   "parameter_count": 0
                                 },
                                 "name": "<button>",
-                                "path": "components/react/OrderDashboard.tsx::OrderDashboard::<section>::<section>::<button>",
+                                "path": "components/react/OrderDashboard.tsx::OrderDashboard::<section>::<section>::<button>@83",
                                 "start_line": 83,
                                 "type": "function"
                               },
@@ -1374,7 +1374,7 @@
                                       "parameter_count": 0
                                     },
                                     "name": "onClick",
-                                    "path": "components/react/OrderDashboard.tsx::OrderDashboard::<section>::<section>::<button>::onClick",
+                                    "path": "components/react/OrderDashboard.tsx::OrderDashboard::<section>::<section>::<button>@84::onClick",
                                     "start_line": 84,
                                     "type": "function"
                                   }
@@ -1392,7 +1392,7 @@
                                   "parameter_count": 0
                                 },
                                 "name": "<button>",
-                                "path": "components/react/OrderDashboard.tsx::OrderDashboard::<section>::<section>::<button>",
+                                "path": "components/react/OrderDashboard.tsx::OrderDashboard::<section>::<section>::<button>@84",
                                 "start_line": 84,
                                 "type": "function"
                               },
@@ -1499,7 +1499,7 @@
                                                           "parameter_count": 0
                                                         },
                                                         "name": "onClick",
-                                                        "path": "components/react/OrderDashboard.tsx::OrderDashboard::<section>::<section>::<tbody>::map(\u0192)::<tr>::<tr>::<td>::<button>::onClick",
+                                                        "path": "components/react/OrderDashboard.tsx::OrderDashboard::<section>::<section>::<tbody>::map(\u0192)::<tr>::<tr>::<td>::<button>@71::onClick",
                                                         "start_line": 71,
                                                         "type": "function"
                                                       }
@@ -1517,7 +1517,7 @@
                                                       "parameter_count": 0
                                                     },
                                                     "name": "<button>",
-                                                    "path": "components/react/OrderDashboard.tsx::OrderDashboard::<section>::<section>::<tbody>::map(\u0192)::<tr>::<tr>::<td>::<button>",
+                                                    "path": "components/react/OrderDashboard.tsx::OrderDashboard::<section>::<section>::<tbody>::map(\u0192)::<tr>::<tr>::<td>::<button>@71",
                                                     "start_line": 71,
                                                     "type": "function"
                                                   },
@@ -1538,7 +1538,7 @@
                                                           "parameter_count": 0
                                                         },
                                                         "name": "onClick",
-                                                        "path": "components/react/OrderDashboard.tsx::OrderDashboard::<section>::<section>::<tbody>::map(\u0192)::<tr>::<tr>::<td>::<button>::onClick",
+                                                        "path": "components/react/OrderDashboard.tsx::OrderDashboard::<section>::<section>::<tbody>::map(\u0192)::<tr>::<tr>::<td>::<button>@72::onClick",
                                                         "start_line": 72,
                                                         "type": "function"
                                                       }
@@ -1556,7 +1556,7 @@
                                                       "parameter_count": 0
                                                     },
                                                     "name": "<button>",
-                                                    "path": "components/react/OrderDashboard.tsx::OrderDashboard::<section>::<section>::<tbody>::map(\u0192)::<tr>::<tr>::<td>::<button>",
+                                                    "path": "components/react/OrderDashboard.tsx::OrderDashboard::<section>::<section>::<tbody>::map(\u0192)::<tr>::<tr>::<td>::<button>@72",
                                                     "start_line": 72,
                                                     "type": "function"
                                                   }
@@ -1739,7 +1739,7 @@
                           "parameter_count": 0
                         },
                         "name": "useEffect(\u0192)",
-                        "path": "components/react/OrderDashboard.tsx::OrderDashboard::useEffect(\u0192)",
+                        "path": "components/react/OrderDashboard.tsx::OrderDashboard::useEffect(\u0192)@32",
                         "start_line": 32,
                         "type": "function"
                       },
@@ -1760,7 +1760,7 @@
                               "parameter_count": 0
                             },
                             "name": "(anonymous)",
-                            "path": "components/react/OrderDashboard.tsx::OrderDashboard::useEffect(\u0192)::(anonymous)",
+                            "path": "components/react/OrderDashboard.tsx::OrderDashboard::useEffect(\u0192)@36::(anonymous)",
                             "start_line": 38,
                             "type": "function"
                           },
@@ -1779,7 +1779,7 @@
                               "parameter_count": null
                             },
                             "name": "(body)",
-                            "path": "components/react/OrderDashboard.tsx::OrderDashboard::useEffect(\u0192)::(body)",
+                            "path": "components/react/OrderDashboard.tsx::OrderDashboard::useEffect(\u0192)@36::(body)",
                             "start_line": 36,
                             "type": "function_body"
                           }
@@ -1797,7 +1797,7 @@
                           "parameter_count": 0
                         },
                         "name": "useEffect(\u0192)",
-                        "path": "components/react/OrderDashboard.tsx::OrderDashboard::useEffect(\u0192)",
+                        "path": "components/react/OrderDashboard.tsx::OrderDashboard::useEffect(\u0192)@36",
                         "start_line": 36,
                         "type": "function"
                       },
@@ -1837,7 +1837,7 @@
                               "parameter_count": 1
                             },
                             "name": "filter(\u0192)",
-                            "path": "components/react/OrderDashboard.tsx::OrderDashboard::useMemo(\u0192)::filter(\u0192)",
+                            "path": "components/react/OrderDashboard.tsx::OrderDashboard::useMemo(\u0192)@28::filter(\u0192)",
                             "start_line": 28,
                             "type": "function"
                           }
@@ -1855,7 +1855,7 @@
                           "parameter_count": 0
                         },
                         "name": "useMemo(\u0192)",
-                        "path": "components/react/OrderDashboard.tsx::OrderDashboard::useMemo(\u0192)",
+                        "path": "components/react/OrderDashboard.tsx::OrderDashboard::useMemo(\u0192)@28",
                         "start_line": 28,
                         "type": "function"
                       },
@@ -1876,7 +1876,7 @@
                               "parameter_count": 1
                             },
                             "name": "map(\u0192)",
-                            "path": "components/react/OrderDashboard.tsx::OrderDashboard::useMemo(\u0192)::map(\u0192)",
+                            "path": "components/react/OrderDashboard.tsx::OrderDashboard::useMemo(\u0192)@29::map(\u0192)",
                             "start_line": 29,
                             "type": "function"
                           }
@@ -1894,7 +1894,7 @@
                           "parameter_count": 0
                         },
                         "name": "useMemo(\u0192)",
-                        "path": "components/react/OrderDashboard.tsx::OrderDashboard::useMemo(\u0192)",
+                        "path": "components/react/OrderDashboard.tsx::OrderDashboard::useMemo(\u0192)@29",
                         "start_line": 29,
                         "type": "function"
                       },
@@ -3425,7 +3425,7 @@
                   "parameter_count": 1
                 },
                 "name": "filter(\u0192)",
-                "path": "ts_gates/probe.cjs::filter(\u0192)",
+                "path": "ts_gates/probe.cjs::filter(\u0192)@63",
                 "start_line": 63,
                 "type": "function"
               },
@@ -3446,7 +3446,7 @@
                       "parameter_count": 1
                     },
                     "name": "some(\u0192)",
-                    "path": "ts_gates/probe.cjs::filter(\u0192)::some(\u0192)",
+                    "path": "ts_gates/probe.cjs::filter(\u0192)@66::some(\u0192)",
                     "start_line": 66,
                     "type": "function"
                   }
@@ -3464,7 +3464,7 @@
                   "parameter_count": 1
                 },
                 "name": "filter(\u0192)",
-                "path": "ts_gates/probe.cjs::filter(\u0192)",
+                "path": "ts_gates/probe.cjs::filter(\u0192)@66",
                 "start_line": 66,
                 "type": "function"
               },
@@ -3483,7 +3483,7 @@
                   "parameter_count": 1
                 },
                 "name": "filter(\u0192)",
-                "path": "ts_gates/probe.cjs::filter(\u0192)",
+                "path": "ts_gates/probe.cjs::filter(\u0192)@67",
                 "start_line": 67,
                 "type": "function"
               },
@@ -3638,7 +3638,7 @@
                       "parameter_count": 0
                     },
                     "name": "object",
-                    "path": "ts_gates/probe.cjs::object::object",
+                    "path": "ts_gates/probe.cjs::object@65::object@65",
                     "start_line": 65,
                     "type": "function"
                   },
@@ -3657,7 +3657,7 @@
                       "parameter_count": 0
                     },
                     "name": "object",
-                    "path": "ts_gates/probe.cjs::object::object",
+                    "path": "ts_gates/probe.cjs::object@65::object@65.2",
                     "start_line": 65,
                     "type": "function"
                   },
@@ -3676,7 +3676,7 @@
                       "parameter_count": 0
                     },
                     "name": "object",
-                    "path": "ts_gates/probe.cjs::object::object",
+                    "path": "ts_gates/probe.cjs::object@65::object@65.3",
                     "start_line": 65,
                     "type": "function"
                   },
@@ -3695,7 +3695,7 @@
                       "parameter_count": 0
                     },
                     "name": "object",
-                    "path": "ts_gates/probe.cjs::object::object",
+                    "path": "ts_gates/probe.cjs::object@65::object@65.4",
                     "start_line": 65,
                     "type": "function"
                   },
@@ -3714,7 +3714,7 @@
                       "parameter_count": 0
                     },
                     "name": "object",
-                    "path": "ts_gates/probe.cjs::object::object",
+                    "path": "ts_gates/probe.cjs::object@65::object@65.5",
                     "start_line": 65,
                     "type": "function"
                   },
@@ -3733,7 +3733,7 @@
                       "parameter_count": 0
                     },
                     "name": "object",
-                    "path": "ts_gates/probe.cjs::object::object",
+                    "path": "ts_gates/probe.cjs::object@65::object@65.6",
                     "start_line": 65,
                     "type": "function"
                   }
@@ -3751,7 +3751,7 @@
                   "parameter_count": 0
                 },
                 "name": "object",
-                "path": "ts_gates/probe.cjs::object",
+                "path": "ts_gates/probe.cjs::object@65",
                 "start_line": 65,
                 "type": "function"
               },
@@ -3772,7 +3772,7 @@
                       "parameter_count": 1
                     },
                     "name": "filter(\u0192)",
-                    "path": "ts_gates/probe.cjs::object::filter(\u0192)",
+                    "path": "ts_gates/probe.cjs::object@70::filter(\u0192)@70",
                     "start_line": 70,
                     "type": "function"
                   },
@@ -3791,7 +3791,7 @@
                       "parameter_count": 1
                     },
                     "name": "filter(\u0192)",
-                    "path": "ts_gates/probe.cjs::object::filter(\u0192)",
+                    "path": "ts_gates/probe.cjs::object@70::filter(\u0192)@70.2",
                     "start_line": 70,
                     "type": "function"
                   },
@@ -3810,7 +3810,7 @@
                       "parameter_count": 1
                     },
                     "name": "map(\u0192)",
-                    "path": "ts_gates/probe.cjs::object::map(\u0192)",
+                    "path": "ts_gates/probe.cjs::object@70::map(\u0192)@70",
                     "start_line": 70,
                     "type": "function"
                   },
@@ -3829,7 +3829,7 @@
                       "parameter_count": 1
                     },
                     "name": "map(\u0192)",
-                    "path": "ts_gates/probe.cjs::object::map(\u0192)",
+                    "path": "ts_gates/probe.cjs::object@70::map(\u0192)@70.2",
                     "start_line": 70,
                     "type": "function"
                   }
@@ -3847,7 +3847,7 @@
                   "parameter_count": 0
                 },
                 "name": "object",
-                "path": "ts_gates/probe.cjs::object",
+                "path": "ts_gates/probe.cjs::object@70",
                 "start_line": 70,
                 "type": "function"
               },

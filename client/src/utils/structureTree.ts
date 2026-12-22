@@ -122,16 +122,11 @@ export function computeBreadcrumbPath(
   return path;
 }
 
-function nodeKey(n: any): string {
-  if (!n) return "";
-  return `${n?.type ?? ""}|${n?.name ?? ""}|${n?.start_line ?? ""}|${n?.end_line ?? ""}`;
-}
-
 function sameNode(a: any, b: any): boolean {
   if (!a || !b) return false;
   if (a === b) return true;
-  // Fallback for cases where nodes are structurally identical but not the same reference.
-  return nodeKey(a) !== "" && nodeKey(a) === nodeKey(b);
+  // A copy of a node (the treemap clones scopes) keeps its path, and a path names one node.
+  return Boolean(a.path) && a.path === b.path;
 }
 
 export function findPathToNode(root: unknown, target: unknown): any[] | null {

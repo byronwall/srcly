@@ -3,6 +3,7 @@
 // breadcrumb's Up button leaves a zoom with no keyboard.
 import { expect, test, type Page } from "@playwright/test";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -102,4 +103,75 @@ test("the code view is a place in the URL: a reload reopens it, Back and Escape 
   await expect(page.getByRole("dialog")).toHaveCount(0);
   await expect.poll(() => param(page, "code")).toBeNull();
   expect(param(page, "sel")).toMatch(/^src\/components\/NoteView\.tsx#/);
+});
+
+test("same-named callbacks are separate: selecting the second one opens its own lines", async ({ page }) => {
+  const repo = fs.mkdtempSync(path.join(os.tmpdir(), "srcly-e2e-same-name-"));
+  fs.writeFileSync(
+    path.join(repo, "App.tsx"),
+    `export function App({ a, b, c }: any) {
+  useEffect(() => {
+    if (a) return;
+    b();
+  }, [a]);
+  useEffect(() => {
+    if (a && b) c();
+    else if (b || c) a();
+    for (const x of c) if (x) b(x);
+  }, [b]);
+  return a;
+}
+`,
+  );
+  await page.goto(`/?${new URLSearchParams({ repo, view: "treemap", at: "App.tsx" })}`);
+  const inspector = page.locator("[data-treemap-inspector]");
+  // The file's complexity names the second effect (line 6): select it, then open its code.
+  await inspector.locator("[data-inspector-witness]").click();
+  await expect.poll(() => param(page, "sel")).toBe("App.tsx#App::useEffect(ƒ)@6");
+  await inspector.locator("[data-inspector-open]").click();
+  const code = page.locator("[data-code-file]");
+  await expect(code).toHaveAttribute("data-code-start", "6");
+  await page.reload();
+  await expect(code).toHaveAttribute("data-code-start", "6");
+
+  // A link whose line no callback starts on now could mean either, or a deleted one: nothing is picked.
+  const stale = "App.tsx#App::useEffect(ƒ)@9";
+  await page.goto(`/?${new URLSearchParams({ repo, view: "treemap", at: "App.tsx", sel: stale })}`);
+  await expect.poll(() => param(page, "sel")).toBeNull();
+  await expect(page.getByText("nothing is selected")).toBeVisible();
+  // A stale zoom shows the function around them, and the code open over it shows the whole file.
+  await page.goto(`/?${new URLSearchParams({ repo, view: "treemap", at: stale, code: stale })}`);
+  await expect.poll(() => param(page, "at")).toBe("App.tsx#App");
+  await expect(code).toBeVisible();
+  await expect(code).not.toHaveAttribute("data-code-start", /./);
+  // The notice names both, and the link stops naming the callback.
+  await expect(page.getByText("showing App.tsx#App, the code is the whole file")).toBeVisible();
+  expect(param(page, "code")).toBe("App.tsx");
+  // The same when only the code names it: the zoom still resolves.
+  await page.goto(`/?${new URLSearchParams({ repo, view: "treemap", at: "App.tsx", code: stale })}`);
+  await expect.poll(() => param(page, "code")).toBe("App.tsx");
+  await expect(page.getByText(`${stale} isn't in this scan; the code is the whole file`)).toBeVisible();
+  // Readable over the code view, not under its backdrop: a trial click checks that nothing covers it.
+  await page.getByRole("alert").getByRole("button", { name: "Dismiss" }).click({ trial: true });
+  await expect(code).not.toHaveAttribute("data-code-start", /./);
+});
+
+test("a link to a repeated CSS rule that moved says the rule is gone, and drops the selection", async ({ page }) => {
+  const repo = fs.mkdtempSync(path.join(os.tmpdir(), "srcly-e2e-css-"));
+  const rule = ".pill::before {\n  color: red;\n}\n";
+  const css = path.join(repo, "style.css");
+  fs.writeFileSync(css, `${rule}\n\n\n\n${rule}`);
+  const saved = "style.css#.pill::before@8";
+  const link = `/?${new URLSearchParams({ repo, view: "treemap", at: "style.css", sel: saved, code: saved })}`;
+  await page.goto(link);
+  const code = page.locator("[data-code-file]");
+  await expect(code).toHaveAttribute("data-code-start", "8");
+  expect(param(page, "sel")).toBe(saved);
+
+  fs.writeFileSync(css, `${rule}\n${rule}`);
+  await page.goto(link);
+  await expect.poll(() => param(page, "sel")).toBeNull();
+  await expect(page.getByText(`${saved} isn't in this scan; nothing is selected, the code is the whole file`)).toBeVisible();
+  expect(param(page, "code")).toBe("style.css");
+  await expect(code).not.toHaveAttribute("data-code-start", /./);
 });

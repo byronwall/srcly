@@ -23,6 +23,7 @@ from typing import Any, Callable, Literal, Mapping
 
 from app.models import Node
 from app.services import metric_catalog
+from app.services.scopes import bare
 
 Cohort = Literal["file", "function", "component"]
 Scale = Literal["log", "linear"]
@@ -324,7 +325,7 @@ def build_quadrants(
         )
     for rows in members.values():
         # Furthest past both cut-offs first; ties by path so the order is stable.
-        rows.sort(key=lambda r: (-(_ratio(r["x"], cut_x) + _ratio(r["y"], cut_y)), r["path"], r["start_line"]))
+        rows.sort(key=lambda r: (-(_ratio(r["x"], cut_x) + _ratio(r["y"], cut_y)), bare(r["path"]), r["start_line"]))
 
     plotted = sum(len(rows) for rows in members.values())
     return {
@@ -362,7 +363,7 @@ def render_markdown(result: dict[str, Any], *, limit: int = 20) -> str:
             continue
         lines += [f"| Location | {x['label']} | {y['label']} |", "| --- | ---: | ---: |"]
         for row in q["members"][:limit]:
-            where = row["path"] if row["node_type"] == "file" else f"{row['path']}:{row['start_line']}"
+            where = row["path"] if row["node_type"] == "file" else f"{bare(row['path'])}:{row['start_line']}"
             lines.append(f"| `{where}` | {_fmt(row['x'])} | {_fmt(row['y'])} |")
         if q["count"] > limit:
             lines.append(f"| … {q['count'] - limit} more | | |")

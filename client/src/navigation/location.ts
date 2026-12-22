@@ -114,9 +114,9 @@ export function encodeCode(at: string, line?: number): string {
   return typeof line === "number" && line > 0 ? `${at}@${line}` : at;
 }
 
-/** Inverse of `encodeCode`. A scope's own `@type` suffix is not a line. */
+/** Inverse of `encodeCode`. Only a file takes a line: a scope's `@295` or `@type` is part of its id. */
 export function parseCode(code: string): { at: string; line?: number } {
-  const m = /^(.*)@(\d+)$/.exec(code);
+  const m = /^([^#]*)@(\d+)$/.exec(code);
   return m ? { at: m[1], line: Number(m[2]) } : { at: code };
 }
 
@@ -450,12 +450,16 @@ export function treePathFromAt(at: string, root: string): string {
 
 /**
  * Scope names in the scan tree carry decorations ("Foo (class)",
- * "(class) Foo", "run (async)"); graph symbols are bare. Compare them bare.
+ * "(class) Foo", "run (async)"), and one that shares its name with a sibling
+ * ends in its line ("run@42"); graph symbols are bare. Compare them bare.
  */
 export function normalizeScopeName(name: string): string {
-  const bare = name.replace(/\([^)]*\)/g, "").trim();
+  const bare = name.replace(SCOPE_LINE, "").replace(/\([^)]*\)/g, "").trim();
   return bare.endsWith(TYPE_ID_SUFFIX) ? bare.slice(0, -TYPE_ID_SUFFIX.length) : bare;
 }
+
+/** The line in the path of a scope that shares its name with a sibling (`_sibling_paths` in the server's analysis.py). */
+export const SCOPE_LINE = /@\d+(\.\d+)?$/;
 
 /** The symbol index's id suffix for a type-only declaration named like a value of its file. */
 export const TYPE_ID_SUFFIX = "@type";

@@ -2,7 +2,7 @@ import { ChevronRight } from "lucide-solid";
 import { For, Show, createMemo, type JSX } from "solid-js";
 import {
   computeBreadcrumbPath,
-  getEffectiveChildren,
+  findPathToNode,
   isSyntheticBodyNode,
 } from "../../utils/structureTree";
 
@@ -10,46 +10,6 @@ function baseNameFromPath(path: string | null) {
   if (!path) return "";
   const parts = path.split(/[\\/]/);
   return parts[parts.length - 1] || path;
-}
-
-function nodeKey(n: any): string {
-  if (!n) return "";
-  return `${n?.type ?? ""}|${n?.name ?? ""}|${n?.start_line ?? ""}|${
-    n?.end_line ?? ""
-  }`;
-}
-
-function sameNode(a: any, b: any): boolean {
-  if (!a || !b) return false;
-  if (a === b) return true;
-  return nodeKey(a) !== "" && nodeKey(a) === nodeKey(b);
-}
-
-function findPathToNodeLocal(root: any, target: any): any[] | null {
-  if (!root || !target) return null;
-  const path: any[] = [];
-  const visited = new Set<any>();
-
-  const dfs = (node: any): boolean => {
-    if (!node || visited.has(node)) return false;
-    visited.add(node);
-    if (sameNode(node, target)) {
-      path.push(node);
-      return true;
-    }
-    const children = getEffectiveChildren(node);
-    for (const child of children) {
-      if (dfs(child)) {
-        path.push(node);
-        return true;
-      }
-    }
-    return false;
-  };
-
-  const found = dfs(root);
-  if (!found) return null;
-  return path.reverse();
 }
 
 export function StickyBreadcrumb(props: {
@@ -68,7 +28,7 @@ export function StickyBreadcrumb(props: {
     const root = props.root();
     const selected = props.selectedNode?.() ?? null;
     if (!root || !selected) return null;
-    return findPathToNodeLocal(root, selected);
+    return findPathToNode(root, selected);
   });
 
   const path = createMemo(() => {
