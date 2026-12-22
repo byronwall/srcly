@@ -2,7 +2,7 @@
 
 ## Overview
 
-For languages without a dedicated analyzer (e.g., Java, C++, Go), the system falls back to [Lizard](https://github.com/terryyin/lizard), a language-agnostic Cyclomatic Complexity analyzer. TypeScript, JavaScript, Python, CSS, Markdown and notebooks have their own analyzers (`analyze_single_file` in `server/app/services/analysis.py`).
+For languages without a dedicated analyzer (e.g., Java, C++, Go), the system falls back to [Lizard](https://github.com/terryyin/lizard), a language-agnostic Cyclomatic Complexity analyzer. TypeScript, JavaScript, Astro, Svelte, Vue, Python, CSS, Markdown and notebooks have their own analyzers (`analyze_single_file` in `server/app/services/analysis.py`).
 
 ## Catch-All Analysis
 

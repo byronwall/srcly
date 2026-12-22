@@ -69,6 +69,8 @@ _KIND_BY_ORIGIN: dict[str, str] = {
     "jsx_self_closing_element": "jsx",
     "jsx_fragment": "jsx",
     "jsx_virtual_root": "jsx",
+    # A component file's render body: a whole .astro, .svelte or .vue file.
+    "component": "function",
     # Python
     "function_definition": "function",
     "async_function_definition": "function",
@@ -144,11 +146,14 @@ def iter_executable_scopes(funcs):
 
 # Which analyzer handled a file, mirroring ``analysis.analyze_single_file``.
 # The client keeps the same ids (``metricApplicability.ts``: ``MetricLanguage``).
-Language = str  # "ts" | "tsx" | "js" | "jsx" | "python" | "notebook" | "markdown" | "css" | "code" | "text"
+Language = str  # "ts" | "tsx" | "astro" | "svelte" | "vue" | "js" | "jsx" | "python" | "notebook" | "markdown" | "css" | "code" | "text"
 
 LANGUAGE_LABELS: dict[str, str] = {
     "ts": "TypeScript",
     "tsx": "TSX",
+    "astro": "Astro",
+    "svelte": "Svelte",
+    "vue": "Vue",
     "js": "JavaScript",
     "jsx": "JSX",
     "python": "Python",
@@ -191,6 +196,9 @@ COMPONENT_METRICS = frozenset({
 MEASURED_FILE_METRICS: dict[str, frozenset[str]] = {
     "ts": frozenset(_TS),
     "tsx": frozenset(_TS | COMPONENT_METRICS),
+    "astro": frozenset(_TS),
+    "svelte": frozenset(_TS),
+    "vue": frozenset(_TS),
     "js": frozenset(_TREE_SITTER_CODE),
     "jsx": frozenset(_TREE_SITTER_CODE | COMPONENT_METRICS),
     "python": frozenset(_TREE_SITTER_CODE | {"python_import_count"}),
@@ -205,6 +213,9 @@ _TREE_SITTER_SCOPE = frozenset({"complexity", "cognitive_complexity", "parameter
 MEASURED_SCOPE_METRICS: dict[str, frozenset[str]] = {
     "ts": _TREE_SITTER_SCOPE | {"ts_type_interface_count"},
     "tsx": _TREE_SITTER_SCOPE | {"ts_type_interface_count"} | COMPONENT_METRICS,
+    "astro": _TREE_SITTER_SCOPE | {"ts_type_interface_count"},
+    "svelte": _TREE_SITTER_SCOPE | {"ts_type_interface_count"},
+    "vue": _TREE_SITTER_SCOPE | {"ts_type_interface_count"},
     "js": _TREE_SITTER_SCOPE,
     "jsx": _TREE_SITTER_SCOPE | COMPONENT_METRICS,
     "python": _TREE_SITTER_SCOPE,

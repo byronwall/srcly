@@ -6,6 +6,9 @@ const ids = (path: string, isScope: boolean) => applicableMetrics(path, isScope)
 describe("languageForPath", () => {
   it("mirrors the server's analyzer dispatch", () => {
     expect(languageForPath("/r/a.tsx")).toBe("tsx");
+    expect(languageForPath("/r/a.astro")).toBe("astro");
+    expect(languageForPath("/r/A.Svelte")).toBe("svelte");
+    expect(languageForPath("/r/a.vue::(component)")).toBe("vue");
     expect(languageForPath("/r/a.ts")).toBe("ts");
     expect(languageForPath("/r/a.py::run")).toBe("python");
     expect(languageForPath("/r/README.md")).toBe("markdown");
@@ -52,6 +55,12 @@ describe("applicableMetrics", () => {
   it("keeps Types/Interfaces as the only TS metric measured per scope", () => {
     const scope = ids("/r/View.tsx", true);
     expect(scope.filter((id) => id.startsWith("ts"))).toEqual(["ts_type_interface_count"]);
+  });
+
+  it("gives Astro files TypeScript and complexity metrics", () => {
+    const astro = ids("/r/index.astro", false);
+    expect(astro).toEqual(expect.arrayContaining(["ts_import_coupling_count", "complexity"]));
+    expect(astro).not.toContain("component_hook_count");
   });
 
   it("gives Markdown only size and its own metric", () => {

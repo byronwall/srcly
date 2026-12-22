@@ -13,6 +13,7 @@ export function languageForPath(path: string): MetricLanguage {
   const dot = file.lastIndexOf(".");
   const ext = dot > 0 ? file.slice(dot + 1).toLowerCase() : "";
   if (ext === "tsx") return "tsx";
+  if (ext === "astro" || ext === "svelte" || ext === "vue") return ext;
   if (ext === "ts" || ext === "mts" || ext === "cts") return "ts";
   if (ext === "jsx") return "jsx";
   if (ext === "js" || ext === "mjs" || ext === "cjs") return "js";
