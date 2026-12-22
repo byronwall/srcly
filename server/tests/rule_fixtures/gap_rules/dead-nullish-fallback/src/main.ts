@@ -145,3 +145,74 @@ export function stillDead(doc: Doc, rows: Doc[]) {
   const b = rows.map((r) => r.title)?.length; // flagged
   return { a, b };
 }
+
+// #1043: other code can clear `view.open` while this function waits.
+const view: { open: { key: string; at: number } | null; readonly pinned: Doc | null } = { open: null, pinned: null };
+declare function save(key: string): Promise<void>;
+export const close = () => { view.open = null; };
+export async function afterAwait(other: { key: string; at: number }) {
+  if (!view.open || !view.pinned) return;
+  const open = view.open;
+  const before = view.open?.key; // flagged
+  try {
+    await save(open.key);
+    if (view.open?.key === open.key) return before; // the await let `close` run
+  } catch {
+    if (view.open?.key === open.key) return null; // so does a rejection
+  }
+  const kept = open?.key; // flagged
+  const pinned = view.pinned?.title; // flagged
+  view.open = other;
+  close();
+  const called = view.open?.key; // a project function cleared it
+  return { kept, pinned, called };
+}
+export async function inLoop(keys: string[]) {
+  if (!view.open) return;
+  for (const key of keys) {
+    if (view.open?.key === key) return; // the loop awaits below, then runs this again
+    await save(key);
+  }
+}
+
+// #1044: a parameter is as unproven as what a caller passes.
+function select(row: Doc) {
+  return row?.title; // `selectFirst` passes a lookup
+}
+function selectKnown(row: Doc) {
+  return row?.title; // flagged
+}
+function depth(node: Doc): number {
+  return node?.tags.length + (node.parent ? depth(node.parent) : 0); // flagged
+}
+export const selectFirst = (list: Doc[], pair: [Doc, ...Doc[]]) => [select(list[0]), selectKnown(pair[0]), depth(loadDoc("a"))];
+
+// A check that controls the read is a fresh proof; a caller's check proves the value is there, not its shape.
+export async function checkedAgain(key: string) {
+  if (!view.open) return;
+  await save(key);
+  if (!view.open) return;
+  const a = view.open?.key; // flagged
+  if (key === "x") return a;
+  await save(key);
+  return view.open ? view.open?.at : 0; // flagged
+}
+export async function mentionedAgain(key: string) {
+  if (!view.open) return;
+  await save(key);
+  if (key === view.open?.key || key) return view.open?.at; // an `||` proves neither side
+}
+export function queuedAfter() {
+  if (!view.open) return;
+  queueMicrotask(close);
+  return view.open?.at; // flagged
+}
+function shown(row: Doc, notes: Doc) {
+  const tags = notes.tags?.length; // `notes` came from a cast: it is there, its fields may not be
+  return `${row?.title} ${tags}`; // flagged
+}
+export function showFirst(list: Doc[], text: string) {
+  const first = list[0], notes = JSON.parse(text) as Doc;
+  if (!first) return "";
+  return notes ? shown(first, notes) : "";
+}
