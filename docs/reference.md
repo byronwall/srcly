@@ -89,6 +89,7 @@ The backend lives in the `server/app` package and is exposed as a FastAPI app.
   - Uses `lizard` for broad source-file coverage.
   - Uses tree-sitter analyzers for TypeScript/TSX, CSS/SCSS, Markdown, notebooks, and Python-specific enrichment.
   - Extracts function/scope definitions, cyclomatic complexity, LOC, comment noise, nesting, React/Solid components, and language-specific metrics per file and per function where available.
+  - TypeScript complexity adds 1 for each `if`, loop, `catch`, `?:`, `case` (not `default`), `&&`, `||`, `??`, and logical assignment (`&&=`, `||=`, `??=`).
   - Runs files in separate worker processes with per-file hard timeouts so one bad file does not hang the full scan.
 - **Structure building**
   - Constructs a hierarchical tree of `Node` objects mirroring your filesystem:

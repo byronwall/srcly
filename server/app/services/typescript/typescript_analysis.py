@@ -14,7 +14,7 @@ from app.services.typescript.components import find_components
 _COMPLEXITY_NOTES = {
     'if_statement': 'if', 'for_statement': 'for', 'for_in_statement': 'for',
     'for_of_statement': 'for', 'while_statement': 'while', 'do_statement': 'do',
-    'catch_clause': 'catch', 'ternary_expression': '?:', 'case_clause': 'case',
+    'catch_clause': 'catch', 'ternary_expression': '?:', 'switch_case': 'case',
 }
 
 # Cognitive complexity's structural breaks (they cost 1 + nesting).
@@ -302,14 +302,14 @@ class TreeSitterAnalyzer:
             if node_type in {
                 'if_statement', 'for_statement', 'for_in_statement', 'for_of_statement',
                 'while_statement', 'do_statement', 'catch_clause', 'ternary_expression',
-                'case_clause' # Switch cases
+                'switch_case' # Each `case`; `default` is a node of its own and decides nothing
             }:
                 owner = _add_decision_point(active_scopes)
                 self._mark('complexity', node, _COMPLEXITY_NOTES[node_type], owner=owner, amount=1)
-            elif node_type == 'binary_expression':
-                # Check operator
+            elif node_type in {'binary_expression', 'augmented_assignment_expression'}:
+                # `x ||= read()` reads on one path only, as `x || read()` does.
                 op = node.child_by_field_name('operator')
-                if op and op.text in {b'&&', b'||', b'??'}:
+                if op and op.text in {b'&&', b'||', b'??', b'&&=', b'||=', b'??='}:
                      owner = _add_decision_point(active_scopes)
                      self._mark('complexity', node, op.text.decode(), owner=owner, amount=1)
             self._cognitive(node, active_scopes)
@@ -533,11 +533,13 @@ class TreeSitterAnalyzer:
         return has_func(expr_node)
         
     def _count_parameters(self, func_node: Node) -> int:
+        if func_node.child_by_field_name('parameter') is not None:
+            return 1  # `x => x`: a bare parameter has a field of its own
         params_node = func_node.child_by_field_name('parameters')
         if params_node:
             count = 0
             for child in params_node.children:
-                if child.type not in {',', '(', ')', '{', '}'}:
+                if child.type not in {',', '(', ')', '{', '}', 'comment'}:
                     count += 1
             return count
         return 0
