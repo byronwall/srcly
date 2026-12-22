@@ -73,4 +73,5 @@ The last stack layer moves the lasting facts to `docs/journeys/README.md` and `d
 - Steps of a path that name a state.
 - A crawler that drives the app.
 - A score for coherence.
+- A proposal file that adds states or actions.
 - Fixes to srcly's viewer that the findings suggest.

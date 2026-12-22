@@ -303,22 +303,46 @@
       {
         "id": "m1",
         "title": "check and show name the findings",
-        "status": "active"
+        "status": "active",
+        "outcome": "An agent runs show or check on a dense app's map and reads the findings and routes.",
+        "proof": "Tests for each rule; show --viewport on srcly's viewer names the findings the hand proof confirmed.",
+        "valid_intermediate_state": "Text output works; the view does not draw states yet.",
+        "rollback": "Delete the viewport block; the map reads as before.",
+        "dependencies_introduced": [],
+        "evidence": []
       },
       {
         "id": "m2",
         "title": "A power user walk is compared apart",
-        "status": "planned"
+        "status": "planned",
+        "outcome": "A proposal that helps only power users says so.",
+        "proof": "Tests; every map in the repo with no power path gives the same analysis as before.",
+        "valid_intermediate_state": "Regular odds are unchanged; power paths compare apart.",
+        "rollback": "Remove user: power from the path.",
+        "dependencies_introduced": [],
+        "evidence": []
       },
       {
         "id": "m3",
         "title": "The States view",
-        "status": "planned"
+        "status": "planned",
+        "outcome": "A person sees each state as its panes, with findings on the states.",
+        "proof": "Playwright test and screenshots.",
+        "valid_intermediate_state": "The view draws what the server sends; no block, no button.",
+        "rollback": "Remove the mode; the text output stays.",
+        "dependencies_introduced": [],
+        "evidence": []
       },
       {
         "id": "m4",
         "title": "The srcly viewer is mapped",
-        "status": "planned"
+        "status": "planned",
+        "outcome": "srcly's own map has the layer, with screenshots and cites.",
+        "proof": "Each finding checked in the running app; comparison with the old map in the README.",
+        "valid_intermediate_state": "The map passes check.",
+        "rollback": "Remove the block from the map.",
+        "dependencies_introduced": [],
+        "evidence": []
       }
     ],
     "cut_line": [
@@ -348,20 +372,20 @@
         "source": "qa-round-1",
         "questions": [
           {
-            "q": "How should surprise and recovery be recorded?",
-            "a": "Facts, no odds"
+            "question": "How should surprise and recovery be recorded?",
+            "answer": "Facts, no odds"
           },
           {
-            "q": "When do panes agree?",
-            "a": "Main must mark it"
+            "question": "When do panes agree?",
+            "answer": "Main must mark it"
           },
           {
-            "q": "Which view first?",
-            "a": "State map"
+            "question": "Which view first?",
+            "answer": "State map"
           },
           {
-            "q": "How are fast routes judged?",
-            "a": "Walk power users too"
+            "question": "How are fast routes judged?",
+            "answer": "Walk power users too"
           }
         ]
       }

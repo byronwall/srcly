@@ -26,10 +26,10 @@ Viewport layer (an optional block in a map)
 │   │   ├── Where the screen hints at it, and whether it uses the pick
 │   │   └── One control with several results, and what tells them apart
 │   ├── Findings, worked out from those facts, never guessed
-│   │   ├── A pane does not mark the pick, or shows another one
+│   │   ├── The main view does not mark the pick, or two panes show different picks
 │   │   ├── The pick is lost on a view change; no way back
 │   │   ├── One gesture, two results; one result the person cannot foresee
-│   │   ├── A right-click menu in one pane and not in another
+│   │   ├── A gesture that works in one pane and does nothing in another
 │   │   └── An action no screen hints at
 │   ├── Routes: every way to one result, compared on facts
 │   ├── States view: each state drawn as its panes, findings on the states
@@ -45,6 +45,7 @@ Viewport layer (an optional block in a map)
 | --- | --- |
 | A map has no `viewport` block | Nothing changes: no new rule, tab or hint. |
 | Several routes reach one state | All are listed. None is a finding. |
+| The map leaves a fact out | Srcly lists it as not said. It is not a finding. |
 | Panes differ on purpose | `meant` gives the reason, and the finding moves to the intended list. |
 | A proposal helps power users only | The decision says so. The regular odds do not change. |
 
@@ -73,10 +74,10 @@ Srcly reports `two-results`: a click on a folder in the sidebar picks it in Tree
 **Byron's answers, 2026-12-22:**
 
 - Surprise and recovery are facts with no percentage.
-- The main view must mark the pick. A pane that marks nothing is a finding.
+- The main view must mark the pick. A main view that marks nothing is a finding.
 - The first view is a state map, like Fuzz Map.
 - Each job can be walked twice: for a regular user, and for a power user who knows the shortcuts.
 
 **Boundary:** Findings never change a path's odds. Srcly does not drive the app. No finding says that a control is not needed.
 
-**First proof, passed 2026-12-22:** **Try:** a hand-written block for srcly's viewer and a throwaway script. **Observe:** 12 findings, of which 10 are true on screen and at least 8 are not in the current map. **Decide:** the rule asked for 5 true and new findings and at most 1 in 4 noise, so the build goes ahead. Both noisy findings came from a keyboard version of the one-pane rule, so that rule now covers right-click only.
+**First proof:** passed 2026-12-22. **Try:** a hand-written block for srcly's viewer and a throwaway script. **Observe:** 12 findings, of which 10 are true on screen and at least 8 are not in the current map. **Decide:** the rule asked for 5 true and new findings and at most 1 in 4 noise, so the build goes ahead. Both noisy findings came from the one-pane rule reading a missing action as a fact. The rules now use only what the map says. What it leaves out is listed as not said.
