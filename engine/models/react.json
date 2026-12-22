@@ -98,6 +98,7 @@
       "name": "useEffect",
       "model": "calls-back",
       "flows": [],
+      "reruns": "Argument[1]",
       "note": "The framework runs the callback for what it does, and may run the function it returns later. The call itself has no value."
     },
     {
@@ -106,6 +107,7 @@
       "name": "useLayoutEffect",
       "model": "calls-back",
       "flows": [],
+      "reruns": "Argument[1]",
       "note": "The framework runs the callback for what it does, and may run the function it returns later. The call itself has no value."
     },
     {

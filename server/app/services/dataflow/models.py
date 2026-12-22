@@ -689,6 +689,16 @@ class StateStatus(BaseModel):
     writers: int
 
 
+class StateLateAnswer(BaseModel):
+    file: str
+    slot: str
+    home: str | None = None
+    writer: StateFunction
+    lines: list[int]
+    runs: list[StateFunction]
+    checked: bool
+
+
 class StateSignalsCounts(BaseModel):
     files: int
     clusters: int
@@ -696,6 +706,7 @@ class StateSignalsCounts(BaseModel):
     stuck: int
     stale: int
     statuses: int
+    lateAnswers: int
 
 
 class StateSignalsResult(BaseModel):
@@ -710,6 +721,7 @@ class StateSignalsResult(BaseModel):
     clusters: list[StateCluster]
     tokens: list[StateToken]
     statuses: list[StateStatus]
+    lateAnswers: list[StateLateAnswer]
     counts: StateSignalsCounts
 
 

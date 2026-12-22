@@ -826,6 +826,23 @@ export type StateSignalsResult = {
     }[];
     writers: number;
   }[];
+  lateAnswers: {
+    file: string;
+    slot: string;
+    home?: string;
+    writer: {
+      name: string;
+      line: number;
+      file?: string;
+    };
+    lines: number[];
+    runs: {
+      name: string;
+      line: number;
+      file?: string;
+    }[];
+    checked: boolean;
+  }[];
   counts: {
     files: number;
     clusters: number;
@@ -833,6 +850,7 @@ export type StateSignalsResult = {
     stuck: number;
     stale: number;
     statuses: number;
+    lateAnswers: number;
   };
 };
 

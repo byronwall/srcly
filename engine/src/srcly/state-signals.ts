@@ -3,15 +3,16 @@ import { CellSites, pairRole } from "../analysis/cells";
 import { builtinLibraryModels, builtinTsModel, changesReceiver, libraryMemberModel, standardMutation } from "../analysis/library-models";
 import { browserMember } from "../analysis/program-evidence-support";
 import { testsProp } from "../analysis/slots";
+import { staleWrites } from "./stale-writes";
 import { flowThrough, type Reject } from "./statement-flow";
-import type { StateCluster, StateFunction, StateGuard, StateStatus, StateToken } from "./contracts/state-signals";
+import type { StateCluster, StateFunction, StateGuard, StateLateAnswer, StateStatus, StateToken } from "./contracts/state-signals";
 
 type Ts = typeof TypeScript;
 type Node = TypeScript.Node;
 type Fn = TypeScript.SignatureDeclaration;
 
 /**
- * Rules A, B and C (contracts/state-signals.ts) over the Program's files.
+ * Rules A, B, C and D (contracts/state-signals.ts) over the Program's files.
  * One pass builds an index of state writes and tests; the rules only read it
  * (docs/dataflow-engine.md, Implicit state). Each access keeps three things
  * apart:
@@ -28,7 +29,7 @@ type Fn = TypeScript.SignatureDeclaration;
  * their receiver (`mutates`, or `consumes` with `writes: "this"`), never a
  * list of names here.
  */
-export type StateSignals = { clusters: StateCluster[]; tokens: StateToken[]; statuses: StateStatus[] };
+export type StateSignals = { clusters: StateCluster[]; tokens: StateToken[]; statuses: StateStatus[]; lateAnswers: StateLateAnswer[] };
 
 /** Folders and files the rules skip: generated output, fixtures, docs and tests. */
 const SKIP_DIR = /(^|\/)(node_modules|dist|dist-[a-z]+|build|coverage|\.git|\.claude|tmp|docs|reference|examples|e2e|tests?)(\/|$)/;
@@ -831,5 +832,32 @@ export function stateSignals(ts: Ts, files: readonly BoundFile[], rel: (file: st
       statuses.push({ file: slot.home, cell: slot.name, values: [...values].map(([value, v]) => ({ value, writers: [...v.writers.values()], lines: unique(v.lines) })), writers: all.size });
     }
   }
-  return { clusters, tokens, statuses };
+  // ---- Rule D: an older answer that replaces a newer one, within the file that runs the work.
+  const writtenSlots = new Set(writes.map((x) => x.slot.key));
+  const lateAnswers = files.flatMap((bound) => {
+    bindWith(bound);
+    const rows = new Map<Node, ReturnType<typeof builtinTsModel>>();
+    return staleWrites(
+      {
+        ts,
+        isFn,
+        unwrap,
+        declarationOf: (id) => (ts.isIdentifier(id) && ts.isShorthandPropertyAssignment(id.parent) ? (checker.getShorthandAssignmentValueSymbol(id.parent)?.valueDeclaration ?? null) : declarationOf(id)),
+        pair,
+        readSlot,
+        isWritten: (key) => writtenSlots.has(key),
+        writesOf: (n) => (writesAt.get(n) ?? []).map((x) => ({ key: x.slot.key, empty: resets(n) })),
+        row: (callee) => {
+          if (!rows.has(callee)) rows.set(callee, builtinTsModel(ts, checker, callee));
+          return rows.get(callee)!;
+        },
+        exits: exitsBlock,
+        writer: (n) => fnOf(owner(n), undefined, n),
+        line,
+      },
+      bound.source,
+      rel(bound.source.fileName),
+    );
+  });
+  return { clusters, tokens, statuses, lateAnswers };
 }

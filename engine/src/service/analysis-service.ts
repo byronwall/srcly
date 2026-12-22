@@ -82,7 +82,7 @@ export type AnalysisOperation =
   | { kind: "property-targets"; params: Record<string, unknown> }
   /** Every identifier bound by the checker, for srcly's symbol index. */
   | { kind: "symbol-refs"; params: Record<string, unknown> }
-  /** Implicit state machines: rules A, B and C per file. */
+  /** Implicit state machines: rules A, B, C and D per file. */
   | { kind: "state-signals"; params: Record<string, unknown> }
   /** Tier 1: the route-free data-flow rules per file (impossible defenses, forks, relay, effects counts). */
   | { kind: "file-facts"; params: Record<string, unknown> }

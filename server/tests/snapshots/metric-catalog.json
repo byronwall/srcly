@@ -808,7 +808,7 @@
         3
       ],
       "color_per_file": true,
-      "description": "Implicit state machines that live in the file: slots several functions write together, busy flags a newer call never clears, and status fields with many values. Each wants one explicit state field.",
+      "description": "Implicit state machines that live in the file: slots several functions write together, busy flags a newer call never clears, status fields with many values, and writes where an older answer can replace a newer one.",
       "direction": "higher-worse",
       "group": "Data flow",
       "id": "dataflow_implicit_state",

@@ -58,7 +58,10 @@ def _report() -> state.StateReport:
                     "writers": 2,
                 }
             ],
-            "counts": {"files": 3, "clusters": 1, "tokens": 1, "stuck": 1, "stale": 1, "statuses": 1},
+            "lateAnswers": [
+                {"file": "src/App.tsx", "slot": "rows", "writer": fn("load", 80), "lines": [84], "runs": [fn("createEffect", 90)], "checked": True}
+            ],
+            "counts": {"files": 3, "clusters": 1, "tokens": 1, "stuck": 1, "stale": 1, "statuses": 1, "lateAnswers": 1},
         }
     )
     return state.StateReport(ROOT, "ok", result=result)
@@ -74,11 +77,11 @@ def test_overlay_counts_hits_where_they_live_and_unread_ts_is_na():
     tree = state.apply_to_tree(_tree(), _report())
     store, app, util, spec, py = tree["children"][0]["children"]
     assert store["metrics"][state.METRIC] == 3  # the cluster, the stuck flag and the status cell; the stale value is detail
-    assert (app["metrics"][state.METRIC], util["metrics"][state.METRIC]) == (0, 0)
+    assert (app["metrics"][state.METRIC], util["metrics"][state.METRIC]) == (1, 0)  # the late answer
     assert spec["metrics"][state.METRIC] is None
     assert "Not read" in spec["metrics"]["na_reasons"][state.METRIC]
     assert state.METRIC not in py["metrics"]
-    assert tree["children"][0]["metrics"][state.METRIC] == 3
+    assert tree["children"][0]["metrics"][state.METRIC] == 4
 
 
 def test_no_engine_is_na_with_the_reason_never_zero():
@@ -92,7 +95,7 @@ def test_no_engine_is_na_with_the_reason_never_zero():
 def test_marks_follow_writers_and_guards_into_the_view():
     report = _report()
     app = state.markers_for(f"{ROOT}/src/App.tsx", report)[state.METRIC]
-    assert [m["line"] for m in app] == [41, 42, 50, 70]  # a status value set from the view marks its writer there
+    assert [m["line"] for m in app] == [41, 42, 50, 70, 84]  # a status value set from the view marks its writer there
     assert "src/store.ts's state" in app[0]["note"] and "should own this guard" in app[2]["note"]
     store = [m["line"] for m in state.markers_for(f"{ROOT}/src/store.ts", report)[state.METRIC]]
     assert store == [11, 12, 13, 25, 61]
@@ -144,7 +147,8 @@ def test_viewer_marks_only_from_the_run_behind_the_tree(tmp_path):
 
 def test_report_puts_stuck_flags_first_and_stale_values_as_detail():
     text = state.render_section(_report())
-    assert text.index("### Stuck busy flags") < text.index("### State clusters") < text.index("Low priority: 1 stale value")
+    assert text.index("### Late answers") < text.index("### Stuck busy flags") < text.index("### State clusters") < text.index("Low priority: 1 stale value")
     assert "| `src/store.ts:25` | busy | refetch | start |" in text
+    assert "| `src/App.tsx:84` | rows | load (checks its other writes) | `createEffect` (line 90) |" in text
     assert "1 (1 outside: src/App.tsx)" in text
     assert "### Work packet" in text

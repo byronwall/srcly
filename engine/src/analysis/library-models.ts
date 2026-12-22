@@ -84,6 +84,8 @@ export const libraryModelRowSchema = z
     optional: z.literal("Argument[0]").optional().describe("For a `cell`: the first argument may be left out (`createResource(fetcher)` has no source); a call that leaves it out has every later argument one place earlier."),
     state: z.enum(["signal", "store", "resource", "memo", "context"]).optional().describe("A label: the kind of state a variable this call initializes holds (`const [doc] = createResource(…)` is a `resource`)."),
     scopes: z.record(libraryPathSchema, z.enum(["fetcher", "server"])).optional().describe("A label: the scope role of a function the call is handed at that path (`Argument[1]`: `fetcher`; `query(fn)`: `server`). A `Member[key]` path's key names that role for a function under the key in any object (`queryFn`)."),
+    reruns: z.enum(["reads", "Argument[1]", "never"]).optional().describe("For `calls-back`: what runs the callback again. `reads`: the state it reads (`createEffect`); `Argument[1]`: the list of values there (`useEffect`); `never`: nothing it reads (`untrack`)."),
+    cleanup: z.literal(true).optional().describe("The framework runs the function the call is given before the work around it runs again or goes away (`onCleanup`)."),
     input: z.literal("url").optional().describe("The call reads the page's URL (`useParams`): where a page's input starts, an `external-read`."),
     proof: z.string().min(1).optional().describe("The proof kind its relations carry, so existing proof names survive."),
     note: z.string().optional().describe("One line for the code map and the proof detail."),

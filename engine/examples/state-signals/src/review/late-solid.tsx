@@ -1,0 +1,180 @@
+// Rule D in Solid. `@late` marks each write that an older answer can reach; every other write is safe, for the reason beside it.
+// The shapes are the hand-labelled sites of the rule's corpus.
+import { batch, createEffect, createMemo, createSignal, on, onCleanup, onMount, untrack } from "solid-js";
+import { createStore } from "solid-js/store";
+
+declare function api(path: string, options?: { signal?: AbortSignal }): Promise<string>;
+declare function settings(): Promise<string>;
+
+/** One request for each keystroke, no check (a folder picker). */
+export function Picker(props: { root: string }) {
+  const [query, setQuery] = createSignal("");
+  const [rows, setRows] = createSignal<string[]>([]);
+  const [error, setError] = createSignal("");
+  const [loading, setLoading] = createSignal(false);
+  const load = async (q: string) => {
+    setLoading(true);
+    try {
+      const text = await api(`${props.root}/${q}`);
+      setRows([text]); // @late
+    } catch (e) {
+      setError(String(e)); // the error of one action
+    } finally {
+      setLoading(false); // a constant
+    }
+  };
+  createEffect(() => {
+    void load(query());
+  });
+  return <input value={query()} onInput={(e) => setQuery(e.currentTarget.value)} title={rows().join() + error() + loading()} />;
+}
+
+/** Ways to say which run is current. */
+export function Checked(props: { id: string }) {
+  const [query] = createSignal("");
+  const [a, setA] = createSignal("");
+  const [b, setB] = createSignal("");
+  const key = createMemo(() => query().trim());
+  let run = 0;
+  createEffect(async () => {
+    const mine = ++run;
+    const text = await api(query());
+    if (mine !== run) return;
+    setA(text);
+    await settings();
+    setB(text); // @late: the check was before this wait
+  });
+  createEffect(() => {
+    let live = true;
+    onCleanup(() => (live = false));
+    void api(key()).then((text) => live && setA(text));
+  });
+  createEffect(() => {
+    const id = props.id;
+    const same = () => id === props.id;
+    void api(id).then((text) => {
+      if (!same()) return;
+      batch(() => {
+        setA(text);
+        setB(text);
+      });
+    });
+  });
+  // A flag the timer turns over says nothing about a newer run.
+  createEffect(() => {
+    let slow = false;
+    setTimeout(() => (slow = true), 1000);
+    void api(query()).then((text) => {
+      if (slow) return;
+      setA(text); // @late
+    });
+  });
+  // One flag for the whole component: it is still mounted when a newer run starts.
+  let mounted = true;
+  onCleanup(() => (mounted = false));
+  createEffect(() => {
+    void api(query()).then((text) => mounted && setB(text)); // @late
+  });
+  return <p>{a() + b()}</p>;
+}
+
+/** The trigger put in a value first, and a flag that the next run turns over. */
+export function Built() {
+  const [query] = createSignal("");
+  const [a, setA] = createSignal("");
+  let cancel: (() => void) | undefined;
+  createEffect(() => {
+    const url = new URL("/find", "https://example.test");
+    url.searchParams.set("q", query());
+    void api(url.href).then(setA); // @late
+  });
+  createEffect(() => {
+    let live = true;
+    cancel?.();
+    cancel = () => {
+      live = false;
+    };
+    void api(query()).then((text) => live && setA(text));
+  });
+  return <p>{a()}</p>;
+}
+
+/** A check on one way out and not on the other (a report page, a canvas). */
+export function HalfChecked() {
+  const [problem, setProblem] = createSignal("");
+  const [choice, setChoice] = createSignal("");
+  let ticket = 0;
+  const take = async (name: string) => {
+    const mine = ++ticket;
+    try {
+      const text = await api(name);
+      if (mine !== ticket) return;
+      setChoice(text);
+    } catch (e) {
+      setProblem(String(e)); // @late: this function checks its other write
+    }
+  };
+  return <input onChange={(e) => void take(e.currentTarget.value)} title={problem() + choice()} />;
+}
+
+/** The trigger in `on`, and work behind a timer. */
+export function Sources(props: { map: { root: string; file: string } }) {
+  const [query] = createSignal("");
+  const [a, setA] = createSignal("");
+  const [b, setB] = createSignal("");
+  let timer = 0;
+  createEffect(on(query, (q) => {
+    clearTimeout(timer);
+    timer = window.setTimeout(() => void api(q).then(setA), 150); // @late: the timer stops a wait, not a request
+  }));
+  createEffect(on(() => props.map.file, async () => {
+    const text = await api(props.map.file);
+    setB(text); // @late
+  }));
+  onMount(async () => setA(await api(query()))); // runs once
+  createEffect(() => {
+    void api(untrack(query)).then(setB); // nothing it reads runs it again
+  });
+  createEffect(async () => {
+    const root = props.map.root;
+    const text = await settings();
+    setA(root + text); // the request asks the same thing every time
+  });
+  return <p>{a() + b()}</p>;
+}
+
+/** Work that does not overlap, and writes that hold other runs' answers. */
+export function Apart() {
+  const [page] = createSignal(0);
+  const [busy, setBusy] = createSignal(false);
+  const [rows, setRows] = createSignal<string[]>([]);
+  const [files, setFiles] = createSignal<Record<string, string>>({});
+  const [form, setForm] = createStore({ stage: "" });
+  const more = async (at: number) => {
+    if (busy()) return;
+    setBusy(true);
+    const text = await api(String(at));
+    setRows([text]); // a second run never starts
+    setBusy(false);
+  };
+  createEffect(() => void more(page()));
+  createEffect(() => {
+    const name = String(page());
+    void api(name).then((text) => setFiles((old) => ({ ...old, [name]: text }))); // its own entry
+  });
+  const update = async (next: string) => {
+    const previous = form.stage;
+    setForm("stage", next);
+    try {
+      const saved = await api(next);
+      setForm("stage", saved); // @late
+    } catch {
+      setForm("stage", previous); // @late: puts back what the newer choice replaced
+    }
+  };
+  return (
+    <select onChange={(e) => void update(e.currentTarget.value)} title={rows().join() + JSON.stringify(files())}>
+      <option>{form.stage}</option>
+    </select>
+  );
+}
