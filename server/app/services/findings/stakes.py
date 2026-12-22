@@ -89,6 +89,15 @@ def level(rule: str) -> Stakes:
     return next((stakes for pattern, stakes in PATTERNS if pattern.fullmatch(rule)), "style")
 
 
+# Rules whose findings can carry a level of their own, and the levels they can give.
+OWN_LEVELS: dict[str, tuple[Stakes, ...]] = {"boundary": LEVELS, "import-cycle": ("bug", "style")}
+
+
+def can_be(rule: str, wanted: str) -> bool:
+    """Whether a finding of ``rule`` can have the level ``wanted``."""
+    return wanted in OWN_LEVELS.get(rule, (level(rule),))
+
+
 def of(finding: "Finding") -> Stakes:
     """The finding's own stakes when its rule set them, else its rule's level."""
     return finding.stakes or level(finding.rule)

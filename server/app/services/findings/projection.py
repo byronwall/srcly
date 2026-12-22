@@ -106,6 +106,11 @@ def _summary(tally: Counter, what: str) -> str:
     return f"{what} in {sum(tally.values()):,} files. Most often ({n:,}): {top}" + (f" (and {len(rest)} other reason{'s' if len(rest) > 1 else ''})")
 
 
+def _picked(rule: Optional[str], level: str) -> str:
+    """The pick as a reason names it: the rule, else the level's rules."""
+    return rule or (f"{level}-level rules" if level else "")
+
+
 class Projection:
     """
     A scan snapshot's findings, laid out once: each finding's places, each file's checkers, and each pick's cells.
@@ -172,15 +177,25 @@ class Projection:
             return family(rule) == t.tool and rule not in self.owned
         return t.speaks(rule)
 
-    def state(self, sig: tuple, rule: Optional[str] = None) -> tuple[str, str]:
-        """How a file with signature ``sig`` was checked for ``rule`` (every rule when None), with why when not measured."""
-        key = (sig, rule)
+    def _reports_level(self, i: int, level: str) -> bool:
+        """Whether run ``i`` can report a finding of ``level``. ESLint, Ruff and ast-grep run rules of every level."""
+        t = self.result.tools[i]
+        if t.tool == "tsc":
+            return level == "bug"
+        if t.tool in ("eslint", "ruff", "ast-grep") or t.rules is None:
+            return True
+        return any(stakes.can_be(r, level) for r in t.rules)
+
+    def state(self, sig: tuple, rule: Optional[str] = None, level: str = "") -> tuple[str, str]:
+        """How a file with signature ``sig`` was checked for ``rule``, else for rules of ``level`` (every rule when neither),
+        with why when not measured."""
+        key = (sig, rule, "" if rule else level)
         hit = self._state.get(key)
         if hit is None:
-            hit = self._state[key] = self._file_state(sig, rule)
+            hit = self._state[key] = self._file_state(*key)
         return hit
 
-    def _file_state(self, sig: tuple, rule: Optional[str]) -> tuple[str, str]:
+    def _file_state(self, sig: tuple, rule: Optional[str], level: str) -> tuple[str, str]:
         ext, in_flow, runs = sig
         if self.result.status == "running":
             return "pending", RUNNING_REASON
@@ -206,9 +221,13 @@ class Projection:
                 return "unchecked", facts.NO_JSX if facts.COUNTED[rule] == facts.FORKS else facts.NO_NULL_PROOF
             return "measured", ""
         tools = self.result.tools
-        speaking = [(i, covers, scope, unread) for i, covers, scope, unread in runs if self._speaks(i, rule)]
+        speaking = [(i, covers, scope, unread) for i, covers, scope, unread in runs
+                    if self._speaks(i, rule) and (not level or self._reports_level(i, level))]
+        if level and in_flow and in_flow != DECLARATION and not any(covers for _, covers, _, _ in speaking) \
+                and any(stakes.can_be(r, level) for r in in_flow):
+            return "measured", ""  # the data-flow check read the file for its rules of this level
         if not speaking:
-            what = f"No checker of {rule}" if rule else "No checker"
+            what = f"No checker of {_picked(rule, level)}" if rule or level else "No checker"
             return "none", f"{what} for {ext or 'extensionless'} files"
         # A run that tried a file and could not read it says why, whether or not it lists the file as checked.
         for i, _, _, unread in speaking:
@@ -260,9 +279,9 @@ class Projection:
         found, errors = self.counts(rule, level)
         n = found.get(at, 0)
         if at in self.sig:
-            kind, why = self.state(self.sig[at], rule or None)
+            kind, why = self.state(self.sig[at], rule or None, level)
         elif at in self.below:
-            kind, why = self._folder(rule or None, at, n)
+            kind, why = self._folder(rule or None, level, at, n)
         else:
             running = self.result.status == "running"
             kind, why = ("pending", RUNNING_REASON) if running else ("unchecked", "No file below was checked")
@@ -277,13 +296,14 @@ class Projection:
             return {"count": n, "errors": errors.get(at, 0), "state": kind, "reason": why}
         return {"count": None, "errors": None, "state": kind, "reason": why}
 
-    def _folder(self, rule: Optional[str], at: str, n: int) -> tuple[str, str]:
+    def _folder(self, rule: Optional[str], level: str, at: str, n: int) -> tuple[str, str]:
         """A folder's state from the files below it, by signature: measured, partial, or N/A with the reason they share."""
         counted = False
+        pick = _picked(rule, level)
         gaps: Counter = Counter()
         nones: Counter = Counter()
         for sig, k in self.below[at].items():
-            kind, why = self.state(sig, rule)
+            kind, why = self.state(sig, rule, level)
             if kind == "pending":
                 return "pending", why
             if kind in COUNTED:
@@ -295,15 +315,15 @@ class Projection:
         if counted or n:
             if not gaps:
                 return "measured", ""
-            what = f"Not every file here was checked for {rule}" if rule else "Not every file here was checked"
+            what = f"Not every file here was checked for {pick}" if pick else "Not every file here was checked"
             return "partial", _summary(gaps, what)
         if not gaps:
-            what = f"No checker of {rule}" if rule else "No checker"
+            what = f"No checker of {pick}" if pick else "No checker"
             return "none", next(iter(nones)) if len(nones) == 1 else f"{what} for the files here"
         states = {g.split(":", 1)[0] for g in gaps}
         kind = states.pop() if len(states) == 1 else "unchecked"
         raw = Counter({g.split(": ", 1)[1]: k for g, k in gaps.items()})
-        what = f"No file here was checked for {rule}" if rule else "No file here was checked"
+        what = f"No file here was checked for {pick}" if pick else "No file here was checked"
         return kind, _summary(raw, what)
 
     def cells(self, rule: str = "", level: str = "") -> dict[str, Any]:
