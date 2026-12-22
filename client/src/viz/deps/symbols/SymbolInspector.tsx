@@ -62,10 +62,11 @@ export function SymbolInspector(props: {
   const node = createMemo(() => props.model.byId.get(id()) ?? null);
   const incoming = createMemo(() => rows(props.graph, props.model, id(), "in", props.kinds));
   const outgoing = createMemo(() => rows(props.graph, props.model, id(), "out", props.kinds));
+  const listed = (side: "in" | "out") => (side === "in" ? incoming() : outgoing()).length;
   /** Symbols that reference it (or that it references) and are not in this graph: the list below its count is short by these. */
   const unlisted = (side: "in" | "out") => {
     const n = node();
-    return n ? Math.max(0, side === "in" ? n.inCount - incoming().length : n.outCount - outgoing().length) : 0;
+    return n ? Math.max(0, (side === "in" ? n.inCount : n.outCount) - listed(side)) : 0;
   };
   // Every direct neighbour of the focus is in its graph, except the tests while they are hidden.
   const onlyTests = () => id() === props.graph.focus && !props.graph.truncated && props.testsHidden;
@@ -97,7 +98,7 @@ export function SymbolInspector(props: {
   );
 
   const RefRows = (p: { list: Row[]; side: "in" | "out" }) => (
-    <Show when={p.list.length} fallback={<div class="px-3 py-1.5 text-[11.5px] text-[var(--plc-on-subtle)]">{p.side === "in" ? "Nothing in the index references it." : "It references nothing the index knows."}</div>}>
+    <Show when={p.list.length} fallback={!unlisted(p.side) && <div class="px-3 py-1.5 text-[11.5px] text-[var(--plc-on-subtle)]">{p.side === "in" ? "Nothing in the index references it." : "It references nothing the index knows."}</div>}>
       <ul class="py-1">
         <For each={p.list}>
           {(row) => (
@@ -143,9 +144,10 @@ export function SymbolInspector(props: {
   const Unlisted = (p: { side: "in" | "out" }) => (
     <Show when={unlisted(p.side)}>
       {(n) => (
-        <div class="px-3 pb-2 text-[11.5px] text-[var(--plc-on-subtle)]" data-unlisted={p.side}>
-          <Show when={onlyTests()} fallback={`${n()} more outside this graph`}>
-            {n()} more in test files ·{" "}
+        <div class="px-3 pb-2 text-[11.5px] text-[var(--plc-on-subtle)]" classList={{ "pt-1.5": !listed(p.side) }} data-unlisted={p.side}>
+          {n()} {listed(p.side) ? "more " : ""}
+          <Show when={onlyTests()} fallback="outside this graph">
+            in test files ·{" "}
             <button type="button" class="text-[var(--plc-accent)] hover:underline" onClick={props.onShowTests}>
               Show tests
             </button>
