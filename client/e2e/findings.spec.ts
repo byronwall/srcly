@@ -31,7 +31,7 @@ test("the Findings view lists every finding, filters by rule and opens the code 
   const flow = page.locator("[data-findings-dataflow]");
   await expect(flow).toHaveAttribute("data-findings-dataflow", "na");
   await expect(flow).toContainText("not checked");
-  await expect(flow.getByRole("button", { name: /Run render-path check/ })).toBeVisible();
+  await expect(flow.getByRole("button", { name: /Run data-flow check/ })).toBeVisible();
 
   // A rule's count is the rows it leaves.
   const rule = page.locator('[data-rule="duplicate-type"]');

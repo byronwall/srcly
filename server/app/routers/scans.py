@@ -32,7 +32,7 @@ from pydantic import BaseModel
 from app.models import Node
 from app.routers import analysis as analysis_router
 from app.services import dataflow_checks, scan_jobs
-from app.services.dataflow import signals as dataflow_signals
+from app.services.dataflow import facts as dataflow_facts
 from app.services.scan_jobs import TERMINAL_PHASES, ScanJob
 
 router = APIRouter(prefix="/api/scans", tags=["scans"])
@@ -132,7 +132,7 @@ def get_findings_rows(job_id: str, at: str = "") -> dict:
     job = _job_or_404(job_id)
     result = job.findings_result()
     tools, skipped = _planned(result) if result.status == "ok" else ([], [])
-    flow = dataflow_signals.snapshot(job.root_path, job.fingerprint)
+    flow = dataflow_facts.snapshot(job.root_path, job.fingerprint)
     return surface.payload(Path(result.root), result, tools, skipped, at.strip("/"), flow, job.file_paths())
 
 
@@ -149,7 +149,7 @@ def get_findings_counts(job_id: str, rule: str = "", stakes: str = "") -> dict:
     result = job.findings_result()
     if result.status != "ok":
         return {"status": result.status, "counts": None}
-    flow = dataflow_signals.snapshot(job.root_path, job.fingerprint)
+    flow = dataflow_facts.snapshot(job.root_path, job.fingerprint)
     return {"status": "ok", "counts": surface.counts(Path(result.root), result, rule, stakes, flow, job.file_paths())}
 
 

@@ -110,28 +110,30 @@ def test_a_folder_counts_a_shared_finding_once_and_agrees_with_the_view(tmp_path
 
 
 def test_dataflow_findings_rank_with_the_checks_and_never_move_the_checks_total(tmp_path: Path):
-    from tests.test_dataflow_signals import _result
-    from app.services.dataflow.signals import NOT_RUN, STALE, Signals
+    from tests.test_dataflow_facts import _result
+    from app.services.dataflow.facts import NOT_RUN, STALE, FactsReport
 
     root = tmp_path.resolve()
     (root / "src").mkdir()
-    for name in ("a.tsx", "b.ts"):
+    for name in ("app.ts", "View.tsx"):
         (root / "src" / name).write_text("export {};\n", encoding="utf-8")
-    result = FindingsResult(root=str(root), status="ok", findings=[_finding(root / "src" / "b.ts", 4)])
+    result = FindingsResult(root=str(root), status="ok", findings=[_finding(root / "src" / "app.ts", 4)])
 
-    got = surface.payload(root, result, [], flow=Signals(str(root), "ok", result=_result()))
+    got = surface.payload(root, result, [], flow=FactsReport(str(root), "ok", result=_result()))
     assert got["total"] == 1  # the checks' count, as the tree shows it
+    # The five faults of the saved facts; the outside write and the I/O site are facts, not rows.
     assert got["dataflow"] == {"status": "ok", "reason": "", "total": 5}
     flow_rows = [r for r in got["rows"] if r["source"] == "dataflow"]
     assert {(r["rule"], r["stakes"], r["tool"]) for r in flow_rows} >= {("impossible-defense", "dead", "data flow"), ("context-relay", "style", "data flow")}
     assert [r["id"] for r in got["rows"] if r["source"] == "checks"] == [0]  # check ids stay put
-    # One rank order across both sources: a dead data-flow finding ranks above the style check.
-    assert got["rows"][0]["stakes"] == "dead" and got["rows"][-1]["stakes"] == "style"
-    assert {"rule": "impossible-defense", "stakes": "dead", "source": "dataflow", "count": 3, "status": "ran", "reason": ""} in got["rules"]
-    assert surface.payload(root, result, [], at="src/b.ts", flow=Signals(str(root), "ok", result=_result()))["dataflow"]["total"] == 1
+    assert not {"outside-write", "io-site"} & {r["rule"] for r in flow_rows}
+    # One rank order across both sources: the dropped promise (a bug) first, then dead, then style.
+    assert [r["stakes"] for r in got["rows"]][:2] == ["bug", "dead"] and got["rows"][-1]["stakes"] == "style"
+    assert {"rule": "impossible-defense", "stakes": "dead", "source": "dataflow", "count": 2, "status": "ran", "reason": ""} in got["rules"]
+    assert surface.payload(root, result, [], at="src/View.tsx", flow=FactsReport(str(root), "ok", result=_result()))["dataflow"]["total"] == 2
 
     # Never run, or run on older source: no rows, the reason named, no subtotal.
     for reason in (NOT_RUN, STALE):
-        none = surface.payload(root, result, [], flow=Signals(str(root), "na", reason))
+        none = surface.payload(root, result, [], flow=FactsReport(str(root), "na", reason))
         assert none["dataflow"] == {"status": "na", "reason": reason, "total": None}
         assert [r["source"] for r in none["rows"]] == ["checks"]

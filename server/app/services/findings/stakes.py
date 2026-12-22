@@ -59,7 +59,8 @@ RULES: dict[str, Stakes] = {
     "non-null-chain": "style",
     "explicit-any": "style",
     "export-used-in-file-only": "style",  # the code is used; only its `export` is not
-    # Data-flow signal rules (``srcly report --dataflow``).
+    # Data-flow findings (the data-flow check's file facts; ``facts.LISTED``).
+    "dropped-promise": "bug",  # a promise nothing awaits, returns, stores or catches: its failure is lost
     "impossible-defense": "dead",  # a guard the types and producers say can never fire
     "repeated-fork": "style",
     "context-relay": "style",

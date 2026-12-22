@@ -5,9 +5,10 @@ the view needs to act on it: its id in the scan's result, every other site, the 
 whether ``srcly fix`` would fix it. The total is the findings found; a check that did not run, or ran without
 some files or rules, is named beside it and never read as 0.
 
-Data-flow findings (``srcly report --dataflow``, or the code viewer's render-path check) are rows of the same
+Data-flow findings (the data-flow check's file facts, which the app runs after a scan, or ``srcly report``) are rows of the same
 list, ranked with the rest, with their own subtotal: the scan's checks total, which the tree and the tab show,
-never moves when a data-flow run lands. Saved signals from older source are hidden and named, never mixed in.
+never moves when a data-flow run lands. Saved facts from older source are hidden and named, never mixed in. Outside writes and I/O sites are facts, not
+faults: they are not rows (``facts.LISTED``).
 """
 
 from __future__ import annotations
@@ -22,7 +23,7 @@ from app.services.findings.model import Finding, FindingsResult
 from app.services.findings.tools import Tool
 
 if TYPE_CHECKING:
-    from app.services.dataflow.signals import Signals
+    from app.services.dataflow.facts import FactsReport
 
 Skipped = Sequence[tuple[str, str, str]]
 # The scan tree's files (absolute paths), when known: a finding counts only on these, as the tree counts it.
@@ -30,8 +31,10 @@ Files = Optional[frozenset[str]]
 DATAFLOW_TOOL = "data flow"
 
 
-def every(result: FindingsResult, flow: "Optional[Signals]" = None) -> list[Finding]:
+def every(result: FindingsResult, flow: "Optional[FactsReport]" = None) -> list[Finding]:
     """The checks' findings, then the saved data-flow findings for these very files (none when not ``ok``)."""
+    from app.services.dataflow.facts import LISTED
+
     if flow is None or flow.status != "ok" or flow.result is None:
         return list(result.findings)
     return [
@@ -40,6 +43,7 @@ def every(result: FindingsResult, flow: "Optional[Signals]" = None) -> list[Find
             Finding(path=os.path.join(flow.root, d.file), line=d.line, end_line=d.endLine, column=d.column,
                     rule=d.rule, message=d.message, severity="warning", tool=DATAFLOW_TOOL)
             for d in flow.result.findings
+            if d.rule in LISTED
         ),
     ]
 
@@ -96,7 +100,7 @@ def children(held: set[str], at: str) -> list[str]:
 
 
 def counts(
-    root: Path, result: FindingsResult, rule: str = "", level: str = "", flow: "Optional[Signals]" = None, files: Files = None
+    root: Path, result: FindingsResult, rule: str = "", level: str = "", flow: "Optional[FactsReport]" = None, files: Files = None
 ) -> dict[str, int]:
     """
     How many of the rows the view lists (of ``rule`` and ``level`` when given) each file and folder holds, each
@@ -110,7 +114,7 @@ def counts(
     return dict(out)
 
 
-def rows(root: Path, result: FindingsResult, at: str = "", flow: "Optional[Signals]" = None, files: Files = None) -> list[dict[str, Any]]:
+def rows(root: Path, result: FindingsResult, at: str = "", flow: "Optional[FactsReport]" = None, files: Files = None) -> list[dict[str, Any]]:
     """
     The ranked rows of the findings in ``at`` (relative to ``root``; ``""`` is the whole scan). A row's ``id`` is
     its index in ``every(result, flow)``: the checks' findings first, so their ids do not move with data flow.
@@ -150,7 +154,7 @@ def payload(
     tools: Sequence[Tool],
     skipped: Skipped = (),
     at: str = "",
-    flow: "Optional[Signals]" = None,
+    flow: "Optional[FactsReport]" = None,
     files: Files = None,
 ) -> dict[str, Any]:
     """

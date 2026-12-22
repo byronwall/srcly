@@ -10,7 +10,7 @@ const COPY: Record<CheckKind, { title: string; scope: string }> = {
 
 /**
  * Run the data-flow check behind this file's N/A rows (#877), or the `offers` a caller names (the Findings
- * view offers the render-path check, which saves the data-flow findings). The render-path check says what it
+ * view offers the data-flow check, which saves the data-flow findings). The render-path check says what it
  * covers and asks first; either one shows progress, can be cancelled and retried, and on success the scan's
  * values are fetched again, so the open file updates in place, and `onDone` runs.
  */

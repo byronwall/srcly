@@ -245,7 +245,7 @@ function RuleList(props: {
 
 /**
  * The data-flow source under the rules: its subtotal when its findings are in the list, else why not (never run,
- * or run on older source, whose findings stay hidden) with the render-path check that saves them, and the CLI.
+ * or run on older source, whose findings stay hidden) with the data-flow check that saves them, and the CLI.
  */
 function DataflowSource(props: { data: FindingsPayload; onDone: () => void; unchecked: string | null }) {
   const flow = () => props.data.dataflow;
@@ -266,7 +266,7 @@ function DataflowSource(props: { data: FindingsPayload; onDone: () => void; unch
       </Show>
       <Show when={flow().status !== "ok"}>
         <p class="mt-1 text-[11.5px] leading-snug text-[var(--plc-on-muted)]">{flow().reason}</p>
-        <DataflowChecks offers={[{ kind: "render", refresh: stale() }]} onDone={props.onDone} />
+        <DataflowChecks offers={[{ kind: "facts", refresh: stale() }]} onDone={props.onDone} />
       </Show>
     </div>
   );
