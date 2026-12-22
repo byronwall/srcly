@@ -78,14 +78,18 @@ def payload(view: Projection, at: str = "") -> dict[str, Any]:
 
     result, flow = view.result, view.flow
     checks = [t.summary() for t in result.tools]
-    dataflow = {"status": flow.status if flow else "na", "reason": flow.reason if flow else "", "total": None, "here": ""}
+    dataflow = {"status": flow.status if flow else "na", "reason": flow.reason if flow else "", "total": None, "here": "", "kinds": []}
     if result.status != "ok":
         return {"status": result.status, "reason": result.reason or "", "at": at, "total": None, "here": None, "complete": False,
                 "outside": 0, "levels": {}, "checks": checks, "not_checked": [], "dataflow": dataflow, "rules": [], "rows": []}
     found = rows(view, at)
     here = view.cell(at=at)
     if dataflow["status"] == "ok":
-        flowed = next((c for c in (view.cell(r, at=at) for r in LISTED) if c["count"] is not None), view.cell(LISTED[0], at=at))
+        cells = {r: view.cell(r, at=at) for r in LISTED}
+        flowed = next((c for c in cells.values() if c["count"] is not None), cells[LISTED[0]])
+        # Every kind data flow can report, with a 0 where it looked and found none, and N/A (null) where it could not.
+        dataflow["kinds"] = [{"rule": r, "stakes": stakes.level(r), "count": c["count"], "status": STATUS.get(c["state"], c["state"]), "reason": c["reason"]}
+                             for r, c in cells.items()]
         dataflow["total"] = sum(r["source"] == "dataflow" and not r["outside"] for r in found)
         # Data flow ran, but measured no rule in any file here: not a 0.
         dataflow["here"] = "" if flowed["count"] is not None else flowed["reason"]

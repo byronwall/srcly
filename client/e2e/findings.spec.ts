@@ -34,6 +34,7 @@ test("the Findings view lists every finding, filters by rule and opens the code 
     const state = await flow.getAttribute("data-findings-dataflow");
     if (state === "ok") {
       await expect(page.locator("[data-findings-dataflow-total]")).toBeVisible({ timeout: 1000 });
+      await expect(flow.locator("[data-flow-kind]")).toHaveCount(5, { timeout: 1000 });
     } else {
       expect(state).toBe("na");
       await expect(flow).toContainText("not checked", { timeout: 1000 });

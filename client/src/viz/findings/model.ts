@@ -56,6 +56,15 @@ export interface RuleEntry {
   reason: string;
 }
 
+/** One kind of finding data flow can report: 0 where it looked and found none, null where it could not look (why in `reason`). */
+export interface FlowKind {
+  rule: string;
+  stakes: Stakes;
+  count: number | null;
+  status: string;
+  reason: string;
+}
+
 export interface FindingsPayload {
   status: "ok" | "running" | "na";
   reason: string;
@@ -74,7 +83,7 @@ export interface FindingsPayload {
   checks: FindingsTool[];
   not_checked: { checker: string; reason: string }[];
   /** Saved data-flow findings for these files: `ok` with their subtotal here, or N/A naming why (never run, older source). */
-  dataflow: { status: "ok" | "na"; reason: string; total: number | null; here: string };
+  dataflow: { status: "ok" | "na"; reason: string; total: number | null; here: string; kinds: FlowKind[] };
   rules: RuleEntry[];
   rows: FindingRow[];
 }

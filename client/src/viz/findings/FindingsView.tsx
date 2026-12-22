@@ -52,7 +52,7 @@ export default function FindingsView(props: { rootPath: string; onOpenAt: (at: s
     if (location().view === "findings" && scope()) go({ at: parentAt(scope()) ?? "" });
   });
 
-  const pick = (r?: RuleEntry, level?: Stakes) => replace({ frule: r?.rule, fstakes: r?.stakes ?? level, frow: undefined });
+  const pick = (r?: Pick<RuleEntry, "rule" | "stakes">, level?: Stakes) => replace({ frule: r?.rule, fstakes: r?.stakes ?? level, frow: undefined });
   const open = (row: FindingRow, at = row.open) => {
     if (!at) return;
     replace({ frow: String(row.id) });
@@ -255,7 +255,7 @@ function RuleList(props: {
   data: FindingsPayload;
   rule?: string;
   stakes?: Stakes;
-  onPick: (r?: RuleEntry, level?: Stakes) => void;
+  onPick: (r?: Pick<RuleEntry, "rule" | "stakes">, level?: Stakes) => void;
   onDataflow: () => void;
   flowUnchecked: string | null;
 }) {
@@ -319,16 +319,30 @@ function RuleList(props: {
           );
         }}
       </For>
-      <DataflowSource data={props.data} onDone={props.onDataflow} unchecked={props.flowUnchecked} />
+      <DataflowSource
+        data={props.data}
+        rule={props.rule}
+        stakes={props.stakes}
+        onPick={props.onPick}
+        onDone={props.onDataflow}
+        unchecked={props.flowUnchecked}
+      />
     </nav>
   );
 }
 
 /**
- * The data-flow source under the rules: its subtotal when its findings are in the list, else why not (never run,
+ * The data-flow source under the rules: its subtotal by kind when its findings are in the list, else why not (never run,
  * or run on older source, whose findings stay hidden) with the data-flow check that saves them, and the CLI.
  */
-function DataflowSource(props: { data: FindingsPayload; onDone: () => void; unchecked: string | null }) {
+function DataflowSource(props: {
+  data: FindingsPayload;
+  rule?: string;
+  stakes?: Stakes;
+  onPick: (r?: Pick<RuleEntry, "rule" | "stakes">) => void;
+  onDone: () => void;
+  unchecked: string | null;
+}) {
   const flow = () => props.data.dataflow;
   const stale = () => flow().reason.startsWith("Checked on older source");
   return (
@@ -344,6 +358,37 @@ function DataflowSource(props: { data: FindingsPayload; onDone: () => void; unch
       </div>
       <Show when={props.unchecked}>
         <p class="mt-1 text-[11.5px] leading-snug text-[var(--plc-on-muted)]">{props.unchecked}</p>
+      </Show>
+      <Show when={!props.unchecked && flow().status === "ok"}>
+        <div class="-mx-1.5 mt-0.5">
+          <For each={flow().kinds}>
+            {(k) => {
+              const on = () => props.rule === k.rule && props.stakes === k.stakes;
+              return (
+                <button
+                  type="button"
+                  class="flex w-full items-baseline gap-2 rounded px-1.5 py-[3px] text-left text-[12px] outline-none enabled:cursor-pointer enabled:hover:bg-[var(--plc-surface-hover)] enabled:active:bg-[var(--plc-surface-pressed)] disabled:text-[var(--plc-on-subtle)]"
+                  classList={{ "bg-[var(--plc-surface-muted)]": on() }}
+                  disabled={!k.count && !on()}
+                  aria-pressed={on()}
+                  title={k.status === "ran" ? `${k.rule}: also listed under ${STAKES.find((s) => s.id === k.stakes)!.label}` : `${k.rule}: ${k.reason}`}
+                  data-flow-kind={k.rule}
+                  onClick={() => props.onPick(on() ? undefined : k)}
+                >
+                  <i class="h-[7px] w-[7px] shrink-0 self-center rounded-full" style={{ background: DOT[k.stakes] }} />
+                  <span class="min-w-0 flex-1 truncate font-mono text-[11.5px]">{k.rule}</span>
+                  <span class="plc-data-sm shrink-0 tabular-nums text-[var(--plc-on-muted)]" data-flow-count>
+                    {k.count === null ? "N/A" : nf.format(k.count)}
+                    {k.count === null || k.status === "ran" ? "" : "*"}
+                  </span>
+                </button>
+              );
+            }}
+          </For>
+        </div>
+        <p class="mt-1 text-[11.5px] leading-snug text-[var(--plc-on-subtle)]">
+          Outside writes and I/O sites are metrics, not findings: pick them as the treemap's color.
+        </p>
       </Show>
       <Show when={flow().status !== "ok"}>
         <p class="mt-1 text-[11.5px] leading-snug text-[var(--plc-on-muted)]">{flow().reason}</p>

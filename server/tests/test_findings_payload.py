@@ -77,7 +77,7 @@ def test_payload_when_checks_did_not_run_names_why_and_counts_nothing(tmp_path: 
         got = surface.payload(_view(root, FindingsResult(root=str(root), status=status, reason=reason)), at="a")
         assert got == {"status": status, "reason": reason, "at": "a", "total": None, "here": None, "complete": False, "outside": 0,
                        "levels": {}, "checks": [], "not_checked": [], "rules": [], "rows": [],
-                       "dataflow": {"status": "na", "reason": "", "total": None, "here": ""}}
+                       "dataflow": {"status": "na", "reason": "", "total": None, "here": "", "kinds": []}}
 
 
 def test_payload_names_each_part_sorts_rules_and_carries_a_partial_rule(tmp_path: Path):
