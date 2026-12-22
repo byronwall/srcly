@@ -9,7 +9,10 @@ Walks the TS/JS import graph from the entries and reports:
 
 ``new URL("./x.worker.ts", import.meta.url)``, a Vite query import
 (``./x.ts?worker``) and ``ssrLoadModule("/src/prerender.tsx")`` (from the
-package folder) count as imports of the whole file. A ``?raw`` import reads the
+package folder) count as imports of the whole file. So do ``import(X)`` and
+``new URL(X, import.meta.url)`` when ``X`` is one of the strings a ``const``
+object or array in the file lists (``COMMANDS[name]``): each listed file counts. A
+``?raw`` import reads the
 file as text: the file is used, but its own imports are not. Files under
 ``examples`` and ``fixtures`` folders, and under a top-level ``docs`` folder,
 are sample data and are not checked.
@@ -34,7 +37,11 @@ Entries, with no configuration:
   imports, or in a package's
   ``.*rc*`` files that names a source file (``"./src/ws/jobs.ts"`` in a Vite
   route table, a Vitest alias target, an oxlint JS plugin);
-- ``index.html`` script sources;
+- ``index.html`` script sources, and those of any other ``.html`` page outside
+  sample data: ``viewer.js`` beside the page is the output of ``viewer.ts``;
+- the script a file starts with ``spawn``, ``execFile`` or ``fork``, and the
+  modules it preloads there (``spawn(process.execPath, ["--import", join(repo,
+  "scripts/clock.ts"), ...])``), when that file is reached;
 - a browser extension's files: every script its ``manifest.json`` names
   (``service_worker``, ``content_scripts``), the script sources of the HTML
   pages it names (``default_popup``), and the ``files: [...]`` that the
@@ -73,7 +80,7 @@ from pathlib import Path
 from typing import Iterable, Iterator, Optional
 from urllib.parse import unquote
 
-from app.services import srcly_config
+from app.services import inputs, srcly_config
 from app.services.deps.common import is_test_path, walk_source_files
 from app.services.deps.typescript_deps import _JSON_IMPORT, TS_EXTENSIONS, TsFileInfo, TsImport, TsModuleResolver, parse_ts_file
 from app.services.findings import confidence
@@ -233,6 +240,19 @@ class Graph:
         source = info.tree_root.text.decode("utf-8", "replace") if info.tree_root is not None else ""
         for spec in _NEW_URL.findall(source):
             info.imports.append(TsImport(source=spec, kind="url"))
+        for spec in _table_paths(info.tree_root):
+            info.imports.append(TsImport(source=spec if spec.startswith((".", "/")) else f"./{spec}", kind="url"))
+        for spec, elsewhere in _spawned_scripts(info.tree_root):
+            if elsewhere:
+                tail = "/" + spec.lstrip("./")
+                for other in self.infos:
+                    if other.as_posix().endswith(tail):
+                        info.imports.append(TsImport(source="./" + os.path.relpath(other, f.parent), kind="url"))
+            # `join(repo, "scripts/x.ts")`, or a `cwd` option: the folder is a value srcly cannot read, so the usual
+            # ones are tried, and with a `cwd` every file whose path ends so.
+            pkg = next((d for d in f.parents if d == self.root or (d / "package.json").is_file()), self.root)
+            for base in dict.fromkeys((f.parent, pkg, self.root)):
+                info.imports.append(TsImport(source="./" + os.path.relpath(base / spec.lstrip("/"), f.parent), kind="url"))
         for spec in [*_SSR_LOAD.findall(source), *_ssr_paths(info.tree_root)]:
             # The path is from the server's root: the package folder, or a `root` a Vite config sets. Each one that
             # holds the file counts: keeping one too many is the safe side.
@@ -431,6 +451,36 @@ def _vite_roots(graph: Graph) -> set[Path]:
     return out
 
 
+# Pages past this size are reports with their data inlined, not a site's pages.
+_MAX_PAGE_BYTES = 2_000_000
+
+
+def _static_pages(graph: Graph) -> set[Path]:
+    """
+    The sources behind the scripts of every ``.html`` page: ``viewer.js`` is ``viewer.ts`` beside it, or the
+    source of a build output. A ``/`` path is from the page's own folder or its package.
+    """
+    out: set[Path] = set()
+    for rel, page in _html_files(graph.root).items():
+        if _sample_data(rel) or is_test_path(rel):
+            continue
+        inputs.note(page)  # a built page can be ignored by Git, so the saved result cannot see it change otherwise
+        try:
+            if page.stat().st_size > _MAX_PAGE_BYTES:
+                continue
+        except OSError:
+            continue
+        pkg = next((d for d in page.parents if d == graph.root or (d / "package.json").is_file()), graph.root)
+        for site in dict.fromkeys((page.parent, pkg)):
+            for path in _page_scripts(page, site):
+                hit = graph.resolver._try_module(path)
+                if hit is not None:
+                    out.add(hit)
+                elif pkg in path.parents and ".." not in path.parts:
+                    out.update(graph.resolver.output_source(pkg, path.relative_to(pkg).as_posix()))
+    return out
+
+
 def _next_app_entries(graph: Graph) -> set[Path]:
     """Next.js entries: the files it loads by name under ``app/`` or ``src/app/``, and its root hook files."""
     roots = {f.parent for f in graph.infos if _NEXT_CONFIG.match(f.name)}
@@ -622,6 +672,149 @@ def _paths(node, consts: dict[bytes, list], depth: int) -> Optional[set[str]]:
     return None
 
 
+def _bare(node):
+    """``node`` without parentheses, ``as const`` and ``satisfies T``."""
+    while node is not None and node.type in ("parenthesized_expression", "as_expression", "satisfies_expression") and node.named_children:
+        node = node.named_children[0]
+    return node
+
+
+def _choices(node, consts: dict[bytes, list], depth: int = 0) -> list:
+    """The nodes ``node`` can evaluate to: through a ``const``, ``?:``, ``a ?? b``, and a lookup in a ``const``
+    object or array (``COMMANDS[name]``: every value; ``COMMANDS.init``: that one)."""
+    node = _bare(node)
+    if node is None or depth > 6:
+        return []
+    if node.type == "identifier":
+        return [c for v in consts.get(node.text, []) for c in _choices(v, consts, depth + 1)]
+    if node.type == "ternary_expression":
+        return [c for part in ("consequence", "alternative") for c in _choices(node.child_by_field_name(part), consts, depth + 1)]
+    if node.type == "binary_expression" and node.child_by_field_name("operator").text in (b"??", b"||"):
+        return [c for part in ("left", "right") for c in _choices(node.child_by_field_name(part), consts, depth + 1)]
+    if node.type in ("subscript_expression", "member_expression"):
+        index = node.child_by_field_name("index" if node.type == "subscript_expression" else "property")
+        key = index.text if node.type == "member_expression" else index.text[1:-1] if index.type == "string" else None
+        out = []
+        for holder in _choices(node.child_by_field_name("object"), consts, depth + 1):
+            if holder.type == "array" and node.type == "subscript_expression":
+                values = holder.named_children
+            elif holder.type == "object":
+                pairs = [(p.child_by_field_name("key"), p.child_by_field_name("value")) for p in holder.named_children if p.type == "pair"]
+                values = [v for k, v in pairs if key is None or k.text.strip(b"\"'") == key]
+            else:
+                continue
+            out += [c for v in values for c in _choices(v, consts, depth + 1)]
+        return out
+    return [node]
+
+
+def _literal(node) -> Optional[str]:
+    if node.type == "string" or node.type == "template_string" and not any(c.type == "template_substitution" for c in node.children):
+        return node.text.decode("utf-8", "replace")[1:-1]
+    return None
+
+
+def _calls(root) -> Iterator:
+    stack = [root]
+    while stack:
+        node = stack.pop()
+        stack.extend(node.children)
+        if node.type in ("call_expression", "new_expression"):
+            yield node
+
+
+def _table_paths(root) -> list[str]:
+    """
+    The files that ``import(X)`` or ``new URL(X, import.meta.url)`` can load when ``X`` is not a literal but comes from
+    strings the file lists: a dispatch table (``new URL(COMMANDS[command], import.meta.url)``). Strings that are only
+    listed, and an ``X`` srcly cannot read, add none.
+    """
+    if root is None or (b"import(" not in root.text and b"import.meta.url" not in root.text):
+        return []
+    out: list[str] = []
+    consts: Optional[dict[bytes, list]] = None
+    for call in _calls(root):
+        args = call.child_by_field_name("arguments")
+        argv = args.named_children if args is not None else []
+        if call.type == "new_expression":
+            if call.child_by_field_name("constructor").text != b"URL" or len(argv) != 2 or argv[1].text != b"import.meta.url":
+                continue
+        elif call.child_by_field_name("function").type != "import" or not argv:
+            continue
+        if _literal(argv[0]) is not None:
+            continue  # read as a plain import
+        consts = _consts(root) if consts is None else consts
+        out += [s for c in _choices(argv[0], consts) if (s := _literal(c)) is not None and _SCRIPT.search(s)]
+    return sorted(set(out))
+
+
+_SPAWNERS = frozenset({"spawn", "spawnSync", "execFile", "execFileSync", "fork"})
+_JOINERS = frozenset({"join", "resolve"})
+
+
+def _script_path(node, consts: dict[bytes, list]) -> list[str]:
+    """The script paths ``node`` names: a literal, or the literal tail of ``join(repo, "scripts", "x.ts")``."""
+    out = []
+    for c in _choices(node, consts):
+        text = _literal(c)
+        if text is None and c.type == "call_expression":
+            fn = c.child_by_field_name("function")
+            last = fn.child_by_field_name("property") if fn.type == "member_expression" else fn
+            argv = c.child_by_field_name("arguments").named_children
+            tail = [_literal(a) for a in argv[1:]]
+            if last.text.decode() in _JOINERS and tail and None not in tail:
+                text = "/".join(t for t in tail if t is not None)
+        if text is not None and _SCRIPT.search(text):
+            out.append(text)
+    return out
+
+
+def _spawned_scripts(root) -> list[tuple[str, bool]]:
+    """
+    The scripts a file starts as another process: the first argument of ``fork``, and for a JavaScript runner
+    (``process.execPath``, ``"node"``, ``"tsx"``) the script and the modules it preloads. Other arguments are the
+    script's own, and name no script. Each comes with whether it is a
+    plain path in a call that sets a ``cwd``, which the path is then from.
+    """
+    if root is None or not any(s.encode() in root.text for s in _SPAWNERS):
+        return []
+    out: list[tuple[str, bool]] = []
+    consts: Optional[dict[bytes, list]] = None
+    for call in _calls(root):
+        fn = call.child_by_field_name("function") if call.type == "call_expression" else None
+        last = fn.child_by_field_name("property") if fn is not None and fn.type == "member_expression" else fn
+        args = call.child_by_field_name("arguments")
+        argv = args.named_children if args is not None else []
+        if last is None or last.text.decode("utf-8", "replace") not in _SPAWNERS or not argv:
+            continue
+        consts = _consts(root) if consts is None else consts
+        moved = any(_literal(k) == "cwd" or k.text == b"cwd" for a in argv[1:] for o in _choices(a, consts) if o.type == "object"
+                    for p in o.named_children for k in [p.child_by_field_name("key") or p])
+        if last.text == b"fork":
+            out += [(s, moved and _literal(argv[0]) is not None) for s in _script_path(argv[0], consts)]
+            continue
+        if argv[0].text != b"process.execPath" and not any(_literal(c) in _RUNNERS for c in _choices(argv[0], consts)):
+            continue
+        flag = ""
+        for word in (w for a in (_choices(argv[1], consts) if len(argv) > 1 else []) if a.type == "array" for w in a.named_children):
+            text = _literal(word) or ""
+            if flag in _PRELOAD_FLAGS:
+                out += [(s, moved and _literal(word) is not None) for s in _script_path(word, consts)]
+                flag = ""
+            elif text in _EVAL_FLAGS:
+                break
+            elif text.startswith("-"):
+                flag = text
+            elif word.type != "spread_element" and (found := _script_path(word, consts)):
+                out += [(s, moved and _literal(word) is not None) for s in found]
+                break
+            elif word.type != "spread_element" and not flag and text not in ("run", "watch"):
+                break
+            else:
+                flag = ""
+    return sorted(set(out))
+
+
 def _injected_files(root) -> list[str]:
     """
     The string literals of a ``files: [...]`` in the arguments of an injection call (``_INJECTORS``), written
@@ -792,6 +985,7 @@ def find_entries(graph: Graph, extra_globs: Iterable[str] = ()) -> tuple[set[Pat
             if rc.is_file():
                 prod |= _strings_to_files(rc.read_text(encoding="utf-8", errors="replace"), pkg, graph)
     prod |= _page_entries(graph)
+    prod |= _static_pages(graph)
     prod |= _next_app_entries(graph)
     # A manifest can sit above every source file (`extension/manifest.json` over `extension/src/`).
     folders = {d for f in graph.infos for d in f.parents if d == root or root in d.parents}
