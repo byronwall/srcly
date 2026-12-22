@@ -1,0 +1,65 @@
+{
+ "case": "strongest-pick",
+ "brief": "cold",
+ "n": 1,
+ "model": "claude-sonnet-5-5",
+ "commit": "6f4cbe83104e324e2e386261e49ef22f255532b1",
+ "cost": 0.0475691,
+ "end": {
+  "outcome": "done",
+  "answer": "Best match: Senior Product Engineer, Dashboard and CLI at Copperleaf Labs. It scores 100, and you meet all 5 of its requirements. Second best: Senior Product Engineer, Reporting at Northwind Analytics. It scores 88 and you meet 3 of 4 requirements. The one you can't show is \"Systems with millions of users\" (scale), marked as gap GAP-01.\n\nThe Shortlist tab holds 3 jobs. The third is Senior Frontend Engineer, Learner Experience at Brightpath, which scores 73. I took \"set aside\" to mean the shortlist.\n\nCopperleaf's listing says \"applied here 14d ago\", but that seems to be a different Copperleaf posting, Founding Engineer, Web. This posting is only shortlisted. I didn't open the application or timeline to confirm that.",
+  "ease": 6,
+  "hardest": "Working out which jobs were \"set aside\". I guessed the Shortlist tab. The \"applied here\" label on Copperleaf was also slightly confusing.",
+  "ok": true,
+  "url": "/postings?status=shortlist&sel=postings%2Fnorthwind-analytics%2Fsenior-product-engineer.md",
+  "actions": 3,
+  "seconds": 13
+ },
+ "log": [
+  {
+   "act": "click",
+   "expect": "postings list",
+   "last": "first_action",
+   "ms": 2823,
+   "label": "a: Postings, 8 untriaged postings",
+   "editable": false,
+   "x": 71,
+   "y": 148,
+   "url": "/postings",
+   "hits": [
+    0
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "shortlist",
+   "last": "as_expected",
+   "ms": 5146,
+   "label": "button: Shortlist 3",
+   "editable": false,
+   "x": 298,
+   "y": 31,
+   "url": "/postings?status=shortlist",
+   "hits": [
+    0,
+    1
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "Northwind details",
+   "last": "as_expected",
+   "ms": 8207,
+   "label": "div: Senior Product Engineer, Reporting",
+   "editable": false,
+   "x": 346,
+   "y": 203,
+   "url": "/postings?status=shortlist&sel=postings%2Fnorthwind-analytics%2Fsenior-product-engineer.md",
+   "hits": [
+    0,
+    1,
+    3
+   ]
+  }
+ ]
+}

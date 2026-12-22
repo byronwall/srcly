@@ -1,0 +1,65 @@
+{
+ "case": "fix-wording",
+ "brief": "cold",
+ "n": 2,
+ "model": "claude-sonnet-5-5",
+ "commit": "ac090d632f78b8abecd266b7f508b0095e645b7c",
+ "cost": 0.053080100000000005,
+ "end": {
+  "outcome": "gave_up",
+  "answer": "I didn't change the wording. The item is W1 of TASK-0103, \"Profile a cold load and list the top five costs\". I couldn't find a way to edit its text directly. The only option was \"Update\", which saved a note for Codex under Up next. The note asks it to change \"top five\" to \"top ten\" in the title and prompt. The title and prompt still say five until Codex or someone else applies that note.",
+  "ease": 3,
+  "hardest": "I wanted to edit the step's title and prompt directly. The step view only offered Start, Note, Up next, Send to agent and Update, and Update only queues a request for Codex. It doesn't edit the text.",
+  "ok": false,
+  "url": "/",
+  "actions": 4,
+  "seconds": 17
+ },
+ "log": [
+  {
+   "act": "click",
+   "expect": "open task 0103",
+   "last": "first_action",
+   "ms": 3136,
+   "label": "button: Cut dashboard cold start under two seconds",
+   "editable": false,
+   "x": 544,
+   "y": 320,
+   "url": "/?step=TASK-0103%3AW1",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "edit form",
+   "last": "as_expected",
+   "ms": 5196,
+   "label": "button: Update",
+   "editable": false,
+   "x": 773,
+   "y": 179,
+   "url": "/",
+   "hits": []
+  },
+  {
+   "act": "type",
+   "expect": "text entered",
+   "last": "as_expected",
+   "ms": 9226,
+   "text": "Change \"top five costs\" to \"top ten costs\" in the title and prompt (list the ten largest costs).",
+   "url": "/",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "save",
+   "last": "as_expected",
+   "ms": 12557,
+   "label": "button: Save note",
+   "editable": false,
+   "x": 897,
+   "y": 509,
+   "url": "/",
+   "hits": []
+  }
+ ]
+}

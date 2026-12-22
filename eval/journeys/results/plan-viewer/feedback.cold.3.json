@@ -1,0 +1,98 @@
+{
+ "case": "feedback",
+ "brief": "cold",
+ "n": 3,
+ "model": "claude-sonnet-5-5",
+ "commit": "ac090d632f78b8abecd266b7f508b0095e645b7c",
+ "cost": 0.0656853,
+ "end": {
+  "outcome": "done",
+  "answer": "I saved routine feedback on the \"Investigate slow invitations\" recommendation from the Delivery audit routine. It reads: \"When recommending an investigation into slow invitations, also state who already owns the problem.\" The app showed \"Feedback saved\". The recommendation is still waiting on you. I didn't queue or disregard it.",
+  "ease": 6,
+  "hardest": "Working out where to leave a note for future runs. The \"Give feedback\" button on the recommendation, which says it leaves the decision open, turned out to be the right place.",
+  "ok": true,
+  "url": "/?view=routines&routine=delivery-audit&read=routine%3Adelivery-audit%3Aoct-21%3Alatency",
+  "actions": 6,
+  "seconds": 20
+ },
+ "log": [
+  {
+   "act": "click",
+   "expect": "routines list",
+   "last": "first_action",
+   "ms": 3977,
+   "label": "button: Routines 4",
+   "editable": false,
+   "x": 41,
+   "y": 221,
+   "url": "/?view=routines",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "delivery audit",
+   "last": "as_expected",
+   "ms": 6079,
+   "label": "option: Delivery audit Weekdays at 08:00 · last Oct 21 2",
+   "editable": false,
+   "x": 384,
+   "y": 173,
+   "url": "/?view=routines&routine=delivery-audit",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "recommendation detail",
+   "last": "as_expected",
+   "ms": 8674,
+   "label": "a: Investigate slow invitations",
+   "editable": false,
+   "x": 727,
+   "y": 244,
+   "url": "/?view=routines&routine=delivery-audit&read=routine%3Adelivery-audit%3Aoct-21%3Alatency",
+   "hits": [
+    1
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "feedback box",
+   "last": "as_expected",
+   "ms": 11171,
+   "label": "button: Give feedback",
+   "editable": false,
+   "x": 1169,
+   "y": 226,
+   "url": "/?view=routines&routine=delivery-audit&read=routine%3Adelivery-audit%3Aoct-21%3Alatency",
+   "hits": [
+    1,
+    2
+   ]
+  },
+  {
+   "act": "type",
+   "expect": "text entered",
+   "last": "as_expected",
+   "ms": 13228,
+   "text": "When recommending an investigation into slow invitations, also state who already owns the problem.",
+   "url": "/?view=routines&routine=delivery-audit&read=routine%3Adelivery-audit%3Aoct-21%3Alatency",
+   "hits": [
+    1,
+    2,
+    3
+   ]
+  },
+  {
+   "act": "press",
+   "expect": "saved",
+   "last": "as_expected",
+   "ms": 16541,
+   "key": "Enter",
+   "url": "/?view=routines&routine=delivery-audit&read=routine%3Adelivery-audit%3Aoct-21%3Alatency",
+   "hits": [
+    1,
+    4
+   ]
+  }
+ ]
+}

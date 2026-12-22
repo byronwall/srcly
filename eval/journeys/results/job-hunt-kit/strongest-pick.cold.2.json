@@ -1,0 +1,65 @@
+{
+ "case": "strongest-pick",
+ "brief": "cold",
+ "n": 2,
+ "model": "claude-sonnet-5-5",
+ "commit": "6f4cbe83104e324e2e386261e49ef22f255532b1",
+ "cost": 0.04642199999999999,
+ "end": {
+  "outcome": "done",
+  "answer": "Of your 3 shortlisted jobs, the best match is Senior Product Engineer, Dashboard and CLI at Copperleaf Labs. It scores 100 and meets 5 of 5 requirements. The app does show \"applied here 14d ago\" next to Copperleaf. I took that to mean an earlier application to a different Copperleaf posting, not this one. The Pipeline page lists a separate Copperleaf Senior Full-Stack Engineer role as awaiting reply.\n\nThe second-best is Senior Product Engineer, Reporting at Northwind Analytics. It scores 88 and meets 3 of 4 requirements. The one it asks for that you can't show is \"Systems with millions of users\", a scale requirement that the app marks as a gap (GAP-01).\n\nThe third shortlisted job is Senior Frontend Engineer, Learner Experience at Brightpath Learning, which scores 73.",
+  "ease": 6,
+  "hardest": "Working out which jobs I had \"set aside\". I guessed the Shortlist tab. The \"applied here 14d ago\" label on the top posting was also ambiguous.",
+  "ok": true,
+  "url": "/postings?status=shortlist&sel=postings%2Fnorthwind-analytics%2Fsenior-product-engineer.md",
+  "actions": 3,
+  "seconds": 14
+ },
+ "log": [
+  {
+   "act": "click",
+   "expect": "postings list",
+   "last": "first_action",
+   "ms": 3063,
+   "label": "a: Postings, 8 untriaged postings",
+   "editable": false,
+   "x": 71,
+   "y": 148,
+   "url": "/postings",
+   "hits": [
+    0
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "shortlist",
+   "last": "as_expected",
+   "ms": 5181,
+   "label": "button: Shortlist 3",
+   "editable": false,
+   "x": 298,
+   "y": 31,
+   "url": "/postings?status=shortlist",
+   "hits": [
+    0,
+    1
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "Northwind details",
+   "last": "as_expected",
+   "ms": 8965,
+   "label": "div: Senior Product Engineer, Reporting",
+   "editable": false,
+   "x": 345,
+   "y": 202,
+   "url": "/postings?status=shortlist&sel=postings%2Fnorthwind-analytics%2Fsenior-product-engineer.md",
+   "hits": [
+    0,
+    1,
+    3
+   ]
+  }
+ ]
+}

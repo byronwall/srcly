@@ -1,0 +1,147 @@
+{
+ "case": "swap-two-players",
+ "brief": "cold",
+ "n": 3,
+ "model": "claude-sonnet-5-5",
+ "commit": "17cc9905f0b2696c8d0d390d13823e12fcb9ed48",
+ "cost": 0.0982798,
+ "end": {
+  "outcome": "done",
+  "answer": "In the Harbor Foxes plan, Wren and Maren traded places in Q3 0–7. Wren moved from Right Defense to Left Forward, and Maren moved from Left Forward to Right Defense. I checked the republished grid, and nothing else in the plan changed. The plan is published again, so the changed version is the final one.\n\nThe swap added locks to some cells. I removed all of them, because the plan had none before. I didn't recheck the quality warnings after the swap.",
+  "ease": 5,
+  "hardest": "Making the swap. I had to click \"Edit again\" on the published plan, then drag one player onto the other. The drag added locks I hadn't asked for, so I cleared them before republishing.",
+  "ok": true,
+  "url": "/games/00000000-0000-4000-8002-000000000005/schedule",
+  "actions": 9,
+  "seconds": 28
+ },
+ "log": [
+  {
+   "act": "click",
+   "expect": "open plan",
+   "last": "as_expected",
+   "ms": 3398,
+   "label": "button: Review game plan",
+   "editable": false,
+   "x": 920,
+   "y": 410,
+   "url": "/games/00000000-0000-4000-8002-000000000005",
+   "hits": []
+  },
+  {
+   "act": "scroll",
+   "expect": "see more",
+   "last": "as_expected",
+   "ms": 6412,
+   "label": "div: Tove In Out ?",
+   "editable": false,
+   "x": 640,
+   "y": 500,
+   "url": "/games/00000000-0000-4000-8002-000000000005",
+   "hits": []
+  },
+  {
+   "act": "scroll",
+   "expect": "top",
+   "last": "as_expected",
+   "ms": 8977,
+   "label": "div: Odette In Out ?",
+   "editable": false,
+   "x": 640,
+   "y": 300,
+   "url": "/games/00000000-0000-4000-8002-000000000005",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "open schedule",
+   "last": "as_expected",
+   "ms": 11293,
+   "label": "button: Build schedule",
+   "editable": false,
+   "x": 895,
+   "y": 174,
+   "url": "/games/00000000-0000-4000-8002-000000000005/schedule",
+   "hits": [
+    0
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "enter edit mode",
+   "last": "as_expected",
+   "ms": 13802,
+   "label": "button: Edit again",
+   "editable": false,
+   "x": 441,
+   "y": 239,
+   "url": "/games/00000000-0000-4000-8002-000000000005/schedule",
+   "hits": [
+    0,
+    1
+   ]
+  },
+  {
+   "act": "drag",
+   "expect": "swap Wren and Maren",
+   "last": "as_expected",
+   "ms": 16243,
+   "label": "button: Wren, neutral position fit, warning: Cross-quarter role repeat: Right Defense in Q3, Q4. Repeating within one quarter is okay.. Click to change or drag to swap.",
+   "editable": false,
+   "x": 772,
+   "y": 504,
+   "text": "to button: Maren, neutral position fit, warning: Cross-quarter role repeat: Left Forward in Q3, Q4. Repeating within one quarter is okay.. Click to change or drag to swap.",
+   "url": "/games/00000000-0000-4000-8002-000000000005/schedule",
+   "hits": [
+    0,
+    1,
+    2
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "remove locks",
+   "last": "as_expected",
+   "ms": 19841,
+   "label": "button: Remove all locks",
+   "editable": false,
+   "x": 314,
+   "y": 259,
+   "url": "/games/00000000-0000-4000-8002-000000000005/schedule",
+   "hits": [
+    0,
+    1
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "locks removed",
+   "last": "as_expected",
+   "ms": 21980,
+   "label": "button: Remove all locks",
+   "editable": false,
+   "x": 785,
+   "y": 459,
+   "url": "/games/00000000-0000-4000-8002-000000000005/schedule",
+   "hits": [
+    0,
+    1
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "publish",
+   "last": "as_expected",
+   "ms": 24112,
+   "label": "button: Publish schedule",
+   "editable": false,
+   "x": 974,
+   "y": 211,
+   "url": "/games/00000000-0000-4000-8002-000000000005/schedule",
+   "hits": [
+    0,
+    3
+   ]
+  }
+ ]
+}

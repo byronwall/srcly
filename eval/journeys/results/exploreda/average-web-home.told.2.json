@@ -1,0 +1,49 @@
+{
+ "case": "average-web-home",
+ "brief": "told",
+ "n": 2,
+ "model": "claude-sonnet-5-5",
+ "commit": "71066df89029ac60980380b2ee56dbead44e3222",
+ "cost": 0.031521900000000005,
+ "end": {
+  "outcome": "done",
+  "answer": "There were 84 web orders for home goods last year. They averaged $267.37 per order, and total revenue for them was $22,458.67. I got these by filtering to Channel: Web and Category: Home. The average is lower than the $368.50 average across all 500 orders.",
+  "ease": 7,
+  "hardest": "Nothing was hard. Clicking the Web bar and then the Home bar narrowed the whole page, and the summary cards showed the count and average.",
+  "ok": true,
+  "url": "/examples/shop-operations",
+  "actions": 2,
+  "seconds": 10
+ },
+ "log": [
+  {
+   "act": "click",
+   "expect": "filter web",
+   "last": "as_expected",
+   "ms": 4653,
+   "label": "button: Web: 167 rows",
+   "editable": false,
+   "x": 1118,
+   "y": 344,
+   "url": "/examples/shop-operations",
+   "hits": [
+    0
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "filter home",
+   "last": "as_expected",
+   "ms": 6622,
+   "label": "button: Home: 84 rows",
+   "editable": false,
+   "x": 785,
+   "y": 345,
+   "url": "/examples/shop-operations",
+   "hits": [
+    0,
+    1
+   ]
+  }
+ ]
+}

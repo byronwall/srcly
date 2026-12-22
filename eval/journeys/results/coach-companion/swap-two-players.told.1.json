@@ -1,0 +1,123 @@
+{
+ "case": "swap-two-players",
+ "brief": "told",
+ "n": 1,
+ "model": "claude-sonnet-5-5",
+ "commit": "17cc9905f0b2696c8d0d390d13823e12fcb9ed48",
+ "cost": 0.078484,
+ "end": {
+  "outcome": "done",
+  "answer": "In the Harbor Foxes plan, I swapped Wren and Maren in Q3 0–7. Wren moved from Right Defense to Left Forward, and Maren moved from Left Forward to Right Defense. I then published the plan again, and it shows as published. I didn't change anything else.\n\nThe swap put a lock on that segment, so I removed all locks before publishing. I did that to keep the plan otherwise unchanged. I didn't check whether the plan had any locks before I edited it.",
+  "ease": 6,
+  "hardest": "The drag swap added locks I hadn't asked for. I wasn't sure whether to leave them or remove them.",
+  "ok": true,
+  "url": "/games/00000000-0000-4000-8002-000000000005/schedule",
+  "actions": 7,
+  "seconds": 30
+ },
+ "log": [
+  {
+   "act": "click",
+   "expect": "open plan",
+   "last": "as_expected",
+   "ms": 4793,
+   "label": "button: Review game plan",
+   "editable": false,
+   "x": 920,
+   "y": 410,
+   "url": "/games/00000000-0000-4000-8002-000000000005",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "open schedule",
+   "last": "as_expected",
+   "ms": 7823,
+   "label": "button: Build schedule",
+   "editable": false,
+   "x": 895,
+   "y": 173,
+   "url": "/games/00000000-0000-4000-8002-000000000005/schedule",
+   "hits": [
+    0
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "enter edit mode",
+   "last": "as_expected",
+   "ms": 12054,
+   "label": "button: Edit again",
+   "editable": false,
+   "x": 441,
+   "y": 239,
+   "url": "/games/00000000-0000-4000-8002-000000000005/schedule",
+   "hits": [
+    0,
+    1
+   ]
+  },
+  {
+   "act": "drag",
+   "expect": "swap Wren and Maren in Q3 0-7",
+   "last": "as_expected",
+   "ms": 15379,
+   "label": "button: Wren, neutral position fit, warning: Cross-quarter role repeat: Right Defense in Q3, Q4. Repeating within one quarter is okay.. Click to change or drag to swap.",
+   "editable": false,
+   "x": 772,
+   "y": 504,
+   "text": "to button: Maren, neutral position fit, warning: Cross-quarter role repeat: Left Forward in Q3, Q4. Repeating within one quarter is okay.. Click to change or drag to swap.",
+   "url": "/games/00000000-0000-4000-8002-000000000005/schedule",
+   "hits": [
+    0,
+    1,
+    2
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "remove auto locks",
+   "last": "as_expected",
+   "ms": 19127,
+   "label": "button: Remove all locks",
+   "editable": false,
+   "x": 315,
+   "y": 259,
+   "url": "/games/00000000-0000-4000-8002-000000000005/schedule",
+   "hits": [
+    0,
+    1
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "locks removed",
+   "last": "as_expected",
+   "ms": 22665,
+   "label": "button: Remove all locks",
+   "editable": false,
+   "x": 785,
+   "y": 459,
+   "url": "/games/00000000-0000-4000-8002-000000000005/schedule",
+   "hits": [
+    0,
+    1
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "publish",
+   "last": "as_expected",
+   "ms": 26258,
+   "label": "button: Publish schedule",
+   "editable": false,
+   "x": 975,
+   "y": 211,
+   "url": "/games/00000000-0000-4000-8002-000000000005/schedule",
+   "hits": [
+    0,
+    3
+   ]
+  }
+ ]
+}

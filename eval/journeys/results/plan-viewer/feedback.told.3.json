@@ -1,0 +1,101 @@
+{
+ "case": "feedback",
+ "brief": "told",
+ "n": 3,
+ "model": "claude-sonnet-5-5",
+ "commit": "ac090d632f78b8abecd266b7f508b0095e645b7c",
+ "cost": 0.0654351,
+ "end": {
+  "outcome": "done",
+  "answer": "I left feedback on the Delivery audit routine's \"Investigate slow invitations\" suggestion. The note says: \"In future runs, also say who already owns the problem for each recommendation.\" The app showed \"Feedback saved\" and a \"Feedback 1\" entry now appears on the suggestion. I didn't queue or disregard the suggestion, so it's still waiting for your decision.",
+  "ease": 6,
+  "hardest": "Nothing was really hard. The feedback option sat under the individual recommendation, not on the routine itself, so I had to open the recommendation first.",
+  "ok": true,
+  "url": "/?view=routines&routine=delivery-audit&read=routine%3Adelivery-audit%3Aoct-21%3Alatency",
+  "actions": 6,
+  "seconds": 19
+ },
+ "log": [
+  {
+   "act": "click",
+   "expect": "open routines",
+   "last": "first_action",
+   "ms": 3291,
+   "label": "button: Routines 4",
+   "editable": false,
+   "x": 41,
+   "y": 221,
+   "url": "/?view=routines",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "open delivery audit",
+   "last": "as_expected",
+   "ms": 5367,
+   "label": "option: Delivery audit Weekdays at 08:00 · last Oct 21 2",
+   "editable": false,
+   "x": 400,
+   "y": 181,
+   "url": "/?view=routines&routine=delivery-audit",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "open recommendation",
+   "last": "as_expected",
+   "ms": 7590,
+   "label": "a: Investigate slow invitations",
+   "editable": false,
+   "x": 727,
+   "y": 244,
+   "url": "/?view=routines&routine=delivery-audit&read=routine%3Adelivery-audit%3Aoct-21%3Alatency",
+   "hits": [
+    1
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "feedback box",
+   "last": "as_expected",
+   "ms": 10280,
+   "label": "button: Give feedback",
+   "editable": false,
+   "x": 1169,
+   "y": 226,
+   "url": "/?view=routines&routine=delivery-audit&read=routine%3Adelivery-audit%3Aoct-21%3Alatency",
+   "hits": [
+    1,
+    2
+   ]
+  },
+  {
+   "act": "type",
+   "expect": "text entered",
+   "last": "as_expected",
+   "ms": 12662,
+   "text": "In future runs, also say who already owns the problem for each recommendation.",
+   "url": "/?view=routines&routine=delivery-audit&read=routine%3Adelivery-audit%3Aoct-21%3Alatency",
+   "hits": [
+    1,
+    2,
+    3
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "save note",
+   "last": "as_expected",
+   "ms": 16170,
+   "label": "button: Save note",
+   "editable": false,
+   "x": 1214,
+   "y": 344,
+   "url": "/?view=routines&routine=delivery-audit&read=routine%3Adelivery-audit%3Aoct-21%3Alatency",
+   "hits": [
+    1,
+    4
+   ]
+  }
+ ]
+}

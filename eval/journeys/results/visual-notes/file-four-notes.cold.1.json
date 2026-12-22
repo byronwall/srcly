@@ -1,0 +1,431 @@
+{
+ "case": "file-four-notes",
+ "brief": "cold",
+ "n": 1,
+ "model": "claude-sonnet-5-5",
+ "commit": "da2bedf3df4c9a805b4ccc6b4b9e21da2eb12ea4",
+ "cost": 0.3617682000000001,
+ "end": {
+  "outcome": "done",
+  "answer": "I filed all four notes (Tile samples, Worktop quote, Extractor fan sizes, Paint for the cupboards) under home.kitchen. That's the path my existing kitchen notes use: Kitchen plan, Kitchen budget and Where the sockets go. Each note's header now shows home / kitchen, and the notes list showed home.kitchen for the first three. For Tile samples, the header changed and \"Saved just now\" appeared, but I didn't reopen the notes list afterwards to check it.",
+  "ease": 5,
+  "hardest": "The path field didn't take typing on the first try. I had to click into it a second time before the text would register. I expected it to be focused as soon as the popup opened.",
+  "ok": true,
+  "url": "/docs/jn-tiles",
+  "actions": 32,
+  "seconds": 82
+ },
+ "log": [
+  {
+   "act": "click",
+   "expect": "open inbox",
+   "last": "as_expected",
+   "ms": 3517,
+   "label": "a: Inbox",
+   "editable": false,
+   "x": 57,
+   "y": 132,
+   "url": "/inbox",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "open paths",
+   "last": "as_expected",
+   "ms": 5609,
+   "label": "a: Paths",
+   "editable": false,
+   "x": 57,
+   "y": 162,
+   "url": "/path",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "notes list",
+   "last": "as_expected",
+   "ms": 8013,
+   "label": "a: Notes",
+   "editable": false,
+   "x": 58,
+   "y": 102,
+   "url": "/",
+   "hits": []
+  },
+  {
+   "act": "scroll",
+   "expect": "scroll to bottom",
+   "last": "as_expected",
+   "ms": 10226,
+   "label": "div: Notes 42 notes / Last updated Last updated Recent activity Most viewed (30d) Most edited (30d) Collection rows August 4 Books to give away reading.books 3mo ago",
+   "editable": false,
+   "x": 640,
+   "y": 500,
+   "url": "/",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "open note",
+   "last": "as_expected",
+   "ms": 12270,
+   "label": "a: Paint for the cupboards",
+   "editable": false,
+   "x": 365,
+   "y": 507,
+   "url": "/docs/jn-paint",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "path editor",
+   "last": "as_expected",
+   "ms": 14283,
+   "label": "button: Set path",
+   "editable": false,
+   "x": 440,
+   "y": 30,
+   "url": "/docs/jn-paint",
+   "hits": [
+    3
+   ]
+  },
+  {
+   "act": "type",
+   "expect": "typed",
+   "last": "as_expected",
+   "ms": 16385,
+   "text": "home.kitchen",
+   "url": "/docs/jn-paint",
+   "hits": [
+    3
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "focus field",
+   "last": "as_expected",
+   "ms": 18656,
+   "label": "input: e.g. work.projects.alpha",
+   "editable": true,
+   "x": 687,
+   "y": 84,
+   "url": "/docs/jn-paint",
+   "hits": [
+    3
+   ]
+  },
+  {
+   "act": "type",
+   "expect": "typed",
+   "last": "as_expected",
+   "ms": 20854,
+   "text": "home.kitchen",
+   "url": "/docs/jn-paint",
+   "hits": [
+    3,
+    4
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "save",
+   "last": "as_expected",
+   "ms": 23013,
+   "label": "button: Save",
+   "editable": false,
+   "x": 936,
+   "y": 250,
+   "url": "/docs/jn-paint",
+   "hits": [
+    3,
+    4
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "notes list",
+   "last": "as_expected",
+   "ms": 25423,
+   "label": "a: Notes",
+   "editable": false,
+   "x": 58,
+   "y": 102,
+   "url": "/",
+   "hits": []
+  },
+  {
+   "act": "scroll",
+   "expect": "bottom",
+   "last": "as_expected",
+   "ms": 27680,
+   "label": "div: Notes 42 notes / Last updated Last updated Recent activity Most viewed (30d) Most edited (30d) Collection rows Last hour 1 Paint for the cupboards home.kitchen ",
+   "editable": false,
+   "x": 640,
+   "y": 500,
+   "url": "/",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "open note",
+   "last": "as_expected",
+   "ms": 29871,
+   "label": "a: Extractor fan sizes",
+   "editable": false,
+   "x": 349,
+   "y": 542,
+   "url": "/docs/jn-fan",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "path editor",
+   "last": "as_expected",
+   "ms": 32364,
+   "label": "button: Set path",
+   "editable": false,
+   "x": 440,
+   "y": 30,
+   "url": "/docs/jn-fan",
+   "hits": [
+    3
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "focus",
+   "last": "as_expected",
+   "ms": 34356,
+   "label": "input: e.g. work.projects.alpha",
+   "editable": true,
+   "x": 687,
+   "y": 84,
+   "url": "/docs/jn-fan",
+   "hits": [
+    3
+   ]
+  },
+  {
+   "act": "type",
+   "expect": "typed",
+   "last": "as_expected",
+   "ms": 37694,
+   "text": "home.kitchen",
+   "url": "/docs/jn-fan",
+   "hits": [
+    3,
+    4
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "save",
+   "last": "as_expected",
+   "ms": 40061,
+   "label": "button: Save",
+   "editable": false,
+   "x": 936,
+   "y": 250,
+   "url": "/docs/jn-fan",
+   "hits": [
+    3,
+    4
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "notes list",
+   "last": "as_expected",
+   "ms": 42491,
+   "label": "a: Notes",
+   "editable": false,
+   "x": 58,
+   "y": 102,
+   "url": "/",
+   "hits": []
+  },
+  {
+   "act": "scroll",
+   "expect": "bottom",
+   "last": "as_expected",
+   "ms": 44897,
+   "label": "div: Notes 42 notes / Last updated Last updated Recent activity Most viewed (30d) Most edited (30d) Collection rows Last hour 2 Extractor fan sizes home.kitchen 2s a",
+   "editable": false,
+   "x": 640,
+   "y": 500,
+   "url": "/",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "open note",
+   "last": "as_expected",
+   "ms": 47027,
+   "label": "a: Worktop quote",
+   "editable": false,
+   "x": 337,
+   "y": 577,
+   "url": "/docs/jn-worktop",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "path editor",
+   "last": "as_expected",
+   "ms": 49199,
+   "label": "button: Set path",
+   "editable": false,
+   "x": 440,
+   "y": 30,
+   "url": "/docs/jn-worktop",
+   "hits": [
+    3
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "focus",
+   "last": "as_expected",
+   "ms": 51274,
+   "label": "input: e.g. work.projects.alpha",
+   "editable": true,
+   "x": 687,
+   "y": 84,
+   "url": "/docs/jn-worktop",
+   "hits": [
+    3
+   ]
+  },
+  {
+   "act": "type",
+   "expect": "typed",
+   "last": "as_expected",
+   "ms": 53701,
+   "text": "home.kitchen",
+   "url": "/docs/jn-worktop",
+   "hits": [
+    3,
+    4
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "save",
+   "last": "as_expected",
+   "ms": 56132,
+   "label": "button: Save",
+   "editable": false,
+   "x": 936,
+   "y": 250,
+   "url": "/docs/jn-worktop",
+   "hits": [
+    3,
+    4
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "notes list",
+   "last": "as_expected",
+   "ms": 58491,
+   "label": "a: Notes",
+   "editable": false,
+   "x": 58,
+   "y": 102,
+   "url": "/docs/jn-worktop",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "notes list",
+   "last": "as_expected",
+   "ms": 60586,
+   "label": "a: Notes",
+   "editable": false,
+   "x": 58,
+   "y": 102,
+   "url": "/",
+   "hits": []
+  },
+  {
+   "act": "scroll",
+   "expect": "bottom",
+   "last": "as_expected",
+   "ms": 62914,
+   "label": "div: Notes 42 notes / Last updated Last updated Recent activity Most viewed (30d) Most edited (30d) Collection rows Last hour 3 Worktop quote home.kitchen 2s ago Ext",
+   "editable": false,
+   "x": 640,
+   "y": 500,
+   "url": "/",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "open note",
+   "last": "as_expected",
+   "ms": 65093,
+   "label": "a: Tile samples",
+   "editable": false,
+   "x": 329,
+   "y": 612,
+   "url": "/docs/jn-tiles",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "path editor",
+   "last": "as_expected",
+   "ms": 67181,
+   "label": "button: Set path",
+   "editable": false,
+   "x": 440,
+   "y": 30,
+   "url": "/docs/jn-tiles",
+   "hits": [
+    3
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "focus",
+   "last": "as_expected",
+   "ms": 69638,
+   "label": "input: e.g. work.projects.alpha",
+   "editable": true,
+   "x": 687,
+   "y": 84,
+   "url": "/docs/jn-tiles",
+   "hits": [
+    3
+   ]
+  },
+  {
+   "act": "type",
+   "expect": "typed",
+   "last": "as_expected",
+   "ms": 71749,
+   "text": "home.kitchen",
+   "url": "/docs/jn-tiles",
+   "hits": [
+    3,
+    4
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "save",
+   "last": "as_expected",
+   "ms": 74634,
+   "label": "button: Save",
+   "editable": false,
+   "x": 936,
+   "y": 250,
+   "url": "/docs/jn-tiles",
+   "hits": [
+    3,
+    4
+   ]
+  }
+ ]
+}

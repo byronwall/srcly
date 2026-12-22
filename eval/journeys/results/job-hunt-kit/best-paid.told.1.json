@@ -1,0 +1,81 @@
+{
+ "case": "best-paid",
+ "brief": "told",
+ "n": 1,
+ "model": "claude-sonnet-5-5",
+ "commit": "6f4cbe83104e324e2e386261e49ef22f255532b1",
+ "cost": 0.056269799999999995,
+ "end": {
+  "outcome": "done",
+  "answer": "The job that could pay the most is Staff Engineer, Checkout at Saltbox Retail. The base is $190–220K, remote (US), and it's the top of all 24 saved postings when sorted by base pay. I never went for it. It's still in \"New\", so I never shortlisted it, applied to it or ran a fit check on it. The app's note on it reads \"Checkout work is strong on product; staff scope and scale are a stretch.\" Its role-title check is only partly met (\"General engineering title\"). I took that to be the reason I held back: it's a staff-level job and a stretch for me. The posting's own bullets are about reporting UIs, APIs, and mentoring.\n\nThe app doesn't record a reason for skipping it, so that part is an inference from its fit note. I also compared on base pay only, not equity or bonuses. The next-highest base is Staff Frontend Engineer, Charts at Northwind Analytics ($185–215K), which is also still untriaged.",
+  "ease": 5,
+  "hardest": "Working out why I skipped the job. The app shows only a fit note and no recorded reason for not applying. I expected a clearer decision or rejection note.",
+  "ok": false,
+  "url": "/postings?status=all&sort=pay",
+  "actions": 4,
+  "seconds": 17
+ },
+ "log": [
+  {
+   "act": "click",
+   "expect": "postings list",
+   "last": "first_action",
+   "ms": 3418,
+   "label": "a: Postings, 8 untriaged postings",
+   "editable": false,
+   "x": 71,
+   "y": 148,
+   "url": "/postings",
+   "hits": [
+    0
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "all 24 postings",
+   "last": "as_expected",
+   "ms": 5621,
+   "label": "button: All 24",
+   "editable": false,
+   "x": 551,
+   "y": 31,
+   "url": "/postings?status=all",
+   "hits": [
+    0,
+    1
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "sort by base",
+   "last": "as_expected",
+   "ms": 7800,
+   "label": "th: Base",
+   "editable": false,
+   "x": 705,
+   "y": 105,
+   "url": "/postings?status=all&sort=pay",
+   "hits": [
+    0,
+    1,
+    3
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "timeline",
+   "last": "as_expected",
+   "ms": 10739,
+   "label": "button: Timeline 1",
+   "editable": false,
+   "x": 1129,
+   "y": 87,
+   "url": "/postings?status=all&sort=pay",
+   "hits": [
+    0,
+    1,
+    3
+   ]
+  }
+ ]
+}

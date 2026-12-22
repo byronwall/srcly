@@ -1,0 +1,294 @@
+{
+ "case": "plan-next-game",
+ "brief": "told",
+ "n": 2,
+ "model": "claude-sonnet-5-5",
+ "commit": "17cc9905f0b2696c8d0d390d13823e12fcb9ed48",
+ "cost": 0.20277579999999998,
+ "end": {
+  "outcome": "done",
+  "answer": "For the Dec 24 game against Harbor Foxes, I marked Wren Out and the other 11 players In. I built the full rotation with Fill all, and the app showed it as a valid draft. I published it, and I'm now on the printable sideline view. That page shows the position grid with the bench, and it says \"Published … Revision 2\". I didn't click the Print schedule button, so nothing has gone to a printer.",
+  "ease": 5,
+  "hardest": "Marking availability. Clicking In one player at a time was slow, and some clicks were dropped when I sent them together. I only noticed the \"All in\" button at the bottom of the list after I had done most of the work. I expected it near the top of the list.",
+  "ok": true,
+  "url": "/games/00000000-0000-4000-8002-000000000005/print",
+  "actions": 19,
+  "seconds": 56
+ },
+ "log": [
+  {
+   "act": "click",
+   "expect": "open plan",
+   "last": "as_expected",
+   "ms": 3410,
+   "label": "button: Review game plan",
+   "editable": false,
+   "x": 920,
+   "y": 410,
+   "url": "/games/00000000-0000-4000-8002-000000000005",
+   "hits": [
+    0
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "Wren out",
+   "last": "as_expected",
+   "ms": 6078,
+   "label": "button: Out",
+   "editable": false,
+   "x": 728,
+   "y": 349,
+   "url": "/games/00000000-0000-4000-8002-000000000005",
+   "hits": [
+    0
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "Greer in",
+   "last": "as_expected",
+   "ms": 7673,
+   "label": "button: In",
+   "editable": false,
+   "x": 679,
+   "y": 559,
+   "url": "/games/00000000-0000-4000-8002-000000000005",
+   "hits": [
+    0
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "Odette in",
+   "last": "as_expected",
+   "ms": 9269,
+   "label": "button: In",
+   "editable": false,
+   "x": 679,
+   "y": 769,
+   "url": "/games/00000000-0000-4000-8002-000000000005",
+   "hits": [
+    0
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "Isla in",
+   "last": "as_expected",
+   "ms": 12692,
+   "label": "button: In",
+   "editable": false,
+   "x": 679,
+   "y": 419,
+   "url": "/games/00000000-0000-4000-8002-000000000005",
+   "hits": [
+    0
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "Tove in",
+   "last": "as_expected",
+   "ms": 16146,
+   "label": "button: In",
+   "editable": false,
+   "x": 679,
+   "y": 489,
+   "url": "/games/00000000-0000-4000-8002-000000000005",
+   "hits": [
+    0
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "Maren in",
+   "last": "as_expected",
+   "ms": 18185,
+   "label": "button: In",
+   "editable": false,
+   "x": 679,
+   "y": 629,
+   "url": "/games/00000000-0000-4000-8002-000000000005",
+   "hits": [
+    0
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "Bryn in",
+   "last": "as_expected",
+   "ms": 20067,
+   "label": "button: In",
+   "editable": false,
+   "x": 679,
+   "y": 699,
+   "url": "/games/00000000-0000-4000-8002-000000000005",
+   "hits": [
+    0
+   ]
+  },
+  {
+   "act": "scroll",
+   "expect": "see rest",
+   "last": "as_expected",
+   "ms": 22685,
+   "label": "div: Tove In Out ?",
+   "editable": false,
+   "x": 428,
+   "y": 500,
+   "url": "/games/00000000-0000-4000-8002-000000000005",
+   "hits": [
+    0
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "Linnea in",
+   "last": "as_expected",
+   "ms": 25682,
+   "label": "button: In",
+   "editable": false,
+   "x": 679,
+   "y": 356,
+   "url": "/games/00000000-0000-4000-8002-000000000005",
+   "hits": [
+    0
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "Sunniva in",
+   "last": "as_expected",
+   "ms": 27888,
+   "label": "button: In",
+   "editable": false,
+   "x": 679,
+   "y": 426,
+   "url": "/games/00000000-0000-4000-8002-000000000005",
+   "hits": [
+    0
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "Juno in",
+   "last": "as_expected",
+   "ms": 30225,
+   "label": "button: In",
+   "editable": false,
+   "x": 679,
+   "y": 496,
+   "url": "/games/00000000-0000-4000-8002-000000000005",
+   "hits": [
+    0
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "Pia in",
+   "last": "as_expected",
+   "ms": 33024,
+   "label": "button: In",
+   "editable": false,
+   "x": 679,
+   "y": 566,
+   "url": "/games/00000000-0000-4000-8002-000000000005",
+   "hits": [
+    0
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "Calla in",
+   "last": "as_expected",
+   "ms": 35615,
+   "label": "button: In",
+   "editable": false,
+   "x": 679,
+   "y": 636,
+   "url": "/games/00000000-0000-4000-8002-000000000005",
+   "hits": [
+    0,
+    1
+   ]
+  },
+  {
+   "act": "scroll",
+   "expect": "top",
+   "last": "as_expected",
+   "ms": 38367,
+   "label": "div: Capacity Available 11 Unknown 0 Field assignments 56 Target / player ~36 min Meadow Field 2 No street address",
+   "editable": false,
+   "x": 1000,
+   "y": 400,
+   "url": "/games/00000000-0000-4000-8002-000000000005",
+   "hits": [
+    0,
+    1
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "schedule built",
+   "last": "as_expected",
+   "ms": 41716,
+   "label": "button: Build schedule",
+   "editable": false,
+   "x": 896,
+   "y": 173,
+   "url": "/games/00000000-0000-4000-8002-000000000005/schedule",
+   "hits": [
+    1
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "fill all",
+   "last": "as_expected",
+   "ms": 44846,
+   "label": "button: Fill all",
+   "editable": false,
+   "x": 427,
+   "y": 211,
+   "url": "/games/00000000-0000-4000-8002-000000000005/schedule",
+   "hits": [
+    1,
+    2
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "publish",
+   "last": "as_expected",
+   "ms": 48272,
+   "label": "button: Publish schedule",
+   "editable": false,
+   "x": 975,
+   "y": 211,
+   "url": "/games/00000000-0000-4000-8002-000000000005/schedule",
+   "hits": [
+    1,
+    2,
+    3
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "print view",
+   "last": "as_expected",
+   "ms": 51394,
+   "label": "button: Print",
+   "editable": false,
+   "x": 1113,
+   "y": 175,
+   "url": "/games/00000000-0000-4000-8002-000000000005/print",
+   "hits": [
+    1,
+    2,
+    3,
+    4
+   ]
+  }
+ ]
+}

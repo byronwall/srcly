@@ -1,0 +1,46 @@
+{
+ "case": "hardest_job",
+ "brief": "cold",
+ "n": 2,
+ "model": "claude-sonnet-5-5",
+ "commit": "197bb4c449cd2303475536c4f49497f27c5864a2",
+ "cost": 0.0471782,
+ "end": {
+  "outcome": "done",
+  "answer": "The job customers are least likely to finish is \"Send back a gift without the receipt\" (return_gift). About 18% get through. Most give up at step 3, the Returns form, where 36 of 100 drop off. The other jobs are Buy a lamp by name at 81%, See where a parcel is at 68%, and Order the same bulbs again at 48%.",
+  "ease": 6,
+  "hardest": "Waiting for the analysis to finish. After that, the Journeys tab showed the answer directly.",
+  "ok": true,
+  "url": "/?repo=%3Csrcly%3E%2Ftmp%2Fjourneys-eval%2Fdata%2Fsrcly-hardest_job.cold.2%2Flantern-shop&view=journeys",
+  "actions": 2,
+  "seconds": 14
+ },
+ "log": [
+  {
+   "act": "scroll",
+   "expect": "wait",
+   "last": "nothing_happened",
+   "ms": 8067,
+   "label": "group: Treemap. Click or use the arrow keys to select a tile; double-click or press Enter to zoom into it or open its code.",
+   "editable": false,
+   "x": 640,
+   "y": 600,
+   "url": "/?repo=%3Csrcly%3E%2Ftmp%2Fjourneys-eval%2Fdata%2Fsrcly-hardest_job.cold.2%2Flantern-shop",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "journeys view",
+   "last": "as_expected",
+   "ms": 10266,
+   "label": "radio: Journeys",
+   "editable": false,
+   "x": 788,
+   "y": 23,
+   "url": "/?repo=%3Csrcly%3E%2Ftmp%2Fjourneys-eval%2Fdata%2Fsrcly-hardest_job.cold.2%2Flantern-shop&view=journeys",
+   "hits": [
+    0
+   ]
+  }
+ ]
+}

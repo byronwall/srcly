@@ -1,0 +1,74 @@
+{
+ "case": "check-back",
+ "brief": "cold",
+ "n": 1,
+ "model": "claude-sonnet-5-5",
+ "commit": "ac090d632f78b8abecd266b7f508b0095e645b7c",
+ "cost": 0.048545200000000004,
+ "end": {
+  "outcome": "done",
+  "answer": "I set TASK-0102 \"Move billing webhooks to the queue\" to Waiting with a 4-week check-in. The app confirmed it with \"check in Tue, Jan 19\", which is four weeks from today (Dec 22).",
+  "ease": 6,
+  "hardest": "Nothing was hard. The check-in option was inside the status badge, which I wouldn't have guessed.",
+  "ok": true,
+  "url": "/?path=tasks%2FTASK-0102%2FTASK-0102.md",
+  "actions": 4,
+  "seconds": 13
+ },
+ "log": [
+  {
+   "act": "click",
+   "expect": "open tasks",
+   "last": "first_action",
+   "ms": 2986,
+   "label": "button: Tasks 1 check-in",
+   "editable": false,
+   "x": 32,
+   "y": 143,
+   "url": "/?view=tasks",
+   "hits": [
+    0
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "open task 0102",
+   "last": "as_expected",
+   "ms": 4999,
+   "label": "button: Move billing webhooks to the queue",
+   "editable": false,
+   "x": 527,
+   "y": 272,
+   "url": "/?path=tasks%2FTASK-0102%2FTASK-0102.md",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "open check-in options",
+   "last": "as_expected",
+   "ms": 7377,
+   "label": "button: Check in",
+   "editable": false,
+   "x": 460,
+   "y": 40,
+   "url": "/?path=tasks%2FTASK-0102%2FTASK-0102.md",
+   "hits": [
+    1
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "set 4w",
+   "last": "as_expected",
+   "ms": 9711,
+   "label": "menuitem: 4w",
+   "editable": false,
+   "x": 545,
+   "y": 163,
+   "url": "/?path=tasks%2FTASK-0102%2FTASK-0102.md",
+   "hits": [
+    2
+   ]
+  }
+ ]
+}

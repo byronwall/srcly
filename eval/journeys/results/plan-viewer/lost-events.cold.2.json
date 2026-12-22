@@ -1,0 +1,201 @@
+{
+ "case": "lost-events",
+ "brief": "cold",
+ "n": 2,
+ "model": "claude-sonnet-5-5",
+ "commit": "ac090d632f78b8abecd266b7f508b0095e645b7c",
+ "cost": 0.1528836,
+ "end": {
+  "outcome": "done",
+  "answer": "Twelve invoice.paid events were lost. TASK-0102, \"Move billing webhooks to the queue\", says a slow database write during the October 9 incident dropped twelve invoice.paid events. Its step W3 is \"Backfill the twelve dropped events\", which matches that count.",
+  "ease": 5,
+  "hardest": "Finding where the incident was recorded. Nothing in the sidebar was labelled as incidents or reports. I only found it by filtering Activity for \"event\" and following the result to the task.",
+  "ok": true,
+  "url": "/?path=tasks%2FTASK-0102%2FTASK-0102.md",
+  "actions": 15,
+  "seconds": 38
+ },
+ "log": [
+  {
+   "act": "click",
+   "expect": "expand more menu",
+   "last": "as_expected",
+   "ms": 3526,
+   "label": "button: More 1 needs you",
+   "editable": false,
+   "x": 36,
+   "y": 247,
+   "url": "/",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "open reference",
+   "last": "as_expected",
+   "ms": 5566,
+   "label": "button: Reference 4",
+   "editable": false,
+   "x": 307,
+   "y": 378,
+   "url": "/?view=reference",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "open menu",
+   "last": "as_expected",
+   "ms": 7521,
+   "label": "button: Reference 1 needs you",
+   "editable": false,
+   "x": 46,
+   "y": 247,
+   "url": "/?view=reference",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "open issues",
+   "last": "as_expected",
+   "ms": 9458,
+   "label": "button: Issues 2 in progress",
+   "editable": false,
+   "x": 295,
+   "y": 326,
+   "url": "/?view=issues",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "open activity",
+   "last": "as_expected",
+   "ms": 11917,
+   "label": "button: Activity 31 today",
+   "editable": false,
+   "x": 38,
+   "y": 117,
+   "url": "/?view=activity",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "30d range",
+   "last": "as_expected",
+   "ms": 14413,
+   "label": "button: 30d",
+   "editable": false,
+   "x": 643,
+   "y": 154,
+   "url": "/?view=activity&range=month",
+   "hits": []
+  },
+  {
+   "act": "scroll",
+   "expect": "see more items",
+   "last": "as_expected",
+   "ms": 16907,
+   "label": "a: Invitation deliveries · October 21",
+   "editable": false,
+   "x": 550,
+   "y": 500,
+   "url": "/?view=activity&range=month",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "focus filter",
+   "last": "as_expected",
+   "ms": 19160,
+   "label": "input: Filter activity",
+   "editable": true,
+   "x": 455,
+   "y": 56,
+   "url": "/?view=activity&range=month",
+   "hits": []
+  },
+  {
+   "act": "type",
+   "expect": "filtered",
+   "last": "as_expected",
+   "ms": 21156,
+   "text": "event",
+   "url": "/?view=activity&range=month&q=event",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "open diagram",
+   "last": "as_expected",
+   "ms": 23512,
+   "label": "a: Billing webhooks through a queue",
+   "editable": false,
+   "x": 610,
+   "y": 260,
+   "url": "/?view=activity&range=month&q=event&sel=diagram%3Atasks%2FTASK-0102%2Fwebhook-queue.draft",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "open task",
+   "last": "as_expected",
+   "ms": 25726,
+   "label": "button: Open Billing webhooks through a queue beside its source",
+   "editable": false,
+   "x": 1040,
+   "y": 280,
+   "url": "/?view=activity&range=month&q=event&sel=diagram%3Atasks%2FTASK-0102%2Fwebhook-queue.draft&diagram=tasks%2FTASK-0102%2Fwebhook-queue.draft",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "close",
+   "last": "as_expected",
+   "ms": 27959,
+   "label": "button: Close image viewer",
+   "editable": false,
+   "x": 1238,
+   "y": 42,
+   "url": "/?view=activity&range=month&q=event&sel=diagram%3Atasks%2FTASK-0102%2Fwebhook-queue.draft",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "open task 0102",
+   "last": "as_expected",
+   "ms": 30193,
+   "label": "status: Closed the diagram webhook-queue.draft Reopen",
+   "editable": false,
+   "x": 929,
+   "y": 700,
+   "url": "/?view=activity&range=month&q=event&sel=diagram%3Atasks%2FTASK-0102%2Fwebhook-queue.draft",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "tasks list",
+   "last": "as_expected",
+   "ms": 32382,
+   "label": "button: Tasks 1 check-in",
+   "editable": false,
+   "x": 32,
+   "y": 143,
+   "url": "/?view=tasks",
+   "hits": [
+    0
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "open task",
+   "last": "as_expected",
+   "ms": 34515,
+   "label": "button: Move billing webhooks to the queue",
+   "editable": false,
+   "x": 528,
+   "y": 272,
+   "url": "/?path=tasks%2FTASK-0102%2FTASK-0102.md",
+   "hits": [
+    1
+   ]
+  }
+ ]
+}

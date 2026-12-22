@@ -1,0 +1,146 @@
+{
+ "case": "fix-wording",
+ "brief": "told",
+ "n": 2,
+ "model": "claude-sonnet-5-5",
+ "commit": "ac090d632f78b8abecd266b7f508b0095e645b7c",
+ "cost": 0.11789350000000001,
+ "end": {
+  "outcome": "gave_up",
+  "answer": "I couldn't change the wording myself. The first item, W1 in TASK-0103, still reads \"Profile a cold load and list the top five costs\". Its prompt still says \"five largest costs\". The app has no way to edit that text directly. Double-clicking the title and the prompt did nothing. The only route I found was Update, which saves a note for Codex. I saved one asking it to change \"top five costs\" to \"top ten costs\" in the title and \"five largest costs\" to \"ten largest costs\" in the prompt. The app says the note waits under Up next, so the wording changes only once Codex acts on it.",
+  "ease": 3,
+  "hardest": "Finding a way to edit the wording in place. I expected to click the title or prompt and type. The app only offered Update, which saves a note for the agent.",
+  "ok": false,
+  "url": "/",
+  "actions": 11,
+  "seconds": 33
+ },
+ "log": [
+  {
+   "act": "click",
+   "expect": "open task 0103",
+   "last": "as_expected",
+   "ms": 3293,
+   "label": "button: Cut dashboard cold start under two seconds",
+   "editable": false,
+   "x": 545,
+   "y": 320,
+   "url": "/?step=TASK-0103%3AW1",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "edit form",
+   "last": "as_expected",
+   "ms": 5482,
+   "label": "button: Update",
+   "editable": false,
+   "x": 773,
+   "y": 179,
+   "url": "/",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "close dialog",
+   "last": "as_expected",
+   "ms": 7847,
+   "label": "button: Cancel",
+   "editable": false,
+   "x": 673,
+   "y": 509,
+   "url": "/?step=TASK-0103%3AW1",
+   "hits": []
+  },
+  {
+   "act": "double_click",
+   "expect": "inline edit",
+   "last": "as_expected",
+   "ms": 10131,
+   "label": "div: W1 Ready Ready Profile a cold load and list the top five costs Start Note… Up next Send to agent Update Next move Agent Unblocks W2 Blocked Split the charts bun",
+   "editable": false,
+   "x": 700,
+   "y": 388,
+   "url": "/?step=TASK-0103%3AW1",
+   "hits": []
+  },
+  {
+   "act": "double_click",
+   "expect": "inline edit title",
+   "last": "nothing_happened",
+   "ms": 12315,
+   "label": "div: W1 Ready Ready Profile a cold load and list the top five costs Start Note… Up next Send to agent Update Next move Agent Unblocks W2 Blocked Split the charts bun",
+   "editable": false,
+   "x": 600,
+   "y": 138,
+   "url": "/?step=TASK-0103%3AW1",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "see note options",
+   "last": "as_expected",
+   "ms": 14702,
+   "label": "button: Note…",
+   "editable": false,
+   "x": 477,
+   "y": 179,
+   "url": "/?step=TASK-0103%3AW1",
+   "hits": []
+  },
+  {
+   "act": "press",
+   "expect": "close note",
+   "last": "as_expected",
+   "ms": 17368,
+   "key": "Escape",
+   "url": "/?step=TASK-0103%3AW1",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "open update dialog",
+   "last": "as_expected",
+   "ms": 19674,
+   "label": "button: Update",
+   "editable": false,
+   "x": 773,
+   "y": 179,
+   "url": "/",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "focus textarea",
+   "last": "as_expected",
+   "ms": 21996,
+   "label": "textarea: Split it, reword it, mark it done, add or drop a prerequisite… Leave empty to bring it in line with the latest updates.",
+   "editable": true,
+   "x": 640,
+   "y": 427,
+   "url": "/",
+   "hits": []
+  },
+  {
+   "act": "type",
+   "expect": "text entered",
+   "last": "as_expected",
+   "ms": 24197,
+   "text": "Reword to ten: change \"top five costs\" to \"top ten costs\" in the title, and \"five largest costs\" to \"ten largest costs\" in the prompt.",
+   "url": "/",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "save note",
+   "last": "as_expected",
+   "ms": 28489,
+   "label": "button: Save note",
+   "editable": false,
+   "x": 897,
+   "y": 509,
+   "url": "/",
+   "hits": []
+  }
+ ]
+}

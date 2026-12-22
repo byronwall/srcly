@@ -1,0 +1,49 @@
+{
+ "case": "mark-player-out",
+ "brief": "told",
+ "n": 2,
+ "model": "claude-sonnet-5-5",
+ "commit": "17cc9905f0b2696c8d0d390d13823e12fcb9ed48",
+ "cost": 0.0293246,
+ "end": {
+  "outcome": "done",
+  "answer": "I marked Isla as Out for the next game, vs. Harbor Foxes on Thu, Dec 24. The Unknown count dropped from 12 to 11. I didn't change anyone else's availability, since you haven't heard from other parents. I also didn't build a schedule.",
+  "ease": 7,
+  "hardest": "Nothing was hard. The Out button for Isla was on the game plan page, which I reached from the dashboard.",
+  "ok": true,
+  "url": "/games/00000000-0000-4000-8002-000000000005",
+  "actions": 2,
+  "seconds": 9
+ },
+ "log": [
+  {
+   "act": "click",
+   "expect": "open game plan",
+   "last": "as_expected",
+   "ms": 3513,
+   "label": "button: Review game plan",
+   "editable": false,
+   "x": 920,
+   "y": 410,
+   "url": "/games/00000000-0000-4000-8002-000000000005",
+   "hits": [
+    0
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "Isla marked out",
+   "last": "as_expected",
+   "ms": 5718,
+   "label": "button: Out",
+   "editable": false,
+   "x": 728,
+   "y": 419,
+   "url": "/games/00000000-0000-4000-8002-000000000005",
+   "hits": [
+    0,
+    1
+   ]
+  }
+ ]
+}

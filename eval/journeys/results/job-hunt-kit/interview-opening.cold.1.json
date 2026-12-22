@@ -1,0 +1,55 @@
+{
+ "case": "interview-opening",
+ "brief": "cold",
+ "n": 1,
+ "model": "claude-sonnet-5-5",
+ "commit": "6f4cbe83104e324e2e386261e49ef22f255532b1",
+ "cost": 0.0402028,
+ "end": {
+  "outcome": "done",
+  "answer": "Your prep says to lead with the project story about the dashboard. The result is that support tickets fell from about 30 to about 8 a month (claim ACME-01). This comes from the research report \"Interview prep for Harborline Health, Senior Frontend Engineer, technical round.\"",
+  "ease": 6,
+  "hardest": "Nothing was hard. Searching \"Harborline\" took me straight to the prep report.",
+  "ok": true,
+  "url": "/research/2026-12-15-interview-harborline-technical",
+  "actions": 3,
+  "seconds": 10
+ },
+ "log": [
+  {
+   "act": "click",
+   "expect": "focus search",
+   "last": "first_action",
+   "ms": 3319,
+   "label": "input: Search",
+   "editable": true,
+   "x": 90,
+   "y": 70,
+   "url": "/",
+   "hits": []
+  },
+  {
+   "act": "type",
+   "expect": "results",
+   "last": "as_expected",
+   "ms": 5525,
+   "text": "Harborline",
+   "url": "/",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "open prep",
+   "last": "as_expected",
+   "ms": 7547,
+   "label": "a: Research Interview prep for Harborline Health, Senior Frontend Engineer, technical round prepare Sam for the Dec 17 technical interview at Harborline Health Sum",
+   "editable": false,
+   "x": 350,
+   "y": 451,
+   "url": "/research/2026-12-15-interview-harborline-technical",
+   "hits": [
+    0
+   ]
+  }
+ ]
+}

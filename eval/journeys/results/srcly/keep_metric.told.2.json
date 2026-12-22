@@ -1,0 +1,178 @@
+{
+ "case": "keep_metric",
+ "brief": "told",
+ "n": 2,
+ "model": "claude-sonnet-5-5",
+ "commit": "197bb4c449cd2303475536c4f49497f27c5864a2",
+ "cost": 0.15914640000000002,
+ "end": {
+  "outcome": "done",
+  "answer": "I pinned Nesting in the Color metric dropdown. The file inspector now lists \"Nesting\" (carriers.ts shows 2). Pinned metrics also show in hover cards and the tree table, and the app is meant to remember pins. I didn't reload the page to confirm that it does.",
+  "ease": 5,
+  "hardest": "Finding where the file facts list is configured. I first used the tree-table column picker, which only added a Nesting column to the table. The pin icons in the Color dropdown were what changed the file inspector.",
+  "ok": true,
+  "url": "/?repo=%3Csrcly%3E%2Ftmp%2Fjourneys-eval%2Fdata%2Fsrcly-keep_metric.told.2%2Flantern-shop&at=src%2Fshipping&view=treemap&sel=src%2Fshipping%2Fcarriers.ts",
+  "actions": 13,
+  "seconds": 42
+ },
+ "log": [
+  {
+   "act": "click",
+   "expect": "column options",
+   "last": "as_expected",
+   "ms": 6948,
+   "label": "button: Choose columns",
+   "editable": false,
+   "x": 261,
+   "y": 67,
+   "url": "/?repo=%3Csrcly%3E%2Ftmp%2Fjourneys-eval%2Fdata%2Fsrcly-keep_metric.told.2%2Flantern-shop",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "Nesting enabled",
+   "last": "as_expected",
+   "ms": 8948,
+   "label": "input: on",
+   "editable": false,
+   "x": 67,
+   "y": 309,
+   "url": "/?repo=%3Csrcly%3E%2Ftmp%2Fjourneys-eval%2Fdata%2Fsrcly-keep_metric.told.2%2Flantern-shop",
+   "hits": []
+  },
+  {
+   "act": "press",
+   "expect": "close menu",
+   "last": "as_expected",
+   "ms": 12330,
+   "key": "Escape",
+   "url": "/?repo=%3Csrcly%3E%2Ftmp%2Fjourneys-eval%2Fdata%2Fsrcly-keep_metric.told.2%2Flantern-shop",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "file details panel",
+   "last": "as_expected",
+   "ms": 14775,
+   "label": "group: Treemap. Click or use the arrow keys to select a tile; double-click or press Enter to zoom into it or open its code.",
+   "editable": false,
+   "x": 1188,
+   "y": 240,
+   "url": "/?repo=%3Csrcly%3E%2Ftmp%2Fjourneys-eval%2Fdata%2Fsrcly-keep_metric.told.2%2Flantern-shop&sel=src%2Fshipping%2Fcarriers.ts",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "capabilities page",
+   "last": "as_expected",
+   "ms": 17700,
+   "label": "radio: Capabilities",
+   "editable": false,
+   "x": 314,
+   "y": 23,
+   "url": "/?repo=%3Csrcly%3E%2Ftmp%2Fjourneys-eval%2Fdata%2Fsrcly-keep_metric.told.2%2Flantern-shop&view=capabilities",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "back to treemap",
+   "last": "as_expected",
+   "ms": 20267,
+   "label": "radio: Treemap",
+   "editable": false,
+   "x": 411,
+   "y": 23,
+   "url": "/?repo=%3Csrcly%3E%2Ftmp%2Fjourneys-eval%2Fdata%2Fsrcly-keep_metric.told.2%2Flantern-shop&view=treemap",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "panel",
+   "last": "as_expected",
+   "ms": 22580,
+   "label": "group: Treemap. Click or use the arrow keys to select a tile; double-click or press Enter to zoom into it or open its code.",
+   "editable": false,
+   "x": 1188,
+   "y": 240,
+   "url": "/?repo=%3Csrcly%3E%2Ftmp%2Fjourneys-eval%2Fdata%2Fsrcly-keep_metric.told.2%2Flantern-shop&view=treemap&sel=src%2Fshipping%2Fcarriers.ts",
+   "hits": []
+  },
+  {
+   "act": "hover",
+   "expect": "row control appears",
+   "last": "as_expected",
+   "ms": 24888,
+   "label": "dt: Cognitive complexity (max)",
+   "editable": false,
+   "x": 1000,
+   "y": 323,
+   "url": "/?repo=%3Csrcly%3E%2Ftmp%2Fjourneys-eval%2Fdata%2Fsrcly-keep_metric.told.2%2Flantern-shop&view=treemap&sel=src%2Fshipping%2Fcarriers.ts",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "another view",
+   "last": "as_expected",
+   "ms": 28458,
+   "label": "button: Zoom in",
+   "editable": false,
+   "x": 984,
+   "y": 223,
+   "url": "/?repo=%3Csrcly%3E%2Ftmp%2Fjourneys-eval%2Fdata%2Fsrcly-keep_metric.told.2%2Flantern-shop&at=src%2Fshipping%2Fcarriers.ts&view=treemap",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "go up",
+   "last": "as_expected",
+   "ms": 31716,
+   "label": "button: Up to shipping",
+   "editable": false,
+   "x": 1257,
+   "y": 68,
+   "url": "/?repo=%3Csrcly%3E%2Ftmp%2Fjourneys-eval%2Fdata%2Fsrcly-keep_metric.told.2%2Flantern-shop&at=src%2Fshipping&view=treemap",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "panel opens",
+   "last": "as_expected",
+   "ms": 34394,
+   "label": "group: Treemap. Click or use the arrow keys to select a tile; double-click or press Enter to zoom into it or open its code.",
+   "editable": false,
+   "x": 700,
+   "y": 400,
+   "url": "/?repo=%3Csrcly%3E%2Ftmp%2Fjourneys-eval%2Fdata%2Fsrcly-keep_metric.told.2%2Flantern-shop&at=src%2Fshipping&view=treemap&sel=src%2Fshipping%2Fcarriers.ts",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "metric options",
+   "last": "as_expected",
+   "ms": 37013,
+   "label": "button: Color Complexity (max)",
+   "editable": false,
+   "x": 415,
+   "y": 108,
+   "url": "/?repo=%3Csrcly%3E%2Ftmp%2Fjourneys-eval%2Fdata%2Fsrcly-keep_metric.told.2%2Flantern-shop&at=src%2Fshipping&view=treemap&sel=src%2Fshipping%2Fcarriers.ts",
+   "hits": [
+    0
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "Nesting pinned",
+   "last": "as_expected",
+   "ms": 39125,
+   "label": "button: Pin Nesting",
+   "editable": false,
+   "x": 591,
+   "y": 336,
+   "url": "/?repo=%3Csrcly%3E%2Ftmp%2Fjourneys-eval%2Fdata%2Fsrcly-keep_metric.told.2%2Flantern-shop&at=src%2Fshipping&view=treemap&sel=src%2Fshipping%2Fcarriers.ts",
+   "hits": [
+    0,
+    1
+   ]
+  }
+ ]
+}

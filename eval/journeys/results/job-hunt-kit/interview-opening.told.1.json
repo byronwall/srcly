@@ -1,0 +1,46 @@
+{
+ "case": "interview-opening",
+ "brief": "told",
+ "n": 1,
+ "model": "claude-sonnet-5-5",
+ "commit": "6f4cbe83104e324e2e386261e49ef22f255532b1",
+ "cost": 0.0323672,
+ "end": {
+  "outcome": "done",
+  "answer": "Your Harborline Health prep says to lead with the project story about the dashboard (claim ACME-01). The result is that support tickets fell from about 30 to about 8 a month. I didn't open the claim itself to check the project's name.",
+  "ease": 6,
+  "hardest": "Nothing was hard. I found the prep report through the \"prep\" link on the Harborline interview on the Pipeline page.",
+  "ok": true,
+  "url": "/research/2026-12-15-interview-harborline-technical",
+  "actions": 2,
+  "seconds": 8
+ },
+ "log": [
+  {
+   "act": "scroll",
+   "expect": "find Harborline",
+   "last": "first_action",
+   "ms": 3051,
+   "label": "span: · Google Meet",
+   "editable": false,
+   "x": 546,
+   "y": 500,
+   "url": "/",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "open prep",
+   "last": "first_action",
+   "ms": 5084,
+   "label": "a: prep",
+   "editable": false,
+   "x": 544,
+   "y": 526,
+   "url": "/research/2026-12-15-interview-harborline-technical",
+   "hits": [
+    0
+   ]
+  }
+ ]
+}

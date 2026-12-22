@@ -1,0 +1,78 @@
+{
+ "case": "ready-work",
+ "brief": "told",
+ "n": 3,
+ "model": "claude-sonnet-5-5",
+ "commit": "ac090d632f78b8abecd266b7f508b0095e645b7c",
+ "cost": 0.0497518,
+ "end": {
+  "outcome": "done",
+  "answer": "List pending invites in workspace settings; Profile a cold load and list the top five costs; File an issue per spec with its failure rate",
+  "ease": 4,
+  "hardest": "Working out which view showed ready, unstarted steps. I used the Steps \"All\" list and took the open steps with a Next marker. I opened only one step to confirm it was Ready, so the other two rest on their Open status and Next marker.",
+  "ok": true,
+  "url": "/?view=steps&move=all&step=TASK-0101%3AW3.1",
+  "actions": 4,
+  "seconds": 15
+ },
+ "log": [
+  {
+   "act": "click",
+   "expect": "steps list",
+   "last": "first_action",
+   "ms": 3390,
+   "label": "button: Steps 1 for you",
+   "editable": false,
+   "x": 31,
+   "y": 169,
+   "url": "/?view=steps",
+   "hits": [
+    0
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "up next list",
+   "last": "as_expected",
+   "ms": 5706,
+   "label": "button: Up next 1",
+   "editable": false,
+   "x": 355,
+   "y": 130,
+   "url": "/?view=steps&move=next",
+   "hits": [
+    0
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "all steps",
+   "last": "as_expected",
+   "ms": 7992,
+   "label": "button: All 6",
+   "editable": false,
+   "x": 795,
+   "y": 130,
+   "url": "/?view=steps&move=all",
+   "hits": [
+    0,
+    1
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "step detail",
+   "last": "as_expected",
+   "ms": 11441,
+   "label": "span: List pending invites in workspace settings",
+   "editable": false,
+   "x": 545,
+   "y": 290,
+   "url": "/?view=steps&move=all&step=TASK-0101%3AW3.1",
+   "hits": [
+    0,
+    1
+   ]
+  }
+ ]
+}

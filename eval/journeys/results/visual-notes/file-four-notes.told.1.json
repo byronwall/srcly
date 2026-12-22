@@ -1,0 +1,218 @@
+{
+ "case": "file-four-notes",
+ "brief": "told",
+ "n": 1,
+ "model": "claude-sonnet-5-5",
+ "commit": "da2bedf3df4c9a805b4ccc6b4b9e21da2eb12ea4",
+ "cost": 0.147078,
+ "end": {
+  "outcome": "done",
+  "answer": "I filed Tile samples, Worktop quote, Extractor fan sizes and Paint for the cupboards under home.kitchen. That's the same path as your other kitchen notes: Kitchen budget, Kitchen plan and Where the sockets go. I found those by searching \"kitchen\". I selected the four notes and set their path in one go. The results list now shows all seven notes under home.kitchen.",
+  "ease": 6,
+  "hardest": "Finding the unfiled notes. The Inbox and Cleanup pages were empty, so I searched \"kitchen\" instead. I then ticked each note's checkbox and used the bulk Set path button.",
+  "ok": true,
+  "url": "/?q=kitchen",
+  "actions": 14,
+  "seconds": 36
+ },
+ "log": [
+  {
+   "act": "click",
+   "expect": "open inbox",
+   "last": "as_expected",
+   "ms": 3225,
+   "label": "a: Inbox",
+   "editable": false,
+   "x": 57,
+   "y": 132,
+   "url": "/inbox",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "open cleanup",
+   "last": "as_expected",
+   "ms": 5276,
+   "label": "a: Cleanup",
+   "editable": false,
+   "x": 186,
+   "y": 252,
+   "url": "/cleanup",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "notes list",
+   "last": "as_expected",
+   "ms": 7484,
+   "label": "a: Notes",
+   "editable": false,
+   "x": 59,
+   "y": 102,
+   "url": "/",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "focus search",
+   "last": "as_expected",
+   "ms": 9680,
+   "label": "input: Search notes",
+   "editable": true,
+   "x": 690,
+   "y": 35,
+   "url": "/",
+   "hits": []
+  },
+  {
+   "act": "type",
+   "expect": "results",
+   "last": "as_expected",
+   "ms": 11683,
+   "text": "kitchen",
+   "url": "/?q=kitchen",
+   "hits": [
+    0
+   ]
+  },
+  {
+   "act": "right_click",
+   "expect": "context menu",
+   "last": "as_expected",
+   "ms": 14237,
+   "label": "a: Paint for the cupboards",
+   "editable": false,
+   "x": 365,
+   "y": 294,
+   "url": "/?q=kitchen",
+   "hits": [
+    0
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "check",
+   "last": "as_expected",
+   "ms": 16334,
+   "label": "label: ",
+   "editable": false,
+   "x": 272,
+   "y": 292,
+   "url": "/?q=kitchen",
+   "hits": [
+    0,
+    1
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "check",
+   "last": "as_expected",
+   "ms": 18657,
+   "label": "label: ",
+   "editable": false,
+   "x": 272,
+   "y": 345,
+   "url": "/?q=kitchen",
+   "hits": [
+    0,
+    1
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "check",
+   "last": "as_expected",
+   "ms": 21641,
+   "label": "label: ",
+   "editable": false,
+   "x": 272,
+   "y": 416,
+   "url": "/?q=kitchen",
+   "hits": [
+    0,
+    1
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "check",
+   "last": "as_expected",
+   "ms": 23739,
+   "label": "label: ",
+   "editable": false,
+   "x": 272,
+   "y": 487,
+   "url": "/?q=kitchen",
+   "hits": [
+    0,
+    1,
+    2
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "path dialog",
+   "last": "as_expected",
+   "ms": 25979,
+   "label": "button: Set path",
+   "editable": false,
+   "x": 849,
+   "y": 76,
+   "url": "/?q=kitchen",
+   "hits": [
+    0,
+    1,
+    2,
+    3
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "focus",
+   "last": "as_expected",
+   "ms": 27944,
+   "label": "input: e.g. work.projects.alpha",
+   "editable": true,
+   "x": 639,
+   "y": 406,
+   "url": "/?q=kitchen",
+   "hits": [
+    0,
+    1,
+    2,
+    3
+   ]
+  },
+  {
+   "act": "type",
+   "expect": "path typed",
+   "last": "as_expected",
+   "ms": 30156,
+   "text": "home.kitchen",
+   "url": "/?q=kitchen",
+   "hits": [
+    0,
+    1,
+    2,
+    3,
+    4
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "apply",
+   "last": "as_expected",
+   "ms": 32609,
+   "label": "button: Apply to 4 items",
+   "editable": false,
+   "x": 890,
+   "y": 511,
+   "url": "/?q=kitchen",
+   "hits": [
+    0,
+    5
+   ]
+  }
+ ]
+}

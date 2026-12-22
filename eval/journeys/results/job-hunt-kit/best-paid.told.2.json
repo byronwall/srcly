@@ -1,0 +1,95 @@
+{
+ "case": "best-paid",
+ "brief": "told",
+ "n": 2,
+ "model": "claude-sonnet-5-5",
+ "commit": "6f4cbe83104e324e2e386261e49ef22f255532b1",
+ "cost": 0.06862030000000001,
+ "end": {
+  "outcome": "done",
+  "answer": "The job that could pay the most is Staff Engineer, Checkout at Saltbox Retail. It's remote (US) and pays a $190K–$220K base, the highest range of the 24 postings I saved. Sorting All by base pay put it first.\n\nI never went for it because I never acted on it. It's still marked New. It was added from the feed on Dec 8, and I haven't shortlisted, dropped or applied to it. It has no fit check, no resume and no notes. The app's own fit note says: \"Checkout work is strong on product; staff scope and scale are a stretch.\" Its role match is only partial, because the title reads as a general engineering title.\n\nThe app doesn't record a reason for skipping it, so \"why\" is partly my inference: the staff-level stretch, plus never getting to it. The label \"applied here 26d ago\" is about the company, not this posting. I applied to a different Saltbox job, Storefront, and was rejected.\n\nThe ranking uses base-pay ranges only. The Tidewater offer ($178K base, $20K sign-on, 0.05% equity) is a firm number, but its posted range tops out at $190K.",
+  "ease": 5,
+  "hardest": "Working out why I skipped the top-paying job. The app has no field for a reason, so I inferred it from the fit note and the job's New status.",
+  "ok": false,
+  "url": "/postings?status=closed",
+  "actions": 5,
+  "seconds": 22
+ },
+ "log": [
+  {
+   "act": "click",
+   "expect": "postings list",
+   "last": "first_action",
+   "ms": 3095,
+   "label": "a: Postings, 8 untriaged postings",
+   "editable": false,
+   "x": 71,
+   "y": 148,
+   "url": "/postings",
+   "hits": [
+    0
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "all 24",
+   "last": "as_expected",
+   "ms": 5071,
+   "label": "button: All 24",
+   "editable": false,
+   "x": 551,
+   "y": 31,
+   "url": "/postings?status=all",
+   "hits": [
+    0,
+    1
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "sort by base",
+   "last": "as_expected",
+   "ms": 7211,
+   "label": "th: Base",
+   "editable": false,
+   "x": 705,
+   "y": 105,
+   "url": "/postings?status=all&sort=pay",
+   "hits": [
+    0,
+    1,
+    3
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "timeline",
+   "last": "as_expected",
+   "ms": 10496,
+   "label": "button: Timeline 1",
+   "editable": false,
+   "x": 1129,
+   "y": 87,
+   "url": "/postings?status=all&sort=pay",
+   "hits": [
+    0,
+    1,
+    3
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "closed list",
+   "last": "as_expected",
+   "ms": 13447,
+   "label": "button: Closed 3",
+   "editable": false,
+   "x": 488,
+   "y": 31,
+   "url": "/postings?status=closed",
+   "hits": [
+    0
+   ]
+  }
+ ]
+}

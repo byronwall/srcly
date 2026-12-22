@@ -1,0 +1,194 @@
+{
+ "case": "biggest-order-two-channels",
+ "brief": "told",
+ "n": 3,
+ "model": "claude-sonnet-5-5",
+ "commit": "71066df89029ac60980380b2ee56dbead44e3222",
+ "cost": 0.1351609,
+ "end": {
+  "outcome": "done",
+  "answer": "Store: 2024-05-16, Chef Pan, $1,395.45 (North region). Wholesale: 2024-05-17, USB Hub, $858.22 (South region). I read the amounts from the Revenue column's filter range for each channel. I then set a minimum just under the top value so only that one order was left.",
+  "ease": 5,
+  "hardest": "Sorting the table. Clicking the Revenue header opened a filter popup instead of sorting, so I used the At least filter to isolate the top row. I also expected a click on the Wholesale bar to replace the Store selection, but it added to it. I clicked Store again to deselect it.",
+  "ok": true,
+  "url": "/examples/shop-operations",
+  "actions": 13,
+  "seconds": 35
+ },
+ "log": [
+  {
+   "act": "click",
+   "expect": "filter to Store",
+   "last": "first_action",
+   "ms": 3357,
+   "label": "button: Store: 167 rows",
+   "editable": false,
+   "x": 1118,
+   "y": 377,
+   "url": "/examples/shop-operations",
+   "hits": [
+    0
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "open table",
+   "last": "as_expected",
+   "ms": 5526,
+   "label": "button: Rows",
+   "editable": false,
+   "x": 739,
+   "y": 89,
+   "url": "/examples/shop-operations",
+   "hits": [
+    0
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "sort revenue",
+   "last": "as_expected",
+   "ms": 8321,
+   "label": "button: Sort by Revenue",
+   "editable": false,
+   "x": 1070,
+   "y": 65,
+   "url": "/examples/shop-operations",
+   "hits": [
+    0
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "focus min",
+   "last": "as_expected",
+   "ms": 10864,
+   "label": "input: Minimum Revenue",
+   "editable": true,
+   "x": 1060,
+   "y": 279,
+   "url": "/examples/shop-operations",
+   "hits": [
+    0
+   ]
+  },
+  {
+   "act": "type",
+   "expect": "filter",
+   "last": "as_expected",
+   "ms": 12845,
+   "text": "1395",
+   "url": "/examples/shop-operations",
+   "hits": [
+    0
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "remove revenue filter",
+   "last": "as_expected",
+   "ms": 16087,
+   "label": "button: Remove Rows filter: Revenue: ≥ $1,395.00",
+   "editable": false,
+   "x": 577,
+   "y": 23,
+   "url": "/examples/shop-operations",
+   "hits": [
+    0
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "close table",
+   "last": "as_expected",
+   "ms": 18189,
+   "label": "button: Close rows",
+   "editable": false,
+   "x": 1257,
+   "y": 23,
+   "url": "/examples/shop-operations",
+   "hits": [
+    0
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "select wholesale",
+   "last": "as_expected",
+   "ms": 20615,
+   "label": "button: Wholesale: 166 rows",
+   "editable": false,
+   "x": 1118,
+   "y": 410,
+   "url": "/examples/shop-operations",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "deselect store",
+   "last": "as_expected",
+   "ms": 22938,
+   "label": "button: Store: 167 rows",
+   "editable": false,
+   "x": 1118,
+   "y": 377,
+   "url": "/examples/shop-operations",
+   "hits": [
+    4
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "open table",
+   "last": "as_expected",
+   "ms": 25188,
+   "label": "button: Rows",
+   "editable": false,
+   "x": 739,
+   "y": 89,
+   "url": "/examples/shop-operations",
+   "hits": [
+    4
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "filter popup",
+   "last": "as_expected",
+   "ms": 27373,
+   "label": "button: Sort by Revenue",
+   "editable": false,
+   "x": 1077,
+   "y": 65,
+   "url": "/examples/shop-operations",
+   "hits": [
+    4
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "focus",
+   "last": "as_expected",
+   "ms": 29352,
+   "label": "input: Minimum Revenue",
+   "editable": true,
+   "x": 1060,
+   "y": 279,
+   "url": "/examples/shop-operations",
+   "hits": [
+    4
+   ]
+  },
+  {
+   "act": "type",
+   "expect": "show top wholesale row",
+   "last": "as_expected",
+   "ms": 31635,
+   "text": "858",
+   "url": "/examples/shop-operations",
+   "hits": [
+    4
+   ]
+  }
+ ]
+}

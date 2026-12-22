@@ -1,0 +1,99 @@
+{
+ "case": "add-dated-task",
+ "brief": "cold",
+ "n": 2,
+ "model": "claude-sonnet-5-5",
+ "commit": "da2bedf3df4c9a805b4ccc6b4b9e21da2eb12ea4",
+ "cost": 0.0661715,
+ "end": {
+  "outcome": "done",
+  "answer": "I added the task \"Renew passport\" with the quick-add text \"@2031-03-14\". It appears in the Tasks list under Later with a due date of Mar 14. The list doesn't show the year, so I couldn't confirm it saved as 2031. I typed the year explicitly, and the task sits under Later, which fits a future date.",
+  "ease": 6,
+  "hardest": "The task list shows \"Mar 14\" with no year, so I couldn't check that the due date was saved as 2031. I expected the task details to show the full date.",
+  "ok": true,
+  "url": "/tasks",
+  "actions": 6,
+  "seconds": 19
+ },
+ "log": [
+  {
+   "act": "click",
+   "expect": "open tasks",
+   "last": "as_expected",
+   "ms": 3327,
+   "label": "a: Tasks",
+   "editable": false,
+   "x": 179,
+   "y": 192,
+   "url": "/tasks",
+   "hits": [
+    0
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "focus input",
+   "last": "as_expected",
+   "ms": 5685,
+   "label": "textarea: Add a task",
+   "editable": true,
+   "x": 800,
+   "y": 87,
+   "url": "/tasks",
+   "hits": [
+    0
+   ]
+  },
+  {
+   "act": "type",
+   "expect": "text typed",
+   "last": "as_expected",
+   "ms": 7659,
+   "text": "Renew passport @2031-03-14",
+   "url": "/tasks",
+   "hits": [
+    0,
+    1
+   ]
+  },
+  {
+   "act": "press",
+   "expect": "task added",
+   "last": "as_expected",
+   "ms": 10206,
+   "key": "Enter",
+   "url": "/tasks",
+   "hits": [
+    0,
+    2
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "open task details to see year",
+   "last": "as_expected",
+   "ms": 13143,
+   "label": "treeitem: Renew passport Mar 14",
+   "editable": false,
+   "x": 625,
+   "y": 214,
+   "url": "/tasks",
+   "hits": [
+    0,
+    2
+   ]
+  },
+  {
+   "act": "press",
+   "expect": "exit edit",
+   "last": "as_expected",
+   "ms": 15411,
+   "key": "Escape",
+   "url": "/tasks",
+   "hits": [
+    0,
+    2
+   ]
+  }
+ ]
+}

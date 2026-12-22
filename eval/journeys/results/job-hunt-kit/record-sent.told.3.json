@@ -1,0 +1,140 @@
+{
+ "case": "record-sent",
+ "brief": "told",
+ "n": 3,
+ "model": "claude-sonnet-5-5",
+ "commit": "6f4cbe83104e324e2e386261e49ef22f255532b1",
+ "cost": 0.0858145,
+ "end": {
+  "outcome": "done",
+  "answer": "The Copperleaf Labs application for Senior Product Engineer, Dashboard and CLI is now recorded as Applied on Dec 18, 2026. The resume sent is \"devtools, typescript\" (Dec 14), the only resume on that posting. The posting's timeline shows \"Applied with resumes/2026-12-14-copperleaf-labs-senior-product-engineer-cli.md\".",
+  "ease": 6,
+  "hardest": "Finding the right posting. Copperleaf Labs has several postings, and the Dashboard and CLI one sat under the Postings \"All\" tab. The date field defaulted to today, so I typed Dec 18 over it.",
+  "ok": true,
+  "url": "/postings?status=all&sel=postings%2Fcopperleaf-labs%2Fsenior-product-engineer-cli-dashboard.md",
+  "actions": 8,
+  "seconds": 22
+ },
+ "log": [
+  {
+   "act": "click",
+   "expect": "open postings",
+   "last": "as_expected",
+   "ms": 3638,
+   "label": "a: Postings, 8 untriaged postings",
+   "editable": false,
+   "x": 71,
+   "y": 148,
+   "url": "/postings",
+   "hits": [
+    0
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "all postings",
+   "last": "as_expected",
+   "ms": 6016,
+   "label": "button: All 24",
+   "editable": false,
+   "x": 557,
+   "y": 31,
+   "url": "/postings?status=all",
+   "hits": [
+    0
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "open Dashboard and CLI",
+   "last": "as_expected",
+   "ms": 8151,
+   "label": "div: Senior Product Engineer, Dashboard and CLI",
+   "editable": false,
+   "x": 374,
+   "y": 234,
+   "url": "/postings?status=all&sel=postings%2Fcopperleaf-labs%2Fsenior-product-engineer-cli-dashboard.md",
+   "hits": [
+    0,
+    2
+   ]
+  },
+  {
+   "act": "scroll",
+   "expect": "see application section",
+   "last": "as_expected",
+   "ms": 10231,
+   "label": "button: Hiring team Jordan Pike · likely manager · 1 person",
+   "editable": false,
+   "x": 1020,
+   "y": 500,
+   "url": "/postings?status=all&sel=postings%2Fcopperleaf-labs%2Fsenior-product-engineer-cli-dashboard.md",
+   "hits": [
+    0,
+    2
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "open mark applied form",
+   "last": "as_expected",
+   "ms": 12421,
+   "label": "button: Mark applied…",
+   "editable": false,
+   "x": 1087,
+   "y": 294,
+   "url": "/postings?status=all&sel=postings%2Fcopperleaf-labs%2Fsenior-product-engineer-cli-dashboard.md",
+   "hits": [
+    0,
+    2,
+    3
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "focus month",
+   "last": "as_expected",
+   "ms": 14999,
+   "label": "input: 2026-12-22",
+   "editable": true,
+   "x": 820,
+   "y": 349,
+   "url": "/postings?status=all&sel=postings%2Fcopperleaf-labs%2Fsenior-product-engineer-cli-dashboard.md",
+   "hits": [
+    0,
+    2,
+    3
+   ]
+  },
+  {
+   "act": "type",
+   "expect": "date 12/18/2026",
+   "last": "as_expected",
+   "ms": 16880,
+   "text": "12182026",
+   "url": "/postings?status=all&sel=postings%2Fcopperleaf-labs%2Fsenior-product-engineer-cli-dashboard.md",
+   "hits": [
+    0,
+    2,
+    3,
+    4
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "save",
+   "last": "as_expected",
+   "ms": 18883,
+   "label": "button: Save",
+   "editable": false,
+   "x": 1134,
+   "y": 404,
+   "url": "/postings?status=all&sel=postings%2Fcopperleaf-labs%2Fsenior-product-engineer-cli-dashboard.md",
+   "hits": [
+    0,
+    2,
+    5
+   ]
+  }
+ ]
+}

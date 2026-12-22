@@ -1,0 +1,94 @@
+{
+ "case": "best-paid",
+ "brief": "cold",
+ "n": 2,
+ "model": "claude-sonnet-5-5",
+ "commit": "6f4cbe83104e324e2e386261e49ef22f255532b1",
+ "cost": 0.0629604,
+ "end": {
+  "outcome": "done",
+  "answer": "The highest-paying saved job is Saltbox Retail's Staff Engineer, Checkout, at $190–220K base. It's remote (US). The next highest is Northwind's Staff Frontend Engineer, Charts, at $185–215K. I didn't go for the Checkout job because I judged it a stretch. The fit note says \"Checkout work is strong on product; staff scope and scale are a stretch.\" Its role match is only partial (\"General engineering title\"). It also never got past \"New\". I never ran a fit check, drafted a resume or applied for it, and the timeline only says \"Added from the feed\" on Dec 8. I only compared base pay. The Tidewater offer has a lower base of $178K but adds a $20K sign-on and equity. One oddity: the list says \"applied here 26d ago\", yet the application status is still New. The \"stretch\" note is the only reason the app gives.",
+  "ease": 5,
+  "hardest": "Finding the reason it was skipped. The app has no explicit \"why I passed\" field, so I relied on the fit note. The \"applied here\" label also conflicts with the status New.",
+  "ok": false,
+  "url": "/postings?status=all&sel=postings%2Fsaltbox-retail%2Fstaff-engineer-checkout.md",
+  "actions": 5,
+  "seconds": 19
+ },
+ "log": [
+  {
+   "act": "click",
+   "expect": "postings list",
+   "last": "first_action",
+   "ms": 3484,
+   "label": "a: Postings, 8 untriaged postings",
+   "editable": false,
+   "x": 71,
+   "y": 148,
+   "url": "/postings",
+   "hits": [
+    0
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "all 24",
+   "last": "first_action",
+   "ms": 5508,
+   "label": "button: All 24",
+   "editable": false,
+   "x": 551,
+   "y": 31,
+   "url": "/postings?status=all",
+   "hits": [
+    0,
+    1
+   ]
+  },
+  {
+   "act": "scroll",
+   "expect": "see rest",
+   "last": "as_expected",
+   "ms": 8446,
+   "label": "div: Senior Product Engineer, Reporting",
+   "editable": false,
+   "x": 475,
+   "y": 500,
+   "url": "/postings?status=all",
+   "hits": [
+    0,
+    1
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "details",
+   "last": "as_expected",
+   "ms": 11567,
+   "label": "div: Staff Engineer, Checkout",
+   "editable": false,
+   "x": 400,
+   "y": 524,
+   "url": "/postings?status=all&sel=postings%2Fsaltbox-retail%2Fstaff-engineer-checkout.md",
+   "hits": [
+    0,
+    1
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "timeline",
+   "last": "as_expected",
+   "ms": 14100,
+   "label": "button: Timeline 1",
+   "editable": false,
+   "x": 1129,
+   "y": 87,
+   "url": "/postings?status=all&sel=postings%2Fsaltbox-retail%2Fstaff-engineer-checkout.md",
+   "hits": [
+    0,
+    1
+   ]
+  }
+ ]
+}

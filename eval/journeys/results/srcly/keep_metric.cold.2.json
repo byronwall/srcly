@@ -1,0 +1,153 @@
+{
+ "case": "keep_metric",
+ "brief": "cold",
+ "n": 2,
+ "model": "claude-sonnet-5-5",
+ "commit": "197bb4c449cd2303475536c4f49497f27c5864a2",
+ "cost": 0.1284877,
+ "end": {
+  "outcome": "done",
+  "answer": "I pinned Nesting in the Color dropdown. The file inspector now lists \"Nesting\" with the other facts. For carriers.ts it shows 2. The tree table also has a Nest column, which I turned on earlier. I didn't reload the page, so I haven't confirmed that the pin is still there tomorrow. The dropdown says pins are kept, but I didn't see where they're stored.",
+  "ease": 4,
+  "hardest": "Finding where the inspector's fact list is set. The tree column picker only changed the table. The pin icons in the Color dropdown were what added Nesting to the inspector. I expected a setting on the inspector itself.",
+  "ok": true,
+  "url": "/?repo=%3Csrcly%3E%2Ftmp%2Fjourneys-eval%2Fdata%2Fsrcly-keep_metric.cold.2%2Flantern-shop&at=src%2Fshipping&sel=src%2Fshipping%2Fcarriers.ts",
+  "actions": 11,
+  "seconds": 38
+ },
+ "log": [
+  {
+   "act": "click",
+   "expect": "open file details",
+   "last": "first_action",
+   "ms": 6020,
+   "label": "span: carriers.ts",
+   "editable": false,
+   "x": 98,
+   "y": 311,
+   "url": "/?repo=%3Csrcly%3E%2Ftmp%2Fjourneys-eval%2Fdata%2Fsrcly-keep_metric.cold.2%2Flantern-shop&sel=src%2Fshipping%2Fcarriers.ts",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "column options",
+   "last": "as_expected",
+   "ms": 8767,
+   "label": "button: Choose columns",
+   "editable": false,
+   "x": 261,
+   "y": 67,
+   "url": "/?repo=%3Csrcly%3E%2Ftmp%2Fjourneys-eval%2Fdata%2Fsrcly-keep_metric.cold.2%2Flantern-shop&sel=src%2Fshipping%2Fcarriers.ts",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "nesting enabled",
+   "last": "as_expected",
+   "ms": 11464,
+   "label": "input: on",
+   "editable": false,
+   "x": 67,
+   "y": 309,
+   "url": "/?repo=%3Csrcly%3E%2Ftmp%2Fjourneys-eval%2Fdata%2Fsrcly-keep_metric.cold.2%2Flantern-shop&sel=src%2Fshipping%2Fcarriers.ts",
+   "hits": []
+  },
+  {
+   "act": "press",
+   "expect": "close popup",
+   "last": "as_expected",
+   "ms": 14758,
+   "key": "Escape",
+   "url": "/?repo=%3Csrcly%3E%2Ftmp%2Fjourneys-eval%2Fdata%2Fsrcly-keep_metric.cold.2%2Flantern-shop&sel=src%2Fshipping%2Fcarriers.ts",
+   "hits": []
+  },
+  {
+   "act": "hover",
+   "expect": "row hover controls",
+   "last": "as_expected",
+   "ms": 17875,
+   "label": "dt: Churn",
+   "editable": false,
+   "x": 1000,
+   "y": 347,
+   "url": "/?repo=%3Csrcly%3E%2Ftmp%2Fjourneys-eval%2Fdata%2Fsrcly-keep_metric.cold.2%2Flantern-shop&sel=src%2Fshipping%2Fcarriers.ts",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "another tab",
+   "last": "as_expected",
+   "ms": 21324,
+   "label": "button: Zoom in",
+   "editable": false,
+   "x": 984,
+   "y": 223,
+   "url": "/?repo=%3Csrcly%3E%2Ftmp%2Fjourneys-eval%2Fdata%2Fsrcly-keep_metric.cold.2%2Flantern-shop&at=src%2Fshipping%2Fcarriers.ts",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "go up",
+   "last": "as_expected",
+   "ms": 24529,
+   "label": "button: Up to shipping",
+   "editable": false,
+   "x": 1257,
+   "y": 68,
+   "url": "/?repo=%3Csrcly%3E%2Ftmp%2Fjourneys-eval%2Fdata%2Fsrcly-keep_metric.cold.2%2Flantern-shop&at=src%2Fshipping",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "panel shows nesting?",
+   "last": "as_expected",
+   "ms": 27218,
+   "label": "span: carriers.ts",
+   "editable": false,
+   "x": 75,
+   "y": 215,
+   "url": "/?repo=%3Csrcly%3E%2Ftmp%2Fjourneys-eval%2Fdata%2Fsrcly-keep_metric.cold.2%2Flantern-shop&at=src%2Fshipping&sel=src%2Fshipping%2Fcarriers.ts",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "color options",
+   "last": "as_expected",
+   "ms": 29487,
+   "label": "button: Color Complexity (max)",
+   "editable": false,
+   "x": 415,
+   "y": 108,
+   "url": "/?repo=%3Csrcly%3E%2Ftmp%2Fjourneys-eval%2Fdata%2Fsrcly-keep_metric.cold.2%2Flantern-shop&at=src%2Fshipping&sel=src%2Fshipping%2Fcarriers.ts",
+   "hits": [
+    0
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "pin Nesting",
+   "last": "as_expected",
+   "ms": 31869,
+   "label": "button: Pin Nesting",
+   "editable": false,
+   "x": 591,
+   "y": 336,
+   "url": "/?repo=%3Csrcly%3E%2Ftmp%2Fjourneys-eval%2Fdata%2Fsrcly-keep_metric.cold.2%2Flantern-shop&at=src%2Fshipping&sel=src%2Fshipping%2Fcarriers.ts",
+   "hits": [
+    0,
+    1
+   ]
+  },
+  {
+   "act": "press",
+   "expect": "close menu",
+   "last": "as_expected",
+   "ms": 34288,
+   "key": "Escape",
+   "url": "/?repo=%3Csrcly%3E%2Ftmp%2Fjourneys-eval%2Fdata%2Fsrcly-keep_metric.cold.2%2Flantern-shop&at=src%2Fshipping&sel=src%2Fshipping%2Fcarriers.ts",
+   "hits": [
+    1
+   ]
+  }
+ ]
+}

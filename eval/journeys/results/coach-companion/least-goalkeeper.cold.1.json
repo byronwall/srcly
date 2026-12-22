@@ -1,0 +1,212 @@
+{
+ "case": "least-goalkeeper",
+ "brief": "cold",
+ "n": 1,
+ "model": "claude-sonnet-5-5",
+ "commit": "17cc9905f0b2696c8d0d390d13823e12fcb9ed48",
+ "cost": 0.18221240000000002,
+ "end": {
+  "outcome": "done",
+  "answer": "Juno has the fewest goalkeeper minutes: 7 minutes, based on published plans across the 4 completed games. The app showed no trustworthy actual ledger for any of them.",
+  "ease": 4,
+  "hardest": "There was no season-wide goalkeeper minutes view. I had to open each of the four games and add up the GK minutes by hand. I expected a position breakdown on the dashboard or roster page.",
+  "ok": true,
+  "url": "/games/00000000-0000-4000-8002-000000000001",
+  "actions": 17,
+  "seconds": 49
+ },
+ "log": [
+  {
+   "act": "click",
+   "expect": "positions page",
+   "last": "first_action",
+   "ms": 3382,
+   "label": "a: Positions",
+   "editable": false,
+   "x": 800,
+   "y": 32,
+   "url": "/settings/positions",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "games list",
+   "last": "as_expected",
+   "ms": 5750,
+   "label": "a: Games",
+   "editable": false,
+   "x": 601,
+   "y": 32,
+   "url": "/games",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "completed games",
+   "last": "as_expected",
+   "ms": 8415,
+   "label": "label: Completed",
+   "editable": false,
+   "x": 1093,
+   "y": 394,
+   "url": "/games",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "game detail",
+   "last": "as_expected",
+   "ms": 10367,
+   "label": "button: Manage",
+   "editable": false,
+   "x": 1182,
+   "y": 526,
+   "url": "/games/00000000-0000-4000-8002-000000000004",
+   "hits": []
+  },
+  {
+   "act": "scroll",
+   "expect": "more players",
+   "last": "as_expected",
+   "ms": 12552,
+   "label": "div: PUBLISHED PLAN · 35 min LD · 7 min LM · 7 min LF · 21 min",
+   "editable": false,
+   "x": 640,
+   "y": 600,
+   "url": "/games/00000000-0000-4000-8002-000000000004",
+   "hits": []
+  },
+  {
+   "act": "back",
+   "expect": "games list",
+   "last": "as_expected",
+   "ms": 14780,
+   "url": "/games",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "completed",
+   "last": "as_expected",
+   "ms": 16873,
+   "label": "label: Completed",
+   "editable": false,
+   "x": 1093,
+   "y": 394,
+   "url": "/games",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "Mill Creek",
+   "last": "as_expected",
+   "ms": 18898,
+   "label": "button: Manage",
+   "editable": false,
+   "x": 1182,
+   "y": 607,
+   "url": "/games/00000000-0000-4000-8002-000000000003",
+   "hits": []
+  },
+  {
+   "act": "scroll",
+   "expect": "more",
+   "last": "as_expected",
+   "ms": 21704,
+   "label": "div: PUBLISHED PLAN · 35 min LM · 21 min RM · 7 min LF · 7 min",
+   "editable": false,
+   "x": 640,
+   "y": 600,
+   "url": "/games/00000000-0000-4000-8002-000000000003",
+   "hits": []
+  },
+  {
+   "act": "back",
+   "expect": "games list",
+   "last": "as_expected",
+   "ms": 24923,
+   "url": "/games",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "completed",
+   "last": "as_expected",
+   "ms": 28026,
+   "label": "label: Completed",
+   "editable": false,
+   "x": 1093,
+   "y": 394,
+   "url": "/games",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "Lakeshore",
+   "last": "as_expected",
+   "ms": 30529,
+   "label": "button: Manage",
+   "editable": false,
+   "x": 1182,
+   "y": 688,
+   "url": "/games/00000000-0000-4000-8002-000000000002",
+   "hits": []
+  },
+  {
+   "act": "scroll",
+   "expect": "more",
+   "last": "as_expected",
+   "ms": 32724,
+   "label": "div: PUBLISHED PLAN · 28 min RD · 7 min LM · 14 min RM · 7 min",
+   "editable": false,
+   "x": 640,
+   "y": 600,
+   "url": "/games/00000000-0000-4000-8002-000000000002",
+   "hits": []
+  },
+  {
+   "act": "back",
+   "expect": "list",
+   "last": "as_expected",
+   "ms": 35569,
+   "url": "/games",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "completed",
+   "last": "as_expected",
+   "ms": 37945,
+   "label": "label: Completed",
+   "editable": false,
+   "x": 1093,
+   "y": 394,
+   "url": "/games",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "Copper Hill",
+   "last": "as_expected",
+   "ms": 40376,
+   "label": "button: Manage",
+   "editable": false,
+   "x": 1182,
+   "y": 769,
+   "url": "/games/00000000-0000-4000-8002-000000000001",
+   "hits": []
+  },
+  {
+   "act": "scroll",
+   "expect": "more",
+   "last": "as_expected",
+   "ms": 42972,
+   "label": "div: PUBLISHED PLAN · 28 min GK · 14 min LD · 7 min RF · 7 min",
+   "editable": false,
+   "x": 640,
+   "y": 600,
+   "url": "/games/00000000-0000-4000-8002-000000000001",
+   "hits": []
+  }
+ ]
+}

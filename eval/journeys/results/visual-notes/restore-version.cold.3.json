@@ -1,0 +1,131 @@
+{
+ "case": "restore-version",
+ "brief": "cold",
+ "n": 3,
+ "model": "claude-sonnet-5-5",
+ "commit": "da2bedf3df4c9a805b4ccc6b4b9e21da2eb12ea4",
+ "cost": 0.0858143,
+ "end": {
+  "outcome": "done",
+  "answer": "I restored the Camping list to the older version that names who lent each item. It now reads: Tent, lent by Priya; Two sleeping mats, lent by Anders; Gas stove, ours; Lantern, lent by Marguerite; Water bags, ours. I didn't open the oldest saved version, so I haven't checked whether it differs from this one. My first restore went to a version with no names, so the note now has two extra \"Before restore\" versions in its history. Both can be ignored.",
+  "ease": 5,
+  "hardest": "Choosing a version. The versions list gave no preview or content, only timestamps, so I had to restore one to see what it held. I expected a way to preview a version before restoring it.",
+  "ok": true,
+  "url": "/docs/jn-camping",
+  "actions": 8,
+  "seconds": 26
+ },
+ "log": [
+  {
+   "act": "click",
+   "expect": "search",
+   "last": "first_action",
+   "ms": 3409,
+   "label": "input: Search notes",
+   "editable": true,
+   "x": 600,
+   "y": 35,
+   "url": "/",
+   "hits": []
+  },
+  {
+   "act": "type",
+   "expect": "results",
+   "last": "as_expected",
+   "ms": 5357,
+   "text": "camping",
+   "url": "/?q=camping",
+   "hits": [
+    0
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "open note",
+   "last": "as_expected",
+   "ms": 7760,
+   "label": "a: Camping list",
+   "editable": false,
+   "x": 329,
+   "y": 117,
+   "url": "/docs/jn-camping",
+   "hits": [
+    1
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "versions",
+   "last": "as_expected",
+   "ms": 9902,
+   "label": "button: Note origin and versions",
+   "editable": false,
+   "x": 923,
+   "y": 34,
+   "url": "/docs/jn-camping",
+   "hits": [
+    1,
+    2
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "preview version",
+   "last": "as_expected",
+   "ms": 12724,
+   "label": "dialog: Versions Current now Before ChatGPT edit 10mo ago Restore Before ChatGPT edit 1y ago Restore Before ChatGPT edit 1y ago Restore",
+   "editable": false,
+   "x": 750,
+   "y": 157,
+   "url": "/docs/jn-camping",
+   "hits": [
+    1,
+    2
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "restore newest version",
+   "last": "nothing_happened",
+   "ms": 15361,
+   "label": "button: Restore",
+   "editable": false,
+   "x": 906,
+   "y": 158,
+   "url": "/docs/jn-camping",
+   "hits": [
+    1
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "versions list",
+   "last": "as_expected",
+   "ms": 17691,
+   "label": "button: Note origin and versions",
+   "editable": false,
+   "x": 933,
+   "y": 34,
+   "url": "/docs/jn-camping",
+   "hits": [
+    1,
+    2
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "restore older version",
+   "last": "as_expected",
+   "ms": 20597,
+   "label": "button: Restore",
+   "editable": false,
+   "x": 916,
+   "y": 258,
+   "url": "/docs/jn-camping",
+   "hits": [
+    1,
+    3
+   ]
+  }
+ ]
+}

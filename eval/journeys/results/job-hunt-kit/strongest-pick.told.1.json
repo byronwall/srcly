@@ -1,0 +1,65 @@
+{
+ "case": "strongest-pick",
+ "brief": "told",
+ "n": 1,
+ "model": "claude-sonnet-5-5",
+ "commit": "6f4cbe83104e324e2e386261e49ef22f255532b1",
+ "cost": 0.0467788,
+ "end": {
+  "outcome": "done",
+  "answer": "Best match: Copperleaf Labs, Senior Product Engineer, Dashboard and CLI. It scores 100 and meets all 5 of 5 requirements. It's on the shortlist. The app also shows \"applied here 14d ago\" next to Copperleaf. That is probably a different Copperleaf role, but I didn't check.\n\nSecond best: Northwind Analytics, Senior Product Engineer, Reporting. It scores 88 and meets 3 of 4 requirements. The one it asks for that you can't show is \"Systems with millions of users\" (scale, gap GAP-01).\n\nThe third shortlisted job is Brightpath Learning, Senior Frontend Engineer, Learner Experience, at 73.",
+  "ease": 6,
+  "hardest": "Nothing was hard. I treated the Shortlist tab as the jobs you set aside, and the app doesn't say that outright. I also couldn't tell whether the \"applied here\" label on the Copperleaf posting refers to that posting or to the company.",
+  "ok": true,
+  "url": "/postings?status=shortlist&sel=postings%2Fnorthwind-analytics%2Fsenior-product-engineer.md",
+  "actions": 3,
+  "seconds": 12
+ },
+ "log": [
+  {
+   "act": "click",
+   "expect": "postings list",
+   "last": "first_action",
+   "ms": 3258,
+   "label": "a: Postings, 8 untriaged postings",
+   "editable": false,
+   "x": 71,
+   "y": 148,
+   "url": "/postings",
+   "hits": [
+    0
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "shortlist tab",
+   "last": "as_expected",
+   "ms": 5209,
+   "label": "button: Shortlist 3",
+   "editable": false,
+   "x": 293,
+   "y": 31,
+   "url": "/postings?status=shortlist",
+   "hits": [
+    0,
+    1
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "Northwind details",
+   "last": "as_expected",
+   "ms": 8081,
+   "label": "div: Senior Product Engineer, Reporting",
+   "editable": false,
+   "x": 345,
+   "y": 203,
+   "url": "/postings?status=shortlist&sel=postings%2Fnorthwind-analytics%2Fsenior-product-engineer.md",
+   "hits": [
+    0,
+    1,
+    3
+   ]
+  }
+ ]
+}

@@ -1,0 +1,125 @@
+{
+ "case": "fix-wording",
+ "brief": "told",
+ "n": 3,
+ "model": "claude-sonnet-5-5",
+ "commit": "ac090d632f78b8abecd266b7f508b0095e645b7c",
+ "cost": 0.09864469999999999,
+ "end": {
+  "outcome": "gave_up",
+  "answer": "The item still reads \"five\". In TASK-0103, step W1 is titled \"Profile a cold load and list the top five costs\", and its prompt says \"five largest costs\". I couldn't find a way to edit either one directly. Double-clicking the title and the prompt did nothing. The only control I found was \"Update\", which saves a note for Codex. I used it to ask for both to be reworded to ten. The app confirmed \"Saved a note for Codex; it waits under Up next.\" So a request is queued, but nothing has been reworded yet.",
+  "ease": 3,
+  "hardest": "Changing the wording of a step. I expected to click the text and edit it in place. The app only let me leave a note asking an agent to make the change.",
+  "ok": false,
+  "url": "/",
+  "actions": 9,
+  "seconds": 29
+ },
+ "log": [
+  {
+   "act": "click",
+   "expect": "open task 0103",
+   "last": "as_expected",
+   "ms": 3008,
+   "label": "button: Cut dashboard cold start under two seconds",
+   "editable": false,
+   "x": 544,
+   "y": 320,
+   "url": "/?step=TASK-0103%3AW1",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "edit form",
+   "last": "as_expected",
+   "ms": 5044,
+   "label": "button: Update",
+   "editable": false,
+   "x": 773,
+   "y": 179,
+   "url": "/",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "cancel",
+   "last": "as_expected",
+   "ms": 7935,
+   "label": "button: Cancel",
+   "editable": false,
+   "x": 673,
+   "y": 509,
+   "url": "/?step=TASK-0103%3AW1",
+   "hits": []
+  },
+  {
+   "act": "double_click",
+   "expect": "inline edit",
+   "last": "as_expected",
+   "ms": 10233,
+   "label": "div: W1 Ready Ready Profile a cold load and list the top five costs Start Note… Up next Send to agent Update Next move Agent Unblocks W2 Blocked Split the charts bun",
+   "editable": false,
+   "x": 700,
+   "y": 388,
+   "url": "/?step=TASK-0103%3AW1",
+   "hits": []
+  },
+  {
+   "act": "double_click",
+   "expect": "inline edit title",
+   "last": "as_expected",
+   "ms": 12600,
+   "label": "div: W1 Ready Ready Profile a cold load and list the top five costs Start Note… Up next Send to agent Update Next move Agent Unblocks W2 Blocked Split the charts bun",
+   "editable": false,
+   "x": 600,
+   "y": 138,
+   "url": "/?step=TASK-0103%3AW1",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "open update",
+   "last": "as_expected",
+   "ms": 15529,
+   "label": "button: Update",
+   "editable": false,
+   "x": 773,
+   "y": 179,
+   "url": "/",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "focus textarea",
+   "last": "as_expected",
+   "ms": 17648,
+   "label": "textarea: Split it, reword it, mark it done, add or drop a prerequisite… Leave empty to bring it in line with the latest updates.",
+   "editable": true,
+   "x": 640,
+   "y": 427,
+   "url": "/",
+   "hits": []
+  },
+  {
+   "act": "type",
+   "expect": "text entered",
+   "last": "as_expected",
+   "ms": 20049,
+   "text": "Reword to ten: change \"top five costs\" to \"top ten costs\" in the title and \"five largest costs\" to \"ten largest costs\" in the prompt.",
+   "url": "/",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "save note",
+   "last": "as_expected",
+   "ms": 23968,
+   "label": "button: Save note",
+   "editable": false,
+   "x": 897,
+   "y": 509,
+   "url": "/",
+   "hits": []
+  }
+ ]
+}

@@ -1,0 +1,116 @@
+{
+ "case": "restore-version",
+ "brief": "told",
+ "n": 1,
+ "model": "claude-sonnet-5-5",
+ "commit": "da2bedf3df4c9a805b4ccc6b4b9e21da2eb12ea4",
+ "cost": 0.0782839,
+ "end": {
+  "outcome": "done",
+  "answer": "I restored the Camping list to the version that says who lent each item. It now reads: Tent, lent by Priya; Two sleeping mats, lent by Anders; Gas stove, ours; Lantern, lent by Marguerite; Water bags, ours. I didn't open the oldest saved version, so I can't say whether it differs. The first version I restored had no names, so I went back one more. The app saves a \"Before restore\" version each time, so the later rewrites can still be brought back.",
+  "ease": 5,
+  "hardest": "The version list doesn't preview any version, so I had to restore one to read it. I expected a way to view old versions without changing the note.",
+  "ok": true,
+  "url": "/docs/jn-camping",
+  "actions": 7,
+  "seconds": 23
+ },
+ "log": [
+  {
+   "act": "click",
+   "expect": "focus search",
+   "last": "as_expected",
+   "ms": 3320,
+   "label": "input: Search notes",
+   "editable": true,
+   "x": 690,
+   "y": 35,
+   "url": "/",
+   "hits": []
+  },
+  {
+   "act": "type",
+   "expect": "results",
+   "last": "as_expected",
+   "ms": 5682,
+   "text": "camping",
+   "url": "/?q=camping",
+   "hits": [
+    0
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "open note",
+   "last": "as_expected",
+   "ms": 7951,
+   "label": "a: Camping list",
+   "editable": false,
+   "x": 329,
+   "y": 117,
+   "url": "/docs/jn-camping",
+   "hits": [
+    1
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "versions list",
+   "last": "as_expected",
+   "ms": 10107,
+   "label": "button: Note origin and versions",
+   "editable": false,
+   "x": 923,
+   "y": 34,
+   "url": "/docs/jn-camping",
+   "hits": [
+    1,
+    2
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "restore newest earlier version",
+   "last": "as_expected",
+   "ms": 13039,
+   "label": "button: Restore",
+   "editable": false,
+   "x": 906,
+   "y": 158,
+   "url": "/docs/jn-camping",
+   "hits": [
+    1
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "versions list",
+   "last": "as_expected",
+   "ms": 15638,
+   "label": "button: Note origin and versions",
+   "editable": false,
+   "x": 933,
+   "y": 34,
+   "url": "/docs/jn-camping",
+   "hits": [
+    1,
+    2
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "restore older version",
+   "last": "as_expected",
+   "ms": 18439,
+   "label": "button: Restore",
+   "editable": false,
+   "x": 916,
+   "y": 258,
+   "url": "/docs/jn-camping",
+   "hits": [
+    1,
+    3
+   ]
+  }
+ ]
+}
