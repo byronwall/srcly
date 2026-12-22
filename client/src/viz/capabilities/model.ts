@@ -134,6 +134,16 @@ export async function fetchCapabilities(root: string, timeoutMs = 60_000): Promi
   }
 }
 
+/** Whether the repo has a map at all: a quick answer that reads no scan. True when unknown. */
+export async function hasMap(root: string): Promise<boolean> {
+  try {
+    const res = await fetch(`/api/capabilities/present?path=${encodeURIComponent(root)}`);
+    return !res.ok || (await res.json()).map !== false;
+  } catch {
+    return true;
+  }
+}
+
 /**
  * How much test code a capability links, per 100 allocated LOC of its own code. A size of what is
  * linked, not coverage. `group`: the node claims no code of its own. `untested`: `state: untested`,

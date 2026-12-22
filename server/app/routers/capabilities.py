@@ -17,6 +17,7 @@ from pydantic import BaseModel
 from app.services import srcly_config
 from app.services.capabilities import anchors, lenses, summaries
 from app.services.capabilities.check import _index_paths, check, disk_paths
+from app.services.capabilities.model import AREA_DIR, is_area_file
 
 router = APIRouter(prefix="/api/capabilities", tags=["capabilities"])
 
@@ -43,6 +44,13 @@ def get_capabilities(path: str) -> Dict[str, Any]:
     if key is not None:
         _cache[str(root)] = (key, result)
     return result
+
+
+@router.get("/present")
+def get_present(path: str) -> Dict[str, bool]:
+    """Whether the repo has an area file at all, with no scan read: the view asks before it waits for the whole map."""
+    folder = Path(path) / AREA_DIR
+    return {"map": folder.is_dir() and any(is_area_file(f"{AREA_DIR}/{p.name}") for p in folder.iterdir())}
 
 
 # The last result per repo, reused while the tree is the same: about 0.9 s on Visual Notes, and the

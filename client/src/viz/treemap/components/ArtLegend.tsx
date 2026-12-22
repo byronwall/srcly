@@ -1,6 +1,7 @@
 import { For, Show } from "solid-js";
 import { naLegendLabel } from "../../../utils/dataflowNa";
-import { metricDef, metricLabel, type MetricId } from "../../../utils/metricsStore";
+import { isActivityMetric, metricDef, metricLabel, type ActivityInfo, type MetricId } from "../../../utils/metricsStore";
+import { scanStore } from "../../../state/scanStore";
 import { MetricPicker } from "../../../components/MetricPicker";
 import { ScalePicker } from "../../signal/ScalePicker";
 import { PATTERN_VARS, patternVar, patternVarId, setPatternVarId } from "../utils/artStyles";
@@ -56,6 +57,13 @@ export default function ArtLegend(props: {
 }) {
   const short = () => metricDef(props.metricId)?.short_label ?? metricLabel(props.metricId);
   const pvar = () => patternVar();
+  /** Why no file has the dots' value: the scan's own reason when Git history could not be read. */
+  const missing = () => {
+    const history = scanStore.data()?.activity as ActivityInfo | undefined;
+    const metric = pvar().metric;
+    const why = metric && isActivityMetric(metric) && history?.status === "na" ? history.reason : "";
+    return `No ${pvar().label.toLowerCase()} data${why ? `. ${why}` : " in this scan"}`;
+  };
   return (
     <div
       class="flex h-9 shrink-0 flex-wrap content-start items-center gap-x-3 gap-y-3 overflow-hidden border-b border-[var(--plc-border)] bg-[var(--plc-surface)] px-2 py-1.5 text-[11px] text-[var(--plc-on-surface)]"
@@ -87,7 +95,7 @@ export default function ArtLegend(props: {
               <span class="whitespace-nowrap text-[var(--plc-on-subtle)]">
                 {props.model!.unit === "function"
                   ? `${pvar().label} is measured per file, not per function`
-                  : `No ${pvar().label.toLowerCase()} data in this scan`}
+                  : missing()}
               </span>
             }>
             <Show when={props.model!.levels.length} fallback={<span class="whitespace-nowrap text-[var(--plc-on-subtle)]">None drawn here</span>}>

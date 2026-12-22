@@ -120,9 +120,6 @@ transitions:
   - from: explorer
     to: map
     label: the map beside the list
-gaps:
-  - The map is blank for some seconds after a first scan
-  - A shallow clone shows no reason for its missing churn
 scenarios:
   - id: worst_function
     title: Read the worst function in a repo you do not know
@@ -156,8 +153,7 @@ scenarios:
             see: The function, with each decision marked
             p: 0.95
             why: A blue name reads as a link.
-    note: Walked twice. The scan took 18 seconds, and then the map stayed white for 2.6 seconds while the list was
-      ready. The answer needs one click. This is a flow to protect.
+    note: Walked twice. The scan took 18 seconds, and then the map was there. Before a fix on the same day it stayed white for 2.6 seconds. The answer needs one click. This is a flow to protect.
   - id: find_by_name
     title: Open a function you know by name
     who: A developer who saw planBarChart in an error message
@@ -239,10 +235,8 @@ scenarios:
               - Read
             do: the DOTS key
             p: 0.05
-            why: It says No churn data in this scan. A shallow clone has part of the history, so srcly does not
-              count it.
+            why: It says No churn data. Shallow clone: history is incomplete. Srcly does not count part of a history.
             outcome: blocked
             cite: server/app/services/activity.py::_measure
-    note: 'Walked once, on a clone with 60 commits. Srcly is right not to count part of a history. The server knows
-      the reason, Shallow clone: history is incomplete, and the 2×2 shows it. The treemap key does not. No change
+    note: 'Walked once, on a clone with 60 commits. Srcly is right not to count part of a history. The dots key gives the reason. No change
       here adds the missing history.'
