@@ -458,6 +458,8 @@ export default function SymbolsView(props: { rootPath: string; onOpen: (at: stri
             model={model()!}
             selected={selected()}
             kinds={kinds()}
+            testsHidden={!tests() && !currentPath()}
+            onShowTests={toggleTests}
             onOpen={openAt}
             onSelect={setSelected}
             onFocus={focusOn}
