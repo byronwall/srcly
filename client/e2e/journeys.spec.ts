@@ -98,13 +98,14 @@ surfaces:
 viewport:
   panes: {side: {at: left}, main: {at: main}, over: {at: over}}
   states:
-    grid: {title: Grid, shows: {side: tree, main: grid}}
+    grid: {title: Grid, shows: {side: tree, main: grid}, pick: null}
     picked: {title: Row picked, from: grid, pick: a row, about: {side: a row, main: null}}
     chart: {title: Chart, from: grid, shows: {main: chart}}
     menu: {title: Menu, from: grid, shows: {over: menu}}
   actions:
     - {in: tree, when: [grid, picked], object: a row, do: click, does: Picks it, to: picked, back: Esc}
     - {in: tree, object: a row, do: right-click, does: nothing}
+    - {in: grid, object: the header, do: click, does: Opens its menu, to: menu, back: Esc}
     - {in: grid, object: a row, do: right-click, does: Opens its menu, to: menu, back: Esc, hint: false}
     - {id: tab, in: tabs, when: [grid, picked], do: click Chart, does: Shows the chart, to: chart, back: Back}
 `;
@@ -386,6 +387,11 @@ test("the States view lights a finding's states and arrows, and opens a state", 
   await page.keyboard.press("Escape");
   await expect(page).not.toHaveURL(/jfind=/);
 
+  // An arrow two actions share is named for the finding's own action.
+  await page.locator('[data-journey-finding^="unhinted"]').click();
+  await expect(page.locator('[data-journey-state-label="grid>menu"]')).toContainText("right-click");
+  await page.keyboard.press("Escape");
+
   await picked.click();
   await expect(page.locator('[data-journey-rail="state"]')).toBeVisible();
   await expect(page.locator('[data-journey-state-action="tab"]')).toBeVisible();
@@ -393,6 +399,11 @@ test("the States view lights a finding's states and arrows, and opens a state", 
   await expect(page.locator('[data-journey-rail="state"]')).toBeVisible({ timeout: 30_000 });
   await page.keyboard.press("Escape");
   await expect(page.locator('[data-journey-rail="states"]')).toBeVisible();
+
+  // A link to a state that is gone shows the whole map, not a dimmed one.
+  await page.goto(`/?${new URLSearchParams({ repo, view: "journeys", jmap: "docs/journeys/dense.yaml", jmode: "states", jstate: "gone" })}`);
+  await expect(page.locator("[data-journey-states=ready]")).toBeVisible({ timeout: 30_000 });
+  await expect(page.locator("[data-journey-state].jr-off")).toHaveCount(0);
 
   // A map without the block has no States, even from a link.
   await page.goto(`/?${new URLSearchParams({ repo, view: "journeys", jmap: "docs/journeys/demo.yaml", jmode: "states" })}`);

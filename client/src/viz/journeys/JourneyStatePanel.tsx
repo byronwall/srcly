@@ -143,7 +143,7 @@ export default function JourneyStatePanel(props: {
                 </button>
                 <h2 class="rail-title">{s().title}</h2>
                 <p class="jr-muted jr-small">
-                  {[s().from ? `From ${stateName(s().from!)}` : "Where the app opens", s().pick ? `picked: ${s().pick}` : "nothing picked"].join(" · ")}
+                  {[s().from ? `From ${stateName(s().from!)}` : "Where the app opens", s().pick ? `picked: ${s().pick}` : s().pick === false ? "nothing picked" : "the map does not say what is picked"].join(" · ")}
                 </p>
                 <Show when={s().note}>
                   <p class="rail-prose">{s().note}</p>

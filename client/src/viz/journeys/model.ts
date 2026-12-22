@@ -320,7 +320,8 @@ export interface ViewState {
   from: string | null;
   /** Pane id → the surface it holds; an empty pane is left out. */
   shows: Record<string, string>;
-  pick: string | null;
+  /** What is picked; false: the map says nothing is; null: it does not say. */
+  pick: string | false | null;
   about: Record<string, string | false | null>;
   marks: Record<string, PaneMark>;
   /** The panes this state changes against the one it comes from. */

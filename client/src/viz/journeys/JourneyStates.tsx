@@ -64,7 +64,7 @@ export default function JourneyStates(props: { map: JourneyMap; state: string | 
     return out;
   });
   // The arrows that say something now: a finding's own, else those of the state under the pointer or selected.
-  const focus = () => hover() ?? props.state;
+  const focus = () => hover() ?? v().states.find((s) => s.id === props.state)?.id;
   const lit = (e: ReturnType<typeof edges>[number]) =>
     finding() && !hover() ? e.actions.some((a) => finding()!.actions.includes(a.id)) && finding()!.states.includes(e.from) : focus() ? e.from === focus() || e.to === focus() : false;
   const quiet = () => !!finding() || !!focus();
@@ -81,7 +81,8 @@ export default function JourneyStates(props: { map: JourneyMap; state: string | 
     const seen = new Set<string>();
     return edges().filter(lit).flatMap((e) => {
       const at = e.from !== focus() && !(finding() && !hover()) ? e.from : e.to;
-      const texts = [...new Set(e.actions.map(actionText))];
+      const acts = finding() && !hover() ? e.actions.filter((a) => finding()!.actions.includes(a.id)) : e.actions;
+      const texts = [...new Set(acts.map(actionText))];
       const text = texts[0] + (texts.length > 1 ? ` +${texts.length - 1}` : "");
       const label = at === e.to ? `→ ${text}` : `${text} →`;
       if (seen.has(`${at} ${label}`)) return [];
