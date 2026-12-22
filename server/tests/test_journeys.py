@@ -1116,7 +1116,7 @@ viewport:
     info: {title: Inspector, at: right}
     over: {title: Overlay, at: over}
   states:
-    grid: {title: Grid, shows: {side: tree, main: grid, info: details}}
+    grid: {title: Grid, shows: {side: tree, main: grid, info: details}, pick: null}
     picked: {title: Picked, from: grid, pick: a folder, about: {side: a folder, main: a folder, info: a folder}}
     menu: {title: Menu open, from: picked, shows: {over: menu}}
     second: {title: Second picked, from: picked, pick: another folder, about: {side: another folder, main: null, info: a folder}}
@@ -1169,6 +1169,11 @@ def test_viewport_findings_come_only_from_stated_facts(tmp_path: Path) -> None:
     # Two ways to pick a folder are a choice: listed with facts, and no finding is about there being two.
     pick = next(r for r in v["routes"] if r["does"] == "Picks it")
     assert [(w["in"], w["one_meaning"]) for w in pick["ways"]] == [("tree", False), ("grid", True)]
+    # A map that never says whether something is picked in the chart gets a question, not a lost pick.
+    silent = _viewport(tmp_path, VIEWPORT.replace(", pick: null}", "}"))["viewport"]
+    assert "pick-lost" not in {f["rule"] for f in silent["findings"]}
+    assert any(t.startswith("Chart: what is picked after click on Chart in Tabs") for t in silent["unsaid"])
+    m = _viewport(tmp_path)
     # A cited file is stamped with the rest, and findings leave the check green.
     assert m["freshness"]["counts"] == {"unstamped": 1}
     assert journeys.run_check(tmp_path, ["docs/journeys/files.yaml"], "text", strict=True) == 0
@@ -1178,6 +1183,13 @@ def test_viewport_meant_closes_a_finding_and_bad_values_are_named(tmp_path: Path
     text = VIEWPORT.replace("does: Goes into it, back: none}", 'does: Goes into it, back: none, meant: {no-way-back: "The chart is a one-way tour."}}')
     v = _viewport(tmp_path, text)["viewport"]
     assert [f["rule"] for f in v["findings"] if f["meant"]] == ["no-way-back"]
+
+    # A reason closes only the occurrence it is written on: the grid's menu is intended, the chart's is still open.
+    text = VIEWPORT.replace("to: menu, back: Esc, hint: false}", "to: menu, back: Esc, hint: false, meant: {one-pane-only: The grid is the editor}}").replace(
+        "    - {in: chart, object: a folder, do: drag", "    - {in: chart, object: a folder, do: right-click, does: Opens its menu, to: menu}\n    - {in: chart, object: a folder, do: drag"
+    )
+    alone = [f for f in _viewport(tmp_path, text)["viewport"]["findings"] if f["rule"] == "one-pane-only"]
+    assert sorted((bool(f["meant"]), "in Chart, nothing in Tree" in f["text"]) for f in alone) == [(False, True), (True, False)]
 
     broken = (
         VIEWPORT.replace("main: chart}", "main: chrt}")

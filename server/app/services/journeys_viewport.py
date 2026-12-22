@@ -130,7 +130,7 @@ def load(
                 about.pop(pane, None)
             shows[pane] = now
         if "pick" in r:
-            new = _said(r, "pick") or None
+            new = _said(r, "pick")
             if _key(new) != _key(pick):
                 about = {}
             pick = new
@@ -146,6 +146,7 @@ def load(
             "title": str(r.get("title") or sid),
             "from": parent,
             "shows": {k: v for k, v in shows.items() if v},
+            # What is picked: words, False when the map says nothing is, None when it does not say.
             "pick": pick,
             "about": about,
             # How each pane stands to the pick: marks it, shows something else, marks nothing, or the map does not say.
@@ -269,12 +270,16 @@ def _findings(v: Dict[str, Any], titles: Dict[str, str]) -> tuple:
     def names(ids: List[str]) -> str:
         return ", ".join(states[s]["title"] for s in ids)
 
+    def reason(rule: str, owners: List[Dict[str, Any]]) -> Optional[str]:
+        return next((o["meant"][rule] for o in owners if rule in o["meant"]), None)
+
     def add(rule: str, key: str, text: str, at: List[str], acts: List[Dict[str, Any]] = ()) -> None:
-        f = found.setdefault(f"{rule}:{key}", {"id": f"{rule}:{key}", "rule": rule, "text": text[:1].upper() + text[1:], "states": [], "actions": [], "meant": None})
+        # A reason closes only what it was written for: what else the same words describe stays an open finding.
+        why = reason(rule, acts or [states[s] for s in at])
+        fid = f"{rule}:{key}{':meant' if why else ''}"
+        f = found.setdefault(fid, {"id": fid, "rule": rule, "text": text[:1].upper() + text[1:], "states": [], "actions": [], "meant": why})
         f["states"] += [s for s in at if s not in f["states"]]
         f["actions"] += [a["id"] for a in acts if a["id"] not in f["actions"]]
-        owners = acts or [states[s] for s in at]
-        f["meant"] = f["meant"] or next((o["meant"][rule] for o in owners if rule in o["meant"]), None)
 
     def lacks(text: str) -> None:
         if text not in unsaid:
@@ -301,11 +306,14 @@ def _findings(v: Dict[str, Any], titles: Dict[str, str]) -> tuple:
 
     live = [a for a in v["actions"] if not a["dead"]]
     for a in live:
-        key = f"{a['in'] or 'anywhere'}:{_key(a['object'])}:{_key(a['do'])}"
+        key = f"{a['in'] or 'anywhere'}:{_key(a['object'])}:{_key(a['do'])}:{_key(a['does'])}"
         picked = [s for s in a["states"] if states[s]["pick"]]
         if a["to"]:
             to = states[a["to"]]
-            lost = [s for s in picked if not to["pick"] and under[s] != under[to["id"]]]
+            moved = [s for s in picked if under[s] != under[to["id"]]]
+            lost = moved if to["pick"] is False else []
+            if moved and to["pick"] is None:
+                lacks(f"{to['title']}: what is picked after {name(a)} (pick: <what>, or null for nothing)")
             if lost:
                 add("pick-lost", f"{key}:{to['id']}", f"{name(a)}: {to['title']} opens with nothing picked, after {names(lost)}", lost, [a])
             if a["back"] is None and any(s != to["id"] for s in a["states"]):
@@ -339,6 +347,8 @@ def _findings(v: Dict[str, Any], titles: Dict[str, str]) -> tuple:
             each = "; ".join(f"{group[0]['does']} in {', '.join(views[i]) if split else names(at[i])}" for i, group in enumerate(does.values()))
             add("two-results", f"{on or 'anywhere'}:{obj}:{do}", f"{name(acts[0])}: {each}", [s for a in acts for s in a["states"]], acts)
 
+    # One gesture that works in several views and not in the pane beside them is one finding, naming each view.
+    alone: Dict[tuple, Dict[str, Any]] = {}
     for a in live:
         if not a["object"] or not a["in"]:
             continue
@@ -348,10 +358,16 @@ def _findings(v: Dict[str, Any], titles: Dict[str, str]) -> tuple:
             dead = [b for b in twin if b["dead"] and set(b["states"]) & set(both)]
             if dead:
                 at = [s for s in both if any(s in b["states"] for b in dead)]
-                add("one-pane-only", f"{on}:{_key(a['object'])}:{_key(a['do'])}", f"{a['do']} on {a['object']}: {a['does']} in {titles[a['in']]}, nothing in {titles[on]} beside it", at, [a, *dead])
+                g = alone.setdefault((on, _key(a["object"]), _key(a["do"]), _key(a["does"]), reason("one-pane-only", [a, *dead])), {"in": [], "at": [], "acts": []})
+                g["in"] += [titles[a["in"]]] if titles[a["in"]] not in g["in"] else []
+                g["at"] += at
+                g["acts"] += [a, *dead]
             elif both and not twin and a["gesture"] == "right-click" and (on, _key(a["object"])) not in asked:
                 asked.add((on, _key(a["object"])))
                 lacks(f"{a['do']} on {a['object']} in {titles[on]}: what it does there (does: nothing, when nothing happens); {titles[a['in']]} has it")
+    for (on, obj, do, does_, _), g in alone.items():
+        a = g["acts"][0]
+        add("one-pane-only", f"{on}:{obj}:{do}:{does_}", f"{a['do']} on {a['object']}: {a['does']} in {' and '.join(g['in'])}, nothing in {titles[on]} beside {'it' if len(g['in']) == 1 else 'them'}", g["at"], g["acts"])
     rank = list(FINDINGS)
     return sorted(found.values(), key=lambda f: rank.index(f["rule"])), unsaid
 

@@ -218,7 +218,7 @@ viewport:
     main: {title: Main view, at: main}
     over: {title: Overlay, at: over}
   states:                                  # the first is where the app opens
-    grid: {title: Grid, shows: {side: tree, main: grid}, shot: shots/grid.png}
+    grid: {title: Grid, shows: {side: tree, main: grid}, pick: null, shot: shots/grid.png}
     picked: {title: Folder picked, from: grid, pick: a folder, about: {side: a folder, main: a folder}}
     chart: {title: Chart, from: grid, shows: {main: chart}}
   actions:
@@ -229,7 +229,7 @@ viewport:
 ```
 
 - **A state inherits.** `from` names the state it comes from, and the state lists only what changed. `shows` maps a pane to a surface; `null` empties the pane.
-- **`pick`** is what the person has picked. **`about`** says what each pane marks as picked: the same words when it marks the pick, other words when it shows something else, `null` when it marks nothing. A new `pick` clears what the parent state said, so say `about` again.
+- **`pick`** is what the person has picked, or `null` for nothing. Say it on the first state; the states that come from it inherit it. **`about`** says what each pane marks as picked: the same words when it marks the pick, other words when it shows something else, `null` when it marks nothing. A new `pick` clears what the parent state said, so say `about` again.
 - **An action** is one gesture (`click`, `double-click`, `right-click`, `hover`, `drag`, `type`, `scroll`, or `key <name>`) on one `object` in one surface. Leave `in` out for a key that works anywhere. Without `when`, it works in every state that shows its surface with no overlay over it. Write `object:`, never `on:`, which YAML reads as `true`.
 - **Facts about an action:** `back` (what takes the person back, or `none`), `hint` (where the screen says the action exists, or `false`), `uses_pick`, `results` (when one control can do several things) with `tells` (what shows which one, or `false`), and `cite` (`file::symbol`).
 - **`does: nothing`** records a gesture you tried that did nothing. That is a fact. A gesture the map leaves out is not.
@@ -250,7 +250,7 @@ Every field is something a screenshot or the code can prove wrong. Do not write 
 
 - **A missing fact is never a finding.** It is listed under NOT SAID, for you to look up in the app.
 - **Several routes to one result are never a finding.** They are listed under ROUTES with facts: how many states each works in, whether the screen hints at it, whether it uses the pick, and whether its gesture has one meaning. No rule says that a control is not needed because another one could do its job.
-- **Close an intended finding** with a reason on the state or the action: `meant: {pick-lost: "Changes reads a commit range, not a folder."}`. It moves to the intended list.
+- **Close an intended finding** with a reason on the state or the action: `meant: {pick-lost: "Changes reads a commit range, not a folder."}`. It moves to the intended list. The reason closes only what that state or action does; the same fault elsewhere stays open.
 - Findings never change a path's odds, and they never fail `check`.
 
 ## The lock
