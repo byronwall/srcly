@@ -9,6 +9,12 @@ on:
 permissions:
   contents: read
 
+# A new push to a PR cancels that PR's older run. Tag and manual runs are
+# never cancelled.
+concurrency:
+  group: release-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   # Whether the PR changes code. A PR that changes only docs or the public site
   # skips the code jobs, and `build` and `browser` pass without them. Required
