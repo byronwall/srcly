@@ -1173,6 +1173,17 @@ def test_viewport_findings_come_only_from_stated_facts(tmp_path: Path) -> None:
     silent = _viewport(tmp_path, VIEWPORT.replace(", pick: null}", "}"))["viewport"]
     assert "pick-lost" not in {f["rule"] for f in silent["findings"]}
     assert any(t.startswith("Chart: what is picked after click on Chart in Tabs") for t in silent["unsaid"])
+    # Each pane's mark, as the drawing shows it.
+    assert next(s for s in v["states"] if s["id"] == "second")["marks"] == {"side": "pick", "main": "nothing", "info": "other"}
+    # Two results are told apart by view, the words a person would use.
+    assert found["two-results"][0]["text"].endswith("Picks it in Grid; Goes into it in Chart")
+    # A state that only opens something over another repeats none of its findings, and a gap is asked for once.
+    more = VIEWPORT.replace("    chart: {title: Chart, from", "    over: {title: Menu on second, from: second, shows: {over: menu}}\n    chart: {title: Chart, from").replace(", tells: false}", "}")
+    more = _viewport(tmp_path, more + "    - {in: grid, object: a file, do: right-click, does: Shows the chart, to: chart, hint: a line}\n    - {in: tree, object: a file, do: click, does: Picks it}\n")["viewport"]
+    assert not any("over" in f["states"] for f in more["findings"] if f["rule"] in ("pick-not-marked", "panes-disagree"))
+    asks = "\n".join(more["unsaid"])
+    for ask in ("which of its 2 results", "what takes the person back from Chart", "right-click on a file in Tree: what it does there"):
+        assert asks.count(ask) == 1, ask
     m = _viewport(tmp_path)
     # A cited file is stamped with the rest, and findings leave the check green.
     assert m["freshness"]["counts"] == {"unstamped": 1}
