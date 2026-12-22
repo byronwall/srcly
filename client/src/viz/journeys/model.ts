@@ -360,6 +360,30 @@ export interface ViewFinding {
   actions: string[];
   /** The reason that closes it, when the map says it is intended. */
   meant: string | null;
+  /** The states that show it, in the order it happens, each with what to look at. */
+  evidence: { state: string; say: string }[];
+}
+
+/** The one change that would close some findings, and a brief to hand on. */
+export interface ViewChange {
+  text: string;
+  rule: string;
+  findings: string[];
+  brief: string;
+}
+
+/** What one gesture on one object does in one pane of one view (services/journeys_controls.py). */
+export interface ControlCell {
+  view: string;
+  in: string | null;
+  actions: string[];
+  does: string[];
+  /** Tried here, and nothing happened. */
+  dead: boolean;
+  /** States of this view where the map says nothing of the gesture, though it does in others. */
+  silent: string[];
+  /** The object is here and the map does not say what the gesture does to it. */
+  untried: boolean;
 }
 
 export interface ViewRoute {
@@ -377,6 +401,14 @@ export interface Viewport {
   findings: ViewFinding[];
   unsaid: string[];
   routes: ViewRoute[];
+  changes: ViewChange[];
+  controls: {
+    views: { id: string; title: string; surfaces: (string | null)[] }[];
+    rows: { object: string | null; do: string; cells: ControlCell[] }[];
+    /** Action ids with nothing to compare: a button, or what an overlay offers. */
+    single: string[];
+    untried: { object: string | null; do: string; in: string; view: string }[];
+  };
 }
 
 export const FINDING_LABEL: Record<string, string> = {

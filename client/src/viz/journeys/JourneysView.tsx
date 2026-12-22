@@ -5,6 +5,7 @@ import { ViewTools } from "../viewToolbar";
 import { go, location, replace } from "../../navigation/store";
 import { segmentedKeyDown } from "../../components/ui/segmentedKeys";
 import JourneyCanvas from "./JourneyCanvas";
+import JourneyControls from "./JourneyControls";
 import JourneyStates from "./JourneyStates";
 import JourneyStatePanel from "./JourneyStatePanel";
 import JourneyRail from "./JourneyRail";
@@ -20,10 +21,10 @@ import { fetchJourneyList, fetchJourneyMap, fetchJourneyVersion, litPath, stampJ
 import "../../components/ui/toolbar.css";
 import "./journeys.css";
 
-const MODES = ["steps", "graph", "build", "states"] as const;
+const MODES = ["steps", "graph", "build", "states", "controls"] as const;
 type Mode = (typeof MODES)[number] | "proposals";
-const MODE_LABEL = { steps: "Scenarios", graph: "Graph", build: "Build", states: "States" } as const;
-const MODE_TITLE = { graph: "The surface graph, with the open path lit", build: "What the proposal needs built, ranked by value for its cost", states: "Every state of the whole window, and what its panes disagree on" } as const;
+const MODE_LABEL = { steps: "Scenarios", graph: "Graph", build: "Build", states: "States", controls: "Controls" } as const;
+const MODE_TITLE = { graph: "The surface graph, with the open path lit", build: "What the proposal needs built, ranked by value for its cost", states: "Every state of the whole window, and what its panes disagree on", controls: "What each gesture does to each object, pane by pane" } as const;
 // How often an open map asks whether its file, its lock, a proposal file or a linked file changed. Cheap: mtimes only.
 const POLL_MS = 2000;
 // The picker's entry that opens the Proposals page instead of picking one.
@@ -78,10 +79,10 @@ export default function JourneysView(props: { rootPath: string; onOpenAt: (at: s
   const mode = (): Mode => {
     const m = location().jmode;
     if (m === "graph" || m === "build" || m === "proposals") return m;
-    if (m === "states" && map()?.viewport) return m;
+    if ((m === "states" || m === "controls") && map()?.viewport) return m;
     return hasScenarios() ? "steps" : "graph";
   };
-  // States only on a map with a viewport block, and last, so the other three never move.
+  // States and Controls only on a map with a viewport block, and last, so the other three never move.
   const modes = () => (map()?.viewport ? MODES : MODES.slice(0, 3));
   const step = createMemo(() => {
     const p = path();
@@ -150,7 +151,9 @@ export default function JourneysView(props: { rootPath: string; onOpenAt: (at: s
   const selectEdge = (id: string | null) => replace({ ...NONE, jedge: id ?? undefined });
   const selectGroup = (id: string | null) => replace({ ...NONE, jgroup: id ?? undefined });
   const selectState = (id: string | null) => replace({ ...NONE, jstate: id ?? undefined });
-  const selectFinding = (id: string | null) => replace({ jfind: id ?? undefined });
+  const selectFinding = (id: string | null) => replace({ ...NONE, jfind: id ?? undefined });
+  /** The two views of a dense app's whole window; they share the rail and its selection. */
+  const dense = () => mode() === "states" || mode() === "controls";
   const openProblem = (p: Problem) => {
     if (p.proposal && p.proposal !== map()?.proposal && map()?.proposals.some((r) => r.id === p.proposal)) {
       // A proposal's own problem lives in that proposal's paths: read the map with it first.
@@ -169,8 +172,8 @@ export default function JourneysView(props: { rootPath: string; onOpenAt: (at: s
     const l = location();
     // The code viewer over the view (a cite opened from a step) takes its own Esc; the step stays as it was.
     if (l.code) return;
-    if (l.jsurf || l.jedge || l.jgroup || (mode() === "states" && (l.jstate || l.jfind))) replace(NONE);
-    else if (l.jscen && mode() !== "states") openScenario(null);
+    if (l.jsurf || l.jedge || l.jgroup || (dense() && (l.jstate || l.jfind))) replace(NONE);
+    else if (l.jscen && !dense()) openScenario(null);
     else if (l.jmode === "proposals") go({ jmode: undefined });
     else return;
     e.preventDefault();
@@ -197,6 +200,14 @@ export default function JourneysView(props: { rootPath: string; onOpenAt: (at: s
   };
   const onWalkKey = (e: KeyboardEvent) => {
     if (e.defaultPrevented || e.altKey || e.metaKey || e.ctrlKey || e.shiftKey) return;
+    // Over the whole window, j and k step through the findings in the rail's order.
+    if (dense() && (e.key === "j" || e.key === "k") && !location().code && !document.querySelector("[data-journey-lightbox]") && !(e.target instanceof Element && e.target.closest("input, textarea, select, [contenteditable], [role=dialog]"))) {
+      const all = map()!.viewport!.changes.flatMap((c) => c.findings);
+      const i = all.indexOf(location().jfind ?? "");
+      const next = i < 0 ? all[e.key === "j" ? 0 : all.length - 1] : all[i + (e.key === "j" ? 1 : -1)];
+      if (next) selectFinding(next);
+      return e.preventDefault();
+    }
     if (mode() !== "steps" && mode() !== "graph") return;
     const s = scenario();
     const p = path();
@@ -231,7 +242,8 @@ export default function JourneysView(props: { rootPath: string; onOpenAt: (at: s
     const order = [...new Set(ms.map((m) => m.folder))];
     return ms.sort((a, b) => order.indexOf(a.folder) - order.indexOf(b.folder));
   });
-  const setMode = (m: Mode) => go({ jmode: m === "steps" ? undefined : m, ...NONE });
+  // States and Controls show one selection two ways, so moving between them keeps it.
+  const setMode = (m: Mode) => go({ jmode: m === "steps" ? undefined : m, ...(dense() && (m === "states" || m === "controls") ? {} : NONE) });
   const proposals = createMemo(() => (map()?.proposals ?? []).filter((r) => r.id !== "all"));
   const selected = () => map()?.proposal ?? "today";
   const FRESH_WORD = { fresh: "Fresh", "needs-review": "Needs review", unstamped: "Not stamped", "no-files": "Not linked" } as const;
@@ -571,6 +583,9 @@ export default function JourneysView(props: { rootPath: string; onOpenAt: (at: s
             <Show when={mode() === "states"}>
               <JourneyStates map={m()} state={location().jstate ?? null} finding={location().jfind ?? null} onState={selectState} />
             </Show>
+            <Show when={mode() === "controls"}>
+              <JourneyControls map={m()} state={location().jstate ?? null} finding={location().jfind ?? null} onState={selectState} onFinding={selectFinding} />
+            </Show>
             <Show when={mode() === "build"}>
               <JourneyBuild
                 map={m()}
@@ -611,7 +626,7 @@ export default function JourneysView(props: { rootPath: string; onOpenAt: (at: s
                 onDblClick={() => (setRailW(360), localStorage.removeItem(RAIL_KEY))}
                 data-journey-rail-grip
               />
-              <Show when={mode() === "states"} fallback={<JourneyRail {...railProps(m())} />}>
+              <Show when={dense()} fallback={<JourneyRail {...railProps(m())} />}>
                 <JourneyStatePanel map={m()} rootPath={props.rootPath} state={location().jstate ?? null} finding={location().jfind ?? null} onState={selectState} onFinding={selectFinding} onOpenCite={(f, line) => props.onOpenAt(f, line)} />
               </Show>
               </div>

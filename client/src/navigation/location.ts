@@ -83,7 +83,7 @@ export interface Location {
   fread?: boolean;
   /**
    * Journeys view only: the map file (`jmap`), scenario (`jscen`), path (`jpath`), selected surface (`jsurf`), move
-   * (`jedge`) or group (`jgroup`), focused step (`jstep`, 1-based), the view (`jmode`: graph, build, states or proposals; the
+   * (`jedge`) or group (`jgroup`), focused step (`jstep`, 1-based), the view (`jmode`: graph, build, states, controls or proposals; the
    * scenarios when absent) and the proposal it is read with (`jprop`: today, a proposal's id, or all when absent).
    */
   jmap?: string;

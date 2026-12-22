@@ -1211,6 +1211,27 @@ def test_viewport_meant_closes_a_finding_and_bad_values_are_named(tmp_path: Path
         assert any(p["code"] == "bad-viewport" for p in m["problems"])
 
 
+def test_viewport_controls_lay_out_each_gesture_and_changes_close_every_finding(tmp_path: Path) -> None:
+    v = _viewport(tmp_path)["viewport"]
+    grid = {(r["object"], r["do"], c["view"], c["in"]): c for r in v["controls"]["rows"] for c in r["cells"]}
+    # The same row reads across the panes: works in the grid, tried and dead in the tree beside it, not tried in the chart.
+    assert grid["a folder", "right-click", "grid", "grid"]["does"] == ["Opens its menu"]
+    assert grid["a folder", "right-click", "grid", "tree"]["dead"]
+    assert grid["a folder", "right-click", "chart", "chart"]["untried"] and not grid["a folder", "right-click", "chart", "chart"]["dead"]
+    # One gesture with two results: a cell for each view.
+    assert [grid["a folder", "click", x, "tree"]["does"] for x in ("grid", "chart")] == [["Picks it"], ["Goes into it"]]
+    # A pane that never shows the object has no cell to try, and a lone button is not in the grid.
+    assert not any(c["untried"] for (_, _, _, on), c in grid.items() if on == "details")
+    assert "Chart" not in {r["object"] for r in v["controls"]["rows"]}
+
+    # Every open finding is under exactly one change, and each has a state to look at.
+    assert sorted(i for c in v["changes"] for i in c["findings"]) == sorted(f["id"] for f in v["findings"] if not f["meant"])
+    assert all(f["evidence"] for f in v["findings"])
+    lost = next(f for f in v["findings"] if f["rule"] == "pick-lost")
+    assert [e["state"] for e in lost["evidence"]] == ["picked", "chart"]
+    assert next(c["text"] for c in v["changes"] if c["rule"] == "one-pane-only") == "Make right-click work in Tree too on a folder"
+
+
 def test_a_power_users_walk_is_compared_apart(tmp_path: Path) -> None:
     root = _repo(tmp_path)
     folder = root / "docs/journeys/demo"
