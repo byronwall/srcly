@@ -1,5 +1,40 @@
 # Changelog
 
+## [1.28.0](https://github.com/byronwall/srcly/compare/v1.27.0...v1.28.0) (2026-12-22)
+
+
+### Features
+
+* analyze Svelte and Vue components with the region scanner ([#1104](https://github.com/byronwall/srcly/issues/1104)) ([40c1248](https://github.com/byronwall/srcly/commit/40c12483ab16dc90a311f247100ade8cc573598d))
+* Astro in Change Lens, code highlighting and docs ([#1101](https://github.com/byronwall/srcly/issues/1101)) ([2c55e6d](https://github.com/byronwall/srcly/commit/2c55e6defdb2f300c45d3348f567b9f955d3dbf7))
+* **client:** one data-flow check, with calculating and N/A reasons ([#1092](https://github.com/byronwall/srcly/issues/1092)) ([cbc8c49](https://github.com/byronwall/srcly/commit/cbc8c490f9f21d976631341ce717fd7601edd104))
+* **client:** start list in the Data flow tab ([#1093](https://github.com/byronwall/srcly/issues/1093)) ([1e117e9](https://github.com/byronwall/srcly/commit/1e117e9b1bfbe4ced6035678b547472b1aa7ffcd))
+* **engine:** fileFacts, the route-free file metrics ([#1090](https://github.com/byronwall/srcly/issues/1090)) ([2af2177](https://github.com/byronwall/srcly/commit/2af2177e423f36ed4de5b127a4c3edf2db40ab88))
+* **findings:** a Findings view with ranked rows and one click to the code ([#1109](https://github.com/byronwall/srcly/issues/1109)) ([a4a41c2](https://github.com/byronwall/srcly/commit/a4a41c28c777bf80dc597ec264351118c0b5e1ec))
+* **findings:** a picked rule's tree column, with each finding counted once ([#1110](https://github.com/byronwall/srcly/issues/1110)) ([dc8c222](https://github.com/byronwall/srcly/commit/dc8c222e52dfd892427768322477b1baf1d6d002))
+* **findings:** data-flow findings in the same ranked list ([#1111](https://github.com/byronwall/srcly/issues/1111)) ([876317f](https://github.com/byronwall/srcly/commit/876317ffbfa73a5682c833e221ace3eaa0845d36))
+* **findings:** reach the Findings view from Hot Spots, the 2x2 and the code view ([#1112](https://github.com/byronwall/srcly/issues/1112)) ([dc4ff8f](https://github.com/byronwall/srcly/commit/dc4ff8fccd622c8c0f2b777809cbad46b8ca0f0f))
+* **journeys:** frame a page's parts; list controls in proposed boxes ([#1099](https://github.com/byronwall/srcly/issues/1099)) ([d3691a1](https://github.com/byronwall/srcly/commit/d3691a1089844e67babffe5ec5303cad352a35a9))
+* **server:** analyze .astro files with a region scanner ([#1100](https://github.com/byronwall/srcly/issues/1100)) ([4032a2e](https://github.com/byronwall/srcly/commit/4032a2e4f91c732ee183f1d44c5108ee727d370b))
+* **server:** data-flow facts run after each scan and in srcly report ([#1091](https://github.com/byronwall/srcly/issues/1091)) ([b64362a](https://github.com/byronwall/srcly/commit/b64362afd7752a4b1a1ed139df86401dc5b084c8))
+* **site:** add a Changelog page built from CHANGELOG.md ([#1118](https://github.com/byronwall/srcly/issues/1118)) ([a2ae1cb](https://github.com/byronwall/srcly/commit/a2ae1cb7f44d99ee67ceca02367a39797c4c2800))
+
+
+### Bug Fixes
+
+* **ci:** approve only the release PR's own runs ([#1103](https://github.com/byronwall/srcly/issues/1103)) ([29bd7b4](https://github.com/byronwall/srcly/commit/29bd7b495f08429292a32c2fcc351d4e3fd8fa18))
+* **engine:** impossible defenses need a non-null proof ([#1089](https://github.com/byronwall/srcly/issues/1089)) ([ce16b19](https://github.com/byronwall/srcly/commit/ce16b195a2db39d88092ba2b7b64b76ffc3e542e))
+* **findings:** one coverage projection per scan, so no surface reads a false 0 ([#1113](https://github.com/byronwall/srcly/issues/1113)) ([1cd1846](https://github.com/byronwall/srcly/commit/1cd18466bdb284e21f6e17693f5172af73504a01))
+* **journeys:** lay the graph out in one row so it reads at Fit ([#1087](https://github.com/byronwall/srcly/issues/1087)) ([04b7b7d](https://github.com/byronwall/srcly/commit/04b7b7d8853e6d0e8e4ea66da9e2b24231621a25))
+
+
+### Documentation
+
+* plan for findings as a surface of their own ([#1108](https://github.com/byronwall/srcly/issues/1108)) ([e89b4ac](https://github.com/byronwall/srcly/commit/e89b4ac4615cb2a2bdd1d98c65a161fa7cd8a9d8))
+* refresh the README and its screenshots ([#1116](https://github.com/byronwall/srcly/issues/1116)) ([9a9fa27](https://github.com/byronwall/srcly/commit/9a9fa27e2d5035d8c128349291f03f19839d681c))
+* retire the findings-surface plan ([#1114](https://github.com/byronwall/srcly/issues/1114)) ([771cb08](https://github.com/byronwall/srcly/commit/771cb082df088d38f90e4774a2b52f03a42b47f6))
+* **site:** calm colors, current data and true copy on the landing page ([#1117](https://github.com/byronwall/srcly/issues/1117)) ([bcfa05d](https://github.com/byronwall/srcly/commit/bcfa05d30d3583eb4d12b40411fcb61a7f46b5d9))
+
 ## [1.27.0](https://github.com/byronwall/srcly/compare/v1.26.0...v1.27.0) (2026-12-20)
 
 
