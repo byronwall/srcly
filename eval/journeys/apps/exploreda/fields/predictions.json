@@ -1,0 +1,27 @@
+{
+  "flagged-outdoor-orders": {
+    "goal": "The shop flags some of its orders for someone to check: ones that came back, were never sent, or lost money. Find out how many of last year's outdoor orders are flagged, so you know how many you have to go through.",
+    "marked": true,
+    "wrong_pick": "Clicks the Outdoors bar on the first tab, then opens the tab with the flagged orders and reads the count there. Each tab keeps its own filters, so the bar says 68, which is for all categories, not 18. No chart on that tab shows the category. The only signs are the row count in the status bar, 500 of 500, and the missing filter chip.",
+    "steps": [
+      { "if_wrong": "recovers", "actions": 1 },
+      { "if_wrong": "looks-done", "actions": 1 },
+      { "if_wrong": "recovers", "actions": 1 },
+      { "if_wrong": "recovers", "actions": 1 },
+      { "if_wrong": "recovers", "actions": 0 }
+    ]
+  },
+  "sales-split-page-first": {
+    "goal": "You are about to show these charts to a business partner. The page about how sales split across regions, channels and products should be the first one they see, and it should be called \"Where the money comes from\". Set that up. Leave the other pages as they are.",
+    "marked": false,
+    "wrong_pick": "Drags the page's tab to the front. Nothing moves, so the person looks for another way and finds the arrow on the tab.",
+    "steps": [
+      { "if_wrong": "recovers", "actions": 1 },
+      { "if_wrong": "recovers", "actions": 1 },
+      { "if_wrong": "recovers", "actions": 1 },
+      { "if_wrong": "recovers", "actions": 1 },
+      { "if_wrong": "recovers", "actions": 1 },
+      { "if_wrong": "recovers", "actions": 2 }
+    ]
+  }
+}

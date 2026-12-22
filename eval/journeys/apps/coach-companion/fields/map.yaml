@@ -1,0 +1,125 @@
+# Two jobs for the step-field test, at commit 17cc990. Written from the components before the app was opened.
+# Every p comes from the Odds table in docs/journeys/README.md. The rule is in ../../../fields-test.md.
+map: fields-coach-companion
+title: Coach Companion, step-field test
+subtitle: Two jobs that start on the dashboard and go through the roster
+modalities: [click]
+verbs: [Click, Read, Type]
+groups:
+  shell: On every screen
+  season: The season
+
+surfaces:
+  nav:
+    title: Top navigation
+    group: shell
+    global: true
+    controls: [Dashboard, Games, Roster, Positions]
+    files: [app/src/components/soccer/AppShell.tsx]
+  dashboard:
+    title: Dashboard
+    group: season
+    controls: [Review game plan, Open schedule, Active roster, Published plans, Planned season minutes]
+    note: Planned season minutes adds up every published plan, the next game's too.
+    files: [app/src/components/soccer/DashboardPage.tsx]
+  roster:
+    title: Roster
+    group: season
+    controls: [Add player, Sort by, a player name, a pencil per row, a power icon per row, a bin per row, Save changes]
+    files: [app/src/components/soccer/RosterPage.tsx]
+  player:
+    title: Player profile
+    group: season
+    controls: [Planned minutes, Confirmed actual minutes, Upcoming planned minutes, Planned versus actual history]
+    note: Planned minutes counts completed games only.
+    files:
+      - app/src/components/soccer/PlayerDetailsPage.tsx
+      - app/src/lib/soccer/player-profile.ts
+
+transitions:
+  - { from: nav, to: dashboard, label: Dashboard }
+  - { from: nav, to: roster, label: Roster }
+  - { from: roster, to: player, label: a player name }
+
+scenarios:
+  - id: minutes_so_far
+    title: Tell a parent how long their child has played so far
+    who: A coach with four finished games and a published plan for the fifth
+    question: How many minutes has one player had over the finished games?
+    expect:
+      - { value: "Calla, 126 minutes", where: "Player profile › Planned minutes" }
+    paths:
+      - name: The player's own page
+        kind: click
+        steps:
+          - at: roster
+            via: [nav]
+            verbs: [Click]
+            do: Roster
+            see: The twelve players by name
+            p: 0.65
+            why: >-
+              The label is not in the words of the question, and nothing says that minutes sit behind it. The dashboard
+              the coach stands on has a card of minutes per player.
+          - at: player
+            verbs: [Click]
+            do: Calla's name
+            see: Her profile, with four figures across the top
+            p: 0.95
+            why: The name is the coach's own word, it is second in the list, and the page says to open a player.
+          - at: player
+            verbs: [Read]
+            do: Planned minutes
+            see: "126, beside Confirmed actual minutes and Upcoming planned minutes"
+            p: 0.85
+            why: >-
+              Three of the four figures are minutes, so this is reading a breakdown and not one labelled value. The label
+              does not say that it covers finished games only; the figure beside it for upcoming games suggests it.
+    wrong_turns:
+      - { at: dashboard, turn: "Answers from Planned season minutes", cost: "161, which counts the 35 minutes planned for a game not played yet" }
+
+  - id: player_left
+    title: Take a player off the team and give another a new number
+    who: A coach whose player has moved away in mid season
+    question: One player has left and another has a new shirt. How do I bring the team list up to date?
+    expect:
+      - { value: "Greer reads Inactive and her games are kept, and Linnea has number 21", where: Roster }
+    paths:
+      - name: On the roster
+        kind: click
+        steps:
+          - at: roster
+            via: [nav]
+            verbs: [Click]
+            do: Roster
+            see: The twelve players by name
+            p: 0.95
+            why: For a change to who is on the team, the label is the coach's own word, and it is always in view.
+          - at: roster
+            verbs: [Click]
+            do: the power icon on Greer's row
+            see: Her row fades and reads Inactive
+            p: 0.65
+            why: >-
+              An icon with no text or tooltip, between a pencil and a bin. The sign for power is not a coach's word for a
+              player who left. The bin is refused with a message that says to mark her inactive.
+          - at: roster
+            verbs: [Click]
+            do: the pencil on Linnea's row
+            see: The Edit player dialog
+            p: 0.85
+            why: A visible mark that opens something, with a common meaning.
+          - at: roster
+            verbs: [Type]
+            do: 21 over the old Jersey number
+            see: The field reads 21
+            p: 0.95
+            why: One of two labelled text boxes.
+          - at: roster
+            verbs: [Click]
+            do: Save changes
+            see: The dialog closes and her row shows 21
+            p: 0.95
+            why: The solid button in the dialog, and it names what the coach wants.
+    wrong_turns:
+      - { at: roster, turn: "Presses the bin on Greer's row", cost: "An error that says players with history must be marked inactive" }

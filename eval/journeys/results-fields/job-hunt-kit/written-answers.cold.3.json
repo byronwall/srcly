@@ -1,0 +1,120 @@
+{
+ "case": "written-answers",
+ "brief": "cold",
+ "n": 3,
+ "model": "claude-sonnet-5-5",
+ "commit": "6f4cbe83104e324e2e386261e49ef22f255532b1",
+ "cost": 0.09257420000000001,
+ "end": {
+  "outcome": "done",
+  "answer": "The Writing section lists one written answer, and it went to Quillmark. It was for the Frontend Engineer, Developer Experience role. The question was \"What interests you about developer tools?\", answered Dec 6 (the same day you applied). It rests on your personal project Chartlet, a small chart library (PROJ-02). It also cites the saved answer \"Why product engineering?\" (ANS-02). The Writing tabs for Letters, Emails and Uncertain are all empty. No other employer shows a written answer anywhere I looked, including Tidewater, where the pipeline card says \"Answers sent 0\". I didn't open every posting's page.",
+  "ease": 4,
+  "hardest": "Confirming the list was complete. The Writing page showed only one answer, and I expected a per-employer overview of answers sent and the work each one rested on. I had to cross-check the pipeline cards and the Claims pages.",
+  "ok": false,
+  "url": "/claims?ctx=projects",
+  "actions": 8,
+  "seconds": 27
+ },
+ "log": [
+  {
+   "act": "click",
+   "expect": "open writing",
+   "last": "first_action",
+   "ms": 3482,
+   "label": "a: Writing",
+   "editable": false,
+   "x": 67,
+   "y": 316,
+   "url": "/writing?sel=postings%2Fquillmark%2Ffrontend-engineer-developer-experience.md%23a1",
+   "hits": [
+    0
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "all items",
+   "last": "as_expected",
+   "ms": 6277,
+   "label": "button: All 1",
+   "editable": false,
+   "x": 561,
+   "y": 59,
+   "url": "/writing?sel=postings%2Fquillmark%2Ffrontend-engineer-developer-experience.md%23a1&type=all",
+   "hits": [
+    0
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "pipeline",
+   "last": "as_expected",
+   "ms": 9377,
+   "label": "a: Pipeline",
+   "editable": false,
+   "x": 69,
+   "y": 115,
+   "url": "/",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "answers for Tidewater",
+   "last": "as_expected",
+   "ms": 11799,
+   "label": "a: Answers sent 0",
+   "editable": false,
+   "x": 349,
+   "y": 676,
+   "url": "/postings?status=active&sel=postings%2Ftidewater-logistics%2Fsenior-software-engineer-fleet-dashboards.md#po-answers",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "application tab",
+   "last": "as_expected",
+   "ms": 14379,
+   "label": "button: Application 1",
+   "editable": false,
+   "x": 1007,
+   "y": 106,
+   "url": "/postings?status=active&sel=postings%2Ftidewater-logistics%2Fsenior-software-engineer-fleet-dashboards.md#po-answers",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "claims",
+   "last": "as_expected",
+   "ms": 17332,
+   "label": "a: Claims",
+   "editable": false,
+   "x": 66,
+   "y": 215,
+   "url": "/claims",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "saved answers",
+   "last": "as_expected",
+   "ms": 19572,
+   "label": "button: Saved answers 6",
+   "editable": false,
+   "x": 242,
+   "y": 376,
+   "url": "/claims?ctx=answers",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "personal projects",
+   "last": "as_expected",
+   "ms": 22518,
+   "label": "span: Personal projects Side projects",
+   "editable": false,
+   "x": 242,
+   "y": 289,
+   "url": "/claims?ctx=projects",
+   "hits": []
+  }
+ ]
+}

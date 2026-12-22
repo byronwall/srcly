@@ -12,6 +12,9 @@ export const ROOT = resolve(HERE, "../..");
 export const TMP = join(ROOT, "tmp/journeys-eval");
 /** Clones come from the checkouts beside srcly's. */
 const SOURCES = process.env.EVAL_SOURCES ?? join(homedir(), "Projects");
+/** EVAL_SET=fields uses apps/<app>/fields/ for the map and cases, and results-fields/ for the runs. The app itself stays the same. */
+export const SET = process.env.EVAL_SET ?? "";
+export const RESULTS = join(HERE, SET ? `results-${SET}` : "results");
 export const repoOf = (app: App) => join(TMP, "repos", app.name);
 
 export function setup(app: App) {
@@ -28,7 +31,7 @@ const { chromium } = createRequire(join(ROOT, "client/package.json"))("@playwrig
 
 export async function loadApp(name: string): Promise<{ app: App; cases: Case[] }> {
   const m = await import(join(HERE, "apps", name, "cases.ts"));
-  return { app: m.app, cases: m.cases };
+  return { app: m.app, cases: SET ? (await import(join(HERE, "apps", name, SET, "cases.ts"))).cases : m.cases };
 }
 
 export async function openPage(url: string): Promise<{ browser: Browser; context: BrowserContext; page: Page }> {
@@ -113,12 +116,23 @@ export async function stepsHit(page: Page, hits: Hit[], a: Act): Promise<number[
   return out;
 }
 
+/** srcly's own reading of the map's screens and moves. */
+export function srclyMap(app: App): { surfaces: { id: string; title: string; global?: boolean; controls?: string[] }[]; transitions: { from: string; to: string; label: string }[] } {
+  const rel = `docs/journeys/screens-${process.pid}.yaml`, file = join(repoOf(app), rel);
+  mkdirSync(join(repoOf(app), "docs/journeys"), { recursive: true });
+  copyFileSync(join(HERE, "apps", app.name, SET, "map.yaml"), file);
+  try {
+    const d = JSON.parse(execFileSync("uv", ["run", "-q", "srcly", "journeys", "show", repoOf(app), "--map", rel, "--format", "json"], { cwd: join(ROOT, "server"), encoding: "utf8", maxBuffer: 1 << 26, stdio: ["ignore", "pipe", "ignore"] }));
+    return { surfaces: Array.isArray(d.surfaces) ? d.surfaces : Object.entries(d.surfaces).map(([id, s]: any) => ({ id, ...s })), transitions: d.transitions };
+  } finally { rmSync(file, { force: true }); }
+}
+
 /** srcly's own reading of the map: steps with their p, and the path's odds. */
 export function srclyPath(app: App, c: Case): { odds: number | null; steps: { do: string; at: string; p: number | null; why?: string; outcome?: string }[] } {
   // srcly reads only maps inside the repo, so the map is copied into the clone.
   const rel = "docs/journeys/eval.yaml";
   mkdirSync(join(repoOf(app), "docs/journeys"), { recursive: true });
-  copyFileSync(join(HERE, "apps", app.name, "map.yaml"), join(repoOf(app), rel));
+  copyFileSync(join(HERE, "apps", app.name, SET, "map.yaml"), join(repoOf(app), rel));
   const out = execFileSync("uv", ["run", "-q", "srcly", "journeys", "show", repoOf(app), "--map", rel, "--scenario", c.scenario, "--format", "json"],
     { cwd: join(ROOT, "server"), encoding: "utf8", maxBuffer: 1 << 26, stdio: ["ignore", "pipe", "ignore"] });
   const d = JSON.parse(out);

@@ -25,6 +25,8 @@ node run.ts drive plan-viewer --n 3  # 3 runs per job per brief
 node score.ts                        # results/report.md
 ```
 
+The ten jobs of [`fields-test.md`](fields-test.md) are a second set. Put `EVAL_SET=fields` before `golden` or `drive`, and score them with `EVAL_SET=fields node fields.ts`.
+
 `drive` uses the `claude` CLI. A run that has a result file is skipped; `--redo` runs it again. Screenshots and logs stay in `tmp/journeys-eval/`.
 
 ## Write an app's cases

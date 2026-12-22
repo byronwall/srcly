@@ -1,0 +1,94 @@
+{
+ "case": "turn-down",
+ "brief": "cold",
+ "n": 2,
+ "model": "claude-sonnet-5-5",
+ "commit": "ac090d632f78b8abecd266b7f508b0095e645b7c",
+ "cost": 0.053738799999999996,
+ "end": {
+  "outcome": "done",
+  "answer": "I disregarded \"Extend monitoring through Friday\" in the Delivery audit routine. \"Investigate slow invitations\" is still waiting on you, undecided.",
+  "ease": 6,
+  "hardest": "Nothing was hard. I had to guess that the recurring check was the Delivery audit routine.",
+  "ok": true,
+  "url": "/?view=routines&routine=delivery-audit&read=routine%3Adelivery-audit%3Aoct-21%3Awatch",
+  "actions": 5,
+  "seconds": 16
+ },
+ "log": [
+  {
+   "act": "click",
+   "expect": "open tasks",
+   "last": "first_action",
+   "ms": 3426,
+   "label": "button: Tasks 1 check-in",
+   "editable": false,
+   "x": 32,
+   "y": 143,
+   "url": "/?view=tasks",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "open routines",
+   "last": "as_expected",
+   "ms": 5710,
+   "label": "button: Routines 4",
+   "editable": false,
+   "x": 41,
+   "y": 221,
+   "url": "/?view=routines",
+   "hits": [
+    0
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "open delivery audit",
+   "last": "as_expected",
+   "ms": 8012,
+   "label": "option: Delivery audit Weekdays at 08:00 · last Oct 21 2",
+   "editable": false,
+   "x": 440,
+   "y": 181,
+   "url": "/?view=routines&routine=delivery-audit",
+   "hits": [
+    0,
+    1
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "open suggestion",
+   "last": "as_expected",
+   "ms": 10529,
+   "label": "a: Extend monitoring through Friday",
+   "editable": false,
+   "x": 749,
+   "y": 288,
+   "url": "/?view=routines&routine=delivery-audit&read=routine%3Adelivery-audit%3Aoct-21%3Awatch",
+   "hits": [
+    0,
+    1,
+    2
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "disregard",
+   "last": "as_expected",
+   "ms": 13496,
+   "label": "button: Disregard",
+   "editable": false,
+   "x": 756,
+   "y": 226,
+   "url": "/?view=routines&routine=delivery-audit&read=routine%3Adelivery-audit%3Aoct-21%3Awatch",
+   "hits": [
+    0,
+    1,
+    2,
+    3
+   ]
+  }
+ ]
+}

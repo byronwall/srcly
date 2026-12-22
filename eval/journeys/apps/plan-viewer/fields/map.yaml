@@ -1,0 +1,101 @@
+map: plan-viewer-fields
+title: Planboard step-field jobs
+subtitle: Two jobs on the example workspace, scored from the code before the app was opened
+modalities: [click, keys]
+verbs: [Click, Type, Read]
+context: >-
+  Fictional Acme workspace (examples/workspace), signed in as Alex. The window is 1280 by 800.
+  Reference is not one of the default sidebar pages, so it sits in the More menu.
+groups:
+  nav: Navigation
+  work: Decisions and work
+  read: Reports and guidance
+surfaces:
+  rail:
+    title: Sidebar
+    group: nav
+    summary: Pages and daily plans
+    controls: [Routines, More]
+    files: [public/index.html, public/app.ts, public/config.ts]
+    global: true
+  more:
+    title: More menu
+    group: nav
+    summary: The pages the sidebar leaves out
+    controls: [Reference]
+    files: [public/index.html, public/app.ts]
+  reference:
+    title: Reference
+    group: read
+    summary: Standing documents, one line each
+    controls: [a document row]
+    files: [public/app.ts]
+  doc:
+    title: Document
+    group: read
+    summary: A document as sections; a tall table is cut to a scrolling frame
+    controls: [Expand]
+    files: [public/app.ts, public/markdown.ts, public/table-fit.ts]
+  table:
+    title: Expanded table
+    group: read
+    summary: The whole table, with a filter over every column and one filter under each header
+    controls: [Filter all columns, a filter box under each header, the row count]
+    files: [public/table-viewer.ts, public/table-size.ts, public/app.ts]
+  routines:
+    title: Routines
+    group: work
+    summary: The recurring checks, with what waits on you and the reports of the selected one
+    controls: [Waiting on you, a routine row, a waiting suggestion]
+    files: [public/routines.ts, routines.ts]
+  suggestion:
+    title: Suggestion reader
+    group: work
+    summary: One suggestion with its evidence and its buttons
+    controls: [Queue work, Disregard, Give feedback]
+    files: [public/routines.ts, routines.ts]
+transitions:
+- {from: rail, to: more, label: More}
+- {from: more, to: reference, label: Reference}
+- {from: reference, to: doc, label: a document row}
+- {from: doc, to: table, label: Expand}
+- {from: rail, to: routines, label: Routines}
+- {from: routines, to: suggestion, label: a waiting suggestion}
+scenarios:
+- id: my_idle
+  title: Count the idle environments I own
+  who: Alex, who runs the Acme team's work from Planboard
+  question: How many idle environments are mine to clean up?
+  expect:
+  - {value: "Three: invites-canary, demo-internal and legacy-api", where: "Expanded table, Owner Alex and 30-day usage idle"}
+  paths:
+  - name: Filter the expanded table by column
+    kind: click
+    steps:
+    - {at: more, via: [rail], verbs: [Click], do: More, see: The pages that are not in the sidebar, p: 0.85, why: Side column control.}
+    - {at: reference, verbs: [Click], do: Reference, see: The team's standing documents, p: 0.85, why: Menu item.}
+    - {at: doc, verbs: [Click], do: Environments, see: A table of 30 environments in a short frame, p: 0.95, why: Visible row in the person's own word.}
+    - {at: table, verbs: [Click], do: Expand, see: The whole table with filter boxes, p: 0.85, why: Secondary button on the table's edge.}
+    - {at: table, verbs: [Type], do: Alex in the box under Owner, see: Only rows whose owner is Alex, p: 0.95, why: Type a name into a visible box.}
+    - {at: table, verbs: [Type], do: idle in the box under 30-day usage, see: Three rows, p: 0.95, why: Type a word into a visible box.}
+    - {at: table, verbs: [Read], do: the row count beside the title, see: 3 of 30 rows, p: 0.97, why: Labelled value.}
+  wrong_turns:
+  - {at: table, turn: "Types alex idle into Filter all columns", cost: "4 of 30 rows. The fourth is sandbox-alex, which Sam owns."}
+  - {at: doc, turn: Counts the rows by eye in the short frame, cost: Thirty rows to compare on two columns.}
+- id: turn_down
+  title: Turn down one suggestion of a recurring check
+  who: Alex, who runs the Acme team's work from Planboard
+  question: Can I close the monitoring suggestion and keep the other one open?
+  expect:
+  - {value: "Extend monitoring is disregarded and Investigate slow invitations still waits", where: "Routines, Delivery audit"}
+  paths:
+  - name: Disregard it from its routine
+    kind: click
+    steps:
+    - {at: routines, via: [rail], verbs: [Click], do: Routines, see: The recurring checks, p: 0.85, why: Side column control.}
+    - {at: routines, verbs: [Click], do: Delivery audit, see: Two suggestions under Waiting on you, p: 0.85, why: A row in the page's side column.}
+    - {at: suggestion, verbs: [Click], do: Extend monitoring through Friday, see: The suggestion with its buttons, p: 0.95, why: Visible title in the person's own words.}
+    - {at: suggestion, verbs: [Click], do: Disregard, see: The suggestion reads as disregarded and one still waits, p: 0.85, why: Secondary button beside Queue work.}
+  wrong_turns:
+  - {at: suggestion, turn: Writes the refusal in Give feedback, cost: The note says it leaves the decision open and the buttons stay.}
+  - {at: suggestion, turn: Presses Queue work, cost: The notice and the state say it is queued.}

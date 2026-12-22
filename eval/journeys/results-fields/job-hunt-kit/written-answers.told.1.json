@@ -1,0 +1,100 @@
+{
+ "case": "written-answers",
+ "brief": "told",
+ "n": 1,
+ "model": "claude-sonnet-5-5",
+ "commit": "6f4cbe83104e324e2e386261e49ef22f255532b1",
+ "cost": 0.07455160000000001,
+ "end": {
+  "outcome": "done",
+  "answer": "Only one employer has received a written answer from you: Quillmark, for the Frontend Engineer, Developer Experience role. You answered \"What interests you about developer tools?\" on Dec 6, the day you applied. The Writing page lists exactly one item under All, with no letters, emails or uncertain items. On the Pipeline page, every live application shows \"Answers sent 0\". I didn't check the closed or awaiting-reply employers for answers beyond what Writing lists.\n\nThe answer rests on two sources: the answer record ANS-02 and your work item PROJ-02, \"Chartlet, a small chart library\". PROJ-02 is a confirmed side project from 2022 to now. It is an SVG chart library under 6 KB, with about 900 GitHub stars and use in 40 public repos. The proof is GitHub. The limit is that you are the solo maintainer, with a few contributors.",
+  "ease": 5,
+  "hardest": "Making sure the Writing list was complete, since the Pipeline's \"Answers sent\" counts all showed 0. I expected a per-employer list of answers with their sources, and the Writing page was the closest thing to it.",
+  "ok": false,
+  "url": "/writing?sel=postings%2Fquillmark%2Ffrontend-engineer-developer-experience.md%23a1",
+  "actions": 6,
+  "seconds": 23
+ },
+ "log": [
+  {
+   "act": "click",
+   "expect": "open Writing",
+   "last": "first_action",
+   "ms": 3928,
+   "label": "a: Writing",
+   "editable": false,
+   "x": 67,
+   "y": 316,
+   "url": "/writing?sel=postings%2Fquillmark%2Ffrontend-engineer-developer-experience.md%23a1",
+   "hits": [
+    0
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "All tab",
+   "last": "as_expected",
+   "ms": 6604,
+   "label": "button: All 1",
+   "editable": false,
+   "x": 556,
+   "y": 59,
+   "url": "/writing?sel=postings%2Fquillmark%2Ffrontend-engineer-developer-experience.md%23a1&type=all",
+   "hits": [
+    0
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "pipeline",
+   "last": "as_expected",
+   "ms": 9100,
+   "label": "a: Pipeline",
+   "editable": false,
+   "x": 69,
+   "y": 115,
+   "url": "/",
+   "hits": []
+  },
+  {
+   "act": "scroll",
+   "expect": "see other applications",
+   "last": "as_expected",
+   "ms": 11463,
+   "label": "span: · Google Meet",
+   "editable": false,
+   "x": 545,
+   "y": 500,
+   "url": "/",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "back to Writing",
+   "last": "as_expected",
+   "ms": 16787,
+   "label": "a: Writing",
+   "editable": false,
+   "x": 67,
+   "y": 316,
+   "url": "/writing?sel=postings%2Fquillmark%2Ffrontend-engineer-developer-experience.md%23a1",
+   "hits": [
+    0
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "open PROJ-02",
+   "last": "as_expected",
+   "ms": 18830,
+   "label": "a: PROJ-02",
+   "editable": false,
+   "x": 969,
+   "y": 144,
+   "url": "/writing?sel=postings%2Fquillmark%2Ffrontend-engineer-developer-experience.md%23a1",
+   "hits": [
+    0
+   ]
+  }
+ ]
+}

@@ -1,0 +1,27 @@
+{
+  "shared-todo-in-note": {
+    "goal": "In your note about the washing machine, add a thing to do: order a new door seal. It should be on your to-do list as well, as one and the same item, so that ticking it off in either place ticks it off in the other.",
+    "marked": true,
+    "wrong_pick": "Step 4: types \"[ ] Order a new door seal\" in the note, or picks Checkbox in step 5. The person sees a line with a box that ticks and saves, just like a to-do, but no task exists and the to-do list does not have it.",
+    "steps": [
+      { "if_wrong": "recovers", "actions": 2 },
+      { "if_wrong": "recovers", "actions": 1 },
+      { "if_wrong": "recovers", "actions": 2 },
+      { "if_wrong": "looks-done", "actions": 1 },
+      { "if_wrong": "looks-done", "actions": 2 },
+      { "if_wrong": "recovers", "actions": 1 }
+    ]
+  },
+  "link-to-note": {
+    "goal": "Your kitchen plan should point to your worktop quote. At the end of the plan, add a new line that says \"Price for the oak:\" and then the name of the quote note, so that one click on the name opens that note.",
+    "marked": false,
+    "wrong_pick": "Step 4: presses the chain button in the toolbar. The person sees an empty box that wants an https:// address, closes it and looks for another way. Typing only the name leaves plain text that a click does not open.",
+    "steps": [
+      { "if_wrong": "recovers", "actions": 2 },
+      { "if_wrong": "recovers", "actions": 1 },
+      { "if_wrong": "recovers", "actions": 3 },
+      { "if_wrong": "recovers", "actions": 1 },
+      { "if_wrong": "recovers", "actions": 2 }
+    ]
+  }
+}

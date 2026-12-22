@@ -1,0 +1,89 @@
+{
+ "case": "pursue-company",
+ "brief": "told",
+ "n": 1,
+ "model": "claude-sonnet-5-5",
+ "commit": "6f4cbe83104e324e2e386261e49ef22f255532b1",
+ "cost": 0.0583651,
+ "end": {
+  "outcome": "done",
+  "answer": "Kestrel Maps is now set to Pursue instead of Watch. I changed it on the Companies page, and the company list and the detail header both show Pursue.",
+  "ease": 6,
+  "hardest": "Nothing was hard. The first attempt to type in the filter box needed a retry. The status dropdown on the company page was easy to find.",
+  "ok": true,
+  "url": "/companies?q=Kestrel",
+  "actions": 5,
+  "seconds": 16
+ },
+ "log": [
+  {
+   "act": "click",
+   "expect": "companies list",
+   "last": "first_action",
+   "ms": 3147,
+   "label": "a: Companies",
+   "editable": false,
+   "x": 79,
+   "y": 182,
+   "url": "/companies",
+   "hits": [
+    0
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "filter",
+   "last": "as_expected",
+   "ms": 5399,
+   "label": "input: Filter companies",
+   "editable": true,
+   "x": 300,
+   "y": 69,
+   "url": "/companies",
+   "hits": [
+    0
+   ]
+  },
+  {
+   "act": "type",
+   "expect": "filter",
+   "last": "as_expected",
+   "ms": 7339,
+   "text": "Kestrel",
+   "url": "/companies?q=Kestrel",
+   "hits": [
+    0
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "dropdown",
+   "last": "as_expected",
+   "ms": 9612,
+   "label": "select: Watch Pursue Dropped",
+   "editable": true,
+   "x": 1196,
+   "y": 35,
+   "url": "/companies?q=Kestrel",
+   "hits": [
+    0
+   ]
+  },
+  {
+   "act": "choose_option",
+   "expect": "status becomes Pursue",
+   "last": "as_expected",
+   "ms": 12695,
+   "label": "select: Watch Pursue Dropped",
+   "editable": true,
+   "x": 1196,
+   "y": 35,
+   "text": "Pursue",
+   "url": "/companies?q=Kestrel",
+   "hits": [
+    0,
+    3
+   ]
+  }
+ ]
+}

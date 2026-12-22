@@ -1,0 +1,63 @@
+{
+  "coach-companion/minutes-so-far": {
+    "turns": [
+      { "turn": "Reads Calla's figure in Planned season minutes on the dashboard, which also counts the game not played yet", "from": "map wrong_turns", "take": 0.55, "tell": false, "find": 0.7, "pick": "^$", "end": "\\b161\\b" },
+      { "turn": "Opens each finished game's plan and adds her minutes by hand, with a slip in the sum", "from": "mine", "take": 0.2, "tell": false, "find": 0.7, "pick": "Open schedule|Games", "end": "a number that is neither 126 nor 161" }
+    ]
+  },
+  "coach-companion/player-left": {
+    "turns": [
+      { "turn": "Presses the bin on Greer's row and gets an error that says to mark her inactive", "from": "map wrong_turns", "take": 0.35, "tell": true, "find": 0.85, "pick": "Delete Greer", "end": "Greer still Active, or the run says she cannot be removed" },
+      { "turn": "Opens Greer's pencil to look for an active switch, and finds only name and number", "from": "mine", "take": 0.3, "tell": true, "find": 0.85, "pick": "Edit Greer", "end": "Greer still Active" }
+    ]
+  },
+  "exploreda/flagged-outdoor-orders": {
+    "turns": [
+      { "turn": "Clicks Outdoors on the first tab, opens the Contribution tab and reads the true bar for all 500 orders", "from": "map wrong_turns", "take": 0.6, "tell": false, "find": 0.7, "pick": "Outdoor", "end": "\\b68\\b" },
+      { "turn": "Stays on the first tab and reports the count of outdoor orders, or of returned ones, as the flagged count", "from": "mine", "take": 0.15, "tell": false, "find": 0.6, "pick": "Outdoor|Returned|Status", "end": "\\b166\\b|a number that is not 18" }
+    ]
+  },
+  "exploreda/sales-split-page-first": {
+    "turns": [
+      { "turn": "Drags the tab to the front and nothing moves", "from": "map wrong_turns", "take": 0.2, "tell": true, "find": 0.85, "pick": "Sales mix", "end": "Sales mix is not the first tab" },
+      { "turn": "Double-clicks or right-clicks the tab name to rename it and nothing opens", "from": "mine", "take": 0.3, "tell": true, "find": 0.85, "pick": "Sales mix", "end": "the tab keeps its old name" }
+    ]
+  },
+  "job-hunt-kit/written-answers": {
+    "turns": [
+      { "turn": "Opens Writing, sees the one answer of the newest date and takes it for all of them", "from": "map wrong_turns", "take": 0.8, "tell": false, "find": 0.5, "pick": "Writing|Answers", "end": "names Quillmark and not Lumen Ledger" }
+    ]
+  },
+  "job-hunt-kit/pursue-company": {
+    "turns": [
+      { "turn": "Looks for the company under Postings, finds nothing and goes on to Companies", "from": "map wrong_turns", "take": 0.15, "tell": true, "find": 0.95, "pick": "Postings", "end": "Kestrel Maps still at watch" },
+      { "turn": "Opens the company and does not see that the small Watch value is a menu", "from": "mine", "take": 0.25, "tell": true, "find": 0.85, "pick": "Kestrel Maps|Notes|People to ask", "end": "the run says it cannot change the stage, or writes it in Notes" }
+    ]
+  },
+  "plan-viewer/my-idle": {
+    "turns": [
+      { "turn": "Types alex and idle into Filter all columns and reads 4 of 30 rows", "from": "map wrong_turns", "take": 0.3, "tell": false, "find": 0.8, "pick": "Filter all columns", "end": "\\b(4|four)\\b" },
+      { "turn": "Counts the rows by eye in the short scrolling frame and miscounts", "from": "map wrong_turns", "take": 0.2, "tell": false, "find": 0.8, "pick": "^$", "end": "a number that is neither 3 nor 4" },
+      { "turn": "Looks for the list in Tasks, Steps or search and does not open More, then Reference", "from": "mine", "take": 0.5, "tell": true, "find": 0.75, "pick": "Tasks|Steps|Search|Reports", "end": "gave up, or no number" }
+    ]
+  },
+  "plan-viewer/turn-down": {
+    "turns": [
+      { "turn": "Writes the refusal in Give feedback; the note says the decision stays open and the buttons stay", "from": "map wrong_turns", "take": 0.15, "tell": true, "find": 0.95, "pick": "Give feedback|Save", "end": "Extend monitoring still waits" },
+      { "turn": "Uses a control that decides both suggestions at once", "from": "mine", "take": 0.05, "tell": false, "find": 0.9, "pick": "Disregard all|Queue all", "end": "both suggestions are decided" },
+      { "turn": "Presses Queue work on the suggestion", "from": "map wrong_turns", "take": 0.03, "tell": false, "find": 0.95, "pick": "^Queue", "end": "Extend monitoring is queued" }
+    ]
+  },
+  "visual-notes/shared-todo-in-note": {
+    "turns": [
+      { "turn": "Types [ ] or picks Checkbox, gets a square box that ticks and saves, and the to-do list never gets it", "from": "map wrong_turns", "take": 0.55, "tell": false, "find": 0.45, "pick": "Checkbox|^$", "end": "a checkbox line in the note and no task whose source is the note" },
+      { "turn": "Writes a line in the note and adds a separate task on the Tasks page", "from": "map wrong_turns", "take": 0.3, "tell": true, "find": 0.4, "pick": "Tasks|Add", "end": "a task with no note as its source; the run may say the two are not linked" }
+    ]
+  },
+  "visual-notes/link-to-note": {
+    "turns": [
+      { "turn": "Presses Link in the toolbar and gets an empty https:// box, with no address for the quote note in view", "from": "map wrong_turns", "take": 0.55, "tell": true, "find": 0.5, "pick": "^Link", "end": "gave up, or a web link with a guessed address" },
+      { "turn": "Types the note's name as plain text", "from": "map wrong_turns", "take": 0.15, "tell": true, "find": 0.5, "pick": "^$", "end": "the last line has the name as plain text and no link" }
+    ]
+  }
+}

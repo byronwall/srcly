@@ -1,0 +1,422 @@
+{
+ "case": "shared-todo-in-note",
+ "brief": "told",
+ "n": 1,
+ "model": "claude-sonnet-5-5",
+ "commit": "da2bedf3df4c9a805b4ccc6b4b9e21da2eb12ea4",
+ "cost": 0.3518415,
+ "end": {
+  "outcome": "gave_up",
+  "answer": "Only half done. The Washing machine note now has a checkbox item, \"Order a new door seal\". It does not appear on the Tasks to-do list. The \"Open tasks in notes\" page shows 0 tasks and the Inbox is empty. So ticking it off in one place won't tick it off in the other. I tried both \"[ ]\" and \"[]\" at the start of a line, and both gave a plain checkbox. I removed the duplicate I made while testing. If I added the task separately on the Tasks page, it would be a second, unlinked item. I found no control that makes one shared item.",
+  "ease": 3,
+  "hardest": "Making the checkbox in the note show up as the same item on the Tasks to-do list. I expected a \"make this a task\" or \"link to note\" option on the checkbox, or a note field in the task editor. There wasn't one.",
+  "ok": false,
+  "url": "/docs/jn-f20",
+  "actions": 31,
+  "seconds": 106
+ },
+ "log": [
+  {
+   "act": "click",
+   "expect": "open note",
+   "last": "as_expected",
+   "ms": 3534,
+   "label": "a: Washing machine",
+   "editable": false,
+   "x": 346,
+   "y": 789,
+   "url": "/docs/jn-f20",
+   "hits": [
+    1
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "cursor at end",
+   "last": "as_expected",
+   "ms": 6341,
+   "label": "textbox: Clean the filter twice a year. Put a towel down first.",
+   "editable": true,
+   "x": 850,
+   "y": 181,
+   "url": "/docs/jn-f20",
+   "hits": [
+    1
+   ]
+  },
+  {
+   "act": "press",
+   "expect": "new line",
+   "last": "as_expected",
+   "ms": 8966,
+   "key": "Enter",
+   "url": "/docs/jn-f20",
+   "hits": [
+    1,
+    2
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "insert menu",
+   "last": "as_expected",
+   "ms": 11446,
+   "label": "button: More ways to insert",
+   "editable": false,
+   "x": 909,
+   "y": 132,
+   "url": "/docs/jn-f20",
+   "hits": [
+    1,
+    2
+   ]
+  },
+  {
+   "act": "press",
+   "expect": "close menu",
+   "last": "as_expected",
+   "ms": 13956,
+   "key": "Escape",
+   "url": "/docs/jn-f20",
+   "hits": [
+    1,
+    2
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "focus on new line",
+   "last": "as_expected",
+   "ms": 16470,
+   "label": "textbox: Clean the filter twice a year. Put a towel down first.",
+   "editable": true,
+   "x": 800,
+   "y": 215,
+   "url": "/docs/jn-f20",
+   "hits": [
+    1,
+    2
+   ]
+  },
+  {
+   "act": "type",
+   "expect": "task item created",
+   "last": "as_expected",
+   "ms": 18533,
+   "text": "[ ] Order a new door seal",
+   "url": "/docs/jn-f20",
+   "hits": [
+    1,
+    2
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "open Tasks page",
+   "last": "as_expected",
+   "ms": 21762,
+   "label": "a: Tasks",
+   "editable": false,
+   "x": 178,
+   "y": 192,
+   "url": "/tasks",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "see note tasks",
+   "last": "as_expected",
+   "ms": 24900,
+   "label": "a: Open tasks in notes →",
+   "editable": false,
+   "x": 344,
+   "y": 88,
+   "url": "/views/note-tasks",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "reopen note",
+   "last": "as_expected",
+   "ms": 27414,
+   "label": "a: Washing machine now",
+   "editable": false,
+   "x": 96,
+   "y": 344,
+   "url": "/docs/jn-f20",
+   "hits": [
+    1
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "Inbox view",
+   "last": "as_expected",
+   "ms": 30302,
+   "label": "a: Inbox",
+   "editable": false,
+   "x": 57,
+   "y": 132,
+   "url": "/inbox",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "open note",
+   "last": "as_expected",
+   "ms": 33186,
+   "label": "a: Washing machine now",
+   "editable": false,
+   "x": 96,
+   "y": 344,
+   "url": "/docs/jn-f20",
+   "hits": [
+    1
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "tasks list refreshed",
+   "last": "as_expected",
+   "ms": 36051,
+   "label": "a: Tasks",
+   "editable": false,
+   "x": 178,
+   "y": 192,
+   "url": "/tasks",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "task details",
+   "last": "as_expected",
+   "ms": 39969,
+   "label": "treeitem: Sharpen the shears",
+   "editable": false,
+   "x": 635,
+   "y": 520,
+   "url": "/tasks",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "task menu",
+   "last": "as_expected",
+   "ms": 42106,
+   "label": "button: Actions for Sharpen the shears",
+   "editable": false,
+   "x": 1247,
+   "y": 521,
+   "url": "/tasks",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "details with note link options",
+   "last": "as_expected",
+   "ms": 44677,
+   "label": "menuitem: Edit details ⌘↵",
+   "editable": false,
+   "x": 1162,
+   "y": 359,
+   "url": "/tasks",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "advanced details",
+   "last": "as_expected",
+   "ms": 46895,
+   "label": "button: Advanced details",
+   "editable": false,
+   "x": 640,
+   "y": 564,
+   "url": "/tasks",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "close",
+   "last": "as_expected",
+   "ms": 49332,
+   "label": "button: Cancel",
+   "editable": false,
+   "x": 868,
+   "y": 732,
+   "url": "/tasks",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "open note",
+   "last": "as_expected",
+   "ms": 52594,
+   "label": "a: Washing machine now",
+   "editable": false,
+   "x": 96,
+   "y": 344,
+   "url": "/docs/jn-f20",
+   "hits": [
+    1
+   ]
+  },
+  {
+   "act": "right_click",
+   "expect": "context menu",
+   "last": "as_expected",
+   "ms": 55480,
+   "label": "textbox: Clean the filter twice a year. Put a towel down first. Order a new door seal",
+   "editable": true,
+   "x": 503,
+   "y": 225,
+   "url": "/docs/jn-f20",
+   "hits": [
+    1,
+    2
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "cursor at end of item",
+   "last": "as_expected",
+   "ms": 58192,
+   "label": "textbox: Clean the filter twice a year. Put a towel down first. Order a new door seal",
+   "editable": true,
+   "x": 800,
+   "y": 225,
+   "url": "/docs/jn-f20",
+   "hits": [
+    1,
+    2
+   ]
+  },
+  {
+   "act": "press",
+   "expect": "select line",
+   "last": "as_expected",
+   "ms": 61118,
+   "key": "Shift+Home",
+   "url": "/docs/jn-f20",
+   "hits": [
+    1,
+    2
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "collapse selection at end",
+   "last": "as_expected",
+   "ms": 64927,
+   "label": "textbox: Clean the filter twice a year. Put a towel down first. Order a new door seal",
+   "editable": true,
+   "x": 800,
+   "y": 225,
+   "url": "/docs/jn-f20",
+   "hits": [
+    1,
+    2
+   ]
+  },
+  {
+   "act": "press",
+   "expect": "new task item",
+   "last": "as_expected",
+   "ms": 68405,
+   "key": "Enter",
+   "url": "/docs/jn-f20",
+   "hits": [
+    1,
+    2
+   ]
+  },
+  {
+   "act": "press",
+   "expect": "exit list to paragraph",
+   "last": "as_expected",
+   "ms": 71430,
+   "key": "Enter",
+   "url": "/docs/jn-f20",
+   "hits": [
+    1,
+    2
+   ]
+  },
+  {
+   "act": "type",
+   "expect": "inline task",
+   "last": "as_expected",
+   "ms": 75006,
+   "text": "[] Order a new door seal",
+   "url": "/docs/jn-f20",
+   "hits": [
+    1,
+    2
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "tasks",
+   "last": "as_expected",
+   "ms": 77805,
+   "label": "a: Tasks",
+   "editable": false,
+   "x": 178,
+   "y": 192,
+   "url": "/tasks",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "open note",
+   "last": "as_expected",
+   "ms": 81799,
+   "label": "a: Washing machine now",
+   "editable": false,
+   "x": 96,
+   "y": 344,
+   "url": "/docs/jn-f20",
+   "hits": [
+    1
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "cursor at end of 2nd item",
+   "last": "as_expected",
+   "ms": 85732,
+   "label": "textbox: Clean the filter twice a year. Put a towel down first. Order a new door seal Order a new door seal",
+   "editable": true,
+   "x": 800,
+   "y": 257,
+   "url": "/docs/jn-f20",
+   "hits": [
+    1,
+    2
+   ]
+  },
+  {
+   "act": "press",
+   "expect": "select",
+   "last": "as_expected",
+   "ms": 90185,
+   "key": "Shift+ArrowUp",
+   "url": "/docs/jn-f20",
+   "hits": [
+    1,
+    2
+   ]
+  },
+  {
+   "act": "press",
+   "expect": "text removed",
+   "last": "as_expected",
+   "ms": 93195,
+   "key": "Backspace",
+   "url": "/docs/jn-f20",
+   "hits": [
+    1,
+    2
+   ]
+  }
+ ]
+}

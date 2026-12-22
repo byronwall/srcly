@@ -1,0 +1,94 @@
+{
+ "case": "turn-down",
+ "brief": "cold",
+ "n": 3,
+ "model": "claude-sonnet-5-5",
+ "commit": "ac090d632f78b8abecd266b7f508b0095e645b7c",
+ "cost": 0.054271700000000006,
+ "end": {
+  "outcome": "done",
+  "answer": "I disregarded \"Extend monitoring through Friday\" in the Delivery audit routine. The app showed \"Disregarded\", and the routine's waiting count dropped from 2 to 1. I left \"Investigate slow invitations\" undecided.",
+  "ease": 6,
+  "hardest": "Finding which routine held the suggestions. Routines was a reasonable guess, and Delivery audit showed the two suggestions.",
+  "ok": true,
+  "url": "/?view=routines&routine=delivery-audit&read=routine%3Adelivery-audit%3Aoct-21%3Awatch",
+  "actions": 5,
+  "seconds": 16
+ },
+ "log": [
+  {
+   "act": "click",
+   "expect": "open tasks",
+   "last": "as_expected",
+   "ms": 3686,
+   "label": "button: Tasks 1 check-in",
+   "editable": false,
+   "x": 32,
+   "y": 143,
+   "url": "/?view=tasks",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "open routines",
+   "last": "as_expected",
+   "ms": 5997,
+   "label": "button: Routines 4",
+   "editable": false,
+   "x": 42,
+   "y": 221,
+   "url": "/?view=routines",
+   "hits": [
+    0
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "open delivery audit",
+   "last": "as_expected",
+   "ms": 8308,
+   "label": "option: Delivery audit Weekdays at 08:00 · last Oct 21 2",
+   "editable": false,
+   "x": 400,
+   "y": 181,
+   "url": "/?view=routines&routine=delivery-audit",
+   "hits": [
+    0,
+    1
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "open suggestion",
+   "last": "as_expected",
+   "ms": 10419,
+   "label": "a: Extend monitoring through Friday",
+   "editable": false,
+   "x": 749,
+   "y": 288,
+   "url": "/?view=routines&routine=delivery-audit&read=routine%3Adelivery-audit%3Aoct-21%3Awatch",
+   "hits": [
+    0,
+    1,
+    2
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "disregard",
+   "last": "as_expected",
+   "ms": 13007,
+   "label": "button: Disregard",
+   "editable": false,
+   "x": 756,
+   "y": 226,
+   "url": "/?view=routines&routine=delivery-audit&read=routine%3Adelivery-audit%3Aoct-21%3Awatch",
+   "hits": [
+    0,
+    1,
+    2,
+    3
+   ]
+  }
+ ]
+}

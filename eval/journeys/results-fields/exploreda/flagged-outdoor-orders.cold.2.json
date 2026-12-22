@@ -1,0 +1,122 @@
+{
+ "case": "flagged-outdoor-orders",
+ "brief": "cold",
+ "n": 2,
+ "model": "claude-sonnet-5-5",
+ "commit": "71066df89029ac60980380b2ee56dbead44e3222",
+ "cost": 0.1006666,
+ "end": {
+  "outcome": "done",
+  "answer": "18 of last year's Outdoors orders are flagged. I filtered Category to Outdoors (166 orders) and then filtered the workspace's \"Needs review\" field to true. I read the field's formula in the Calculations panel. It flags an order if it was returned, was not fulfilled, or has a negative contribution (lost money). Slow delivery alone doesn't flag an order. This matches your three flag conditions.",
+  "ease": 6,
+  "hardest": "Working out which field meant \"flagged\". There was no field called \"flag\", so I looked through the field list and found \"Needs review\". I then checked its formula in the Calculations panel to confirm it matched returned, never sent, or lost money.",
+  "ok": true,
+  "url": "/examples/shop-operations",
+  "actions": 9,
+  "seconds": 28
+ },
+ "log": [
+  {
+   "act": "click",
+   "expect": "filter to Outdoors",
+   "last": "as_expected",
+   "ms": 3873,
+   "label": "button: Outdoors: 166 rows",
+   "editable": false,
+   "x": 815,
+   "y": 379,
+   "url": "/examples/shop-operations",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "filter field list",
+   "last": "as_expected",
+   "ms": 6233,
+   "label": "button: Add filter",
+   "editable": false,
+   "x": 202,
+   "y": 781,
+   "url": "/examples/shop-operations",
+   "hits": []
+  },
+  {
+   "act": "type",
+   "expect": "search flag field",
+   "last": "as_expected",
+   "ms": 8193,
+   "text": "flag",
+   "url": "/examples/shop-operations",
+   "hits": []
+  },
+  {
+   "act": "type",
+   "expect": "clear",
+   "last": "as_expected",
+   "ms": 10928,
+   "text": "",
+   "url": "/examples/shop-operations",
+   "hits": []
+  },
+  {
+   "act": "scroll",
+   "expect": "see more fields",
+   "last": "as_expected",
+   "ms": 13581,
+   "label": "option: Customer Segment",
+   "editable": false,
+   "x": 310,
+   "y": 650,
+   "url": "/examples/shop-operations",
+   "hits": []
+  },
+  {
+   "act": "scroll",
+   "expect": "see remaining fields",
+   "last": "as_expected",
+   "ms": 16484,
+   "label": "option: Net sales",
+   "editable": false,
+   "x": 310,
+   "y": 650,
+   "url": "/examples/shop-operations",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "filter on Needs review",
+   "last": "as_expected",
+   "ms": 18648,
+   "label": "option: Needs review",
+   "editable": false,
+   "x": 247,
+   "y": 701,
+   "url": "/examples/shop-operations",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "filter true",
+   "last": "as_expected",
+   "ms": 21219,
+   "label": "checkbox: on",
+   "editable": false,
+   "x": 182,
+   "y": 677,
+   "url": "/examples/shop-operations",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "see calculated fields",
+   "last": "as_expected",
+   "ms": 24320,
+   "label": "button: Calculations",
+   "editable": false,
+   "x": 885,
+   "y": 89,
+   "url": "/examples/shop-operations",
+   "hits": []
+  }
+ ]
+}

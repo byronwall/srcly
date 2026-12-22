@@ -1,0 +1,2324 @@
+{
+ "coach-companion/minutes-so-far": [
+  {
+   "walk": [
+    {
+     "screen": "Dashboard",
+     "do": "click",
+     "label": "Roster",
+     "why": "need to find Calla's profile"
+    },
+    {
+     "screen": "Roster",
+     "do": "click",
+     "label": "a player name",
+     "why": "open Calla's player profile"
+    },
+    {
+     "screen": "Player profile",
+     "do": "read",
+     "label": "Planned minutes",
+     "why": "no actual record kept; plans count, covering the four finished games"
+    }
+   ],
+   "sure": 0.55
+  },
+  {
+   "walk": [
+    {
+     "screen": "Dashboard",
+     "do": "click",
+     "label": "Roster",
+     "why": "go find Calla"
+    },
+    {
+     "screen": "Roster",
+     "do": "click",
+     "label": "a player name",
+     "why": "open Calla's profile"
+    },
+    {
+     "screen": "Player profile",
+     "do": "read",
+     "label": "Planned minutes",
+     "why": "plans count since no actuals were kept"
+    }
+   ],
+   "sure": 0.6
+  },
+  {
+   "walk": [
+    {
+     "screen": "Dashboard",
+     "do": "click",
+     "label": "Roster",
+     "why": "go to the list of players"
+    },
+    {
+     "screen": "Roster",
+     "do": "click",
+     "label": "a player name",
+     "why": "open Calla's profile"
+    },
+    {
+     "screen": "Player profile",
+     "do": "read",
+     "label": "Planned minutes",
+     "why": "plans count since no actuals were kept, covers finished games"
+    }
+   ],
+   "sure": 0.55
+  },
+  {
+   "walk": [
+    {
+     "screen": "Dashboard",
+     "do": "click",
+     "label": "Roster",
+     "why": "go to player list"
+    },
+    {
+     "screen": "Roster",
+     "do": "click",
+     "label": "a player name",
+     "why": "open Calla's profile"
+    },
+    {
+     "screen": "Player profile",
+     "do": "read",
+     "label": "Planned minutes",
+     "why": "plans count since no actual record kept; gives minutes played over finished games"
+    }
+   ],
+   "sure": 0.55
+  },
+  {
+   "walk": [
+    {
+     "screen": "Dashboard",
+     "do": "click",
+     "label": "Roster",
+     "why": "need to find Calla's profile"
+    },
+    {
+     "screen": "Roster",
+     "do": "click",
+     "label": "a player name",
+     "why": "open Calla's player profile"
+    },
+    {
+     "screen": "Player profile",
+     "do": "read",
+     "label": "Planned minutes",
+     "why": "no actual record exists, plans count, so read planned minutes for the finished games"
+    },
+    {
+     "screen": "Player profile",
+     "do": "read",
+     "label": "Planned versus actual history",
+     "why": "check per-game planned minutes for the four finished games and sum them"
+    }
+   ],
+   "sure": 0.55
+  }
+ ],
+ "coach-companion/player-left": [
+  {
+   "walk": [
+    {
+     "screen": "Dashboard",
+     "do": "click",
+     "label": "Roster",
+     "why": "go to the player list via top navigation"
+    },
+    {
+     "screen": "Roster",
+     "do": "click",
+     "label": "power icon per row",
+     "why": "deactivate Greer's row (power icon) so she is no longer current but history stays; bin would delete"
+    },
+    {
+     "screen": "Roster",
+     "do": "click",
+     "label": "pencil per row",
+     "why": "edit Linnea's row to change her shirt number"
+    },
+    {
+     "screen": "Roster",
+     "do": "type",
+     "label": "21",
+     "why": "enter Linnea's new shirt number"
+    },
+    {
+     "screen": "Roster",
+     "do": "click",
+     "label": "Save changes",
+     "why": "persist both the deactivation and number change"
+    },
+    {
+     "screen": "Roster",
+     "do": "read",
+     "label": "a player name",
+     "why": "confirm Greer shows inactive and Linnea shows 21"
+    }
+   ],
+   "sure": 0.6
+  },
+  {
+   "walk": [
+    {
+     "screen": "Dashboard",
+     "do": "click",
+     "label": "Roster",
+     "why": "go to the player list via top navigation"
+    },
+    {
+     "screen": "Roster",
+     "do": "click",
+     "label": "power icon per row (Greer's row)",
+     "why": "deactivate Greer, keeping her game history rather than deleting"
+    },
+    {
+     "screen": "Roster",
+     "do": "click",
+     "label": "pencil per row (Linnea's row)",
+     "why": "edit Linnea's details to change her number"
+    },
+    {
+     "screen": "Roster",
+     "do": "type",
+     "label": "21",
+     "why": "enter Linnea's new shirt number"
+    },
+    {
+     "screen": "Roster",
+     "do": "click",
+     "label": "Save changes",
+     "why": "commit both the deactivation and number change"
+    },
+    {
+     "screen": "Roster",
+     "do": "read",
+     "label": "a player name",
+     "why": "confirm Greer is inactive and Linnea shows 21"
+    }
+   ],
+   "sure": 0.6
+  },
+  {
+   "walk": [
+    {
+     "screen": "Dashboard",
+     "do": "click",
+     "label": "Roster",
+     "why": "open the roster from top navigation"
+    },
+    {
+     "screen": "Roster",
+     "do": "click",
+     "label": "a power icon per row",
+     "why": "on Greer's row, deactivate her so she is no longer current but her past games stay on record"
+    },
+    {
+     "screen": "Roster",
+     "do": "click",
+     "label": "a pencil per row",
+     "why": "on Linnea's row, edit her details"
+    },
+    {
+     "screen": "Roster",
+     "do": "type",
+     "label": "a pencil per row",
+     "why": "enter 21 as Linnea's shirt number in the edit field"
+    },
+    {
+     "screen": "Roster",
+     "do": "click",
+     "label": "Save changes",
+     "why": "save the deactivation and the number change"
+    },
+    {
+     "screen": "Roster",
+     "do": "read",
+     "label": "a player name",
+     "why": "confirm Greer shows as inactive and Linnea shows number 21"
+    }
+   ],
+   "sure": 0.6
+  },
+  {
+   "walk": [
+    {
+     "screen": "Dashboard",
+     "do": "click",
+     "label": "Roster",
+     "why": "open the roster"
+    },
+    {
+     "screen": "Roster",
+     "do": "click",
+     "label": "a power icon per row",
+     "why": "deactivate Greer's row, keeping her played games, instead of the bin"
+    },
+    {
+     "screen": "Roster",
+     "do": "click",
+     "label": "a pencil per row",
+     "why": "edit Linnea's row"
+    },
+    {
+     "screen": "Roster",
+     "do": "type",
+     "label": "a pencil per row",
+     "why": "enter shirt number 21 for Linnea"
+    },
+    {
+     "screen": "Roster",
+     "do": "click",
+     "label": "Save changes",
+     "why": "save both changes"
+    },
+    {
+     "screen": "Roster",
+     "do": "read",
+     "label": "a player name",
+     "why": "confirm Greer is inactive and Linnea shows 21"
+    }
+   ],
+   "sure": 0.6
+  },
+  {
+   "walk": [
+    {
+     "screen": "Dashboard",
+     "do": "click",
+     "label": "Roster",
+     "why": "open the roster to edit players"
+    },
+    {
+     "screen": "Roster",
+     "do": "click",
+     "label": "a power icon per row",
+     "why": "on Greer's row: make her inactive, keeping her game history"
+    },
+    {
+     "screen": "Roster",
+     "do": "click",
+     "label": "a pencil per row",
+     "why": "on Linnea's row: edit her details"
+    },
+    {
+     "screen": "Roster",
+     "do": "type",
+     "label": "a pencil per row",
+     "why": "enter shirt number 21 in the edit field that opens"
+    },
+    {
+     "screen": "Roster",
+     "do": "click",
+     "label": "Save changes",
+     "why": "save the deactivation and the new number"
+    },
+    {
+     "screen": "Roster",
+     "do": "read",
+     "label": "a player name",
+     "why": "check Greer is inactive and Linnea shows 21"
+    },
+    {
+     "screen": "Roster",
+     "do": "click",
+     "label": "a player name",
+     "why": "open Greer's profile"
+    },
+    {
+     "screen": "Player profile",
+     "do": "read",
+     "label": "Planned versus actual history",
+     "why": "check her past games are still on record"
+    }
+   ],
+   "sure": 0.6
+  }
+ ],
+ "exploreda/flagged-outdoor-orders": [
+  {
+   "walk": [
+    {
+     "screen": "Sales mix tab",
+     "do": "click",
+     "label": "Filter",
+     "why": "open the filter to narrow to outdoor orders"
+    },
+    {
+     "screen": "Filter popover",
+     "do": "click",
+     "label": "Filter by field",
+     "why": "pick the field that holds outdoor"
+    },
+    {
+     "screen": "Filter popover",
+     "do": "click",
+     "label": "a value's checkbox",
+     "why": "tick the outdoor value"
+    },
+    {
+     "screen": "Contribution and delivery tab",
+     "do": "read",
+     "label": "filter chips",
+     "why": "confirm only outdoor is applied"
+    },
+    {
+     "screen": "Contribution and delivery tab",
+     "do": "read",
+     "label": "Which orders need review?",
+     "why": "flagged orders are the ones needing review"
+    },
+    {
+     "screen": "Contribution and delivery tab",
+     "do": "read",
+     "label": "row count",
+     "why": "get the number of flagged outdoor orders"
+    }
+   ],
+   "sure": 0.45
+  },
+  {
+   "walk": [
+    {
+     "screen": "Sales mix tab",
+     "do": "click",
+     "label": "Filter",
+     "why": "open the filter to narrow to outdoor orders"
+    },
+    {
+     "screen": "Filter popover",
+     "do": "click",
+     "label": "Filter by field",
+     "why": "pick the field that holds outdoor"
+    },
+    {
+     "screen": "Filter popover",
+     "do": "click",
+     "label": "a value's checkbox",
+     "why": "tick the outdoor value only"
+    },
+    {
+     "screen": "Contribution and delivery tab",
+     "do": "read",
+     "label": "filter chips",
+     "why": "confirm only the outdoor filter is applied"
+    },
+    {
+     "screen": "Contribution and delivery tab",
+     "do": "read",
+     "label": "Which orders need review?",
+     "why": "flagged orders are listed here"
+    },
+    {
+     "screen": "Contribution and delivery tab",
+     "do": "read",
+     "label": "row count",
+     "why": "get the number of outdoor orders to check against the flagged count"
+    }
+   ],
+   "sure": 0.5
+  },
+  {
+   "walk": [
+    {
+     "screen": "Sales mix tab",
+     "do": "click",
+     "label": "Filter",
+     "why": "start narrowing to outdoor orders"
+    },
+    {
+     "screen": "Filter popover",
+     "do": "click",
+     "label": "Filter by field",
+     "why": "pick the field that holds outdoor"
+    },
+    {
+     "screen": "Filter popover",
+     "do": "click",
+     "label": "a value's checkbox",
+     "why": "tick the Outdoor value only"
+    },
+    {
+     "screen": "Contribution and delivery tab",
+     "do": "read",
+     "label": "filter chips",
+     "why": "confirm only the outdoor filter is applied"
+    },
+    {
+     "screen": "Contribution and delivery tab",
+     "do": "read",
+     "label": "row count",
+     "why": "see how many outdoor orders remain"
+    },
+    {
+     "screen": "Contribution and delivery tab",
+     "do": "read",
+     "label": "Which orders need review?",
+     "why": "this shows the flagged orders count"
+    }
+   ],
+   "sure": 0.55
+  },
+  {
+   "walk": [
+    {
+     "screen": "Sales mix tab",
+     "do": "click",
+     "label": "Filter",
+     "why": "open the filter to narrow to outdoor orders"
+    },
+    {
+     "screen": "Filter popover",
+     "do": "click",
+     "label": "Filter by field",
+     "why": "pick the field that holds outdoor"
+    },
+    {
+     "screen": "Filter popover",
+     "do": "click",
+     "label": "a value's checkbox",
+     "why": "tick the outdoor value"
+    },
+    {
+     "screen": "Contribution and delivery tab",
+     "do": "read",
+     "label": "filter chips",
+     "why": "confirm only outdoor is applied"
+    },
+    {
+     "screen": "Contribution and delivery tab",
+     "do": "read",
+     "label": "Which orders need review?",
+     "why": "flagged count for outdoor orders"
+    },
+    {
+     "screen": "Contribution and delivery tab",
+     "do": "read",
+     "label": "row count",
+     "why": "cross-check how many outdoor orders are in scope"
+    }
+   ],
+   "sure": 0.45
+  },
+  {
+   "walk": [
+    {
+     "screen": "Sales mix tab",
+     "do": "click",
+     "label": "Filter",
+     "why": "open filter to limit to outdoor orders"
+    },
+    {
+     "screen": "Filter popover",
+     "do": "click",
+     "label": "Filter by field",
+     "why": "pick the category field"
+    },
+    {
+     "screen": "Filter popover",
+     "do": "click",
+     "label": "a value's checkbox",
+     "why": "tick the outdoor value"
+    },
+    {
+     "screen": "Contribution and delivery tab",
+     "do": "read",
+     "label": "filter chips",
+     "why": "confirm outdoor filter is applied"
+    },
+    {
+     "screen": "Contribution and delivery tab",
+     "do": "read",
+     "label": "row count",
+     "why": "see how many outdoor orders remain"
+    },
+    {
+     "screen": "Contribution and delivery tab",
+     "do": "read",
+     "label": "Which orders need review?",
+     "why": "count of flagged outdoor orders"
+    }
+   ],
+   "sure": 0.5
+  }
+ ],
+ "exploreda/sales-split-page-first": [
+  {
+   "walk": [
+    {
+     "screen": "Workspace toolbar",
+     "do": "click",
+     "label": "the Sales mix tab",
+     "why": "select the sales split page"
+    },
+    {
+     "screen": "Sales mix tab",
+     "do": "click",
+     "label": "the arrow on the selected tab",
+     "why": "open its view options"
+    },
+    {
+     "screen": "View options menu",
+     "do": "click",
+     "label": "Rename",
+     "why": "change the page name"
+    },
+    {
+     "screen": "Workspace toolbar",
+     "do": "type",
+     "label": "type a name and press Enter",
+     "why": "enter 'Where the money comes from'"
+    },
+    {
+     "screen": "Sales mix tab",
+     "do": "read",
+     "label": "the Sales mix tab",
+     "why": "confirm new name and that it is the first tab"
+    }
+   ],
+   "sure": 0.6
+  },
+  {
+   "walk": [
+    {
+     "screen": "Workspace toolbar",
+     "do": "click",
+     "label": "the Sales mix tab",
+     "why": "select the page to rename"
+    },
+    {
+     "screen": "Workspace toolbar",
+     "do": "click",
+     "label": "the arrow on the selected tab",
+     "why": "open its options"
+    },
+    {
+     "screen": "View options menu",
+     "do": "click",
+     "label": "Rename",
+     "why": "change the page name"
+    },
+    {
+     "screen": "Workspace toolbar",
+     "do": "type",
+     "label": "type a name and press Enter",
+     "why": "enter 'Where the money comes from'"
+    },
+    {
+     "screen": "Workspace toolbar",
+     "do": "read",
+     "label": "view tabs",
+     "why": "confirm new name and that it is first"
+    }
+   ],
+   "sure": 0.6
+  },
+  {
+   "walk": [
+    {
+     "screen": "Workspace toolbar",
+     "do": "click",
+     "label": "the Sales mix tab",
+     "why": "open the sales split page"
+    },
+    {
+     "screen": "Workspace toolbar",
+     "do": "click",
+     "label": "the arrow on the selected tab",
+     "why": "open its options"
+    },
+    {
+     "screen": "View options menu",
+     "do": "click",
+     "label": "Rename",
+     "why": "give it the new name"
+    },
+    {
+     "screen": "Workspace toolbar",
+     "do": "type",
+     "label": "type a name and press Enter",
+     "why": "enter 'Where the money comes from'"
+    },
+    {
+     "screen": "Sales mix tab",
+     "do": "click",
+     "label": "the arrow on the selected tab",
+     "why": "open options to reorder"
+    },
+    {
+     "screen": "View options menu",
+     "do": "click",
+     "label": "Move left",
+     "why": "make it the first tab"
+    },
+    {
+     "screen": "Workspace toolbar",
+     "do": "read",
+     "label": "view tabs",
+     "why": "check it is first and named right"
+    }
+   ],
+   "sure": 0.7
+  },
+  {
+   "walk": [
+    {
+     "screen": "Workspace toolbar",
+     "do": "click",
+     "label": "the Sales mix tab",
+     "why": "select the sales split page"
+    },
+    {
+     "screen": "Sales mix tab",
+     "do": "click",
+     "label": "the arrow on the selected tab",
+     "why": "open view options"
+    },
+    {
+     "screen": "View options menu",
+     "do": "click",
+     "label": "Rename",
+     "why": "change the page title"
+    },
+    {
+     "screen": "Workspace toolbar",
+     "do": "type",
+     "label": "type a name and press Enter",
+     "why": "enter 'Where the money comes from'"
+    },
+    {
+     "screen": "Sales mix tab",
+     "do": "read",
+     "label": "the Sales mix tab",
+     "why": "check the new name and tab position"
+    },
+    {
+     "screen": "Sales mix tab",
+     "do": "click",
+     "label": "the arrow on the selected tab",
+     "why": "open options to reorder, only if not already first"
+    },
+    {
+     "screen": "View options menu",
+     "do": "click",
+     "label": "Move left",
+     "why": "make it the first tab, only if not already first"
+    }
+   ],
+   "sure": 0.6
+  },
+  {
+   "walk": [
+    {
+     "screen": "Workspace toolbar",
+     "do": "click",
+     "label": "the Sales mix tab",
+     "why": "select the page to change"
+    },
+    {
+     "screen": "Sales mix tab",
+     "do": "click",
+     "label": "the arrow on the selected tab",
+     "why": "open options for this view"
+    },
+    {
+     "screen": "View options menu",
+     "do": "click",
+     "label": "Move left",
+     "why": "make it the first tab"
+    },
+    {
+     "screen": "Sales mix tab",
+     "do": "click",
+     "label": "the arrow on the selected tab",
+     "why": "open options again to rename"
+    },
+    {
+     "screen": "View options menu",
+     "do": "click",
+     "label": "Rename",
+     "why": "start renaming the tab"
+    },
+    {
+     "screen": "Workspace toolbar",
+     "do": "type",
+     "label": "type a name and press Enter",
+     "why": "enter 'Where the money comes from'"
+    },
+    {
+     "screen": "Sales mix tab",
+     "do": "read",
+     "label": "Workspace toolbar",
+     "why": "confirm name and first position"
+    }
+   ],
+   "sure": 0.6
+  }
+ ],
+ "job-hunt-kit/written-answers": [
+  {
+   "walk": [
+    {
+     "screen": "Sidebar",
+     "do": "click",
+     "label": "Writing",
+     "why": "open written material"
+    },
+    {
+     "screen": "Writing",
+     "do": "click",
+     "label": "Answers",
+     "why": "answers to employer questions, not letters or emails"
+    },
+    {
+     "screen": "Writing",
+     "do": "click",
+     "label": "Writing scope popover",
+     "why": "set range to cover everything since November"
+    },
+    {
+     "screen": "Writing scope popover",
+     "do": "click",
+     "label": "Date range",
+     "why": "pick a range rather than only newest"
+    },
+    {
+     "screen": "Writing scope popover",
+     "do": "type",
+     "label": "From",
+     "why": "enter start date, November 1"
+    },
+    {
+     "screen": "Writing scope popover",
+     "do": "type",
+     "label": "To",
+     "why": "enter today, 2026-12-22"
+    },
+    {
+     "screen": "Writing",
+     "do": "read",
+     "label": "a written answer row",
+     "why": "see company and question for each answer"
+    },
+    {
+     "screen": "Writing",
+     "do": "click",
+     "label": "a written answer row",
+     "why": "open one answer to see its details"
+    },
+    {
+     "screen": "One written answer",
+     "do": "read",
+     "label": "Posting",
+     "why": "identifies which employer the answer was for"
+    },
+    {
+     "screen": "One written answer",
+     "do": "read",
+     "label": "Source",
+     "why": "shows the piece of work the answer rests on"
+    },
+    {
+     "screen": "Writing",
+     "do": "click",
+     "label": "a written answer row",
+     "why": "repeat for each remaining answer"
+    },
+    {
+     "screen": "One written answer",
+     "do": "read",
+     "label": "Source",
+     "why": "record work behind each further answer"
+    }
+   ],
+   "sure": 0.6
+  },
+  {
+   "walk": [
+    {
+     "screen": "Any",
+     "do": "click",
+     "label": "Writing",
+     "why": "open Writing from sidebar"
+    },
+    {
+     "screen": "Writing",
+     "do": "click",
+     "label": "Answers",
+     "why": "answers are the written replies to questions"
+    },
+    {
+     "screen": "Writing",
+     "do": "click",
+     "label": "Writing scope popover",
+     "why": "widen scope to cover everything since November"
+    },
+    {
+     "screen": "Writing scope popover",
+     "do": "click",
+     "label": "Date range",
+     "why": "set a range instead of newest only"
+    },
+    {
+     "screen": "Writing scope popover",
+     "do": "type",
+     "label": "From",
+     "why": "enter November start date (2025-11-01)"
+    },
+    {
+     "screen": "Writing scope popover",
+     "do": "type",
+     "label": "To",
+     "why": "enter today, 2026-12-22"
+    },
+    {
+     "screen": "Writing",
+     "do": "read",
+     "label": "a written answer row",
+     "why": "see company and question for each answer"
+    },
+    {
+     "screen": "Writing",
+     "do": "click",
+     "label": "a written answer row",
+     "why": "open one answer to see its details"
+    },
+    {
+     "screen": "One written answer",
+     "do": "read",
+     "label": "Posting",
+     "why": "identify which employer the answer was for"
+    },
+    {
+     "screen": "One written answer",
+     "do": "read",
+     "label": "Source",
+     "why": "see which piece of work the answer rests on"
+    },
+    {
+     "screen": "Writing",
+     "do": "click",
+     "label": "a written answer row",
+     "why": "repeat for each remaining answer row"
+    },
+    {
+     "screen": "One written answer",
+     "do": "read",
+     "label": "Source",
+     "why": "record the work piece per employer"
+    }
+   ],
+   "sure": 0.6
+  },
+  {
+   "walk": [
+    {
+     "screen": "Sidebar",
+     "do": "click",
+     "label": "Writing",
+     "why": "open written material"
+    },
+    {
+     "screen": "Writing",
+     "do": "click",
+     "label": "Answers",
+     "why": "answers are what employers asked for"
+    },
+    {
+     "screen": "Writing",
+     "do": "click",
+     "label": "Newest date",
+     "why": "open scope popover to cover everything since November"
+    },
+    {
+     "screen": "Writing scope popover",
+     "do": "click",
+     "label": "Date range",
+     "why": "set range to include all answers"
+    },
+    {
+     "screen": "Writing scope popover",
+     "do": "type",
+     "label": "From",
+     "why": "enter November start date"
+    },
+    {
+     "screen": "Writing scope popover",
+     "do": "type",
+     "label": "To",
+     "why": "enter today, 2026-12-22"
+    },
+    {
+     "screen": "Writing",
+     "do": "read",
+     "label": "a written answer row",
+     "why": "see company and question for each answer"
+    },
+    {
+     "screen": "Writing",
+     "do": "click",
+     "label": "a written answer row",
+     "why": "open one answer to see details"
+    },
+    {
+     "screen": "One written answer",
+     "do": "read",
+     "label": "Source",
+     "why": "shows the piece of work the answer rests on"
+    },
+    {
+     "screen": "One written answer",
+     "do": "read",
+     "label": "Posting",
+     "why": "shows which employer/job it was for"
+    },
+    {
+     "screen": "Writing",
+     "do": "click",
+     "label": "a written answer row",
+     "why": "repeat for each remaining answer"
+    }
+   ],
+   "sure": 0.55
+  },
+  {
+   "walk": [
+    {
+     "screen": "Sidebar",
+     "do": "click",
+     "label": "Writing",
+     "why": "open written material"
+    },
+    {
+     "screen": "Writing",
+     "do": "click",
+     "label": "Answers",
+     "why": "answers are the employer questions I replied to"
+    },
+    {
+     "screen": "Writing",
+     "do": "click",
+     "label": "Newest date",
+     "why": "open scope popover to set the range"
+    },
+    {
+     "screen": "Writing scope popover",
+     "do": "click",
+     "label": "Date range",
+     "why": "cover everything since November"
+    },
+    {
+     "screen": "Writing scope popover",
+     "do": "type",
+     "label": "From",
+     "why": "enter start of November"
+    },
+    {
+     "screen": "Writing scope popover",
+     "do": "type",
+     "label": "To",
+     "why": "enter today, Dec 22"
+    },
+    {
+     "screen": "Writing",
+     "do": "read",
+     "label": "a written answer row",
+     "why": "see company and question for each answer"
+    },
+    {
+     "screen": "Writing",
+     "do": "click",
+     "label": "a written answer row",
+     "why": "open one answer to see details"
+    },
+    {
+     "screen": "One written answer",
+     "do": "read",
+     "label": "Posting",
+     "why": "identify the employer and role"
+    },
+    {
+     "screen": "One written answer",
+     "do": "read",
+     "label": "Source",
+     "why": "see which piece of work the answer rests on"
+    },
+    {
+     "screen": "Writing",
+     "do": "click",
+     "label": "a written answer row",
+     "why": "repeat for each remaining answer"
+    },
+    {
+     "screen": "One written answer",
+     "do": "read",
+     "label": "Source",
+     "why": "record the work behind each answer"
+    }
+   ],
+   "sure": 0.6
+  },
+  {
+   "walk": [
+    {
+     "screen": "Sidebar",
+     "do": "click",
+     "label": "Writing",
+     "why": "open written material"
+    },
+    {
+     "screen": "Writing",
+     "do": "click",
+     "label": "Answers",
+     "why": "answers to employer questions, not letters or emails"
+    },
+    {
+     "screen": "Writing",
+     "do": "click",
+     "label": "Writing scope popover",
+     "why": "set range to cover everything since November"
+    },
+    {
+     "screen": "Writing scope popover",
+     "do": "click",
+     "label": "Date range",
+     "why": "choose a span rather than only newest"
+    },
+    {
+     "screen": "Writing scope popover",
+     "do": "type",
+     "label": "From",
+     "why": "start at November 1 of this year"
+    },
+    {
+     "screen": "Writing scope popover",
+     "do": "type",
+     "label": "To",
+     "why": "end at today, 2026-12-22"
+    },
+    {
+     "screen": "Writing",
+     "do": "read",
+     "label": "a written answer row",
+     "why": "see company and question for each answer"
+    },
+    {
+     "screen": "Writing",
+     "do": "click",
+     "label": "a written answer row",
+     "why": "open one answer to see its details"
+    },
+    {
+     "screen": "Writing",
+     "do": "read",
+     "label": "Source",
+     "why": "shows the piece of work the answer rests on"
+    },
+    {
+     "screen": "Writing",
+     "do": "read",
+     "label": "Posting",
+     "why": "confirms which employer and role it was for"
+    },
+    {
+     "screen": "Writing",
+     "do": "click",
+     "label": "a written answer row",
+     "why": "repeat for each remaining answer in the list"
+    },
+    {
+     "screen": "Writing",
+     "do": "read",
+     "label": "Source",
+     "why": "record the work behind each further answer"
+    }
+   ],
+   "sure": 0.55
+  }
+ ],
+ "job-hunt-kit/pursue-company": [
+  {
+   "walk": [
+    {
+     "screen": "Any screen",
+     "do": "click",
+     "label": "Companies",
+     "why": "open the Companies list from sidebar"
+    },
+    {
+     "screen": "Companies list",
+     "do": "type",
+     "label": "Filter companies",
+     "why": "search for Kestrel Maps"
+    },
+    {
+     "screen": "Companies list",
+     "do": "click",
+     "label": "a company row",
+     "why": "open Kestrel Maps company pane"
+    },
+    {
+     "screen": "Company pane",
+     "do": "click",
+     "label": "the stage menu",
+     "why": "change its stage from watching"
+    },
+    {
+     "screen": "Company pane",
+     "do": "click",
+     "label": "Open",
+     "why": "pick the stage meaning a job is expected, not yet applied"
+    }
+   ],
+   "sure": 0.4
+  },
+  {
+   "walk": [
+    {
+     "screen": "Any screen",
+     "do": "click",
+     "label": "Companies",
+     "why": "open Companies list from sidebar"
+    },
+    {
+     "screen": "Companies list",
+     "do": "type",
+     "label": "Filter companies",
+     "why": "search for Kestrel Maps"
+    },
+    {
+     "screen": "Companies list",
+     "do": "click",
+     "label": "a company row",
+     "why": "open Kestrel Maps pane"
+    },
+    {
+     "screen": "Company pane",
+     "do": "click",
+     "label": "the stage menu",
+     "why": "change its stage from watching"
+    },
+    {
+     "screen": "Company pane",
+     "do": "click",
+     "label": "Applied",
+     "why": "closest stage meaning actively pursuing"
+    }
+   ],
+   "sure": 0.4
+  },
+  {
+   "walk": [
+    {
+     "screen": "Sidebar",
+     "do": "click",
+     "label": "Companies",
+     "why": "open the Companies list"
+    },
+    {
+     "screen": "Companies list",
+     "do": "click",
+     "label": "Filter companies",
+     "why": "find Kestrel Maps"
+    },
+    {
+     "screen": "Companies list",
+     "do": "type",
+     "label": "Filter companies",
+     "why": "enter 'Kestrel Maps'"
+    },
+    {
+     "screen": "Companies list",
+     "do": "click",
+     "label": "a company row",
+     "why": "open the Kestrel Maps row"
+    },
+    {
+     "screen": "Company pane",
+     "do": "click",
+     "label": "the stage menu",
+     "why": "change its stage from watching"
+    },
+    {
+     "screen": "Company pane",
+     "do": "read",
+     "label": "the stage menu",
+     "why": "pick the option meaning actively pursuing, e.g. Open or Applied"
+    },
+    {
+     "screen": "Company pane",
+     "do": "click",
+     "label": "Open",
+     "why": "job not posted yet, so mark as going after it"
+    }
+   ],
+   "sure": 0.5
+  },
+  {
+   "walk": [
+    {
+     "screen": "Any screen",
+     "do": "click",
+     "label": "Companies",
+     "why": "open the Companies list from the sidebar"
+    },
+    {
+     "screen": "Companies list",
+     "do": "click",
+     "label": "Filter companies",
+     "why": "focus the filter to find Kestrel Maps"
+    },
+    {
+     "screen": "Companies list",
+     "do": "type",
+     "label": "Filter companies",
+     "why": "type 'Kestrel Maps' to narrow the list"
+    },
+    {
+     "screen": "Companies list",
+     "do": "click",
+     "label": "a company row",
+     "why": "open the Kestrel Maps row"
+    },
+    {
+     "screen": "Company pane",
+     "do": "click",
+     "label": "the stage menu",
+     "why": "change its stage from watching to pursuing"
+    },
+    {
+     "screen": "Company pane",
+     "do": "read",
+     "label": "the stage menu",
+     "why": "check the available stage options and pick the one meaning going after it, such as Open or Applied"
+    }
+   ],
+   "sure": 0.5
+  },
+  {
+   "walk": [
+    {
+     "screen": "Any screen",
+     "do": "click",
+     "label": "Companies",
+     "why": "open Companies list from sidebar"
+    },
+    {
+     "screen": "Companies list",
+     "do": "type",
+     "label": "Filter companies",
+     "why": "search for Kestrel Maps"
+    },
+    {
+     "screen": "Companies list",
+     "do": "click",
+     "label": "a company row",
+     "why": "open Kestrel Maps pane"
+    },
+    {
+     "screen": "Company pane",
+     "do": "click",
+     "label": "the stage menu",
+     "why": "change its stage from watching"
+    },
+    {
+     "screen": "Company pane",
+     "do": "read",
+     "label": "the stage menu",
+     "why": "pick the option meaning going after it, such as Applied or Open; exact option names unknown"
+    }
+   ],
+   "sure": 0.5
+  }
+ ],
+ "plan-viewer/my-idle": [
+  {
+   "walk": [
+    {
+     "screen": "Sidebar",
+     "do": "click",
+     "label": "More",
+     "why": "find the team's environments list"
+    },
+    {
+     "screen": "More menu",
+     "do": "click",
+     "label": "Reference",
+     "why": "lists documents like environments"
+    },
+    {
+     "screen": "Reference",
+     "do": "click",
+     "label": "a document row",
+     "why": "open the environments list document"
+    },
+    {
+     "screen": "Document",
+     "do": "click",
+     "label": "Expand",
+     "why": "see full table with filters"
+    },
+    {
+     "screen": "Expanded table",
+     "do": "type",
+     "label": "a filter box under each header",
+     "why": "filter status column to idle"
+    },
+    {
+     "screen": "Expanded table",
+     "do": "type",
+     "label": "a filter box under each header",
+     "why": "filter owner column to Alex"
+    },
+    {
+     "screen": "Expanded table",
+     "do": "read",
+     "label": "the row count",
+     "why": "number of idle environments owned by Alex"
+    }
+   ],
+   "sure": 0.7
+  },
+  {
+   "walk": [
+    {
+     "screen": "Sidebar",
+     "do": "click",
+     "label": "More",
+     "why": "environments list likely under reference"
+    },
+    {
+     "screen": "More menu",
+     "do": "click",
+     "label": "Reference",
+     "why": "open reference documents"
+    },
+    {
+     "screen": "Reference",
+     "do": "click",
+     "label": "a document row",
+     "why": "open the environments list document"
+    },
+    {
+     "screen": "Document",
+     "do": "click",
+     "label": "Expand",
+     "why": "see the full table"
+    },
+    {
+     "screen": "Expanded table",
+     "do": "type",
+     "label": "a filter box under each header",
+     "why": "filter status column to idle"
+    },
+    {
+     "screen": "Expanded table",
+     "do": "type",
+     "label": "a filter box under each header",
+     "why": "filter owner column to Alex"
+    },
+    {
+     "screen": "Expanded table",
+     "do": "read",
+     "label": "the row count",
+     "why": "number of idle environments owned by Alex"
+    }
+   ],
+   "sure": 0.7
+  },
+  {
+   "walk": [
+    {
+     "screen": "Sidebar",
+     "do": "click",
+     "label": "More",
+     "why": "find the environments list"
+    },
+    {
+     "screen": "More menu",
+     "do": "click",
+     "label": "Reference",
+     "why": "team lists live in reference docs"
+    },
+    {
+     "screen": "Reference",
+     "do": "click",
+     "label": "a document row",
+     "why": "open the environments document"
+    },
+    {
+     "screen": "Document",
+     "do": "click",
+     "label": "Expand",
+     "why": "see the full table with filters"
+    },
+    {
+     "screen": "Expanded table",
+     "do": "type",
+     "label": "a filter box under each header",
+     "why": "filter status column to idle"
+    },
+    {
+     "screen": "Expanded table",
+     "do": "type",
+     "label": "a filter box under each header",
+     "why": "filter owner column to Alex"
+    },
+    {
+     "screen": "Expanded table",
+     "do": "read",
+     "label": "the row count",
+     "why": "count of idle environments owned by Alex"
+    }
+   ],
+   "sure": 0.7
+  },
+  {
+   "walk": [
+    {
+     "screen": "Sidebar",
+     "do": "click",
+     "label": "More",
+     "why": "find the team's environment list"
+    },
+    {
+     "screen": "More menu",
+     "do": "click",
+     "label": "Reference",
+     "why": "lists team documents"
+    },
+    {
+     "screen": "Reference",
+     "do": "click",
+     "label": "a document row",
+     "why": "open the environments document"
+    },
+    {
+     "screen": "Document",
+     "do": "click",
+     "label": "Expand",
+     "why": "see the full table with filters"
+    },
+    {
+     "screen": "Expanded table",
+     "do": "type",
+     "label": "a filter box under each header",
+     "why": "filter status column to idle"
+    },
+    {
+     "screen": "Expanded table",
+     "do": "type",
+     "label": "a filter box under each header",
+     "why": "filter owner column to Alex"
+    },
+    {
+     "screen": "Expanded table",
+     "do": "read",
+     "label": "the row count",
+     "why": "number of idle environments I own"
+    }
+   ],
+   "sure": 0.8
+  },
+  {
+   "walk": [
+    {
+     "screen": "Sidebar",
+     "do": "click",
+     "label": "More",
+     "why": "find the environments list"
+    },
+    {
+     "screen": "More menu",
+     "do": "click",
+     "label": "Reference",
+     "why": "team lists live in Reference"
+    },
+    {
+     "screen": "Reference",
+     "do": "click",
+     "label": "a document row",
+     "why": "open the environments document"
+    },
+    {
+     "screen": "Document",
+     "do": "click",
+     "label": "Expand",
+     "why": "see the full table"
+    },
+    {
+     "screen": "Expanded table",
+     "do": "type",
+     "label": "a filter box under each header",
+     "why": "filter status column to idle"
+    },
+    {
+     "screen": "Expanded table",
+     "do": "type",
+     "label": "a filter box under each header",
+     "why": "filter owner column to Alex"
+    },
+    {
+     "screen": "Expanded table",
+     "do": "read",
+     "label": "the row count",
+     "why": "count idle environments Alex owns"
+    }
+   ],
+   "sure": 0.8
+  }
+ ],
+ "plan-viewer/turn-down": [
+  {
+   "walk": [
+    {
+     "screen": "Sidebar",
+     "do": "click",
+     "label": "Routines",
+     "why": "open Routines screen"
+    },
+    {
+     "screen": "Routines",
+     "do": "click",
+     "label": "a routine row",
+     "why": "find the invitation deliveries check"
+    },
+    {
+     "screen": "Routines",
+     "do": "click",
+     "label": "a waiting suggestion",
+     "why": "open the keep-watching-until-end-of-week suggestion"
+    },
+    {
+     "screen": "Suggestion reader",
+     "do": "read",
+     "label": "Suggestion reader",
+     "why": "confirm it is the watch-until-end-of-week one"
+    },
+    {
+     "screen": "Suggestion reader",
+     "do": "click",
+     "label": "Disregard",
+     "why": "turn it down so it stops waiting"
+    }
+   ],
+   "sure": 0.6
+  },
+  {
+   "walk": [
+    {
+     "screen": "Sidebar",
+     "do": "click",
+     "label": "Routines",
+     "why": "open Routines screen"
+    },
+    {
+     "screen": "Routines",
+     "do": "click",
+     "label": "a routine row",
+     "why": "find the invitation deliveries check"
+    },
+    {
+     "screen": "Routines",
+     "do": "click",
+     "label": "a waiting suggestion",
+     "why": "open the keep-watching suggestion"
+    },
+    {
+     "screen": "Suggestion reader",
+     "do": "read",
+     "label": "a waiting suggestion",
+     "why": "confirm it's the watch-until-end-of-week one"
+    },
+    {
+     "screen": "Suggestion reader",
+     "do": "click",
+     "label": "Disregard",
+     "why": "turn it down so it stops waiting"
+    }
+   ],
+   "sure": 0.6
+  },
+  {
+   "walk": [
+    {
+     "screen": "Sidebar",
+     "do": "click",
+     "label": "Routines",
+     "why": "open the routines list"
+    },
+    {
+     "screen": "Routines",
+     "do": "click",
+     "label": "a routine row",
+     "why": "pick the invitation deliveries check"
+    },
+    {
+     "screen": "Routines",
+     "do": "click",
+     "label": "a waiting suggestion",
+     "why": "open the keep-watching-until-end-of-week suggestion"
+    },
+    {
+     "screen": "Suggestion reader",
+     "do": "read",
+     "label": "a waiting suggestion",
+     "why": "confirm it is the keep-watching one"
+    },
+    {
+     "screen": "Suggestion reader",
+     "do": "click",
+     "label": "Disregard",
+     "why": "turn it down so it stops waiting"
+    }
+   ],
+   "sure": 0.6
+  },
+  {
+   "walk": [
+    {
+     "screen": "Sidebar",
+     "do": "click",
+     "label": "Routines",
+     "why": "open the routines list"
+    },
+    {
+     "screen": "Routines",
+     "do": "click",
+     "label": "a routine row",
+     "why": "find the invitation deliveries check"
+    },
+    {
+     "screen": "Routines",
+     "do": "click",
+     "label": "a waiting suggestion",
+     "why": "open the keep-watching-until-end-of-week suggestion"
+    },
+    {
+     "screen": "Suggestion reader",
+     "do": "read",
+     "label": "a waiting suggestion",
+     "why": "confirm it is the watch-until-end-of-week one"
+    },
+    {
+     "screen": "Suggestion reader",
+     "do": "click",
+     "label": "Disregard",
+     "why": "turn it down so it stops waiting"
+    }
+   ],
+   "sure": 0.6
+  },
+  {
+   "walk": [
+    {
+     "screen": "Sidebar",
+     "do": "click",
+     "label": "Routines",
+     "why": "open the routines list"
+    },
+    {
+     "screen": "Routines",
+     "do": "click",
+     "label": "a routine row",
+     "why": "find the invitation deliveries check"
+    },
+    {
+     "screen": "Routines",
+     "do": "click",
+     "label": "a waiting suggestion",
+     "why": "open the watch-until-end-of-week suggestion"
+    },
+    {
+     "screen": "Suggestion reader",
+     "do": "read",
+     "label": "a waiting suggestion",
+     "why": "confirm it is the keep-watching one"
+    },
+    {
+     "screen": "Suggestion reader",
+     "do": "click",
+     "label": "Disregard",
+     "why": "turn it down so it stops waiting"
+    }
+   ],
+   "sure": 0.6
+  }
+ ],
+ "visual-notes/shared-todo-in-note": [
+  {
+   "walk": [
+    {
+     "screen": "Notes list",
+     "do": "type",
+     "label": "Search notes",
+     "why": "find the washing machine note"
+    },
+    {
+     "screen": "Notes list",
+     "do": "click",
+     "label": "a note row",
+     "why": "open the washing machine note"
+    },
+    {
+     "screen": "Note page",
+     "do": "click",
+     "label": "the note's text",
+     "why": "place cursor in the body to add an item"
+    },
+    {
+     "screen": "Note text",
+     "do": "type",
+     "label": "Press /",
+     "why": "open the insert block menu"
+    },
+    {
+     "screen": "Insert block menu",
+     "do": "click",
+     "label": "Task",
+     "why": "a Task is the shared to-do item that appears in both the note and the to-do list"
+    },
+    {
+     "screen": "Note text",
+     "do": "type",
+     "label": "the note's text",
+     "why": "enter 'Order a new door seal' as the task text"
+    },
+    {
+     "screen": "Note text",
+     "do": "read",
+     "label": "the saved status with its age",
+     "why": "confirm the note saved"
+    }
+   ],
+   "sure": 0.6
+  },
+  {
+   "walk": [
+    {
+     "screen": "Notes list",
+     "do": "type",
+     "label": "Search notes",
+     "why": "find the washing machine note"
+    },
+    {
+     "screen": "Notes list",
+     "do": "click",
+     "label": "a note row",
+     "why": "open the washing machine note"
+    },
+    {
+     "screen": "Note page",
+     "do": "click",
+     "label": "the note's text",
+     "why": "place cursor in the body to add an item"
+    },
+    {
+     "screen": "Note text",
+     "do": "type",
+     "label": "/",
+     "why": "open the insert block menu"
+    },
+    {
+     "screen": "Insert block menu",
+     "do": "click",
+     "label": "Task",
+     "why": "a Task is the shared to-do item that appears on the to-do list too"
+    },
+    {
+     "screen": "Note text",
+     "do": "type",
+     "label": "Order a new door seal",
+     "why": "enter the task text"
+    }
+   ],
+   "sure": 0.6
+  },
+  {
+   "walk": [
+    {
+     "screen": "Notes list",
+     "do": "type",
+     "label": "Search notes",
+     "why": "find the washing machine note"
+    },
+    {
+     "screen": "Notes list",
+     "do": "click",
+     "label": "a note row",
+     "why": "open the washing machine note"
+    },
+    {
+     "screen": "Note page",
+     "do": "click",
+     "label": "the note's text",
+     "why": "place cursor to add an item"
+    },
+    {
+     "screen": "Note text",
+     "do": "type",
+     "label": "Press /",
+     "why": "open the insert block menu"
+    },
+    {
+     "screen": "Insert block menu",
+     "do": "click",
+     "label": "Task",
+     "why": "a Task is the shared to-do item that appears on the to-do list too"
+    },
+    {
+     "screen": "Note text",
+     "do": "type",
+     "label": "the note's text",
+     "why": "enter 'Order a new door seal' as the task text"
+    },
+    {
+     "screen": "Note page",
+     "do": "read",
+     "label": "the saved status with its age",
+     "why": "confirm the note saved"
+    }
+   ],
+   "sure": 0.6
+  },
+  {
+   "walk": [
+    {
+     "screen": "Notes list",
+     "do": "type",
+     "label": "Search notes",
+     "why": "find the washing machine note"
+    },
+    {
+     "screen": "Notes list",
+     "do": "click",
+     "label": "a note row",
+     "why": "open the washing machine note"
+    },
+    {
+     "screen": "Note page",
+     "do": "click",
+     "label": "the note's text",
+     "why": "place cursor to add an item"
+    },
+    {
+     "screen": "Note text",
+     "do": "type",
+     "label": "Press /",
+     "why": "open the insert block menu"
+    },
+    {
+     "screen": "Insert block menu",
+     "do": "click",
+     "label": "Task",
+     "why": "a Task is a to-do item shared with the to-do list"
+    },
+    {
+     "screen": "Note text",
+     "do": "type",
+     "label": "Order a new door seal",
+     "why": "enter the task text"
+    },
+    {
+     "screen": "Note text",
+     "do": "read",
+     "label": "the saved status with its age",
+     "why": "confirm the note saved"
+    }
+   ],
+   "sure": 0.6
+  },
+  {
+   "walk": [
+    {
+     "screen": "Notes list",
+     "do": "type",
+     "label": "Search notes",
+     "why": "find the washing machine note"
+    },
+    {
+     "screen": "Notes list",
+     "do": "click",
+     "label": "a note row",
+     "why": "open the washing machine note"
+    },
+    {
+     "screen": "Note page",
+     "do": "click",
+     "label": "the note's text",
+     "why": "place cursor in the body to add an item"
+    },
+    {
+     "screen": "Note text",
+     "do": "type",
+     "label": "Press /",
+     "why": "open the insert block menu"
+    },
+    {
+     "screen": "Insert block menu",
+     "do": "click",
+     "label": "Task",
+     "why": "a Task is the shared to-do item, appearing in the to-do list too"
+    },
+    {
+     "screen": "Note text",
+     "do": "type",
+     "label": "Order a new door seal",
+     "why": "name the task"
+    }
+   ],
+   "sure": 0.6
+  }
+ ],
+ "visual-notes/link-to-note": [
+  {
+   "walk": [
+    {
+     "screen": "Notes list",
+     "do": "click",
+     "label": "Search notes",
+     "why": "find the kitchen plan"
+    },
+    {
+     "screen": "Notes list",
+     "do": "type",
+     "label": "Search notes",
+     "why": "enter 'kitchen plan'"
+    },
+    {
+     "screen": "Notes list",
+     "do": "click",
+     "label": "a note row",
+     "why": "open the kitchen plan note"
+    },
+    {
+     "screen": "Note page",
+     "do": "read",
+     "label": "the note's title",
+     "why": "confirm it is the kitchen plan"
+    },
+    {
+     "screen": "Note text",
+     "do": "click",
+     "label": "the note's text",
+     "why": "place cursor in the note body"
+    },
+    {
+     "screen": "Note text",
+     "do": "click",
+     "label": "the note's text",
+     "why": "move cursor to end of the plan, new line"
+    },
+    {
+     "screen": "Note text",
+     "do": "type",
+     "label": "the note's text",
+     "why": "type 'Price for the oak: '"
+    },
+    {
+     "screen": "Note text",
+     "do": "type",
+     "label": "Type [[",
+     "why": "start a link to the quote note"
+    },
+    {
+     "screen": "Note link picker",
+     "do": "type",
+     "label": "a row for each matching note or heading",
+     "why": "filter to the worktop quote"
+    },
+    {
+     "screen": "Note link picker",
+     "do": "read",
+     "label": "a row for each matching note or heading",
+     "why": "check it is the worktop quote note"
+    },
+    {
+     "screen": "Note link picker",
+     "do": "click",
+     "label": "a note row",
+     "why": "insert link to the worktop quote"
+    },
+    {
+     "screen": "Note text",
+     "do": "read",
+     "label": "the saved status with its age",
+     "why": "confirm the note saved"
+    }
+   ],
+   "sure": 0.72
+  },
+  {
+   "walk": [
+    {
+     "screen": "Notes list",
+     "do": "click",
+     "label": "Search notes",
+     "why": "find the kitchen plan"
+    },
+    {
+     "screen": "Notes list",
+     "do": "type",
+     "label": "Search notes",
+     "why": "type 'kitchen plan'"
+    },
+    {
+     "screen": "Notes list",
+     "do": "click",
+     "label": "a note row",
+     "why": "open the kitchen plan note"
+    },
+    {
+     "screen": "Note page",
+     "do": "read",
+     "label": "the note's title",
+     "why": "confirm it is the kitchen plan"
+    },
+    {
+     "screen": "Note text",
+     "do": "click",
+     "label": "the note's text",
+     "why": "place cursor in the body"
+    },
+    {
+     "screen": "Note text",
+     "do": "type",
+     "label": "the note's text",
+     "why": "go to end and start a new line with 'Price for the oak: '"
+    },
+    {
+     "screen": "Note text",
+     "do": "type",
+     "label": "Type [[",
+     "why": "start a link to the quote note"
+    },
+    {
+     "screen": "Note link picker",
+     "do": "type",
+     "label": "a row for each matching note or heading",
+     "why": "filter to the worktop quote"
+    },
+    {
+     "screen": "Note link picker",
+     "do": "click",
+     "label": "a note row",
+     "why": "pick the worktop quote note to insert link"
+    },
+    {
+     "screen": "Note text",
+     "do": "read",
+     "label": "the saved status with its age",
+     "why": "confirm the change saved"
+    }
+   ],
+   "sure": 0.72
+  },
+  {
+   "walk": [
+    {
+     "screen": "Notes list",
+     "do": "click",
+     "label": "Search notes",
+     "why": "find the kitchen plan"
+    },
+    {
+     "screen": "Notes list",
+     "do": "type",
+     "label": "Search notes",
+     "why": "type 'kitchen plan'"
+    },
+    {
+     "screen": "Notes list",
+     "do": "click",
+     "label": "a note row",
+     "why": "open the kitchen plan"
+    },
+    {
+     "screen": "Note page",
+     "do": "read",
+     "label": "the note's title",
+     "why": "confirm it is the kitchen plan"
+    },
+    {
+     "screen": "Note text",
+     "do": "click",
+     "label": "the note's text",
+     "why": "place cursor in the body"
+    },
+    {
+     "screen": "Note text",
+     "do": "type",
+     "label": "the note's text",
+     "why": "go to end and start a new line"
+    },
+    {
+     "screen": "Note text",
+     "do": "type",
+     "label": "the note's text",
+     "why": "write 'Price for the oak: '"
+    },
+    {
+     "screen": "Note text",
+     "do": "type",
+     "label": "Type [[",
+     "why": "start a link to the quote note"
+    },
+    {
+     "screen": "Note link picker",
+     "do": "type",
+     "label": "a row for each matching note or heading",
+     "why": "filter with 'worktop quote'"
+    },
+    {
+     "screen": "Note link picker",
+     "do": "click",
+     "label": "a note row",
+     "why": "pick the worktop quote note"
+    },
+    {
+     "screen": "Note text",
+     "do": "read",
+     "label": "the saved status with its age",
+     "why": "check the change saved"
+    }
+   ],
+   "sure": 0.8
+  },
+  {
+   "walk": [
+    {
+     "screen": "Notes list",
+     "do": "click",
+     "label": "Search notes",
+     "why": "find the kitchen plan"
+    },
+    {
+     "screen": "Notes list",
+     "do": "type",
+     "label": "Search notes",
+     "why": "type 'kitchen plan'"
+    },
+    {
+     "screen": "Notes list",
+     "do": "click",
+     "label": "a note row",
+     "why": "open the kitchen plan note"
+    },
+    {
+     "screen": "Note page",
+     "do": "read",
+     "label": "the note's title",
+     "why": "confirm it is the kitchen plan"
+    },
+    {
+     "screen": "Note text",
+     "do": "click",
+     "label": "the note's text",
+     "why": "place cursor in the text"
+    },
+    {
+     "screen": "Note text",
+     "do": "type",
+     "label": "the note's text",
+     "why": "go to end and start a new line with 'Price for the oak: '"
+    },
+    {
+     "screen": "Note text",
+     "do": "type",
+     "label": "Type [[",
+     "why": "start a link to the quote note"
+    },
+    {
+     "screen": "Note link picker",
+     "do": "type",
+     "label": "a row for each matching note or heading",
+     "why": "filter by 'worktop quote'"
+    },
+    {
+     "screen": "Note link picker",
+     "do": "click",
+     "label": "a note row",
+     "why": "choose the worktop quote note to insert the link"
+    },
+    {
+     "screen": "Note text",
+     "do": "read",
+     "label": "the saved status with its age",
+     "why": "confirm the note saved"
+    }
+   ],
+   "sure": 0.8
+  },
+  {
+   "walk": [
+    {
+     "screen": "Notes list",
+     "do": "click",
+     "label": "Search notes",
+     "why": "find the kitchen plan"
+    },
+    {
+     "screen": "Notes list",
+     "do": "type",
+     "label": "Search notes",
+     "why": "enter 'kitchen plan'"
+    },
+    {
+     "screen": "Notes list",
+     "do": "click",
+     "label": "a note row",
+     "why": "open the kitchen plan note"
+    },
+    {
+     "screen": "Note page",
+     "do": "click",
+     "label": "Note text",
+     "why": "place cursor in the note body"
+    },
+    {
+     "screen": "Note text",
+     "do": "click",
+     "label": "Note text",
+     "why": "move cursor to the end of the plan"
+    },
+    {
+     "screen": "Note text",
+     "do": "type",
+     "label": "Note text",
+     "why": "start new line with 'Price for the oak: '"
+    },
+    {
+     "screen": "Note text",
+     "do": "type",
+     "label": "Note text",
+     "why": "type [[ to start a note link"
+    },
+    {
+     "screen": "Note link picker",
+     "do": "type",
+     "label": "Note link picker",
+     "why": "filter to the worktop quote"
+    },
+    {
+     "screen": "Note link picker",
+     "do": "click",
+     "label": "a note row",
+     "why": "pick the worktop quote note to insert link"
+    },
+    {
+     "screen": "Note text",
+     "do": "read",
+     "label": "Note text",
+     "why": "check the line shows the quote's name as a link"
+    }
+   ],
+   "sure": 0.8
+  }
+ ]
+}

@@ -1,0 +1,96 @@
+# Two new jobs on the order book example, written from the code at 71066df8 to test `if_wrong` and `actions`.
+# The app was not opened. Each p comes from docs/journeys/README.md › Odds.
+map: exploreda-fields
+title: explorEDA fields test
+subtitle: Two jobs on the order book example, one with a wrong turn that looks done
+modalities: [click]
+verbs: [Click, Read, Choose, Type]
+groups:
+  shell: Around the charts
+  tabs: Saved views
+
+surfaces:
+  toolbar:
+    title: Workspace toolbar
+    group: shell
+    global: true
+    controls: [view tabs]
+    note: The selected tab carries a small arrow that opens its options.
+    files: [packages/explorEDA/src/components/PlotManager.tsx, apps/demo/src/SavedViewTabs.tsx, apps/demo/src/SavedViewsWorkspace.tsx, apps/demo/src/demos/analyses/shop.ts]
+  view_options:
+    title: View options menu
+    group: shell
+    controls: [Rename, Duplicate view, Move left, Move right, Export analysis, Delete view]
+    files: [apps/demo/src/SavedViewTabs.tsx]
+  status_bar:
+    title: Status bar
+    group: shell
+    global: true
+    controls: [row count, Filter, filter chips, Clear all filters]
+    note: Sticks to the bottom of the window. The count and the chips are for the open tab only.
+    files: [packages/explorEDA/src/components/ActiveFilterStatus.tsx]
+  filter_editor:
+    title: Filter popover
+    group: shell
+    controls: [Filter by field, "a checkbox for each value"]
+    note: Says "Filters all charts and rows." It filters the open tab only.
+    files: [packages/explorEDA/src/components/WorkspaceFilterEditor.tsx, packages/explorEDA/src/components/charts/DataTable/components/ColumnFilter.tsx]
+  sales_mix:
+    title: Sales mix tab
+    group: tabs
+    controls: [Revenue by region and channel, Filter by category, "Which products bring in the revenue?"]
+    files: [apps/demo/src/demos/analyses/shop.ts]
+  contribution:
+    title: Contribution and delivery tab
+    group: tabs
+    controls: [Orders by size, "Which orders need review?", Delivery time, Monthly sales and contribution]
+    note: No chart here shows the category.
+    files: [apps/demo/src/demos/analyses/shop.ts, packages/explorEDA/src/components/charts/RowChart/RowChart.tsx]
+
+transitions:
+  - {from: toolbar, to: sales_mix, label: "the Sales mix tab"}
+  - {from: toolbar, to: contribution, label: "the Contribution and delivery tab"}
+  - {from: toolbar, to: view_options, label: "the arrow on the selected tab"}
+  - {from: view_options, to: sales_mix, label: Move left}
+  - {from: view_options, to: toolbar, label: Rename}
+  - {from: toolbar, to: sales_mix, label: "type a name and press Enter"}
+  - {from: status_bar, to: filter_editor, label: Filter}
+  - {from: filter_editor, to: contribution, label: "a value's checkbox"}
+
+scenarios:
+  - id: flagged_outdoor_orders
+    title: How many outdoor orders are flagged for a check
+    who: A shop owner planning an afternoon of follow-up
+    question: How many of last year's outdoor orders does the shop flag for someone to check?
+    expect:
+      - {value: "18 of the 166 outdoor orders", where: "Contribution and delivery tab › Which orders need review?, the true bar"}
+    paths:
+      - name: Open the tab, filter it, read the bar
+        kind: click
+        steps:
+          - {at: contribution, via: [toolbar], verbs: [Click], do: "the Contribution and delivery tab", see: "Orders by size and Which orders need review?, for all 500 orders", p: 0.65, why: "The tab's name does not say that it holds the flagged orders."}
+          - {at: filter_editor, via: [status_bar], verbs: [Click], do: "Filter in the status bar", see: "A list of fields", p: 0.85, why: "A small secondary button at the bottom of the window. The category bars are on the first tab, and a filter set there does not reach this one."}
+          - {at: filter_editor, verbs: [Choose], do: "Category from the list", p: 0.95, why: "A known name in a list with a search box."}
+          - {at: filter_editor, verbs: [Click], do: "the Outdoors checkbox", see: "The row count drops to 166 of 500", p: 0.95, why: "A visible control labelled in the person's own words."}
+          - {at: contribution, verbs: [Read], do: "the true bar in Which orders need review?", p: 0.97, why: "A labelled value at the top of the tab."}
+    wrong_turns:
+      - {at: contribution, turn: "Clicks Outdoors on the first tab, then opens this tab and reads the bar", cost: "The bar says 68, the count for all categories. Only the row count, 500 of 500, shows that the filter stayed behind"}
+
+  - id: sales_split_page_first
+    title: Put the page on the sales split first, under a new name
+    who: A shop owner getting the dashboard ready for a partner
+    question: Can the page about how sales split come first and say what it is for?
+    expect:
+      - {value: "The Sales mix view is the first tab and is called Where the money comes from", where: "Workspace toolbar"}
+    paths:
+      - name: Tab options, twice
+        kind: click
+        steps:
+          - {at: sales_mix, via: [toolbar], verbs: [Click], do: "the Sales mix tab", p: 0.85, why: "Text tabs in the toolbar. Sales mix is close to, but not, the person's words."}
+          - {at: view_options, via: [toolbar], verbs: [Click], do: "the arrow on the selected tab", see: "A menu with Rename and Move left", p: 0.85, why: "A visible mark that opens something, told about once."}
+          - {at: sales_mix, verbs: [Click], do: Move left, see: "The tab is now first", p: 0.95, why: "In the open menu, a plain label for the move the person wants."}
+          - {at: view_options, via: [toolbar], verbs: [Click], do: "the arrow again", p: 0.85, why: "The same mark. The menu closed after the move."}
+          - {at: toolbar, verbs: [Click], do: Rename, see: "The tab's name turns into a box with the text selected", p: 0.95, why: "In the open menu, a plain label for what the person wants."}
+          - {at: sales_mix, via: [toolbar], verbs: [Type], do: "the new name, then Enter", p: 0.95, why: "A visible box that already has the focus."}
+    wrong_turns:
+      - {at: toolbar, turn: "Drags the tab to the front", cost: "Nothing moves"}

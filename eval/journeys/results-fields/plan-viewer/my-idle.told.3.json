@@ -1,0 +1,104 @@
+{
+ "case": "my-idle",
+ "brief": "told",
+ "n": 3,
+ "model": "claude-sonnet-5-5",
+ "commit": "ac090d632f78b8abecd266b7f508b0095e645b7c",
+ "cost": 0.0653769,
+ "end": {
+  "outcome": "done",
+  "answer": "3",
+  "ease": 6,
+  "hardest": "Finding the environments list under More > Reference; the table was long.",
+  "ok": true,
+  "url": "/?path=reference%2Fenvironments.md",
+  "actions": 6,
+  "seconds": 21
+ },
+ "log": [
+  {
+   "act": "click",
+   "expect": "expand more",
+   "last": "as_expected",
+   "ms": 3654,
+   "label": "button: More 1 needs you",
+   "editable": false,
+   "x": 36,
+   "y": 247,
+   "url": "/",
+   "hits": [
+    0
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "reference list",
+   "last": "as_expected",
+   "ms": 6377,
+   "label": "button: Reference 4",
+   "editable": false,
+   "x": 307,
+   "y": 378,
+   "url": "/?view=reference",
+   "hits": [
+    1
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "open environments",
+   "last": "as_expected",
+   "ms": 9113,
+   "label": "a: Environments reference/environments.md",
+   "editable": false,
+   "x": 381,
+   "y": 192,
+   "url": "/?path=reference%2Fenvironments.md",
+   "hits": [
+    2
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "show all rows",
+   "last": "as_expected",
+   "ms": 12488,
+   "label": "button: Show all 30 rows",
+   "editable": false,
+   "x": 1092,
+   "y": 274,
+   "url": "/?path=reference%2Fenvironments.md",
+   "hits": [
+    2
+   ]
+  },
+  {
+   "act": "scroll",
+   "expect": "see rest",
+   "last": "as_expected",
+   "ms": 15735,
+   "label": "region: Scrollable table",
+   "editable": false,
+   "x": 760,
+   "y": 500,
+   "url": "/?path=reference%2Fenvironments.md",
+   "hits": [
+    2
+   ]
+  },
+  {
+   "act": "scroll",
+   "expect": "see end",
+   "last": "as_expected",
+   "ms": 18349,
+   "label": "region: Scrollable table",
+   "editable": false,
+   "x": 760,
+   "y": 500,
+   "url": "/?path=reference%2Fenvironments.md",
+   "hits": [
+    2
+   ]
+  }
+ ]
+}

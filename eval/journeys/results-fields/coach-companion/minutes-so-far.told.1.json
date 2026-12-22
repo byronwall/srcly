@@ -1,0 +1,152 @@
+{
+ "case": "minutes-so-far",
+ "brief": "told",
+ "n": 1,
+ "model": "claude-sonnet-5-5",
+ "commit": "17cc9905f0b2696c8d0d390d13823e12fcb9ed48",
+ "cost": 0.1217568,
+ "end": {
+  "outcome": "done",
+  "answer": "126 minutes. Calla's published plans for the four completed games are Quarry Town 28, Mill Creek 35, Lakeshore Larks 35 and Copper Hill 28. That adds up to 126.",
+  "ease": 5,
+  "hardest": "The dashboard's season minutes include the upcoming game's plan, so I couldn't use that total. I opened each completed game and added up Calla's planned minutes myself. The Games list also went back to the Upcoming filter every time I returned to it.",
+  "ok": true,
+  "url": "/games/00000000-0000-4000-8002-000000000001",
+  "actions": 12,
+  "seconds": 34
+ },
+ "log": [
+  {
+   "act": "click",
+   "expect": "games list",
+   "last": "first_action",
+   "ms": 4634,
+   "label": "a: Games",
+   "editable": false,
+   "x": 601,
+   "y": 33,
+   "url": "/games",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "completed games",
+   "last": "as_expected",
+   "ms": 7079,
+   "label": "label: Completed",
+   "editable": false,
+   "x": 1093,
+   "y": 394,
+   "url": "/games",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "game page",
+   "last": "as_expected",
+   "ms": 9712,
+   "label": "button: Manage",
+   "editable": false,
+   "x": 1182,
+   "y": 526,
+   "url": "/games/00000000-0000-4000-8002-000000000004",
+   "hits": []
+  },
+  {
+   "act": "back",
+   "expect": "list",
+   "last": "as_expected",
+   "ms": 11936,
+   "url": "/games",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "completed",
+   "last": "as_expected",
+   "ms": 14615,
+   "label": "label: Completed",
+   "editable": false,
+   "x": 1093,
+   "y": 394,
+   "url": "/games",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "game 2",
+   "last": "as_expected",
+   "ms": 17044,
+   "label": "button: Manage",
+   "editable": false,
+   "x": 1182,
+   "y": 607,
+   "url": "/games/00000000-0000-4000-8002-000000000003",
+   "hits": []
+  },
+  {
+   "act": "back",
+   "expect": "list",
+   "last": "as_expected",
+   "ms": 19279,
+   "url": "/games",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "completed",
+   "last": "as_expected",
+   "ms": 21474,
+   "label": "label: Completed",
+   "editable": false,
+   "x": 1093,
+   "y": 394,
+   "url": "/games",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "game 3",
+   "last": "as_expected",
+   "ms": 23707,
+   "label": "button: Manage",
+   "editable": false,
+   "x": 1182,
+   "y": 688,
+   "url": "/games/00000000-0000-4000-8002-000000000002",
+   "hits": []
+  },
+  {
+   "act": "back",
+   "expect": "list",
+   "last": "as_expected",
+   "ms": 25930,
+   "url": "/games",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "completed",
+   "last": "as_expected",
+   "ms": 28162,
+   "label": "label: Completed",
+   "editable": false,
+   "x": 1093,
+   "y": 394,
+   "url": "/games",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "game 4",
+   "last": "as_expected",
+   "ms": 30374,
+   "label": "button: Manage",
+   "editable": false,
+   "x": 1182,
+   "y": 769,
+   "url": "/games/00000000-0000-4000-8002-000000000001",
+   "hits": []
+  }
+ ]
+}

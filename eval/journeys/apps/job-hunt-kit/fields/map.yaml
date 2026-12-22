@@ -1,0 +1,139 @@
+# Job Hunt kit: two jobs that test the step fields if_wrong and actions (../../../fields-test.md).
+# Written from the code at 6f4cbe8, before the app was opened. Each p comes from the Odds table in docs/journeys/README.md.
+map: fields-job-hunt-kit
+title: Job Hunt kit, step fields
+subtitle: One job with a step that looks done and is not, and its pair
+modalities: [click]
+verbs: [Click, Type, Read, Pick]
+groups:
+  shell: On every screen
+  desk: Lists with a detail pane
+  detail: Detail panes and popovers
+
+surfaces:
+  sidebar:
+    title: Sidebar
+    group: shell
+    global: true
+    controls: [Companies, Writing]
+    files: [src/components/Shell.tsx]
+  writing:
+    title: Writing
+    group: desk
+    controls: [Letters, Emails, Answers, a written answer row, "Search company, role, question"]
+    note: The page opens on the newest record date only. The one sign is the scope button's own label, a date and "newest".
+    files: [src/routes/writing.tsx, src/lib/writing.ts]
+  writing_scope:
+    title: Writing scope popover
+    group: detail
+    part_of: writing
+    controls: [Newest date, Date range, Path list, From, To]
+    files: [src/routes/writing.tsx, src/lib/writing.ts]
+  answer:
+    title: One written answer
+    group: detail
+    part_of: writing
+    controls: [Pin, Posting, Source]
+    files: [src/routes/writing.tsx]
+  companies:
+    title: Companies list
+    group: desk
+    controls: [All, Live, Applied, Open, Closed, No posts, Filter companies, a company row]
+    files: [src/routes/companies/index.tsx]
+  company:
+    title: Company pane
+    group: detail
+    part_of: companies
+    controls: [the stage menu, People to ask, Notes]
+    files: [src/components/CompanyPane.tsx, src/components/Triage.tsx, src/components/DocPane.tsx]
+
+transitions:
+  - {from: sidebar, to: writing, label: Writing}
+  - {from: sidebar, to: companies, label: Companies}
+
+scenarios:
+  - id: written_answers
+    title: Look back over every answer written to an employer
+    who: A job seeker about to write one more application
+    question: Which employers got a written answer from me, and which piece of my work did each answer rest on?
+    expect:
+      - {value: "Lumen Ledger: the reporting dashboard at Acme", where: "Writing, with a date range that takes in Dec 3"}
+      - {value: "Quillmark: Chartlet, the small chart library", where: "Writing, Dec 6"}
+    paths:
+      - name: Writing, over every date
+        kind: click
+        steps:
+          - at: writing
+            via: [sidebar]
+            verbs: [Click]
+            do: Writing
+            see: One answer, to Quillmark, already open
+            p: 0.95
+            why: A visible link in the person's own words.
+          - at: writing_scope
+            verbs: [Click]
+            do: the scope button, which reads "Dec 6 · newest"
+            see: Newest date, Date range and Path list, and a line that counts the postings in scope
+            p: 0.65
+            why: The label is a date, not the person's words, and nothing else says that older answers are left out.
+          - at: writing_scope
+            verbs: [Click]
+            do: Date range
+            see: Two date fields, both on Dec 6
+            p: 0.85
+            why: A labelled button in a popover, one of three.
+          - at: writing_scope
+            verbs: [Type]
+            do: a day in November into From
+            see: Two answers in the list
+            p: 0.9
+            why: A date field with a clear place, but it has no visible label and already holds a date.
+          - at: answer
+            verbs: [Click]
+            do: the Lumen Ledger row
+            p: 0.95
+            why: One of two rows, each with its company. The popover may cover it until a click closes it.
+          - at: answer
+            verbs: [Read]
+            do: the answer's text
+            p: 0.97
+            why: A few sentences that name the work. The other row shows its own first words, which name Chartlet.
+    wrong_turns:
+      - {at: writing, turn: Takes the one answer in the list for all of them, cost: "Names Quillmark alone, an answer that looks complete"}
+
+  - id: pursue_company
+    title: Move a company from watching to going after it
+    who: A job seeker who heard that a watched company will hire
+    question: Can I record that I am now going after this company?
+    expect:
+      - {value: "Kestrel Maps has the stage pursue", where: "Its row and its pane in Companies, and its Markdown file"}
+    paths:
+      - name: The company's stage menu
+        kind: click
+        steps:
+          - at: companies
+            via: [sidebar]
+            verbs: [Click]
+            do: Companies
+            see: Eleven companies, grouped by where the person stands
+            p: 0.95
+            why: A visible link in the person's own words.
+          - at: company
+            verbs: [Click]
+            do: the Kestrel Maps row
+            p: 0.85
+            why: It is the last row of eleven, so it may sit below the fold.
+          - at: company
+            verbs: [Click]
+            do: the stage menu in the pane's header
+            see: Watch, Pursue and Dropped
+            p: 0.65
+            why: The control has no label. It shows only its value, Watch, which is not quite the person's word.
+          - at: company
+            verbs: [Pick]
+            do: Pursue
+            see: A pursue tag on the company's row
+            p: 0.85
+            why: A menu item. The other two choices plainly mean something else.
+    wrong_turns:
+      - {at: sidebar, turn: Looks for the company under Postings, cost: "Nothing is there, since it has no open job, so the person goes on to Companies"}

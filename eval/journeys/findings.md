@@ -2,9 +2,9 @@
 
 **Problem:** srcly's path odds do not say which jobs fail. Over 30 jobs in six apps, the average path was given 52%, and agents finished 165 of 180 runs. The three jobs that did fail were given 22%, 37% and 55%. Three jobs that never failed were given 25%, 26% and 29%. A person who ranks work by these odds fixes the wrong screens.
 
-**Solution:** Keep `p`, because most single steps are about right. Add what a product of `p` cannot say: what happens after a wrong pick, how many actions a step takes, and which other routes finish the job. A step with none of these reads as it does today.
+**Solution:** Keep `p` as a guess about one step, and call the path's figure a clean try. Drive the jobs to learn which ones fail, and show the measured result beside the odds. Do not add more guessed fields: two were tested on ten new jobs, and neither passed.
 
-**First step:** Pick ten new jobs, write the new fields before the app is opened, and drive them. If "a wrong pick looks finished" does not mark the jobs that fail, drop the idea before any UI is built.
+**First step:** Done. [The ten-job test](fields-test.md) drove 60 runs. All 8 failures were in jobs marked "a wrong pick looks finished", but three of the five marked jobs never failed. The next step is to make a clickable mockup of one fix and drive the same job on it.
 
 ## How this was measured
 
@@ -77,11 +77,11 @@ Each row rests on one control. Treat them as leads, not as new figures.
 ## Changes to make in srcly, in order
 
 1. **Show "clean try" and not "completion".** Rename the path figure in `show` and in the view. This costs almost nothing and stops the main misreading.
-2. **Add `if_wrong` to a step:** `recovers`, `dead-end` or `looks-done`. Rank `looks-done` steps first, whatever their `p`.
-3. **Add `actions` to a step**, and show the path's total beside its odds.
-4. **Add `measured` to a scenario:** runs, done, false done, actions. Show it next to the odds, so a prior is never mistaken for a result.
-5. **Add `window` to a map**, and add the rows above to the odds table.
-6. **Ask for the first-screen route.** `check` could warn when a scenario has one path only.
+2. **Add `measured` to a scenario:** runs, done, false done, actions. Show it next to the odds, so a prior is never mistaken for a result.
+3. **Add `window` to a map**, and add the rows above to the odds table.
+4. **Ask for the first-screen route.** `check` could warn when a scenario has one path only.
+
+Dropped: `if_wrong` and `actions` on a step. Neither passed [its test](fields-test.md). Use a map's `wrong_turns` to choose which jobs to drive: all 8 new failures ended at one.
 
 ## Is driving agents a good way to judge usability?
 
@@ -95,7 +95,7 @@ For a screen that does not exist yet, this does not show it. Every run used a wo
 - An agent reads the whole screen and does not get bored. It finishes a 34-action job that a person would drop. So the finish rate here is too high for people, and effort matters more than these runs show.
 - An agent that says a job was easy is weak evidence. An agent that fails is stronger.
 - Three jobs fail, so any claim about what predicts failure rests on three cases.
-- `if_wrong` was named after the runs. The maps already listed the wrong turn of each failing job, in `wrong_turns`, but nothing scored it. [Whether it predicts a failure](#changes-to-make-in-srcly-in-order) is being tested on ten new jobs.
+- `if_wrong` was named after the runs. The maps already listed the wrong turn of each failing job, in `wrong_turns`, but nothing scored it. [Ten new jobs](fields-test.md) then tested it, and it did not pass.
 - The runs of a job are close to copies. In 18 of 30 jobs all six runs start with the same action, and in 8 jobs all six are the same from start to end. Read a job as one or two results, not six.
 - Most measured steps have a `p` of 0.8 or more. The low rows of the first table are thin.
 - A first round of 176 runs was thrown out, because agents sent about a third of their actions without looking at the last screen. The harness now refuses that. In the first round the same three jobs were the main failures.

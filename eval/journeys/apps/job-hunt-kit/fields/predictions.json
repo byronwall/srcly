@@ -1,0 +1,26 @@
+{
+  "written-answers": {
+    "goal": "Since you began looking in November, some employers asked you questions and you wrote them an answer. Before you write the next one, look back over all you have written so far. Which employers got a written answer from you, and which piece of your work did each answer rest on?",
+    "marked": true,
+    "wrong_pick": "Takes the list as it opens for the whole of it, and does not touch the button that reads 'Dec 6 · newest'. The person sees one complete answer, to Quillmark, with a count of 1 on its tab, and reports Quillmark alone. The earlier answer to Lumen Ledger is left out, and no line says that something is.",
+    "steps": [
+      { "if_wrong": "recovers", "actions": 1 },
+      { "if_wrong": "looks-done", "actions": 1 },
+      { "if_wrong": "recovers", "actions": 1 },
+      { "if_wrong": "recovers", "actions": 2 },
+      { "if_wrong": "recovers", "actions": 1 },
+      { "if_wrong": "recovers", "actions": 0 }
+    ]
+  },
+  "pursue-company": {
+    "goal": "A friend at Kestrel Maps told you that a front-end job will open there soon. Until now you only kept an eye on that company. Change where it stands in your records, so that it counts as one you are going after.",
+    "marked": false,
+    "wrong_pick": "Looks for Kestrel Maps among the saved jobs. The person sees that nothing matches, because the company has no open job, and goes on to the companies.",
+    "steps": [
+      { "if_wrong": "recovers", "actions": 1 },
+      { "if_wrong": "recovers", "actions": 2 },
+      { "if_wrong": "recovers", "actions": 1 },
+      { "if_wrong": "recovers", "actions": 1 }
+    ]
+  }
+}

@@ -1,0 +1,122 @@
+{
+ "case": "written-answers",
+ "brief": "cold",
+ "n": 2,
+ "model": "claude-sonnet-5-5",
+ "commit": "6f4cbe83104e324e2e386261e49ef22f255532b1",
+ "cost": 0.0961732,
+ "end": {
+  "outcome": "done",
+  "answer": "The app shows one written answer, sent to Quillmark. It was for the Frontend Engineer, Developer Experience role, answering \"What interests you about developer tools?\" and was sent on Dec 6 with the application. The answer rests on your Chartlet project (PROJ-02), a 6 KB open-source SVG chart library with about 900 GitHub stars. It also draws on your saved answer ANS-02, \"Why product engineering?\"\n\nThe Writing page shows 1 item under All, and the Tidewater card shows 0 answers sent. I didn't open every posting's page, so I can't rule out an answer recorded somewhere I didn't look.",
+  "ease": 5,
+  "hardest": "Confirming that this really was the only answer. I expected a per-employer list of answers. The Writing page showed just one, and the pipeline \"Answers sent\" counts were not clearly explained.",
+  "ok": false,
+  "url": "/writing?sel=postings%2Fquillmark%2Ffrontend-engineer-developer-experience.md%23a1",
+  "actions": 8,
+  "seconds": 28
+ },
+ "log": [
+  {
+   "act": "click",
+   "expect": "Writing page",
+   "last": "first_action",
+   "ms": 3950,
+   "label": "a: Writing",
+   "editable": false,
+   "x": 67,
+   "y": 316,
+   "url": "/writing?sel=postings%2Fquillmark%2Ffrontend-engineer-developer-experience.md%23a1",
+   "hits": [
+    0
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "pipeline",
+   "last": "as_expected",
+   "ms": 7742,
+   "label": "a: Pipeline",
+   "editable": false,
+   "x": 69,
+   "y": 115,
+   "url": "/",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "answers sent",
+   "last": "as_expected",
+   "ms": 9964,
+   "label": "a: Answers sent 0",
+   "editable": false,
+   "x": 349,
+   "y": 676,
+   "url": "/postings?status=active&sel=postings%2Ftidewater-logistics%2Fsenior-software-engineer-fleet-dashboards.md#po-answers",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "application tab",
+   "last": "as_expected",
+   "ms": 12476,
+   "label": "button: Application 1",
+   "editable": false,
+   "x": 1007,
+   "y": 106,
+   "url": "/postings?status=active&sel=postings%2Ftidewater-logistics%2Fsenior-software-engineer-fleet-dashboards.md#po-answers",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "claims page",
+   "last": "as_expected",
+   "ms": 16087,
+   "label": "a: Claims",
+   "editable": false,
+   "x": 65,
+   "y": 215,
+   "url": "/claims",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "saved answers list",
+   "last": "as_expected",
+   "ms": 18136,
+   "label": "button: Saved answers 6",
+   "editable": false,
+   "x": 242,
+   "y": 376,
+   "url": "/claims?ctx=answers",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "writing",
+   "last": "as_expected",
+   "ms": 21605,
+   "label": "a: Writing",
+   "editable": false,
+   "x": 67,
+   "y": 316,
+   "url": "/writing?sel=postings%2Fquillmark%2Ffrontend-engineer-developer-experience.md%23a1",
+   "hits": [
+    0
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "PROJ-02 details",
+   "last": "as_expected",
+   "ms": 24086,
+   "label": "a: PROJ-02",
+   "editable": false,
+   "x": 969,
+   "y": 144,
+   "url": "/writing?sel=postings%2Fquillmark%2Ffrontend-engineer-developer-experience.md%23a1",
+   "hits": [
+    0
+   ]
+  }
+ ]
+}

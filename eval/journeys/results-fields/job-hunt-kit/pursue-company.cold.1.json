@@ -1,0 +1,97 @@
+{
+ "case": "pursue-company",
+ "brief": "cold",
+ "n": 1,
+ "model": "claude-sonnet-5-5",
+ "commit": "6f4cbe83104e324e2e386261e49ef22f255532b1",
+ "cost": 0.0583624,
+ "end": {
+  "outcome": "done",
+  "answer": "I changed Kestrel Maps from Watch to Pursue on its Companies page. The company's row in the list now shows a \"Pursue\" tag.",
+  "ease": 6,
+  "hardest": "Kestrel Maps sits at the bottom of the company list, so I had to scroll to find it. The Watch/Pursue/Dropped dropdown was easy to use once I opened the company.",
+  "ok": true,
+  "url": "/companies?sel=companies%2Fkestrel-maps.md",
+  "actions": 5,
+  "seconds": 16
+ },
+ "log": [
+  {
+   "act": "click",
+   "expect": "companies list",
+   "last": "first_action",
+   "ms": 3020,
+   "label": "a: Companies",
+   "editable": false,
+   "x": 79,
+   "y": 182,
+   "url": "/companies",
+   "hits": [
+    0
+   ]
+  },
+  {
+   "act": "scroll",
+   "expect": "see more companies",
+   "last": "as_expected",
+   "ms": 5490,
+   "label": "span: 200–500",
+   "editable": false,
+   "x": 436,
+   "y": 600,
+   "url": "/companies",
+   "hits": [
+    0
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "open Kestrel",
+   "last": "as_expected",
+   "ms": 7839,
+   "label": "button: K Kestrel Maps 50–200 Series A Map editing and route planning for field teams; a former Juniper teammate works there. No open roles yet. 1 person",
+   "editable": false,
+   "x": 380,
+   "y": 745,
+   "url": "/companies?sel=companies%2Fkestrel-maps.md",
+   "hits": [
+    0,
+    1
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "open dropdown",
+   "last": "as_expected",
+   "ms": 10166,
+   "label": "select: Watch Pursue Dropped",
+   "editable": true,
+   "x": 1196,
+   "y": 35,
+   "url": "/companies?sel=companies%2Fkestrel-maps.md",
+   "hits": [
+    0,
+    1,
+    2
+   ]
+  },
+  {
+   "act": "choose_option",
+   "expect": "set Pursue",
+   "last": "as_expected",
+   "ms": 12938,
+   "label": "select: Watch Pursue Dropped",
+   "editable": true,
+   "x": 1196,
+   "y": 35,
+   "text": "Pursue",
+   "url": "/companies?sel=companies%2Fkestrel-maps.md",
+   "hits": [
+    0,
+    1,
+    2,
+    3
+   ]
+  }
+ ]
+}
