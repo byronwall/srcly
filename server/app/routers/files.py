@@ -121,7 +121,7 @@ def get_file_markers(
             raise HTTPException(status_code=404, detail="File not found")
         else:
             markers = collect_markers(str(file_path))
-            markers.update(_findings_markers(file_path))
+            markers.update(_findings_markers(file_path, scan_root))
             markers.update(_facts_markers(file_path, scan_root, facts_snapshot))
             markers.update(_state_markers(file_path, scan_root, state_snapshot))
     except HTTPException:
@@ -131,18 +131,18 @@ def get_file_markers(
     return {"markers": markers}
 
 
-def _findings_job_result(file_path: Path):
+def _findings_job_result(file_path: Path, scan_root: str | None):
     from app.services import findings
 
-    job = findings.manager.for_file(file_path)
+    job = findings.manager.for_file(file_path, scan_root)
     return job.result if job is not None else None
 
 
-def _findings_markers(file_path: Path) -> dict:
+def _findings_markers(file_path: Path, scan_root: str | None) -> dict:
     """Lines behind ``finding_count`` / ``error_count``, from the last checks run on this file."""
     from app.services import findings
 
-    return findings.markers_for(str(file_path), _findings_job_result(file_path))
+    return findings.markers_for(str(file_path), _findings_job_result(file_path, scan_root))
 
 
 def _facts_markers(file_path: Path, scan_root: str | None, snapshot: str | None) -> dict:
@@ -167,16 +167,19 @@ def _state_markers(file_path: Path, scan_root: str | None, snapshot: str | None)
 
 
 @router.get("/findings")
-def get_file_findings(path: str = Query(..., description="Absolute path to the file")):
+def get_file_findings(
+    path: str = Query(..., description="Absolute path to the file"),
+    scan_root: str | None = Query(None, alias="root", description="The scan root the viewer was opened from"),
+):
     """
-    Lint and type-check findings for one file from the latest scan's checks:
+    Lint and type-check findings for one file from the checks of the scan at ``root``, else the latest scan's:
     ``{"status": "ok"|"partial"|"running"|"na", "reason", "tools": [...], "findings":
     [{line, column, rule, message, severity, tool}]}``. ``tools`` are the
     checkers that covered the file, so the viewer can say which one ran.
     """
     from app.services import findings
 
-    return findings.file_findings(str(Path(path)), _findings_job_result(Path(path)))
+    return findings.file_findings(str(Path(path)), _findings_job_result(Path(path), scan_root))
 
 
 @router.get("/commits")

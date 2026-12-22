@@ -62,7 +62,7 @@ class FindingsJobManager:
         with self._lock:
             for job in reversed(self._jobs):
                 if job.root == root and job.fingerprint == fingerprint and fingerprint is not None and job.signature == signature:
-                    # The folder just scanned is the one on screen: `for_file` must read it before an outer folder's.
+                    # The folder just scanned: `for_file` without a root reads it before an outer folder's.
                     self._jobs.remove(job)
                     self._jobs.append(job)
                     return job
@@ -77,9 +77,12 @@ class FindingsJobManager:
         with self._lock:
             return next((j for j in reversed(self._jobs) if j.root == root), None)
 
-    def for_file(self, path: Path) -> Optional[FindingsJob]:
-        """The last started or reused job whose folder contains ``path`` (finished ones first)."""
+    def for_file(self, path: Path, root: Optional[str] = None) -> Optional[FindingsJob]:
+        """The job of ``root``, the scan on screen, when it holds ``path``: two tabs can show two scans of one file.
+        Else the last started or reused job whose folder contains ``path`` (finished ones first)."""
         path = path.resolve()
+        if root and (Path(root).resolve() in (path, *path.parents)) and (job := self.latest(Path(root))) is not None:
+            return job
         with self._lock:
             jobs = [j for j in reversed(self._jobs) if j.root == path or j.root in path.parents]
         return next((j for j in jobs if j.finished), jobs[0] if jobs else None)

@@ -39,7 +39,7 @@ export async function fetchFileMarkers(args: {
   if (args.ref) {
     query.set("ref", args.ref);
     if (args.repoRoot) query.set("repoRoot", args.repoRoot);
-  } else if (args.repoRoot && (args.stateSnapshot || args.factsSnapshot)) {
+  } else if (args.repoRoot) {
     query.set("root", args.repoRoot);
     if (args.stateSnapshot) query.set("stateSnapshot", args.stateSnapshot);
     if (args.factsSnapshot) query.set("factsSnapshot", args.factsSnapshot);

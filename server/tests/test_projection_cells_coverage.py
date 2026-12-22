@@ -141,3 +141,6 @@ def test_a_reused_scan_is_the_one_a_file_reads(tmp_path: Path, monkeypatch):
     outer = manager.start(tmp_path, "f")
     assert manager.for_file(inner / "a.ts") is outer
     assert manager.start(inner, "f") is first and manager.for_file(inner / "a.ts") is first
+    # Two tabs on one file: each reads the scan it shows. A root that does not hold the file does not count.
+    assert manager.for_file(inner / "a.ts", str(tmp_path)) is outer and manager.for_file(inner / "a.ts", str(inner)) is first
+    assert manager.for_file(tmp_path / "b.ts", str(inner)) is outer
