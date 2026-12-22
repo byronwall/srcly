@@ -218,3 +218,154 @@ export function Apart() {
     </select>
   );
 }
+
+/** A read or a row that a local helper or a lookup stands for. */
+export function Helpers(props: { id: number }) {
+  const [query] = createSignal("");
+  const [page] = createSignal(0);
+  const [a, setA] = createSignal("");
+  const [store, setStore] = createStore<{ rows: { id: number; text: string }[]; total: string }>({ rows: [], total: "" });
+  const hasQuery = () => query().length > 0;
+  function readQuery(prefix: string) {
+    const text = query();
+    return prefix + text;
+  }
+  const readPage = () => String(page());
+  const trimmed = createMemo(() => query().trim());
+  createEffect(() => {
+    if (!hasQuery()) return;
+    const timer = setTimeout(() => void api(query()).then(setA), 100); // @late: the helper reads the query
+    onCleanup(() => clearTimeout(timer));
+  });
+  createEffect(() => {
+    if (!query()) return;
+    const timer = setTimeout(() => void api(readQuery("q=")).then(setA), 100); // @late
+    onCleanup(() => clearTimeout(timer));
+  });
+  createEffect(() => {
+    if (!trimmed()) return;
+    setTimeout(() => void api(query()).then(setA), 100); // @late
+  });
+  createEffect(on(query, () => void setTimeout(() => void api(readQuery("")).then(setA), 100))); // @late
+  createEffect(on(hasQuery, () => void setTimeout(() => void api(query()).then(setA), 100))); // @late
+  const makeRead = () => () => query();
+  createEffect(() => {
+    makeRead();
+    setTimeout(() => void api(query()).then(setA), 100); // making a function reads nothing
+  });
+  createEffect(() => {
+    if (!hasQuery()) return;
+    setTimeout(() => void api(readPage()).then(setA), 100); // the page starts no run
+  });
+  createEffect(() => {
+    const key = page();
+    void api(String(key)).then((text) =>
+      setStore(produce((s) => {
+        const at = s.rows.findIndex((r) => r.id === key);
+        if (at >= 0) s.rows[at] = { id: key, text }; // its own row
+        else s.rows.push({ id: key, text });
+      })),
+    );
+    void api(String(key)).then((text) =>
+      setStore(produce((s) => {
+        const mine = s.rows.find((r) => key === r.id && !!r.text);
+        if (mine) mine.text = text; // its own row
+      })),
+    );
+    void api(String(key)).then((text) => setStore("rows", (r) => r.id === key, "text", text)); // its own row
+  });
+  createEffect(() => {
+    const key = page();
+    void api(String(key)).then((text) =>
+      setStore(produce((s) => { // @late: the first row with text is the same for every run
+        const at = s.rows.findIndex((r) => r.id === key || !!r.text);
+        s.rows[at] = { id: key, text };
+      })),
+    );
+    void api(String(key)).then((text) =>
+      setStore(produce((s) => { // @late: one total for all rows
+        s.rows[s.rows.findIndex((r) => r.id === key)].text = text;
+        s.total = text;
+      })),
+    );
+  });
+  createEffect(() => {
+    void api(String(props.id)).then((text) =>
+      setStore(produce((s) => { // @late: the row selected by now, not the one asked for
+        s.rows[s.rows.findIndex((r) => r.id === props.id)].text = text;
+      })),
+    );
+  });
+  return <p>{a() + store.total}</p>;
+}
+
+/** Rows that look like the reply's own, and are not. */
+export function NotOwn(props: { id: number; filter: string }) {
+  const [store, setStore] = createStore<{ rows: { id: number; text: string }[]; total: { text: string } }>({ rows: [], total: { text: "" } });
+  createEffect(async () => {
+    const key = props.id;
+    const before = store.rows.findIndex((r) => r.id === key);
+    const matches = (r: { id: number; text: string }) => r.id === key || !r.text;
+    const mine = (r: { id: number }) => r.id === key;
+    const text = await api(String(key));
+    setStore("rows", before, "text", text); // @late: the rows can move while it waits
+    const at = store.rows.findIndex((r) => r.id === key);
+    setStore("rows", at, "text", text); // its own row
+    setStore("rows", matches, "text", text); // @late: rows with no text match every run
+    setStore("rows", mine, "text", text); // its own row
+    const now = props.id;
+    setStore("rows", (r) => r.id === now, "text", text); // @late: the row selected by now
+    setStore(produce((s) => { // @late: an alias of a total for all rows
+      s.rows[s.rows.findIndex(mine)].text = text;
+      const total = s.total;
+      total.text = text;
+    }));
+  });
+  createEffect(async () => {
+    const key = props.id;
+    const text = await api(key + props.filter);
+    setStore("rows", (r) => r.id === key, "text", text); // @late: two filters share the row
+  });
+  return <p>{store.total.text}</p>;
+}
+
+/** The reply's own rows and entries, written in other ways. */
+export function StillOwn(props: { id: number; other: number }) {
+  const [query] = createSignal("");
+  const trimmed = createMemo(() => query().trim());
+  const [store, setStore] = createStore<{ rows: { id: number; text: string }[]; texts: Record<string, string> }>({ rows: [], texts: {} });
+  createEffect(async () => {
+    const key = props.id;
+    const text = await api(String(key));
+    const at = store.rows.findIndex((r) => r.id === key);
+    batch(() => setStore("rows", at, "text", text)); // `batch` runs at once
+    setTimeout(() => setStore("rows", at, "text", text), 100); // @late: the rows can move before the timer
+    setStore(produce((s) => void (s.rows.find((r) => r.id === key)!.text = text))); // its own row
+  });
+  createEffect(async () => {
+    const a = props.id;
+    const b = props.other;
+    const [x, y] = await Promise.all([api(String(a)), api(String(b))]);
+    setStore(produce((s) => void (s.texts[a] = x))); // each answer under its own key
+    setStore(produce((s) => void (s.texts[b] = y)));
+  });
+  createEffect(async () => {
+    const q = query();
+    const text = await api(trimmed());
+    setStore(produce((s) => void (s.texts[q] = text))); // @late: known false alarm, the memo holds nothing but the query
+  });
+  createEffect(async () => {
+    const key = props.id;
+    const text = await api(String(key) + query());
+    setStore(produce((s) => void (s.texts[key] = text))); // @late: two queries share the entry
+  });
+  const [selection] = createSignal({ id: "", filter: "" });
+  const id = createMemo(() => selection().id);
+  const filter = createMemo(() => selection().filter);
+  createEffect(async () => {
+    const key = id();
+    const text = await api(key + filter());
+    setStore(produce((s) => void (s.texts[key] = text))); // @late: the filter can change under one id
+  });
+  return <p>{store.rows.length}</p>;
+}
