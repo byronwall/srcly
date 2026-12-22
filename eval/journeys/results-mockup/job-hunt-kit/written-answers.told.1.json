@@ -1,0 +1,137 @@
+{
+ "case": "written-answers",
+ "brief": "told",
+ "n": 1,
+ "model": "claude-sonnet-5-5",
+ "commit": "6f4cbe83104e324e2e386261e49ef22f255532b1",
+ "cost": 0.11345129999999999,
+ "end": {
+  "outcome": "done",
+  "answer": "Two employers got a written answer from me. Writing, with all dates shown, lists only these two. The Pipeline \"Answers sent\" link for Tidewater didn't open a list, so I didn't check Tidewater separately.\n1. Lumen Ledger (Senior Full-Stack Engineer, Reports), answered Dec 3 to \"Why are you interested in Lumen Ledger?\". It rests on ACME-01, the Acme reporting dashboard, where export tickets fell about 70%. It also cites ANS-02, a saved draft answer, \"Why product engineering?\", which itself rests on ACME-01.\n2. Quillmark (Frontend Engineer, Developer Experience), answered Dec 6 to \"What interests you about developer tools?\". It rests on PROJ-02, the Chartlet chart library (6 KB). It also cites ANS-02, the same draft answer.",
+  "ease": 4,
+  "hardest": "The Pipeline \"Answers sent\" link for Tidewater took me to Postings instead of an answers list. Writing also defaults to showing only the newest date, so I had to click \"Show all dates\" to see both answers.",
+  "ok": true,
+  "url": "/writing",
+  "actions": 9,
+  "seconds": 30
+ },
+ "log": [
+  {
+   "act": "click",
+   "expect": "open Writing",
+   "last": "first_action",
+   "ms": 3348,
+   "label": "a: Writing",
+   "editable": false,
+   "x": 67,
+   "y": 316,
+   "url": "/writing",
+   "hits": [
+    0
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "show all",
+   "last": "as_expected",
+   "ms": 5694,
+   "label": "button: Show all dates",
+   "editable": false,
+   "x": 604,
+   "y": 133,
+   "url": "/writing?scope=all",
+   "hits": [
+    0,
+    1
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "open Lumen answer",
+   "last": "as_expected",
+   "ms": 7974,
+   "label": "button: Why are you interested in Lumen Ledger? Dec 3 Lumen Ledger · Senior Full-Stack Engineer, Reports I like owning a feature from the sketch to the metric. At Acme ",
+   "editable": false,
+   "x": 380,
+   "y": 184,
+   "url": "/writing?scope=all&sel=lumen",
+   "hits": [
+    0,
+    1,
+    2
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "pipeline",
+   "last": "as_expected",
+   "ms": 11155,
+   "label": "a: Pipeline",
+   "editable": false,
+   "x": 69,
+   "y": 115,
+   "url": "/",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "answers sent for Tidewater",
+   "last": "as_expected",
+   "ms": 13712,
+   "label": "a: Answers sent 0",
+   "editable": false,
+   "x": 349,
+   "y": 676,
+   "url": "/postings?status=active&sel=postings%2Ftidewater-logistics%2Fsenior-software-engineer-fleet-dashboards.md#po-answers",
+   "hits": []
+  },
+  {
+   "act": "back",
+   "expect": "pipeline",
+   "last": "surprised",
+   "ms": 15932,
+   "url": "/",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "answers sent",
+   "last": "as_expected",
+   "ms": 18506,
+   "label": "a: Answers sent 0",
+   "editable": false,
+   "x": 349,
+   "y": 676,
+   "url": "/postings?status=active&sel=postings%2Ftidewater-logistics%2Fsenior-software-engineer-fleet-dashboards.md#po-answers",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "writing",
+   "last": "as_expected",
+   "ms": 22648,
+   "label": "a: Writing",
+   "editable": false,
+   "x": 67,
+   "y": 316,
+   "url": "/writing",
+   "hits": [
+    0
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "open ANS-02 detail",
+   "last": "as_expected",
+   "ms": 24772,
+   "label": "a: ANS-02",
+   "editable": false,
+   "x": 940,
+   "y": 144,
+   "url": "/writing",
+   "hits": [
+    0
+   ]
+  }
+ ]
+}

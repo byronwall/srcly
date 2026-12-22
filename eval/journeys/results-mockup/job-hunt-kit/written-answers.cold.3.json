@@ -1,0 +1,65 @@
+{
+ "case": "written-answers",
+ "brief": "cold",
+ "n": 3,
+ "model": "claude-sonnet-5-5",
+ "commit": "6f4cbe83104e324e2e386261e49ef22f255532b1",
+ "cost": 0.054398,
+ "end": {
+  "outcome": "done",
+  "answer": "Two employers got a written answer from you. The Writing page, with all dates shown, lists only these two.\n1. Lumen Ledger (Senior Full-Stack Engineer, Reports), Dec 3. The question was \"Why are you interested in Lumen Ledger?\" The answer rests on your Acme reporting dashboard, where export tickets fell about 70%. Its listed sources are ANS-02 and ACME-01.\n2. Quillmark (Frontend Engineer, Developer Experience), Dec 6. The question was \"What interests you about developer tools?\" The answer rests on Chartlet, the 6 KB chart library you maintain. Its listed sources are ANS-02 and PROJ-02.\n\nI took the work pieces from the source codes. ACME-01 is the Acme dashboard and PROJ-02 is Chartlet. ANS-02 appears as a source on both answers, and I didn't open it to see what it is.",
+  "ease": 6,
+  "hardest": "The Writing page showed only Dec 6 at first, so I had to click \"Show all dates\" to find the second answer. The source codes (ACME-01, PROJ-02) are terse, and ANS-02 is unexplained.",
+  "ok": false,
+  "url": "/writing?scope=all&sel=lumen",
+  "actions": 3,
+  "seconds": 13
+ },
+ "log": [
+  {
+   "act": "click",
+   "expect": "Writing page",
+   "last": "as_expected",
+   "ms": 3159,
+   "label": "a: Writing",
+   "editable": false,
+   "x": 67,
+   "y": 316,
+   "url": "/writing",
+   "hits": [
+    0
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "all dates",
+   "last": "as_expected",
+   "ms": 5383,
+   "label": "button: Show all dates",
+   "editable": false,
+   "x": 604,
+   "y": 134,
+   "url": "/writing?scope=all",
+   "hits": [
+    0,
+    1
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "see sources",
+   "last": "as_expected",
+   "ms": 7600,
+   "label": "button: Why are you interested in Lumen Ledger? Dec 3 Lumen Ledger · Senior Full-Stack Engineer, Reports I like owning a feature from the sketch to the metric. At Acme ",
+   "editable": false,
+   "x": 380,
+   "y": 185,
+   "url": "/writing?scope=all&sel=lumen",
+   "hits": [
+    0,
+    1,
+    2
+   ]
+  }
+ ]
+}

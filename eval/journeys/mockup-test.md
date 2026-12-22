@@ -37,3 +37,12 @@ srcly's odds for the new path are 83%, against 44% for today's.
 **The fix worked** if at least 5 of 6 runs finish on the built page. That is a separate question. A mockup that fails can still predict well.
 
 **What a pass cannot show**, known before the runs: I expect both sides to pass, so a pass shows only that a fix that works on a mockup also works when built. It does not show that a mockup catches a bad fix.
+
+## A fault in the check, found after the mockup runs and before the app changed
+
+The case's check turned down three of the six mockup answers. I read all six: each names both employers with the right work. The check misread two kinds of side remark:
+
+- Two answers mention a Tidewater link that the agent did not open. The check took that as a third employer with an answer.
+- One answer explains the source codes at the end ("ACME-01 is the Acme dashboard"). The check gave that work to Quillmark, the last employer named.
+
+The recorded verdicts stay as they are, and the built runs use the same check. [`mockup.ts`](mockup.ts) gives a second verdict on all three sets with those remarks taken out. Known wrong answers must still fail it. **The prediction is judged on the second verdict**, and the first is shown beside it. This was fixed before any app code changed.

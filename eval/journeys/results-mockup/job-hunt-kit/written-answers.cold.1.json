@@ -1,0 +1,111 @@
+{
+ "case": "written-answers",
+ "brief": "cold",
+ "n": 1,
+ "model": "claude-sonnet-5-5",
+ "commit": "6f4cbe83104e324e2e386261e49ef22f255532b1",
+ "cost": 0.08439790000000001,
+ "end": {
+  "outcome": "done",
+  "answer": "The Writing page, with all dates shown, lists two written answers. Both answered open questions.\n1. Lumen Ledger (Senior Full-Stack Engineer, Reports), Dec 3. The question was \"Why are you interested in Lumen Ledger?\" The answer rests on ACME-01, \"Reporting dashboard in React\" at Acme Logistics. That claim is confirmed. It covers the React/D3 reporting dashboard and the drop in export support tickets of about 70%.\n2. Quillmark (Frontend Engineer, Developer Experience), Dec 6. The question was \"What interests you about developer tools?\" The answer rests on PROJ-02, \"Chartlet, a small chart library\", a personal side project. That claim is confirmed. It covers the 6 KB SVG chart library with about 900 GitHub stars.\nEach answer also lists ANS-02 as a source. I didn't open it.\nThe Pipeline page has an \"Answers sent\" link on the Tidewater Logistics card. I didn't open it, and Tidewater doesn't appear in Writing. So I can't rule out a Tidewater answer logged somewhere other than Writing.",
+  "ease": 6,
+  "hardest": "The Writing page opened filtered to the newest date only, so it showed one answer until I chose \"Show all dates\". I'd have liked an all-dates default.",
+  "ok": false,
+  "url": "/writing?scope=all&sel=quill",
+  "actions": 6,
+  "seconds": 22
+ },
+ "log": [
+  {
+   "act": "click",
+   "expect": "open Writing",
+   "last": "first_action",
+   "ms": 3660,
+   "label": "a: Writing",
+   "editable": false,
+   "x": 67,
+   "y": 316,
+   "url": "/writing",
+   "hits": [
+    0
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "show all",
+   "last": "as_expected",
+   "ms": 6919,
+   "label": "button: Show all dates",
+   "editable": false,
+   "x": 604,
+   "y": 133,
+   "url": "/writing?scope=all",
+   "hits": [
+    0,
+    1
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "open Lumen answer",
+   "last": "as_expected",
+   "ms": 8934,
+   "label": "button: Why are you interested in Lumen Ledger? Dec 3 Lumen Ledger · Senior Full-Stack Engineer, Reports I like owning a feature from the sketch to the metric. At Acme ",
+   "editable": false,
+   "x": 320,
+   "y": 185,
+   "url": "/writing?scope=all&sel=lumen",
+   "hits": [
+    0,
+    1,
+    2
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "open ACME-01 claim",
+   "last": "as_expected",
+   "ms": 12064,
+   "label": "a: ACME-01",
+   "editable": false,
+   "x": 994,
+   "y": 164,
+   "url": "/writing?scope=all&sel=lumen",
+   "hits": [
+    0,
+    1,
+    2
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "open Quillmark answer",
+   "last": "as_expected",
+   "ms": 14300,
+   "label": "button: What interests you about developer tools? Dec 6 Quillmark · Frontend Engineer, Developer Experience I maintain Chartlet, a 6 KB chart library, so I know what it",
+   "editable": false,
+   "x": 320,
+   "y": 256,
+   "url": "/writing?scope=all&sel=quill",
+   "hits": [
+    0,
+    1
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "open PROJ-02",
+   "last": "as_expected",
+   "ms": 16369,
+   "label": "a: PROJ-02",
+   "editable": false,
+   "x": 994,
+   "y": 144,
+   "url": "/writing?scope=all&sel=quill",
+   "hits": [
+    0,
+    1
+   ]
+  }
+ ]
+}

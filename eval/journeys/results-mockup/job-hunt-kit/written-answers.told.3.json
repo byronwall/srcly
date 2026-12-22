@@ -1,0 +1,81 @@
+{
+ "case": "written-answers",
+ "brief": "told",
+ "n": 3,
+ "model": "claude-sonnet-5-5",
+ "commit": "6f4cbe83104e324e2e386261e49ef22f255532b1",
+ "cost": 0.06315749999999999,
+ "end": {
+  "outcome": "done",
+  "answer": "Two employers got a written answer from you. The Writing page lists only these two.\n1. Lumen Ledger (Senior Full-Stack Engineer, Reports), answered Dec 3 to \"Why are you interested in Lumen Ledger?\" The answer rests on ACME-01, your Acme reporting dashboard work, where export support tickets fell about 70%.\n2. Quillmark (Frontend Engineer, Developer Experience), answered Dec 6 to \"What interests you about developer tools?\" The answer rests on PROJ-02, your Chartlet project, a 6 KB chart library you maintain.\n\nBoth answers also list ANS-02 as a source. It is a saved draft answer (\"Why product engineering?\"), not a piece of work. That draft itself cites ACME-01.",
+  "ease": 6,
+  "hardest": "The Writing page opened showing only the newest date, so the Dec 3 answer was hidden until I clicked \"Show all dates\". I'd have liked it to show every date by default.",
+  "ok": true,
+  "url": "/writing?scope=all&sel=lumen",
+  "actions": 4,
+  "seconds": 16
+ },
+ "log": [
+  {
+   "act": "click",
+   "expect": "open Writing",
+   "last": "first_action",
+   "ms": 3094,
+   "label": "a: Writing",
+   "editable": false,
+   "x": 67,
+   "y": 316,
+   "url": "/writing",
+   "hits": [
+    0
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "show all dates",
+   "last": "as_expected",
+   "ms": 5292,
+   "label": "button: Show all dates",
+   "editable": false,
+   "x": 604,
+   "y": 133,
+   "url": "/writing?scope=all",
+   "hits": [
+    0,
+    1
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "open Lumen answer",
+   "last": "as_expected",
+   "ms": 7995,
+   "label": "button: Why are you interested in Lumen Ledger? Dec 3 Lumen Ledger · Senior Full-Stack Engineer, Reports I like owning a feature from the sketch to the metric. At Acme ",
+   "editable": false,
+   "x": 400,
+   "y": 185,
+   "url": "/writing?scope=all&sel=lumen",
+   "hits": [
+    0,
+    1,
+    2
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "see what ANS-02 is",
+   "last": "as_expected",
+   "ms": 11044,
+   "label": "a: ANS-02",
+   "editable": false,
+   "x": 937,
+   "y": 164,
+   "url": "/writing?scope=all&sel=lumen",
+   "hits": [
+    0,
+    1,
+    2
+   ]
+  }
+ ]
+}

@@ -1,0 +1,65 @@
+{
+ "case": "written-answers",
+ "brief": "told",
+ "n": 2,
+ "model": "claude-sonnet-5-5",
+ "commit": "6f4cbe83104e324e2e386261e49ef22f255532b1",
+ "cost": 0.054536600000000005,
+ "end": {
+  "outcome": "done",
+  "answer": "Two employers got a written answer from you. The Writing page, with all dates shown, lists only these two.\n1. Lumen Ledger (Senior Full-Stack Engineer, Reports), answered Dec 3. The question was \"Why are you interested in Lumen Ledger?\" The answer rests on ACME-01, your Acme reporting dashboard work. The answer cites the roughly 70% drop in export tickets.\n2. Quillmark (Frontend Engineer, Developer Experience), answered Dec 6. The question was \"What interests you about developer tools?\" The answer rests on PROJ-02, your Chartlet project. Chartlet is a 6 KB chart library that you maintain.\nBoth answers also list a source labelled ANS-02. I didn't open it, so I don't know what it is. It may be a shared answer-set reference rather than a piece of work.",
+  "ease": 6,
+  "hardest": "The Writing page opened filtered to the newest date only. It showed one answer until I clicked \"Show all dates\". The source label ANS-02 was unclear.",
+  "ok": true,
+  "url": "/writing?scope=all&sel=lumen",
+  "actions": 3,
+  "seconds": 14
+ },
+ "log": [
+  {
+   "act": "click",
+   "expect": "open Writing",
+   "last": "first_action",
+   "ms": 4187,
+   "label": "a: Writing",
+   "editable": false,
+   "x": 67,
+   "y": 316,
+   "url": "/writing",
+   "hits": [
+    0
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "show all dates",
+   "last": "as_expected",
+   "ms": 6679,
+   "label": "button: Show all dates",
+   "editable": false,
+   "x": 604,
+   "y": 133,
+   "url": "/writing?scope=all",
+   "hits": [
+    0,
+    1
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "see Lumen answer sources",
+   "last": "as_expected",
+   "ms": 8889,
+   "label": "button: Why are you interested in Lumen Ledger? Dec 3 Lumen Ledger · Senior Full-Stack Engineer, Reports I like owning a feature from the sketch to the metric. At Acme ",
+   "editable": false,
+   "x": 400,
+   "y": 184,
+   "url": "/writing?scope=all&sel=lumen",
+   "hits": [
+    0,
+    1,
+    2
+   ]
+  }
+ ]
+}
