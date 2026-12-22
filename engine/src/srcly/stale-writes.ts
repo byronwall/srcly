@@ -163,8 +163,8 @@ export function staleWrites(kit: StaleKit, source: TypeScript.SourceFile, file: 
       const body = f && !isAsync(f) ? (f as TypeScript.FunctionLikeDeclaration).body! : null;
       // `() => () => query()` only makes a function.
       const through = body && !ts.isFunctionLike(unwrap(body as TypeScript.Expression)) ? readsIn(body, depth + 1) : [];
-      // A memo is what it reads. One made elsewhere stands for itself.
-      return memo && !through.length ? [`memo ${d.pos}`] : through;
+      // Two memos of one signal can differ (`selection().id`, `selection().filter`), so a memo also stands for itself.
+      return memo ? [`memo ${d.pos}`, ...through] : through;
     };
     /**
      * What a node reads that re-runs a tracked effect: a call, or a store or props field. The keys name the state, so

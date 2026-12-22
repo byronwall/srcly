@@ -352,12 +352,20 @@ export function StillOwn(props: { id: number; other: number }) {
   createEffect(async () => {
     const q = query();
     const text = await api(trimmed());
-    setStore(produce((s) => void (s.texts[q] = text))); // the memo holds nothing but the query
+    setStore(produce((s) => void (s.texts[q] = text))); // @late: known false alarm, the memo holds nothing but the query
   });
   createEffect(async () => {
     const key = props.id;
     const text = await api(String(key) + query());
     setStore(produce((s) => void (s.texts[key] = text))); // @late: two queries share the entry
+  });
+  const [selection] = createSignal({ id: "", filter: "" });
+  const id = createMemo(() => selection().id);
+  const filter = createMemo(() => selection().filter);
+  createEffect(async () => {
+    const key = id();
+    const text = await api(key + filter());
+    setStore(produce((s) => void (s.texts[key] = text))); // @late: the filter can change under one id
   });
   return <p>{store.rows.length}</p>;
 }
