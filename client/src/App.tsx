@@ -22,7 +22,7 @@ import { extractFilePath, filterData, filterTree, findScopeForSymbol, findTreeNo
 import { fileFilters } from "./viz/treemap/filters";
 import { describeResult, formatCount } from "./utils/scanProgress";
 import { MetricsStoreProvider, metricDef, useMetricsStore } from "./utils/metricsStore";
-import { atFromTreePath, encodeCode, hasInspector, isDataFlow, isExternal, normalizeScopeName, parseCode, splitAt, treePathFromAt } from "./navigation/location";
+import { atFromTreePath, encodeCode, hasInspector, isDataFlow, isExternal, normalizeScopeName, parseCode, splitAt, treePathFromAt, type Location } from "./navigation/location";
 import { resolveTreeAt } from "./navigation/resolveTree";
 import { go, history, location, replace } from "./navigation/store";
 import { scanStore } from "./state/scanStore";
@@ -235,26 +235,39 @@ function AppContent(props: { active: boolean }) {
     else notify(message, "error");
   };
 
-  // A location whose path is gone (deleted file, different repo): show the
-  // nearest ancestor that exists. Graph-only places (packages, files the scan
-  // skips) are left alone while the graph shows them.
+  // A link can name places the scan no longer has. The zoom, the selection and the code are checked together, so they
+  // are corrected in one step and one notice names what is gone:
+  // - the zoom shows the nearest ancestor. Only the treemap corrects it: the graph has places the scan lacks (packages,
+  //   skipped files, constants), and the treemap shows a constant's file without a notice.
+  // - the selection clears unless it is exactly there: the inspector shows nothing else.
+  // - the code shows its whole file. A file the scan skipped still opens.
   createEffect(() => {
-    const r = resolved();
-    if (!r || location().view !== "treemap") return;
-    if (r.match !== "missing") return;
-    const message = `${location().at} isn't in this scan; showing ${r.at || "the root"}`;
-    // The same file is still on screen: its open code stays open.
-    replace({ at: r.at, code: splitAt(r.at).file === splitAt(location().at).file ? location().code : undefined });
-    tell(message);
-  });
-
-  // A selected scope that is gone, or starts on another line now, clears: the path and the inspector must name one scope.
-  createEffect(() => {
-    const { sel, view } = location();
+    const { at, sel, code, view } = location();
     const data = scanOwnsLocation() ? visualizationData() : null;
-    if (!data || !sel || !hasInspector(view) || resolveTreeAt(data, rootPath(), sel).match !== "missing") return;
-    replace({ sel: undefined });
-    tell(`${sel} isn't in this scan; nothing is selected`);
+    if (!data) return;
+    const find = (place: string) => resolveTreeAt(data, rootPath(), place);
+    const fix: Partial<Location> = {};
+    const gone = new Map<string, string[]>();
+    const lost = (place: string, shown: string) => gone.set(place, [...(gone.get(place) ?? []), shown]);
+
+    const zoom = view === "treemap" ? find(at) : null;
+    if (zoom?.match === "missing") {
+      // A new zoom drops the other two unless they are passed on. The code stays while its file is on screen.
+      Object.assign(fix, { at: zoom.at, sel, code: splitAt(zoom.at).file === splitAt(at).file ? code : undefined });
+      lost(at, `showing ${zoom.at || "the root"}`);
+    }
+    if (sel && hasInspector(view) && find(sel).match !== "exact") {
+      fix.sel = undefined;
+      lost(sel, "nothing is selected");
+    }
+    const codeAt = code && !("code" in fix && !fix.code) ? parseCode(code).at : "";
+    if (splitAt(codeAt).scopes.length && ["missing", "file"].includes(find(codeAt).match)) {
+      fix.code = splitAt(codeAt).file;
+      lost(codeAt, "the code is the whole file");
+    }
+    if (!gone.size) return;
+    replace(fix);
+    tell([...gone].map(([place, shown]) => `${place} isn't in this scan; ${shown.join(", ")}`).join(". "));
   });
 
   const zoomTo = (node: any) => {
@@ -404,7 +417,7 @@ function AppContent(props: { active: boolean }) {
     // A graph symbol also carries its line: use it to pick among duplicate
     // names, and to land on the symbol when its name matches no scope.
     const { file: symbolFile, scopes } = splitAt(at);
-    if (node && r?.match === "scope" && scopes.length === 1 && typeof line === "number") {
+    if (node && (r?.match === "scope" || r?.match === "file") && scopes.length === 1 && typeof line === "number") {
       const fileNode = node.type === "file" ? node : findTreeNodeByPath(data, treePathFromAt(symbolFile, rootPath()));
       const byLine = findScopeForSymbol(fileNode, scopes[0], line);
       if (byLine && (node.type === "file" || normalizeScopeName(String(byLine.name ?? "")) === normalizeScopeName(scopes[0]))) {

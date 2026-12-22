@@ -459,7 +459,7 @@ export function normalizeScopeName(name: string): string {
 }
 
 /** The line in the path of a scope that shares its name with a sibling (`_sibling_paths` in the server's analysis.py). */
-const SCOPE_LINE = /@\d+(\.\d+)?$/;
+export const SCOPE_LINE = /@\d+(\.\d+)?$/;
 
 /** The symbol index's id suffix for a type-only declaration named like a value of its file. */
 export const TYPE_ID_SUFFIX = "@type";

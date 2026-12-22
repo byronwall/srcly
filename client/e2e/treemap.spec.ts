@@ -144,4 +144,32 @@ test("same-named callbacks are separate: selecting the second one opens its own 
   await expect.poll(() => param(page, "at")).toBe("App.tsx#App");
   await expect(code).toBeVisible();
   await expect(code).not.toHaveAttribute("data-code-start", /./);
+  // The notice names both, and the link stops naming the callback.
+  await expect(page.getByText("showing App.tsx#App, the code is the whole file")).toBeVisible();
+  expect(param(page, "code")).toBe("App.tsx");
+  // The same when only the code names it: the zoom still resolves.
+  await page.goto(`/?${new URLSearchParams({ repo, view: "treemap", at: "App.tsx", code: stale })}`);
+  await expect.poll(() => param(page, "code")).toBe("App.tsx");
+  await expect(page.getByText(`${stale} isn't in this scan; the code is the whole file`)).toBeVisible();
+  await expect(code).not.toHaveAttribute("data-code-start", /./);
+});
+
+test("a link to a repeated CSS rule that moved says the rule is gone, and drops the selection", async ({ page }) => {
+  const repo = fs.mkdtempSync(path.join(os.tmpdir(), "srcly-e2e-css-"));
+  const rule = ".pill::before {\n  color: red;\n}\n";
+  const css = path.join(repo, "style.css");
+  fs.writeFileSync(css, `${rule}\n\n\n\n${rule}`);
+  const saved = "style.css#.pill::before@8";
+  const link = `/?${new URLSearchParams({ repo, view: "treemap", at: "style.css", sel: saved, code: saved })}`;
+  await page.goto(link);
+  const code = page.locator("[data-code-file]");
+  await expect(code).toHaveAttribute("data-code-start", "8");
+  expect(param(page, "sel")).toBe(saved);
+
+  fs.writeFileSync(css, `${rule}\n${rule}`);
+  await page.goto(link);
+  await expect.poll(() => param(page, "sel")).toBeNull();
+  await expect(page.getByText(`${saved} isn't in this scan; nothing is selected, the code is the whole file`)).toBeVisible();
+  expect(param(page, "code")).toBe("style.css");
+  await expect(code).not.toHaveAttribute("data-code-start", /./);
 });

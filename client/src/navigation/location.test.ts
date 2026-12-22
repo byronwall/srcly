@@ -219,7 +219,7 @@ describe("resolveTreeAt", () => {
   });
 
   it("falls back to the file for an unknown symbol", () => {
-    expect(resolveTreeAt(tree, root, "a/b.py#nope")).toMatchObject({ match: "scope", at: "a/b.py" });
+    expect(resolveTreeAt(tree, root, "a/b.py#nope")).toMatchObject({ match: "file", at: "a/b.py" });
   });
 
   it("tells same-named siblings apart, and never guesses which one a stale link meant", () => {
@@ -234,6 +234,8 @@ describe("resolveTreeAt", () => {
           // CSS: one sibling's path starts with the other's.
           scope("li", "li", 50),
           scope("li::before", "li::before", 60),
+          scope(".pill::before@70", ".pill::before", 70),
+          scope(".pill::before@80", ".pill::before", 80),
         ] },
       ],
     };
@@ -243,6 +245,8 @@ describe("resolveTreeAt", () => {
     // An old link with no line could mean either: show the scope around them, never the first.
     expect(resolveTreeAt(t, root, "a.tsx#App::useEffect(ƒ)")).toMatchObject({ match: "missing", at: "a.tsx#App" });
     expect(resolveTreeAt(t, root, "a.tsx#li::before")).toMatchObject({ match: "exact", node: { start_line: 60 } });
+    expect(resolveTreeAt(t, root, "a.tsx#.pill::before@80")).toMatchObject({ match: "exact", node: { start_line: 80 } });
+    expect(resolveTreeAt(t, root, "a.tsx#.pill::before@75")).toMatchObject({ match: "missing", at: "a.tsx" });
     expect(symbolIdOf("a.tsx#run@12")).toBe("a.tsx#run");
   });
 

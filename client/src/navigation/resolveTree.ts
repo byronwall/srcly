@@ -1,4 +1,4 @@
-import { normalizeScopeName, splitAt, treePathFromAt, isExternal, atFromTreePath } from "./location";
+import { normalizeScopeName, SCOPE_LINE, splitAt, treePathFromAt, isExternal, atFromTreePath } from "./location";
 
 export interface TreeLike {
   path?: string;
@@ -12,11 +12,12 @@ export interface TreeResolution<T> {
   at: string;
   /**
    * How the request matched: "exact"; "scope" when a bare graph symbol matched
-   * a decorated scope, or fell back to its file; "external" for a graph-only
-   * package (shown as the root); "missing" when the path is gone and an
-   * ancestor is shown instead.
+   * a decorated scope; "file" when a bare name matched no scope and its file is
+   * shown (a graph symbol such as a constant, or a scope that is gone);
+   * "external" for a graph-only package (shown as the root); "missing" when the
+   * path is gone and an ancestor is shown instead.
    */
-  match: "exact" | "scope" | "external" | "missing";
+  match: "exact" | "scope" | "file" | "external" | "missing";
 }
 
 /**
@@ -57,13 +58,13 @@ export function resolveTreeAt<T extends TreeLike>(
   const { file, scopes } = splitAt(at);
   // A line in the name (`useEffect(ƒ)@295`) told same-named siblings apart. When no scope starts there now,
   // nothing says which one was meant, or that it still exists: it is missing, never the nearest one.
-  if (scopes.length && !/@\d+(\.\d+)?$/.test(scopes[0]) && node.path === treePathFromAt(file, rootPath)) {
+  // Only one bare name can be a graph symbol. A chain is a scan path, and so is a CSS `.pill::before@8`, which splits like one.
+  if (scopes.length === 1 && !SCOPE_LINE.test(scopes[0]) && node.path === treePathFromAt(file, rootPath)) {
     const want = normalizeScopeName(scopes[0]);
     const scope = (node.children ?? []).find(
       (c) => c.name !== undefined && normalizeScopeName(c.name) === want
     ) as T | undefined;
-    const hit = scope ?? node;
-    return { node: hit, at: resolvedAt(hit), match: "scope" };
+    return scope ? { node: scope, at: resolvedAt(scope), match: "scope" } : { node, at: resolvedAt(node), match: "file" };
   }
   return { node, at: resolvedAt(node), match: "missing" };
 }
