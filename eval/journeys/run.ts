@@ -44,7 +44,7 @@ async function golden(app: App, c: Case): Promise<boolean> {
   } finally { await browser.close(); await s.stop(); }
 }
 
-const SYSTEM = `You are a person at a computer, using a web app to get one job done. You see only the screen. Act as that person would: look, pick the control that seems right, and check what happened. Do the job inside the app. Do not guess addresses or invent facts. If the app cannot do the job, or a reasonable person would give up, finish with gave_up. A wrong answer given with confidence is worse than giving up. Coordinates are pixels in the screenshot, which is 1280 by 800.`;
+const SYSTEM = `You are a person at a computer, using a web app to get one job done. You see only the screen. Act as that person would: look, pick the control that seems right, and check what happened. Do the job inside the app. Do not guess addresses or invent facts. If the app cannot do the job, or a reasonable person would give up, finish with gave_up. A wrong answer given with confidence is worse than giving up. Take one action at a time and look at the screen it returns before the next one. Coordinates are pixels in the latest screenshot, which is 1280 by 800; things can move.`;
 const brief = (app: App, c: Case, told: boolean) =>
   `${app.about}\n\n${told ? `You use this app often. You have been told once that it can do these things:\n${app.told.map((t) => `- ${t}`).join("\n")}` : "You have never used this app."}\n\nYour job: ${c.goal}\n\nStart with look.`;
 

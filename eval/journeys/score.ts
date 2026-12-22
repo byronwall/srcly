@@ -7,12 +7,19 @@ import type { Hit } from "./harness/types.ts";
 type Run = { case: string; brief: "cold" | "told"; n: number; cost: number; end: { outcome: string; answer: string; ok: boolean; ease: number; hardest: string; actions: number; seconds: number }; log: Act[] };
 type Seen = { state: "right" | "wrong" | "other-route" | "not-reached"; extra: number };
 
-/** Looking, reading and getting ready to type are not choices. Everything else is a pick that can be wrong. */
-const isPick = (a: Act) => !["scroll", "hover", "type"].includes(a.act) && !(a.act === "click" && a.editable);
+/** Looking, reading, getting ready to type and closing a menu are not choices. Everything else is a pick that can be wrong. */
+const isPick = (a: Act) => !["scroll", "hover", "type"].includes(a.act) && !(a.act === "click" && a.editable) && a.key !== "Escape";
+/** The right target, missed by a few pixels: the next click lands close by and completes a step. The page moved, or the hand did. */
+const isSlip = (log: Act[], i: number, firsts: number[]) => {
+  const a = log[i], b = log[i + 1];
+  return !!b && firsts.includes(i + 1) && a.x !== undefined && b.x !== undefined && Math.hypot(a.x - b.x, a.y! - b.y!) < 40;
+};
 
 /** How each step went in one run. `extra` counts the picks between the previous step and this one that did not complete it. */
-function walk(run: Run, hits: Hit[]): Seen[] {
+function walk(run: Run, hits: Hit[], optional: Set<number>): Seen[] {
   const first = hits.map((h, i) => (h.answer ? (h.answer.test(run.end.answer) ? run.log.length : -1) : run.log.findIndex((a) => a.hits?.includes(i))));
+  // A pick that completes any step is not a wrong turn, so doing the steps in another order costs nothing.
+  const wrong = (from: number, to: number) => run.log.slice(from, to).filter((a, k) => isPick(a) && !first.includes(from + k) && !isSlip(run.log, from + k, first)).length;
   let prev = -1, lost = false;
   return first.map((f, i) => {
     const from = prev;
@@ -21,14 +28,13 @@ function walk(run: Run, hits: Hit[]): Seen[] {
       if (run.end.ok) return { state: "other-route", extra: 0 };
       const later = first.slice(i + 1).some((x) => x >= 0);
       if (lost) return { state: "not-reached", extra: 0 };
-      if (later) return { state: "other-route", extra: 0 };
+      if (later || optional.has(i)) return { state: "other-route", extra: 0 };
       lost = true;
-      return { state: "wrong", extra: run.log.slice(from + 1).filter(isPick).length };
+      return { state: "wrong", extra: wrong(from + 1, run.log.length) };
     }
-    // A reading step before the last one leaves no trace of when it happened, so it is scored on the answer alone.
-    if (hits[i].answer && i < hits.length - 1) return { state: "right", extra: 0 };
-    const end = f;
-    const extra = Math.max(0, run.log.slice(from + 1, end).filter(isPick).length);
+    // Reading leaves no trace of when it happened, and a second look is not a mistake, so it is scored on the answer alone.
+    if (hits[i].answer) return { state: "right", extra: 0 };
+    const extra = wrong(from + 1, f);
     prev = Math.max(prev, f);
     return { state: "right", extra };
   });
@@ -54,8 +60,11 @@ for (const name of readdirSync(join(HERE, "apps")).filter((a) => existsSync(join
     const runs: Run[] = readdirSync(join(HERE, "results", name)).filter((f) => f.startsWith(`${c.id}.`)).map((f) => JSON.parse(readFileSync(join(HERE, "results", name, f), "utf8")));
     if (!runs.length) continue;
     const map = srclyPath(app, c);
-    const walks = runs.map((r) => ({ r, w: walk(r, c.hits) }));
-    const row: any = { app: name, case: c.id, odds: map.odds, outcome: map.steps.find((s) => s.outcome)?.outcome };
+    // A step that some run skipped and still got the job done is optional, so a run that failed elsewhere is not charged for it.
+    const optional = new Set(c.hits.map((_, i) => i).filter((i) => runs.some((r) => r.end.ok && walk(r, c.hits, new Set())[i].state === "other-route")));
+    const walks = runs.map((r) => ({ r, w: walk(r, c.hits, optional) }));
+    const row: any = { app: name, case: c.id, steps: map.steps.length, off: walks.filter((x) => x.r.end.ok && x.w.some((s) => s.state === "other-route")).length,
+      slips: runs.reduce((n, r) => { const f = c.hits.map((_, i) => r.log.findIndex((a) => a.hits?.includes(i))); return n + r.log.filter((a, i) => isPick(a) && isSlip(r.log, i, f)).length; }, 0), odds: map.odds, outcome: map.steps.find((s) => s.outcome)?.outcome };
     for (const b of ["cold", "told"] as const) {
       const rs = runs.filter((r) => r.brief === b), ok = rs.filter((r) => r.end.ok);
       row[b] = { runs: rs.length, done: ok.length, actions: median(ok.map((r) => r.end.actions)), ease: mean(rs.map((r) => r.end.ease)), claimed: rs.filter((r) => !r.end.ok && r.end.outcome === "done").length };
@@ -82,12 +91,19 @@ for (const name of readdirSync(join(HERE, "apps")).filter((a) => existsSync(join
   }
 }
 
+/** Does srcly at least put the jobs in the right order? Spearman's rank correlation, ties averaged. */
+function ranks() {
+  const rank = (x: number[]) => x.map((v) => mean(x.map((w, i) => [w, i]).filter(([w]) => w === v).map(([w]) => x.filter((y) => y < w).length + (x.filter((y) => y === w).length + 1) / 2)));
+  const rho = (a: number[], b: number[]) => { const [p, q] = [rank(a), rank(b)], [m, n] = [mean(p), mean(q)]; const s = (u: number[], w: number[], k: number, l: number) => u.reduce((t, v, i) => t + (v - k) * (w[i] - l), 0); return s(p, q, m, n) / Math.sqrt(s(p, p, m, m) * s(q, q, n, n)); };
+  const odds = jobs.map((j) => j.odds), all = (f: (j: any) => number) => rho(odds, jobs.map(f)).toFixed(2);
+  return `Rank agreement of srcly's odds with what happened, over ${jobs.length} jobs (1 is perfect, 0 is none): jobs done ${all((j) => (j.cold.done + j.told.done) / j.runs)}, clean tries ${all((j) => j.clean / j.runs)}, ease ${all((j) => (j.cold.ease + j.told.ease) / 2)}.`;
+}
 const frac = (x: { right: number; tried: number }) => `${x.right}/${x.tried}`;
 const cell = (s: string) => String(s ?? "").replace(/\|/g, "\\|").slice(0, 110);
 const out: string[] = ["# Journey eval results", "", `${jobs.reduce((s, j) => s + j.runs, 0)} runs, ${jobs.length} jobs, ${steps.length} mapped steps. Written by \`node score.ts\`; do not edit.`, "",
   "## Jobs", "", "srcly's odds are a floor for one clean try. `done` is what code checked, not what the driver said. `false done` counts runs that claimed success and were wrong.", "",
-  "| App | Job | srcly odds | Clean try | Done cold | Done told | Actions cold / told | Ease cold / told | False done |", "| --- | --- | --- | --- | --- | --- | --- | --- | --- |",
-  ...jobs.map((j) => `| ${j.app} | ${j.case}${j.outcome ? ` (${j.outcome})` : ""} | ${pct(j.odds)} | ${j.clean}/${j.runs} | ${j.cold.done}/${j.cold.runs} | ${j.told.done}/${j.told.runs} | ${j.cold.actions || "–"} / ${j.told.actions || "–"} | ${j.cold.ease.toFixed(1)} / ${j.told.ease.toFixed(1)} | ${j.cold.claimed + j.told.claimed} |`), ""];
+  "| App | Job | srcly odds | Clean try | Done cold | Done told | Mapped steps | Actions cold / told | Ease cold / told | False done | Took another route | Slips |", "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |",
+  ...jobs.map((j) => `| ${j.app} | ${j.case}${j.outcome ? ` (${j.outcome})` : ""} | ${pct(j.odds)} | ${j.clean}/${j.runs} | ${j.cold.done}/${j.cold.runs} | ${j.told.done}/${j.told.runs} | ${j.steps} | ${j.cold.actions || "–"} / ${j.told.actions || "–"} | ${j.cold.ease.toFixed(1)} / ${j.told.ease.toFixed(1)} | ${j.cold.claimed + j.told.claimed} | ${j.off}/${j.cold.done + j.told.done} | ${j.slips} |`), "", ranks(), ""];
 for (const v of ["says easy, is hard", "says hard, is easy"]) {
   const rows = steps.filter((s) => s.verdict === v).sort((a, b) => Math.abs(b.gap) - Math.abs(a.gap));
   out.push(`## srcly ${v} (${rows.length} steps)`, "", "| App / job | Step | p | Right first cold | Right first told | Never found | Extra moves always | Do |", "| --- | --- | --- | --- | --- | --- | --- | --- |",

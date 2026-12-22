@@ -123,6 +123,10 @@ async function call(name: string, a: any): Promise<any> {
   return view(msg);
 }
 
+// A model can send several actions in one turn, all planned from the same old screenshot. A person looks after each one.
+// A call that waits behind another, or comes sooner than a model can answer, was planned without seeing the last result.
+let busy = 0, answered = 0;
+const unseen = () => busy > 0 || Date.now() - answered < 700;
 let queue = Promise.resolve();
 createInterface({ input: process.stdin }).on("line", (line) => {
   const m = JSON.parse(line);
@@ -130,6 +134,7 @@ createInterface({ input: process.stdin }).on("line", (line) => {
   const send = (result: object) => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: m.id, result }) + "\n");
   if (m.method === "initialize") send({ protocolVersion: m.params.protocolVersion, capabilities: { tools: {} }, serverInfo: { name: "browser", version: "1" } });
   else if (m.method === "tools/list") send({ tools });
-  else if (m.method === "tools/call") queue = queue.then(() => call(m.params.name, m.params.arguments ?? {}).then(send, (e) => send({ isError: true, content: [text(String(e))] })));
+  else if (m.method === "tools/call" && answered && unseen()) send({ isError: true, content: [text("Not done. Take one action at a time, and look at the screen it returns before the next one.")] });
+  else if (m.method === "tools/call") busy++, queue = queue.then(() => call(m.params.name, m.params.arguments ?? {}).then(send, (e) => send({ isError: true, content: [text(String(e))] })).finally(() => { busy--; answered = Date.now(); }));
   else send({});
 }).on("close", () => void browser.close().finally(() => process.exit(0)));
