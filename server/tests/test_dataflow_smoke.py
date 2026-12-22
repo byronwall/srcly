@@ -147,12 +147,16 @@ SRCLY_SERVER = ENGINE_DIR.parent / "server"
 def test_srcly_server_handler_body_reaches_its_reads(monkeypatch):
     """srcly's own FastAPI server: the anchor-graph handler's body, traced forward through the real engine."""
     monkeypatch.setenv("SRCLY_ENGINE_DEV", "1")
+    # mypy over all of srcly's server can stay silent past the 30 s query timeout when the
+    # suite runs on several workers; then `routes` answers timed-out with no routes.
+    monkeypatch.setenv("SRCLY_DATAFLOW_TIMEOUT", "300")
     registry = EngineRegistry()
     monkeypatch.setattr(dataflow_engine, "registry", registry)
     try:
         client = TestClient(app)
         root = str(SRCLY_SERVER)
         routes = client.get("/api/dataflow/routes", params={"path": root}).json()
+        assert routes.get("routes"), routes
         # The engine's facts list every router's handlers (this also covers engine/test/srcly/python-facts).
         patterns = [route["pathPattern"] for route in routes["routes"]]
         assert {"POST /api/dataflow/anchor-graph", "GET /api/scans/{job_id}/result", "GET /api/files/content"} <= set(patterns)
