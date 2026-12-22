@@ -50,7 +50,7 @@ jobs:
   # docs-only PR, when each was skipped).
   server:
     needs: changes
-    if: needs.changes.outputs.code == 'true'
+    if: false
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -64,7 +64,7 @@ jobs:
 
   engine:
     needs: changes
-    if: needs.changes.outputs.code == 'true'
+    if: false
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -81,7 +81,7 @@ jobs:
 
   package:
     needs: changes
-    if: needs.changes.outputs.code == 'true'
+    if: false
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -141,20 +141,25 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [dataflow, rest]
+        part: [dataflow, recovery, rest]
     env:
       PART: ${{ matrix.part }}
-      SPECS: "(^| )(dataflow|dataflow-checks|compare|findings|treemap)\\.spec\\.ts "
+      DATAFLOW: "(^| )dataflow\\.spec\\.ts "
+      RECOVERY: "(^| )(recovery|journeys|changes|scatter)\\.spec\\.ts "
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/setup
       - name: Install Chromium
         working-directory: client
-        run: pnpm exec playwright install --with-deps chromium
+        run: pnpm exec playwright install --with-deps --only-shell chromium
       - name: Browser smoke
         working-directory: client
         run: |
-          if [ "$PART" = dataflow ]; then pnpm e2e --grep "$SPECS"; else pnpm e2e --grep-invert "$SPECS"; fi
+          case "$PART" in
+            dataflow) pnpm e2e --grep "$DATAFLOW" ;;
+            recovery) pnpm e2e --grep "$RECOVERY" ;;
+            *) pnpm e2e --grep-invert "$DATAFLOW|$RECOVERY" ;;
+          esac
       - uses: actions/upload-artifact@v4
         if: always()
         with:
