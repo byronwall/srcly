@@ -281,7 +281,6 @@ const routeDataDetailBaseShape = {
 };
 export const routeDataDetailTransportSchema = z.strictObject({ ...routeDataDetailBaseShape, hiddenComponentPolicy: hiddenComponentPolicySchema, totality: routeTotalityStructureSchema.nullable(), shadowEvidence: routeShadowEvidenceSchema.nullable().optional() });
 export const routeDataDetailSchema = z.strictObject({ ...routeDataDetailBaseShape, hiddenComponentPolicy: hiddenComponentPolicySchema, totality: routeTotalitySchema.nullable(), shadowEvidence: routeShadowEvidenceSchema.nullable().optional() });
-export const routeDataDetailRequestSchema = z.strictObject({ route: z.string().trim().min(1), flow: z.string().trim().min(1), source: z.string().trim().min(1).optional(), generation: z.coerce.number().int().nonnegative().optional() });
 export const routeDataDetailResponseSchema = apiMetadataSchema.extend({ data: routeDataDetailSchema });
 export const routeDataDetailTransportResponseSchema = apiMetadataSchema.extend({ data: routeDataDetailTransportSchema });
 export const SOURCE_EXCERPT_MAX_PATH_LENGTH = 512;
@@ -397,7 +396,6 @@ export const refreshResponseSchema = apiMetadataSchema.extend({
 export const fileRequestSchema = z.strictObject({
   path: z.string().trim().min(1),
 });
-export const reportRequestSchema = z.strictObject({ view: z.enum(REPORT_VIEWS), path: z.string().trim().min(1).nullable() });
 
 const sourceAnnotationSchema = z.strictObject({
   kind: z.enum(["finding", "expression", "fork", "boundary", "relay", "unknown-edge", "fan-out"]),
@@ -523,22 +521,13 @@ export const reportDataSchema = z.discriminatedUnion("view", [
 ]);
 export const reportResponseSchema = apiMetadataSchema.extend({ data: reportDataSchema });
 
-export type ApiError = z.infer<typeof apiErrorSchema>;
 export type Workspace = z.infer<typeof workspaceSchema>;
-export type WorkspaceFileRow = z.infer<typeof workspaceFileRowSchema>;
-export type WorkspaceResponse = z.infer<typeof workspaceResponseSchema>;
 export type RouteDataInventory = z.infer<typeof routeDataInventorySchema>;
 export type RouteDataDetail = z.infer<typeof routeDataDetailSchema>;
-export type RouteShadowEvidence = z.infer<typeof routeShadowEvidenceSchema>;
-export type RouteDataDetailResponse = z.infer<typeof routeDataDetailResponseSchema>;
 export type SourceExcerptSpan = z.infer<typeof sourceExcerptSpanSchema>;
 export type SourceExcerptRequest = z.infer<typeof sourceExcerptRequestSchema>;
 export type SourceExcerptData = z.infer<typeof sourceExcerptResponseSchema>["data"];
-export type SourceExcerptResponse = z.infer<typeof sourceExcerptResponseSchema>;
-export type RefreshResponse = z.infer<typeof refreshResponseSchema>;
 export type FilePage = z.infer<typeof filePageSchema>;
-export type FilePageResponse = z.infer<typeof filePageResponseSchema>;
 export type InventoryEntry = z.infer<typeof inventoryEntrySchema>;
 export type FindingDetail = z.infer<typeof findingDetailSchema>;
 export type ReportData = z.infer<typeof reportDataSchema>;
-export type ReportResponse = z.infer<typeof reportResponseSchema>;

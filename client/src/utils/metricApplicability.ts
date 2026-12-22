@@ -38,11 +38,6 @@ export function applicableMetrics(path: string, isScope: boolean): MetricDef[] {
   return metricDefs().filter((def) => appliesToLanguage(def, language) && (!isScope || def.scope === "any"));
 }
 
-/** Whether one metric means something for this path (see `applicableMetrics`). */
-export function metricApplies(def: MetricDef, path: string, isScope: boolean): boolean {
-  return appliesToLanguage(def, languageForPath(path)) && (!isScope || def.scope === "any");
-}
-
 /** "Size", "Complexity" and "Comments" split the General group; other sections are catalog groups. */
 export type MetricSectionTitle = string;
 

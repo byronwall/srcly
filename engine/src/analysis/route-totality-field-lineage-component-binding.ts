@@ -11,7 +11,6 @@ import {
   type ComponentBindingEvidenceGraph,
   type ComponentBindingOwnershipExpectation,
 } from "./program-component-binding-metadata";
-import type { FieldState } from "./route-totality-field-lineage-support";
 import type { RouteTotalityAnchorIndex } from "./route-totality-anchor-index";
 
 export type ComponentPropBindingReadiness = "ready" | "missing" | "partial" | "ambiguous";
@@ -158,58 +157,6 @@ export function componentPropBindingContext(
   };
 }
 
-export function componentPropBindingReadiness(
-  sourceElementId: string,
-  boundaryRelation: EvidenceSlice["relations"][number],
-  outgoing: readonly EvidenceSlice["relations"][number][],
-  relationsByFrom: ReadonlyMap<string, readonly EvidenceSlice["relations"][number][]>,
-  relationsByTo: ReadonlyMap<string, readonly EvidenceSlice["relations"][number][]>,
-  elementsById: ReadonlyMap<string, EvidenceSlice["elements"][number]>,
-  gapsByFrom: ReadonlyMap<string, readonly EvidenceSlice["gaps"][number][]>,
-  anchors: RouteTotalityAnchorIndex,
-  cancellation: AnalysisCancellationToken,
-): ComponentPropBindingReadiness {
-  cancellation.throwIfCancelled();
-  const boundaryGroups = componentPropBoundaryGroups(sourceElementId, outgoing, elementsById, cancellation);
-  if (boundaryGroups.length !== 1) return boundaryGroups.length > 1 ? "ambiguous" : "partial";
-  const boundaryGroup = boundaryGroups[0];
-  if (boundaryGroup.targetId !== boundaryRelation.to) return "partial";
-  const provenBoundaryRelations = distinctProvenBoundaryRelations(boundaryGroup.relations, cancellation);
-  if (provenBoundaryRelations.length > 1) return "ambiguous";
-  if (provenBoundaryRelations.length === 0) return "partial";
-  if (!boundaryGroup.relations.every((candidate) => isFullyProvenRelation(candidate, cancellation))) return "partial";
-  const boundaryAnchors = anchors.occurrenceAnchorsByEvidenceElementId.get(boundaryRelation.to) ?? [];
-  if (boundaryAnchors.length === 0) return "missing";
-  if (boundaryAnchors.length !== 1) return "ambiguous";
-  const bindings = outgoing.filter((candidate) => candidate.kind === "component-prop-binding");
-  if (bindings.length === 0) return "missing";
-  const provenBindings = bindings.filter((candidate) => isFullyProvenRelation(candidate, cancellation));
-  if (provenBindings.length !== bindings.length) return "partial";
-  if (provenBindings.length !== 1) return "ambiguous";
-  const bindingTarget = elementsById.get(provenBindings[0].to);
-  if (!bindingTarget || !isFullyProvenElement(bindingTarget, cancellation)) return "partial";
-  const bindingContext = componentPropBindingContext(
-    sourceElementId,
-    bindingTarget,
-    outgoing,
-    relationsByFrom,
-    relationsByTo,
-    elementsById,
-    gapsByFrom,
-    anchors,
-    cancellation,
-  );
-  if (!bindingContext) return "partial";
-  if (bindingContext.bindingAmbiguous) return "ambiguous";
-  if (bindingContext.receiverCount === 0) return "partial";
-  if (bindingContext.receiverCount !== 1) return "ambiguous";
-  if (bindingContext.receiverFieldInputCount !== 1) {
-    return bindingContext.receiverFieldInputCount > 1 ? "ambiguous" : "partial";
-  }
-  if (bindingContext.bindingIncomplete || !bindingContext.receiverRootProven) return "partial";
-  return "ready";
-}
-
 export function componentPropBindingEvidenceIncomplete(
   bindingId: string,
   relationsByFrom: ReadonlyMap<string, readonly EvidenceSlice["relations"][number][]>,
@@ -259,28 +206,6 @@ function hasGap(
   gapsByFrom: ReadonlyMap<string, readonly EvidenceSlice["gaps"][number][]>,
 ): boolean {
   return (gapsByFrom.get(elementId) ?? []).length > 0;
-}
-
-export function lastFieldSegment(field: FieldState): string | null {
-  return field.segments.at(-1)?.value ?? null;
-}
-
-export function provenComponentPropBoundaries(
-  sourceElementId: string,
-  outgoing: readonly EvidenceSlice["relations"][number][],
-  elementsById: ReadonlyMap<string, EvidenceSlice["elements"][number]>,
-  cancellation: AnalysisCancellationToken,
-): EvidenceSlice["relations"][number][] {
-  cancellation.throwIfCancelled();
-  const values: EvidenceSlice["relations"][number][] = [];
-  for (const group of componentPropBoundaryGroups(sourceElementId, outgoing, elementsById, cancellation)) {
-    cancellation.throwIfCancelled();
-    if (!group.relations.every((candidate) => isFullyProvenRelation(candidate, cancellation))) continue;
-    const proven = distinctProvenBoundaryRelations(group.relations, cancellation);
-    if (proven.length === 1) values.push(proven[0]);
-  }
-  cancellation.throwIfCancelled();
-  return values;
 }
 
 function distinctProvenBoundaryRelations(

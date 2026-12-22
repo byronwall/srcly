@@ -124,6 +124,3 @@ export function formatDay(iso: string, timeZone: string): string {
 export function lineRange(start: number, end: number): string {
   return start === end ? `${start}` : `${start}–${end}`;
 }
-
-/** Last path segment, for compact rows. */
-export const baseName = (path: string) => path.slice(path.lastIndexOf("/") + 1);

@@ -35,31 +35,6 @@ export type TraversalState = PathState & {
   origin: RouteTotalityFieldOrigin;
 };
 
-export function appendField(
-  previous: FieldState,
-  next: FieldState,
-  cancellation: AnalysisCancellationToken,
-): FieldState {
-  cancellation.throwIfCancelled();
-  const elementIds = copyIds(previous.elementIds, next.elementIds, cancellation);
-  const segments: RouteTotalityFieldSegment[] = [];
-  for (const segment of previous.segments) {
-    cancellation.throwIfCancelled();
-    segments.push({ ...segment });
-  }
-  for (const segment of next.segments) {
-    cancellation.throwIfCancelled();
-    segments.push({ ...segment });
-  }
-  cancellation.throwIfCancelled();
-  return {
-    elementIds,
-    segments,
-    label: fieldLabel(segments, cancellation),
-    location: next.location,
-  };
-}
-
 export function fieldLabel(
   segments: readonly RouteTotalityFieldSegment[],
   cancellation: AnalysisCancellationToken,
@@ -74,35 +49,6 @@ export function fieldLabel(
   }
   cancellation.throwIfCancelled();
   return label;
-}
-
-export function nextState(
-  state: TraversalState,
-  target: EvidenceSlice["elements"][number],
-  relation: EvidenceSlice["relations"][number],
-  field: FieldState | null,
-  occurrenceId: string | null,
-  cancellation: AnalysisCancellationToken,
-  componentPropReceiver: ComponentPropReceiverState | null = state.componentPropReceiver,
-  carrier = state.carrier || relation.kind === "carrier" || relation.kind === "http-bridge",
-  solidShowRenderPropTerminal = state.solidShowRenderPropTerminal,
-): TraversalState {
-  cancellation.throwIfCancelled();
-  const elementIds = copyIds(state.elementIds, [target.id], cancellation);
-  const relationIds = copyIds(state.relationIds, [relation.id], cancellation);
-  cancellation.throwIfCancelled();
-  return {
-    origin: state.origin,
-    currentElementId: target.id,
-    currentOccurrenceId: occurrenceId,
-    field,
-    elementIds,
-    relationIds,
-    partial: false,
-    componentPropReceiver,
-    solidShowRenderPropTerminal,
-    carrier,
-  };
 }
 
 export function proofsForStop(
@@ -145,24 +91,6 @@ export function proofsForStop(
   }];
 }
 
-export function traversalKey(state: TraversalState): string {
-  return JSON.stringify({
-    origin: state.origin,
-    currentElementId: state.currentElementId,
-    currentOccurrenceId: state.currentOccurrenceId,
-    componentPropReceiver: state.componentPropReceiver,
-    solidShowRenderPropTerminal: state.solidShowRenderPropTerminal,
-    carrier: state.carrier,
-    field: state.field?.elementIds ?? [],
-  });
-}
-
-export function compareTraversal(left: TraversalState, right: TraversalState): number {
-  return comparePath(left, right)
-    || left.currentElementId.localeCompare(right.currentElementId)
-    || (left.currentOccurrenceId ?? "").localeCompare(right.currentOccurrenceId ?? "");
-}
-
 export function comparePath(left: PathState, right: PathState): number {
   return (left.partial ? 1 : 0) - (right.partial ? 1 : 0)
     || left.relationIds.length - right.relationIds.length
@@ -196,29 +124,6 @@ export function uniqueLocations(
     unique.push(location);
   }
   return cancellableStableSort(unique, (left, right) => locationKey(left).localeCompare(locationKey(right)), cancellation);
-}
-
-export function compareOrigin(left: EvidenceSlice["origins"][number], right: EvidenceSlice["origins"][number]): number {
-  return `${left.elementId}:${left.role}`.localeCompare(`${right.elementId}:${right.role}`);
-}
-
-function copyIds(
-  left: readonly string[],
-  right: readonly string[],
-  cancellation: AnalysisCancellationToken,
-): string[] {
-  cancellation.throwIfCancelled();
-  const copied: string[] = [];
-  for (const value of left) {
-    cancellation.throwIfCancelled();
-    copied.push(value);
-  }
-  for (const value of right) {
-    cancellation.throwIfCancelled();
-    copied.push(value);
-  }
-  cancellation.throwIfCancelled();
-  return copied;
 }
 
 function locationKey(location: SourceLocation): string {

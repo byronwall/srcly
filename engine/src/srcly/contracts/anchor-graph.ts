@@ -177,5 +177,4 @@ export const anchorGraphResultSchema = z.strictObject({
 export type AnchorDirection = z.infer<typeof anchorDirectionSchema>;
 export type AnchorNode = z.infer<typeof anchorNodeSchema>;
 export type AnchorEdge = z.infer<typeof anchorEdgeSchema>;
-export type AnchorEdgeStatus = z.infer<typeof anchorEdgeStatusSchema>;
 export type AnchorGraphResult = z.infer<typeof anchorGraphResultSchema>;

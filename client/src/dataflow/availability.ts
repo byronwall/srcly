@@ -104,15 +104,3 @@ export async function watchProgress<T>(root: string, promise: Promise<T>): Promi
     void fetchDataflowStatus(root).then((status) => record(root, status), () => {});
   }
 }
-
-/** Forget a root's status (after DELETE /api/dataflow). */
-export function forget(root: string) {
-  const id = polls.get(root);
-  if (id !== undefined) window.clearTimeout(id);
-  polls.delete(root);
-  setStatuses((all) => {
-    const next = { ...all };
-    delete next[root];
-    return next;
-  });
-}

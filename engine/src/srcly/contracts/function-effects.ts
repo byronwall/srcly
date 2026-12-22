@@ -104,9 +104,4 @@ export const functionEffectsResultSchema = z.strictObject({
   assumptions: z.array(z.string()),
 });
 
-export type EffectFact = z.infer<typeof effectFactSchema>;
-export type EffectFrontier = z.infer<typeof effectFrontierSchema>;
-export type EffectWitness = z.infer<typeof effectWitnessSchema>;
-export type EffectVia = z.infer<typeof effectViaSchema>;
-export type ResultHandling = z.infer<typeof resultHandlingSchema>;
 export type FunctionEffectsResult = z.infer<typeof functionEffectsResultSchema>;

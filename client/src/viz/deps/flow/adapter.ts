@@ -8,7 +8,6 @@ import type { ViewEdge, ViewModel, ViewNode } from "../viewModel";
 import { humanizeDetail, MARK_OF_KIND, markColor } from "./marks";
 
 export type FlowNode = RouteGraphResult["nodes"][number];
-export type FlowEdge = RouteGraphResult["edges"][number];
 /** A box's engine node: a route graph's, or an anchor graph's (which has a `side`). */
 export type FlowBox = FlowNode | AnchorGraphResult["nodes"][number];
 

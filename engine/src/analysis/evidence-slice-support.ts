@@ -148,9 +148,6 @@ export function indexProvider(provider: EvidenceRelationSource): ProviderEvidenc
 
 /* Normalization helpers live in evidence-slice-normalization.ts. */
 
-
-
-
 export function appendProgramGaps(
   programGaps: readonly ProgramEvidenceGap[],
   includedElements: ReadonlyMap<string, ProgramElement>,
@@ -216,32 +213,6 @@ export function assertGapEndpointReferences(
   }
 }
 
-export function relationsFor(
-  evidence: IndexedEvidence,
-  elementId: string,
-  direction: SliceDirection,
-): RelationCandidate[] {
-  const candidates: RelationCandidate[] = [];
-  if (direction === "forward" || direction === "both") {
-    for (const relation of evidence.outgoing.get(elementId) ?? []) {
-      candidates.push({ relation, targetId: relation.to });
-    }
-  }
-  if (direction === "backward" || direction === "both") {
-    for (const relation of evidence.incoming.get(elementId) ?? []) {
-      candidates.push({ relation, targetId: relation.from });
-    }
-  }
-  return candidates
-    .map((candidate, index) => ({
-      candidate,
-      index,
-      priority: relationPriority(evidence, candidate.targetId, direction),
-    }))
-    .sort((left, right) => right.priority - left.priority || left.index - right.index)
-    .map(({ candidate }) => candidate);
-}
-
 /** Expand one provider endpoint and retain only relations touching the frontier. */
 export function relationsForProvider(
   provider: EvidenceRelationSource,
@@ -270,49 +241,6 @@ function targetFor(
   if ((direction === "forward" || direction === "both") && relation.from === elementId) return relation.to;
   if ((direction === "backward" || direction === "both") && relation.to === elementId) return relation.from;
   return null;
-}
-
-function relationPriority(
-  evidence: IndexedEvidence,
-  targetId: string,
-  direction: SliceDirection,
-) {
-  const target = evidence.elementsById.get(targetId)?.[0];
-  if (!target) return 0;
-  const origin = target.originRoles.length > 0 ? 4 : 0;
-  const terminal = target.terminalRoles.length > 0 ? 3 : 0;
-  const boundary = target.boundary ? 2 : 0;
-  return Math.max(origin, terminal, boundary) * 1_000;
-}
-
-export function dequeuePriorityQueue(
-  queue: { elementId: string; depth: number }[],
-  evidence: IndexedEvidence,
-  direction: SliceDirection,
-) {
-  let bestIndex = 0;
-  let bestPriority = queuePriority(evidence, queue[0].elementId, direction);
-  for (let index = 1; index < queue.length; index += 1) {
-    const priority = queuePriority(evidence, queue[index].elementId, direction);
-    if (priority > bestPriority) {
-      bestIndex = index;
-      bestPriority = priority;
-    }
-  }
-  return queue.splice(bestIndex, 1)[0];
-}
-
-function queuePriority(
-  evidence: IndexedEvidence,
-  elementId: string,
-  direction: SliceDirection,
-) {
-  const element = evidence.elementsById.get(elementId)?.[0];
-  if (!element) return 0;
-  const origin = element.originRoles.length > 0 ? 4 : 0;
-  const terminal = element.terminalRoles.length > 0 ? 3 : 0;
-  const boundary = element.boundary ? 2 : 0;
-  return Math.max(origin, terminal, boundary) * 1_000;
 }
 
 /** Select the next frontier item using the provider's local fact priority. */

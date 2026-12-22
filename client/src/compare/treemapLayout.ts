@@ -9,7 +9,7 @@
 // 3-line edit matters as much as a 3,000-line one, and it has to stay visible.
 
 import * as d3 from "d3";
-import type { ChangeStatus, CompareFile, MetricDelta } from "./types";
+import type { ChangeStatus, CompareFile } from "./types";
 import type { FileRow } from "./rows";
 
 export type SideName = "base" | "head";
@@ -179,9 +179,4 @@ export function layoutCompareTreemap(
     });
   }
   return { files, folders };
-}
-
-/** The selected metric's delta on a tile, when the file changed. */
-export function tileDelta(tile: FileTile, metric: string): MetricDelta | undefined {
-  return tile.change?.deltas[metric];
 }

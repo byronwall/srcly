@@ -500,7 +500,6 @@ Graph legibility rules (keep these when you change the layout or canvas):
 | Button, IconButton, TextInput, CheckboxRow | `client/src/components/ui/*` |
 | Popover (behavior: one open at a time, flip/clamp placement, entry motion) + PopoverPanel (styling) | `client/src/components/Popover.tsx`, placement in `components/popoverPosition.ts`, `components/ui/PopoverPanel.tsx` |
 | Dialog shell | `client/src/components/dialog/DialogShell.tsx` |
-| Panel header | `client/src/components/layout/PanelHeader.tsx` |
 | Class join helper | `client/src/components/ui/classes.ts` |
 | Icons | `lucide-solid` (no emoji or unicode glyphs as icons) |
 | Fonts | Inter + IBM Plex Mono, self-hosted via `@fontsource`, wired to Tailwind `font-sans` / `font-mono` in `client/src/index.css` |
