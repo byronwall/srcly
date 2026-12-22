@@ -95,7 +95,7 @@ scenarios:
             do: the prep link in the Harborline Health interview row
             see: The prep run, open on its report
             p: 0.85
-            why: The word is right, but the row is the second live application, below the next steps and probably below the fold.
+            why: The word is right, but the row is the second live application, below the next steps and probably below the fold. # post-golden: it is the third, 1,074 px down an 800 px screen, more than one screenful away. The code sorts by newest event, and the Saltbox event is newer.
           - at: run
             verbs: [Read]
             do: the first finding
@@ -130,7 +130,7 @@ scenarios:
             verbs: [Click]
             do: the Copperleaf Labs row
             p: 0.95
-            why: Three rows, each with its company and title.
+            why: Three rows, each with its company and title. # post-golden: not needed. The tab opens its first row, and that row is Copperleaf Labs.
           - at: apply_form
             verbs: [Click]
             do: "Mark applied…"
@@ -227,7 +227,7 @@ scenarios:
             see: The highest range first
             p: 0.4
             why: A header gives no sign that it sorts until the pointer is on it, and Base means base pay.
-            hidden: unmarked
+            hidden: unmarked # post-golden: too strong. The sorted column shows a down arrow (a CSS ::after on th.sorted), a hint that headers sort.
             told: false
           - at: posting
             verbs: [Click]
@@ -279,6 +279,6 @@ scenarios:
             verbs: [Read]
             do: the requirement marked gap
             p: 0.85
-            why: It leads the Requirements list and the header counts one gap, but the list may sit below the fold.
+            why: It leads the Requirements list and the header counts one gap, but the list may sit below the fold. # post-golden: the gap row is at 603 px, in view at 1280 by 800, so the fold took nothing here.
     wrong_turns:
       - {at: home, turn: Takes the job that Next steps says is ready to apply for, cost: "That is Brightpath Learning, the weakest of the three"}
