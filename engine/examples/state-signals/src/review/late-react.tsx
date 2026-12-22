@@ -131,3 +131,62 @@ export function Loader({ id }: { id: string }) {
   }, [load]);
   return <p>{text}</p>;
 }
+
+/** What a signal proves, and what it does not. */
+export function Signals({ id }: { id: string }) {
+  const [text, setText] = useState("");
+  useEffect(() => {
+    void api(id, { signal: AbortSignal.timeout(5000) }).then(setText); // @late: a timeout is no newer run
+  }, [id]);
+  useEffect(() => {
+    const controller = new AbortController();
+    void fetch(`/items/${id}`, { signal: controller.signal })
+      .then((r) => r.text()) // the body read rejects too
+      .then(setText);
+    return () => controller.abort();
+  }, [id]);
+  useEffect(() => {
+    const controller = new AbortController();
+    void api(id, { signal: controller.signal }).then(async (raw) => {
+      const view = await layout([raw]);
+      setText(view); // @late: this wait takes no signal
+    });
+    return () => controller.abort();
+  }, [id]);
+  useEffect(() => {
+    const controller = new AbortController();
+    void api(id, { signal: controller.signal })
+      .then(setText)
+      .catch(() => setText(`none for ${id}`)); // @late: an aborted run gets here
+    return () => controller.abort();
+  }, [id]);
+  return <p>{text}</p>;
+}
+
+/** A helper that hands its request back, a cleanup with a name, and values made from the answer. */
+export function Shapes({ id }: { id: string }) {
+  const [text, setText] = useState("");
+  const [view, setView] = useState({ rows: [""], open: true });
+  const [status, setStatus] = useState("");
+  const ask = async (key: string) => {
+    return api(key);
+  };
+  useEffect(() => {
+    void ask(id).then(setText); // @late
+  }, [id]);
+  useEffect(() => {
+    let live = true;
+    void api(id).then((t) => live && setText(t));
+    const stop = () => {
+      live = false;
+    };
+    return stop;
+  }, [id]);
+  useEffect(() => {
+    void api(id).then((t) => setView((old) => ({ ...old, rows: t.split(",").map((x) => x.trim()) }))); // @late: every row is replaced
+  }, [id]);
+  useEffect(() => {
+    void fetch(`/items/${id}`).then((r) => setStatus(r.ok ? "ready" : "failed")); // @late
+  }, [id]);
+  return <p title={status}>{text + view.rows.join()}</p>;
+}

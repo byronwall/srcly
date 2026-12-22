@@ -25,6 +25,8 @@ export type StaleKit = {
   writesOf: (n: Node) => { key: string; empty: boolean }[];
   row: (callee: TypeScript.Expression) => LibraryModelRow | null;
   exits: (st: TypeScript.Statement) => boolean;
+  /** Whether a value is a promise, by its type. Null when the type does not say. */
+  promise: (e: TypeScript.Expression) => boolean | null;
   writer: (n: Node) => StateFunction;
   line: (n: Node) => number;
 };
@@ -32,10 +34,12 @@ export type StaleKit = {
 /**
  * What one path of a run knows. `late`: a request that carries the run's
  * trigger has settled, so a newer run may have answered already. `current`: a
- * test since then proves that none has. `aborts`: the request took a signal,
- * so a superseded run rejects and never gets here.
+ * test since then proves that none has. `aborts`: what the run waits for next
+ * took a signal that the next run aborts, so a superseded run rejects and
+ * never gets past the wait. `response`: it holds the response of such a
+ * request, whose body reads reject too.
  */
-type Path = { late: boolean; current: boolean; aborts: boolean };
+type Path = { late: boolean; current: boolean; aborts: boolean; response: boolean };
 type Env = {
   /** Values that differ between runs: the trigger, and what is made from it. */
   carries: Set<Node>;
@@ -43,10 +47,16 @@ type Env = {
   handed: Map<Node, TypeScript.Expression>;
   /** The functions the run is in, outermost first. A callback is part of the function it is written in. */
   stack: Fn[];
+  /** False in a function that runs later: what it reads starts no new run. */
+  tracked: boolean;
 };
 type Hit = { node: Node; slot: Slot; frame: Fn; error: boolean };
 
 const MAX_DEPTH = 6;
+/** Reads of a response's body, which reject when its request is aborted. */
+const BODY = new Set(["json", "text", "blob", "arrayBuffer", "bytes", "formData"]);
+/** Calls that run a function after the work around it is done: what it reads starts no new run. */
+const TIMER = new Set(["setTimeout", "setInterval", "queueMicrotask", "requestAnimationFrame", "requestIdleCallback"]);
 const PROMISE = /^Promise\.(all|allSettled|race|any|resolve|reject)$/;
 /** Array methods that call a function for each item. */
 const LIST = new Set(["map", "flatMap", "forEach", "filter", "find", "some", "every"]);
@@ -111,15 +121,22 @@ export function staleWrites(kit: StaleKit, source: TypeScript.SourceFile, file: 
     const only = body.statements.length === 1 ? body.statements[0] : null;
     return only && ts.isReturnStatement(only) ? (only.expression ?? null) : null;
   };
-  const isCleanup = (f: Node | undefined, entry: Fn): boolean => {
-    if (!f) return false;
-    const p = f.parent;
-    if (ts.isCallExpression(p)) return !!row(p.expression)?.cleanup;
-    return ts.isReturnStatement(p) && ts.findAncestor(p, ts.isFunctionLike) === entry;
+  /** The function a cleanup runs: given to `onCleanup`, returned by a React effect, or named or called by one of these. */
+  const isCleanup = (f: Node | undefined, entry: Fn, returns: boolean, depth = 0): boolean => {
+    if (!f || !isFn(f)) return false;
+    const registered = (n: Node) => (ts.isCallExpression(n.parent) && n.parent.expression !== n ? !!row(n.parent.expression)?.cleanup : returns && ts.isReturnStatement(n.parent) && ts.findAncestor(n.parent, ts.isFunctionLike) === entry);
+    if (registered(f)) return true;
+    const named = ts.isFunctionDeclaration(f) ? f : ts.isVariableDeclaration(f.parent) ? f.parent : null;
+    if (!named || depth > 2) return false;
+    return some(entry, (n) => {
+      if (!ts.isIdentifier(n) || n === named.name || declarationOf(n) !== named) return false;
+      const around = ts.findAncestor(n, ts.isFunctionLike);
+      return registered(n) || (ts.isCallExpression(n.parent) && n.parent.expression === n && around !== entry && around !== f && isCleanup(around, entry, returns, depth + 1));
+    });
   };
 
-  /** Walk one run of `entry`. `tracks`: the names, and whether its own reads re-run it. */
-  const walk = (entry: Fn, trigger: { names: Node[]; paths: string[]; reads: boolean; source?: Node }, label: StateFunction) => {
+  /** Walk one run of `entry`. The trigger: the values that start it, whether its own reads do, and whether it returns its cleanup. */
+  const walk = (entry: Fn, trigger: { names: Node[]; paths: string[]; reads: boolean; source?: Node; returnsCleanup?: boolean }, label: StateFunction) => {
     const hits = new Map<Node, Hit>();
     /** Functions that prove a run current somewhere: their author says that runs overlap. */
     const checks = new Set<Fn>();
@@ -170,7 +187,7 @@ export function staleWrites(kit: StaleKit, source: TypeScript.SourceFile, file: 
           return;
         }
         ts.forEachChild(n, (c) => v(c, tracked));
-      })(root, trigger.reads);
+      })(root, trigger.reads && env.tracked);
       return hit;
     };
     // `on(() => sign(props.map), …)`: what the source reads differs between runs too, wherever it is read.
@@ -214,7 +231,7 @@ export function staleWrites(kit: StaleKit, source: TypeScript.SourceFile, file: 
         const name = nameOf(n);
         const d = name && declarationOf(name);
         // A counter the component keeps (`let run = 0`) is written only by its own closures.
-        if (ts.isIdentifier(n) && d) return !local(d, env) && ((ts.isVariableDeclaration(d) && !(d.parent.flags & ts.NodeFlags.Const)) || (!!slot && kit.isWritten(slot.key)));
+        if (ts.isIdentifier(n) && d) return !local(d, env) && ((ts.isVariableDeclaration(d) && d.getSourceFile() === source && !(d.parent.flags & ts.NodeFlags.Const)) || (!!slot && kit.isWritten(slot.key)));
         return !!slot && kit.isWritten(slot.key);
       }, false);
     /** Whether every name in an expression belongs to this run. */
@@ -235,6 +252,45 @@ export function staleWrites(kit: StaleKit, source: TypeScript.SourceFile, file: 
       })(e);
       return all && names > 0;
     };
+    /** A value the run puts in a variable outside it, for the next run to use. */
+    const leftOutside = (value: Node, env: Env) => {
+      const p = value.parent;
+      if (!ts.isBinaryExpression(p) || p.right !== value || p.operatorToken.kind !== ts.SyntaxKind.EqualsToken) return false;
+      let root: TypeScript.Expression = p.left;
+      while (ts.isPropertyAccessExpression(root)) root = root.expression;
+      const to = ts.isIdentifier(root) ? declarationOf(root) : null;
+      return root.kind === ts.SyntaxKind.ThisKeyword || (!!to && !local(to, env));
+    };
+    /** Whether the next run aborts a signal. A timeout does not, and neither does a controller that only this run holds. */
+    const superseded = (signal: TypeScript.Expression, env: Env, depth = 0): boolean => {
+      const e = unwrap(signal);
+      if (depth > 5) return true;
+      if (ts.isPropertyAccessExpression(e)) return e.name.text !== "signal" || superseded(e.expression, env, depth + 1);
+      if (ts.isCallExpression(e)) {
+        const name = e.expression.getText();
+        if (name === "AbortSignal.timeout") return false;
+        const list = name === "AbortSignal.any" && e.arguments[0] ? unwrap(e.arguments[0]) : null;
+        return !list || !ts.isArrayLiteralExpression(list) || list.elements.some((x) => superseded(x, env, depth + 1));
+      }
+      const d = ts.isIdentifier(e) ? declarationOf(e) : null;
+      if (!d) return true;
+      const handed = env.handed.get(d);
+      if (handed) return handed === e || superseded(handed, env, depth + 1);
+      if (!ts.isVariableDeclaration(d) || !d.initializer || !local(d, env)) return true;
+      const made = unwrap(d.initializer);
+      if (!ts.isNewExpression(made) || made.expression.getText() !== "AbortController") return superseded(made, env, depth + 1);
+      return (
+        leftOutside(made, env) ||
+        some(env.stack.find((f) => within(d, f))!, (n) => {
+          if (!ts.isIdentifier(n) || n === d.name || declarationOf(n) !== d) return false;
+          if (leftOutside(n, env) || (ts.isCallExpression(n.parent) && n.parent.expression !== n)) return true;
+          const at = n.parent;
+          if (!ts.isPropertyAccessExpression(at) || at.name.text !== "abort") return false;
+          const f = ts.findAncestor(n, ts.isFunctionLike);
+          return isCleanup(f, entry, !!trigger.returnsCleanup) || (!!f && leftOutside(f, env));
+        })
+      );
+    };
     /**
      * A flag of the run (`let live = true`, `const run = { live: true }`) that its cleanup turns over, or a function it
      * leaves outside for the next run to call (`cancel = () => (live = false)`): the value it starts with means the run is current.
@@ -252,18 +308,10 @@ export function staleWrites(kit: StaleKit, source: TypeScript.SourceFile, file: 
         const name = field === null ? x : ts.isPropertyAccessExpression(x) && x.name.text === field ? x.expression : null;
         return !!name && ts.isIdentifier(name) && declarationOf(name) === d;
       };
-      const leftOutside = (f: Node | undefined) => {
-        const p = f?.parent;
-        if (!p || !ts.isBinaryExpression(p) || p.right !== f || p.operatorToken.kind !== ts.SyntaxKind.EqualsToken) return false;
-        let root: TypeScript.Expression = p.left;
-        while (ts.isPropertyAccessExpression(root)) root = root.expression;
-        const to = ts.isIdentifier(root) ? declarationOf(root) : null;
-        return root.kind === ts.SyntaxKind.ThisKeyword || (!!to && !local(to, env));
-      };
       const turned = some(entry, (n) => {
         if (!ts.isBinaryExpression(n) || n.operatorToken.kind !== ts.SyntaxKind.EqualsToken || !isFlag(n.left)) return false;
         const f = ts.findAncestor(n, ts.isFunctionLike);
-        return n.right.kind === (start ? ts.SyntaxKind.FalseKeyword : ts.SyntaxKind.TrueKeyword) && (isCleanup(f, entry) || leftOutside(f));
+        return n.right.kind === (start ? ts.SyntaxKind.FalseKeyword : ts.SyntaxKind.TrueKeyword) && (isCleanup(f, entry, !!trigger.returnsCleanup) || (!!f && leftOutside(f, env)));
       });
       return turned ? start : null;
     };
@@ -283,7 +331,7 @@ export function staleWrites(kit: StaleKit, source: TypeScript.SourceFile, file: 
         if (isAbortTest(e)) return value !== eq;
         return value === eq && ((own(e.left, env) && outlives(e.right, env)) || (own(e.right, env) && outlives(e.left, env)));
       }
-      if (ts.isPropertyAccessExpression(e) && e.name.text === "aborted") return !value;
+      if (ts.isPropertyAccessExpression(e) && e.name.text === "aborted") return !value && superseded(e.expression, env);
       if (ts.isCallExpression(e) && depth < 3) {
         const f = functionOf(e.expression, env);
         const test = f && !isAsync(f) ? returned(f) : null;
@@ -304,7 +352,7 @@ export function staleWrites(kit: StaleKit, source: TypeScript.SourceFile, file: 
       e = unwrap(e);
       if (ts.isLiteralExpression(e) || [ts.SyntaxKind.TrueKeyword, ts.SyntaxKind.FalseKeyword, ts.SyntaxKind.NullKeyword].includes(e.kind) || (ts.isIdentifier(e) && e.text === "undefined")) return true;
       if (ts.isPrefixUnaryExpression(e)) return constant(e.operand);
-      if (ts.isConditionalExpression(e)) return constant(e.whenTrue) && constant(e.whenFalse);
+      if (ts.isConditionalExpression(e)) return constant(e.condition) && constant(e.whenTrue) && constant(e.whenFalse);
       if (ts.isArrayLiteralExpression(e)) return e.elements.every(constant);
       if (ts.isObjectLiteralExpression(e)) return e.properties.every((p) => ts.isPropertyAssignment(p) && constant(p.initializer));
       if (ts.isNewExpression(e)) return !e.arguments?.length;
@@ -315,13 +363,26 @@ export function staleWrites(kit: StaleKit, source: TypeScript.SourceFile, file: 
     /** An updater that tests what is there, sets one entry of a collection, or adds to it: other runs' entries stay. */
     const keyed = (args: readonly TypeScript.Expression[]): boolean => {
       if (args.length > 1) return !ts.isStringLiteralLike(unwrap(args[0]));
-      const e = args[0] && unwrap(args[0]);
+      let e = args[0] && unwrap(args[0]);
+      // `produce((state) => …)` makes the updater.
+      if (e && ts.isCallExpression(e) && e.arguments.length === 1) e = unwrap(e.arguments[0]);
       if (!e || !isFn(e)) return false;
       // It tests what is there before it changes it.
-      const old = e.parameters[0]?.name;
-      const isOld = (x: TypeScript.Expression) => !!old && ts.isIdentifier(unwrap(x)) && declarationOf(unwrap(x)) === old.parent;
-      if (some(e, (n) => ts.isBinaryExpression(n) && [ts.SyntaxKind.EqualsEqualsEqualsToken, ts.SyntaxKind.ExclamationEqualsEqualsToken].includes(n.operatorToken.kind) && (isOld(n.left) || isOld(n.right)))) return true;
-      return some(e, (n) => ts.isComputedPropertyName(n) || (ts.isSpreadElement(n) && ts.isArrayLiteralExpression(n.parent)) || (ts.isCallExpression(n) && ts.isPropertyAccessExpression(n.expression) && ["map", "filter", "set", "add"].includes(n.expression.name.text)));
+      const old = e.parameters[0];
+      const isOld = (x: TypeScript.Expression) => !!old && ts.isIdentifier(unwrap(x)) && declarationOf(unwrap(x)) === old;
+      /** Made from what is there: the old value, a part of it, or a copy. */
+      const fromOld = (x: Node, depth = 0): boolean =>
+        some(x, (n) => {
+          const d = ts.isIdentifier(n) ? declarationOf(n) : null;
+          return !!d && !!old && (d === old || within(d, old) || (depth < 3 && ts.isVariableDeclaration(d) && within(d, e) && !!d.initializer && fromOld(d.initializer, depth + 1)));
+        });
+      return some(e, (n) => {
+        if (ts.isBinaryExpression(n) && [ts.SyntaxKind.EqualsEqualsEqualsToken, ts.SyntaxKind.ExclamationEqualsEqualsToken].includes(n.operatorToken.kind) && (isOld(n.left) || isOld(n.right))) return true;
+        if (ts.isBinaryExpression(n) && n.operatorToken.kind === ts.SyntaxKind.EqualsToken) return ts.isElementAccessExpression(n.left) && fromOld(n.left.expression);
+        if (ts.isComputedPropertyName(n)) return true;
+        if (ts.isSpreadElement(n)) return ts.isArrayLiteralExpression(n.parent) && fromOld(n.expression);
+        return ts.isCallExpression(n) && ts.isPropertyAccessExpression(n.expression) && ["map", "filter", "set", "add", "push"].includes(n.expression.name.text) && fromOld(n.expression.expression);
+      });
     };
     /** Whether a value is made from what a `catch` caught. */
     const fromError = (e: Node, depth = 0): boolean =>
@@ -341,23 +402,37 @@ export function staleWrites(kit: StaleKit, source: TypeScript.SourceFile, file: 
     };
 
     // ---- Expressions.
-    /** `settled`: the paths once the value is awaited. */
-    type Value = { now: Path[]; settled: Path[] };
-    const settle = (p: Path): Path => ({ ...p, current: p.aborts });
+    /** `settled`: the paths once the value is awaited. `waited`: they already include that wait. */
+    type Value = { now: Path[]; settled: Path[]; waited?: boolean };
+    const settle = (p: Path): Path => ({ ...p, current: p.aborts, aborts: false, response: p.aborts });
+    const wait = (v: Value) => (v.waited ? v.settled : v.settled.map(settle));
+    /** A wait that failed: an aborted run gets here too. */
+    const failed = (p: Path): Path => ({ ...p, current: false, aborts: false, response: false });
+    /** The paths once a returned promise settles; its caller waits for it. */
+    const handedBack = (e: TypeScript.Expression, v: Value) => {
+      const promise = kit.promise(e);
+      return promise === false ? v.now : promise ? wait(v) : v.settled;
+    };
     /** The paths once every request sent since `before` settles. */
     const answered = (paths: Path[], before: { asked: number; signalled: number }) =>
       asked > before.asked ? paths.map((p) => ({ ...p, late: true, aborts: asked - before.asked === signalled - before.signalled })) : paths;
     const both = (paths: Path[]): Value => ({ now: paths, settled: paths });
     const each = (paths: Path[], f: (p: Path) => Value): Value => {
       const all = paths.map(f);
-      return { now: all.flatMap((v) => v.now), settled: all.flatMap((v) => v.settled) };
+      return { now: all.flatMap((v) => v.now), settled: all.flatMap((v) => (v.waited ? v.settled : all.some((x) => x.waited) ? wait(v) : v.settled)), waited: all.some((x) => x.waited) };
     };
-    const takesSignal = (args: readonly TypeScript.Expression[]) =>
-      args.some((a) => some(a, (n) => (ts.isPropertyAccessExpression(n) || ts.isPropertyAssignment(n) || ts.isShorthandPropertyAssignment(n)) && n.name.getText() === "signal" || (ts.isIdentifier(n) && n.text === "signal"), false));
+    const takesSignal = (args: readonly TypeScript.Expression[], env: Env) =>
+      args.some((a) =>
+        some(a, (n) => {
+          if (ts.isPropertyAssignment(n)) return n.name.getText() === "signal" && superseded(n.initializer, env);
+          if (ts.isPropertyAccessExpression(n)) return n.name.text === "signal" && superseded(n, env);
+          return ts.isIdentifier(n) && n.text === "signal" && !ts.isPropertyAssignment(n.parent) && !ts.isPropertyAccessExpression(n.parent) && superseded(n, env);
+        }, false),
+      );
     /** Run a function's body from a path. Null when it is too deep, already running, or refuses to overlap. */
-    const enter = (f: Fn, path: Path, env: Env, args: readonly TypeScript.Expression[] = [], callback = false) => {
+    const enter = (f: Fn, path: Path, env: Env, args: readonly TypeScript.Expression[] = [], callback = false, later = false) => {
       if (env.stack.length > MAX_DEPTH || running.has(f) || (!path.late && refusesOverlap(f))) return null;
-      const inner: Env = { carries: new Set(env.carries), handed: new Map(env.handed), stack: callback ? [...env.stack.slice(0, -1), env.stack.at(-1)!] : [...env.stack, f] };
+      const inner: Env = { carries: new Set(env.carries), handed: new Map(env.handed), stack: callback ? [...env.stack.slice(0, -1), env.stack.at(-1)!] : [...env.stack, f], tracked: env.tracked && !later };
       f.parameters.forEach((p, i) => {
         const arg = args[i] ?? p.initializer;
         if (!arg) return;
@@ -366,8 +441,12 @@ export function staleWrites(kit: StaleKit, source: TypeScript.SourceFile, file: 
       });
       running.add(f);
       const ends = flowThrough<Path>(ts, f, path, {
-        key: (p) => `${p.late}${p.current}${p.aborts}`,
-        effects: (n, p, reject) => evaluate(n, p, inner, reject).now,
+        key: (p) => `${p.late}${p.current}${p.aborts}${p.response}`,
+        effects: (n, p, reject) => {
+          const v = evaluate(n, p, inner, reject);
+          const back = ts.isReturnStatement(n.parent) || n === (f as TypeScript.FunctionLikeDeclaration).body;
+          return back && (callback || isAsync(f)) ? handedBack(n as TypeScript.Expression, v) : v.now;
+        },
         suspend: settle,
         assume: (cond, value, p) => assume(cond, value, p, inner),
       });
@@ -380,18 +459,19 @@ export function staleWrites(kit: StaleKit, source: TypeScript.SourceFile, file: 
       const method = ts.isPropertyAccessExpression(c) ? c.name.text : "";
       if (ts.isPropertyAccessExpression(c) && ["then", "catch", "finally"].includes(method)) {
         const base = evaluate(c.expression, from, env, reject);
-        const starts = base.settled.map(settle);
-        const after: Path[] = method === "then" ? [] : [...starts];
-        for (const arg of n.arguments) {
+        const answers = wait(base);
+        const after: Path[] = method === "then" ? [] : [...answers];
+        for (const [i, arg] of n.arguments.entries()) {
+          const starts = method === "then" && i === 0 ? answers : answers.map(failed);
           const slot = pair(arg);
           if (slot?.role === "setter") for (const p of starts) write(arg, slot.slot, null, p, env);
           const f = slot ? null : functionOf(arg, env);
           for (const p of starts) {
-            const ends = f && enter(f, p, env, [], true);
+            const ends = f && enter(f, p, env, [], true, true);
             after.push(...(ends ? [...ends.normal, ...ends.exits] : [p]));
           }
         }
-        return { now: base.now, settled: after };
+        return { now: base.now, settled: after, waited: true };
       }
       const setter = pair(c);
       const callee = setter || (ts.isPropertyAccessExpression(c) && pair(c)) ? null : functionOf(c, env);
@@ -417,12 +497,12 @@ export function staleWrites(kit: StaleKit, source: TypeScript.SourceFile, file: 
           const ends = enter(callee, p, env, n.arguments);
           if (!ends) return both([p]);
           const out = [...ends.normal, ...ends.exits];
-          const failed = [...ends.throws, ...ends.rejected];
+          const thrown = [...ends.throws, ...ends.rejected];
           if (isAsync(callee)) {
-            failures.set(n, failed);
-            return { now: [p], settled: out };
+            failures.set(n, thrown);
+            return { now: [p], settled: out, waited: true };
           }
-          failed.forEach(reject);
+          thrown.forEach(reject);
           // It hands back the promise of what it asked for.
           return { now: out, settled: answered(out, before) };
         });
@@ -433,16 +513,17 @@ export function staleWrites(kit: StaleKit, source: TypeScript.SourceFile, file: 
       if (!known?.cleanup) {
         for (const arg of n.arguments) {
           const f = functionOf(arg, env);
-          if (f && (!f.parameters.length || element(f.parameters[0], env))) for (const p of paths) enter(f, p, env, [], isFn(unwrap(arg)));
+          if (f && (!f.parameters.length || element(f.parameters[0], env))) for (const p of paths) enter(f, p, env, [], isFn(unwrap(arg)), TIMER.has(nameOf(c)?.text ?? ""));
         }
       }
       // `Promise.all([…])` asks nothing itself: it settles as the requests in it do.
       const passes = known?.model === "passes-through" || PROMISE.test(c.getText());
       if (!passes && n.arguments.some((a) => carries(a, env))) {
         asked++;
-        if (takesSignal(n.arguments)) signalled++;
+        if (takesSignal(n.arguments, env)) signalled++;
       }
-      return { now: paths, settled: answered(paths, before) };
+      const settled = answered(paths, before);
+      return { now: paths, settled: BODY.has(method) && !n.arguments.length ? settled.map((p) => ({ ...p, aborts: p.response })) : settled };
     };
     const failures = new Map<Node, Path[]>();
     /** A promise kept in a name, and how it settles. */
@@ -452,8 +533,8 @@ export function staleWrites(kit: StaleKit, source: TypeScript.SourceFile, file: 
       if (ts.isAwaitExpression(n)) {
         const inner = unwrap(n.expression);
         const value = evaluate(inner, from, env, reject);
-        const out = value.settled.map(settle);
-        [...out, ...(failures.get(inner) ?? [])].forEach(reject);
+        const out = wait(value);
+        [...out.map(failed), ...(failures.get(inner) ?? [])].forEach(reject);
         return both(out);
       }
       if (ts.isCallExpression(n)) {
@@ -463,7 +544,7 @@ export function staleWrites(kit: StaleKit, source: TypeScript.SourceFile, file: 
           const ends = enter(target, from, env, n.arguments, true);
           const out = ends ? [...ends.normal, ...ends.exits] : [from];
           if (ends) failures.set(n, [...ends.throws, ...ends.rejected]);
-          return isAsync(target) ? { now: [from], settled: out } : both(out);
+          return isAsync(target) ? { now: [from], settled: out, waited: true } : both(out);
         }
         return call(n, from, env, reject);
       }
@@ -475,7 +556,7 @@ export function staleWrites(kit: StaleKit, source: TypeScript.SourceFile, file: 
           return each(evaluate(n.left, from, env, reject).now, (p) => {
             const right = evaluate(n.right, logic ? assume(n.left, and, p, env) : p, env, reject);
             const skipped = logic ? assume(n.left, !and, p, env) : p;
-            return { now: [skipped, ...right.now], settled: [skipped, ...right.settled] };
+            return { now: [skipped, ...right.now], settled: [skipped, ...wait(right)], waited: true };
           });
         }
         if (op === ts.SyntaxKind.EqualsToken && ts.isIdentifier(n.left)) {
@@ -487,31 +568,32 @@ export function staleWrites(kit: StaleKit, source: TypeScript.SourceFile, file: 
         return each(evaluate(n.condition, from, env, reject).now, (p) => {
           const yes = evaluate(n.whenTrue, assume(n.condition, true, p, env), env, reject);
           const no = evaluate(n.whenFalse, assume(n.condition, false, p, env), env, reject);
-          return { now: [...yes.now, ...no.now], settled: [...yes.settled, ...no.settled] };
+          return { now: [...yes.now, ...no.now], settled: [...wait(yes), ...wait(no)], waited: true };
         });
       }
       if (ts.isVariableDeclaration(n)) return n.initializer ? keep(names(n), n.initializer, from, env, reject) : both([from]);
       if (ts.isIdentifier(n)) {
         const d = promises.size ? declarationOf(n) : null;
         const kept = d && promises.get(d);
-        return kept ? { now: [from], settled: kept.map((p) => ({ ...p, late: p.late || from.late })) } : both([from]);
+        return kept ? { now: [from], settled: kept.map((p) => ({ ...p, late: p.late || from.late })), waited: true } : both([from]);
       }
       let now = [from];
-      let settled: Path[] | null = null;
+      let last: Value | null = null;
       ts.forEachChild(n, (child) => {
         const value = each(now, (p) => evaluate(child, p, env, reject));
         now = value.now;
-        settled = value.settled;
+        last = value;
       });
       // Parentheses, casts and `void` hand their value on; anything else is no promise.
-      return { now, settled: ts.isParenthesizedExpression(n) || ts.isAsExpression(n) || ts.isNonNullExpression(n) || ts.isReturnStatement(n) ? (settled ?? now) : now };
+      const hands = ts.isParenthesizedExpression(n) || ts.isAsExpression(n) || ts.isNonNullExpression(n) || ts.isReturnStatement(n);
+      return hands && last ? { ...(last as Value), now } : { now, settled: now };
     };
     const names = (d: TypeScript.VariableDeclaration | TypeScript.ParameterDeclaration): Node[] => [d, ...bindingIdentifiers(ts, d.name).map((id) => id.parent)];
     const keep = (to: Node[], value: TypeScript.Expression, from: Path, env: Env, reject: Reject<Path>): Value => {
       const v = evaluate(value, from, env, reject);
       if (!ts.isAwaitExpression(unwrap(value))) {
         if (carries(value, env)) for (const d of to) env.carries.add(d);
-        if (v.settled.some((p) => p.late) && !v.now.some((p) => p.late)) promises.set(to[0], v.settled);
+        if (v.settled.some((p) => p.late) && !v.now.some((p) => p.late)) promises.set(to[0], wait(v));
       }
       return both(v.now);
     };
@@ -543,7 +625,7 @@ export function staleWrites(kit: StaleKit, source: TypeScript.SourceFile, file: 
       return answer === true;
     };
 
-    enter(entry, { late: false, current: false, aborts: false }, { carries: new Set(trigger.names), handed: new Map(), stack: [] });
+    enter(entry, { late: false, current: false, aborts: false, response: false }, { carries: new Set(trigger.names), handed: new Map(), stack: [], tracked: true });
     for (const h of hits.values()) {
       // The error of one action is not an answer, unless the function checks its other writes and missed this one.
       if (h.error && !checks.has(h.frame)) continue;
@@ -557,7 +639,7 @@ export function staleWrites(kit: StaleKit, source: TypeScript.SourceFile, file: 
     }
   };
 
-  const none: Env = { carries: new Set(), handed: new Map(), stack: [] };
+  const none: Env = { carries: new Set(), handed: new Map(), stack: [], tracked: true };
   (function visit(n: Node) {
     if (ts.isCallExpression(n) && n.arguments[0]) {
       const reruns = row(n.expression)?.reruns;
@@ -577,7 +659,7 @@ export function staleWrites(kit: StaleKit, source: TypeScript.SourceFile, file: 
             if (list && ts.isArrayLiteralExpression(list)) values.push(...list.elements);
           }
           const names = values.flatMap((e) => (ts.isIdentifier(e) ? (declarationOf(e) ?? []) : []));
-          walk(f, { names, paths: values.filter((e) => ts.isPropertyAccessExpression(e)).map((e) => e.getText()), reads: false }, label);
+          walk(f, { names, paths: values.filter((e) => ts.isPropertyAccessExpression(e)).map((e) => e.getText()), reads: false, returnsCleanup: true }, label);
         }
       } else if (reruns === "reads") {
         // `on(source, (value) => …)`: only the source re-runs it, and hands its value over.

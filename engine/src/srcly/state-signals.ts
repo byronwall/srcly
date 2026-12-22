@@ -852,6 +852,11 @@ export function stateSignals(ts: Ts, files: readonly BoundFile[], rel: (file: st
           return rows.get(callee)!;
         },
         exits: exitsBlock,
+        promise: (e) => {
+          const type = checker.getTypeAtLocation(e);
+          if (type.flags & (ts.TypeFlags.Any | ts.TypeFlags.Unknown)) return null;
+          return (type.isUnion() ? type.types : [type]).some((t) => !!t.getProperty("then"));
+        },
         writer: (n) => fnOf(owner(n), undefined, n),
         line,
       },

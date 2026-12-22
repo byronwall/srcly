@@ -96,6 +96,21 @@ export function Built() {
     };
     void api(query()).then((text) => live && setA(text));
   });
+  createEffect(() => {
+    let live = true;
+    const stop = () => (live = false);
+    onCleanup(stop);
+    void api(query()).then((text) => live && setA(text));
+  });
+  createEffect(() => {
+    let live = true;
+    void api(query()).then((text) => live && setA(text)); // @late: Solid does not run a returned function
+    return () => (live = false);
+  });
+  createEffect(() => {
+    const timer = setTimeout(() => void api(query()).then(setA), 100); // read later, so it starts no new run
+    onCleanup(() => clearTimeout(timer));
+  });
   return <p>{a()}</p>;
 }
 
