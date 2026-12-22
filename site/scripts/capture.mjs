@@ -2,7 +2,7 @@
 //
 //   cd site && node scripts/capture.mjs [name,name… | data] [--ref <git ref>]   (data: no screenshots)
 //
-// Needs the server venv (`cd server && uv sync`), client node_modules, and Google Chrome.
+// Needs the server venv (`cd server && uv sync`), client node_modules, pnpm, and Google Chrome.
 // It clones this checkout at `origin/main` (or --ref) to a temporary `srcly` folder (so the shots show the
 // repository's own name and Git history), starts the API and the client dev server on
 // free ports with a temporary cache, then writes:
@@ -43,6 +43,12 @@ execFileSync("git", ["-C", clone, "checkout", "-q", "--detach", commit]);
 const sha = execFileSync("git", ["-C", clone, "rev-parse", "--short=8", "HEAD"], { encoding: "utf8" }).trim();
 const date = execFileSync("git", ["-C", clone, "log", "-1", "--format=%cs"], { encoding: "utf8" }).trim();
 console.log(`source ${sha} (${date}) in ${clone}`);
+
+// Install each package of the clone, as a set-up repository has it, so the tsc and eslint checks run and the
+// Findings shot is not full of "not checked".
+for (const dir of ["client", "engine", "site"]) {
+  execFileSync("pnpm", ["install", "--frozen-lockfile", "--ignore-scripts"], { cwd: join(clone, dir), stdio: "ignore" });
+}
 
 const srcly = (...args) => execFileSync("uv", ["run", "--quiet", "--directory", join(repo, "server"), "python", "-m", "app.run", ...args], {
   env, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], maxBuffer: 1 << 28,

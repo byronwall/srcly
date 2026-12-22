@@ -2,7 +2,7 @@
 
 `site/scripts/capture.mjs` writes every JPEG here from a real local Srcly run. Rerun it rather than editing an image. The README at the repository root and the site both use these files.
 
-The current set is Srcly scanning a clone of its own repository at `771cb082` (2026-12-21). The symbols and data-flow shots use the checked-in `engine/examples/symbol-graph` fixture. No private repository data appears in these images.
+The current set is Srcly scanning a clone of its own repository at `771cb082` (2026-12-21). The symbols and data-flow shots use the checked-in `engine/examples/symbol-graph` fixture. The capture runs `pnpm install` in the clone first, so the tsc and eslint checks run as they do on a set-up repository. The Findings shot still says "22 not checked": srcly runs at most 6 `tsc` projects per scan, and its own repository has about 17 example `tsconfig.json` files. No private repository data appears in these images.
 
 Each JPEG is 2160 × 1350 pixels: a 1440 × 900 viewport at 1.5x, quality 82.
 
