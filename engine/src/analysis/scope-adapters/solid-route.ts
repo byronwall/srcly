@@ -130,11 +130,6 @@ export async function loadSolidRouteEvidence(fixtureRoot: string): Promise<Evide
   return { evidence, seeds: candidates.map(buildSolidRouteSeed) };
 }
 
-export const evidenceSliceAdapter = {
-  name: "solid-route",
-  load: loadSolidRouteEvidence,
-};
-
 function routeFiles(root: string, elements: readonly EvidenceElement[]): RouteFile[] {
   const files = new Map<string, RouteFile>();
   for (const element of elements) {

@@ -7,18 +7,6 @@ export type HiddenComponentPolicy = {
   configPath: string | null;
 };
 
-/**
- * Match a project-relative component definition path against the effective
- * policy. Excludes are checked first so an exception can override both the
- * built-in convention and project-provided includes.
- */
-export function matchedHiddenComponentRule(policy: HiddenComponentPolicy, file: string) {
-  const normalized = normalizeProjectPath(file);
-  if (!normalized) return null;
-  if (policy.exclude.some((pattern) => matchesGlob(pattern, normalized))) return null;
-  return policy.include.find((pattern) => matchesGlob(pattern, normalized)) ?? null;
-}
-
 export function normalizeProjectPath(file: string) {
   const normalized = file.replaceAll("\\", "/").replace(/^\.\//, "");
   if (!normalized || normalized.startsWith("/") || normalized.split("/").includes("..")) return null;

@@ -44,5 +44,3 @@ export interface DependencyGraphContract {
   nodes: GraphNode[];
   edges: GraphEdge[];
 }
-
-export const EXTERNAL_ROOT_ID = "ext:";

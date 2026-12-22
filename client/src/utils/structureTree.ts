@@ -1,12 +1,3 @@
-export type StructureNode = {
-  name?: string;
-  type?: string;
-  start_line?: number;
-  end_line?: number;
-  children?: unknown[];
-  [key: string]: unknown;
-};
-
 function coerceLineNumber(v: unknown): number | null {
   if (typeof v === "number" && Number.isFinite(v)) return v;
   if (typeof v === "string" && v.trim()) {
@@ -131,10 +122,6 @@ export function computeBreadcrumbPath(
   return path;
 }
 
-export function getActiveStructureNode(path: any[], fallback: unknown): any {
-  return path.length > 0 ? path[path.length - 1] : (fallback as any);
-}
-
 function nodeKey(n: any): string {
   if (!n) return "";
   return `${n?.type ?? ""}|${n?.name ?? ""}|${n?.start_line ?? ""}|${n?.end_line ?? ""}`;
@@ -177,5 +164,3 @@ export function findPathToNode(root: unknown, target: unknown): any[] | null {
   if (!found) return null;
   return path.reverse();
 }
-
-

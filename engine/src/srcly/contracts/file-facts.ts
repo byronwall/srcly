@@ -59,6 +59,5 @@ export const fileFactsResultSchema = z.strictObject({
   }),
 });
 
-export type FactRule = z.infer<typeof factRuleSchema>;
 export type FactFinding = z.infer<typeof factFindingSchema>;
 export type FileFactsResult = z.infer<typeof fileFactsResultSchema>;

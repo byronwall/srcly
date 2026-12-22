@@ -804,9 +804,6 @@ function isEvidenceRelationProvider(source: EvidenceSliceSource): source is Evid
     && typeof source.getGaps === "function";
 }
 
-/** Alias for callers that describe the operation as building a slice. */
-export const buildEvidenceSlice = queryEvidenceSlice;
-
 function normalizeRequest(
   request: SliceQuery | ScopeSliceQuery | ScopeSeed,
   direction: SliceDirection | undefined,

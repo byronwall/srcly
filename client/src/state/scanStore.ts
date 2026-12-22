@@ -325,8 +325,6 @@ export function createScanStore() {
   };
 }
 
-export type ScanStore = ReturnType<typeof createScanStore>;
-
 /** The app's one scan. */
 export const scanStore = createScanStore();
 

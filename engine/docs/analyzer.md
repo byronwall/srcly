@@ -88,7 +88,7 @@ self-contained HTML UI. The overview at `/` is the project command center:
 ```mermaid
 flowchart TD
   A["parseArgs(argv)"] --> B["loadTypescript(args)"]
-  B --> C["collectSourceFiles(ts, args)"]
+  B --> C["buildPrimaryProgram(args)"]
   C --> D["ts.createProgram(files, compilerOptions)"]
   D --> E["buildReport(ts, program, args)"]
   E --> F["analyzeSourceFile(...) for each source file"]
@@ -119,7 +119,7 @@ The implementation deliberately uses the TypeScript compiler API directly rather
 
 If no TypeScript package resolves, the tool fails with an install-oriented error. It does not vendor TypeScript.
 
-`collectSourceFiles` prefers tsconfig parsing through `ts.readConfigFile` and `ts.parseJsonConfigFileContent`. When no tsconfig exists, it walks the source directory. `shouldAnalyzeFile` then filters files:
+`resolveProjectConfigs` reads the tsconfig through `ts.readConfigFile` and `ts.parseJsonConfigFileContent`. `shouldAnalyzeFile` then filters files:
 
 - includes `.ts`, `.tsx`, `.js`, `.jsx`, `.mjs`, `.cjs`
 - excludes `.d.ts`

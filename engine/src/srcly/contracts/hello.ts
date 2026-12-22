@@ -9,5 +9,3 @@ export const helloResultSchema = z.strictObject({
   root: z.string(),
   source: z.string(),
 });
-
-export type HelloResult = z.infer<typeof helloResultSchema>;

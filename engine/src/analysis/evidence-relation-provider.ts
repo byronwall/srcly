@@ -5,7 +5,6 @@ import type {
   ProgramEvidence,
   ProgramEvidenceGap,
   ProgramRelation,
-  ProgramRelationKind,
 } from "./program-evidence";
 import { type ProgramEvidenceOptions } from "./program-evidence";
 import { ProgramEvidenceDemandCollector } from "./program-evidence-demand-collector";
@@ -58,57 +57,6 @@ export interface EvidenceRelationProvider {
 }
 
 export type LazyProgramEvidenceProvider = EvidenceRelationProvider;
-
-/** Relation kinds currently represented by the source-backed collector. */
-export const SUPPORTED_LAZY_RELATION_KINDS: readonly ProgramRelationKind[] = [
-  "contains",
-  "declares-parameter",
-  "definition",
-  "references",
-  "invokes",
-  "argument",
-  "argument-binding",
-  "return-expression",
-  "return-value",
-  "performs",
-  "field-input",
-  "pack-field",
-  "renders",
-  "component-occurrence",
-  "component-prop",
-  "component-prop-binding",
-  "render-terminal",
-  "input-call",
-  "resource-loader",
-  "context-value",
-  "framework-flow",
-  "member-state",
-  "resource-result",
-  "effect-input",
-  "http-bridge",
-  "carrier",
-  "collection-element",
-  "map-element",
-  "map-callback-parameter",
-  "for-element",
-  "for-callback-parameter",
-  "callback-parameter",
-  "predicate-return",
-  "find-result",
-  "filter-result",
-  "map-result",
-  "includes-membership",
-  "join-source",
-  "function-return",
-  "function-call",
-  "show-when",
-  "show-render-parameter",
-  "accessor-call",
-  "consumer-value",
-];
-
-/** No generated relation kind is silently omitted by the current provider. */
-export const UNSUPPORTED_LAZY_RELATION_KINDS: readonly ProgramRelationKind[] = [];
 
 /**
  * Lazy relation provider backed by source-indexed relation recipes.
@@ -263,22 +211,9 @@ export function createLazyProgramEvidenceProvider(
   return createLazyProvider(first, second as TypeScript.Program, third as string, fourth);
 }
 
-/** Descriptive alias for callers that use the provider terminology. */
-export const createProgramEvidenceProvider = createLazyProgramEvidenceProvider;
-
-/** Root-loading alias used by bounded large-project initialization probes. */
-export function createLazyProgramEvidenceProviderForRoot(root: string, options?: ProgramEvidenceOptions): LazyProgramEvidenceProvider {
-  return createLazyProgramEvidenceProvider(root, options);
-}
-
 /** Adapt an existing eager result to the provider seam. */
 export function providerForProgramEvidence(evidence: ProgramEvidence): EvidenceRelationProvider {
   return createEvidenceRelationProvider(evidence);
-}
-
-/** Build the compact fact index used by either provider implementation. */
-export function factIndexForProgramEvidence(evidence: ProgramEvidence): ProgramFactIndex {
-  return new ProgramFactIndex(evidence.elements, evidence.sourceFiles);
 }
 
 function createLazyProvider(

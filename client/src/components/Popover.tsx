@@ -30,9 +30,6 @@ interface PopoverProps {
 // outside-click handlers of the two popovers race.
 const [openPopoverId, setOpenPopoverId] = createSignal<symbol | null>(null);
 
-/** True while any popover is open (hover cards can stand down meanwhile). */
-export const isAnyPopoverOpen = () => openPopoverId() !== null;
-
 const ENTER_MS = 120;
 const ENTER_EASING = "cubic-bezier(0.23, 1, 0.32, 1)";
 

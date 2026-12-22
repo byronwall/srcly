@@ -51,6 +51,10 @@ Each keeps every result byte-identical: checked on the solid-route, srcly `clien
 
 Recognition rules for srcly's own code never go under `src/analysis`; see srcly's `AGENTS.md`. Every analysis edit is listed above with what it changes, so it can be ported back.
 
+### Removed after the copy (2026-12-22)
+
+Code that no entry or test reached: `src/analysis/evidence-slice-cli.ts`, the scope adapters it loaded (`http-service`, `node-cli`, `serverless-handler`, `serverless-handler-support`, `solid-full-stack`), and exported functions and types with no user in `src/analysis`, `src/api`, `src/project`, `src/reports`, `src/service` and `src/srcly/contracts`.
+
 ## Left behind
 
 `src/frontend/**`, `src/server.ts`, `src/server-cli.ts`, `src/server/{routes,responses,api-*}.ts`, `src/cli/server-flags.ts`, `bin/tsx-dataflow-serve.ts`, `bin/analysis-worker.ts`, `vite.frontend.config.ts`, the other examples (`node-cli`, `http-service`, `serverless-handler`, `solid-full-stack`), and the frontend, server and HTTP tests.
