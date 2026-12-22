@@ -246,7 +246,7 @@ export default function TreemapInspector(props: {
         </Show>
         <ActionButton icon={<Network size={13} />} label="Graph" title="Show it in the dependency graph" onClick={() => go({ view: "graph", at: at() })} />
         <Show when={symbol()}>
-          <ActionButton icon={<GitFork size={13} />} label="References" title="Who uses it, in the symbol graph" onClick={() => go(refsPatch({ at: at() }))} />
+          <ActionButton icon={<GitFork size={13} />} label="References" text title="Who uses it, in the symbol graph" onClick={() => go(refsPatch({ at: at() }))} />
         </Show>
       </div>
       <Signals rows={signals()} />
@@ -310,11 +310,12 @@ export default function TreemapInspector(props: {
 
 const baseNameOf = (p: string) => p.split("/").filter(Boolean).pop() ?? p;
 
-function ActionButton(props: { icon: JSX.Element; label: string; title?: string; onClick: () => void } & Record<`data-${string}`, string | undefined>) {
+function ActionButton(props: { icon: JSX.Element; label: string; title?: string; /** Show the label beside the icon: room for one on the row. */ text?: boolean; onClick: () => void } & Record<`data-${string}`, string | undefined>) {
   const data = () => Object.fromEntries(Object.entries(props).filter(([k]) => k.startsWith("data-")));
   return (
-    <button type="button" class="rail-action rail-action-icon" title={props.title ?? props.label} aria-label={props.label} onClick={() => props.onClick()} {...data()}>
+    <button type="button" class="rail-action" classList={{ "rail-action-icon": !props.text }} title={props.title ?? props.label} aria-label={props.label} onClick={() => props.onClick()} {...data()}>
       {props.icon}
+      <Show when={props.text}>{props.label}</Show>
     </button>
   );
 }
