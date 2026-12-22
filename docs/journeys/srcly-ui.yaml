@@ -42,7 +42,7 @@ surfaces:
   view_switch:
     title: View switch
     group: shell
-    controls: [Capabilities, Treemap, Graph, 2x2, Changes, Flows, Journeys, file-type filter, color metric]
+    controls: [Capabilities, Treemap, Graph, 2x2, Changes, Flows, Journeys, Findings, file-type filter, color metric]
     global: true
     files: [client/src/viz/treemap/components/TreemapHeader.tsx, client/src/navigation/ViewTabs.tsx]
 
@@ -93,8 +93,20 @@ surfaces:
   journeys:
     title: Journeys
     group: views
-    controls: [map picker (rows by folder with scenarios, screens and freshness), proposal picker (Today, each proposal with what it lifts and costs, All, Compare proposals), Scenarios, Graph or Build, scorecard of every scenario, verdict over the lanes, step lanes per path with arrow keys, focused step with its screenshot, hidden and told tags on a step, after-launch figures on a path, surface graph with selectable moves and groups, Proposals page, map problems, freshness, rail width grip]
-    files: [client/src/viz/journeys/JourneysView.tsx, client/src/viz/journeys/JourneyScorecard.tsx, client/src/viz/journeys/JourneyBuild.tsx, client/src/viz/journeys/JourneyProposals.tsx, client/src/viz/journeys/JourneyPicker.tsx, client/src/viz/journeys/JourneyVerdict.tsx, client/src/viz/journeys/JourneyStrip.tsx, client/src/viz/journeys/JourneyScenarioNav.tsx, client/src/viz/journeys/JourneyCanvas.tsx, client/src/viz/journeys/JourneyRail.tsx, client/src/viz/journeys/model.ts, client/src/viz/journeys/shots.tsx]
+    controls: [map picker (rows by folder with scenarios, screens and freshness), proposal picker (Today, each proposal with what it lifts and costs, All, Compare proposals), "Scenarios, Graph, Build or States", scorecard of every scenario, verdict over the lanes, step lanes per path with arrow keys, focused step with its screenshot, hidden and told tags on a step, after-launch figures on a path, surface graph with selectable moves and groups, Proposals page, map problems, freshness, rail width grip]
+    files: [client/src/viz/journeys/JourneysView.tsx, client/src/viz/journeys/JourneyScorecard.tsx, client/src/viz/journeys/JourneyBuild.tsx, client/src/viz/journeys/JourneyProposals.tsx, client/src/viz/journeys/JourneyPicker.tsx, client/src/viz/journeys/JourneyVerdict.tsx, client/src/viz/journeys/JourneyStrip.tsx, client/src/viz/journeys/JourneyScenarioNav.tsx, client/src/viz/journeys/JourneyCanvas.tsx, client/src/viz/journeys/JourneyRail.tsx, client/src/viz/journeys/JourneyStates.tsx, client/src/viz/journeys/JourneyStatePanel.tsx, client/src/viz/journeys/panZoom.ts, client/src/viz/journeys/model.ts, client/src/viz/journeys/shots.tsx]
+
+  findings:
+    title: Findings
+    group: views
+    controls: [rules by stakes with counts, one rule's findings]
+    files: [client/src/viz/findings/FindingsView.tsx]
+  inspector:
+    title: Inspector
+    group: detail
+    controls: [the picked node's metrics, folders and files inside it, References]
+    note: Beside the treemap and the 2x2 only. With nothing picked it shows the folder on screen.
+    files: [client/src/viz/treemap/components/TreemapInspector.tsx]
 
   code:
     title: Code viewer
@@ -132,6 +144,7 @@ transitions:
   - {from: view_switch, to: changes, label: Changes}
   - {from: view_switch, to: flows, label: Flows}
   - {from: view_switch, to: journeys, label: Journeys}
+  - {from: view_switch, to: findings, label: Findings}
   - {from: explorer, to: treemap, label: Click a row (zooms)}
   - {from: explorer, to: code, label: Shift-Enter on a hot spot}
   - {from: explorer, to: code, label: 'Click "in <function>" under a hot spot'}
@@ -190,6 +203,105 @@ context: >-
   (Explorer, HotSpotList, HotSpotItem, MetricsTable, App header, compare/*), not measured. No data
   seed: each path assumes a repo with a scan done and, for review_pr, an open PR visible to gh.
 
+# The whole window, state by state: walked in the running app at 1440x900 on client/src, 2026-12-22. Every fact was
+# seen there; the cites say which code does it. Fixing a finding changes a fact here, so walk that state again.
+viewport:
+  window: 1440x900
+  panes:
+    side: {title: Sidebar, at: left}
+    main: {title: Main view, at: main}
+    detail: {title: Inspector, at: right}
+    over: {title: Overlay, at: over}
+  states:
+    treemap:
+      title: Treemap
+      shows: {side: explorer, main: treemap, detail: inspector}
+      shot: shots/srcly-ui/treemap.jpg
+    picked:
+      title: Folder picked
+      from: treemap
+      pick: a folder
+      about: {side: a folder, main: a folder, detail: a folder}
+      shot: shots/srcly-ui/picked.jpg
+    zoomed:
+      title: Zoomed into a folder
+      from: treemap
+      note: The folder fills the treemap and becomes the sidebar's root; nothing is picked.
+      shot: shots/srcly-ui/zoomed.jpg
+    tile_menu:
+      title: Tile menu
+      from: treemap
+      shows: {over: node_menu}
+      shot: shots/srcly-ui/tile_menu.jpg
+    code:
+      title: Code viewer
+      from: treemap
+      shows: {over: code}
+      note: It opens over whichever view is on screen; drawn here over the treemap.
+      shot: shots/srcly-ui/code.jpg
+    scatter:
+      title: 2x2
+      from: treemap
+      shows: {main: scatter}
+      shot: shots/srcly-ui/scatter.jpg
+    scatter_picked:
+      title: Folder picked in 2x2
+      from: scatter
+      pick: a folder
+      about: {side: a folder, main: a folder, detail: a folder}
+      note: The 2x2 rings every file inside the folder.
+      shot: shots/srcly-ui/scatter_picked.jpg
+    graph:
+      title: Import graph
+      from: treemap
+      shows: {main: graph, detail: null}
+      shot: shots/srcly-ui/graph.jpg
+    graph_in:
+      title: Inside a folder in the graph
+      from: graph
+      shot: shots/srcly-ui/graph_in.jpg
+    goto:
+      title: Go-to palette
+      from: graph
+      shows: {over: goto}
+      shot: shots/srcly-ui/goto.jpg
+    findings:
+      title: Findings
+      from: treemap
+      shows: {main: findings, detail: null}
+      shot: shots/srcly-ui/findings.jpg
+    findings_in:
+      title: Findings of one folder
+      from: findings
+      shot: shots/srcly-ui/findings_in.jpg
+  actions:
+    # A sidebar row: one click, two meanings, by which view is open.
+    - {in: explorer, when: [treemap, picked, zoomed], object: a folder, do: click, does: Picks it, to: picked, back: Esc, cite: "client/src/App.tsx::selectNode"}
+    - {in: explorer, when: [scatter, scatter_picked], object: a folder, do: click, does: Picks it, to: scatter_picked, back: Esc, cite: "client/src/App.tsx::selectNode"}
+    - {in: explorer, when: [graph, graph_in], object: a folder, do: click, does: Goes into it, to: graph_in, back: the browser's Back, cite: "client/src/App.tsx::selectNode"}
+    - {in: explorer, when: [findings, findings_in], object: a folder, do: click, does: Goes into it, to: findings_in, back: the browser's Back, cite: "client/src/App.tsx::selectNode"}
+    - {in: explorer, when: [treemap, picked, zoomed, scatter, scatter_picked], object: a file, do: click, does: Picks it, back: Esc, cite: "client/src/App.tsx::selectNode"}
+    - {in: explorer, when: [graph, graph_in, findings, findings_in], object: a file, do: click, does: Opens its code, to: code, back: Esc, cite: "client/src/App.tsx::selectNode"}
+    - {in: explorer, when: [treemap, picked], object: a folder, do: double-click, does: Goes into it, to: zoomed, back: the browser's Back, hint: false, cite: "client/src/App.tsx::actNode"}
+    - {in: explorer, object: a folder, do: right-click, does: nothing}
+    - {in: explorer, object: a file, do: right-click, does: nothing}
+    - {in: explorer, when: [treemap, picked, zoomed], object: a folder, do: key H, does: Hides it from the treemap, back: H again, hint: the eye button's tooltip}
+    # The same objects in the main view.
+    - {in: treemap, object: a folder, do: click, does: Picks it, to: picked, back: Esc, hint: the tile's hover card}
+    - {in: treemap, object: a folder, do: double-click, does: Goes into it, to: zoomed, back: the browser's Back, hint: the tile's hover card}
+    - {in: treemap, object: a file, do: cmd-click, does: Opens its code, to: code, back: Esc, hint: the tile's hover card}
+    - {in: treemap, object: a folder, do: right-click, does: Opens its menu, to: tile_menu, back: Esc, hint: false, cite: client/src/components/Treemap.tsx}
+    - {in: treemap, object: a file, do: right-click, does: Opens its menu, to: tile_menu, back: Esc, hint: false, cite: client/src/components/Treemap.tsx}
+    - {in: node_menu, object: a file, do: click Open code, does: Opens its code, to: code, back: Esc}
+    - {in: graph, object: a folder, do: right-click, does: Opens its menu, back: Esc, hint: the line under the graph}
+    - {in: graph, object: a file, do: right-click, does: Opens its menu, back: Esc, hint: the line under the graph}
+    - {in: graph, object: a file, do: double-click, does: Opens its code, to: code, back: Esc, hint: the line under the graph}
+    - {in: graph, do: key /, does: Opens the palette, to: goto, back: Esc, hint: the search button's tooltip}
+    # A view tab: go() leaves the pick behind.
+    - {in: view_switch, when: [treemap, picked], do: click Graph, does: Shows the import graph, to: graph, back: the browser's Back, cite: "client/src/navigation/ViewTabs.tsx::ViewTabs"}
+    - {in: view_switch, when: [treemap, picked], do: click 2x2, does: Shows the 2x2, to: scatter, back: the browser's Back, cite: "client/src/navigation/ViewTabs.tsx::ViewTabs"}
+    - {in: view_switch, when: [treemap, picked], do: click Findings, does: Shows the findings, to: findings, back: the browser's Back, cite: "client/src/navigation/ViewTabs.tsx::ViewTabs"}
+
 scenarios:
   - id: find_worst_function
     title: Find the most complex file and read its worst function
@@ -232,17 +344,18 @@ scenarios:
             why: The viewer lands on the function's line range; metrics are one rail away.
       - name: Keys today
         kind: click
+        user: power
         steps:
-          - {at: explorer, verbs: [Click], do: the Hot Spots tab above the explorer list, p: 0.8, why: The same tab as the click path.}
-          - {at: explorer, verbs: [Read], do: the first row and its value, p: 0.85, why: The same row as the click path.}
+          - {at: explorer, verbs: [Click], do: the Hot Spots tab above the explorer list, p: 0.97, why: "They open it every day; the table's visible control in their own words, up for habit."}
+          - {at: explorer, verbs: [Read], do: the first row and its value, p: 0.97, why: They know the list is worst first.}
           - at: code
             verbs: [Click]
             do: the top row to select it, then Shift-Enter
             see: The code viewer opens on the file, scrolled to the function's lines
-            p: 0.25
-            why: "A shortcut never shown: nothing on the row names it, and the one hint is the tooltip of the small 'in <function>' link, seen only by hovering that link. The table's never-shown shortcut (0.2), a little up for the tooltip."
+            p: 0.9
+            why: The table's row for a shortcut the person already uses.
             hidden: shortcut
-            told: false
+            told: "the 'in <function>' link's tooltip names Shift+Enter"
           - {at: code, verbs: [Read], do: "the function, with the metrics rail beside it", p: 0.85, why: The same landing as the click path.}
     wrong_turns:
       - at: explorer
