@@ -53,6 +53,8 @@ const freePort = () =>
     });
   });
 
+export const startOf = (c: Case, ctx: RunCtx) => (typeof c.start === "string" ? c.start : c.start(ctx));
+
 export type Served = { base: string; ctx: RunCtx; stop: () => Promise<void> };
 
 /** Start the app on its own port with its own data folder. */

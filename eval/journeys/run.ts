@@ -8,7 +8,7 @@ import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
-import { HERE, TMP, loadApp, openPage, serve, settle, setup, srclyPath, stepsHit } from "./harness/app.ts";
+import { HERE, TMP, loadApp, openPage, serve, settle, setup, srclyPath, startOf, stepsHit } from "./harness/app.ts";
 import type { App, Case } from "./harness/types.ts";
 
 const { positionals: [cmd, name, only], values: o } = parseArgs({
@@ -21,7 +21,7 @@ async function golden(app: App, c: Case): Promise<boolean> {
   const map = srclyPath(app, c);
   if (map.steps.length !== c.hits.length) { console.log(`FAIL ${app.name}/${c.id}: the path has ${map.steps.length} steps, hits has ${c.hits.length}`); return false; }
   const s = await serve(app, `golden-${app.name}-${c.id}`);
-  const { browser, page } = await openPage(s.base + c.start);
+  const { browser, page } = await openPage(s.base + startOf(c, s.ctx));
   try {
     // A do-nothing run must fail the oracle, or the oracle proves nothing.
     const idle = await Promise.resolve(c.oracle({ page, answer: "", ctx: s.ctx })).catch(() => false);

@@ -7,7 +7,7 @@ import { appendFileSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 import type { Page } from "@playwright/test";
-import { loadApp, openPage, settle, stepsHit, type Act } from "./app.ts";
+import { loadApp, openPage, settle, startOf, stepsHit, type Act } from "./app.ts";
 
 const { EVAL_APP, EVAL_CASE, EVAL_BASE, EVAL_OUT, EVAL_CTX, EVAL_MAX = "40" } = process.env as Record<string, string>;
 const { cases } = await loadApp(EVAL_APP);
@@ -15,7 +15,7 @@ const c = cases.find((x) => x.id === EVAL_CASE)!;
 const max = Number(EVAL_MAX);
 mkdirSync(EVAL_OUT, { recursive: true });
 
-const opened = await openPage(EVAL_BASE + c.start);
+const opened = await openPage(EVAL_BASE + startOf(c, JSON.parse(EVAL_CTX)));
 const { browser, context } = opened;
 let page: Page = opened.page;
 let shot = 0, used = 0, done = false, note = "";

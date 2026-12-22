@@ -43,8 +43,8 @@ export type Hit = {
 
 export type Case = {
   id: string;
-  /** Path to the page the person starts on. */
-  start: string;
+  /** Path to the page the person starts on, or a function of the run when the path holds its folder. */
+  start: string | ((ctx: RunCtx) => string);
   /** The job in the person's own words. No labels, no control names. */
   goal: string;
   /** The scenario and path in map.yaml that hold srcly's odds. `hits[i]` belongs to step i + 1 of that path. */
