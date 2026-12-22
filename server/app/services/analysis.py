@@ -883,7 +883,9 @@ def ignored_root(root: Path) -> IgnoredRoot | None:
         if root == top:
             return None
         rel = root.relative_to(top)
-        folders = [f"{p.as_posix()}/" for p in [*reversed(rel.parents), rel] if p != Path(".")]
+        # `generated/` also matches a rule for its contents (`generated/*`), which hides nothing of an empty folder.
+        last = f"{rel.as_posix()}/" if any(root.iterdir()) else rel.as_posix()
+        folders = [*(f"{p.as_posix()}/" for p in reversed(rel.parents) if p != Path(".")), last]
         out = _git_text(top, "check-ignore", "-v", "-z", "--stdin", stdin="\0".join(folders))
     except (OSError, ValueError, subprocess.SubprocessError):
         return None
