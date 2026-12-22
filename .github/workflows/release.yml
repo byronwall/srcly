@@ -76,22 +76,30 @@ jobs:
           if [ "$PART" = heavy ]; then set -- $HEAVY; else set -- $(printf -- '--ignore=%s ' $HEAVY); fi
           uv run --locked pytest -n 4 --durations=30 "$@"
 
+  # The engine tests run in two vitest shards on two runners. The typecheck and
+  # lint run once, in shard 1.
   engine:
     needs: changes
     if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/setup
       - name: Typecheck engine
+        if: matrix.shard == 1
         working-directory: engine
         run: pnpm typecheck
       - name: Lint engine
+        if: matrix.shard == 1
         working-directory: engine
         run: pnpm lint
       - name: Test engine
         working-directory: engine
-        run: pnpm test
+        run: pnpm test --shard=${{ matrix.shard }}/2
 
   package:
     needs: changes
