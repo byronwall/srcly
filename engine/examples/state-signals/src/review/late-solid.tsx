@@ -218,3 +218,77 @@ export function Apart() {
     </select>
   );
 }
+
+/** A read or a row that a local helper or a lookup stands for. */
+export function Helpers(props: { id: number }) {
+  const [query] = createSignal("");
+  const [page] = createSignal(0);
+  const [a, setA] = createSignal("");
+  const [store, setStore] = createStore<{ rows: { id: number; text: string }[]; total: string }>({ rows: [], total: "" });
+  const hasQuery = () => query().length > 0;
+  function readQuery(prefix: string) {
+    const text = query();
+    return prefix + text;
+  }
+  const readPage = () => String(page());
+  const trimmed = createMemo(() => query().trim());
+  createEffect(() => {
+    if (!hasQuery()) return;
+    const timer = setTimeout(() => void api(query()).then(setA), 100); // @late: the helper reads the query
+    onCleanup(() => clearTimeout(timer));
+  });
+  createEffect(() => {
+    if (!query()) return;
+    const timer = setTimeout(() => void api(readQuery("q=")).then(setA), 100); // @late
+    onCleanup(() => clearTimeout(timer));
+  });
+  createEffect(() => {
+    if (!trimmed()) return;
+    setTimeout(() => void api(query()).then(setA), 100); // @late
+  });
+  createEffect(on(query, () => void setTimeout(() => void api(readQuery("")).then(setA), 100))); // @late
+  createEffect(() => {
+    if (!hasQuery()) return;
+    setTimeout(() => void api(readPage()).then(setA), 100); // the page starts no run
+  });
+  createEffect(() => {
+    const key = page();
+    void api(String(key)).then((text) =>
+      setStore(produce((s) => {
+        const at = s.rows.findIndex((r) => r.id === key);
+        if (at >= 0) s.rows[at] = { id: key, text }; // its own row
+        else s.rows.push({ id: key, text });
+      })),
+    );
+    void api(String(key)).then((text) =>
+      setStore(produce((s) => {
+        const mine = s.rows.find((r) => key === r.id && !!r.text);
+        if (mine) mine.text = text; // its own row
+      })),
+    );
+    void api(String(key)).then((text) => setStore("rows", (r) => r.id === key, "text", text)); // its own row
+  });
+  createEffect(() => {
+    const key = page();
+    void api(String(key)).then((text) =>
+      setStore(produce((s) => { // @late: the first row with text is the same for every run
+        const at = s.rows.findIndex((r) => r.id === key || !!r.text);
+        s.rows[at] = { id: key, text };
+      })),
+    );
+    void api(String(key)).then((text) =>
+      setStore(produce((s) => { // @late: one total for all rows
+        s.rows[s.rows.findIndex((r) => r.id === key)].text = text;
+        s.total = text;
+      })),
+    );
+  });
+  createEffect(() => {
+    void api(String(props.id)).then((text) =>
+      setStore(produce((s) => { // @late: the row selected by now, not the one asked for
+        s.rows[s.rows.findIndex((r) => r.id === props.id)].text = text;
+      })),
+    );
+  });
+  return <p>{a() + store.total}</p>;
+}
