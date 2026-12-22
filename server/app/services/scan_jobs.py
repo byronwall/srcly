@@ -173,6 +173,7 @@ class ScanJob(ScanObserver):
     _done: threading.Event = field(default_factory=threading.Event)
     _result_json: Optional[bytes] = None
     _result_json_lock: threading.Lock = field(default_factory=threading.Lock)
+    _file_paths: Optional[frozenset[str]] = None
     # window -> (activity + findings state the bytes were built with, bytes)
     _overlay_json: dict = field(default_factory=dict)
     # window -> (the overlay bytes it compressed, gzip of them)
@@ -317,6 +318,23 @@ class ScanJob(ScanObserver):
         with self._result_json_lock:
             self._overlay_json[window] = (signature, data)
         return signature, data
+
+    def file_paths(self) -> frozenset[str]:
+        """
+        The scan tree's file paths, from the JSON the overlay counts over (a cached job has only that): the
+        Findings view counts a finding only where the tree has its file.
+        """
+        if self._file_paths is None:
+            out: set[str] = set()
+            stack = [json.loads(self.result_json())]
+            while stack:
+                node = stack.pop()
+                if node.get("type") == "file":
+                    out.add(node.get("path", ""))
+                elif node.get("type") == "folder":
+                    stack.extend(node.get("children") or [])
+            self._file_paths = frozenset(out)
+        return self._file_paths
 
     def start_findings(self) -> None:
         if self.findings_job is None:

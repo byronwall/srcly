@@ -2,6 +2,7 @@ import { createEffect, createMemo, createResource, createSignal, For, Match, on,
 import { go, location, replace } from "../../navigation/store";
 import { scanStore } from "../../state/scanStore";
 import { ViewTools } from "../viewToolbar";
+import { DataflowChecks } from "../../components/CodeModal/DataflowChecks";
 import { byFolder, fetchFindingRows, filterRows, naAt, scopeOf, STAKES, type FindingRow, type FindingsPayload, type RuleEntry, type Stakes } from "./model";
 
 const PAGE = 50;
@@ -16,7 +17,7 @@ export default function FindingsView(props: { rootPath: string; onOpenAt: (at: s
   const scope = () => scopeOf(location().at);
   // The tree's findings status changes when the checks finish: read the rows again then.
   const status = () => (scanStore.data()?.findings as { status?: string } | undefined)?.status;
-  const [data] = createResource(
+  const [data, { refetch }] = createResource(
     () => (scanStore.scanId() ? { id: scanStore.scanId()!, at: scope(), status: status() } : null),
     (k) => fetchFindingRows(k.id, k.at),
   );
@@ -26,6 +27,10 @@ export default function FindingsView(props: { rootPath: string; onOpenAt: (at: s
   const rows = createMemo(() => filterRows(latest()?.rows ?? [], rule(), stakes()));
   // No check covered this scope (the tree reads N/A here): say why rather than "0 findings".
   const unchecked = createMemo(() => naAt(scanStore.data() as any, scope(), "finding_count"));
+  // Data flow ran, but no file in this scope is in its program (the tree's data-flow metrics are N/A here): not a 0.
+  const flowUnchecked = createMemo(() =>
+    latest()?.dataflow.status === "ok" && !latest()?.dataflow.total ? naAt(scanStore.data() as any, scope(), "dataflow_impossible_defenses") : null,
+  );
   const [shown, setShown] = createSignal(PAGE);
   createEffect(on([rule, stakes, scope], () => setShown(PAGE), { defer: true }));
 
@@ -44,7 +49,18 @@ export default function FindingsView(props: { rootPath: string; onOpenAt: (at: s
             <span class="font-semibold text-[var(--plc-on-surface)]" title={unchecked() ?? undefined}>
               {!latest()!.total && unchecked() ? "Not checked here" : `${nf.format(latest()!.total ?? 0)} findings`}
             </span>
+            <Show when={latest()!.outside}>
+              <span title="Checkers reported these on files the scan skips (git-ignored, or outside this folder): listed below, in no folder's count" data-findings-outside>
+                + {nf.format(latest()!.outside)} on skipped files
+              </span>
+            </Show>
             <span>{latest()!.checks.filter((c) => c.status === "ok").length} checks ran</span>
+            <Show
+              when={latest()!.dataflow.status === "ok" && !flowUnchecked()}
+              fallback={<span title={flowUnchecked() ?? latest()!.dataflow.reason}>{flowUnchecked() ? "data flow not analyzed here" : "data flow not checked"}</span>}
+            >
+              <span data-findings-dataflow-total>+ {nf.format(latest()!.dataflow.total ?? 0)} from data flow</span>
+            </Show>
             <Show when={!latest()!.complete}>
               <span
                 class="text-[var(--plc-warning)]"
@@ -73,7 +89,7 @@ export default function FindingsView(props: { rootPath: string; onOpenAt: (at: s
         <Match when={latest()}>
           {(d) => (
             <>
-              <RuleList data={d()} rule={rule()} stakes={stakes()} onPick={pick} />
+              <RuleList data={d()} rule={rule()} stakes={stakes()} onPick={pick} onDataflow={() => void refetch()} flowUnchecked={flowUnchecked()} />
               <section class="min-w-0 flex-1 overflow-y-auto px-4 py-3" aria-label="Findings" data-findings-list>
                 <div class="mb-2 flex items-baseline gap-2 text-[13px] tabular-nums">
                   <span class="font-semibold" data-findings-shown title={unchecked() ?? undefined}>
@@ -157,7 +173,14 @@ function Note(props: { children: any }) {
 }
 
 /** Bug, Dead, Style, each with its rules and true counts. A click picks a rule; a group head picks the level. */
-function RuleList(props: { data: FindingsPayload; rule?: string; stakes?: Stakes; onPick: (r?: RuleEntry, level?: Stakes) => void }) {
+function RuleList(props: {
+  data: FindingsPayload;
+  rule?: string;
+  stakes?: Stakes;
+  onPick: (r?: RuleEntry, level?: Stakes) => void;
+  onDataflow: () => void;
+  flowUnchecked: string | null;
+}) {
   const max = () => Math.max(1, ...props.data.rules.map((r) => r.count));
   return (
     <nav class="w-[248px] shrink-0 overflow-y-auto border-r border-[var(--plc-border)] px-2 py-3" aria-label="Rules" data-findings-rules>
@@ -189,12 +212,15 @@ function RuleList(props: { data: FindingsPayload; rule?: string; stakes?: Stakes
                         class="group relative flex w-full items-baseline gap-2 rounded px-1.5 py-[3px] text-left text-[12px] hover:bg-[var(--plc-surface-hover)]"
                         classList={{ "bg-[var(--plc-surface-muted)] font-semibold": on() }}
                         aria-pressed={on()}
-                        title={r.status === "ran" ? r.rule : `${r.rule}: ${r.reason}`}
+                        title={r.source === "dataflow" ? `${r.rule}: from the saved data-flow run` : r.status === "ran" ? r.rule : `${r.rule}: ${r.reason}`}
                         data-rule={r.rule}
                         data-rule-stakes={r.stakes}
                         onClick={() => props.onPick(on() ? undefined : r)}
                       >
                         <span class="min-w-0 flex-1 truncate font-mono text-[11.5px]">{r.rule}</span>
+                        <Show when={r.source === "dataflow"}>
+                          <span class="shrink-0 text-[10.5px] text-[var(--plc-on-subtle)]">flow</span>
+                        </Show>
                         <span class="plc-data-sm shrink-0 tabular-nums text-[var(--plc-on-muted)]" data-rule-count>
                           {nf.format(r.count)}
                           {r.status === "ran" ? "" : "*"}
@@ -212,7 +238,37 @@ function RuleList(props: { data: FindingsPayload; rule?: string; stakes?: Stakes
           );
         }}
       </For>
+      <DataflowSource data={props.data} onDone={props.onDataflow} unchecked={props.flowUnchecked} />
     </nav>
+  );
+}
+
+/**
+ * The data-flow source under the rules: its subtotal when its findings are in the list, else why not (never run,
+ * or run on older source, whose findings stay hidden) with the data-flow check that saves them, and the CLI.
+ */
+function DataflowSource(props: { data: FindingsPayload; onDone: () => void; unchecked: string | null }) {
+  const flow = () => props.data.dataflow;
+  const stale = () => flow().reason.startsWith("Checked on older source");
+  return (
+    <div
+      class="mt-1 border-t border-[var(--plc-divider)] px-1.5 pt-2 text-[12px]"
+      data-findings-dataflow={props.unchecked ? "na-here" : flow().status}
+    >
+      <div class="flex items-baseline gap-2">
+        <span class="text-[11px] font-semibold uppercase tracking-wide text-[var(--plc-on-subtle)]">Data flow</span>
+        <span class="plc-data-sm ml-auto text-[var(--plc-on-muted)]">
+          {props.unchecked ? "not analyzed here" : flow().status === "ok" ? nf.format(flow().total ?? 0) : stale() ? "older source" : "not checked"}
+        </span>
+      </div>
+      <Show when={props.unchecked}>
+        <p class="mt-1 text-[11.5px] leading-snug text-[var(--plc-on-muted)]">{props.unchecked}</p>
+      </Show>
+      <Show when={flow().status !== "ok"}>
+        <p class="mt-1 text-[11.5px] leading-snug text-[var(--plc-on-muted)]">{flow().reason}</p>
+        <DataflowChecks offers={[{ kind: "facts", refresh: stale() }]} onDone={props.onDone} />
+      </Show>
+    </div>
   );
 }
 

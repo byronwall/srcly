@@ -39,11 +39,14 @@ export interface FindingRow {
   /** Where a click opens: its own line when in scope, else its first site in scope; null outside the scan. */
   open: { path: string; line: number } | null;
   has_safe_fix: boolean;
+  /** Names no scanned file (a git-ignored file a checker read, a file outside the root): listed at the root only, in no total. */
+  outside: boolean;
 }
 
 export interface RuleEntry {
   rule: string;
   stakes: Stakes;
+  source: "checks" | "dataflow";
   count: number;
   /** `ran` is a complete count; anything else names why in `reason`. */
   status: string;
@@ -54,13 +57,17 @@ export interface FindingsPayload {
   status: "ok" | "running" | "na";
   reason: string;
   at: string;
-  /** The findings found here; null until the checks finish. */
+  /** The checks' findings found here (the tree's count); null until the checks finish. */
   total: number | null;
+  /** The checks' findings listed here that name no scanned file, so the tree (and `total`) has none of them. */
+  outside: number;
   /** Every checker that could report one ran in full. */
   complete: boolean;
   levels: Partial<Record<Stakes, number>>;
   checks: FindingsTool[];
   not_checked: { checker: string; reason: string }[];
+  /** Saved data-flow findings for these files: `ok` with their subtotal here, or N/A naming why (never run, older source). */
+  dataflow: { status: "ok" | "na"; reason: string; total: number | null };
   rules: RuleEntry[];
   rows: FindingRow[];
 }

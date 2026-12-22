@@ -1,7 +1,7 @@
 import { For, Show, createEffect, createSignal, on, onCleanup } from "solid-js";
 import { cancelCheck, fetchCheck, startCheck, type CheckKind, type CheckSnapshot } from "../../services/scanJobs";
 import { scanStore } from "../../state/scanStore";
-import { offeredChecks } from "./checksModel";
+import { offeredChecks, type Offer } from "./checksModel";
 
 const COPY: Record<CheckKind, { title: string; scope: string }> = {
   facts: { title: "data-flow check", scope: "usually takes seconds" },
@@ -9,15 +9,16 @@ const COPY: Record<CheckKind, { title: string; scope: string }> = {
 };
 
 /**
- * Run the data-flow check behind this file's N/A rows (#877). The render-path check says what it covers
- * and asks first; either one shows progress, can be cancelled and retried, and on success the scan's
- * values are fetched again, so the open file updates in place.
+ * Run the data-flow check behind this file's N/A rows (#877), or the `offers` a caller names (the Findings
+ * view offers the data-flow check, which saves the data-flow findings). The render-path check says what it
+ * covers and asks first; either one shows progress, can be cancelled and retried, and on success the scan's
+ * values are fetched again, so the open file updates in place, and `onDone` runs.
  */
-export function DataflowChecks(props: { fileNode: any }) {
+export function DataflowChecks(props: { fileNode?: any; offers?: Offer[]; onDone?: () => void }) {
   const [snap, setSnap] = createSignal<CheckSnapshot>({ status: "idle" });
   const [asking, setAsking] = createSignal<CheckKind | null>(null);
   const [failure, setFailure] = createSignal("");
-  const offers = () => offeredChecks(props.fileNode?.metrics);
+  const offers = () => props.offers ?? offeredChecks(props.fileNode?.metrics);
   const rootName = () => String(scanStore.data()?.name ?? "this folder");
 
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -26,7 +27,10 @@ export function DataflowChecks(props: { fileNode: any }) {
       const next = await fetchCheck(id);
       setSnap(next);
       if (next.status === "running") timer = setTimeout(() => void poll(id), 1000);
-      else if (next.status === "done") await scanStore.reloadResult();
+      else if (next.status === "done") {
+        await scanStore.reloadResult();
+        props.onDone?.();
+      }
     } catch (err) {
       setFailure(String(err instanceof Error ? err.message : err));
     }
