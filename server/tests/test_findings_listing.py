@@ -229,7 +229,8 @@ def test_a_rule_that_could_not_finish_never_reads_as_a_clean_count(tmp_path):
     tree_result = run_tools(root, [BuiltinTsTool(root)])
     tree_result.tools[0].unread = {str(locked): "permission denied"}
     assert overlay.file_counts(str(locked), tree_result, {})[0] is None
-    assert overlay.file_counts(str(root / "ok.ts"), tree_result, {str(root / "ok.ts"): [1, 0]})[0] == 1
+    ok_ids = {i for i, f in enumerate(tree_result.findings) if f.path == str(root / "ok.ts")}
+    assert overlay.file_counts(str(root / "ok.ts"), tree_result, {str(root / "ok.ts"): ok_ids})[0] == 1
 
 
 def test_an_eslint_parse_error_leaves_that_file_unchecked(tmp_path):

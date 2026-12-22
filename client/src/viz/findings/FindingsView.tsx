@@ -1,8 +1,8 @@
 import { createEffect, createMemo, createResource, createSignal, For, Match, on, Show, Switch } from "solid-js";
-import { location, replace } from "../../navigation/store";
+import { go, location, replace } from "../../navigation/store";
 import { scanStore } from "../../state/scanStore";
 import { ViewTools } from "../viewToolbar";
-import { fetchFindingRows, filterRows, naAt, scopeOf, STAKES, type FindingRow, type FindingsPayload, type RuleEntry, type Stakes } from "./model";
+import { byFolder, fetchFindingRows, filterRows, naAt, scopeOf, STAKES, type FindingRow, type FindingsPayload, type RuleEntry, type Stakes } from "./model";
 
 const PAGE = 50;
 const nf = new Intl.NumberFormat("en-US");
@@ -89,6 +89,9 @@ export default function FindingsView(props: { rootPath: string; onOpenAt: (at: s
                     </button>
                   </Show>
                 </div>
+                <Show when={rule() || stakes()}>
+                  <Where rows={rows()} onPick={(name) => go({ at: scope() ? `${scope()}/${name}` : name })} />
+                </Show>
                 <Show when={rows().length} fallback={
                     <p class="text-[13px] text-[var(--plc-on-muted)]" data-findings-empty={unchecked() ? "na" : "clean"}>
                       {unchecked() ? `Not checked here: ${unchecked()}` : "No findings here."}
@@ -112,6 +115,40 @@ export default function FindingsView(props: { rootPath: string; onOpenAt: (at: s
         </Match>
       </Switch>
     </div>
+  );
+}
+
+/** Where the picked findings sit one level down, most first: the folder to start in, and a click to go there. */
+function Where(props: { rows: FindingRow[]; onPick: (name: string) => void }) {
+  const [all, setAll] = createSignal(false);
+  const folders = createMemo(() => byFolder(props.rows));
+  const max = () => Math.max(1, ...folders().map((f) => f.count));
+  return (
+    <Show when={folders().length > 1}>
+      <div class="mb-3 flex flex-wrap items-center gap-1.5 text-[12px]" aria-label="By folder" data-findings-where>
+        <span class="text-[var(--plc-on-subtle)]">By folder</span>
+        <For each={all() ? folders() : folders().slice(0, 8)}>
+          {(f) => (
+            <button
+              type="button"
+              class="relative inline-flex items-baseline gap-1.5 overflow-hidden rounded border border-[var(--plc-border)] px-1.5 py-0.5 hover:bg-[var(--plc-surface-hover)]"
+              title={`Show the findings in ${f.name}`}
+              data-findings-folder={f.name}
+              onClick={() => props.onPick(f.name)}
+            >
+              <span class="font-mono text-[11.5px]">{f.name}</span>
+              <span class="plc-data-sm tabular-nums text-[var(--plc-on-muted)]">{nf.format(f.count)}</span>
+              <i class="absolute bottom-0 left-0 h-[2px] bg-[var(--plc-accent)] opacity-50" style={{ width: `${(f.count / max()) * 100}%` }} />
+            </button>
+          )}
+        </For>
+        <Show when={folders().length > 8 && !all()}>
+          <button type="button" class="rail-more" onClick={() => setAll(true)}>
+            {folders().length - 8} more
+          </button>
+        </Show>
+      </div>
+    </Show>
   );
 }
 
