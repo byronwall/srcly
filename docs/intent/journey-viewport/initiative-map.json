@@ -1,0 +1,262 @@
+{
+  "schema_version": "0.5.0",
+  "initiative": {
+    "title": "Journeys for a whole viewport",
+    "slug": "journey-viewport",
+    "scale": "capability",
+    "current_phase": "shape",
+    "last_updated": "2026-12-22",
+    "summary": "An optional viewport layer for journeys maps: panes, states and actions as facts, with findings worked out from them.",
+    "status": "planned",
+    "next_action": "Byron answers question round 1; then run the first proof on srcly's viewer"
+  },
+  "artifacts": {
+    "intent_brief": {
+      "path": "intent-brief.md",
+      "status": "current",
+      "updated_at": "2026-12-22"
+    },
+    "brainstorm": {
+      "path": "brainstorm.md",
+      "status": "not-requested",
+      "updated_at": null
+    },
+    "shape_brief": {
+      "path": "shape-brief.md",
+      "status": "draft",
+      "updated_at": "2026-12-22"
+    },
+    "implementation_plan": {
+      "path": "implementation-plan.md",
+      "status": "not-created",
+      "updated_at": null
+    }
+  },
+  "sources": [
+    {
+      "id": "S1",
+      "type": "transcript",
+      "location": "https://notes.apps.byroni.us/docs/cmxz1twwd0000li1s6p28o847",
+      "anchor": "recording of 2026-12-22, 0:00-19:43",
+      "authority": "user"
+    },
+    {
+      "id": "S2",
+      "type": "doc",
+      "location": "eval/journeys/findings.md",
+      "anchor": "Changes to make in srcly, in order",
+      "authority": "repo"
+    },
+    {
+      "id": "S3",
+      "type": "doc",
+      "location": "eval/journeys/fields-test.md",
+      "anchor": "Result: no field goes into srcly",
+      "authority": "repo"
+    },
+    {
+      "id": "S4",
+      "type": "repo",
+      "location": "client/src/App.tsx",
+      "anchor": "selectNode",
+      "authority": "repo"
+    },
+    {
+      "id": "S5",
+      "type": "repo",
+      "location": "eval/journeys/results/srcly/hide_file.*.json",
+      "anchor": "first action of all 6 runs",
+      "authority": "repo"
+    },
+    {
+      "id": "S6",
+      "type": "doc",
+      "location": "https://fuzzmap.pages.dev",
+      "anchor": "home page",
+      "authority": "inferred"
+    }
+  ],
+  "intent": {
+    "claims": [
+      {
+        "id": "C1",
+        "statement": "A map describes every pane on screen at once, and what each is about.",
+        "kind": "required behavior",
+        "commitment": "repeated",
+        "status": "active",
+        "sources": [
+          "S1"
+        ],
+        "confidence": "high"
+      },
+      {
+        "id": "C2",
+        "statement": "State is hierarchical: the shell stays and a selection changes parts of it.",
+        "kind": "constraint",
+        "commitment": "repeated",
+        "status": "active",
+        "sources": [
+          "S1"
+        ],
+        "confidence": "high"
+      },
+      {
+        "id": "C3",
+        "statement": "Visible panes that show different states are found and named.",
+        "kind": "required behavior",
+        "commitment": "repeated",
+        "status": "active",
+        "sources": [
+          "S1"
+        ],
+        "confidence": "high"
+      },
+      {
+        "id": "C4",
+        "statement": "Several routes to one place are intended, not a fault.",
+        "kind": "constraint",
+        "commitment": "explicit",
+        "status": "active",
+        "sources": [
+          "S1"
+        ],
+        "confidence": "high"
+      },
+      {
+        "id": "C5",
+        "statement": "What one control can do, and how a person tells which, is listed.",
+        "kind": "required behavior",
+        "commitment": "explicit",
+        "status": "active",
+        "sources": [
+          "S1"
+        ],
+        "confidence": "high"
+      },
+      {
+        "id": "C6",
+        "statement": "A dedicated Command-K is not argued away because another control could hold its functions.",
+        "kind": "anti-goal",
+        "commitment": "repeated",
+        "status": "active",
+        "sources": [
+          "S1"
+        ],
+        "confidence": "high"
+      },
+      {
+        "id": "C7",
+        "statement": "The map considers surprise, recovery and discovery of other routes.",
+        "kind": "required behavior",
+        "commitment": "explicit",
+        "status": "active",
+        "sources": [
+          "S1"
+        ],
+        "confidence": "high"
+      },
+      {
+        "id": "C8",
+        "statement": "This is an advanced layer for a working app; simple apps stay simple to map.",
+        "kind": "constraint",
+        "commitment": "explicit",
+        "status": "active",
+        "sources": [
+          "S1"
+        ],
+        "confidence": "high"
+      },
+      {
+        "id": "C9",
+        "statement": "The payoff is seeing where a context menu, a key or a context-aware Command-K belongs.",
+        "kind": "outcome",
+        "commitment": "explicit",
+        "status": "active",
+        "sources": [
+          "S1"
+        ],
+        "confidence": "high"
+      },
+      {
+        "id": "C10",
+        "statement": "A drawing of every state, like Fuzz Map, is the reference picture.",
+        "kind": "example",
+        "commitment": "illustrative",
+        "status": "active",
+        "sources": [
+          "S1",
+          "S6"
+        ],
+        "confidence": "high"
+      },
+      {
+        "id": "C11",
+        "statement": "Guessed step fields if_wrong and actions failed their test and stay out.",
+        "kind": "constraint",
+        "commitment": "derived",
+        "status": "active",
+        "sources": [
+          "S3"
+        ],
+        "confidence": "high"
+      }
+    ],
+    "themes": [],
+    "conflicts": [],
+    "human_questions": []
+  },
+  "brainstorm": {
+    "status": "not-requested",
+    "requested_count": 7,
+    "options": [],
+    "selected_option": null
+  },
+  "shape": {
+    "status": "draft",
+    "appetite": "Three or four stacked PRs",
+    "problem": "A step stands on one surface, so a map cannot say what is on screen together.",
+    "recommended_shape": "An optional viewport block of panes, inherited states and actions; findings derived from facts; a States view.",
+    "success_moves": [
+      "Prove the findings on a hand-written map before building a loader or a view",
+      "Findings never change odds, so existing maps and scores cannot regress",
+      "A state inherits and lists only changes, so a map stays short to write",
+      "Each finding can be closed with a written reason, so intended differences stay quiet"
+    ],
+    "first_proof": {
+      "question": "Do findings worked out from pane facts name true problems that the current srcly map misses?",
+      "artifact": "A hand-written viewport block for srcly's viewer and a throwaway script",
+      "decision_rule": "Build when at least 5 findings are true and new and at most 1 in 4 is noise; otherwise stop"
+    },
+    "rabbit_holes": [
+      "A crawler that drives any app",
+      "A score for coherence"
+    ],
+    "open_decisions": [
+      "What counts as panes that agree",
+      "Which view comes first"
+    ]
+  },
+  "implementation": {
+    "status": "not-started",
+    "repository_snapshot": {
+      "root": null,
+      "revision": null,
+      "worktree_status": null,
+      "subsystems": [],
+      "test_commands": [],
+      "deployment_surfaces": []
+    },
+    "dependencies": [],
+    "fast_local_loop": null,
+    "milestones": [],
+    "cut_line": [],
+    "open_decisions": []
+  },
+  "history": [
+    {
+      "date": "2026-12-22",
+      "change": "Intent recovered and shape drafted from the voice note, the evals and a probe of srcly's viewer."
+    }
+  ],
+  "closure": null
+}
