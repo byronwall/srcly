@@ -150,11 +150,14 @@ jobs:
         run: .github/scripts/needs-passed.sh
 
   # Data flow smoke in a real browser: the engine on examples/solid-route
-  # through the API and the client (client/e2e). The 80 tests run in two halves
-  # on two runners, each with one worker: dataflow.spec.ts and the small specs
-  # in one (about 200 s), every other spec in the other (about 205 s). A new
-  # spec file goes to `rest`. `browser` is a required check: it passes only when
-  # both halves passed.
+  # through the API and the client (client/e2e). The 80 tests run in four groups
+  # on four runners, each with one worker, about 90-130 s of tests each:
+  # - flow-a: dataflow.spec.ts up to its "Data flow on solid-route" tests,
+  # - flow-b: the rest of dataflow.spec.ts (the describe titles in FLOW_B),
+  # - recovery: recovery, journeys, changes and scatter,
+  # - rest: every other spec, so a new spec file runs there.
+  # Playwright's --grep matches "<file> <describe> <title>". `browser` is a
+  # required check: it passes only when every group passed.
   e2e:
     needs: changes
     if: needs.changes.outputs.code == 'true'
@@ -163,10 +166,12 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [dataflow, rest]
+        part: [flow-a, flow-b, recovery, rest]
     env:
       PART: ${{ matrix.part }}
-      SPECS: "(^| )(dataflow|dataflow-checks|compare|findings|treemap)\\.spec\\.ts "
+      DATAFLOW: "(^| )dataflow\\.spec\\.ts "
+      FLOW_B: "(^| )dataflow\\.spec\\.ts (Field labels on|Stale sources|Data flow in dark mode|Symbol view on|the trace question names)"
+      RECOVERY: "(^| )(recovery|journeys|changes|scatter)\\.spec\\.ts "
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/setup
@@ -176,7 +181,12 @@ jobs:
       - name: Browser smoke
         working-directory: client
         run: |
-          if [ "$PART" = dataflow ]; then pnpm e2e --grep "$SPECS"; else pnpm e2e --grep-invert "$SPECS"; fi
+          case "$PART" in
+            flow-a) pnpm e2e --grep "$DATAFLOW" --grep-invert "$FLOW_B" ;;
+            flow-b) pnpm e2e --grep "$FLOW_B" ;;
+            recovery) pnpm e2e --grep "$RECOVERY" ;;
+            *) pnpm e2e --grep-invert "$DATAFLOW|$RECOVERY" ;;
+          esac
       - uses: actions/upload-artifact@v4
         if: always()
         with:
