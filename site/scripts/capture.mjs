@@ -137,10 +137,12 @@ const views = [
     steps: async (page) => page.getByText("Risk metrics", { exact: true }).first().waitFor(),
   },
   {
-    // Change Lens over the commits that built it: a fixed range, so a rerun next month still has edits.
-    name: "changes", url: app(clone, { view: "changes", cw: "custom", cbase: "e17633f", cs: "client/src/navigation/location.ts::parseLocation" }),
+    // Change Lens over the 30 commits before the captured revision: the range moves with --ref, so a rerun always has edits.
+    name: "changes", url: app(clone, { view: "changes", cw: "custom", cbase: "HEAD~30", cm: "net", cs: "client/src/viz/treemap/components/TreemapCanvas.tsx::TreemapCanvas.paint" }),
     ready: '[data-change-lens][data-lens-state="ready"]', delay: 1500,
   },
+  { name: "journeys", url: app(clone, { view: "journeys", jmap: "docs/journeys/srcly-ui.yaml", jmode: "graph" }), delay: 2500 },
+  { name: "flows", url: app(clone, { view: "flows" }), delay: 2500 },
   { name: "symbols", url: app(fixture, { view: "graph", symbols: "src/routes/notes/[id].tsx#NotePage" }), delay: 4000 },
   { name: "data-flow", url: app(fixture, { view: "graph", anchor: "src/routes/notes/[id].tsx@NotePage:6", dir: "forward" }), ready: "text=Where the trace stops", delay: 2000 },
 ];
