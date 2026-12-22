@@ -115,3 +115,29 @@ def test_the_cli_reads_the_projections_root_cell_for_every_rule(tmp_path: Path):
         assert (got[1] == want) if want else got[1] not in ("ran", "partial"), (rule, entry["status"], cell)
     codes = diagnostic_codes()
     assert codes is None or {"TS6133", "TS6196", "TS6198"} <= codes
+
+
+def test_a_level_is_read_from_the_checkers_that_can_report_it(tmp_path: Path):
+    """#1149: a folder that only a dead-code check read has no Bug number; one that tsc read has 0."""
+    root = tmp_path.resolve()
+    dead, typed = root / "js" / "a.js", root / "ts" / "b.ts"
+    ran = lambda name, f, rules: ToolRun(id=name, tool=name, label=name, source="project", root=str(root), extensions=[f.suffix], files=[str(f)], rules=rules)  # noqa: E731
+    result = FindingsResult(root=str(root), status="ok", tools=[ran("srcly-reachability", dead, ["unused-export"]), ran("tsc", typed, None)], findings=[])
+    view = Projection(root, result, None, frozenset({str(dead), str(typed)}))
+    bug, unused = view.cells(level="bug"), view.cells(level="dead")
+    assert bug["na"] == {"js": "No checker of bug-level rules for .js files", "js/a.js": "No checker of bug-level rules for .js files"}
+    assert "js" not in unused["na"] and set(unused["na"]) == {"ts", "ts/b.ts"}
+    assert view.cell(level="bug", at="ts")["count"] == 0 and view.cell(at="js")["count"] == 0
+
+
+def test_a_reused_scan_is_the_one_a_file_reads(tmp_path: Path, monkeypatch):
+    """#1107: inner, outer, then inner again: the viewer reads the inner folder's checks."""
+    from app.services.findings import jobs
+
+    monkeypatch.setattr(jobs.FindingsJob, "run", lambda self: None)
+    monkeypatch.setattr(jobs.runner, "tools_signature", lambda root: "s")
+    manager, inner = jobs.FindingsJobManager(), tmp_path / "in"
+    first = manager.start(inner, "f")
+    outer = manager.start(tmp_path, "f")
+    assert manager.for_file(inner / "a.ts") is outer
+    assert manager.start(inner, "f") is first and manager.for_file(inner / "a.ts") is first
