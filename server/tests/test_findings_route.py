@@ -131,7 +131,11 @@ def test_dataflow_findings_rank_with_the_checks_and_never_move_the_checks_total(
     got = surface.payload(_view(root, result, *src, flow=FactsReport(str(root), "ok", result=_result())))
     assert got["total"] == 1  # the checks' count, as the tree shows it
     # The five faults of the saved facts; the outside write and the I/O site are facts, not rows.
+    kinds = got["dataflow"].pop("kinds")
     assert got["dataflow"] == {"status": "ok", "reason": "", "total": 5, "here": ""}
+    # Every kind it can list, and they add up to the subtotal.
+    assert {k["rule"] for k in kinds} == {"impossible-defense", "repeated-fork", "context-relay", "broad-prop-bundle", "dropped-promise"}
+    assert sum(k["count"] or 0 for k in kinds) == 5
     flow_rows = [r for r in got["rows"] if r["source"] == "dataflow"]
     assert {(r["rule"], r["stakes"], r["tool"]) for r in flow_rows} >= {("impossible-defense", "dead", "data flow"), ("context-relay", "style", "data flow")}
     assert [r["id"] for r in got["rows"] if r["source"] == "checks"] == [0]  # check ids stay put
@@ -140,9 +144,13 @@ def test_dataflow_findings_rank_with_the_checks_and_never_move_the_checks_total(
     assert [r["stakes"] for r in got["rows"]][:2] == ["bug", "dead"] and got["rows"][-1]["stakes"] == "style"
     assert {"rule": "impossible-defense", "stakes": "dead", "source": "dataflow", "count": 2, "outside": 0, "status": "ran", "reason": ""} in got["rules"]
     assert surface.payload(_view(root, result, *src, flow=FactsReport(str(root), "ok", result=_result())), at="src/View.tsx")["dataflow"]["total"] == 2
+    # A file with no JSX has no forks to look for: N/A with why, not 0.
+    plain = surface.payload(_view(root, result, *src, flow=FactsReport(str(root), "ok", result=_result())), at="src/app.ts")["dataflow"]["kinds"]
+    fork = next(k for k in plain if k["rule"] == "repeated-fork")
+    assert fork["count"] is None and "JSX" in fork["reason"]
 
     # Never run, or run on older source: no rows, the reason named, no subtotal.
     for reason in (NOT_RUN, STALE):
         none = surface.payload(_view(root, result, *src, flow=FactsReport(str(root), "na", reason)))
-        assert none["dataflow"] == {"status": "na", "reason": reason, "total": None, "here": ""}
+        assert none["dataflow"] == {"status": "na", "reason": reason, "total": None, "here": "", "kinds": []}
         assert [r["source"] for r in none["rows"]] == ["checks"]
