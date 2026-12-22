@@ -10,9 +10,41 @@ permissions:
   contents: read
 
 jobs:
+  # Whether the PR changes code. A PR that changes only docs or the public site
+  # skips the code jobs, and `build` and `browser` pass without them. Required
+  # checks must still report, so this is a job, not a `paths` filter on the
+  # workflow. Tag and manual runs always run everything.
+  changes:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      code: ${{ steps.diff.outputs.code }}
+    steps:
+      - id: diff
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          if [ -z "$PR" ]; then echo "code=true" >> "$GITHUB_OUTPUT"; exit 0; fi
+          gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR/files" \
+            --jq '.[] | .filename, (.previous_filename // empty)' > files.txt
+          cat files.txt
+          # docs/, site/ and top-level Markdown are not code. docs/CODE_MAP.md is:
+          # server/tests/test_code_map.py checks it.
+          if grep -qvE '^(docs/|site/|[^/]+\.md$)' files.txt || grep -qx 'docs/CODE_MAP.md' files.txt; then
+            echo "code=true" | tee -a "$GITHUB_OUTPUT"
+          else
+            echo "code=false" | tee -a "$GITHUB_OUTPUT"
+          fi
+
   # `build` is a required check. It waits for the three code jobs below, which
-  # run side by side, and passes only when each of them passed.
+  # run side by side, and passes only when each of them passed (or, on a
+  # docs-only PR, when each was skipped).
   server:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -25,6 +57,8 @@ jobs:
         run: uv run --locked pytest -n 4
 
   engine:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -40,6 +74,8 @@ jobs:
         run: pnpm test
 
   package:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -72,15 +108,17 @@ jobs:
 
   build:
     if: always()
-    needs: [server, engine, package]
+    needs: [changes, server, engine, package]
     runs-on: ubuntu-latest
     steps:
-      - name: Every code job passed
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: .github/scripts
+      - name: Every code job passed, or each was skipped on a docs-only PR
         env:
           RESULTS: ${{ toJSON(needs) }}
-        run: |
-          echo "$RESULTS" | jq -r 'to_entries[] | "\(.key): \(.value.result)"'
-          echo "$RESULTS" | jq -e 'all(.[]; .result == "success")' > /dev/null
+          CODE: ${{ needs.changes.outputs.code }}
+        run: .github/scripts/needs-passed.sh
 
   # Data flow smoke in a real browser: the engine on examples/solid-route
   # through the API and the client (client/e2e). The 80 tests run in two halves
@@ -89,6 +127,8 @@ jobs:
   # spec file goes to `rest`. `browser` is a required check: it passes only when
   # both halves passed.
   e2e:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     strategy:
@@ -120,15 +160,17 @@ jobs:
 
   browser:
     if: always()
-    needs: [e2e]
+    needs: [changes, e2e]
     runs-on: ubuntu-latest
     steps:
-      - name: Both halves passed
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: .github/scripts
+      - name: Both halves passed, or they were skipped on a docs-only PR
         env:
-          RESULT: ${{ needs.e2e.result }}
-        run: |
-          echo "e2e: $RESULT"
-          test "$RESULT" = success
+          RESULTS: ${{ toJSON(needs) }}
+          CODE: ${{ needs.changes.outputs.code }}
+        run: .github/scripts/needs-passed.sh
 
   # The data-flow coverage gate runs in survey.yml.
 
