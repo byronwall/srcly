@@ -25,7 +25,7 @@ What this cannot show:
 - **This mockup is close to the page.** It is the app's own HTML and styles with one line added, and the built page matches it. A rough sketch, or a new screen, may not predict as well.
 - One job, one model, one app. The same agent drew the mockup, built the page and wrote the prediction.
 
-The built page differs from the mockup in small ways: a hover tint stays on the button after a click, a source popover sits 2 px lower, and every control on the other pages works. The fix is commit `11e178b` in [job-hunt-kit 5](https://github.com/byronwall/job-hunt-kit/pull/5).
+The built page differs from the mockup in small ways: a hover tint stays on the button after a click, a source popover sits 2 px lower, and every control on the other pages works. The runs used commit `11e178b` of [job-hunt-kit 5](https://github.com/byronwall/job-hunt-kit/pull/5). It merged as `85596cf`, which also changes the line for a search with no dated answer. This case has dated answers.
 
 ## Setup, fixed before the first run
 
