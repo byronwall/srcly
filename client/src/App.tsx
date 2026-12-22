@@ -234,7 +234,10 @@ function AppContent(props: { active: boolean }) {
   // skips) are left alone while the graph shows them.
   createEffect(() => {
     const r = resolved();
-    if (!r || r.match !== "missing" || location().view !== "treemap") return;
+    if (!r || location().view !== "treemap") return;
+    // An edit moved the scope: the URL follows it to its new line.
+    if (r.match === "moved") return replace({ at: r.at });
+    if (r.match !== "missing") return;
     const message = `${location().at} isn't in this scan; showing ${r.at || "the root"}`;
     replace({ at: r.at });
     // While a scan is loading, its "Analyzed …" toast would hide this one.
@@ -389,7 +392,7 @@ function AppContent(props: { active: boolean }) {
     // A graph symbol also carries its line: use it to pick among duplicate
     // names, and to land on the symbol when its name matches no scope.
     const { file: symbolFile, scopes } = splitAt(at);
-    if (node && scopes.length === 1 && typeof line === "number") {
+    if (node && r?.match === "scope" && scopes.length === 1 && typeof line === "number") {
       const fileNode = node.type === "file" ? node : findTreeNodeByPath(data, treePathFromAt(symbolFile, rootPath()));
       const byLine = findScopeForSymbol(fileNode, scopes[0], line);
       if (byLine && (node.type === "file" || normalizeScopeName(String(byLine.name ?? "")) === normalizeScopeName(scopes[0]))) {

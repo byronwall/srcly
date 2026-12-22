@@ -3,6 +3,7 @@
 // breadcrumb's Up button leaves a zoom with no keyboard.
 import { expect, test, type Page } from "@playwright/test";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -102,4 +103,34 @@ test("the code view is a place in the URL: a reload reopens it, Back and Escape 
   await expect(page.getByRole("dialog")).toHaveCount(0);
   await expect.poll(() => param(page, "code")).toBeNull();
   expect(param(page, "sel")).toMatch(/^src\/components\/NoteView\.tsx#/);
+});
+
+test("same-named callbacks are separate: selecting the second one opens its own lines", async ({ page }) => {
+  const repo = fs.mkdtempSync(path.join(os.tmpdir(), "srcly-e2e-same-name-"));
+  fs.writeFileSync(
+    path.join(repo, "App.tsx"),
+    `export function App({ a, b, c }: any) {
+  useEffect(() => {
+    if (a) return;
+    b();
+  }, [a]);
+  useEffect(() => {
+    if (a && b) c();
+    else if (b || c) a();
+    for (const x of c) if (x) b(x);
+  }, [b]);
+  return a;
+}
+`,
+  );
+  await page.goto(`/?${new URLSearchParams({ repo, view: "treemap", at: "App.tsx" })}`);
+  const inspector = page.locator("[data-treemap-inspector]");
+  // The file's complexity names the second effect (line 6): select it, then open its code.
+  await inspector.locator("[data-inspector-witness]").click();
+  await expect.poll(() => param(page, "sel")).toBe("App.tsx#App::useEffect(ƒ)@6");
+  await inspector.locator("[data-inspector-open]").click();
+  const code = page.locator("[data-code-file]");
+  await expect(code).toHaveAttribute("data-code-start", "6");
+  await page.reload();
+  await expect(code).toHaveAttribute("data-code-start", "6");
 });
