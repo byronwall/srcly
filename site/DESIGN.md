@@ -13,9 +13,10 @@ Its look comes from Srcly itself: the page is drawn like a scan.
 ## Tokens
 
 - Light follows the app's DESIGN.md (Precision Light Console): canvas `#f4f6f9`, paper `#fff`, ink `#0f172a`, rules `#e2e8f0` and `#cbd5e1`, links `#2563eb`.
-- Dark is ink: canvas `#0b1220`, paper `#0f172a`, links `#8ab4ff`. The heat ramp stays the same, so tiles read the same in both themes.
-- Heat ramp: Srcly's `TREEMAP_RAMP` (`#bfdbfe` → `#e9eef3` → `#fcd34d` → `#fb923c` → `#f87171`), sampled with the app's Lab interpolation in `src/treemap.tsx`. Use it only for data marks: tiles, swatches, the legend, the logo.
-- N/A is gray diagonal hatching, never a ramp color.
+- Dark is ink: canvas `#0b1220`, paper `#0f172a`, links `#8ab4ff`. The calm field and frames darken; red and yellow stay the same, so tiles read the same in both themes.
+- Metric color is the app's calm plan (root `DESIGN.md`, "Metric color: calm by default"): calm field `#f7f5ef`, N/A `#ece9e1`, and two signal colors, red `#d63a2a` and yellow `#f4cb2c`. `signalFor` in `src/treemap.tsx` ranks the files in scope by the metric, with LOC as the weight: red is the hottest 3% of the weight, yellow the next 5%, each behind a floor from the catalog's color stops. A folder shows the worst color it holds. Use these colors only for data marks: tiles, swatches, the key, the logo.
+- The treemap art is the app's Mondrian look: calm tiles, 1px ink lines, 2px ink frames on top-level folders, and bold uppercase folder labels. Do not use the Transit art style; it is not on main.
+- N/A is flat gray, never a signal color.
 - Type: Inter for prose; IBM Plex Mono for paths, numbers, scope names and commands.
 
 ## Content rules

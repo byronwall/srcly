@@ -2,6 +2,14 @@
 
 Findings bring selected checker results into Srcly's explorer, code viewer, and reports. Use them to find code worth reviewing, then confirm the issue with its source and tool. A finding is a triage signal, not a confirmed bug.
 
+## The Findings view
+
+Choose **Findings** in the view switch to read every finding of the scan in one list. The list is in the same order as `srcly findings`. A rule list at the left groups the rules as Bug, Dead and Style, with a true count on each rule. Each row shows the rule, the file and line, and the full message. Click a row to open the code at that line. Data-flow findings appear in the same list.
+
+Pick a rule and the tree beside the list gets a column for it. Each finding counts once in a folder, so the folder counts match `srcly findings --summary`. You can also open the view from a Hot Spots row, from the 2×2 and from the code view. The header names the checks that ran and the checks that did not, so a missing check never reads as zero.
+
+<figure><a href="/srcly/screenshots/findings.jpg" target="_blank" rel="noreferrer"><img src="/srcly/screenshots/findings.jpg" alt="The Findings view of Srcly's own scan: rules grouped Bug, Dead and Style, ranked rows with full messages" width="1440" height="900" loading="lazy" /></a><figcaption>The Findings view on Srcly's own source. Srcly runs at most 6 <code>tsc</code> projects per scan, and its repository has about 17 example projects, so the header says 22 not checked.</figcaption></figure>
+
 ## Check coverage before reading the queue
 
 Srcly selects checks based on the files and tools it finds. Checks run independently and have time limits. Missing tools, failures, and timeouts leave measurements unavailable with a reason. They do not count as zero findings. Read the coverage summary in the report or the checker status in the app before treating the queue as complete.

@@ -61,7 +61,7 @@ In a long window, each file keeps its largest chunks open and pools the smaller 
 
 **In repo** returns to the familiar file map, sized by file LOC. Untouched files are muted, and each edited chunk is a band at its lines in its file. The selection stays when you switch.
 
-The **Color** menu picks a metric and **Now** (the value at head) or **Δ** (the change in the window). Delta uses a diverging scale: blue fell, orange rose. Added, deleted, moved, reverted and not-measured chunks each have their own fill and mark. A color change keeps the layout and the selection.
+The **Color** menu picks a metric and **Now** (the value at head) or **Δ** (the change in the window). Delta colors only the notable rises, in red and yellow, by the same rule as the treemap. A fall is never colored; its tile prints before → after. Added, deleted, moved, reverted and not-measured chunks each have their own fill and mark. A color change keeps the layout and the selection.
 
 ## Review first
 
