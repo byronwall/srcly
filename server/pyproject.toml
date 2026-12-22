@@ -3,6 +3,8 @@ name = "srcly"
 version = "1.28.0"
 description = "Interactive codebase treemap and metrics viewer."
 readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
 requires-python = ">=3.13"
 dependencies = [
     "fastapi>=0.121.3",
