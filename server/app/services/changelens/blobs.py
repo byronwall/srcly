@@ -24,7 +24,7 @@ from app.services.analysis_types import MEASURED_SCOPE_METRICS, is_measured_symb
 from app.services.changelens.hunks import split_lines
 from app.services.compare.git_refs import GitError
 
-SYMBOL_LANGUAGES = frozenset({"ts", "tsx", "js", "jsx", "python", "code", "markdown"})
+SYMBOL_LANGUAGES = frozenset({"ts", "tsx", "astro", "js", "jsx", "python", "code", "markdown"})
 """Languages whose analyzer names scopes. Every other file is grouped by line range."""
 PARSE_CACHE_SIZE = 4000
 POOL_AT = 150

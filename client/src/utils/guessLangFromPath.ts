@@ -1,6 +1,7 @@
 export function guessLangFromPath(path: string): string {
   const lower = path.toLowerCase();
   if (lower.endsWith(".tsx")) return "tsx";
+  if (lower.endsWith(".astro")) return "astro";
   if (lower.endsWith(".ts")) return "ts";
   if (lower.endsWith(".jsx")) return "jsx";
   if (lower.endsWith(".js")) return "js";

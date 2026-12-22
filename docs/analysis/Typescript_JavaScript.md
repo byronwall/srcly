@@ -4,6 +4,20 @@
 
 The analysis engine uses [tree-sitter](https://tree-sitter.github.io/tree-sitter/) to perform deep static analysis of TypeScript (`.ts`, `.tsx`) and JavaScript files. It goes beyond simple line counting to understand the semantic structure of the code, including function definitions, class hierarchies, and React component structures.
 
+## Astro Components
+
+An `.astro` file holds TypeScript and an HTML template in one file. A scanner finds the parts that hold code (`astro_regions` in `server/app/services/typescript/template_regions.py`). It needs no Astro grammar: a grammar would only find the same parts, and the code in them is TypeScript.
+
+- **Frontmatter**: the TypeScript between the `---` fences. The TypeScript grammar parses it.
+- **Template expressions**: each `{...}` in the template or in an attribute, on any tag (`define:vars` on `<style>` and `<script>` included). A `{/* comment */}` holds no code and is skipped. The TSX grammar parses each one as one expression, so a `.map()` callback is a scope and its JSX is read as JSX.
+- **Inline scripts**: `<script>` blocks with no `type`, or with `module` or a JavaScript or TypeScript MIME type. A script with any other `type`, such as JSON-LD, is not code.
+
+Each part is parsed at its own byte offsets in the file, so every line number, scope and marker points at the `.astro` source. HTML, `<style>` and HTML comments are not code. They count toward LOC only.
+
+Astro compiles the frontmatter and template into one render function, so srcly reads each file as one scope, `(component)`, that holds every other scope. Every branch in the file counts on it, the inline scripts' module-level code included, so a scope's value and the lines Code View marks for it agree. A callback in the template or a function in the frontmatter is its own scope inside it.
+
+Astro files get the TypeScript metrics (language `astro`). They get no React/Solid component metrics: those measure a component function's hooks and props. The Imports, Symbols and Data flow views and the findings checkers do not read `.astro` files.
+
 ## Static Analysis
 
 ### Scope Detection

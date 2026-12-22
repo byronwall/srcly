@@ -26,6 +26,7 @@ const languages: Record<string, LanguageConfig> = {
   ts: { shikiName: "typescript", load: () => import("shiki/langs/typescript.mjs") },
   tsx: { shikiName: "tsx", load: () => import("shiki/langs/tsx.mjs") },
   jsx: { shikiName: "jsx", load: () => import("shiki/langs/jsx.mjs") },
+  astro: { shikiName: "astro", load: () => import("shiki/langs/astro.mjs") },
   js: { shikiName: "javascript", load: () => import("shiki/langs/javascript.mjs") },
   json: { shikiName: "json", load: () => import("shiki/langs/json.mjs") },
   python: { shikiName: "python", load: () => import("shiki/langs/python.mjs") },
