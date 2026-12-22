@@ -163,7 +163,8 @@ export function staleWrites(kit: StaleKit, source: TypeScript.SourceFile, file: 
       const body = f && !isAsync(f) ? (f as TypeScript.FunctionLikeDeclaration).body! : null;
       // `() => () => query()` only makes a function.
       const through = body && !ts.isFunctionLike(unwrap(body as TypeScript.Expression)) ? readsIn(body, depth + 1) : [];
-      return memo ? [`memo ${d.pos}`, ...through] : through;
+      // A memo is what it reads. One made elsewhere stands for itself.
+      return memo && !through.length ? [`memo ${d.pos}`] : through;
     };
     /**
      * What a node reads that re-runs a tracked effect: a call, or a store or props field. The keys name the state, so
@@ -215,8 +216,8 @@ export function staleWrites(kit: StaleKit, source: TypeScript.SourceFile, file: 
     /** Whether an expression holds something the trigger decides. */
     const carries = (root: Node, env: Env) => partsOf(root, env).size > 0;
     const carry = (d: Node, parts: Set<string>, env: Env) => void (parts.size && env.carries.set(d, new Set([...(env.carries.get(d) ?? []), ...parts])));
-    /** The parts of the trigger that the requests sent so far hold. */
-    const askedFor = new Set<string>();
+    /** The parts of the trigger that each request sent so far holds. */
+    const askedFor: Set<string>[] = [];
     /** Names that hold a place found earlier, or what was selected when an answer came: neither belongs to this run for good. */
     const loose = new Set<Node>();
     const isLoose = (root: Node, late: boolean) =>
@@ -401,10 +402,13 @@ export function staleWrites(kit: StaleKit, source: TypeScript.SourceFile, file: 
     const sameStep = (d: Node, at: Node) => {
       if (within(d, at)) return true;
       const f = ts.findAncestor(d, ts.isFunctionLike);
-      return !!f && f === ts.findAncestor(at, ts.isFunctionLike) && !some(f, (n) => ts.isAwaitExpression(n) && n.end > d.end && n.pos < at.end, false);
+      let to = ts.findAncestor(at, ts.isFunctionLike);
+      // `batch(() => …)` runs its function at once.
+      while (to && to !== f && ts.isCallExpression(to.parent) && row(to.parent.expression)?.model === "calls-back") to = ts.findAncestor(to.parent, ts.isFunctionLike);
+      return !!f && f === to && !some(f, (n) => ts.isAwaitExpression(n) && n.end > d.end && n.pos < at.end, false);
     };
     /**
-     * Whether a key, an index or a found row belongs to this run at the write `at`. The key holds all that the request
+     * Whether a key, an index or a found row belongs to this run at the write `at`. The key holds all that one request
      * asked for: under `page` alone, two filters of one page still share an entry.
      */
     const ownKey = (e: TypeScript.Expression, env: Env, at: Node): boolean => {
@@ -416,11 +420,12 @@ export function staleWrites(kit: StaleKit, source: TypeScript.SourceFile, file: 
       const made = d && ts.isVariableDeclaration(d) && d.initializer && d.parent.flags & ts.NodeFlags.Const ? unwrap(d.initializer) : null;
       if (made && (isLookup(made) || ts.isElementAccessExpression(made) || ts.isPropertyAccessExpression(made)) && sameStep(d!, at) && (isLookup(made) ? ownKey(made, env, at) : ownPlace(made, env, at))) return true;
       const parts = partsOf(e, env);
-      return parts.size > 0 && [...askedFor].every((x) => parts.has(x)) && !isLoose(e, true);
+      return parts.size > 0 && askedFor.some((asked) => [...asked].every((x) => parts.has(x))) && !isLoose(e, true);
     };
     /** Whether a place in the state lies in an entry of this run: `rows[at].text`, or a field of the row a `find` gave. */
     const ownPlace = (e: TypeScript.Expression, env: Env, at: Node): boolean => {
       for (e = unwrap(e); ts.isPropertyAccessExpression(e) || ts.isElementAccessExpression(e); e = unwrap(e.expression)) if (ts.isElementAccessExpression(e) && ownKey(e.argumentExpression, env, at)) return true;
+      if (isLookup(e)) return ownKey(e, env, at);
       const d = ts.isIdentifier(e) ? declarationOf(e) : null;
       return !!d && ts.isVariableDeclaration(d) && !!d.initializer && some(d.initializer, (n) => isLookup(n) || ts.isElementAccessExpression(n)) && ownKey(e as TypeScript.Expression, env, at);
     };
@@ -605,7 +610,8 @@ export function staleWrites(kit: StaleKit, source: TypeScript.SourceFile, file: 
       const passes = known?.model === "passes-through" || PROMISE.test(c.getText());
       if (!passes && n.arguments.some((a) => carries(a, env))) {
         asked++;
-        for (const a of n.arguments) for (const x of partsOf(a, env)) askedFor.add(x);
+        // `String(key)` and `produce(…)` ask nothing.
+        if (kit.promise(n) !== false) askedFor.push(new Set(n.arguments.flatMap((a) => [...partsOf(a, env)])));
         if (takesSignal(n.arguments, env)) signalled++;
       }
       const settled = answered(paths, before);

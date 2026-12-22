@@ -328,3 +328,36 @@ export function NotOwn(props: { id: number; filter: string }) {
   });
   return <p>{store.total.text}</p>;
 }
+
+/** The reply's own rows and entries, written in other ways. */
+export function StillOwn(props: { id: number; other: number }) {
+  const [query] = createSignal("");
+  const trimmed = createMemo(() => query().trim());
+  const [store, setStore] = createStore<{ rows: { id: number; text: string }[]; texts: Record<string, string> }>({ rows: [], texts: {} });
+  createEffect(async () => {
+    const key = props.id;
+    const text = await api(String(key));
+    const at = store.rows.findIndex((r) => r.id === key);
+    batch(() => setStore("rows", at, "text", text)); // `batch` runs at once
+    setTimeout(() => setStore("rows", at, "text", text), 100); // @late: the rows can move before the timer
+    setStore(produce((s) => void (s.rows.find((r) => r.id === key)!.text = text))); // its own row
+  });
+  createEffect(async () => {
+    const a = props.id;
+    const b = props.other;
+    const [x, y] = await Promise.all([api(String(a)), api(String(b))]);
+    setStore(produce((s) => void (s.texts[a] = x))); // each answer under its own key
+    setStore(produce((s) => void (s.texts[b] = y)));
+  });
+  createEffect(async () => {
+    const q = query();
+    const text = await api(trimmed());
+    setStore(produce((s) => void (s.texts[q] = text))); // the memo holds nothing but the query
+  });
+  createEffect(async () => {
+    const key = props.id;
+    const text = await api(String(key) + query());
+    setStore(produce((s) => void (s.texts[key] = text))); // @late: two queries share the entry
+  });
+  return <p>{store.rows.length}</p>;
+}
