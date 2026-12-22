@@ -1,0 +1,47 @@
+# Findings plan M3: data flow findings (route-free data-flow signals) in the same list, as the plan has it.
+proposal: Data flow findings in the list
+summary: >-
+  Impossible defenses and the other data flow signals join the Findings view through one adapter, with stakes,
+  and a named "not checked" when no data flow run is saved. Starting the run stays a CLI step (below the plan's cut line).
+closes:
+  - Data flow findings are not listed
+uses:
+  - findings-view
+work:
+  - id: dataflow-adapter
+    title: DataflowFinding rows into the findings rows (source dataflow), stakes for the four rules, not checked and stale named
+    effort: M
+paths:
+  dataflow_findings:
+    name: Data flow in the Findings view
+    steps:
+      - at: p_findings
+        via: [view_switch]
+        verbs: [Click]
+        do: Findings in the view switch
+        see: A Data flow group that says not checked, with the command that runs it
+        p: 0.95
+        why: The same tab as the other findings paths.
+        adds: Exists in findings-view
+      - at: p_findings
+        verbs: [Work out]
+        do: run `srcly report --dataflow` in a terminal, then come back
+        see: The view reloads with the data flow findings
+        p: 0.5
+        why: The screen names the command, but the person leaves the app for a terminal and must know to rescan or reload; an estimate, no table row fits.
+        outcome: friction
+        adds: A not-checked row that names the command
+      - at: p_findings
+        verbs: [Read]
+        do: the impossible-defense rows under Dead
+        see: Each guard, its file and line, and why it can never fire
+        p: 0.85
+        why: Interpret a ranked list.
+        adds: The data flow adapter
+      - at: code
+        verbs: [Click]
+        do: a row
+        see: The code viewer at the guard's line
+        p: 0.85
+        why: The same row click as the fix path.
+        adds: Exists in findings-view

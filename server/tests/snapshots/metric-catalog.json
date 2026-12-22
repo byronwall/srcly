@@ -70,9 +70,6 @@
       "languages": [
         "ts",
         "tsx",
-        "astro",
-        "svelte",
-        "vue",
         "js",
         "jsx",
         "python",
@@ -103,9 +100,6 @@
       "languages": [
         "ts",
         "tsx",
-        "astro",
-        "svelte",
-        "vue",
         "js",
         "jsx",
         "python"
@@ -135,9 +129,6 @@
       "languages": [
         "ts",
         "tsx",
-        "astro",
-        "svelte",
-        "vue",
         "js",
         "jsx",
         "python",
@@ -214,9 +205,6 @@
       "languages": [
         "ts",
         "tsx",
-        "astro",
-        "svelte",
-        "vue",
         "js",
         "jsx",
         "python"
@@ -246,9 +234,6 @@
       "languages": [
         "ts",
         "tsx",
-        "astro",
-        "svelte",
-        "vue",
         "js",
         "jsx",
         "python"
@@ -278,9 +263,6 @@
       "languages": [
         "ts",
         "tsx",
-        "astro",
-        "svelte",
-        "vue",
         "js",
         "jsx",
         "python",
@@ -311,9 +293,6 @@
       "languages": [
         "ts",
         "tsx",
-        "astro",
-        "svelte",
-        "vue",
         "js",
         "jsx",
         "python",
@@ -525,10 +504,7 @@
       "label": "any Usage",
       "languages": [
         "ts",
-        "tsx",
-        "astro",
-        "svelte",
-        "vue"
+        "tsx"
       ],
       "picker": true,
       "scope": "file",
@@ -554,10 +530,7 @@
       "label": "TS Ignores",
       "languages": [
         "ts",
-        "tsx",
-        "astro",
-        "svelte",
-        "vue"
+        "tsx"
       ],
       "picker": true,
       "scope": "file",
@@ -973,9 +946,6 @@
       "languages": [
         "ts",
         "tsx",
-        "astro",
-        "svelte",
-        "vue",
         "js",
         "jsx",
         "python"
@@ -1005,9 +975,6 @@
       "languages": [
         "ts",
         "tsx",
-        "astro",
-        "svelte",
-        "vue",
         "js",
         "jsx",
         "python"
@@ -1037,9 +1004,6 @@
       "languages": [
         "ts",
         "tsx",
-        "astro",
-        "svelte",
-        "vue",
         "js",
         "jsx",
         "python"
@@ -1069,9 +1033,6 @@
       "languages": [
         "ts",
         "tsx",
-        "astro",
-        "svelte",
-        "vue",
         "js",
         "jsx",
         "python"
@@ -1101,9 +1062,6 @@
       "languages": [
         "ts",
         "tsx",
-        "astro",
-        "svelte",
-        "vue",
         "js",
         "jsx",
         "python"
@@ -1133,9 +1091,6 @@
       "languages": [
         "ts",
         "tsx",
-        "astro",
-        "svelte",
-        "vue",
         "js",
         "jsx",
         "python",
@@ -1166,9 +1121,6 @@
       "languages": [
         "ts",
         "tsx",
-        "astro",
-        "svelte",
-        "vue",
         "js",
         "jsx",
         "python"
@@ -1197,10 +1149,7 @@
       "label": "TS Imports",
       "languages": [
         "ts",
-        "tsx",
-        "astro",
-        "svelte",
-        "vue"
+        "tsx"
       ],
       "picker": true,
       "scope": "file",
@@ -1226,10 +1175,7 @@
       "label": "Types/Interfaces",
       "languages": [
         "ts",
-        "tsx",
-        "astro",
-        "svelte",
-        "vue"
+        "tsx"
       ],
       "picker": true,
       "scope": "any",
@@ -1255,10 +1201,7 @@
       "label": "Exports",
       "languages": [
         "ts",
-        "tsx",
-        "astro",
-        "svelte",
-        "vue"
+        "tsx"
       ],
       "picker": true,
       "scope": "file",

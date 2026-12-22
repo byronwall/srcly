@@ -1,5 +1,3 @@
-from pathlib import Path
-
 import tree_sitter_typescript as tstypescript
 from tree_sitter import Language, Parser, Node
 from typing import List, Set, Dict
@@ -12,7 +10,6 @@ from app.services import comment_noise
 from app.services.analysis_types import FileMetrics, FunctionMetrics, add_cognitive, cognitive_nesting, is_executable_scope, iter_executable_scopes
 from app.services.markers import MarkerSink
 from app.services.typescript.components import find_components
-from app.services.typescript.template_regions import REGION_SCANNERS, parse_regions
 
 _COMPLEXITY_NOTES = {
     'if_statement': 'if', 'for_statement': 'for', 'for_in_statement': 'for',
@@ -87,24 +84,9 @@ class TreeSitterAnalyzer:
         # Components only in .tsx/.jsx; plain JS still parses with the TSX grammar, since it may hold JSX.
         is_tsx = file_path.endswith('x')
         parser = self.ts_parser if file_path.endswith('ts') else self.tsx_parser
-        lines = content.splitlines()
-        component = None
-        if scan_regions := REGION_SCANNERS.get(Path(file_path).suffix.lower()):
-            regions = scan_regions(content)
-            roots = list(parse_regions(content, regions, TYPESCRIPT_LANGUAGE, TSX_LANGUAGE))
-            # The file is one component: Astro, Svelte and Vue compile the template (with Astro's
-            # frontmatter, Svelte's instance script or Vue's <script setup>) into one render
-            # function, so every region's branches count on it, as a .tsx component's own body does
-            # (a <script>'s module-level code too, so a scope's value and its lines agree). Every
-            # other scope in the file nests inside it, so treemap areas never overlap. The name is
-            # fixed: a file at a git ref is parsed from a temporary path.
-            component = FunctionMetrics(
-                name="(component)", cyclomatic_complexity=1, nloc=len(lines),
-                start_line=1, end_line=max(len(lines), 1), origin_type="component",
-            )
-        else:
-            roots = [parser.parse(content).root_node]
+        tree = parser.parse(content)
         
+        lines = content.splitlines()
         nloc = len([l for l in lines if l.strip()])
         
         # Initialize file-level counters
@@ -127,24 +109,12 @@ class TreeSitterAnalyzer:
         # Run single-pass traversal
         top_level_functions: List[FunctionMetrics] = []
         
-        scopes = top_level_functions
-        if component is not None:
-            top_level_functions.append(component)
-            scopes = component.children
-        active = [{'metrics': component, 'base_nesting': 0, 'visiting_jsx_root': None}] if component else []
-        for i, root in enumerate(roots):
-            if component and (block := regions[i][2].partition("branch:")[2]):
-                # A template block such as {#if x} or v-for="x in xs" is one decision on the component.
-                owner = _add_decision_point(active)
-                self._mark('complexity', root, block, owner=owner, amount=1)
-                add_cognitive(active, 1, propagate=True)
-                self._mark('cognitive_complexity', root, f"+1 {block}")
-            self._scan_tree(root, scopes, list(active), 0)
+        self._scan_tree(tree.root_node, top_level_functions, [], 0)
         
         # Compute derived metrics
-        import_scope = self._compute_import_scope(roots, content)
+        import_scope = self._compute_import_scope(tree.root_node, content)
         if import_scope is not None:
-             scopes.insert(0, import_scope)
+             top_level_functions.insert(0, import_scope)
              
         self._attach_tsx_fragments(top_level_functions)
         
@@ -158,7 +128,7 @@ class TreeSitterAnalyzer:
         if self.markers is not None:
             self._mark_post_scan()
         if is_tsx:
-            self._attach_components(roots[0], top_level_functions)
+            self._attach_components(tree.root_node, top_level_functions)
 
         # Aggregate function metrics
         total_function_length = sum(f.nloc for f in real_functions)
@@ -572,7 +542,7 @@ class TreeSitterAnalyzer:
             return count
         return 0
 
-    def _compute_import_scope(self, roots: List[Node], content: bytes) -> FunctionMetrics | None:
+    def _compute_import_scope(self, root_node: Node, content: bytes) -> FunctionMetrics | None:
         import_spans: List[tuple[int, int]] = []
         lines = content.splitlines()
 
@@ -594,8 +564,7 @@ class TreeSitterAnalyzer:
             for child in n.children:
                 traverse(child)
 
-        for root in roots:
-            traverse(root)
+        traverse(root_node)
 
         if not import_spans:
             return None
