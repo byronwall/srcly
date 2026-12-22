@@ -1,0 +1,151 @@
+# Visual Notes at da2bedf3: two new jobs for fields-test.md, written from the code before the app was opened.
+# The odds are predictions. They do not change after this file's first commit.
+map: visual-notes-fields
+title: Visual Notes, two jobs inside a note
+subtitle: A shared to-do and a link to another note, both made while writing
+modalities: [click]
+verbs: [Type, Click, Press]
+groups:
+  notes: Notes
+
+surfaces:
+  notes_list:
+    title: Notes list
+    group: notes
+    controls: [Search notes, "result rows with title, path, date and snippet"]
+    files: [app/src/features/docs-index/components/DocsIndexPage.tsx, app/src/features/docs-index/components/SearchInput.tsx, app/src/features/docs-index/components/ResultsSection.tsx, app/src/features/docs-index/components/DocRow.tsx]
+  note:
+    title: Note page
+    group: notes
+    controls: ["path crumbs", "the note's title", "the saved status with its age"]
+    files: [app/src/components/DocumentViewer.tsx, app/src/components/doc-header/DocHeaderBar.tsx]
+  editor:
+    title: Note text
+    part_of: note
+    controls: ["the note's text", "a formatting toolbar", Link]
+    note: The toolbar has lists and a web link. It has no task, no checkbox and no note link, and nothing on the page names the "/" or "[[" keys. "[ ] " at the start of a line makes a plain checkbox that is not a task.
+    files: [app/src/components/DocumentEditor.tsx, app/src/components/TiptapEditor.tsx, app/src/components/editor/toolbar/ToolbarContents.tsx, app/src/components/editor/toolbar/toolbarConfig.ts, app/src/components/editor/toolbar/LinkControl.tsx, app/src/components/editor/extensions/CheckItemView.tsx, app/src/components/editor/extensions/TaskRefView.tsx]
+  insert_menu:
+    title: Insert block menu
+    part_of: note
+    controls: [Text, Task, Checkbox, Link to note]
+    note: Seventeen rows in a box that scrolls. Task and Checkbox are next to each other, and neither says what it does.
+    files: [app/src/components/editor/extensions/SlashCommands.ts, app/src/components/editor/extensions/slashItems.ts, app/src/components/editor/extensions/suggestionMenu.ts]
+  link_picker:
+    title: Note link picker
+    part_of: note
+    controls: ["a row for each matching note or heading"]
+    files: [app/src/components/editor/extensions/NoteLinkSuggestion.ts, app/src/components/editor/extensions/suggestionMenu.ts]
+
+transitions:
+  - {from: notes_list, to: note, label: a note row}
+  - {from: editor, to: insert_menu, label: Press /}
+  - {from: insert_menu, to: editor, label: Task}
+  - {from: editor, to: link_picker, label: "Type [["}
+  - {from: link_picker, to: editor, label: a note row}
+
+gaps:
+  - title: A plain checkbox in a note looks like a to-do and is not on the task list
+    note: The page of open tasks in notes even says to type [] for a task. Only a task's box is round and has a tooltip.
+  - title: Nothing in the editor names the keys that open its menus
+
+scenarios:
+  - id: shared_todo_in_note
+    title: Write a to-do in a note that is also on the task list
+    who: Someone who keeps notes on a machine and works from one to-do list
+    question: Is the door seal one item, in the note and on the to-do list?
+    expect:
+      - {value: One open task whose source is the note, where: "Tasks › the row, with the note's name beside it"}
+    paths:
+      - name: Insert a task block in the note
+        kind: click
+        steps:
+          - at: notes_list
+            verbs: [Type]
+            do: washing machine into Search notes
+            see: The note
+            p: 0.95
+            why: A visible box at the top of the first screen.
+          - at: note
+            verbs: [Click]
+            do: the row titled Washing machine
+            see: The note, ready to type in
+            p: 0.95
+            why: The title is the person's own words.
+          - at: editor
+            verbs: [Click, Press]
+            do: the end of the text, then Enter
+            see: The caret on a new line
+            p: 0.95
+            why: The text is open for typing, as in any editor.
+          - at: insert_menu
+            verbs: [Press]
+            do: "/"
+            see: A menu of blocks at the caret
+            p: 0.2
+            why: No hint names the key, and the toolbar has no task button. Typing "[ ] " is a known habit and gives a checkbox line that looks like the result.
+            hidden: shortcut
+            told: false
+          - at: editor
+            via: Task
+            verbs: [Type, Press]
+            do: task, then Enter
+            see: A line with a round box
+            p: 0.85
+            why: A plain menu item in the person's words, but below the fold of the menu and beside Checkbox.
+          - at: editor
+            verbs: [Type]
+            do: Order a new door seal
+            see: The line with its box
+            p: 0.95
+            why: The caret is already in the line, and the note saves itself.
+    wrong_turns:
+      - {at: editor, turn: "Types [ ] and the words", cost: "A square checkbox with the words. It ticks and saves, and the to-do list never gets it"}
+      - {at: editor, turn: Writes a line in the note and adds a task on the Tasks page, cost: Two items that do not know of each other}
+
+  - id: link_to_note
+    title: Point one note at another
+    who: Someone who plans a kitchen in one note and keeps the quote in another
+    question: Does one click in the kitchen plan open the worktop quote?
+    expect:
+      - {value: A link to the Worktop quote note, where: the last line of the kitchen plan}
+    paths:
+      - name: Pick the note from the link picker
+        kind: click
+        steps:
+          - at: notes_list
+            verbs: [Type]
+            do: kitchen plan into Search notes
+            see: The note
+            p: 0.95
+            why: A visible box at the top of the first screen.
+          - at: note
+            verbs: [Click]
+            do: the row titled Kitchen plan
+            see: The note, ready to type in
+            p: 0.95
+            why: The title is the person's own words.
+          - at: editor
+            verbs: [Click, Press, Type]
+            do: "the end of the text, Enter, then the words of the new line"
+            see: The new line
+            p: 0.95
+            why: The text is open for typing, as in any editor.
+          - at: link_picker
+            verbs: [Type]
+            do: "[["
+            see: A list of notes at the caret
+            p: 0.2
+            why: No hint names the keys. The Link button in the toolbar is in view and wants a web address.
+            hidden: shortcut
+            told: false
+          - at: editor
+            via: a note row
+            verbs: [Type, Press]
+            do: worktop, then Enter
+            see: Worktop quote as a link
+            p: 0.95
+            why: A name typed into a list that filters, with one match.
+    wrong_turns:
+      - {at: editor, turn: Presses the Link button, cost: "It shows an empty https:// box, and the note has no address in view"}
+      - {at: editor, turn: Types the note's name, cost: It stays plain text and a click does nothing}
