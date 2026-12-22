@@ -71,6 +71,8 @@ Odds measure finding a control. They cannot say "the button exists and gives the
   told: "the 'in <function>' link's tooltip names Shift+Enter"
 ```
 
+Walk a job twice when the app has shortcuts, a context menu or a command palette. Give the second path `user: power` and score a shortcut the person knows at 0.9. Srcly compares power paths apart, so a power path never lifts the regular figures. Rules: "A power user's walk" in the README.
+
 ### 6. The "data forces the break" pass
 
 Before you write proposals, read the data model. List the top-level store or schema fields that the request makes plural: a `team` that must become many teams, a `season` that is one fixed record, a coach that is one id on the account. List the fixed constants: a number of positions, quarters or colors that the new case may not fit. Each one is a place where a job breaks even when every screen is fine. Write a scenario for it, and cite the field or constant on the step that breaks.
@@ -91,7 +93,20 @@ One file per proposal in `docs/journeys/<map>/`, with `proposal:`, `summary:`, `
 - Quote a value that holds a colon or a comma, or starts with a quote.
 - Short single-word lists such as `verbs: [Click]` are fine.
 
-### 10. Check, then stamp
+### 10. For a dense app that runs, describe the whole window
+
+Skip this step for a page-by-page app and for a clean sheet. Do it when a sidebar, a main view, an inspector or overlays are on screen together and a click changes some of them. Read "A whole viewport" in the README for the schema.
+
+1. Run the app. Walk each state at one window size, and save one screenshot per state in `docs/journeys/shots/<map>/`.
+2. In each state, note what each pane marks as picked. Write `null` for a pane that marks nothing.
+3. Try click, double-click and right-click on the same object in every pane that shows it. Write `does: nothing` when nothing happens. This is where a missing context menu shows.
+4. Open the command palette with nothing picked, then with a pick. Record `uses_pick`, `results` and `tells`.
+5. For each action record `back` and `hint`. `false` means you looked and there is none. Leave a field out when you did not look.
+6. Run `srcly journeys show . --map docs/journeys/app.yaml --viewport`. Look up each fact under NOT SAID in the app.
+
+Write facts only. Do not write what a person would expect, and do not add a finding by hand: srcly works findings out. Check every finding on screen before you report it. Several ways to one result are a choice the app gives. Never report a control as unneeded because another control could do its job.
+
+### 11. Check, then stamp
 
 ```bash
 srcly journeys check . --map docs/journeys/app.yaml --verbose
@@ -105,7 +120,7 @@ Then record the review:
 srcly journeys stamp . --map docs/journeys/app.yaml
 ```
 
-### 11. Open the view
+### 12. Open the view
 
 `show` and `check` print the URL and the command that serves it:
 
@@ -118,7 +133,7 @@ Start the server with that command (in the background), open the URL, and read t
 
 ## Report
 
-Say what the map claims and what it guesses. Odds written from source code are estimates, not measurements: say so. List the hidden steps and what each person was told. List the warnings you left and why, the scenario no proposal wins, and each blocked or wrong-result step with its cite.
+Say what the map claims and what it guesses. For a map with a `viewport` block, list its findings and say that you saw each one on screen. Odds written from source code are estimates, not measurements: say so. List the hidden steps and what each person was told. List the warnings you left and why, the scenario no proposal wins, and each blocked or wrong-result step with its cite.
 
 ## After a code change
 
