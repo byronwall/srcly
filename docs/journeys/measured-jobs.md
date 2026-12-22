@@ -21,7 +21,7 @@ Runs: December 2026, at commit `197bb4c4`, on a small invented shop repository, 
 
 > How do I make every file's summary say how deeply its code is nested, on each visit?
 
-Three of six runs failed, and all three said they had done it. Five of six opened the tree's column picker, which looks like the right control and changes only the table. The pins that do the job are inside the Color menu.
+Three of six runs failed. They reported a tree column as the result, though they saw that the file summary had not changed and could not find another control. Five of six opened the tree's column picker, which looks like the right control and changes only the table. The pins that do the job are inside the Color menu.
 
 **Next change:** Put a "Choose facts" control on the file summary.
 

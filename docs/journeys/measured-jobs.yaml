@@ -183,9 +183,10 @@ scenarios:
       - at: explorer
         turn: Adds the column in Choose columns
         cost: The column shows in the tree, and it is gone after a reload
-    note: Measured 3 of 6 agent runs done. Three of six runs failed, and all three said they had done it. Five of
-      six opened the tree's column picker, which looks like the right control and changes only the table. The pins
-      that do the job are inside the Color menu.
+    note: Measured 3 of 6 agent runs done. Three of six runs failed. They reported a tree column as the result,
+      though they saw that the file summary had not changed and could not find another control. Five of six opened
+      the tree's column picker, which looks like the right control and changes only the table. The pins that do
+      the job are inside the Color menu.
   - id: find_callers
     title: Find every function that calls one function
     who: A developer about to add a parameter to formatMoney

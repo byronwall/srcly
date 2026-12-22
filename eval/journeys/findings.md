@@ -33,10 +33,10 @@ This table leaves out 18 steps where every run needed extra moves. Fifteen jobs 
 
 ### 2. A wrong answer that looks right scores like any other miss
 
-Nine of the 15 failed runs ended with an agent sure that it was done.
+Nine of the 15 failed runs ended with the agent reporting the job as done. The six best-paid runs were sure. The three srcly runs were not: they saw that the panel had not changed, and could not find the right control.
 
 - **Job Hunt kit, best-paid job (22%, 0 of 6).** "All 24" leaves out four poor fits. All six named the wrong job.
-- **srcly, keep a metric in the file summary (55%, 3 of 6).** The tree's column picker looks like the right control. All three failures stopped there and claimed success.
+- **srcly, keep a metric in the file summary (55%, 3 of 6).** The tree's column picker looks like the right control. The three failures set a column there, looked further for 8 to 17 actions, and reported the column as the result.
 
 Compare Visual Notes, restore a version (31%, 6 of 6). Five of six picked the wrong version, saw it, and picked again. A step with a visible mistake and a step with a silent one get the same `p` today. The silent one is far worse.
 
@@ -58,7 +58,9 @@ In 7 of 30 jobs, every run that finished used a route the scored path did not ha
 
 ### 5. `check` passes a step that cannot be done
 
-Planboard's rename was given 0.7 for a double-click. In a 1280 px window the first click opens a dialog over the title, so the second cannot land. All six runs failed, and all six said so. The label exists in the code, so `check` had nothing to report. A map does not say which window it is for.
+Planboard's rename was given 0.7 for a double-click. In a 1280 px window the first click opens a dialog over the title, so the second cannot land. The `golden` walk found this. The label exists in the code, so `check` had nothing to report. A map does not say which window it is for.
+
+This is not why the six runs failed. None of them reached the Steps page. They looked for an edit in the task and in the step's dialog, found none, and said so.
 
 ### 6. Some rows in the odds table are off
 
@@ -93,7 +95,9 @@ For a screen that does not exist yet, this does not show it. Every run used a wo
 - An agent reads the whole screen and does not get bored. It finishes a 34-action job that a person would drop. So the finish rate here is too high for people, and effort matters more than these runs show.
 - An agent that says a job was easy is weak evidence. An agent that fails is stronger.
 - Three jobs fail, so any claim about what predicts failure rests on three cases.
-- `if_wrong` was thought of after the runs. It explains these failures, and has not predicted one.
+- `if_wrong` was named after the runs. The maps already listed the wrong turn of each failing job, in `wrong_turns`, but nothing scored it. [Whether it predicts a failure](#changes-to-make-in-srcly-in-order) is being tested on ten new jobs.
+- The runs of a job are close to copies. In 18 of 30 jobs all six runs start with the same action, and in 8 jobs all six are the same from start to end. Read a job as one or two results, not six.
+- Most measured steps have a `p` of 0.8 or more. The low rows of the first table are thin.
 - A first round of 176 runs was thrown out, because agents sent about a third of their actions without looking at the last screen. The harness now refuses that. In the first round the same three jobs were the main failures.
 - One check was too loose and passed four wrong answers to the best-paid job. It was fixed after the runs, and the saved answers were judged again.
 
