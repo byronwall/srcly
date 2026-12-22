@@ -148,6 +148,8 @@ def load(
             "shows": {k: v for k, v in shows.items() if v},
             "pick": pick,
             "about": about,
+            # How each pane stands to the pick: marks it, shows something else, marks nothing, or the map does not say.
+            "marks": {k: "unsaid" if about.get(k) is None else "nothing" if about[k] is False else "pick" if _key(about[k]) == _key(pick) else "other" for k, v in shows.items() if v} if pick else {},
             # The panes this state changes against the one it comes from, for the drawing.
             "changed": sorted(k for k in pane_ids if shows.get(k) != base["shows"].get(k)) if parent else [],
             "note": r.get("note"),
@@ -268,7 +270,7 @@ def _findings(v: Dict[str, Any], titles: Dict[str, str]) -> tuple:
         return ", ".join(states[s]["title"] for s in ids)
 
     def add(rule: str, key: str, text: str, at: List[str], acts: List[Dict[str, Any]] = ()) -> None:
-        f = found.setdefault(f"{rule}:{key}", {"id": f"{rule}:{key}", "rule": rule, "text": text, "states": [], "actions": [], "meant": None})
+        f = found.setdefault(f"{rule}:{key}", {"id": f"{rule}:{key}", "rule": rule, "text": text[:1].upper() + text[1:], "states": [], "actions": [], "meant": None})
         f["states"] += [s for s in at if s not in f["states"]]
         f["actions"] += [a["id"] for a in acts if a["id"] not in f["actions"]]
         owners = acts or [states[s] for s in at]
@@ -330,7 +332,11 @@ def _findings(v: Dict[str, Any], titles: Dict[str, str]) -> tuple:
         for a in acts:
             does.setdefault(_key(a["does"]), []).append(a)
         if len(does) > 1:
-            each = "; ".join(f"{group[0]['does']} in {names(list(dict.fromkeys(s for a in group for s in a['states'])))}" for group in does.values())
+            at = [list(dict.fromkeys(s for a in group for s in a["states"])) for group in does.values()]
+            # The view is what a person sees differ; the states are named only when one view gives both results.
+            views = [list(dict.fromkeys(titles[states[s]["shows"][k]] for s in ids for k in panes if panes[k]["at"] == "main" and k in states[s]["shows"])) for ids in at]
+            split = all(views) and len({x for x_ in views for x in x_}) == sum(map(len, views))
+            each = "; ".join(f"{group[0]['does']} in {', '.join(views[i]) if split else names(at[i])}" for i, group in enumerate(does.values()))
             add("two-results", f"{on or 'anywhere'}:{obj}:{do}", f"{name(acts[0])}: {each}", [s for a in acts for s in a["states"]], acts)
 
     for a in live:
