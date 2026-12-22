@@ -112,3 +112,58 @@ function outer(rows: Row[], tx: Tx) { return async () => { if (rows.length) { va
 
 def test_await_in_loop_reads_bindings_exits_and_marks_exactly() -> None:
     assert [f.line for f in check_source("x.ts", EDGES, "srcly-async")] == [5, 9, 10, 18, 22, 28, 29, 32, 33, 35, 38, 39, 40, 41, 44, 46, 47]
+
+
+DECIDED = b"""
+async function viewAll(keys: string[]) {
+  const queue = [...keys];
+  const out = [];
+  await Promise.all(Array.from({ length: 8 }, async () => {       // #1048: eight workers share the queue
+    for (let key = queue.shift(); key; key = queue.shift()) { try { out.push(await view(key)); } catch {} }
+  }));
+  let next = 0;
+  const worker = async () => { while (next < keys.length) { const i = next++; await view(keys[i]); } };
+  await Promise.all([worker(), worker()]);
+  await Promise.all(users.map(async (user) => {
+    for (const post of user.posts) await read(post);              // 12: flagged, each user's posts run in turn
+  }));
+  const mine = [...keys];
+  while (mine.length) { const key = mine.shift(); await view(key); }   // 15: flagged, no other worker takes from it
+}
+async function publish(root, files) {
+  for (const [dest, text] of files) {                             // #1049: a conflict stops the later writes
+    if (!await createOnce(root, dest, text) && await readLocal(root, dest) !== text) throw new Error("in use");
+  }
+}
+async function history(rows, parents, listed) {
+  let roots = 0;
+  for (const [id, row] of rows) {                                 // #1064: each load moves the count that stops the scan
+    if (roots >= limit || row.spawned) continue;
+    const thread = await load(id);
+    if (!thread) continue;
+    if (thread.state !== "active") roots++;
+  }
+  for (const [id, parent] of parents) {                           // a loaded child makes the next one eligible
+    if (listed.has(parent) && await load(id)) { listed.add(id); parents.delete(id); }
+  }
+  for (const [id, row] of rows) {                                 // 33: flagged, nothing reads the result
+    if (listed.has(id)) continue;
+    await load(id).catch(() => null);
+  }
+  let prev = null;
+  for (const row of rows) prev = await save(row, prev);           // a chain: each save takes the last one's result
+  let total = 0, failed = 0;
+  for (const row of rows) {                                       // 40: flagged, a total that decides nothing
+    const res = await count(row);
+    if (!res.ok) { failed++; continue; }
+    total += res.n;
+  }
+  for (const id of rows) {                                        // 45: flagged, each pass uses its own cache entry
+    if (!cache.has(id)) cache.set(id, await read(id));
+  }
+}
+"""
+
+
+def test_await_in_loop_leaves_loops_whose_results_decide_later_passes() -> None:
+    assert [f.line for f in check_source("x.ts", DECIDED, "srcly-async")] == [12, 15, 33, 40, 45]

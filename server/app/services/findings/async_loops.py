@@ -6,6 +6,13 @@ calls it awaits. A loop is left alone when:
 
 - the loop's condition or update reads a value that comes from an await in
   its body (pagination, a retry counter, walking a parent chain);
+- one pass's result decides what a later pass awaits: a count, a set or a value
+  that a pass changes from its result is read before the next await (``if
+  (listed.has(parent) && await load(id)) listed.add(id)``, ``prev = await
+  save(row, prev)``);
+- a failed result throws, so later passes must not have started;
+- several workers already share its queue: it takes its items from an array or
+  counter outside its function, and that function runs in ``Promise.all``;
 - it can stop early: a ``break`` or ``return`` in its body (retry until it
   works, find the first match, stop when cancelled), so the passes depend on
   their order;
@@ -120,13 +127,174 @@ def _derived(body, awaits) -> set[bytes]:
     return tainted
 
 
-def _guarded_exit(body, tainted: set[bytes]) -> bool:
+def _reads_result(node, awaits: set[int], tainted: set[bytes]) -> bool:
+    """Whether ``node`` awaits a value, or names one an await gave."""
+    return node is not None and (bool(_names(node) & tainted) or any(n.id in awaits for n in [node, *_walk(node)]))
+
+
+_MUTATORS = frozenset({b"add", b"delete", b"set", b"clear", b"push", b"unshift", b"pop", b"shift", b"splice"})
+
+
+def _change(node) -> Optional[tuple[bytes, Optional[object], bool]]:
+    """What ``node`` changes: (root name, the value it takes, whether it is a plain name), or None."""
+    if node.type in ("assignment_expression", "augmented_assignment_expression"):
+        target, value = node.child_by_field_name("left"), node.child_by_field_name("right")
+    elif node.type == "update_expression":
+        target, value = node.child_by_field_name("argument"), None
+    elif node.type == "call_expression":
+        fn = node.child_by_field_name("function")
+        if fn is None or fn.type != "member_expression" or fn.child_by_field_name("property").text not in _MUTATORS:
+            return None
+        target, value = fn.child_by_field_name("object"), node.child_by_field_name("arguments")
+    else:
+        return None
+    plain = target is not None and target.type == "identifier" and node.type != "call_expression"
+    while target is not None and target.type in ("member_expression", "subscript_expression"):
+        target = target.child_by_field_name("object")
+    return (target.text, value, plain) if target is not None and target.type == "identifier" else None
+
+
+_KEYED = frozenset({b"has", b"get", b"add", b"delete", b"set"})
+
+
+def _keyed(name_node) -> Optional[bytes]:
+    """The key ``name_node`` is read or changed at: ``id`` in ``cache.has(id)`` and ``cache[id]``, or None."""
+    p = name_node.parent
+    if p.type == "subscript_expression" and p.child_by_field_name("object").id == name_node.id:
+        return p.child_by_field_name("index").text
+    if p.type == "member_expression" and p.child_by_field_name("property").text in _KEYED and p.parent.type == "call_expression":
+        args = p.parent.child_by_field_name("arguments").named_children
+        return args[0].text if args else None
+    return None
+
+
+def _own_entry(body, name: bytes) -> bool:
+    """A cache each pass uses at its own key (``if (!cache.has(key)) cache.set(key, await load(key))``):
+    no pass reads another's entry."""
+    keys = {_keyed(n) for n in _walk(body) if n.type == "identifier" and n.text == name}
+    return len(keys) == 1 and None not in keys
+
+
+def _skips(statement) -> bool:
+    """An ``if`` that ends the pass: what follows runs only when its condition is false."""
+    return any(n.type == "continue_statement" for n in _walk(statement, _FUNCTIONS | _LOOPS))
+
+
+def _result_decides(node, body, awaits: set[int], tainted: set[bytes]) -> bool:
+    """Whether an awaited result decides if ``node`` runs: an enclosing ``if``, or an earlier one that ends the pass."""
+    cur = node
+    while cur is not None and cur.id != body.id:
+        parent = cur.parent
+        if parent.type == "if_statement" and cur.id != parent.child_by_field_name("condition").id:
+            if _reads_result(parent.child_by_field_name("condition"), awaits, tainted):
+                return True
+        if parent.type == "statement_block":
+            for s in parent.named_children:
+                if s.start_byte >= cur.start_byte:
+                    break
+                if s.type == "if_statement" and _skips(s) and _reads_result(s.child_by_field_name("condition"), awaits, tainted):
+                    return True
+        cur = parent
+    return False
+
+
+def _gates(a, body) -> set[bytes]:
+    """Names whose values decide whether the await ``a`` runs."""
+    names: set[bytes] = set()
+    cur = a
+    while cur.id != body.id:
+        parent = cur.parent
+        if parent.type in ("if_statement", "ternary_expression"):
+            test = parent.child_by_field_name("condition")
+            names |= _names(test) if cur.id != test.id else set()
+        elif parent.type == "binary_expression" and parent.child_by_field_name("operator").text in (b"&&", b"||", b"??"):
+            left = parent.child_by_field_name("left")
+            names |= _names(left) if cur.id != left.id else set()
+        elif parent.type == "statement_block":
+            for s in parent.named_children:
+                if s.start_byte >= cur.start_byte:
+                    break
+                if s.type == "if_statement" and _skips(s):
+                    names |= _names(s.child_by_field_name("condition"))
+        cur = parent
+    return names
+
+
+def _chained(loop, body, awaits, tainted: set[bytes]) -> bool:
+    """One pass's result decides whether, or with what, a later pass awaits."""
+    ids = {a.id for a in awaits}
+    own = _bound_names(loop.child_by_field_name("left")) if loop.type == "for_in_statement" else set()
+    for n in _walk(body):
+        if n.type == "variable_declarator":
+            own |= _bound_names(n.child_by_field_name("name"))
+    changed: set[bytes] = set()
+    fed: set[bytes] = set()
+    for n in _walk(body):
+        change = _change(n)
+        if change is None or change[0] in own:
+            continue
+        name, value, plain = change
+        if _reads_result(value, ids, tainted):
+            changed.add(name)
+            if plain:
+                fed.add(name)
+        elif _result_decides(n, body, ids, tainted):
+            changed.add(name)
+    changed = {name for name in changed if not _own_entry(body, name)}
+    if not changed:
+        return False
+    return any(_gates(a, body) & changed or _names(a) & fed for a in awaits) or any(_names(h) & changed for h in _header(loop))
+
+
+def _pooled(loop, body) -> bool:
+    """A worker of a pool: the loop takes items from a queue or counter outside its function, which ``Promise.all`` runs."""
+    fn = loop.parent
+    while fn is not None and fn.type not in _FUNCTIONS:
+        fn = fn.parent
+    if fn is None:
+        return False
+    own = {b for n in _walk(fn) if n.type == "variable_declarator" for b in _bound_names(n.child_by_field_name("name"))}
+    params = fn.child_by_field_name("parameters") or fn.child_by_field_name("parameter")
+    own |= _names(params)
+    header = [loop.child_by_field_name(f) for f in ("initializer", "condition", "increment")]
+    taken = set()
+    for part in [body, *(h for h in header if h is not None)]:
+        for n in [part, *_walk(part, _FUNCTIONS | _LOOPS)]:
+            if n.type == "update_expression" and n.child_by_field_name("argument").type == "identifier":
+                # `items[next++]`, `const i = next++`: a counter whose value is used, not a plain tally (`done++;`).
+                if n.parent.type not in ("expression_statement", "for_statement"):
+                    taken.add(n.child_by_field_name("argument").text)
+            elif n.type == "call_expression":
+                f = n.child_by_field_name("function")
+                if f is not None and f.type == "member_expression" and f.child_by_field_name("property").text in (b"shift", b"pop", b"next"):
+                    taken.add(f.child_by_field_name("object").text)
+    if not taken - own:
+        return False
+    name = None
+    if fn.type == "function_declaration":
+        name = fn.child_by_field_name("name").text
+    elif fn.parent is not None and fn.parent.type == "variable_declarator":
+        name = fn.parent.child_by_field_name("name").text
+    top = fn
+    while top.parent is not None:
+        top = top.parent
+    for call in _walk(top, frozenset()):
+        if call.type != "call_expression" or call.child_by_field_name("function").text not in (b"Promise.all", b"Promise.allSettled"):
+            continue
+        args = call.child_by_field_name("arguments")
+        if args is not None and (args.start_byte <= fn.start_byte and fn.end_byte <= args.end_byte or (name is not None and name in _names(args))):
+            return True
+    return False
+
+
+def _guarded_exit(body, tainted: set[bytes], awaits=()) -> bool:
     """A ``throw`` guarded by an awaited value: the loop checks each result before the next pass."""
+    ids = {a.id for a in awaits}
     for n in _walk(body, _FUNCTIONS | _LOOPS):
         if n.type == "throw_statement":
             cur = n.parent
             while cur is not None and cur.id != body.id:
-                if cur.type == "if_statement" and _names(cur.child_by_field_name("condition")) & tainted:
+                if cur.type == "if_statement" and _reads_result(cur.child_by_field_name("condition"), ids, tainted):
                     return True
                 cur = cur.parent
     return False
@@ -288,7 +456,9 @@ def check_source(path: str, source: bytes, tool_id: str) -> list[Finding]:
         if _stops_early(loop, body) or _chunked(loop, root) or {loop.start_point.row - 1, loop.start_point.row} & serial:
             continue
         tainted = _derived(body, awaits)
-        if any(_names(h) & tainted for h in _header(loop)) or _guarded_exit(body, tainted):
+        if any(_names(h) & tainted for h in _header(loop)) or _guarded_exit(body, tainted, awaits):
+            continue
+        if _chained(loop, body, awaits, tainted) or _pooled(loop, body):
             continue
         calls = []
         for a in awaits:
