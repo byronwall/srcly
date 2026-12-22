@@ -383,6 +383,43 @@ def test_na_when_the_tests_do_not_run_the_function(repo, capsys):
     assert [r["kind"] for r in res["rows"]] == ["control"]
 
 
+WAITS = '''\
+import time
+import mod
+
+
+def test_waits():
+    try:
+        mod.clamp(5, 0, 10)
+    except RuntimeError:
+        time.sleep(60)
+'''
+
+
+@pytest.mark.parametrize("cold", [True, False], ids=["cold", "warm"])
+def test_a_control_that_times_out_says_nothing_about_reach(repo, capsys, cold):
+    # The throw stops what the test waits for (#1050): the run proves neither that the tests pass nor that they miss clamp.
+    (repo / "test_mod.py").write_text(WAITS)
+    code, res = _run(capsys, "mod.py:clamp", tests=["test_mod.py"], cold=cold, timeout=2.0)
+    assert code == command.NA_EXIT and res["control"]["outcome"] == "timeout", res
+    assert [(t["control"], t["reach"]) for t in res["tried"]] == [("timeout", "unknown")]
+    assert "timed out" in res["na"] and "cannot tell whether test_mod.py reach clamp" in res["na"]
+    text = command._format(res)
+    assert "still pass" not in text and "do not c" not in text and "do not run" not in text, text
+
+
+def test_a_sweep_says_why_each_function_has_no_result(repo, capsys):
+    # #1051: a surviving control and a function with nothing to mutate are two reasons, and neither is "not run".
+    (repo / "flat.py").write_text("def flat(x):\n    pass\n")
+    (repo / "test_flat.py").write_text("from flat import flat\n\n\ndef test_flat():\n    assert flat(1) is None\n")
+    at = ["mod.py:unused", "flat.py:flat"]
+    assert command.run(at, PYTEST, tests=["test_mod.py", "test_flat.py"], fmt="json") == command.NA_EXIT
+    res = json.loads(capsys.readouterr().out)
+    assert res["na_reasons"] == {"control-survived": 1, "no-mutation-sites": 1}
+    assert "1 function: no code to mutate" in res["na"]
+    assert "1 function: the tests pass with a throw" in res["na"] and "run none" not in res["na"]
+
+
 def test_na_when_no_test_is_listed_or_the_baseline_fails(repo, capsys):
     (repo / "other.py").write_text("def f(x):\n    if x:\n        return 1\n    return 0\n")
     code, res = _run(capsys, "other.py:f", cold=True)
@@ -1864,6 +1901,57 @@ def test_a_function_named_by_a_dotted_key_gets_its_control():
         assert mutants.plan(f, name, start=start).lines == (2, 4)
 
 
+ROUTES = '''\
+export function table() {
+  return {
+    "code-key": (row) => (row.key ? 1 : 2),
+  };
+}
+export const routes = {
+  "/api/run": (body) => (body.path ? start(body.path) : other(body)),
+  "/api/stop": (body) => { stop(body); return { stopped: true }; }, "/api/go": (body) => (body.x ? 1 : 2),
+  list: wrap((body) => {
+    const inner = (x) => (x ? 1 : 2);
+    return inner(body);
+  }),
+};
+'''
+
+
+def test_changed_rows_carry_the_id_srcly_changes_gives_and_find_handlers_by_key(repo, capsys):
+    # #1061, #1062: a handler on one line under a quoted key, two on one line, and a callback with no name.
+    from app.services import reporting
+    from app.services.changelens import service
+    from app.services.changelens.window import Params
+
+    _commit(repo, "base")
+    (repo / "routes.ts").write_text(ROUTES)
+    _commit(repo, "routes")
+    assert command.run(None, [], changed=True, base="HEAD~1", list_only=True, fmt="json") == 0
+    res = json.loads(capsys.readouterr().out)
+    payload = service.build_payload(repo, Params(window="custom", mode="net", base="HEAD~1", head="HEAD"))
+    want = {c["id"] for c in json.loads(reporting._json_dumps(payload))["chunks"] if c["kind"] in ("function", "method")}
+    rows = [f["changed"]["id"] for f in res["functions"]] + [s["id"] for s in res["changed"]["skipped"]]
+    assert sorted(rows) == sorted(want) and len(want) >= 4
+    found = {f["changed"]["id"].split("::")[1]: f["symbol"] for f in res["functions"]}
+    assert found['routes."/api/run"'] == "routes./api/run@7" and found['routes."/api/go"'] == "routes./api/go@8"
+    # The wrapped callback has no name: its own row says so, and the named function in it does not stand in for it.
+    assert [s["reason"] for s in res["changed"]["skipped"]] == ["no-named-function"], res["changed"]["skipped"]
+    # A line that opens a handler names it, also inside a function; the other lines name the function around them.
+    for line, symbol in ((7, "routes./api/run@7"), (3, "code-key@3"), (2, "table@1")):
+        assert command.run(f"routes.ts@{line}", [], list_only=True, fmt="json") == 0
+        got = json.loads(capsys.readouterr().out)
+        assert got["symbol"].endswith(symbol), got["symbol"]
+        assert line == 2 or "negate" in {p["kind"] for p in got["planned"]}
+    # A deleted function and a test have a row too.
+    (repo / "routes.ts").write_text(ROUTES.replace("export function table", "// export function table").replace('"code-key": (row) => (row.key ? 1 : 2),', "").split("export const routes")[1].join(["export const routes", ""]))
+    (repo / "routes.test.ts").write_text("export function helper(x) {\n  return x ? 1 : 2;\n}\n")
+    _commit(repo, "drop table")
+    command.run(None, [], changed=True, base="HEAD~1", list_only=True, fmt="json")
+    skipped = {s["id"]: s["reason"] for s in json.loads(capsys.readouterr().out)["changed"]["skipped"]}
+    assert skipped["routes.ts::table"] == "deleted" and skipped["routes.test.ts::helper"] == "not-code", skipped
+
+
 def test_at_takes_a_line_and_a_git_root_path(repo, capsys, monkeypatch):
     # `srcly changes` prints Git-root paths and a start line: break-it feeds them to --at as they are.
     sub = repo / "pkg"
@@ -2342,7 +2430,7 @@ def test_several_at_share_a_session_and_a_function_the_tests_skip_is_na(repo, ca
         _, one = _run(capsys, f"mod.py:{name}", tests=tests)
         assert _cmp(fns[name]["rows"]) == _cmp(one["rows"]) and "na" not in fns[name]
     # No test calls unused: its control survives, so its mutants say nothing, as in a run of its own.
-    assert "do not run unused" in fns["unused"]["na"] and fns["unused"]["rows"] == [fns["unused"]["control"]]
+    assert "do not call unused" in fns["unused"]["na"] and fns["unused"]["rows"] == [fns["unused"]["control"]]
     command.run(["mod.py:clamp", "mod.py:unused"], PYTEST, tests=tests)
     out = capsys.readouterr().out
     assert out.startswith("srcly mutate several --at: 2 functions, 1 ran, 1 N/A") and "N/A: the control mutant" in out
@@ -2471,7 +2559,7 @@ def test_changed_keeps_python_warm_when_the_diff_also_changes_typescript(repo, c
     fns = _by_function(res)
     _, one = _run(capsys, "mod.py:clamp", tests=["test_mod.py"])
     assert _cmp(fns["clamp"]["rows"]) == _cmp(one["rows"])
-    assert "do not run sign" in fns["sign"]["na"] and fns["sign"]["control"]["runner"] == "cold"
+    assert "do not call sign" in fns["sign"]["na"] and fns["sign"]["control"]["runner"] == "cold"
     assert any("swaps Python code only" in n for n in res["notes"])
     (repo / "notes.md").write_text("# x\n")
     with pytest.raises(SystemExit, match="reads TypeScript, JavaScript and Python files only"):

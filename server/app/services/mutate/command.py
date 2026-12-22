@@ -15,7 +15,7 @@ run stops. Every end (SIGINT and SIGTERM too) passes through ``lifecycle.Lifecyc
 removes the copy and writes the receipt.
 
 The run is N/A, with the reason, never "0 survivors", when no test is listed, when the tests fail
-before any mutant, or when the control survives (the tests do not run the function).
+before any mutant, or when the control survives (no test fails when the function throws).
 """
 
 from __future__ import annotations
@@ -688,6 +688,10 @@ def _plan_symbol(path: Path, symbol: str, at: str, shown: str, src: bytes):
     if f is None and text.strip():
         # `export function f() {`: the line's first character is the export statement's, its last the function's.
         f = gen.enclosing(path, src, starts[line - 1] + len(text.rstrip()) - 1)
+    # `"/api/run": (body) => run(body),` in a table inside `routes`: the line opens the handler, so it names the handler.
+    own = gen.starting_in(path, src, line, line)
+    if own is not None and (f is None or (f[1] < starts[line - 1] and gen.opens_line(src, starts[line - 1], own))):
+        f = own
     if f is None:
         raise SystemExit(f"srcly mutate: --at {at}: line {line} of {shown} is in no named function")
     return gen.plan(path, f[0], shown, start=f[1])
@@ -971,9 +975,9 @@ SESSION_ONLY = ("notes", "copy_s", "startup_s", "baseline_s", "cold_baseline_s",
 
 def changed_functions(cwd: Path, base: str | None) -> tuple[list[dict], dict]:
     """
-    The code functions and methods a diff changed under ``cwd``, as ``srcly changes --mode net`` lists them: against
+    The functions and methods a diff changed under ``cwd``, deleted ones and tests too, as ``srcly changes --mode net`` lists them: against
     ``base`` (to HEAD and the working tree's edits, which the copy holds), else this branch against its base. Each is
-    ``{path (absolute), name, startLine, endLine, netAdded, netDeleted, status}``; the second value says which diff.
+    ``{path (absolute), id, name, startLine, endLine, netAdded, netDeleted, status, fileClass}``; the second value says which diff.
     """
     from app.services import reporting
     from app.services.changelens import service
@@ -988,31 +992,16 @@ def changed_functions(cwd: Path, base: str | None) -> tuple[list[dict], dict]:
     top = Path(sel.get("repoRoot") or sel.get("repo_root") or git_top(cwd))
     out = []
     for ch in payload.get("chunks", []):
-        if ch.get("kind") not in ("function", "method") or ch.get("fileClass") != "code" or ch.get("status") == "deleted":
+        if ch.get("kind") not in ("function", "method"):
             continue
-        out.append({"path": top / ch["path"], "name": ch["id"].split("::", 1)[-1], "startLine": ch.get("startLine"),
+        out.append({"path": top / ch["path"], "id": ch["id"], "name": ch["id"].split("::", 1)[-1],
+                    "startLine": ch.get("startLine"),
                     "endLine": ch.get("endLine"), "netAdded": ch.get("netAdded", ch.get("added")),
-                    "netDeleted": ch.get("netDeleted", ch.get("deleted")), "status": ch.get("status")})
+                    "netDeleted": ch.get("netDeleted", ch.get("deleted")), "status": ch.get("status"),
+                    "fileClass": ch.get("fileClass")})
     base_ep, head_ep = sel.get("base") or {}, sel.get("head") or {}
     return out, {"base": base or base_ep.get("ref"), "base_sha": base_ep.get("sha"), "head_sha": head_ep.get("sha"),
                  "includes_worktree": sel.get("includesWorktree", sel.get("includes_worktree"))}
-
-
-def _chunk_function(path: Path, src: bytes, first: int, last: int) -> tuple[str, int] | None:
-    """
-    The function a changed chunk is: the first line from ``first`` to ``last`` whose innermost named function starts
-    in that range. Not the chunk's name, which can differ from srcly mutate's (an async method's multi-line
-    signature), and not ``first`` alone, which may be a decorator line that no function holds.
-    """
-    starts = [0] + [i + 1 for i, b in enumerate(src) if b == 10]
-    for line in range(max(1, first), min(last, len(starts)) + 1):
-        text = src[starts[line - 1] :].split(b"\n", 1)[0]
-        if not text.strip():
-            continue
-        f = gen.enclosing(path, src, starts[line - 1] + len(text) - len(text.lstrip()))
-        if f is not None and first <= src.count(b"\n", 0, f[1]) + 1 <= last:
-            return f
-    return None
 
 
 def _own_target(path: Path, top: Path, cwd: Path, plan, limit: int | None, session: dict, ctx: dict) -> _Target:
@@ -1073,6 +1062,12 @@ def _run_many(result: dict, ats: list[str], changed: bool, base: str | None, max
         path, symbol = parse_at(at, cwd, top)
         picks.append((path, symbol, {"at": at}))
     skipped: list[dict] = []
+
+    def skip(ch: dict, shown: str, name: str, reason: str, why: str) -> None:
+        # `id` and the lines are the ones `srcly changes` gives the function, so the two outputs join on them.
+        skipped.append({"file": shown, "symbol": name, "reason": reason, "why": why,
+                        **{k: ch[k] for k in ("id", "startLine", "endLine") if k in ch}})
+
     if changed:
         found, which = changed_functions(cwd, base)
         result["changed"] = {**which, "functions": 0, "skipped": skipped}
@@ -1086,35 +1081,43 @@ def _run_many(result: dict, ats: list[str], changed: bool, base: str | None, max
         name = ch.get("name") or symbol
         if not path.is_relative_to(top):
             raise SystemExit(f"srcly mutate: run it inside the checkout that holds {path}")
+        if ch.get("status") == "deleted":
+            skip(ch, shown, name, "deleted", "the change deletes it")
+            continue
+        if "at" not in ch and ch.get("fileClass") != "code":
+            skip(ch, shown, name, "not-code", f"srcly mutate changes code, and this is a {ch.get('fileClass')} file")
+            continue
         if gen.language(path) is None and "at" in ch:
             raise SystemExit(f"srcly mutate: {shown}: srcly mutate reads TypeScript, JavaScript and Python files only")
         if gen.language(path) is None:
-            skipped.append({"file": shown, "symbol": name, "why": "srcly mutate reads TypeScript, JavaScript and Python"})
+            skip(ch, shown, name, "language", "srcly mutate reads TypeScript, JavaScript and Python")
             continue
         if not path.is_file():
-            skipped.append({"file": shown, "symbol": name, "why": "the file is not in the working tree"})
+            skip(ch, shown, name, "no-file", "the file is not in the working tree")
             continue
         src = path.read_bytes()
         if "at" in ch:
             plan = _plan_symbol(path, symbol, ch["at"], shown, src)
         else:
-            f = _chunk_function(path, src, ch["startLine"], ch["endLine"])
+            f = gen.starting_in(path, src, ch["startLine"], ch["endLine"], name)
             if f is None:
-                skipped.append({"file": shown, "symbol": name, "why": f"no named function starts in lines "
-                                                                       f"{ch['startLine']}–{ch['endLine']}"})
+                skip(ch, shown, name, "no-named-function",
+                     f"no named function starts in lines {ch['startLine']}–{ch['endLine']}")
                 continue
             plan = gen.plan(path, f[0], shown, start=f[1])
         if plan.src != src:
             raise SystemExit(f"srcly mutate: {shown} changed while srcly planned the mutants; run it again")
         key = (path.relative_to(top).as_posix(), plan.start)
         if key in seen:
+            if "at" not in ch:
+                skip(ch, shown, name, "same-function", f"{plan.symbol} covers it")
             continue
         seen.add(key)
         t = _own_target(path, top, cwd, plan, limit, result, ctx)
         if "at" not in ch:
-            t.result["changed"] = {k: ch[k] for k in ("startLine", "endLine", "netAdded", "netDeleted", "status")}
+            t.result["changed"] = {k: ch[k] for k in ("id", "startLine", "endLine", "netAdded", "netDeleted", "status")}
         targets.append(t)
-    if not targets and not skipped and changed:
+    if not targets and changed and all(s["reason"] in ("deleted", "not-code") for s in skipped):
         notes.append("the diff changed no code function under this folder")
     # A function with no mutant of its own is N/A before any run, as a one-function run is.
     live = [t for t in targets if any(m.kind != "control" for m in t.ms)]
@@ -1123,6 +1126,7 @@ def _run_many(result: dict, ats: list[str], changed: bool, base: str | None, max
             nested = t.plan.nested_functions
             where = (f"; its branches are in {nested} nested function{'s' if nested != 1 else ''}, mutate one by name"
                      if nested else "")
+            t.result["na_reason"] = "no-mutation-sites"
             _finish(t.result, fmt, na=f"{t.plan.symbol} has 0 decision points of its own{where}")
     if max_functions is not None and len(live) > max_functions:
         # The most lines the diff added first (the PR's own code), then the most mutants.
@@ -1130,7 +1134,8 @@ def _run_many(result: dict, ats: list[str], changed: bool, base: str | None, max
         keep = keep[:max_functions]
         for t in live:
             if t not in keep:
-                skipped.append({"file": t.shown, "symbol": t.plan.symbol, "why": f"over --max-functions {max_functions}"})
+                skip(t.result.get("changed", {}), t.shown, t.plan.symbol, "max-functions",
+                     f"over --max-functions {max_functions}")
         targets = [t for t in targets if t in keep or t not in live]
         live = [t for t in live if t in keep]
     if changed:
@@ -1177,6 +1182,15 @@ def _run_many(result: dict, ats: list[str], changed: bool, base: str | None, max
     return _finish_many(result, targets, na=result.get("na"))
 
 
+# Why the functions of a whole-diff run have no result. None of these says that the tests do not run the function.
+NA_TEXT = {
+    "control-survived": "{n}: the tests pass with a throw at its first line, so none fails when it throws; pass --tests with one that does",
+    "control-timeout": "{n}: the control timed out, so srcly cannot tell whether the tests reach it",
+    "control-not-a-kill": "{n}: the control run did not count, so srcly cannot tell whether the tests reach it",
+    "no-mutation-sites": "{n}: no code to mutate, so nothing was tested",
+}
+
+
 def _finish_many(result: dict, targets: list[_Target], na: str | None = None) -> int:
     """Each function's receipt takes the session's run fields; the run's counts are the sum of the functions'."""
     for t in targets:
@@ -1188,8 +1202,12 @@ def _finish_many(result: dict, targets: list[_Target], na: str | None = None) ->
         t.result.setdefault("counts", {o: 0 for o in ("killed", "survived", "timeout", "not-a-kill")})
     result.pop("rows", None)
     result.pop("control", None)
+    reasons = collections.Counter(t.result["na_reason"] for t in targets if "na_reason" in t.result)
+    if reasons:
+        result["na_reasons"] = dict(reasons)
     if na:
-        result["na"] = na
+        parts = [text.format(n=_n(reasons[key], "function")) for key, text in NA_TEXT.items() if reasons[key]]
+        result["na"] = f"{na} ({'; '.join(parts)})" if parts else na
     result["counts"] = {o: sum(t.result["counts"][o] for t in targets) for o in ("killed", "survived", "timeout", "not-a-kill")}
     for k in ("leads", "weak_kills"):
         if any(k in t.result for t in targets):
@@ -1898,8 +1916,8 @@ def _run_in_copy(top, cwd, run_dir, targets, cmd, cands, cold, timeout, result, 
         flush(limit, run_tests)  # a warm kill of the control is backed (or run cold) before it decides the list
         if control["outcome"] == "killed":
             break
-        # These tests never call the function, so they can kill no mutant: the next hop does not carry them.
-        tried.append({"tests_from": cand.source, "tests": result["tests"], "control": control["outcome"],
+        # These tests do not fail when the function throws, so they can kill no mutant: the next hop does not carry them.
+        tried.append({"tests_from": cand.source, "tests": result["tests"], "control": control["outcome"], "reach": _reach(control["outcome"]),
                       "why": control["why"]})
         result.pop("callers", None)
     else:
@@ -1930,7 +1948,9 @@ def _run_in_copy(top, cwd, run_dir, targets, cmd, cands, cold, timeout, result, 
         if r["outcome"] == "timeout":
             dead[fn] = f"the control of {fn} timed out, so srcly cannot tell whether the tests run it"
         elif r["outcome"] != "killed":
-            dead[fn] = (f"the control of {fn} {r['outcome']} ({_one_line(r['why'], 80)}): the tests do not run it")
+            dead[fn] = (f"the control of {fn} {r['outcome']} ({_one_line(r['why'], 80)}): no test fails when it throws"
+                        if r["outcome"] == "survived" else
+                        f"the control of {fn} gave no result ({_one_line(r['why'], 80)}), so srcly cannot tell whether the tests run it")
     result["controls"] = extra
     rest = ms[1:] if control is not None else ms
     rows = [r for r in [control, *extra] if r is not None]
@@ -1951,15 +1971,30 @@ def _run_in_copy(top, cwd, run_dir, targets, cmd, cands, cold, timeout, result, 
     return _finish(result, fmt)
 
 
+OUTCOME_TEXT = {"timeout": "timed out", "not-a-kill": "gave no result"}
+
+
+def _reach(outcome: str) -> str:
+    """What a control that no test killed says about the tests: ``no-failure`` when they all passed, else ``unknown``."""
+    return "no-failure" if outcome == "survived" else "unknown"
+
+
 def _control_na(plan, tried: list[dict]) -> str:
-    """Why a function is N/A when its control survived every test list tried."""
+    """Why a function is N/A when its control was killed by no test list tried. Only a survivor says the tests passed."""
     hint = (" If the project is installed in its .venv as editable, the tests may import the checkout's copy."
             if plan.language == "python" else "")
     last = tried[-1]
     where = ("the listed tests" if last["tests_from"] == "--tests"
              else f"the tests of the file and of its callers up to {callers.HOPS} hops ({len(tried)} lists tried)")
-    return (f"the control mutant {last['control']} ({_one_line(last['why'], 100)}): with a throw at its first line, "
-            f"{where} still pass, so they do not run {plan.symbol}. Pass --tests with a test that calls it.{hint}")
+    unsure = next((t for t in tried if t["control"] != "survived"), None)
+    if unsure is not None:
+        cause = (" A throw at the first line can stop an event that a test waits for." if unsure["control"] == "timeout" else "")
+        return (f"the control mutant {OUTCOME_TEXT[unsure['control']]} ({_one_line(unsure['why'], 100)}), so srcly cannot tell "
+                f"whether {', '.join(unsure['tests'])} reach {plan.symbol}.{cause} Pass --tests with a test that fails "
+                f"when it throws.{hint}")
+    return (f"the control mutant survived ({_one_line(last['why'], 100)}): with a throw at its first line, "
+            f"{where} still pass: they do not call {plan.symbol}, something catches the throw, or a test accepts any error. "
+            f"Pass --tests with a test that fails when it throws.{hint}")
 
 
 def _run_many_in_session(targets, result, fmt, limit, run_tests, runner, batch, mutant, flush, judge) -> int:
@@ -1980,7 +2015,8 @@ def _run_many_in_session(targets, result, fmt, limit, run_tests, runner, batch, 
         t.result.update(tests=result["tests"], tests_from=result["tests_from"], tried=[])
         if c is not None and c["outcome"] != "killed":
             t.result.update(control=c, rows=[c], tried=[{"tests_from": result["tests_from"], "tests": result["tests"],
-                                                          "control": c["outcome"], "why": c["why"]}])
+                                                          "control": c["outcome"], "reach": _reach(c["outcome"]), "why": c["why"]}])
+            t.result["na_reason"] = f"control-{c['outcome']}"
             _finish(t.result, fmt, na=_control_na(t.plan, t.result["tried"]))
             continue
         t.result["control"] = c
@@ -1999,8 +2035,7 @@ def _run_many_in_session(targets, result, fmt, limit, run_tests, runner, batch, 
         judge(t, t.result["rows"])
         _finish(t.result, fmt)
     ran = [t for t in targets if "na" not in t.result]
-    return _finish(result, fmt, na=None if ran else "no function's control died: the tests run none of them; pass "
-                                                    "--tests with tests that call them")
+    return _finish(result, fmt, na=None if ran else "no function's control died")
 
 
 def _ran(result, notes, cand, run_tests, ran, ccwd, copy, top, cwd, outcome, why) -> tuple[str, str]:
@@ -2155,7 +2190,13 @@ def _format_many(res: dict, planned: bool = False) -> str:
     out = [head]
     if line := _build_line(res):
         out.append(line)
-    for s in (ch or {}).get("skipped", []):
+    skipped = (ch or {}).get("skipped", [])
+    if left := collections.Counter(s["reason"] for s in skipped if s["reason"] in ("deleted", "not-code")):
+        # Nobody expects a mutant here: a count, with each one in --format json.
+        out.append(f"Left out: {_n(left['deleted'], 'deleted function')}, {_n(left['not-code'], 'function')} in test or other files")
+    for s in skipped:
+        if s["reason"] in left:
+            continue
         out.append(f"Skipped {s['file']}:{s['symbol']}: {s['why']}")
     if not planned:
         # The diff's base and merge base are per function (each has its own changed lines and "Change:" line below);
@@ -2190,8 +2231,10 @@ def _format(res: dict) -> str:
     if line := _build_line(res):
         out.append(line)
     for t in res.get("tried", []):
-        out.append(f"Tried {_n(len(t['tests']), 'test file')} from {t['tests_from']}: the control {t['control']} "
-                   f"({_one_line(t['why'], 60)}), so they do not call it: {', '.join(t['tests'])}")
+        said = ("the control survived", "none of them fails when it throws") if t["control"] == "survived" else \
+            (f"the control {OUTCOME_TEXT.get(t['control'], t['control'])}", "whether they reach it is unknown")
+        out.append(f"Tried {_n(len(t['tests']), 'test file')} from {t['tests_from']}: {said[0]} "
+                   f"({_one_line(t['why'], 60)}), so {said[1]}: {', '.join(t['tests'])}")
     if "tests" in res:
         out.append(f"Tests ({len(res['tests'])}, from {res['tests_from']}): {', '.join(res['tests']) or 'none'}")
     if res.get("callers"):
@@ -2226,7 +2269,8 @@ def _format(res: dict) -> str:
     if control:
         out.append(f"Control: killed ({_one_line(control['why'], 100)}); the tests run this function.")
     for c in res.get("controls", []):
-        ran = "the tests run it" if c["outcome"] == "killed" else "the tests do not run it: its mutants are not a kill"
+        ran = ("the tests run it" if c["outcome"] == "killed" else
+               f"{'no test fails when it throws' if c['outcome'] == 'survived' else 'whether the tests run it is unknown'}: its mutants are not a kill")
         out.append(f"Control of {c['function']}: {c['outcome']} ({_one_line(c['why'], 80)}); {ran}.")
     c = res["counts"]
     out += ["", f"{_n(sum(c.values()), 'mutant')}: {c['killed']} killed, {c['survived']} survived, {c['timeout']} timed out, "

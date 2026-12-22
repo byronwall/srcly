@@ -1187,6 +1187,40 @@ def enclosing(path: Path, src: bytes, offset: int) -> tuple[str, int] | None:
     return None
 
 
+def starting_in(path: Path, src: bytes, first: int, last: int, name: str = "") -> tuple[str, int] | None:
+    """
+    The named function that starts on lines ``first`` to ``last``, as ``enclosing`` gives it: one whose own name ends
+    ``name`` (a changed chunk's, quotes and all), else the first one that ends on ``last``. A named function inside an
+    anonymous one is not the chunk. It finds what a line's first and last characters miss: ``"/api/run": (body) =>
+    body.run(),`` in a table of handlers.
+    """
+    lang = language(path)
+    if lang is None:
+        return None
+    found, stack = [], [_parse(path, src, lang)]
+    while stack:
+        n = stack.pop()
+        if n.start_point.row + 1 > last or n.end_point.row + 1 < first:
+            continue
+        if n.type in FN and n.type != "lambda" and n.start_point.row + 1 >= first and _own_name(n):
+            found.append(n)
+        stack.extend(n.children)
+    if not found:
+        return None
+    found.sort(key=lambda n: (n.start_byte, -n.end_byte))
+    bare = re.sub(r"#\d+$", "", name).rstrip("\"'")
+    n = next((n for n in found if bare and re.search(rf"(?:^|[.\"'#]){re.escape(_own_name(n))}$", bare)),
+             next((n for n in found[:1] if not bare or n.end_point.row + 1 == last), None))
+    if n is None:
+        return None
+    return f"{'.'.join(_qual(n))}@{n.start_point.row + 1}", n.start_byte
+
+
+def opens_line(src: bytes, line_start: int, f: tuple[str, int]) -> bool:
+    """Whether the line starts with the name of ``f`` (as ``starting_in`` gives it): a key, a `const`, a declaration."""
+    return not re.search(rb"[({,;]", src[line_start : f[1]])
+
+
 def _guard_body(node) -> tuple[int, int] | None:
     """The lines of a guard's body, from its first statement to its end: they run only when the condition holds."""
     body = node.child_by_field_name("consequence")
