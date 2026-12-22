@@ -80,7 +80,7 @@ export default function FindingsView(props: { rootPath: string; onOpenAt: (at: s
                     {rows().length === 0 && unchecked() ? "Not checked" : `${nf.format(rows().length)} ${rows().length === 1 ? "finding" : "findings"}`}
                   </span>
                   <span class="truncate text-[var(--plc-on-subtle)]">
-                    {rule() ? `${rule()} · ${stakes()}` : stakes() ? STAKES.find((s) => s.id === stakes())!.label : "all rules"}
+                    {rule() ? (stakes() ? `${rule()} · ${stakes()}` : rule()) : stakes() ? STAKES.find((s) => s.id === stakes())!.label : "all rules"}
                     {scope() ? ` in ${scope()}` : ""}
                   </span>
                   <Show when={rule() || stakes()}>
