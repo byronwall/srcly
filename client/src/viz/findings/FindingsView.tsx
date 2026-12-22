@@ -1,4 +1,7 @@
 import { createEffect, createMemo, createResource, createSignal, For, Match, on, Show, Switch } from "solid-js";
+import { ChevronRight, X } from "lucide-solid";
+import { useViewEscape } from "../../navigation/escape";
+import { baseName, crumbsFor, parentAt } from "../../navigation/location";
 import { go, location, replace } from "../../navigation/store";
 import { scanStore } from "../../state/scanStore";
 import { ViewTools } from "../viewToolbar";
@@ -11,7 +14,8 @@ const DOT: Record<Stakes, string> = { bug: "var(--plc-error)", dead: "var(--plc-
 
 /**
  * Every finding of the scan's checks in one place, ranked as `srcly findings` ranks them: a rule list grouped by
- * stakes, and the rows with full messages. The file tree sets the folder (`at`); a row opens the code at its line.
+ * stakes, and the rows with full messages. The file tree or the path over the rows sets the folder (`at`), and
+ * Escape steps up one; a row opens the code at its line.
  */
 export default function FindingsView(props: { rootPath: string; onOpenAt: (at: string, line?: number) => void }) {
   const scope = () => scopeOf(location().at);
@@ -43,6 +47,10 @@ export default function FindingsView(props: { rootPath: string; onOpenAt: (at: s
   const listPartial = () => (rule() ? (ruleCell()?.partial ?? null) : (latest()?.partial ?? null));
   const [shown, setShown] = createSignal(PAGE);
   createEffect(on([rule, stakes, scope], () => setShown(PAGE), { defer: true }));
+
+  useViewEscape(() => {
+    if (location().view === "findings" && scope()) go({ at: parentAt(scope()) ?? "" });
+  });
 
   const pick = (r?: RuleEntry, level?: Stakes) => replace({ frule: r?.rule, fstakes: r?.stakes ?? level, frow: undefined });
   const open = (row: FindingRow, at = row.open) => {
@@ -103,7 +111,8 @@ export default function FindingsView(props: { rootPath: string; onOpenAt: (at: s
             <>
               <RuleList data={d()} rule={rule()} stakes={stakes()} onPick={pick} onDataflow={() => void refetch()} flowUnchecked={flowUnchecked()} />
               <section class="min-w-0 flex-1 overflow-y-auto px-4 py-3" aria-label="Findings" data-findings-list>
-                <div class="mb-2 flex items-baseline gap-2 text-[13px] tabular-nums">
+                <ScopePath rootPath={props.rootPath} at={scope()} />
+                <div class="mb-2 flex min-h-6 items-center gap-2 text-[13px] tabular-nums">
                   <span class="font-semibold" data-findings-shown title={listUnchecked() ?? undefined}>
                     {rows().length === 0 && listUnchecked()
                       ? "Not checked"
@@ -114,12 +123,9 @@ export default function FindingsView(props: { rootPath: string; onOpenAt: (at: s
                   </Show>
                   <span class="truncate text-[var(--plc-on-subtle)]">
                     {rule() ? (stakes() ? `${rule()} · ${stakes()}` : rule()) : stakes() ? STAKES.find((s) => s.id === stakes())!.label : "all rules"}
-                    {scope() ? ` in ${scope()}` : ""}
                   </span>
                   <Show when={rule() || stakes()}>
-                    <button type="button" class="rail-more !text-[12px]" onClick={() => pick()} data-findings-clear>
-                      Show all
-                    </button>
+                    <ClearButton label="Show all rules" onClick={() => pick()} data-findings-clear />
                   </Show>
                 </div>
                 <Show when={rule() || stakes()}>
@@ -152,6 +158,57 @@ export default function FindingsView(props: { rootPath: string; onOpenAt: (at: s
         </Match>
       </Switch>
     </div>
+  );
+}
+
+function ClearButton(props: { label: string; onClick: () => void; "data-findings-clear"?: boolean; "data-findings-clear-path"?: boolean }) {
+  return (
+    <button
+      type="button"
+      class="flex h-6 w-6 shrink-0 cursor-pointer items-center justify-center rounded text-[var(--plc-on-muted)] outline-none hover:bg-[var(--plc-surface-hover)] hover:text-[var(--plc-on-surface)] active:bg-[var(--plc-surface-pressed)]"
+      aria-label={props.label}
+      title={props.label}
+      onClick={props.onClick}
+      data-findings-clear={props["data-findings-clear"] ? "" : undefined}
+      data-findings-clear-path={props["data-findings-clear-path"] ? "" : undefined}
+    >
+      <X size={14} aria-hidden="true" />
+    </button>
+  );
+}
+
+/** The folder or file the rows are limited to: a click on a segment widens to it, × to the whole repo. */
+function ScopePath(props: { rootPath: string; at: string }) {
+  const crumbs = createMemo(() => crumbsFor(props.at, baseName(props.rootPath)));
+  return (
+    <nav class="-ml-1 flex min-h-6 flex-wrap items-center text-[13px]" aria-label="Findings in" data-findings-path>
+      <For each={crumbs()}>
+        {(crumb, i) => (
+          <>
+            <Show when={i() > 0}>
+              <ChevronRight size={12} class="shrink-0 text-[var(--plc-on-disabled)]" aria-hidden="true" />
+            </Show>
+            <Show
+              when={i() < crumbs().length - 1}
+              fallback={<span class="px-1 font-semibold" aria-current="location">{crumb.label}</span>}
+            >
+              <button
+                type="button"
+                class="h-6 cursor-pointer rounded px-1 text-[var(--plc-accent)] outline-none hover:bg-[var(--plc-surface-hover)] active:bg-[var(--plc-surface-pressed)]"
+                title={`Show the findings in ${crumb.at || "the whole repo"}`}
+                onClick={() => go({ at: crumb.at })}
+                data-findings-crumb={crumb.at}
+              >
+                {crumb.label}
+              </button>
+            </Show>
+          </>
+        )}
+      </For>
+      <Show when={props.at}>
+        <ClearButton label="Show the whole repo (Esc goes up one folder)" onClick={() => go({ at: "" })} data-findings-clear-path />
+      </Show>
+    </nav>
   );
 }
 
@@ -314,7 +371,7 @@ function Row(props: { row: FindingRow; selected: boolean; onOpen: (row: FindingR
       >
         <div class="flex items-baseline gap-2 text-[11.5px] text-[var(--plc-on-subtle)]">
           <i class="h-[7px] w-[7px] shrink-0 self-center rounded-full" style={{ background: DOT[r().stakes] }} title={r().stakes} />
-          <span class="font-mono text-[var(--plc-on-muted)]">{r().rule}</span>
+          <span class="shrink-0 whitespace-nowrap font-mono text-[var(--plc-on-muted)]">{r().rule}</span>
           <span class="min-w-0 truncate font-mono">
             {r().path}:{r().line}
           </span>
@@ -324,7 +381,7 @@ function Row(props: { row: FindingRow; selected: boolean; onOpen: (row: FindingR
             {r().tool.split(":")[0]}
           </span>
         </div>
-        <div class="whitespace-pre-line text-[12.5px] leading-snug text-[var(--plc-on-surface)]">{r().message}</div>
+        <div class="whitespace-pre-line [overflow-wrap:anywhere] text-[12.5px] leading-snug text-[var(--plc-on-surface)]">{r().message}</div>
         <Show when={r().why || r().pushed_down}>
           <div class="text-[11.5px] text-[var(--plc-on-subtle)]">
             {r().why}
@@ -340,7 +397,7 @@ function Row(props: { row: FindingRow; selected: boolean; onOpen: (row: FindingR
             {(s) => (
               <button
                 type="button"
-                class="rail-link font-mono !text-[11.5px] disabled:no-underline"
+                class="rail-link min-w-0 text-left font-mono !text-[11.5px] [overflow-wrap:anywhere] disabled:no-underline"
                 disabled={!s.inside}
                 onClick={() => props.onOpen(r(), { path: s.path, line: s.line })}
                 data-finding-site

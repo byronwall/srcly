@@ -445,6 +445,8 @@ export default function CodeModal(props: CodeModalProps) {
     if (!props.isOpen) return;
     if (event.key === "Escape") {
       event.stopPropagation();
+      // Taken here: the view under the code view must not step up on the same key.
+      event.preventDefault();
       // The default mark is not a choice: Escape still closes the viewer.
       if (activeMetric() && activeMetric() !== autoId) setActiveMetric(null);
       else if (showLedger()) setLedgerMarked(false);
