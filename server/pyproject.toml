@@ -37,6 +37,7 @@ packages = ["app"]
 [dependency-groups]
 dev = [
     "jsonschema>=4.26.0",
+    "pytest-xdist>=3.9.0",
     "ruff>=0.17.1",
 ]
 
