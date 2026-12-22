@@ -729,6 +729,7 @@ def _headless_parser() -> argparse.ArgumentParser:
         if name == "show":
             jp.add_argument("--scenario", default=None, help="Every step of one scenario: odds, what the person sees, why, adds, problems.")
             jp.add_argument("--surface", default=None, help="One surface: controls, files, moves in and out, the steps that stand on it.")
+            jp.add_argument("--viewport", action="store_true", help="What is on screen together: findings, facts not said, routes, states and actions.")
             jp.add_argument("--route", nargs=2, metavar=("FROM", "TO"), default=None, help="The fewest moves between two surfaces, with each move's label.")
             jp.add_argument("--proposed", action="store_true", help="With --route: walk proposed moves and surfaces too.")
             jp.add_argument("--yaml", action="store_true", help="With --route: print the route as a path to paste under a scenario.")
@@ -780,7 +781,7 @@ def _run_headless(parser: argparse.ArgumentParser, argv: list[str]) -> None:
 
 
 def _run_journeys(args) -> None:
-    from app.services import journeys, journeys_digest, journeys_drift
+    from app.services import journeys, journeys_digest, journeys_drift, journeys_viewport
 
     root = _resolve_target_path(args.path)
     cmd = args.journeys_command
@@ -827,6 +828,8 @@ def _run_journeys(args) -> None:
                     print(journeys_digest.render_scenario(m, args.scenario))
                 elif args.surface:
                     print(journeys_digest.render_surface(m, args.surface))
+                elif args.viewport:
+                    print(("\n" if i else "") + journeys_viewport.render(m))
                 else:
                     print(("\n" if i else "") + journeys_digest.render_map(m))
                     print(_journeys_view(root, rel, args.port))

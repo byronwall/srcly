@@ -53,6 +53,8 @@ Run every command from `server/` as `uv run srcly journeys <command> ..` (or `sr
 | `ambiguous-concept` | warning | A bare concept name matches several declarations; all are measured. Name one as `<file>::<symbol>`. |
 | `gap-name` | warning | A scenario's `gaps` or a proposal's `closes` names a gap the map's `gaps` do not list (often an unquoted comma that split one title in two). The fix names the closest title. |
 | `inline-proposal` | hint | The map holds proposed screens, moves or paths inline. They load as one proposal, "In the map"; move them into a proposal file. |
+| `bad-viewport`, `unknown-pane`, `unknown-state` | error | The `viewport` block has a value of the wrong shape, or names a pane or a state it does not list. See [A whole viewport](#a-whole-viewport). |
+| `viewport-unsaid`, `state-unreached`, `state-without-shot`, `meant-unused` | hint | A fact a viewport finding needs is not on the map; no action leads to a state; a state has no screenshot; a `meant` explains a finding that is gone. |
 | `lonely-surface`, `proposed-step-no-adds`, `odds-without-why`, `screen-without-effort` | hint | Authoring advice; counted, listed with `--verbose`. |
 
 A problem that only one proposal causes is checked against today and carries that proposal's id: `check` prints it as `[<proposal>] …`, and the view opens it with that proposal picked.
@@ -203,6 +205,53 @@ paths:                                     # keyed by scenario id: one path, or 
 - **The Proposals page** (Compare proposals… in the picker, `jmode=proposals`) puts every proposal on one row: what it closes, the scenarios it lifts and by how much, its new screens, points, units of work and points a unit. A row picks that proposal; a scenario chip opens that scenario with it.
 - **Older maps** that keep proposed screens and paths inline still load: those items become one proposal, "In the map", and `check` gives an `inline-proposal` hint with the folder to move them to.
 - `check` reads every proposal file. `version` covers them, so the view reloads when one changes.
+
+## A whole viewport
+
+A step stands on one surface, so a map reads as if the page changes at each click. In a dense app the shell stays: a sidebar, a main view, an inspector and overlays are on screen together, and a click changes some of them. The optional `viewport:` block describes the whole window. Use it for a working app with several panes. A page-by-page app needs none of it, and a map without the block gets no new rule, hint or button.
+
+```yaml
+viewport:
+  window: 1440x900                         # optional: the size the screenshots were taken at
+  panes:                                   # id → title and place: left, main, right, top, bottom or over (an overlay)
+    side: {title: Sidebar, at: left}
+    main: {title: Main view, at: main}
+    over: {title: Overlay, at: over}
+  states:                                  # the first is where the app opens
+    grid: {title: Grid, shows: {side: tree, main: grid}, shot: shots/grid.png}
+    picked: {title: Folder picked, from: grid, pick: a folder, about: {side: a folder, main: a folder}}
+    chart: {title: Chart, from: grid, shows: {main: chart}}
+  actions:
+    - {in: tree, when: [grid, picked], object: a folder, do: click, does: Picks it, to: picked, back: Esc}
+    - {in: tree, when: [chart], object: a folder, do: click, does: Goes into it, to: chart, back: Back}
+    - {in: grid, object: a folder, do: right-click, does: Opens its menu, back: Esc, hint: false}
+    - {in: tree, object: a folder, do: right-click, does: nothing}
+```
+
+- **A state inherits.** `from` names the state it comes from, and the state lists only what changed. `shows` maps a pane to a surface; `null` empties the pane.
+- **`pick`** is what the person has picked. **`about`** says what each pane marks as picked: the same words when it marks the pick, other words when it shows something else, `null` when it marks nothing. A new `pick` clears what the parent state said, so say `about` again.
+- **An action** is one gesture (`click`, `double-click`, `right-click`, `hover`, `drag`, `type`, `scroll`, or `key <name>`) on one `object` in one surface. Leave `in` out for a key that works anywhere. Without `when`, it works in every state that shows its surface with no overlay over it. Write `object:`, never `on:`, which YAML reads as `true`.
+- **Facts about an action:** `back` (what takes the person back, or `none`), `hint` (where the screen says the action exists, or `false`), `uses_pick`, `results` (when one control can do several things) with `tells` (what shows which one, or `false`), and `cite` (`file::symbol`).
+- **`does: nothing`** records a gesture you tried that did nothing. That is a fact. A gesture the map leaves out is not.
+
+Every field is something a screenshot or the code can prove wrong. Do not write what a person would think or expect. `show --viewport` works out the rest:
+
+| Finding | Means |
+| --- | --- |
+| `pick-not-marked` | Something is picked and nothing in the main view marks it. |
+| `panes-disagree` | Two panes on screen together show different things as picked. |
+| `pick-lost` | An action changes the view and drops the pick. |
+| `two-results` | One gesture on one object in one pane does different things in different states. |
+| `unclear-result` | One control can do several things and nothing tells which. |
+| `no-way-back` | Nothing takes the person back. |
+| `one-pane-only` | A gesture works on an object in one pane and does nothing on it in another pane beside it. A context menu often belongs there. |
+| `unhinted` | Nothing on screen says the action exists. |
+| `pick-ignored` | An action starts with something picked and does not use it. A command palette that ignores the selection is the usual case. |
+
+- **A missing fact is never a finding.** It is listed under NOT SAID, for you to look up in the app.
+- **Several routes to one result are never a finding.** They are listed under ROUTES with facts: how many states each works in, whether the screen hints at it, whether it uses the pick, and whether its gesture has one meaning. No rule says that a control is not needed because another one could do its job.
+- **Close an intended finding** with a reason on the state or the action: `meant: {pick-lost: "Changes reads a commit range, not a folder."}`. It moves to the intended list.
+- Findings never change a path's odds, and they never fail `check`.
 
 ## The lock
 

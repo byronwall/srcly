@@ -29,6 +29,7 @@ from app.services import journeys_digest as digest
 from app.services import journeys_drift as drift_mod
 from app.services import journeys_lint as lint
 from app.services import journeys_proposals as proposals_mod
+from app.services import journeys_viewport as viewport_mod
 
 MAP_DIR = "docs/journeys"
 LOCK_SUFFIX = ".lock.json"
@@ -614,9 +615,7 @@ def _normalize(
                         )
                         verbs[v] = "other"
 
-    known = {k for k in data}
-    top_level = {"map", "title", "subtitle", "about", "modalities", "groups", "surfaces", "transitions", "scenarios", "verbs", "app", "repo", "source", "provenance", "shots_base", "schema", "context", "sources", "gaps", "layout_hints"}
-    extra = {k: data[k] for k in known - top_level}
+    extra = {k: data[k] for k in set(data) - lint.FIELDS["map"]}
 
     out: Dict[str, Any] = {
         "file": rel,
@@ -636,6 +635,10 @@ def _normalize(
         "shots_base": data.get("shots_base"),
         "meta": {k: data.get(k) for k in ("app", "repo", "source", "provenance", "schema") if data.get(k) is not None},
         "extra": extra,
+        # What is on screen together, for a dense app; None for a map without the block.
+        "viewport": viewport_mod.load(
+            data.get("viewport"), surfaces, _shots, resolver, {f["path"] for f in fresh.get("files", []) if f["state"] in ("changed", "missing")}, warn
+        ),
         "problems": problems,
         "closures": data.get("_closures") or {},
     }
@@ -979,7 +982,7 @@ def linked_files(surfaces: List[Dict[str, Any]]) -> Dict[str, List[str]]:
 
 
 def cited_files(raw: Dict[str, Any]) -> Dict[str, List[Dict[str, Any]]]:
-    """Each file a step's ``cite`` names → the steps that cite it (scenario, path, step), proposed paths included."""
+    """Each file a ``cite`` names → the steps that cite it (scenario, path, step), proposed paths included."""
     out: Dict[str, List[Dict[str, Any]]] = {}
     for i, scen in enumerate(_as_list(raw.get("scenarios"))):
         if not isinstance(scen, dict):
@@ -996,6 +999,12 @@ def cited_files(raw: Dict[str, Any]) -> Dict[str, List[Dict[str, Any]]]:
                     f = c.partition(cite_mod.SEP)[0].strip()
                     if f:
                         out.setdefault(f, []).append({"scenario": sid, "path": pid, "step": k + 1})
+    # An action of the viewport block cites code too: the file is stamped, and no step goes stale with it.
+    view = raw.get("viewport")
+    for a in _as_list(view.get("actions")) if isinstance(view, dict) else []:
+        for c in cite_mod.parse(a.get("cite")) if isinstance(a, dict) else []:
+            if f := c.partition(cite_mod.SEP)[0].strip():
+                out.setdefault(f, [])
     return out
 
 
@@ -1176,6 +1185,8 @@ def render_check(results: List[Dict[str, Any]], verbose: bool = False) -> str:
             f"  {a['surfaces']} surfaces, {a['moves']} moves, {a['scenarios']} scenarios ({a['paths']} paths) · "
             f"{sev.get('error', 0)} errors, {sev.get('warning', 0)} warnings, {sev.get('hint', 0)} hints"
         )
+        if m.get("viewport"):
+            lines.append(f"  viewport: {viewport_mod.headline(m['viewport'])} (srcly journeys show --viewport --map {m['file']})")
         mm = [p for p in m["problems"] if p.get("code") == "missing-move"]
         if mm:
             moves = {(p["move"]["from"], p["move"]["to"]) for p in mm if p.get("move")}
