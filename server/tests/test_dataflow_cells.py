@@ -7,7 +7,7 @@ Facts come as ``dataflow.facts.snapshot`` builds them: ``ok`` with the engine re
 from pathlib import Path
 
 from app.services.dataflow.facts import NOT_IN_PROGRAM, NOT_RUN, FactsReport
-from app.services.dataflow.saved import RUNNING
+from app.services.dataflow.saved import DECLARATION, RUNNING
 from app.services.findings import surface
 from app.services.findings.model import FindingsResult
 from app.services.findings.projection import Projection
@@ -16,8 +16,8 @@ from tests.test_dataflow_facts import _result
 RULE = "impossible-defense"
 
 
-def _view(root: Path, flow, running: bool = False):
-    files = frozenset(str(root / n) for n in ("src/app.ts", "src/View.tsx", "src/x.py", "other/c.tsx"))
+def _view(root: Path, flow, running: bool = False, extra: tuple = ()):
+    files = frozenset(str(root / n) for n in ("src/app.ts", "src/View.tsx", "src/x.py", "other/c.tsx", *extra))
     return Projection(root, FindingsResult(root=str(root), status="ok"), flow, files, running)
 
 
@@ -35,6 +35,14 @@ def test_dataflow_cells_follow_the_program_and_the_facts_state(tmp_path: Path):
     for rule, n in (("context-relay", 1), ("broad-prop-bundle", 0)):
         assert view.cell(rule, at="src/View.tsx") == {"count": n, "errors": 0, "state": "measured", "reason": ""}, rule
         assert view.cell(rule, at="src/app.ts")["state"] == "measured", rule
+    # The check also reads .js and .d.ts files; the facts metric column has no value there, so no rule cell either,
+    # and the folder stays measured (the column's domain, not a gap).
+    read = _result()
+    read.files += [read.files[0].model_copy(update={"file": f}) for f in ("src/util.js", "src/types.d.ts")]
+    wide = _view(root, FactsReport(str(root), "ok", result=read), extra=("src/util.js", "src/types.d.ts"))
+    assert (wide.cell(RULE, at="src/util.js")["count"], wide.cell(RULE, at="src/util.js")["state"]) == (None, "none")
+    assert wide.cell(RULE, at="src/types.d.ts")["reason"] == DECLARATION
+    assert wide.cell(RULE, at="src") == {"count": 2, "errors": 0, "state": "measured", "reason": ""}
     # The view's data-flow note names why at the folder asked for.
     assert surface.payload(view, at="other")["dataflow"]["here"] == NOT_IN_PROGRAM
     assert surface.payload(view, at="src")["dataflow"]["here"] == ""

@@ -19,6 +19,7 @@ from collections import Counter
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, Any, Optional
 
+from app.services.dataflow.saved import DECLARATION, TS_SUFFIXES
 from app.services.findings import stakes
 from app.services.findings.model import Finding, FindingsResult, family
 
@@ -27,7 +28,6 @@ if TYPE_CHECKING:
 
 RUNNING_REASON = "Checks are still running"
 DATAFLOW_TOOL = "data flow"
-DATAFLOW_EXTENSIONS = (".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs")
 # When checkers of a rule disagree on a file, the best state wins (a failure on the file wins outright first).
 ORDER = ("measured", "partial", "unknown", "unchecked", "off")
 COUNTED = ("measured", "partial")
@@ -151,7 +151,8 @@ class Projection:
                 (i, t.covers(path), t.scope_index(path), t.unread.get(path))
                 for i, t in enumerate(result.tools) if t.reaches(path)
             )
-            sig = (ext, flow_rules.get(path), runs)
+            # A declaration file holds no code: N/A for data flow, as the facts metric column has it.
+            sig = (ext, DECLARATION if path.endswith(".d.ts") else flow_rules.get(path), runs)
             self.sig[here] = sig
             for d in parents(here):
                 self.below.setdefault(d, Counter())[sig] += 1
@@ -186,8 +187,12 @@ class Projection:
         if self.result.status != "ok":
             return "unchecked", self.result.reason or "Checks did not run"
         if is_dataflow(rule):
-            if ext not in DATAFLOW_EXTENSIONS:
-                return "none", f"No data-flow check for {ext or 'extensionless'} files"
+            # The facts metric column's domain: TypeScript files, a declaration file N/A. The check may read a .js
+            # file too, but the column has no value there, so neither does a rule cell.
+            if ext not in TS_SUFFIXES:
+                return "none", f"No data-flow metric for {ext or 'extensionless'} files"
+            if in_flow == DECLARATION:
+                return "none", DECLARATION
             from app.services.dataflow import facts
 
             flow = self.flow
