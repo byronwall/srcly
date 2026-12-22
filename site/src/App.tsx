@@ -5,7 +5,7 @@ import { Landing } from './Landing';
 import { Footer, Header } from './SiteChrome';
 import { ScreenshotViewer } from './ScreenshotViewer';
 
-const docs = import.meta.glob('./docs/pages/*.md', { query: '?raw', import: 'default', eager: true }) as Record<string, string>;
+import { docs } from './docsSource';
 
 export const pages = [
   { slug: 'overview', title: 'Overview', description: 'Choose a path through Srcly, from a quick tour to your first local analysis.' },
@@ -20,10 +20,11 @@ export const pages = [
   { slug: 'reports', title: 'Reports', description: 'Write compact, reviewable analysis artifacts.' },
   { slug: 'cli', title: 'Command line', description: 'Use Srcly commands in scripts and agent workflows.' },
   { slug: 'configuration', title: 'Configuration', description: 'Set project rules, ignores, and analysis options.' },
+  { slug: 'changelog', title: 'Changelog', description: 'What shipped in each release, newest first.' },
 ];
 
 const groups = [
-  { title: 'Discover', slugs: ['overview', 'tour', 'design'] },
+  { title: 'Discover', slugs: ['overview', 'tour', 'design', 'changelog'] },
   { title: 'Use Srcly', slugs: ['get-started', 'explore', 'changes', 'metrics', 'findings', 'data-flow'] },
   { title: 'Automate & configure', slugs: ['reports', 'cli', 'configuration'] },
 ];
@@ -124,7 +125,7 @@ function DocsPage(props: { page: (typeof pages)[number]; base: string }) {
             <div><h1>{props.page.title}</h1><p class="article-summary">{props.page.description}</p></div>
             <div class="article-links">
               <a class="edit-link" href={`${props.base}docs/${props.page.slug}/index.md`}>Markdown</a>
-              <a class="edit-link" href={`https://github.com/byronwall/srcly/blob/main/site/src/docs/pages/${props.page.slug}.md`} target="_blank" rel="noreferrer">Edit page <ExternalLink size={13}/></a>
+              <a class="edit-link" href={props.page.slug === 'changelog' ? 'https://github.com/byronwall/srcly/blob/main/CHANGELOG.md' : `https://github.com/byronwall/srcly/blob/main/site/src/docs/pages/${props.page.slug}.md`} target="_blank" rel="noreferrer">{props.page.slug === 'changelog' ? 'View source' : 'Edit page'} <ExternalLink size={13}/></a>
             </div>
           </div>
           <div class="article-grid">

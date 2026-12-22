@@ -1,6 +1,7 @@
+import { readFileSync } from "node:fs";
 import { expect, test } from "@playwright/test";
 
-const guides = ["overview", "tour", "design", "get-started", "explore", "changes", "metrics", "findings", "data-flow", "reports", "cli", "configuration"];
+const guides = ["overview", "tour", "design", "get-started", "explore", "changes", "metrics", "findings", "data-flow", "reports", "cli", "configuration", "changelog"];
 
 test("every guide has readable static HTML and valid local links", async ({ browser, request }) => {
   const context = await browser.newContext({ javaScriptEnabled: false });
@@ -152,4 +153,22 @@ test("copy feedback resets when copying successive code blocks", async ({ page, 
   await expect(buttons.nth(1)).toHaveText("Copied");
   expect(await page.evaluate(() => navigator.clipboard.readText())).toContain("uvx srcly");
   await expect(buttons.nth(1)).toHaveText("Copy", { timeout: 3000 });
+});
+
+test("the changelog page lists the releases in CHANGELOG.md and the navigation links to it", async ({ page }) => {
+  const raw = readFileSync(new URL("../../CHANGELOG.md", import.meta.url), "utf8");
+  const versions = [...raw.matchAll(/^## \[?([\d.]+)\]?/gm)].map((match) => match[1]);
+  expect(versions.length).toBeGreaterThan(1);
+  const chunks: string[] = [];
+  page.on("request", (request) => { if (/changelogDoc/.test(request.url())) chunks.push(request.url()); });
+  await page.goto("./");
+  await page.goto("docs/get-started/");
+  expect(chunks, "only the changelog page loads CHANGELOG.md").toHaveLength(0);
+  await page.goto("./");
+  await page.locator(".site-header nav").getByRole("link", { name: "Changelog" }).click();
+  await expect(page).toHaveURL(/docs\/changelog\/$/);
+  expect(chunks).toHaveLength(1);
+  await expect(page.locator(".markdown h2")).toHaveCount(versions.length);
+  await expect(page.locator(".markdown h2").first()).toContainText(versions[0]);
+  await expect(page.locator(".markdown h2").last()).toContainText(versions[versions.length - 1]);
 });

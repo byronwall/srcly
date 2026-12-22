@@ -5,5 +5,7 @@ export default defineConfig({
   base: "/srcly/",
   plugins: [solid()],
   ssr: { noExternal: ["lucide-solid"] },
+  // The changelog page reads ../CHANGELOG.md.
+  server: { fs: { allow: [".."] } },
   build: { target: "es2022" },
 });

@@ -5,7 +5,8 @@ name: Deploy site to GitHub Pages
 on:
   push:
     branches: [main]
-    paths: [site/**, .github/workflows/pages.yml]
+    # CHANGELOG.md feeds the site's changelog page; release-please rewrites it on each release.
+    paths: [site/**, CHANGELOG.md, .github/workflows/pages.yml]
   workflow_dispatch:
 
 permissions:

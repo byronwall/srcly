@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { mkdir, readFile, readdir, writeFile } from "node:fs/promises";
-import { renderPage } from "../.ssr/server.js";
+import { changelog, renderPage } from "../.ssr/server.js";
 
 const origin = "https://byronwall.github.io";
 const base = "/srcly/";
@@ -15,8 +15,12 @@ const pages = [{
   description: "Explore your codebase as a treemap. Find complexity, inspect findings, trace data flow, and give coding agents focused reports. Run Srcly locally with uvx srcly.",
 }];
 
-for (const filename of (await readdir("src/docs/pages")).filter((name) => name.endsWith(".md"))) {
-  const markdown = await readFile(`src/docs/pages/${filename}`, "utf8");
+// The changelog is not a file in src/docs/pages: it comes from the repository's CHANGELOG.md.
+const sources = [
+  ...await Promise.all((await readdir("src/docs/pages")).filter((name) => name.endsWith(".md")).map(async (filename) => [filename, await readFile(`src/docs/pages/${filename}`, "utf8")])),
+  ["changelog.md", changelog],
+];
+for (const [filename, markdown] of sources) {
   const title = markdown.match(/^# (.+)$/m)?.[1];
   assert(title, `Missing page title: ${filename}`);
   const description = markdown.split(/\n\s*\n/).find((block) => !block.startsWith("#"))
@@ -76,12 +80,12 @@ const absolute = (markdown) => markdown
   .replace(/\]\(\.\.\/([a-z0-9-]+)\/?(#[^)]+)?\)/gi, (_m, slug, hash = "") => `](${origin}${base}docs/${slug}/${hash})`)
   .replace(/\]\(\/srcly\//g, `](${origin}${base}`);
 const guides = [];
-const order = ["overview", "tour", "design", "get-started", "explore", "changes", "metrics", "findings", "data-flow", "reports", "cli", "configuration"];
-const slugs = (await readdir("src/docs/pages")).filter((name) => name.endsWith(".md")).map((name) => name.slice(0, -3));
+const order = ["overview", "tour", "design", "get-started", "explore", "changes", "metrics", "findings", "data-flow", "reports", "cli", "configuration", "changelog"];
+const slugs = sources.map(([name]) => name.slice(0, -3));
 assert.deepEqual([...slugs].sort(), [...order].sort(), "Add new guides to the llms.txt order");
 for (const slug of order) {
   const filename = `${slug}.md`;
-  const markdown = absolute(await readFile(`src/docs/pages/${filename}`, "utf8"));
+  const markdown = absolute(sources.find(([name]) => name === filename)[1]);
   const page = pages.find((item) => item.route === (slug === "overview" ? "docs/" : `docs/${slug}/`));
   await writeFile(`dist/docs/${slug}/index.md`, markdown);
   if (slug === "overview") await writeFile("dist/docs/index.md", markdown);

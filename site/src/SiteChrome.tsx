@@ -8,6 +8,7 @@ export function Header(props: { base: string; active?: 'tour' | 'docs' }) {
     <nav aria-label="Main navigation">
       {props.active === 'docs' ? <a href={props.base}>Guide</a> : null}
       <a href={`${props.base}docs/`} classList={{ active: props.active === 'docs' }}>Docs</a>
+      <a href={`${props.base}docs/changelog/`}>Changelog</a>
       <a href={`${props.base}#agents`}>Agents</a>
       <a href="https://github.com/byronwall/srcly" target="_blank" rel="noreferrer">GitHub <ExternalLink size={12}/></a>
     </nav>
@@ -20,6 +21,7 @@ export function Footer(props: { base: string }) {
     <span>Read the shape of your code. Runs on your machine.</span>
     <div>
       <a href={`${props.base}docs/`}>Docs</a>
+      <a href={`${props.base}docs/changelog/`}>Changelog</a>
       <a href="https://pypi.org/project/srcly/" target="_blank" rel="noreferrer">PyPI <ExternalLink size={12}/></a>
       <a href="https://byroni.us/projects/srcly" target="_blank" rel="noreferrer">byroni.us <ExternalLink size={12}/></a>
       <a href="https://github.com/byronwall/srcly" target="_blank" rel="noreferrer">GitHub <ExternalLink size={12}/></a>

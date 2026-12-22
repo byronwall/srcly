@@ -3,7 +3,7 @@ import { For, Show, createMemo, createSignal, onCleanup, onMount } from 'solid-j
 import catalog from './data/catalog.json';
 import { COMMANDS } from './commands';
 
-const docs = import.meta.glob('./docs/pages/*.md', { query: '?raw', import: 'default', eager: true }) as Record<string, string>;
+import { CHANGELOG_KEY, docs } from './docsSource';
 
 type Entry = { title: string; kind: string; href: string; text: string };
 
@@ -32,6 +32,8 @@ function buildIndex(base: string): Entry[] {
       entries.push({ title: plain(parts[i]), kind: page, href: `${href}#${slugify(plain(parts[i]))}`, text: plain(parts[i + 1] ?? '') });
     }
   }
+  // The changelog text loads only on its own page, so every other page finds it by title and topic.
+  if (!docs[CHANGELOG_KEY]) entries.push({ title: 'Changelog', kind: 'Docs', href: `${base}docs/changelog/`, text: 'release notes what shipped in each release features bug fixes versions newest first' });
   for (const metric of catalog.metrics) {
     entries.push({ title: metric.label, kind: 'Metric', href: `${base}#metric-${metric.id}`, text: `${metric.description.replace(/`/g, '')} (${metric.id})` });
   }
