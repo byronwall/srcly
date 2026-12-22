@@ -43,7 +43,7 @@ import { CutoffLegend } from "../viz/signal/CutoffLegend";
 import { useCutoffs } from "../viz/signal/context";
 import { ScalePicker } from "../viz/signal/ScalePicker";
 import { reportSignals, signalCheckOn, signalKey } from "../viz/signal/check";
-import { SIGNAL_FILL } from "../viz/signal/cutoffs";
+import { SIGNAL_FILL, withOutside } from "../viz/signal/cutoffs";
 import { activeExtensions, fileFilters, maxLoc, setActiveExtensions, setMaxLoc } from "../viz/treemap/filters";
 
 // Retryable: a view whose code failed to load while the server was away loads again when it is back.
@@ -171,6 +171,8 @@ export default function Treemap(props: TreemapProps) {
   // absPath → treemap node for the dependency graph's LOC and colors; once per scan.
   const metricsIndex = createMemo(() => buildMetricsIndex(props.data));
   const cutoffs = useCutoffs();
+  /** The scan nodes the Graph draws: its key counts the ones outside the zoom too. */
+  const [drawnBoxes, setDrawnBoxes] = createSignal<any[]>([]);
   const { tooltip, show: showTooltip, hide: hideTooltip } = useTreemapTooltip({
     primaryMetricId: primaryMetric,
     cutoffs,
@@ -373,7 +375,7 @@ export default function Treemap(props: TreemapProps) {
         <div class="flex min-h-9 shrink-0 flex-wrap items-center gap-x-3 gap-y-1 border-b border-[var(--plc-border)] bg-[var(--plc-surface)] px-2 py-1" data-graph-legend>
           <MetricPicker prefix="Color" placement="bottom-start" selected={primaryMetric()} onChange={setMetric} class="max-w-[220px]" />
           <ScalePicker />
-          <CutoffLegend untitled />
+          <CutoffLegend untitled cutoffs={withOutside(cutoffs(), currentRoot(), drawnBoxes())} />
         </div>
       </Show>
 
@@ -387,6 +389,7 @@ export default function Treemap(props: TreemapProps) {
               onOpen={props.onOpenAt}
               metricsIndex={metricsIndex()}
               colorMetric={primaryMetric()}
+              onDrawn={setDrawnBoxes}
             />
             </ViewSlot>
           </Show>

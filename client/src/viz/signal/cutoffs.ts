@@ -224,6 +224,28 @@ export function cutoffsInView(c: Cutoffs, view: any | null): Cutoffs {
   return { ...c, unit, bands: bandsOf(c, nodes) };
 }
 
+/**
+ * The view's key with the files of `boxes` outside it (the Graph's neighbors) counted too, so no box has a
+ * color the key leaves out. A file the cutoffs did not rank shows no color, and is not counted.
+ */
+export function withOutside(c: Cutoffs, view: any | null, boxes: any[]): Cutoffs {
+  const at = view?.path;
+  const under = (path: string, top: string) => path === top || path.startsWith(`${top}/`) || path.startsWith(`${top}::`);
+  const files: any[] = [];
+  walkUnits("file", { children: boxes }, files);
+  const outside = [...new Set(files)].filter((f) => at && c.levels.has(keyOf(f) ?? "") && !under(f.path, at) && !under(at, f.path));
+  if (!outside.length) return c;
+  const pick = (of: (...n: number[]) => number, a: number | null, b: number | null) => (a === null ? b : b === null ? a : of(a, b));
+  const all = [...c.bands, ...bandsOf(c, outside)];
+  const bands = (["red", "yellow", "calm", "na"] as const).flatMap((signal) => {
+    const same = all.filter((b) => b.signal === signal);
+    return same.length
+      ? [same.reduce((a, b) => ({ signal, min: pick(Math.min, a.min, b.min), max: pick(Math.max, a.max, b.max), count: a.count + b.count }))]
+      : [];
+  });
+  return { ...c, bands };
+}
+
 /** The signal for ONE node's own value: a comparison, no ranking. */
 export function signalOf(c: Cutoffs, metrics: Record<string, unknown> | undefined): Signal {
   if (metricIsNA(c.metricId, metrics)) return "na";

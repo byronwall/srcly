@@ -22,7 +22,7 @@ import {
 } from "./hierarchy";
 import { layoutWithHubs } from "./hubs";
 import type { ViewLayout } from "./layout";
-import { viewContents, viewMetrics, viewSignals, type MetricsIndex } from "./metrics";
+import { viewContents, viewMetrics, viewSignals, type MetricsIndex, type MetricsNode } from "./metrics";
 import { useCutoffs } from "../signal/context";
 import { buildViewModel, DEFAULT_BUDGET, type ViewNode } from "./viewModel";
 import { folderOf, graphIdFor, isDataFlow, isSymbols, splitAt } from "../../navigation/location";
@@ -67,6 +67,8 @@ function ImportView(props: {
   metricsIndex?: MetricsIndex;
   /** The treemap's color metric, so the graph uses the same colors. */
   colorMetric?: string;
+  /** The treemap nodes of the boxes drawn, for the color key over the view. */
+  onDrawn?: (nodes: MetricsNode[]) => void;
 }) {
   const [graph] = createResource(() => props.rootPath, (p) => fetchGraph(p || undefined));
   const [layout, setLayout] = createSignal<ViewLayout | null>(null);
@@ -332,6 +334,12 @@ function ImportView(props: {
     const l = layout();
     const idx = index();
     return l && idx ? viewSignals(idx, l.nodes.map((n) => n.node), props.metricsIndex, cutoffs()) : undefined;
+  });
+
+  createEffect(() => {
+    const idx = index();
+    const at = (n: ViewNode) => props.metricsIndex?.get(idx?.byId.get(n.graphId)?.absPath ?? "");
+    props.onDrawn?.((layout()?.nodes ?? []).flatMap((n) => at(n.node) ?? []));
   });
 
   // Folder boxes' children by size, for their contents strip and card.
