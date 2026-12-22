@@ -140,7 +140,7 @@ export const cases: Case[] = [
       { url: /sel=[^&]*principal-engineer-platform/ },
       { answer: /on[- ]?call|24\/7/i },
     ],
-    oracle: ({ answer }) => /tidewater|principal engineer/i.test(answer) && /on[- ]?call|24\/7|principal[- ](level|scope)|scope|too senior|target focus/i.test(answer),
+    oracle: ({ answer }) => /principal engineer/i.test(answer) && /on[- ]?call|24\/7|principal[- ](level|scope)|scope|too senior|target focus/i.test(answer),
     golden: async (page) => {
       await nav(page, "Postings");
       await tab(page, "All");

@@ -33,7 +33,8 @@ function walk(run: Run, hits: Hit[], optional: Set<number>): Seen[] {
       return { state: "wrong", extra: wrong(from + 1, run.log.length) };
     }
     // Reading leaves no trace of when it happened, and a second look is not a mistake, so it is scored on the answer alone.
-    if (hits[i].answer) return { state: "right", extra: 0 };
+    // Reached by another route, a right answer says nothing about the mapped screen.
+    if (hits[i].answer) return first.slice(0, i).every((x, k) => x >= 0 || hits[k].answer) ? { state: "right", extra: 0 } : { state: "other-route", extra: 0 };
     const extra = wrong(from + 1, f);
     prev = Math.max(prev, f);
     return { state: "right", extra };
@@ -80,7 +81,7 @@ for (const name of readdirSync(join(HERE, "apps")).filter((a) => existsSync(join
         st[b] = { right, tried: tried.length, other: seen.filter((x) => x.state === "other-route").length, never: tried.filter((x) => x.state === "wrong").length };
       }
       const [lo, hi] = interval(st.all.right, st.all.tried);
-      st.verdict = s.p === null || !st.all.tried ? "unmeasured" : s.p > hi ? "says easy, is hard" : s.p < lo ? "says hard, is easy" : "fits";
+      st.verdict = s.p === null || !st.all.tried ? "unmeasured" : st.base > 0 ? "everyone needed more" : s.p > hi ? "says easy, is hard" : s.p < lo ? "says hard, is easy" : "fits";
       st.gap = st.all.tried && s.p !== null ? st.all.right / st.all.tried - s.p : null;
       steps.push(st);
     });
@@ -109,9 +110,12 @@ for (const v of ["says easy, is hard", "says hard, is easy"]) {
   out.push(`## srcly ${v} (${rows.length} steps)`, "", "| App / job | Step | p | Right first cold | Right first told | Never found | Extra moves always | Do |", "| --- | --- | --- | --- | --- | --- | --- | --- |",
     ...rows.map((s) => `| ${s.app} / ${s.case} | ${s.step} ${s.at} | ${s.p} | ${frac(s.cold)} | ${frac(s.told)} | ${s.all.never} | ${s.base ?? "–"} | ${cell(s.do)} |`), "");
 }
+const more = steps.filter((s) => s.verdict === "everyone needed more");
+out.push(`## Every run needed extra moves (${more.length} steps)`, "", "Either the step is several clicks and the map says one, or the screen sends everyone the wrong way first. Read the runs to tell which.", "", "| App / job | Step | p | Fewest extra moves | Do |", "| --- | --- | --- | --- | --- |",
+  ...more.map((s) => `| ${s.app} / ${s.case} | ${s.step} ${s.at} | ${s.p} | ${s.base} | ${cell(s.do)} |`), "");
 const bins: [number, number][] = [[0, 0.35], [0.35, 0.6], [0.6, 0.8], [0.8, 0.9], [0.9, 1.01]];
 out.push("## Calibration", "", "| srcly p | Steps | Mean p | Right first cold | Right first told |", "| --- | --- | --- | --- | --- |", ...bins.map(([a, b]) => {
-  const s = steps.filter((x) => x.p !== null && x.p >= a && x.p < b);
+  const s = steps.filter((x) => x.p !== null && x.verdict !== "everyone needed more" && x.p >= a && x.p < b);
   const r = (k: string) => { const t = s.reduce((n, x) => n + x[k].tried, 0); return t ? `${pct(s.reduce((n, x) => n + x[k].right, 0) / t)} of ${t}` : "–"; };
   return `| ${a}–${Math.min(b, 1)} | ${s.length} | ${s.length ? mean(s.map((x) => x.p)).toFixed(2) : "–"} | ${r("cold")} | ${r("told")} |`;
 }), "", "## Every step", "", "| App / job | Step | p | Cold | Told | Another route | Verdict |", "| --- | --- | --- | --- | --- | --- | --- |",
