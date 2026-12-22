@@ -41,8 +41,8 @@ export type StaleKit = {
  */
 type Path = { late: boolean; current: boolean; aborts: boolean; response: boolean };
 type Env = {
-  /** Values that differ between runs: the trigger, and what is made from it. */
-  carries: Set<Node>;
+  /** Values that differ between runs, with the parts of the trigger each is made from. */
+  carries: Map<Node, Set<string>>;
   /** A parameter and the function handed to it at this call. */
   handed: Map<Node, TypeScript.Expression>;
   /** The functions the run is in, outermost first. A callback is part of the function it is written in. */
@@ -83,7 +83,7 @@ const CHOICE = /^on:?\w*(input|change|select|search|commit)$/i;
 export function staleWrites(kit: StaleKit, source: TypeScript.SourceFile, file: string): StateLateAnswer[] {
   const { ts, isFn, unwrap, declarationOf, pair, readSlot, row } = kit;
   const found = new Map<string, StateLateAnswer>();
-  const none: Env = { carries: new Set(), handed: new Map(), stack: [], tracked: true };
+  const none: Env = { carries: new Map(), handed: new Map(), stack: [], tracked: true };
 
   const within = (n: Node, root: Node) => {
     for (let p: Node | undefined = n; p; p = p.parent) if (p === root) return true;
@@ -98,6 +98,7 @@ export function staleWrites(kit: StaleKit, source: TypeScript.SourceFile, file: 
     })(root);
     return hit;
   };
+  const isLookup = (n: Node): n is TypeScript.CallExpression => ts.isCallExpression(n) && ts.isPropertyAccessExpression(n.expression) && LOOKUP.has(n.expression.name.text) && n.arguments.length > 0;
   const nameOf = (e: TypeScript.Expression) => (ts.isIdentifier(e) ? e : ts.isPropertyAccessExpression(e) ? e.name : null);
   /** The function an expression names in this file, through what this call was handed and a wrapper (`useCallback`, `debounce`). */
   const functionOf = (e: TypeScript.Expression, env: Env, depth = 0): Fn | null => {
@@ -192,39 +193,46 @@ export function staleWrites(kit: StaleKit, source: TypeScript.SourceFile, file: 
       const named = (ts.isArrayLiteralExpression(source) ? [...source.elements] : [source]).map(unwrap);
       for (const e of named) for (const key of isFn(e) ? readsIn(e) : readsOfCall(e, 0)) read.add(key);
     }
-    /** Whether an expression holds something the trigger decides. */
-    const carries = (root: Node, env: Env): boolean => {
-      let hit = false;
-      (function v(n: Node, tracked: boolean) {
-        if (hit) return;
+    /** The parts of the trigger an expression is made from: the state it reads, the names it was given. */
+    const partsOf = (root: Node, env: Env): Set<string> => {
+      const parts = new Set<string>();
+      const add = (more: Iterable<string>) => { for (const x of more) parts.add(x); };
+      (function v(n: Node, tracked: boolean): void {
         if (n !== root && ts.isFunctionLike(n)) tracked = false;
-        if (readsOf(n).some((key) => tracked || read.has(key))) return void (hit = true);
-        if (ts.isPropertyAccessExpression(n)) {
-          if (trigger.paths.includes(n.getText())) return void (hit = true);
-          return v(n.expression, tracked);
-        }
+        const reads = readsOf(n);
+        if (reads.some((key) => tracked || read.has(key))) return add(reads);
+        if (ts.isPropertyAccessExpression(n)) return trigger.paths.includes(n.getText()) ? add([n.getText()]) : v(n.expression, tracked);
         if (ts.isCallExpression(n) && row(n.expression)?.reruns === "never") return;
         if (ts.isPropertyAssignment(n)) return v(n.initializer, tracked);
         if (ts.isIdentifier(n)) {
           const d = declarationOf(n);
-          if (d && (env.carries.has(d) || element(d, env))) hit = true;
-          return;
+          return d ? add(env.carries.get(d) ?? element(d, env)) : undefined;
         }
         ts.forEachChild(n, (c) => v(c, tracked));
       })(root, trigger.reads && env.tracked);
-      return hit;
+      return parts;
     };
+    /** Whether an expression holds something the trigger decides. */
+    const carries = (root: Node, env: Env) => partsOf(root, env).size > 0;
+    const carry = (d: Node, parts: Set<string>, env: Env) => void (parts.size && env.carries.set(d, new Set([...(env.carries.get(d) ?? []), ...parts])));
+    /** The parts of the trigger that the requests sent so far hold. */
+    const askedFor = new Set<string>();
+    /** Names that hold a place found earlier, or what was selected when an answer came: neither belongs to this run for good. */
+    const loose = new Set<Node>();
+    const isLoose = (root: Node, late: boolean) =>
+      some(root, (n) => isLookup(n) || (ts.isIdentifier(n) && loose.has(declarationOf(n)!)) || (late && (trigger.reads || !!trigger.source) && reactive(n)));
     const looking = new Set<Node>();
     /** An item of a list the trigger decides: `for (const f of files())`, `files().map((f) => …)`. */
-    const element = (d: Node, env: Env): boolean => {
-      if (looking.has(d)) return false;
+    const element = (d: Node, env: Env): Set<string> => {
+      const no = new Set<string>();
+      if (looking.has(d)) return no;
       looking.add(d);
       try {
         const owner = d.parent;
-        if (ts.isVariableDeclaration(d) && ts.isForOfStatement(owner.parent)) return carries(owner.parent.expression, env);
+        if (ts.isVariableDeclaration(d) && ts.isForOfStatement(owner.parent)) return partsOf(owner.parent.expression, env);
         return ts.isParameter(d) && ts.isCallExpression(owner.parent) && ts.isPropertyAccessExpression(owner.parent.expression) && owner.parent.arguments[0] === owner && LIST.has(owner.parent.expression.name.text)
-          ? carries(owner.parent.expression.expression, env)
-          : false;
+          ? partsOf(owner.parent.expression.expression, env)
+          : no;
       } finally {
         looking.delete(d);
       }
@@ -376,7 +384,7 @@ export function staleWrites(kit: StaleKit, source: TypeScript.SourceFile, file: 
       return false;
     };
     /** Whether a lookup finds one item by the value this run asked for: `(r) => r.id === key`. */
-    const matchesOwn = (f: Fn, env: Env): boolean => {
+    const matchesOwn = (f: Fn, env: Env, at: Node): boolean => {
       const item = f.parameters[0];
       const ofItem = (x: Node) => some(x, (n) => ts.isIdentifier(n) && !!item && !!declarationOf(n) && within(declarationOf(n)!, item));
       const test = (e: TypeScript.Expression | null): boolean => {
@@ -385,23 +393,40 @@ export function staleWrites(kit: StaleKit, source: TypeScript.SourceFile, file: 
         const op = e.operatorToken.kind;
         if (op === ts.SyntaxKind.AmpersandAmpersandToken) return test(e.left) || test(e.right);
         if (op !== ts.SyntaxKind.EqualsEqualsEqualsToken && op !== ts.SyntaxKind.EqualsEqualsToken) return false;
-        return (ofItem(e.left) && !ofItem(e.right) && ownKey(e.right, env)) || (ofItem(e.right) && !ofItem(e.left) && ownKey(e.left, env));
+        return (ofItem(e.left) && !ofItem(e.right) && ownKey(e.right, env, at)) || (ofItem(e.right) && !ofItem(e.left) && ownKey(e.left, env, at));
       };
       return test(returned(f));
     };
-    /** Whether a key, an index or a found row belongs to this run: made from its own copy of the trigger, not from what is selected by now. */
-    const ownKey = (e: TypeScript.Expression, env: Env): boolean => {
+    /** Whether a name was set in the same step as the write `at`: a list can change order across a wait. */
+    const sameStep = (d: Node, at: Node) => {
+      if (within(d, at)) return true;
+      const f = ts.findAncestor(d, ts.isFunctionLike);
+      return !!f && f === ts.findAncestor(at, ts.isFunctionLike) && !some(f, (n) => ts.isAwaitExpression(n) && n.end > d.end && n.pos < at.end, false);
+    };
+    /**
+     * Whether a key, an index or a found row belongs to this run at the write `at`. The key holds all that the request
+     * asked for: under `page` alone, two filters of one page still share an entry.
+     */
+    const ownKey = (e: TypeScript.Expression, env: Env, at: Node): boolean => {
       e = unwrap(e);
-      if (isFn(e)) return matchesOwn(e, env);
-      if (ts.isCallExpression(e) && ts.isPropertyAccessExpression(e.expression) && LOOKUP.has(e.expression.name.text) && e.arguments[0]) return ownKey(e.arguments[0], env);
+      const f = functionOf(e, env);
+      if (f) return matchesOwn(f, env, at);
+      if (isLookup(e)) return ownKey(e.arguments[0], env, at);
       const d = ts.isIdentifier(e) ? declarationOf(e) : null;
       const made = d && ts.isVariableDeclaration(d) && d.initializer && d.parent.flags & ts.NodeFlags.Const ? unwrap(d.initializer) : null;
-      if (made && ts.isCallExpression(made) && ts.isPropertyAccessExpression(made.expression) && LOOKUP.has(made.expression.name.text)) return ownKey(made, env);
-      return carries(e, env) && !((trigger.reads || trigger.source) && some(e, reactive));
+      if (made && (isLookup(made) || ts.isElementAccessExpression(made) || ts.isPropertyAccessExpression(made)) && sameStep(d!, at) && (isLookup(made) ? ownKey(made, env, at) : ownPlace(made, env, at))) return true;
+      const parts = partsOf(e, env);
+      return parts.size > 0 && [...askedFor].every((x) => parts.has(x)) && !isLoose(e, true);
+    };
+    /** Whether a place in the state lies in an entry of this run: `rows[at].text`, or a field of the row a `find` gave. */
+    const ownPlace = (e: TypeScript.Expression, env: Env, at: Node): boolean => {
+      for (e = unwrap(e); ts.isPropertyAccessExpression(e) || ts.isElementAccessExpression(e); e = unwrap(e.expression)) if (ts.isElementAccessExpression(e) && ownKey(e.argumentExpression, env, at)) return true;
+      const d = ts.isIdentifier(e) ? declarationOf(e) : null;
+      return !!d && ts.isVariableDeclaration(d) && !!d.initializer && some(d.initializer, (n) => isLookup(n) || ts.isElementAccessExpression(n)) && ownKey(e as TypeScript.Expression, env, at);
     };
     /** An updater that tests what is there, sets one entry of a collection, or adds to it: other runs' entries stay. */
-    const keyed = (args: readonly TypeScript.Expression[], env: Env): boolean => {
-      if (args.length > 1) return !ts.isStringLiteralLike(unwrap(args[0])) || args.slice(1, -1).some((a) => ownKey(a, env));
+    const keyed = (args: readonly TypeScript.Expression[], env: Env, at: Node): boolean => {
+      if (args.length > 1) return !ts.isStringLiteralLike(unwrap(args[0])) || args.slice(1, -1).some((a) => ownKey(a, env, at));
       let e = args[0] && unwrap(args[0]);
       // `produce((state) => …)` makes the updater.
       if (e && ts.isCallExpression(e) && e.arguments.length === 1) e = unwrap(e.arguments[0]);
@@ -415,16 +440,22 @@ export function staleWrites(kit: StaleKit, source: TypeScript.SourceFile, file: 
           const d = ts.isIdentifier(n) ? declarationOf(n) : null;
           return !!d && !!old && (d === old || within(d, old) || (depth < 3 && ts.isVariableDeclaration(d) && within(d, e) && !!d.initializer && fromOld(d.initializer, depth + 1)));
         });
-      /** `rows[i] = …`, `rows[i].text = …`, or a field of the row a `find` gave: which entry it sets. */
+      /** Holds something this run brought: its answer, or its key. */
+      const fromRun = (x: Node, depth = 0): boolean =>
+        some(x, (n) => {
+          const d = ts.isIdentifier(n) ? declarationOf(n) : null;
+          if (!d || !local(d, env)) return false;
+          return !within(d, e) || (depth < 3 && ts.isVariableDeclaration(d) && !!d.initializer && fromRun(d.initializer, depth + 1));
+        });
+      /** `rows[i] = …`, `rows[i].text = …`, `state.total = …`: whether the place it sets is this run's own. */
       const entry = (n: Node): { own: boolean } | null => {
         if (!ts.isBinaryExpression(n) || n.operatorToken.kind !== ts.SyntaxKind.EqualsToken) return null;
-        let to = unwrap(n.left);
-        while (ts.isPropertyAccessExpression(to)) to = unwrap(to.expression);
-        if (ts.isElementAccessExpression(to)) return fromOld(to.expression) ? { own: ownKey(to.argumentExpression, env) } : null;
-        if (to === n.left || !ts.isIdentifier(to) || !fromOld(to)) return null;
-        if (ownKey(to, env)) return { own: true };
-        // A field all runs share (`state.total = …`).
-        return isOld(to) && !constant(n.right) && !fromOld(n.right) ? { own: false } : null;
+        let base = unwrap(n.left);
+        let indexed = false;
+        for (; ts.isPropertyAccessExpression(base) || ts.isElementAccessExpression(base); base = unwrap(base.expression)) indexed ||= ts.isElementAccessExpression(base);
+        if (base === unwrap(n.left) || !fromOld(base)) return null;
+        if (ownPlace(n.left, env, at)) return { own: true };
+        return indexed || fromRun(n.right) ? { own: false } : null;
       };
       // `rows[i] = answer`: every run writes the same entries, whatever else it adds.
       if (some(e, (n) => (entry(n) || { own: true }).own === false)) return false;
@@ -449,7 +480,7 @@ export function staleWrites(kit: StaleKit, source: TypeScript.SourceFile, file: 
       });
     const write = (node: Node, slot: Slot, args: readonly TypeScript.Expression[] | null, path: Path, env: Env) => {
       if (!path.late || path.current || hits.has(node)) return;
-      if (args && (constant(args.at(-1)) || keyed(args, env))) return;
+      if (args && (constant(args.at(-1)) || keyed(args, env, node))) return;
       hits.set(node, { node, slot, frame: env.stack.at(-1)!, error: !!args && fromError(args.at(-1)!) });
     };
 
@@ -484,12 +515,14 @@ export function staleWrites(kit: StaleKit, source: TypeScript.SourceFile, file: 
     /** Run a function's body from a path. Null when it is too deep, already running, or refuses to overlap. */
     const enter = (f: Fn, path: Path, env: Env, args: readonly TypeScript.Expression[] = [], callback = false, later = false) => {
       if (env.stack.length > MAX_DEPTH || running.has(f) || (!path.late && refusesOverlap(f))) return null;
-      const inner: Env = { carries: new Set(env.carries), handed: new Map(env.handed), stack: callback ? [...env.stack.slice(0, -1), env.stack.at(-1)!] : [...env.stack, f], tracked: env.tracked && !later };
+      const inner: Env = { carries: new Map(env.carries), handed: new Map(env.handed), stack: callback ? [...env.stack.slice(0, -1), env.stack.at(-1)!] : [...env.stack, f], tracked: env.tracked && !later };
       f.parameters.forEach((p, i) => {
         const arg = args[i] ?? p.initializer;
         if (!arg) return;
         inner.handed.set(p, arg);
-        if (carries(arg, env)) for (const n of names(p)) inner.carries.add(n);
+        const parts = partsOf(arg, env);
+        for (const n of names(p)) carry(n, parts, inner);
+        if (isLoose(arg, path.late)) for (const n of names(p)) loose.add(n);
       });
       running.add(f);
       const ends = flowThrough<Path>(ts, f, path, {
@@ -540,7 +573,7 @@ export function staleWrites(kit: StaleKit, source: TypeScript.SourceFile, file: 
         let root: TypeScript.Expression = c;
         while (ts.isPropertyAccessExpression(root)) root = unwrap(root.expression);
         const d = ts.isIdentifier(root) ? declarationOf(root) : null;
-        if (d && ts.isVariableDeclaration(d) && local(d, env)) env.carries.add(d);
+        if (d && ts.isVariableDeclaration(d) && local(d, env)) for (const a of n.arguments) carry(d, partsOf(a, env), env);
       }
       if (reject.inTry) paths.forEach(reject);
       if (callee) {
@@ -565,13 +598,14 @@ export function staleWrites(kit: StaleKit, source: TypeScript.SourceFile, file: 
       if (!known?.cleanup) {
         for (const arg of n.arguments) {
           const f = functionOf(arg, env);
-          if (f && (!f.parameters.length || element(f.parameters[0], env))) for (const p of paths) enter(f, p, env, [], isFn(unwrap(arg)), TIMER.has(nameOf(c)?.text ?? ""));
+          if (f && (!f.parameters.length || element(f.parameters[0], env).size)) for (const p of paths) enter(f, p, env, [], isFn(unwrap(arg)), TIMER.has(nameOf(c)?.text ?? ""));
         }
       }
       // `Promise.all([…])` asks nothing itself: it settles as the requests in it do.
       const passes = known?.model === "passes-through" || PROMISE.test(c.getText());
       if (!passes && n.arguments.some((a) => carries(a, env))) {
         asked++;
+        for (const a of n.arguments) for (const x of partsOf(a, env)) askedFor.add(x);
         if (takesSignal(n.arguments, env)) signalled++;
       }
       const settled = answered(paths, before);
@@ -644,7 +678,9 @@ export function staleWrites(kit: StaleKit, source: TypeScript.SourceFile, file: 
     const keep = (to: Node[], value: TypeScript.Expression, from: Path, env: Env, reject: Reject<Path>): Value => {
       const v = evaluate(value, from, env, reject);
       if (!ts.isAwaitExpression(unwrap(value))) {
-        if (carries(value, env)) for (const d of to) env.carries.add(d);
+        const parts = partsOf(value, env);
+        for (const d of to) carry(d, parts, env);
+        if (isLoose(value, from.late)) for (const d of to) loose.add(d);
         if (v.settled.some((p) => p.late) && !v.now.some((p) => p.late)) promises.set(to[0], wait(v));
       }
       return both(v.now);
@@ -677,7 +713,7 @@ export function staleWrites(kit: StaleKit, source: TypeScript.SourceFile, file: 
       return answer === true;
     };
 
-    enter(entry, { late: false, current: false, aborts: false, response: false }, { carries: new Set(trigger.names), handed: new Map(), stack: [], tracked: true });
+    enter(entry, { late: false, current: false, aborts: false, response: false }, { carries: new Map(trigger.names.map((d) => [d, new Set([`name ${d.pos}`])])), handed: new Map(), stack: [], tracked: true });
     for (const h of hits.values()) {
       // The error of one action is not an answer, unless the function checks its other writes and missed this one.
       if (h.error && !checks.has(h.frame)) continue;

@@ -298,3 +298,33 @@ export function Helpers(props: { id: number }) {
   });
   return <p>{a() + store.total}</p>;
 }
+
+/** Rows that look like the reply's own, and are not. */
+export function NotOwn(props: { id: number; filter: string }) {
+  const [store, setStore] = createStore<{ rows: { id: number; text: string }[]; total: { text: string } }>({ rows: [], total: { text: "" } });
+  createEffect(async () => {
+    const key = props.id;
+    const before = store.rows.findIndex((r) => r.id === key);
+    const matches = (r: { id: number; text: string }) => r.id === key || !r.text;
+    const mine = (r: { id: number }) => r.id === key;
+    const text = await api(String(key));
+    setStore("rows", before, "text", text); // @late: the rows can move while it waits
+    const at = store.rows.findIndex((r) => r.id === key);
+    setStore("rows", at, "text", text); // its own row
+    setStore("rows", matches, "text", text); // @late: rows with no text match every run
+    setStore("rows", mine, "text", text); // its own row
+    const now = props.id;
+    setStore("rows", (r) => r.id === now, "text", text); // @late: the row selected by now
+    setStore(produce((s) => { // @late: an alias of a total for all rows
+      s.rows[s.rows.findIndex(mine)].text = text;
+      const total = s.total;
+      total.text = text;
+    }));
+  });
+  createEffect(async () => {
+    const key = props.id;
+    const text = await api(key + props.filter);
+    setStore("rows", (r) => r.id === key, "text", text); // @late: two filters share the row
+  });
+  return <p>{store.total.text}</p>;
+}
