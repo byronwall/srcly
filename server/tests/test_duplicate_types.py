@@ -108,3 +108,27 @@ def test_an_unreadable_file_makes_the_run_na_and_keeps_the_other_findings(tmp_pa
         {"type": "file", "path": str(Path(f).resolve())} for f in files]}
     view = overlay.apply_to_tree(tree, result)["children"][1]["metrics"]
     assert view["finding_count"] == 1 and "src/locked.ts (Permission denied)" in view["partial_reasons"]["finding_count"]
+
+
+def test_a_type_that_lacks_fields_is_not_offered_as_a_replacement(tmp_path: Path):
+    """#1047: `Step` in steps.ts has no `parent` or `ready`; `WorkNode` has every field the copy uses."""
+    steps = write(tmp_path, "steps.ts", "export interface Step { id: string; title: string; status: string; deps: string[]; kind: string }\n")
+    node = write(tmp_path, "actions.ts", "export type WorkNode = { id: string; title: string; status: string; deps: string[]; parent: string; ready: boolean };\n")
+    streams = write(
+        tmp_path, "streams.ts",
+        "type Step = { id: string; title: string; status: string; deps?: string[]; ready?: boolean; parent?: string };\n",
+    )
+    full = write(tmp_path, "view.ts", "type Step = { id: string; title: string; status: string };\n")
+
+    got = run(tmp_path, [steps, node, streams, full])
+    assert "Import that type" in got[("view.ts", 1)]
+    message = got[("streams.ts", 1)]
+    assert "`Step` there has no `parent`, `ready`" in message and "Import that type" not in message
+    assert "`WorkNode` in actions.ts:1 has all of them" in message
+    assert "`deps`, `parent`, `ready` are optional in only one" in message
+
+    alone = run(tmp_path, [steps, streams])[("streams.ts", 1)]
+    assert "Import that type" not in alone and "WorkNode" not in alone
+
+    write(tmp_path, "steps.ts", "interface Base { parent?: string; ready?: boolean }\nexport interface Step extends Base { id: string; title: string; status: string; deps: string[] }\n")
+    assert "extends another type, which may" in run(tmp_path, [steps, streams])[("streams.ts", 1)]

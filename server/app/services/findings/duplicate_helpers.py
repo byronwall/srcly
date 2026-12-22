@@ -35,6 +35,9 @@ above a plain copy: its callers in different files may get different answers for
 person must check, since some drifts only read differently (on Visual Notes, 8 of 13 gave different
 answers).
 
+A function its file assigns again (``let notify = () => {}`` with a setter that installs the host's
+callback) is a slot, not a helper: an importer cannot assign an imported name, so it is left out.
+
 Parameters and bodies are compared token by token, and only what runs counts: line breaks, spacing
 outside strings, semicolons, comments, trailing commas, types (`: T`, `as T`, `<T>`, `x!`), the
 braces of a one-statement body (`=> x` is `{ return x }`), parentheses that change nothing and the
@@ -206,6 +209,7 @@ def _mark(path: str, spec: str, name: str) -> str:
 
 @dataclass
 class _Module:
+    root: Node
     defs: dict[str, str]
     """Each top-level name's tokens, followed by what it reads from its file, in turn: another of its
     names, an import (where it comes from), ``import.meta``, and ``<state path>`` when it assigns a
@@ -268,14 +272,46 @@ def _module(path: str, source: bytes) -> _Module:
                 defs.setdefault(out, defs[there])
             elif there in imports:
                 named[out] = imports[there]
-    return _Module(defs, fns, imports, named, star)
+    return _Module(root, defs, fns, imports, named, star)
+
+
+_ASSIGNS = {"assignment_expression": "left", "augmented_assignment_expression": "left", "update_expression": "argument"}
+
+
+def _assigned(root) -> set[str]:
+    """Every name the file assigns after its declaration, alone or in a pattern (`[notify] = hooks`)."""
+    out: set[str] = set()
+    stack = [root]
+    while stack:
+        n = stack.pop()
+        stack.extend(n.named_children)
+        target = n.child_by_field_name(_ASSIGNS[n.type]) if n.type in _ASSIGNS else None
+        if n.type == "for_in_statement" and n.child_by_field_name("kind") is None:
+            target = n.child_by_field_name("left")
+        if target is None or target.type == "member_expression":
+            continue
+        parts = [target]
+        while parts:
+            p = parts.pop()
+            if p.type in ("identifier", "shorthand_property_identifier_pattern"):
+                out.add(_text(p))
+            elif p.type != "member_expression":
+                parts.extend(p.named_children)
+    return out
+
+
+def _constant(fn) -> bool:
+    """``const f = () => ...``: an assignment to that name elsewhere is to another binding."""
+    holder = fn.parent.parent if fn.parent is not None and fn.parent.type == "variable_declarator" else None
+    return holder is not None and _text(holder.child_by_field_name("kind")) == "const"
 
 
 def helpers(path: str, source: bytes) -> list[Helper]:
     m = _module(path, source)
     out = []
+    assigned = _assigned(m.root) if m.fns else set()
     for name, node, body in m.fns:
-        if not HELPER.match(name):
+        if not HELPER.match(name) or (name in assigned and not _constant(node)):
             continue
         params = _params(node.child_by_field_name("parameters") or node.child_by_field_name("parameter"))
         reads = {n: m.defs[n] for n in body.free if n in m.defs and n != name} | _here(body.tokens, body.free, path)
