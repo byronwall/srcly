@@ -58,6 +58,20 @@ describe("hubs", () => {
     for (const e of layout.hiddenEdges ?? []) expect(focus.has(e.source) || focus.has(e.target)).toBe(false);
   });
 
+  it("keeps the focus's own edge into a hub drawn", () => {
+    // The focus imports the hub and every other importer of it, so the hub is a badge in the focus's own view.
+    const graph = fanIn(8);
+    for (let i = 1; i < 8; i++) graph.edges.push({ source: "app/f0.ts", target: `app/f${i}.ts` });
+    const vm = buildViewModel(buildIndex(graph), { focusId: "app/f0.ts", budget: 48 });
+    const layout = layoutWithHubs(vm, opts);
+    const core = vm.nodes.find((n) => n.graphId === "lib/core.ts")!.id;
+    const focus = vm.nodes.find((n) => n.isFocus)!.id;
+    expect(layout.hubs?.map((h) => h.id)).toEqual([core]);
+    expect(layout.edges.some((e) => e.source === focus && e.target === core)).toBe(true);
+    expect(layout.hiddenEdges?.length).toBeGreaterThan(0);
+    expect(layout.hiddenEdges?.some((e) => e.source === focus)).toBe(false);
+  });
+
   it("takes utils' fan-in off the components view and most of its crossings with it", () => {
     const idx = buildIndex(applyFilters(fixture as DependencyGraphContract, DEFAULT_FILTERS));
     const vm = buildViewModel(idx, { focusId: collapseChain(idx, "src/components"), budget: 48 });

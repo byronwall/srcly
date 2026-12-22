@@ -39,7 +39,11 @@ export default function FilePicker(props: FilePickerProps) {
   // Debounce logic could be added, but for local server it might be fast enough.
   // Let's fetch on every meaningful change or when path ends with /
 
+  // Answers can arrive out of order: only the newest request writes.
+  let latest = 0;
+
   const fetchSuggestions = async (currentPath: string) => {
+    const request = ++latest;
     setLoading(true);
     try {
       const res = await fetch(
@@ -47,14 +51,14 @@ export default function FilePicker(props: FilePickerProps) {
       );
       if (res.ok) {
         const data = await res.json();
-        setSuggestions(data.items);
-      } else {
+        if (request === latest) setSuggestions(data.items);
+      } else if (request === latest) {
         setSuggestions([]);
       }
     } catch (e) {
       console.error(e);
     } finally {
-      setLoading(false);
+      if (request === latest) setLoading(false);
     }
   };
 
