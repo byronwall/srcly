@@ -1902,6 +1902,11 @@ def test_a_function_named_by_a_dotted_key_gets_its_control():
 
 
 ROUTES = '''\
+export function table() {
+  return {
+    "code-key": (row) => (row.key ? 1 : 2),
+  };
+}
 export const routes = {
   "/api/run": (body) => (body.path ? start(body.path) : other(body)),
   "/api/stop": (body) => { stop(body); return { stopped: true }; }, "/api/go": (body) => (body.x ? 1 : 2),
@@ -1929,11 +1934,22 @@ def test_changed_rows_carry_the_id_srcly_changes_gives_and_find_handlers_by_key(
     rows = [f["changed"]["id"] for f in res["functions"]] + [s["id"] for s in res["changed"]["skipped"]]
     assert sorted(rows) == sorted(want) and len(want) >= 4
     found = {f["changed"]["id"].split("::")[1]: f["symbol"] for f in res["functions"]}
-    assert found['routes."/api/run"'] == "routes./api/run@2" and found['routes."/api/go"'] == "routes./api/go@3"
+    assert found['routes."/api/run"'] == "routes./api/run@7" and found['routes."/api/go"'] == "routes./api/go@8"
     # The wrapped callback has no name: its own row says so, and the named function in it does not stand in for it.
     assert [s["reason"] for s in res["changed"]["skipped"]] == ["no-named-function"], res["changed"]["skipped"]
-    assert command.run("routes.ts@2", [], list_only=True, fmt="json") == 0
-    assert "negate" in {p["kind"] for p in json.loads(capsys.readouterr().out)["planned"]}
+    # A line that opens a handler names it, also inside a function; the other lines name the function around them.
+    for line, symbol in ((7, "routes./api/run@7"), (3, "code-key@3"), (2, "table@1")):
+        assert command.run(f"routes.ts@{line}", [], list_only=True, fmt="json") == 0
+        got = json.loads(capsys.readouterr().out)
+        assert got["symbol"].endswith(symbol), got["symbol"]
+        assert line == 2 or "negate" in {p["kind"] for p in got["planned"]}
+    # A deleted function and a test have a row too.
+    (repo / "routes.ts").write_text(ROUTES.replace("export function table", "// export function table").replace('"code-key": (row) => (row.key ? 1 : 2),', "").split("export const routes")[1].join(["export const routes", ""]))
+    (repo / "routes.test.ts").write_text("export function helper(x) {\n  return x ? 1 : 2;\n}\n")
+    _commit(repo, "drop table")
+    command.run(None, [], changed=True, base="HEAD~1", list_only=True, fmt="json")
+    skipped = {s["id"]: s["reason"] for s in json.loads(capsys.readouterr().out)["changed"]["skipped"]}
+    assert skipped["routes.ts::table"] == "deleted" and skipped["routes.test.ts::helper"] == "not-code", skipped
 
 
 def test_at_takes_a_line_and_a_git_root_path(repo, capsys, monkeypatch):
@@ -2414,7 +2430,7 @@ def test_several_at_share_a_session_and_a_function_the_tests_skip_is_na(repo, ca
         _, one = _run(capsys, f"mod.py:{name}", tests=tests)
         assert _cmp(fns[name]["rows"]) == _cmp(one["rows"]) and "na" not in fns[name]
     # No test calls unused: its control survives, so its mutants say nothing, as in a run of its own.
-    assert "do not check unused" in fns["unused"]["na"] and fns["unused"]["rows"] == [fns["unused"]["control"]]
+    assert "do not call unused" in fns["unused"]["na"] and fns["unused"]["rows"] == [fns["unused"]["control"]]
     command.run(["mod.py:clamp", "mod.py:unused"], PYTEST, tests=tests)
     out = capsys.readouterr().out
     assert out.startswith("srcly mutate several --at: 2 functions, 1 ran, 1 N/A") and "N/A: the control mutant" in out
@@ -2543,7 +2559,7 @@ def test_changed_keeps_python_warm_when_the_diff_also_changes_typescript(repo, c
     fns = _by_function(res)
     _, one = _run(capsys, "mod.py:clamp", tests=["test_mod.py"])
     assert _cmp(fns["clamp"]["rows"]) == _cmp(one["rows"])
-    assert "do not check sign" in fns["sign"]["na"] and fns["sign"]["control"]["runner"] == "cold"
+    assert "do not call sign" in fns["sign"]["na"] and fns["sign"]["control"]["runner"] == "cold"
     assert any("swaps Python code only" in n for n in res["notes"])
     (repo / "notes.md").write_text("# x\n")
     with pytest.raises(SystemExit, match="reads TypeScript, JavaScript and Python files only"):

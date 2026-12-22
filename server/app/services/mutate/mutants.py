@@ -1216,6 +1216,11 @@ def starting_in(path: Path, src: bytes, first: int, last: int, name: str = "") -
     return f"{'.'.join(_qual(n))}@{n.start_point.row + 1}", n.start_byte
 
 
+def opens_line(src: bytes, line_start: int, f: tuple[str, int]) -> bool:
+    """Whether the line starts with the name of ``f`` (as ``starting_in`` gives it): a key, a `const`, a declaration."""
+    return not re.search(rb"[({,;]", src[line_start : f[1]])
+
+
 def _guard_body(node) -> tuple[int, int] | None:
     """The lines of a guard's body, from its first statement to its end: they run only when the condition holds."""
     body = node.child_by_field_name("consequence")

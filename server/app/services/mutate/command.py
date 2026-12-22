@@ -15,7 +15,7 @@ run stops. Every end (SIGINT and SIGTERM too) passes through ``lifecycle.Lifecyc
 removes the copy and writes the receipt.
 
 The run is N/A, with the reason, never "0 survivors", when no test is listed, when the tests fail
-before any mutant, or when the control survives (the tests do not check the function).
+before any mutant, or when the control survives (no test fails when the function throws).
 """
 
 from __future__ import annotations
@@ -688,7 +688,10 @@ def _plan_symbol(path: Path, symbol: str, at: str, shown: str, src: bytes):
     if f is None and text.strip():
         # `export function f() {`: the line's first character is the export statement's, its last the function's.
         f = gen.enclosing(path, src, starts[line - 1] + len(text.rstrip()) - 1)
-    f = f or gen.starting_in(path, src, line, line)
+    # `"/api/run": (body) => run(body),` in a table inside `routes`: the line opens the handler, so it names the handler.
+    own = gen.starting_in(path, src, line, line)
+    if own is not None and (f is None or (f[1] < starts[line - 1] and gen.opens_line(src, starts[line - 1], own))):
+        f = own
     if f is None:
         raise SystemExit(f"srcly mutate: --at {at}: line {line} of {shown} is in no named function")
     return gen.plan(path, f[0], shown, start=f[1])
@@ -972,9 +975,9 @@ SESSION_ONLY = ("notes", "copy_s", "startup_s", "baseline_s", "cold_baseline_s",
 
 def changed_functions(cwd: Path, base: str | None) -> tuple[list[dict], dict]:
     """
-    The code functions and methods a diff changed under ``cwd``, as ``srcly changes --mode net`` lists them: against
+    The functions and methods a diff changed under ``cwd``, deleted ones and tests too, as ``srcly changes --mode net`` lists them: against
     ``base`` (to HEAD and the working tree's edits, which the copy holds), else this branch against its base. Each is
-    ``{path (absolute), id, name, startLine, endLine, netAdded, netDeleted, status}``; the second value says which diff.
+    ``{path (absolute), id, name, startLine, endLine, netAdded, netDeleted, status, fileClass}``; the second value says which diff.
     """
     from app.services import reporting
     from app.services.changelens import service
@@ -989,12 +992,13 @@ def changed_functions(cwd: Path, base: str | None) -> tuple[list[dict], dict]:
     top = Path(sel.get("repoRoot") or sel.get("repo_root") or git_top(cwd))
     out = []
     for ch in payload.get("chunks", []):
-        if ch.get("kind") not in ("function", "method") or ch.get("fileClass") != "code" or ch.get("status") == "deleted":
+        if ch.get("kind") not in ("function", "method"):
             continue
         out.append({"path": top / ch["path"], "id": ch["id"], "name": ch["id"].split("::", 1)[-1],
                     "startLine": ch.get("startLine"),
                     "endLine": ch.get("endLine"), "netAdded": ch.get("netAdded", ch.get("added")),
-                    "netDeleted": ch.get("netDeleted", ch.get("deleted")), "status": ch.get("status")})
+                    "netDeleted": ch.get("netDeleted", ch.get("deleted")), "status": ch.get("status"),
+                    "fileClass": ch.get("fileClass")})
     base_ep, head_ep = sel.get("base") or {}, sel.get("head") or {}
     return out, {"base": base or base_ep.get("ref"), "base_sha": base_ep.get("sha"), "head_sha": head_ep.get("sha"),
                  "includes_worktree": sel.get("includesWorktree", sel.get("includes_worktree"))}
@@ -1077,6 +1081,12 @@ def _run_many(result: dict, ats: list[str], changed: bool, base: str | None, max
         name = ch.get("name") or symbol
         if not path.is_relative_to(top):
             raise SystemExit(f"srcly mutate: run it inside the checkout that holds {path}")
+        if ch.get("status") == "deleted":
+            skip(ch, shown, name, "deleted", "the change deletes it")
+            continue
+        if "at" not in ch and ch.get("fileClass") != "code":
+            skip(ch, shown, name, "not-code", f"srcly mutate changes code, and this is a {ch.get('fileClass')} file")
+            continue
         if gen.language(path) is None and "at" in ch:
             raise SystemExit(f"srcly mutate: {shown}: srcly mutate reads TypeScript, JavaScript and Python files only")
         if gen.language(path) is None:
@@ -1107,7 +1117,7 @@ def _run_many(result: dict, ats: list[str], changed: bool, base: str | None, max
         if "at" not in ch:
             t.result["changed"] = {k: ch[k] for k in ("id", "startLine", "endLine", "netAdded", "netDeleted", "status")}
         targets.append(t)
-    if not targets and not skipped and changed:
+    if not targets and changed and all(s["reason"] in ("deleted", "not-code") for s in skipped):
         notes.append("the diff changed no code function under this folder")
     # A function with no mutant of its own is N/A before any run, as a one-function run is.
     live = [t for t in targets if any(m.kind != "control" for m in t.ms)]
@@ -1174,7 +1184,7 @@ def _run_many(result: dict, ats: list[str], changed: bool, base: str | None, max
 
 # Why the functions of a whole-diff run have no result. None of these says that the tests do not run the function.
 NA_TEXT = {
-    "control-survived": "{n}: the tests pass with a throw at its first line, so they do not check it; pass --tests with tests that do",
+    "control-survived": "{n}: the tests pass with a throw at its first line, so none fails when it throws; pass --tests with one that does",
     "control-timeout": "{n}: the control timed out, so srcly cannot tell whether the tests reach it",
     "control-not-a-kill": "{n}: the control run did not count, so srcly cannot tell whether the tests reach it",
     "no-mutation-sites": "{n}: no code to mutate, so nothing was tested",
@@ -1938,7 +1948,7 @@ def _run_in_copy(top, cwd, run_dir, targets, cmd, cands, cold, timeout, result, 
         if r["outcome"] == "timeout":
             dead[fn] = f"the control of {fn} timed out, so srcly cannot tell whether the tests run it"
         elif r["outcome"] != "killed":
-            dead[fn] = (f"the control of {fn} {r['outcome']} ({_one_line(r['why'], 80)}): the tests do not check it"
+            dead[fn] = (f"the control of {fn} {r['outcome']} ({_one_line(r['why'], 80)}): no test fails when it throws"
                         if r["outcome"] == "survived" else
                         f"the control of {fn} gave no result ({_one_line(r['why'], 80)}), so srcly cannot tell whether the tests run it")
     result["controls"] = extra
@@ -1965,8 +1975,8 @@ OUTCOME_TEXT = {"timeout": "timed out", "not-a-kill": "gave no result"}
 
 
 def _reach(outcome: str) -> str:
-    """What a control that no test killed says about the tests: ``unchecked`` when they all passed, else ``unknown``."""
-    return "unchecked" if outcome == "survived" else "unknown"
+    """What a control that no test killed says about the tests: ``no-failure`` when they all passed, else ``unknown``."""
+    return "no-failure" if outcome == "survived" else "unknown"
 
 
 def _control_na(plan, tried: list[dict]) -> str:
@@ -1983,7 +1993,7 @@ def _control_na(plan, tried: list[dict]) -> str:
                 f"whether {', '.join(unsure['tests'])} reach {plan.symbol}.{cause} Pass --tests with a test that fails "
                 f"when it throws.{hint}")
     return (f"the control mutant survived ({_one_line(last['why'], 100)}): with a throw at its first line, "
-            f"{where} still pass, so they do not check {plan.symbol}: they do not call it, or something catches the throw. "
+            f"{where} still pass: they do not call {plan.symbol}, something catches the throw, or a test accepts any error. "
             f"Pass --tests with a test that fails when it throws.{hint}")
 
 
@@ -2180,7 +2190,13 @@ def _format_many(res: dict, planned: bool = False) -> str:
     out = [head]
     if line := _build_line(res):
         out.append(line)
-    for s in (ch or {}).get("skipped", []):
+    skipped = (ch or {}).get("skipped", [])
+    if left := collections.Counter(s["reason"] for s in skipped if s["reason"] in ("deleted", "not-code")):
+        # Nobody expects a mutant here: a count, with each one in --format json.
+        out.append(f"Left out: {_n(left['deleted'], 'deleted function')}, {_n(left['not-code'], 'function')} in test or other files")
+    for s in skipped:
+        if s["reason"] in left:
+            continue
         out.append(f"Skipped {s['file']}:{s['symbol']}: {s['why']}")
     if not planned:
         # The diff's base and merge base are per function (each has its own changed lines and "Change:" line below);
@@ -2215,7 +2231,7 @@ def _format(res: dict) -> str:
     if line := _build_line(res):
         out.append(line)
     for t in res.get("tried", []):
-        said = ("the control survived", "they do not check it") if t["control"] == "survived" else \
+        said = ("the control survived", "none of them fails when it throws") if t["control"] == "survived" else \
             (f"the control {OUTCOME_TEXT.get(t['control'], t['control'])}", "whether they reach it is unknown")
         out.append(f"Tried {_n(len(t['tests']), 'test file')} from {t['tests_from']}: {said[0]} "
                    f"({_one_line(t['why'], 60)}), so {said[1]}: {', '.join(t['tests'])}")
@@ -2254,7 +2270,7 @@ def _format(res: dict) -> str:
         out.append(f"Control: killed ({_one_line(control['why'], 100)}); the tests run this function.")
     for c in res.get("controls", []):
         ran = ("the tests run it" if c["outcome"] == "killed" else
-               f"{'the tests do not check it' if c['outcome'] == 'survived' else 'whether the tests run it is unknown'}: its mutants are not a kill")
+               f"{'no test fails when it throws' if c['outcome'] == 'survived' else 'whether the tests run it is unknown'}: its mutants are not a kill")
         out.append(f"Control of {c['function']}: {c['outcome']} ({_one_line(c['why'], 80)}); {ran}.")
     c = res["counts"]
     out += ["", f"{_n(sum(c.values()), 'mutant')}: {c['killed']} killed, {c['survived']} survived, {c['timeout']} timed out, "
