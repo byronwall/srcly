@@ -84,6 +84,22 @@ def test_astro_template_only_and_embedded_script(tmp_path) -> None:
     assert _lines(markers["todo_count"]) == [(7, "TODO")]
 
 
+
+def test_astro_inline_script_counts_on_the_component(tmp_path) -> None:
+    script = "<p>Hi</p>\n<script>\n  if (el) {\n    for (const k of ks) {\n      if (k) go();\n    }\n  }\n</script>\n"
+    files = []
+    for name, text in [("plain", script), ("todo", "{/* TODO: copy */}\n" + script)]:
+        (tmp_path / name).mkdir()
+        (tmp_path / name / "Head.astro").write_text(text)
+        files.append(scan_codebase(tmp_path / name, verbose=False).children[0])
+    plain, todo = files
+    # The stored nesting is the deepest block the overlay marks, on the one component scope.
+    marks = collect_markers(str(tmp_path / "plain" / "Head.astro"))["max_nesting_depth"]
+    assert [child.name for child in plain.children] == ["(component)"]
+    assert plain.children[0].metrics.max_nesting_depth == max(m["amount"] for m in marks) == 3
+    # A comment in the template adds no function.
+    assert todo.metrics.function_count == plain.metrics.function_count == 1
+
 # Each source holds exactly the code an Astro compiler would hand to TypeScript, marked by «».
 # The scanner must find those regions and nothing else, whatever the text around them holds.
 REGIONS = {
