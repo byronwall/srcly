@@ -10,9 +10,6 @@ import { ExplorerContext, findNodeByPath } from "./Explorer";
 import type { Node } from "./Explorer";
 import type { CellWitness } from "../utils/explorerColumns";
 import { useCutoffs } from "../viz/signal/context";
-import { go } from "../navigation/store";
-import { scanStore } from "../state/scanStore";
-import { relativeToRoot } from "../utils/scanProgress";
 
 /**
  * What a row needs from its list. The explorer provides it through
@@ -29,6 +26,8 @@ type RowContext = {
   onAct?: (node: any) => void;
   /** Scan path of the selected node; its row is marked. */
   selectedPath?: () => string | null;
+  /** Opens the Findings view at the node: a row ranked by findings links there. A context callback, like the rest. */
+  onFindings?: (node: any) => void;
 };
 export const HotSpotRowContext = createContext<RowContext>();
 
@@ -100,8 +99,7 @@ export function HotSpotItem(props: {
   };
   const showFindings = (e: MouseEvent) => {
     e.stopPropagation();
-    const at = relativeToRoot(props.node.path, String(scanStore.data()?.path ?? ""));
-    go({ view: "findings", at: at === "." ? "" : at });
+    ctx.onFindings?.(props.node);
   };
 
   const displayPath = () => {
@@ -197,7 +195,7 @@ export function HotSpotItem(props: {
               </span>
             }
           >
-            <Show when={findingCount() > 0}>
+            <Show when={ctx.onFindings && findingCount() > 0}>
               <button
                 type="button"
                 tabIndex={-1}

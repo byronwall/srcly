@@ -1,9 +1,8 @@
 import { For, Show, createResource } from "solid-js";
 import { cx } from "../ui/classes";
 import { notChecked, type FindingsTool } from "../../utils/metricsStore";
-import { go } from "../../navigation/store";
 import { scanStore } from "../../state/scanStore";
-import { relativeToRoot } from "../../utils/scanProgress";
+import { openFindings } from "../../viz/findings/open";
 
 type Finding = {
   line: number;
@@ -54,7 +53,7 @@ export function FileFindings(props: { path: string; onJump: (line: number) => vo
             class="ml-auto pr-1.5 font-normal normal-case tracking-normal text-[var(--plc-accent)] hover:underline"
             title="List this file's findings, ranked, in the Findings view"
             data-file-findings-view
-            onClick={() => go({ view: "findings", at: relativeToRoot(props.path, root()), code: undefined })}
+            onClick={() => openFindings(props.path)}
           >
             In Findings view →
           </button>

@@ -40,6 +40,7 @@ import { location } from "../navigation/store";
 import { scanStore } from "../state/scanStore";
 import { fetchFindingCounts, STAKES } from "../viz/findings/model";
 import { relativeToRoot } from "../utils/scanProgress";
+import { openFindings } from "../viz/findings/open";
 
 /** The function that sets a file's or folder's max complexity. */
 export interface Witness {
@@ -107,6 +108,8 @@ interface ExplorerContextType {
   onSelectNode: (node: any) => void;
   /** A double-click, ⌘/Ctrl-click or Enter on a row: zoom into it, or open its code. */
   onActNode: (node: any) => void;
+  /** Opens the Findings view at a node (a Hot Spots row ranked by findings). */
+  onFindings: (node: any) => void;
   /** The selected node's scan path. */
   selectedPath: () => string | null;
   onOpenWitness: (witness: Witness) => void;
@@ -452,6 +455,7 @@ export default function Explorer(props: {
         onZoom: props.onZoom,
         onSelectNode: props.onSelectNode,
         onActNode: props.onActNode,
+        onFindings: (node: any) => openFindings(node.path),
         selectedPath: () => props.selectedPath ?? null,
         // Getters: the provider's value is built once, and the zoom and filter change under it.
         get filter() {
