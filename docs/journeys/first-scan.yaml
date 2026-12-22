@@ -1,0 +1,248 @@
+# The basic jobs a new person must finish in srcly.
+# Schema and rules: https://github.com/byronwall/srcly/blob/main/docs/journeys/README.md
+map: first-scan
+title: srcly, the first scan
+subtitle: Scan a repo, read its worst function, find a function by name, and see who uses it
+modalities:
+  - click
+verbs:
+  - Click
+  - Type
+  - Read
+  - Run
+  - Recall
+context: A new person who ran srcly on their own repo, in a 1280 by 800 window. Each p is an estimate from the odds
+  table for a person who has been told about each feature once. It is not a measurement. Each note says what one
+  agent saw when it walked the job on 22 December 2026, on a clone of explorEDA with 2,573 files. The full map of
+  the app is srcly-ui.yaml. For jobs that agents tried several times, see eval/journeys/findings.md.
+groups:
+  start: Before the map
+  work: The map
+  code: Code
+surfaces:
+  terminal:
+    title: Terminal
+    group: start
+    controls:
+      - the srcly command
+    note: Opens the browser on a page that starts the scan by itself.
+    files:
+      - server/app/run.py
+  scan:
+    title: Scan progress
+    group: start
+    controls:
+      - Cancel
+    files:
+      - client/src/utils/scanProgress.ts
+      - client/src/components/feedback/ScanProgress.tsx
+  explorer:
+    title: Explorer
+    group: work
+    controls:
+      - Tree
+      - Hot Spots
+      - Filter files
+    note: The line under the totals names the worst function.
+    files:
+      - client/src/components/Explorer.tsx
+      - client/src/components/ExplorerScopeBar.tsx
+      - client/src/components/HotSpotList.tsx
+      - client/src/components/TreeNode.tsx
+  map:
+    title: Treemap
+    group: work
+    controls:
+      - Color
+      - the dots key
+    files:
+      - client/src/components/Treemap.tsx
+      - client/src/viz/treemap/components/ArtLegend.tsx
+  panel:
+    title: Panel for the picked item
+    group: work
+    controls:
+      - Open code
+      - Graph
+      - References
+    note: The buttons are icons.
+    files:
+      - client/src/viz/treemap/components/TreemapInspector.tsx
+  code:
+    title: Code viewer
+    group: code
+    controls:
+      - Outline
+      - Selection
+      - Whole file
+    files:
+      - client/src/components/CodeModal/CodeModal.tsx
+      - client/src/components/CodeModal/CodeModalHeader.tsx
+      - client/src/components/CodeModal/CodePane.tsx
+      - client/src/components/CodeModal/OutlinePopover.tsx
+      - client/src/components/CodeModal/FileFindings.tsx
+  symbols:
+    title: Symbols graph
+    group: work
+    controls:
+      - Symbols
+    files:
+      - client/src/viz/deps/DependencyView.tsx
+      - client/src/viz/deps/symbols/SymbolsView.tsx
+transitions:
+  - from: terminal
+    to: scan
+    label: the page opens
+  - from: scan
+    to: explorer
+    label: the scan ends
+  - from: scan
+    to: map
+    label: the scan ends
+  - from: explorer
+    to: code
+    label: the function name on the top line
+  - from: explorer
+    to: panel
+    label: a tree row
+  - from: panel
+    to: code
+    label: Open code
+  - from: panel
+    to: symbols
+    label: References
+  - from: symbols
+    to: map
+    label: the Treemap tab
+  - from: map
+    to: explorer
+    label: the list beside the map
+  - from: explorer
+    to: map
+    label: the map beside the list
+gaps:
+  - The map is blank for some seconds after a first scan
+  - A shallow clone shows no reason for its missing churn
+scenarios:
+  - id: worst_function
+    title: Read the worst function in a repo you do not know
+    who: A developer in week one on a repo, told to start where it hurts most
+    question: Which function here is the hardest to change?
+    expect:
+      - value: isChart, with 310 decisions marked in its lines
+        where: the code viewer
+    paths:
+      - name: The top line
+        kind: click
+        steps:
+          - at: scan
+            verbs:
+              - Run
+            do: uvx srcly in the repo
+            see: The files counted, then a progress bar
+            p: 0.95
+            why: The one command in the README.
+          - at: explorer
+            verbs:
+              - Read
+            do: the line under the totals
+            see: The name isChart in blue, and 310
+            p: 0.85
+            why: It sits at the top of the list. Its label is cut to Top Complexity … in the default width.
+          - at: code
+            verbs:
+              - Click
+            do: isChart
+            see: The function, with each decision marked
+            p: 0.95
+            why: A blue name reads as a link.
+    note: Walked twice. The scan took 18 seconds, and then the map stayed white for 2.6 seconds while the list was
+      ready. The answer needs one click. This is a flow to protect.
+  - id: find_by_name
+    title: Open a function you know by name
+    who: A developer who saw planBarChart in an error message
+    question: Where is planBarChart, and what does it do?
+    expect:
+      - value: The lines of planBarChart
+        where: the code viewer
+    paths:
+      - name: Filter, then open
+        kind: click
+        steps:
+          - at: explorer
+            via:
+              - map
+            verbs:
+              - Type
+            do: planBarChart in Filter files…
+            see: One branch of the tree, open down to the function
+            p: 0.65
+            why: The box says files, and it finds functions too.
+          - at: panel
+            verbs:
+              - Click
+            do: the last row
+            see: The full name, its size and its complexity
+            p: 0.85
+            why: The row shows pl… because each level moves the name to the right.
+          - at: code
+            verbs:
+              - Click
+            do: Open code
+            p: 0.65
+            why: An icon with no text. A tooltip names it.
+    note: Walked once. The branch is eight levels deep, so the name that was typed does not fit in the row.
+  - id: who_uses_it
+    title: See who uses a function before you change it
+    who: The same developer, about to change what planBarChart returns
+    question: What breaks if I change this?
+    expect:
+      - value: The callers of planBarChart, by file
+        where: the Symbols graph
+    paths:
+      - name: From the panel
+        kind: click
+        steps:
+          - at: panel
+            via:
+              - explorer
+            verbs:
+              - Click
+            do: the last row
+            p: 0.85
+            why: The row shows pl… because each level moves the name to the right.
+          - at: symbols
+            verbs:
+              - Click
+            do: References
+            see: One caller, SingleBarChart, with its line
+            p: 0.65
+            why: An icon with no text. In the measured jobs, 0 of 6 agents used it.
+    note: 'Walked once. The first look at symbols indexes the repo and took more than six seconds. The next one
+      took 1.4 seconds. The panel says 3 symbols reference it and lists one: the other two are tests, which are
+      hidden.'
+  - id: what_changes_most
+    title: Find complex code that also changes often, in a shallow clone
+    who: A developer on a build machine or a fresh clone with limited history
+    question: Which of these files do people keep changing?
+    expect:
+      - value: Files with their commits in the last 90 days
+        where: the dots on the treemap
+    paths:
+      - name: Read the dots
+        kind: click
+        steps:
+          - at: map
+            via:
+              - explorer
+            verbs:
+              - Read
+            do: the DOTS key
+            p: 0.05
+            why: It says No churn data in this scan. A shallow clone has part of the history, so srcly does not
+              count it.
+            outcome: blocked
+            cite: server/app/services/activity.py::_measure
+    note: 'Walked once, on a clone with 60 commits. Srcly is right not to count part of a history. The server knows
+      the reason, Shallow clone: history is incomplete, and the 2×2 shows it. The treemap key does not. No change
+      here adds the missing history.'
