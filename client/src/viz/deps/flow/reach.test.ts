@@ -50,10 +50,17 @@ describe("reach from a box", () => {
   });
 
   it("never keeps a box in two tiers", () => {
-    for (const n of vm.nodes) {
-      const r = reach(n.id);
-      for (const l of r.light.nodes) expect(r.strong.nodes.has(l)).toBe(false);
-      for (const f of r.frontier) expect(r.strong.nodes.has(f) || r.light.nodes.has(f)).toBe(false);
+    // A second, unproven edge into a box that proven edges also reach: without one, no walk meets a box twice.
+    const faint = (source: string, target: string): ViewEdge => ({ id: `faint:${source}>${target}`, source: id(source), target: id(target), weight: 1, faint: true, symbols: [] });
+    const edges = [...vm.edges, faint("/records", "RecordTable"), faint("RecordTable", "RecordRow")];
+    expect(reach(id("RecordTable"), "up", edges).strong.nodes.has(id("/records"))).toBe(true);
+    expect(reach(id("RecordTable"), "down", edges).light.nodes.has(id("RecordRow"))).toBe(true);
+    for (const mode of ["both", "up", "down"] as const) {
+      for (const n of vm.nodes) {
+        const r = reach(n.id, mode, edges);
+        for (const l of r.light.nodes) expect(r.strong.nodes.has(l)).toBe(false);
+        for (const f of r.frontier) expect(r.strong.nodes.has(f) || r.light.nodes.has(f)).toBe(false);
+      }
     }
   });
 });
