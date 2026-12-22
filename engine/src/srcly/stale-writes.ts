@@ -167,13 +167,16 @@ export function staleWrites(kit: StaleKit, source: TypeScript.SourceFile, file: 
       const d = declarationOf(base);
       return !!d && ts.isParameter(d) && !within(d, entry);
     };
+    /** What the effect reads as it runs. Read again in a timer, the same value still differs between runs. */
+    const read = new Set<string>();
+    if (trigger.reads) some(entry, (n) => (reactive(n) && read.add(n.getText()), false), false);
     /** Whether an expression holds something the trigger decides. */
     const carries = (root: Node, env: Env): boolean => {
       let hit = false;
       (function v(n: Node, tracked: boolean) {
         if (hit) return;
         if (n !== root && ts.isFunctionLike(n)) tracked = false;
-        if (tracked && reactive(n)) return void (hit = true);
+        if ((tracked || (trigger.reads && read.has(n.getText()))) && reactive(n)) return void (hit = true);
         if (ts.isCallExpression(n) && trigger.paths.includes(n.getText())) return void (hit = true);
         if (ts.isPropertyAccessExpression(n)) {
           if (trigger.paths.includes(n.getText())) return void (hit = true);
@@ -361,7 +364,7 @@ export function staleWrites(kit: StaleKit, source: TypeScript.SourceFile, file: 
       return false;
     };
     /** An updater that tests what is there, sets one entry of a collection, or adds to it: other runs' entries stay. */
-    const keyed = (args: readonly TypeScript.Expression[]): boolean => {
+    const keyed = (args: readonly TypeScript.Expression[], env: Env): boolean => {
       if (args.length > 1) return !ts.isStringLiteralLike(unwrap(args[0]));
       let e = args[0] && unwrap(args[0]);
       // `produce((state) => …)` makes the updater.
@@ -376,9 +379,12 @@ export function staleWrites(kit: StaleKit, source: TypeScript.SourceFile, file: 
           const d = ts.isIdentifier(n) ? declarationOf(n) : null;
           return !!d && !!old && (d === old || within(d, old) || (depth < 3 && ts.isVariableDeclaration(d) && within(d, e) && !!d.initializer && fromOld(d.initializer, depth + 1)));
         });
+      const entry = (n: Node) => ts.isBinaryExpression(n) && n.operatorToken.kind === ts.SyntaxKind.EqualsToken && ts.isElementAccessExpression(n.left) && fromOld(n.left.expression) && { own: carries(n.left.argumentExpression, env) };
+      // `rows[i] = answer`: every run writes the same entries, whatever else it adds.
+      if (some(e, (n) => (entry(n) || { own: true }).own === false)) return false;
       return some(e, (n) => {
+        if (entry(n)) return true;
         if (ts.isBinaryExpression(n) && [ts.SyntaxKind.EqualsEqualsEqualsToken, ts.SyntaxKind.ExclamationEqualsEqualsToken].includes(n.operatorToken.kind) && (isOld(n.left) || isOld(n.right))) return true;
-        if (ts.isBinaryExpression(n) && n.operatorToken.kind === ts.SyntaxKind.EqualsToken) return ts.isElementAccessExpression(n.left) && fromOld(n.left.expression);
         if (ts.isComputedPropertyName(n)) return true;
         if (ts.isSpreadElement(n)) return ts.isArrayLiteralExpression(n.parent) && fromOld(n.expression);
         return ts.isCallExpression(n) && ts.isPropertyAccessExpression(n.expression) && ["map", "filter", "set", "add", "push"].includes(n.expression.name.text) && fromOld(n.expression.expression);
@@ -397,7 +403,7 @@ export function staleWrites(kit: StaleKit, source: TypeScript.SourceFile, file: 
       });
     const write = (node: Node, slot: Slot, args: readonly TypeScript.Expression[] | null, path: Path, env: Env) => {
       if (!path.late || path.current || hits.has(node)) return;
-      if (args && (constant(args.at(-1)) || keyed(args))) return;
+      if (args && (constant(args.at(-1)) || keyed(args, env))) return;
       hits.set(node, { node, slot, frame: env.stack.at(-1)!, error: !!args && fromError(args.at(-1)!) });
     };
 

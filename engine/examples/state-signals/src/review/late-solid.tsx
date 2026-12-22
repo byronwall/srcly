@@ -1,7 +1,7 @@
 // Rule D in Solid. `@late` marks each write that an older answer can reach; every other write is safe, for the reason beside it.
 // The shapes are the hand-labelled sites of the rule's corpus.
 import { batch, createEffect, createMemo, createSignal, on, onCleanup, onMount, untrack } from "solid-js";
-import { createStore } from "solid-js/store";
+import { createStore, produce } from "solid-js/store";
 
 declare function api(path: string, options?: { signal?: AbortSignal }): Promise<string>;
 declare function settings(): Promise<string>;
@@ -111,7 +111,32 @@ export function Built() {
     const timer = setTimeout(() => void api(query()).then(setA), 100); // read later, so it starts no new run
     onCleanup(() => clearTimeout(timer));
   });
-  return <p>{a()}</p>;
+  createEffect(() => {
+    if (!query()) return;
+    const timer = setTimeout(() => void api(query()).then(setA), 100); // @late: the first read starts the runs
+    onCleanup(() => clearTimeout(timer));
+  });
+  const [totals, setTotals] = createStore<{ rows: Record<string, string> }>({ rows: {} });
+  createEffect(() => {
+    void api(query()).then((text) => setTotals(produce((s) => void (s.rows["first"] = text)))); // @late: every run writes one row
+  });
+  const [list, setList] = createStore({ rows: [""] });
+  createEffect(() => {
+    void api(query()).then((text) =>
+      setList( // @late: an upsert writes the same rows on every run
+        produce((s) => {
+          const at = s.rows.indexOf(text);
+          if (at >= 0) s.rows[at] = text;
+          else s.rows.push(text);
+        }),
+      ),
+    );
+  });
+  createEffect(() => {
+    const key = query();
+    void api(key).then((text) => setTotals(produce((s) => void (s.rows[key] = text)))); // its own row
+  });
+  return <p>{a() + JSON.stringify([totals.rows, list.rows])}</p>;
 }
 
 /** A check on one way out and not on the other (a report page, a canvas). */
