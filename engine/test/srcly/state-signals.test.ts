@@ -1,3 +1,4 @@
+import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
@@ -209,5 +210,14 @@ describe("stateSignals", () => {
       const [owner, name] = row.member!.split(".");
       expect(standardMemberModel(models, { owner, name })?.model).not.toBe("mutates");
     }
+  });
+
+  it("Rule D: reports each write marked @late in the fixtures, and no other", () => {
+    for (const file of ["src/review/late-solid.tsx", "src/review/late-react.tsx"]) {
+      const marked = fs.readFileSync(path.join(root, file), "utf8").split("\n").flatMap((text, i) => (text.includes("// @late") ? [i + 1] : []));
+      expect(marked.length).toBeGreaterThan(3);
+      expect(result.lateAnswers.filter((x) => x.file === file).flatMap((x) => x.lines).sort((a, b) => a - b), file).toEqual(marked);
+    }
+    expect(result.lateAnswers.filter((x) => x.checked).map((x) => x.slot)).toEqual(["b", "problem"]);
   });
 });

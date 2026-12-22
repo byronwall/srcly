@@ -253,6 +253,7 @@
       "flows": [
         "Argument[0].ReturnValue -> ReturnValue"
       ],
+      "reruns": "never",
       "note": "The call's value is what its callback returns."
     },
     {
@@ -302,6 +303,7 @@
       "name": "createEffect",
       "model": "calls-back",
       "flows": [],
+      "reruns": "reads",
       "note": "The framework runs the callback for what it does. The call itself has no value."
     },
     {
@@ -310,6 +312,7 @@
       "name": "createRenderEffect",
       "model": "calls-back",
       "flows": [],
+      "reruns": "reads",
       "note": "The framework runs the callback for what it does. The call itself has no value."
     },
     {
@@ -318,6 +321,7 @@
       "name": "createComputed",
       "model": "calls-back",
       "flows": [],
+      "reruns": "reads",
       "note": "The framework runs the callback for what it does. The call itself has no value."
     },
     {
@@ -336,6 +340,7 @@
       "flows": [
         "Argument[0] -> ReturnValue"
       ],
+      "cleanup": true,
       "note": "The call returns the function it is given, and the framework runs that function when its owner is disposed."
     },
     {

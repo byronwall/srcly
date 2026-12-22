@@ -1,8 +1,8 @@
 """
 Implicit state machines from the engine's tier-1 ``stateSignals`` op
 (docs/dataflow-engine.md, Implicit state): state clusters (Rule A), busy flags
-that a superseding call never clears (Rule B, ``stuck``), and overloaded status
-cells (Rule C).
+that a superseding call never clears (Rule B, ``stuck``), overloaded status
+cells (Rule C), and writes that let an older answer replace a newer one (Rule D).
 
 ``srcly state``, ``srcly report`` and the app's data-flow check run it, each
 with the file facts. The last result per root is kept on disk, so the app lays
@@ -55,11 +55,12 @@ class StateReport(saved.Report):
         return [(t.file, t.token, f) for t in self.result.tokens for f in t.findings if not f.stuck]
 
     def per_file(self) -> dict[str, int]:
-        """Absolute path → hits that live in the file (clusters, stuck flags, status cells), for every file the op read."""
+        """Absolute path → hits that live in the file (clusters, stuck flags, status cells, late answers), for every file the op read."""
         if self.result is None:
             return {}
         out = {self.path(f): 0 for f in self.result.files}
         hits = [c.file for c in self.result.clusters] + [f for f, _ in self.stuck()] + [s.file for s in self.result.statuses]
+        hits += [a.file for a in self.result.lateAnswers]
         for f in hits:
             key = self.path(f)
             if key in out:
@@ -139,7 +140,7 @@ def apply_to_tree(
 def markers_for(path: str, report: Optional[StateReport]) -> dict[str, list[dict]]:
     """
     Code-viewer lines behind the implicit-state hits: each cluster write and
-    guard, each stuck flag, each status value.
+    guard, each stuck flag, each status value, each late answer.
     """
     if report is None or report.status != "ok" or report.result is None:
         return {}
@@ -159,6 +160,10 @@ def markers_for(path: str, report: Optional[StateReport]) -> dict[str, list[dict
         if here(file):
             missing = ", ".join(m.name for m in f.missing)
             marks += [{"line": n, "end_line": n, "note": f"implicit state: {f.slot} stays set when {missing} supersedes {f.writer.name}"} for n in f.lines]
+    for a in report.result.lateAnswers:
+        if here(a.file):
+            other = f"; {a.writer.name} checks its other writes" if a.checked else ""
+            marks += [{"line": n, "end_line": n, "note": f"implicit state: an older answer can replace a newer one in {a.slot}; nothing here checks that this run is the latest{other}"} for n in a.lines]
     for s in report.result.statuses:
         values = ", ".join(v.value for v in s.values)
         for v in s.values:
@@ -180,7 +185,7 @@ def _cluster_row(c: StateCluster, where: Callable[[str], str]) -> str:
 
 
 def render_section(report: StateReport, where: Callable[[str], str] = lambda f: f, limit: int = 10) -> str:
-    """``report.md``'s implicit-state section: stuck flags and status cells first, then clusters, then the work packet."""
+    """``report.md``'s implicit-state section: late answers, stuck flags and status cells first, then clusters, then the work packet."""
     lines = ["## Implicit state", ""]
     if report.status != "ok" or report.result is None:
         return "\n".join([*lines, f"Not analyzed: {report.reason}", ""])
@@ -188,12 +193,28 @@ def render_section(report: StateReport, where: Callable[[str], str] = lambda f: 
     if not r.files:
         return "\n".join([*lines, "Not analyzed: the engine read no TypeScript files under this root (no tsconfig includes them, or all are tests or fixtures).", ""])
     stuck, stale = report.stuck(), report.stale()
+    late = r.lateAnswers
     lines.append(
-        f"The data-flow engine read {r.counts.files} TypeScript files and found {len(stuck)} stuck busy "
+        f"The data-flow engine read {r.counts.files} TypeScript files and found {len(late)} late "
+        f"{'answer' if len(late) == 1 else 'answers'}, {len(stuck)} stuck busy "
         f"{'flag' if len(stuck) == 1 else 'flags'}, {len(r.statuses)} overloaded status "
         f"{'cell' if len(r.statuses) == 1 else 'cells'} and {len(r.clusters)} state "
         f"{'cluster' if len(r.clusters) == 1 else 'clusters'}: slots that several functions write together, with no code that names the states."
     )
+    if late:
+        lines += [
+            "",
+            "### Late answers",
+            "",
+            "Each row starts a request on a new value and writes the answer without a check that no newer request has started, so a slow old answer can replace the new one. "
+            "Keep a request number and compare it after each wait, or cancel the old request.",
+            "",
+            "| Where | State | Written by | Runs on |",
+            "| --- | --- | --- | --- |",
+        ]
+        for a in late:
+            runs = ", ".join(f"`{x.name}` (line {x.line})" for x in a.runs)
+            lines.append(f"| `{where(a.file)}:{a.lines[0]}` | {a.slot} | {a.writer.name}{' (checks its other writes)' if a.checked else ''} | {runs} |")
     if stuck:
         lines += ["", "### Stuck busy flags", "", "| Where | Flag | Set by | Never cleared by |", "| --- | --- | --- | --- |"]
         for file, f in stuck:

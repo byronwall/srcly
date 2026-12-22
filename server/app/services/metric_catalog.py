@@ -306,7 +306,7 @@ METRICS: tuple[MetricSpec, ...] = (
     ),
     MetricSpec(
         "dataflow_implicit_state", "Implicit State", "State", "hits", "hit", "Data flow", "higher-worse", "sum",
-        "Implicit state machines that live in the file: slots several functions write together, busy flags a newer call never clears, and status fields with many values. Each wants one explicit state field.",
+        "Implicit state machines that live in the file: slots several functions write together, busy flags a newer call never clears, status fields with many values, and writes where an older answer can replace a newer one.",
         color_domain=(0, 1, 3), color_per_file=True,
         weights={"frontend": 0.5},
     ),

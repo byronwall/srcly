@@ -33,3 +33,5 @@ for (const t of result.tokens) {
 }
 console.log("\n## Rule C: overloaded status cells");
 for (const s of result.statuses) console.log(`${s.file}  ${s.cell}: ${s.values.length} values, ${s.writers} writers`);
+console.log("\n## Rule D: late answers");
+for (const l of result.lateAnswers) console.log(`${l.file}:${l.lines.join(",")}  ${l.slot} (in ${fn(l.writer)}) run by ${l.runs.map(fn).join(", ")}${l.checked ? "; checks its other writes" : ""}`);

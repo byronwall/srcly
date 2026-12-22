@@ -7,7 +7,7 @@ import { stateSignals, stateSignalsRead } from "../state-signals";
 import { owners } from "./symbol-refs";
 
 /**
- * Implicit state machines in the Program's own files (rules A, B and C,
+ * Implicit state machines in the Program's own files (rules A, B, C and D,
  * `state-signals.ts`). Tier 1: it reads the Program and its checker, never
  * the legacy report. `params.files` narrows it to some
  * files (relative to the root).
@@ -34,7 +34,7 @@ export function stateSignalsOp(session: EngineSession, params: { files?: unknown
     return { source: routed?.program.getSourceFile(source.fileName) ?? source, checker: routed?.checker ?? primary };
   });
   const found = stateSignals(ts, bound, rel);
-  const out: Pick<StateSignalsResult, "files" | "clusters" | "tokens" | "statuses"> = { files: sources.map((s) => rel(s.fileName)), ...found };
+  const out: Pick<StateSignalsResult, "files" | "clusters" | "tokens" | "statuses" | "lateAnswers"> = { files: sources.map((s) => rel(s.fileName)), ...found };
   out.clusters.sort((a, b) => b.score - a.score || (a.file < b.file ? -1 : 1));
   const findings = out.tokens.flatMap((t) => t.findings);
   return stateSignalsResultSchema.parse({
@@ -53,6 +53,7 @@ export function stateSignalsOp(session: EngineSession, params: { files?: unknown
       stuck: findings.filter((f) => f.stuck).length,
       stale: findings.filter((f) => !f.stuck).length,
       statuses: out.statuses.length,
+      lateAnswers: out.lateAnswers.length,
     },
   });
 }

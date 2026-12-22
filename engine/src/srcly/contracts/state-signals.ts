@@ -4,7 +4,7 @@ import { generationFields, outcomeSchema } from "./primitives";
 /**
  * Implicit state machines (docs/dataflow-engine.md, Implicit state): slots
  * that outlive one call and that several functions write together, with no
- * code that names the states. Three rules, each a count with its evidence,
+ * code that names the states. Four rules, each a count with its evidence,
  * never a score of how bad a file is:
  *
  * - `clusters` (Rule A): 3+ slots that 2+ functions each write 2+ of.
@@ -13,6 +13,8 @@ import { generationFields, outcomeSchema } from "./primitives";
  *   resets keeps a stale value; `stuck` when the same function set it first
  *   (a busy flag that stays on).
  * - `statuses` (Rule C): one cell set to 4+ string values by 4+ functions.
+ * - `lateAnswers` (Rule D): a cell written once a request settles, with
+ *   nothing to prove that a newer run of the same work has not answered.
  *
  * Lines are 1-based, like every contract.
  */
@@ -83,6 +85,22 @@ export const stateStatusSchema = z.strictObject({
   writers: z.number().int().nonnegative(),
 });
 
+export const stateLateAnswerSchema = z.strictObject({
+  /** The file of the write. */
+  file: z.string(),
+  /** The cell's getter name. */
+  slot: z.string(),
+  /** The file that declares the cell, when it is another one. */
+  home: z.string().optional(),
+  writer: stateFunctionSchema,
+  /** Lines of the writes that an older answer can reach. */
+  lines: z.array(z.number().int().positive()),
+  /** What starts the work again: an effect by its call's name, or a JSX handler (`<onChange>`). */
+  runs: z.array(stateFunctionSchema),
+  /** The function checks that the run is current before another write, and misses these. */
+  checked: z.boolean(),
+});
+
 export const stateSignalsResultSchema = z.strictObject({
   outcome: outcomeSchema,
   ...generationFields,
@@ -92,6 +110,7 @@ export const stateSignalsResultSchema = z.strictObject({
   clusters: z.array(stateClusterSchema),
   tokens: z.array(stateTokenSchema),
   statuses: z.array(stateStatusSchema),
+  lateAnswers: z.array(stateLateAnswerSchema),
   counts: z.strictObject({
     files: z.number().int().nonnegative(),
     clusters: z.number().int().nonnegative(),
@@ -101,6 +120,7 @@ export const stateSignalsResultSchema = z.strictObject({
     /** Every other token finding: low-priority detail. */
     stale: z.number().int().nonnegative(),
     statuses: z.number().int().nonnegative(),
+    lateAnswers: z.number().int().nonnegative(),
   }),
 });
 
@@ -108,5 +128,6 @@ export type StateFunction = z.infer<typeof stateFunctionSchema>;
 export type StateGuard = z.infer<typeof stateGuardSchema>;
 export type StateCluster = z.infer<typeof stateClusterSchema>;
 export type StateToken = z.infer<typeof stateTokenSchema>;
+export type StateLateAnswer = z.infer<typeof stateLateAnswerSchema>;
 export type StateStatus = z.infer<typeof stateStatusSchema>;
 export type StateSignalsResult = z.infer<typeof stateSignalsResultSchema>;

@@ -211,6 +211,20 @@
               ]
             }
           },
+          "reruns": {
+            "description": "For `calls-back`: what runs the callback again. `reads`: the state it reads (`createEffect`); `Argument[1]`: the list of values there (`useEffect`); `never`: nothing it reads (`untrack`).",
+            "type": "string",
+            "enum": [
+              "reads",
+              "Argument[1]",
+              "never"
+            ]
+          },
+          "cleanup": {
+            "description": "The framework runs the function the call is given before the work around it runs again or goes away (`onCleanup`).",
+            "type": "boolean",
+            "const": true
+          },
           "input": {
             "description": "The call reads the page's URL (`useParams`): where a page's input starts, an `external-read`.",
             "type": "string",

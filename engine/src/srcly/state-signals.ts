@@ -3,14 +3,16 @@ import { CellSites, pairRole } from "../analysis/cells";
 import { builtinLibraryModels, builtinTsModel, changesReceiver, libraryMemberModel, standardMutation } from "../analysis/library-models";
 import { browserMember } from "../analysis/program-evidence-support";
 import { testsProp } from "../analysis/slots";
-import type { StateCluster, StateFunction, StateGuard, StateStatus, StateToken } from "./contracts/state-signals";
+import { staleWrites } from "./stale-writes";
+import { flowThrough, type Reject } from "./statement-flow";
+import type { StateCluster, StateFunction, StateGuard, StateLateAnswer, StateStatus, StateToken } from "./contracts/state-signals";
 
 type Ts = typeof TypeScript;
 type Node = TypeScript.Node;
 type Fn = TypeScript.SignatureDeclaration;
 
 /**
- * Rules A, B and C (contracts/state-signals.ts) over the Program's files.
+ * Rules A, B, C and D (contracts/state-signals.ts) over the Program's files.
  * One pass builds an index of state writes and tests; the rules only read it
  * (docs/dataflow-engine.md, Implicit state). Each access keeps three things
  * apart:
@@ -27,7 +29,7 @@ type Fn = TypeScript.SignatureDeclaration;
  * their receiver (`mutates`, or `consumes` with `writes: "this"`), never a
  * list of names here.
  */
-export type StateSignals = { clusters: StateCluster[]; tokens: StateToken[]; statuses: StateStatus[] };
+export type StateSignals = { clusters: StateCluster[]; tokens: StateToken[]; statuses: StateStatus[]; lateAnswers: StateLateAnswer[] };
 
 /** Folders and files the rules skip: generated output, fixtures, docs and tests. */
 const SKIP_DIR = /(^|\/)(node_modules|dist|dist-[a-z]+|build|coverage|\.git|\.claude|tmp|docs|reference|examples|e2e|tests?)(\/|$)/;
@@ -689,21 +691,6 @@ export function stateSignals(ts: Ts, files: readonly BoundFile[], rel: (file: st
      * proof; the body's own captured bump makes it.
      */
     type Flow = { set: boolean; current: boolean; bumped?: boolean };
-    /** Ways a statement ends: on to the next one, `return`, `throw`, an unlabeled `break`/`continue`, or one to a label. */
-    type Run = { normal: Flow[]; exits: Flow[]; throws: Flow[]; breaks: Flow[]; labeled: Map<string, Flow[]> };
-    const dedupe = (flows: Flow[]) => [...new Map(flows.map((f) => [`${f.set}${f.current}${!!f.bumped}`, f])).values()];
-    const none = (normal: Flow[] = []): Run => ({ normal, exits: [], throws: [], breaks: [], labeled: new Map() });
-    const join = (runs: Run[]): Run => {
-      const labeled = new Map<string, Flow[]>();
-      for (const r of runs) for (const [k, v] of r.labeled) labeled.set(k, dedupe([...(labeled.get(k) ?? []), ...v]));
-      return {
-        normal: dedupe(runs.flatMap((r) => r.normal)),
-        exits: dedupe(runs.flatMap((r) => r.exits)),
-        throws: dedupe(runs.flatMap((r) => r.throws)),
-        breaks: dedupe(runs.flatMap((r) => r.breaks)),
-        labeled,
-      };
-    };
     // A superseding call has to take ownership on every exit after its
     // bump. Reuse the writer's control flow for helpers, with actual arguments.
     type Cancellation = { site?: Call; stack: Set<Fn>; busy: boolean };
@@ -716,23 +703,15 @@ export function stateSignals(ts: Ts, files: readonly BoundFile[], rel: (file: st
         const index = body.parameters.findIndex((p) => p === d);
         return cancel.site.arguments[index] ?? e;
       };
-      // Route suspension failures to the nearest enclosing try. Its catch and
-      // finally run outside that handler, so their failures propagate outward.
-      const uncaught: Flow[] = [];
-      let rejected = uncaught;
-      const suspend = (f: Flow) => {
-        const resumed = { ...f, current: false };
-        rejected.push(resumed);
-        return resumed;
-      };
-      const effects = (n: Node, f: Flow): Flow => {
+      const suspend = (f: Flow) => ({ ...f, current: false });
+      const effects = (n: Node, f: Flow, reject: Reject<Flow>): Flow[] => {
         let out = f;
         (function v(x: Node) {
           if (ts.isFunctionLike(x)) return;
           ts.forEachChild(x, v);
-          if (rejected !== uncaught && ts.isCallExpression(x) && !writesAt.has(x)) rejected.push(out);
+          if (reject.inTry && ts.isCallExpression(x) && !writesAt.has(x)) reject(out);
           if (registrations.has(x)) out = { ...out, current: false };
-          if (ts.isAwaitExpression(x) || ts.isYieldExpression(x)) out = suspend(out);
+          if (ts.isAwaitExpression(x) || ts.isYieldExpression(x)) reject((out = suspend(out)));
           if (cancel && ts.isCallExpression(x) && !x.questionDotToken && !conditional(x, n)) {
             const helper = calls.get(x);
             if (helper && !cancel.stack.has(helper) && !(ts.getCombinedModifierFlags(helper) & ts.ModifierFlags.Async) && !ts.isOptionalChain(x)) {
@@ -751,89 +730,19 @@ export function stateSignals(ts: Ts, files: readonly BoundFile[], rel: (file: st
             }
           }
         })(n);
-        return out;
+        return [out];
       };
-      const seq = (stmts: readonly TypeScript.Statement[], f: Flow): Run => {
-        let flows = [f];
-        const rest: Run[] = [];
-        for (const st of stmts) {
-          const r = join(flows.map((x) => run(st, x)));
-          rest.push({ ...r, normal: [] });
-          flows = r.normal;
-        }
-        return join([none(flows), ...rest]);
-      };
-      const branch = (st: TypeScript.Statement | undefined, f: Flow): Run => (st ? run(st, f) : none([f]));
-      const run = (st: TypeScript.Statement, f: Flow): Run => {
-        if (ts.isBlock(st)) return seq(st.statements, f);
-        if (ts.isIfStatement(st)) {
-          const g = effects(st.expression, f);
-          const condition = actual(unwrap(st.expression));
-          if (condition.kind === ts.SyntaxKind.TrueKeyword) return branch(st.thenStatement, g);
-          if (condition.kind === ts.SyntaxKind.FalseKeyword) return branch(st.elseStatement, g);
-          return join([branch(st.thenStatement, { ...g, current: g.current || provesCurrent(st.expression, true, token, snapshot) }), branch(st.elseStatement, { ...g, current: g.current || provesCurrent(st.expression, false, token, snapshot) })]);
-        }
-        if (ts.isReturnStatement(st)) return { ...none(), exits: [st.expression ? effects(st.expression, f) : f] };
-        if (ts.isThrowStatement(st)) return { ...none(), throws: [effects(st.expression, f)] };
-        if (ts.isBreakStatement(st) || ts.isContinueStatement(st)) return st.label ? { ...none(), labeled: new Map([[st.label.text, [f]]]) } : { ...none(), breaks: [f] };
-        if (ts.isTryStatement(st)) {
-          const outer = rejected;
-          rejected = [];
-          const tried = run(st.tryBlock, f);
-          tried.throws = dedupe([...tried.throws, ...rejected]);
-          rejected = outer;
-          const handler = st.catchClause?.block;
-          const caught = handler ? join([{ ...tried, throws: [] }, ...tried.throws.map((x) => run(handler, x))]) : tried;
-          if (!st.finallyBlock) return caught;
-          const fin = st.finallyBlock;
-          // A finally runs on every way out, then that way out goes on, unless the finally leaves itself.
-          const after = (flows: Flow[], as: "normal" | "exits" | "throws" | "breaks"): Run => {
-            const r = join(flows.map((x) => run(fin, x)));
-            return { ...r, normal: [], [as]: dedupe([...r[as], ...r.normal]) };
-          };
-          const labels = [...caught.labeled].map(([k, v]) => {
-            const r = join(v.map((x) => run(fin, x)));
-            return { ...r, normal: [], labeled: new Map([...r.labeled, [k, dedupe([...(r.labeled.get(k) ?? []), ...r.normal])]]) };
-          });
-          return join([after(caught.normal, "normal"), after(caught.exits, "exits"), after(caught.throws, "throws"), after(caught.breaks, "breaks"), ...labels]);
-        }
-        if (ts.isIterationStatement(st, false)) {
-          const head = ts.isForStatement(st) ? [st.initializer, st.condition, st.incrementor] : ts.isForInStatement(st) || ts.isForOfStatement(st) || ts.isWhileStatement(st) || ts.isDoStatement(st) ? [st.expression] : [];
-          // `for await` suspends at each pass.
-          const waits = ts.isForOfStatement(st) && !!st.awaitModifier;
-          const initial = head.reduce((x, h) => (h ? effects(h, x) : x), f);
-          const g = waits ? suspend(initial) : initial;
-          const pass = run(st.statement, g);
-          // Zero or more passes: the loop ends from the head, after a pass, or at a `break`.
-          const ends = [g, ...pass.normal.map((x) => waits ? suspend(x) : x), ...pass.breaks.map((x) => waits ? suspend(x) : x)];
-          return { ...pass, normal: dedupe(ends), breaks: [] };
-        }
-        if (ts.isSwitchStatement(st)) {
-          const g = effects(st.expression, f);
-          // A case falls through into the next one until a `break`.
-          let into: Flow[] = [];
-          const rest: Run[] = [];
-          for (const clause of st.caseBlock.clauses) {
-            const r = join(dedupe([g, ...into]).map((x) => seq(clause.statements, x)));
-            rest.push({ ...r, normal: [], breaks: [] });
-            into = dedupe([...r.normal]);
-            rest.push(none(r.breaks));
-          }
-          return join([none(into), ...rest, none(st.caseBlock.clauses.some(ts.isDefaultClause) ? [] : [g])]);
-        }
-        if (ts.isLabeledStatement(st)) {
-          const r = run(st.statement, f);
-          const label = st.label.text;
-          const labeled = new Map(r.labeled);
-          labeled.delete(label);
-          return { ...r, normal: dedupe([...r.normal, ...(r.labeled.get(label) ?? [])]), labeled };
-        }
-        if (ts.isFunctionDeclaration(st) || ts.isClassDeclaration(st)) return none([f]);
-        return none([effects(st, f)]);
-      };
-      const code = (body as TypeScript.FunctionLikeDeclaration).body;
-      const result = code ? (ts.isBlock(code) ? seq(code.statements, entry) : none([effects(code, entry)])) : none([entry]);
-      return [...result.normal, ...result.exits, ...result.throws, ...rejected, ...result.breaks].some((x) => x.set && (cancel ? x.bumped : !x.current));
+      const ends = flowThrough<Flow>(ts, body, entry, {
+        key: (f) => `${f.set}${f.current}${!!f.bumped}`,
+        effects,
+        suspend,
+        assume: (cond, value, f) => ({ ...f, current: f.current || provesCurrent(cond, value, token, snapshot) }),
+        known: (cond) => {
+          const { kind } = actual(unwrap(cond));
+          return kind === ts.SyntaxKind.TrueKeyword ? true : kind === ts.SyntaxKind.FalseKeyword ? false : null;
+        },
+      });
+      return Object.values(ends).flat().some((x) => x.set && (cancel ? x.bumped : !x.current));
     };
 
     const byToken = new Map<string, { token: Token; bumpers: Map<Fn, Set<Fn>>; name: string }>();
@@ -923,5 +832,37 @@ export function stateSignals(ts: Ts, files: readonly BoundFile[], rel: (file: st
       statuses.push({ file: slot.home, cell: slot.name, values: [...values].map(([value, v]) => ({ value, writers: [...v.writers.values()], lines: unique(v.lines) })), writers: all.size });
     }
   }
-  return { clusters, tokens, statuses };
+  // ---- Rule D: an older answer that replaces a newer one, within the file that runs the work.
+  const writtenSlots = new Set(writes.map((x) => x.slot.key));
+  const lateAnswers = files.flatMap((bound) => {
+    bindWith(bound);
+    const rows = new Map<Node, ReturnType<typeof builtinTsModel>>();
+    return staleWrites(
+      {
+        ts,
+        isFn,
+        unwrap,
+        declarationOf: (id) => (ts.isIdentifier(id) && ts.isShorthandPropertyAssignment(id.parent) ? (checker.getShorthandAssignmentValueSymbol(id.parent)?.valueDeclaration ?? null) : declarationOf(id)),
+        pair,
+        readSlot,
+        isWritten: (key) => writtenSlots.has(key),
+        writesOf: (n) => (writesAt.get(n) ?? []).map((x) => ({ key: x.slot.key, empty: resets(n) })),
+        row: (callee) => {
+          if (!rows.has(callee)) rows.set(callee, builtinTsModel(ts, checker, callee));
+          return rows.get(callee)!;
+        },
+        exits: exitsBlock,
+        promise: (e) => {
+          const type = checker.getTypeAtLocation(e);
+          if (type.flags & (ts.TypeFlags.Any | ts.TypeFlags.Unknown)) return null;
+          return (type.isUnion() ? type.types : [type]).some((t) => !!t.getProperty("then"));
+        },
+        writer: (n) => fnOf(owner(n), undefined, n),
+        line,
+      },
+      bound.source,
+      rel(bound.source.fileName),
+    );
+  });
+  return { clusters, tokens, statuses, lateAnswers };
 }

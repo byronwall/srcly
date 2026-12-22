@@ -138,8 +138,8 @@ class FakeRegistry:
             return {**head, "files": [{"file": "a.ts", "jsx": False, "units": 1}], "findings": found,
                     "counts": {"files": 1, "guards": len(found), "unproven": {}, "units": 1, "stops": 0}}
         assert op == "stateSignals"
-        return {**head, "files": ["a.ts"], "clusters": [], "tokens": [], "statuses": [],
-                "counts": {"files": 1, "clusters": 0, "tokens": 0, "stuck": 0, "stale": 0, "statuses": 0}}
+        return {**head, "files": ["a.ts"], "clusters": [], "tokens": [], "statuses": [], "lateAnswers": [],
+                "counts": {"files": 1, "clusters": 0, "tokens": 0, "stuck": 0, "stale": 0, "statuses": 0, "lateAnswers": 0}}
 
 
 @pytest.fixture
