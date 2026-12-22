@@ -27,12 +27,19 @@ test("the Findings view lists every finding, filters by rule and opens the code 
   expect(total).toBeGreaterThan(0);
   await expect(page.locator("[data-findings-shown]")).toHaveText(`${total} ${total === 1 ? "finding" : "findings"}`);
 
-  // Data flow has not finished here: named, with the check that saves its findings, and never a 0. The app
-  // starts that check after each scan, so the block shows it running, or offers to run or retry it.
+  // The app starts the data-flow check after each scan. Until it saves findings, data flow is named with that
+  // check (running, or offered to run or retry) and never reads 0. Once it has, its total sits beside the checks'.
   const flow = page.locator("[data-findings-dataflow]");
-  await expect(flow).toHaveAttribute("data-findings-dataflow", "na");
-  await expect(flow).toContainText("not checked");
-  await expect(flow.locator("[data-dataflow-checks]")).toContainText(/data-flow check/);
+  await expect(async () => {
+    const state = await flow.getAttribute("data-findings-dataflow");
+    if (state === "ok") {
+      await expect(page.locator("[data-findings-dataflow-total]")).toBeVisible({ timeout: 1000 });
+    } else {
+      expect(state).toBe("na");
+      await expect(flow).toContainText("not checked", { timeout: 1000 });
+      await expect(flow.locator("[data-dataflow-checks]")).toContainText(/data-flow check/, { timeout: 1000 });
+    }
+  }).toPass({ timeout: 60_000 });
 
   // A rule's count is the rows it leaves.
   const rule = page.locator('[data-rule="duplicate-type"]');
