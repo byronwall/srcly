@@ -24,7 +24,7 @@ FIELDS = {
     "surface": {"title", "group", "status", "controls", "note", "files", "capability", "capabilities", "shots", "summary", "global", "effort", "part_of"},
     "transition": {"id", "from", "to", "label", "status", "kind", "note"},
     "scenario": {"id", "title", "who", "question", "story", "expect", "paths", "wrong_turns", "gaps", "context", "note"},
-    "path": {"id", "name", "kind", "steps", "end_shot", "note", "summary"},
+    "path": {"id", "name", "kind", "steps", "end_shot", "note", "summary", "user"},
     "step": {"id", "at", "via", "verbs", "do", "see", "p", "why", "adds", "shot", "shots", "capture", "note", "outcome", "cite", "hidden", "told", "uptake", "check"},
     "wrong_turn": {"at", "turn", "cost", "step"},
     "viewport": {"window", "panes", "states", "actions"},
@@ -75,6 +75,8 @@ RULES = {
     "footprint-root": "A proposal names touches or concepts in a map read below the Git root, where they cannot be measured.",
     "ambiguous-concept": "A bare concept name matches several declarations; name one as <file>::<symbol>.",
     "duplicate-surface": "A proposal adds a screen whose id is already on the map or in another proposal.",
+    "bad-user": "A path's user is not regular or power.",
+    "no-power-walk": "A map with a viewport block has scenarios no power user walks.",
     "bad-viewport": "The viewport block has a value of the wrong shape: a pane's place, a gesture, a loop of states.",
     "unknown-pane": "A viewport state names a pane the block does not list.",
     "unknown-state": "A viewport state or action names a state the block does not have.",
@@ -248,6 +250,16 @@ def lint(data: Dict[str, Any], m: Dict[str, Any], warn: Callable[..., None]) -> 
                         fix='why: "<what makes this step easy or hard for a read-in person, by the odds table in docs/journeys/README.md>"',
                         **at,
                     )
+
+    if m.get("viewport"):
+        alone = [s["id"] for s in m["scenarios"] if s["paths"] and not any(p["user"] == "power" for p in s["paths"])]
+        if alone:
+            warn(
+                f"no power user walks {', '.join(alone)}: a path for someone who knows the shortcuts shows what a fast route saves",
+                code="no-power-walk",
+                severity="hint",
+                fix="paths:\n  - name: With the keyboard\n    user: power",
+            )
 
     touched = {t["from"] for t in m["transitions"]} | {t["to"] for t in m["transitions"]} | stood_on
     for sid, s in surfaces.items():

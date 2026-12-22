@@ -123,6 +123,8 @@ export interface JourneyPath {
   end_shots: Shot[];
   /** The proposal a proposed path comes from. */
   proposal?: string | null;
+  /** Who walks it: a regular user, or a power user who knows the shortcuts. */
+  user?: "regular" | "power";
   /** The path's facts from the server (services/journeys_digest.py), copied onto the path: the view never recomputes them. */
   odds?: number | null;
   survival?: (number | null)[];
@@ -238,7 +240,9 @@ export interface ScenarioFacts {
   best_click: string | null;
   click_lift: number | null;
   /** Build it or not, in one sentence (the CLI prints it; the view composes its own line from the same facts). */
-  decision: { verdict: "build" | "weak" | "no" | "unknown"; sentence: string } | null;
+  decision: { verdict: "build" | "weak" | "power" | "no" | "unknown"; sentence: string } | null;
+  /** The same job for someone who knows the shortcuts, compared apart; null when no path is walked for them. */
+  power: { today: string | null; proposed: string | null; lift: number | null; steps_saved: number | null; better: boolean; text: string } | null;
   /** Steps standing on (or passing through) a surface whose linked files changed since the stamp. */
   stale_steps: { path: string; step: number; at?: string }[];
 }
@@ -393,6 +397,8 @@ export interface ProposalRow {
   }[];
   covered: number;
   lifted: number;
+  /** The scenarios it makes better for a power user (odds or steps); points count regular users only. */
+  power?: { scenario: string; path: string; text: string }[];
   /** Lift points summed over the scenarios it improves. */
   points: number;
   /** Every screen it needs built: its own and those of every proposal it uses; `stood` when one of its paths stands on it. */

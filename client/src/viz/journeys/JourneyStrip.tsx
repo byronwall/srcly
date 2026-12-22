@@ -341,6 +341,9 @@ export default function JourneyStrip(props: {
                       <span class="jr-lane-title">{p.name}</span>
                     </button>
                     <span class="jr-lane-meta">
+                      <Show when={p.user === "power"}>
+                        <span class="jr-muted" data-journey-lane-user>power user · </span>
+                      </Show>
                       <span class={`jr-odds jr-odds-${resultTone(sum().odds, sum().outcome)}`} data-journey-unscored={p.unscored_steps?.length ? p.unscored_steps.join(",") : undefined}>
                         {oddsText(sum().odds, sum().outcome, p.unscored_steps)}
                       </span>

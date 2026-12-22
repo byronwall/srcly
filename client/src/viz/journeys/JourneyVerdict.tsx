@@ -31,8 +31,15 @@ export default function JourneyVerdict(props: {
   });
   const points = (lift: number) => `${lift > 0 ? "+" : lift < 0 ? "−" : "±"}${Math.abs(Math.round(lift * 100))} points`;
 
+  // A power user's gain is mostly steps: say both, short; the title has the paths' names.
+  const powerText = (p: NonNullable<NonNullable<ReturnType<typeof facts>>["power"]>) =>
+    [pathOf(p.today), pathOf(p.proposed)]
+      .filter((x): x is PathFacts => !!x)
+      .map((x) => `${oddsText(x.odds, x.outcome)} in ${plural(x.steps, "step")}`)
+      .join(" → ");
+
   const sel = () => pathOf(props.path.id);
-  const verdictWord = { build: "Worth building", weak: "Small gain", no: "Not on its own", unknown: "No estimate today" } as const;
+  const verdictWord = { build: "Worth building", weak: "Small gain", power: "For power users", no: "Not on its own", unknown: "No estimate today" } as const;
   // Others that need the same new screens: the proposal's cost is shared with them.
   const sharedWith = createMemo(() => {
     const screens = new Set(needsBy().filter((n) => n.new_surface).map((n) => n.at));
@@ -105,6 +112,19 @@ export default function JourneyVerdict(props: {
                 <span class="jr-muted jr-verdict-extra">· its new screens serve {plural(sharedWith(), "other scenario")}</span>
               </Show>
             </>
+          )}
+        </Show>
+        <Show when={facts()?.power}>
+          {(p) => (
+            <button
+              type="button"
+              class="jr-verdict-link jr-verdict-extra"
+              onClick={() => props.onPick((p().proposed ?? p().today)!, 1)}
+              title={`Someone who knows the shortcuts: ${p().text}`}
+              data-journey-power={p().better ? "better" : "same"}
+            >
+              <span class="jr-muted">· power user</span> {powerText(p())}
+            </button>
           )}
         </Show>
         <span class="jr-muted jr-verdict-note tabular-nums" data-journey-reasons>

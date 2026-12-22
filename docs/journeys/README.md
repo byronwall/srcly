@@ -53,8 +53,9 @@ Run every command from `server/` as `uv run srcly journeys <command> ..` (or `sr
 | `ambiguous-concept` | warning | A bare concept name matches several declarations; all are measured. Name one as `<file>::<symbol>`. |
 | `gap-name` | warning | A scenario's `gaps` or a proposal's `closes` names a gap the map's `gaps` do not list (often an unquoted comma that split one title in two). The fix names the closest title. |
 | `inline-proposal` | hint | The map holds proposed screens, moves or paths inline. They load as one proposal, "In the map"; move them into a proposal file. |
+| `bad-user` | warning | A path's `user` is not `regular` or `power`. |
 | `bad-viewport`, `unknown-pane`, `unknown-state` | error | The `viewport` block has a value of the wrong shape, or names a pane or a state it does not list. See [A whole viewport](#a-whole-viewport). |
-| `viewport-unsaid`, `state-unreached`, `state-without-shot`, `meant-unused` | hint | A fact a viewport finding needs is not on the map; no action leads to a state; a state has no screenshot; a `meant` explains a finding that is gone. |
+| `viewport-unsaid`, `state-unreached`, `state-without-shot`, `meant-unused`, `no-power-walk` | hint | On a map with a `viewport` block: a fact a viewport finding needs is not on the map; no action leads to a state; a state has no screenshot; a `meant` explains a finding that is gone; scenarios no power user walks. |
 | `lonely-surface`, `proposed-step-no-adds`, `odds-without-why`, `screen-without-effort` | hint | Authoring advice; counted, listed with `--verbose`. |
 
 A problem that only one proposal causes is checked against today and carries that proposal's id: `check` prints it as `[<proposal>] …`, and the view opens it with that proposal picked.
@@ -112,6 +113,14 @@ No published table maps a kind of step to a success rate. This table is a prior 
 - **A proposed feature is told only if the plan tells people:** a hint on screen, an onboarding step, training. Name it in the step's `adds`, so it lands on the build list. A shortcut a proposal designs is as untold as one the app shipped years ago.
 - **The same control scores the same on every path**, unless the screen around it changed. Then `why` says what changed.
 - **Read a path's product as a floor for one try, and compare paths, not absolute figures.** Steps are not independent: about 87% of people finish after a right first click, against about 46% after a wrong one (first-click studies, on websites). The product ignores that recovery.
+
+### A power user's walk
+
+A job can be walked twice: once for a regular user, and once for a power user who knows the shortcuts. Mark the second path `user: power`, today's and proposed alike. Score it by the same table, where a shortcut the person knows is 0.9.
+
+- The scorecard, the lift and the points read regular paths only. A power path changes none of them.
+- `show` and the view compare the power paths apart, on odds and on steps: `Power user: 77% in 5 steps today (…) → 86% in 2 steps proposed (…)`. A side with no power path uses the best regular one.
+- A proposal is better for a power user when it adds 15 points, or takes fewer steps at odds that are no worse. When it does not lift regular users, the decision reads "For power users only".
 
 ### Moving to a new feature
 
