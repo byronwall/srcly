@@ -128,17 +128,20 @@ def _status(blocked: list[tuple[list[Blocker], bool]]) -> RuleStatus:
 def ranked(root: Path, findings: Sequence[Finding], wanted: Sequence[str] = ()) -> list[dict]:
     """
     One row per finding (of the ``wanted`` rules; every rule when empty), in
-    rank order (``stakes.rank_key``). Paths are relative to ``root``. The
-    report and ``srcly explain`` list these same rows.
+    rank order (``stakes.rank_key``). Paths are relative to ``root``; ``id`` is
+    the finding's index in ``findings``. The report, ``srcly explain`` and the
+    Findings view list these same rows.
     """
     rows = []
-    for f in findings:
+    for i, f in enumerate(findings):
         if wanted and f.rule not in wanted:
             continue
         path = Path(f.path)
         rel = path.relative_to(root).as_posix() if path.is_relative_to(root) else f.path
         rows.append(
             {
+                # The finding's place in ``findings``: two findings on one line stay two rows.
+                "id": i,
                 "path": rel,
                 "line": f.line,
                 "column": f.column,

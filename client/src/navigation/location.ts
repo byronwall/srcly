@@ -12,7 +12,7 @@
 // The file part ends at the first "#". Scope names may contain "#" (TS private
 // members); file names with "#" are not supported.
 
-export type View = "treemap" | "graph" | "scatter" | "changes" | "capabilities" | "flows" | "journeys";
+export type View = "treemap" | "graph" | "scatter" | "changes" | "capabilities" | "flows" | "journeys" | "findings";
 
 export interface Location {
   /** Absolute path of the analyzed codebase; "" before one is chosen. */
@@ -95,6 +95,13 @@ export interface Location {
   jprop?: string;
   jedge?: string;
   jgroup?: string;
+  /**
+   * Findings view only: the picked rule (`frule`), the stakes level it is filtered to (`fstakes`: bug, dead or
+   * style) and the selected row (`frow`, the finding's id in the scan), which stays marked after the code closes.
+   */
+  frule?: string;
+  fstakes?: string;
+  frow?: string;
   /**
    * Any view: the code view is open on this `at` (a file or a scope), over the view.
    * `encodeCode` adds an optional line (`src/a.ts@42`). Absent, the code view is closed.
@@ -193,6 +200,7 @@ const FSEL_PARAM = "fsel";
 const FFILE_PARAM = "ffile";
 const FREAD_PARAM = "fread";
 const JOURNEY_PARAMS = ["jmap", "jprop", "jmode", "jscen", "jpath", "jstep", "jsurf", "jedge", "jgroup"] as const;
+const FINDINGS_PARAMS = ["frule", "fstakes", "frow"] as const;
 /** The Changes view's parameters, in the order `changes` keeps them. */
 export const CHANGES_PARAMS = ["cw", "cm", "cl", "cc", "cs", "cbase", "chead", "csince", "cuntil", "clens", "chist", "cpanel", "cpath", "cpside", "cpline", "cworktree"] as const;
 /** Pre-location graph focus parameter. Read as an alias of `at` + graph view. */
@@ -209,7 +217,7 @@ export function parseLocation(search: string): Location {
   const rawAt = params.get(AT_PARAM) ?? (legacy !== null ? legacy : "");
   const rawView = params.get(VIEW_PARAM);
   const view: View =
-    rawView === "graph" || rawView === "treemap" || rawView === "scatter" || rawView === "changes" || rawView === "capabilities" || rawView === "flows" || rawView === "journeys"
+    rawView === "graph" || rawView === "treemap" || rawView === "scatter" || rawView === "changes" || rawView === "capabilities" || rawView === "flows" || rawView === "journeys" || rawView === "findings"
       ? rawView
       : legacy !== null
         ? "graph"
@@ -238,6 +246,7 @@ export function parseLocation(search: string): Location {
   const fread = view === "flows" && params.get(FREAD_PARAM) === "1";
   const journey: Partial<Location> = {};
   if (view === "journeys") for (const k of JOURNEY_PARAMS) { const v = params.get(k); if (v) journey[k] = v; }
+  if (view === "findings") for (const k of FINDINGS_PARAMS) { const v = params.get(k); if (v) journey[k] = v; }
   const changes = new URLSearchParams();
   if (view === "changes") for (const key of CHANGES_PARAMS) if (params.get(key)) changes.set(key, params.get(key)!);
   return {
@@ -298,6 +307,7 @@ export function toSearch(loc: Location, currentSearch = ""): string {
   params.delete(FFILE_PARAM);
   params.delete(FREAD_PARAM);
   for (const key of JOURNEY_PARAMS) params.delete(key);
+  for (const key of FINDINGS_PARAMS) params.delete(key);
   for (const key of CHANGES_PARAMS) params.delete(key);
   if (loc.view === "changes" && loc.changes) for (const [key, value] of new URLSearchParams(loc.changes)) params.set(key, value);
   if (loc.repo) params.set(REPO_PARAM, loc.repo);
@@ -311,6 +321,7 @@ export function toSearch(loc: Location, currentSearch = ""): string {
   if (loc.view === "flows" && loc.ffile) params.set(FFILE_PARAM, loc.ffile);
   if (loc.view === "flows" && loc.fread) params.set(FREAD_PARAM, "1");
   if (loc.view === "journeys") for (const k of JOURNEY_PARAMS) { const v = loc[k]; if (v) params.set(k, v); }
+  if (loc.view === "findings") for (const k of FINDINGS_PARAMS) { const v = loc[k]; if (v) params.set(k, v); }
   if (loc.view === "graph" && loc.anchor) {
     params.set(ANCHOR_PARAM, loc.anchor);
     if (loc.dir && loc.dir !== "both") params.set(DIR_PARAM, loc.dir);
@@ -336,7 +347,7 @@ export function toSearch(loc: Location, currentSearch = ""): string {
 
 export function sameLocation(a: Location, b: Location): boolean {
   return (
-    samePlace(a, b) && (a.open ?? []).join(",") === (b.open ?? []).join(",") && a.field === b.field && a.dest === b.dest && (a.dir ?? "both") === (b.dir ?? "both") && a.model === b.model && a.depth === b.depth && a.links === b.links && a.sel === b.sel && a.code === b.code && a.fgroup === b.fgroup && a.fsel === b.fsel && a.ffile === b.ffile && !!a.fread === !!b.fread && JOURNEY_PARAMS.every((k) => a[k] === b[k]) &&
+    samePlace(a, b) && (a.open ?? []).join(",") === (b.open ?? []).join(",") && a.field === b.field && a.dest === b.dest && (a.dir ?? "both") === (b.dir ?? "both") && a.model === b.model && a.depth === b.depth && a.links === b.links && a.sel === b.sel && a.code === b.code && a.fgroup === b.fgroup && a.fsel === b.fsel && a.ffile === b.ffile && !!a.fread === !!b.fread && JOURNEY_PARAMS.every((k) => a[k] === b[k]) && FINDINGS_PARAMS.every((k) => a[k] === b[k]) &&
     (a.view !== "changes" || (a.changes ?? "") === (b.changes ?? ""))
   );
 }

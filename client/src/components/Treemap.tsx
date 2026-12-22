@@ -52,6 +52,7 @@ const ChangeLensView = retryableLazy(() => import("../changelens/ChangeLensView"
 const CapabilitiesView = retryableLazy(() => import("../viz/capabilities/CapabilitiesView"));
 const FlowsView = retryableLazy(() => import("../viz/flows/FlowsView"));
 const JourneysView = retryableLazy(() => import("../viz/journeys/JourneysView"));
+const FindingsView = retryableLazy(() => import("../viz/findings/FindingsView"));
 
 /** One view's own loading and failure: its wait is named, and a failure stays inside it and retries on reconnect. */
 function ViewSlot(props: { what: string; match: RegExp; resumes?: boolean; children: JSX.Element }) {
@@ -118,10 +119,11 @@ export default function Treemap(props: TreemapProps) {
   const showCapabilities = () => location().view === "capabilities";
   const showFlows = () => location().view === "flows";
   const showJourneys = () => location().view === "journeys";
+  const showFindings = () => location().view === "findings";
   // Until the map's status is known, a URL with no view could still land on Capabilities:
   // hold the treemap canvas (under a second) instead of flashing it and switching away.
   const deciding = () => !location().pinned && !capMap() && capabilities.state !== "errored" && location().view === "treemap";
-  const covered = () => showDependencyGraph() || showScatter() || showChanges() || showCapabilities() || showFlows() || showJourneys() || deciding();
+  const covered = () => showDependencyGraph() || showScatter() || showChanges() || showCapabilities() || showFlows() || showJourneys() || showFindings() || deciding();
   // The capabilities map (docs/capabilities/*.yaml), read again with each new scan of the root.
   // Keyed on the root, not the filtered tree: an Explorer filter that matches nothing must not stall it.
   const [capabilities, { refetch: refetchCapabilities }] = createResource(
@@ -419,6 +421,11 @@ export default function Treemap(props: TreemapProps) {
             {/* Journeys shares its list and map fetches (model.ts), so leaving and coming back resumes the same wait. */}
             <ViewSlot what="Journeys" match={/^\/api\/journeys(\/map)?$/} resumes>
             <JourneysView rootPath={props.rootPath} onOpenAt={props.onOpenAt} />
+            </ViewSlot>
+          </Show>
+          <Show when={showFindings()}>
+            <ViewSlot what="Findings" match={/^\/api\/scans\/[^/]+\/findings\/rows$/}>
+            <FindingsView rootPath={props.rootPath} onOpenAt={props.onOpenAt} />
             </ViewSlot>
           </Show>
         <Show when={!covered() && layoutRoot()}>

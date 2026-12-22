@@ -32,8 +32,8 @@ export default function TreemapHeader(props: TreemapHeaderProps) {
       <ViewToolSlot />
       <div class="min-w-0 flex-1" />
 
-      {/* The file filters pick files to draw: Changes, Flows, Journeys and Capabilities have their own selections. */}
-      <Show when={props.view() !== "changes" && props.view() !== "capabilities" && props.view() !== "flows" && props.view() !== "journeys"}>
+      {/* The file filters pick files to draw: Changes, Flows, Journeys, Findings and Capabilities have their own selections. */}
+      <Show when={props.view() !== "changes" && props.view() !== "capabilities" && props.view() !== "flows" && props.view() !== "journeys" && props.view() !== "findings"}>
       <div class="shrink-0">
         <FileTypeFilter
           data={props.data}
