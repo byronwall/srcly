@@ -83,10 +83,21 @@ jobs:
           echo "$RESULTS" | jq -e 'all(.[]; .result == "success")' > /dev/null
 
   # Data flow smoke in a real browser: the engine on examples/solid-route
-  # through the API and the client (client/e2e). About 9 minutes in Dec 2026 (76 tests, one worker).
-  browser:
+  # through the API and the client (client/e2e). The 80 tests run in two halves
+  # on two runners, each with one worker: dataflow.spec.ts and the small specs
+  # in one (about 200 s), every other spec in the other (about 205 s). A new
+  # spec file goes to `rest`. `browser` is a required check: it passes only when
+  # both halves passed.
+  e2e:
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [dataflow, rest]
+    env:
+      PART: ${{ matrix.part }}
+      SPECS: "(^| )(dataflow|dataflow-checks|compare|findings|treemap)\\.spec\\.ts "
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/setup
@@ -95,16 +106,29 @@ jobs:
         run: pnpm exec playwright install --with-deps chromium
       - name: Browser smoke
         working-directory: client
-        run: pnpm e2e
+        run: |
+          if [ "$PART" = dataflow ]; then pnpm e2e --grep "$SPECS"; else pnpm e2e --grep-invert "$SPECS"; fi
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: dataflow-smoke
+          name: dataflow-smoke-${{ matrix.part }}
           path: |
             tmp/e2e/*.png
             tmp/e2e/results
             tmp/e2e/report
           if-no-files-found: ignore
+
+  browser:
+    if: always()
+    needs: [e2e]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Both halves passed
+        env:
+          RESULT: ${{ needs.e2e.result }}
+        run: |
+          echo "e2e: $RESULT"
+          test "$RESULT" = success
 
   # The data-flow coverage gate runs in survey.yml.
 
