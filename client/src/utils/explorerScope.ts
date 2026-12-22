@@ -38,6 +38,12 @@ const num = (node: ScopeNode, key: string) => {
 /** Counts under `root`, plus its worst (highest) file by `metric`. */
 export function summarizeScope<T extends ScopeNode>(root: T, metric: MetricDef): ScopeSummary<T> {
   const summary: ScopeSummary<T> = { files: 0, folders: 0, functions: 0, loc: num(root, "loc") ?? 0 };
+  // Inside a file there is no file to name: the function that most needs attention.
+  const inFile = root.type !== undefined && root.type !== "folder";
+  const rank = (node: T) => {
+    const value = num(node, metric.id);
+    if (value !== null && value > (summary.worst?.value ?? 0)) summary.worst = { node, value };
+  };
   const stack: T[] = [...((root.children ?? []) as T[])];
   if (!root.children?.length) stack.push(root);
   while (stack.length) {
@@ -45,11 +51,11 @@ export function summarizeScope<T extends ScopeNode>(root: T, metric: MetricDef):
     if (node.type === "folder") summary.folders++;
     else if (node.type === "file") {
       summary.files++;
-      const value = num(node, metric.id);
-      if (value !== null) {
-        if (value > (summary.worst?.value ?? 0)) summary.worst = { node, value };
-      }
-    } else if (node.type === "function" && node.kind === "function") summary.functions++;
+      rank(node);
+    } else if (node.type === "function") {
+      if (node.kind === "function") summary.functions++;
+      if (inFile && node !== root) rank(node);
+    }
     stack.push(...((node.children ?? []) as T[]));
   }
   return summary;

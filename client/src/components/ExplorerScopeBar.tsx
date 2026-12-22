@@ -23,8 +23,8 @@ function Stat(props: { value: number; unit: string; title?: string }) {
 
 /**
  * Which scope the explorer shows (with a step up) and what is in it: lines,
- * files and functions, plus the file that most needs attention under the
- * treemap's color metric.
+ * files and functions, plus the file (inside a file, the function) that most
+ * needs attention under the treemap's color metric.
  */
 export function ExplorerScopeBar(props: {
   root: Node;
@@ -55,7 +55,7 @@ export function ExplorerScopeBar(props: {
     if (w) return props.onOpenWitness(w);
     const top = summary().worst?.node;
     const path = top && extractFilePath(top.path, top.type);
-    if (top && path) props.onSelect(path, undefined, undefined, top);
+    if (top && path) props.onSelect(path, top.start_line || undefined, top.end_line || undefined, top);
   };
 
   return (
@@ -95,7 +95,7 @@ export function ExplorerScopeBar(props: {
             when={summary().worst}
             fallback={
               <span class={naNote(props.colorMetric.id, props.root).text ? "leading-4" : "truncate"} title={naNote(props.colorMetric.id, props.root).text || undefined}>
-                {naNote(props.colorMetric.id, props.root).text || `No ${props.colorMetric.label} in this folder`}
+                {naNote(props.colorMetric.id, props.root).text || `No ${props.colorMetric.label} ${props.root.type === "folder" ? "in this folder" : "by function here"}`}
               </span>
             }
           >
