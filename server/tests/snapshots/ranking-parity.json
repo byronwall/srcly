@@ -106,6 +106,10 @@
         4
       ],
       [
+        "ts_gates/probe.cjs",
+        4
+      ],
+      [
         "metric_trust/src/Panel.tsx",
         3
       ],
@@ -119,10 +123,6 @@
       ],
       [
         "components/react/Small.tsx",
-        1
-      ],
-      [
-        "metric_trust/src/flat.ts",
         1
       ]
     ],
@@ -148,6 +148,10 @@
         4
       ],
       [
+        "ts_gates/probe.cjs::codes",
+        4
+      ],
+      [
         "change_lens_repo.py::_git",
         3
       ],
@@ -161,10 +165,6 @@
       ],
       [
         "metric_trust/src/Panel.tsx::Panel",
-        3
-      ],
-      [
-        "metric_trust/src/Panel.tsx::Panel::label",
         3
       ]
     ],
@@ -346,6 +346,10 @@
         81
       ],
       [
+        "ts_gates/probe.cjs",
+        70
+      ],
+      [
         "comment_noise/narrated.ts",
         48
       ],
@@ -372,10 +376,6 @@
       [
         "comment_noise/commented_out.ts",
         17
-      ],
-      [
-        "metric_trust/src/flat.ts",
-        5
       ]
     ],
     "loc/function": [
@@ -438,6 +438,10 @@
         2
       ],
       [
+        "ts_gates/probe.cjs",
+        2
+      ],
+      [
         "metric_trust/src/Panel.tsx",
         1
       ],
@@ -455,10 +459,6 @@
       ],
       [
         "components/solid/Counter.tsx",
-        0
-      ],
-      [
-        "metric_trust/src/flat.ts",
         0
       ]
     ],
@@ -484,6 +484,10 @@
         2
       ],
       [
+        "ts_gates/probe.cjs::codes",
+        2
+      ],
+      [
         "change_lens_repo.py::_git",
         1
       ],
@@ -498,13 +502,13 @@
       [
         "metric_trust/src/Panel.tsx::Panel",
         1
-      ],
-      [
-        "metric_trust/src/Panel.tsx::Panel::label",
-        1
       ]
     ],
     "parameter_count/file": [
+      [
+        "ts_gates/probe.cjs",
+        17
+      ],
       [
         "change_lens_repo.py",
         13
@@ -539,10 +543,6 @@
       ],
       [
         "components/solid/Counter.tsx",
-        2
-      ],
-      [
-        "metric_trust/src/flat.ts",
         2
       ]
     ],
@@ -3348,6 +3348,622 @@
         "path": "metric_trust",
         "start_line": 0,
         "type": "folder"
+      },
+      {
+        "children": [
+          {
+            "children": [
+              {
+                "children": [],
+                "end_line": 53,
+                "kind": "object",
+                "metrics": {
+                  "comment_noise": 0,
+                  "complexity": 1.0,
+                  "component_hook_count": null,
+                  "component_jsx_conditional_count": null,
+                  "component_loc": null,
+                  "loc": 1,
+                  "max_nesting_depth": 0,
+                  "parameter_count": 0
+                },
+                "name": "base (object)",
+                "path": "ts_gates/probe.cjs::base (object)",
+                "start_line": 53,
+                "type": "function"
+              },
+              {
+                "children": [],
+                "end_line": 59,
+                "kind": "function",
+                "metrics": {
+                  "comment_noise": 0,
+                  "complexity": 4.0,
+                  "component_hook_count": null,
+                  "component_jsx_conditional_count": null,
+                  "component_loc": null,
+                  "loc": 6,
+                  "max_nesting_depth": 2,
+                  "parameter_count": 1
+                },
+                "name": "codes",
+                "path": "ts_gates/probe.cjs::codes",
+                "start_line": 54,
+                "type": "function"
+              },
+              {
+                "children": [],
+                "end_line": 44,
+                "kind": "object",
+                "metrics": {
+                  "comment_noise": 0,
+                  "complexity": 1.0,
+                  "component_hook_count": null,
+                  "component_jsx_conditional_count": null,
+                  "component_loc": null,
+                  "loc": 40,
+                  "max_nesting_depth": 0,
+                  "parameter_count": 0
+                },
+                "name": "corpus (object)",
+                "path": "ts_gates/probe.cjs::corpus (object)",
+                "start_line": 5,
+                "type": "function"
+              },
+              {
+                "children": [],
+                "end_line": 63,
+                "kind": "function",
+                "metrics": {
+                  "comment_noise": 0,
+                  "complexity": 3.0,
+                  "component_hook_count": null,
+                  "component_jsx_conditional_count": null,
+                  "component_loc": null,
+                  "loc": 1,
+                  "max_nesting_depth": 0,
+                  "parameter_count": 1
+                },
+                "name": "filter(\u0192)",
+                "path": "ts_gates/probe.cjs::filter(\u0192)",
+                "start_line": 63,
+                "type": "function"
+              },
+              {
+                "children": [
+                  {
+                    "children": [],
+                    "end_line": 66,
+                    "kind": "function",
+                    "metrics": {
+                      "comment_noise": 0,
+                      "complexity": 1.0,
+                      "component_hook_count": null,
+                      "component_jsx_conditional_count": null,
+                      "component_loc": null,
+                      "loc": 1,
+                      "max_nesting_depth": 0,
+                      "parameter_count": 1
+                    },
+                    "name": "some(\u0192)",
+                    "path": "ts_gates/probe.cjs::filter(\u0192)::some(\u0192)",
+                    "start_line": 66,
+                    "type": "function"
+                  }
+                ],
+                "end_line": 66,
+                "kind": "function",
+                "metrics": {
+                  "comment_noise": 0,
+                  "complexity": 2.0,
+                  "component_hook_count": null,
+                  "component_jsx_conditional_count": null,
+                  "component_loc": null,
+                  "loc": 1,
+                  "max_nesting_depth": 0,
+                  "parameter_count": 1
+                },
+                "name": "filter(\u0192)",
+                "path": "ts_gates/probe.cjs::filter(\u0192)",
+                "start_line": 66,
+                "type": "function"
+              },
+              {
+                "children": [],
+                "end_line": 67,
+                "kind": "function",
+                "metrics": {
+                  "comment_noise": 0,
+                  "complexity": 1.0,
+                  "component_hook_count": null,
+                  "component_jsx_conditional_count": null,
+                  "component_loc": null,
+                  "loc": 1,
+                  "max_nesting_depth": 0,
+                  "parameter_count": 1
+                },
+                "name": "filter(\u0192)",
+                "path": "ts_gates/probe.cjs::filter(\u0192)",
+                "start_line": 67,
+                "type": "function"
+              },
+              {
+                "children": [],
+                "end_line": 62,
+                "kind": "object",
+                "metrics": {
+                  "comment_noise": 0,
+                  "complexity": 1.0,
+                  "component_hook_count": null,
+                  "component_jsx_conditional_count": null,
+                  "component_loc": null,
+                  "loc": 1,
+                  "max_nesting_depth": 0,
+                  "parameter_count": 0
+                },
+                "name": "flips (object)",
+                "path": "ts_gates/probe.cjs::flips (object)",
+                "start_line": 62,
+                "type": "function"
+              },
+              {
+                "children": [
+                  {
+                    "children": [],
+                    "end_line": 52,
+                    "kind": null,
+                    "metrics": {
+                      "comment_noise": null,
+                      "complexity": null,
+                      "component_hook_count": null,
+                      "component_jsx_conditional_count": null,
+                      "component_loc": null,
+                      "loc": 5,
+                      "max_nesting_depth": null,
+                      "parameter_count": null
+                    },
+                    "name": "(body)",
+                    "path": "ts_gates/probe.cjs::host::(body)",
+                    "start_line": 45,
+                    "type": "function_body"
+                  },
+                  {
+                    "children": [],
+                    "end_line": 49,
+                    "kind": "function",
+                    "metrics": {
+                      "comment_noise": 0,
+                      "complexity": 2.0,
+                      "component_hook_count": null,
+                      "component_jsx_conditional_count": null,
+                      "component_loc": null,
+                      "loc": 1,
+                      "max_nesting_depth": 0,
+                      "parameter_count": 1
+                    },
+                    "name": "h.fileExists",
+                    "path": "ts_gates/probe.cjs::host::h.fileExists",
+                    "start_line": 49,
+                    "type": "function"
+                  },
+                  {
+                    "children": [],
+                    "end_line": 48,
+                    "kind": "function",
+                    "metrics": {
+                      "comment_noise": 0,
+                      "complexity": 2.0,
+                      "component_hook_count": null,
+                      "component_jsx_conditional_count": null,
+                      "component_loc": null,
+                      "loc": 1,
+                      "max_nesting_depth": 0,
+                      "parameter_count": 2
+                    },
+                    "name": "h.getSourceFile",
+                    "path": "ts_gates/probe.cjs::host::h.getSourceFile",
+                    "start_line": 48,
+                    "type": "function"
+                  },
+                  {
+                    "children": [],
+                    "end_line": 50,
+                    "kind": "function",
+                    "metrics": {
+                      "comment_noise": 0,
+                      "complexity": 2.0,
+                      "component_hook_count": null,
+                      "component_jsx_conditional_count": null,
+                      "component_loc": null,
+                      "loc": 1,
+                      "max_nesting_depth": 0,
+                      "parameter_count": 1
+                    },
+                    "name": "h.readFile",
+                    "path": "ts_gates/probe.cjs::host::h.readFile",
+                    "start_line": 50,
+                    "type": "function"
+                  }
+                ],
+                "end_line": 52,
+                "kind": "function",
+                "metrics": {
+                  "comment_noise": 0,
+                  "complexity": 1.0,
+                  "component_hook_count": null,
+                  "component_jsx_conditional_count": null,
+                  "component_loc": null,
+                  "loc": 8,
+                  "max_nesting_depth": 0,
+                  "parameter_count": 1
+                },
+                "name": "host",
+                "path": "ts_gates/probe.cjs::host",
+                "start_line": 45,
+                "type": "function"
+              },
+              {
+                "children": [],
+                "end_line": 63,
+                "kind": "function",
+                "metrics": {
+                  "comment_noise": 0,
+                  "complexity": 1.0,
+                  "component_hook_count": null,
+                  "component_jsx_conditional_count": null,
+                  "component_loc": null,
+                  "loc": 1,
+                  "max_nesting_depth": 0,
+                  "parameter_count": 1
+                },
+                "name": "map(\u0192)",
+                "path": "ts_gates/probe.cjs::map(\u0192)",
+                "start_line": 63,
+                "type": "function"
+              },
+              {
+                "children": [
+                  {
+                    "children": [],
+                    "end_line": 65,
+                    "kind": "object",
+                    "metrics": {
+                      "comment_noise": 0,
+                      "complexity": 1.0,
+                      "component_hook_count": null,
+                      "component_jsx_conditional_count": null,
+                      "component_loc": null,
+                      "loc": 1,
+                      "max_nesting_depth": 0,
+                      "parameter_count": 0
+                    },
+                    "name": "object",
+                    "path": "ts_gates/probe.cjs::object::object",
+                    "start_line": 65,
+                    "type": "function"
+                  },
+                  {
+                    "children": [],
+                    "end_line": 65,
+                    "kind": "object",
+                    "metrics": {
+                      "comment_noise": 0,
+                      "complexity": 1.0,
+                      "component_hook_count": null,
+                      "component_jsx_conditional_count": null,
+                      "component_loc": null,
+                      "loc": 1,
+                      "max_nesting_depth": 0,
+                      "parameter_count": 0
+                    },
+                    "name": "object",
+                    "path": "ts_gates/probe.cjs::object::object",
+                    "start_line": 65,
+                    "type": "function"
+                  },
+                  {
+                    "children": [],
+                    "end_line": 65,
+                    "kind": "object",
+                    "metrics": {
+                      "comment_noise": 0,
+                      "complexity": 1.0,
+                      "component_hook_count": null,
+                      "component_jsx_conditional_count": null,
+                      "component_loc": null,
+                      "loc": 1,
+                      "max_nesting_depth": 0,
+                      "parameter_count": 0
+                    },
+                    "name": "object",
+                    "path": "ts_gates/probe.cjs::object::object",
+                    "start_line": 65,
+                    "type": "function"
+                  },
+                  {
+                    "children": [],
+                    "end_line": 65,
+                    "kind": "object",
+                    "metrics": {
+                      "comment_noise": 0,
+                      "complexity": 1.0,
+                      "component_hook_count": null,
+                      "component_jsx_conditional_count": null,
+                      "component_loc": null,
+                      "loc": 1,
+                      "max_nesting_depth": 0,
+                      "parameter_count": 0
+                    },
+                    "name": "object",
+                    "path": "ts_gates/probe.cjs::object::object",
+                    "start_line": 65,
+                    "type": "function"
+                  },
+                  {
+                    "children": [],
+                    "end_line": 65,
+                    "kind": "object",
+                    "metrics": {
+                      "comment_noise": 0,
+                      "complexity": 1.0,
+                      "component_hook_count": null,
+                      "component_jsx_conditional_count": null,
+                      "component_loc": null,
+                      "loc": 1,
+                      "max_nesting_depth": 0,
+                      "parameter_count": 0
+                    },
+                    "name": "object",
+                    "path": "ts_gates/probe.cjs::object::object",
+                    "start_line": 65,
+                    "type": "function"
+                  },
+                  {
+                    "children": [],
+                    "end_line": 65,
+                    "kind": "object",
+                    "metrics": {
+                      "comment_noise": 0,
+                      "complexity": 1.0,
+                      "component_hook_count": null,
+                      "component_jsx_conditional_count": null,
+                      "component_loc": null,
+                      "loc": 1,
+                      "max_nesting_depth": 0,
+                      "parameter_count": 0
+                    },
+                    "name": "object",
+                    "path": "ts_gates/probe.cjs::object::object",
+                    "start_line": 65,
+                    "type": "function"
+                  }
+                ],
+                "end_line": 65,
+                "kind": "object",
+                "metrics": {
+                  "comment_noise": 0,
+                  "complexity": 5.0,
+                  "component_hook_count": null,
+                  "component_jsx_conditional_count": null,
+                  "component_loc": null,
+                  "loc": 1,
+                  "max_nesting_depth": 0,
+                  "parameter_count": 0
+                },
+                "name": "object",
+                "path": "ts_gates/probe.cjs::object",
+                "start_line": 65,
+                "type": "function"
+              },
+              {
+                "children": [
+                  {
+                    "children": [],
+                    "end_line": 70,
+                    "kind": "function",
+                    "metrics": {
+                      "comment_noise": 0,
+                      "complexity": 2.0,
+                      "component_hook_count": null,
+                      "component_jsx_conditional_count": null,
+                      "component_loc": null,
+                      "loc": 1,
+                      "max_nesting_depth": 0,
+                      "parameter_count": 1
+                    },
+                    "name": "filter(\u0192)",
+                    "path": "ts_gates/probe.cjs::object::filter(\u0192)",
+                    "start_line": 70,
+                    "type": "function"
+                  },
+                  {
+                    "children": [],
+                    "end_line": 70,
+                    "kind": "function",
+                    "metrics": {
+                      "comment_noise": 0,
+                      "complexity": 2.0,
+                      "component_hook_count": null,
+                      "component_jsx_conditional_count": null,
+                      "component_loc": null,
+                      "loc": 1,
+                      "max_nesting_depth": 0,
+                      "parameter_count": 1
+                    },
+                    "name": "filter(\u0192)",
+                    "path": "ts_gates/probe.cjs::object::filter(\u0192)",
+                    "start_line": 70,
+                    "type": "function"
+                  },
+                  {
+                    "children": [],
+                    "end_line": 70,
+                    "kind": "function",
+                    "metrics": {
+                      "comment_noise": 0,
+                      "complexity": 1.0,
+                      "component_hook_count": null,
+                      "component_jsx_conditional_count": null,
+                      "component_loc": null,
+                      "loc": 1,
+                      "max_nesting_depth": 0,
+                      "parameter_count": 1
+                    },
+                    "name": "map(\u0192)",
+                    "path": "ts_gates/probe.cjs::object::map(\u0192)",
+                    "start_line": 70,
+                    "type": "function"
+                  },
+                  {
+                    "children": [],
+                    "end_line": 70,
+                    "kind": "function",
+                    "metrics": {
+                      "comment_noise": 0,
+                      "complexity": 1.0,
+                      "component_hook_count": null,
+                      "component_jsx_conditional_count": null,
+                      "component_loc": null,
+                      "loc": 1,
+                      "max_nesting_depth": 0,
+                      "parameter_count": 1
+                    },
+                    "name": "map(\u0192)",
+                    "path": "ts_gates/probe.cjs::object::map(\u0192)",
+                    "start_line": 70,
+                    "type": "function"
+                  }
+                ],
+                "end_line": 70,
+                "kind": "object",
+                "metrics": {
+                  "comment_noise": 0,
+                  "complexity": 1.0,
+                  "component_hook_count": null,
+                  "component_jsx_conditional_count": null,
+                  "component_loc": null,
+                  "loc": 1,
+                  "max_nesting_depth": 0,
+                  "parameter_count": 0
+                },
+                "name": "object",
+                "path": "ts_gates/probe.cjs::object",
+                "start_line": 70,
+                "type": "function"
+              },
+              {
+                "children": [],
+                "end_line": 61,
+                "kind": "object",
+                "metrics": {
+                  "comment_noise": 0,
+                  "complexity": 1.0,
+                  "component_hook_count": null,
+                  "component_jsx_conditional_count": null,
+                  "component_loc": null,
+                  "loc": 1,
+                  "max_nesting_depth": 0,
+                  "parameter_count": 0
+                },
+                "name": "result (object)",
+                "path": "ts_gates/probe.cjs::result (object)",
+                "start_line": 61,
+                "type": "function"
+              },
+              {
+                "children": [
+                  {
+                    "children": [
+                      {
+                        "children": [],
+                        "end_line": 68,
+                        "kind": "function",
+                        "metrics": {
+                          "comment_noise": 0,
+                          "complexity": 1.0,
+                          "component_hook_count": null,
+                          "component_jsx_conditional_count": null,
+                          "component_loc": null,
+                          "loc": 1,
+                          "max_nesting_depth": 0,
+                          "parameter_count": 1
+                        },
+                        "name": "filter(\u0192)",
+                        "path": "ts_gates/probe.cjs::result[name] (object)::map(\u0192)::filter(\u0192)",
+                        "start_line": 68,
+                        "type": "function"
+                      }
+                    ],
+                    "end_line": 68,
+                    "kind": "function",
+                    "metrics": {
+                      "comment_noise": 0,
+                      "complexity": 1.0,
+                      "component_hook_count": null,
+                      "component_jsx_conditional_count": null,
+                      "component_loc": null,
+                      "loc": 1,
+                      "max_nesting_depth": 0,
+                      "parameter_count": 1
+                    },
+                    "name": "map(\u0192)",
+                    "path": "ts_gates/probe.cjs::result[name] (object)::map(\u0192)",
+                    "start_line": 68,
+                    "type": "function"
+                  }
+                ],
+                "end_line": 68,
+                "kind": "object",
+                "metrics": {
+                  "comment_noise": 0,
+                  "complexity": 1.0,
+                  "component_hook_count": null,
+                  "component_jsx_conditional_count": null,
+                  "component_loc": null,
+                  "loc": 1,
+                  "max_nesting_depth": 0,
+                  "parameter_count": 0
+                },
+                "name": "result[name] (object)",
+                "path": "ts_gates/probe.cjs::result[name] (object)",
+                "start_line": 68,
+                "type": "function"
+              }
+            ],
+            "end_line": 0,
+            "kind": null,
+            "metrics": {
+              "comment_noise": 0,
+              "complexity": 4.0,
+              "component_hook_count": null,
+              "component_jsx_conditional_count": null,
+              "component_loc": null,
+              "loc": 70,
+              "max_nesting_depth": 2,
+              "parameter_count": 17
+            },
+            "name": "probe.cjs",
+            "path": "ts_gates/probe.cjs",
+            "start_line": 0,
+            "type": "file"
+          }
+        ],
+        "end_line": 0,
+        "kind": null,
+        "metrics": {
+          "comment_noise": 0,
+          "complexity": 4.0,
+          "component_hook_count": null,
+          "component_jsx_conditional_count": null,
+          "component_loc": null,
+          "loc": 70,
+          "max_nesting_depth": 2,
+          "parameter_count": 17
+        },
+        "name": "ts_gates",
+        "path": "ts_gates",
+        "start_line": 0,
+        "type": "folder"
       }
     ],
     "end_line": 0,
@@ -3358,9 +3974,9 @@
       "component_hook_count": 11,
       "component_jsx_conditional_count": 6,
       "component_loc": 67,
-      "loc": 593,
+      "loc": 663,
       "max_nesting_depth": 2,
-      "parameter_count": 51
+      "parameter_count": 68
     },
     "name": "root",
     "path": "",

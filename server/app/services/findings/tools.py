@@ -10,7 +10,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import ClassVar, Optional, Sequence
 
-from app.services.findings.model import Finding, Source, ToolRun
+from app.services.findings.model import Finding, Source, ToolRun, _under
 
 
 class ToolFailed(Exception):
@@ -65,6 +65,11 @@ class Tool:
     """Binary and config files whose change should invalidate cached findings."""
     exclude_dirs: tuple[Path, ...] = field(default_factory=tuple)
     """Folders left to other tools."""
+    home: Optional[Path] = None
+    """The folder this run is meant to check (``None``: ``root``), less ``home_exclude``: what a run that fails or is
+    skipped leaves unchecked, and what a project tool keeps of its output. The plan sets both once, so the run, its
+    failure and its skip agree (a tsc or eslint config's folder, less the nested flat ESLint configs' folders)."""
+    home_exclude: tuple[Path, ...] = field(default_factory=tuple)
     rules: ClassVar[tuple[str, ...]] = ()
     """Every rule this tool can report, when known ahead (srcly's own tools and
     the ast-grep pack). Empty for tsc, eslint and ruff."""
@@ -76,13 +81,22 @@ class Tool:
     """Files the last ``check`` meant to check but could not, with why (set by ``check``)."""
     idle: list[str] = field(default_factory=list)
     """Rules the last ``check`` had no file for (an ast-grep rule whose language has no file here; set by ``check``)."""
+    reports: Optional[list[str]] = None
+    """The rules the last ``check`` could report, when the project's config says (eslint, ruff; set by ``check``)."""
+    scopes: Optional[list[dict]] = field(default_factory=lambda: [{"files": None, "on": None}])
+    """Which rules the last ``check`` ran on which files (``ToolRun.scopes``). The default, every rule on every file
+    it read, holds for srcly's own tools; a project tool sets its own, or ``None`` when it cannot tell."""
 
     def check(self) -> tuple[list[Finding], Optional[list[str]]]:
         """Run and return (findings, files checked or None). Raise ``ToolFailed``."""
         raise NotImplementedError
 
+    def meant(self, path: str) -> bool:
+        """Whether ``path`` is in the folder this run is meant to check (``home`` less ``home_exclude``)."""
+        return _under(path, str(self.home or self.root)) and not any(_under(path, str(d)) for d in self.home_exclude)
+
     def signature(self) -> str:
-        parts = [self.id, self.label]
+        parts = [self.id, self.label, str(self.home or ""), *map(str, self.home_exclude)]
         for path in self.signature_paths:
             try:
                 parts.append(f"{path}:{path.stat().st_mtime_ns}")
@@ -99,6 +113,9 @@ class Tool:
             root=str(self.root),
             extensions=list(self.extensions),
             exclude_dirs=[str(d) for d in self.exclude_dirs],
+            home=str(self.home) if self.home else None,
+            home_exclude=[str(d) for d in self.home_exclude],
+            rules=list(self.rules) if self.rules else None,
         )
 
 
@@ -149,8 +166,11 @@ class SkippedTool(Tool):
     checks line lists it. ``rules``: what it would have reported.
     """
 
-    def __init__(self, id: str, tool: str, label: str, root: Path, extensions: Sequence[str], reason: str, rules: tuple[str, ...] = ()) -> None:
-        super().__init__(id=id, tool=tool, label=label, source="project", root=root, extensions=tuple(extensions))
+    def __init__(
+        self, id: str, tool: str, label: str, root: Path, extensions: Sequence[str], reason: str, rules: tuple[str, ...] = (),
+        home: Optional[Path] = None, home_exclude: tuple[Path, ...] = (),
+    ) -> None:
+        super().__init__(id=id, tool=tool, label=label, source="project", root=root, extensions=tuple(extensions), home=home, home_exclude=home_exclude)
         self.reason = reason
         self.rules = rules
 
@@ -196,6 +216,8 @@ def run(tool: Tool) -> tuple[ToolRun, list[Finding]]:
         result.unread = dict(tool.unread)
         result.idle = list(tool.idle)
         result.notes = dict(tool.notes)
+        result.scopes = tool.scopes
+        result.rules = tool.reports if tool.reports is not None else (list(tool.rules) if tool.rules else None)
         result.finding_count = len(findings)
         result.error_count = sum(1 for f in findings if f.severity == "error")
     result.seconds = time.monotonic() - started

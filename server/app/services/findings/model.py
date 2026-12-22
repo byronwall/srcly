@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import re
 from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 from typing import Any, Literal, Optional
@@ -13,6 +14,8 @@ Stakes = Literal["bug", "dead", "style"]
 """How much a finding costs when it is right (``stakes.py`` defines each level)."""
 Source = Literal["project", "srcly defaults"]
 Outcome = Literal["ran", "failed", "timed-out", "skipped"]
+PROGRAM_TOOLS = frozenset({"tsc", "srcly-casts"})
+"""Tools that build a TypeScript program, which checks imported files outside the config's folder."""
 """How one tool run ended. ``ran``: it finished (its rules may still be ``unchecked``, its files ``unread``).
 ``failed``: it crashed or gave no usable result. ``timed-out``: it passed its limit. ``skipped``: the plan kept
 it but it cannot run here for a known reason (its package is not installed). Set where the run ends
@@ -113,6 +116,10 @@ class ToolRun:
     ``extensions`` under ``root``."""
     exclude_dirs: list[str] = field(default_factory=list)
     """Folders it leaves to other tools (srcly's TS rules skip tsc projects)."""
+    home: Optional[str] = None
+    """The folder it was meant to check (``None``: ``root``), less ``home_exclude`` (``Tool.home``): what it covers
+    when it did not say which files it checked, because it failed, was skipped or does not list them."""
+    home_exclude: list[str] = field(default_factory=list)
     unchecked: dict[str, str] = field(default_factory=dict)
     """Rules this run did not check although it ran, with why (``dead-nullish-fallback`` without strictNullChecks)."""
     unread: dict[str, str] = field(default_factory=dict)
@@ -123,20 +130,85 @@ class ToolRun:
     notes: dict[str, str] = field(default_factory=dict)
     """Rules this run checked in full, with what the user should still know: the count stands
     (a ``boundary`` target that matches nothing checks nothing, but the rule's other targets ran)."""
+    rules: Optional[list[str]] = None
+    """The rules this run can report: srcly's own tools' ``Tool.rules``, the rules eslint or ruff has on in the
+    project's config. ``None``: every rule its tool family names (tsc: every ``TS`` code)."""
+    scopes: Optional[list[dict[str, Any]]] = None
+    """Which rules the run ran on which of its files, recorded by the checker as it ran. A scope is
+    ``{"files": [absolute] | None, "on": [rule] | None, "off": {rule: why}, "partial": {rule: why},
+    "unknown": {rule: why}, "why": str}``: a file takes the first scope that lists it, else the scope whose
+    ``files`` is ``None``. In its scope a rule is unknown when ``unknown`` names it, off when ``off`` names it or
+    ``on`` is a list without it (``why`` says why), partial when ``partial`` names it, else measured. ``None``:
+    the run did not say, so no rule of it reads as measured (fail closed)."""
 
     @property
     def ok(self) -> bool:
         return self.status == "ok"
 
-    def covers(self, path: str) -> bool:
-        """Whether this run was meant to check ``path`` (a failed run still covers it)."""
+    def speaks(self, rule: str, reported: bool = False) -> bool:
+        """Whether this run could report ``rule``: its ``rules`` hold it, its tool family names it, or it did (``reported``)."""
+        if reported:
+            return True
+        if self.rules is not None:
+            return rule in self.rules
+        return self.tool in ("tsc", "eslint", "ruff") and family(rule) == self.tool
+
+    def coverage(self, scope: Optional[int], rule: str) -> tuple[str, str]:
+        """
+        How this run, which ran and read the file, checked ``rule`` on a file in coverage scope ``scope``
+        (``scope_index``): ``measured``, ``partial``, ``off``, ``unchecked`` or ``unknown``, with why (empty when
+        measured).
+        """
+        if rule in self.unchecked:
+            return "unchecked", f"{self.label}: {self.unchecked[rule]}"
+        if rule in self.idle:
+            return "off", f"{self.label} had no file in {rule}'s language"
+        if scope is None:
+            return "unknown", f"Coverage unknown: {self.label} did not say which rules it ran on this file"
+        s = self.scopes[scope]
+        if rule in (s.get("unknown") or {}):
+            return "unknown", s["unknown"][rule]
+        if rule in (s.get("off") or {}):
+            return "off", s["off"][rule]
+        if s.get("on") is not None and rule not in s["on"]:
+            return "off", s.get("why") or f"{rule} is off for this file in {self.label}"
+        if rule in (s.get("partial") or {}):
+            return "partial", s["partial"][rule]
+        return "measured", ""
+
+    def scope_index(self, path: str) -> Optional[int]:
+        """The coverage scope ``path`` falls in: the first that lists it, else the one whose ``files`` is None."""
+        if self.scopes is None:
+            return None
+        index = self.__dict__.get("_scope_index")
+        if index is None:
+            index = {f: i for i in reversed(range(len(self.scopes))) for f in (self.scopes[i].get("files") or ())}
+            index[None] = next((i for i, s in enumerate(self.scopes) if s.get("files") is None), None)
+            self.__dict__["_scope_index"] = index
+        return index.get(path, index[None])
+
+    def reaches(self, path: str) -> bool:
+        """Whether ``path`` is the kind of file this run checks, where it checks: its extension, under its root, not
+        in a folder it leaves to others. A file it reaches but does not cover (a ``.ts`` file in no tsconfig) is a gap."""
         if os.path.splitext(path)[1].lower() not in self.extensions:
             return False
-        if not _under(path, self.root) or any(_under(path, d) for d in self.exclude_dirs):
+        return _under(path, self.root) and not any(_under(path, d) for d in self.exclude_dirs)
+
+    def covers(self, path: str) -> bool:
+        """Whether this run was meant to check ``path`` (a failed run still covers it)."""
+        if not self.reaches(path):
             return False
         if self.ok and self.files is not None:
             return path in self._file_set
-        return True
+        if self.outcome in ("failed", "timed-out") and self.tool in PROGRAM_TOOLS:
+            # The one place a run reaches past its planned home: a TypeScript program
+            # also checks the files its sources import, wherever they are, and a run
+            # that failed never said which those were. So it may have missed a finding
+            # anywhere in the scan, and every file it reaches reads as a lower bound.
+            # A skipped run keeps its home: planned over the limit, nothing says it
+            # would have checked more, and the whole repo would read partial.
+            return True
+        return _under(path, self.home or self.root) and not any(_under(path, d) for d in self.home_exclude)
 
     @property
     def _file_set(self) -> frozenset[str]:
@@ -167,6 +239,15 @@ class ToolRun:
 
     def as_dict(self) -> dict[str, Any]:
         return asdict(self)
+
+
+def family(rule: str) -> str:
+    """The project tool that names rules this way: ``TS2322`` tsc, ``F401`` ruff, anything else eslint."""
+    if re.fullmatch(r"TS\d+", rule):
+        return "tsc"
+    if re.fullmatch(r"[A-Z]+\d+", rule) or rule in ("syntax", "invalid-syntax"):
+        return "ruff"
+    return "eslint"
 
 
 @dataclass

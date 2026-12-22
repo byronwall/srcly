@@ -251,9 +251,11 @@ def test_project_tsc_and_eslint_run_and_srcly_rules_cover_the_rest(tools_repo: P
         ("srcly-dup-types", "srcly defaults"),
         ("srcly-dup-helpers", "srcly defaults"),
         ("srcly-import-cycles", "srcly defaults"),
+        # No node_modules/typescript for the type-checked rules: planned as skipped, so web's files read as not checked by them.
+        ("srcly-casts:web/tsconfig.json", "project"),
     ]
-    # Reachability, await-in-loop, effects and duplicate types have their own tests and check every file.
-    result = run_tools(tools_repo, [t for t in tools if t.id not in ("srcly-reach", "srcly-async", "srcly-effects", "srcly-dup-types", "srcly-dup-helpers", "srcly-import-cycles")])
+    # Reachability, await-in-loop, effects, duplicate types and the type-checked rules have their own tests.
+    result = run_tools(tools_repo, [t for t in tools if t.id not in ("srcly-reach", "srcly-async", "srcly-effects", "srcly-dup-types", "srcly-dup-helpers", "srcly-import-cycles", "srcly-casts:web/tsconfig.json")])
     assert all(t.ok for t in result.tools), [t.reason for t in result.tools]
 
     tsc = next(f for f in result.findings if f.tool.startswith("tsc:"))
@@ -394,6 +396,17 @@ def test_a_nested_flat_eslint_config_lints_its_own_folder(tmp_path: Path) -> Non
         assert sorted(Path(f.path).relative_to(root).as_posix() for f in found) == files[tool.label]
     assert files == {"eslint (eslint.config.js)": ["a.ts"], "eslint (pkg/eslint.config.js)": ["pkg/b.ts"]}
 
+    # X11: ESLint installed in pkg only. The outer config is planned as skipped over the same folder its run would
+    # lint, so pkg's files are left to pkg's own run, not read as unchecked by the outer one.
+    (root / "node_modules" / ".bin" / "eslint").rename(root / "eslint-moved")
+    _executable(root / "pkg" / "node_modules" / ".bin" / "eslint", fake)
+    tools = [t for t in typescript.plan(root, root) if t.tool == "eslint"]
+    runs = {t.label: findings.tools.run(t)[0] for t in tools}
+    outer = runs["eslint (eslint.config.js)"]
+    assert outer.outcome == "skipped" and "no node_modules/.bin/eslint" in outer.reason
+    assert (outer.covers(str(root / "a.ts")), outer.covers(str(root / "pkg" / "b.ts"))) == (True, False)
+    assert runs["eslint (pkg/eslint.config.js)"].covers(str(root / "pkg" / "b.ts"))
+
 
 def test_eslint_unknown_failure_reports_exit_without_raw_output(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     config = tmp_path / "eslint.config.js"
@@ -453,8 +466,9 @@ def test_a_crashing_tool_is_na_and_others_still_count(plain_repo: Path) -> None:
     assert exited.reason == "exit-lint failed: config is broken"
     assert ruff_run.ok and ruff_run.finding_count == 3
     tree = findings.apply_to_tree(_tree(plain_repo), result)
-    # One failed checker on a file makes its count unknown, so N/A.
-    assert _file(tree, "util.py")["metrics"]["finding_count"] is None
+    # One failed checker on a file leaves what the others found counted (a lower bound, never hidden or 0); the
+    # Findings view names the failed checker under "not checked".
+    assert _file(tree, "util.py")["metrics"]["finding_count"] == 3
     assert tree["findings"]["tools"][0]["status"] == "na"
 
 

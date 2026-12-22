@@ -170,7 +170,7 @@ def _state_markers(file_path: Path, scan_root: str | None, snapshot: str | None)
 def get_file_findings(path: str = Query(..., description="Absolute path to the file")):
     """
     Lint and type-check findings for one file from the latest scan's checks:
-    ``{"status": "ok"|"running"|"na", "reason", "tools": [...], "findings":
+    ``{"status": "ok"|"partial"|"running"|"na", "reason", "tools": [...], "findings":
     [{line, column, rule, message, severity, tool}]}``. ``tools`` are the
     checkers that covered the file, so the viewer can say which one ran.
     """

@@ -78,11 +78,20 @@ def test_findings_lists_one_rule_with_a_count_and_never_reads_a_failed_checker_a
     assert not re.search(r"^Total: \d", out, re.M)
     total = next(line for line in out.splitlines() if line.startswith("Total"))
     assert total.startswith("Total (partial): 2 (from the checkers that ran; not counted: ") and "tsc (tsconfig.json) not run" in total
+    # The tsc that cannot run is planned as skipped, so the code viewer reads the file's count as a lower bound (X7).
+    from app.services.findings import overlay
+    from app.services.findings.runner import plan_tools
 
-    # ruff ran, but its settings may leave the rule off: no finding is N/A, not 0.
+    planned = plan_tools(root)
+    shown = overlay.file_findings(str(root / "view.ts"), run_tools(root, planned))
+    assert shown["status"] == "partial" and shown["findings"] and "tsc (tsconfig.json) not run: no node_modules/.bin/tsc" in shown["reason"]
+
+    # ruff says which rules its settings turn on: one it has on and found nothing for is 0 (srcly's defaults
+    # select B), one it has off is N/A, never 0.
     (root / "ok.py").write_text("x = 1\n", encoding="utf-8")
-    main(["findings", str(root), "--rule", "B006"])
-    assert "B006: N/A (no finding, and srcly cannot tell whether ruff has this rule switched on" in capsys.readouterr().out
+    main(["findings", str(root), "--rule", "B006", "--rule", "D100"])
+    out = capsys.readouterr().out
+    assert "B006: 0" in out and "D100: N/A (D100 is off for this file in ruff" in out
 
     # A checker that found no file to check says nothing about the code.
     (root / "api.ts").unlink()
@@ -220,17 +229,15 @@ def test_a_rule_that_could_not_finish_never_reads_as_a_clean_count(tmp_path):
         if os.access(locked, os.R_OK):
             return  # root can read anything
         tool = BuiltinTsTool(root)
-        got = listing.build(root, run_tools(root, [tool]), [tool], ["explicit-any"])
+        ran = run_tools(root, [tool])
+        got = listing.build(root, ran, [tool], ["explicit-any"])
     finally:
         locked.chmod(0o644)
     row = got["rules"][0]
     assert (row["count"], row["status"], row["found"]) == (None, "partial", 1)
     assert "could not check 1 file: locked.ts (permission denied)" in row["reason"]
-    tree_result = run_tools(root, [BuiltinTsTool(root)])
-    tree_result.tools[0].unread = {str(locked): "permission denied"}
-    assert overlay.file_counts(str(locked), tree_result, {})[0] is None
-    ok_ids = {i for i, f in enumerate(tree_result.findings) if f.path == str(root / "ok.ts")}
-    assert overlay.file_counts(str(root / "ok.ts"), tree_result, {str(root / "ok.ts"): ok_ids})[0] == 1
+    assert overlay.file_counts(str(locked), ran)[:2] == (None, None) and "permission denied" in overlay.file_counts(str(locked), ran)[2]
+    assert overlay.file_counts(str(root / "ok.ts"), ran)[0] == 1
 
 
 def test_an_eslint_parse_error_leaves_that_file_unchecked(tmp_path):

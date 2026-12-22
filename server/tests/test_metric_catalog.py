@@ -14,6 +14,7 @@ _NOT_METRICS = {
     "witnesses",
     "na_reason",
     "na_reasons",
+    "partial_reasons",
     "analysis_status",
     "analysis_error",
     "analysis_failed_count",

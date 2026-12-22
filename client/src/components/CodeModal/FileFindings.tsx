@@ -13,7 +13,8 @@ type Finding = {
   tool: string;
 };
 type FileFindingsResponse = {
-  status: "ok" | "running" | "na";
+  /** `partial`: what was found stands as a lower bound; `reason` says which checker failed on the file. */
+  status: "ok" | "partial" | "running" | "na";
   reason: string;
   tools: FindingsTool[];
   findings: Finding[];
@@ -81,9 +82,11 @@ export function FileFindings(props: { path: string; onJump: (line: number) => vo
                 </p>
               )}
             </For>
-            <Show when={res().status === "na" && res().findings.length > 0}>
-              {/* A checker that failed partway: what it found stands, but the file is not fully checked. */}
-              <p class="pl-1.5 text-[11px] text-[var(--plc-on-disabled)]">{`N/A: ${res().reason}`}</p>
+            <Show when={res().status === "partial" || (res().status === "na" && res().findings.length > 0)}>
+              {/* A checker that failed partway: what it found stands as a lower bound; the file is not fully checked. */}
+              <p class="pl-1.5 text-[11px] text-[var(--plc-warning)]" data-findings-partial>
+                {res().status === "partial" ? `At least ${res().findings.length}: ${res().reason}` : `N/A: ${res().reason}`}
+              </p>
             </Show>
             <Show
               when={res().status !== "running" && res().findings.length > 0}
@@ -91,6 +94,8 @@ export function FileFindings(props: { path: string; onJump: (line: number) => vo
                 <p class="pl-1.5 text-[11px] text-[var(--plc-on-disabled)]">
                   {res().status === "ok"
                     ? "Clean: no findings"
+                    : res().status === "partial"
+                      ? "None found in what was checked"
                     : res().status === "running"
                       ? "Checks are still running…"
                       : `N/A: ${res().reason}`}

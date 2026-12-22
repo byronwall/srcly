@@ -38,7 +38,13 @@ export const NA_TEXT = "–";
 export function metricCellText(def: MetricDef, node: ExplorerColumnNode): string {
   const value = numberAt(node, def.id);
   if (value === undefined) return NA_TEXT;
-  return formatMetricValue(def.id, value);
+  return `${formatMetricValue(def.id, value)}${partialReasonFor(node, def.id) ? "*" : ""}`;
+}
+
+/** Why a count is only a lower bound here (a checker failed or could not read a file), else null. */
+export function partialReasonFor(node: ExplorerColumnNode, metricId: string): string | null {
+  const reasons = node.metrics?.partial_reasons as Record<string, string> | null | undefined;
+  return reasons?.[metricId] ?? null;
 }
 
 /** True when a cell shows nothing worth reading: N/A or a measured zero. */
@@ -54,6 +60,8 @@ export function metricCellTitle(def: MetricDef, node: ExplorerColumnNode): strin
     const reason = naReasonFor(node.metrics as Parameters<typeof naReasonFor>[0], def.id);
     return `${def.label}: N/A${reason ? ` (${reason})` : ""}`;
   }
+  const partial = partialReasonFor(node, def.id);
+  if (partial) return `${def.label}: at least ${formatMetricValue(def.id, value)} (${partial})`;
   const witness = witnessOf(node, def.id);
   const text = `${def.label}: ${metricCellText(def, node)}`;
   return witness ? `${text} in ${witness.name}${witness.start_line > 0 ? ` (line ${witness.start_line})` : ""}; click to open it` : text;
@@ -144,15 +152,18 @@ const CHIP_ROOM = 14;
  * finding once per folder, as the view counts them. `count` is undefined until the counts arrive, and null
  * where no checker covered the node (shown as N/A, never 0).
  */
-export function findingRuleColumn(label: string, count: (node: ExplorerColumnNode) => number | null | undefined): ExplorerColumn {
+/** The picked rule's cell at a node: a count, null where N/A, and why a count is only partial. */
+export type FindingCell = { n: number | null; partial: string | null };
+
+export function findingRuleColumn(label: string, cell: (node: ExplorerColumnNode) => FindingCell | undefined): ExplorerColumn {
   return {
     id: "finding_rule",
     header: label,
-    title: `${label} findings here, each counted once per folder`,
+    title: `${label} findings here, each counted once per folder. – : the rule did not run here. * : it ran on part of the files.`,
     width: 46,
     value: (node) => {
-      const n = count(node);
-      return n === undefined ? "" : n === null ? NA_TEXT : n.toLocaleString("en-US");
+      const c = cell(node);
+      return c === undefined ? "" : c.n === null ? NA_TEXT : `${c.n.toLocaleString("en-US")}${c.partial ? "*" : ""}`;
     },
   };
 }

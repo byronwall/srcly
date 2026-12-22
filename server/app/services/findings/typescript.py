@@ -168,7 +168,7 @@ def diagnostic_codes() -> Optional[frozenset[str]]:
         text = script.read_text(encoding="utf-8", errors="replace") if script else ""
     except OSError:
         return None
-    codes = frozenset(f"TS{n}" for n in re.findall(r"\bdiag\((\d+),", text))
+    codes = frozenset(f"TS{n}" for n in re.findall(r"\bdiag\(\s*(\d+),", text))
     return codes or None
 
 
@@ -220,6 +220,143 @@ def _newer_option(f: Finding) -> Optional[str]:
     return f"TypeScript {version}, newer than the package's, does not take `{value.group(1)}` for `{name.group(1)}` either: check the spelling"
 
 
+# Which TypeScript codes a compiler option turns on: (option, its value that turns them on, codes). A code no option
+# gates is on wherever tsc checks a file. The strict family reads its effective value (``getStrictOptionValue``).
+# Held to what TypeScript does by ``tests/test_ts_gates.py``: each option's codes appear with it on and not off
+# (``tests/fixtures/ts_gates/probe.cjs``), and every "Type Checking" option and every unused-code is sorted here.
+GATED: tuple[tuple[str, bool, tuple[str, ...]], ...] = (
+    ("noUnusedLocals", True, ("TS6138", "TS6192", "TS6196", "TS6199")),
+    ("noUnusedParameters", True, ("TS6205",)),
+    ("noImplicitReturns", True, ("TS7030",)),
+    ("noFallthroughCasesInSwitch", True, ("TS7029",)),
+    ("allowUnreachableCode", False, ("TS7027",)),
+    ("allowUnusedLabels", False, ("TS7028",)),
+    ("noImplicitOverride", True, ("TS4114", "TS4115", "TS4116", "TS4119")),
+    ("noPropertyAccessFromIndexSignature", True, ("TS4111",)),
+    ("exactOptionalPropertyTypes", True, ("TS2375", "TS2379", "TS2412")),
+    ("noImplicitAny", True, ("TS7005", "TS7006", "TS7008", "TS7010", "TS7011", "TS7015", "TS7016", "TS7017", "TS7019",
+                             "TS7022", "TS7023", "TS7024", "TS7025", "TS7031", "TS7034", "TS7052", "TS7053")),
+    ("strictNullChecks", True, ("TS2454", "TS2531", "TS2532", "TS2533", "TS2722", "TS18047", "TS18048", "TS18049")),
+    ("strictPropertyInitialization", True, ("TS2564",)),
+    ("noImplicitThis", True, ("TS2683", "TS7041")),
+    # verbatimModuleSyntax implies isolatedModules (read as the effective value below).
+    ("isolatedModules", True, ("TS1205", "TS2748", "TS2865", "TS2866", "TS18055", "TS18056")),
+    ("verbatimModuleSyntax", True, ("TS1282", "TS1283", "TS1284", "TS1285", "TS1286", "TS1287", "TS1288", "TS1484", "TS1485")),
+    ("erasableSyntaxOnly", True, ("TS1294",)),
+    ("isolatedDeclarations", True, tuple(f"TS90{n:02d}" for n in (7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 25, 26, 37, 38, 39))),
+)
+# Reported for unused locals and for unused parameters alike: on when either option is, partial when one is.
+EITHER_UNUSED = ("TS6133", "TS6198")
+_STRICT = ("noImplicitAny", "strictNullChecks", "strictPropertyInitialization", "noImplicitThis")
+# Resolves a tsconfig with the project's own TypeScript and prints the options that gate codes, effective values.
+_COVERAGE_JS = """
+const ts = require(process.argv[1]);
+const path = require("path");
+const config = process.argv[2];
+const read = ts.readConfigFile(config, ts.sys.readFile);
+const parsed = ts.parseJsonConfigFileContent(read.config || {}, ts.sys, path.dirname(config), undefined, config);
+const o = parsed.options;
+const strict = (k) => typeof ts.getStrictOptionValue === "function" ? ts.getStrictOptionValue(o, k) : (o[k] ?? o.strict ?? false);
+const out = {};
+for (const k of JSON.parse(process.argv[3])) out[k] = o[k] === undefined ? null : o[k];
+for (const k of JSON.parse(process.argv[4])) out[k] = !!strict(k);
+console.log(JSON.stringify(out));
+"""
+_JS = (".js", ".jsx", ".mjs", ".cjs")
+_PRAGMA = re.compile(r"^//\s*@ts-(nocheck|check)\b")
+
+
+def leading_pragma(path: str) -> Optional[str]:
+    """``nocheck`` or ``check`` when the file's leading comments hold ``// @ts-nocheck`` or ``// @ts-check``."""
+    try:
+        with open(path, encoding="utf-8", errors="replace") as fh:
+            head = fh.read(8192)
+    except OSError:
+        return None
+    block = False
+    for raw in head.lstrip("\ufeff").splitlines():
+        line = raw.strip()
+        if block:
+            block = "*/" not in line
+            continue
+        if not line or line.startswith("#!"):
+            continue
+        if line.startswith("/*"):
+            block = "*/" not in line[2:]
+            continue
+        if not line.startswith("//"):
+            return None
+        if m := _PRAGMA.match(line):
+            return m.group(1)
+    return None
+
+
+def _library(binary: Path) -> Optional[Path]:
+    """The ``typescript.js`` behind a ``tsc`` binary; None for a checker with no JS API (``tsgo``)."""
+    # npm links ``.bin/tsc`` to ``typescript/bin/tsc``; pnpm writes a shell script there instead.
+    candidates = [binary.resolve().parent.parent / "lib" / "typescript.js"]
+    if binary.parent.name == ".bin":
+        candidates.append(binary.parent.parent / "typescript" / "lib" / "typescript.js")
+    return next((c for c in candidates if c.is_file()), None)
+
+
+def tsc_scopes(config: Path, binary: Path, name: str, listed: list[str]) -> Optional[list[dict]]:
+    """
+    Which codes a tsc run checks on each file it listed (``ToolRun.scopes``), from the tsconfig as the project's own
+    TypeScript resolves it. None when srcly cannot ask that TypeScript: no Node, or no JS API.
+    """
+    from app.services.dataflow.availability import locate_node
+
+    node, lib = locate_node(), _library(binary)
+    if node is None or lib is None:
+        return None
+    plain = [o for o, _, _ in GATED if o not in _STRICT] + ["checkJs", "skipLibCheck"]
+    try:
+        out = subprocess.run([node, "-e", _COVERAGE_JS, str(lib), str(config), json.dumps(plain), json.dumps(list(_STRICT))],
+                             capture_output=True, text=True, timeout=60, check=True)
+        opts = json.loads(out.stdout)
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return None
+    # ``allowUnreachableCode`` left unset only suggests (an editor hint, never a tsc error): on only when set false.
+    if opts.get("verbatimModuleSyntax"):
+        opts["isolatedModules"] = True
+    on = lambda option, value: bool(opts.get(option)) if value else opts.get(option) is False  # noqa: E731
+    off: dict[str, str] = {}
+    for option, value, codes in GATED:
+        if option == "strictPropertyInitialization" and not opts.get("strictNullChecks"):
+            off.update({c: f"strictNullChecks is off in {name}, so tsc does not report {c}" for c in codes})
+        elif not on(option, value):
+            state = "off" if value else "not false"
+            off.update({c: f"{option} is {state} in {name}, so tsc does not report {c}" for c in codes})
+    partial: dict[str, str] = {}
+    locals_, params = bool(opts.get("noUnusedLocals")), bool(opts.get("noUnusedParameters"))
+    for code in EITHER_UNUSED:
+        if not locals_ and not params:
+            off[code] = f"noUnusedLocals and noUnusedParameters are off in {name}, so tsc does not report {code}"
+        elif locals_ != params:
+            have, lack = ("noUnusedLocals", "parameters") if locals_ else ("noUnusedParameters", "locals")
+            partial[code] = f"Only {have} is on in {name}: unused {lack} are not reported"
+    syntax = sorted(c for c in diagnostic_codes() or () if re.fullmatch(r"TS1\d{3}", c))
+    scopes: list[dict] = []
+    nocheck, js, dts = [], [], []
+    for f in listed:
+        pragma = leading_pragma(f)
+        if pragma == "nocheck":
+            nocheck.append(f)
+        elif f.endswith(_JS) and not opts.get("checkJs") and pragma != "check":
+            js.append(f)
+        elif f.endswith((".d.ts", ".d.mts", ".d.cts")) and opts.get("skipLibCheck"):
+            dts.append(f)
+    if nocheck:
+        scopes.append({"files": nocheck, "on": syntax, "why": "The file starts with // @ts-nocheck: tsc checks only its syntax"})
+    if js:
+        scopes.append({"files": js, "on": syntax, "why": f"checkJs is off in {name}: tsc checks only the syntax of JavaScript"})
+    if dts:
+        scopes.append({"files": dts, "on": syntax, "why": f"skipLibCheck is on in {name}: tsc checks only the syntax of declaration files"})
+    scopes.append({"files": None, "on": None, "off": off, "partial": partial})
+    return scopes
+
+
 def package_gate(config: Path, stop: Optional[Path]) -> tuple[str, bool]:
     """
     What the package that holds ``config`` says about checking it: (why it is
@@ -242,7 +379,7 @@ def package_gate(config: Path, stop: Optional[Path]) -> tuple[str, bool]:
 
 
 class TscTool(Tool):
-    def __init__(self, root: Path, config: Path, binary: Path, label_base: Path, newer_options: bool = False) -> None:
+    def __init__(self, root: Path, config: Path, binary: Path, label_base: Path, newer_options: bool = False, home: Optional[Path] = None) -> None:
         name = rel_label(config, label_base)
         super().__init__(
             id=f"tsc:{name}",
@@ -253,9 +390,11 @@ class TscTool(Tool):
             extensions=TS_EXTENSIONS,
             timeout=timeout_for("tsc"),
             signature_paths=(binary, config),
+            home=home,
         )
         self.config = config
         self.binary = binary
+        self.label_base = label_base
         self.newer_options = newer_options
 
     def signature(self) -> str:
@@ -289,6 +428,7 @@ class TscTool(Tool):
         for error in global_errors:
             code, _, message = error.partition(": ")
             findings.append(Finding(path=str(self.config.resolve()), line=1, end_line=1, column=1, rule=code, message=message, severity="error", tool=self.id))
+        self.scopes = tsc_scopes(self.config, self.binary, rel_label(self.config, self.label_base), files)
         return [f for f in findings if f.path.startswith(scope)], files
 
 
@@ -412,8 +552,61 @@ def note_config_inputs(config: Path) -> None:
             break
 
 
+# Prints, for each file on stdin (a JSON list), the rules the project's own ESLint has on there: grouped, so files
+# with the same rules share one list. ``loadESLint`` picks flat or eslintrc config as the CLI does.
+_ESLINT_RULES_JS = """
+const { createRequire } = require("module");
+const cwd = process.argv[1];
+const eslintPkg = createRequire(cwd + "/noop.js")("eslint");
+(async () => {
+  const ESLint = eslintPkg.loadESLint ? await eslintPkg.loadESLint({ cwd }) : eslintPkg.ESLint;
+  const eslint = new ESLint({ cwd });
+  const files = JSON.parse(require("fs").readFileSync(0, "utf8"));
+  const sets = [], keys = new Map(), out = [];
+  for (const f of files) {
+    const config = await eslint.calculateConfigForFile(f);
+    if (!config) { out.push(-1); continue; }
+    const on = Object.entries(config.rules || {})
+      .filter(([, v]) => { const s = Array.isArray(v) ? v[0] : v; return s !== 0 && s !== "off" && s !== "0"; })
+      .map(([k]) => k).sort();
+    const key = on.join(",");
+    if (!keys.has(key)) { keys.set(key, sets.length); sets.push(on); }
+    out.push(keys.get(key));
+  }
+  console.log(JSON.stringify({ sets, files: out }));
+})().catch((e) => { console.error(String(e && e.message || e)); process.exit(3); });
+"""
+# Rule ids ESLint gives a message with no rule (a parse error, an unused disable directive): on wherever it lints.
+_ESLINT_PSEUDO = ("parse", "eslint")
+
+
+def eslint_scopes(config: Path, files: list[str], timeout: float) -> tuple[Optional[list[dict]], Optional[list[str]]]:
+    """(``ToolRun.scopes``, the rules on somewhere) for an ESLint run, from its own config per file; Nones when it cannot say."""
+    from app.services.dataflow.availability import locate_node
+
+    if not files:
+        return [{"files": None, "on": list(_ESLINT_PSEUDO)}], []
+    node = locate_node()
+    if node is None:
+        return None, None
+    try:
+        out = subprocess.run([node, "-e", _ESLINT_RULES_JS, str(config.parent)], input=json.dumps(files),
+                             capture_output=True, text=True, timeout=timeout, check=True)
+        data = json.loads(out.stdout)
+        sets, picks = data["sets"], data["files"]
+    except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError):
+        return None, None
+    grouped: dict[int, list[str]] = {}
+    for f, i in zip(files, picks):
+        grouped.setdefault(i, []).append(f)
+    scopes = [{"files": fs, "on": [*sets[i], *_ESLINT_PSEUDO] if i >= 0 else []} for i, fs in grouped.items()]
+    return scopes, sorted({r for s in sets for r in s})
+
+
 class EslintTool(Tool):
-    def __init__(self, root: Path, config: Path, binary: Path, label_base: Path, nested: tuple[Path, ...] = ()) -> None:
+    def __init__(
+        self, root: Path, config: Path, binary: Path, label_base: Path, home: Optional[Path] = None, nested: tuple[Path, ...] = (),
+    ) -> None:
         name = rel_label(config, label_base)
         super().__init__(
             id=f"eslint:{name}",
@@ -424,16 +617,17 @@ class EslintTool(Tool):
             extensions=ESLINT_EXTENSIONS,
             timeout=timeout_for("eslint"),
             signature_paths=(binary, config),
+            home=home,
+            home_exclude=nested,
         )
         self.config = config
         self.binary = binary
-        self.nested = nested
 
     def check(self):
         cwd = self.config.parent
         target = str(self.root) if self.root != cwd and cwd in self.root.parents else "."
         note_config_inputs(self.config)
-        skip = [arg for d in self.nested for arg in ("--ignore-pattern", f"{d.relative_to(cwd).as_posix()}/**")]
+        skip = [arg for d in self.home_exclude for arg in ("--ignore-pattern", f"{d.relative_to(cwd).as_posix()}/**")]
         out = run_process([str(self.binary), "--format", "json", *skip, target], cwd, self.timeout)
         if out.returncode not in (0, 1):
             # ESLint's generic banner precedes the real error, which can contain
@@ -442,11 +636,11 @@ class EslintTool(Tool):
                 raise ToolFailed("all selected files are ignored; check ignore and file patterns in the ESLint config")
             raise ToolFailed(f"exit code {out.returncode}; run ESLint directly for details")
         findings, files, unread = parse_eslint(out.stdout or "[]", self.id)
-        scope = str(self.root)
-        nested = tuple(str(d) + os.sep for d in self.nested)
-        mine = lambda path: path.startswith(scope) and not path.startswith(nested)  # noqa: E731
+        mine = self.meant
         self.unread = {p: why for p, why in unread.items() if mine(p)}
-        return [f for f in findings if mine(f.path)], [f for f in files if mine(f)]
+        files = [f for f in files if mine(f)]
+        self.scopes, self.reports = eslint_scopes(self.config, files, self.timeout)
+        return [f for f in findings if mine(f.path)], files
 
 
 # -- planning ----------------------------------------------------------------
@@ -486,23 +680,27 @@ def plan(root: Path, stop: Optional[Path] = None) -> list[Tool]:
     configured = _configured(root, stop)
     eslint = [config for tool, config, *_ in configured if tool == "eslint"]
     for tool, config, binary, why, skip, newer in configured:
-        if skip:
-            # Planned, so the skip is named wherever the results go (report, overlay, findings).
+        # One scope per config, set here and shared by its run, its failure and its skip: the config's folder,
+        # less the folders of nested flat ESLint configs, which their own run decides.
+        home = home_of(config, root)
+        nested = tuple(nested_flat(config, eslint)) if tool == "eslint" else ()
+        if why:
+            # Planned, so the skip is named wherever the results go (report, overlay, findings), and its files read
+            # as not checked by it: a count there is a lower bound. A package without its dependencies, a config
+            # with no binary, or one over the limit.
             name = rel_label(config, label_base)
-            out.append(SkippedTool(f"tsc:{name}", "tsc", f"tsc ({name})", config.parent, TS_EXTENSIONS, skip))
-        elif not why:
+            exts = TS_EXTENSIONS if tool == "tsc" else ESLINT_EXTENSIONS
+            out.append(SkippedTool(f"{tool}:{name}", tool, f"{tool} ({name})", root, exts, why, home=home, home_exclude=nested))
+        else:
             out.append(
-                TscTool(root, config, binary, label_base, newer) if tool == "tsc"
-                else EslintTool(root, config, binary, label_base, tuple(nested_flat(config, eslint)))
+                TscTool(root, config, binary, label_base, newer, home) if tool == "tsc"
+                else EslintTool(root, config, binary, label_base, home, nested)
             )
     return out
 
 
-def unscheduled(root: Path, stop: Optional[Path] = None) -> list[tuple[str, str, str]]:
-    """Configured checks that ``plan`` leaves out: (tool, label, reason)."""
-    label_base = stop or root
-    return [
-        (tool, f"{tool} ({rel_label(config, label_base)})", why)
-        for tool, config, _, why, skip, _ in _configured(root, stop)
-        if why and not skip
-    ]
+def home_of(config: Path, root: Path) -> Optional[Path]:
+    """The folder a config's run is meant to check under ``root``: the config's folder, or ``root`` (``None``) when
+    the config sits above it."""
+    folder = config.parent
+    return folder if folder == root or root in folder.parents else None

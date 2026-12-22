@@ -18,17 +18,13 @@ from collections import Counter
 from pathlib import Path
 from typing import Optional, Sequence
 
-from app.services.findings import boundaries, copied_type_casts, property_targets, stakes, typescript
-from app.services.findings.model import Finding, FindingsResult, RuleStatus, ToolRun
+from app.services.findings import boundaries, property_targets, stakes
+from app.services.findings.model import Finding, FindingsResult, RuleStatus, ToolRun, family
+from app.services.findings.projection import Projection
 from app.services.findings.runner import collect, plan_tools
 from app.services.findings.tools import Tool, run as run_tool
 
-Skipped = Sequence[tuple[str, str, str]]
-"""Configured checks that were not planned: (tool, label, reason)."""
-
 TIERS = ("high", "medium", "low")
-SKIPPED_RULES = {"srcly-casts": copied_type_casts.RULES}
-"""The rules a skipped srcly checker would have reported."""
 
 
 def _no_ts_code(rule: str) -> bool:
@@ -36,7 +32,7 @@ def _no_ts_code(rule: str) -> bool:
     from app.services.findings.typescript import diagnostic_codes
 
     codes = diagnostic_codes()
-    return _family(rule) == "tsc" and codes is not None and rule not in codes
+    return family(rule) == "tsc" and codes is not None and rule not in codes
 
 
 def _unknown_code(rule: str, counted: bool) -> bool:
@@ -44,50 +40,21 @@ def _unknown_code(rule: str, counted: bool) -> bool:
     A tsc code is checked against TypeScript's own table when srcly has it."""
     from app.services.findings.typescript import diagnostic_codes
 
-    family = _family(rule)
-    if family == "tsc" and diagnostic_codes() is not None:
+    fam = family(rule)
+    if fam == "tsc" and diagnostic_codes() is not None:
         return _no_ts_code(rule)
-    return family == "eslint" or counted
+    return fam == "eslint" or counted
 
 
-def _family(rule: str) -> str:
-    """The project tool that names rules this way."""
-    if re.fullmatch(r"TS\d+", rule):
-        return "tsc"
-    if re.fullmatch(r"[A-Z]+\d+", rule) or rule in ("syntax", "invalid-syntax"):
-        return "ruff"
-    return "eslint"
 
 
 Blocker = tuple[RuleStatus, str]
 """One reason a count is not complete, with the status it gives the rule."""
 
 
-def checkers_of(
-    rule: Optional[str], tools: Sequence[Tool], skipped: Skipped = (), reporters: Sequence[str] = ()
-) -> tuple[list[Tool], list, str, list[Tool], Optional[str]]:
-    """
-    The tools that could report ``rule`` (``None``: every tool), the skipped checkers that could have, the name
-    to give them, the tools that declare the rule, and the project tool family that names rules this way.
-    The rule list's status and the Findings view's per-rule N/A both read this.
-    """
-    if rule is None:
-        return list(tools), list(skipped), "checker", [], None
-    owners = [t for t in tools if rule in t.rules]
-    skipped_owners = [s for s in skipped if rule in SKIPPED_RULES.get(s[0], ())]
-    # An ast-grep id is the project's choice, so it may also be an eslint rule's name.
-    shared = all(t.tool == "ast-grep" for t in owners)
-    family = None if owners or skipped_owners else _family(rule)
-    if owners and shared:
-        # The tool that names rules this way may report it too (an id `F401` is also ruff's), so its failure blocks it.
-        family = _family(rule)
-    checkers = [t for t in tools if t in owners or t.tool == family or t.id in reporters]
-    left_out = [s for s in skipped if s[0] == family or s in skipped_owners]
-    return checkers, left_out, " or ".join(t.label for t in owners) or f"{family} run", owners, family
-
-
 def _blockers(
-    rule: Optional[str], tools: Sequence[Tool], runs: dict[str, ToolRun], skipped: Skipped, reporters: set[str]
+    rule: Optional[str], tools: Sequence[Tool], runs: dict[str, ToolRun], reporters: set[str],
+    view: Optional[Projection] = None,
 ) -> tuple[list[Blocker], bool]:
     """
     Why the count for ``rule`` (``None``: all rules) is not complete, empty
@@ -95,7 +62,17 @@ def _blockers(
     it, so the count is partial, not N/A. ``reporters``: the tools that found
     something for ``rule``.
     """
-    checkers, left_out, name, owners, family = checkers_of(rule, tools, skipped, reporters)
+    if rule is None:
+        checkers, name, owners, fam = list(tools), "checker", [], None
+    else:
+        owners = [t for t in tools if rule in t.rules]
+        fam = None if owners else family(rule)
+        if owners and all(t.tool == "ast-grep" for t in owners):
+            # An ast-grep id is the project's choice: the tool that names rules this way (an id `F401` is also
+            # ruff's) may report it too, so its failure blocks it.
+            fam = family(rule)
+        checkers = [t for t in tools if t in owners or t.tool == fam or t.id in reporters]
+        name = " or ".join(t.label for t in owners) or f"{fam} run"
     why: list[Blocker] = [(runs[t.id].outcome, runs[t.id].reason) for t in checkers if not runs[t.id].ok]
     why += [
         ("incomplete", f"{runs[t.id].label}: {reason}")
@@ -104,16 +81,24 @@ def _blockers(
         if rule in (None, name)
     ]
     why += [("incomplete", f"{runs[t.id].label}: {_unread(runs[t.id].unread)}") for t in checkers if runs[t.id].ok and runs[t.id].unread]
-    why += [("skipped", f"{label} not run: {reason}") for _, label, reason in left_out]
     counted = any(runs[t.id].ok and rule not in runs[t.id].unchecked for t in checkers)
     partial = bool(why) and counted
     # ``files`` is None when a tool does not say what it checked. An idle rule's checker checked other rules' files only.
     if not why and not any(runs[t.id].files != [] and rule not in runs[t.id].idle for t in checkers):
         why = [("not-applicable", f"no {name} checked a file")]
-    if not why and rule is not None and not reporters and not owners and family == "tsc" and _no_ts_code(rule):
+    if not why and rule is not None and not reporters and not owners and fam == "tsc" and _no_ts_code(rule):
         why = [("unknown", f"{rule} is not a TypeScript diagnostic code: check the spelling")]
-    elif not why and rule is not None and not reporters and not owners and family != "tsc":
-        why = [("unknown", f"no finding, and srcly cannot tell whether {family} has this rule switched on")]
+    elif view is not None:
+        # The projection's root cell decides, as the Findings view and the Explorer column show it: N/A where no
+        # file here ran the rule (off by config, no checker, not run), partial where the count is a lower bound
+        # (the rule did not run on every file, or a checker failed, was skipped or could not read one).
+        cell = view.cell(rule or "")
+        if cell["count"] is None:
+            partial = False
+            if not why:
+                why = [("not-applicable" if cell["state"] in ("off", "none") else "unknown", cell["reason"])]
+        elif cell["state"] == "partial":
+            why, partial = why or [("incomplete", cell["reason"])], True
     return why, partial
 
 
@@ -171,7 +156,7 @@ def ranked(root: Path, findings: Sequence[Finding], wanted: Sequence[str] = ()) 
 
 
 def build(
-    root: Path, result: FindingsResult, tools: Sequence[Tool], rules: Sequence[str] = (), skipped: Skipped = ()
+    root: Path, result: FindingsResult, tools: Sequence[Tool], rules: Sequence[str] = ()
 ) -> dict:
     """The payload both formats print. Paths are relative to ``root``."""
     runs = {r.id: r for r in result.tools}
@@ -186,15 +171,18 @@ def build(
     for row in rows:
         reporters.setdefault(row["rule"], set()).add(row["tool"])
 
+    # The project checkers' files under the root: the projection the CLI's rule status reads.
+    view = Projection(root, result, None, frozenset(f for t in result.tools if t.files for f in t.files if f.startswith(str(root))))
+
     def entry(of: Sequence[Optional[str]], n: int) -> dict:
-        blocked = [_blockers(rule, tools, runs, skipped, reporters.get(rule, set())) for rule in of]
+        blocked = [_blockers(rule, tools, runs, reporters.get(rule, set()), view) for rule in of]
         why = list(dict.fromkeys(reason for reasons, _ in blocked for _, reason in reasons))
         status = _status(blocked)
         # A number only when the status is `ran`: every other status names why.
         return {"count": n if status == "ran" else None, "found": n, "status": status, "partial": status == "partial", "reason": "" if status == "ran" else "; ".join(why)}
 
-    # A skipped srcly checker's rules are still known: their count is N/A, not a misspelling.
-    known = sorted({r for t in tools for r in t.rules} | {r for s in skipped for r in SKIPPED_RULES.get(s[0], ())})
+    # A skipped srcly checker's rules are still known (its plan keeps them): their count is N/A, not a misspelling.
+    known = sorted({r for t in tools for r in t.rules})
     per_rule = [
         {"rule": rule, **entry([rule], found[rule]), "confidence": {t: tiers.get(rule, Counter())[t] for t in TIERS}}
         for rule in wanted or sorted(found, key=stakes.rule_key)
@@ -221,7 +209,6 @@ def build(
         "findings": rows,
         "shown": len(rows),
         "not_checked": [{"checker": r.label, "reason": r.reason} for r in result.tools if not r.ok]
-        + [{"checker": label, "reason": reason} for _, label, reason in skipped]
         + [{"checker": r.label, "reason": _unchecked(rule, why)} for r in result.tools if r.ok for rule, why in r.unchecked.items()]
         + [{"checker": r.label, "reason": _unread(r.unread)} for r in result.tools if r.ok and r.unread],
         # Checked in full, with something to know: the count above stands.
@@ -437,8 +424,7 @@ def run(
         findings = sorted([*result.findings, *found], key=lambda f: (f.path, f.line, f.column, f.tool, f.rule))
         result = FindingsResult(root=result.root, status=result.status, reason=result.reason, tools=[*result.tools, props_run], findings=findings)
         tools = [*tools, props]
-    skipped = typescript.unscheduled(root, stop) + copied_type_casts.unscheduled(root, stop)
-    payload = build(root, result, tools, rules, skipped)
+    payload = build(root, result, tools, rules)
     # Setup advice beside the findings: never a finding, so no count, rank or exit code.
     from app.services import packages as pkgs
 

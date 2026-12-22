@@ -97,7 +97,14 @@ def test_an_unreadable_file_makes_the_run_na_and_keeps_the_other_findings(tmp_pa
     assert tool_run.status == "na"
     assert "src/locked.ts (Permission denied)" in tool_run.reason
     assert [Path(f.path).name for f in findings] == ["view.ts"]
-    # The code viewer shows what was found, under the N/A reason.
+    # The code viewer shows what was found as a lower bound: partial, with the failed run's reason. So does the
+    # tree, which reads the same projection cell.
     result = FindingsResult(root=str(tmp_path.resolve()), status="ok", tools=[tool_run], findings=findings)
     shown = overlay.file_findings(findings[0].path, result)
-    assert shown["status"] == "na" and len(shown["findings"]) == 1
+    assert shown["status"] == "partial" and len(shown["findings"]) == 1
+    assert "src/locked.ts (Permission denied)" in shown["reason"]
+    assert overlay.file_counts(findings[0].path, result)[0] == 1
+    tree = {"type": "folder", "path": str(tmp_path.resolve()), "children": [
+        {"type": "file", "path": str(Path(f).resolve())} for f in files]}
+    view = overlay.apply_to_tree(tree, result)["children"][1]["metrics"]
+    assert view["finding_count"] == 1 and "src/locked.ts (Permission denied)" in view["partial_reasons"]["finding_count"]
