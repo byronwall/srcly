@@ -149,23 +149,27 @@ export function staleWrites(kit: StaleKit, source: TypeScript.SourceFile, file: 
     let signalled = 0;
     const local = (d: Node, env: Env) => env.stack.some((f) => within(d, f));
 
+    /** What a call of `callee` reads: a getter, or a memo or a local helper with everything that one reads. */
+    const readsOfCall = (callee: TypeScript.Expression, depth: number): string[] => {
+      const getter = pair(callee);
+      if (getter?.role === "getter") return [getter.slot.key];
+      const name = nameOf(callee);
+      const d = name && declarationOf(name);
+      if (!d || depth > 3) return [];
+      const init = ts.isVariableDeclaration(d) && d.initializer ? unwrap(d.initializer) : null;
+      const memo = !!init && ts.isCallExpression(init) && row(init.expression)?.state === "memo";
+      const f = memo ? (init.arguments[0] ? functionOf(init.arguments[0], none) : null) : functionOf(callee, none);
+      const body = f && !isAsync(f) ? (f as TypeScript.FunctionLikeDeclaration).body! : null;
+      // `() => () => query()` only makes a function.
+      const through = body && !ts.isFunctionLike(unwrap(body as TypeScript.Expression)) ? readsIn(body, depth + 1) : [];
+      return memo ? [`memo ${d.pos}`, ...through] : through;
+    };
     /**
-     * What a node reads that re-runs a tracked effect: a getter called, a store or props field, or a call of a memo or
-     * a local helper, with everything that one reads. The keys name the state, so `hasQuery()` and `query()` meet.
+     * What a node reads that re-runs a tracked effect: a call, or a store or props field. The keys name the state, so
+     * `hasQuery()` and `query()` meet.
      */
     const readsOf = (n: Node, depth = 0): string[] => {
-      if (ts.isCallExpression(n)) {
-        const getter = pair(n.expression);
-        if (getter?.role === "getter") return n.arguments.length ? [] : [getter.slot.key];
-        const name = nameOf(n.expression);
-        const d = name && declarationOf(name);
-        if (!d || depth > 3) return [];
-        const init = ts.isVariableDeclaration(d) && d.initializer ? unwrap(d.initializer) : null;
-        const memo = !!init && ts.isCallExpression(init) && row(init.expression)?.state === "memo";
-        const f = memo ? (init.arguments[0] ? functionOf(init.arguments[0], none) : null) : functionOf(n.expression, none);
-        const through = f && !isAsync(f) ? readsIn((f as TypeScript.FunctionLikeDeclaration).body!, depth + 1) : [];
-        return memo ? [`memo ${d.pos}`, ...through] : through;
-      }
+      if (ts.isCallExpression(n)) return readsOfCall(n.expression, depth);
       if (!ts.isPropertyAccessExpression(n)) return [];
       let base: TypeScript.Expression = n;
       while (ts.isPropertyAccessExpression(base)) base = unwrap(base.expression);
@@ -183,13 +187,10 @@ export function staleWrites(kit: StaleKit, source: TypeScript.SourceFile, file: 
     /** What re-runs this work: the reads of the effect, or of the source `on` was given. Read again later, the same state still differs between runs. */
     const read = new Set(trigger.reads ? readsIn(entry) : []);
     if (trigger.source) {
-      for (const key of readsIn(trigger.source)) read.add(key);
-      // `on(query, …)` and `on([query, page], …)` name the getter without a call.
-      some(trigger.source, (n) => {
-        const getter = ts.isIdentifier(n) || ts.isPropertyAccessExpression(n) ? pair(n) : null;
-        if (getter?.role === "getter") read.add(getter.slot.key);
-        return false;
-      });
+      // `on(query, …)` and `on([query, page], …)` name what they read without a call.
+      const source = unwrap(trigger.source as TypeScript.Expression);
+      const named = (ts.isArrayLiteralExpression(source) ? [...source.elements] : [source]).map(unwrap);
+      for (const e of named) for (const key of isFn(e) ? readsIn(e) : readsOfCall(e, 0)) read.add(key);
     }
     /** Whether an expression holds something the trigger decides. */
     const carries = (root: Node, env: Env): boolean => {

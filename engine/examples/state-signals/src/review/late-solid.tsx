@@ -247,6 +247,12 @@ export function Helpers(props: { id: number }) {
     setTimeout(() => void api(query()).then(setA), 100); // @late
   });
   createEffect(on(query, () => void setTimeout(() => void api(readQuery("")).then(setA), 100))); // @late
+  createEffect(on(hasQuery, () => void setTimeout(() => void api(query()).then(setA), 100))); // @late
+  const makeRead = () => () => query();
+  createEffect(() => {
+    makeRead();
+    setTimeout(() => void api(query()).then(setA), 100); // making a function reads nothing
+  });
   createEffect(() => {
     if (!hasQuery()) return;
     setTimeout(() => void api(readPage()).then(setA), 100); // the page starts no run
