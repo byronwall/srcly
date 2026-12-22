@@ -123,8 +123,8 @@ def evidence(f: Dict[str, Any], v: Dict[str, Any], titles: Dict[str, str]) -> Li
         return out
     told = set()
     for a in acts:
-        # Two results are two pictures, however many views give each.
-        if f["rule"] == "two-results" and _key(a["does"]) in told:
+        # One result is one picture, however many views give it.
+        if f["rule"] in ("two-results", "unhinted") and _key(a["does"]) in told:
             continue
         told.add(_key(a["does"]))
         here = next((s for s in a["states"] if s in f["states"]), a["states"][0])
@@ -148,10 +148,11 @@ def _changes() -> Dict[str, tuple]:
         "pick-lost": (lambda f, acts, states: acts[0]["in"], lambda g, t: f"Keep the pick when {place(first(g), t)} opens {_list([g['states'][a['to']]['title'] for a in g['acts']])}"),
         "two-results": (by_place, lambda g, t: f"Give {first(g)['do']} in {place(first(g), t)} one result in every view, for {what(g)}"),
         "one-pane-only": (
-            lambda f, acts, states: next(((a["in"], _key(a["do"])) for a in acts if a["dead"])),
-            lambda g, t: next(f"Make {a['do']} work in {place(a, t)} too{on(g)}" for a in g["acts"] if a["dead"]),
+            lambda f, acts, states: _key(acts[0]["do"]),
+            lambda g, t: f"Make {first(g)['do']} work in {_list([place(a, t) for a in g['acts'] if a['dead']])} too{on(g)}",
         ),
-        "unhinted": (by_place, lambda g, t: f"Say on screen that {first(g)['do']} works in {place(first(g), t)}{on(g)}"),
+        # One line of help can name every gesture of its pane.
+        "unhinted": (lambda f, acts, states: acts[0]["in"], lambda g, t: f"Say on screen what {_list([a['do'] for a in g['acts']])} {'do' if len({_key(a['do']) for a in g['acts']}) > 1 else 'does'} in {place(first(g), t)}{on(g)}"),
         "unclear-result": (by_place, lambda g, t: f"Show which result {first(g)['do']} gives before it runs"),
         "no-way-back": (by_place, lambda g, t: f"Add a way back from {first(g)['do']} in {place(first(g), t)}{on(g)}"),
         "pick-ignored": (by_place, lambda g, t: f"Make {first(g)['do']} act on the pick when there is one"),
@@ -161,7 +162,7 @@ def _changes() -> Dict[str, tuple]:
 
 
 def changes(v: Dict[str, Any], titles: Dict[str, str], map_file: str) -> List[Dict[str, Any]]:
-    """``[{text, rule, findings, brief}]``: the open findings by the change that would close them, most first."""
+    """``[{text, rule, findings, brief}]``: the open findings by the change that would close them, most first, hints last."""
     states = {s["id"]: s for s in v["states"]}
     actions = {a["id"]: a for a in v["actions"]}
     kinds = _changes()
@@ -184,7 +185,8 @@ def changes(v: Dict[str, Any], titles: Dict[str, str], map_file: str) -> List[Di
         brief += ["", f"Code: {', '.join(cites)}"] if cites else []
         brief += ["", f"Done when the app does it, `{map_file}` says so, and `srcly journeys show --viewport --map {map_file}` no longer lists {'it' if len(g['findings']) == 1 else 'these'}."]
         out.append({"text": text, "rule": g["rule"], "findings": [f["id"] for f in g["findings"]], "brief": "\n".join(brief)})
-    return sorted(out, key=lambda c: -len(c["findings"]))
+    # A missing hint costs less than a wrong or lost result, so hints come last.
+    return sorted(out, key=lambda c: (c["rule"] == "unhinted", -len(c["findings"])))
 
 
 def render(v: Dict[str, Any], titles: Dict[str, str]) -> List[str]:
