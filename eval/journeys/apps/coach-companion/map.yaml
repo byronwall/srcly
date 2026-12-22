@@ -1,0 +1,388 @@
+# Coach Companion as the journey eval drives it, at commit 17cc990.
+# Surfaces, moves and the plan_next_game scenario come from the app's own map (srcly-maps worktree, e9dd622).
+# Labels the checker did not find in the code are corrected here. No carried odds were changed.
+# Every other p was read from the components and docs/journeys/README.md, before the app was opened.
+map: coach-companion
+title: Coach Companion, journey eval
+subtitle: Every screen of the soccer app and the clicks between them
+modalities: [click]
+verbs: [Click, Drag, Read, Type]
+groups:
+  access: Sign in
+  shell: On every screen
+  season: The season
+  game: One game
+  admin: Settings and admin
+
+surfaces:
+  login:
+    title: Sign in
+    group: access
+    controls: [username, password, Sign in]
+    files: [app/src/components/soccer/LoginPage.tsx]
+    capability: sign-in
+  nav:
+    title: Side navigation
+    group: shell
+    global: true
+    controls:
+      [team and season name, Dashboard, Games, Roster, Positions, Users]
+    note: The team and season name are fixed in the data file; no screen edits them.
+    files: [app/src/components/soccer/AppShell.tsx]
+    capability: team-data
+
+  dashboard:
+    title: Dashboard
+    group: season
+    controls:
+      [Review game plan, View all games, Plan a game, Open schedule, Print, Planned season minutes]
+    files: [app/src/components/soccer/DashboardPage.tsx]
+    capability: dashboard
+  games:
+    title: Games list
+    group: season
+    controls: [Upcoming, Completed, All games, status menu per game, Add game, Manage]
+    note: Lists every game in the file; there is no season filter.
+    files: [app/src/components/soccer/GamesPage.tsx]
+    capability: game-list
+  new_game:
+    title: New game form
+    group: season
+    controls: [opponent, date and times, venue, address, notes, Create]
+    files: [app/src/components/soccer/GamePages.tsx]
+    capability: game-list
+  roster:
+    title: Roster
+    group: season
+    controls: [player table, Add player, edit, active toggle, color, remove]
+    note: One roster for the whole file. Active means "asked about games".
+    files: [app/src/components/soccer/RosterPage.tsx]
+    capability: roster-players
+  player:
+    title: Player profile
+    group: season
+    controls:
+      [preferences card, upcoming availability, planned minutes, game history, position coverage]
+    files:
+      - app/src/components/soccer/PlayerDetailsPage.tsx
+      - app/src/components/soccer/PlayerPreferencesCard.tsx
+      - app/src/components/soccer/PlayerSeasonCoverageCard.tsx
+    capability: player-profile
+
+  game:
+    title: Game page
+    group: game
+    controls:
+      [logistics, In, Out, All in, Capacity, Build schedule, Edit game, Delete game]
+    files:
+      [
+        app/src/components/soccer/GamePages.tsx,
+        app/src/components/soccer/ScheduledGamePlanningDetails.tsx,
+      ]
+    capability: game-availability
+  schedule:
+    title: Schedule editor
+    group: game
+    controls:
+      [
+        Fill all,
+        by position / by player,
+        drag to swap,
+        locks,
+        undo,
+        quality popover,
+        Season impact,
+        Publish schedule,
+        Edit again,
+        Print,
+        Game day,
+      ]
+    files:
+      - app/src/components/soccer/SchedulePage.tsx
+      - app/src/components/soccer/ScheduleToolbar.tsx
+      - app/src/components/soccer/ScheduleGrids.tsx
+      - app/src/components/soccer/ScheduleAssignmentDialog.tsx
+      - app/src/components/soccer/SeasonImpactTable.tsx
+    capability: schedule-edit
+  print:
+    title: Print view
+    group: game
+    controls: [printable grid, position guide]
+    files: [app/src/components/soccer/PrintPage.tsx]
+    capability: schedule-publish
+  live:
+    title: Game day tracker
+    group: game
+    controls: [quarter clock, Start, Current lineup, Bench, Replace from bench, Record player goal, Complete and confirm]
+    note: The clock runs four quarters of two 7-minute segments; events refuse a fifth quarter or a minute past 14.
+    files:
+      [
+        app/src/components/soccer/LivePage.tsx,
+        app/src/components/soccer/LiveGameStatusPanel.tsx,
+        app/src/components/soccer/LiveLineupPanel.tsx,
+        app/src/components/soccer/LiveTrackerDialogs.tsx,
+      ]
+    capability: live-game
+
+  positions:
+    title: Positions
+    group: admin
+    controls: [seven position names, field guide layout]
+    note: The seven positions are fixed in code. This screen renames them and moves them on the field picture; it cannot add or remove one.
+    files: [app/src/components/soccer/PositionSettingsPage.tsx]
+    capability: position-settings
+  users:
+    title: Users
+    group: admin
+    controls: [People with access, Add a user, Remove]
+    note: Administrator only. A new user sees and edits every game and player.
+    files: [app/src/components/soccer/UserSettingsPage.tsx]
+    capability: coach-accounts
+
+transitions:
+  - { from: login, to: dashboard, label: Sign in }
+  - { from: nav, to: dashboard, label: Dashboard }
+  - { from: nav, to: games, label: Games }
+  - { from: nav, to: roster, label: Roster }
+  - { from: nav, to: positions, label: Positions }
+  - { from: nav, to: users, label: Users }
+  - { from: dashboard, to: games, label: View all games }
+  - { from: dashboard, to: new_game, label: Plan a game }
+  - { from: dashboard, to: game, label: Review game plan }
+  - { from: dashboard, to: schedule, label: Open schedule }
+  - { from: dashboard, to: print, label: Print }
+  - { from: games, to: new_game, label: Add game }
+  - { from: games, to: game, label: Manage }
+  - { from: new_game, to: game, label: Create game }
+  - { from: game, to: schedule, label: Build schedule }
+  - { from: schedule, to: print, label: Print }
+  - { from: schedule, to: live, label: Game day }
+  - { from: live, to: schedule, label: Back to schedule }
+  - { from: roster, to: player, label: a player name }
+  - { from: player, to: roster, label: Back to roster }
+
+context: >-
+  Odds are estimates for a coach who uses the app and has been told about each feature once. The data is a fictional
+  team of twelve with four finished games. The next game has no plan yet, except where a scenario says it does.
+
+scenarios:
+  - id: plan_next_game
+    title: Plan and run the next game
+    who: Byron or the assistant coach, the day before a fall game
+    question: Who is coming, what is the rotation, and is it on paper for the sideline?
+    expect:
+      - { value: A published plan and a printout, where: "Schedule editor › Publish schedule, then Print" }
+    # Carried from the older map word for word, odds included. Read against the code at this commit:
+    # step 1, the card is not a link, its "Review game plan" button is; step 3, the button reads "Fill all",
+    # because the app gives every upcoming game an empty draft, so "Generate schedule" never shows.
+    paths:
+      - name: Click through today
+        kind: click
+        steps:
+          - {
+              at: dashboard,
+              verbs: [Click],
+              do: the next match card,
+              see: The game page with every player's answer,
+              p: 0.9,
+              why: The next match is the first card.,
+            }
+          - {
+              at: game,
+              verbs: [Click],
+              do: In or Out for each player,
+              see: Readiness turns ready at seven available,
+              p: 0.9,
+              why: Each row has the three answers side by side.,
+            }
+          - {
+              at: schedule,
+              verbs: [Click],
+              do: Build schedule then Generate,
+              see: A full eight-segment grid with quality notes,
+              p: 0.85,
+              why: The button names the job.,
+            }
+          - {
+              at: schedule,
+              verbs: [Click],
+              do: Publish,
+              see: The plan turns read-only and published,
+              p: 0.85,
+              why: Publish is in the toolbar once the draft is valid.,
+            }
+          - {
+              at: print,
+              verbs: [Click],
+              do: Print,
+              see: The printable grid and position guide,
+              p: 0.9,
+              why: Print sits next to Publish.,
+            }
+
+  - id: mark_player_out
+    title: Record that one player cannot play
+    who: A coach who has just had a text from a parent
+    question: One player is away for the next game. How do I put that in the app?
+    expect:
+      - { value: That player reads Out and nobody else changed, where: Game page › Player availability }
+    paths:
+      - name: Through the next match
+        kind: click
+        steps:
+          # Both odds come from plan_next_game steps 1 and 2 of the older map: the same two controls.
+          - at: dashboard
+            verbs: [Click]
+            do: Review game plan on the next match card
+            see: The game page with every player's answer
+            p: 0.9
+            why: The next match is the first card.
+          - at: game
+            verbs: [Click]
+            do: Out on the player's row
+            see: Out turns red on that row
+            p: 0.9
+            why: Each row has the three answers side by side.
+
+  - id: swap_two_players
+    title: Swap two players in one segment of a published plan
+    who: A coach two days before a game, with the plan already published
+    question: Two girls should trade places for seven minutes. How do I change only that and keep the plan final?
+    expect:
+      - { value: The published plan has the two players swapped in that segment only, where: Schedule editor }
+    paths:
+      - name: Drag one onto the other
+        kind: click
+        steps:
+          - at: schedule
+            via: [dashboard]
+            verbs: [Click]
+            do: Open schedule on the next match card
+            see: The published grid, read-only
+            p: 0.85
+            why: A secondary button in the first card, and its label names the thing.
+          - at: schedule
+            verbs: [Click]
+            do: Edit again
+            see: The grid turns into a draft copy with live cells
+            p: 0.9
+            why: The first solid button in the toolbar, and two lines of text on the page name it.
+          - at: schedule
+            verbs: [Drag]
+            do: one player onto the other inside the segment's column
+            see: The two names trade cells
+            p: 0.7
+            hidden: drag
+            told: "Hint line above the grid: drag within a segment to swap"
+            why: The cells carry no drag mark. The hint is small muted text under a long legend.
+          - at: schedule
+            verbs: [Click]
+            do: Publish schedule
+            see: The badge turns from valid draft to published
+            p: 0.85
+            why: The same Publish as in plan_next_game. A coach who thinks the edit already counts stops here.
+      - name: Click a cell and pick the other player
+        kind: click
+        steps:
+          - { at: schedule, via: [dashboard], verbs: [Click], do: Open schedule on the next match card, p: 0.85, why: As in the drag path. }
+          - { at: schedule, verbs: [Click], do: Edit again, p: 0.9, why: As in the drag path. }
+          - at: schedule
+            verbs: [Click]
+            do: one of the two cells
+            see: The Change assignment dialog
+            p: 0.85
+            why: A cell is a button, and the hint line says to select a cell.
+          - at: schedule
+            verbs: [Click]
+            do: the other player's name in the dialog
+            see: The two names trade cells
+            p: 0.9
+            why: The dialog says that a player already on the field swaps, but the title says only Change assignment.
+          - { at: schedule, verbs: [Click], do: Publish schedule, p: 0.85, why: As in the drag path. }
+    wrong_turns:
+      - { at: schedule, turn: "Leaves after the swap without publishing", cost: The printout and the game day tracker keep the old plan }
+
+  - id: least_goalkeeper
+    title: Find who has been in goal least this season
+    who: A coach choosing the next goalkeeper
+    question: Over the finished games, who has the fewest minutes in goal, and how many?
+    expect:
+      - { value: The player with the smallest Goalkeeper figure before this game, where: Schedule editor › Season impact }
+    paths:
+      - name: Season impact under the next game's plan
+        kind: click
+        steps:
+          - at: schedule
+            via: [dashboard]
+            verbs: [Click]
+            do: Open schedule on the next match card
+            see: The next game's grid
+            p: 0.55
+            why: >-
+              Nothing on the dashboard says that season totals by role sit under one game's schedule. Its own
+              Planned season minutes card and the Roster link both look closer to the question.
+          - at: schedule
+            verbs: [Read]
+            do: down the page to Season impact
+            see: A table of players by role
+            p: 0.8
+            why: Seven position rows and five substitute rows push the table well below the fold, with no link to it.
+          - at: schedule
+            verbs: [Read]
+            do: the smallest second number in the Goalkeeper column
+            see: One player with fewer minutes than the rest
+            p: 0.75
+            why: >-
+              Each cell holds two numbers. The large one is this game; the season figure is the small grey one, twelve
+              rows long and not sorted.
+    wrong_turns:
+      - { at: roster, turn: "Opens each player's profile and compares them by hand", cost: "Twelve pages; right, but slow" }
+      - { at: dashboard, turn: "Answers from Planned season minutes", cost: "That is all field time, not time in goal" }
+
+  - id: game_day_sub
+    title: Record a substitution during the game
+    who: A coach on the sideline as the game kicks off
+    question: One girl comes off and another goes on for her. How do I keep the record right?
+    expect:
+      - { value: "An event that says who replaced whom, and the new lineup", where: Game day tracker › Recent events }
+    paths:
+      - name: Game day tracker
+        kind: click
+        steps:
+          - at: schedule
+            via: [dashboard]
+            verbs: [Click]
+            do: Open schedule on the next match card
+            see: The published grid with Game day above it
+            p: 0.85
+            why: >-
+              The same button as in swap_two_players. Game mode has no link on the dashboard, so the coach must know
+              that it sits behind the schedule.
+          - at: live
+            verbs: [Click]
+            do: Game day
+            see: The clock, the bench and the current lineup
+            p: 0.9
+            why: The label is the coach's own word, on a small outline button at the top right.
+          - at: live
+            verbs: [Click]
+            do: Start
+            see: The clock runs and the lineup buttons come alive
+            p: 0.85
+            why: >-
+              The largest button on the page. A coach who goes straight for the player finds every lineup button
+              disabled, and no text says that the clock must start first.
+          - at: live
+            verbs: [Click]
+            do: the player coming off, in Current lineup
+            see: A dialog with the bench and the field players
+            p: 0.85
+            why: A plain tile, but the line above it says to tap a position for a bench replacement.
+          - at: live
+            verbs: [Click]
+            do: the player going on, under Replace from bench
+            see: Substitution recorded
+            p: 0.95
+            why: The dialog lists the bench by name, first.
+    wrong_turns:
+      - { at: schedule, turn: "Edits the published plan instead", cost: The plan changes and the game record stays empty }
