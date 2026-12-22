@@ -1,0 +1,71 @@
+map: shop
+title: Lantern Shop
+subtitle: What customers come to do
+modalities: [click]
+surfaces:
+  home: {title: Home page, controls: [search box, "my orders"]}
+  results: {title: Search results}
+  lamp: {title: Lamp page}
+  basket: {title: Basket}
+  orders: {title: Order history}
+  help: {title: Help centre}
+  returns: {title: Returns form}
+transitions:
+  - {from: home, to: results, label: a search}
+  - {from: results, to: lamp, label: a lamp}
+  - {from: lamp, to: basket, label: a buy button}
+  - {from: home, to: orders, label: my orders}
+  - {from: orders, to: help, label: a help link}
+  - {from: help, to: returns, label: a returns link}
+  - {from: orders, to: returns, label: a return button}
+  - {from: orders, to: lamp, label: a past lamp}
+scenarios:
+  - id: buy_lamp
+    title: Buy a lamp by name
+    who: A returning customer
+    question: Can I buy the lamp I saw last week?
+    paths:
+      - name: Search and buy
+        kind: click
+        steps:
+          - {at: results, do: type the name, p: 0.95, why: A name in a visible box.}
+          - {at: lamp, do: the lamp in the results, p: 0.9, why: One close match.}
+          - {at: basket, do: the buy button, p: 0.95, why: A labelled button.}
+  - id: track_parcel
+    title: See where a parcel is
+    who: A customer who waits for a delivery
+    question: When will my parcel come?
+    paths:
+      - name: Order history
+        kind: click
+        steps:
+          - {at: orders, do: my orders, p: 0.85, why: A link in the page head.}
+          - {at: orders, do: read the last scan, p: 0.8, why: The scan uses carrier words.}
+  - id: return_gift
+    title: Send back a gift without the receipt
+    who: A person who was given a lamp
+    question: Can I return this with no order number?
+    paths:
+      - name: Help centre
+        kind: click
+        steps:
+          - {at: orders, do: look for the order, p: 0.8, why: They have no order of their own.}
+          - {at: help, do: the help link, p: 0.7, why: A small link under an empty list.}
+          - {at: returns, do: the gift article among all returns articles, p: 0.35, why: No article has gift in its title.}
+          - {at: returns, do: fill in the form without an order number, p: 0.9, why: The field says optional.}
+  - id: buy_again
+    title: Order the same bulbs again
+    who: A customer whose bulb broke
+    question: Which bulb did I buy?
+    paths:
+      - name: From memory
+        kind: click
+        steps:
+          - {at: results, do: search for the bulb, p: 0.4, why: Many bulbs look the same.}
+          - {at: lamp, do: guess the right one, p: 0.25, why: No row says that they bought it.}
+      - name: Order history
+        kind: click
+        steps:
+          - {at: orders, do: my orders, p: 0.85, why: A link in the page head.}
+          - {at: lamp, do: the bulb in the old order, p: 0.6, why: The rows do not look like links.}
+          - {at: basket, do: the buy button, p: 0.95, why: A labelled button.}

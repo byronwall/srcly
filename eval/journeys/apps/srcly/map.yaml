@@ -182,6 +182,8 @@ scenarios:
       - name: Click through today
         kind: click
         steps:
+          # post-golden: the whole job has a shorter way that this map does not have. The strip above the tree already says
+          # "Top Complexity (max) chooseCarrier in carriers.ts" on the first screen, and a click on it opens that function.
           - at: explorer
             verbs: [Click]
             do: the Hot Spots tab above the explorer list (it opens on Tree)
@@ -350,6 +352,8 @@ scenarios:
       - name: Hide from the tree row today
         kind: click
         steps:
+          # post-golden: the button shows only over the name, not over the rest of the row (TreeNode.tsx: group-hover on the
+          # name cell, not on the row). A mouse on the row's numbers shows nothing.
           - at: explorer
             verbs: [Hover]
             do: the file's row in the tree
@@ -403,6 +407,8 @@ scenarios:
       - name: Pin in the metric menu today
         kind: click
         steps:
+          # post-golden: at 1280 px the summary (the inspector) is not on the first screen. It opens over the map after a click
+          # on a file, so a person who wants to check the result has one more step.
           - at: treemap
             verbs: [Click]
             do: the Color menu above the map
