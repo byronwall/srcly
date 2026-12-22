@@ -216,12 +216,14 @@ export function parseLocation(search: string): Location {
   const legacy = params.get(LEGACY_FOCUS_PARAM);
   const rawAt = params.get(AT_PARAM) ?? (legacy !== null ? legacy : "");
   const rawView = params.get(VIEW_PARAM);
-  const view: View =
+  const named: View =
     rawView === "graph" || rawView === "treemap" || rawView === "scatter" || rawView === "changes" || rawView === "capabilities" || rawView === "flows" || rawView === "journeys" || rawView === "findings"
       ? rawView
       : legacy !== null
         ? "graph"
         : "treemap";
+  // A 2x2 preset (`preset=findings`) belongs to the 2x2 view: on any other view it opens that view, not a plain treemap.
+  const view: View = params.get("preset") && named !== "scatter" ? "scatter" : named;
   const open = (params.get(OPEN_PARAM) ?? "").split(",").map(normalizeAt).filter(Boolean);
   // An anchor replaces the route: the graph is in Data flow mode either way, never both.
   const anchor = view === "graph" && parseAnchors(params.get(ANCHOR_PARAM) ?? undefined).length ? params.get(ANCHOR_PARAM) : null;

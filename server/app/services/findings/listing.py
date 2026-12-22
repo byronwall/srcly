@@ -63,6 +63,29 @@ Blocker = tuple[RuleStatus, str]
 """One reason a count is not complete, with the status it gives the rule."""
 
 
+def checkers_of(
+    rule: Optional[str], tools: Sequence[Tool], skipped: Skipped = (), reporters: Sequence[str] = ()
+) -> tuple[list[Tool], list, str, list[Tool], Optional[str]]:
+    """
+    The tools that could report ``rule`` (``None``: every tool), the skipped checkers that could have, the name
+    to give them, the tools that declare the rule, and the project tool family that names rules this way.
+    The rule list's status and the Findings view's per-rule N/A both read this.
+    """
+    if rule is None:
+        return list(tools), list(skipped), "checker", [], None
+    owners = [t for t in tools if rule in t.rules]
+    skipped_owners = [s for s in skipped if rule in SKIPPED_RULES.get(s[0], ())]
+    # An ast-grep id is the project's choice, so it may also be an eslint rule's name.
+    shared = all(t.tool == "ast-grep" for t in owners)
+    family = None if owners or skipped_owners else _family(rule)
+    if owners and shared:
+        # The tool that names rules this way may report it too (an id `F401` is also ruff's), so its failure blocks it.
+        family = _family(rule)
+    checkers = [t for t in tools if t in owners or t.tool == family or t.id in reporters]
+    left_out = [s for s in skipped if s[0] == family or s in skipped_owners]
+    return checkers, left_out, " or ".join(t.label for t in owners) or f"{family} run", owners, family
+
+
 def _blockers(
     rule: Optional[str], tools: Sequence[Tool], runs: dict[str, ToolRun], skipped: Skipped, reporters: set[str]
 ) -> tuple[list[Blocker], bool]:
@@ -72,19 +95,7 @@ def _blockers(
     it, so the count is partial, not N/A. ``reporters``: the tools that found
     something for ``rule``.
     """
-    checkers, left_out, name = list(tools), list(skipped), "checker"
-    if rule is not None:
-        owners = [t for t in tools if rule in t.rules]
-        skipped_owners = [s for s in skipped if rule in SKIPPED_RULES.get(s[0], ())]
-        # An ast-grep id is the project's choice, so it may also be an eslint rule's name.
-        shared = all(t.tool == "ast-grep" for t in owners)
-        family = None if owners or skipped_owners else _family(rule)
-        if owners and shared:
-            # The tool that names rules this way may report it too (an id `F401` is also ruff's), so its failure blocks it.
-            family = _family(rule)
-        checkers = [t for t in tools if t in owners or t.tool == family or t.id in reporters]
-        left_out = [s for s in skipped if s[0] == family or s in skipped_owners]
-        name = " or ".join(t.label for t in owners) or f"{family} run"
+    checkers, left_out, name, owners, family = checkers_of(rule, tools, skipped, reporters)
     why: list[Blocker] = [(runs[t.id].outcome, runs[t.id].reason) for t in checkers if not runs[t.id].ok]
     why += [
         ("incomplete", f"{runs[t.id].label}: {reason}")

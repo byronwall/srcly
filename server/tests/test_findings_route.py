@@ -60,7 +60,7 @@ def test_payload_counts_what_was_found_and_names_a_checker_that_did_not_run(tmp_
     assert got["total"] == len(result.findings) == 1
     assert not got["complete"]  # eslint did not run, so the total is not the whole story
     assert any("eslint is not installed" in c["reason"] for c in got["not_checked"])
-    assert got["rules"] == [{"rule": "duplicate-type", "stakes": "style", "source": "checks", "count": 1, "status": "ran", "reason": ""}]
+    assert got["rules"] == [{"rule": "duplicate-type", "stakes": "style", "source": "checks", "count": 1, "outside": 0, "status": "ran", "reason": ""}]
 
     running = surface.payload(root, FindingsResult(root=str(root), status="running"), [])
     assert (running["status"], running["total"], running["rows"]) == ("running", None, [])
@@ -129,7 +129,7 @@ def test_dataflow_findings_rank_with_the_checks_and_never_move_the_checks_total(
     assert not {"outside-write", "io-site"} & {r["rule"] for r in flow_rows}
     # One rank order across both sources: the dropped promise (a bug) first, then dead, then style.
     assert [r["stakes"] for r in got["rows"]][:2] == ["bug", "dead"] and got["rows"][-1]["stakes"] == "style"
-    assert {"rule": "impossible-defense", "stakes": "dead", "source": "dataflow", "count": 2, "status": "ran", "reason": ""} in got["rules"]
+    assert {"rule": "impossible-defense", "stakes": "dead", "source": "dataflow", "count": 2, "outside": 0, "status": "ran", "reason": ""} in got["rules"]
     assert surface.payload(root, result, [], at="src/View.tsx", flow=FactsReport(str(root), "ok", result=_result()))["dataflow"]["total"] == 2
 
     # Never run, or run on older source: no rows, the reason named, no subtotal.

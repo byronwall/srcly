@@ -1,6 +1,8 @@
 import { For, Show, createResource } from "solid-js";
 import { cx } from "../ui/classes";
 import { notChecked, type FindingsTool } from "../../utils/metricsStore";
+import { scanStore } from "../../state/scanStore";
+import { openFindings } from "../../viz/findings/open";
 
 type Finding = {
   line: number;
@@ -28,17 +30,33 @@ const toolName = (tools: FindingsTool[], id: string) => tools.find((t) => t.id =
 /**
  * The lint/type-check findings for the file: the evidence behind Findings
  * and Errors, labelled with the checker that ran. Click one to go to its line.
+ * It reads them again when the scan's checks finish, and links to the file's
+ * findings in the Findings view.
  */
 export function FileFindings(props: { path: string; onJump: (line: number) => void }) {
-  const [data] = createResource(() => props.path, fetchFindings);
+  const status = () => (scanStore.data()?.findings as { status?: string } | undefined)?.status;
+  const [data] = createResource(() => ({ path: props.path, status: status() }), (k) => fetchFindings(k.path));
+  const root = () => String(scanStore.data()?.path ?? "");
+  const inScan = () => Boolean(scanStore.scanId() && root() && props.path.startsWith(root()));
   return (
-    <section class="mt-4 border-t border-[var(--plc-divider)] pt-2.5" aria-label="Findings">
+    <section class="mb-3 border-b border-[var(--plc-divider)] pb-2.5" aria-label="Findings">
       <h3 class="mb-1 flex items-baseline gap-2 pl-1.5 text-[11px] font-semibold uppercase tracking-wide text-[var(--plc-on-subtle)]">
         Findings
         <Show when={data()?.status === "ok"}>
           <span class="plc-data-sm font-normal normal-case tracking-normal text-[var(--plc-on-disabled)]">
             {data()!.findings.length}
           </span>
+        </Show>
+        <Show when={inScan()}>
+          <button
+            type="button"
+            class="ml-auto pr-1.5 font-normal normal-case tracking-normal text-[var(--plc-accent)] hover:underline"
+            title="List this file's findings, ranked, in the Findings view"
+            data-file-findings-view
+            onClick={() => openFindings(props.path)}
+          >
+            In Findings view →
+          </button>
         </Show>
       </h3>
       <Show
@@ -101,7 +119,7 @@ export function FileFindings(props: { path: string; onJump: (line: number) => vo
                           <span class="truncate">{toolName(res().tools, f.tool)}</span>
                           <span class="plc-data-sm ml-auto shrink-0">L{f.line}</span>
                         </div>
-                        <div class="line-clamp-2 text-[12px] text-[var(--plc-on-surface)]">{f.message.split("\n")[0]}</div>
+                        <div class="whitespace-pre-line text-[12px] leading-snug text-[var(--plc-on-surface)]">{f.message}</div>
                       </button>
                     </li>
                   )}

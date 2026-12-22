@@ -55,6 +55,8 @@ test("the Findings view lists every finding, filters by rule and opens the code 
   await row.locator("button").first().click();
   await expect(page).toHaveURL(new RegExp(`code=[^&]*%40\\d+.*frow=${id}`));
   await expect(page.getByRole("dialog")).toBeVisible();
+  // The code view's own findings list sits above the metrics and links back here.
+  await expect(page.getByRole("dialog").locator("[data-file-findings-view]")).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(page.getByRole("dialog")).toHaveCount(0);
   await expect(page).not.toHaveURL(/code=/);

@@ -89,6 +89,7 @@ export function HotSpotList(props: {
       metric={props.metric}
       cohort={props.cohort}
       score={score}
+      findings={props.metric === "finding_count" || props.metric === "error_count"}
       tabbable={index === Math.min(active(), rowCount() - 1)}
       onFocus={() => setActive(index)}
       onKeyDown={(e) => onKeyDown(index, e)}

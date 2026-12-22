@@ -33,6 +33,10 @@ export function MetricsSidebar(props: {
     <aside class="flex w-72 shrink-0 flex-col overflow-hidden border-r border-[var(--plc-border)] bg-[var(--plc-surface)]">
       <div class="min-h-0 flex-1 overflow-y-auto px-3 pb-3 pt-2.5">
         {props.ledger}
+        {/* What to fix comes before what to measure: the file's findings sit above its metrics. */}
+        <Show when={commitsPath()} keyed>
+          {(path) => <FileFindings path={path} onJump={props.onJumpToFinding} />}
+        </Show>
         <Show
           when={props.fileNode || props.scopeNode}
           fallback={
@@ -61,7 +65,6 @@ export function MetricsSidebar(props: {
         <Show when={commitsPath()} keyed>
           {(path) => (
             <>
-              <FileFindings path={path} onJump={props.onJumpToFinding} />
               {props.effects}
               <RecentCommits path={path} />
               <FileJourneys path={path} />

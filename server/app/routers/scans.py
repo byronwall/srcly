@@ -130,10 +130,10 @@ def get_findings_rows(job_id: str, at: str = "") -> dict:
     from app.services.findings import surface
 
     job = _job_or_404(job_id)
-    result = job.findings_result()
+    result = _findings_once_scanned(job)
     tools, skipped = _planned(result) if result.status == "ok" else ([], [])
     flow = dataflow_facts.snapshot(job.root_path, job.fingerprint)
-    return surface.payload(Path(result.root), result, tools, skipped, at.strip("/"), flow, job.file_paths())
+    return surface.payload(Path(result.root), result, tools, skipped, at.strip("/"), flow, job.file_paths() if result.status == "ok" else None)
 
 
 @router.get("/{job_id}/findings/counts")
@@ -141,16 +141,32 @@ def get_findings_counts(job_id: str, rule: str = "", stakes: str = "") -> dict:
     """
     How many findings of ``rule`` (and ``stakes``) each file and folder holds, relative to the scan root, each
     finding once per folder: the Explorer's column for a rule picked in the Findings view. Null while the
-    checks run or when they did not.
+    checks run or when they did not. ``na``: where nothing could report ``rule`` (N/A, with why), never 0.
     """
     from app.services.findings import surface
 
     job = _job_or_404(job_id)
-    result = job.findings_result()
+    result = _findings_once_scanned(job)
     if result.status != "ok":
-        return {"status": result.status, "counts": None}
+        return {"status": result.status, "counts": None, "na": {}}
     flow = dataflow_facts.snapshot(job.root_path, job.fingerprint)
-    return {"status": "ok", "counts": surface.counts(Path(result.root), result, rule, stakes, flow, job.file_paths())}
+    root, files = Path(result.root), job.file_paths()
+    return {
+        "status": "ok",
+        "counts": surface.counts(root, result, rule, stakes, flow, files),
+        "na": surface.unchecked(root, result, rule, _planned(result)[0], flow, files),
+    }
+
+
+def _findings_once_scanned(job: ScanJob):
+    """The scan's checks, read as still running until the scan has a tree: the view counts only the tree's files."""
+    from app.services.findings.model import FindingsResult
+
+    if job.phase != "complete":
+        if job.phase in TERMINAL_PHASES:
+            return FindingsResult(root=str(job.root_path), status="na", reason=f"The scan did not finish ({job.phase})")
+        return FindingsResult(root=str(job.root_path), status="running")
+    return job.findings_result()
 
 
 class ChecksRequest(BaseModel):

@@ -12,6 +12,7 @@ import PresetPicker from "./PresetPicker";
 import { buildPoints, groupByQuadrant, unavailableReason, type QuadrantId, type ScatterCohort, type ScatterPoint } from "./quadrants";
 import ScatterPlot from "./ScatterPlot";
 import QuadrantPanel from "./QuadrantPanel";
+import { openFindings } from "../findings/open";
 
 type Point = ScatterPoint<Node>;
 type Cut = { x: number; y: number };
@@ -139,6 +140,7 @@ export default function ScatterView(props: {
         onZoom: props.onZoom,
         onSelectNode: props.onSelectNode,
         onAct: props.onActNode,
+        onFindings: (node: any) => openFindings(node.path),
         selectedPath: () => props.selectedPath,
         get rootData() {
           return props.data;
