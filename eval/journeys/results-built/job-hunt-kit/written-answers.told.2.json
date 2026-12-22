@@ -1,0 +1,65 @@
+{
+ "case": "written-answers",
+ "brief": "told",
+ "n": 2,
+ "model": "claude-sonnet-5-5",
+ "commit": "11e178bf2c78debd51935cfe2511026027445436",
+ "cost": 0.0393506,
+ "end": {
+  "outcome": "done",
+  "answer": "Two employers got a written answer from you. The Writing page lists only these two, and its All tab also shows 2.\n1. Lumen Ledger (Senior Full-Stack Engineer, Reports), answered Dec 3. The question was \"Why are you interested in Lumen Ledger?\" The answer rests on ACME-01, your reporting dashboard work at Acme (export tickets fell by about 70%).\n2. Quillmark (Frontend Engineer, Developer Experience), answered Dec 6. The question was \"What interests you about developer tools?\" The answer rests on PROJ-02, your Chartlet project (a 6 KB chart library).\nBoth answers also list ANS-02 as a source. I take that to be a shared answer record rather than a piece of work, but I didn't open it to check.",
+  "ease": 6,
+  "hardest": "The Writing page opened showing only Dec 6, so at first it looked as if there was one answer. I had to click \"Show all dates\" to find the Dec 3 answer. I also couldn't tell what ANS-02 is.",
+  "ok": true,
+  "url": "/writing?sel=postings%2Flumen-ledger%2Fsenior-full-stack-engineer-reports.md%23a1&scope=all",
+  "actions": 3,
+  "seconds": 14
+ },
+ "log": [
+  {
+   "act": "click",
+   "expect": "open Writing",
+   "last": "first_action",
+   "ms": 4852,
+   "label": "a: Writing",
+   "editable": false,
+   "x": 67,
+   "y": 316,
+   "url": "/writing?sel=postings%2Fquillmark%2Ffrontend-engineer-developer-experience.md%23a1",
+   "hits": [
+    0
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "show all",
+   "last": "first_action",
+   "ms": 7270,
+   "label": "button: Show all dates",
+   "editable": false,
+   "x": 604,
+   "y": 133,
+   "url": "/writing?sel=postings%2Fquillmark%2Ffrontend-engineer-developer-experience.md%23a1&scope=all",
+   "hits": [
+    0,
+    1
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "open Lumen answer",
+   "last": "as_expected",
+   "ms": 9462,
+   "label": "button: Why are you interested in Lumen Ledger? Dec 3 Lumen Ledger · Senior Full-Stack Engineer, Reports I like owning a feature from the sketch to the metric. At Acme ",
+   "editable": false,
+   "x": 380,
+   "y": 185,
+   "url": "/writing?sel=postings%2Flumen-ledger%2Fsenior-full-stack-engineer-reports.md%23a1&scope=all",
+   "hits": [
+    0,
+    1,
+    2
+   ]
+  }
+ ]
+}

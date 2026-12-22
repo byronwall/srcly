@@ -1,0 +1,111 @@
+{
+ "case": "written-answers",
+ "brief": "cold",
+ "n": 2,
+ "model": "claude-sonnet-5-5",
+ "commit": "11e178bf2c78debd51935cfe2511026027445436",
+ "cost": 0.0672521,
+ "end": {
+  "outcome": "done",
+  "answer": "Two employers got a written answer from you (Writing page, all dates, Dec 3–Dec 6):\n1. Lumen Ledger (Senior Full-Stack Engineer, Reports), Dec 3. The question was \"Why are you interested in Lumen Ledger?\" The answer rests on ACME-01, \"Reporting dashboard in React\" at Acme Logistics. That is the dashboard you built, and export support tickets fell about 70% afterward.\n2. Quillmark (Frontend Engineer, Developer Experience), Dec 6. The question was \"What interests you about developer tools?\" The answer rests on PROJ-02, \"Chartlet, a small chart library\". It's your personal side project, a 6 KB SVG chart library with about 900 GitHub stars.\nBoth answers also list ANS-02 as a source. I didn't open it. Both work items show as confirmed.",
+  "ease": 6,
+  "hardest": "The Writing page defaulted to the newest date only (1 answer). I had to notice \"Show all dates\" to find the second answer.",
+  "ok": true,
+  "url": "/writing?sel=postings%2Fquillmark%2Ffrontend-engineer-developer-experience.md%23a1&scope=all",
+  "actions": 6,
+  "seconds": 21
+ },
+ "log": [
+  {
+   "act": "click",
+   "expect": "Writing page",
+   "last": "first_action",
+   "ms": 3473,
+   "label": "a: Writing",
+   "editable": false,
+   "x": 67,
+   "y": 316,
+   "url": "/writing?sel=postings%2Fquillmark%2Ffrontend-engineer-developer-experience.md%23a1",
+   "hits": [
+    0
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "show all",
+   "last": "as_expected",
+   "ms": 5936,
+   "label": "button: Show all dates",
+   "editable": false,
+   "x": 604,
+   "y": 133,
+   "url": "/writing?sel=postings%2Fquillmark%2Ffrontend-engineer-developer-experience.md%23a1&scope=all",
+   "hits": [
+    0,
+    1
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "open Lumen answer",
+   "last": "as_expected",
+   "ms": 8322,
+   "label": "button: Why are you interested in Lumen Ledger? Dec 3 Lumen Ledger · Senior Full-Stack Engineer, Reports I like owning a feature from the sketch to the metric. At Acme ",
+   "editable": false,
+   "x": 400,
+   "y": 185,
+   "url": "/writing?sel=postings%2Flumen-ledger%2Fsenior-full-stack-engineer-reports.md%23a1&scope=all",
+   "hits": [
+    0,
+    1,
+    2
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "see ACME-01 detail",
+   "last": "as_expected",
+   "ms": 11775,
+   "label": "a: ACME-01",
+   "editable": false,
+   "x": 995,
+   "y": 164,
+   "url": "/writing?sel=postings%2Flumen-ledger%2Fsenior-full-stack-engineer-reports.md%23a1&scope=all",
+   "hits": [
+    0,
+    1,
+    2
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "open Quillmark answer",
+   "last": "as_expected",
+   "ms": 14438,
+   "label": "button: What interests you about developer tools? Dec 6 Quillmark · Frontend Engineer, Developer Experience I maintain Chartlet, a 6 KB chart library, so I know what it",
+   "editable": false,
+   "x": 400,
+   "y": 256,
+   "url": "/writing?sel=postings%2Fquillmark%2Ffrontend-engineer-developer-experience.md%23a1&scope=all",
+   "hits": [
+    0,
+    1
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "see PROJ-02",
+   "last": "as_expected",
+   "ms": 16631,
+   "label": "a: PROJ-02",
+   "editable": false,
+   "x": 995,
+   "y": 144,
+   "url": "/writing?sel=postings%2Fquillmark%2Ffrontend-engineer-developer-experience.md%23a1&scope=all",
+   "hits": [
+    0,
+    1
+   ]
+  }
+ ]
+}

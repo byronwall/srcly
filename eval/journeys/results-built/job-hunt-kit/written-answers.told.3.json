@@ -1,0 +1,97 @@
+{
+ "case": "written-answers",
+ "brief": "told",
+ "n": 3,
+ "model": "claude-sonnet-5-5",
+ "commit": "11e178bf2c78debd51935cfe2511026027445436",
+ "cost": 0.059915600000000006,
+ "end": {
+  "outcome": "done",
+  "answer": "Two employers got a written answer from you. The Writing page, with all dates shown, lists only these two.\n\n1. **Lumen Ledger** (Senior Full-Stack Engineer, Reports), answered Dec 3. The question was \"Why are you interested in Lumen Ledger?\" The answer rests on **ACME-01**, \"Reporting dashboard in React\", from your Acme Logistics work. That claim is confirmed. It says export-related support tickets fell from about 30 to about 8 a month. The proof is the support team's monthly ticket report. The limit is that a designer owned the visual design. The answer is also tagged with ANS-02 (\"Why product engineering?\"). That is a draft saved answer, and it cites ACME-01 itself.\n\n2. **Quillmark** (Frontend Engineer, Developer Experience), answered Dec 6. The question was \"What interests you about developer tools?\" The answer rests on **PROJ-02**, your Chartlet chart library project. It is also tagged with ANS-02. I didn't open PROJ-02, so I haven't checked its proof and limits.",
+  "ease": 6,
+  "hardest": "The Writing page defaulted to showing only the newest date, so it hid the Lumen answer until I chose \"Show all dates\".",
+  "ok": true,
+  "url": "/writing?sel=postings%2Flumen-ledger%2Fsenior-full-stack-engineer-reports.md%23a1&scope=all",
+  "actions": 5,
+  "seconds": 18
+ },
+ "log": [
+  {
+   "act": "click",
+   "expect": "Writing page",
+   "last": "first_action",
+   "ms": 3202,
+   "label": "a: Writing",
+   "editable": false,
+   "x": 67,
+   "y": 316,
+   "url": "/writing?sel=postings%2Fquillmark%2Ffrontend-engineer-developer-experience.md%23a1",
+   "hits": [
+    0
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "show all",
+   "last": "as_expected",
+   "ms": 5504,
+   "label": "button: Show all dates",
+   "editable": false,
+   "x": 604,
+   "y": 133,
+   "url": "/writing?sel=postings%2Fquillmark%2Ffrontend-engineer-developer-experience.md%23a1&scope=all",
+   "hits": [
+    0,
+    1
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "open Lumen answer",
+   "last": "as_expected",
+   "ms": 7657,
+   "label": "button: Why are you interested in Lumen Ledger? Dec 3 Lumen Ledger · Senior Full-Stack Engineer, Reports I like owning a feature from the sketch to the metric. At Acme ",
+   "editable": false,
+   "x": 380,
+   "y": 185,
+   "url": "/writing?sel=postings%2Flumen-ledger%2Fsenior-full-stack-engineer-reports.md%23a1&scope=all",
+   "hits": [
+    0,
+    1,
+    2
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "see claim ACME-01",
+   "last": "as_expected",
+   "ms": 10711,
+   "label": "a: ACME-01",
+   "editable": false,
+   "x": 995,
+   "y": 164,
+   "url": "/writing?sel=postings%2Flumen-ledger%2Fsenior-full-stack-engineer-reports.md%23a1&scope=all",
+   "hits": [
+    0,
+    1,
+    2
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "see ANS-02",
+   "last": "as_expected",
+   "ms": 12889,
+   "label": "a: ANS-02",
+   "editable": false,
+   "x": 939,
+   "y": 164,
+   "url": "/writing?sel=postings%2Flumen-ledger%2Fsenior-full-stack-engineer-reports.md%23a1&scope=all",
+   "hits": [
+    0,
+    1,
+    2
+   ]
+  }
+ ]
+}

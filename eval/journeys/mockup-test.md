@@ -2,6 +2,31 @@
 
 [fields-test.md](fields-test.md) ends with an open question: can a flow be tested before it is built? This test drives one job on a clickable mockup of a fix, then builds the fix and drives the same job again.
 
+## Result: the mockup predicted the built page
+
+| Page | Right answer | Case's own check | Showed all dates | Median actions | Cost |
+| --- | --- | --- | --- | --- | --- |
+| Today | 1 of 6 | 1 of 6 | 1 of 6 | 8.5 | $0.72 |
+| Mockup | 6 of 6 | 3 of 6 | 6 of 6 | 5 | $0.45 |
+| Built | 6 of 6 | 6 of 6 | 6 of 6 | 3 | $0.29 |
+
+Both pairs in the rule are equal, so the prediction holds, and the fix worked. **By the case's own check it would not hold** (3 against 6). That check turned down three right mockup answers. The fault was found and the second verdict fixed after the mockup runs and before the app changed ([below](#a-fault-in-the-check-found-after-the-mockup-runs-and-before-the-app-changed)).
+
+What the runs show:
+
+- **The first three clicks were the same in all 12 runs:** Writing, Show all dates, the Lumen Ledger row. The mockup predicted the path, not only the count.
+- **The mockup made the job look longer.** Its median was 5 actions, against 3. Two of its runs left Writing to check other pages; no run on the built page did. One of them met a link that the mockup does not follow.
+- **The mockup also predicted the complaint.** All 12 runs say that Writing opening on the newest date was a hard moment. Three agents asked for every date by default. The fix is enough to finish the job, but it leaves that choice open.
+
+What this cannot show:
+
+- **Six runs a side is few.** 6 of 6 fits any true rate above about 54% (95% interval). A mockup that finishes 60% of the time and a page that finishes 100% could look the same here. The gain over today, 1 of 6 to 6 of 6, is larger than chance (p = 0.015, Fisher's exact test).
+- **It does not show that a mockup can catch a bad fix.** Both sides passed, as expected, and "it will work" was my guess before any run. A stronger test drives a mockup of a fix that fails when built, or a mockup of today's page, which should fail 5 of 6.
+- **This mockup is close to the page.** It is the app's own HTML and styles with one line added, and the built page matches it. A rough sketch, or a new screen, may not predict as well.
+- One job, one model, one app. The same agent drew the mockup, built the page and wrote the prediction.
+
+The built page differs from the mockup in small ways: a hover tint stays on the button after a click, a source popover sits 2 px lower, and every control on the other pages works. The fix is commit `11e178b` in [job-hunt-kit 5](https://github.com/byronwall/job-hunt-kit/pull/5).
+
 ## Setup, fixed before the first run
 
 **The job** is `written-answers` in Job Hunt kit. It fails 5 of 6 runs today. Writing opens on the newest date, its count says "All 1", and agents report one answer as the full list.
