@@ -48,19 +48,31 @@ jobs:
   # `build` is a required check. It waits for the three code jobs below, which
   # run side by side, and passes only when each of them passed (or, on a
   # docs-only PR, when each was skipped).
+  # The server tests run in two parts on two runners: the mutate and capabilities
+  # tests (real subprocess and git work) in `heavy`, every other file in `rest`.
+  # A new test file goes to `rest`.
   server:
     needs: changes
     if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [heavy, rest]
+    env:
+      HEAVY: tests/test_mutate.py tests/test_capabilities.py
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/setup
       - name: Lint server
+        if: matrix.part == 'rest'
         working-directory: server
         run: uv run --locked ruff check
       - name: Test server
         working-directory: server
-        run: uv run --locked pytest -n 4
+        run: |
+          if [ "${{ matrix.part }}" = heavy ]; then set -- $HEAVY; else set -- $(printf -- '--ignore=%s ' $HEAVY); fi
+          uv run --locked pytest -n 4 --durations=40 "$@"
 
   engine:
     needs: changes
@@ -144,7 +156,7 @@ jobs:
         part: [dataflow, rest]
     env:
       PART: ${{ matrix.part }}
-      SPECS: "(^| )(dataflow|dataflow-checks|compare|findings|treemap)\\.spec\\.ts "
+      SPECS: "(^| )(dataflow|dataflow-checks|compare|findings|treemap|symbols)\\.spec\\.ts "
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/setup
