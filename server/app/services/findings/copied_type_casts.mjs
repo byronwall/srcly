@@ -301,9 +301,11 @@ function returnsUnproven(fn, depth) {
 // value an optional call on one returned, from a `!`-asserted declaration, or from a
 // "use server" parameter. The walk is memoized per node and bounded: a cycle or a walk
 // past the budget counts as unproven.
-const proven = new Map();
+// `direct` asks about the guarded value itself; without it, about an object the guard reads through.
+const proven = { true: new Map(), false: new Map() };
 const BUDGET = 64;
-const TEST_FILE = /(^|[\\/])(__tests__|tests?)[\\/]|\.(test|spec)\.[cm]?[jt]sx?$/;
+// The folders `file_classes.py` calls tests.
+const TEST_FILE = /(^|[\\/])(__tests__|tests?|e2e|specs?)[\\/]|\.(test|spec)\.[cm]?[jt]sx?$/;
 
 // `rows[0]` on a tuple whose type has that element (`[Doc, ...Doc[]]`) is not a lookup that can miss.
 function fixedElement(e) {
@@ -311,6 +313,87 @@ function fixedElement(e) {
   if (!ts.isElementAccessExpression(e) || !ts.isNumericLiteral(e.argumentExpression)) return false;
   const t = checker.getTypeAtLocation(e.expression);
   return !!checker.isTupleType?.(t) && Number(e.argumentExpression.text) < (t.target?.minLength ?? 0);
+}
+// What the checks around a read prove about it. `proves(cond, e, truth)`: does `cond`, once it is `truth`, say
+// that `e` holds a value? A read through it (`e.kind`) says so whatever it gives, since a missing `e` throws.
+const sameText = (n, e) => n.kind === e.kind && n.getText() === e.getText();
+const isNothing = (n) => n.kind === ts.SyntaxKind.NullKeyword || (ts.isIdentifier(n) && n.text === "undefined");
+function readsThrough(n, e) {
+  for (let c = n; ts.isPropertyAccessExpression(c) || ts.isElementAccessExpression(c) || ts.isCallExpression(c); ) {
+    const optional = !!c.questionDotToken;
+    c = unwrap(c.expression);
+    if (sameText(c, e)) return optional ? "optional" : "plain";
+  }
+  return null;
+}
+function proves(cond, e, truth) {
+  const c = unwrap(cond);
+  if (ts.isPrefixUnaryExpression(c) && c.operator === ts.SyntaxKind.ExclamationToken) return proves(c.operand, e, !truth);
+  if (ts.isBinaryExpression(c)) {
+    const K = ts.SyntaxKind;
+    const op = c.operatorToken.kind;
+    if (op === K.AmpersandAmpersandToken) return truth ? proves(c.left, e, true) || proves(c.right, e, true) : proves(c.left, e, false) && proves(c.right, e, false);
+    if (op === K.BarBarToken) return truth ? proves(c.left, e, true) && proves(c.right, e, true) : proves(c.left, e, false) || proves(c.right, e, false);
+    if (op === K.InstanceOfKeyword) return truth && sameText(unwrap(c.left), e);
+    const same = [K.EqualsEqualsToken, K.EqualsEqualsEqualsToken].includes(op);
+    if (!same && ![K.ExclamationEqualsToken, K.ExclamationEqualsEqualsToken].includes(op)) return false;
+    const strict = [K.EqualsEqualsEqualsToken, K.ExclamationEqualsEqualsToken].includes(op);
+    const [value, other] = isNothing(unwrap(c.left)) ? [unwrap(c.right), unwrap(c.left)] : [unwrap(c.left), unwrap(c.right)];
+    if (isNothing(other)) {
+      if (same === truth) return false;
+      // `!== null` leaves `undefined`, which is what a lookup that misses gives.
+      return (sameText(value, e) || readsThrough(value, e) === "optional") && (!strict || other.kind !== K.NullKeyword);
+    }
+    if (same !== truth || maybeNull(checker.getTypeAtLocation(other)) || checker.getTypeAtLocation(other).flags & ts.TypeFlags.Any) return false;
+    if (ts.isTypeOfExpression(value)) return sameText(unwrap(value.expression), e) && ts.isStringLiteralLike(other) && !["undefined", "object"].includes(other.text);
+    return sameText(value, e) || !!readsThrough(value, e);
+  }
+  if (sameText(c, e)) return truth;
+  if (ts.isCallExpression(c) && truth) {
+    const predicate = checker.getTypePredicateOfSignature?.(checker.getResolvedSignature(c));
+    const arg = predicate?.type && !maybeNull(predicate.type) && c.arguments[predicate.parameterIndex];
+    if (arg && sameText(unwrap(arg), e)) return true;
+  }
+  const read = readsThrough(c, e);
+  return read === "plain" || (read === "optional" && truth);
+}
+const leaves = (s) => {
+  const last = ts.isBlock(s) ? s.statements[s.statements.length - 1] : s;
+  return !!last && (ts.isReturnStatement(last) || ts.isThrowStatement(last) || ts.isContinueStatement(last) || ts.isBreakStatement(last));
+};
+function writesText(node, e) {
+  const stack = [node];
+  while (stack.length) {
+    const n = stack.pop();
+    if (ts.isBinaryExpression(n) && n.operatorToken.kind >= ts.SyntaxKind.FirstAssignment && n.operatorToken.kind <= ts.SyntaxKind.LastAssignment) {
+      const target = unwrap(n.left).getText();
+      if (e.getText() === target || e.getText().startsWith(`${target}.`)) return true;
+    }
+    n.forEachChild((c) => { stack.push(c); });
+  }
+  return false;
+}
+// The nearest condition in this function that must have proved `e` for control to be at `e`; null when there is none.
+function controllingCheck(e) {
+  for (let n = e, p = e.parent; p && !ts.isFunctionLike(n); n = p, p = p.parent) {
+    let cond = null, truth = true;
+    if (ts.isIfStatement(p) && n !== p.expression) [cond, truth] = [p.expression, n === p.thenStatement];
+    else if (ts.isConditionalExpression(p) && n !== p.condition) [cond, truth] = [p.condition, n === p.whenTrue];
+    else if (ts.isBinaryExpression(p) && n === p.right && p.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken) cond = p.left;
+    else if (ts.isBinaryExpression(p) && n === p.right && p.operatorToken.kind === ts.SyntaxKind.BarBarToken) [cond, truth] = [p.left, false];
+    else if (ts.isWhileStatement(p) && n === p.statement) cond = p.expression;
+    else if (ts.isForStatement(p) && (n === p.statement || n === p.incrementor)) cond = p.condition ?? null;
+    if (cond && proves(cond, e, truth)) return cond;
+    if (!ts.isBlock(p) && !ts.isSourceFile(p) && !ts.isCaseOrDefaultClause(p)) continue;
+    for (let i = p.statements.indexOf(n) - 1; i >= 0; i--) {
+      const s = p.statements[i];
+      if (writesText(s, e)) return null;
+      if (!ts.isIfStatement(s)) continue;
+      if (leaves(s.thenStatement) && proves(s.expression, e, false)) return s.expression;
+      if (s.elseStatement && leaves(s.elseStatement) && proves(s.expression, e, true)) return s.expression;
+    }
+  }
+  return null;
 }
 // The project's calls by the symbol they call, test files left out: a test's `{} as Doc` says nothing about the app.
 let callsBySymbol = null;
@@ -336,10 +419,21 @@ function callsOf(sym) {
 // its own recursion adds nothing, so answers found while a trace is open are not kept.
 const TRACE_WORK = 2000;
 const tracing = new Set();
-const params = new Map();
+const params = { true: new Map(), false: new Map() };
 let traceWork = 0;
-function argumentUnproven(param, depth) {
-  if (params.has(param)) return params.get(param);
+// A caller's check proves the value is there, not that it has the shape its type says: past the check a lookup
+// (`rows[0]`) is as good as what it reads from, and a cast is still a cast.
+function presentUnproven(arg, depth) {
+  let e = arg;
+  while (ts.isParenthesizedExpression(e)) e = e.expression;
+  if (ts.isElementAccessExpression(e)) return unproven(e.expression, depth);
+  const decl = ts.isIdentifier(e) ? symbolOf(e)?.valueDeclaration : null;
+  if (decl && ts.isVariableDeclaration(decl) && ts.isIdentifier(decl.name) && decl.initializer && ts.getCombinedNodeFlags(decl) & ts.NodeFlags.Const && !fromLib(symbolOf(e)))
+    return depth > BUDGET || presentUnproven(decl.initializer, depth + 1);
+  return unproven(e, depth);
+}
+function argumentUnproven(param, depth, direct) {
+  if (params[direct].has(param)) return params[direct].get(param);
   if (tracing.has(param) || param.dotDotDotToken) return false;
   const fn = param.parent;
   const holder = fn.name ?? ((ts.isVariableDeclaration(fn.parent) || ts.isPropertyAssignment(fn.parent) || ts.isPropertyDeclaration(fn.parent)) ? fn.parent.name : null);
@@ -352,30 +446,33 @@ function argumentUnproven(param, depth) {
     if (++traceWork > TRACE_WORK) return true;
     if (call.arguments.slice(0, at + 1).some(ts.isSpreadElement)) return true;
     const arg = call.arguments[at];
-    return !!arg && !fixedElement(arg) && unproven(arg, depth);
+    if (!arg || fixedElement(arg)) return false;
+    if (controllingCheck(unwrap(arg))) return !direct && presentUnproven(arg, depth);
+    return unproven(arg, depth, direct);
   });
   tracing.delete(param);
-  if (answer || !tracing.size) params.set(param, answer);
+  if (answer || !tracing.size) params[direct].set(param, answer);
   return answer;
 }
-function unproven(expr, depth = 0) {
+function unproven(expr, depth = 0, direct = false) {
   let top = expr;
   while (ts.isParenthesizedExpression(top)) top = top.expression;
-  if (proven.has(top)) return proven.get(top);
+  const known = proven[direct];
+  if (known.has(top)) return known.get(top);
   if (depth > BUDGET) return true;
-  proven.set(top, true); // a cycle reads as unproven
-  const answer = walk(top, depth + 1);
-  if (answer || !tracing.size) proven.set(top, answer);
-  else proven.delete(top);
+  known.set(top, true); // a cycle reads as unproven
+  const answer = walk(top, depth + 1, direct);
+  if (answer || !tracing.size) known.set(top, answer);
+  else known.delete(top);
   return answer;
 }
 
-function walk(e, depth) {
+function walk(e, depth, direct) {
   // `a[i] ?? b ?? c`, `ok ? a[i] : b`: the value is one of the parts.
   const LOGICAL = [ts.SyntaxKind.QuestionQuestionToken, ts.SyntaxKind.BarBarToken, ts.SyntaxKind.AmpersandAmpersandToken];
   if (ts.isBinaryExpression(e) && LOGICAL.includes(e.operatorToken.kind))
-    return unproven(e.left, depth) || unproven(e.right, depth);
-  if (ts.isConditionalExpression(e)) return unproven(e.whenTrue, depth) || unproven(e.whenFalse, depth);
+    return unproven(e.left, depth, direct) || unproven(e.right, depth, direct);
+  if (ts.isConditionalExpression(e)) return unproven(e.whenTrue, depth, direct) || unproven(e.whenFalse, depth, direct);
   if (isCast(e) && !ts.isSatisfiesExpression?.(e)) return true;
   if (ts.isElementAccessExpression(e)) return true;
   if (checker.getTypeAtLocation(e).flags & ts.TypeFlags.Any) return true;
@@ -418,7 +515,7 @@ function walk(e, depth) {
     if (uncheckedCallers && ts.isParameter(param) && exported(param.parent)) return true;
     // `function read(name = env.NAME)`: the default is one of the values.
     if (ts.isParameter(decl) && decl.initializer && unproven(decl.initializer, depth)) return true;
-    if (ts.isParameter(decl) && argumentUnproven(decl, depth)) return true;
+    if (ts.isParameter(decl) && argumentUnproven(decl, depth, direct)) return true;
     // A `let` or `var` holds whatever was last written to it.
     if (ts.isVariableDeclaration(decl) && !(ts.getCombinedNodeFlags(decl) & ts.NodeFlags.Const) && writesTo(sym, decl.getSourceFile()).some((w) => unproven(w, depth)))
       return true;
@@ -435,7 +532,7 @@ function walk(e, depth) {
       return ts.isVariableDeclaration(param) && !!param.initializer && unproven(param.initializer, depth);
     }
     // The initializer decides even under an annotation: `const p: Payload = JSON.parse(text)`.
-    return ts.isVariableDeclaration(decl) && !!decl.initializer && unproven(decl.initializer, depth);
+    return ts.isVariableDeclaration(decl) && !!decl.initializer && unproven(decl.initializer, depth, direct);
   }
   return false;
 }
@@ -447,7 +544,7 @@ function walk(e, depth) {
 const isSuspension = (n) => ts.isAwaitExpression(n) || ts.isYieldExpression(n) || (ts.isForOfStatement(n) && !!n.awaitModifier);
 const runsProjectCode = (n) =>
   (ts.isCallExpression(n) || ts.isNewExpression(n)) &&
-  (!fromLib(symbolOf(unwrap(n.expression))) || !!n.arguments?.some((a) => isFnExpr(unwrap(a))));
+  (!fromLib(symbolOf(unwrap(n.expression))) || !!n.arguments?.some((a) => isFnExpr(unwrap(a)) || checker.getTypeAtLocation(a).getCallSignatures().length > 0));
 const containerOf = (n) => {
   let c = n.parent;
   while (c.parent && !ts.isFunctionLike(c)) c = c.parent;
@@ -471,7 +568,7 @@ function declaredType(e) {
   if (!sym) return null;
   return ts.isIdentifier(e) && sym.valueDeclaration ? checker.getTypeOfSymbolAtLocation(sym, sym.valueDeclaration) : checker.getTypeOfSymbol(sym);
 }
-function mayHaveChanged(e) {
+function mayHaveChanged(e, outer) {
   const text = e.getText();
   const home = containerOf(e);
   const start = e.getStart();
@@ -485,9 +582,12 @@ function mayHaveChanged(e) {
     if (n !== e && n.kind === e.kind && n.getEnd() <= start && n.getText() === text && (!first || n.getEnd() < first.getEnd())) first = n;
     n.forEachChild((c) => { stack.push(c); });
   }
+  // The check that lets control reach `e` is the proof: a call before it changes nothing. Without one, the first mention stands in.
+  const check = outer ? controllingCheck(e) : null;
+  first = check ?? first;
   if (!first) return true; // narrowed where this walk cannot see
   let loop = null; // the outermost loop that runs `e` again after the check
-  for (let n = e.parent; n && n !== home; n = n.parent) if (isLoop(n)) loop = n;
+  for (let n = e.parent; n && n !== home; n = n.parent) if (isLoop(n) && !(check && check.pos >= n.pos && check.end <= n.end)) loop = n;
   return breaks.some((n) => n.getEnd() > first.getEnd() && (n.getEnd() <= start || (loop && n.getStart() >= loop.getStart() && n.getEnd() <= loop.getEnd())));
 }
 function staleCheck(operand) {
@@ -499,7 +599,7 @@ function staleCheck(operand) {
     const narrowed = declaredAs && (outer
       ? maybeNull(declaredAs)
       : declaredAs.isUnion() && checker.getNonNullableType(declaredAs) !== checker.getNonNullableType(checker.getTypeAtLocation(e)));
-    if (narrowed && changeable(e) && mayHaveChanged(e)) return true;
+    if (narrowed && changeable(e) && mayHaveChanged(e, outer)) return true;
     if (!ts.isPropertyAccessExpression(e)) return false;
     e = unwrap(e.expression);
   }
@@ -521,7 +621,7 @@ function checkNullish(sf, node) {
     kind = "?.";
   } else return;
   const type = checker.getTypeAtLocation(operand);
-  if (maybeNull(type) || unproven(operand) || staleCheck(operand)) return;
+  if (maybeNull(type) || unproven(operand, 0, true) || staleCheck(operand)) return;
   const start = sf.getLineAndCharacterOfPosition(node.getStart(sf));
   const end = sf.getLineAndCharacterOfPosition(node.getEnd());
   fallbacks.push({
@@ -635,10 +735,11 @@ function untrustedTypes() {
       const kind = call && untrustedCall(call);
       const type = kind && claimedType(node);
       if (type) {
-        const at = sf.getLineAndCharacterOfPosition(call.getStart(sf));
-        const source = { kind, file: path.resolve(sf.fileName), line: at.line + 1 };
+        const from = call.getSourceFile(); // an import can carry the value from another file
+        const source = { kind, file: path.resolve(from.fileName), line: from.getLineAndCharacterOfPosition(call.getStart(from)).line + 1 };
         // `res.json() as Promise<T>` claims the same `T` as `(await res.json()) as T`.
-        const claimed = unwrapPromise(type) ?? type;
+        // An async function's `return body` is expected to give `T | PromiseLike<T>`: it claims `T` too.
+        const claimed = (type.isUnion() && type.types.find((t) => t.flags & ts.TypeFlags.TypeParameter)) || unwrapPromise(type) || type;
         const param = claimed.flags & ts.TypeFlags.TypeParameter ? claimed.getSymbol()?.declarations?.[0] : null;
         const fn = param && ts.isTypeParameterDeclaration(param) && ts.isFunctionLike(param.parent) ? param.parent : null;
         if (fn && !generic.has(fn)) generic.set(fn, source);

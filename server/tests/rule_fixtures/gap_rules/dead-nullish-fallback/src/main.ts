@@ -186,3 +186,28 @@ function depth(node: Doc): number {
   return node?.tags.length + (node.parent ? depth(node.parent) : 0); // flagged
 }
 export const selectFirst = (list: Doc[], pair: [Doc, ...Doc[]]) => [select(list[0]), selectKnown(pair[0]), depth(loadDoc("a"))];
+
+// A check that controls the read is a fresh proof; a caller's check proves the value is there, not its shape.
+export async function checkedAgain(key: string) {
+  if (!view.open) return;
+  await save(key);
+  if (!view.open) return;
+  const a = view.open?.key; // flagged
+  if (key === "x") return a;
+  await save(key);
+  return view.open ? view.open?.at : 0; // flagged
+}
+export async function mentionedAgain(key: string) {
+  if (!view.open) return;
+  await save(key);
+  if (key === view.open?.key || key) return view.open?.at; // an `||` proves neither side
+}
+function shown(row: Doc, notes: Doc) {
+  const tags = notes.tags?.length; // `notes` came from a cast: it is there, its fields may not be
+  return `${row?.title} ${tags}`; // flagged
+}
+export function showFirst(list: Doc[], text: string) {
+  const first = list[0], notes = JSON.parse(text) as Doc;
+  if (!first) return "";
+  return notes ? shown(first, notes) : "";
+}

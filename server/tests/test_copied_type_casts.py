@@ -247,7 +247,11 @@ def test_a_fallback_on_a_type_that_also_types_parsed_json_is_low_confidence(tmp_
         "export const prs = new Map<string, Pr>();\n"
         "export const load = (k: string) => fetch(k).then((r) => r.json()).then((body) => { prs.set(k, body); });\n"
         "export const note = async (r: Response): Promise<Note> => { const got = await r.json(); return got.note; };\n"
-        "export const local = new Map<string, Local>([['a', { body: 'b' }]]);\n",
+        "export const local = new Map<string, Local>([['a', { body: 'b' }]]);\n"
+        # An async helper that returns the parsed value with no cast.
+        "export type Slugs = { slugs: string[] };\n"
+        "async function read<T>(r: Response): Promise<T> { const got = await r.json(); return got; }\n"
+        "export const slugs = (r: Response) => read<Slugs>(r);\n",
     )
     write(
         root,
@@ -265,7 +269,9 @@ def test_a_fallback_on_a_type_that_also_types_parsed_json_is_low_confidence(tmp_
         'import { local, prs, type Note } from "./session";\n'
         "export const prBody = (k: string) => { const pr = prs.get(k); return pr ? pr.body?.trim() : null; };\n"
         "export const noteBody = (n: Note) => n.body?.trim();\n"
-        "export const localBody = (k: string) => { const l = local.get(k); return l ? l.body?.trim() : null; };\n",
+        "export const localBody = (k: string) => { const l = local.get(k); return l ? l.body?.trim() : null; };\n"
+        'import type { Slugs } from "./session";\n'
+        "export const count = (s: Slugs) => s.slugs?.length;\n",
     )
     tools = copied_type_casts.plan(root, root)
     _, findings = run(tools[0])
@@ -273,6 +279,7 @@ def test_a_fallback_on_a_type_that_also_types_parsed_json_is_low_confidence(tmp_
     assert {k: tier for k, (tier, _) in got.items()} == {
         ("history.ts", 4): "low", ("history.ts", 5): "high", ("history.ts", 6): "high", ("history.ts", 8): "low",
         ("history.ts", 10): "low", ("history.ts", 12): "low", ("history.ts", 13): "low", ("history.ts", 14): "high",
+        ("history.ts", 16): "low",
     }
     assert got[("history.ts", 4)][1] == (
         "`scale` is `SerializedColorScale`, which also types what JSON.parse reads at src/session.ts:4: the data may not match it"
