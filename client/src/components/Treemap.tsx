@@ -32,7 +32,7 @@ import { RailPanel } from "./rail/Rail";
 import { addAnchorPatch, refsPatch, tracePatch } from "../navigation/nodeActions";
 import NodeActionsMenu, { type NodeMenuTarget } from "../navigation/NodeActionsMenu";
 import { go, location, replace } from "../navigation/store";
-import { fetchCapabilities } from "../viz/capabilities/model";
+import { fetchCapabilities, hasMap } from "../viz/capabilities/model";
 import { buildMetricsIndex } from "../viz/deps/metrics";
 import { linkedPathFor, setHoverFrom } from "../utils/hoverLink";
 import { ART, patternVar } from "../viz/treemap/utils/artStyles";
@@ -122,9 +122,9 @@ export default function Treemap(props: TreemapProps) {
   const showFlows = () => location().view === "flows";
   const showJourneys = () => location().view === "journeys";
   const showFindings = () => location().view === "findings";
-  // Until the map's status is known, a URL with no view could still land on Capabilities:
-  // hold the treemap canvas (under a second) instead of flashing it and switching away.
-  const deciding = () => !location().pinned && !capMap() && capabilities.state !== "errored" && location().view === "treemap";
+  // Until the map's status is known, a repo that has a map could still land on Capabilities: hold the
+  // treemap canvas (seconds, after a first scan) instead of flashing it and switching away.
+  const deciding = () => !location().pinned && !noMap() && !capMap() && capabilities.state !== "errored" && location().view === "treemap";
   const covered = () => showDependencyGraph() || showScatter() || showChanges() || showCapabilities() || showFlows() || showJourneys() || showFindings() || deciding();
   // The capabilities map (docs/capabilities/*.yaml), read again with each new scan of the root.
   // Keyed on the root, not the filtered tree: an Explorer filter that matches nothing must not stall it.
@@ -132,6 +132,8 @@ export default function Treemap(props: TreemapProps) {
     () => props.rootPath || null,
     (root) => fetchCapabilities(root),
   );
+  const [present] = createResource(() => props.rootPath || null, hasMap);
+  const noMap = () => present.state === "ready" && present() === false;
   // Read the value only once it exists: a first read of a resource suspends the boundary above it.
   const capMap = () => (capabilities.state === "ready" || capabilities.state === "refreshing" ? capabilities.latest : undefined);
   // A repo with no map still gets the switch: the view then says how to start one.
@@ -446,6 +448,9 @@ export default function Treemap(props: TreemapProps) {
             artModel={artModel}
             onPaint={() => props.onPaint?.()}
           />
+        </Show>
+        <Show when={deciding()}>
+          <div class="flex h-full items-center justify-center text-[var(--plc-on-subtle)]">Reading the capabilities map…</div>
         </Show>
         <Show when={!processedData() && !covered()}>
           <div class="flex h-full items-center justify-center text-[var(--plc-on-subtle)]">

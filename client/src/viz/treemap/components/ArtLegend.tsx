@@ -1,6 +1,7 @@
 import { For, Show } from "solid-js";
 import { naLegendLabel } from "../../../utils/dataflowNa";
-import { metricDef, metricLabel, type MetricId } from "../../../utils/metricsStore";
+import { isActivityMetric, metricDef, metricLabel, type ActivityInfo, type MetricId } from "../../../utils/metricsStore";
+import { scanStore } from "../../../state/scanStore";
 import { MetricPicker } from "../../../components/MetricPicker";
 import { ScalePicker } from "../../signal/ScalePicker";
 import { PATTERN_VARS, patternVar, patternVarId, setPatternVarId } from "../utils/artStyles";
@@ -56,6 +57,12 @@ export default function ArtLegend(props: {
 }) {
   const short = () => metricDef(props.metricId)?.short_label ?? metricLabel(props.metricId);
   const pvar = () => patternVar();
+  /** The scan's reason when Git history could not be read, so no file has the dots' value. */
+  const noHistory = () => {
+    const history = scanStore.data()?.activity as ActivityInfo | undefined;
+    const metric = pvar().metric;
+    return metric && isActivityMetric(metric) && history?.status === "na" ? history.reason : "";
+  };
   return (
     <div
       class="flex h-9 shrink-0 flex-wrap content-start items-center gap-x-3 gap-y-3 overflow-hidden border-b border-[var(--plc-border)] bg-[var(--plc-surface)] px-2 py-1.5 text-[11px] text-[var(--plc-on-surface)]"
@@ -84,10 +91,13 @@ export default function ArtLegend(props: {
       <DotsPicker />
         <Show when={props.model}>
           <Show when={!props.model!.patternMissing} fallback={
-              <span class="whitespace-nowrap text-[var(--plc-on-subtle)]">
+              // Short, or the strip has no room and drops it: the tooltip has the whole reason.
+              <span class="whitespace-nowrap text-[var(--plc-on-subtle)]" title={noHistory() || undefined}>
                 {props.model!.unit === "function"
                   ? `${pvar().label} is measured per file, not per function`
-                  : `No ${pvar().label.toLowerCase()} data in this scan`}
+                  : noHistory()
+                    ? noHistory().split(":")[0]
+                    : `No ${pvar().label.toLowerCase()} data in this scan`}
               </span>
             }>
             <Show when={props.model!.levels.length} fallback={<span class="whitespace-nowrap text-[var(--plc-on-subtle)]">None drawn here</span>}>

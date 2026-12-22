@@ -648,6 +648,8 @@ def test_api_serves_the_snapshot_and_no_map(repo, tmp_path):
     plain.mkdir()
     _git(plain, "init", "-q")
     assert client.get("/api/capabilities", params={"path": str(plain)}).json()["status"] == "no-map"
+    # The quick answer the view reads first agrees with the full one.
+    assert [client.get("/api/capabilities/present", params={"path": str(p)}).json()["map"] for p in (repo, plain)] == [True, False]
 
 
 def test_test_lines_are_a_union_and_e2e_is_by_folder(repo):
