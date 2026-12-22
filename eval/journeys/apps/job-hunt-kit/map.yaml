@@ -1,0 +1,284 @@
+# Job Hunt kit: the screens a job seeker reaches and five jobs walked through them.
+# Written from the code at 6f4cbe8. Each p comes from the Odds table in docs/journeys/README.md.
+map: job-hunt-kit
+title: Job Hunt kit
+subtitle: A job search kept as Markdown files, read and marked up in the browser
+modalities: [click]
+verbs: [Click, Type, Read, Pick]
+groups:
+  shell: On every screen
+  desk: Lists with a detail pane
+  detail: Detail panes and pages
+
+surfaces:
+  sidebar:
+    title: Sidebar
+    group: shell
+    global: true
+    controls: [Search, Pipeline, Postings, Companies, Claims, Resumes, Research, Writing, Stats, Audits]
+    note: Search does not index a claim's ID, so a search for ACME-03 lists what cites the claim, not the claim.
+    files: [src/components/Shell.tsx, src/components/SearchBox.tsx, src/lib/search.ts]
+  home:
+    title: Pipeline (home)
+    group: desk
+    controls: [Next steps, Next interview, Live applications, prep, Awaiting reply]
+    files: [src/routes/index.tsx, src/components/Interviews.tsx, src/lib/prompts.ts]
+  postings:
+    title: Postings list
+    group: desk
+    controls: [New, Shortlist, In process, Closed, All, fit toggles, Filter postings, column headers that sort]
+    note: Poor fits are off by default on every tab, and no line says so.
+    files: [src/routes/postings/index.tsx, src/lib/rank.ts, src/lib/fit-score.ts]
+  posting:
+    title: Posting pane
+    group: detail
+    part_of: postings
+    controls: [Shortlist, Drop, section links, why it fits, fit breakdown, Requirements]
+    files: [src/components/DocPane.tsx, src/components/PostingPane.tsx, src/components/FitBreakdown.tsx, src/components/Triage.tsx]
+  apply_form:
+    title: Application block and form
+    group: detail
+    part_of: postings
+    controls: [Mark applied…, stage menu, Date, Resume sent, Note, Save]
+    files: [src/components/Application.tsx, src/components/Triage.tsx]
+  resumes:
+    title: Resumes list and pane
+    group: desk
+    controls: [Resumes, Reviews, a resume row]
+    note: Claim codes at the end of each resume line are plain text, not links.
+    files: [src/routes/resumes/index.tsx, src/components/ResumePane.tsx]
+  claims:
+    title: Claims
+    group: desk
+    controls: [All claims, Filter claims, Open questions, Drafts, a claim row]
+    files: [src/routes/claims.tsx]
+  claim:
+    title: Claim pane
+    group: detail
+    part_of: claims
+    controls: [Basis, Limits, Resume lines]
+    files: [src/routes/claims.tsx]
+  research:
+    title: Research runs
+    group: desk
+    files: [src/routes/research/index.tsx]
+  run:
+    title: Research run
+    group: detail
+    controls: [Results, Sources, Report]
+    files: ["src/routes/research/[slug].tsx"]
+
+transitions:
+  - {from: sidebar, to: home, label: Pipeline}
+  - {from: sidebar, to: postings, label: Postings}
+  - {from: sidebar, to: resumes, label: Resumes}
+  - {from: sidebar, to: claims, label: Claims}
+  - {from: sidebar, to: research, label: Research}
+  - {from: home, to: run, label: prep}
+  - {from: home, to: posting, label: Open}
+  - {from: research, to: run, label: a run row}
+  - {from: resumes, to: posting, label: Open posting}
+
+scenarios:
+  - id: interview_opening
+    title: Recall what to lead with in an interview
+    who: A job seeker who already prepared for a technical interview
+    question: Which piece of work did I plan to talk about first, and what number goes with it?
+    expect:
+      - {value: "The reporting dashboard: tickets fell from about 30 to about 8 a month", where: "The prep run's report, under Findings"}
+    paths:
+      - name: From the live application
+        kind: click
+        steps:
+          - at: run
+            verbs: [Click]
+            do: the prep link in the Harborline Health interview row
+            see: The prep run, open on its report
+            p: 0.85
+            why: The word is right, but the row is the second live application, below the next steps and probably below the fold.
+          - at: run
+            verbs: [Read]
+            do: the first finding
+            p: 0.97
+            why: One line in a short report states the story and both figures.
+    wrong_turns:
+      - {at: home, turn: Clicks the company name and looks in the posting, cost: "The posting's Interviews block has the same prep link, further down"}
+
+  - id: record_sent
+    title: Record that an application went out
+    who: A job seeker who sent an application by hand some days ago
+    question: Can I log the day I sent it and the resume that went with it?
+    expect:
+      - {value: "The posting says applied, with the date and the resume", where: The posting's Application block and its Markdown file}
+    paths:
+      - name: Mark applied
+        kind: click
+        steps:
+          - at: postings
+            via: [sidebar]
+            verbs: [Click]
+            do: Postings
+            p: 0.95
+            why: A visible link in the person's own words.
+          - at: postings
+            verbs: [Click]
+            do: the Shortlist tab
+            see: Three postings waiting for an application
+            p: 0.95
+            why: A read-in person knows the stage; the list opens on New.
+          - at: posting
+            verbs: [Click]
+            do: the Copperleaf Labs row
+            p: 0.95
+            why: Three rows, each with its company and title.
+          - at: apply_form
+            verbs: [Click]
+            do: "Mark applied…"
+            see: A form with the date, the resume and a note
+            p: 0.85
+            why: The button sits below the fit breakdown and the requirements. The stage menu beside it can also say Applied, with today's date and no resume.
+          - at: apply_form
+            verbs: [Type]
+            do: the day it was sent into Date
+            see: The resume for this posting is already picked
+            p: 0.9
+            why: A labelled field, but it is filled with today, so a person can miss it.
+          - at: apply_form
+            verbs: [Click]
+            do: Save
+            p: 0.95
+            why: The form's only main button.
+    wrong_turns:
+      - {at: apply_form, turn: Picks Applied in the stage menu, cost: "It saves today's date and no resume, and the form's button goes away"}
+
+  - id: resume_proof
+    title: Find what stands behind a resume line
+    who: A job seeker getting ready to defend a number in an interview
+    question: What is this number based on, and which part of the work was not mine?
+    expect:
+      - {value: "Internal adoption tracker; a design lead set the tokens", where: "Claim ACME-03, Basis and Limits"}
+    paths:
+      - name: Carry the code from the resume to Claims
+        kind: click
+        steps:
+          - at: resumes
+            via: [sidebar]
+            verbs: [Click]
+            do: Resumes
+            p: 0.95
+            why: A visible link in the person's own words.
+          - at: resumes
+            verbs: [Click]
+            do: the Lumen Ledger row
+            see: The resume text, each line ending in a code such as [ACME-03]
+            p: 0.95
+            why: Rows name the company and the job; it is the seventh of sixteen.
+          - at: claims
+            via: [sidebar]
+            verbs: [Click]
+            do: Claims
+            p: 0.75
+            why: Not the person's word, and the code in the resume is plain text that does not lead here. A read-in person was told that claims stand behind the lines.
+          - at: claim
+            verbs: [Click]
+            do: the ACME-03 row, Shared chart component library
+            p: 0.9
+            why: The row shows the code and a matching title, in the first group.
+          - at: claim
+            verbs: [Read]
+            do: Basis and Limits
+            p: 0.97
+            why: Two labelled values.
+    wrong_turns:
+      - {at: resumes, turn: Clicks the code in the resume line, cost: Nothing happens}
+      - {at: sidebar, turn: Searches for ACME-03, cost: "The results list postings and resumes that cite it, not the claim"}
+
+  - id: best_paid
+    title: Find the best-paid job of all and why it was passed on
+    who: A job seeker looking back over the whole search
+    question: Which saved job pays the most, whatever came of it, and why did I not go for it?
+    expect:
+      - {value: "Tidewater Logistics, Principal Engineer, Platform, up to $250K", where: "Postings, every stage and every fit, sorted by Base"}
+      - {value: Principal scope and a 24/7 on-call rotation, where: The posting pane's first line}
+    paths:
+      - name: All, with poor fits, sorted by pay
+        kind: click
+        steps:
+          - at: postings
+            via: [sidebar]
+            verbs: [Click]
+            do: Postings
+            p: 0.95
+            why: A visible link in the person's own words.
+          - at: postings
+            verbs: [Click]
+            do: the All tab
+            p: 0.95
+            why: A plain word on a visible tab.
+          - at: postings
+            verbs: [Click]
+            do: the Poor toggle
+            see: Four more postings, all of them dropped
+            p: 0.65
+            why: All still leaves poor fits out. Only a dimmed toggle with a count shows it, and its word is not the person's.
+          - at: postings
+            verbs: [Click]
+            do: the Base column header
+            see: The highest range first
+            p: 0.4
+            why: A header gives no sign that it sorts until the pointer is on it, and Base means base pay.
+            hidden: unmarked
+            told: false
+          - at: posting
+            verbs: [Click]
+            do: the top row
+            p: 0.95
+            why: The first row after the sort.
+          - at: posting
+            verbs: [Read]
+            do: why it is a poor fit
+            p: 0.97
+            why: One labelled line under the title.
+    wrong_turns:
+      - {at: postings, turn: Reads the All tab with poor fits left out, cost: "Names Saltbox Retail at $220K, a wrong answer that looks right"}
+
+  - id: strongest_pick
+    title: Choose which shortlisted job to apply to first
+    who: A job seeker with time for one application tonight
+    question: Which of the jobs I set aside is the best match, and what does the runner-up ask for that I cannot show?
+    expect:
+      - {value: "Copperleaf Labs meets all of its requirements", where: "Postings › Shortlist, first row, score 100"}
+      - {value: Systems with millions of users, where: "Northwind Analytics, Requirements, gap"}
+    paths:
+      - name: Compare the shortlist
+        kind: click
+        steps:
+          - at: postings
+            via: [sidebar]
+            verbs: [Click]
+            do: Postings
+            p: 0.95
+            why: A visible link in the person's own words.
+          - at: postings
+            verbs: [Click]
+            do: the Shortlist tab
+            see: Three postings, best fit first, with a score and a bar each
+            p: 0.95
+            why: A read-in person knows the stage; the list opens on New.
+          - at: postings
+            verbs: [Read]
+            do: the scores and the order
+            p: 0.85
+            why: A ranked list to interpret, with three rows and a labelled score.
+          - at: posting
+            verbs: [Click]
+            do: the second row, Northwind Analytics
+            p: 0.95
+            why: A visible row with the company and title.
+          - at: posting
+            verbs: [Read]
+            do: the requirement marked gap
+            p: 0.85
+            why: It leads the Requirements list and the header counts one gap, but the list may sit below the fold.
+    wrong_turns:
+      - {at: home, turn: Takes the job that Next steps says is ready to apply for, cost: "That is Brightpath Learning, the weakest of the three"}
