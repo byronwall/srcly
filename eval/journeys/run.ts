@@ -52,7 +52,7 @@ async function drive(app: App, c: Case, told: boolean, i: number) {
   const id = `${c.id}.${told ? "told" : "cold"}.${i}`;
   const file = join(RESULTS, app.name, `${id}.json`);
   if (existsSync(file) && !o.redo) return;
-  const out = join(TMP, "runs", app.name, id);
+  const out = join(TMP, SET ? `runs-${SET}` : "runs", app.name, id);
   rmSync(out, { recursive: true, force: true });
   mkdirSync(out, { recursive: true });
   const s = await serve(app, `${app.name}-${id}`);

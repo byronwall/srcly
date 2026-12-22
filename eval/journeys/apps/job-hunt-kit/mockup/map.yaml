@@ -1,0 +1,65 @@
+# Job Hunt kit: `written-answers` with the fix. The mockup and the built page share this map (../../../mockup-test.md).
+# Written before the mockup was driven. Each p comes from the Odds table in docs/journeys/README.md.
+map: mockup-job-hunt-kit
+title: Job Hunt kit, Writing says what other dates hold
+subtitle: One job, driven on a mockup and then on the built page
+modalities: [click]
+verbs: [Click, Read]
+groups:
+  shell: On every screen
+  desk: Lists with a detail pane
+
+surfaces:
+  sidebar:
+    title: Sidebar
+    group: shell
+    global: true
+    controls: [Writing]
+    files: [src/components/Shell.tsx]
+  writing:
+    title: Writing
+    group: desk
+    controls: [a written answer row, Show all dates, Newest date only]
+    note: The page still opens on the newest date. A line above the list says how many pieces other dates hold.
+    files: [src/routes/writing.tsx, src/lib/writing.ts]
+
+transitions:
+  - {from: sidebar, to: writing, label: Writing}
+
+scenarios:
+  - id: written_answers
+    title: Look back over every answer written to an employer
+    who: A job seeker about to write one more application
+    question: Which employers got a written answer from me, and which piece of my work did each answer rest on?
+    expect:
+      - {value: "Lumen Ledger: the reporting dashboard at Acme", where: "Writing, all dates"}
+      - {value: "Quillmark: Chartlet, the small chart library", where: "Writing, Dec 6"}
+    paths:
+      - name: Writing, then every date
+        kind: click
+        steps:
+          - at: writing
+            via: [sidebar]
+            verbs: [Click]
+            do: Writing
+            see: One answer, to Quillmark, and a line that says 1 more is on other dates
+            p: 0.95
+            why: A visible link in the person's own words.
+          - at: writing
+            verbs: [Click]
+            do: Show all dates
+            see: Two answers in the list
+            p: 0.95
+            why: A visible control beside the count of what is missing, in plain words.
+          - at: writing
+            verbs: [Click]
+            do: the Lumen Ledger row
+            p: 0.95
+            why: One of two rows, each with its company.
+          - at: writing
+            verbs: [Read]
+            do: the answer's text
+            p: 0.97
+            why: A few sentences that name the work. The other row shows its own first words, which name Chartlet.
+    wrong_turns:
+      - {at: writing, turn: Takes the one answer in the list for all of them, cost: "Names Quillmark alone, an answer that looks complete"}

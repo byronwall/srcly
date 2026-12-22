@@ -10,6 +10,8 @@ export type App = {
   name: string;
   /** Folder name of the checkout beside srcly's own, such as "plan-viewer". */
   source: string;
+  /** Folder name of the clone, when a set drives another commit than the app's own. */
+  clone?: string;
   /** Full commit the map and cases were written at. `setup` clones the app there. */
   commit: string;
   /** Shell commands that make the clone runnable: install, build. Run once, from the clone's root. */
