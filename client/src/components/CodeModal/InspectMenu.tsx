@@ -63,7 +63,7 @@ export function InspectMenu(props: { inspector: ValueFlowInspector }) {
       <Show when={props.inspector.picker()}>
         {(p) => (
           <div data-inspect-menu role="listbox" aria-label="Pick an expression" class={panel} style={{ left: `${p().x}px`, top: `${p().y}px` }}>
-            <div class="px-3 pb-1 pt-0.5 text-[10.5px] font-semibold uppercase tracking-wide text-[var(--plc-on-subtle)]">
+            <div class="px-3 pb-1 pt-0.5 text-[10.5px] font-semibold text-[var(--plc-on-subtle)]">
               {p().loading ? "Finding the expression…" : p().candidates.length ? (p().action === "ledger" ? "Which expression?" : "Trace which expression?") : "Nothing to inspect"}
             </div>
             <Show when={p().message}>

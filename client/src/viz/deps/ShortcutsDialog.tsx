@@ -95,7 +95,7 @@ export function ShortcutsDialog(props: { open: boolean; onClose: () => void }) {
         <For each={GRAPH_SHORTCUTS}>
           {(section) => (
             <section>
-              <h3 class="text-[11px] font-semibold uppercase tracking-wide text-[var(--plc-on-subtle)]">{section.title}</h3>
+              <h3 class="text-[11px] font-semibold text-[var(--plc-on-subtle)]">{section.title}</h3>
               {section.note ? <p class="mt-0.5 text-[11px] text-[var(--plc-on-subtle)]">{section.note}</p> : null}
               <dl class="mt-1.5 grid grid-cols-[10.5rem_minmax(0,1fr)] items-baseline gap-x-3 gap-y-1.5">
                 <For each={section.rows}>

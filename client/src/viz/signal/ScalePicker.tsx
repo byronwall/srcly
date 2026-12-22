@@ -15,11 +15,11 @@ export function ScalePicker() {
       : `Ranked against this view only, so colors change as you zoom: ${now}`;
   };
   return (
-    <label class="flex shrink-0 items-center gap-1 text-[10px] font-semibold uppercase tracking-wide" title={title()} data-color-scale={colorScale()}>
+    <label class="flex shrink-0 items-center gap-1 text-[10px] font-semibold" title={title()} data-color-scale={colorScale()}>
       Scale
       <select
         aria-label="What the colors are ranked against"
-        class="h-6 cursor-pointer rounded border border-[var(--plc-border)] bg-[var(--plc-surface)] px-1 text-[11px] font-normal normal-case tracking-normal text-[var(--plc-on-surface)] outline-none hover:bg-[var(--plc-surface-hover)]"
+        class="h-6 cursor-pointer rounded border border-[var(--plc-border)] bg-[var(--plc-surface)] px-1 text-[11px] font-normal text-[var(--plc-on-surface)] outline-none hover:bg-[var(--plc-surface-hover)]"
         value={colorScale()}
         onChange={(e) => setColorScale(e.currentTarget.value as ColorScale)}
       >

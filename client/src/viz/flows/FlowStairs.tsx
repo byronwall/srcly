@@ -94,7 +94,7 @@ export function FlowStairs(props: {
       <div class="sticky top-0 z-[3] flex bg-[var(--plc-surface)]" style={{ height: `${props.headH}px` }}>
         <div class="sticky left-0 z-[2] flex shrink-0 flex-col justify-between bg-[var(--plc-surface)] pb-1 pr-2 pt-2" style={{ width: `${props.nameW}px` }}>
           {props.search}
-          <span class="text-[10.5px] font-semibold uppercase tracking-[0.06em] text-[var(--plc-on-muted)]">Call order</span>
+          <span class="text-[10.5px] font-semibold text-[var(--plc-on-muted)]">Call order</span>
         </div>
         <For each={props.cols}>
           {(c) => (

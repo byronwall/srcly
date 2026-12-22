@@ -270,7 +270,7 @@ export const NEIGHBORHOOD_CSS = `
 .nb-back:active { background: var(--plc-surface-pressed); }
 .nb-back:focus-visible { outline: 2px solid var(--plc-border-focus); outline-offset: 1px; }
 .nb-side { position: absolute; }
-.nb-head { height: 22px; padding-top: 4px; font-size: 11px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; color: var(--plc-on-subtle); white-space: nowrap; }
+.nb-head { height: 22px; padding-top: 4px; font-size: 11px; font-weight: 600; color: var(--plc-on-subtle); white-space: nowrap; }
 .nb-sel { padding: 10px 12px; border-radius: 6px; background: var(--plc-surface); box-shadow: inset 0 0 0 2px var(--plc-accent); }
 .nb-clamp { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
 .nb-tile-out { box-shadow: inset 0 0 0 1.5px var(--plc-on-muted); }

@@ -147,7 +147,7 @@ function Pane(props: {
                 x={h.x + h.width / 2}
                 y={h.y}
                 text-anchor="middle"
-                class="fill-[var(--plc-on-subtle)] text-[10px] font-semibold uppercase tracking-[0.08em]"
+                class="fill-[var(--plc-on-subtle)] text-[10px] font-semibold"
               >
                 {REGION_TITLE[h.region]}
               </text>
@@ -292,7 +292,7 @@ function HoverCard(props: { model: CompareGraphModel; layout: ViewLayout; id: st
         {(c) => (
           <div class="mb-1 flex items-center gap-1.5">
             <StatusIcon status={c().status} />
-            <span class="text-[11px] font-semibold uppercase tracking-[0.06em] text-[var(--plc-on-muted)]">{STATUS_LABEL[c().status]}</span>
+            <span class="text-[11px] font-semibold text-[var(--plc-on-muted)]">{STATUS_LABEL[c().status]}</span>
             <span class="ml-auto">
               <DiffStat additions={c().additions} deletions={c().deletions} blocks={false} />
             </span>

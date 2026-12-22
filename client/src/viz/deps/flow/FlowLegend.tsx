@@ -199,7 +199,7 @@ export function FlowLegend(props: { mode: "route" | "anchor" }) {
           <For each={props.mode === "anchor" ? ANCHOR_GROUPS : GROUPS}>
             {(group, gi) => (
               <section classList={{ "mt-1.5": gi() > 0 }}>
-                <h4 class="pb-0.5 text-[10.5px] font-semibold uppercase tracking-wide text-[var(--plc-on-subtle)]">{group.title}</h4>
+                <h4 class="pb-0.5 text-[10.5px] font-semibold text-[var(--plc-on-subtle)]">{group.title}</h4>
                 <ul class="space-y-0.5 pr-1.5">
                   <For each={group.items}>
                     {(item) => (

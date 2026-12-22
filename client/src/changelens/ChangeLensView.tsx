@@ -391,14 +391,11 @@ export default function ChangeLensView(props: {
                 <ArrowRight size={12} class="text-[var(--plc-on-subtle)]" aria-label="to" />
                 {p().selection.head.label}
               </span>
-              <span class="shrink-0 tabular-nums">
+              <span class="shrink-0 tabular-nums" title={`Times are in ${p().selection.timezone}`}>
                 {plural(p().commits.filter((c) => c.date !== null).length, "commit")}
                 {p().selection.includesWorktree ? " + uncommitted edits" : ""}
               </span>
               <Show when={timeLimits(p().selection)}>{(text) => <span class="shrink-0 tabular-nums">{text()}</span>}</Show>
-              <Show when={!timeLimits(p().selection)}>
-                <span class="shrink-0">Times in {p().selection.timezone}</span>
-              </Show>
               <span class="shrink-0">{p().selection.mode === "touched" ? "Touched: every chunk a commit changed" : "Net: what differs from start to end"}</span>
               {/* An empty window says why in the middle of the view, not twice. */}
               <For each={hasChanges(p()) ? p().selection.notes : []}>{(note) => <span class="text-[var(--plc-on-subtle)]" data-lens-note>{note}</span>}</For>
@@ -494,9 +491,13 @@ export default function ChangeLensView(props: {
                 }}>
                   {lens().changedPaths ? "Structural review" : "Changed paths"}
                 </Button>
-                <span class="min-w-0 flex-1 truncate text-right tabular-nums text-[var(--plc-on-subtle)]" data-lens-summary>
-                  {fileCount(p())} · {plural(p().summary.chunks, "chunk")} · {p().summary.churnLines.toLocaleString("en-US")} lines churned / {p().summary.netLines.toLocaleString("en-US")} net
-                  {p().summary.reverted ? ` · ${p().summary.reverted} reverted` : ""}
+                <span class="flex min-w-0 flex-1 justify-end gap-4 overflow-hidden whitespace-nowrap tabular-nums text-[var(--plc-on-subtle)]" data-lens-summary>
+                  <span>{fileCount(p())}</span>
+                  <span>{plural(p().summary.chunks, "chunk")}</span>
+                  <span title={`${p().summary.churnLines.toLocaleString("en-US")} lines added or removed along the way`}>{p().summary.netLines.toLocaleString("en-US")} lines changed</span>
+                  <Show when={p().summary.reverted}>
+                    <span>{p().summary.reverted} reverted</span>
+                  </Show>
                 </span>
               </div>
               <div class="relative min-h-0 flex-1 transition-opacity duration-150" classList={{ "opacity-50": state() === "refreshing" }} aria-busy={state() === "refreshing"}>

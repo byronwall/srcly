@@ -42,7 +42,7 @@ export default function Legend(props: { lens: Lens; layout: LensLayout; cutoffs:
         )}
       </For>
       <span class="ml-auto text-[var(--plc-on-subtle)]">
-        {props.layout === "edits" ? "Area: changed lines · dots: commits that touched the chunk" : "Area: file LOC · bands: edited chunks at their lines"}
+        {props.layout === "edits" ? "Area is changed lines. Dots are commits that touched the chunk." : "Area is file LOC. Bands are edited chunks at their lines."}
       </span>
     </div>
   );

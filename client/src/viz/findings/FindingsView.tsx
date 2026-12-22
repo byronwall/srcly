@@ -74,7 +74,6 @@ export default function FindingsView(props: { rootPath: string; onOpenAt: (at: s
                 + {nf.format(latest()!.outside)} on skipped files
               </span>
             </Show>
-            <span>{latest()!.checks.filter((c) => c.status === "ok").length} checks ran</span>
             <Show
               when={latest()!.dataflow.status === "ok" && !flowUnchecked()}
               fallback={<span title={flowUnchecked() ?? latest()!.dataflow.reason}>{flowUnchecked() ? "data flow not analyzed here" : "data flow not checked"}</span>}
@@ -122,7 +121,7 @@ export default function FindingsView(props: { rootPath: string; onOpenAt: (at: s
                     <span class="text-[var(--plc-on-subtle)]" data-findings-shown-outside>+ {nf.format(skippedRows())} on skipped files</span>
                   </Show>
                   <span class="truncate text-[var(--plc-on-subtle)]">
-                    {rule() ? (stakes() ? `${rule()} · ${stakes()}` : rule()) : stakes() ? STAKES.find((s) => s.id === stakes())!.label : "all rules"}
+                    {rule() ? (stakes() ? `${rule()}, ${stakes()}` : rule()) : stakes() ? STAKES.find((s) => s.id === stakes())!.label : "all rules"}
                   </span>
                   <Show when={rule() || stakes()}>
                     <ClearButton label="Show all rules" onClick={() => pick()} data-findings-clear />
@@ -216,7 +215,6 @@ function ScopePath(props: { rootPath: string; at: string }) {
 function Where(props: { rows: FindingRow[]; onPick: (name: string) => void }) {
   const [all, setAll] = createSignal(false);
   const folders = createMemo(() => byFolder(props.rows));
-  const max = () => Math.max(1, ...folders().map((f) => f.count));
   return (
     <Show when={folders().length > 1}>
       <div class="mb-3 flex flex-wrap items-center gap-1.5 text-[12px]" aria-label="By folder" data-findings-where>
@@ -232,7 +230,6 @@ function Where(props: { rows: FindingRow[]; onPick: (name: string) => void }) {
             >
               <span class="font-mono text-[11.5px]">{f.name}</span>
               <span class="plc-data-sm tabular-nums text-[var(--plc-on-muted)]">{nf.format(f.count)}</span>
-              <i class="absolute bottom-0 left-0 h-[2px] bg-[var(--plc-accent)] opacity-50" style={{ width: `${(f.count / max()) * 100}%` }} />
             </button>
           )}
         </For>
@@ -259,7 +256,6 @@ function RuleList(props: {
   onDataflow: () => void;
   flowUnchecked: string | null;
 }) {
-  const max = () => Math.max(1, ...props.data.rules.map((r) => r.count));
   return (
     <nav class="w-[248px] shrink-0 overflow-y-auto border-r border-[var(--plc-border)] px-2 py-3" aria-label="Rules" data-findings-rules>
       <For each={STAKES}>
@@ -270,7 +266,7 @@ function RuleList(props: {
               <div class="mb-3">
                 <button
                   type="button"
-                  class="flex w-full items-baseline gap-2 rounded px-1.5 py-0.5 text-left text-[11px] font-semibold uppercase tracking-wide hover:bg-[var(--plc-surface-hover)]"
+                  class="flex w-full items-baseline gap-2 rounded px-1.5 py-0.5 text-left text-[11px] font-semibold hover:bg-[var(--plc-surface-hover)]"
                   classList={{ "text-[var(--plc-accent)]": props.stakes === level.id && !props.rule, "text-[var(--plc-on-subtle)]": !(props.stakes === level.id && !props.rule) }}
                   title={level.hint}
                   aria-pressed={props.stakes === level.id && !props.rule}
@@ -306,10 +302,6 @@ function RuleList(props: {
                           {nf.format(r.count)}
                           {r.status === "ran" ? "" : "*"}
                         </span>
-                        <i
-                          class="absolute bottom-0 left-1.5 h-[2px] rounded-full opacity-60"
-                          style={{ width: `${(r.count / max()) * 100 * 0.85}%`, background: DOT[r.stakes] }}
-                        />
                       </button>
                     );
                   }}
@@ -351,7 +343,7 @@ function DataflowSource(props: {
       data-findings-dataflow={props.unchecked ? "na-here" : flow().status}
     >
       <div class="flex items-baseline gap-2">
-        <span class="text-[11px] font-semibold uppercase tracking-wide text-[var(--plc-on-subtle)]">Data flow</span>
+        <span class="text-[11px] font-semibold text-[var(--plc-on-subtle)]">Data flow</span>
         <span class="plc-data-sm ml-auto text-[var(--plc-on-muted)]">
           {props.unchecked ? "not analyzed here" : flow().status === "ok" ? nf.format(flow().total ?? 0) : stale() ? "older source" : "not checked"}
         </span>
@@ -402,8 +394,8 @@ function Row(props: { row: FindingRow; selected: boolean; onOpen: (row: FindingR
   const r = () => props.row;
   return (
     <li
-      class="border-b border-[var(--plc-divider)] border-l-2"
-      classList={{ "border-l-[var(--plc-accent)] bg-[var(--plc-surface-muted)]": props.selected, "border-l-transparent": !props.selected }}
+      class="border-b border-[var(--plc-divider)]"
+      classList={{ "bg-[var(--plc-surface-selected)]": props.selected }}
       data-finding={r().id}
       data-finding-rule={r().rule}
     >
@@ -420,17 +412,20 @@ function Row(props: { row: FindingRow; selected: boolean; onOpen: (row: FindingR
           <span class="min-w-0 truncate font-mono">
             {r().path}:{r().line}
           </span>
-          <span class="ml-auto shrink-0">
-            {r().confidence !== "medium" ? `${r().confidence} · ` : ""}
-            {r().has_safe_fix ? "safe fix · " : ""}
-            {r().tool.split(":")[0]}
+          <span class="ml-auto flex shrink-0 gap-2.5" title={`Found by ${r().tool.split(":")[0]}`}>
+            <Show when={r().confidence !== "medium"}>
+              <span>{r().confidence} confidence</span>
+            </Show>
+            <Show when={r().has_safe_fix}>
+              <span>safe fix</span>
+            </Show>
           </span>
         </div>
         <div class="whitespace-pre-line [overflow-wrap:anywhere] text-[12.5px] leading-snug text-[var(--plc-on-surface)]">{r().message}</div>
         <Show when={r().why || r().pushed_down}>
           <div class="text-[11.5px] text-[var(--plc-on-subtle)]">
             {r().why}
-            {r().why && r().pushed_down ? " · " : ""}
+            {r().why && r().pushed_down ? ". " : ""}
             {r().pushed_down ? `ranked last: ${r().pushed_down}` : ""}
           </div>
         </Show>

@@ -227,14 +227,14 @@ export default function ScatterView(props: {
             {built().points.length.toLocaleString("en-US")} {noun()} plotted
             <Show when={built().na > 0}>
               <span
-                class="font-normal text-[var(--plc-on-subtle)]"
+                class="ml-3 font-normal text-[var(--plc-on-subtle)]"
                 title={`No ${preset()?.x.label} or no ${preset()?.y.label} value: it doesn't apply to their language or kind, or they were skipped`}
               >
-                {` · ${built().na.toLocaleString("en-US")} N/A not plotted`}
+                {`${built().na.toLocaleString("en-US")} have no value`}
               </span>
             </Show>
           </span>
-          <span class="ml-auto min-w-0 truncate">{preset()?.description} · Drag a cut-off line to move it</span>
+          <span class="ml-auto min-w-0 truncate">Drag a cut-off line to move it</span>
         </div>
       </div>
     </HotSpotRowContext.Provider>

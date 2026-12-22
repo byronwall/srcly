@@ -118,7 +118,7 @@ fontFamily: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, 
 fontSize: 11px
 fontWeight: 650
 lineHeight: 1
-letterSpacing: 0.08em
+letterSpacing: 0em
 data-lg:
 fontFamily: IBM Plex Mono, ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, Liberation Mono, monospace
 fontSize: 14px
@@ -457,7 +457,7 @@ Typography rules:
 
 - Use `body-sm` as the default for dense tables and compact panels.
 - Use `body-md` as the default for general application text.
-- Use `label-caps` for table headers and section kicker labels only.
+- Use `label-caps` for table headers and section labels only. Write them in sentence case, not all caps.
 - Use `data-md` for table numbers and high-value technical fields.
 - Use tabular numbers for all numeric comparisons.
 - Avoid more than three text sizes in a single dense panel.

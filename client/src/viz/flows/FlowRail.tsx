@@ -26,7 +26,7 @@ type Common = {
 
 /** How many flows read a file, in words. */
 function readersText(n: number, sharedAt: number) {
-  return n >= sharedAt ? `shared · ${nf.format(n)}` : n === 1 ? "only here" : `${nf.format(n)} flows`;
+  return n >= sharedAt ? `${nf.format(n)} flows` : n === 1 ? "only here" : `${nf.format(n)} flows`;
 }
 
 export function FlowRail(props: Common & { flow: FlowItem; onFile: (file: string) => void; onRead: () => void }) {
@@ -36,13 +36,12 @@ export function FlowRail(props: Common & { flow: FlowItem; onFile: (file: string
       path,
       start: hops === 0,
       // FileList marks the entry file "start"; the note keeps to hops and readers.
-      note: hops === 0 ? readersText(props.l.readers.get(path) ?? 0, props.map.sharedAt) : `${hopText(hops)} · ${readersText(props.l.readers.get(path) ?? 0, props.map.sharedAt)}`,
+      note: hops === 0 ? readersText(props.l.readers.get(path) ?? 0, props.map.sharedAt) : `${hopText(hops)}, ${readersText(props.l.readers.get(path) ?? 0, props.map.sharedAt)}`,
     })),
   );
   return (
     <RailPanel over={props.over} close={props.close} data-flows-rail="" data-flows-rail-kind="flow">
       <div>
-        <div class="rail-kicker">Flow · {props.map.group}</div>
         <div class="rail-title font-mono !text-[15px]" data-flows-rail-title="">{props.flow.name}</div>
         <p class="rail-path">
           {props.flow.file}:{props.flow.line}
@@ -62,19 +61,20 @@ export function FlowRail(props: Common & { flow: FlowItem; onFile: (file: string
       <RailSection title="Reads">
         <Signals
           rows={[
-            { label: "Files", value: <span class="tabular-nums" data-flows-rail-files="">{fx().files.length} · {nf.format(props.flow.functions)} functions</span> },
-            { label: "Shared", value: <span class="tabular-nums">{plural(fx().shared.length, "file")} shared by {props.map.sharedAt}+ flows</span> },
-            { label: "Only this", value: <span class="tabular-nums">{plural(fx().only.length, "file")} only this flow reads</span> },
+            { label: "Files", value: <span class="tabular-nums" data-flows-rail-files="">{fx().files.length}</span> },
+            { label: "Functions", value: <span class="tabular-nums">{nf.format(props.flow.functions)}</span> },
+            { label: "Shared", value: <span class="tabular-nums">{plural(fx().shared.length, "file")}, each read by {props.map.sharedAt} or more flows</span> },
+            { label: "Only this flow", value: <span class="tabular-nums">{plural(fx().only.length, "file")}</span> },
             { label: "Deepest", value: <span class="tabular-nums">{fx().deepest} hops below the entry</span> },
             ...(props.flow.cut ? [{ label: "Not followed", value: <span class="tabular-nums">{nf.format(props.flow.cut)} calls past {props.map.depth} hops</span> }] : []),
           ]}
         />
       </RailSection>
-      <RailSection title="Files" count={props.flow.files.length} data-flows-rail-list="">
+      <RailSection title="Files" data-flows-rail-list="">
         <FileList files={items()} limit={LIST} onOpen={(p) => props.onOpenAt(p)} onSelect={props.onFile} onHover={props.onHoverFile} />
       </RailSection>
       <Show when={fx().crossed.length}>
-        <RailSection title="Read together" count={fx().crossed.length}>
+        <RailSection title="Read together">
           <Together groups={fx().crossed} onFile={props.onFile} onHoverFile={props.onHoverFile} />
         </RailSection>
       </Show>
@@ -87,11 +87,9 @@ export function FileRail(props: Common & { file: string; onFlow: (id: string) =>
   const [all, setAll] = createSignal(false);
   createEffect(on(() => props.file, () => setAll(false), { defer: true }));
   const shown = () => (all() ? fx().flows : fx().flows.slice(0, LIST));
-  const pct = () => Math.round((fx().flows.length / Math.max(1, props.map.flows.length)) * 100);
   return (
     <RailPanel over={props.over} close={props.close} data-flows-rail="" data-flows-rail-kind="file">
       <div>
-        <div class="rail-kicker">File · {props.map.group}</div>
         <div class="rail-title font-mono !text-[15px]" data-flows-rail-title="">{base(props.file)}</div>
         <p class="rail-path">{dirOf(props.file) || "(top)"}/</p>
       </div>
@@ -103,7 +101,7 @@ export function FileRail(props: Common & { file: string; onFlow: (id: string) =>
       <RailSection title="Read by">
         <Signals
           rows={[
-            { label: "Flows", value: <span class="tabular-nums" data-flows-rail-readers="">{nf.format(fx().flows.length)} of {nf.format(props.map.flows.length)} · {pct()}%</span> },
+            { label: "Flows", value: <span class="tabular-nums" data-flows-rail-readers="">{nf.format(fx().flows.length)} of {nf.format(props.map.flows.length)}</span> },
             {
               label: "Kind",
               value: fx().shared ? `Shared code: ${props.map.sharedAt} or more flows read it` : fx().flows.length === 1 ? "Only one flow reads it" : `Not shared: under ${props.map.sharedAt} flows`,
@@ -112,7 +110,7 @@ export function FileRail(props: Common & { file: string; onFlow: (id: string) =>
           ]}
         />
       </RailSection>
-      <RailSection title="Flows that read it" count={fx().flows.length} data-flows-rail-flows="">
+      <RailSection title="Flows that read it" data-flows-rail-flows="">
         <div class="flex flex-col">
           <For each={shown()}>
             {(r) => (
@@ -126,7 +124,7 @@ export function FileRail(props: Common & { file: string; onFlow: (id: string) =>
               >
                 <span class="min-w-0 truncate text-[12.5px] text-[var(--plc-accent)]">{r.flow.name}</span>
                 <span class="shrink-0 font-mono text-[11px] tabular-nums text-[var(--plc-on-subtle)]">
-                  {hopText(r.hops)} · {r.flow.files.length} files
+                  {hopText(r.hops)}
                 </span>
               </button>
             )}
@@ -140,7 +138,7 @@ export function FileRail(props: Common & { file: string; onFlow: (id: string) =>
       </RailSection>
       <Show when={fx().together}>
         {(g) => (
-          <RailSection title="Read together" count={1}>
+          <RailSection title="Read together">
             <Together groups={[g()]} current={props.file} onFile={props.onFile} onHoverFile={props.onHoverFile} />
           </RailSection>
         )}

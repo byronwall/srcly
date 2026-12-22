@@ -26,11 +26,11 @@ function PipSwatch(props: { level: PatternLevel }) {
 /** The variable behind the dots, as the title of the dots' key. */
 function DotsPicker() {
   return (
-    <label class="ml-2 flex shrink-0 items-center gap-1 font-semibold uppercase tracking-wide text-[10px]" title={patternVar().unit}>
+    <label class="ml-2 flex shrink-0 items-center gap-1 font-semibold text-[10px]" title={patternVar().unit}>
       Dots
       <select
         aria-label="What the dots show"
-        class="h-6 rounded border border-[var(--plc-border)] bg-[var(--plc-surface)] px-1 text-[11px] font-normal normal-case tracking-normal text-[var(--plc-on-surface)]"
+        class="h-6 rounded border border-[var(--plc-border)] bg-[var(--plc-surface)] px-1 text-[11px] font-normal text-[var(--plc-on-surface)]"
         value={patternVarId()}
         onChange={(e) => setPatternVarId(e.currentTarget.value)}
       >

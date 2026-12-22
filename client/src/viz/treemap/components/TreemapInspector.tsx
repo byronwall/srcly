@@ -100,9 +100,9 @@ export default function TreemapInspector(props: {
     rows.push({
       label: "Code",
       value: (
-        <span class="tabular-nums">
-          {fmt(loc)} LOC
-          <span class="text-[var(--plc-on-subtle)]">{extent.filter(Boolean).map((x) => ` · ${x}`).join("")}</span>
+        <span class="flex flex-wrap gap-x-2.5 tabular-nums">
+          <span>{fmt(loc)} LOC</span>
+          <For each={extent.filter(Boolean)}>{(x) => <span class="text-[var(--plc-on-subtle)]">{x}</span>}</For>
         </span>
       ),
     });
@@ -131,7 +131,7 @@ export default function TreemapInspector(props: {
                 )}
               </Show>
               <Show when={avg !== null && kind() !== "function"}>
-                <span class="text-[var(--plc-on-subtle)]"> · avg {formatMetricValue("complexity_avg", avg)}</span>
+                <span class="ml-2.5 inline-block text-[var(--plc-on-subtle)]">avg {formatMetricValue("complexity_avg", avg)}</span>
               </Show>
             </span>
           ),
@@ -147,7 +147,6 @@ export default function TreemapInspector(props: {
             {formatMetricValue(id, v)}
             <Show when={v === null && naTail(id, naReasonFor(m() as Parameters<typeof naReasonFor>[0], id))}>
               <span class="text-[var(--plc-on-subtle)]" title={naReasonFor(m() as Parameters<typeof naReasonFor>[0], id)}>
-                {" · "}
                 {naTail(id, naReasonFor(m() as Parameters<typeof naReasonFor>[0], id))}
               </span>
             </Show>
@@ -224,10 +223,11 @@ export default function TreemapInspector(props: {
   return (
     <div class="flex flex-col gap-3" data-inspector={at()} data-inspector-kind={kind()}>
       <div>
-        <div class="rail-kicker">
-          {props.zoomed ? `${cap(kind())} · showing` : cap(kind())}
-          <Show when={lines() && kind() !== "file"}> · {lines()}</Show>
-        </div>
+        <Show when={kind() !== "folder" && kind() !== "file"}>
+          <div class="rail-kicker">
+            {cap(kind())} {lines()}
+          </div>
+        </Show>
         <h2 class="rail-title">
           <Show when={kind() === "folder"} fallback={<span class="font-mono text-[15px]">{String(props.node?.name ?? "")}</span>}>
             <span class="rail-title-path">{at() ? `${String(props.node?.name ?? "")}/` : baseNameOf(props.rootPath)}</span>
@@ -270,20 +270,20 @@ export default function TreemapInspector(props: {
         </RailSection>
       </Show>
       <Show when={folders().length}>
-        <RailSection title="Folders" count={folders().length}>
+        <RailSection title="Folders">
           <NodeRows nodes={folders()} sub={(f) => plural(f.metrics?.file_count ?? 0, "file")} right={(f) => <span class="rail-loc">{fmt(f.metrics?.loc ?? 0)}</span>} lead={dot} onSelect={props.onSelect} onMeta={meta} />
         </RailSection>
       </Show>
       <Show when={topFiles().length}>
-        <RailSection title={showMetric() ? `Files by ${metricLabel(props.metricId)}` : "Biggest files"} count={filesUnder(props.node).length}>
+        <RailSection title={showMetric() ? `Files by ${metricLabel(props.metricId)}` : "Biggest files"}>
           <FileList files={topFiles()} base={at()} hideBase onOpen={props.onOpenAt} />
         </RailSection>
       </Show>
       <Show when={scopes().length}>
-        <RailSection title="Inside" count={scopes().length}>
+        <RailSection title="Inside">
           <NodeRows
             nodes={scopes()}
-            sub={(s) => [cap(scopeLabel(s).kind), num(s.start_line) ? `L${s.start_line}` : ""].filter(Boolean).join(" · ")}
+            sub={(s) => [cap(scopeLabel(s).kind), num(s.start_line) ? `L${s.start_line}` : ""].filter(Boolean).join(" ")}
             right={(s) => (
               <span class="flex items-baseline gap-2">
                 <Show when={showMetric() && metricValue(s) !== null}>

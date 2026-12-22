@@ -6,7 +6,7 @@
 .rail-close { position: absolute; right: 8px; top: 8px; display: grid; place-items: center; width: 24px; height: 24px; border-radius: 4px; color: var(--plc-on-muted); transition: background-color 120ms ease; }
 @media (hover: hover) { .rail-close:hover { background: var(--plc-surface-hover); } }
 .rail-lede { margin: 0; font-size: 13px; line-height: 1.5; }
-.rail-h { margin: 0 0 4px; font-size: 10.5px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: var(--plc-on-muted); }
+.rail-h { margin: 0 0 4px; font-size: 12px; font-weight: 600; color: var(--plc-on-muted); }
 .rail-row { display: flex; width: 100%; align-items: center; justify-content: space-between; gap: 10px; padding: 5px 6px; margin: 0 -6px; width: calc(100% + 12px); border-radius: 4px; text-align: left; transition: background-color 120ms ease; }
 .rail-dot { display: inline-block; width: 6px; height: 6px; border-radius: 999px; flex: none; }
 .rail-title { margin: 0; font-size: 17px; font-weight: 600; line-height: 1.3; letter-spacing: -0.01em; text-wrap: balance; }
@@ -15,13 +15,13 @@
 .rail-signals dt { color: var(--plc-on-muted); font-size: 11.5px; padding-top: 1px; }
 .rail-signals dd { margin: 0; min-width: 0; }
 .rail-h-count { font-weight: 400; letter-spacing: 0; color: var(--plc-on-subtle); }
-.rail-title-path { font-family: var(--plc-font-mono, ui-monospace, monospace); font-size: 14px; font-weight: 600; overflow-wrap: anywhere; }
+.rail-title-path { overflow-wrap: anywhere; }
 .rail-files { display: flex; flex-direction: column; gap: 6px; }
 .rail-files-base { font-family: var(--plc-font-mono, ui-monospace, monospace); font-size: 11px; color: var(--plc-on-subtle); overflow-wrap: anywhere; margin-bottom: -2px; }
 .rail-fgroup-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
 .rail-fgroup-dir { min-width: 0; font-family: var(--plc-font-mono, ui-monospace, monospace); font-size: 11px; color: var(--plc-on-muted); overflow-wrap: anywhere; }
 .rail-fgroup-files { display: flex; flex-direction: column; }
-.rail-fgroup-nested { padding-left: 10px; border-left: 1px solid var(--plc-border); margin: 2px 0 0 3px; }
+.rail-fgroup-nested { padding-left: 10px; }
 .rail-file { display: flex; flex-direction: column; min-width: 0; }
 /* The whole file row is the hover target: a soft fill, so a link reads as clickable before the click. */
 .rail-file-row { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; min-height: 21px; margin: 0 -6px; padding: 0 6px; border-radius: 4px; transition: background-color 120ms ease; }

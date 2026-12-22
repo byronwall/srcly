@@ -6,7 +6,7 @@ import { baseName, REF_KIND_SPEC, RESOLUTION_SPEC, qualifiedOf, type RefKind, ty
 import { labelOf, type SymbolViewModel } from "./adapter";
 
 const SECTION = "border-b border-[var(--plc-divider)] px-3 py-2";
-const HEAD = "text-[11px] font-semibold uppercase tracking-wide text-[var(--plc-on-subtle)]";
+const HEAD = "text-[11px] font-semibold text-[var(--plc-on-subtle)]";
 
 /** One side of the selected symbol's references: the other symbol and each kind of reference, with its lines. */
 interface Row {

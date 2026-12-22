@@ -1,4 +1,4 @@
-import { createContext, useContext, Show } from "solid-js";
+import { createContext, useContext, Show, type JSX } from "solid-js";
 import { Focus } from "lucide-solid";
 import { extractFilePath } from "../utils/dataProcessing";
 import { formatMetricWithUnit, metricDef, naReasonFor, type MetricId } from "../utils/metricsStore";
@@ -32,7 +32,7 @@ type RowContext = {
 export const HotSpotRowContext = createContext<RowContext>();
 
 /**
- * One Hot Spots row: rank, name, cohort and path, the value with its unit,
+ * One Hot Spots row: rank, name, path, the value with its unit,
  * and the function or component behind a file's max. N/A rows (`rank` null)
  * show the reason instead.
  */
@@ -42,15 +42,13 @@ export function HotSpotItem(props: {
   rank: number | null;
   metric: MetricId;
   cohort: HotSpotCohort;
-  /** Share of the worst value (0–1), drawn as the row's bar. */
-  score: number;
   /** The one row in the list that takes Tab focus. */
   tabbable: boolean;
   onKeyDown: (event: KeyboardEvent) => void;
   onFocus: () => void;
   ref?: (el: HTMLDivElement) => void;
   /** Replaces the value cell (and its swatch), e.g. both axes of a 2x2 point. */
-  valueText?: string;
+  valueText?: JSX.Element;
   /** The list ranks by findings: a file or folder with any links to them in the Findings view. */
   findings?: boolean;
 }) {
@@ -149,15 +147,6 @@ export function HotSpotItem(props: {
       onPointerEnter={() => setHoverFrom("explorer", props.node.path)}
       onPointerLeave={() => setHoverFrom("explorer", null)}
     >
-      {/* Value relative to #1, inset under the text so it reads as part of the row. */}
-      <Show when={props.rank !== null}>
-        <span aria-hidden="true" class="absolute bottom-[3px] left-10 right-2 h-[2px]">
-          <span
-            class="block h-full rounded-full bg-[var(--plc-on-subtle)] opacity-30"
-            style={{ width: `${Math.max(0, Math.min(1, props.score)) * 100}%` }}
-          />
-        </span>
-      </Show>
       <div class="plc-data-sm w-6 shrink-0 pt-[2px] text-right text-[var(--plc-on-subtle)]">
         {props.rank ?? "–"}
       </div>
@@ -178,12 +167,6 @@ export function HotSpotItem(props: {
           </span>
         </div>
         <div class="plc-data-sm flex min-w-0 items-baseline gap-1.5 text-[var(--plc-on-subtle)]">
-          <span
-            class="shrink-0 uppercase tracking-wide text-[var(--plc-on-disabled)]"
-            title={props.cohort === "file" ? "Ranked among files" : "Ranked among functions"}
-          >
-            {props.cohort === "file" ? "file" : "fn"}
-          </span>
           <span class="min-w-0 truncate" title={displayPath()}>
             {displayPath()}
           </span>
@@ -191,7 +174,7 @@ export function HotSpotItem(props: {
             when={props.rank !== null}
             fallback={
               <span class="shrink-0 truncate text-[var(--plc-on-disabled)]" title={naReason()}>
-                · {naReason()}
+                {naReason()}
               </span>
             }
           >
@@ -213,14 +196,13 @@ export function HotSpotItem(props: {
                   type="button"
                   tabIndex={-1}
                   class="ml-auto max-w-[50%] shrink-0 truncate text-left text-[var(--plc-on-subtle)] hover:text-[var(--plc-accent)] active:text-[var(--plc-accent-pressed)]"
-                  title={`Open ${w().name}, which sets this ${def()?.label ?? props.metric} (Shift+Enter)`}
+                  title={`Open ${w().name}${w().start_line > 0 ? ` at line ${w().start_line}` : ""}, which sets this ${def()?.label ?? props.metric} (Shift+Enter)`}
                   onClick={(e) => {
                     e.stopPropagation();
                     openWitness();
                   }}
                 >
                   in <span class="text-[var(--plc-on-muted)] underline decoration-dotted underline-offset-2">{w().name}</span>
-                  {w().start_line > 0 ? ` · L${w().start_line}` : ""}
                 </button>
               )}
             </Show>

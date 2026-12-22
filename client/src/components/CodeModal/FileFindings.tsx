@@ -42,7 +42,7 @@ export function FileFindings(props: { path: string; onJump: (line: number) => vo
   const inScan = () => Boolean(scanStore.scanId() && root() && props.path.startsWith(root()));
   return (
     <section class="mb-3 border-b border-[var(--plc-divider)] pb-2.5" aria-label="Findings">
-      <h3 class="mb-1 flex items-baseline gap-2 pl-1.5 text-[11px] font-semibold uppercase tracking-wide text-[var(--plc-on-subtle)]">
+      <h3 class="mb-1 flex items-baseline gap-2 pl-1.5 text-[11px] font-semibold text-[var(--plc-on-subtle)]">
         Findings
         <Show when={data()?.status === "ok"}>
           <span class="plc-data-sm font-normal normal-case tracking-normal text-[var(--plc-on-disabled)]">

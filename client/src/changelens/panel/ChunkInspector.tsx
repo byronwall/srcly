@@ -152,7 +152,7 @@ export function ChunkInspector(props: {
           <div class="px-3 pb-2.5 pt-2.5">
             <div class="flex min-w-0 items-center gap-1.5">
               <StatusMark status={c().status} />
-              <span class="text-[11px] font-semibold uppercase tracking-[0.06em] text-[var(--plc-on-subtle)]">
+              <span class="text-[11px] font-semibold text-[var(--plc-on-subtle)]">
                 {STATUS_LABEL[c().status]}
               </span>
               <span class="truncate text-[11px] text-[var(--plc-on-subtle)]">· {KIND_LABEL[c().kind]}</span>

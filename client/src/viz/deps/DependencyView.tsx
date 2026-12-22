@@ -399,13 +399,10 @@ function ImportView(props: {
   const stats = createMemo(() => {
     const vm = viewModel();
     if (!vm) return "";
-    const links = vm.edges.reduce((a, e) => a + e.weight, 0);
-    const opened = vm.expanded?.length ?? 0;
-    const base = `${vm.nodes.length} boxes · ${vm.edges.length} edges (${links} links)${opened ? ` · ${opened} opened` : ""}`;
     const l = layout();
     const hidden = l?.hiddenEdges?.length ?? 0;
     const hubs = l?.hubs?.length ?? 0;
-    return hidden ? `${base} · ${hidden} behind ${hubs} hub${hubs === 1 ? "" : "s"}` : base;
+    return hidden ? `${hidden} edges hidden behind ${hubs} hub${hubs === 1 ? "" : "s"}` : "";
   });
 
   return (
@@ -550,8 +547,13 @@ function ClickStatus(props: {
       >
         {action()}
       </span>
-      <span class="ml-auto min-w-0 truncate tabular-nums">
-        {props.stats} · Double-click opens code · Right-click for actions · ? for keys
+      <span class="ml-auto flex min-w-0 gap-4 overflow-hidden whitespace-nowrap tabular-nums">
+        <Show when={props.stats}>
+          <span>{props.stats}</span>
+        </Show>
+        <span>Double-click opens code</span>
+        <span>Right-click for actions</span>
+        <span>? for keys</span>
       </span>
     </div>
   );

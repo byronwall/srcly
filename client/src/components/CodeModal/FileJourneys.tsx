@@ -27,7 +27,7 @@ export function FileJourneys(props: { path: string }) {
   return (
     <Show when={entries()?.length}>
       <section class="mt-4 border-t border-[var(--plc-divider)] pt-2.5" aria-label="In journeys" data-file-journeys>
-        <h3 class="mb-1.5 pl-1.5 text-[11px] font-semibold uppercase tracking-wide text-[var(--plc-on-subtle)]">In journeys</h3>
+        <h3 class="mb-1.5 pl-1.5 text-[11px] font-semibold text-[var(--plc-on-subtle)]">In journeys</h3>
         <ol class="flex flex-col">
           <For each={entries()}>
             {(e) => (
