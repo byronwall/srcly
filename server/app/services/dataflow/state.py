@@ -163,7 +163,7 @@ def markers_for(path: str, report: Optional[StateReport]) -> dict[str, list[dict
     for a in report.result.lateAnswers:
         if here(a.file):
             other = f"; {a.writer.name} checks its other writes" if a.checked else ""
-            marks += [{"line": n, "end_line": n, "note": f"implicit state: an older answer can replace a newer {a.slot}; nothing here checks that this run is the latest{other}"} for n in a.lines]
+            marks += [{"line": n, "end_line": n, "note": f"implicit state: an older answer can replace a newer one in {a.slot}; nothing here checks that this run is the latest{other}"} for n in a.lines]
     for s in report.result.statuses:
         values = ", ".join(v.value for v in s.values)
         for v in s.values:
