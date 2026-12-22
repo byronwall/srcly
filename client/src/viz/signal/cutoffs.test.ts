@@ -1,7 +1,7 @@
 import { beforeAll, describe, expect, it } from "vitest";
 import { setMetricCatalog } from "../../utils/metricsStore";
 import { treemapRampPosition } from "../treemap/utils/colors";
-import { buildCutoffs, cutoffsInView, nodeSignal, signalOf, withOutside, type Signal } from "./cutoffs";
+import { buildCutoffs, cutoffsInView, nodeSignal, signalOf, type Signal } from "./cutoffs";
 
 const def = (id: string, direction: string, color_domain: number[], color_per_file = false) =>
   ({ id, direction, color_domain, color_per_file, picker: true }) as any;
@@ -178,20 +178,6 @@ describe("nodeSignal", () => {
     for (const view of [root, quiet, warm]) expect(nodeSignal(cutoffsInView(repo, view), warm)).toBe(null);
     expect(cutoffsInView(repo, quiet)).toMatchObject({ unit: "file", red: repo.red, bands: [{ signal: "calm", min: 1, max: 12, count: 6 }] });
     expect(cutoffsInView(repo, warm)).toMatchObject({ unit: "function", bands: [{ signal: "calm", count: 2 }] });
-  });
-
-  it("counts a graph's neighbors outside the view in its key, and only those the scale ranked", () => {
-    const at = (path: string, node: any) => Object.assign(node, { path });
-    const hot = at("/r/logic/hot.ts", file("hot.ts", { complexity: 80, loc: 900 }));
-    const own = at("/r/ui/entry.ts", file("entry.ts", { complexity: 1 }));
-    const ui = at("/r/ui", folder("ui", [own]));
-    const root = at("/r", folder("r", [ui, at("/r/logic", folder("logic", [hot, ...calm(40)]))]));
-    const repo = cutoffsInView(buildCutoffs(root, "complexity"), ui);
-    // `own` is drawn too, and is counted once.
-    expect(withOutside(repo, ui, [own, hot]).bands).toMatchObject([{ signal: "red", min: 80, max: 80, count: 1 }, { signal: "calm", count: 1 }]);
-    // Ranked over the view only, the neighbor has no color and no place in the key.
-    const view = buildCutoffs(ui, "complexity");
-    expect(withOutside(view, ui, [own, hot])).toBe(view);
   });
 
   it("keeps siblings with the same name and line apart", () => {
