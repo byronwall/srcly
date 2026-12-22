@@ -2,7 +2,7 @@
 //
 //   cd site && node scripts/capture.mjs [name,name… | data] [--ref <git ref>]   (data: no screenshots)
 //
-// Needs the server venv (`cd server && uv sync`), client node_modules, and Google Chrome.
+// Needs the server venv (`cd server && uv sync`), client node_modules, pnpm, and Google Chrome.
 // It clones this checkout at `origin/main` (or --ref) to a temporary `srcly` folder (so the shots show the
 // repository's own name and Git history), starts the API and the client dev server on
 // free ports with a temporary cache, then writes:
@@ -43,6 +43,12 @@ execFileSync("git", ["-C", clone, "checkout", "-q", "--detach", commit]);
 const sha = execFileSync("git", ["-C", clone, "rev-parse", "--short=8", "HEAD"], { encoding: "utf8" }).trim();
 const date = execFileSync("git", ["-C", clone, "log", "-1", "--format=%cs"], { encoding: "utf8" }).trim();
 console.log(`source ${sha} (${date}) in ${clone}`);
+
+// Install each package of the clone, as a set-up repository has it, so the tsc and eslint checks run and the
+// Findings shot is not full of "not checked".
+for (const dir of ["client", "engine", "site"]) {
+  execFileSync("pnpm", ["install", "--frozen-lockfile", "--ignore-scripts"], { cwd: join(clone, dir), stdio: "ignore" });
+}
 
 const srcly = (...args) => execFileSync("uv", ["run", "--quiet", "--directory", join(repo, "server"), "python", "-m", "app.run", ...args], {
   env, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], maxBuffer: 1 << 28,
@@ -137,10 +143,13 @@ const views = [
     steps: async (page) => page.getByText("Risk metrics", { exact: true }).first().waitFor(),
   },
   {
-    // Change Lens over the commits that built it: a fixed range, so a rerun next month still has edits.
-    name: "changes", url: app(clone, { view: "changes", cw: "custom", cbase: "e17633f", cs: "client/src/navigation/location.ts::parseLocation" }),
+    // Change Lens over the 30 commits before the captured revision: the range moves with --ref, so a rerun always has edits.
+    name: "changes", url: app(clone, { view: "changes", cw: "custom", cbase: "HEAD~30", cm: "net", cs: "client/src/viz/treemap/components/TreemapCanvas.tsx::TreemapCanvas.paint" }),
     ready: '[data-change-lens][data-lens-state="ready"]', delay: 1500,
   },
+  { name: "findings", url: app(clone, { view: "findings" }), delay: 2500 },
+  { name: "journeys", url: app(clone, { view: "journeys", jmap: "docs/journeys/srcly-ui.yaml", jmode: "graph" }), delay: 2500 },
+  { name: "flows", url: app(clone, { view: "flows" }), delay: 2500 },
   { name: "symbols", url: app(fixture, { view: "graph", symbols: "src/routes/notes/[id].tsx#NotePage" }), delay: 4000 },
   { name: "data-flow", url: app(fixture, { view: "graph", anchor: "src/routes/notes/[id].tsx@NotePage:6", dir: "forward" }), ready: "text=Where the trace stops", delay: 2000 },
 ];
