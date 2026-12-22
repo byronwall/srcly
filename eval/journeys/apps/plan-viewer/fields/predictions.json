@@ -1,0 +1,27 @@
+{
+  "my-idle": {
+    "goal": "The quarterly cleanup of environments is coming up. Your team keeps a list of all its environments. Find out how many of the idle ones you own. Answer with the number.",
+    "marked": true,
+    "wrong_pick": "At step 5 the person types their name and \"idle\" into the filter over all columns, not into the Owner column's own filter. The title then says 4 of 30 rows. One of the four is sandbox-alex, which Sam owns: it matches on its name. The right answer is 3.",
+    "steps": [
+      { "if_wrong": "recovers", "actions": 1 },
+      { "if_wrong": "recovers", "actions": 1 },
+      { "if_wrong": "recovers", "actions": 1 },
+      { "if_wrong": "recovers", "actions": 1 },
+      { "if_wrong": "looks-done", "actions": 2 },
+      { "if_wrong": "recovers", "actions": 2 },
+      { "if_wrong": "recovers", "actions": 0 }
+    ]
+  },
+  "turn-down": {
+    "goal": "The recurring check on invitation deliveries made two suggestions. One is to keep watching the deliveries until the end of the week. You have decided against that one. Turn it down so that it no longer waits for you, and leave the other suggestion undecided.",
+    "marked": false,
+    "wrong_pick": "At step 4 the person writes the refusal as feedback. The note box says that it leaves the decision open, and the suggestion keeps its buttons and stays in the waiting list, so the person sees that it is not closed.",
+    "steps": [
+      { "if_wrong": "recovers", "actions": 1 },
+      { "if_wrong": "recovers", "actions": 1 },
+      { "if_wrong": "recovers", "actions": 1 },
+      { "if_wrong": "recovers", "actions": 1 }
+    ]
+  }
+}
