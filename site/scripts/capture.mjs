@@ -141,6 +141,7 @@ const views = [
     name: "changes", url: app(clone, { view: "changes", cw: "custom", cbase: "HEAD~30", cm: "net", cs: "client/src/viz/treemap/components/TreemapCanvas.tsx::TreemapCanvas.paint" }),
     ready: '[data-change-lens][data-lens-state="ready"]', delay: 1500,
   },
+  { name: "findings", url: app(clone, { view: "findings" }), delay: 2500 },
   { name: "journeys", url: app(clone, { view: "journeys", jmap: "docs/journeys/srcly-ui.yaml", jmode: "graph" }), delay: 2500 },
   { name: "flows", url: app(clone, { view: "flows" }), delay: 2500 },
   { name: "symbols", url: app(fixture, { view: "graph", symbols: "src/routes/notes/[id].tsx#NotePage" }), delay: 4000 },

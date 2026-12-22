@@ -2,7 +2,7 @@
 
 `site/scripts/capture.mjs` writes every JPEG here from a real local Srcly run. Rerun it rather than editing an image. The README at the repository root and the site both use these files.
 
-The current set is Srcly scanning a clone of its own repository at `40c12483` (2026-12-21). The symbols and data-flow shots use the checked-in `engine/examples/symbol-graph` fixture. No private repository data appears in these images.
+The current set is Srcly scanning a clone of its own repository at `771cb082` (2026-12-21). The symbols and data-flow shots use the checked-in `engine/examples/symbol-graph` fixture. No private repository data appears in these images.
 
 Each JPEG is 2160 × 1350 pixels: a 1440 × 900 viewport at 1.5x, quality 82.
 
@@ -16,4 +16,5 @@ Each JPEG is 2160 × 1350 pixels: a 1440 × 900 viewport at 1.5x, quality 82.
 - `changes.jpg`: the Changes view over the 30 commits before the captured revision, with `TreemapCanvas.paint` selected.
 - `data-flow.jpg`: the `/notes/[id]` trace from `NotePage`, with where it stops.
 - `flows.jpg`: the Flows grid, entry functions against the files their call trees reach.
+- `findings.jpg`: the Findings view: rules grouped Bug, Dead and Style, ranked rows with full messages, and the tree beside them.
 - `journeys.jpg`: the Journeys view of `docs/journeys/srcly-ui.yaml`, drawn as a graph of screens in page frames.

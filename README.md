@@ -60,6 +60,10 @@ When a repo has `docs/capabilities/*.yaml`, the Capabilities view maps each prod
 
 ## Findings
 
+The **Findings** view lists every finding of the scan in one ranked list, in the same order as `srcly findings`. A rule list groups the rules as Bug, Dead and Style, with a true count on each. Each row shows the file, the line and the full message. Click a row to open the code at that line. Pick a rule and the tree gets a column for it, where each finding counts once, so the folder counts match `srcly findings --summary`. Data-flow findings appear in the same list. Reach the view from the view switch, from a Hot Spots row, from the 2×2 and from the code view.
+
+![The Findings view of srcly's own scan](site/public/screenshots/findings.jpg)
+
 A finding comes from a checker or from srcly's own rules. Srcly runs `tsc` and `eslint` when the project has them, `ruff` for Python (bundled), and its own rules for dead exports, unreachable files, duplicate types and helpers, import cycles and unsafe TypeScript. On a TypeScript project, `report` and the app also run data-flow facts and implicit-state checks (Node.js 18 or newer; `report --no-dataflow` skips them). A checker that is missing, fails or times out leaves its files N/A with the reason, never 0.
 
 ```bash
