@@ -1,0 +1,288 @@
+{
+ "case": "written-answers",
+ "brief": "cold",
+ "n": 2,
+ "model": "claude-sonnet-5-5",
+ "commit": "6f4cbe83104e324e2e386261e49ef22f255532b1",
+ "cost": 0.2994779,
+ "end": {
+  "outcome": "done",
+  "answer": "The Writing page lists one written answer, and it went to Quillmark. The question was \"What interests you about developer tools?\" for the Frontend Engineer, Developer Experience role, answered Dec 6. It rests on PROJ-02, \"Chartlet, a small chart library\". That's your confirmed personal open-source project: an SVG chart library under 6 KB with about 900 GitHub stars. The answer is also tagged with ANS-02, a saved draft answer to \"Why product engineering?\", but ANS-02 is not an answer you sent to an employer. I found no other employer answers. The Writing tabs for Letters, Emails and Answers show 0, 0 and 1. The \"Answers sent\" link on Pipeline didn't open a list of answers; it took me to Postings. The \"Saved answers 6\" item under Claims didn't open either, so I couldn't check whether other employers got answers.",
+  "ease": 3,
+  "hardest": "Finding every answer sent to every employer. The Writing page showed only one, and the \"Answers sent\" link on Pipeline and the \"Saved answers\" item on Claims didn't open a list of answers. I expected a single view of all written answers, each with the employer and the work it drew on.",
+  "ok": false,
+  "url": "/writing",
+  "actions": 22,
+  "seconds": 70
+ },
+ "log": [
+  {
+   "act": "click",
+   "expect": "open Writing",
+   "last": "first_action",
+   "ms": 3687,
+   "label": "a: Writing",
+   "editable": false,
+   "x": 67,
+   "y": 316,
+   "url": "/writing",
+   "hits": [
+    0
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "All tab",
+   "last": "as_expected",
+   "ms": 6571,
+   "label": "button: All 1",
+   "editable": false,
+   "x": 562,
+   "y": 59,
+   "url": "/writing",
+   "hits": [
+    0
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "pipeline",
+   "last": "as_expected",
+   "ms": 9206,
+   "label": "a: Pipeline",
+   "editable": false,
+   "x": 69,
+   "y": 115,
+   "url": "/",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "answers sent",
+   "last": "as_expected",
+   "ms": 11220,
+   "label": "a: Answers sent 0",
+   "editable": false,
+   "x": 349,
+   "y": 676,
+   "url": "/postings?status=active&sel=postings%2Ftidewater-logistics%2Fsenior-software-engineer-fleet-dashboards.md#po-answers",
+   "hits": []
+  },
+  {
+   "act": "back",
+   "expect": "return to pipeline",
+   "last": "surprised",
+   "ms": 14212,
+   "url": "/",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "answers sent view",
+   "last": "as_expected",
+   "ms": 17442,
+   "label": "a: Answers sent 0",
+   "editable": false,
+   "x": 343,
+   "y": 676,
+   "url": "/postings?status=active&sel=postings%2Ftidewater-logistics%2Fsenior-software-engineer-fleet-dashboards.md#po-answers",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "Writing",
+   "last": "as_expected",
+   "ms": 19966,
+   "label": "a: Writing",
+   "editable": false,
+   "x": 67,
+   "y": 316,
+   "url": "/writing",
+   "hits": [
+    0
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "filter options",
+   "last": "as_expected",
+   "ms": 22448,
+   "label": "button: Filter review, section, group",
+   "editable": false,
+   "x": 541,
+   "y": 97,
+   "url": "/writing",
+   "hits": [
+    0
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "pipeline",
+   "last": "as_expected",
+   "ms": 25159,
+   "label": "a: Pipeline",
+   "editable": false,
+   "x": 69,
+   "y": 115,
+   "url": "/",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "claims",
+   "last": "as_expected",
+   "ms": 27749,
+   "label": "a: Claims",
+   "editable": false,
+   "x": 66,
+   "y": 215,
+   "url": "/claims",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "saved answers",
+   "last": "as_expected",
+   "ms": 30216,
+   "label": "button: Saved answers 6",
+   "editable": false,
+   "x": 242,
+   "y": 376,
+   "url": "/claims",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "saved answers list",
+   "last": "nothing_happened",
+   "ms": 32411,
+   "label": "button: Saved answers 6",
+   "editable": false,
+   "x": 242,
+   "y": 377,
+   "url": "/claims",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "open saved answers",
+   "last": "nothing_happened",
+   "ms": 36794,
+   "label": "button: Saved answers 6",
+   "editable": false,
+   "x": 351,
+   "y": 377,
+   "url": "/claims",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "companies",
+   "last": "nothing_happened",
+   "ms": 39248,
+   "label": "a: Companies",
+   "editable": false,
+   "x": 79,
+   "y": 182,
+   "url": "/companies",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "claims",
+   "last": "as_expected",
+   "ms": 42001,
+   "label": "a: Claims",
+   "editable": false,
+   "x": 66,
+   "y": 215,
+   "url": "/claims",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "saved answers",
+   "last": "as_expected",
+   "ms": 44523,
+   "label": "button: Saved answers 6",
+   "editable": false,
+   "x": 242,
+   "y": 377,
+   "url": "/claims",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "focus search",
+   "last": "nothing_happened",
+   "ms": 49400,
+   "label": "input: Search",
+   "editable": true,
+   "x": 95,
+   "y": 70,
+   "url": "/claims",
+   "hits": []
+  },
+  {
+   "act": "type",
+   "expect": "search results",
+   "last": "as_expected",
+   "ms": 51477,
+   "text": "answer",
+   "url": "/claims",
+   "hits": []
+  },
+  {
+   "act": "press",
+   "expect": "search results",
+   "last": "as_expected",
+   "ms": 53769,
+   "key": "Enter",
+   "url": "/claims",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "writing",
+   "last": "nothing_happened",
+   "ms": 59328,
+   "label": "a: Writing",
+   "editable": false,
+   "x": 67,
+   "y": 316,
+   "url": "/writing",
+   "hits": [
+    0
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "open ANS-02",
+   "last": "as_expected",
+   "ms": 62101,
+   "label": "a: ANS-02",
+   "editable": false,
+   "x": 938,
+   "y": 144,
+   "url": "/writing",
+   "hits": [
+    0
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "show PROJ-02",
+   "last": "as_expected",
+   "ms": 65481,
+   "label": "a: PROJ-02",
+   "editable": false,
+   "x": 995,
+   "y": 144,
+   "url": "/writing",
+   "hits": [
+    0
+   ]
+  }
+ ]
+}

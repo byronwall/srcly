@@ -21,7 +21,7 @@ What the runs show:
 What this cannot show:
 
 - **Six runs a side is few.** 6 of 6 fits any true rate above about 54% (95% interval). A mockup that finishes 60% of the time and a page that finishes 100% could look the same here. The gain over today, 1 of 6 to 6 of 6, is larger than chance (p = 0.015, Fisher's exact test).
-- **It does not show that a mockup can catch a bad fix.** Both sides passed, as expected, and "it will work" was my guess before any run. A stronger test drives a mockup of a fix that fails when built, or a mockup of today's page, which should fail 5 of 6.
+- **It does not show that a mockup can catch a bad fix.** Both sides passed, as expected, and "it will work" was my guess before any run. A stronger test drives a mockup of a fix that fails when built, or a mockup of today's page, which should fail 5 of 6. The second was run later, and its result is unclear: [mockup-fail-test.md](mockup-fail-test.md).
 - **This mockup is close to the page.** It is the app's own HTML and styles with one line added, and the built page matches it. A rough sketch, or a new screen, may not predict as well.
 - One job, one model, one app. The same agent drew the mockup, built the page and wrote the prediction.
 

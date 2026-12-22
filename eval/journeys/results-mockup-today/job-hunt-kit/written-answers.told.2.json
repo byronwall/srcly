@@ -1,0 +1,394 @@
+{
+ "case": "written-answers",
+ "brief": "told",
+ "n": 2,
+ "model": "claude-sonnet-5-5",
+ "commit": "6f4cbe83104e324e2e386261e49ef22f255532b1",
+ "cost": 0.351383,
+ "end": {
+  "outcome": "done",
+  "answer": "Two employers got a written answer from you. The Writing page lists exactly these two. I widened its date range to Nov 1 – Dec 31 to be sure it wasn't hiding any, and the count stayed at two.\n\n1. **Lumen Ledger** (Senior Full-Stack Engineer, Reports), question \"Why are you interested in Lumen Ledger?\", answered Dec 3. It rests on your Acme reporting dashboard work, claim ACME-01 (Reporting dashboard in React). It also cites the saved answer ANS-02.\n2. **Quillmark** (Frontend Engineer, Developer Experience), question \"What interests you about developer tools?\", answered Dec 6. It rests on your Chartlet chart library, project PROJ-02. It also cites ANS-02.\n\nBoth are marked \"Not reviewed\". The Pipeline page shows an \"Answers sent\" link on the Tidewater Logistics card. It opened the Postings list, not any answers, so I found no recorded answer for Tidewater. I didn't open the ANS-02 saved answer or look up PROJ-02 beyond its label.",
+  "ease": 3,
+  "hardest": "The Writing page defaulted to a Dec 6-only date range and showed one answer. I had to open the date-range control to find the second. The Pipeline \"Answers sent\" link also landed on the Postings page, not on any answers.",
+  "ok": false,
+  "url": "/writing?scope=range&from=2026-11-01&to=2026-12-31",
+  "actions": 27,
+  "seconds": 85
+ },
+ "log": [
+  {
+   "act": "click",
+   "expect": "open Writing",
+   "last": "first_action",
+   "ms": 2955,
+   "label": "a: Writing",
+   "editable": false,
+   "x": 67,
+   "y": 316,
+   "url": "/writing",
+   "hits": [
+    0
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "see All",
+   "last": "as_expected",
+   "ms": 5784,
+   "label": "button: All 1",
+   "editable": false,
+   "x": 562,
+   "y": 59,
+   "url": "/writing",
+   "hits": [
+    0
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "pipeline",
+   "last": "as_expected",
+   "ms": 8530,
+   "label": "a: Pipeline",
+   "editable": false,
+   "x": 69,
+   "y": 115,
+   "url": "/",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "open answers sent",
+   "last": "as_expected",
+   "ms": 10593,
+   "label": "a: Answers sent 0",
+   "editable": false,
+   "x": 349,
+   "y": 676,
+   "url": "/postings?status=active&sel=postings%2Ftidewater-logistics%2Fsenior-software-engineer-fleet-dashboards.md#po-answers",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "pipeline",
+   "last": "surprised",
+   "ms": 12830,
+   "label": "a: Pipeline",
+   "editable": false,
+   "x": 69,
+   "y": 115,
+   "url": "/",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "open answers sent",
+   "last": "as_expected",
+   "ms": 15244,
+   "label": "a: Answers sent 0",
+   "editable": false,
+   "x": 349,
+   "y": 676,
+   "url": "/postings?status=active&sel=postings%2Ftidewater-logistics%2Fsenior-software-engineer-fleet-dashboards.md#po-answers",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "all postings",
+   "last": "as_expected",
+   "ms": 18778,
+   "label": "button: All 24",
+   "editable": false,
+   "x": 550,
+   "y": 31,
+   "url": "/postings?status=active&sel=postings%2Ftidewater-logistics%2Fsenior-software-engineer-fleet-dashboards.md#po-answers",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "Writing",
+   "last": "nothing_happened",
+   "ms": 23499,
+   "label": "a: Writing",
+   "editable": false,
+   "x": 67,
+   "y": 316,
+   "url": "/writing",
+   "hits": [
+    0
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "filter options",
+   "last": "as_expected",
+   "ms": 26011,
+   "label": "button: Filter review, section, group",
+   "editable": false,
+   "x": 541,
+   "y": 97,
+   "url": "/writing",
+   "hits": [
+    0
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "companies",
+   "last": "nothing_happened",
+   "ms": 28324,
+   "label": "a: Companies",
+   "editable": false,
+   "x": 79,
+   "y": 182,
+   "url": "/companies",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "Tidewater details",
+   "last": "as_expected",
+   "ms": 30984,
+   "label": "button: T Tidewater Logistics Pursue 1000–5000 public Fleet and routing software; Sam knows logistics from Acme, and the offer is strong. 1 applied 1 · Offer 1 person",
+   "editable": false,
+   "x": 290,
+   "y": 281,
+   "url": "/companies",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "Tidewater selected",
+   "last": "nothing_happened",
+   "ms": 35303,
+   "label": "button: T Tidewater Logistics Pursue 1000–5000 public Fleet and routing software; Sam knows logistics from Acme, and the offer is strong. 1 applied 1 · Offer 1 person",
+   "editable": false,
+   "x": 277,
+   "y": 281,
+   "url": "/companies",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "claims",
+   "last": "nothing_happened",
+   "ms": 38552,
+   "label": "a: Claims",
+   "editable": false,
+   "x": 66,
+   "y": 215,
+   "url": "/claims",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "saved answers",
+   "last": "as_expected",
+   "ms": 41208,
+   "label": "button: Saved answers 6",
+   "editable": false,
+   "x": 243,
+   "y": 376,
+   "url": "/claims",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "saved answers list",
+   "last": "nothing_happened",
+   "ms": 45314,
+   "label": "button: Saved answers 6",
+   "editable": false,
+   "x": 300,
+   "y": 377,
+   "url": "/claims",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "known gaps (test)",
+   "last": "nothing_happened",
+   "ms": 49648,
+   "label": "button: Known gaps 3",
+   "editable": false,
+   "x": 234,
+   "y": 408,
+   "url": "/claims",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "Writing",
+   "last": "nothing_happened",
+   "ms": 52412,
+   "label": "a: Writing",
+   "editable": false,
+   "x": 67,
+   "y": 316,
+   "url": "/writing",
+   "hits": [
+    0
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "sort options",
+   "last": "as_expected",
+   "ms": 55087,
+   "label": "button: Dec 6 · newest",
+   "editable": false,
+   "x": 325,
+   "y": 30,
+   "url": "/writing",
+   "hits": [
+    0,
+    1
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "date range",
+   "last": "as_expected",
+   "ms": 58081,
+   "label": "button: Date range",
+   "editable": false,
+   "x": 406,
+   "y": 70,
+   "url": "/writing?scope=range&from=2026-12-06&to=2026-12-06",
+   "hits": [
+    0,
+    1,
+    2
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "focus month",
+   "last": "as_expected",
+   "ms": 60472,
+   "label": "input: From",
+   "editable": true,
+   "x": 282,
+   "y": 106,
+   "url": "/writing?scope=range&from=2026-12-06&to=2026-12-06",
+   "hits": [
+    0,
+    1,
+    2
+   ]
+  },
+  {
+   "act": "type",
+   "expect": "start date Nov 1",
+   "last": "as_expected",
+   "ms": 62668,
+   "text": "11012026",
+   "url": "/writing?scope=range&from=2026-11-01&to=2026-12-06",
+   "hits": [
+    0,
+    1,
+    2,
+    3,
+    4
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "focus end month",
+   "last": "as_expected",
+   "ms": 65539,
+   "label": "input: To",
+   "editable": true,
+   "x": 440,
+   "y": 106,
+   "url": "/writing?scope=range&from=2026-11-01&to=2026-12-06",
+   "hits": [
+    0,
+    1,
+    2,
+    3,
+    4
+   ]
+  },
+  {
+   "act": "type",
+   "expect": "end Dec 31",
+   "last": "as_expected",
+   "ms": 67577,
+   "text": "12312026",
+   "url": "/writing?scope=range&from=0002-12-31&to=2026-12-31",
+   "hits": [
+    0,
+    1,
+    2,
+    3,
+    4
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "focus start",
+   "last": "surprised",
+   "ms": 70311,
+   "label": "input: From",
+   "editable": true,
+   "x": 280,
+   "y": 106,
+   "url": "/writing?scope=range&from=0002-12-31&to=2026-12-31",
+   "hits": [
+    0,
+    1,
+    2,
+    3,
+    4
+   ]
+  },
+  {
+   "act": "type",
+   "expect": "start Nov 1",
+   "last": "as_expected",
+   "ms": 72860,
+   "text": "11012026",
+   "url": "/writing?scope=range&from=2026-11-01&to=2026-12-31",
+   "hits": [
+    0,
+    1,
+    2,
+    3,
+    4
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "path list",
+   "last": "as_expected",
+   "ms": 75712,
+   "label": "button: Path list",
+   "editable": false,
+   "x": 487,
+   "y": 70,
+   "url": "/writing?scope=range&from=2026-11-01&to=2026-12-31",
+   "hits": [
+    0,
+    1,
+    2,
+    3,
+    4
+   ]
+  },
+  {
+   "act": "press",
+   "expect": "close popup",
+   "last": "as_expected",
+   "ms": 78373,
+   "key": "Escape",
+   "url": "/writing?scope=range&from=2026-11-01&to=2026-12-31",
+   "hits": [
+    0,
+    2,
+    3,
+    4
+   ]
+  }
+ ]
+}

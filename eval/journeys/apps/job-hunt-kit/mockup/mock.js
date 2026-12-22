@@ -1,6 +1,6 @@
-/** Makes the saved screens clickable. The fix is `more()`; the rest copies what the app does today. */
+/** Makes the saved screens clickable. The fix is `more()` and All dates; the rest copies what the app does today. ../mockup-today/mock.js sets TODAY, which leaves the fix out. */
 const at = new URLSearchParams(location.search), all = at.get("scope") === "all", $ = (s, el = document) => el.querySelector(s);
-const go = (o) => { const u = new URLSearchParams({ ...(all ? { scope: "all" } : {}), ...Object.fromEntries(at), ...o }); for (const [k, v] of Object.entries(o)) if (v === null) u.delete(k); location.href = `/writing?${u}`; };
+const go = (o) => { if (window.TODAY) return TODAY.go(o); const u = new URLSearchParams({ ...(all ? { scope: "all" } : {}), ...Object.fromEntries(at), ...o }); for (const [k, v] of Object.entries(o)) if (v === null) u.delete(k); location.href = `/writing?${u}`; };
 
 function more() {
   const line = document.createElement("div");
@@ -27,6 +27,7 @@ async function pop(name, by) {
   const r = by.getBoundingClientRect();
   Object.assign(el.style, { left: `${Math.min(r.left, innerWidth - el.offsetWidth - 8)}px`, top: `${r.bottom + 4}px` });
   if (!name.startsWith("scope")) return;
+  if (window.TODAY) return TODAY.scope(el);
   $(".wr-range", el)?.remove();
   const [newest, range] = el.querySelectorAll(".seg"), every = newest.cloneNode();
   every.textContent = "All dates";
@@ -38,10 +39,12 @@ async function pop(name, by) {
 document.addEventListener("pointerdown", (e) => { if (open && !open.el.contains(e.target) && !open.by.contains(e.target)) close(); }, true);
 addEventListener("keydown", (e) => e.key === "Escape" && close());
 
-if ($(".wr-list")) {
+function wire() {
   if (all) $(".wr-scope-label").textContent = "All dates";
-  more();
-  $(".wr-scope-btn").onclick = (e) => pop(all ? "scope-all" : "scope", e.currentTarget);
+  if (!window.TODAY) more();
+  // Today's list is drawn again under an open popover, so its button is a new element.
+  if (open?.el.isConnected && open.el.matches(".wr-scope-pop")) { open.by = $(".wr-scope-btn"); open.by.setAttribute("aria-expanded", "true"); }
+  $(".wr-scope-btn").onclick = (e) => pop(all || window.TODAY ? "scope-all" : "scope", e.currentTarget);
   for (const a of document.querySelectorAll(".claim-ref")) a.onclick = (e) => { e.preventDefault(); void pop(a.textContent.trim(), a); };
   const rows = [...document.querySelectorAll(".wr-row")], tabs = [...document.querySelectorAll(".wr-tabs .tab")], list = $(".wr-rows"), none = document.createElement("p");
   for (const r of rows) r.onclick = () => go({ sel: r.id.includes("lumen") ? "lumen" : "quill" });
@@ -63,3 +66,5 @@ if ($(".wr-list")) {
   $("button", none).onclick = () => { tab = tabs[0]; search.value = ""; draw(); };
   draw();
 }
+if (window.TODAY) TODAY.wire = wire;
+if ($(".wr-list")) wire();
