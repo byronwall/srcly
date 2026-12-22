@@ -236,13 +236,23 @@ function AppContent(props: { active: boolean }) {
     const r = resolved();
     if (!r || location().view !== "treemap") return;
     // An edit moved the scope: the URL follows it to its new line.
-    if (r.match === "moved") return replace({ at: r.at });
+    // Naming the selection and the open code keeps them: this is the same place, not a new one.
+    if (r.match === "moved") return replace({ at: r.at, sel: location().sel, code: location().code });
     if (r.match !== "missing") return;
     const message = `${location().at} isn't in this scan; showing ${r.at || "the root"}`;
     replace({ at: r.at });
     // While a scan is loading, its "Analyzed …" toast would hide this one.
     if (loading()) pendingNotice = message;
     else notify(message, "error");
+  });
+
+  // The selection follows its scope to a new line too: the path and the inspector must name one scope.
+  createEffect(() => {
+    const { sel, view } = location();
+    const data = scanOwnsLocation() ? visualizationData() : null;
+    if (!data || !sel || !hasInspector(view)) return;
+    const r = resolveTreeAt(data, rootPath(), sel);
+    if (r.match === "moved") replace({ sel: r.at });
   });
 
   const zoomTo = (node: any) => {

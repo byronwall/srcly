@@ -133,4 +133,13 @@ test("same-named callbacks are separate: selecting the second one opens its own 
   await expect(code).toHaveAttribute("data-code-start", "6");
   await page.reload();
   await expect(code).toHaveAttribute("data-code-start", "6");
+
+  // A link saved before an edit names the old line: the selection follows the scope to its new one.
+  await page.goto(`/?${new URLSearchParams({ repo, view: "treemap", at: "App.tsx", sel: "App.tsx#App::useEffect(ƒ)@9" })}`);
+  await expect.poll(() => param(page, "sel")).toBe("App.tsx#App::useEffect(ƒ)@6");
+  await expect(inspector).toContainText("L6");
+  // So does the zoom, and the code view open over it stays open.
+  await page.goto(`/?${new URLSearchParams({ repo, view: "treemap", at: "App.tsx#App::useEffect(ƒ)@9", code: "App.tsx#App::useEffect(ƒ)@9" })}`);
+  await expect.poll(() => param(page, "at")).toBe("App.tsx#App::useEffect(ƒ)@6");
+  await expect(code).toHaveAttribute("data-code-start", "6");
 });

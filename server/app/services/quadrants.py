@@ -325,7 +325,7 @@ def build_quadrants(
         )
     for rows in members.values():
         # Furthest past both cut-offs first; ties by path so the order is stable.
-        rows.sort(key=lambda r: (-(_ratio(r["x"], cut_x) + _ratio(r["y"], cut_y)), r["path"], r["start_line"]))
+        rows.sort(key=lambda r: (-(_ratio(r["x"], cut_x) + _ratio(r["y"], cut_y)), bare(r["path"]), r["start_line"]))
 
     plotted = sum(len(rows) for rows in members.values())
     return {

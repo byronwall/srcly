@@ -679,6 +679,13 @@ def test_same_named_siblings_have_their_own_paths(tmp_path: Path, capsys: pytest
         with pytest.raises(SystemExit, match=r"matches 2 symbols; pick one \(most complex first\): `App.tsx::App::useEffect\(ƒ\)@6`"):
             explain(at)
 
+    # Tied siblings rank in source order, also across a digit boundary (`@10` sorts before `@9` as text).
+    ties = root / "ties"
+    ties.mkdir()
+    (ties / "a.ts").write_text("\n" * 8 + "const a = [1].map((x) => x + 1);\nconst b = [2].map((x) => x * 2);\n", encoding="utf-8")
+    main(["hotspots", str(ties), "--cohort", "function", "--metric", "complexity", "--format", "json"])
+    assert [r["start_line"] for r in json.loads(capsys.readouterr().out)["ranked"]] == [9, 10]
+
 
 def test_report_prints_top_findings_and_what_the_analysis_covers(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
