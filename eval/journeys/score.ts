@@ -25,7 +25,9 @@ function walk(run: Run, hits: Hit[]): Seen[] {
       lost = true;
       return { state: "wrong", extra: run.log.slice(from + 1).filter(isPick).length };
     }
-    const end = hits[i].answer ? run.log.length : f;
+    // A reading step before the last one leaves no trace of when it happened, so it is scored on the answer alone.
+    if (hits[i].answer && i < hits.length - 1) return { state: "right", extra: 0 };
+    const end = f;
     const extra = Math.max(0, run.log.slice(from + 1, end).filter(isPick).length);
     prev = Math.max(prev, f);
     return { state: "right", extra };
