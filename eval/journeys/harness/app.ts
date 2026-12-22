@@ -116,6 +116,17 @@ export async function stepsHit(page: Page, hits: Hit[], a: Act): Promise<number[
   return out;
 }
 
+/** srcly's own reading of the map's screens and moves. */
+export function srclyMap(app: App): { surfaces: { id: string; title: string; global?: boolean; controls?: string[] }[]; transitions: { from: string; to: string; label: string }[] } {
+  const rel = `docs/journeys/screens-${process.pid}.yaml`, file = join(repoOf(app), rel);
+  mkdirSync(join(repoOf(app), "docs/journeys"), { recursive: true });
+  copyFileSync(join(HERE, "apps", app.name, SET, "map.yaml"), file);
+  try {
+    const d = JSON.parse(execFileSync("uv", ["run", "-q", "srcly", "journeys", "show", repoOf(app), "--map", rel, "--format", "json"], { cwd: join(ROOT, "server"), encoding: "utf8", maxBuffer: 1 << 26, stdio: ["ignore", "pipe", "ignore"] }));
+    return { surfaces: Array.isArray(d.surfaces) ? d.surfaces : Object.entries(d.surfaces).map(([id, s]: any) => ({ id, ...s })), transitions: d.transitions };
+  } finally { rmSync(file, { force: true }); }
+}
+
 /** srcly's own reading of the map: steps with their p, and the path's odds. */
 export function srclyPath(app: App, c: Case): { odds: number | null; steps: { do: string; at: string; p: number | null; why?: string; outcome?: string }[] } {
   // srcly reads only maps inside the repo, so the map is copied into the clone.
