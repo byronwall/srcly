@@ -1,0 +1,31 @@
+{
+  "map": "docs/journeys/measured-jobs.yaml",
+  "stamped": "2026-12-22T05:47:06+00:00",
+  "map_hash": "52ee01ccae0fd965730841b5ee7df9fe75ff0780b33b66025ba51ed3bab3b5cf",
+  "commit": "823d3c4b982e68f3c41b1f0751d7ce4113882a48",
+  "files": {
+    "client/src/App.tsx": "3ecbf4e5afdf5fbb7328316749209219579fa41af0de2e5a1234ab8a17e443db",
+    "client/src/components/CodeModal/CodeModal.tsx": "77c0556d8f1bc62bada30a482a3bab66c099f5268e92dc513572e14eb536593f",
+    "client/src/components/CodeModal/DataflowChecks.tsx": "47952cb501efa98f9fa619b082a0b8c2e8a09f0da3508e4c19e4f5bff04c7730",
+    "client/src/components/CodeModal/FileFindings.tsx": "87c6c5caddfb448c0420f6549793dea64d27d7badf9b78d710047278d1eb27c1",
+    "client/src/components/CodeModal/FileJourneys.tsx": "abb3eba48fdd7c3ea691848e335a85b5a78bc01417d9e88df9fa75ab347acc59",
+    "client/src/components/CodeModal/MetricsSidebar.tsx": "cd803af9eb0fd9ec6b95f7d552a10555689dd448220dc6ecfc526d36cc997287",
+    "client/src/components/Explorer.tsx": "4ee2dba146b3db13e0d35375820de1debab68eda962597f6556089a7e1eacc64",
+    "client/src/components/ExplorerScopeBar.tsx": "a256d17eefab1dfadff217e72bde284a64e877630fc243996a1fd7d7796027ec",
+    "client/src/components/HotSpotItem.tsx": "153e669660f881cedcefdbd06de1cf7d4404b5e35c972de6655d493ecf27d226",
+    "client/src/components/HotSpotList.tsx": "4ebb7f4ee8fb70588812fd3d38e7c268a2ac4603d9133417730779cc83f9f9af",
+    "client/src/components/Treemap.tsx": "77004ccf5478de5437654cd2cc6ec8a0766a5cd8aa1d8c6e6f2b27172a1003cd",
+    "client/src/navigation/FolderMenu.tsx": "65ef95f8b2bac97358b550f8933b0f70e91be13f0eaaee9a1bc38f25f74c959c",
+    "client/src/navigation/HistoryMenu.tsx": "f3ff16ca54b09333ba71db9b6b892506d65a83ad9f8aee978b705f75afc084ad",
+    "client/src/navigation/LocationBar.tsx": "6b2ad86d99f66ab07123a5235155ab2bb775083570feff3f153d1efdde424203",
+    "client/src/navigation/ViewTabs.tsx": "c959fc9cffdefff499a8211f6224de92f92d4502cfe35a6007c72a4a8af1d3de",
+    "client/src/viz/deps/DependencyCanvas.tsx": "fbd47c92eb16c9318b094532f21c51017cc4af809781ae37c21c3c1e95393643",
+    "client/src/viz/deps/DependencyView.tsx": "69b1075604c48d35b5e7f20a16aeef7dcec384acb0bf8167c4764e80958759e6",
+    "client/src/viz/deps/symbols/SymbolInspector.tsx": "5fdfb93450106e1dfe548dbb63aa3dbba5deba60c8574754a06ff4dc947e546d",
+    "client/src/viz/deps/symbols/SymbolsView.tsx": "df92c47ec59aea26953ebff9e578a822dd18e0708e0ab7d30d6ff8490afd4e8d",
+    "client/src/viz/treemap/components/TreemapCanvas.tsx": "13616394ee0bef7f0995e19b181af7f60b336799506f452a82c4fc59e06e7687",
+    "client/src/viz/treemap/components/TreemapHeader.tsx": "d3cc392e027225195a0131f1779a2ad4192666640221198920edc3da8a44838c",
+    "client/src/viz/treemap/components/TreemapInspector.tsx": "8365edaa570cf7aa2e76f1375cff16b019979ea5f8fdae84eb9bd9332911b276"
+  },
+  "proposals": {}
+}

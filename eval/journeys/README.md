@@ -2,6 +2,8 @@
 
 A journey map gives each step a chance that a person gets it right (`p`). Those figures are priors. This eval measures them: agents drive the real app, and the score compares each step's `p` with what happened.
 
+What the first 180 runs showed is in [findings.md](findings.md).
+
 ## How it works
 
 1. `apps/<app>/map.yaml` is a srcly journeys map written from the code. Its odds are committed before the app is opened, so they are predictions.

@@ -1,0 +1,438 @@
+# 4 jobs in srcly, walked by agents that saw only the screen. Read measured-jobs.md first.
+# Schema and rules: https://github.com/byronwall/srcly/blob/main/docs/journeys/README.md
+map: measured-jobs
+title: srcly jobs, measured
+subtitle: Jobs that agents tried in the running app, with the odds given before they tried
+modalities:
+  - click
+context: 'Data: a small invented shop repository. Window: 1280 by 800. Each p was written from the code before the
+  app was opened and has not been changed to fit the runs. Each scenario''s note says what six agent runs did. The
+  table and the fixes are in measured-jobs.md.'
+surfaces:
+  location_bar:
+    title: Location bar
+    group: shell
+    controls:
+      - Up
+      - 'folder menu: rescan, browse, recents'
+      - breadcrumb
+      - History
+      - Compare
+    global: true
+    note: The Compare button sits in the app header beside the bar (App.tsx).
+    files:
+      - client/src/navigation/LocationBar.tsx
+      - client/src/navigation/FolderMenu.tsx
+      - client/src/navigation/HistoryMenu.tsx
+      - client/src/App.tsx
+  explorer:
+    title: Explorer sidebar
+    group: shell
+    controls:
+      - the Tree and Hot Spots tabs
+      - filter box
+      - column picker
+      - scope bar
+      - collapse with the [ key
+    note: Folds to its rail in Journeys, Capabilities and Flows, where it drives nothing; the rail or [ opens it
+      for the visit.
+    global: true
+    files:
+      - client/src/components/Explorer.tsx
+      - client/src/components/HotSpotList.tsx
+      - client/src/components/HotSpotItem.tsx
+      - client/src/components/ExplorerScopeBar.tsx
+  view_switch:
+    title: View switch
+    group: shell
+    controls:
+      - Capabilities
+      - Treemap
+      - Graph
+      - 2x2
+      - Changes
+      - Flows
+      - Journeys
+      - file-type filter
+      - color metric
+    global: true
+    files:
+      - client/src/viz/treemap/components/TreemapHeader.tsx
+      - client/src/navigation/ViewTabs.tsx
+  treemap:
+    title: Treemap
+    group: views
+    controls:
+      - tiles by LOC colored by metric
+      - click selects
+      - double-click zooms
+      - right-click node menu
+      - inspector rail
+    note: The landing view without a capabilities map.
+    files:
+      - client/src/components/Treemap.tsx
+      - client/src/viz/treemap/components/TreemapCanvas.tsx
+      - client/src/viz/treemap/components/TreemapInspector.tsx
+  graph:
+    title: Import graph
+    group: views
+    controls:
+      - the Imports, Data flow and Symbols switch
+      - focus box with in and out sides
+      - Shift-click opens in place
+      - legend
+    files:
+      - client/src/viz/deps/DependencyView.tsx
+      - client/src/viz/deps/DependencyCanvas.tsx
+  symbols:
+    title: Symbols mode
+    group: views
+    controls:
+      - kind chips
+      - the Tests toggle
+      - referrers left and referenced right
+      - path between two symbols
+    files:
+      - client/src/viz/deps/symbols/SymbolsView.tsx
+      - client/src/viz/deps/symbols/SymbolInspector.tsx
+  code:
+    title: Code viewer
+    group: detail
+    controls:
+      - outline with /
+      - metrics rail
+      - metric overlay, stepped with [ and ]
+      - findings
+      - recent commits
+      - in journeys
+    files:
+      - client/src/components/CodeModal/CodeModal.tsx
+      - client/src/components/CodeModal/MetricsSidebar.tsx
+      - client/src/components/CodeModal/FileJourneys.tsx
+      - client/src/components/CodeModal/FileFindings.tsx
+      - client/src/components/CodeModal/DataflowChecks.tsx
+groups:
+  shell: On every screen
+  views: Views of one scan
+  detail: Over any view
+transitions:
+  - from: view_switch
+    to: treemap
+    label: Treemap
+  - from: view_switch
+    to: graph
+    label: Graph
+  - from: explorer
+    to: treemap
+    label: Click a row (zooms)
+  - from: explorer
+    to: code
+    label: Shift-Enter on a hot spot
+  - from: explorer
+    to: code
+    label: Click "in <function>" under a hot spot
+  - from: treemap
+    to: code
+    label: Double-click a file
+  - from: treemap
+    to: graph
+    label: Inspector › Graph
+  - from: graph
+    to: symbols
+    label: the Symbols switch
+  - from: treemap
+    to: symbols
+    label: References
+  - from: explorer
+    to: code
+    label: the Top Complexity line
+scenarios:
+  - id: keep_metric
+    title: Always show one measure in a file's summary
+    who: A reviewer who cares most about deeply nested code
+    question: How do I make every file's summary say how deeply its code is nested, on each visit?
+    story: The summary shows a set of pinned metrics, and Nesting is not one of them. Done when it is, after a reload
+      too.
+    expect:
+      - value: Nesting is in the pinned metrics that the browser keeps
+        where: Color menu, the pin beside Nesting; then the inspector and the hover card
+    paths:
+      - name: Pin in the metric menu today
+        kind: click
+        steps:
+          - at: treemap
+            verbs:
+              - Click
+            do: the Color menu above the map
+            see: A list of metrics by group, with a pin beside each
+            p: 0.65
+            why: The label is about color, not about what a file's summary shows. No control on the summary leads
+              here.
+          - at: treemap
+            verbs:
+              - Click
+            do: the pin beside Nesting
+            see: The pin fills, and Nesting joins the file's summary
+            p: 0.85
+            why: A visible mark, told about once. It is faint until the row is hovered; the foot of the menu says
+              what a pin does.
+    wrong_turns:
+      - at: treemap
+        turn: Picks Nesting itself, not its pin
+        cost: The map changes color and the summary shows Nesting, but only until the next color or reload
+      - at: explorer
+        turn: Adds the column in Choose columns
+        cost: The column shows in the tree, and it is gone after a reload
+    note: Measured 3 of 6 agent runs done. Three of six runs failed, and all three said they had done it. Five of
+      six opened the tree's column picker, which looks like the right control and changes only the table. The pins
+      that do the job are inside the Color menu.
+  - id: find_callers
+    title: Find every function that calls one function
+    who: A developer about to add a parameter to formatMoney
+    question: Which functions call formatMoney?
+    story: One caller imports it under another name, so a text search misses it. Done when they can name all four
+      callers.
+    expect:
+      - value: The four callers of formatMoney, and none of the functions that only mention it
+        where: Symbols mode › inspector, Referenced by
+    paths:
+      - name: From the function's inspector today
+        kind: click
+        steps:
+          - at: explorer
+            verbs:
+              - Type
+            do: the function's name into the filter box
+            see: The tree cut down to the file and the function
+            p: 0.95
+            why: A name in a visible box. The placeholder says Filter files, but the filter also matches function
+              names.
+          - at: treemap
+            verbs:
+              - Click
+            do: the function's row, to select it
+            see: The inspector on the right shows the function and its action buttons
+            p: 0.85
+            why: A row in a side column. The match may sit under a closed file, but a filter opens every folder
+              and file.
+          - at: symbols
+            via: References
+            verbs:
+              - Click
+            do: the References button in the inspector
+            see: Symbols mode, with the function in the centre and what references it on the left
+            p: 0.65
+            why: An icon with no text; its name is in the tooltip. It is one of three or four icons in a row, so
+              it scores as a label that is not in the person's words.
+          - at: symbols
+            verbs:
+              - Read
+            do: the names under Referenced by
+            see: Four functions, each with its file and the lines of its calls
+            p: 0.85
+            why: 'A list to interpret: imports and test callers can stand beside the calls.'
+      - name: Symbols mode today
+        kind: click
+        steps:
+          - at: graph
+            via:
+              - view_switch
+            verbs:
+              - Click
+            do: Graph in the view switch
+            see: The import graph of the folders
+            p: 0.65
+            why: The label is not the person's word for callers.
+          - at: symbols
+            verbs:
+              - Click
+            do: Symbols in the graph mode switch
+            see: Symbols mode, which asks to pick a symbol
+            p: 0.65
+            why: The label is not the person's word; the tooltip says who calls what.
+          - at: symbols
+            verbs:
+              - Type
+            do: Find a symbol, then the function's name, and pick it
+            see: The function in the centre and what references it on the left
+            p: 0.95
+            why: A visible button that opens a search box with suggestions.
+          - at: symbols
+            verbs:
+              - Read
+            do: the names under Referenced by
+            see: Four functions, each with its file and the lines of its calls
+            p: 0.85
+            why: The same list as the other path.
+    wrong_turns:
+      - at: graph
+        turn: Focuses the file in the import graph and reads its importers
+        cost: Gets files, not functions, and counts a file that imports without a call
+    note: Measured 6 of 6 agent runs done. Every run got the four callers through Graph › Symbols. None used the
+      References button, an icon with no text. "Referenced by · 6" over a list of four made several runs doubt the
+      answer.
+  - id: find_worst_function
+    title: Find the most complex file and read its worst function
+    who: A developer in week one on an unfamiliar repo, asked by their lead to start refactoring where it hurts
+      most
+    question: Which file is the most complex, and which function in it is the worst?
+    story: They have scanned the repo and are looking at the landing view. They know nothing about the code. Done
+      when they are reading the function that sets the file's maximum complexity.
+    expect:
+      - value: The top file by Complexity and the function named under it
+        where: Explorer › Hot Spots, first row, with "in <function> · L<line>"
+        means: The row's max is set by that function, so it is the worst function in the file
+    paths:
+      - name: Top Complexity on the first screen
+        kind: click
+        steps:
+          - at: code
+            via:
+              - explorer
+            verbs:
+              - Click
+            do: the Top Complexity line above the tree
+            see: The code viewer on that function
+            p: 0.85
+            why: 'A control in a side column. Added after the runs: five of six took it.'
+          - at: code
+            verbs:
+              - Read
+            do: the function, with the metrics rail beside it
+            p: 0.85
+            why: The same landing as the other paths.
+      - name: Click through today
+        kind: click
+        steps:
+          - at: explorer
+            verbs:
+              - Click
+            do: the Hot Spots tab above the explorer list (it opens on Tree)
+            see: A list ranked by Complexity, Files, worst first, with a bar under each row
+            p: 0.8
+            why: The tab sits beside Tree and the flame icon and name say what it is; the view opens on Tree so
+              it must be found.
+          - at: explorer
+            verbs:
+              - Read
+            do: the first row and its value
+            see: Rank 1 with the file path, its complexity value and a line 'in <function> · L<n>'
+            p: 0.85
+            why: Rank by Complexity is the default and the list is worst first, so the top row is the answer.
+          - at: code
+            verbs:
+              - Click
+            do: the small 'in <function>' link under the top row, not the row
+            see: The code viewer opens on the file, scrolled to the function's lines
+            p: 0.6
+            why: The link is small muted text; a row click only selects and zooms the treemap, and opening the file
+              needs a double-click, so first-timers get the wrong result.
+          - at: code
+            verbs:
+              - Read
+            do: the function, with the metrics rail beside it
+            see: The function's lines with the file's metrics on the left
+            p: 0.85
+            why: The viewer lands on the function's line range; metrics are one rail away.
+      - name: Keys today
+        kind: click
+        steps:
+          - at: explorer
+            verbs:
+              - Click
+            do: the Hot Spots tab above the explorer list
+            p: 0.8
+            why: The same tab as the click path.
+          - at: explorer
+            verbs:
+              - Read
+            do: the first row and its value
+            p: 0.85
+            why: The same row as the click path.
+          - at: code
+            verbs:
+              - Click
+            do: the top row to select it, then Shift-Enter
+            see: The code viewer opens on the file, scrolled to the function's lines
+            p: 0.25
+            why: 'A shortcut never shown: nothing on the row names it, and the one hint is the tooltip of the small
+              ''in <function>'' link, seen only by hovering that link. The table''s never-shown shortcut (0.2),
+              a little up for the tooltip.'
+            hidden: shortcut
+            told: false
+          - at: code
+            verbs:
+              - Read
+            do: the function, with the metrics rail beside it
+            p: 0.85
+            why: The same landing as the click path.
+    wrong_turns:
+      - at: explorer
+        turn: Clicks the top row expecting the code to open
+        cost: The treemap zooms and selects instead; one more double-click, or a user who gives up
+      - at: explorer
+        turn: Stays on Tree and sorts by a column
+        cost: Sorts by size (loc) by default, so the biggest file is read as the most complex
+    note: Measured 6 of 6 agent runs done. Five of six runs clicked the Top Complexity line on the first screen
+      and were done in one action. None opened Hot Spots, the way the older map gives.
+  - id: hide_file
+    title: Take one big file out of the picture
+    who: A developer whose map is mostly one table of numbers
+    question: How do I see the other files at a useful size?
+    story: src/data/country-rates.ts holds most of the repo's lines. Done when it is out of the treemap and all
+      other files are still in it.
+    expect:
+      - value: The treemap without that file, and every other file still drawn
+        where: Treemap; Filters lists the excluded path
+    paths:
+      - name: Hide from the tree row today
+        kind: click
+        steps:
+          - at: explorer
+            verbs:
+              - Hover
+            do: the file's row in the tree
+            see: An eye button at the end of the name
+            p: 0.4
+            why: The button is drawn only while the mouse is on the row, and nothing else on the screen says that
+              a file can be hidden.
+            hidden: hover
+            told: false
+          - at: explorer
+            verbs:
+              - Click
+            do: the eye button in the row
+            see: The file leaves the tree and the treemap, and the other tiles grow
+            p: 0.85
+            why: A visible mark by now; its tooltip says Hide from treemap.
+      - name: Exclude large files today
+        kind: click
+        steps:
+          - at: view_switch
+            verbs:
+              - Click
+            do: the All files menu
+            see: File types, limits and exclusions
+            p: 0.65
+            why: The label names the state, not the act of taking a file out.
+          - at: view_switch
+            verbs:
+              - Click
+            do: Exclude Large Files
+            see: The box is checked, and nothing else changes
+            p: 0.85
+            why: A control in a menu.
+          - at: view_switch
+            verbs:
+              - Click
+            do: 1k as the limit
+            see: The file leaves the treemap
+            p: 0.65
+            why: The limit starts at 10000 lines, which keeps the file in. They must see that the limit is what
+              to change.
+    wrong_turns:
+      - at: treemap
+        turn: Zooms into another folder, or filters the tree by name
+        cost: The big file goes, and so do other files
+    note: Measured 6 of 6 agent runs done. Every run right-clicked the file first. That did nothing, but the pointer
+      was then on the row, so the hover button showed. The odds called this hard; it was easy.
