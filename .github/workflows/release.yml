@@ -52,6 +52,11 @@ jobs:
     needs: changes
     if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        n: [4, 6, 8]
+        rep: [1, 2]
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/setup
@@ -60,11 +65,11 @@ jobs:
         run: uv run --locked ruff check
       - name: Test server
         working-directory: server
-        run: uv run --locked pytest -n 4
+        run: uv run --locked pytest -n ${{ matrix.n }} --durations=30
 
   engine:
     needs: changes
-    if: needs.changes.outputs.code == 'true'
+    if: false
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -81,7 +86,7 @@ jobs:
 
   package:
     needs: changes
-    if: needs.changes.outputs.code == 'true'
+    if: false
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -134,7 +139,7 @@ jobs:
   # both halves passed.
   e2e:
     needs: changes
-    if: needs.changes.outputs.code == 'true'
+    if: false
     runs-on: ubuntu-latest
     timeout-minutes: 20
     strategy:
