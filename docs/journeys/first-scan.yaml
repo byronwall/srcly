@@ -219,8 +219,7 @@ scenarios:
             p: 0.65
             why: An icon with no text. In the measured jobs, 0 of 6 agents used it.
     note: 'Walked once. The first look at symbols indexes the repo and took more than six seconds. The next one
-      took 1.4 seconds. The panel says 3 symbols reference it and lists one: the other two are tests, which are
-      hidden.'
+      took 1.4 seconds. The panel lists one caller and says that 2 more are in test files, which are hidden.'
   - id: what_changes_most
     title: Find complex code that also changes often, in a shallow clone
     who: A developer on a build machine or a fresh clone with limited history
