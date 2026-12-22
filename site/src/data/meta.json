@@ -1,12 +1,12 @@
 {
- "sha": "40c12483",
+ "sha": "771cb082",
  "date": "2026-12-21",
  "version": "1.27.0",
- "loc": 249035,
- "files": 1704,
- "functions": 24061,
+ "loc": 251509,
+ "files": 1723,
+ "functions": 24235,
  "topCcn": 135,
  "topCcnName": "buildViewModel",
  "topCcnPath": "client/src/viz/deps/viewModel.ts",
- "findings": 77
+ "findings": 1263
 }

@@ -45,9 +45,6 @@
    "languages": [
     "ts",
     "tsx",
-    "astro",
-    "svelte",
-    "vue",
     "js",
     "jsx",
     "python",
@@ -73,9 +70,6 @@
    "languages": [
     "ts",
     "tsx",
-    "astro",
-    "svelte",
-    "vue",
     "js",
     "jsx",
     "python"
@@ -100,9 +94,6 @@
    "languages": [
     "ts",
     "tsx",
-    "astro",
-    "svelte",
-    "vue",
     "js",
     "jsx",
     "python",
@@ -164,9 +155,6 @@
    "languages": [
     "ts",
     "tsx",
-    "astro",
-    "svelte",
-    "vue",
     "js",
     "jsx",
     "python"
@@ -191,9 +179,6 @@
    "languages": [
     "ts",
     "tsx",
-    "astro",
-    "svelte",
-    "vue",
     "js",
     "jsx",
     "python"
@@ -218,9 +203,6 @@
    "languages": [
     "ts",
     "tsx",
-    "astro",
-    "svelte",
-    "vue",
     "js",
     "jsx",
     "python",
@@ -246,9 +228,6 @@
    "languages": [
     "ts",
     "tsx",
-    "astro",
-    "svelte",
-    "vue",
     "js",
     "jsx",
     "python",
@@ -420,10 +399,7 @@
    "aggregation": "sum",
    "languages": [
     "ts",
-    "tsx",
-    "astro",
-    "svelte",
-    "vue"
+    "tsx"
    ],
    "description": "Explicit `any` types.",
    "witness": false,
@@ -444,10 +420,7 @@
    "aggregation": "sum",
    "languages": [
     "ts",
-    "tsx",
-    "astro",
-    "svelte",
-    "vue"
+    "tsx"
    ],
    "description": "`@ts-ignore` / `@ts-expect-error` / `@ts-nocheck` directives.",
    "witness": false,
@@ -783,9 +756,6 @@
    "languages": [
     "ts",
     "tsx",
-    "astro",
-    "svelte",
-    "vue",
     "js",
     "jsx",
     "python"
@@ -810,9 +780,6 @@
    "languages": [
     "ts",
     "tsx",
-    "astro",
-    "svelte",
-    "vue",
     "js",
     "jsx",
     "python"
@@ -837,9 +804,6 @@
    "languages": [
     "ts",
     "tsx",
-    "astro",
-    "svelte",
-    "vue",
     "js",
     "jsx",
     "python"
@@ -864,9 +828,6 @@
    "languages": [
     "ts",
     "tsx",
-    "astro",
-    "svelte",
-    "vue",
     "js",
     "jsx",
     "python"
@@ -891,9 +852,6 @@
    "languages": [
     "ts",
     "tsx",
-    "astro",
-    "svelte",
-    "vue",
     "js",
     "jsx",
     "python"
@@ -918,9 +876,6 @@
    "languages": [
     "ts",
     "tsx",
-    "astro",
-    "svelte",
-    "vue",
     "js",
     "jsx",
     "python",
@@ -946,9 +901,6 @@
    "languages": [
     "ts",
     "tsx",
-    "astro",
-    "svelte",
-    "vue",
     "js",
     "jsx",
     "python"
@@ -972,10 +924,7 @@
    "aggregation": "sum",
    "languages": [
     "ts",
-    "tsx",
-    "astro",
-    "svelte",
-    "vue"
+    "tsx"
    ],
    "description": "Distinct import sources.",
    "witness": false,
@@ -996,10 +945,7 @@
    "aggregation": "sum",
    "languages": [
     "ts",
-    "tsx",
-    "astro",
-    "svelte",
-    "vue"
+    "tsx"
    ],
    "description": "Type and interface declarations.",
    "witness": false,
@@ -1020,10 +966,7 @@
    "aggregation": "sum",
    "languages": [
     "ts",
-    "tsx",
-    "astro",
-    "svelte",
-    "vue"
+    "tsx"
    ],
    "description": "Export declarations.",
    "witness": false,

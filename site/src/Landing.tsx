@@ -148,7 +148,7 @@ export function Landing(props: { base: string }) {
             <p>Shows what a change did to the codebase: which risk metrics got worse or better, and every changed file with its metric changes. The Treemap and Dependencies tabs show the before and after. Pick an open PR, a branch or a worktree, and step through a PR one commit at a time.</p>
           </View>
         </div>
-        <p class="aside">The app also has Changes, Flows and Journeys views. <a href={doc('changes')}>Review changes</a> covers the first. The symbols and data-flow shots use <code>engine/examples/symbol-graph</code>, a small app in the repository. A trace over the whole Srcly repository takes minutes.</p>
+        <p class="aside">The app also has Findings, Changes, Flows and Journeys views. <a href={doc('findings')}>Findings</a> ranks every finding with one click to its code. <a href={doc('changes')}>Review changes</a> covers Changes. The symbols and data-flow shots use <code>engine/examples/symbol-graph</code>, a small app in the repository. A trace over the whole Srcly repository takes minutes.</p>
       </Scope>
 
       <Scope id="workflows" title="Common workflows" source="server/app/services/reporting.py"
