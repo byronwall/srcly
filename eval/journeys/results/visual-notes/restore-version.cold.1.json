@@ -1,0 +1,102 @@
+{
+ "case": "restore-version",
+ "brief": "cold",
+ "n": 1,
+ "model": "claude-sonnet-5-5",
+ "commit": "da2bedf3df4c9a805b4ccc6b4b9e21da2eb12ea4",
+ "cost": 0.0776241,
+ "end": {
+  "outcome": "done",
+  "answer": "I restored the Camping list to the version that has the lenders' names. It now reads: Tent, lent by Priya; Two sleeping mats, lent by Anders; Gas stove, ours; Lantern, lent by Marguerite; Water bags, ours. I picked the middle one of the three \"Before ChatGPT edit\" versions, because the app doesn't preview versions before you restore. I didn't check the other two, so I can't say whether one of them has a different wording of the list.",
+  "ease": 5,
+  "hardest": "There was no preview of the old versions, so I had to restore one to see what it contained. I guessed the middle version and it turned out to be the right one.",
+  "ok": true,
+  "url": "/docs/jn-camping",
+  "actions": 6,
+  "seconds": 24
+ },
+ "log": [
+  {
+   "act": "click",
+   "expect": "search",
+   "last": "first_action",
+   "ms": 3373,
+   "label": "input: Search notes",
+   "editable": true,
+   "x": 690,
+   "y": 35,
+   "url": "/",
+   "hits": []
+  },
+  {
+   "act": "type",
+   "expect": "results",
+   "last": "as_expected",
+   "ms": 5407,
+   "text": "camping",
+   "url": "/?q=camping",
+   "hits": [
+    0
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "open note",
+   "last": "as_expected",
+   "ms": 7947,
+   "label": "a: Camping list",
+   "editable": false,
+   "x": 329,
+   "y": 117,
+   "url": "/docs/jn-camping",
+   "hits": [
+    1
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "versions panel",
+   "last": "as_expected",
+   "ms": 12950,
+   "label": "button: Note origin and versions",
+   "editable": false,
+   "x": 923,
+   "y": 34,
+   "url": "/docs/jn-camping",
+   "hits": [
+    1,
+    2
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "preview of version",
+   "last": "as_expected",
+   "ms": 15560,
+   "label": "dialog: Versions Current now Before ChatGPT edit 10mo ago Restore Before ChatGPT edit 1y ago Restore Before ChatGPT edit 1y ago Restore",
+   "editable": false,
+   "x": 745,
+   "y": 157,
+   "url": "/docs/jn-camping",
+   "hits": [
+    1,
+    2
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "restore middle version",
+   "last": "as_expected",
+   "ms": 18515,
+   "label": "button: Restore",
+   "editable": false,
+   "x": 906,
+   "y": 208,
+   "url": "/docs/jn-camping",
+   "hits": [
+    1,
+    3
+   ]
+  }
+ ]
+}

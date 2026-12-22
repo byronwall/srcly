@@ -1,0 +1,123 @@
+{
+ "case": "game-day-sub",
+ "brief": "cold",
+ "n": 2,
+ "model": "claude-sonnet-5-5",
+ "commit": "17cc9905f0b2696c8d0d390d13823e12fcb9ed48",
+ "cost": 0.07683560000000002,
+ "end": {
+  "outcome": "done",
+  "answer": "I started the game clock on the Game day screen. Then I recorded Isla replacing Pia at Left Forward. The event log shows \"Isla replaced Pia at Left Forward\" at Q1 00:04. Isla now shows at LF, and Pia is on the bench. The bench still lists Pia as \"Ready\", and I didn't find a way to mark her as injured on this screen, so I left that alone. The \"Actual record incomplete\" notice is still showing, because I didn't press \"Complete and confirm\". That's for the end of the game.",
+  "ease": 6,
+  "hardest": "Working out where to record a live substitution. The \"Game day\" button inside the schedule editor was the way in. The game-plan page itself had no live controls.",
+  "ok": true,
+  "url": "/games/00000000-0000-4000-8002-000000000005/live",
+  "actions": 7,
+  "seconds": 22
+ },
+ "log": [
+  {
+   "act": "click",
+   "expect": "open game plan",
+   "last": "as_expected",
+   "ms": 3105,
+   "label": "button: Review game plan",
+   "editable": false,
+   "x": 920,
+   "y": 410,
+   "url": "/games/00000000-0000-4000-8002-000000000005",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "see schedule",
+   "last": "as_expected",
+   "ms": 5526,
+   "label": "button: Build schedule",
+   "editable": false,
+   "x": 895,
+   "y": 173,
+   "url": "/games/00000000-0000-4000-8002-000000000005/schedule",
+   "hits": [
+    0
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "game day view",
+   "last": "as_expected",
+   "ms": 8148,
+   "label": "button: Game day",
+   "editable": false,
+   "x": 1208,
+   "y": 175,
+   "url": "/games/00000000-0000-4000-8002-000000000005/live",
+   "hits": [
+    1
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "clock starts",
+   "last": "as_expected",
+   "ms": 10347,
+   "label": "button: Start",
+   "editable": false,
+   "x": 184,
+   "y": 432,
+   "url": "/games/00000000-0000-4000-8002-000000000005/live",
+   "hits": [
+    1,
+    2
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "choose replacement",
+   "last": "as_expected",
+   "ms": 12409,
+   "label": "button: LF Pia",
+   "editable": false,
+   "x": 894,
+   "y": 388,
+   "url": "/games/00000000-0000-4000-8002-000000000005/live",
+   "hits": [
+    1,
+    2,
+    3
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "Isla replaces Pia",
+   "last": "as_expected",
+   "ms": 14870,
+   "label": "button: Isla",
+   "editable": false,
+   "x": 481,
+   "y": 289,
+   "url": "/games/00000000-0000-4000-8002-000000000005/live",
+   "hits": [
+    1,
+    2,
+    4
+   ]
+  },
+  {
+   "act": "scroll",
+   "expect": "see bench with Pia",
+   "last": "as_expected",
+   "ms": 17498,
+   "label": "div: Quarter 1 First 7 min Actual record incomplete 13:54 running · revision 2 Pause Show second lineup",
+   "editable": false,
+   "x": 184,
+   "y": 600,
+   "url": "/games/00000000-0000-4000-8002-000000000005/live",
+   "hits": [
+    1,
+    2,
+    4
+   ]
+  }
+ ]
+}

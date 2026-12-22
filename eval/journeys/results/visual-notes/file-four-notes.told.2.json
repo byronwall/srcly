@@ -1,0 +1,238 @@
+{
+ "case": "file-four-notes",
+ "brief": "told",
+ "n": 2,
+ "model": "claude-sonnet-5-5",
+ "commit": "da2bedf3df4c9a805b4ccc6b4b9e21da2eb12ea4",
+ "cost": 0.16962349999999998,
+ "end": {
+  "outcome": "done",
+  "answer": "I filed Tile samples, Worktop quote, Extractor fan sizes and Paint for the cupboards under home.kitchen. That's the path your other kitchen notes use (Kitchen plan, Kitchen budget, Where the sockets go). I selected all four and set the path in one go. The home path count went from 9 to 13, which matches.",
+  "ease": 6,
+  "hardest": "Finding the four unfiled notes. They sat at the very bottom of the full list with no path, and I had to scroll to find them. The Inbox and Cleanup pages had nothing for them. I expected an \"unfiled\" view.",
+  "ok": true,
+  "url": "/",
+  "actions": 16,
+  "seconds": 42
+ },
+ "log": [
+  {
+   "act": "click",
+   "expect": "open inbox",
+   "last": "as_expected",
+   "ms": 3398,
+   "label": "a: Inbox",
+   "editable": false,
+   "x": 57,
+   "y": 132,
+   "url": "/inbox",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "open cleanup",
+   "last": "as_expected",
+   "ms": 5445,
+   "label": "a: Cleanup",
+   "editable": false,
+   "x": 186,
+   "y": 252,
+   "url": "/cleanup",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "notes list",
+   "last": "as_expected",
+   "ms": 7736,
+   "label": "a: Notes",
+   "editable": false,
+   "x": 58,
+   "y": 102,
+   "url": "/",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "filter home",
+   "last": "as_expected",
+   "ms": 9698,
+   "label": "button: home 9",
+   "editable": false,
+   "x": 1038,
+   "y": 225,
+   "url": "/?pathPrefix=home",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "clear filter",
+   "last": "as_expected",
+   "ms": 12156,
+   "label": "button: Clear all",
+   "editable": false,
+   "x": 1224,
+   "y": 34,
+   "url": "/",
+   "hits": []
+  },
+  {
+   "act": "scroll",
+   "expect": "see oldest notes",
+   "last": "as_expected",
+   "ms": 15362,
+   "label": "div: Notes 42 notes / Last updated Last updated Recent activity Most viewed (30d) Most edited (30d) Collection rows August 4 Books to give away reading.books 3mo ago",
+   "editable": false,
+   "x": 640,
+   "y": 500,
+   "url": "/",
+   "hits": []
+  },
+  {
+   "act": "right_click",
+   "expect": "context menu",
+   "last": "as_expected",
+   "ms": 17832,
+   "label": "a: Paint for the cupboards",
+   "editable": false,
+   "x": 365,
+   "y": 507,
+   "url": "/",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "select",
+   "last": "as_expected",
+   "ms": 20174,
+   "label": "label: ",
+   "editable": false,
+   "x": 272,
+   "y": 507,
+   "url": "/",
+   "hits": [
+    1
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "select",
+   "last": "as_expected",
+   "ms": 22256,
+   "label": "label: ",
+   "editable": false,
+   "x": 272,
+   "y": 542,
+   "url": "/",
+   "hits": [
+    1
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "select",
+   "last": "as_expected",
+   "ms": 24764,
+   "label": "label: ",
+   "editable": false,
+   "x": 272,
+   "y": 577,
+   "url": "/",
+   "hits": [
+    1
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "select",
+   "last": "as_expected",
+   "ms": 27012,
+   "label": "label: ",
+   "editable": false,
+   "x": 272,
+   "y": 612,
+   "url": "/",
+   "hits": [
+    1,
+    2
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "path dialog",
+   "last": "as_expected",
+   "ms": 29375,
+   "label": "button: Set path",
+   "editable": false,
+   "x": 849,
+   "y": 76,
+   "url": "/",
+   "hits": [
+    1,
+    2,
+    3
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "focus",
+   "last": "as_expected",
+   "ms": 31472,
+   "label": "input: e.g. work.projects.alpha",
+   "editable": true,
+   "x": 639,
+   "y": 406,
+   "url": "/",
+   "hits": [
+    1,
+    2,
+    3
+   ]
+  },
+  {
+   "act": "type",
+   "expect": "path typed",
+   "last": "as_expected",
+   "ms": 33828,
+   "text": "home.kitchen",
+   "url": "/",
+   "hits": [
+    1,
+    2,
+    3,
+    4
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "kitchen chip set",
+   "last": "as_expected",
+   "ms": 36511,
+   "label": "button: kitchen 3",
+   "editable": false,
+   "x": 374,
+   "y": 459,
+   "url": "/",
+   "hits": [
+    1,
+    2,
+    3,
+    4
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "applied",
+   "last": "as_expected",
+   "ms": 38505,
+   "label": "button: Apply to 4 items",
+   "editable": false,
+   "x": 890,
+   "y": 508,
+   "url": "/",
+   "hits": [
+    5
+   ]
+  }
+ ]
+}

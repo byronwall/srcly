@@ -1,0 +1,72 @@
+{
+ "case": "add-dated-task",
+ "brief": "cold",
+ "n": 1,
+ "model": "claude-sonnet-5-5",
+ "commit": "da2bedf3df4c9a805b4ccc6b4b9e21da2eb12ea4",
+ "cost": 0.048994699999999995,
+ "end": {
+  "outcome": "done",
+  "answer": "I added the task \"Renew passport\" with the due date typed as 2031-03-14. It now appears in the Tasks list under Later with \"Mar 14\". The list doesn't show the year, so I couldn't confirm 2031 on screen. I did type the year in full.",
+  "ease": 6,
+  "hardest": "Confirming the year. The task list shows only \"Mar 14\", with no year.",
+  "ok": true,
+  "url": "/tasks",
+  "actions": 4,
+  "seconds": 14
+ },
+ "log": [
+  {
+   "act": "click",
+   "expect": "open tasks",
+   "last": "as_expected",
+   "ms": 3781,
+   "label": "a: Tasks",
+   "editable": false,
+   "x": 179,
+   "y": 192,
+   "url": "/tasks",
+   "hits": [
+    0
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "focus input",
+   "last": "as_expected",
+   "ms": 6087,
+   "label": "textarea: Add a task",
+   "editable": true,
+   "x": 800,
+   "y": 87,
+   "url": "/tasks",
+   "hits": [
+    0
+   ]
+  },
+  {
+   "act": "type",
+   "expect": "text typed",
+   "last": "as_expected",
+   "ms": 8117,
+   "text": "Renew passport @2031-03-14",
+   "url": "/tasks",
+   "hits": [
+    0,
+    1
+   ]
+  },
+  {
+   "act": "press",
+   "expect": "task added",
+   "last": "as_expected",
+   "ms": 10993,
+   "key": "Enter",
+   "url": "/tasks",
+   "hits": [
+    0,
+    2
+   ]
+  }
+ ]
+}

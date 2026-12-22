@@ -1,0 +1,74 @@
+{
+ "case": "check-back",
+ "brief": "told",
+ "n": 3,
+ "model": "claude-sonnet-5-5",
+ "commit": "ac090d632f78b8abecd266b7f508b0095e645b7c",
+ "cost": 0.04628270000000001,
+ "end": {
+  "outcome": "done",
+  "answer": "I set \"Move billing webhooks to the queue\" (TASK-0102) to Waiting with a 4-week check-in. The app confirmed it will come back to you on Tue, Jan 19.",
+  "ease": 6,
+  "hardest": "Finding where to snooze the task. The status badge on the task page had Waiting with 3d, 1w, 2w and 4w options, which worked.",
+  "ok": true,
+  "url": "/?path=tasks%2FTASK-0102%2FTASK-0102.md",
+  "actions": 4,
+  "seconds": 13
+ },
+ "log": [
+  {
+   "act": "click",
+   "expect": "open tasks",
+   "last": "as_expected",
+   "ms": 3469,
+   "label": "button: Tasks 1 check-in",
+   "editable": false,
+   "x": 32,
+   "y": 143,
+   "url": "/?view=tasks",
+   "hits": [
+    0
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "open task",
+   "last": "as_expected",
+   "ms": 5490,
+   "label": "button: Move billing webhooks to the queue",
+   "editable": false,
+   "x": 528,
+   "y": 272,
+   "url": "/?path=tasks%2FTASK-0102%2FTASK-0102.md",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "status options",
+   "last": "as_expected",
+   "ms": 7933,
+   "label": "button: Check in",
+   "editable": false,
+   "x": 460,
+   "y": 40,
+   "url": "/?path=tasks%2FTASK-0102%2FTASK-0102.md",
+   "hits": [
+    1
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "set 4w",
+   "last": "as_expected",
+   "ms": 10365,
+   "label": "menuitem: 4w",
+   "editable": false,
+   "x": 545,
+   "y": 163,
+   "url": "/?path=tasks%2FTASK-0102%2FTASK-0102.md",
+   "hits": [
+    2
+   ]
+  }
+ ]
+}

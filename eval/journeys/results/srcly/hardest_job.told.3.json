@@ -1,0 +1,46 @@
+{
+ "case": "hardest_job",
+ "brief": "told",
+ "n": 3,
+ "model": "claude-sonnet-5-5",
+ "commit": "197bb4c449cd2303475536c4f49497f27c5864a2",
+ "cost": 0.0470419,
+ "end": {
+  "outcome": "done",
+  "answer": "The job customers are least likely to finish is \"Send back a gift without the receipt\" (return_gift). About 18% get through it. Most people give up at step 3, the Returns form, where 36 of every 100 drop out. The other jobs do better: Buy a lamp by name 81%, See where a parcel is 68%, Order the same bulbs again 48%. These figures are the app's \"Today\" reading, which shows the best path for each job.",
+  "ease": 6,
+  "hardest": "Nothing was hard. The analysis took a few seconds to finish, and then the Journeys tab showed everything in one table.",
+  "ok": true,
+  "url": "/?repo=%3Csrcly%3E%2Ftmp%2Fjourneys-eval%2Fdata%2Fsrcly-hardest_job.told.3%2Flantern-shop&view=journeys",
+  "actions": 2,
+  "seconds": 13
+ },
+ "log": [
+  {
+   "act": "scroll",
+   "expect": "wait for analysis",
+   "last": "nothing_happened",
+   "ms": 4878,
+   "label": "div: Analyzing 13 of 13 files <srcly>/tmp/journeys-eval/data/srcly-hardest_job.told.3/lantern-shop Cancel Find files",
+   "editable": false,
+   "x": 640,
+   "y": 600,
+   "url": "/?repo=%3Csrcly%3E%2Ftmp%2Fjourneys-eval%2Fdata%2Fsrcly-hardest_job.told.3%2Flantern-shop",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "journeys view",
+   "last": "as_expected",
+   "ms": 8569,
+   "label": "radio: Journeys",
+   "editable": false,
+   "x": 788,
+   "y": 23,
+   "url": "/?repo=%3Csrcly%3E%2Ftmp%2Fjourneys-eval%2Fdata%2Fsrcly-hardest_job.told.3%2Flantern-shop&view=journeys",
+   "hits": [
+    0
+   ]
+  }
+ ]
+}

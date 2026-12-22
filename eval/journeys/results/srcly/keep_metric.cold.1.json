@@ -1,0 +1,84 @@
+{
+ "case": "keep_metric",
+ "brief": "cold",
+ "n": 1,
+ "model": "claude-sonnet-5-5",
+ "commit": "197bb4c449cd2303475536c4f49497f27c5864a2",
+ "cost": 0.07720510000000001,
+ "end": {
+  "outcome": "done",
+  "answer": "I pinned \"Nesting\" in the Color metric dropdown. It now shows in the file inspector, for example \"Nesting 2\" for carriers.ts. The pin should apply to every file. I only opened carriers.ts, so I didn't check the others. I didn't reload the app to confirm the pin survives, but the dropdown describes pins as saved choices, so I expect it to.",
+  "ease": 5,
+  "hardest": "Finding where to add a metric to the file facts. The inspector has no customize control, and the pin icons were inside the Color metric dropdown.",
+  "ok": true,
+  "url": "/?repo=%3Csrcly%3E%2Ftmp%2Fjourneys-eval%2Fdata%2Fsrcly-keep_metric.cold.1%2Flantern-shop&sel=src%2Fshipping%2Fcarriers.ts",
+  "actions": 5,
+  "seconds": 23
+ },
+ "log": [
+  {
+   "act": "click",
+   "expect": "open file details",
+   "last": "as_expected",
+   "ms": 6713,
+   "label": "span: carriers.ts",
+   "editable": false,
+   "x": 98,
+   "y": 311,
+   "url": "/?repo=%3Csrcly%3E%2Ftmp%2Fjourneys-eval%2Fdata%2Fsrcly-keep_metric.cold.1%2Flantern-shop&sel=src%2Fshipping%2Fcarriers.ts",
+   "hits": []
+  },
+  {
+   "act": "right_click",
+   "expect": "context menu or options",
+   "last": "as_expected",
+   "ms": 11741,
+   "label": "dt: Churn",
+   "editable": false,
+   "x": 1000,
+   "y": 347,
+   "url": "/?repo=%3Csrcly%3E%2Ftmp%2Fjourneys-eval%2Fdata%2Fsrcly-keep_metric.cold.1%2Flantern-shop&sel=src%2Fshipping%2Fcarriers.ts",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "metric list",
+   "last": "nothing_happened",
+   "ms": 14280,
+   "label": "button: Color Complexity (max)",
+   "editable": false,
+   "x": 415,
+   "y": 108,
+   "url": "/?repo=%3Csrcly%3E%2Ftmp%2Fjourneys-eval%2Fdata%2Fsrcly-keep_metric.cold.1%2Flantern-shop&sel=src%2Fshipping%2Fcarriers.ts",
+   "hits": [
+    0
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "pin Nesting",
+   "last": "as_expected",
+   "ms": 16525,
+   "label": "button: Pin Nesting",
+   "editable": false,
+   "x": 592,
+   "y": 335,
+   "url": "/?repo=%3Csrcly%3E%2Ftmp%2Fjourneys-eval%2Fdata%2Fsrcly-keep_metric.cold.1%2Flantern-shop&sel=src%2Fshipping%2Fcarriers.ts",
+   "hits": [
+    0,
+    1
+   ]
+  },
+  {
+   "act": "press",
+   "expect": "close menu",
+   "last": "as_expected",
+   "ms": 18691,
+   "key": "Escape",
+   "url": "/?repo=%3Csrcly%3E%2Ftmp%2Fjourneys-eval%2Fdata%2Fsrcly-keep_metric.cold.1%2Flantern-shop&sel=src%2Fshipping%2Fcarriers.ts",
+   "hits": [
+    1
+   ]
+  }
+ ]
+}

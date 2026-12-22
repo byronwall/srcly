@@ -1,0 +1,160 @@
+map: plan-viewer-eval
+title: Planboard eval journeys
+subtitle: Five jobs on the example workspace, scored from the code before the app was opened
+modalities: [click, keys]
+verbs: [Click, Type, Read, Scan, Double-click, Press]
+context: >-
+  Fictional Acme workspace (examples/workspace). The window is 1280 by 800, where the page is about 947 px wide:
+  a task row opens its document and a step row opens a dialog, because the side inspector needs 1000 px.
+  The surfaces rail, needs, decision, doc, tasks and steps, and the scenario feedback, come from docs/journeys/recurring-work.yaml.
+groups:
+  nav: Navigation
+  work: Decisions and work
+  read: Reports and guidance
+surfaces:
+  rail:
+    title: Sidebar
+    group: nav
+    summary: Pages and daily plans
+    controls: [Needs you, Tasks, Steps, Routines]
+    files: [public/index.html, public/app.ts]
+    global: true
+  needs:
+    title: Needs you
+    group: work
+    summary: Decisions and queued requests
+    controls: [Waiting on you, New item, Waiting on agent]
+    files: [public/needs-you.ts, public/needs-view.ts, streams.ts, server.ts]
+  decision:
+    title: Recommendation inspector
+    group: work
+    summary: The evidence of one routine recommendation and its buttons
+    controls: [Queue work, Disregard, Give feedback, Save note]
+    files: [public/routines.ts, routines.ts, public/note-popover.ts]
+  tasks:
+    title: Tasks
+    group: work
+    summary: Unfinished tasks, one line each
+    controls: [a task row, the status mark, Only touched]
+    files: [public/app.ts, public/styles/tasks.css]
+  status_menu:
+    title: Task status menu
+    group: work
+    summary: The five statuses, with check-in lengths under Waiting
+    controls: [3d, 1w, 2w, 4w]
+    files: [public/app.ts, server.ts]
+  doc:
+    title: Document
+    group: read
+    summary: A task, plan or report as sections
+    controls: [a linked document]
+    files: [public/app.ts, public/markdown.ts]
+  steps:
+    title: Steps
+    group: work
+    summary: Every open step, filtered by who moves next; opens on yours
+    controls: [Up next, Agent, Others, All, Status, a step title]
+    files: [public/steps-page.ts, public/app.ts, steps.ts]
+transitions:
+- {from: rail, to: needs, label: Needs you}
+- {from: rail, to: tasks, label: Tasks}
+- {from: rail, to: steps, label: Steps}
+- {from: needs, to: decision, label: a recommendation}
+- {from: tasks, to: doc, label: a task row}
+- {from: tasks, to: status_menu, label: the status mark}
+- {from: status_menu, to: tasks, label: 4w}
+scenarios:
+- id: lost_events
+  title: Look up a fact in a task
+  who: Alex, who runs the Acme team's work from Planboard
+  question: How many payment events did the October incident lose?
+  expect:
+  - {value: Twelve, where: "TASK-0102, first paragraph and step W3"}
+  paths:
+  - name: Open the task
+    kind: click
+    steps:
+    - {at: tasks, via: [rail], verbs: [Click], do: Tasks, see: One line per unfinished task, p: 0.85, why: Sidebar control.}
+    - {at: doc, verbs: [Click], do: the billing webhooks row, see: The task document opens, p: 0.95, why: The title says billing in the person's words and four rows show.}
+    - {at: doc, verbs: [Read], do: the first paragraph, see: "dropped twelve invoice.paid events", p: 0.97, why: Plain text at the top of the document.}
+  wrong_turns:
+  - {at: steps, turn: Looks for the backfill step on Steps, cost: The step is blocked and Steps hides it.}
+- id: ready_work
+  title: Judge which work a free person can start
+  who: Alex, who runs the Acme team's work from Planboard
+  question: Which steps wait on nothing and have nobody on them?
+  expect:
+  - {value: "The pending invites list, the cold load profile and the flaky spec issues", where: "Steps › Agent, rows with status Open"}
+  paths:
+  - name: Read the Agent list
+    kind: click
+    steps:
+    - {at: steps, via: [rail], verbs: [Click], do: Steps, see: The steps that wait on you, p: 0.85, why: Sidebar control.}
+    - {at: steps, verbs: [Click], do: Agent, see: Steps whose prerequisites are done, p: 0.65, why: The person looks for ready work. The label names who moves next.}
+    - {at: steps, verbs: [Scan], do: the rows whose status is Open, see: "Three open steps, and one that is active", p: 0.85, why: A ranked list to interpret. Blocked steps are already left out and status is a column.}
+    # post-golden: the active step (TASK-0101 W2.2) is not here. Its review draft puts it under You. The list is the three open steps and one saved note, so nothing has to be ruled out by status and the step is easier than mapped.
+  wrong_turns:
+  - {at: steps, turn: Stays on the opening list, cost: It holds only steps that wait on Alex.}
+  - {at: doc, turn: Opens each task and reads its breakdown, cost: Three documents and their dependencies by hand.}
+- id: fix_wording
+  title: Correct the wording of a step
+  who: Alex, who runs the Acme team's work from Planboard
+  question: Can I change what the step asks for without opening an editor?
+  expect:
+  - {value: "W1 of TASK-0103 asks for the top ten costs", where: tasks/TASK-0103/TASK-0103.md}
+  paths:
+  - name: Edit the title in the table
+    kind: click
+    steps:
+    - {at: steps, via: [rail], verbs: [Click], do: Steps, see: The steps that wait on you, p: 0.85, why: Sidebar control.}
+    - {at: steps, verbs: [Click], do: Agent, see: The cold load step in the list, p: 0.65, why: The step is not in the opening list and the label is not the person's word for it.}
+    - at: steps
+      verbs: [Double-click]
+      do: the step title
+      see: The title turns into a text box
+      p: 0.7
+      why: Nothing marks the title as editable. A single click opens the step dialog. The hint is a browser tooltip on the title.
+      hidden: unmarked
+      told: "tooltip on the title: Double-click to edit the title"
+      # post-golden: this step cannot be done in a 1280 px window. Under 1000 px of page width the first click opens the step dialog over the table (public/app.ts::selectStepRow), so the second click never reaches the title.
+      # The way left is F2 on the focused row, a shortcut only the keyboard guide lists: 0.2 in the Odds table, not 0.7.
+    - {at: steps, verbs: [Type, Press], do: the new wording and Enter, see: The row shows the new title, p: 0.95, why: A focused text box that holds the old title. Enter or leaving the box saves.}
+  wrong_turns:
+  - {at: steps, turn: Clicks the title once, cost: The step dialog opens and has no title field.}
+  - {at: doc, turn: Opens the task to edit it, cost: The document is read-only.}
+- id: check_back
+  title: Put a stalled task off for a month
+  who: Alex, who runs the Acme team's work from Planboard
+  question: Can I make this task come back in four weeks?
+  expect:
+  - {value: A check_in date four weeks out, where: tasks/TASK-0102/TASK-0102.md}
+  paths:
+  - name: Pick a check-in length from the status mark
+    kind: click
+    steps:
+    - {at: tasks, via: [rail], verbs: [Click], do: Tasks, see: One line per unfinished task, p: 0.85, why: Sidebar control.}
+    - {at: status_menu, verbs: [Click], do: the status mark on the billing row, see: Five statuses and four lengths, p: 0.85, why: "A visible mark that opens a menu, told about once."}
+    - {at: tasks, verbs: [Click], do: 4w, see: "A notice with the new check-in date", p: 0.65, why: "The label is short for four weeks and sits under Waiting, which the task already is."}
+  wrong_turns:
+  - {at: doc, turn: Opens the task and looks for a date field, cost: The document has only the status pill.}
+  - {at: needs, turn: Leaves a note that asks an agent to come back, cost: The task keeps its old check-in date.}
+# Copied from docs/journeys/recurring-work.yaml with its odds and reasons unchanged. Only the names of the fictional records differ.
+- id: feedback
+  title: Improve the routine without deciding
+  who: Sam, the Acme lead triaging agent work before standup
+  question: Can I explain the noise and still consider this recommendation?
+  story: Sam wants the audit to mention existing owners next time. The suggested investigation still needs a decision.
+  expect:
+  - {value: One feedback record and an unchanged pending count, where: Recommendation inspector}
+  paths:
+  - name: Leave feedback in context
+    kind: click
+    steps:
+    - {at: needs, via: [rail], verbs: [Click], do: Needs you, see: Waiting on you and other groups., p: 0.85, why: Sidebar control.}
+    - {at: decision, verbs: [Click], do: the slow invitations recommendation, see: The current suggestion., p: 0.95, why: Visible control uses the reader’s words.}
+    # post-golden: the recommendation is not visible when Needs you opens. The list starts with six Focus streams, so it takes a scroll of the inner list or the Waiting on you filter, a move this path leaves out.
+    - {at: decision, verbs: [Click], do: Give feedback, see: A note addressed to the routine owner., p: 0.95, why: Visible control uses the reader’s words.}
+    - {at: decision, verbs: [Type], do: Include the existing owner next time, see: The comment is tied to this run., p: 0.9, why: Asking an agent in own words.}
+    - {at: decision, verbs: [Click], do: Save note, see: Saved for retrospective. This item is still pending., p: 0.95, why: Visible control uses the reader’s words.}
+  wrong_turns:
+  - {at: needs, turn: Uses New item to ask for a prompt edit, cost: Feedback bypasses the separate proposal review.}

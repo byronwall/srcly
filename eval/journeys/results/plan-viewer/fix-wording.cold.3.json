@@ -1,0 +1,89 @@
+{
+ "case": "fix-wording",
+ "brief": "cold",
+ "n": 3,
+ "model": "claude-sonnet-5-5",
+ "commit": "ac090d632f78b8abecd266b7f508b0095e645b7c",
+ "cost": 0.0695824,
+ "end": {
+  "outcome": "gave_up",
+  "answer": "I did not change the wording. W1 of TASK-0103 still says \"top five costs\" in both the title and the prompt. The only option was Update, which saves a note for an agent. I saved a note asking for \"top ten\", and it's queued under Up next. Someone or something still has to process it before the text changes. I found no way to edit the text myself.",
+  "ease": 3,
+  "hardest": "Finding a way to edit the step's title and prompt text directly. The only option was Update, which queues a note for an agent. It doesn't edit the text.",
+  "ok": false,
+  "url": "/?step=TASK-0103%3AW1",
+  "actions": 6,
+  "seconds": 21
+ },
+ "log": [
+  {
+   "act": "click",
+   "expect": "open task 0103",
+   "last": "as_expected",
+   "ms": 3531,
+   "label": "button: Cut dashboard cold start under two seconds",
+   "editable": false,
+   "x": 545,
+   "y": 320,
+   "url": "/?step=TASK-0103%3AW1",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "edit form",
+   "last": "as_expected",
+   "ms": 5625,
+   "label": "button: Update",
+   "editable": false,
+   "x": 773,
+   "y": 179,
+   "url": "/",
+   "hits": []
+  },
+  {
+   "act": "type",
+   "expect": "text entered",
+   "last": "as_expected",
+   "ms": 8465,
+   "text": "Change \"top five costs\" to \"top ten costs\" in the title and prompt (list the ten largest costs).",
+   "url": "/",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "save note",
+   "last": "as_expected",
+   "ms": 11757,
+   "label": "button: Save note",
+   "editable": false,
+   "x": 898,
+   "y": 509,
+   "url": "/",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "reopen task to check wording",
+   "last": "as_expected",
+   "ms": 14764,
+   "label": "button: Cut dashboard cold start under two seconds",
+   "editable": false,
+   "x": 545,
+   "y": 320,
+   "url": "/?step=TASK-0103%3AW1",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "maybe edit prompt",
+   "last": "as_expected",
+   "ms": 17199,
+   "label": "div: W1 Ready Ready Profile a cold load and list the top five costs Start Note… ● Up next Send to agent Update Next move AgentNotes to process Unblocks W2 Blocked Sp",
+   "editable": false,
+   "x": 700,
+   "y": 487,
+   "url": "/?step=TASK-0103%3AW1",
+   "hits": []
+  }
+ ]
+}

@@ -1,0 +1,48 @@
+{
+ "case": "what-made-the-best-month",
+ "brief": "cold",
+ "n": 2,
+ "model": "claude-sonnet-5-5",
+ "commit": "71066df89029ac60980380b2ee56dbead44e3222",
+ "cost": 0.0326313,
+ "end": {
+  "outcome": "done",
+  "answer": "The best month was November 2024. One unusual order made the difference. It came in on Friday, Nov 29, 2024, and was for $26,950.81. Web revenue for November was about $28K, and the order alone made up most of that. Without it, November would have been about $8K, which is an ordinary or below-average month. I read the monthly figures off the chart, so they are approximate. April was also inflated by a big order, but its peak was smaller (about $21K for Web).",
+  "ease": 6,
+  "hardest": "Nothing was hard. I read the monthly totals off a chart and not from exact numbers, so they are approximate.",
+  "ok": true,
+  "url": "/examples/shop-operations",
+  "actions": 2,
+  "seconds": 11
+ },
+ "log": [
+  {
+   "act": "click",
+   "expect": "calendar tab",
+   "last": "first_action",
+   "ms": 3697,
+   "label": "tab: Calendar",
+   "editable": false,
+   "x": 280,
+   "y": 88,
+   "url": "/examples/shop-operations",
+   "hits": [
+    0
+   ]
+  },
+  {
+   "act": "hover",
+   "expect": "tooltip with date",
+   "last": "first_action",
+   "ms": 5949,
+   "label": "button: Fri, Nov 29, 2024: $26,950.81",
+   "editable": false,
+   "x": 1111,
+   "y": 297,
+   "url": "/examples/shop-operations",
+   "hits": [
+    0
+   ]
+  }
+ ]
+}

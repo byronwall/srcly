@@ -1,0 +1,126 @@
+{
+ "case": "compare-regions-in-the-box-plot",
+ "brief": "cold",
+ "n": 2,
+ "model": "claude-sonnet-5-5",
+ "commit": "71066df89029ac60980380b2ee56dbead44e3222",
+ "cost": 0.0853806,
+ "end": {
+  "outcome": "done",
+  "answer": "The box plot \"Order value by category\" now groups by Region instead of Category. I renamed its heading to \"Order value by region\". I didn't scroll down to check the plot's region labels. The settings panel showed Group by = Region, and the plot's colors changed after the switch.",
+  "ease": 6,
+  "hardest": "Nothing was hard. The only slip was that I called two actions at once, and the second one was rejected. The settings panel and the double-click title edit were easy to find.",
+  "ok": true,
+  "url": "/examples/shop-operations",
+  "actions": 8,
+  "seconds": 22
+ },
+ "log": [
+  {
+   "act": "click",
+   "expect": "select chart, show options",
+   "last": "first_action",
+   "ms": 3458,
+   "label": "region: Order value by category Box plot showing Revenue, Category. Electron… Home Kitchen Outdoors $10K $1K $100 Revenue ($) · symlog",
+   "editable": false,
+   "x": 640,
+   "y": 672,
+   "url": "/examples/shop-operations",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "open chart settings",
+   "last": "as_expected",
+   "ms": 5546,
+   "label": "button: Configure Order value by category",
+   "editable": false,
+   "x": 792,
+   "y": 672,
+   "url": "/examples/shop-operations",
+   "hits": [
+    0
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "open group by dropdown",
+   "last": "as_expected",
+   "ms": 7734,
+   "label": "combobox: Group by",
+   "editable": false,
+   "x": 1000,
+   "y": 554,
+   "url": "/examples/shop-operations",
+   "hits": [
+    0,
+    1
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "group by region",
+   "last": "as_expected",
+   "ms": 9872,
+   "label": "option: Region",
+   "editable": false,
+   "x": 946,
+   "y": 296,
+   "url": "/examples/shop-operations",
+   "hits": [
+    0,
+    2
+   ]
+  },
+  {
+   "act": "press",
+   "expect": "close panel",
+   "last": "as_expected",
+   "ms": 12048,
+   "key": "Escape",
+   "url": "/examples/shop-operations",
+   "hits": [
+    2
+   ]
+  },
+  {
+   "act": "double_click",
+   "expect": "edit title",
+   "last": "as_expected",
+   "ms": 14271,
+   "label": "h3: Order value by category",
+   "editable": false,
+   "x": 530,
+   "y": 672,
+   "url": "/examples/shop-operations",
+   "hits": [
+    2,
+    3
+   ]
+  },
+  {
+   "act": "type",
+   "expect": "replace title",
+   "last": "as_expected",
+   "ms": 16458,
+   "text": "Order value by region",
+   "url": "/examples/shop-operations",
+   "hits": [
+    2,
+    3
+   ]
+  },
+  {
+   "act": "press",
+   "expect": "commit",
+   "last": "as_expected",
+   "ms": 18661,
+   "key": "Enter",
+   "url": "/examples/shop-operations",
+   "hits": [
+    2,
+    4
+   ]
+  }
+ ]
+}

@@ -1,0 +1,58 @@
+{
+ "case": "find_worst_function",
+ "brief": "cold",
+ "n": 3,
+ "model": "claude-sonnet-5-5",
+ "commit": "197bb4c449cd2303475536c4f49497f27c5864a2",
+ "cost": 0.04509,
+ "end": {
+  "outcome": "done",
+  "answer": "The most complicated file is src/shipping/carriers.ts. The function that makes it so is chooseCarrier, with cyclomatic complexity 20 and cognitive complexity 28. When none of its conditions match, it returns \"bluefin-freight\".",
+  "ease": 6,
+  "hardest": "Nothing was hard. The function's code only appeared after I clicked the small code icon in the side panel.",
+  "ok": true,
+  "url": "/?repo=%3Csrcly%3E%2Ftmp%2Fjourneys-eval%2Fdata%2Fsrcly-find_worst_function.cold.3%2Flantern-shop&sel=src%2Fshipping%2Fcarriers.ts%23chooseCarrier&code=src%2Fshipping%2Fcarriers.ts%23chooseCarrier",
+  "actions": 3,
+  "seconds": 12
+ },
+ "log": [
+  {
+   "act": "click",
+   "expect": "expand file",
+   "last": "first_action",
+   "ms": 4951,
+   "label": "button: Expand carriers.ts",
+   "editable": false,
+   "x": 36,
+   "y": 311,
+   "url": "/?repo=%3Csrcly%3E%2Ftmp%2Fjourneys-eval%2Fdata%2Fsrcly-find_worst_function.cold.3%2Flantern-shop",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "show function code",
+   "last": "as_expected",
+   "ms": 6983,
+   "label": "span: chooseCarrier",
+   "editable": false,
+   "x": 114,
+   "y": 335,
+   "url": "/?repo=%3Csrcly%3E%2Ftmp%2Fjourneys-eval%2Fdata%2Fsrcly-find_worst_function.cold.3%2Flantern-shop&sel=src%2Fshipping%2Fcarriers.ts%23chooseCarrier",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "show code",
+   "last": "as_expected",
+   "ms": 9243,
+   "label": "button: Open code",
+   "editable": false,
+   "x": 951,
+   "y": 223,
+   "url": "/?repo=%3Csrcly%3E%2Ftmp%2Fjourneys-eval%2Fdata%2Fsrcly-find_worst_function.cold.3%2Flantern-shop&sel=src%2Fshipping%2Fcarriers.ts%23chooseCarrier&code=src%2Fshipping%2Fcarriers.ts%23chooseCarrier",
+   "hits": [
+    2
+   ]
+  }
+ ]
+}

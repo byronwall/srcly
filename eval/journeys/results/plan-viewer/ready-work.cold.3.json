@@ -1,0 +1,139 @@
+{
+ "case": "ready-work",
+ "brief": "cold",
+ "n": 3,
+ "model": "claude-sonnet-5-5",
+ "commit": "ac090d632f78b8abecd266b7f508b0095e645b7c",
+ "cost": 0.10543170000000002,
+ "end": {
+  "outcome": "done",
+  "answer": "List pending invites in workspace settings; Profile a cold load and list the top five costs; File an issue per spec with its failure rate",
+  "ease": 5,
+  "hardest": "Steps list had no single \"ready and unassigned\" view. I had to open each task to see which steps were marked ready and which were locked or active.",
+  "ok": true,
+  "url": "/?path=tasks%2FTASK-0101%2FTASK-0101.md",
+  "actions": 10,
+  "seconds": 27
+ },
+ "log": [
+  {
+   "act": "click",
+   "expect": "open steps",
+   "last": "first_action",
+   "ms": 3127,
+   "label": "button: Steps 1 for you",
+   "editable": false,
+   "x": 32,
+   "y": 169,
+   "url": "/?view=steps",
+   "hits": [
+    0
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "all steps",
+   "last": "first_action",
+   "ms": 5610,
+   "label": "button: All 6",
+   "editable": false,
+   "x": 795,
+   "y": 130,
+   "url": "/?view=steps&move=all",
+   "hits": [
+    0,
+    1
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "up next list",
+   "last": "as_expected",
+   "ms": 8190,
+   "label": "button: Up next 1",
+   "editable": false,
+   "x": 355,
+   "y": 130,
+   "url": "/?view=steps&move=next",
+   "hits": [
+    0
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "tasks list",
+   "last": "as_expected",
+   "ms": 10436,
+   "label": "button: Tasks 1 check-in",
+   "editable": false,
+   "x": 32,
+   "y": 143,
+   "url": "/?view=tasks",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "task detail",
+   "last": "as_expected",
+   "ms": 13285,
+   "label": "button: TASK-0103",
+   "editable": false,
+   "x": 384,
+   "y": 341,
+   "url": "/?path=tasks%2FTASK-0103%2FTASK-0103.md",
+   "hits": []
+  },
+  {
+   "act": "back",
+   "expect": "tasks",
+   "last": "as_expected",
+   "ms": 15541,
+   "url": "/?view=tasks",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "task 0105",
+   "last": "as_expected",
+   "ms": 17968,
+   "label": "button: TASK-0105",
+   "editable": false,
+   "x": 384,
+   "y": 306,
+   "url": "/?path=tasks%2FTASK-0105%2FTASK-0105.md",
+   "hits": []
+  },
+  {
+   "act": "back",
+   "expect": "tasks",
+   "last": "as_expected",
+   "ms": 20017,
+   "url": "/?view=tasks",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "task 0101",
+   "last": "as_expected",
+   "ms": 22026,
+   "label": "button: TASK-0101",
+   "editable": false,
+   "x": 384,
+   "y": 236,
+   "url": "/?path=tasks%2FTASK-0101%2FTASK-0101.md",
+   "hits": []
+  },
+  {
+   "act": "scroll",
+   "expect": "see steps",
+   "last": "as_expected",
+   "ms": 24279,
+   "label": "button: Open the Invite lifecycle diagram",
+   "editable": false,
+   "x": 768,
+   "y": 500,
+   "url": "/?path=tasks%2FTASK-0101%2FTASK-0101.md",
+   "hits": []
+  }
+ ]
+}

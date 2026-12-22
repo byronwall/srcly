@@ -1,0 +1,107 @@
+{
+ "case": "game-day-sub",
+ "brief": "told",
+ "n": 3,
+ "model": "claude-sonnet-5-5",
+ "commit": "17cc9905f0b2696c8d0d390d13823e12fcb9ed48",
+ "cost": 0.0674021,
+ "end": {
+  "outcome": "done",
+  "answer": "I started the game clock in Game day for vs. Harbor Foxes. Then I recorded the substitution: Isla replaced Pia at Left Forward. The event log shows \"Isla replaced Pia at Left Forward\" at Q1 00:04, and Isla now appears in the LF slot in the current lineup. The published plan was not changed. The app still marks the actual record as incomplete and not trusted. I did not press \"Complete and confirm\", because the game is still in progress.",
+  "ease": 6,
+  "hardest": "Nothing was hard. The game had not been started in the app, so I started the clock first so the substitution would have a time. I expected a Game day screen with tap-to-substitute, and it had one.",
+  "ok": true,
+  "url": "/games/00000000-0000-4000-8002-000000000005/live",
+  "actions": 6,
+  "seconds": 18
+ },
+ "log": [
+  {
+   "act": "click",
+   "expect": "open game plan",
+   "last": "first_action",
+   "ms": 3144,
+   "label": "button: Review game plan",
+   "editable": false,
+   "x": 920,
+   "y": 410,
+   "url": "/games/00000000-0000-4000-8002-000000000005",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "schedule view",
+   "last": "first_action",
+   "ms": 5431,
+   "label": "button: Build schedule",
+   "editable": false,
+   "x": 895,
+   "y": 173,
+   "url": "/games/00000000-0000-4000-8002-000000000005/schedule",
+   "hits": [
+    0
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "game day view",
+   "last": "as_expected",
+   "ms": 7515,
+   "label": "button: Game day",
+   "editable": false,
+   "x": 1208,
+   "y": 175,
+   "url": "/games/00000000-0000-4000-8002-000000000005/live",
+   "hits": [
+    1
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "clock starts",
+   "last": "as_expected",
+   "ms": 9529,
+   "label": "button: Start",
+   "editable": false,
+   "x": 184,
+   "y": 432,
+   "url": "/games/00000000-0000-4000-8002-000000000005/live",
+   "hits": [
+    1,
+    2
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "choose replacement for Pia",
+   "last": "as_expected",
+   "ms": 11828,
+   "label": "button: LF Pia",
+   "editable": false,
+   "x": 894,
+   "y": 388,
+   "url": "/games/00000000-0000-4000-8002-000000000005/live",
+   "hits": [
+    1,
+    2,
+    3
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "Isla replaces Pia",
+   "last": "as_expected",
+   "ms": 13680,
+   "label": "button: Isla",
+   "editable": false,
+   "x": 481,
+   "y": 289,
+   "url": "/games/00000000-0000-4000-8002-000000000005/live",
+   "hits": [
+    1,
+    2,
+    4
+   ]
+  }
+ ]
+}

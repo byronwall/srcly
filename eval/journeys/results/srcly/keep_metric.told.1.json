@@ -1,0 +1,182 @@
+{
+ "case": "keep_metric",
+ "brief": "told",
+ "n": 1,
+ "model": "claude-sonnet-5-5",
+ "commit": "197bb4c449cd2303475536c4f49497f27c5864a2",
+ "cost": 0.1632952,
+ "end": {
+  "outcome": "done",
+  "answer": "I turned on \"Nesting\" in the file tree's column chooser (the columns icon beside the Tree tab). Every file row now shows a \"Nest\" column. I didn't reload the app, so I haven't confirmed that the choice is still there tomorrow. The file detail panel (File, Code, Complexity, Churn and so on) did not gain a Nesting row, even after I selected other files. So Nesting appears in the tree columns, not in that panel. I found no other setting for the panel. While testing, I accidentally excluded tracking.ts and cart.ts from the map. I removed both exclusions, so all 13 files are back.",
+  "ease": 3,
+  "hardest": "The file detail panel has no setting for choosing its measures. The only measure chooser I found was the tree column menu, and enabling Nesting there didn't change the panel. The hover \"hide file\" eye icon in the tree also shifted under my clicks and excluded files by accident.",
+  "ok": false,
+  "url": "/?repo=%3Csrcly%3E%2Ftmp%2Fjourneys-eval%2Fdata%2Fsrcly-keep_metric.told.1%2Flantern-shop&view=treemap",
+  "actions": 14,
+  "seconds": 46
+ },
+ "log": [
+  {
+   "act": "click",
+   "expect": "file details",
+   "last": "as_expected",
+   "ms": 5358,
+   "label": "span: carriers.ts",
+   "editable": false,
+   "x": 98,
+   "y": 311,
+   "url": "/?repo=%3Csrcly%3E%2Ftmp%2Fjourneys-eval%2Fdata%2Fsrcly-keep_metric.told.1%2Flantern-shop&sel=src%2Fshipping%2Fcarriers.ts",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "column/metric settings",
+   "last": "as_expected",
+   "ms": 8106,
+   "label": "button: Choose columns",
+   "editable": false,
+   "x": 261,
+   "y": 67,
+   "url": "/?repo=%3Csrcly%3E%2Ftmp%2Fjourneys-eval%2Fdata%2Fsrcly-keep_metric.told.1%2Flantern-shop&sel=src%2Fshipping%2Fcarriers.ts",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "enable Nesting",
+   "last": "as_expected",
+   "ms": 10321,
+   "label": "input: on",
+   "editable": false,
+   "x": 67,
+   "y": 309,
+   "url": "/?repo=%3Csrcly%3E%2Ftmp%2Fjourneys-eval%2Fdata%2Fsrcly-keep_metric.told.1%2Flantern-shop&sel=src%2Fshipping%2Fcarriers.ts",
+   "hits": []
+  },
+  {
+   "act": "press",
+   "expect": "close menu",
+   "last": "as_expected",
+   "ms": 12944,
+   "key": "Escape",
+   "url": "/?repo=%3Csrcly%3E%2Ftmp%2Fjourneys-eval%2Fdata%2Fsrcly-keep_metric.told.1%2Flantern-shop&sel=src%2Fshipping%2Fcarriers.ts",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "tracking details with nesting?",
+   "last": "as_expected",
+   "ms": 15426,
+   "label": "span: tracking.ts",
+   "editable": false,
+   "x": 85,
+   "y": 335,
+   "url": "/?repo=%3Csrcly%3E%2Ftmp%2Fjourneys-eval%2Fdata%2Fsrcly-keep_metric.told.1%2Flantern-shop&sel=src%2Fshipping%2Fcarriers.ts",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "see filter to restore tracking.ts",
+   "last": "surprised",
+   "ms": 17939,
+   "label": "button: Filters · 1",
+   "editable": false,
+   "x": 1152,
+   "y": 68,
+   "url": "/?repo=%3Csrcly%3E%2Ftmp%2Fjourneys-eval%2Fdata%2Fsrcly-keep_metric.told.1%2Flantern-shop&sel=src%2Fshipping%2Fcarriers.ts",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "remove exclusion of tracking.ts",
+   "last": "as_expected",
+   "ms": 20325,
+   "label": "button: Remove exclusion",
+   "editable": false,
+   "x": 1164,
+   "y": 363,
+   "url": "/?repo=%3Csrcly%3E%2Ftmp%2Fjourneys-eval%2Fdata%2Fsrcly-keep_metric.told.1%2Flantern-shop&sel=src%2Fshipping%2Fcarriers.ts",
+   "hits": []
+  },
+  {
+   "act": "press",
+   "expect": "close popup",
+   "last": "as_expected",
+   "ms": 22978,
+   "key": "Escape",
+   "url": "/?repo=%3Csrcly%3E%2Ftmp%2Fjourneys-eval%2Fdata%2Fsrcly-keep_metric.told.1%2Flantern-shop&sel=src%2Fshipping%2Fcarriers.ts",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "cart.ts panel",
+   "last": "as_expected",
+   "ms": 25204,
+   "label": "span: cart.ts",
+   "editable": false,
+   "x": 85,
+   "y": 383,
+   "url": "/?repo=%3Csrcly%3E%2Ftmp%2Fjourneys-eval%2Fdata%2Fsrcly-keep_metric.told.1%2Flantern-shop&sel=src%2Fshipping%2Fcarriers.ts",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "clear filter, restore cart.ts",
+   "last": "surprised",
+   "ms": 27861,
+   "label": "button: Clear all filters",
+   "editable": false,
+   "x": 1223,
+   "y": 68,
+   "url": "/?repo=%3Csrcly%3E%2Ftmp%2Fjourneys-eval%2Fdata%2Fsrcly-keep_metric.told.1%2Flantern-shop&sel=src%2Fshipping%2Fcarriers.ts",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "select cart.ts, panel",
+   "last": "as_expected",
+   "ms": 31125,
+   "label": "div: 18",
+   "editable": false,
+   "x": 180,
+   "y": 383,
+   "url": "/?repo=%3Csrcly%3E%2Ftmp%2Fjourneys-eval%2Fdata%2Fsrcly-keep_metric.told.1%2Flantern-shop&sel=src%2Forders%2Fcart.ts",
+   "hits": []
+  },
+  {
+   "act": "hover",
+   "expect": "reveal row controls",
+   "last": "as_expected",
+   "ms": 34364,
+   "label": "dt: Churn",
+   "editable": false,
+   "x": 1010,
+   "y": 347,
+   "url": "/?repo=%3Csrcly%3E%2Ftmp%2Fjourneys-eval%2Fdata%2Fsrcly-keep_metric.told.1%2Flantern-shop&sel=src%2Forders%2Fcart.ts",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "capabilities view",
+   "last": "as_expected",
+   "ms": 37660,
+   "label": "radio: Capabilities",
+   "editable": false,
+   "x": 314,
+   "y": 23,
+   "url": "/?repo=%3Csrcly%3E%2Ftmp%2Fjourneys-eval%2Fdata%2Fsrcly-keep_metric.told.1%2Flantern-shop&view=capabilities",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "back to treemap",
+   "last": "as_expected",
+   "ms": 40614,
+   "label": "radio: Treemap",
+   "editable": false,
+   "x": 411,
+   "y": 23,
+   "url": "/?repo=%3Csrcly%3E%2Ftmp%2Fjourneys-eval%2Fdata%2Fsrcly-keep_metric.told.1%2Flantern-shop&view=treemap",
+   "hits": []
+  }
+ ]
+}

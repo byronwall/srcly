@@ -1,0 +1,48 @@
+{
+ "case": "hide_file",
+ "brief": "cold",
+ "n": 3,
+ "model": "claude-sonnet-5-5",
+ "commit": "197bb4c449cd2303475536c4f49497f27c5864a2",
+ "cost": 0.04472210000000001,
+ "end": {
+  "outcome": "done",
+  "answer": "I hid country-rates.ts using the eye-off icon that appears when you hover its row in the file tree. The treemap now shows the other 12 files at readable sizes, and the Filters badge reads \"1\".",
+  "ease": 6,
+  "hardest": "Finding how to hide a file. I right-clicked the file first, but that did nothing useful. The hover icon only showed up after that.",
+  "ok": true,
+  "url": "/?repo=%3Csrcly%3E%2Ftmp%2Fjourneys-eval%2Fdata%2Fsrcly-hide_file.cold.3%2Flantern-shop",
+  "actions": 2,
+  "seconds": 13
+ },
+ "log": [
+  {
+   "act": "right_click",
+   "expect": "context menu",
+   "last": "as_expected",
+   "ms": 7339,
+   "label": "span: country-rates.ts",
+   "editable": false,
+   "x": 107,
+   "y": 263,
+   "url": "/?repo=%3Csrcly%3E%2Ftmp%2Fjourneys-eval%2Fdata%2Fsrcly-hide_file.cold.3%2Flantern-shop",
+   "hits": [
+    0
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "hide file",
+   "last": "as_expected",
+   "ms": 9817,
+   "label": "button: Hide country-rates.ts from treemap",
+   "editable": false,
+   "x": 140,
+   "y": 263,
+   "url": "/?repo=%3Csrcly%3E%2Ftmp%2Fjourneys-eval%2Fdata%2Fsrcly-hide_file.cold.3%2Flantern-shop",
+   "hits": [
+    1
+   ]
+  }
+ ]
+}

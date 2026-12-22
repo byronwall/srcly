@@ -1,0 +1,122 @@
+{
+ "case": "compare-regions-in-the-box-plot",
+ "brief": "told",
+ "n": 2,
+ "model": "claude-sonnet-5-5",
+ "commit": "71066df89029ac60980380b2ee56dbead44e3222",
+ "cost": 0.0778082,
+ "end": {
+  "outcome": "done",
+  "answer": "I changed the \"Order value by category\" box plot to group by Region instead of Category. I renamed its heading to \"Order value by region\". I didn't scroll down to look at the finished chart, so I haven't checked that the boxes now show regions. The settings panel did show Group by as Region, and the heading on the page updated.",
+  "ease": 6,
+  "hardest": "Finding the chart's settings. The settings icon only appeared in the chart's toolbar once I clicked the chart's heading.",
+  "ok": true,
+  "url": "/examples/shop-operations",
+  "actions": 7,
+  "seconds": 22
+ },
+ "log": [
+  {
+   "act": "click",
+   "expect": "select chart / show options",
+   "last": "first_action",
+   "ms": 4770,
+   "label": "region: Order value by category Box plot showing Revenue, Category. Electron… Home Kitchen Outdoors $10K $1K $100 Revenue ($) · symlog",
+   "editable": false,
+   "x": 640,
+   "y": 672,
+   "url": "/examples/shop-operations",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "open chart config",
+   "last": "as_expected",
+   "ms": 6813,
+   "label": "button: Configure Order value by category",
+   "editable": false,
+   "x": 791,
+   "y": 672,
+   "url": "/examples/shop-operations",
+   "hits": [
+    0
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "dropdown of fields",
+   "last": "as_expected",
+   "ms": 8794,
+   "label": "combobox: Group by",
+   "editable": false,
+   "x": 1000,
+   "y": 554,
+   "url": "/examples/shop-operations",
+   "hits": [
+    0,
+    1
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "group by Region",
+   "last": "as_expected",
+   "ms": 10877,
+   "label": "option: Region",
+   "editable": false,
+   "x": 946,
+   "y": 296,
+   "url": "/examples/shop-operations",
+   "hits": [
+    0,
+    2
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "Labels tab",
+   "last": "as_expected",
+   "ms": 12928,
+   "label": "tab: Labels",
+   "editable": false,
+   "x": 990,
+   "y": 437,
+   "url": "/examples/shop-operations",
+   "hits": [
+    0,
+    2,
+    3
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "focus title",
+   "last": "as_expected",
+   "ms": 15203,
+   "label": "input: Order value by category",
+   "editable": true,
+   "x": 1020,
+   "y": 465,
+   "url": "/examples/shop-operations",
+   "hits": [
+    0,
+    2,
+    3
+   ]
+  },
+  {
+   "act": "type",
+   "expect": "title replaced",
+   "last": "as_expected",
+   "ms": 17805,
+   "text": "Order value by region",
+   "url": "/examples/shop-operations",
+   "hits": [
+    0,
+    2,
+    3,
+    4
+   ]
+  }
+ ]
+}

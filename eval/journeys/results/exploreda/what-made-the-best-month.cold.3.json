@@ -1,0 +1,48 @@
+{
+ "case": "what-made-the-best-month",
+ "brief": "cold",
+ "n": 3,
+ "model": "claude-sonnet-5-5",
+ "commit": "71066df89029ac60980380b2ee56dbead44e3222",
+ "cost": 0.0360939,
+ "end": {
+  "outcome": "done",
+  "answer": "The best month was November 2024. One unusual order made the difference. It came in on Friday, Nov 29, 2024, and was for $26,950.81. The heatmap tooltip showed it as a single row. Without it, November looks ordinary. The other November revenue is only about $10K, spread across Web, Store and Wholesale, and the Web line's spike that month comes from this order. I read the rest-of-November figure off the monthly chart and didn't total it exactly.",
+  "ease": 6,
+  "hardest": "Nothing was very hard. The month labels on the heatmap made it unclear whether the dark cell was in November or December. Hovering the cell gave the exact date and amount.",
+  "ok": true,
+  "url": "/examples/shop-operations",
+  "actions": 2,
+  "seconds": 14
+ },
+ "log": [
+  {
+   "act": "click",
+   "expect": "calendar view",
+   "last": "first_action",
+   "ms": 3346,
+   "label": "tab: Calendar",
+   "editable": false,
+   "x": 281,
+   "y": 88,
+   "url": "/examples/shop-operations",
+   "hits": [
+    0
+   ]
+  },
+  {
+   "act": "hover",
+   "expect": "tooltip with date and amount",
+   "last": "as_expected",
+   "ms": 8454,
+   "label": "button: Fri, Nov 29, 2024: $26,950.81",
+   "editable": false,
+   "x": 1111,
+   "y": 297,
+   "url": "/examples/shop-operations",
+   "hits": [
+    0
+   ]
+  }
+ ]
+}

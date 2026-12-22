@@ -1,0 +1,294 @@
+{
+ "case": "plan-next-game",
+ "brief": "told",
+ "n": 3,
+ "model": "claude-sonnet-5-5",
+ "commit": "17cc9905f0b2696c8d0d390d13823e12fcb9ed48",
+ "cost": 0.2016815,
+ "end": {
+  "outcome": "done",
+  "answer": "For the Harbor Foxes game on Dec 24, I marked Wren Out and the other 11 players In. I used Fill all to build the full rotation, which the app showed as a valid draft, then published it. The print version is open on screen now. I didn't click \"Print schedule\" to send it to a printer.",
+  "ease": 5,
+  "hardest": "Setting availability took one click per player. Several of my clicks were rejected when I sent them together, so I redid them one at a time. I didn't use the \"All in\" button because it would probably have marked Wren In too.",
+  "ok": true,
+  "url": "/games/00000000-0000-4000-8002-000000000005/print",
+  "actions": 19,
+  "seconds": 56
+ },
+ "log": [
+  {
+   "act": "click",
+   "expect": "open plan",
+   "last": "as_expected",
+   "ms": 3170,
+   "label": "button: Review game plan",
+   "editable": false,
+   "x": 920,
+   "y": 410,
+   "url": "/games/00000000-0000-4000-8002-000000000005",
+   "hits": [
+    0
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "Wren out",
+   "last": "first_action",
+   "ms": 5594,
+   "label": "button: Out",
+   "editable": false,
+   "x": 728,
+   "y": 349,
+   "url": "/games/00000000-0000-4000-8002-000000000005",
+   "hits": [
+    0
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "Greer in",
+   "last": "first_action",
+   "ms": 7181,
+   "label": "button: In",
+   "editable": false,
+   "x": 679,
+   "y": 559,
+   "url": "/games/00000000-0000-4000-8002-000000000005",
+   "hits": [
+    0
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "Odette in",
+   "last": "first_action",
+   "ms": 8674,
+   "label": "button: In",
+   "editable": false,
+   "x": 679,
+   "y": 769,
+   "url": "/games/00000000-0000-4000-8002-000000000005",
+   "hits": [
+    0
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "Isla in",
+   "last": "as_expected",
+   "ms": 11541,
+   "label": "button: In",
+   "editable": false,
+   "x": 679,
+   "y": 419,
+   "url": "/games/00000000-0000-4000-8002-000000000005",
+   "hits": [
+    0
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "Tove in",
+   "last": "as_expected",
+   "ms": 14548,
+   "label": "button: In",
+   "editable": false,
+   "x": 679,
+   "y": 489,
+   "url": "/games/00000000-0000-4000-8002-000000000005",
+   "hits": [
+    0
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "Maren in",
+   "last": "as_expected",
+   "ms": 16793,
+   "label": "button: In",
+   "editable": false,
+   "x": 679,
+   "y": 629,
+   "url": "/games/00000000-0000-4000-8002-000000000005",
+   "hits": [
+    0
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "Bryn in",
+   "last": "as_expected",
+   "ms": 19320,
+   "label": "button: In",
+   "editable": false,
+   "x": 679,
+   "y": 699,
+   "url": "/games/00000000-0000-4000-8002-000000000005",
+   "hits": [
+    0
+   ]
+  },
+  {
+   "act": "scroll",
+   "expect": "see rest",
+   "last": "as_expected",
+   "ms": 22136,
+   "label": "div: Tove In Out ?",
+   "editable": false,
+   "x": 428,
+   "y": 500,
+   "url": "/games/00000000-0000-4000-8002-000000000005",
+   "hits": [
+    0
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "Linnea in",
+   "last": "as_expected",
+   "ms": 24983,
+   "label": "button: In",
+   "editable": false,
+   "x": 679,
+   "y": 356,
+   "url": "/games/00000000-0000-4000-8002-000000000005",
+   "hits": [
+    0
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "Sunniva in",
+   "last": "as_expected",
+   "ms": 27039,
+   "label": "button: In",
+   "editable": false,
+   "x": 679,
+   "y": 426,
+   "url": "/games/00000000-0000-4000-8002-000000000005",
+   "hits": [
+    0
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "Juno in",
+   "last": "as_expected",
+   "ms": 29680,
+   "label": "button: In",
+   "editable": false,
+   "x": 679,
+   "y": 496,
+   "url": "/games/00000000-0000-4000-8002-000000000005",
+   "hits": [
+    0
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "Pia in",
+   "last": "as_expected",
+   "ms": 32560,
+   "label": "button: In",
+   "editable": false,
+   "x": 679,
+   "y": 566,
+   "url": "/games/00000000-0000-4000-8002-000000000005",
+   "hits": [
+    0
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "Calla in",
+   "last": "as_expected",
+   "ms": 36726,
+   "label": "button: In",
+   "editable": false,
+   "x": 679,
+   "y": 636,
+   "url": "/games/00000000-0000-4000-8002-000000000005",
+   "hits": [
+    0,
+    1
+   ]
+  },
+  {
+   "act": "scroll",
+   "expect": "top",
+   "last": "as_expected",
+   "ms": 39849,
+   "label": "div: Capacity Available 11 Unknown 0 Field assignments 56 Target / player ~36 min Meadow Field 2 No street address",
+   "editable": false,
+   "x": 1000,
+   "y": 400,
+   "url": "/games/00000000-0000-4000-8002-000000000005",
+   "hits": [
+    0,
+    1
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "schedule generated",
+   "last": "as_expected",
+   "ms": 42928,
+   "label": "button: Build schedule",
+   "editable": false,
+   "x": 896,
+   "y": 173,
+   "url": "/games/00000000-0000-4000-8002-000000000005/schedule",
+   "hits": [
+    1
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "fill all",
+   "last": "as_expected",
+   "ms": 45959,
+   "label": "button: Fill all",
+   "editable": false,
+   "x": 427,
+   "y": 211,
+   "url": "/games/00000000-0000-4000-8002-000000000005/schedule",
+   "hits": [
+    1,
+    2
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "published",
+   "last": "as_expected",
+   "ms": 49186,
+   "label": "button: Publish schedule",
+   "editable": false,
+   "x": 975,
+   "y": 211,
+   "url": "/games/00000000-0000-4000-8002-000000000005/schedule",
+   "hits": [
+    1,
+    2,
+    3
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "print view",
+   "last": "as_expected",
+   "ms": 51827,
+   "label": "button: Print",
+   "editable": false,
+   "x": 1113,
+   "y": 175,
+   "url": "/games/00000000-0000-4000-8002-000000000005/print",
+   "hits": [
+    1,
+    2,
+    3,
+    4
+   ]
+  }
+ ]
+}

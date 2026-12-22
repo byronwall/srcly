@@ -1,0 +1,34 @@
+{
+ "case": "find_worst_function",
+ "brief": "told",
+ "n": 2,
+ "model": "claude-sonnet-5-5",
+ "commit": "197bb4c449cd2303475536c4f49497f27c5864a2",
+ "cost": 0.028632099999999997,
+ "end": {
+  "outcome": "done",
+  "answer": "File: src/shipping/carriers.ts (CCN 20, cognitive 28). Function: chooseCarrier (it accounts for all 20 CCN). If no condition matches, it returns \"bluefin-freight\".",
+  "ease": 7,
+  "hardest": "Nothing was hard. The top-complexity link in the summary opened the code directly.",
+  "ok": true,
+  "url": "/?repo=%3Csrcly%3E%2Ftmp%2Fjourneys-eval%2Fdata%2Fsrcly-find_worst_function.told.2%2Flantern-shop&code=src%2Fshipping%2Fcarriers.ts%23chooseCarrier",
+  "actions": 1,
+  "seconds": 7
+ },
+ "log": [
+  {
+   "act": "click",
+   "expect": "open function code",
+   "last": "as_expected",
+   "ms": 4980,
+   "label": "button: Top Complexity (max) chooseCarrier in carriers.ts 20",
+   "editable": false,
+   "x": 184,
+   "y": 164,
+   "url": "/?repo=%3Csrcly%3E%2Ftmp%2Fjourneys-eval%2Fdata%2Fsrcly-find_worst_function.told.2%2Flantern-shop&code=src%2Fshipping%2Fcarriers.ts%23chooseCarrier",
+   "hits": [
+    2
+   ]
+  }
+ ]
+}

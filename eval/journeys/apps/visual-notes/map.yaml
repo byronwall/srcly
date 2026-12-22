@@ -1,0 +1,292 @@
+# Visual Notes at da2bedf3, written from the code before the app was opened.
+# The odds are predictions. They do not change after this file's first commit.
+map: visual-notes
+title: Visual Notes, five jobs
+subtitle: Find, file, plan, check links and restore, as the code says they work
+modalities: [click]
+verbs: [Type, Click, Hover, Press, Scroll, Read]
+groups:
+  shell: On every screen
+  notes: Notes
+  tasks: Tasks
+
+surfaces:
+  sidebar:
+    title: Sidebar
+    group: shell
+    global: true
+    controls: [Search, New note, Notes, Tasks, Tags, Paths, Recent]
+    note: Two columns of section links, then the recent list. Search opens the command palette.
+    files: [app/src/components/sidebar/AppSidebarContent.tsx, app/src/components/sidebar/AppSidebarActions.tsx, app/src/components/sidebar/AppSidebarNav.tsx, app/src/components/sidebar/AppSidebarRecent.tsx, app/src/components/sidebar/nav-items.ts]
+  palette:
+    title: Command palette
+    group: shell
+    controls: ["Search notes, tasks, research, and saved pages…", "result rows with title, path and snippet"]
+    files: [app/src/components/CommandKMenu.tsx, app/src/components/command-palette/PaletteRows.tsx]
+  notes_list:
+    title: Notes list
+    group: notes
+    controls: [Search notes, "result rows with title, path, date and snippet", "a checkbox left of a row, on hover", Filter, No path]
+    files: [app/src/features/docs-index/components/DocsIndexPage.tsx, app/src/features/docs-index/components/SearchInput.tsx, app/src/features/docs-index/components/ResultsSection.tsx, app/src/features/docs-index/components/DocRow.tsx, app/src/features/docs-index/components/FacetRail.tsx]
+  selection_bar:
+    title: Selection bar
+    part_of: notes_list
+    controls: [Clear selection, Edit meta, Set path, Delete]
+    note: Replaces the sort and filter row while a note is ticked.
+    files: [app/src/features/docs-index/components/SelectionBar.tsx]
+  bulk_path:
+    title: Bulk set path dialog
+    group: notes
+    controls: ["path box with suggestion chips", Cancel, "the Apply button with the note count"]
+    files: [app/src/features/docs-index/components/BulkPathModal.tsx, app/src/components/PathEditor.tsx]
+  note:
+    title: Note page
+    group: notes
+    controls: ["path crumbs", Edit path, Edit details, "the saved status with its age", More note actions]
+    files: [app/src/components/DocumentViewer.tsx, app/src/components/doc-header/DocHeaderBar.tsx, app/src/components/DocPropertiesCompactEditors.tsx, app/src/components/doc-header/DocSaveStatus.tsx, app/src/components/doc-header/DocActionsMenu.tsx]
+  backlinks:
+    title: Backlinks
+    part_of: note
+    controls: [Linked from, "a row for each note, with the linking line"]
+    note: Drawn under the editor, which is at least half a window tall. Hidden when nothing links here.
+    files: [app/src/components/docs/BacklinksSection.tsx]
+  versions:
+    title: Versions popover
+    group: notes
+    controls: ["a row for each version, with why and how long ago", Restore]
+    note: Rows carry no title, text or preview of the version.
+    files: [app/src/components/doc-header/DocVersionsPopover.tsx]
+  tasks:
+    title: Tasks page
+    group: tasks
+    controls: ["Add a task  #tag  @fri  ~30m", "task rows", Show closed, Keyboard shortcuts]
+    files: [app/src/components/tasks/TaskListsWorkspace.tsx, app/src/components/tasks/TaskQuickAdd.tsx, app/src/components/tasks/TaskRow.tsx, app/src/components/tasks/TaskRowMeta.tsx, app/src/components/tasks/taskTitle.ts, app/src/components/tasks/TaskShortcutsPopover.tsx, app/src/components/tasks/TaskListHeader.tsx]
+  task_menu:
+    title: Task actions menu
+    group: tasks
+    controls: [Edit details, Add subtask, Delete task]
+    note: The "…" button shows on hover and on the selected row. A right-click opens the same menu.
+    files: [app/src/components/tasks/TaskRowMenu.tsx]
+  task_editor:
+    title: Task editor
+    group: tasks
+    controls: [Task title, Notes, Due date, Save]
+    files: [app/src/components/tasks/TaskEditorDialog.tsx]
+
+transitions:
+  - {from: sidebar, to: notes_list, label: Notes}
+  - {from: sidebar, to: tasks, label: Tasks}
+  - {from: sidebar, to: palette, label: Search}
+  - {from: palette, to: note, label: a result row}
+  - {from: notes_list, to: note, label: a note row}
+  - {from: selection_bar, to: bulk_path, label: Set path}
+  - {from: bulk_path, to: notes_list, label: the Apply button}
+  - {from: note, to: versions, label: the version count in the header}
+  - {from: versions, to: note, label: Restore}
+  - {from: tasks, to: task_menu, label: the row's actions button on hover}
+  - {from: task_menu, to: task_editor, label: Edit details}
+  - {from: task_editor, to: tasks, label: Save}
+
+gaps:
+  - title: Your own edits keep no version
+    note: writeNoteContent makes a revision only for a merge conflict, so an edit typed in the app can be undone with the editor's undo and not from Versions.
+  - title: A version cannot be read before it is restored
+  - title: Row checkboxes show only on hover
+
+scenarios:
+  - id: find_by_content
+    title: Find a fact when only the content is remembered
+    who: Someone who wrote the note months ago and forgot its title
+    question: What pressure should the boiler be kept at?
+    expect:
+      - {value: The pressure in the house log, where: the note's text}
+    paths:
+      - name: Search the list, open the note
+        kind: click
+        steps:
+          - at: notes_list
+            verbs: [Type]
+            do: a remembered word into Search notes
+            see: Rows whose text holds the word, with a snippet
+            p: 0.95
+            why: A visible box at the top of the first screen, and the search reads note text.
+          - at: note
+            verbs: [Click]
+            do: the row whose snippet is about the boiler
+            see: The note
+            p: 0.95
+            why: The snippet shows the matched words under the title, so the row says it is the one.
+          - at: note
+            verbs: [Read]
+            do: the pressure in the boiler section
+            p: 0.97
+            why: One stated value under a heading of its own.
+    wrong_turns:
+      - {at: notes_list, turn: Scans titles for the word, cost: The title is House log and names no boiler}
+
+  - id: file_four_notes
+    title: File four unfiled notes together
+    who: Someone who jotted four notes in a hurry and wants them with the others on the same subject
+    question: How do the four notes get the path of the other kitchen notes?
+    expect:
+      - {value: Path home.kitchen on all four notes, where: Notes list › path column}
+    paths:
+      - name: Tick the four, set one path
+        kind: click
+        steps:
+          - at: notes_list
+            verbs: [Type]
+            do: kitchen into Search notes
+            see: The four notes with no path, and the filed ones with theirs
+            p: 0.95
+            why: A visible box, and the word is in each note.
+          - at: notes_list
+            verbs: [Hover, Click]
+            do: the checkbox that shows left of a row on hover
+            see: One row selected, and the selection bar
+            p: 0.4
+            why: The checkbox has no opacity until the row is hovered, and it sits in the gutter outside the text. Nothing on the screen says rows can be selected.
+            hidden: hover
+            told: false
+          - at: notes_list
+            verbs: [Click]
+            do: the checkboxes of the other three
+            see: 4 selected
+            p: 0.95
+            why: Once one is ticked, every row shows its checkbox and a click on a row ticks it.
+          - at: bulk_path
+            via: [selection_bar]
+            verbs: [Click]
+            do: Set path
+            see: The Bulk set path dialog
+            p: 0.85
+            why: A small plain button in the bar over the list. Path is the app's word for where a note is filed.
+          - at: bulk_path
+            verbs: [Type]
+            do: home.kitchen, or the home and kitchen chips
+            see: home and kitchen in the path box
+            p: 0.85
+            why: The box suggests the segments in use once it has focus, but a path goes in one segment at a time.
+          - at: notes_list
+            verbs: [Click]
+            do: the Apply button
+            see: The dialog closes and the selection clears
+            p: 0.95
+            why: The one filled button, and it names the count.
+    wrong_turns:
+      - {at: notes_list, turn: Opens each note and sets its path there, cost: Four times the work}
+
+  - id: add_dated_task
+    title: Put a task on the list with a due date
+    who: Someone with a deadline years away
+    question: Is the passport task on the list, due on March 14, 2031?
+    expect:
+      - {value: One task due 2031-03-14, where: Tasks › Later}
+    paths:
+      - name: Type the date in the add box
+        kind: click
+        steps:
+          - at: tasks
+            via: [sidebar]
+            verbs: [Click]
+            do: Tasks
+            see: The task list
+            p: 0.85
+            why: One of thirteen links in two columns at the side.
+          - at: tasks
+            verbs: [Type]
+            do: "Renew my passport @2031-03-14 in the add box"
+            see: Mar 14 as a chip at the end of the box
+            p: 0.65
+            why: The box is in plain view and its placeholder shows @fri. The form for a full date is only in the keyboard shortcuts popover, and a wrong form stays in the title.
+          - at: tasks
+            verbs: [Press]
+            do: Enter
+            see: The task in the list with its date
+            p: 0.9
+            why: A known key with a return mark beside the chip. A mouse gets no Add button.
+      - name: Add it, then set the date in the editor
+        kind: click
+        steps:
+          - {at: tasks, via: [sidebar], verbs: [Click], do: Tasks, p: 0.85, why: One of thirteen links in two columns at the side.}
+          - {at: tasks, verbs: [Type], do: the title in the add box and Enter, p: 0.95, why: A visible box that says Add a task.}
+          - {at: task_menu, verbs: [Click], do: "the row's … button", p: 0.7, why: "It shows only on hover or on the selected row, and a new task is selected.", hidden: hover, told: "The new row is selected, so its button shows"}
+          - {at: task_editor, verbs: [Click], do: Edit details, p: 0.85, why: A menu item that does not name the date.}
+          - {at: task_editor, verbs: [Type], do: the date in Due date, p: 0.95, why: A labelled date field.}
+          - {at: tasks, verbs: [Click], do: Save, p: 0.95, why: The filled button of the dialog.}
+    wrong_turns:
+      - {at: tasks, turn: "Types @mar 14 or a date in words", cost: The words stay in the title and the task has no date}
+
+  - id: what_links_here
+    title: See which notes link to a note before deleting it
+    who: Someone who tidies old notes and does not want to break links
+    question: Which notes link to the sourdough starter note?
+    expect:
+      - {value: The three notes under Linked from, where: Note page › Backlinks}
+    paths:
+      - name: Open the note, read the list at its foot
+        kind: click
+        steps:
+          - at: notes_list
+            verbs: [Type]
+            do: sourdough starter into Search notes
+            see: The note, and others that speak of it
+            p: 0.95
+            why: A visible box at the top of the first screen.
+          - at: note
+            verbs: [Click]
+            do: the row titled Sourdough starter
+            see: The note
+            p: 0.95
+            why: The title is the person's own words, and an exact title ranks first.
+          - at: backlinks
+            verbs: [Scroll]
+            do: to the foot of the note
+            see: Linked from 3 notes
+            p: 0.85
+            why: The list sits under the whole text, and nothing in the header or menu says it is there.
+          - at: backlinks
+            verbs: [Read]
+            do: the titles in the list
+            p: 0.97
+            why: Each row is a note title over the line that links.
+    wrong_turns:
+      - {at: notes_list, turn: Takes every search result as a link, cost: Two notes name the starter and do not link to it}
+
+  - id: restore_version
+    title: Put back the version that named the lenders
+    who: Someone whose camping list an assistant rewrote more than once
+    question: Which earlier version says who lent each thing, and how does it come back?
+    expect:
+      - {value: The camping list with the lenders' names, where: the note's text}
+    paths:
+      - name: Open Versions, restore the right one
+        kind: click
+        steps:
+          - at: notes_list
+            verbs: [Type]
+            do: camping into Search notes
+            see: The camping list
+            p: 0.95
+            why: A visible box at the top of the first screen.
+          - at: note
+            verbs: [Click]
+            do: the camping list's row
+            see: The note as it is now
+            p: 0.95
+            why: The title is the person's own words.
+          - at: versions
+            verbs: [Click]
+            do: "4 versions in the header"
+            see: The current version and three earlier ones
+            p: 0.85
+            why: A small muted button among the header's icons, but it says versions.
+          - at: note
+            via: Restore
+            verbs: [Click]
+            do: Restore on the middle of the three
+            see: The list with the lenders' names
+            p: 0.4
+            why: Every row reads Before ChatGPT edit and an age. Nothing shows what a version says, so it is one pick of three. A wrong pick can be undone.
+    wrong_turns:
+      - {at: versions, turn: Restores the newest one, cost: "That version has no names either, and the restore adds a row to the list"}

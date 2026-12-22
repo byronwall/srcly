@@ -1,0 +1,34 @@
+{
+ "case": "hardest_job",
+ "brief": "told",
+ "n": 1,
+ "model": "claude-sonnet-5-5",
+ "commit": "197bb4c449cd2303475536c4f49497f27c5864a2",
+ "cost": 0.0327012,
+ "end": {
+  "outcome": "done",
+  "answer": "The job customers are least likely to finish is \"Send back a gift without the receipt\" (return_gift). About 18% get through it on its best path. Most give up at step 3, the Returns form, where 36 of every 100 drop out. The other jobs do better: Buy a lamp by name 81%, See where a parcel is 68%, Order the same bulbs again 48%. These figures come from the Journeys page, which shows the team's estimates under \"Read with: Today\".",
+  "ease": 6,
+  "hardest": "Nothing was hard. The Journeys view showed each job's completion rate and the step where most people drop out.",
+  "ok": true,
+  "url": "/?repo=%3Csrcly%3E%2Ftmp%2Fjourneys-eval%2Fdata%2Fsrcly-hardest_job.told.1%2Flantern-shop&view=journeys",
+  "actions": 1,
+  "seconds": 9
+ },
+ "log": [
+  {
+   "act": "click",
+   "expect": "open journeys",
+   "last": "as_expected",
+   "ms": 4556,
+   "label": "radio: Journeys",
+   "editable": false,
+   "x": 788,
+   "y": 23,
+   "url": "/?repo=%3Csrcly%3E%2Ftmp%2Fjourneys-eval%2Fdata%2Fsrcly-hardest_job.told.1%2Flantern-shop&view=journeys",
+   "hits": [
+    0
+   ]
+  }
+ ]
+}

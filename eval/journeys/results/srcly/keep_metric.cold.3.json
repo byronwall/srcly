@@ -1,0 +1,134 @@
+{
+ "case": "keep_metric",
+ "brief": "cold",
+ "n": 3,
+ "model": "claude-sonnet-5-5",
+ "commit": "197bb4c449cd2303475536c4f49497f27c5864a2",
+ "cost": 0.12911160000000002,
+ "end": {
+  "outcome": "done",
+  "answer": "I turned on the \"Nesting\" column in the file tree's column chooser (the columns icon above the tree). The tree now shows a \"Nest\" column for every file and function. It was still there after I pressed F5, but the page may not have fully reloaded, so I'm not certain it will still be there tomorrow. I didn't close and reopen the app.\n\nI'm not sure this is what you meant. The file detail panel, which lists Code, Complexity, Cognitive complexity, Churn and Comment Noise, still has no nesting line. I couldn't find any setting that adds one there. The tree column was the only place the app let me add nesting.",
+  "ease": 4,
+  "hardest": "The file detail panel's fact list has no customize option, so I used the tree column chooser instead. I expected a way to add nesting to the panel itself. I also couldn't confirm the setting persists across sessions.",
+  "ok": false,
+  "url": "/?repo=%3Csrcly%3E%2Ftmp%2Fjourneys-eval%2Fdata%2Fsrcly-keep_metric.cold.3%2Flantern-shop&at=src%2Fshipping%2Fcarriers.ts&view=graph",
+  "actions": 10,
+  "seconds": 38
+ },
+ "log": [
+  {
+   "act": "click",
+   "expect": "open file details",
+   "last": "as_expected",
+   "ms": 6952,
+   "label": "span: carriers.ts",
+   "editable": false,
+   "x": 98,
+   "y": 311,
+   "url": "/?repo=%3Csrcly%3E%2Ftmp%2Fjourneys-eval%2Fdata%2Fsrcly-keep_metric.cold.3%2Flantern-shop&sel=src%2Fshipping%2Fcarriers.ts",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "column options",
+   "last": "as_expected",
+   "ms": 9906,
+   "label": "button: Choose columns",
+   "editable": false,
+   "x": 261,
+   "y": 68,
+   "url": "/?repo=%3Csrcly%3E%2Ftmp%2Fjourneys-eval%2Fdata%2Fsrcly-keep_metric.cold.3%2Flantern-shop&sel=src%2Fshipping%2Fcarriers.ts",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "enable Nesting column",
+   "last": "as_expected",
+   "ms": 12665,
+   "label": "input: on",
+   "editable": false,
+   "x": 67,
+   "y": 309,
+   "url": "/?repo=%3Csrcly%3E%2Ftmp%2Fjourneys-eval%2Fdata%2Fsrcly-keep_metric.cold.3%2Flantern-shop&sel=src%2Fshipping%2Fcarriers.ts",
+   "hits": []
+  },
+  {
+   "act": "press",
+   "expect": "close menu",
+   "last": "as_expected",
+   "ms": 15125,
+   "key": "Escape",
+   "url": "/?repo=%3Csrcly%3E%2Ftmp%2Fjourneys-eval%2Fdata%2Fsrcly-keep_metric.cold.3%2Flantern-shop&sel=src%2Fshipping%2Fcarriers.ts",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "see other tab",
+   "last": "as_expected",
+   "ms": 17622,
+   "label": "button: Zoom in",
+   "editable": false,
+   "x": 985,
+   "y": 223,
+   "url": "/?repo=%3Csrcly%3E%2Ftmp%2Fjourneys-eval%2Fdata%2Fsrcly-keep_metric.cold.3%2Flantern-shop&at=src%2Fshipping%2Fcarriers.ts",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "go up a level",
+   "last": "as_expected",
+   "ms": 21060,
+   "label": "button: Up to shipping",
+   "editable": false,
+   "x": 1257,
+   "y": 68,
+   "url": "/?repo=%3Csrcly%3E%2Ftmp%2Fjourneys-eval%2Fdata%2Fsrcly-keep_metric.cold.3%2Flantern-shop&at=src%2Fshipping",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "open panel",
+   "last": "as_expected",
+   "ms": 23169,
+   "label": "span: carriers.ts",
+   "editable": false,
+   "x": 74,
+   "y": 215,
+   "url": "/?repo=%3Csrcly%3E%2Ftmp%2Fjourneys-eval%2Fdata%2Fsrcly-keep_metric.cold.3%2Flantern-shop&at=src%2Fshipping&sel=src%2Fshipping%2Fcarriers.ts",
+   "hits": []
+  },
+  {
+   "act": "hover",
+   "expect": "reveal a pin/add control",
+   "last": "as_expected",
+   "ms": 25848,
+   "label": "dt: Cognitive complexity (max)",
+   "editable": false,
+   "x": 1010,
+   "y": 323,
+   "url": "/?repo=%3Csrcly%3E%2Ftmp%2Fjourneys-eval%2Fdata%2Fsrcly-keep_metric.cold.3%2Flantern-shop&at=src%2Fshipping&sel=src%2Fshipping%2Fcarriers.ts",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "other tab",
+   "last": "as_expected",
+   "ms": 30382,
+   "label": "button: Graph",
+   "editable": false,
+   "x": 1019,
+   "y": 223,
+   "url": "/?repo=%3Csrcly%3E%2Ftmp%2Fjourneys-eval%2Fdata%2Fsrcly-keep_metric.cold.3%2Flantern-shop&at=src%2Fshipping%2Fcarriers.ts&view=graph",
+   "hits": []
+  },
+  {
+   "act": "press",
+   "expect": "reload to test persistence",
+   "last": "as_expected",
+   "ms": 33175,
+   "key": "F5",
+   "url": "/?repo=%3Csrcly%3E%2Ftmp%2Fjourneys-eval%2Fdata%2Fsrcly-keep_metric.cold.3%2Flantern-shop&at=src%2Fshipping%2Fcarriers.ts&view=graph",
+   "hits": []
+  }
+ ]
+}

@@ -1,0 +1,94 @@
+{
+ "case": "find_callers",
+ "brief": "told",
+ "n": 2,
+ "model": "claude-sonnet-5-5",
+ "commit": "197bb4c449cd2303475536c4f49497f27c5864a2",
+ "cost": 0.08410390000000001,
+ "end": {
+  "outcome": "done",
+  "answer": "Four functions call formatMoney: shelfTag (catalog/labels.ts), buildInvoice (orders/invoice.ts), cartSummary (orders/cart.ts) and refundNotice (orders/refunds.ts). The Symbols view lists each of them as \"calls\" formatMoney. It showed no function that only mentions it. The panel's header said \"Referenced by · 6\", but it listed only these four.",
+  "ease": 6,
+  "hardest": "Finding where callers are shown. The Imports view lists importers but doesn't say whether they call the function. The Symbols view separates calls from other references.",
+  "ok": true,
+  "url": "/?repo=%3Csrcly%3E%2Ftmp%2Fjourneys-eval%2Fdata%2Fsrcly-find_callers.told.2%2Flantern-shop&at=src%2Fcommon%2Fmoney.ts%23formatMoney&view=graph&symbols=",
+  "actions": 6,
+  "seconds": 23
+ },
+ "log": [
+  {
+   "act": "scroll",
+   "expect": "wait",
+   "last": "as_expected",
+   "ms": 5908,
+   "label": "div: Analyzing 13 of 13 files <srcly>/tmp/journeys-eval/data/srcly-find_callers.told.2/lantern-shop Cancel Find file",
+   "editable": false,
+   "x": 640,
+   "y": 600,
+   "url": "/?repo=%3Csrcly%3E%2Ftmp%2Fjourneys-eval%2Fdata%2Fsrcly-find_callers.told.2%2Flantern-shop",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "expand functions",
+   "last": "as_expected",
+   "ms": 9653,
+   "label": "button: Expand money.ts",
+   "editable": false,
+   "x": 36,
+   "y": 575,
+   "url": "/?repo=%3Csrcly%3E%2Ftmp%2Fjourneys-eval%2Fdata%2Fsrcly-find_callers.told.2%2Flantern-shop",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "function details with callers",
+   "last": "as_expected",
+   "ms": 12164,
+   "label": "span: formatMoney",
+   "editable": false,
+   "x": 113,
+   "y": 599,
+   "url": "/?repo=%3Csrcly%3E%2Ftmp%2Fjourneys-eval%2Fdata%2Fsrcly-find_callers.told.2%2Flantern-shop&sel=src%2Fcommon%2Fmoney.ts%23formatMoney",
+   "hits": [
+    1
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "callers list",
+   "last": "as_expected",
+   "ms": 14421,
+   "label": "button: Graph",
+   "editable": false,
+   "x": 985,
+   "y": 223,
+   "url": "/?repo=%3Csrcly%3E%2Ftmp%2Fjourneys-eval%2Fdata%2Fsrcly-find_callers.told.2%2Flantern-shop&at=src%2Fcommon%2Fmoney.ts%23formatMoney&view=graph",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "call relationships",
+   "last": "as_expected",
+   "ms": 16906,
+   "label": "radio: Data flow",
+   "editable": false,
+   "x": 772,
+   "y": 68,
+   "url": "/?repo=%3Csrcly%3E%2Ftmp%2Fjourneys-eval%2Fdata%2Fsrcly-find_callers.told.2%2Flantern-shop&at=src%2Fcommon%2Fmoney.ts%23formatMoney&view=graph&flow=",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "symbols view",
+   "last": "as_expected",
+   "ms": 19245,
+   "label": "radio: Symbols",
+   "editable": false,
+   "x": 606,
+   "y": 68,
+   "url": "/?repo=%3Csrcly%3E%2Ftmp%2Fjourneys-eval%2Fdata%2Fsrcly-find_callers.told.2%2Flantern-shop&at=src%2Fcommon%2Fmoney.ts%23formatMoney&view=graph&symbols=",
+   "hits": []
+  }
+ ]
+}

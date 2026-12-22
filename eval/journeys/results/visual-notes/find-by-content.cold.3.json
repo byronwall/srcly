@@ -1,0 +1,57 @@
+{
+ "case": "find-by-content",
+ "brief": "cold",
+ "n": 3,
+ "model": "claude-sonnet-5-5",
+ "commit": "da2bedf3df4c9a805b4ccc6b4b9e21da2eb12ea4",
+ "cost": 0.0402898,
+ "end": {
+  "outcome": "done",
+  "answer": "1.4 bar",
+  "ease": 7,
+  "hardest": "Nothing was hard. Searching \"pressure\" found the note, which is called \"House log\".",
+  "ok": true,
+  "url": "/docs/jn-house-log",
+  "actions": 3,
+  "seconds": 10
+ },
+ "log": [
+  {
+   "act": "click",
+   "expect": "focus search",
+   "last": "as_expected",
+   "ms": 3066,
+   "label": "input: Search notes",
+   "editable": true,
+   "x": 690,
+   "y": 35,
+   "url": "/",
+   "hits": []
+  },
+  {
+   "act": "type",
+   "expect": "results",
+   "last": "as_expected",
+   "ms": 5047,
+   "text": "pressure",
+   "url": "/?q=pressure",
+   "hits": [
+    0
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "open note",
+   "last": "as_expected",
+   "ms": 7326,
+   "label": "a: House log",
+   "editable": false,
+   "x": 321,
+   "y": 117,
+   "url": "/docs/jn-house-log",
+   "hits": [
+    1
+   ]
+  }
+ ]
+}

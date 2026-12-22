@@ -1,0 +1,140 @@
+{
+ "case": "record-sent",
+ "brief": "cold",
+ "n": 3,
+ "model": "claude-sonnet-5-5",
+ "commit": "6f4cbe83104e324e2e386261e49ef22f255532b1",
+ "cost": 0.08837609999999999,
+ "end": {
+  "outcome": "done",
+  "answer": "I recorded the Copperleaf Labs application for Senior Product Engineer, Dashboard and CLI. I marked it applied on Dec 18, 2026 with the resume \"devtools, typescript\". That was the only resume attached to the posting, and it's the file 2026-12-14-copperleaf-labs-senior-product-engineer-cli.md. The posting now shows \"Applied Dec 18\" and the resume is tagged Sent.",
+  "ease": 6,
+  "hardest": "Finding the right posting. Copperleaf Labs has three postings, and the Pipeline page showed a different one, \"Founding Engineer, Web\", as awaiting reply. I found the Dashboard and CLI posting in the Postings \"All\" tab.",
+  "ok": true,
+  "url": "/postings?status=all&sel=postings%2Fcopperleaf-labs%2Fsenior-product-engineer-cli-dashboard.md",
+  "actions": 8,
+  "seconds": 22
+ },
+ "log": [
+  {
+   "act": "click",
+   "expect": "open postings",
+   "last": "as_expected",
+   "ms": 3343,
+   "label": "a: Postings, 8 untriaged postings",
+   "editable": false,
+   "x": 71,
+   "y": 148,
+   "url": "/postings",
+   "hits": [
+    0
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "see all postings",
+   "last": "as_expected",
+   "ms": 5647,
+   "label": "button: All 24",
+   "editable": false,
+   "x": 551,
+   "y": 31,
+   "url": "/postings?status=all",
+   "hits": [
+    0
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "open posting",
+   "last": "as_expected",
+   "ms": 7723,
+   "label": "div: Senior Product Engineer, Dashboard and CLI",
+   "editable": false,
+   "x": 374,
+   "y": 233,
+   "url": "/postings?status=all&sel=postings%2Fcopperleaf-labs%2Fsenior-product-engineer-cli-dashboard.md",
+   "hits": [
+    0,
+    2
+   ]
+  },
+  {
+   "act": "scroll",
+   "expect": "see application section",
+   "last": "as_expected",
+   "ms": 9980,
+   "label": "button: Hiring team Jordan Pike · likely manager · 1 person",
+   "editable": false,
+   "x": 1020,
+   "y": 500,
+   "url": "/postings?status=all&sel=postings%2Fcopperleaf-labs%2Fsenior-product-engineer-cli-dashboard.md",
+   "hits": [
+    0,
+    2
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "mark applied dialog",
+   "last": "as_expected",
+   "ms": 12175,
+   "label": "button: Mark applied…",
+   "editable": false,
+   "x": 1087,
+   "y": 294,
+   "url": "/postings?status=all&sel=postings%2Fcopperleaf-labs%2Fsenior-product-engineer-cli-dashboard.md",
+   "hits": [
+    0,
+    2,
+    3
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "focus month part",
+   "last": "as_expected",
+   "ms": 14764,
+   "label": "input: 2026-12-22",
+   "editable": true,
+   "x": 820,
+   "y": 349,
+   "url": "/postings?status=all&sel=postings%2Fcopperleaf-labs%2Fsenior-product-engineer-cli-dashboard.md",
+   "hits": [
+    0,
+    2,
+    3
+   ]
+  },
+  {
+   "act": "type",
+   "expect": "date typed",
+   "last": "as_expected",
+   "ms": 16567,
+   "text": "12182026",
+   "url": "/postings?status=all&sel=postings%2Fcopperleaf-labs%2Fsenior-product-engineer-cli-dashboard.md",
+   "hits": [
+    0,
+    2,
+    3,
+    4
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "save",
+   "last": "as_expected",
+   "ms": 18620,
+   "label": "button: Save",
+   "editable": false,
+   "x": 1134,
+   "y": 404,
+   "url": "/postings?status=all&sel=postings%2Fcopperleaf-labs%2Fsenior-product-engineer-cli-dashboard.md",
+   "hits": [
+    0,
+    2,
+    5
+   ]
+  }
+ ]
+}

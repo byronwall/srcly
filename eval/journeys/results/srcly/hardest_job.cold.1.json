@@ -1,0 +1,46 @@
+{
+ "case": "hardest_job",
+ "brief": "cold",
+ "n": 1,
+ "model": "claude-sonnet-5-5",
+ "commit": "197bb4c449cd2303475536c4f49497f27c5864a2",
+ "cost": 0.03996410000000001,
+ "end": {
+  "outcome": "done",
+  "answer": "The job customers are least likely to finish is \"Send back a gift without the receipt\" (return_gift). Its best path gets about 18% of customers through, in 4 steps. Most of them give up at step 3, the Returns form, where 36 of every 100 drop out. This comes from the Journeys view read \"Today\". The other jobs finish at 81% (buy a lamp), 68% (track a parcel) and 48% (reorder bulbs).",
+  "ease": 6,
+  "hardest": "Nothing was hard. The Journeys tab moved when the page layout changed, so my first click landed on Flows.",
+  "ok": true,
+  "url": "/?repo=%3Csrcly%3E%2Ftmp%2Fjourneys-eval%2Fdata%2Fsrcly-hardest_job.cold.1%2Flantern-shop&view=journeys",
+  "actions": 2,
+  "seconds": 12
+ },
+ "log": [
+  {
+   "act": "click",
+   "expect": "open journeys",
+   "last": "as_expected",
+   "ms": 5186,
+   "label": "radio: Flows",
+   "editable": false,
+   "x": 689,
+   "y": 23,
+   "url": "/?repo=%3Csrcly%3E%2Ftmp%2Fjourneys-eval%2Fdata%2Fsrcly-hardest_job.cold.1%2Flantern-shop&view=flows",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "open journeys",
+   "last": "surprised",
+   "ms": 7436,
+   "label": "radio: Journeys",
+   "editable": false,
+   "x": 793,
+   "y": 23,
+   "url": "/?repo=%3Csrcly%3E%2Ftmp%2Fjourneys-eval%2Fdata%2Fsrcly-hardest_job.cold.1%2Flantern-shop&view=journeys",
+   "hits": [
+    0
+   ]
+  }
+ ]
+}

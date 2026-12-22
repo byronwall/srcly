@@ -1,0 +1,372 @@
+{
+ "case": "least-goalkeeper",
+ "brief": "told",
+ "n": 1,
+ "model": "claude-sonnet-5-5",
+ "commit": "17cc9905f0b2696c8d0d390d13823e12fcb9ed48",
+ "cost": 0.3612708000000001,
+ "end": {
+  "outcome": "done",
+  "answer": "Juno (#11) has spent the fewest minutes in goal: 7 minutes, in 1 segment. The other 11 players range from 14 to 28 minutes. Bryn, Greer, Linnea, Odette, Sunniva and Tove have 14. Pia has 21. Calla, Isla, Maren and Wren have 28. These figures are published-plan minutes, because the app shows 0 confirmed actual minutes for every player. I read each player's \"Season exact-position variety\" panel on their roster profile.",
+  "ease": 4,
+  "hardest": "Finding minutes by role. The dashboard shows only total minutes per player, and the Positions page is just settings. I had to open all 12 player profiles one by one. I expected a season table of minutes by role, such as goalkeeper, for the whole team.",
+  "ok": true,
+  "url": "/roster/00000000-0000-4000-8001-000000000001",
+  "actions": 33,
+  "seconds": 79
+ },
+ "log": [
+  {
+   "act": "scroll",
+   "expect": "see season minutes",
+   "last": "first_action",
+   "ms": 3223,
+   "label": "p: planned rotations available for review",
+   "editable": false,
+   "x": 640,
+   "y": 600,
+   "url": "/",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "positions page",
+   "last": "as_expected",
+   "ms": 6140,
+   "label": "a: Positions",
+   "editable": false,
+   "x": 800,
+   "y": 33,
+   "url": "/settings/positions",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "roster page",
+   "last": "as_expected",
+   "ms": 8388,
+   "label": "a: Roster",
+   "editable": false,
+   "x": 697,
+   "y": 33,
+   "url": "/roster",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "player detail",
+   "last": "as_expected",
+   "ms": 10527,
+   "label": "a: Bryn",
+   "editable": false,
+   "x": 122,
+   "y": 391,
+   "url": "/roster/00000000-0000-4000-8001-000000000006",
+   "hits": []
+  },
+  {
+   "act": "back",
+   "expect": "roster",
+   "last": "as_expected",
+   "ms": 13093,
+   "url": "/roster",
+   "hits": []
+  },
+  {
+   "act": "scroll",
+   "expect": "see GK",
+   "last": "as_expected",
+   "ms": 14191,
+   "label": "div: 3 Isla Active",
+   "editable": false,
+   "x": 640,
+   "y": 600,
+   "url": "/roster",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "Calla",
+   "last": "as_expected",
+   "ms": 16918,
+   "label": "a: Calla",
+   "editable": false,
+   "x": 123,
+   "y": 168,
+   "url": "/roster/00000000-0000-4000-8001-000000000012",
+   "hits": []
+  },
+  {
+   "act": "back",
+   "expect": "roster",
+   "last": "as_expected",
+   "ms": 18853,
+   "url": "/roster",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "Greer",
+   "last": "as_expected",
+   "ms": 20902,
+   "label": "a: Greer",
+   "editable": false,
+   "x": 126,
+   "y": 545,
+   "url": "/roster/00000000-0000-4000-8001-000000000004",
+   "hits": []
+  },
+  {
+   "act": "back",
+   "expect": "roster",
+   "last": "as_expected",
+   "ms": 22884,
+   "url": "/roster",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "Isla",
+   "last": "as_expected",
+   "ms": 25018,
+   "label": "a: Isla",
+   "editable": false,
+   "x": 118,
+   "y": 622,
+   "url": "/roster/00000000-0000-4000-8001-000000000002",
+   "hits": []
+  },
+  {
+   "act": "back",
+   "expect": "roster",
+   "last": "as_expected",
+   "ms": 27103,
+   "url": "/roster",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "Juno",
+   "last": "as_expected",
+   "ms": 29657,
+   "label": "a: Juno",
+   "editable": false,
+   "x": 123,
+   "y": 699,
+   "url": "/roster/00000000-0000-4000-8001-000000000010",
+   "hits": []
+  },
+  {
+   "act": "back",
+   "expect": "roster",
+   "last": "as_expected",
+   "ms": 31768,
+   "url": "/roster",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "Linnea",
+   "last": "as_expected",
+   "ms": 34416,
+   "label": "a: Linnea",
+   "editable": false,
+   "x": 130,
+   "y": 776,
+   "url": "/roster/00000000-0000-4000-8001-000000000008",
+   "hits": []
+  },
+  {
+   "act": "back",
+   "expect": "roster",
+   "last": "as_expected",
+   "ms": 36962,
+   "url": "/roster",
+   "hits": []
+  },
+  {
+   "act": "scroll",
+   "expect": "scroll",
+   "last": "as_expected",
+   "ms": 39659,
+   "label": "div: 13 Calla Active",
+   "editable": false,
+   "x": 640,
+   "y": 500,
+   "url": "/roster",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "Maren",
+   "last": "as_expected",
+   "ms": 41950,
+   "label": "a: Maren",
+   "editable": false,
+   "x": 128,
+   "y": 334,
+   "url": "/roster/00000000-0000-4000-8001-000000000005",
+   "hits": []
+  },
+  {
+   "act": "back",
+   "expect": "roster",
+   "last": "as_expected",
+   "ms": 44078,
+   "url": "/roster",
+   "hits": []
+  },
+  {
+   "act": "scroll",
+   "expect": "scroll",
+   "last": "as_expected",
+   "ms": 46601,
+   "label": "div: 13 Calla Active",
+   "editable": false,
+   "x": 640,
+   "y": 500,
+   "url": "/roster",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "Odette",
+   "last": "as_expected",
+   "ms": 49010,
+   "label": "a: Odette",
+   "editable": false,
+   "x": 131,
+   "y": 411,
+   "url": "/roster/00000000-0000-4000-8001-000000000007",
+   "hits": []
+  },
+  {
+   "act": "back",
+   "expect": "roster",
+   "last": "as_expected",
+   "ms": 51180,
+   "url": "/roster",
+   "hits": []
+  },
+  {
+   "act": "scroll",
+   "expect": "scroll",
+   "last": "as_expected",
+   "ms": 53561,
+   "label": "div: 13 Calla Active",
+   "editable": false,
+   "x": 640,
+   "y": 500,
+   "url": "/roster",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "Pia",
+   "last": "as_expected",
+   "ms": 55673,
+   "label": "a: Pia",
+   "editable": false,
+   "x": 116,
+   "y": 488,
+   "url": "/roster/00000000-0000-4000-8001-000000000011",
+   "hits": []
+  },
+  {
+   "act": "back",
+   "expect": "roster",
+   "last": "as_expected",
+   "ms": 57623,
+   "url": "/roster",
+   "hits": []
+  },
+  {
+   "act": "scroll",
+   "expect": "scroll",
+   "last": "as_expected",
+   "ms": 59975,
+   "label": "div: 13 Calla Active",
+   "editable": false,
+   "x": 640,
+   "y": 500,
+   "url": "/roster",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "Sunniva",
+   "last": "as_expected",
+   "ms": 62155,
+   "label": "a: Sunniva",
+   "editable": false,
+   "x": 134,
+   "y": 565,
+   "url": "/roster/00000000-0000-4000-8001-000000000009",
+   "hits": []
+  },
+  {
+   "act": "back",
+   "expect": "roster",
+   "last": "as_expected",
+   "ms": 64176,
+   "url": "/roster",
+   "hits": []
+  },
+  {
+   "act": "scroll",
+   "expect": "scroll",
+   "last": "as_expected",
+   "ms": 66453,
+   "label": "div: 13 Calla Active",
+   "editable": false,
+   "x": 640,
+   "y": 500,
+   "url": "/roster",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "Tove",
+   "last": "as_expected",
+   "ms": 68550,
+   "label": "a: Tove",
+   "editable": false,
+   "x": 122,
+   "y": 642,
+   "url": "/roster/00000000-0000-4000-8001-000000000003",
+   "hits": []
+  },
+  {
+   "act": "back",
+   "expect": "roster",
+   "last": "as_expected",
+   "ms": 71060,
+   "url": "/roster",
+   "hits": []
+  },
+  {
+   "act": "scroll",
+   "expect": "scroll",
+   "last": "as_expected",
+   "ms": 73137,
+   "label": "div: 13 Calla Active",
+   "editable": false,
+   "x": 640,
+   "y": 500,
+   "url": "/roster",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "Wren",
+   "last": "as_expected",
+   "ms": 75319,
+   "label": "a: Wren",
+   "editable": false,
+   "x": 125,
+   "y": 719,
+   "url": "/roster/00000000-0000-4000-8001-000000000001",
+   "hits": []
+  }
+ ]
+}

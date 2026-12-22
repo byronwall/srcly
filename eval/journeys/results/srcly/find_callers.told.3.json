@@ -1,0 +1,70 @@
+{
+ "case": "find_callers",
+ "brief": "told",
+ "n": 3,
+ "model": "claude-sonnet-5-5",
+ "commit": "197bb4c449cd2303475536c4f49497f27c5864a2",
+ "cost": 0.0722652,
+ "end": {
+  "outcome": "done",
+  "answer": "Four functions call formatMoney (src/common/money.ts): shelfTag (catalog/labels.ts), buildInvoice (orders/invoice.ts), cartSummary (orders/cart.ts) and refundNotice (orders/refunds.ts). The app's Symbols view labels each of them as a call. The panel's header says \"Referenced by · 6\", but it lists only these four. I didn't find the other two references, so I can't say what they are.",
+  "ease": 6,
+  "hardest": "Nothing was very hard. The \"Referenced by · 6\" header against four listed entries left me unsure whether anything was missing.",
+  "ok": true,
+  "url": "/?repo=%3Csrcly%3E%2Ftmp%2Fjourneys-eval%2Fdata%2Fsrcly-find_callers.told.3%2Flantern-shop&at=src%2Fcommon%2Fmoney.ts%23formatMoney&view=graph&symbols=",
+  "actions": 4,
+  "seconds": 20
+ },
+ "log": [
+  {
+   "act": "click",
+   "expect": "expand money.ts",
+   "last": "as_expected",
+   "ms": 6987,
+   "label": "button: Expand money.ts",
+   "editable": false,
+   "x": 36,
+   "y": 575,
+   "url": "/?repo=%3Csrcly%3E%2Ftmp%2Fjourneys-eval%2Fdata%2Fsrcly-find_callers.told.3%2Flantern-shop",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "function details with callers",
+   "last": "as_expected",
+   "ms": 9294,
+   "label": "span: formatMoney",
+   "editable": false,
+   "x": 113,
+   "y": 599,
+   "url": "/?repo=%3Csrcly%3E%2Ftmp%2Fjourneys-eval%2Fdata%2Fsrcly-find_callers.told.3%2Flantern-shop&sel=src%2Fcommon%2Fmoney.ts%23formatMoney",
+   "hits": [
+    1
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "callers list",
+   "last": "as_expected",
+   "ms": 11543,
+   "label": "button: Graph",
+   "editable": false,
+   "x": 985,
+   "y": 223,
+   "url": "/?repo=%3Csrcly%3E%2Ftmp%2Fjourneys-eval%2Fdata%2Fsrcly-find_callers.told.3%2Flantern-shop&at=src%2Fcommon%2Fmoney.ts%23formatMoney&view=graph",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "symbol-level view",
+   "last": "as_expected",
+   "ms": 14132,
+   "label": "radio: Symbols",
+   "editable": false,
+   "x": 842,
+   "y": 68,
+   "url": "/?repo=%3Csrcly%3E%2Ftmp%2Fjourneys-eval%2Fdata%2Fsrcly-find_callers.told.3%2Flantern-shop&at=src%2Fcommon%2Fmoney.ts%23formatMoney&view=graph&symbols=",
+   "hits": []
+  }
+ ]
+}

@@ -1,0 +1,85 @@
+{
+ "case": "add-dated-task",
+ "brief": "told",
+ "n": 3,
+ "model": "claude-sonnet-5-5",
+ "commit": "da2bedf3df4c9a805b4ccc6b4b9e21da2eb12ea4",
+ "cost": 0.0649423,
+ "end": {
+  "outcome": "done",
+  "answer": "I added a task called \"Renew passport\" to the Tasks list, due March 14, 2031. I hovered over the date and the tooltip read \"Fri, Mar 14, 2031\", so the year is right.",
+  "ease": 6,
+  "hardest": "Checking the year. The list only shows \"Mar 14\", so I had to hover over the date to see 2031.",
+  "ok": true,
+  "url": "/tasks",
+  "actions": 5,
+  "seconds": 20
+ },
+ "log": [
+  {
+   "act": "click",
+   "expect": "open Tasks",
+   "last": "as_expected",
+   "ms": 3773,
+   "label": "a: Tasks",
+   "editable": false,
+   "x": 178,
+   "y": 192,
+   "url": "/",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "focus add field",
+   "last": "as_expected",
+   "ms": 8115,
+   "label": "textarea: Add a task",
+   "editable": true,
+   "x": 800,
+   "y": 87,
+   "url": "/tasks",
+   "hits": [
+    0
+   ]
+  },
+  {
+   "act": "type",
+   "expect": "text typed",
+   "last": "as_expected",
+   "ms": 10443,
+   "text": "Renew passport @2031-03-14",
+   "url": "/tasks",
+   "hits": [
+    0,
+    1
+   ]
+  },
+  {
+   "act": "press",
+   "expect": "task added",
+   "last": "as_expected",
+   "ms": 13406,
+   "key": "Enter",
+   "url": "/tasks",
+   "hits": [
+    0,
+    2
+   ]
+  },
+  {
+   "act": "hover",
+   "expect": "tooltip with full date",
+   "last": "as_expected",
+   "ms": 15984,
+   "label": "span: Mar 14",
+   "editable": false,
+   "x": 592,
+   "y": 236,
+   "url": "/tasks",
+   "hits": [
+    0,
+    2
+   ]
+  }
+ ]
+}

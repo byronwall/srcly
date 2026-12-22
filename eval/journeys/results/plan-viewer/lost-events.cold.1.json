@@ -1,0 +1,194 @@
+{
+ "case": "lost-events",
+ "brief": "cold",
+ "n": 1,
+ "model": "claude-sonnet-5-5",
+ "commit": "ac090d632f78b8abecd266b7f508b0095e645b7c",
+ "cost": 0.16791380000000003,
+ "end": {
+  "outcome": "done",
+  "answer": "Twelve `invoice.paid` events were lost. TASK-0102, \"Move billing webhooks to the queue\", says a slow database write during the October 9 incident dropped them. Its work breakdown has an open item, W3, to backfill those twelve dropped events.",
+  "ease": 4,
+  "hardest": "Finding the right place. There was no obvious incidents or reports section, and the Activity filter only matched titles. I got there by filtering on \"event\", which turned up a diagram linked to the task. I expected a global full-text search.",
+  "ok": true,
+  "url": "/?view=activity&range=month&q=event&sel=diagram%3Atasks%2FTASK-0102%2Fwebhook-queue.draft&peek=tasks%2FTASK-0102%2FTASK-0102.md",
+  "actions": 16,
+  "seconds": 44
+ },
+ "log": [
+  {
+   "act": "click",
+   "expect": "expand more",
+   "last": "as_expected",
+   "ms": 3419,
+   "label": "button: More 1 needs you",
+   "editable": false,
+   "x": 36,
+   "y": 247,
+   "url": "/",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "open reference",
+   "last": "as_expected",
+   "ms": 5789,
+   "label": "button: Reference 4",
+   "editable": false,
+   "x": 307,
+   "y": 378,
+   "url": "/?view=reference",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "open more menu",
+   "last": "as_expected",
+   "ms": 8032,
+   "label": "button: Reference 1 needs you",
+   "editable": false,
+   "x": 46,
+   "y": 247,
+   "url": "/?view=reference",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "open issues",
+   "last": "as_expected",
+   "ms": 9991,
+   "label": "button: Issues 2 in progress",
+   "editable": false,
+   "x": 295,
+   "y": 326,
+   "url": "/?view=issues",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "open activity",
+   "last": "as_expected",
+   "ms": 12696,
+   "label": "button: Activity 31 today",
+   "editable": false,
+   "x": 38,
+   "y": 117,
+   "url": "/?view=activity",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "focus filter",
+   "last": "as_expected",
+   "ms": 15188,
+   "label": "input: Filter activity",
+   "editable": true,
+   "x": 455,
+   "y": 154,
+   "url": "/?view=activity",
+   "hits": []
+  },
+  {
+   "act": "type",
+   "expect": "filter",
+   "last": "as_expected",
+   "ms": 17821,
+   "text": "payment",
+   "url": "/?view=activity&q=payment",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "30 days",
+   "last": "as_expected",
+   "ms": 20065,
+   "label": "button: Show 30 days",
+   "editable": false,
+   "x": 648,
+   "y": 273,
+   "url": "/?view=activity&range=month&q=payment",
+   "hits": []
+  },
+  {
+   "act": "type",
+   "expect": "results",
+   "last": "as_expected",
+   "ms": 22389,
+   "text": "webhook",
+   "url": "/?view=activity&range=month&q=payment",
+   "hits": []
+  },
+  {
+   "act": "type",
+   "expect": "search results",
+   "last": "surprised",
+   "ms": 24815,
+   "text": "webhook",
+   "url": "/?view=activity&range=month&q=payment",
+   "hits": []
+  },
+  {
+   "act": "press",
+   "expect": "close",
+   "last": "as_expected",
+   "ms": 27939,
+   "key": "Escape",
+   "url": "/?view=activity&range=month&q=payment",
+   "hits": []
+  },
+  {
+   "act": "press",
+   "expect": "close",
+   "last": "as_expected",
+   "ms": 29896,
+   "key": "Escape",
+   "url": "/?view=activity&range=month&q=payment",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "focus",
+   "last": "as_expected",
+   "ms": 33536,
+   "label": "input: Filter activity",
+   "editable": true,
+   "x": 455,
+   "y": 154,
+   "url": "/?view=activity&range=month&q=payment",
+   "hits": []
+  },
+  {
+   "act": "type",
+   "expect": "filter results for \"event\"",
+   "last": "as_expected",
+   "ms": 35606,
+   "text": "event",
+   "url": "/?view=activity&range=month&q=event",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "open diagram",
+   "last": "as_expected",
+   "ms": 37959,
+   "label": "a: Billing webhooks through a queue",
+   "editable": false,
+   "x": 602,
+   "y": 259,
+   "url": "/?view=activity&range=month&q=event&sel=diagram%3Atasks%2FTASK-0102%2Fwebhook-queue.draft",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "open TASK-0102",
+   "last": "as_expected",
+   "ms": 40340,
+   "label": "a: TASK-0102 Move billing webhooks to the queue",
+   "editable": false,
+   "x": 1038,
+   "y": 699,
+   "url": "/?view=activity&range=month&q=event&sel=diagram%3Atasks%2FTASK-0102%2Fwebhook-queue.draft&peek=tasks%2FTASK-0102%2FTASK-0102.md",
+   "hits": []
+  }
+ ]
+}

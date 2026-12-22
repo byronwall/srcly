@@ -1,0 +1,113 @@
+{
+ "case": "fix-wording",
+ "brief": "cold",
+ "n": 1,
+ "model": "claude-sonnet-5-5",
+ "commit": "ac090d632f78b8abecd266b7f508b0095e645b7c",
+ "cost": 0.093174,
+ "end": {
+  "outcome": "gave_up",
+  "answer": "I did not change the wording. The first item (W1 of TASK-0103, \"Profile a cold load and list the top five costs\") still says \"five\" in its title and prompt. I found no way to edit it directly. The item's Update button only saves a note for Codex, which waits under Up next. I saved a note asking to reword the title and prompt to \"top ten\", but that doesn't change what the item says now. Someone, or Codex, still has to act on the note.",
+  "ease": 3,
+  "hardest": "I couldn't find a way to edit the item text directly. The prompt isn't editable in place, and Update only queues a note for an agent. I expected an Edit option on the item.",
+  "ok": false,
+  "url": "/",
+  "actions": 8,
+  "seconds": 28
+ },
+ "log": [
+  {
+   "act": "click",
+   "expect": "open task 0103",
+   "last": "as_expected",
+   "ms": 3479,
+   "label": "button: Cut dashboard cold start under two seconds",
+   "editable": false,
+   "x": 545,
+   "y": 320,
+   "url": "/?step=TASK-0103%3AW1",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "edit form",
+   "last": "as_expected",
+   "ms": 5567,
+   "label": "button: Update",
+   "editable": false,
+   "x": 773,
+   "y": 179,
+   "url": "/",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "close dialog",
+   "last": "as_expected",
+   "ms": 9339,
+   "label": "button: Cancel",
+   "editable": false,
+   "x": 673,
+   "y": 509,
+   "url": "/?step=TASK-0103%3AW1",
+   "hits": []
+  },
+  {
+   "act": "double_click",
+   "expect": "maybe edit prompt inline",
+   "last": "as_expected",
+   "ms": 13096,
+   "label": "div: W1 Ready Ready Profile a cold load and list the top five costs Start Note… Up next Send to agent Update Next move Agent Unblocks W2 Blocked Split the charts bun",
+   "editable": false,
+   "x": 700,
+   "y": 388,
+   "url": "/?step=TASK-0103%3AW1",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "open update",
+   "last": "as_expected",
+   "ms": 15780,
+   "label": "button: Update",
+   "editable": false,
+   "x": 773,
+   "y": 179,
+   "url": "/",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "focus text",
+   "last": "as_expected",
+   "ms": 17827,
+   "label": "textarea: Split it, reword it, mark it done, add or drop a prerequisite… Leave empty to bring it in line with the latest updates.",
+   "editable": true,
+   "x": 640,
+   "y": 427,
+   "url": "/",
+   "hits": []
+  },
+  {
+   "act": "type",
+   "expect": "text entered",
+   "last": "as_expected",
+   "ms": 20261,
+   "text": "Reword the title and prompt to ask for the top ten costs instead of the top five (list the ten largest costs).",
+   "url": "/",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "save note",
+   "last": "as_expected",
+   "ms": 23940,
+   "label": "button: Save note",
+   "editable": false,
+   "x": 897,
+   "y": 509,
+   "url": "/",
+   "hits": []
+  }
+ ]
+}

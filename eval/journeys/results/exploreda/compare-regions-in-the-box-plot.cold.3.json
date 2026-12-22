@@ -1,0 +1,129 @@
+{
+ "case": "compare-regions-in-the-box-plot",
+ "brief": "cold",
+ "n": 3,
+ "model": "claude-sonnet-5-5",
+ "commit": "71066df89029ac60980380b2ee56dbead44e3222",
+ "cost": 0.0843716,
+ "end": {
+  "outcome": "done",
+  "answer": "I changed the box plot \"Order value by category\" to group by Region instead of Category. I renamed its heading to \"Order value by region\". I confirmed the settings panel showed Group by = Region and the new title appeared on the chart. I didn't scroll down to look at the regional boxes themselves.",
+  "ease": 6,
+  "hardest": "Nothing was hard. Changing the grouping and the title were two separate steps, because the heading didn't update when I changed the grouping.",
+  "ok": true,
+  "url": "/examples/shop-operations",
+  "actions": 8,
+  "seconds": 22
+ },
+ "log": [
+  {
+   "act": "click",
+   "expect": "select chart / show options",
+   "last": "first_action",
+   "ms": 3435,
+   "label": "h3: Order value by category",
+   "editable": false,
+   "x": 600,
+   "y": 672,
+   "url": "/examples/shop-operations",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "open chart settings",
+   "last": "as_expected",
+   "ms": 5499,
+   "label": "button: Configure Order value by category",
+   "editable": false,
+   "x": 792,
+   "y": 672,
+   "url": "/examples/shop-operations",
+   "hits": [
+    0
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "open group-by options",
+   "last": "as_expected",
+   "ms": 7587,
+   "label": "combobox: Group by",
+   "editable": false,
+   "x": 1002,
+   "y": 555,
+   "url": "/examples/shop-operations",
+   "hits": [
+    0,
+    1
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "group by region",
+   "last": "as_expected",
+   "ms": 9661,
+   "label": "option: Region",
+   "editable": false,
+   "x": 946,
+   "y": 296,
+   "url": "/examples/shop-operations",
+   "hits": [
+    0,
+    2
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "close popover",
+   "last": "as_expected",
+   "ms": 11961,
+   "label": "div: Inside the order book 500 synthetic orders across regions, channels, and categories. Click any bar and every view narrows; compare the sales mix, follow revenue",
+   "editable": false,
+   "x": 400,
+   "y": 24,
+   "url": "/examples/shop-operations",
+   "hits": [
+    2
+   ]
+  },
+  {
+   "act": "double_click",
+   "expect": "edit title",
+   "last": "as_expected",
+   "ms": 14090,
+   "label": "h3: Order value by category",
+   "editable": false,
+   "x": 530,
+   "y": 672,
+   "url": "/examples/shop-operations",
+   "hits": [
+    2,
+    3
+   ]
+  },
+  {
+   "act": "type",
+   "expect": "title typed",
+   "last": "as_expected",
+   "ms": 16191,
+   "text": "Order value by region",
+   "url": "/examples/shop-operations",
+   "hits": [
+    2,
+    3
+   ]
+  },
+  {
+   "act": "press",
+   "expect": "commit",
+   "last": "as_expected",
+   "ms": 19395,
+   "key": "Enter",
+   "url": "/examples/shop-operations",
+   "hits": [
+    2,
+    4
+   ]
+  }
+ ]
+}

@@ -1,0 +1,48 @@
+{
+ "case": "what-made-the-best-month",
+ "brief": "told",
+ "n": 1,
+ "model": "claude-sonnet-5-5",
+ "commit": "71066df89029ac60980380b2ee56dbead44e3222",
+ "cost": 0.0365578,
+ "end": {
+  "outcome": "done",
+  "answer": "November 2024 was the top month, at roughly $33K by my reading of the monthly chart. I didn't get an exact monthly total. It wasn't a good month all round. One order made the difference: it came in on Friday, Nov 29, 2024, and was for $26,950.81. Without it, November would have been only about $5–6K, which is ordinary or low. April was the runner-up at about $30K, and it also has a large Web spike, which looks like a roughly $10K order.",
+  "ease": 6,
+  "hardest": "Comparing the monthly totals. The chart gave no exact monthly sums, so I estimated them from the line chart. The calendar heatmap tooltip gave the single order's date and amount directly.",
+  "ok": true,
+  "url": "/examples/shop-operations",
+  "actions": 2,
+  "seconds": 13
+ },
+ "log": [
+  {
+   "act": "click",
+   "expect": "calendar page",
+   "last": "as_expected",
+   "ms": 3449,
+   "label": "tab: Calendar",
+   "editable": false,
+   "x": 281,
+   "y": 88,
+   "url": "/examples/shop-operations",
+   "hits": [
+    0
+   ]
+  },
+  {
+   "act": "hover",
+   "expect": "tooltip with date and amount",
+   "last": "as_expected",
+   "ms": 6862,
+   "label": "button: Fri, Nov 29, 2024: $26,950.81",
+   "editable": false,
+   "x": 1110,
+   "y": 297,
+   "url": "/examples/shop-operations",
+   "hits": [
+    0
+   ]
+  }
+ ]
+}

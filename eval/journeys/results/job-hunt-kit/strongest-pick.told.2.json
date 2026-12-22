@@ -1,0 +1,65 @@
+{
+ "case": "strongest-pick",
+ "brief": "told",
+ "n": 2,
+ "model": "claude-sonnet-5-5",
+ "commit": "6f4cbe83104e324e2e386261e49ef22f255532b1",
+ "cost": 0.047089299999999994,
+ "end": {
+  "outcome": "done",
+  "answer": "Best match: Senior Product Engineer, Dashboard and CLI at Copperleaf Labs. It scores 100, and all 5 of 5 requirements are met. Second best: Senior Product Engineer, Reporting at Northwind Analytics, which scores 88 with 3 of 4 requirements met. The one thing it asks for that you can't show is \"Systems with millions of users\" (a scale requirement, marked GAP-01). The third shortlisted job, Brightpath Learning's Senior Frontend Engineer, Learner Experience, scores 73. I didn't open its requirements.",
+  "ease": 6,
+  "hardest": "Nothing was hard. The Shortlist tab shows the scores and the requirement gaps. The \"applied here 14d ago\" tag on Copperleaf was slightly confusing. It looks like an earlier application to the company, not to this posting.",
+  "ok": true,
+  "url": "/postings?status=shortlist&sel=postings%2Fnorthwind-analytics%2Fsenior-product-engineer.md",
+  "actions": 3,
+  "seconds": 12
+ },
+ "log": [
+  {
+   "act": "click",
+   "expect": "open postings",
+   "last": "first_action",
+   "ms": 3171,
+   "label": "a: Postings, 8 untriaged postings",
+   "editable": false,
+   "x": 71,
+   "y": 148,
+   "url": "/postings",
+   "hits": [
+    0
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "shortlist tab",
+   "last": "first_action",
+   "ms": 5007,
+   "label": "button: Shortlist 3",
+   "editable": false,
+   "x": 298,
+   "y": 31,
+   "url": "/postings?status=shortlist",
+   "hits": [
+    0,
+    1
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "Northwind details",
+   "last": "as_expected",
+   "ms": 8201,
+   "label": "div: Senior Product Engineer, Reporting",
+   "editable": false,
+   "x": 345,
+   "y": 202,
+   "url": "/postings?status=shortlist&sel=postings%2Fnorthwind-analytics%2Fsenior-product-engineer.md",
+   "hits": [
+    0,
+    1,
+    3
+   ]
+  }
+ ]
+}

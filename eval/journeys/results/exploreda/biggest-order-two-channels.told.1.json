@@ -1,0 +1,246 @@
+{
+ "case": "biggest-order-two-channels",
+ "brief": "told",
+ "n": 1,
+ "model": "claude-sonnet-5-5",
+ "commit": "71066df89029ac60980380b2ee56dbead44e3222",
+ "cost": 0.1917715,
+ "end": {
+  "outcome": "done",
+  "answer": "Biggest store order: 2024-05-16, Chef Pan, $1,395.45 (North, Kitchen). Biggest wholesale order: 2024-05-17, USB Hub, $858.22 (South, Electronics).",
+  "ease": 5,
+  "hardest": "Sorting the table. Clicking the Revenue header opened a filter popup instead of sorting, so I used a minimum-revenue filter to isolate the top order in each channel. Changing a bar selection also left that table filter in place, which briefly showed no rows.",
+  "ok": true,
+  "url": "/examples/shop-operations",
+  "actions": 18,
+  "seconds": 49
+ },
+ "log": [
+  {
+   "act": "click",
+   "expect": "filter to Store",
+   "last": "first_action",
+   "ms": 3274,
+   "label": "button: Store: 167 rows",
+   "editable": false,
+   "x": 1118,
+   "y": 377,
+   "url": "/examples/shop-operations",
+   "hits": [
+    0
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "open table",
+   "last": "as_expected",
+   "ms": 5723,
+   "label": "button: Rows",
+   "editable": false,
+   "x": 739,
+   "y": 89,
+   "url": "/examples/shop-operations",
+   "hits": [
+    0
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "sort by revenue",
+   "last": "as_expected",
+   "ms": 8446,
+   "label": "button: Sort by Revenue",
+   "editable": false,
+   "x": 1070,
+   "y": 65,
+   "url": "/examples/shop-operations",
+   "hits": [
+    0
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "focus min",
+   "last": "as_expected",
+   "ms": 10963,
+   "label": "input: Minimum Revenue",
+   "editable": true,
+   "x": 1060,
+   "y": 279,
+   "url": "/examples/shop-operations",
+   "hits": [
+    0
+   ]
+  },
+  {
+   "act": "type",
+   "expect": "filter",
+   "last": "as_expected",
+   "ms": 12854,
+   "text": "1395",
+   "url": "/examples/shop-operations",
+   "hits": [
+    0
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "close table",
+   "last": "as_expected",
+   "ms": 16482,
+   "label": "button: Close rows",
+   "editable": false,
+   "x": 1256,
+   "y": 23,
+   "url": "/examples/shop-operations",
+   "hits": [
+    0
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "filter wholesale",
+   "last": "as_expected",
+   "ms": 18908,
+   "label": "button: Wholesale: 166 rows",
+   "editable": false,
+   "x": 1118,
+   "y": 410,
+   "url": "/examples/shop-operations",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "open table",
+   "last": "as_expected",
+   "ms": 22223,
+   "label": "button: Rows",
+   "editable": false,
+   "x": 739,
+   "y": 89,
+   "url": "/examples/shop-operations",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "open revenue filter",
+   "last": "as_expected",
+   "ms": 25209,
+   "label": "button: Sort by Revenue",
+   "editable": false,
+   "x": 1068,
+   "y": 65,
+   "url": "/examples/shop-operations",
+   "hits": []
+  },
+  {
+   "act": "type",
+   "expect": "more rows",
+   "last": "as_expected",
+   "ms": 27289,
+   "text": "1000",
+   "url": "/examples/shop-operations",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "focus",
+   "last": "as_expected",
+   "ms": 29459,
+   "label": "input: Minimum Revenue",
+   "editable": true,
+   "x": 1050,
+   "y": 279,
+   "url": "/examples/shop-operations",
+   "hits": []
+  },
+  {
+   "act": "type",
+   "expect": "more rows",
+   "last": "as_expected",
+   "ms": 31489,
+   "text": "1100",
+   "url": "/examples/shop-operations",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "close table",
+   "last": "as_expected",
+   "ms": 34492,
+   "label": "button: Close rows",
+   "editable": false,
+   "x": 1256,
+   "y": 23,
+   "url": "/examples/shop-operations",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "remove store",
+   "last": "as_expected",
+   "ms": 36560,
+   "label": "button: Store: 167 rows",
+   "editable": false,
+   "x": 1118,
+   "y": 377,
+   "url": "/examples/shop-operations",
+   "hits": [
+    4
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "open table",
+   "last": "as_expected",
+   "ms": 38759,
+   "label": "button: Rows",
+   "editable": false,
+   "x": 739,
+   "y": 89,
+   "url": "/examples/shop-operations",
+   "hits": [
+    4
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "open filter",
+   "last": "as_expected",
+   "ms": 40845,
+   "label": "button: Sort by Revenue",
+   "editable": false,
+   "x": 1068,
+   "y": 65,
+   "url": "/examples/shop-operations",
+   "hits": [
+    4
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "focus",
+   "last": "as_expected",
+   "ms": 43290,
+   "label": "input: Minimum Revenue",
+   "editable": true,
+   "x": 1050,
+   "y": 279,
+   "url": "/examples/shop-operations",
+   "hits": [
+    4
+   ]
+  },
+  {
+   "act": "type",
+   "expect": "show top row",
+   "last": "as_expected",
+   "ms": 45382,
+   "text": "858",
+   "url": "/examples/shop-operations",
+   "hits": [
+    4
+   ]
+  }
+ ]
+}

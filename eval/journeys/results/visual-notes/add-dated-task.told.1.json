@@ -1,0 +1,117 @@
+{
+ "case": "add-dated-task",
+ "brief": "told",
+ "n": 1,
+ "model": "claude-sonnet-5-5",
+ "commit": "da2bedf3df4c9a805b4ccc6b4b9e21da2eb12ea4",
+ "cost": 0.0781486,
+ "end": {
+  "outcome": "done",
+  "answer": "Added the task \"Renew passport\" to the to-do list with a due date of 03/14/2031. I checked the year in the edit dialog, because the list only shows \"Mar 14\".",
+  "ease": 6,
+  "hardest": "Confirming the year. The task list only shows \"Mar 14\", so I opened the edit dialog to see 2031.",
+  "ok": true,
+  "url": "/tasks",
+  "actions": 7,
+  "seconds": 20
+ },
+ "log": [
+  {
+   "act": "click",
+   "expect": "open Tasks",
+   "last": "as_expected",
+   "ms": 2849,
+   "label": "a: Tasks",
+   "editable": false,
+   "x": 179,
+   "y": 192,
+   "url": "/tasks",
+   "hits": [
+    0
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "focus input",
+   "last": "as_expected",
+   "ms": 5387,
+   "label": "textarea: Add a task",
+   "editable": true,
+   "x": 800,
+   "y": 87,
+   "url": "/tasks",
+   "hits": [
+    0
+   ]
+  },
+  {
+   "act": "type",
+   "expect": "text typed",
+   "last": "as_expected",
+   "ms": 7301,
+   "text": "Renew passport @2031-03-14",
+   "url": "/tasks",
+   "hits": [
+    0,
+    1
+   ]
+  },
+  {
+   "act": "press",
+   "expect": "task added",
+   "last": "as_expected",
+   "ms": 9720,
+   "key": "Enter",
+   "url": "/tasks",
+   "hits": [
+    0,
+    2
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "menu with due date",
+   "last": "as_expected",
+   "ms": 12278,
+   "label": "button: Actions for Renew passport",
+   "editable": false,
+   "x": 1247,
+   "y": 216,
+   "url": "/tasks",
+   "hits": [
+    0,
+    2
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "details show full date",
+   "last": "as_expected",
+   "ms": 14447,
+   "label": "menuitem: Edit details ⌘↵",
+   "editable": false,
+   "x": 1162,
+   "y": 447,
+   "url": "/tasks",
+   "hits": [
+    0,
+    2
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "close",
+   "last": "as_expected",
+   "ms": 16624,
+   "label": "button: Cancel",
+   "editable": false,
+   "x": 868,
+   "y": 672,
+   "url": "/tasks",
+   "hits": [
+    0,
+    2
+   ]
+  }
+ ]
+}

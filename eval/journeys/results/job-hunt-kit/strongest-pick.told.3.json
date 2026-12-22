@@ -1,0 +1,96 @@
+{
+ "case": "strongest-pick",
+ "brief": "told",
+ "n": 3,
+ "model": "claude-sonnet-5-5",
+ "commit": "6f4cbe83104e324e2e386261e49ef22f255532b1",
+ "cost": 0.06138350000000001,
+ "end": {
+  "outcome": "done",
+  "answer": "Apply tonight to Copperleaf Labs, Senior Product Engineer, Dashboard and CLI. It's the best match: all 5 of 5 requirements met, fit score 100. It's shortlisted and not yet applied to. The \"applied here 14d ago\" label refers to a different Copperleaf posting.\n\nSecond-best is Northwind Analytics, Senior Product Engineer, Reporting (score 88, 3 of 4 requirements met). The one thing it asks for that you can't show is \"Systems with millions of users\", which the app lists as a scale gap (GAP-01).",
+  "ease": 6,
+  "hardest": "Working out which postings I had set aside. I took that to mean the Shortlist tab. The \"applied here\" label on Copperleaf was also confusing until I checked its application status.",
+  "ok": true,
+  "url": "/postings?status=shortlist&sel=postings%2Fnorthwind-analytics%2Fsenior-product-engineer.md",
+  "actions": 5,
+  "seconds": 17
+ },
+ "log": [
+  {
+   "act": "click",
+   "expect": "postings list",
+   "last": "first_action",
+   "ms": 2752,
+   "label": "a: Postings, 8 untriaged postings",
+   "editable": false,
+   "x": 71,
+   "y": 149,
+   "url": "/postings",
+   "hits": [
+    0
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "shortlist",
+   "last": "as_expected",
+   "ms": 4875,
+   "label": "button: Shortlist 3",
+   "editable": false,
+   "x": 298,
+   "y": 31,
+   "url": "/postings?status=shortlist",
+   "hits": [
+    0,
+    1
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "application status",
+   "last": "as_expected",
+   "ms": 8221,
+   "label": "button: Application 1",
+   "editable": false,
+   "x": 1008,
+   "y": 106,
+   "url": "/postings?status=shortlist",
+   "hits": [
+    0,
+    1
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "Northwind details",
+   "last": "as_expected",
+   "ms": 10595,
+   "label": "div: Senior Product Engineer, Reporting",
+   "editable": false,
+   "x": 345,
+   "y": 203,
+   "url": "/postings?status=shortlist&sel=postings%2Fnorthwind-analytics%2Fsenior-product-engineer.md",
+   "hits": [
+    0,
+    1,
+    3
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "requirements list",
+   "last": "as_expected",
+   "ms": 12948,
+   "label": "button: Requirements 4",
+   "editable": false,
+   "x": 895,
+   "y": 106,
+   "url": "/postings?status=shortlist&sel=postings%2Fnorthwind-analytics%2Fsenior-product-engineer.md",
+   "hits": [
+    0,
+    1,
+    3
+   ]
+  }
+ ]
+}

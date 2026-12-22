@@ -1,0 +1,118 @@
+{
+ "case": "resume-proof",
+ "brief": "told",
+ "n": 3,
+ "model": "claude-sonnet-5-5",
+ "commit": "6f4cbe83104e324e2e386261e49ef22f255532b1",
+ "cost": 0.0740301,
+ "end": {
+  "outcome": "done",
+  "answer": "The resume line is \"Extracted a shared React chart library with theming and docs that four product teams adopted within nine months.\" (claim ACME-03, Shared chart component library, Acme Logistics.) The app lists the claim's metric as \"Adopted by 4 product teams in about 9 months.\" Its basis is the \"Internal adoption tracker\", and the source is a Sam interview on 2026-12-02. Someone else's part: the claim's limits say \"Sam wrote the components; a design lead set the tokens.\" So the design lead did the design tokens, and Sam did the components.",
+  "ease": 5,
+  "hardest": "Clicking the resume line ACME-03 and the \"5 claims\" tab on the resume page did nothing visible. I got to the claim through the Claims page instead.",
+  "ok": true,
+  "url": "/claims?focus=ACME-03",
+  "actions": 7,
+  "seconds": 20
+ },
+ "log": [
+  {
+   "act": "click",
+   "expect": "open Lumen Ledger posting",
+   "last": "as_expected",
+   "ms": 3094,
+   "label": "a: 19d Lumen Ledger Senior Full-Stack Engineer, Reports",
+   "editable": false,
+   "x": 1017,
+   "y": 202,
+   "url": "/postings?status=active&sel=postings%2Flumen-ledger%2Fsenior-full-stack-engineer-reports.md",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "application tab",
+   "last": "as_expected",
+   "ms": 5090,
+   "label": "button: Application 1",
+   "editable": false,
+   "x": 1000,
+   "y": 87,
+   "url": "/postings?status=active&sel=postings%2Flumen-ledger%2Fsenior-full-stack-engineer-reports.md",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "open resume",
+   "last": "as_expected",
+   "ms": 7011,
+   "label": "a: fintech, react",
+   "editable": false,
+   "x": 841,
+   "y": 242,
+   "url": "/resumes?sel=resumes%2F2026-12-02-lumen-ledger-senior-full-stack-engineer.md",
+   "hits": [
+    0,
+    1
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "open claim ACME-03",
+   "last": "as_expected",
+   "ms": 9163,
+   "label": "li: Extracted a shared React chart library with theming and docs that four product teams adopted within nine months. [ACME-03]",
+   "editable": false,
+   "x": 840,
+   "y": 508,
+   "url": "/resumes?sel=resumes%2F2026-12-02-lumen-ledger-senior-full-stack-engineer.md",
+   "hits": [
+    0,
+    1
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "show claims",
+   "last": "nothing_happened",
+   "ms": 11942,
+   "label": "button: Resume 5 claims",
+   "editable": false,
+   "x": 796,
+   "y": 107,
+   "url": "/resumes?sel=resumes%2F2026-12-02-lumen-ledger-senior-full-stack-engineer.md",
+   "hits": [
+    0,
+    1
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "claims page",
+   "last": "nothing_happened",
+   "ms": 14441,
+   "label": "a: Claims",
+   "editable": false,
+   "x": 66,
+   "y": 216,
+   "url": "/claims",
+   "hits": [
+    2
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "open ACME-03",
+   "last": "as_expected",
+   "ms": 16461,
+   "label": "span: Shared chart component library",
+   "editable": false,
+   "x": 534,
+   "y": 241,
+   "url": "/claims?focus=ACME-03",
+   "hits": [
+    2,
+    3
+   ]
+  }
+ ]
+}

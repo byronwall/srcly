@@ -1,0 +1,133 @@
+{
+ "case": "ready-work",
+ "brief": "told",
+ "n": 2,
+ "model": "claude-sonnet-5-5",
+ "commit": "ac090d632f78b8abecd266b7f508b0095e645b7c",
+ "cost": 0.100034,
+ "end": {
+  "outcome": "done",
+  "answer": "List pending invites in workspace settings; Profile a cold load and list the top five costs; File an issue per spec with its failure rate",
+  "ease": 5,
+  "hardest": "Working out which steps were ready and unclaimed. I had to open each task to check, because no single view showed it. I didn't open TASK-0102, whose only step is a waiting check-in, so I left it out.",
+  "ok": true,
+  "url": "/?path=tasks%2FTASK-0103%2FTASK-0103.md",
+  "actions": 9,
+  "seconds": 27
+ },
+ "log": [
+  {
+   "act": "click",
+   "expect": "steps list",
+   "last": "as_expected",
+   "ms": 3160,
+   "label": "button: Steps 1 for you",
+   "editable": false,
+   "x": 32,
+   "y": 169,
+   "url": "/?view=steps",
+   "hits": [
+    0
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "all steps",
+   "last": "as_expected",
+   "ms": 5472,
+   "label": "button: All 6",
+   "editable": false,
+   "x": 795,
+   "y": 130,
+   "url": "/?view=steps&move=all",
+   "hits": [
+    0,
+    1
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "tasks list",
+   "last": "as_expected",
+   "ms": 7756,
+   "label": "button: Tasks 1 check-in",
+   "editable": false,
+   "x": 32,
+   "y": 143,
+   "url": "/?view=tasks",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "task detail",
+   "last": "as_expected",
+   "ms": 11539,
+   "label": "button: TASK-0101",
+   "editable": false,
+   "x": 384,
+   "y": 236,
+   "url": "/?path=tasks%2FTASK-0101%2FTASK-0101.md",
+   "hits": []
+  },
+  {
+   "act": "scroll",
+   "expect": "see steps",
+   "last": "as_expected",
+   "ms": 13677,
+   "label": "button: Open the Invite lifecycle diagram",
+   "editable": false,
+   "x": 768,
+   "y": 500,
+   "url": "/?path=tasks%2FTASK-0101%2FTASK-0101.md",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "tasks",
+   "last": "as_expected",
+   "ms": 16342,
+   "label": "button: Tasks 1 check-in",
+   "editable": false,
+   "x": 32,
+   "y": 143,
+   "url": "/?view=tasks",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "0105",
+   "last": "as_expected",
+   "ms": 19070,
+   "label": "button: TASK-0105",
+   "editable": false,
+   "x": 384,
+   "y": 306,
+   "url": "/?path=tasks%2FTASK-0105%2FTASK-0105.md",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "tasks list",
+   "last": "as_expected",
+   "ms": 21608,
+   "label": "button: Tasks 1 check-in",
+   "editable": false,
+   "x": 32,
+   "y": 143,
+   "url": "/?view=tasks",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "0103",
+   "last": "as_expected",
+   "ms": 23572,
+   "label": "button: TASK-0103",
+   "editable": false,
+   "x": 384,
+   "y": 341,
+   "url": "/?path=tasks%2FTASK-0103%2FTASK-0103.md",
+   "hits": []
+  }
+ ]
+}

@@ -1,0 +1,108 @@
+{
+ "case": "ready-work",
+ "brief": "cold",
+ "n": 1,
+ "model": "claude-sonnet-5-5",
+ "commit": "ac090d632f78b8abecd266b7f508b0095e645b7c",
+ "cost": 0.07089070000000001,
+ "end": {
+  "outcome": "done",
+  "answer": "List pending invites in workspace settings; Profile a cold load and list the top five costs; File an issue per spec with its failure rate",
+  "ease": 4,
+  "hardest": "The Steps views didn't directly show \"ready and unclaimed\" work. I had to infer it from the Open status and the Ready state with completed prerequisites. I checked two of the three steps in detail and didn't open the cold-load profiling step. I also didn't look at the 7 hidden blocked steps.",
+  "ok": true,
+  "url": "/?view=steps&move=all&step=TASK-0105%3AW3",
+  "actions": 6,
+  "seconds": 20
+ },
+ "log": [
+  {
+   "act": "click",
+   "expect": "open steps",
+   "last": "first_action",
+   "ms": 3121,
+   "label": "button: Steps 1 for you",
+   "editable": false,
+   "x": 32,
+   "y": 169,
+   "url": "/?view=steps",
+   "hits": [
+    0
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "up next list",
+   "last": "as_expected",
+   "ms": 5405,
+   "label": "button: Up next 1",
+   "editable": false,
+   "x": 354,
+   "y": 130,
+   "url": "/?view=steps&move=next",
+   "hits": [
+    0
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "all steps",
+   "last": "as_expected",
+   "ms": 7492,
+   "label": "button: All 6",
+   "editable": false,
+   "x": 795,
+   "y": 130,
+   "url": "/?view=steps&move=all",
+   "hits": [
+    0,
+    1
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "step detail",
+   "last": "as_expected",
+   "ms": 10998,
+   "label": "span: List pending invites in workspace settings",
+   "editable": false,
+   "x": 545,
+   "y": 290,
+   "url": "/?view=steps&move=all&step=TASK-0101%3AW3.1",
+   "hits": [
+    0,
+    1
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "close",
+   "last": "as_expected",
+   "ms": 13429,
+   "label": "button: Close",
+   "editable": false,
+   "x": 1205,
+   "y": 55,
+   "url": "/?view=steps&move=all",
+   "hits": [
+    0,
+    1
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "detail",
+   "last": "as_expected",
+   "ms": 16257,
+   "label": "span: File an issue per spec with its failure rate",
+   "editable": false,
+   "x": 536,
+   "y": 430,
+   "url": "/?view=steps&move=all&step=TASK-0105%3AW3",
+   "hits": [
+    0,
+    1
+   ]
+  }
+ ]
+}

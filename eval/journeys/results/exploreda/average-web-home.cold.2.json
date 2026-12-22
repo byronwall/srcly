@@ -1,0 +1,49 @@
+{
+ "case": "average-web-home",
+ "brief": "cold",
+ "n": 2,
+ "model": "claude-sonnet-5-5",
+ "commit": "71066df89029ac60980380b2ee56dbead44e3222",
+ "cost": 0.0335308,
+ "end": {
+  "outcome": "done",
+  "answer": "Last year there were 84 web orders for home goods. They averaged $267.37 each, and total revenue for them was $22,458.67. I got these by filtering to Category: Home and Channel: Web. The app's average order value card showed $267.37, which is $101.13 below the $368.50 average across all orders.",
+  "ease": 6,
+  "hardest": "Nothing was hard. One oddity: with both filters on, the category chart still showed an Outdoors bar of 83. The scatter plot and the order count both showed only Home orders, so I treated that bar as a leftover display quirk.",
+  "ok": true,
+  "url": "/examples/shop-operations",
+  "actions": 2,
+  "seconds": 13
+ },
+ "log": [
+  {
+   "act": "click",
+   "expect": "filter to Home",
+   "last": "first_action",
+   "ms": 6273,
+   "label": "button: Home: 168 rows",
+   "editable": false,
+   "x": 815,
+   "y": 345,
+   "url": "/examples/shop-operations",
+   "hits": [
+    1
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "filter to Web",
+   "last": "as_expected",
+   "ms": 8748,
+   "label": "button: Web: 84 rows",
+   "editable": false,
+   "x": 1080,
+   "y": 344,
+   "url": "/examples/shop-operations",
+   "hits": [
+    0,
+    1
+   ]
+  }
+ ]
+}

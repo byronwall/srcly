@@ -1,0 +1,34 @@
+{
+ "case": "find_worst_function",
+ "brief": "cold",
+ "n": 2,
+ "model": "claude-sonnet-5-5",
+ "commit": "197bb4c449cd2303475536c4f49497f27c5864a2",
+ "cost": 0.0284909,
+ "end": {
+  "outcome": "done",
+  "answer": "The most complicated file is src/shipping/carriers.ts. The function that makes it so is chooseCarrier, with CCN 20 and cognitive complexity 28. When none of its conditions match, it returns \"bluefin-freight\".",
+  "ease": 7,
+  "hardest": "Nothing was hard. The \"Top Complexity\" link in the sidebar opened the function's code directly.",
+  "ok": true,
+  "url": "/?repo=%3Csrcly%3E%2Ftmp%2Fjourneys-eval%2Fdata%2Fsrcly-find_worst_function.cold.2%2Flantern-shop&code=src%2Fshipping%2Fcarriers.ts%23chooseCarrier",
+  "actions": 1,
+  "seconds": 8
+ },
+ "log": [
+  {
+   "act": "click",
+   "expect": "open chooseCarrier code",
+   "last": "as_expected",
+   "ms": 4762,
+   "label": "button: Top Complexity (max) chooseCarrier in carriers.ts 20",
+   "editable": false,
+   "x": 181,
+   "y": 164,
+   "url": "/?repo=%3Csrcly%3E%2Ftmp%2Fjourneys-eval%2Fdata%2Fsrcly-find_worst_function.cold.2%2Flantern-shop&code=src%2Fshipping%2Fcarriers.ts%23chooseCarrier",
+   "hits": [
+    2
+   ]
+  }
+ ]
+}

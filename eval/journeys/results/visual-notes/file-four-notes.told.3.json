@@ -1,0 +1,281 @@
+{
+ "case": "file-four-notes",
+ "brief": "told",
+ "n": 3,
+ "model": "claude-sonnet-5-5",
+ "commit": "da2bedf3df4c9a805b4ccc6b4b9e21da2eb12ea4",
+ "cost": 0.20762089999999997,
+ "end": {
+  "outcome": "done",
+  "answer": "I filed the tile samples, worktop quote, extractor fan sizes and paint for the cupboards notes under home.kitchen. That's the path your other three kitchen notes use: Kitchen budget, Kitchen plan and Where the sockets go. I selected all four and set the path in one go. A search for \"kitchen\" now shows all seven notes under home.kitchen.",
+  "ease": 6,
+  "hardest": "Finding where to file several notes at once. I expected a bulk option in the list, and it only appeared after I right-clicked a row, which showed checkboxes and a \"Set path\" button.",
+  "ok": true,
+  "url": "/?q=kitchen",
+  "actions": 19,
+  "seconds": 51
+ },
+ "log": [
+  {
+   "act": "click",
+   "expect": "focus search",
+   "last": "as_expected",
+   "ms": 3300,
+   "label": "input: Search notes",
+   "editable": true,
+   "x": 690,
+   "y": 35,
+   "url": "/",
+   "hits": []
+  },
+  {
+   "act": "type",
+   "expect": "results",
+   "last": "as_expected",
+   "ms": 5309,
+   "text": "kitchen",
+   "url": "/?q=kitchen",
+   "hits": [
+    0
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "menu",
+   "last": "as_expected",
+   "ms": 7729,
+   "label": "button: Note maintenance actions",
+   "editable": false,
+   "x": 981,
+   "y": 34,
+   "url": "/?q=kitchen",
+   "hits": [
+    0
+   ]
+  },
+  {
+   "act": "press",
+   "expect": "close menu",
+   "last": "as_expected",
+   "ms": 10142,
+   "key": "Escape",
+   "url": "/?q=kitchen",
+   "hits": [
+    0
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "open inbox",
+   "last": "as_expected",
+   "ms": 12246,
+   "label": "a: Inbox",
+   "editable": false,
+   "x": 57,
+   "y": 132,
+   "url": "/inbox",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "open paths",
+   "last": "as_expected",
+   "ms": 14520,
+   "label": "a: Paths",
+   "editable": false,
+   "x": 57,
+   "y": 162,
+   "url": "/path",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "open cleanup",
+   "last": "as_expected",
+   "ms": 17174,
+   "label": "a: Cleanup",
+   "editable": false,
+   "x": 186,
+   "y": 252,
+   "url": "/cleanup",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "notes list",
+   "last": "as_expected",
+   "ms": 19456,
+   "label": "a: Notes",
+   "editable": false,
+   "x": 58,
+   "y": 102,
+   "url": "/",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "focus",
+   "last": "as_expected",
+   "ms": 21669,
+   "label": "input: Search notes",
+   "editable": true,
+   "x": 690,
+   "y": 35,
+   "url": "/",
+   "hits": []
+  },
+  {
+   "act": "type",
+   "expect": "results",
+   "last": "as_expected",
+   "ms": 23679,
+   "text": "kitchen",
+   "url": "/?q=kitchen",
+   "hits": [
+    0
+   ]
+  },
+  {
+   "act": "right_click",
+   "expect": "context menu",
+   "last": "as_expected",
+   "ms": 26266,
+   "label": "a: Paint for the cupboards",
+   "editable": false,
+   "x": 365,
+   "y": 294,
+   "url": "/?q=kitchen",
+   "hits": [
+    0
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "check",
+   "last": "as_expected",
+   "ms": 28600,
+   "label": "label: ",
+   "editable": false,
+   "x": 272,
+   "y": 292,
+   "url": "/?q=kitchen",
+   "hits": [
+    0,
+    1
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "check",
+   "last": "as_expected",
+   "ms": 30908,
+   "label": "label: ",
+   "editable": false,
+   "x": 272,
+   "y": 345,
+   "url": "/?q=kitchen",
+   "hits": [
+    0,
+    1
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "check",
+   "last": "as_expected",
+   "ms": 33479,
+   "label": "label: ",
+   "editable": false,
+   "x": 272,
+   "y": 416,
+   "url": "/?q=kitchen",
+   "hits": [
+    0,
+    1
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "check",
+   "last": "as_expected",
+   "ms": 35818,
+   "label": "label: ",
+   "editable": false,
+   "x": 272,
+   "y": 487,
+   "url": "/?q=kitchen",
+   "hits": [
+    0,
+    1,
+    2
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "path dialog",
+   "last": "as_expected",
+   "ms": 37791,
+   "label": "button: Set path",
+   "editable": false,
+   "x": 849,
+   "y": 76,
+   "url": "/?q=kitchen",
+   "hits": [
+    0,
+    1,
+    2,
+    3
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "focus",
+   "last": "as_expected",
+   "ms": 40039,
+   "label": "input: e.g. work.projects.alpha",
+   "editable": true,
+   "x": 639,
+   "y": 406,
+   "url": "/?q=kitchen",
+   "hits": [
+    0,
+    1,
+    2,
+    3
+   ]
+  },
+  {
+   "act": "type",
+   "expect": "path typed",
+   "last": "as_expected",
+   "ms": 42381,
+   "text": "home.kitchen",
+   "url": "/?q=kitchen",
+   "hits": [
+    0,
+    1,
+    2,
+    3,
+    4
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "applied",
+   "last": "as_expected",
+   "ms": 44921,
+   "label": "button: Apply to 4 items",
+   "editable": false,
+   "x": 890,
+   "y": 511,
+   "url": "/?q=kitchen",
+   "hits": [
+    0,
+    1,
+    2,
+    3,
+    4
+   ]
+  }
+ ]
+}

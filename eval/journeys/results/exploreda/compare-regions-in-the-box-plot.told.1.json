@@ -1,0 +1,122 @@
+{
+ "case": "compare-regions-in-the-box-plot",
+ "brief": "told",
+ "n": 1,
+ "model": "claude-sonnet-5-5",
+ "commit": "71066df89029ac60980380b2ee56dbead44e3222",
+ "cost": 0.07948720000000001,
+ "end": {
+  "outcome": "done",
+  "answer": "I changed the box plot \"Order value by category\" so it groups by Region instead of Category. I renamed its heading to \"Order value by region\". I didn't scroll down to check the region groups on the chart itself. I did see the Group by setting change to Region and the heading update.",
+  "ease": 6,
+  "hardest": "Finding where the title is edited. It's in the Labels tab of the chart settings, not on the heading itself.",
+  "ok": true,
+  "url": "/examples/shop-operations",
+  "actions": 7,
+  "seconds": 22
+ },
+ "log": [
+  {
+   "act": "click",
+   "expect": "select chart / show edit options",
+   "last": "first_action",
+   "ms": 4808,
+   "label": "h3: Order value by category",
+   "editable": false,
+   "x": 531,
+   "y": 672,
+   "url": "/examples/shop-operations",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "open chart config",
+   "last": "as_expected",
+   "ms": 7025,
+   "label": "button: Configure Order value by category",
+   "editable": false,
+   "x": 791,
+   "y": 672,
+   "url": "/examples/shop-operations",
+   "hits": [
+    0
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "open group-by dropdown",
+   "last": "as_expected",
+   "ms": 8986,
+   "label": "combobox: Group by",
+   "editable": false,
+   "x": 1000,
+   "y": 555,
+   "url": "/examples/shop-operations",
+   "hits": [
+    0,
+    1
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "group by region",
+   "last": "as_expected",
+   "ms": 10974,
+   "label": "option: Region",
+   "editable": false,
+   "x": 946,
+   "y": 296,
+   "url": "/examples/shop-operations",
+   "hits": [
+    0,
+    2
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "Labels tab",
+   "last": "as_expected",
+   "ms": 13206,
+   "label": "tab: Labels",
+   "editable": false,
+   "x": 990,
+   "y": 438,
+   "url": "/examples/shop-operations",
+   "hits": [
+    0,
+    2,
+    3
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "focus title",
+   "last": "as_expected",
+   "ms": 15576,
+   "label": "input: Order value by category",
+   "editable": true,
+   "x": 1020,
+   "y": 465,
+   "url": "/examples/shop-operations",
+   "hits": [
+    0,
+    2,
+    3
+   ]
+  },
+  {
+   "act": "type",
+   "expect": "title replaced",
+   "last": "as_expected",
+   "ms": 18449,
+   "text": "Order value by region",
+   "url": "/examples/shop-operations",
+   "hits": [
+    0,
+    2,
+    3,
+    4
+   ]
+  }
+ ]
+}

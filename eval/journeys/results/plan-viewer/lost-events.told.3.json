@@ -1,0 +1,48 @@
+{
+ "case": "lost-events",
+ "brief": "told",
+ "n": 3,
+ "model": "claude-sonnet-5-5",
+ "commit": "ac090d632f78b8abecd266b7f508b0095e645b7c",
+ "cost": 0.0295568,
+ "end": {
+  "outcome": "done",
+  "answer": "Twelve invoice.paid events were lost. TASK-0102 (\"Move billing webhooks to the queue\") says a slow database write during the October 9 incident dropped them. The task's W3 step is also titled \"Backfill the twelve dropped events\".",
+  "ease": 7,
+  "hardest": "Nothing was hard. I opened Tasks, picked the billing webhooks task, and the Overview gave the number.",
+  "ok": true,
+  "url": "/?path=tasks%2FTASK-0102%2FTASK-0102.md",
+  "actions": 2,
+  "seconds": 8
+ },
+ "log": [
+  {
+   "act": "click",
+   "expect": "open tasks",
+   "last": "as_expected",
+   "ms": 3183,
+   "label": "button: Tasks 1 check-in",
+   "editable": false,
+   "x": 32,
+   "y": 143,
+   "url": "/?view=tasks",
+   "hits": [
+    0
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "open task",
+   "last": "as_expected",
+   "ms": 5161,
+   "label": "button: Move billing webhooks to the queue",
+   "editable": false,
+   "x": 528,
+   "y": 272,
+   "url": "/?path=tasks%2FTASK-0102%2FTASK-0102.md",
+   "hits": [
+    1
+   ]
+  }
+ ]
+}

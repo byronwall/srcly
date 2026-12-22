@@ -1,0 +1,4452 @@
+{
+ "jobs": [
+  {
+   "app": "coach-companion",
+   "case": "plan-next-game",
+   "steps": 5,
+   "off": 0,
+   "slips": 0,
+   "odds": 0.5267025,
+   "cold": {
+    "runs": 3,
+    "done": 3,
+    "actions": 21,
+    "ease": 5.333333333333333,
+    "claimed": 0
+   },
+   "told": {
+    "runs": 3,
+    "done": 3,
+    "actions": 19,
+    "ease": 5,
+    "claimed": 0
+   },
+   "clean": 2,
+   "runs": 6
+  },
+  {
+   "app": "coach-companion",
+   "case": "mark-player-out",
+   "steps": 2,
+   "off": 0,
+   "slips": 0,
+   "odds": 0.81,
+   "cold": {
+    "runs": 3,
+    "done": 3,
+    "actions": 2,
+    "ease": 7,
+    "claimed": 0
+   },
+   "told": {
+    "runs": 3,
+    "done": 3,
+    "actions": 2,
+    "ease": 7,
+    "claimed": 0
+   },
+   "clean": 6,
+   "runs": 6
+  },
+  {
+   "app": "coach-companion",
+   "case": "swap-two-players",
+   "steps": 4,
+   "off": 0,
+   "slips": 0,
+   "odds": 0.45517499999999994,
+   "cold": {
+    "runs": 3,
+    "done": 3,
+    "actions": 9,
+    "ease": 5.333333333333333,
+    "claimed": 0
+   },
+   "told": {
+    "runs": 3,
+    "done": 3,
+    "actions": 7,
+    "ease": 6,
+    "claimed": 0
+   },
+   "clean": 6,
+   "runs": 6
+  },
+  {
+   "app": "coach-companion",
+   "case": "least-goalkeeper",
+   "steps": 3,
+   "off": 6,
+   "slips": 0,
+   "odds": 0.33000000000000007,
+   "cold": {
+    "runs": 3,
+    "done": 3,
+    "actions": 17,
+    "ease": 4.666666666666667,
+    "claimed": 0
+   },
+   "told": {
+    "runs": 3,
+    "done": 3,
+    "actions": 34,
+    "ease": 4,
+    "claimed": 0
+   },
+   "clean": 6,
+   "runs": 6
+  },
+  {
+   "app": "coach-companion",
+   "case": "game-day-sub",
+   "steps": 5,
+   "off": 0,
+   "slips": 0,
+   "odds": 0.5250768749999999,
+   "cold": {
+    "runs": 3,
+    "done": 3,
+    "actions": 7,
+    "ease": 6,
+    "claimed": 0
+   },
+   "told": {
+    "runs": 3,
+    "done": 3,
+    "actions": 6,
+    "ease": 6,
+    "claimed": 0
+   },
+   "clean": 6,
+   "runs": 6
+  },
+  {
+   "app": "exploreda",
+   "case": "average-web-home",
+   "steps": 3,
+   "off": 0,
+   "slips": 0,
+   "odds": 0.7008249999999999,
+   "cold": {
+    "runs": 3,
+    "done": 3,
+    "actions": 2,
+    "ease": 6,
+    "claimed": 0
+   },
+   "told": {
+    "runs": 3,
+    "done": 3,
+    "actions": 2,
+    "ease": 6.666666666666667,
+    "claimed": 0
+   },
+   "clean": 6,
+   "runs": 6
+  },
+  {
+   "app": "exploreda",
+   "case": "biggest-order-two-channels",
+   "steps": 6,
+   "off": 6,
+   "slips": 4,
+   "odds": 0.2872156056249999,
+   "cold": {
+    "runs": 3,
+    "done": 3,
+    "actions": 13,
+    "ease": 5.333333333333333,
+    "claimed": 0
+   },
+   "told": {
+    "runs": 3,
+    "done": 3,
+    "actions": 13,
+    "ease": 5,
+    "claimed": 0
+   },
+   "clean": 4,
+   "runs": 6
+  },
+  {
+   "app": "exploreda",
+   "case": "what-made-the-best-month",
+   "steps": 4,
+   "off": 6,
+   "slips": 0,
+   "odds": 0.5220062499999999,
+   "cold": {
+    "runs": 3,
+    "done": 3,
+    "actions": 2,
+    "ease": 6,
+    "claimed": 0
+   },
+   "told": {
+    "runs": 3,
+    "done": 3,
+    "actions": 2,
+    "ease": 6,
+    "claimed": 0
+   },
+   "clean": 6,
+   "runs": 6
+  },
+  {
+   "app": "exploreda",
+   "case": "compare-regions-in-the-box-plot",
+   "steps": 5,
+   "off": 0,
+   "slips": 0,
+   "odds": 0.2608225,
+   "cold": {
+    "runs": 3,
+    "done": 3,
+    "actions": 8,
+    "ease": 6,
+    "claimed": 0
+   },
+   "told": {
+    "runs": 3,
+    "done": 3,
+    "actions": 7,
+    "ease": 6,
+    "claimed": 0
+   },
+   "clean": 1,
+   "runs": 6
+  },
+  {
+   "app": "exploreda",
+   "case": "add-average-delivery-by-region",
+   "steps": 6,
+   "off": 0,
+   "slips": 0,
+   "odds": 0.36026107812499997,
+   "cold": {
+    "runs": 3,
+    "done": 3,
+    "actions": 10,
+    "ease": 6,
+    "claimed": 0
+   },
+   "told": {
+    "runs": 3,
+    "done": 3,
+    "actions": 10,
+    "ease": 6,
+    "claimed": 0
+   },
+   "clean": 6,
+   "runs": 6
+  },
+  {
+   "app": "job-hunt-kit",
+   "case": "interview-opening",
+   "steps": 2,
+   "off": 0,
+   "slips": 0,
+   "odds": 0.8245,
+   "cold": {
+    "runs": 3,
+    "done": 3,
+    "actions": 2,
+    "ease": 6,
+    "claimed": 0
+   },
+   "told": {
+    "runs": 3,
+    "done": 3,
+    "actions": 2,
+    "ease": 6,
+    "claimed": 0
+   },
+   "clean": 6,
+   "runs": 6
+  },
+  {
+   "app": "job-hunt-kit",
+   "case": "record-sent",
+   "steps": 6,
+   "off": 6,
+   "slips": 0,
+   "odds": 0.6230972812499999,
+   "cold": {
+    "runs": 3,
+    "done": 3,
+    "actions": 8,
+    "ease": 6,
+    "claimed": 0
+   },
+   "told": {
+    "runs": 3,
+    "done": 3,
+    "actions": 8,
+    "ease": 6,
+    "claimed": 0
+   },
+   "clean": 6,
+   "runs": 6
+  },
+  {
+   "app": "job-hunt-kit",
+   "case": "resume-proof",
+   "steps": 5,
+   "off": 0,
+   "slips": 0,
+   "odds": 0.590911875,
+   "cold": {
+    "runs": 3,
+    "done": 3,
+    "actions": 6,
+    "ease": 5,
+    "claimed": 0
+   },
+   "told": {
+    "runs": 3,
+    "done": 3,
+    "actions": 7,
+    "ease": 5,
+    "claimed": 0
+   },
+   "clean": 2,
+   "runs": 6
+  },
+  {
+   "app": "job-hunt-kit",
+   "case": "best-paid",
+   "steps": 6,
+   "off": 0,
+   "slips": 0,
+   "odds": 0.216229975,
+   "cold": {
+    "runs": 3,
+    "done": 0,
+    "actions": null,
+    "ease": 5.333333333333333,
+    "claimed": 3
+   },
+   "told": {
+    "runs": 3,
+    "done": 0,
+    "actions": null,
+    "ease": 5.333333333333333,
+    "claimed": 3
+   },
+   "clean": 0,
+   "runs": 6
+  },
+  {
+   "app": "job-hunt-kit",
+   "case": "strongest-pick",
+   "steps": 5,
+   "off": 0,
+   "slips": 0,
+   "odds": 0.6194534374999999,
+   "cold": {
+    "runs": 3,
+    "done": 3,
+    "actions": 3,
+    "ease": 6,
+    "claimed": 0
+   },
+   "told": {
+    "runs": 3,
+    "done": 3,
+    "actions": 3,
+    "ease": 6,
+    "claimed": 0
+   },
+   "clean": 5,
+   "runs": 6
+  },
+  {
+   "app": "plan-viewer",
+   "case": "lost-events",
+   "steps": 3,
+   "off": 2,
+   "slips": 0,
+   "odds": 0.7832749999999999,
+   "cold": {
+    "runs": 3,
+    "done": 3,
+    "actions": 15,
+    "ease": 4.333333333333333,
+    "claimed": 0
+   },
+   "told": {
+    "runs": 3,
+    "done": 3,
+    "actions": 2,
+    "ease": 7,
+    "claimed": 0
+   },
+   "clean": 5,
+   "runs": 6
+  },
+  {
+   "app": "plan-viewer",
+   "case": "ready-work",
+   "steps": 3,
+   "off": 0,
+   "slips": 0,
+   "odds": 0.46962499999999996,
+   "cold": {
+    "runs": 3,
+    "done": 3,
+    "actions": 6,
+    "ease": 4.333333333333333,
+    "claimed": 0
+   },
+   "told": {
+    "runs": 3,
+    "done": 3,
+    "actions": 9,
+    "ease": 4.333333333333333,
+    "claimed": 0
+   },
+   "clean": 3,
+   "runs": 6
+  },
+  {
+   "app": "plan-viewer",
+   "case": "fix-wording",
+   "steps": 4,
+   "off": 0,
+   "slips": 0,
+   "odds": 0.3674125,
+   "cold": {
+    "runs": 3,
+    "done": 0,
+    "actions": null,
+    "ease": 3,
+    "claimed": 0
+   },
+   "told": {
+    "runs": 3,
+    "done": 0,
+    "actions": null,
+    "ease": 3,
+    "claimed": 0
+   },
+   "clean": 0,
+   "runs": 6
+  },
+  {
+   "app": "plan-viewer",
+   "case": "check-back",
+   "steps": 3,
+   "off": 0,
+   "slips": 0,
+   "odds": 0.46962499999999996,
+   "cold": {
+    "runs": 3,
+    "done": 3,
+    "actions": 4,
+    "ease": 6,
+    "claimed": 0
+   },
+   "told": {
+    "runs": 3,
+    "done": 3,
+    "actions": 4,
+    "ease": 6,
+    "claimed": 0
+   },
+   "clean": 6,
+   "runs": 6
+  },
+  {
+   "app": "plan-viewer",
+   "case": "feedback",
+   "steps": 5,
+   "off": 6,
+   "slips": 0,
+   "odds": 0.6558918749999999,
+   "cold": {
+    "runs": 3,
+    "done": 3,
+    "actions": 6,
+    "ease": 6,
+    "claimed": 0
+   },
+   "told": {
+    "runs": 3,
+    "done": 3,
+    "actions": 6,
+    "ease": 6,
+    "claimed": 0
+   },
+   "clean": 6,
+   "runs": 6
+  },
+  {
+   "app": "srcly",
+   "case": "find_worst_function",
+   "steps": 4,
+   "off": 6,
+   "slips": 0,
+   "odds": 0.3468,
+   "cold": {
+    "runs": 3,
+    "done": 3,
+    "actions": 1,
+    "ease": 6.666666666666667,
+    "claimed": 0
+   },
+   "told": {
+    "runs": 3,
+    "done": 3,
+    "actions": 1,
+    "ease": 7,
+    "claimed": 0
+   },
+   "clean": 5,
+   "runs": 6
+  },
+  {
+   "app": "srcly",
+   "case": "find_callers",
+   "steps": 4,
+   "off": 6,
+   "slips": 0,
+   "odds": 0.44614374999999995,
+   "cold": {
+    "runs": 3,
+    "done": 3,
+    "actions": 7,
+    "ease": 5.333333333333333,
+    "claimed": 0
+   },
+   "told": {
+    "runs": 3,
+    "done": 3,
+    "actions": 4,
+    "ease": 6,
+    "claimed": 0
+   },
+   "clean": 6,
+   "runs": 6
+  },
+  {
+   "app": "srcly",
+   "case": "hardest_job",
+   "steps": 3,
+   "off": 0,
+   "slips": 0,
+   "odds": 0.7008249999999999,
+   "cold": {
+    "runs": 3,
+    "done": 3,
+    "actions": 2,
+    "ease": 6,
+    "claimed": 0
+   },
+   "told": {
+    "runs": 3,
+    "done": 3,
+    "actions": 2,
+    "ease": 6,
+    "claimed": 0
+   },
+   "clean": 5,
+   "runs": 6
+  },
+  {
+   "app": "srcly",
+   "case": "hide_file",
+   "steps": 2,
+   "off": 0,
+   "slips": 6,
+   "odds": 0.34,
+   "cold": {
+    "runs": 3,
+    "done": 3,
+    "actions": 2,
+    "ease": 6,
+    "claimed": 0
+   },
+   "told": {
+    "runs": 3,
+    "done": 3,
+    "actions": 2,
+    "ease": 6,
+    "claimed": 0
+   },
+   "clean": 6,
+   "runs": 6
+  },
+  {
+   "app": "srcly",
+   "case": "keep_metric",
+   "steps": 2,
+   "off": 0,
+   "slips": 0,
+   "odds": 0.5525,
+   "cold": {
+    "runs": 3,
+    "done": 2,
+    "actions": 5,
+    "ease": 4.333333333333333,
+    "claimed": 1
+   },
+   "told": {
+    "runs": 3,
+    "done": 1,
+    "actions": 13,
+    "ease": 3.6666666666666665,
+    "claimed": 2
+   },
+   "clean": 1,
+   "runs": 6
+  },
+  {
+   "app": "visual-notes",
+   "case": "find-by-content",
+   "steps": 3,
+   "off": 0,
+   "slips": 0,
+   "odds": 0.8754249999999999,
+   "cold": {
+    "runs": 3,
+    "done": 3,
+    "actions": 3,
+    "ease": 7,
+    "claimed": 0
+   },
+   "told": {
+    "runs": 3,
+    "done": 3,
+    "actions": 3,
+    "ease": 7,
+    "claimed": 0
+   },
+   "clean": 6,
+   "runs": 6
+  },
+  {
+   "app": "visual-notes",
+   "case": "file-four-notes",
+   "steps": 6,
+   "off": 5,
+   "slips": 1,
+   "odds": 0.24778137499999994,
+   "cold": {
+    "runs": 3,
+    "done": 3,
+    "actions": 32,
+    "ease": 5,
+    "claimed": 0
+   },
+   "told": {
+    "runs": 3,
+    "done": 3,
+    "actions": 16,
+    "ease": 6,
+    "claimed": 0
+   },
+   "clean": 0,
+   "runs": 6
+  },
+  {
+   "app": "visual-notes",
+   "case": "add-dated-task",
+   "steps": 3,
+   "off": 0,
+   "slips": 0,
+   "odds": 0.49725,
+   "cold": {
+    "runs": 3,
+    "done": 3,
+    "actions": 6,
+    "ease": 6,
+    "claimed": 0
+   },
+   "told": {
+    "runs": 3,
+    "done": 3,
+    "actions": 7,
+    "ease": 6.333333333333333,
+    "claimed": 0
+   },
+   "clean": 4,
+   "runs": 6
+  },
+  {
+   "app": "visual-notes",
+   "case": "what-links-here",
+   "steps": 4,
+   "off": 0,
+   "slips": 0,
+   "odds": 0.7441112499999999,
+   "cold": {
+    "runs": 3,
+    "done": 3,
+    "actions": 4,
+    "ease": 6,
+    "claimed": 0
+   },
+   "told": {
+    "runs": 3,
+    "done": 3,
+    "actions": 4,
+    "ease": 6,
+    "claimed": 0
+   },
+   "clean": 6,
+   "runs": 6
+  },
+  {
+   "app": "visual-notes",
+   "case": "restore-version",
+   "steps": 4,
+   "off": 1,
+   "slips": 0,
+   "odds": 0.30685,
+   "cold": {
+    "runs": 3,
+    "done": 3,
+    "actions": 8,
+    "ease": 5,
+    "claimed": 0
+   },
+   "told": {
+    "runs": 3,
+    "done": 3,
+    "actions": 7,
+    "ease": 5,
+    "claimed": 0
+   },
+   "clean": 1,
+   "runs": 6
+  }
+ ],
+ "steps": [
+  {
+   "app": "coach-companion",
+   "case": "plan-next-game",
+   "step": 1,
+   "at": "dashboard",
+   "do": "the next match card",
+   "p": 0.9,
+   "why": "The next match is the first card.",
+   "outcome": null,
+   "base": 0,
+   "cold": {
+    "right": 0,
+    "tried": 3,
+    "other": 0,
+    "never": 0
+   },
+   "told": {
+    "right": 2,
+    "tried": 3,
+    "other": 0,
+    "never": 0
+   },
+   "all": {
+    "right": 2,
+    "tried": 6,
+    "other": 0,
+    "never": 0
+   },
+   "verdict": "says easy, is hard",
+   "gap": -0.5666666666666667
+  },
+  {
+   "app": "coach-companion",
+   "case": "plan-next-game",
+   "step": 2,
+   "at": "game",
+   "do": "In or Out for each player",
+   "p": 0.9,
+   "why": "Each row has the three answers side by side.",
+   "outcome": null,
+   "base": 11,
+   "cold": {
+    "right": 3,
+    "tried": 3,
+    "other": 0,
+    "never": 0
+   },
+   "told": {
+    "right": 3,
+    "tried": 3,
+    "other": 0,
+    "never": 0
+   },
+   "all": {
+    "right": 6,
+    "tried": 6,
+    "other": 0,
+    "never": 0
+   },
+   "verdict": "everyone needed more",
+   "gap": 0.09999999999999998
+  },
+  {
+   "app": "coach-companion",
+   "case": "plan-next-game",
+   "step": 3,
+   "at": "schedule",
+   "do": "Build schedule then Generate",
+   "p": 0.85,
+   "why": "The button names the job.",
+   "outcome": null,
+   "base": 1,
+   "cold": {
+    "right": 3,
+    "tried": 3,
+    "other": 0,
+    "never": 0
+   },
+   "told": {
+    "right": 3,
+    "tried": 3,
+    "other": 0,
+    "never": 0
+   },
+   "all": {
+    "right": 6,
+    "tried": 6,
+    "other": 0,
+    "never": 0
+   },
+   "verdict": "everyone needed more",
+   "gap": 0.15000000000000002
+  },
+  {
+   "app": "coach-companion",
+   "case": "plan-next-game",
+   "step": 4,
+   "at": "schedule",
+   "do": "Publish",
+   "p": 0.85,
+   "why": "Publish is in the toolbar once the draft is valid.",
+   "outcome": null,
+   "base": 0,
+   "cold": {
+    "right": 3,
+    "tried": 3,
+    "other": 0,
+    "never": 0
+   },
+   "told": {
+    "right": 3,
+    "tried": 3,
+    "other": 0,
+    "never": 0
+   },
+   "all": {
+    "right": 6,
+    "tried": 6,
+    "other": 0,
+    "never": 0
+   },
+   "verdict": "fits",
+   "gap": 0.15000000000000002
+  },
+  {
+   "app": "coach-companion",
+   "case": "plan-next-game",
+   "step": 5,
+   "at": "print",
+   "do": "Print",
+   "p": 0.9,
+   "why": "Print sits next to Publish.",
+   "outcome": null,
+   "base": 0,
+   "cold": {
+    "right": 3,
+    "tried": 3,
+    "other": 0,
+    "never": 0
+   },
+   "told": {
+    "right": 3,
+    "tried": 3,
+    "other": 0,
+    "never": 0
+   },
+   "all": {
+    "right": 6,
+    "tried": 6,
+    "other": 0,
+    "never": 0
+   },
+   "verdict": "fits",
+   "gap": 0.09999999999999998
+  },
+  {
+   "app": "coach-companion",
+   "case": "mark-player-out",
+   "step": 1,
+   "at": "dashboard",
+   "do": "Review game plan on the next match card",
+   "p": 0.9,
+   "why": "The next match is the first card.",
+   "outcome": null,
+   "base": 0,
+   "cold": {
+    "right": 3,
+    "tried": 3,
+    "other": 0,
+    "never": 0
+   },
+   "told": {
+    "right": 3,
+    "tried": 3,
+    "other": 0,
+    "never": 0
+   },
+   "all": {
+    "right": 6,
+    "tried": 6,
+    "other": 0,
+    "never": 0
+   },
+   "verdict": "fits",
+   "gap": 0.09999999999999998
+  },
+  {
+   "app": "coach-companion",
+   "case": "mark-player-out",
+   "step": 2,
+   "at": "game",
+   "do": "Out on the player's row",
+   "p": 0.9,
+   "why": "Each row has the three answers side by side.",
+   "outcome": null,
+   "base": 0,
+   "cold": {
+    "right": 3,
+    "tried": 3,
+    "other": 0,
+    "never": 0
+   },
+   "told": {
+    "right": 3,
+    "tried": 3,
+    "other": 0,
+    "never": 0
+   },
+   "all": {
+    "right": 6,
+    "tried": 6,
+    "other": 0,
+    "never": 0
+   },
+   "verdict": "fits",
+   "gap": 0.09999999999999998
+  },
+  {
+   "app": "coach-companion",
+   "case": "swap-two-players",
+   "step": 1,
+   "at": "schedule",
+   "do": "Open schedule on the next match card",
+   "p": 0.85,
+   "why": "A secondary button in the first card, and its label names the thing.",
+   "outcome": null,
+   "base": 1,
+   "cold": {
+    "right": 3,
+    "tried": 3,
+    "other": 0,
+    "never": 0
+   },
+   "told": {
+    "right": 3,
+    "tried": 3,
+    "other": 0,
+    "never": 0
+   },
+   "all": {
+    "right": 6,
+    "tried": 6,
+    "other": 0,
+    "never": 0
+   },
+   "verdict": "everyone needed more",
+   "gap": 0.15000000000000002
+  },
+  {
+   "app": "coach-companion",
+   "case": "swap-two-players",
+   "step": 2,
+   "at": "schedule",
+   "do": "Edit again",
+   "p": 0.9,
+   "why": "The first solid button in the toolbar, and two lines of text on the page name it.",
+   "outcome": null,
+   "base": 0,
+   "cold": {
+    "right": 3,
+    "tried": 3,
+    "other": 0,
+    "never": 0
+   },
+   "told": {
+    "right": 3,
+    "tried": 3,
+    "other": 0,
+    "never": 0
+   },
+   "all": {
+    "right": 6,
+    "tried": 6,
+    "other": 0,
+    "never": 0
+   },
+   "verdict": "fits",
+   "gap": 0.09999999999999998
+  },
+  {
+   "app": "coach-companion",
+   "case": "swap-two-players",
+   "step": 3,
+   "at": "schedule",
+   "do": "one player onto the other inside the segment's column",
+   "p": 0.7,
+   "why": "The cells carry no drag mark. The hint is small muted text under a long legend.",
+   "outcome": null,
+   "hidden": "drag",
+   "base": 0,
+   "cold": {
+    "right": 3,
+    "tried": 3,
+    "other": 0,
+    "never": 0
+   },
+   "told": {
+    "right": 3,
+    "tried": 3,
+    "other": 0,
+    "never": 0
+   },
+   "all": {
+    "right": 6,
+    "tried": 6,
+    "other": 0,
+    "never": 0
+   },
+   "verdict": "says hard, is easy",
+   "gap": 0.30000000000000004
+  },
+  {
+   "app": "coach-companion",
+   "case": "swap-two-players",
+   "step": 4,
+   "at": "schedule",
+   "do": "Publish schedule",
+   "p": 0.85,
+   "why": "The same Publish as in plan_next_game. A coach who thinks the edit already counts stops here.",
+   "outcome": null,
+   "base": 2,
+   "cold": {
+    "right": 3,
+    "tried": 3,
+    "other": 0,
+    "never": 0
+   },
+   "told": {
+    "right": 3,
+    "tried": 3,
+    "other": 0,
+    "never": 0
+   },
+   "all": {
+    "right": 6,
+    "tried": 6,
+    "other": 0,
+    "never": 0
+   },
+   "verdict": "everyone needed more",
+   "gap": 0.15000000000000002
+  },
+  {
+   "app": "coach-companion",
+   "case": "least-goalkeeper",
+   "step": 1,
+   "at": "schedule",
+   "do": "Open schedule on the next match card",
+   "p": 0.55,
+   "why": "Nothing on the dashboard says that season totals by role sit under one game's schedule. Its own Planned season minutes card and the Roster link both look closer to the question.",
+   "outcome": null,
+   "base": null,
+   "cold": {
+    "right": 0,
+    "tried": 0,
+    "other": 3,
+    "never": 0
+   },
+   "told": {
+    "right": 0,
+    "tried": 0,
+    "other": 3,
+    "never": 0
+   },
+   "all": {
+    "right": 0,
+    "tried": 0,
+    "other": 6,
+    "never": 0
+   },
+   "verdict": "unmeasured",
+   "gap": null
+  },
+  {
+   "app": "coach-companion",
+   "case": "least-goalkeeper",
+   "step": 2,
+   "at": "schedule",
+   "do": "down the page to Season impact",
+   "p": 0.8,
+   "why": "Seven position rows and five substitute rows push the table well below the fold, with no link to it.",
+   "outcome": null,
+   "base": null,
+   "cold": {
+    "right": 0,
+    "tried": 0,
+    "other": 3,
+    "never": 0
+   },
+   "told": {
+    "right": 0,
+    "tried": 0,
+    "other": 3,
+    "never": 0
+   },
+   "all": {
+    "right": 0,
+    "tried": 0,
+    "other": 6,
+    "never": 0
+   },
+   "verdict": "unmeasured",
+   "gap": null
+  },
+  {
+   "app": "coach-companion",
+   "case": "least-goalkeeper",
+   "step": 3,
+   "at": "schedule",
+   "do": "the smallest second number in the Goalkeeper column",
+   "p": 0.75,
+   "why": "Each cell holds two numbers. The large one is this game; the season figure is the small grey one, twelve rows long and not sorted.",
+   "outcome": null,
+   "base": null,
+   "cold": {
+    "right": 0,
+    "tried": 0,
+    "other": 3,
+    "never": 0
+   },
+   "told": {
+    "right": 0,
+    "tried": 0,
+    "other": 3,
+    "never": 0
+   },
+   "all": {
+    "right": 0,
+    "tried": 0,
+    "other": 6,
+    "never": 0
+   },
+   "verdict": "unmeasured",
+   "gap": null
+  },
+  {
+   "app": "coach-companion",
+   "case": "game-day-sub",
+   "step": 1,
+   "at": "schedule",
+   "do": "Open schedule on the next match card",
+   "p": 0.85,
+   "why": "The same button as in swap_two_players. Game mode has no link on the dashboard, so the coach must know that it sits behind the schedule.",
+   "outcome": null,
+   "base": 1,
+   "cold": {
+    "right": 3,
+    "tried": 3,
+    "other": 0,
+    "never": 0
+   },
+   "told": {
+    "right": 3,
+    "tried": 3,
+    "other": 0,
+    "never": 0
+   },
+   "all": {
+    "right": 6,
+    "tried": 6,
+    "other": 0,
+    "never": 0
+   },
+   "verdict": "everyone needed more",
+   "gap": 0.15000000000000002
+  },
+  {
+   "app": "coach-companion",
+   "case": "game-day-sub",
+   "step": 2,
+   "at": "live",
+   "do": "Game day",
+   "p": 0.9,
+   "why": "The label is the coach's own word, on a small outline button at the top right.",
+   "outcome": null,
+   "base": 0,
+   "cold": {
+    "right": 3,
+    "tried": 3,
+    "other": 0,
+    "never": 0
+   },
+   "told": {
+    "right": 3,
+    "tried": 3,
+    "other": 0,
+    "never": 0
+   },
+   "all": {
+    "right": 6,
+    "tried": 6,
+    "other": 0,
+    "never": 0
+   },
+   "verdict": "fits",
+   "gap": 0.09999999999999998
+  },
+  {
+   "app": "coach-companion",
+   "case": "game-day-sub",
+   "step": 3,
+   "at": "live",
+   "do": "Start",
+   "p": 0.85,
+   "why": "The largest button on the page. A coach who goes straight for the player finds every lineup button disabled, and no text says that the clock must start first.",
+   "outcome": null,
+   "base": 0,
+   "cold": {
+    "right": 3,
+    "tried": 3,
+    "other": 0,
+    "never": 0
+   },
+   "told": {
+    "right": 3,
+    "tried": 3,
+    "other": 0,
+    "never": 0
+   },
+   "all": {
+    "right": 6,
+    "tried": 6,
+    "other": 0,
+    "never": 0
+   },
+   "verdict": "fits",
+   "gap": 0.15000000000000002
+  },
+  {
+   "app": "coach-companion",
+   "case": "game-day-sub",
+   "step": 4,
+   "at": "live",
+   "do": "the player coming off, in Current lineup",
+   "p": 0.85,
+   "why": "A plain tile, but the line above it says to tap a position for a bench replacement.",
+   "outcome": null,
+   "base": 0,
+   "cold": {
+    "right": 3,
+    "tried": 3,
+    "other": 0,
+    "never": 0
+   },
+   "told": {
+    "right": 3,
+    "tried": 3,
+    "other": 0,
+    "never": 0
+   },
+   "all": {
+    "right": 6,
+    "tried": 6,
+    "other": 0,
+    "never": 0
+   },
+   "verdict": "fits",
+   "gap": 0.15000000000000002
+  },
+  {
+   "app": "coach-companion",
+   "case": "game-day-sub",
+   "step": 5,
+   "at": "live",
+   "do": "the player going on, under Replace from bench",
+   "p": 0.95,
+   "why": "The dialog lists the bench by name, first.",
+   "outcome": null,
+   "base": 0,
+   "cold": {
+    "right": 3,
+    "tried": 3,
+    "other": 0,
+    "never": 0
+   },
+   "told": {
+    "right": 3,
+    "tried": 3,
+    "other": 0,
+    "never": 0
+   },
+   "all": {
+    "right": 6,
+    "tried": 6,
+    "other": 0,
+    "never": 0
+   },
+   "verdict": "fits",
+   "gap": 0.050000000000000044
+  },
+  {
+   "app": "exploreda",
+   "case": "average-web-home",
+   "step": 1,
+   "at": "order_book",
+   "do": "the Web bar in Sales channels",
+   "p": 0.85,
+   "why": "A visible mark that filters, told about once. Nothing on the bar says it can be clicked.",
+   "outcome": null,
+   "base": 0,
+   "cold": {
+    "right": 3,
+    "tried": 3,
+    "other": 0,
+    "never": 0
+   },
+   "told": {
+    "right": 3,
+    "tried": 3,
+    "other": 0,
+    "never": 0
+   },
+   "all": {
+    "right": 6,
+    "tried": 6,
+    "other": 0,
+    "never": 0
+   },
+   "verdict": "fits",
+   "gap": 0.15000000000000002
+  },
+  {
+   "app": "exploreda",
+   "case": "average-web-home",
+   "step": 2,
+   "at": "order_book",
+   "do": "the Home bar in Orders by category",
+   "p": 0.85,
+   "why": "The same kind of mark, on the chart above.",
+   "outcome": null,
+   "base": 0,
+   "cold": {
+    "right": 3,
+    "tried": 3,
+    "other": 0,
+    "never": 0
+   },
+   "told": {
+    "right": 3,
+    "tried": 3,
+    "other": 0,
+    "never": 0
+   },
+   "all": {
+    "right": 6,
+    "tried": 6,
+    "other": 0,
+    "never": 0
+   },
+   "verdict": "fits",
+   "gap": 0.15000000000000002
+  },
+  {
+   "app": "exploreda",
+   "case": "average-web-home",
+   "step": 3,
+   "at": "order_book",
+   "do": "Average order value at the top",
+   "p": 0.97,
+   "why": "A labelled value, in view without scrolling.",
+   "outcome": null,
+   "base": 0,
+   "cold": {
+    "right": 3,
+    "tried": 3,
+    "other": 0,
+    "never": 0
+   },
+   "told": {
+    "right": 3,
+    "tried": 3,
+    "other": 0,
+    "never": 0
+   },
+   "all": {
+    "right": 6,
+    "tried": 6,
+    "other": 0,
+    "never": 0
+   },
+   "verdict": "fits",
+   "gap": 0.030000000000000027
+  },
+  {
+   "app": "exploreda",
+   "case": "biggest-order-two-channels",
+   "step": 1,
+   "at": "order_book",
+   "do": "the Store bar in Sales channels",
+   "p": 0.85,
+   "why": "A visible mark that filters, told about once.",
+   "outcome": null,
+   "base": 0,
+   "cold": {
+    "right": 3,
+    "tried": 3,
+    "other": 0,
+    "never": 0
+   },
+   "told": {
+    "right": 3,
+    "tried": 3,
+    "other": 0,
+    "never": 0
+   },
+   "all": {
+    "right": 6,
+    "tried": 6,
+    "other": 0,
+    "never": 0
+   },
+   "verdict": "fits",
+   "gap": 0.15000000000000002
+  },
+  {
+   "app": "exploreda",
+   "case": "biggest-order-two-channels",
+   "step": 2,
+   "at": "orders_table",
+   "do": "the Revenue column name",
+   "p": 0.65,
+   "why": "The table is the last chart, well below the fold, and nothing says that a column name sorts.",
+   "outcome": null,
+   "base": null,
+   "cold": {
+    "right": 0,
+    "tried": 0,
+    "other": 3,
+    "never": 0
+   },
+   "told": {
+    "right": 0,
+    "tried": 0,
+    "other": 3,
+    "never": 0
+   },
+   "all": {
+    "right": 0,
+    "tried": 0,
+    "other": 6,
+    "never": 0
+   },
+   "verdict": "unmeasured",
+   "gap": null
+  },
+  {
+   "app": "exploreda",
+   "case": "biggest-order-two-channels",
+   "step": 3,
+   "at": "orders_table",
+   "do": "Revenue again, for largest first",
+   "p": 0.85,
+   "why": "The arrow and the tiny amounts show that the order is the wrong way round.",
+   "outcome": null,
+   "base": null,
+   "cold": {
+    "right": 0,
+    "tried": 0,
+    "other": 3,
+    "never": 0
+   },
+   "told": {
+    "right": 0,
+    "tried": 0,
+    "other": 3,
+    "never": 0
+   },
+   "all": {
+    "right": 0,
+    "tried": 0,
+    "other": 6,
+    "never": 0
+   },
+   "verdict": "unmeasured",
+   "gap": null
+  },
+  {
+   "app": "exploreda",
+   "case": "biggest-order-two-channels",
+   "step": 4,
+   "at": "orders_table",
+   "do": "the first row",
+   "p": 0.97,
+   "why": "Labelled columns hold the date, product and amount.",
+   "outcome": null,
+   "base": null,
+   "cold": {
+    "right": 0,
+    "tried": 0,
+    "other": 3,
+    "never": 0
+   },
+   "told": {
+    "right": 0,
+    "tried": 0,
+    "other": 3,
+    "never": 0
+   },
+   "all": {
+    "right": 0,
+    "tried": 0,
+    "other": 6,
+    "never": 0
+   },
+   "verdict": "unmeasured",
+   "gap": null
+  },
+  {
+   "app": "exploreda",
+   "case": "biggest-order-two-channels",
+   "step": 5,
+   "at": "order_book",
+   "do": "Store again to release it, and Wholesale",
+   "p": 0.65,
+   "why": "A click adds a channel, it does not replace the last one. With both on, the top row is still the store order.",
+   "outcome": null,
+   "base": 3,
+   "cold": {
+    "right": 2,
+    "tried": 2,
+    "other": 1,
+    "never": 0
+   },
+   "told": {
+    "right": 1,
+    "tried": 3,
+    "other": 0,
+    "never": 0
+   },
+   "all": {
+    "right": 3,
+    "tried": 5,
+    "other": 1,
+    "never": 0
+   },
+   "verdict": "everyone needed more",
+   "gap": -0.050000000000000044
+  },
+  {
+   "app": "exploreda",
+   "case": "biggest-order-two-channels",
+   "step": 6,
+   "at": "orders_table",
+   "do": "the first row again",
+   "p": 0.97,
+   "why": "The sort stays, and the same columns hold the answer.",
+   "outcome": null,
+   "base": null,
+   "cold": {
+    "right": 0,
+    "tried": 0,
+    "other": 3,
+    "never": 0
+   },
+   "told": {
+    "right": 0,
+    "tried": 0,
+    "other": 3,
+    "never": 0
+   },
+   "all": {
+    "right": 0,
+    "tried": 0,
+    "other": 6,
+    "never": 0
+   },
+   "verdict": "unmeasured",
+   "gap": null
+  },
+  {
+   "app": "exploreda",
+   "case": "what-made-the-best-month",
+   "step": 1,
+   "at": "calendar",
+   "do": "the Calendar tab",
+   "p": 0.85,
+   "why": "Text tabs in the toolbar. Calendar is close to, but not, the word month.",
+   "outcome": null,
+   "base": 0,
+   "cold": {
+    "right": 3,
+    "tried": 3,
+    "other": 0,
+    "never": 0
+   },
+   "told": {
+    "right": 3,
+    "tried": 3,
+    "other": 0,
+    "never": 0
+   },
+   "all": {
+    "right": 6,
+    "tried": 6,
+    "other": 0,
+    "never": 0
+   },
+   "verdict": "fits",
+   "gap": 0.15000000000000002
+  },
+  {
+   "app": "exploreda",
+   "case": "what-made-the-best-month",
+   "step": 2,
+   "at": "calendar",
+   "do": "the highest point of Monthly revenue by channel",
+   "p": 0.85,
+   "why": "Reading a peak from three lines is interpretation, not a labelled value.",
+   "outcome": null,
+   "base": 0,
+   "cold": {
+    "right": 3,
+    "tried": 3,
+    "other": 0,
+    "never": 0
+   },
+   "told": {
+    "right": 3,
+    "tried": 3,
+    "other": 0,
+    "never": 0
+   },
+   "all": {
+    "right": 6,
+    "tried": 6,
+    "other": 0,
+    "never": 0
+   },
+   "verdict": "fits",
+   "gap": 0.15000000000000002
+  },
+  {
+   "app": "exploreda",
+   "case": "what-made-the-best-month",
+   "step": 3,
+   "at": "calendar",
+   "do": "the one dark day in November in Daily revenue through 2024",
+   "p": 0.85,
+   "why": "A visible mark that filters, told about once.",
+   "outcome": null,
+   "base": null,
+   "cold": {
+    "right": 0,
+    "tried": 0,
+    "other": 3,
+    "never": 0
+   },
+   "told": {
+    "right": 0,
+    "tried": 0,
+    "other": 3,
+    "never": 0
+   },
+   "all": {
+    "right": 0,
+    "tried": 0,
+    "other": 6,
+    "never": 0
+   },
+   "verdict": "unmeasured",
+   "gap": null
+  },
+  {
+   "app": "exploreda",
+   "case": "what-made-the-best-month",
+   "step": 4,
+   "at": "calendar",
+   "do": "that day's order in Orders on the selected dates",
+   "p": 0.85,
+   "why": "A labelled value, but the table is the last chart on the tab and sits below the fold.",
+   "outcome": null,
+   "base": null,
+   "cold": {
+    "right": 0,
+    "tried": 0,
+    "other": 3,
+    "never": 0
+   },
+   "told": {
+    "right": 0,
+    "tried": 0,
+    "other": 3,
+    "never": 0
+   },
+   "all": {
+    "right": 0,
+    "tried": 0,
+    "other": 6,
+    "never": 0
+   },
+   "verdict": "unmeasured",
+   "gap": null
+  },
+  {
+   "app": "exploreda",
+   "case": "compare-regions-in-the-box-plot",
+   "step": 1,
+   "at": "chart_settings",
+   "do": "the settings icon in the chart's header",
+   "p": 0.4,
+   "why": "The icons are invisible until the pointer is on the title line. The tooltip that names the icon needs the icon first.",
+   "outcome": null,
+   "hidden": "hover",
+   "base": 0,
+   "cold": {
+    "right": 1,
+    "tried": 3,
+    "other": 0,
+    "never": 0
+   },
+   "told": {
+    "right": 0,
+    "tried": 3,
+    "other": 0,
+    "never": 0
+   },
+   "all": {
+    "right": 1,
+    "tried": 6,
+    "other": 0,
+    "never": 0
+   },
+   "verdict": "fits",
+   "gap": -0.23333333333333336
+  },
+  {
+   "app": "exploreda",
+   "case": "compare-regions-in-the-box-plot",
+   "step": 2,
+   "at": "chart_settings",
+   "do": "Group by",
+   "p": 0.85,
+   "why": "A labelled control in a side panel, on the tab that opens first.",
+   "outcome": null,
+   "base": 0,
+   "cold": {
+    "right": 3,
+    "tried": 3,
+    "other": 0,
+    "never": 0
+   },
+   "told": {
+    "right": 3,
+    "tried": 3,
+    "other": 0,
+    "never": 0
+   },
+   "all": {
+    "right": 6,
+    "tried": 6,
+    "other": 0,
+    "never": 0
+   },
+   "verdict": "fits",
+   "gap": 0.15000000000000002
+  },
+  {
+   "app": "exploreda",
+   "case": "compare-regions-in-the-box-plot",
+   "step": 3,
+   "at": "chart_settings",
+   "do": "Region from the list",
+   "p": 0.95,
+   "why": "Type or pick a known name in a short list.",
+   "outcome": null,
+   "base": 0,
+   "cold": {
+    "right": 3,
+    "tried": 3,
+    "other": 0,
+    "never": 0
+   },
+   "told": {
+    "right": 3,
+    "tried": 3,
+    "other": 0,
+    "never": 0
+   },
+   "all": {
+    "right": 6,
+    "tried": 6,
+    "other": 0,
+    "never": 0
+   },
+   "verdict": "fits",
+   "gap": 0.050000000000000044
+  },
+  {
+   "app": "exploreda",
+   "case": "compare-regions-in-the-box-plot",
+   "step": 4,
+   "at": "chart_settings",
+   "do": "the Labels tab",
+   "p": 0.85,
+   "why": "One of several small tabs. The old title does not change by itself, so the person must notice it.",
+   "outcome": null,
+   "base": 0,
+   "cold": {
+    "right": 2,
+    "tried": 3,
+    "other": 0,
+    "never": 0
+   },
+   "told": {
+    "right": 3,
+    "tried": 3,
+    "other": 0,
+    "never": 0
+   },
+   "all": {
+    "right": 5,
+    "tried": 6,
+    "other": 0,
+    "never": 0
+   },
+   "verdict": "fits",
+   "gap": -0.016666666666666607
+  },
+  {
+   "app": "exploreda",
+   "case": "compare-regions-in-the-box-plot",
+   "step": 5,
+   "at": "chart_settings",
+   "do": "a new title in Chart title",
+   "p": 0.95,
+   "why": "A visible, labelled box.",
+   "outcome": null,
+   "base": 0,
+   "cold": {
+    "right": 3,
+    "tried": 3,
+    "other": 0,
+    "never": 0
+   },
+   "told": {
+    "right": 3,
+    "tried": 3,
+    "other": 0,
+    "never": 0
+   },
+   "all": {
+    "right": 6,
+    "tried": 6,
+    "other": 0,
+    "never": 0
+   },
+   "verdict": "fits",
+   "gap": 0.050000000000000044
+  },
+  {
+   "app": "exploreda",
+   "case": "add-average-delivery-by-region",
+   "step": 1,
+   "at": "add_chart",
+   "do": "Add chart",
+   "p": 0.95,
+   "why": "A visible button labelled in the person's words.",
+   "outcome": null,
+   "base": 0,
+   "cold": {
+    "right": 3,
+    "tried": 3,
+    "other": 0,
+    "never": 0
+   },
+   "told": {
+    "right": 3,
+    "tried": 3,
+    "other": 0,
+    "never": 0
+   },
+   "all": {
+    "right": 6,
+    "tried": 6,
+    "other": 0,
+    "never": 0
+   },
+   "verdict": "fits",
+   "gap": 0.050000000000000044
+  },
+  {
+   "app": "exploreda",
+   "case": "add-average-delivery-by-region",
+   "step": 2,
+   "at": "add_chart",
+   "do": "Row Chart or Bar Chart",
+   "p": 0.85,
+   "why": "One of 25 types, grouped by question. Two of them do this job.",
+   "outcome": null,
+   "base": 0,
+   "cold": {
+    "right": 3,
+    "tried": 3,
+    "other": 0,
+    "never": 0
+   },
+   "told": {
+    "right": 3,
+    "tried": 3,
+    "other": 0,
+    "never": 0
+   },
+   "all": {
+    "right": 6,
+    "tried": 6,
+    "other": 0,
+    "never": 0
+   },
+   "verdict": "fits",
+   "gap": 0.15000000000000002
+  },
+  {
+   "app": "exploreda",
+   "case": "add-average-delivery-by-region",
+   "step": 3,
+   "at": "add_chart",
+   "do": "New average of a field… under Measure",
+   "p": 0.65,
+   "why": "Averaging sits in a list named Measure (Operation on a bar chart) that starts at Count rows.",
+   "outcome": null,
+   "base": 2,
+   "cold": {
+    "right": 3,
+    "tried": 3,
+    "other": 0,
+    "never": 0
+   },
+   "told": {
+    "right": 3,
+    "tried": 3,
+    "other": 0,
+    "never": 0
+   },
+   "all": {
+    "right": 6,
+    "tried": 6,
+    "other": 0,
+    "never": 0
+   },
+   "verdict": "everyone needed more",
+   "gap": 0.35
+  },
+  {
+   "app": "exploreda",
+   "case": "add-average-delivery-by-region",
+   "step": 4,
+   "at": "add_chart",
+   "do": "Delivery Days as the field to average",
+   "p": 0.85,
+   "why": "The app picks another number first and draws a finished-looking chart, so the person must notice the new picker.",
+   "outcome": null,
+   "base": 1,
+   "cold": {
+    "right": 3,
+    "tried": 3,
+    "other": 0,
+    "never": 0
+   },
+   "told": {
+    "right": 3,
+    "tried": 3,
+    "other": 0,
+    "never": 0
+   },
+   "all": {
+    "right": 6,
+    "tried": 6,
+    "other": 0,
+    "never": 0
+   },
+   "verdict": "everyone needed more",
+   "gap": 0.15000000000000002
+  },
+  {
+   "app": "exploreda",
+   "case": "add-average-delivery-by-region",
+   "step": 5,
+   "at": "placement",
+   "do": "Add to grid",
+   "p": 0.95,
+   "why": "The main button of the dialog.",
+   "outcome": null,
+   "base": 0,
+   "cold": {
+    "right": 3,
+    "tried": 3,
+    "other": 0,
+    "never": 0
+   },
+   "told": {
+    "right": 3,
+    "tried": 3,
+    "other": 0,
+    "never": 0
+   },
+   "all": {
+    "right": 6,
+    "tried": 6,
+    "other": 0,
+    "never": 0
+   },
+   "verdict": "fits",
+   "gap": 0.050000000000000044
+  },
+  {
+   "app": "exploreda",
+   "case": "add-average-delivery-by-region",
+   "step": 6,
+   "at": "order_book",
+   "do": "Place chart",
+   "p": 0.85,
+   "why": "A second confirm in a bar over the grid. A person can take the outline for the finished chart.",
+   "outcome": null,
+   "base": 0,
+   "cold": {
+    "right": 3,
+    "tried": 3,
+    "other": 0,
+    "never": 0
+   },
+   "told": {
+    "right": 3,
+    "tried": 3,
+    "other": 0,
+    "never": 0
+   },
+   "all": {
+    "right": 6,
+    "tried": 6,
+    "other": 0,
+    "never": 0
+   },
+   "verdict": "fits",
+   "gap": 0.15000000000000002
+  },
+  {
+   "app": "job-hunt-kit",
+   "case": "interview-opening",
+   "step": 1,
+   "at": "run",
+   "do": "the prep link in the Harborline Health interview row",
+   "p": 0.85,
+   "why": "The word is right, but the row is the second live application, below the next steps and probably below the fold.",
+   "outcome": null,
+   "base": 0,
+   "cold": {
+    "right": 3,
+    "tried": 3,
+    "other": 0,
+    "never": 0
+   },
+   "told": {
+    "right": 3,
+    "tried": 3,
+    "other": 0,
+    "never": 0
+   },
+   "all": {
+    "right": 6,
+    "tried": 6,
+    "other": 0,
+    "never": 0
+   },
+   "verdict": "fits",
+   "gap": 0.15000000000000002
+  },
+  {
+   "app": "job-hunt-kit",
+   "case": "interview-opening",
+   "step": 2,
+   "at": "run",
+   "do": "the first finding",
+   "p": 0.97,
+   "why": "One line in a short report states the story and both figures.",
+   "outcome": null,
+   "base": 0,
+   "cold": {
+    "right": 3,
+    "tried": 3,
+    "other": 0,
+    "never": 0
+   },
+   "told": {
+    "right": 3,
+    "tried": 3,
+    "other": 0,
+    "never": 0
+   },
+   "all": {
+    "right": 6,
+    "tried": 6,
+    "other": 0,
+    "never": 0
+   },
+   "verdict": "fits",
+   "gap": 0.030000000000000027
+  },
+  {
+   "app": "job-hunt-kit",
+   "case": "record-sent",
+   "step": 1,
+   "at": "postings",
+   "do": "Postings",
+   "p": 0.95,
+   "why": "A visible link in the person's own words.",
+   "outcome": null,
+   "base": 0,
+   "cold": {
+    "right": 3,
+    "tried": 3,
+    "other": 0,
+    "never": 0
+   },
+   "told": {
+    "right": 3,
+    "tried": 3,
+    "other": 0,
+    "never": 0
+   },
+   "all": {
+    "right": 6,
+    "tried": 6,
+    "other": 0,
+    "never": 0
+   },
+   "verdict": "fits",
+   "gap": 0.050000000000000044
+  },
+  {
+   "app": "job-hunt-kit",
+   "case": "record-sent",
+   "step": 2,
+   "at": "postings",
+   "do": "the Shortlist tab",
+   "p": 0.95,
+   "why": "A read-in person knows the stage; the list opens on New.",
+   "outcome": null,
+   "base": null,
+   "cold": {
+    "right": 0,
+    "tried": 0,
+    "other": 3,
+    "never": 0
+   },
+   "told": {
+    "right": 0,
+    "tried": 0,
+    "other": 3,
+    "never": 0
+   },
+   "all": {
+    "right": 0,
+    "tried": 0,
+    "other": 6,
+    "never": 0
+   },
+   "verdict": "unmeasured",
+   "gap": null
+  },
+  {
+   "app": "job-hunt-kit",
+   "case": "record-sent",
+   "step": 3,
+   "at": "posting",
+   "do": "the Copperleaf Labs row",
+   "p": 0.95,
+   "why": "Three rows, each with its company and title.",
+   "outcome": null,
+   "base": 1,
+   "cold": {
+    "right": 3,
+    "tried": 3,
+    "other": 0,
+    "never": 0
+   },
+   "told": {
+    "right": 3,
+    "tried": 3,
+    "other": 0,
+    "never": 0
+   },
+   "all": {
+    "right": 6,
+    "tried": 6,
+    "other": 0,
+    "never": 0
+   },
+   "verdict": "everyone needed more",
+   "gap": 0.050000000000000044
+  },
+  {
+   "app": "job-hunt-kit",
+   "case": "record-sent",
+   "step": 4,
+   "at": "apply_form",
+   "do": "Mark applied…",
+   "p": 0.85,
+   "why": "The button sits below the fit breakdown and the requirements. The stage menu beside it can also say Applied, with today's date and no resume.",
+   "outcome": null,
+   "base": 0,
+   "cold": {
+    "right": 3,
+    "tried": 3,
+    "other": 0,
+    "never": 0
+   },
+   "told": {
+    "right": 3,
+    "tried": 3,
+    "other": 0,
+    "never": 0
+   },
+   "all": {
+    "right": 6,
+    "tried": 6,
+    "other": 0,
+    "never": 0
+   },
+   "verdict": "fits",
+   "gap": 0.15000000000000002
+  },
+  {
+   "app": "job-hunt-kit",
+   "case": "record-sent",
+   "step": 5,
+   "at": "apply_form",
+   "do": "the day it was sent into Date",
+   "p": 0.9,
+   "why": "A labelled field, but it is filled with today, so a person can miss it.",
+   "outcome": null,
+   "base": 0,
+   "cold": {
+    "right": 3,
+    "tried": 3,
+    "other": 0,
+    "never": 0
+   },
+   "told": {
+    "right": 3,
+    "tried": 3,
+    "other": 0,
+    "never": 0
+   },
+   "all": {
+    "right": 6,
+    "tried": 6,
+    "other": 0,
+    "never": 0
+   },
+   "verdict": "fits",
+   "gap": 0.09999999999999998
+  },
+  {
+   "app": "job-hunt-kit",
+   "case": "record-sent",
+   "step": 6,
+   "at": "apply_form",
+   "do": "Save",
+   "p": 0.95,
+   "why": "The form's only main button.",
+   "outcome": null,
+   "base": 0,
+   "cold": {
+    "right": 3,
+    "tried": 3,
+    "other": 0,
+    "never": 0
+   },
+   "told": {
+    "right": 3,
+    "tried": 3,
+    "other": 0,
+    "never": 0
+   },
+   "all": {
+    "right": 6,
+    "tried": 6,
+    "other": 0,
+    "never": 0
+   },
+   "verdict": "fits",
+   "gap": 0.050000000000000044
+  },
+  {
+   "app": "job-hunt-kit",
+   "case": "resume-proof",
+   "step": 1,
+   "at": "resumes",
+   "do": "Resumes",
+   "p": 0.95,
+   "why": "A visible link in the person's own words.",
+   "outcome": null,
+   "base": 0,
+   "cold": {
+    "right": 2,
+    "tried": 3,
+    "other": 0,
+    "never": 0
+   },
+   "told": {
+    "right": 0,
+    "tried": 3,
+    "other": 0,
+    "never": 0
+   },
+   "all": {
+    "right": 2,
+    "tried": 6,
+    "other": 0,
+    "never": 0
+   },
+   "verdict": "says easy, is hard",
+   "gap": -0.6166666666666667
+  },
+  {
+   "app": "job-hunt-kit",
+   "case": "resume-proof",
+   "step": 2,
+   "at": "resumes",
+   "do": "the Lumen Ledger row",
+   "p": 0.95,
+   "why": "Rows name the company and the job; it is the seventh of sixteen.",
+   "outcome": null,
+   "base": 0,
+   "cold": {
+    "right": 3,
+    "tried": 3,
+    "other": 0,
+    "never": 0
+   },
+   "told": {
+    "right": 3,
+    "tried": 3,
+    "other": 0,
+    "never": 0
+   },
+   "all": {
+    "right": 6,
+    "tried": 6,
+    "other": 0,
+    "never": 0
+   },
+   "verdict": "fits",
+   "gap": 0.050000000000000044
+  },
+  {
+   "app": "job-hunt-kit",
+   "case": "resume-proof",
+   "step": 3,
+   "at": "claims",
+   "do": "Claims",
+   "p": 0.75,
+   "why": "Not the person's word, and the code in the resume is plain text that does not lead here. A read-in person was told that claims stand behind the lines.",
+   "outcome": null,
+   "base": 2,
+   "cold": {
+    "right": 3,
+    "tried": 3,
+    "other": 0,
+    "never": 0
+   },
+   "told": {
+    "right": 3,
+    "tried": 3,
+    "other": 0,
+    "never": 0
+   },
+   "all": {
+    "right": 6,
+    "tried": 6,
+    "other": 0,
+    "never": 0
+   },
+   "verdict": "everyone needed more",
+   "gap": 0.25
+  },
+  {
+   "app": "job-hunt-kit",
+   "case": "resume-proof",
+   "step": 4,
+   "at": "claim",
+   "do": "the ACME-03 row, Shared chart component library",
+   "p": 0.9,
+   "why": "The row shows the code and a matching title, in the first group.",
+   "outcome": null,
+   "base": 0,
+   "cold": {
+    "right": 3,
+    "tried": 3,
+    "other": 0,
+    "never": 0
+   },
+   "told": {
+    "right": 3,
+    "tried": 3,
+    "other": 0,
+    "never": 0
+   },
+   "all": {
+    "right": 6,
+    "tried": 6,
+    "other": 0,
+    "never": 0
+   },
+   "verdict": "fits",
+   "gap": 0.09999999999999998
+  },
+  {
+   "app": "job-hunt-kit",
+   "case": "resume-proof",
+   "step": 5,
+   "at": "claim",
+   "do": "Basis and Limits",
+   "p": 0.97,
+   "why": "Two labelled values.",
+   "outcome": null,
+   "base": 0,
+   "cold": {
+    "right": 3,
+    "tried": 3,
+    "other": 0,
+    "never": 0
+   },
+   "told": {
+    "right": 3,
+    "tried": 3,
+    "other": 0,
+    "never": 0
+   },
+   "all": {
+    "right": 6,
+    "tried": 6,
+    "other": 0,
+    "never": 0
+   },
+   "verdict": "fits",
+   "gap": 0.030000000000000027
+  },
+  {
+   "app": "job-hunt-kit",
+   "case": "best-paid",
+   "step": 1,
+   "at": "postings",
+   "do": "Postings",
+   "p": 0.95,
+   "why": "A visible link in the person's own words.",
+   "outcome": null,
+   "base": 0,
+   "cold": {
+    "right": 3,
+    "tried": 3,
+    "other": 0,
+    "never": 0
+   },
+   "told": {
+    "right": 3,
+    "tried": 3,
+    "other": 0,
+    "never": 0
+   },
+   "all": {
+    "right": 6,
+    "tried": 6,
+    "other": 0,
+    "never": 0
+   },
+   "verdict": "fits",
+   "gap": 0.050000000000000044
+  },
+  {
+   "app": "job-hunt-kit",
+   "case": "best-paid",
+   "step": 2,
+   "at": "postings",
+   "do": "the All tab",
+   "p": 0.95,
+   "why": "A plain word on a visible tab.",
+   "outcome": null,
+   "base": 0,
+   "cold": {
+    "right": 3,
+    "tried": 3,
+    "other": 0,
+    "never": 0
+   },
+   "told": {
+    "right": 3,
+    "tried": 3,
+    "other": 0,
+    "never": 0
+   },
+   "all": {
+    "right": 6,
+    "tried": 6,
+    "other": 0,
+    "never": 0
+   },
+   "verdict": "fits",
+   "gap": 0.050000000000000044
+  },
+  {
+   "app": "job-hunt-kit",
+   "case": "best-paid",
+   "step": 3,
+   "at": "postings",
+   "do": "the Poor toggle",
+   "p": 0.65,
+   "why": "All still leaves poor fits out. Only a dimmed toggle with a count shows it, and its word is not the person's.",
+   "outcome": null,
+   "base": null,
+   "cold": {
+    "right": 0,
+    "tried": 3,
+    "other": 0,
+    "never": 3
+   },
+   "told": {
+    "right": 0,
+    "tried": 0,
+    "other": 3,
+    "never": 0
+   },
+   "all": {
+    "right": 0,
+    "tried": 3,
+    "other": 3,
+    "never": 3
+   },
+   "verdict": "says easy, is hard",
+   "gap": -0.65
+  },
+  {
+   "app": "job-hunt-kit",
+   "case": "best-paid",
+   "step": 4,
+   "at": "postings",
+   "do": "the Base column header",
+   "p": 0.4,
+   "why": "A header gives no sign that it sorts until the pointer is on it, and Base means base pay.",
+   "outcome": null,
+   "hidden": "unmarked",
+   "base": 0,
+   "cold": {
+    "right": 0,
+    "tried": 0,
+    "other": 0,
+    "never": 0
+   },
+   "told": {
+    "right": 3,
+    "tried": 3,
+    "other": 0,
+    "never": 0
+   },
+   "all": {
+    "right": 3,
+    "tried": 3,
+    "other": 0,
+    "never": 0
+   },
+   "verdict": "says hard, is easy",
+   "gap": 0.6
+  },
+  {
+   "app": "job-hunt-kit",
+   "case": "best-paid",
+   "step": 5,
+   "at": "posting",
+   "do": "the top row",
+   "p": 0.95,
+   "why": "The first row after the sort.",
+   "outcome": null,
+   "base": null,
+   "cold": {
+    "right": 0,
+    "tried": 0,
+    "other": 0,
+    "never": 0
+   },
+   "told": {
+    "right": 0,
+    "tried": 3,
+    "other": 0,
+    "never": 3
+   },
+   "all": {
+    "right": 0,
+    "tried": 3,
+    "other": 0,
+    "never": 3
+   },
+   "verdict": "says easy, is hard",
+   "gap": -0.95
+  },
+  {
+   "app": "job-hunt-kit",
+   "case": "best-paid",
+   "step": 6,
+   "at": "posting",
+   "do": "why it is a poor fit",
+   "p": 0.97,
+   "why": "One labelled line under the title.",
+   "outcome": null,
+   "base": null,
+   "cold": {
+    "right": 0,
+    "tried": 0,
+    "other": 0,
+    "never": 0
+   },
+   "told": {
+    "right": 0,
+    "tried": 0,
+    "other": 0,
+    "never": 0
+   },
+   "all": {
+    "right": 0,
+    "tried": 0,
+    "other": 0,
+    "never": 0
+   },
+   "verdict": "unmeasured",
+   "gap": null
+  },
+  {
+   "app": "job-hunt-kit",
+   "case": "strongest-pick",
+   "step": 1,
+   "at": "postings",
+   "do": "Postings",
+   "p": 0.95,
+   "why": "A visible link in the person's own words.",
+   "outcome": null,
+   "base": 0,
+   "cold": {
+    "right": 3,
+    "tried": 3,
+    "other": 0,
+    "never": 0
+   },
+   "told": {
+    "right": 3,
+    "tried": 3,
+    "other": 0,
+    "never": 0
+   },
+   "all": {
+    "right": 6,
+    "tried": 6,
+    "other": 0,
+    "never": 0
+   },
+   "verdict": "fits",
+   "gap": 0.050000000000000044
+  },
+  {
+   "app": "job-hunt-kit",
+   "case": "strongest-pick",
+   "step": 2,
+   "at": "postings",
+   "do": "the Shortlist tab",
+   "p": 0.95,
+   "why": "A read-in person knows the stage; the list opens on New.",
+   "outcome": null,
+   "base": 0,
+   "cold": {
+    "right": 3,
+    "tried": 3,
+    "other": 0,
+    "never": 0
+   },
+   "told": {
+    "right": 3,
+    "tried": 3,
+    "other": 0,
+    "never": 0
+   },
+   "all": {
+    "right": 6,
+    "tried": 6,
+    "other": 0,
+    "never": 0
+   },
+   "verdict": "fits",
+   "gap": 0.050000000000000044
+  },
+  {
+   "app": "job-hunt-kit",
+   "case": "strongest-pick",
+   "step": 3,
+   "at": "postings",
+   "do": "the scores and the order",
+   "p": 0.85,
+   "why": "A ranked list to interpret, with three rows and a labelled score.",
+   "outcome": null,
+   "base": 0,
+   "cold": {
+    "right": 3,
+    "tried": 3,
+    "other": 0,
+    "never": 0
+   },
+   "told": {
+    "right": 3,
+    "tried": 3,
+    "other": 0,
+    "never": 0
+   },
+   "all": {
+    "right": 6,
+    "tried": 6,
+    "other": 0,
+    "never": 0
+   },
+   "verdict": "fits",
+   "gap": 0.15000000000000002
+  },
+  {
+   "app": "job-hunt-kit",
+   "case": "strongest-pick",
+   "step": 4,
+   "at": "posting",
+   "do": "the second row, Northwind Analytics",
+   "p": 0.95,
+   "why": "A visible row with the company and title.",
+   "outcome": null,
+   "base": 0,
+   "cold": {
+    "right": 3,
+    "tried": 3,
+    "other": 0,
+    "never": 0
+   },
+   "told": {
+    "right": 2,
+    "tried": 3,
+    "other": 0,
+    "never": 0
+   },
+   "all": {
+    "right": 5,
+    "tried": 6,
+    "other": 0,
+    "never": 0
+   },
+   "verdict": "fits",
+   "gap": -0.11666666666666659
+  },
+  {
+   "app": "job-hunt-kit",
+   "case": "strongest-pick",
+   "step": 5,
+   "at": "posting",
+   "do": "the requirement marked gap",
+   "p": 0.85,
+   "why": "It leads the Requirements list and the header counts one gap, but the list may sit below the fold.",
+   "outcome": null,
+   "base": 0,
+   "cold": {
+    "right": 3,
+    "tried": 3,
+    "other": 0,
+    "never": 0
+   },
+   "told": {
+    "right": 3,
+    "tried": 3,
+    "other": 0,
+    "never": 0
+   },
+   "all": {
+    "right": 6,
+    "tried": 6,
+    "other": 0,
+    "never": 0
+   },
+   "verdict": "fits",
+   "gap": 0.15000000000000002
+  },
+  {
+   "app": "plan-viewer",
+   "case": "lost-events",
+   "step": 1,
+   "at": "tasks",
+   "do": "Tasks",
+   "p": 0.85,
+   "why": "Sidebar control.",
+   "outcome": null,
+   "base": 0,
+   "cold": {
+    "right": 0,
+    "tried": 1,
+    "other": 2,
+    "never": 0
+   },
+   "told": {
+    "right": 3,
+    "tried": 3,
+    "other": 0,
+    "never": 0
+   },
+   "all": {
+    "right": 3,
+    "tried": 4,
+    "other": 2,
+    "never": 0
+   },
+   "verdict": "fits",
+   "gap": -0.09999999999999998
+  },
+  {
+   "app": "plan-viewer",
+   "case": "lost-events",
+   "step": 2,
+   "at": "doc",
+   "do": "the billing webhooks row",
+   "p": 0.95,
+   "why": "The title says billing in the person's words and four rows show.",
+   "outcome": null,
+   "base": 0,
+   "cold": {
+    "right": 1,
+    "tried": 1,
+    "other": 2,
+    "never": 0
+   },
+   "told": {
+    "right": 3,
+    "tried": 3,
+    "other": 0,
+    "never": 0
+   },
+   "all": {
+    "right": 4,
+    "tried": 4,
+    "other": 2,
+    "never": 0
+   },
+   "verdict": "fits",
+   "gap": 0.050000000000000044
+  },
+  {
+   "app": "plan-viewer",
+   "case": "lost-events",
+   "step": 3,
+   "at": "doc",
+   "do": "the first paragraph",
+   "p": 0.97,
+   "why": "Plain text at the top of the document.",
+   "outcome": null,
+   "base": 0,
+   "cold": {
+    "right": 1,
+    "tried": 1,
+    "other": 2,
+    "never": 0
+   },
+   "told": {
+    "right": 3,
+    "tried": 3,
+    "other": 0,
+    "never": 0
+   },
+   "all": {
+    "right": 4,
+    "tried": 4,
+    "other": 2,
+    "never": 0
+   },
+   "verdict": "fits",
+   "gap": 0.030000000000000027
+  },
+  {
+   "app": "plan-viewer",
+   "case": "ready-work",
+   "step": 1,
+   "at": "steps",
+   "do": "Steps",
+   "p": 0.85,
+   "why": "Sidebar control.",
+   "outcome": null,
+   "base": 0,
+   "cold": {
+    "right": 3,
+    "tried": 3,
+    "other": 0,
+    "never": 0
+   },
+   "told": {
+    "right": 3,
+    "tried": 3,
+    "other": 0,
+    "never": 0
+   },
+   "all": {
+    "right": 6,
+    "tried": 6,
+    "other": 0,
+    "never": 0
+   },
+   "verdict": "fits",
+   "gap": 0.15000000000000002
+  },
+  {
+   "app": "plan-viewer",
+   "case": "ready-work",
+   "step": 2,
+   "at": "steps",
+   "do": "Agent",
+   "p": 0.65,
+   "why": "The person looks for ready work. The label names who moves next.",
+   "outcome": null,
+   "base": 0,
+   "cold": {
+    "right": 2,
+    "tried": 3,
+    "other": 0,
+    "never": 0
+   },
+   "told": {
+    "right": 1,
+    "tried": 3,
+    "other": 0,
+    "never": 0
+   },
+   "all": {
+    "right": 3,
+    "tried": 6,
+    "other": 0,
+    "never": 0
+   },
+   "verdict": "fits",
+   "gap": -0.15000000000000002
+  },
+  {
+   "app": "plan-viewer",
+   "case": "ready-work",
+   "step": 3,
+   "at": "steps",
+   "do": "the rows whose status is Open",
+   "p": 0.85,
+   "why": "A ranked list to interpret. Blocked steps are already left out and status is a column.",
+   "outcome": null,
+   "base": 0,
+   "cold": {
+    "right": 3,
+    "tried": 3,
+    "other": 0,
+    "never": 0
+   },
+   "told": {
+    "right": 3,
+    "tried": 3,
+    "other": 0,
+    "never": 0
+   },
+   "all": {
+    "right": 6,
+    "tried": 6,
+    "other": 0,
+    "never": 0
+   },
+   "verdict": "fits",
+   "gap": 0.15000000000000002
+  },
+  {
+   "app": "plan-viewer",
+   "case": "fix-wording",
+   "step": 1,
+   "at": "steps",
+   "do": "Steps",
+   "p": 0.85,
+   "why": "Sidebar control.",
+   "outcome": null,
+   "base": null,
+   "cold": {
+    "right": 0,
+    "tried": 3,
+    "other": 0,
+    "never": 3
+   },
+   "told": {
+    "right": 0,
+    "tried": 3,
+    "other": 0,
+    "never": 3
+   },
+   "all": {
+    "right": 0,
+    "tried": 6,
+    "other": 0,
+    "never": 6
+   },
+   "verdict": "says easy, is hard",
+   "gap": -0.85
+  },
+  {
+   "app": "plan-viewer",
+   "case": "fix-wording",
+   "step": 2,
+   "at": "steps",
+   "do": "Agent",
+   "p": 0.65,
+   "why": "The step is not in the opening list and the label is not the person's word for it.",
+   "outcome": null,
+   "base": null,
+   "cold": {
+    "right": 0,
+    "tried": 0,
+    "other": 0,
+    "never": 0
+   },
+   "told": {
+    "right": 0,
+    "tried": 0,
+    "other": 0,
+    "never": 0
+   },
+   "all": {
+    "right": 0,
+    "tried": 0,
+    "other": 0,
+    "never": 0
+   },
+   "verdict": "unmeasured",
+   "gap": null
+  },
+  {
+   "app": "plan-viewer",
+   "case": "fix-wording",
+   "step": 3,
+   "at": "steps",
+   "do": "the step title",
+   "p": 0.7,
+   "why": "Nothing marks the title as editable. A single click opens the step dialog. The hint is a browser tooltip on the title.",
+   "outcome": null,
+   "hidden": "unmarked",
+   "base": null,
+   "cold": {
+    "right": 0,
+    "tried": 0,
+    "other": 0,
+    "never": 0
+   },
+   "told": {
+    "right": 0,
+    "tried": 0,
+    "other": 0,
+    "never": 0
+   },
+   "all": {
+    "right": 0,
+    "tried": 0,
+    "other": 0,
+    "never": 0
+   },
+   "verdict": "unmeasured",
+   "gap": null
+  },
+  {
+   "app": "plan-viewer",
+   "case": "fix-wording",
+   "step": 4,
+   "at": "steps",
+   "do": "the new wording and Enter",
+   "p": 0.95,
+   "why": "A focused text box that holds the old title. Enter or leaving the box saves.",
+   "outcome": null,
+   "base": null,
+   "cold": {
+    "right": 0,
+    "tried": 0,
+    "other": 0,
+    "never": 0
+   },
+   "told": {
+    "right": 0,
+    "tried": 0,
+    "other": 0,
+    "never": 0
+   },
+   "all": {
+    "right": 0,
+    "tried": 0,
+    "other": 0,
+    "never": 0
+   },
+   "verdict": "unmeasured",
+   "gap": null
+  },
+  {
+   "app": "plan-viewer",
+   "case": "check-back",
+   "step": 1,
+   "at": "tasks",
+   "do": "Tasks",
+   "p": 0.85,
+   "why": "Sidebar control.",
+   "outcome": null,
+   "base": 0,
+   "cold": {
+    "right": 3,
+    "tried": 3,
+    "other": 0,
+    "never": 0
+   },
+   "told": {
+    "right": 3,
+    "tried": 3,
+    "other": 0,
+    "never": 0
+   },
+   "all": {
+    "right": 6,
+    "tried": 6,
+    "other": 0,
+    "never": 0
+   },
+   "verdict": "fits",
+   "gap": 0.15000000000000002
+  },
+  {
+   "app": "plan-viewer",
+   "case": "check-back",
+   "step": 2,
+   "at": "status_menu",
+   "do": "the status mark on the billing row",
+   "p": 0.85,
+   "why": "A visible mark that opens a menu, told about once.",
+   "outcome": null,
+   "base": 1,
+   "cold": {
+    "right": 3,
+    "tried": 3,
+    "other": 0,
+    "never": 0
+   },
+   "told": {
+    "right": 3,
+    "tried": 3,
+    "other": 0,
+    "never": 0
+   },
+   "all": {
+    "right": 6,
+    "tried": 6,
+    "other": 0,
+    "never": 0
+   },
+   "verdict": "everyone needed more",
+   "gap": 0.15000000000000002
+  },
+  {
+   "app": "plan-viewer",
+   "case": "check-back",
+   "step": 3,
+   "at": "tasks",
+   "do": "4w",
+   "p": 0.65,
+   "why": "The label is short for four weeks and sits under Waiting, which the task already is.",
+   "outcome": null,
+   "base": 0,
+   "cold": {
+    "right": 3,
+    "tried": 3,
+    "other": 0,
+    "never": 0
+   },
+   "told": {
+    "right": 3,
+    "tried": 3,
+    "other": 0,
+    "never": 0
+   },
+   "all": {
+    "right": 6,
+    "tried": 6,
+    "other": 0,
+    "never": 0
+   },
+   "verdict": "says hard, is easy",
+   "gap": 0.35
+  },
+  {
+   "app": "plan-viewer",
+   "case": "feedback",
+   "step": 1,
+   "at": "needs",
+   "do": "Needs you",
+   "p": 0.85,
+   "why": "Sidebar control.",
+   "outcome": null,
+   "base": null,
+   "cold": {
+    "right": 0,
+    "tried": 0,
+    "other": 3,
+    "never": 0
+   },
+   "told": {
+    "right": 0,
+    "tried": 0,
+    "other": 3,
+    "never": 0
+   },
+   "all": {
+    "right": 0,
+    "tried": 0,
+    "other": 6,
+    "never": 0
+   },
+   "verdict": "unmeasured",
+   "gap": null
+  },
+  {
+   "app": "plan-viewer",
+   "case": "feedback",
+   "step": 2,
+   "at": "decision",
+   "do": "the slow invitations recommendation",
+   "p": 0.95,
+   "why": "Visible control uses the reader’s words.",
+   "outcome": null,
+   "base": 2,
+   "cold": {
+    "right": 3,
+    "tried": 3,
+    "other": 0,
+    "never": 0
+   },
+   "told": {
+    "right": 3,
+    "tried": 3,
+    "other": 0,
+    "never": 0
+   },
+   "all": {
+    "right": 6,
+    "tried": 6,
+    "other": 0,
+    "never": 0
+   },
+   "verdict": "everyone needed more",
+   "gap": 0.050000000000000044
+  },
+  {
+   "app": "plan-viewer",
+   "case": "feedback",
+   "step": 3,
+   "at": "decision",
+   "do": "Give feedback",
+   "p": 0.95,
+   "why": "Visible control uses the reader’s words.",
+   "outcome": null,
+   "base": 0,
+   "cold": {
+    "right": 3,
+    "tried": 3,
+    "other": 0,
+    "never": 0
+   },
+   "told": {
+    "right": 3,
+    "tried": 3,
+    "other": 0,
+    "never": 0
+   },
+   "all": {
+    "right": 6,
+    "tried": 6,
+    "other": 0,
+    "never": 0
+   },
+   "verdict": "fits",
+   "gap": 0.050000000000000044
+  },
+  {
+   "app": "plan-viewer",
+   "case": "feedback",
+   "step": 4,
+   "at": "decision",
+   "do": "Include the existing owner next time",
+   "p": 0.9,
+   "why": "Asking an agent in own words.",
+   "outcome": null,
+   "base": 0,
+   "cold": {
+    "right": 3,
+    "tried": 3,
+    "other": 0,
+    "never": 0
+   },
+   "told": {
+    "right": 3,
+    "tried": 3,
+    "other": 0,
+    "never": 0
+   },
+   "all": {
+    "right": 6,
+    "tried": 6,
+    "other": 0,
+    "never": 0
+   },
+   "verdict": "fits",
+   "gap": 0.09999999999999998
+  },
+  {
+   "app": "plan-viewer",
+   "case": "feedback",
+   "step": 5,
+   "at": "decision",
+   "do": "Save note",
+   "p": 0.95,
+   "why": "Visible control uses the reader’s words.",
+   "outcome": null,
+   "base": 0,
+   "cold": {
+    "right": 3,
+    "tried": 3,
+    "other": 0,
+    "never": 0
+   },
+   "told": {
+    "right": 3,
+    "tried": 3,
+    "other": 0,
+    "never": 0
+   },
+   "all": {
+    "right": 6,
+    "tried": 6,
+    "other": 0,
+    "never": 0
+   },
+   "verdict": "fits",
+   "gap": 0.050000000000000044
+  },
+  {
+   "app": "srcly",
+   "case": "find_worst_function",
+   "step": 1,
+   "at": "explorer",
+   "do": "the Hot Spots tab above the explorer list (it opens on Tree)",
+   "p": 0.8,
+   "why": "The tab sits beside Tree and the flame icon and name say what it is; the view opens on Tree so it must be found.",
+   "outcome": null,
+   "base": null,
+   "cold": {
+    "right": 0,
+    "tried": 0,
+    "other": 3,
+    "never": 0
+   },
+   "told": {
+    "right": 0,
+    "tried": 0,
+    "other": 3,
+    "never": 0
+   },
+   "all": {
+    "right": 0,
+    "tried": 0,
+    "other": 6,
+    "never": 0
+   },
+   "verdict": "unmeasured",
+   "gap": null
+  },
+  {
+   "app": "srcly",
+   "case": "find_worst_function",
+   "step": 2,
+   "at": "explorer",
+   "do": "the first row and its value",
+   "p": 0.85,
+   "why": "Rank by Complexity is the default and the list is worst first, so the top row is the answer.",
+   "outcome": null,
+   "base": null,
+   "cold": {
+    "right": 0,
+    "tried": 0,
+    "other": 3,
+    "never": 0
+   },
+   "told": {
+    "right": 0,
+    "tried": 0,
+    "other": 3,
+    "never": 0
+   },
+   "all": {
+    "right": 0,
+    "tried": 0,
+    "other": 6,
+    "never": 0
+   },
+   "verdict": "unmeasured",
+   "gap": null
+  },
+  {
+   "app": "srcly",
+   "case": "find_worst_function",
+   "step": 3,
+   "at": "code",
+   "do": "the small 'in <function>' link under the top row, not the row",
+   "p": 0.6,
+   "why": "The link is small muted text; a row click only selects and zooms the treemap, and opening the file needs a double-click, so first-timers get the wrong result.",
+   "outcome": null,
+   "base": 0,
+   "cold": {
+    "right": 2,
+    "tried": 3,
+    "other": 0,
+    "never": 0
+   },
+   "told": {
+    "right": 3,
+    "tried": 3,
+    "other": 0,
+    "never": 0
+   },
+   "all": {
+    "right": 5,
+    "tried": 6,
+    "other": 0,
+    "never": 0
+   },
+   "verdict": "fits",
+   "gap": 0.2333333333333334
+  },
+  {
+   "app": "srcly",
+   "case": "find_worst_function",
+   "step": 4,
+   "at": "code",
+   "do": "the function, with the metrics rail beside it",
+   "p": 0.85,
+   "why": "The viewer lands on the function's line range; metrics are one rail away.",
+   "outcome": null,
+   "base": null,
+   "cold": {
+    "right": 0,
+    "tried": 0,
+    "other": 3,
+    "never": 0
+   },
+   "told": {
+    "right": 0,
+    "tried": 0,
+    "other": 3,
+    "never": 0
+   },
+   "all": {
+    "right": 0,
+    "tried": 0,
+    "other": 6,
+    "never": 0
+   },
+   "verdict": "unmeasured",
+   "gap": null
+  },
+  {
+   "app": "srcly",
+   "case": "find_callers",
+   "step": 1,
+   "at": "explorer",
+   "do": "the function's name into the filter box",
+   "p": 0.95,
+   "why": "A name in a visible box. The placeholder says Filter files, but the filter also matches function names.",
+   "outcome": null,
+   "base": null,
+   "cold": {
+    "right": 0,
+    "tried": 0,
+    "other": 3,
+    "never": 0
+   },
+   "told": {
+    "right": 0,
+    "tried": 0,
+    "other": 3,
+    "never": 0
+   },
+   "all": {
+    "right": 0,
+    "tried": 0,
+    "other": 6,
+    "never": 0
+   },
+   "verdict": "unmeasured",
+   "gap": null
+  },
+  {
+   "app": "srcly",
+   "case": "find_callers",
+   "step": 2,
+   "at": "treemap",
+   "do": "the function's row, to select it",
+   "p": 0.85,
+   "why": "A row in a side column. The match may sit under a closed file, but a filter opens every folder and file.",
+   "outcome": null,
+   "base": 1,
+   "cold": {
+    "right": 1,
+    "tried": 1,
+    "other": 2,
+    "never": 0
+   },
+   "told": {
+    "right": 3,
+    "tried": 3,
+    "other": 0,
+    "never": 0
+   },
+   "all": {
+    "right": 4,
+    "tried": 4,
+    "other": 2,
+    "never": 0
+   },
+   "verdict": "everyone needed more",
+   "gap": 0.15000000000000002
+  },
+  {
+   "app": "srcly",
+   "case": "find_callers",
+   "step": 3,
+   "at": "symbols",
+   "do": "the References button in the inspector",
+   "p": 0.65,
+   "why": "An icon with no text; its name is in the tooltip. It is one of three or four icons in a row, so it scores as a label that is not in the person's words.",
+   "outcome": null,
+   "base": 3,
+   "cold": {
+    "right": 2,
+    "tried": 2,
+    "other": 1,
+    "never": 0
+   },
+   "told": {
+    "right": 0,
+    "tried": 0,
+    "other": 3,
+    "never": 0
+   },
+   "all": {
+    "right": 2,
+    "tried": 2,
+    "other": 4,
+    "never": 0
+   },
+   "verdict": "everyone needed more",
+   "gap": 0.35
+  },
+  {
+   "app": "srcly",
+   "case": "find_callers",
+   "step": 4,
+   "at": "symbols",
+   "do": "the names under Referenced by",
+   "p": 0.85,
+   "why": "A list to interpret: imports and test callers can stand beside the calls.",
+   "outcome": null,
+   "base": null,
+   "cold": {
+    "right": 0,
+    "tried": 0,
+    "other": 3,
+    "never": 0
+   },
+   "told": {
+    "right": 0,
+    "tried": 0,
+    "other": 3,
+    "never": 0
+   },
+   "all": {
+    "right": 0,
+    "tried": 0,
+    "other": 6,
+    "never": 0
+   },
+   "verdict": "unmeasured",
+   "gap": null
+  },
+  {
+   "app": "srcly",
+   "case": "hardest_job",
+   "step": 1,
+   "at": "journeys",
+   "do": "Journeys in the view switch",
+   "p": 0.85,
+   "why": "One tab of eight in the top row. The word is close to the person's own, but Flows stands beside it.",
+   "outcome": null,
+   "base": 0,
+   "cold": {
+    "right": 2,
+    "tried": 3,
+    "other": 0,
+    "never": 0
+   },
+   "told": {
+    "right": 3,
+    "tried": 3,
+    "other": 0,
+    "never": 0
+   },
+   "all": {
+    "right": 5,
+    "tried": 6,
+    "other": 0,
+    "never": 0
+   },
+   "verdict": "fits",
+   "gap": -0.016666666666666607
+  },
+  {
+   "app": "srcly",
+   "case": "hardest_job",
+   "step": 2,
+   "at": "journeys",
+   "do": "the row with the lowest percentage",
+   "p": 0.85,
+   "why": "A table to interpret; the rows are in map order, not by odds.",
+   "outcome": null,
+   "base": 0,
+   "cold": {
+    "right": 3,
+    "tried": 3,
+    "other": 0,
+    "never": 0
+   },
+   "told": {
+    "right": 3,
+    "tried": 3,
+    "other": 0,
+    "never": 0
+   },
+   "all": {
+    "right": 6,
+    "tried": 6,
+    "other": 0,
+    "never": 0
+   },
+   "verdict": "fits",
+   "gap": 0.15000000000000002
+  },
+  {
+   "app": "srcly",
+   "case": "hardest_job",
+   "step": 3,
+   "at": "journeys",
+   "do": "that row's cell under Where clicking loses most",
+   "p": 0.97,
+   "why": "A labelled value in the same row.",
+   "outcome": null,
+   "base": 0,
+   "cold": {
+    "right": 3,
+    "tried": 3,
+    "other": 0,
+    "never": 0
+   },
+   "told": {
+    "right": 3,
+    "tried": 3,
+    "other": 0,
+    "never": 0
+   },
+   "all": {
+    "right": 6,
+    "tried": 6,
+    "other": 0,
+    "never": 0
+   },
+   "verdict": "fits",
+   "gap": 0.030000000000000027
+  },
+  {
+   "app": "srcly",
+   "case": "hide_file",
+   "step": 1,
+   "at": "explorer",
+   "do": "the file's row in the tree",
+   "p": 0.4,
+   "why": "The button is drawn only while the mouse is on the row, and nothing else on the screen says that a file can be hidden.",
+   "outcome": null,
+   "hidden": "hover",
+   "base": 0,
+   "cold": {
+    "right": 3,
+    "tried": 3,
+    "other": 0,
+    "never": 0
+   },
+   "told": {
+    "right": 3,
+    "tried": 3,
+    "other": 0,
+    "never": 0
+   },
+   "all": {
+    "right": 6,
+    "tried": 6,
+    "other": 0,
+    "never": 0
+   },
+   "verdict": "says hard, is easy",
+   "gap": 0.6
+  },
+  {
+   "app": "srcly",
+   "case": "hide_file",
+   "step": 2,
+   "at": "explorer",
+   "do": "the eye button in the row",
+   "p": 0.85,
+   "why": "A visible mark by now; its tooltip says Hide from treemap.",
+   "outcome": null,
+   "base": 0,
+   "cold": {
+    "right": 3,
+    "tried": 3,
+    "other": 0,
+    "never": 0
+   },
+   "told": {
+    "right": 3,
+    "tried": 3,
+    "other": 0,
+    "never": 0
+   },
+   "all": {
+    "right": 6,
+    "tried": 6,
+    "other": 0,
+    "never": 0
+   },
+   "verdict": "fits",
+   "gap": 0.15000000000000002
+  },
+  {
+   "app": "srcly",
+   "case": "keep_metric",
+   "step": 1,
+   "at": "treemap",
+   "do": "the Color menu above the map",
+   "p": 0.65,
+   "why": "The label is about color, not about what a file's summary shows. No control on the summary leads here.",
+   "outcome": null,
+   "base": 2,
+   "cold": {
+    "right": 1,
+    "tried": 3,
+    "other": 0,
+    "never": 1
+   },
+   "told": {
+    "right": 0,
+    "tried": 3,
+    "other": 0,
+    "never": 2
+   },
+   "all": {
+    "right": 1,
+    "tried": 6,
+    "other": 0,
+    "never": 3
+   },
+   "verdict": "everyone needed more",
+   "gap": -0.4833333333333334
+  },
+  {
+   "app": "srcly",
+   "case": "keep_metric",
+   "step": 2,
+   "at": "treemap",
+   "do": "the pin beside Nesting",
+   "p": 0.85,
+   "why": "A visible mark, told about once. It is faint until the row is hovered; the foot of the menu says what a pin does.",
+   "outcome": null,
+   "base": 0,
+   "cold": {
+    "right": 2,
+    "tried": 2,
+    "other": 0,
+    "never": 0
+   },
+   "told": {
+    "right": 1,
+    "tried": 1,
+    "other": 0,
+    "never": 0
+   },
+   "all": {
+    "right": 3,
+    "tried": 3,
+    "other": 0,
+    "never": 0
+   },
+   "verdict": "fits",
+   "gap": 0.15000000000000002
+  },
+  {
+   "app": "visual-notes",
+   "case": "find-by-content",
+   "step": 1,
+   "at": "notes_list",
+   "do": "a remembered word into Search notes",
+   "p": 0.95,
+   "why": "A visible box at the top of the first screen, and the search reads note text.",
+   "outcome": null,
+   "base": 0,
+   "cold": {
+    "right": 3,
+    "tried": 3,
+    "other": 0,
+    "never": 0
+   },
+   "told": {
+    "right": 3,
+    "tried": 3,
+    "other": 0,
+    "never": 0
+   },
+   "all": {
+    "right": 6,
+    "tried": 6,
+    "other": 0,
+    "never": 0
+   },
+   "verdict": "fits",
+   "gap": 0.050000000000000044
+  },
+  {
+   "app": "visual-notes",
+   "case": "find-by-content",
+   "step": 2,
+   "at": "note",
+   "do": "the row whose snippet is about the boiler",
+   "p": 0.95,
+   "why": "The snippet shows the matched words under the title, so the row says it is the one.",
+   "outcome": null,
+   "base": 0,
+   "cold": {
+    "right": 3,
+    "tried": 3,
+    "other": 0,
+    "never": 0
+   },
+   "told": {
+    "right": 3,
+    "tried": 3,
+    "other": 0,
+    "never": 0
+   },
+   "all": {
+    "right": 6,
+    "tried": 6,
+    "other": 0,
+    "never": 0
+   },
+   "verdict": "fits",
+   "gap": 0.050000000000000044
+  },
+  {
+   "app": "visual-notes",
+   "case": "find-by-content",
+   "step": 3,
+   "at": "note",
+   "do": "the pressure in the boiler section",
+   "p": 0.97,
+   "why": "One stated value under a heading of its own.",
+   "outcome": null,
+   "base": 0,
+   "cold": {
+    "right": 3,
+    "tried": 3,
+    "other": 0,
+    "never": 0
+   },
+   "told": {
+    "right": 3,
+    "tried": 3,
+    "other": 0,
+    "never": 0
+   },
+   "all": {
+    "right": 6,
+    "tried": 6,
+    "other": 0,
+    "never": 0
+   },
+   "verdict": "fits",
+   "gap": 0.030000000000000027
+  },
+  {
+   "app": "visual-notes",
+   "case": "file-four-notes",
+   "step": 1,
+   "at": "notes_list",
+   "do": "kitchen into Search notes",
+   "p": 0.95,
+   "why": "A visible box, and the word is in each note.",
+   "outcome": null,
+   "base": 0,
+   "cold": {
+    "right": 0,
+    "tried": 0,
+    "other": 3,
+    "never": 0
+   },
+   "told": {
+    "right": 1,
+    "tried": 2,
+    "other": 1,
+    "never": 0
+   },
+   "all": {
+    "right": 1,
+    "tried": 2,
+    "other": 4,
+    "never": 0
+   },
+   "verdict": "says easy, is hard",
+   "gap": -0.44999999999999996
+  },
+  {
+   "app": "visual-notes",
+   "case": "file-four-notes",
+   "step": 2,
+   "at": "notes_list",
+   "do": "the checkbox that shows left of a row on hover",
+   "p": 0.4,
+   "why": "The checkbox has no opacity until the row is hovered, and it sits in the gutter outside the text. Nothing on the screen says rows can be selected.",
+   "outcome": null,
+   "hidden": "hover",
+   "base": 1,
+   "cold": {
+    "right": 0,
+    "tried": 0,
+    "other": 3,
+    "never": 0
+   },
+   "told": {
+    "right": 1,
+    "tried": 3,
+    "other": 0,
+    "never": 0
+   },
+   "all": {
+    "right": 1,
+    "tried": 3,
+    "other": 3,
+    "never": 0
+   },
+   "verdict": "everyone needed more",
+   "gap": -0.06666666666666671
+  },
+  {
+   "app": "visual-notes",
+   "case": "file-four-notes",
+   "step": 3,
+   "at": "notes_list",
+   "do": "the checkboxes of the other three",
+   "p": 0.95,
+   "why": "Once one is ticked, every row shows its checkbox and a click on a row ticks it.",
+   "outcome": null,
+   "base": 1,
+   "cold": {
+    "right": 0,
+    "tried": 0,
+    "other": 3,
+    "never": 0
+   },
+   "told": {
+    "right": 1,
+    "tried": 3,
+    "other": 0,
+    "never": 0
+   },
+   "all": {
+    "right": 1,
+    "tried": 3,
+    "other": 3,
+    "never": 0
+   },
+   "verdict": "everyone needed more",
+   "gap": -0.6166666666666667
+  },
+  {
+   "app": "visual-notes",
+   "case": "file-four-notes",
+   "step": 4,
+   "at": "bulk_path",
+   "do": "Set path",
+   "p": 0.85,
+   "why": "A small plain button in the bar over the list. Path is the app's word for where a note is filed.",
+   "outcome": null,
+   "base": 0,
+   "cold": {
+    "right": 0,
+    "tried": 3,
+    "other": 0,
+    "never": 0
+   },
+   "told": {
+    "right": 3,
+    "tried": 3,
+    "other": 0,
+    "never": 0
+   },
+   "all": {
+    "right": 3,
+    "tried": 6,
+    "other": 0,
+    "never": 0
+   },
+   "verdict": "says easy, is hard",
+   "gap": -0.35
+  },
+  {
+   "app": "visual-notes",
+   "case": "file-four-notes",
+   "step": 5,
+   "at": "bulk_path",
+   "do": "home.kitchen, or the home and kitchen chips",
+   "p": 0.85,
+   "why": "The box suggests the segments in use once it has focus, but a path goes in one segment at a time.",
+   "outcome": null,
+   "base": 0,
+   "cold": {
+    "right": 3,
+    "tried": 3,
+    "other": 0,
+    "never": 0
+   },
+   "told": {
+    "right": 3,
+    "tried": 3,
+    "other": 0,
+    "never": 0
+   },
+   "all": {
+    "right": 6,
+    "tried": 6,
+    "other": 0,
+    "never": 0
+   },
+   "verdict": "fits",
+   "gap": 0.15000000000000002
+  },
+  {
+   "app": "visual-notes",
+   "case": "file-four-notes",
+   "step": 6,
+   "at": "notes_list",
+   "do": "the Apply button",
+   "p": 0.95,
+   "why": "The one filled button, and it names the count.",
+   "outcome": null,
+   "base": 0,
+   "cold": {
+    "right": 0,
+    "tried": 0,
+    "other": 3,
+    "never": 0
+   },
+   "told": {
+    "right": 1,
+    "tried": 2,
+    "other": 1,
+    "never": 0
+   },
+   "all": {
+    "right": 1,
+    "tried": 2,
+    "other": 4,
+    "never": 0
+   },
+   "verdict": "says easy, is hard",
+   "gap": -0.44999999999999996
+  },
+  {
+   "app": "visual-notes",
+   "case": "add-dated-task",
+   "step": 1,
+   "at": "tasks",
+   "do": "Tasks",
+   "p": 0.85,
+   "why": "One of thirteen links in two columns at the side.",
+   "outcome": null,
+   "base": 0,
+   "cold": {
+    "right": 2,
+    "tried": 3,
+    "other": 0,
+    "never": 0
+   },
+   "told": {
+    "right": 2,
+    "tried": 3,
+    "other": 0,
+    "never": 0
+   },
+   "all": {
+    "right": 4,
+    "tried": 6,
+    "other": 0,
+    "never": 0
+   },
+   "verdict": "fits",
+   "gap": -0.18333333333333335
+  },
+  {
+   "app": "visual-notes",
+   "case": "add-dated-task",
+   "step": 2,
+   "at": "tasks",
+   "do": "Renew my passport @2031-03-14 in the add box",
+   "p": 0.65,
+   "why": "The box is in plain view and its placeholder shows @fri. The form for a full date is only in the keyboard shortcuts popover, and a wrong form stays in the title.",
+   "outcome": null,
+   "base": 0,
+   "cold": {
+    "right": 3,
+    "tried": 3,
+    "other": 0,
+    "never": 0
+   },
+   "told": {
+    "right": 3,
+    "tried": 3,
+    "other": 0,
+    "never": 0
+   },
+   "all": {
+    "right": 6,
+    "tried": 6,
+    "other": 0,
+    "never": 0
+   },
+   "verdict": "says hard, is easy",
+   "gap": 0.35
+  },
+  {
+   "app": "visual-notes",
+   "case": "add-dated-task",
+   "step": 3,
+   "at": "tasks",
+   "do": "Enter",
+   "p": 0.9,
+   "why": "A known key with a return mark beside the chip. A mouse gets no Add button.",
+   "outcome": null,
+   "base": 0,
+   "cold": {
+    "right": 3,
+    "tried": 3,
+    "other": 0,
+    "never": 0
+   },
+   "told": {
+    "right": 3,
+    "tried": 3,
+    "other": 0,
+    "never": 0
+   },
+   "all": {
+    "right": 6,
+    "tried": 6,
+    "other": 0,
+    "never": 0
+   },
+   "verdict": "fits",
+   "gap": 0.09999999999999998
+  },
+  {
+   "app": "visual-notes",
+   "case": "what-links-here",
+   "step": 1,
+   "at": "notes_list",
+   "do": "sourdough starter into Search notes",
+   "p": 0.95,
+   "why": "A visible box at the top of the first screen.",
+   "outcome": null,
+   "base": 0,
+   "cold": {
+    "right": 3,
+    "tried": 3,
+    "other": 0,
+    "never": 0
+   },
+   "told": {
+    "right": 3,
+    "tried": 3,
+    "other": 0,
+    "never": 0
+   },
+   "all": {
+    "right": 6,
+    "tried": 6,
+    "other": 0,
+    "never": 0
+   },
+   "verdict": "fits",
+   "gap": 0.050000000000000044
+  },
+  {
+   "app": "visual-notes",
+   "case": "what-links-here",
+   "step": 2,
+   "at": "note",
+   "do": "the row titled Sourdough starter",
+   "p": 0.95,
+   "why": "The title is the person's own words, and an exact title ranks first.",
+   "outcome": null,
+   "base": 0,
+   "cold": {
+    "right": 3,
+    "tried": 3,
+    "other": 0,
+    "never": 0
+   },
+   "told": {
+    "right": 3,
+    "tried": 3,
+    "other": 0,
+    "never": 0
+   },
+   "all": {
+    "right": 6,
+    "tried": 6,
+    "other": 0,
+    "never": 0
+   },
+   "verdict": "fits",
+   "gap": 0.050000000000000044
+  },
+  {
+   "app": "visual-notes",
+   "case": "what-links-here",
+   "step": 3,
+   "at": "backlinks",
+   "do": "to the foot of the note",
+   "p": 0.85,
+   "why": "The list sits under the whole text, and nothing in the header or menu says it is there.",
+   "outcome": null,
+   "base": 0,
+   "cold": {
+    "right": 3,
+    "tried": 3,
+    "other": 0,
+    "never": 0
+   },
+   "told": {
+    "right": 3,
+    "tried": 3,
+    "other": 0,
+    "never": 0
+   },
+   "all": {
+    "right": 6,
+    "tried": 6,
+    "other": 0,
+    "never": 0
+   },
+   "verdict": "fits",
+   "gap": 0.15000000000000002
+  },
+  {
+   "app": "visual-notes",
+   "case": "what-links-here",
+   "step": 4,
+   "at": "backlinks",
+   "do": "the titles in the list",
+   "p": 0.97,
+   "why": "Each row is a note title over the line that links.",
+   "outcome": null,
+   "base": 0,
+   "cold": {
+    "right": 3,
+    "tried": 3,
+    "other": 0,
+    "never": 0
+   },
+   "told": {
+    "right": 3,
+    "tried": 3,
+    "other": 0,
+    "never": 0
+   },
+   "all": {
+    "right": 6,
+    "tried": 6,
+    "other": 0,
+    "never": 0
+   },
+   "verdict": "fits",
+   "gap": 0.030000000000000027
+  },
+  {
+   "app": "visual-notes",
+   "case": "restore-version",
+   "step": 1,
+   "at": "notes_list",
+   "do": "camping into Search notes",
+   "p": 0.95,
+   "why": "A visible box at the top of the first screen.",
+   "outcome": null,
+   "base": 0,
+   "cold": {
+    "right": 2,
+    "tried": 2,
+    "other": 1,
+    "never": 0
+   },
+   "told": {
+    "right": 3,
+    "tried": 3,
+    "other": 0,
+    "never": 0
+   },
+   "all": {
+    "right": 5,
+    "tried": 5,
+    "other": 1,
+    "never": 0
+   },
+   "verdict": "fits",
+   "gap": 0.050000000000000044
+  },
+  {
+   "app": "visual-notes",
+   "case": "restore-version",
+   "step": 2,
+   "at": "note",
+   "do": "the camping list's row",
+   "p": 0.95,
+   "why": "The title is the person's own words.",
+   "outcome": null,
+   "base": 0,
+   "cold": {
+    "right": 3,
+    "tried": 3,
+    "other": 0,
+    "never": 0
+   },
+   "told": {
+    "right": 3,
+    "tried": 3,
+    "other": 0,
+    "never": 0
+   },
+   "all": {
+    "right": 6,
+    "tried": 6,
+    "other": 0,
+    "never": 0
+   },
+   "verdict": "fits",
+   "gap": 0.050000000000000044
+  },
+  {
+   "app": "visual-notes",
+   "case": "restore-version",
+   "step": 3,
+   "at": "versions",
+   "do": "4 versions in the header",
+   "p": 0.85,
+   "why": "A small muted button among the header's icons, but it says versions.",
+   "outcome": null,
+   "base": 0,
+   "cold": {
+    "right": 3,
+    "tried": 3,
+    "other": 0,
+    "never": 0
+   },
+   "told": {
+    "right": 3,
+    "tried": 3,
+    "other": 0,
+    "never": 0
+   },
+   "all": {
+    "right": 6,
+    "tried": 6,
+    "other": 0,
+    "never": 0
+   },
+   "verdict": "fits",
+   "gap": 0.15000000000000002
+  },
+  {
+   "app": "visual-notes",
+   "case": "restore-version",
+   "step": 4,
+   "at": "note",
+   "do": "Restore on the middle of the three",
+   "p": 0.4,
+   "why": "Every row reads Before ChatGPT edit and an age. Nothing shows what a version says, so it is one pick of three. A wrong pick can be undone.",
+   "outcome": null,
+   "base": 1,
+   "cold": {
+    "right": 1,
+    "tried": 3,
+    "other": 0,
+    "never": 0
+   },
+   "told": {
+    "right": 0,
+    "tried": 3,
+    "other": 0,
+    "never": 0
+   },
+   "all": {
+    "right": 1,
+    "tried": 6,
+    "other": 0,
+    "never": 0
+   },
+   "verdict": "everyone needed more",
+   "gap": -0.23333333333333336
+  }
+ ]
+}

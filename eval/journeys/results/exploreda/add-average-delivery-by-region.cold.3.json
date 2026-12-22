@@ -1,0 +1,172 @@
+{
+ "case": "add-average-delivery-by-region",
+ "brief": "cold",
+ "n": 3,
+ "model": "claude-sonnet-5-5",
+ "commit": "71066df89029ac60980380b2ee56dbead44e3222",
+ "cost": 0.10420190000000001,
+ "end": {
+  "outcome": "done",
+  "answer": "I added a bar chart called \"Average of Delivery Days by Region\" at the top of the Order book page. It averages Delivery Days for each region: North about 3.6, South about 3.5, East about 3.4, West about 3.8. I read those values off the bar heights, so they're approximate. West waits longest and East shortest.",
+  "ease": 6,
+  "hardest": "Nothing was seriously hard. The one surprise was that \"Add to grid\" didn't place the chart straight away. It showed a preview with a \"Place chart\" button, and the new chart went in at the top, which pushed the other charts down.",
+  "ok": true,
+  "url": "/examples/shop-operations",
+  "actions": 10,
+  "seconds": 27
+ },
+ "log": [
+  {
+   "act": "click",
+   "expect": "add chart menu",
+   "last": "as_expected",
+   "ms": 3303,
+   "label": "button: Add chart",
+   "editable": false,
+   "x": 625,
+   "y": 89,
+   "url": "/examples/shop-operations",
+   "hits": [
+    0
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "bar chart selected",
+   "last": "as_expected",
+   "ms": 5544,
+   "label": "button: Bar Chart",
+   "editable": false,
+   "x": 372,
+   "y": 198,
+   "url": "/examples/shop-operations",
+   "hits": [
+    0,
+    1
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "group by options",
+   "last": "as_expected",
+   "ms": 8040,
+   "label": "combobox: Chart field",
+   "editable": false,
+   "x": 349,
+   "y": 247,
+   "url": "/examples/shop-operations",
+   "hits": [
+    0,
+    1
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "region chosen",
+   "last": "as_expected",
+   "ms": 10597,
+   "label": "option: Region",
+   "editable": false,
+   "x": 293,
+   "y": 354,
+   "url": "/examples/shop-operations",
+   "hits": [
+    0,
+    1
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "operation options",
+   "last": "as_expected",
+   "ms": 12779,
+   "label": "select: Count rows Sum Average Rate (sum ÷ sum)",
+   "editable": true,
+   "x": 349,
+   "y": 285,
+   "url": "/examples/shop-operations",
+   "hits": [
+    0,
+    1
+   ]
+  },
+  {
+   "act": "choose_option",
+   "expect": "average selected, measure field appears",
+   "last": "as_expected",
+   "ms": 14950,
+   "label": "select: Count rows Sum Average Rate (sum ÷ sum)",
+   "editable": true,
+   "x": 349,
+   "y": 285,
+   "text": "Average",
+   "url": "/examples/shop-operations",
+   "hits": [
+    0,
+    1,
+    2
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "measure list",
+   "last": "as_expected",
+   "ms": 17151,
+   "label": "combobox: Measure",
+   "editable": false,
+   "x": 349,
+   "y": 281,
+   "url": "/examples/shop-operations",
+   "hits": [
+    0,
+    1,
+    2
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "delivery days chosen",
+   "last": "as_expected",
+   "ms": 19323,
+   "label": "option: Delivery Days",
+   "editable": false,
+   "x": 315,
+   "y": 548,
+   "url": "/examples/shop-operations",
+   "hits": [
+    0,
+    1,
+    2,
+    3
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "chart added",
+   "last": "as_expected",
+   "ms": 21460,
+   "label": "button: Add to grid",
+   "editable": false,
+   "x": 1089,
+   "y": 707,
+   "url": "/examples/shop-operations",
+   "hits": [
+    4
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "chart placed",
+   "last": "as_expected",
+   "ms": 23508,
+   "label": "button: Place chart",
+   "editable": false,
+   "x": 785,
+   "y": 761,
+   "url": "/examples/shop-operations",
+   "hits": [
+    5
+   ]
+  }
+ ]
+}

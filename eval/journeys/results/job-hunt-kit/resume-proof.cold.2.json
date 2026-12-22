@@ -1,0 +1,108 @@
+{
+ "case": "resume-proof",
+ "brief": "cold",
+ "n": 2,
+ "model": "claude-sonnet-5-5",
+ "commit": "6f4cbe83104e324e2e386261e49ef22f255532b1",
+ "cost": 0.0651292,
+ "end": {
+  "outcome": "done",
+  "answer": "The Lumen Ledger resume line is \"Extracted a shared React chart library with theming and docs that four product teams adopted within nine months.\" It's tagged ACME-03, the \"Shared chart component library\" claim in the Claims page. The claim says the number comes from the internal adoption tracker, with \"Adopted by 4 product teams in about 9 months.\" Its source is Sam's interview on 2026-12-02. The claim's Limits field says Sam wrote the components and a design lead set the tokens. So the design lead did the design tokens, which is the part somebody else did.",
+  "ease": 5,
+  "hardest": "Clicking the [ACME-03] tag on the resume did nothing, and the \"Resume 5 claims\" tab didn't show a claims list. I expected the tag to link to the claim. I found it through the Claims page instead.",
+  "ok": true,
+  "url": "/claims?focus=ACME-03",
+  "actions": 6,
+  "seconds": 18
+ },
+ "log": [
+  {
+   "act": "click",
+   "expect": "resumes list",
+   "last": "first_action",
+   "ms": 3000,
+   "label": "a: Resumes",
+   "editable": false,
+   "x": 73,
+   "y": 249,
+   "url": "/resumes",
+   "hits": [
+    0
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "open Lumen resume",
+   "last": "as_expected",
+   "ms": 4947,
+   "label": "button: Lumen Ledger Senior Full-Stack Engineer, Reports Dec 2 · fintech, react · final Sent 1 review · 7 3 open",
+   "editable": false,
+   "x": 344,
+   "y": 514,
+   "url": "/resumes?sel=resumes%2F2026-12-02-lumen-ledger-senior-full-stack-engineer.md",
+   "hits": [
+    0,
+    1
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "open claim ACME-03",
+   "last": "as_expected",
+   "ms": 7133,
+   "label": "li: Extracted a shared React chart library with theming and docs that four product teams adopted within nine months. [ACME-03]",
+   "editable": false,
+   "x": 795,
+   "y": 507,
+   "url": "/resumes?sel=resumes%2F2026-12-02-lumen-ledger-senior-full-stack-engineer.md",
+   "hits": [
+    0,
+    1
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "claims list",
+   "last": "nothing_happened",
+   "ms": 9316,
+   "label": "button: Resume 5 claims",
+   "editable": false,
+   "x": 796,
+   "y": 106,
+   "url": "/resumes?sel=resumes%2F2026-12-02-lumen-ledger-senior-full-stack-engineer.md",
+   "hits": [
+    0,
+    1
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "claims page",
+   "last": "nothing_happened",
+   "ms": 11557,
+   "label": "a: Claims",
+   "editable": false,
+   "x": 66,
+   "y": 215,
+   "url": "/claims",
+   "hits": [
+    2
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "ACME-03 details",
+   "last": "as_expected",
+   "ms": 13935,
+   "label": "span: Shared chart component library",
+   "editable": false,
+   "x": 535,
+   "y": 240,
+   "url": "/claims?focus=ACME-03",
+   "hits": [
+    2,
+    3
+   ]
+  }
+ ]
+}

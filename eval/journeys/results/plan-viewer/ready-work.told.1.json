@@ -1,0 +1,210 @@
+{
+ "case": "ready-work",
+ "brief": "told",
+ "n": 1,
+ "model": "claude-sonnet-5-5",
+ "commit": "ac090d632f78b8abecd266b7f508b0095e645b7c",
+ "cost": 0.1443128,
+ "end": {
+  "outcome": "done",
+  "answer": "1. List pending invites in workspace settings\n2. Profile a cold load and list the top five costs\n3. File an issue per spec with its failure rate\n\nEach of these three is marked Ready and its prerequisites are done. Each is still Open, so nobody is on it. The other open steps are either blocked, waiting, or already active.\n\nI did not count \"Check the reminder email\". It's a Note, not a piece of work.",
+  "ease": 4,
+  "hardest": "Pressing Escape on a step dialog showed a \"Closed the step\" toast with a Reopen button. It looked like the step itself had been closed. I clicked Reopen, and the step still showed as Open afterward. I expected Escape to only close the dialog. I also expected one view that listed every unblocked, unassigned piece of work. The Steps page hides blocked and kindless steps behind a checkbox.",
+  "ok": true,
+  "url": "/?view=steps&move=all&hidden=1",
+  "actions": 13,
+  "seconds": 39
+ },
+ "log": [
+  {
+   "act": "click",
+   "expect": "open steps list",
+   "last": "first_action",
+   "ms": 3238,
+   "label": "button: Steps 1 for you",
+   "editable": false,
+   "x": 32,
+   "y": 169,
+   "url": "/?view=steps",
+   "hits": [
+    0
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "up next list",
+   "last": "as_expected",
+   "ms": 5475,
+   "label": "button: Up next 1",
+   "editable": false,
+   "x": 354,
+   "y": 130,
+   "url": "/?view=steps&move=next",
+   "hits": [
+    0
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "all steps",
+   "last": "as_expected",
+   "ms": 7579,
+   "label": "button: All 6",
+   "editable": false,
+   "x": 795,
+   "y": 130,
+   "url": "/?view=steps&move=all",
+   "hits": [
+    0,
+    1
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "step detail",
+   "last": "as_expected",
+   "ms": 10437,
+   "label": "span: List pending invites in workspace settings",
+   "editable": false,
+   "x": 545,
+   "y": 290,
+   "url": "/?view=steps&move=all&step=TASK-0101%3AW3.1",
+   "hits": [
+    0,
+    1
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "all steps of task",
+   "last": "as_expected",
+   "ms": 12663,
+   "label": "button: All",
+   "editable": false,
+   "x": 174,
+   "y": 98,
+   "url": "/?view=steps&move=all&step=TASK-0101%3AW3.1",
+   "hits": [
+    0,
+    1
+   ]
+  },
+  {
+   "act": "press",
+   "expect": "close",
+   "last": "as_expected",
+   "ms": 15454,
+   "key": "Escape",
+   "url": "/?view=steps&move=all",
+   "hits": [
+    0,
+    1
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "reopen step",
+   "last": "surprised",
+   "ms": 18918,
+   "label": "button: Reopen",
+   "editable": false,
+   "x": 1214,
+   "y": 704,
+   "url": "/?view=steps&move=all&step=TASK-0101%3AW3.1",
+   "hits": [
+    0,
+    1
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "close dialog",
+   "last": "as_expected",
+   "ms": 21185,
+   "label": "button: Close",
+   "editable": false,
+   "x": 1205,
+   "y": 55,
+   "url": "/?view=steps&move=all",
+   "hits": [
+    0,
+    1
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "open detail",
+   "last": "as_expected",
+   "ms": 24264,
+   "label": "span: Profile a cold load and list the top five costs",
+   "editable": false,
+   "x": 551,
+   "y": 360,
+   "url": "/?view=steps&move=all&step=TASK-0103%3AW1",
+   "hits": [
+    0,
+    1
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "close",
+   "last": "as_expected",
+   "ms": 26746,
+   "label": "button: Close",
+   "editable": false,
+   "x": 1205,
+   "y": 55,
+   "url": "/?view=steps&move=all",
+   "hits": [
+    0,
+    1
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "open detail",
+   "last": "as_expected",
+   "ms": 28769,
+   "label": "span: File an issue per spec with its failure rate",
+   "editable": false,
+   "x": 536,
+   "y": 430,
+   "url": "/?view=steps&move=all&step=TASK-0105%3AW3",
+   "hits": [
+    0,
+    1
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "close",
+   "last": "as_expected",
+   "ms": 31629,
+   "label": "button: Close",
+   "editable": false,
+   "x": 1205,
+   "y": 55,
+   "url": "/?view=steps&move=all",
+   "hits": [
+    0,
+    1
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "show hidden steps",
+   "last": "as_expected",
+   "ms": 34197,
+   "label": "input: on",
+   "editable": false,
+   "x": 948,
+   "y": 167,
+   "url": "/?view=steps&move=all&hidden=1",
+   "hits": [
+    0,
+    1
+   ]
+  }
+ ]
+}

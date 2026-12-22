@@ -1,0 +1,72 @@
+{
+ "case": "what-links-here",
+ "brief": "told",
+ "n": 3,
+ "model": "claude-sonnet-5-5",
+ "commit": "da2bedf3df4c9a805b4ccc6b4b9e21da2eb12ea4",
+ "cost": 0.05596169999999999,
+ "end": {
+  "outcome": "done",
+  "answer": "Three notes link to \"Sourdough starter\": \"For the house sitter\", \"Fridge jobs\" and \"Weekend bake\". The note's \"Linked from 3 notes\" section lists them. \"Bakery visit\" and \"Pizza night\" mention sourdough in their text but don't link to the note.",
+  "ease": 6,
+  "hardest": "Nothing was hard. Searching \"sourdough\" also turns up notes that only mention it, so I opened the note and read its \"Linked from\" section at the bottom.",
+  "ok": true,
+  "url": "/docs/jn-starter",
+  "actions": 4,
+  "seconds": 17
+ },
+ "log": [
+  {
+   "act": "click",
+   "expect": "focus search",
+   "last": "as_expected",
+   "ms": 3884,
+   "label": "input: Search notes",
+   "editable": true,
+   "x": 697,
+   "y": 35,
+   "url": "/",
+   "hits": []
+  },
+  {
+   "act": "type",
+   "expect": "results",
+   "last": "as_expected",
+   "ms": 5936,
+   "text": "sourdough",
+   "url": "/?q=sourdough",
+   "hits": [
+    0
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "open note",
+   "last": "as_expected",
+   "ms": 8437,
+   "label": "a: Sourdough starter",
+   "editable": false,
+   "x": 348,
+   "y": 117,
+   "url": "/docs/jn-starter",
+   "hits": [
+    1
+   ]
+  },
+  {
+   "act": "scroll",
+   "expect": "see backlinks",
+   "last": "as_expected",
+   "ms": 13357,
+   "label": "textbox: Born in January from rye flour and tap water. It lives in the tall jar. Feeding One part starter, two parts flour, two parts water. Feed it at night and it is r",
+   "editable": true,
+   "x": 767,
+   "y": 500,
+   "url": "/docs/jn-starter",
+   "hits": [
+    1,
+    2
+   ]
+  }
+ ]
+}

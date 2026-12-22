@@ -1,0 +1,49 @@
+{
+ "case": "average-web-home",
+ "brief": "cold",
+ "n": 3,
+ "model": "claude-sonnet-5-5",
+ "commit": "71066df89029ac60980380b2ee56dbead44e3222",
+ "cost": 0.0324527,
+ "end": {
+  "outcome": "done",
+  "answer": "Last year there were 84 web orders for home goods. They averaged $267.37 per order, and the 84 orders brought in $22,458.67 in total. I got these figures by clicking the Home bar and then the Web bar. The count, revenue and average-order-value cards updated to match, and the filter chips at the bottom show Category: Home and Channel: Web.",
+  "ease": 6,
+  "hardest": "Nothing was hard. The only slip was that I sent two clicks at once, and the app rejected the second. I resent it on its own and it worked.",
+  "ok": true,
+  "url": "/examples/shop-operations",
+  "actions": 2,
+  "seconds": 10
+ },
+ "log": [
+  {
+   "act": "click",
+   "expect": "filter to Home",
+   "last": "first_action",
+   "ms": 3535,
+   "label": "button: Home: 168 rows",
+   "editable": false,
+   "x": 816,
+   "y": 345,
+   "url": "/examples/shop-operations",
+   "hits": [
+    1
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "filter to Web",
+   "last": "as_expected",
+   "ms": 5945,
+   "label": "button: Web: 84 rows",
+   "editable": false,
+   "x": 1084,
+   "y": 344,
+   "url": "/examples/shop-operations",
+   "hits": [
+    0,
+    1
+   ]
+  }
+ ]
+}
