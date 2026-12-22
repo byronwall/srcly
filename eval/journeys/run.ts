@@ -8,14 +8,14 @@ import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
-import { HERE, TMP, loadApp, openPage, serve, settle, setup, srclyPath, startOf, stepsHit } from "./harness/app.ts";
+import { HERE, TMP, loadApp, openPage, serve, settle, setup, srclyPath, startOf, stepsHit, RESULTS, SET } from "./harness/app.ts";
 import type { App, Case } from "./harness/types.ts";
 
 const { positionals: [cmd, name, only], values: o } = parseArgs({
   allowPositionals: true,
   options: { brief: { type: "string", default: "both" }, n: { type: "string", default: "2" }, jobs: { type: "string", default: "3" }, model: { type: "string", default: "sonnet" }, redo: { type: "boolean" } },
 });
-const apps = name === "all" ? readdirSync(join(HERE, "apps")).filter((a) => existsSync(join(HERE, "apps", a, "cases.ts"))) : [name];
+const apps = name === "all" ? readdirSync(join(HERE, "apps")).filter((a) => existsSync(join(HERE, "apps", a, SET, "cases.ts"))) : [name];
 
 async function golden(app: App, c: Case): Promise<boolean> {
   const map = srclyPath(app, c);
@@ -50,7 +50,7 @@ const brief = (app: App, c: Case, told: boolean) =>
 
 async function drive(app: App, c: Case, told: boolean, i: number) {
   const id = `${c.id}.${told ? "told" : "cold"}.${i}`;
-  const file = join(HERE, "results", app.name, `${id}.json`);
+  const file = join(RESULTS, app.name, `${id}.json`);
   if (existsSync(file) && !o.redo) return;
   const out = join(TMP, "runs", app.name, id);
   rmSync(out, { recursive: true, force: true });
@@ -74,7 +74,7 @@ async function drive(app: App, c: Case, told: boolean, i: number) {
     if (!existsSync(join(out, "end.json"))) { console.log(`no result ${app.name}/${id}: ${String(last.result ?? "").slice(0, 200)}`); return; }
     const end = JSON.parse(readFileSync(join(out, "end.json"), "utf8"));
     const log = existsSync(join(out, "actions.jsonl")) ? readFileSync(join(out, "actions.jsonl"), "utf8").trim().split("\n").filter(Boolean).map((l) => JSON.parse(l)) : [];
-    mkdirSync(join(HERE, "results", app.name), { recursive: true });
+    mkdirSync(join(RESULTS, app.name), { recursive: true });
     writeFileSync(file, JSON.stringify({ case: c.id, brief: told ? "told" : "cold", n: i, model: Object.keys(last.modelUsage ?? {}).join(",") || o.model, commit: app.commit, cost: last.total_cost_usd, end, log }, null, 1) + "\n");
     console.log(`${end.ok ? "ok  " : "miss"} ${app.name}/${id}  ${end.outcome} ${end.actions} actions ${end.seconds}s ease ${end.ease} $${(last.total_cost_usd ?? 0).toFixed(2)}`);
   } finally { await s.stop(); }
