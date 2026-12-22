@@ -18,18 +18,72 @@ export const MAP_METRICS: MapMetric[] = ([['c', 'complexity', 'CCN'], ['m', 'com
 });
 
 /**
- * Srcly's attention ramp (client/src/viz/treemap/utils/colors.ts, TREEMAP_RAMP), sampled at
- * 17 points with the app's Lab interpolation, so a tile here matches a tile in the app.
+ * The calm color plan, as in the app (DESIGN.md, "Metric color: calm by default"; client/src/viz/signal/cutoffs.ts).
+ * Two signal colors only. Among the files in scope, ranked by the metric with LOC as the weight, red is the
+ * hottest 3% of the weight and yellow the next 5%. A color also needs the value itself to be notable:
+ * red from the catalog's midpoint, yellow from 30% of the way to it. Equal values share a color.
+ * Every other file is calm, and a folder shows the worst color it holds.
  */
-const RAMP = ['#bfdbfe', '#cae0fb', '#d5e4f9', '#dfe9f6', '#e9eef3', '#f2e7cb', '#f7e0a4', '#fbda7b', '#fcd34d', '#fdc349', '#fdb344', '#fca340', '#fb923c', '#fb8a4b', '#fa8259', '#f97a65', '#f87171'];
+export type Level = 'na' | 'calm' | 'yellow' | 'red';
+const RED_RANK = 0.97;
+const YELLOW_RANK = 0.92;
+const RED_FLOOR = 0.5;
+const YELLOW_FLOOR = 0.3;
 
-/** Where a value sits on the ramp: the catalog's [fine, midpoint, look here] map to 0, 0.5 and 1. */
+/** Where a value sits on the catalog's [fine, midpoint, look here] stops: 0, 0.5 and 1. */
 function rampPosition(value: number, [low, mid, high]: [number, number, number]) {
   if (value <= mid) return Math.max(0, (value - low) / (mid - low)) / 2;
   return Math.min(1, 0.5 + (value - mid) / (high - mid) / 2);
 }
-export function rampColor(value: number | undefined, domain: [number, number, number] = MAP_METRICS[0].domain) {
-  return value === undefined ? undefined : RAMP[Math.round(rampPosition(value, domain) * 16)];
+
+export type Band = { level: Level; min?: number; max?: number; count: number };
+export type Signal = { levelOf: (node: TreeNode | undefined) => Level; bands: Band[]; red?: number; yellow?: number };
+const signals = new Map<string, Signal>();
+
+/** Cutoffs for one metric over the files under `from` (the whole tree by default). */
+export function signalFor(metric: MapMetric, from = ''): Signal {
+  const id = `${metric.key}|${from}`;
+  const hit = signals.get(id);
+  if (hit) return hit;
+  const files: TreeNode[] = [];
+  const collect = (node: TreeNode) => node.k ? node.k.forEach(collect) : files.push(node);
+  collect(nodeAt(from) ?? sourceTree);
+  const measured = files.filter(file => file[metric.key] !== undefined).sort((a, b) => a[metric.key]! - b[metric.key]!);
+  const total = measured.reduce((sum, file) => sum + file.l, 0) || 1;
+  let redMin = Infinity;
+  let yellowMin = Infinity;
+  let sum = 0;
+  for (let start = 0; start < measured.length;) {
+    const value = measured[start][metric.key]!;
+    let end = start;
+    while (end < measured.length && measured[end][metric.key] === value) sum += measured[end++].l;
+    const t = rampPosition(value, metric.domain);
+    if (yellowMin === Infinity && sum / total >= YELLOW_RANK && t >= YELLOW_FLOOR) yellowMin = value;
+    if (redMin === Infinity && sum / total >= RED_RANK && t >= RED_FLOOR) redMin = value;
+    start = end;
+  }
+  const own = (node: TreeNode): Level => node[metric.key] === undefined ? 'na' : node[metric.key]! >= redMin ? 'red' : node[metric.key]! >= yellowMin ? 'yellow' : 'calm';
+  const rank = { na: 0, calm: 1, yellow: 2, red: 3 };
+  const held = new Map<TreeNode, Level>();
+  const levelOf = (node: TreeNode | undefined): Level => {
+    if (!node) return 'na';
+    if (!node.k) return own(node);
+    let level = held.get(node);
+    if (!level) {
+      level = 'na';
+      for (const child of node.k) { const next = levelOf(child); if (rank[next] > rank[level]) level = next; }
+      held.set(node, level);
+    }
+    return level;
+  };
+  const bands = (['red', 'yellow', 'calm', 'na'] as const).map((level): Band => {
+    const members = files.filter(file => own(file) === level);
+    const values = members.map(file => file[metric.key]).filter((value): value is number => value !== undefined);
+    return { level, count: members.length, min: values.length ? Math.min(...values) : undefined, max: values.length ? Math.max(...values) : undefined };
+  }).filter(band => band.count > 0);
+  const signal = { levelOf, bands, red: redMin === Infinity ? undefined : redMin, yellow: yellowMin === Infinity ? undefined : yellowMin };
+  signals.set(id, signal);
+  return signal;
 }
 
 /** Find a folder or file by its repo path, such as `client/src/viz`. */
@@ -41,11 +95,9 @@ export function nodeAt(path: string): TreeNode | undefined {
 
 export type Tile = { x: number; y: number; w: number; h: number; name: string; depth: number; folder: boolean; label: boolean; path: string; node: TreeNode; files: number };
 
-/** A tile's color for a metric. A folder colors sums such as commits by their average per file, like the app. */
-export function tileColor(tile: Tile, metric: MapMetric) {
-  const value = tile.node[metric.key];
-  if (value === undefined) return undefined;
-  return rampColor(metric.perFile && tile.files > 1 ? value / tile.files : value, metric.domain);
+/** A tile's level for a metric. A folder drawn as a frame shows the worst level it holds, as in the app. */
+export function tileLevel(tile: Tile, metric: MapMetric, from = ''): Level {
+  return signalFor(metric, from).levelOf(tile.node);
 }
 
 /** Lay the tree out in a `width` × `height` box; tiles are in percent of that box. */
@@ -79,7 +131,7 @@ export function layout(width: number, height: number, maxDepth: number, from = '
 }
 
 /**
- * A real treemap of Srcly's own source: area is LOC, color is the chosen metric, hatching is N/A.
+ * A real treemap of Srcly's own source: area is LOC, red and yellow mark the units worth a look for the chosen metric, gray is N/A.
  * Static HTML that the browser can recolor; `onHover` reports the tile under the pointer.
  */
 export function SourceTreemap(props: { width: number; height: number; depth: number; root?: string; class?: string; metric?: () => MapMetric; onHover?: (tile: Tile | undefined) => void }) {
@@ -92,8 +144,9 @@ export function SourceTreemap(props: { width: number; height: number; depth: num
   return <div class={`source-treemap ${props.class ?? ''}`} style={{ 'aspect-ratio': `${props.width} / ${props.height}`, '--strip': String((17 / props.width) * 100) }}
     aria-hidden="true" onPointerOver={pick} onPointerDown={pick} onPointerLeave={() => props.onHover?.(undefined)}>
     <For each={tiles}>{(tile, i) => <div
-      classList={{ tile: true, folder: tile.folder, na: tile.node[metric().key] === undefined }}
-      style={{ left: `${tile.x}%`, top: `${tile.y}%`, width: `${tile.w}%`, height: `${tile.h}%`, '--fill': tileColor(tile, metric()) }}
+      classList={{ tile: true, folder: tile.folder }}
+      data-level={tileLevel(tile, metric(), props.root ?? '')} data-depth={tile.depth}
+      style={{ left: `${tile.x}%`, top: `${tile.y}%`, width: `${tile.w}%`, height: `${tile.h}%` }}
       data-i={i()}
     >{tile.label ? <span>{tile.name}{tile.folder ? '/' : ''}</span> : null}</div>}</For>
   </div>;

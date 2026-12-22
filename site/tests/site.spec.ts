@@ -66,11 +66,11 @@ test("site search, the hero metric switch and the agent files work", async ({ pa
   await expect(page).toHaveURL(/#metric-churn_lines$/);
   await expect(page.locator("#metric-churn_lines")).toBeInViewport();
 
-  const tile = page.locator(".map-wide .tile").first();
-  const before = await tile.evaluate((node) => getComputedStyle(node).backgroundColor);
+  await expect(page.locator(".legend")).toContainText("CCN");
   await page.getByRole("radio", { name: "Commits" }).click();
   const legend = (await page.locator(".hero-legend").boundingBox())!.height;
-  await expect.poll(() => tile.evaluate((node) => getComputedStyle(node).backgroundColor)).not.toBe(before);
+  await expect(page.locator(".legend")).toContainText("commits");
+  await expect(page.locator(".legend")).not.toContainText("CCN");
   const map = (await page.locator(".map-wide").boundingBox())!;
   await page.mouse.move(map.x + map.width * 0.8, map.y + map.height * 0.6);
   await expect(page.locator(".readout-path")).toBeVisible();

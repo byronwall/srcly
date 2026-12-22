@@ -24,7 +24,7 @@ Switch the graph from Imports to **Symbols** to inspect references around one sy
 
 ## Read the treemap
 
-Each rectangle represents a folder, file, function, or code fragment. Area represents lines of code (LOC). Choose a metric to color tiles and read its legend. Open a folder or file to focus the map. Use the path and file-type controls to narrow the visible scope. Hiding a path changes the view; it does not alter source files or the scan.
+Each rectangle represents a folder, file, function, or code fragment. Area represents lines of code (LOC). Choose a metric in the Color picker. Only the hottest few units turn red or yellow; the key gives the cut-offs, and every other tile stays calm. Open a folder or file to focus the map. Use the path and file-type controls to narrow the visible scope. Hiding a path changes the view; it does not alter source files or the scan.
 
 A large tile is not automatically a problem. It may reflect a legitimate module or generated content that should be excluded. Use the tile to choose where to inspect, then confirm its classification and contents in the explorer or code viewer.
 

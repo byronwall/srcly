@@ -4,7 +4,7 @@ import { marked } from 'marked';
 import { Footer, Header } from './SiteChrome';
 import { ScreenshotViewer } from './ScreenshotViewer';
 import { Scope, Source } from './Scope';
-import { MAP_METRICS, SourceTreemap, type MapMetric, type Tile } from './treemap';
+import { MAP_METRICS, SourceTreemap, signalFor, type Band, type MapMetric, type Tile } from './treemap';
 import { Architecture } from './Architecture';
 import { Reference } from './Reference';
 import { COMMANDS } from './commands';
@@ -15,9 +15,9 @@ import catalog from './data/catalog.json';
 const num = (value: number) => value.toLocaleString('en-US');
 const sections = ['start', 'read', 'views', 'workflows', 'cli', 'agents', 'reference', 'built'];
 const ABOUT: Record<string, string> = {
-  c: 'the most complex function in each file',
-  m: 'commits in the last 90 days',
-  f: 'lint and type-check findings',
+  c: 'max complexity',
+  m: 'commits in 90 days',
+  f: 'findings',
 };
 
 export function Landing(props: { base: string }) {
@@ -43,7 +43,7 @@ export function Landing(props: { base: string }) {
           <SourceTreemap width={390} height={460} depth={8} class="map-narrow" metric={metric} onHover={setHovered}/>
           <div class="hero-label">
             <h1 id="hero-title">See where the code gets hard.</h1>
-            <p class="hero-deck">Srcly maps a repository into folders, files, functions and nested scopes, then colors the map by the metric you pick. Start with the whole tree, then open the code behind a signal.</p>
+            <p class="hero-deck">Srcly maps a repository into folders, files, functions and nested scopes, then marks the few units worth a look for the metric you pick. Start with the whole tree, then open the code behind a signal.</p>
             <div class="hero-actions">
               <CopyCommand text="uvx srcly"/>
               <a class="button" href="#start">Get started <ArrowRight size={15}/></a>
@@ -54,7 +54,7 @@ export function Landing(props: { base: string }) {
         </div>
         <footer class="hero-legend">
           <p class="readout">
-            <Show when={hovered()} fallback={<>Srcly's own source at <a href={`https://github.com/byronwall/srcly/tree/${meta.sha}`} target="_blank" rel="noreferrer"><code>{meta.sha}</code></a>. Area is lines of code; color is {ABOUT[metric().key]}. Point at a tile to read it.</>}>
+            <Show when={hovered()} fallback={<>Srcly at <a href={`https://github.com/byronwall/srcly/tree/${meta.sha}`} target="_blank" rel="noreferrer"><code>{meta.sha}</code></a>. Area is LOC. Red and yellow: top files by {ABOUT[metric().key]}.</>}>
               {tile => <><code class="readout-path">{tile().path}{tile().folder ? '/' : ''}</code><span class="readout-num">{num(tile().node.l)} LOC · {MAP_METRICS.map(m => tile().node[m.key] === undefined ? `${m.unit} N/A` : `${num(tile().node[m.key]!)} ${m.unit}`).join(' · ')}</span></>}
             </Show>
           </p>
@@ -92,19 +92,19 @@ export function Landing(props: { base: string }) {
         <div class="read-grid">
           <figure class="read-map">
             <SourceTreemap width={640} height={420} depth={8} root="client/src" class="map-detail"/>
-            <figcaption><code>client/src</code> from the same scan. Each tile is a file; its color is its most complex function.</figcaption>
+            <figcaption><code>client/src</code> from the same scan. Each tile is a file. Red and yellow mark the files whose most complex function ranks highest in this folder.</figcaption>
           </figure>
           <dl class="defs">
             <dt>Area</dt>
             <dd>Lines of code: nonblank lines that are not only a comment. Lines inside a function that are not in a nested scope become a <code>(body)</code> tile, so a line is never counted twice.</dd>
             <dt>Color</dt>
-            <dd>The metric you pick in <b>Color</b>. Every metric uses one ramp, from blue (fine) through amber to red (look here). Each metric sets its own stops. For complexity they are 0, 10 and 50.</dd>
-            <dt>Hatching</dt>
+            <dd>The metric you pick in the <b>Color</b> picker, and calm by default. Only the hottest few units in a scope get a color: red marks the hottest 3% of the weight, and yellow the next 5%. A value must also pass a floor from the metric's own scale (for complexity, 10 for red), so a clean scope shows no color. The key under the picker gives the cut-offs.</dd>
+            <dt>Gray</dt>
             <dd>N/A. The metric does not apply to that file, or its tool did not run. Srcly never shows N/A as 0, and the tooltip gives the reason.</dd>
             <dt>Folders</dt>
-            <dd>Each metric has one rollup rule. LOC is a sum. Complexity is the maximum and names the function that sets it. A sum such as LOC colors a folder by its average per file.</dd>
+            <dd>Each metric has one rollup rule. LOC is a sum. Complexity is the maximum and names the function that sets it. A folder shows the worst color of the files it holds.</dd>
             <dt>Moving</dt>
-            <dd>Click a folder to zoom in, and use the breadcrumb or the browser's Back button to go up. Click a file or function to read its source. The <b>All files</b> menu filters by file type, and the explorer can hide or isolate a path.</dd>
+            <dd>Click selects a tile and fills the inspector. Double-click a folder to zoom in, and use the breadcrumb or the browser's Back button to go up. ⌘-click opens a file's source. The <b>All files</b> menu filters by file type, and the explorer can hide or isolate a path.</dd>
           </dl>
         </div>
       </Scope>
@@ -118,7 +118,7 @@ export function Landing(props: { base: string }) {
           </View>
           <View shot={shot('hotspots')} title="Hot Spots" source="client/src/components/HotSpotList.tsx" guide={doc('explore')}
             alt="The Hot Spots list ranking Srcly's files by complexity beside the treemap.">
-            <p>Ranks files and scopes worst first by one or more metrics you pick. N/A rows sit in their own group, because they can't be ranked. Click a row to open its source.</p>
+            <p>Ranks files and scopes worst first by one or more metrics you pick. N/A rows sit in their own group, because they can't be ranked. Click a row to select it, and ⌘-click to open its source.</p>
           </View>
           <View shot={shot('quadrant')} title="2×2" source="client/src/viz/scatter" guide={doc('explore')}
             alt="The Activity 2×2 of Srcly's files, complexity against commits, with the Hot mess quadrant selected.">
@@ -148,7 +148,7 @@ export function Landing(props: { base: string }) {
             <p>Shows what a change did to the codebase: which risk metrics got worse or better, and every changed file with its metric changes. The Treemap and Dependencies tabs show the before and after. Pick an open PR, a branch or a worktree, and step through a PR one commit at a time.</p>
           </View>
         </div>
-        <p class="aside">The symbols and data-flow shots use <code>engine/examples/symbol-graph</code>, a small app in the repository. A trace over the whole Srcly repository takes minutes.</p>
+        <p class="aside">The app also has Changes, Flows and Journeys views. <a href={doc('changes')}>Review changes</a> covers the first. The symbols and data-flow shots use <code>engine/examples/symbol-graph</code>, a small app in the repository. A trace over the whole Srcly repository takes minutes.</p>
       </Scope>
 
       <Scope id="workflows" title="Common workflows" source="server/app/services/reporting.py"
@@ -156,7 +156,7 @@ export function Landing(props: { base: string }) {
         <div class="workflows">
           <Workflow title="Find the refactor that pays off first">
             <li>Set <b>Color</b> to <i>Complexity (max)</i> and look for red inside big tiles.</li>
-            <li>Open <b>Hot Spots</b> and click the top row. The code viewer opens on the function that sets the value.</li>
+            <li>Open <b>Hot Spots</b> and ⌘-click the top row. The code viewer opens on the function that sets the value.</li>
             <li>Switch to <b>2×2</b> with the <i>Activity</i> preset. Files in <i>Hot mess</i> are complex and change often.</li>
           </Workflow>
           <Workflow title="Review what a pull request did">
@@ -278,10 +278,9 @@ function Workflow(props: { title: string; children: JSX.Element }) {
 }
 
 function Legend(props: { metric: MapMetric }) {
-  return <div class="legend" aria-label="Color legend">
-    <span class="legend-ramp" aria-hidden="true"/>
-    <span class="legend-stops"><span>{props.metric.domain[0]}</span><span>{props.metric.domain[1]}</span><span>{props.metric.domain[2]}+ {props.metric.unit}</span></span>
-    <span class="legend-na"><i class="swatch na" aria-hidden="true"/> N/A</span>
+  const label = (band: Band) => band.level === 'na' ? 'N/A' : band.min === band.max ? `${props.metric.unit} ${num(band.min!)}` : `${props.metric.unit} ${num(band.min!)}–${num(band.max!)}`;
+  return <div class="legend" aria-label="Color key">
+    <For each={signalFor(props.metric).bands}>{band => <span class="legend-key"><i class="swatch" data-level={band.level} aria-hidden="true"/> {label(band)} <span>{num(band.count)}</span></span>}</For>
   </div>;
 }
 

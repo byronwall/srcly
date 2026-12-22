@@ -31,7 +31,7 @@ The first scan can take longer than a later visit because the local cache can re
 Start with a question. For example: “Which function has the highest complexity in this folder?”
 
 1. Start in the treemap. Area represents lines of code; color represents the selected metric.
-2. Choose Complexity in the metric controls. A darker or stronger color indicates more of the selected metric under its legend.
+2. Choose Complexity in the metric controls. Color is calm by default: only the hottest few units in a scope turn red or yellow, and the key under the Color picker gives the cut-offs.
 3. Open Hot Spots or sort the explorer by complexity to find a high-ranked function or file.
 4. Select the row or tile. Read the value, metric witness, and source lines in the code viewer.
 5. Check whether the measurement applies and whether a checker finding or dependency adds useful context.
