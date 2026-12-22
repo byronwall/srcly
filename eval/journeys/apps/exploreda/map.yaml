@@ -1,0 +1,165 @@
+# explorEDA's workspace, opened on the bundled order book example (500 synthetic orders, saved in the browser).
+# Written from the code at 71066df8, before the app was opened. Each p comes from docs/journeys/README.md › Odds.
+map: exploreda-workspace
+title: explorEDA workspace
+subtitle: The order book example and the five jobs an analyst does in it
+modalities: [click]
+verbs: [Click, Scroll, Hover, Read, Choose, Type]
+groups:
+  shell: Around the charts
+  tabs: Saved views
+  chart: On one chart
+
+surfaces:
+  toolbar:
+    title: Workspace toolbar
+    group: shell
+    global: true
+    controls: [view tabs, Add chart, Fields, Rows, Schema diagram, Calculations, Theme, Colors, Grid, Chart spec, Workspace actions, Undo, Redo]
+    note: Tabs and Add chart carry text. The rest are icons with a tooltip.
+    files: [packages/explorEDA/src/components/PlotManager.tsx, packages/explorEDA/src/components/plot/ChartCreationButtons.tsx, apps/demo/src/SavedViewTabs.tsx, apps/demo/src/demos/analyses/shop.ts]
+  status_bar:
+    title: Status bar
+    group: shell
+    global: true
+    controls: [row count, Filter, filter chips, Clear all filters]
+    note: Sticks to the bottom of the window while the charts scroll.
+    files: [packages/explorEDA/src/components/ActiveFilterStatus.tsx, packages/explorEDA/src/components/WorkspaceFilterEditor.tsx]
+  order_book:
+    title: Order book tab
+    group: tabs
+    controls: [Matching orders, Revenue in this selection, Average order value, Orders by category, Sales channels, Order value by category, Revenue by region]
+    note: The first tab. Metric cards on top, bar charts under them, and more charts below the fold.
+    files: [apps/demo/src/demos/analyses/shop.ts, packages/explorEDA/src/components/charts/RowChart/RowChart.tsx, packages/explorEDA/src/components/charts/MetricCard/MetricCard.tsx, packages/explorEDA/src/components/charts/BoxPlot/BoxPlot.tsx]
+  orders_table:
+    title: Orders in this selection
+    group: tabs
+    part_of: order_book
+    controls: [a column name that sorts, a column filter shown on hover, Search rows, Export rows as CSV]
+    note: The last chart on the tab, about 1,300 px down. The first click on a column sorts smallest first.
+    files: [packages/explorEDA/src/components/charts/DataTable/DataTable.tsx, packages/explorEDA/src/components/charts/DataTable/DataTableHeader.tsx, packages/explorEDA/src/components/charts/DataTable/DataTableToolbar.tsx, packages/explorEDA/src/components/charts/DataTable/DataTableBody.tsx]
+  calendar:
+    title: Calendar tab
+    group: tabs
+    controls: [Daily revenue through 2024, Monthly revenue by channel, Matching orders, Orders on the selected dates]
+    files: [apps/demo/src/demos/analyses/shop.ts, packages/explorEDA/src/components/charts/Calendar/CalendarHeatmap.tsx, packages/explorEDA/src/components/charts/LineChart/TimeSeriesChart.tsx]
+  chart_header:
+    title: Chart header
+    group: chart
+    controls: [the title, a settings icon, a duplicate icon, a details icon, a delete icon]
+    note: The icons have opacity 0 until the pointer is over the header line itself, not over the chart.
+    files: [packages/explorEDA/src/components/PlotChartPanel.tsx, packages/explorEDA/src/index.css]
+  chart_settings:
+    title: Chart settings
+    group: chart
+    controls: [Data, Facets, Axes, Filters, Labels, Group by, Chart title]
+    note: A popover beside the chart. Every change applies at once.
+    files: [packages/explorEDA/src/components/ChartSettingsContent.tsx, packages/explorEDA/src/components/charts/BoxPlot/BoxPlotSettingsPanel.tsx, packages/explorEDA/src/components/settings/LabelsSettingsTab.tsx, packages/explorEDA/src/components/ComboBox.tsx]
+  add_chart:
+    title: Add a chart
+    group: chart
+    controls: [Chart type, Fields, a live preview, Add to grid, Cancel, Measure, Data Field, Operation]
+    note: Opens on a histogram. Nothing is saved until the chart is placed.
+    files: [packages/explorEDA/src/components/plot/AddChartDialog.tsx, packages/explorEDA/src/components/plot/ChartDraftContext.tsx, packages/explorEDA/src/components/charts/RowChart/RowChartSettingsPanel.tsx, packages/explorEDA/src/components/charts/RowChart/definition.ts]
+  placement:
+    title: Placement bar
+    group: chart
+    controls: [Place chart, Back, an outline of the new chart on the grid]
+    note: A second confirm after Add to grid. Arrow keys move the outline.
+    files: [packages/explorEDA/src/components/plot/ChartPlacementLayer.tsx]
+
+transitions:
+  - {from: toolbar, to: order_book, label: "the Order book tab"}
+  - {from: toolbar, to: calendar, label: "the Calendar tab"}
+  - {from: toolbar, to: add_chart, label: Add chart}
+  - {from: order_book, to: chart_header, label: "hover a chart's title line"}
+  - {from: chart_header, to: chart_settings, label: "the settings icon"}
+  - {from: add_chart, to: placement, label: Add to grid}
+  - {from: placement, to: order_book, label: Place chart}
+
+scenarios:
+  - id: average_web_home
+    title: Average value of a web order for home goods
+    who: A shop owner looking at last year's orders
+    question: What does a web order for home goods bring in on average?
+    expect:
+      - {value: "$267.37 across 84 orders", where: "Order book tab › Average order value"}
+    paths:
+      - name: Click two bars, read the card
+        kind: click
+        steps:
+          - {at: order_book, verbs: [Click], do: "the Web bar in Sales channels", see: "Web stays colored, the other bars fade, and every card and chart narrows", p: 0.85, why: "A visible mark that filters, told about once. Nothing on the bar says it can be clicked."}
+          - {at: order_book, verbs: [Click], do: "the Home bar in Orders by category", see: "The row count drops to 84 of 500", p: 0.85, why: "The same kind of mark, on the chart above."}
+          - {at: order_book, verbs: [Read], do: "Average order value at the top", p: 0.97, why: "A labelled value, in view without scrolling."}
+    wrong_turns:
+      - {at: status_bar, turn: "Opens Filter in the status bar and picks a field", cost: "Works, in more steps"}
+
+  - id: biggest_order_two_channels
+    title: The biggest store order, then the biggest wholesale order
+    who: A shop owner who wants the two rows, not a chart
+    question: Which single order was the biggest in stores, and which in wholesale?
+    expect:
+      - {value: "Store: 16 May 2024, Chef Pan, $1,395.45", where: "Orders in this selection, first row"}
+      - {value: "Wholesale: 17 May 2024, USB Hub, $858.22", where: "Orders in this selection, first row"}
+    paths:
+      - name: Filter, sort the table, swap the filter
+        kind: click
+        steps:
+          - {at: order_book, verbs: [Click], do: "the Store bar in Sales channels", p: 0.85, why: "A visible mark that filters, told about once."}
+          - {at: orders_table, verbs: [Scroll, Click], do: "the Revenue column name", see: "Rows sort smallest first", p: 0.65, why: "The table is the last chart, well below the fold, and nothing says that a column name sorts."}
+          - {at: orders_table, verbs: [Click], do: "Revenue again, for largest first", p: 0.85, why: "The arrow and the tiny amounts show that the order is the wrong way round."}
+          - {at: orders_table, verbs: [Read], do: "the first row", p: 0.97, why: "Labelled columns hold the date, product and amount."}
+          - {at: order_book, verbs: [Scroll, Click], do: "Store again to release it, and Wholesale", see: "Only Wholesale stays colored", p: 0.65, why: "A click adds a channel, it does not replace the last one. With both on, the top row is still the store order."}
+          - {at: orders_table, verbs: [Read], do: "the first row again", p: 0.97, why: "The sort stays, and the same columns hold the answer."}
+    wrong_turns:
+      - {at: order_book, turn: "Clicks Wholesale and leaves Store on", cost: "The table shows both channels, and the store order stays on top"}
+
+  - id: what_made_the_best_month
+    title: What made the best month
+    who: A shop owner planning next year
+    question: Which month took the most money, and was it a good month or one freak order?
+    expect:
+      - {value: "November, because of one $26,950.81 order on 29 November", where: "Calendar tab"}
+    paths:
+      - name: Calendar tab, then the darkest day
+        kind: click
+        steps:
+          - {at: calendar, via: [toolbar], verbs: [Click], do: "the Calendar tab", p: 0.85, why: "Text tabs in the toolbar. Calendar is close to, but not, the word month."}
+          - {at: calendar, verbs: [Read], do: "the highest point of Monthly revenue by channel", see: "Web peaks in November", p: 0.85, why: "Reading a peak from three lines is interpretation, not a labelled value."}
+          - {at: calendar, verbs: [Click], do: "the one dark day in November in Daily revenue through 2024", see: "Every chart narrows to that day", p: 0.85, why: "A visible mark that filters, told about once."}
+          - {at: calendar, verbs: [Read], do: "that day's order in Orders on the selected dates", p: 0.85, why: "A labelled value, but the table is the last chart on the tab and sits below the fold."}
+
+  - id: compare_regions_in_the_box_plot
+    title: Make an existing chart compare regions
+    who: An analyst tidying a dashboard for a colleague
+    question: Can the chart of order value by category show regions instead, with a heading that says so?
+    expect:
+      - {value: "The box plot groups Revenue by Region and its title names region", where: "Order book tab"}
+    paths:
+      - name: Chart settings
+        kind: click
+        steps:
+          - {at: chart_settings, via: [order_book, chart_header], verbs: [Scroll, Hover, Click], do: "the settings icon in the chart's header", p: 0.4, hidden: hover, told: false, why: "The icons are invisible until the pointer is on the title line. The tooltip that names the icon needs the icon first."}
+          - {at: chart_settings, verbs: [Click], do: Group by, see: "A searchable list of fields", p: 0.85, why: "A labelled control in a side panel, on the tab that opens first."}
+          - {at: chart_settings, verbs: [Choose], do: "Region from the list", see: "Four boxes, one per region", p: 0.95, why: "Type or pick a known name in a short list."}
+          - {at: chart_settings, verbs: [Click], do: "the Labels tab", p: 0.85, why: "One of several small tabs. The old title does not change by itself, so the person must notice it."}
+          - {at: chart_settings, verbs: [Type], do: "a new title in Chart title", p: 0.95, why: "A visible, labelled box."}
+    wrong_turns:
+      - {at: chart_header, turn: "Right-clicks the chart", cost: "Gets a menu that only copies or saves an image"}
+
+  - id: add_average_delivery_by_region
+    title: Add a chart of average delivery time by region
+    who: An analyst who needs one more chart on the dashboard
+    question: Can I see the average delivery time for each region beside the other charts?
+    expect:
+      - {value: "A new chart on the tab with the average of Delivery Days by Region", where: "Order book tab"}
+    paths:
+      - name: Add chart, set an average, place it
+        kind: click
+        steps:
+          - {at: add_chart, via: [toolbar], verbs: [Click], do: Add chart, see: "A dialog with chart types and a preview", p: 0.95, why: "A visible button labelled in the person's words."}
+          - {at: add_chart, verbs: [Click], do: "Row Chart or Bar Chart", see: "The Fields step opens", p: 0.85, why: "One of 25 types, grouped by question. Two of them do this job."}
+          - {at: add_chart, verbs: [Choose], do: "New average of a field… under Measure", p: 0.65, why: "Averaging sits in a list named Measure (Operation on a bar chart) that starts at Count rows."}
+          - {at: add_chart, verbs: [Choose], do: "Delivery Days as the field to average", p: 0.85, why: "The app picks another number first and draws a finished-looking chart, so the person must notice the new picker."}
+          - {at: placement, verbs: [Click], do: Add to grid, p: 0.95, why: "The main button of the dialog."}
+          - {at: order_book, verbs: [Click], do: Place chart, p: 0.85, why: "A second confirm in a bar over the grid. A person can take the outline for the finished chart."}
