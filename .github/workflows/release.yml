@@ -64,20 +64,26 @@ jobs:
 
   engine:
     needs: changes
-    if: false
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/setup
       - name: Typecheck engine
+        if: matrix.shard == 1
         working-directory: engine
         run: pnpm typecheck
       - name: Lint engine
+        if: matrix.shard == 1
         working-directory: engine
         run: pnpm lint
       - name: Test engine
         working-directory: engine
-        run: pnpm test
+        run: pnpm test --shard=${{ matrix.shard }}/2
 
   package:
     needs: changes
@@ -141,22 +147,24 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [dataflow, recovery, rest]
+        part: [flow-a, flow-b, recovery, rest]
     env:
       PART: ${{ matrix.part }}
       DATAFLOW: "(^| )dataflow\\.spec\\.ts "
+      FLOW_B: "(^| )dataflow\\.spec\\.ts (Field labels on|Stale sources|Data flow in dark mode|Symbol view on|the trace question names)"
       RECOVERY: "(^| )(recovery|journeys|changes|scatter)\\.spec\\.ts "
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/setup
       - name: Install Chromium
         working-directory: client
-        run: pnpm exec playwright install --with-deps --only-shell chromium
+        run: pnpm exec playwright install --with-deps chromium
       - name: Browser smoke
         working-directory: client
         run: |
           case "$PART" in
-            dataflow) pnpm e2e --grep "$DATAFLOW" ;;
+            flow-a) pnpm e2e --grep "$DATAFLOW" --grep-invert "$FLOW_B" ;;
+            flow-b) pnpm e2e --grep "$FLOW_B" ;;
             recovery) pnpm e2e --grep "$RECOVERY" ;;
             *) pnpm e2e --grep-invert "$DATAFLOW|$RECOVERY" ;;
           esac
