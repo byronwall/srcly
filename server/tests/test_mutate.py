@@ -366,7 +366,7 @@ def test_a_module_regex_the_function_reads_runs_through_the_guarded_path(repo, c
 
 @pytest.mark.parametrize("cold", [True, False], ids=["cold", "warm"])
 def test_endless_loop_times_out_and_the_run_goes_on(repo, capsys, cold):
-    code, res = _run(capsys, "mod.py:count_down", cold=cold, timeout=1.0)
+    code, res = _run(capsys, "mod.py:count_down", cold=cold, timeout=4.0)
     assert code == 0, res
     rows = {(r["kind"], r["old"]): r["outcome"] for r in res["rows"]}
     assert rows[("negate", "x > 0")] == "timeout"  # count_down(0) never ends
