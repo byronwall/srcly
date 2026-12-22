@@ -222,7 +222,7 @@ describe("resolveTreeAt", () => {
     expect(resolveTreeAt(tree, root, "a/b.py#nope")).toMatchObject({ match: "scope", at: "a/b.py" });
   });
 
-  it("tells same-named siblings apart, and follows one whose line moved", () => {
+  it("tells same-named siblings apart, and never guesses which one a stale link meant", () => {
     const scope = (path: string, name: string, start_line: number, children: object[] = []) => ({ path: `/r/a.tsx::${path}`, name, start_line, children });
     const t = {
       path: "/r", name: "root", children: [
@@ -238,7 +238,8 @@ describe("resolveTreeAt", () => {
       ],
     };
     expect(resolveTreeAt(t, root, "a.tsx#App::useEffect(ƒ)@30")).toMatchObject({ match: "exact", node: { start_line: 30 } });
-    expect(resolveTreeAt(t, root, "a.tsx#App::useEffect(ƒ)@28::run")).toMatchObject({ match: "moved", at: "a.tsx#App::useEffect(ƒ)@30::run" });
+    expect(resolveTreeAt(t, root, "a.tsx#App::useEffect(ƒ)@28::run")).toMatchObject({ match: "missing", at: "a.tsx#App" });
+    expect(resolveTreeAt(t, root, "a.tsx#App@9")).toMatchObject({ match: "missing", at: "a.tsx" });
     // An old link with no line could mean either: show the scope around them, never the first.
     expect(resolveTreeAt(t, root, "a.tsx#App::useEffect(ƒ)")).toMatchObject({ match: "missing", at: "a.tsx#App" });
     expect(resolveTreeAt(t, root, "a.tsx#li::before")).toMatchObject({ match: "exact", node: { start_line: 60 } });

@@ -229,30 +229,32 @@ function AppContent(props: { active: boolean }) {
   });
   const currentRoot = () => resolved()?.node ?? null;
 
+  /** An error notice. While a scan is loading, its "Analyzed …" toast would hide it, so it waits. */
+  const tell = (message: string) => {
+    if (loading()) pendingNotice = message;
+    else notify(message, "error");
+  };
+
   // A location whose path is gone (deleted file, different repo): show the
   // nearest ancestor that exists. Graph-only places (packages, files the scan
   // skips) are left alone while the graph shows them.
   createEffect(() => {
     const r = resolved();
     if (!r || location().view !== "treemap") return;
-    // An edit moved the scope: the URL follows it to its new line.
-    // Naming the selection and the open code keeps them: this is the same place, not a new one.
-    if (r.match === "moved") return replace({ at: r.at, sel: location().sel, code: location().code });
     if (r.match !== "missing") return;
     const message = `${location().at} isn't in this scan; showing ${r.at || "the root"}`;
-    replace({ at: r.at });
-    // While a scan is loading, its "Analyzed …" toast would hide this one.
-    if (loading()) pendingNotice = message;
-    else notify(message, "error");
+    // The same file is still on screen: its open code stays open.
+    replace({ at: r.at, code: splitAt(r.at).file === splitAt(location().at).file ? location().code : undefined });
+    tell(message);
   });
 
-  // The selection follows its scope to a new line too: the path and the inspector must name one scope.
+  // A selected scope that is gone, or starts on another line now, clears: the path and the inspector must name one scope.
   createEffect(() => {
     const { sel, view } = location();
     const data = scanOwnsLocation() ? visualizationData() : null;
-    if (!data || !sel || !hasInspector(view)) return;
-    const r = resolveTreeAt(data, rootPath(), sel);
-    if (r.match === "moved") replace({ sel: r.at });
+    if (!data || !sel || !hasInspector(view) || resolveTreeAt(data, rootPath(), sel).match !== "missing") return;
+    replace({ sel: undefined });
+    tell(`${sel} isn't in this scan; nothing is selected`);
   });
 
   const zoomTo = (node: any) => {
