@@ -1,41 +1,52 @@
-"""Data-flow rule cells (C8): measured only in the data-flow program; N/A with the saved signals' own reason when they
+"""Data-flow rule cells (C8): measured only in the data-flow program; N/A with the saved facts' own reason when they
 are not current; a file no data-flow check reads (``.py``) is N/A without making its folder partial.
 
-Signals come as ``dataflow.signals.snapshot`` builds them: ``ok`` with the engine result, or ``na`` with why.
+Facts come as ``dataflow.facts.snapshot`` builds them: ``ok`` with the engine result, or ``na`` with why.
 """
 
 from pathlib import Path
 
-from app.services.dataflow.signals import NOT_RUN, Signals
+from app.services.dataflow.facts import NOT_IN_PROGRAM, NOT_RUN, FactsReport
+from app.services.dataflow.saved import RUNNING
 from app.services.findings import surface
 from app.services.findings.model import FindingsResult
 from app.services.findings.projection import Projection
-from tests.test_dataflow_signals import _result
+from tests.test_dataflow_facts import _result
 
 RULE = "impossible-defense"
 
 
-def _view(root: Path, flow):
-    files = frozenset(str(root / n) for n in ("src/a.tsx", "src/b.ts", "src/x.py", "other/c.tsx"))
-    return Projection(root, FindingsResult(root=str(root), status="ok"), flow, files)
+def _view(root: Path, flow, running: bool = False):
+    files = frozenset(str(root / n) for n in ("src/app.ts", "src/View.tsx", "src/x.py", "other/c.tsx"))
+    return Projection(root, FindingsResult(root=str(root), status="ok"), flow, files, running)
 
 
-def test_dataflow_cells_follow_the_program_and_the_signals_state(tmp_path: Path):
+def test_dataflow_cells_follow_the_program_and_the_facts_state(tmp_path: Path):
     root = tmp_path.resolve()
-    view = _view(root, Signals(str(root), "ok", result=_result()))
-    assert view.cell(RULE, at="src/b.ts") == {"count": 1, "errors": 0, "state": "measured", "reason": ""}
+    view = _view(root, FactsReport(str(root), "ok", result=_result()))
+    assert view.cell(RULE, at="src/app.ts") == {"count": 2, "errors": 0, "state": "measured", "reason": ""}
     c = view.cell(RULE, at="other/c.tsx")
-    assert (c["count"], c["state"]) == (None, "unchecked") and "Not in the data-flow program" in c["reason"]
+    assert (c["count"], c["state"], c["reason"]) == (None, "unchecked", NOT_IN_PROGRAM)
     py = view.cell(RULE, at="src/x.py")
     assert (py["count"], py["state"]) == (None, "none")
     # The .py file is outside the check's domain: src is measured, not partial.
-    assert view.cell(RULE, at="src") == {"count": 3, "errors": 0, "state": "measured", "reason": ""}
+    assert view.cell(RULE, at="src") == {"count": 2, "errors": 0, "state": "measured", "reason": ""}
+    # The relay rules count in no facts metric: measured wherever the check read the file, never N/A there.
+    for rule, n in (("context-relay", 1), ("broad-prop-bundle", 0)):
+        assert view.cell(rule, at="src/View.tsx") == {"count": n, "errors": 0, "state": "measured", "reason": ""}, rule
+        assert view.cell(rule, at="src/app.ts")["state"] == "measured", rule
     # The view's data-flow note names why at the folder asked for.
-    assert surface.payload(view, at="other")["dataflow"]["here"].startswith("Not in the data-flow program")
+    assert surface.payload(view, at="other")["dataflow"]["here"] == NOT_IN_PROGRAM
     assert surface.payload(view, at="src")["dataflow"]["here"] == ""
 
-    # Signals that are not current: every file reads their reason; with none at all, that no run exists.
-    for flow, why in ((Signals(str(root), "na", NOT_RUN), NOT_RUN), (None, "No data-flow run for these files")):
-        view = _view(root, flow)
-        for at in ("src/b.ts", "src"):
-            assert view.cell(RULE, at=at) == {"count": None, "errors": None, "state": "unchecked", "reason": why}, (flow, at)
+    # Facts that are not current: every file reads their reason; with none at all, that no run exists; while the
+    # check runs, pending, as the facts metric column shows it.
+    for flow, running, want in (
+        (FactsReport(str(root), "na", NOT_RUN), False, ("unchecked", NOT_RUN)),
+        (None, False, ("unchecked", NOT_RUN)),
+        (FactsReport(str(root), "na", NOT_RUN), True, ("pending", RUNNING)),
+    ):
+        view = _view(root, flow, running)
+        for at in ("src/app.ts", "src"):
+            got = view.cell(RULE, at=at)
+            assert (got["count"], got["state"], got["reason"]) == (None, *want), (flow, running, at)

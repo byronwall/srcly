@@ -116,7 +116,7 @@ class Projection:
         self, root: Path, result: FindingsResult, flow: "Optional[FactsReport]" = None, files: Optional[frozenset[str]] = None,
         flow_running: bool = False,
     ) -> None:
-        from app.services.dataflow.facts import LISTED, RULE_METRIC
+        from app.services.dataflow.facts import COUNTED, LISTED
 
         self.root, self.result, self.flow, self.flow_running = root, result, flow, flow_running
         self.files = files or frozenset()
@@ -131,9 +131,10 @@ class Projection:
             r for t in result.tools if t.rules is not None and t.tool not in ("tsc", "eslint", "ruff", "ast-grep") for r in t.rules
         )
         # The data-flow rules each file was measured for: the facts metric column's own numbers, so the two agree
-        # (repeated forks need JSX, impossible defenses a null proof).
+        # (repeated forks need JSX, impossible defenses a null proof). A rule the facts count in no metric (the
+        # relay rules) is measured wherever the check read the file.
         flow_rules = {
-            path: frozenset(r for r in LISTED if values.get(RULE_METRIC[r]) is not None)
+            path: frozenset(r for r in LISTED if r not in COUNTED or values.get(COUNTED[r]) is not None)
             for path, values in (flow.per_file() if flow is not None and flow.status == "ok" else {}).items()
         }
         # Each file's signature: its extension, the data-flow rules measured in it (None: not read), and for each run that reaches it (its
@@ -197,7 +198,7 @@ class Projection:
             if in_flow is None:
                 return "unchecked", facts.NOT_IN_PROGRAM
             if rule not in in_flow:
-                return "unchecked", facts.NO_JSX if facts.RULE_METRIC[rule] == facts.FORKS else facts.NO_NULL_PROOF
+                return "unchecked", facts.NO_JSX if facts.COUNTED[rule] == facts.FORKS else facts.NO_NULL_PROOF
             return "measured", ""
         tools = self.result.tools
         speaking = [(i, covers, scope, unread) for i, covers, scope, unread in runs if self._speaks(i, rule)]
