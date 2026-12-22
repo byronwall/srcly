@@ -1,0 +1,24 @@
+{
+  "minutes-so-far": {
+    "goal": "Calla's parent asks how much she has played so far. Work out how many minutes she has had on the field, in all, over the four games your team has finished. Nobody kept a record during those games, but everyone played as planned, so the plans are what counts. Give the number of minutes.",
+    "marked": true,
+    "wrong_pick": "Reads Calla's figure in the card of season minutes on the dashboard. It says 161 min beside her name. It includes 35 minutes of the plan for the next game, which has not been played. The right figure is 126.",
+    "steps": [
+      { "if_wrong": "looks-done", "actions": 1 },
+      { "if_wrong": "recovers", "actions": 1 },
+      { "if_wrong": "recovers", "actions": 0 }
+    ]
+  },
+  "player-left": {
+    "goal": "Two changes to your team. Greer has moved away and will not play for you again, so the app should stop counting her as a current player, but the games she already played must stay on record. And Linnea has a new shirt: she now wears number 21. You are done when the app shows both.",
+    "marked": false,
+    "wrong_pick": "Presses the bin on Greer's row. The app refuses, shows an error that says players with history must be marked inactive, and Greer's row does not change.",
+    "steps": [
+      { "if_wrong": "recovers", "actions": 1 },
+      { "if_wrong": "recovers", "actions": 1 },
+      { "if_wrong": "recovers", "actions": 1 },
+      { "if_wrong": "recovers", "actions": 2 },
+      { "if_wrong": "recovers", "actions": 1 }
+    ]
+  }
+}
