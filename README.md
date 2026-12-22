@@ -8,7 +8,7 @@ uvx srcly
 
 That scans the enclosing Git repository and opens the app in your browser. It needs [uv](https://docs.astral.sh/uv/); uv fetches Python 3.13 if you lack it. Pass a path (`uvx srcly ~/code/app`) or `.` to scan only the current folder. `--port`, `--host` and `--no-open` change how the local server starts.
 
-[Website](https://byronwall.github.io/srcly/) · [Get started](https://byronwall.github.io/srcly/docs/get-started/) · [CLI guide](https://byronwall.github.io/srcly/docs/cli/) · [Changelog](https://byronwall.github.io/srcly/changelog/) · [Project page](https://byroni.us/projects/srcly)
+[Website](https://byronwall.github.io/srcly/) · [Get started](https://byronwall.github.io/srcly/docs/get-started/) · [CLI guide](https://byronwall.github.io/srcly/docs/cli/) · [Changelog](https://byronwall.github.io/srcly/docs/changelog/) · [Project page](https://byroni.us/projects/srcly)
 
 ![The treemap of srcly's own repository beside the explorer tree](site/public/screenshots/treemap.jpg)
 
