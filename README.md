@@ -115,3 +115,7 @@ git clone https://github.com/byronwall/srcly && cd srcly
 `AGENTS.md` describes the layout. `docs/CODE_MAP.md` maps the code to its parts. The site in `site/` has its own README.
 
 Releases use [release-please](https://github.com/byronwall/srcly/actions/workflows/release-please.yml): give a PR a Conventional Commit title such as `fix: correct scan progress`, then squash merge it. Merging the release PR tags the release and publishes it to PyPI. See [docs/releases.md](docs/releases.md).
+
+## License
+
+[MIT](LICENSE)
