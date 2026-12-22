@@ -3,7 +3,7 @@ import { For, Show, createMemo, createSignal, onCleanup, onMount } from 'solid-j
 import catalog from './data/catalog.json';
 import { COMMANDS } from './commands';
 
-const docs = import.meta.glob('./docs/pages/*.md', { query: '?raw', import: 'default', eager: true }) as Record<string, string>;
+import { docs } from './docsSource';
 
 type Entry = { title: string; kind: string; href: string; text: string };
 

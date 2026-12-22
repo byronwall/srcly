@@ -18,6 +18,7 @@ The browser adds section-linked guide search, copy buttons, and a full-size scre
 ## Content
 
 - The landing page (`src/Landing.tsx`) is the user guide in one page: install, how to read the treemap, the views, workflows, the command line, a reference, and a short "How I built it".
+- The Changelog page (`docs/changelog/`) is not a file in `src/docs/pages/`. `src/changelog.ts` turns the repository's `CHANGELOG.md`, which release-please writes, into a docs page when the site builds. `pages.yml` also runs when `CHANGELOG.md` changes, so each release updates the page with no manual step.
 - The reference tables (`src/Reference.tsx`) read `src/data/catalog.json`, Srcly's own metric catalog. Do not retype metric definitions.
 - The longer guides are Markdown in `src/docs/pages/`. Add a new page to the navigation in `src/App.tsx`. Also add it to the `order` list in `scripts/prerender.mjs`, which writes the agent files.
 - The build writes files for agents: `llms.txt` (an index), `llms-full.txt` (every guide plus the metric reference), `metrics.md`, and an `index.md` beside each guide.
