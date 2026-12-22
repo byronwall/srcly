@@ -1,3 +1,5 @@
+from pathlib import Path
+
 import tree_sitter_typescript as tstypescript
 from tree_sitter import Language, Parser, Node
 from typing import List, Set, Dict
@@ -10,6 +12,7 @@ from app.services import comment_noise
 from app.services.analysis_types import FileMetrics, FunctionMetrics, add_cognitive, cognitive_nesting, is_executable_scope, iter_executable_scopes
 from app.services.markers import MarkerSink
 from app.services.typescript.components import find_components
+from app.services.typescript.template_regions import REGION_SCANNERS, parse_regions
 
 _COMPLEXITY_NOTES = {
     'if_statement': 'if', 'for_statement': 'for', 'for_in_statement': 'for',
@@ -86,12 +89,11 @@ class TreeSitterAnalyzer:
         parser = self.ts_parser if file_path.endswith('ts') else self.tsx_parser
         lines = content.splitlines()
         component = None
-        if file_path.lower().endswith('.astro'):
-            from app.services.typescript.template_regions import astro_regions, parse_regions
-
-            regions = astro_regions(content)
+        if scan_regions := REGION_SCANNERS.get(Path(file_path).suffix.lower()):
+            regions = scan_regions(content)
             roots = list(parse_regions(content, regions, TYPESCRIPT_LANGUAGE, TSX_LANGUAGE))
-            # The file is one component: Astro compiles the frontmatter and template into one render
+            # The file is one component: Astro, Svelte and Vue compile the template (with Astro's
+            # frontmatter, Svelte's instance script or Vue's <script setup>) into one render
             # function, so every region's branches count on it, as a .tsx component's own body does
             # (a <script>'s module-level code too, so a scope's value and its lines agree). Every
             # other scope in the file nests inside it, so treemap areas never overlap. The name is
@@ -130,7 +132,13 @@ class TreeSitterAnalyzer:
             top_level_functions.append(component)
             scopes = component.children
         active = [{'metrics': component, 'base_nesting': 0, 'visiting_jsx_root': None}] if component else []
-        for root in roots:
+        for i, root in enumerate(roots):
+            if component and (block := regions[i][2].partition("branch:")[2]):
+                # A template block such as {#if x} or v-for="x in xs" is one decision on the component.
+                owner = _add_decision_point(active)
+                self._mark('complexity', root, block, owner=owner, amount=1)
+                add_cognitive(active, 1, propagate=True)
+                self._mark('cognitive_complexity', root, f"+1 {block}")
             self._scan_tree(root, scopes, list(active), 0)
         
         # Compute derived metrics

@@ -16,7 +16,18 @@ Each part is parsed at its own byte offsets in the file, so every line number, s
 
 Astro compiles the frontmatter and template into one render function, so srcly reads each file as one scope, `(component)`, that holds every other scope. Every branch in the file counts on it, the inline scripts' module-level code included, so a scope's value and the lines Code View marks for it agree. A callback in the template or a function in the frontmatter is its own scope inside it.
 
-Astro files get the TypeScript metrics (language `astro`). They get no React/Solid component metrics: those measure a component function's hooks and props. The Imports, Symbols and Data flow views and the findings checkers do not read `.astro` files.
+Astro files get the TypeScript metrics (language `astro`). They get no React/Solid component metrics: those measure a component function's hooks and props.
+
+## Svelte and Vue Components
+
+`.svelte` and `.vue` files work the same way: the same scanner (`svelte_regions`, `vue_regions`) finds the code, each part is parsed in place, and the file is one `(component)` scope. They get the TypeScript metrics (languages `svelte` and `vue`).
+
+- **Scripts**: every `<script>` with no `lang` or a JavaScript or TypeScript `lang` (Svelte's instance and module scripts, Vue's `<script>` and `<script setup>`). A script with another `lang`, such as CoffeeScript, is not code.
+- **Svelte template**: each `{...}` in the template, in an attribute, and inside a quoted attribute value (`class="a {b}"`). In a block tag, only the expression is code: `x` in `{#if x}` and `{:else if x}`, `items` in `{#each items as item}`, `p` in `{#await p then v}`, and the expression of `{#key}`, `{@html}` and `{@render}`. `{@const a = b}` is a declaration. `{:else}`, `{/if}`, `{#snippet …}` and `{@debug …}` hold no expression.
+- **Vue template**: each `{{ ... }}` interpolation, and the value of each directive: `:prop`/`v-bind`, `v-if`, `v-else-if`, `v-show`, `v-model`, `v-html` and the source of `v-for` (`items` in `item in items`). An `@event`/`v-on` value is parsed as statements, so `count++; save()` works. Slot props (`v-slot`, `#name`) are parameter lists, not code. A plain attribute value is never code, even when it holds `{{ }}`.
+
+A template block that branches or loops adds 1 to the component's complexity: `{#if}`, `{:else if}` and `{#each}` in Svelte, `v-if`, `v-else-if` and `v-for` in Vue. Code View marks it on the block's expression with the block's name as the note, so `{#if}` reads like an `if`.
+ The Imports, Symbols and Data flow views and the findings checkers do not read `.astro` files.
 
 ## Static Analysis
 

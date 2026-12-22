@@ -7,6 +7,8 @@ describe("guessLangFromPath", () => {
     expect(guessLangFromPath("foo.ts")).toBe("ts");
     expect(guessLangFromPath("foo.jsx")).toBe("jsx");
     expect(guessLangFromPath("foo.astro")).toBe("astro");
+    expect(guessLangFromPath("foo.svelte")).toBe("svelte");
+    expect(guessLangFromPath("foo.vue")).toBe("vue");
     expect(guessLangFromPath("foo.js")).toBe("js");
     expect(guessLangFromPath("foo.json")).toBe("json");
     expect(guessLangFromPath("foo.py")).toBe("python");

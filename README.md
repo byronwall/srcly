@@ -127,7 +127,7 @@ Your own lint rules: put ast-grep YAML rules in `.srcly/rules/`, and srcly repor
 - **Code viewer with syntax highlighting**
   - Click any file or function tile to open a modal with the underlying source.
   - Uses [Shiki](https://github.com/shikijs/shiki) for fast, dark-theme syntax highlighting.
-  - Supports common languages (`.py`, `.ts`, `.tsx`, `.js`, `.jsx`, `.astro`, `.html`, `.css`, `.json`, `.md`, shell, etc.).
+  - Supports common languages (`.py`, `.ts`, `.tsx`, `.js`, `.jsx`, `.astro`, `.svelte`, `.vue`, `.html`, `.css`, `.json`, `.md`, shell, etc.).
   - Markdown files render as a preview, and notebooks are converted to virtual text for inspection.
 - **Dependency graph**
   - Shows TypeScript/TSX import relationships, including external packages and nearby `tsconfig` path aliases.
@@ -146,7 +146,7 @@ The backend lives in the `server/app` package and is exposed as a FastAPI app.
   - Recursively walks the directory tree, skipping ignored directories like `node_modules`, `dist`, `.git`, and any patterns from `.gitignore`.
 - **Static analysis**
   - Uses `lizard` for broad source-file coverage.
-  - Uses tree-sitter analyzers for TypeScript/TSX (and the script parts of Astro components), CSS/SCSS, Markdown, notebooks, and Python-specific enrichment.
+  - Uses tree-sitter analyzers for TypeScript/TSX (and the code in Astro, Svelte and Vue components), CSS/SCSS, Markdown, notebooks, and Python-specific enrichment.
   - Extracts function/scope definitions, cyclomatic complexity, LOC, comment noise, nesting, React/Solid components, and language-specific metrics per file and per function where available.
   - Runs files in separate worker processes with per-file hard timeouts so one bad file does not hang the full scan.
 - **Structure building**

@@ -71,6 +71,8 @@
         "ts",
         "tsx",
         "astro",
+        "svelte",
+        "vue",
         "js",
         "jsx",
         "python",
@@ -102,6 +104,8 @@
         "ts",
         "tsx",
         "astro",
+        "svelte",
+        "vue",
         "js",
         "jsx",
         "python"
@@ -132,6 +136,8 @@
         "ts",
         "tsx",
         "astro",
+        "svelte",
+        "vue",
         "js",
         "jsx",
         "python",
@@ -209,6 +215,8 @@
         "ts",
         "tsx",
         "astro",
+        "svelte",
+        "vue",
         "js",
         "jsx",
         "python"
@@ -239,6 +247,8 @@
         "ts",
         "tsx",
         "astro",
+        "svelte",
+        "vue",
         "js",
         "jsx",
         "python"
@@ -269,6 +279,8 @@
         "ts",
         "tsx",
         "astro",
+        "svelte",
+        "vue",
         "js",
         "jsx",
         "python",
@@ -300,6 +312,8 @@
         "ts",
         "tsx",
         "astro",
+        "svelte",
+        "vue",
         "js",
         "jsx",
         "python",
@@ -512,7 +526,9 @@
       "languages": [
         "ts",
         "tsx",
-        "astro"
+        "astro",
+        "svelte",
+        "vue"
       ],
       "picker": true,
       "scope": "file",
@@ -539,7 +555,9 @@
       "languages": [
         "ts",
         "tsx",
-        "astro"
+        "astro",
+        "svelte",
+        "vue"
       ],
       "picker": true,
       "scope": "file",
@@ -956,6 +974,8 @@
         "ts",
         "tsx",
         "astro",
+        "svelte",
+        "vue",
         "js",
         "jsx",
         "python"
@@ -986,6 +1006,8 @@
         "ts",
         "tsx",
         "astro",
+        "svelte",
+        "vue",
         "js",
         "jsx",
         "python"
@@ -1016,6 +1038,8 @@
         "ts",
         "tsx",
         "astro",
+        "svelte",
+        "vue",
         "js",
         "jsx",
         "python"
@@ -1046,6 +1070,8 @@
         "ts",
         "tsx",
         "astro",
+        "svelte",
+        "vue",
         "js",
         "jsx",
         "python"
@@ -1076,6 +1102,8 @@
         "ts",
         "tsx",
         "astro",
+        "svelte",
+        "vue",
         "js",
         "jsx",
         "python"
@@ -1106,6 +1134,8 @@
         "ts",
         "tsx",
         "astro",
+        "svelte",
+        "vue",
         "js",
         "jsx",
         "python",
@@ -1137,6 +1167,8 @@
         "ts",
         "tsx",
         "astro",
+        "svelte",
+        "vue",
         "js",
         "jsx",
         "python"
@@ -1166,7 +1198,9 @@
       "languages": [
         "ts",
         "tsx",
-        "astro"
+        "astro",
+        "svelte",
+        "vue"
       ],
       "picker": true,
       "scope": "file",
@@ -1193,7 +1227,9 @@
       "languages": [
         "ts",
         "tsx",
-        "astro"
+        "astro",
+        "svelte",
+        "vue"
       ],
       "picker": true,
       "scope": "any",
@@ -1220,7 +1256,9 @@
       "languages": [
         "ts",
         "tsx",
-        "astro"
+        "astro",
+        "svelte",
+        "vue"
       ],
       "picker": true,
       "scope": "file",
