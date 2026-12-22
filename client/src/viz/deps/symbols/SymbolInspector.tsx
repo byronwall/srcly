@@ -45,6 +45,9 @@ export function SymbolInspector(props: {
   model: SymbolViewModel;
   selected: string | null;
   kinds: Set<RefKind>;
+  /** The graph is the focus's neighbourhood without its symbols in test files. */
+  testsHidden: boolean;
+  onShowTests: () => void;
   onOpen: (file: string, line: number, id?: string) => void;
   onSelect: (id: string | null) => void;
   onFocus: (id: string) => void;
@@ -59,6 +62,14 @@ export function SymbolInspector(props: {
   const node = createMemo(() => props.model.byId.get(id()) ?? null);
   const incoming = createMemo(() => rows(props.graph, props.model, id(), "in", props.kinds));
   const outgoing = createMemo(() => rows(props.graph, props.model, id(), "out", props.kinds));
+  const listed = (side: "in" | "out") => (side === "in" ? incoming() : outgoing()).length;
+  /** Symbols that reference it (or that it references) and are not in this graph: the list below its count is short by these. */
+  const unlisted = (side: "in" | "out") => {
+    const n = node();
+    return n ? Math.max(0, (side === "in" ? n.inCount : n.outCount) - listed(side)) : 0;
+  };
+  // Every direct neighbour of the focus is in its graph, except the tests while they are hidden.
+  const onlyTests = () => id() === props.graph.focus && !props.graph.truncated && props.testsHidden;
   const drawn = () => props.model.vm.nodes.some((n) => n.id === id());
   const count = (list: Row[]) => list.reduce((n, r) => n + r.refs.reduce((m, e) => m + e.count, 0), 0);
   const container = () => {
@@ -87,7 +98,7 @@ export function SymbolInspector(props: {
   );
 
   const RefRows = (p: { list: Row[]; side: "in" | "out" }) => (
-    <Show when={p.list.length} fallback={<div class="px-3 py-1.5 text-[11.5px] text-[var(--plc-on-subtle)]">{p.side === "in" ? "Nothing in the index references it." : "It references nothing the index knows."}</div>}>
+    <Show when={p.list.length} fallback={!unlisted(p.side) && <div class="px-3 py-1.5 text-[11.5px] text-[var(--plc-on-subtle)]">{p.side === "in" ? "Nothing in the index references it." : "It references nothing the index knows."}</div>}>
       <ul class="py-1">
         <For each={p.list}>
           {(row) => (
@@ -127,6 +138,22 @@ export function SymbolInspector(props: {
           )}
         </For>
       </ul>
+    </Show>
+  );
+
+  const Unlisted = (p: { side: "in" | "out" }) => (
+    <Show when={unlisted(p.side)}>
+      {(n) => (
+        <div class="px-3 pb-2 text-[11.5px] text-[var(--plc-on-subtle)]" classList={{ "pt-1.5": !listed(p.side) }} data-unlisted={p.side}>
+          {n()} {listed(p.side) ? "more " : ""}
+          <Show when={onlyTests()} fallback="outside this graph">
+            in test files ·{" "}
+            <button type="button" class="text-[var(--plc-accent)] hover:underline" onClick={props.onShowTests}>
+              Show tests
+            </button>
+          </Show>
+        </div>
+      )}
     </Show>
   );
 
@@ -189,10 +216,12 @@ export function SymbolInspector(props: {
                 <div class={HEAD}>Referenced by · {count(incoming())}</div>
               </div>
               <RefRows list={incoming()} side="in" />
+              <Unlisted side="in" />
               <div class={SECTION}>
                 <div class={HEAD}>References · {count(outgoing())}</div>
               </div>
               <RefRows list={outgoing()} side="out" />
+              <Unlisted side="out" />
               <Show when={incoming().some((r) => r.hidden) || outgoing().some((r) => r.hidden)}>
                 <div class="px-3 py-2 text-[11px] text-[var(--plc-on-subtle)]">Dimmed rows are of kinds the filters hide; they are listed, not drawn.</div>
               </Show>
