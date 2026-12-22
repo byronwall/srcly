@@ -303,6 +303,61 @@ function returnsUnproven(fn, depth) {
 // past the budget counts as unproven.
 const proven = new Map();
 const BUDGET = 64;
+const TEST_FILE = /(^|[\\/])(__tests__|tests?)[\\/]|\.(test|spec)\.[cm]?[jt]sx?$/;
+
+// `rows[0]` on a tuple whose type has that element (`[Doc, ...Doc[]]`) is not a lookup that can miss.
+function fixedElement(e) {
+  while (ts.isParenthesizedExpression(e)) e = e.expression;
+  if (!ts.isElementAccessExpression(e) || !ts.isNumericLiteral(e.argumentExpression)) return false;
+  const t = checker.getTypeAtLocation(e.expression);
+  return !!checker.isTupleType?.(t) && Number(e.argumentExpression.text) < (t.target?.minLength ?? 0);
+}
+// The project's calls by the symbol they call, test files left out: a test's `{} as Doc` says nothing about the app.
+let callsBySymbol = null;
+function callsOf(sym) {
+  if (!callsBySymbol) {
+    callsBySymbol = new Map();
+    for (const sf of program.getSourceFiles()) {
+      if (sf.isDeclarationFile || !isOwn(sf) || TEST_FILE.test(sf.fileName)) continue;
+      const stack = [sf];
+      while (stack.length) {
+        const n = stack.pop();
+        if (ts.isCallExpression(n)) {
+          const callee = symbolOf(unwrap(n.expression));
+          if (callee) callsBySymbol.set(callee, [...(callsBySymbol.get(callee) ?? []), n]);
+        }
+        n.forEachChild((c) => { stack.push(c); });
+      }
+    }
+  }
+  return callsBySymbol.get(sym) ?? [];
+}
+// `select(rows[0])`: a parameter is as unproven as what a caller passes. A parameter reached again through
+// its own recursion adds nothing, so answers found while a trace is open are not kept.
+const TRACE_WORK = 2000;
+const tracing = new Set();
+const params = new Map();
+let traceWork = 0;
+function argumentUnproven(param, depth) {
+  if (params.has(param)) return params.get(param);
+  if (tracing.has(param) || param.dotDotDotToken) return false;
+  const fn = param.parent;
+  const holder = fn.name ?? ((ts.isVariableDeclaration(fn.parent) || ts.isPropertyAssignment(fn.parent) || ts.isPropertyDeclaration(fn.parent)) ? fn.parent.name : null);
+  const sym = holder && checker.getSymbolAtLocation(holder);
+  if (!sym) return false;
+  if (!tracing.size) traceWork = 0;
+  tracing.add(param);
+  const at = fn.parameters.filter((p) => p.name.getText() !== "this").indexOf(param);
+  const answer = callsOf(sym).some((call) => {
+    if (++traceWork > TRACE_WORK) return true;
+    if (call.arguments.slice(0, at + 1).some(ts.isSpreadElement)) return true;
+    const arg = call.arguments[at];
+    return !!arg && !fixedElement(arg) && unproven(arg, depth);
+  });
+  tracing.delete(param);
+  if (answer || !tracing.size) params.set(param, answer);
+  return answer;
+}
 function unproven(expr, depth = 0) {
   let top = expr;
   while (ts.isParenthesizedExpression(top)) top = top.expression;
@@ -310,7 +365,8 @@ function unproven(expr, depth = 0) {
   if (depth > BUDGET) return true;
   proven.set(top, true); // a cycle reads as unproven
   const answer = walk(top, depth + 1);
-  proven.set(top, answer);
+  if (answer || !tracing.size) proven.set(top, answer);
+  else proven.delete(top);
   return answer;
 }
 
@@ -362,6 +418,7 @@ function walk(e, depth) {
     if (uncheckedCallers && ts.isParameter(param) && exported(param.parent)) return true;
     // `function read(name = env.NAME)`: the default is one of the values.
     if (ts.isParameter(decl) && decl.initializer && unproven(decl.initializer, depth)) return true;
+    if (ts.isParameter(decl) && argumentUnproven(decl, depth)) return true;
     // A `let` or `var` holds whatever was last written to it.
     if (ts.isVariableDeclaration(decl) && !(ts.getCombinedNodeFlags(decl) & ts.NodeFlags.Const) && writesTo(sym, decl.getSourceFile()).some((w) => unproven(w, depth)))
       return true;
@@ -383,6 +440,72 @@ function walk(e, depth) {
   return false;
 }
 
+// -- a null check that may no longer hold ------------------------------------
+//
+// `if (!diff.pr) return; await save(); diff.pr?.key`: the checker keeps the narrowing over the `await`, but
+// other code can clear `diff.pr` meanwhile. So can a project function called in between.
+const isSuspension = (n) => ts.isAwaitExpression(n) || ts.isYieldExpression(n) || (ts.isForOfStatement(n) && !!n.awaitModifier);
+const runsProjectCode = (n) =>
+  (ts.isCallExpression(n) || ts.isNewExpression(n)) &&
+  (!fromLib(symbolOf(unwrap(n.expression))) || !!n.arguments?.some((a) => isFnExpr(unwrap(a))));
+const containerOf = (n) => {
+  let c = n.parent;
+  while (c.parent && !ts.isFunctionLike(c)) c = c.parent;
+  return c;
+};
+const isLoop = (n) => ts.isIterationStatement(n, false);
+// Can code outside this function write to the value? A `const` cannot change; a local that only its own
+// function writes cannot either; a property can, unless its type says `readonly`.
+function changeable(e) {
+  const sym = symbolOf(e);
+  if (ts.isPropertyAccessExpression(e) || ts.isElementAccessExpression(e))
+    return !sym?.declarations?.length || !sym.declarations.every((d) => (ts.getCombinedModifierFlags(d) & ts.ModifierFlags.Readonly) !== 0);
+  const decl = sym?.valueDeclaration;
+  if (!decl || (ts.isVariableDeclaration(decl) && ts.getCombinedNodeFlags(decl) & ts.NodeFlags.Const)) return false;
+  const home = containerOf(e);
+  return writesTo(sym, decl.getSourceFile()).some((w) => containerOf(w) !== home);
+}
+// The type the declaration gives, before any check in this function narrowed it.
+function declaredType(e) {
+  const sym = symbolOf(e);
+  if (!sym) return null;
+  return ts.isIdentifier(e) && sym.valueDeclaration ? checker.getTypeOfSymbolAtLocation(sym, sym.valueDeclaration) : checker.getTypeOfSymbol(sym);
+}
+function mayHaveChanged(e) {
+  const text = e.getText();
+  const home = containerOf(e);
+  const start = e.getStart();
+  let first = null;
+  const breaks = [];
+  const stack = [home];
+  while (stack.length) {
+    const n = stack.pop();
+    if (n !== home && ts.isFunctionLike(n)) continue;
+    if (isSuspension(n) || runsProjectCode(n)) breaks.push(n);
+    if (n !== e && n.kind === e.kind && n.getEnd() <= start && n.getText() === text && (!first || n.getEnd() < first.getEnd())) first = n;
+    n.forEachChild((c) => { stack.push(c); });
+  }
+  if (!first) return true; // narrowed where this walk cannot see
+  let loop = null; // the outermost loop that runs `e` again after the check
+  for (let n = e.parent; n && n !== home; n = n.parent) if (isLoop(n)) loop = n;
+  return breaks.some((n) => n.getEnd() > first.getEnd() && (n.getEnd() <= start || (loop && n.getStart() >= loop.getStart() && n.getEnd() <= loop.getEnd())));
+}
+function staleCheck(operand) {
+  let e = operand;
+  while (ts.isParenthesizedExpression(e)) e = e.expression;
+  for (let outer = true; ts.isIdentifier(e) || ts.isPropertyAccessExpression(e); outer = false) {
+    const declaredAs = declaredType(e);
+    // The operand itself lost its null; an object it reads through lost a union member (`state.kind === "open"`).
+    const narrowed = declaredAs && (outer
+      ? maybeNull(declaredAs)
+      : declaredAs.isUnion() && checker.getNonNullableType(declaredAs) !== checker.getNonNullableType(checker.getTypeAtLocation(e)));
+    if (narrowed && changeable(e) && mayHaveChanged(e)) return true;
+    if (!ts.isPropertyAccessExpression(e)) return false;
+    e = unwrap(e.expression);
+  }
+  return false;
+}
+
 const short = (text, n) => {
   const flat = text.replace(/\s+/g, " ");
   return flat.length > n ? `${flat.slice(0, n - 1)}…` : flat;
@@ -398,7 +521,7 @@ function checkNullish(sf, node) {
     kind = "?.";
   } else return;
   const type = checker.getTypeAtLocation(operand);
-  if (maybeNull(type) || unproven(operand)) return;
+  if (maybeNull(type) || unproven(operand) || staleCheck(operand)) return;
   const start = sf.getLineAndCharacterOfPosition(node.getStart(sf));
   const end = sf.getLineAndCharacterOfPosition(node.getEnd());
   fallbacks.push({
@@ -422,7 +545,6 @@ function checkNullish(sf, node) {
 // array elements, union members) can then hold a value that does not match it, so a
 // `??` on such a value may guard real data. A hit whose operand reads through one is
 // low confidence; the source is named.
-const TEST_FILE = /(^|[\\/])(__tests__|tests?)[\\/]|\.(test|spec)\.[cm]?[jt]sx?$/;
 const SCALAR =
   ts.TypeFlags.Any | ts.TypeFlags.Unknown | ts.TypeFlags.StringLike | ts.TypeFlags.NumberLike | ts.TypeFlags.BigIntLike |
   ts.TypeFlags.BooleanLike | ts.TypeFlags.EnumLike | ts.TypeFlags.ESSymbolLike | ts.TypeFlags.Null | ts.TypeFlags.Undefined |
@@ -441,6 +563,46 @@ function untrustedCall(node) {
   if (name === "JSON.parse") return "JSON.parse";
   if (node.expression.name.text === "json" && node.arguments.length === 0) return "a response's .json()";
   return null;
+}
+// The source behind an untyped value: `const body = await res.json()`, `body.pr`, and the parameter of the
+// `.then` after `.then((res) => res.json())`. Null when the value has a type or another origin.
+const carried = new Map();
+function carriedCall(expr, depth = 0) {
+  const e = unwrap(expr);
+  if (depth > BUDGET) return null;
+  if (carried.has(e)) return carried.get(e);
+  carried.set(e, null); // a cycle has no source
+  const answer = origin(e, depth + 1);
+  carried.set(e, answer);
+  return answer;
+}
+const promiseStep = (e) => (ts.isCallExpression(e) && ts.isPropertyAccessExpression(e.expression) ? e.expression.name.text : "");
+function origin(e, depth) {
+  if (untrustedCall(e)) return e;
+  if (["catch", "finally"].includes(promiseStep(e))) return carriedCall(e.expression.expression, depth);
+  if (promiseStep(e) === "then") {
+    const fn = e.arguments[0] && unwrap(e.arguments[0]);
+    if (!fn || !isFnExpr(fn)) return null;
+    if (!ts.isBlock(fn.body)) return carriedCall(fn.body, depth);
+    const stack = [fn.body];
+    while (stack.length) {
+      const n = stack.pop();
+      if (ts.isFunctionLike(n)) continue;
+      const found = ts.isReturnStatement(n) && n.expression ? carriedCall(n.expression, depth) : null;
+      if (found) return found;
+      n.forEachChild((c) => { stack.push(c); });
+    }
+    return null;
+  }
+  if (!(checker.getTypeAtLocation(e).flags & ts.TypeFlags.Any)) return null;
+  if (ts.isPropertyAccessExpression(e) || ts.isElementAccessExpression(e)) return carriedCall(e.expression, depth);
+  if (!ts.isIdentifier(e)) return null;
+  let decl = symbolOf(e)?.valueDeclaration;
+  while (decl && ts.isBindingElement(decl)) decl = decl.parent.parent;
+  if (!decl || decl.type) return null;
+  if (ts.isVariableDeclaration(decl)) return decl.initializer ? carriedCall(decl.initializer, depth) : null;
+  const call = ts.isParameter(decl) && isFnExpr(decl.parent) && decl.parent.parameters[0] === decl ? decl.parent.parent : null;
+  return call && promiseStep(call) === "then" && call.arguments[0] === decl.parent ? carriedCall(call.expression.expression, depth) : null;
 }
 // The type the program gives a source's value: a cast, else the type its place expects.
 function claimedType(call) {
@@ -468,10 +630,12 @@ function untrustedTypes() {
     const stack = [sf];
     while (stack.length) {
       const node = stack.pop();
-      const kind = untrustedCall(node);
+      const untyped = (ts.isIdentifier(node) || ts.isPropertyAccessExpression(node)) && ts.isExpression(node) && !(ts.isPropertyAccessExpression(node.parent) && node.parent.name === node);
+      const call = untrustedCall(node) ? node : untyped ? carriedCall(node) : null;
+      const kind = call && untrustedCall(call);
       const type = kind && claimedType(node);
       if (type) {
-        const at = sf.getLineAndCharacterOfPosition(node.getStart(sf));
+        const at = sf.getLineAndCharacterOfPosition(call.getStart(sf));
         const source = { kind, file: path.resolve(sf.fileName), line: at.line + 1 };
         // `res.json() as Promise<T>` claims the same `T` as `(await res.json()) as T`.
         const claimed = unwrapPromise(type) ?? type;

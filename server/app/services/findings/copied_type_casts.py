@@ -27,10 +27,15 @@ an index or record lookup (``rows[0]``, ``env.KEY``, ``const [first] = rows``:
 the checker drops ``undefined`` there unless ``noUncheckedIndexedAccess`` is
 on), comes through a cast, ``!`` or a ``let x!: T`` declaration, is a
 lib.d.ts member (``window.matchMedia?.()`` is a feature check), is a parameter
-of a ``"use server"`` function (it arrives unchecked from the client), or its
+of a ``"use server"`` function (it arrives unchecked from the client), is a
+parameter that a project call passes such a value (``select(rows[0])``), or its
 type is ``any``, ``unknown`` or a type parameter; in vendored and generated files and in a ``ui/`` folder
 (shadcn-style copied components, ``components/ui/``); and in a project without ``strictNullChecks``,
-where every type reads as non-null.
+where every type reads as non-null. It is also left out when only an earlier check
+removed the null (``if (!view.open) return; await save(); view.open?.key``) and an
+``await`` or a project call since then let other code clear the value. A value whose
+type also types parsed JSON stays listed with low confidence, names the read, and
+gives no advice to drop the guard.
 
 Both rules need the type checker, so they run a small Node script
 (``copied_type_casts.mjs``) with the project's own ``typescript`` once per
@@ -147,10 +152,16 @@ def parse_output(stdout: str, root: Path, tool_id: str, project: Optional[Path] 
                 f"`{fb['operand']}` is `{fb['type']}`, which has no null or undefined, so the `?.` guards nothing; "
                 f"{_PLAIN.get(fb.get('access'), _PLAIN['property'])}, or fix the type if the value can be missing"
             )
-        finding = Finding(fb["file"], fb["line"], fb["endLine"], fb["column"], NULLISH, message, "warning", tool_id)
         source = fb.get("untrusted")
         if source:
             where = rel(source["file"]) or source["file"]
+            # No advice to drop it: nothing checked that the data matches the type.
+            message = (
+                f"`{fb['operand']}` is typed `{fb['type']}`, with no null or undefined, but it may hold what {source['kind']} "
+                f"read at {where}:{source['line']}. Keep the `{fb['kind']}` unless that data is checked, or fix the type"
+            )
+        finding = Finding(fb["file"], fb["line"], fb["endLine"], fb["column"], NULLISH, message, "warning", tool_id)
+        if source:
             finding.confidence = "low"
             finding.why = f"`{source['via']}` is `{source['type']}`, which also types what {source['kind']} reads at {where}:{source['line']}: the data may not match it"
         elif "untrusted" in fb:

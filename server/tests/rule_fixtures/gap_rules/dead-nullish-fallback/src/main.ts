@@ -145,3 +145,44 @@ export function stillDead(doc: Doc, rows: Doc[]) {
   const b = rows.map((r) => r.title)?.length; // flagged
   return { a, b };
 }
+
+// #1043: other code can clear `view.open` while this function waits.
+const view: { open: { key: string; at: number } | null; readonly pinned: Doc | null } = { open: null, pinned: null };
+declare function save(key: string): Promise<void>;
+export const close = () => { view.open = null; };
+export async function afterAwait(other: { key: string; at: number }) {
+  if (!view.open || !view.pinned) return;
+  const open = view.open;
+  const before = view.open?.key; // flagged
+  try {
+    await save(open.key);
+    if (view.open?.key === open.key) return before; // the await let `close` run
+  } catch {
+    if (view.open?.key === open.key) return null; // so does a rejection
+  }
+  const kept = open?.key; // flagged
+  const pinned = view.pinned?.title; // flagged
+  view.open = other;
+  close();
+  const called = view.open?.key; // a project function cleared it
+  return { kept, pinned, called };
+}
+export async function inLoop(keys: string[]) {
+  if (!view.open) return;
+  for (const key of keys) {
+    if (view.open?.key === key) return; // the loop awaits below, then runs this again
+    await save(key);
+  }
+}
+
+// #1044: a parameter is as unproven as what a caller passes.
+function select(row: Doc) {
+  return row?.title; // `selectFirst` passes a lookup
+}
+function selectKnown(row: Doc) {
+  return row?.title; // flagged
+}
+function depth(node: Doc): number {
+  return node?.tags.length + (node.parent ? depth(node.parent) : 0); // flagged
+}
+export const selectFirst = (list: Doc[], pair: [Doc, ...Doc[]]) => [select(list[0]), selectKnown(pair[0]), depth(loadDoc("a"))];

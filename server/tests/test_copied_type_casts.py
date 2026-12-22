@@ -228,7 +228,7 @@ def test_a_fallback_on_a_type_that_also_types_parsed_json_is_low_confidence(tmp_
         "export type SerializedColorScale = { id: string; name: string };\n"
         "export type SavedDataStructure = { colorScales: SerializedColorScale[] };\n"
         "export type SavedViewsSession = { views: { settings: SavedDataStructure }[] };\n"
-        "export const load = (raw: string) => JSON.parse(raw) as SavedViewsSession;\n"
+        "export const loadRaw = (raw: string) => JSON.parse(raw) as SavedViewsSession;\n"
         # A library type is every value's: parsed `string[]` says nothing about other string arrays.
         "export const names = (raw: string) => JSON.parse(raw) as string[];\n"
         # A generic helper: its callers' types are the parsed ones. A JSON deep copy of a typed value is not.
@@ -239,7 +239,15 @@ def test_a_fallback_on_a_type_that_also_types_parsed_json_is_low_confidence(tmp_
         # The helper casts the promise, not the value (X9).
         "export type Doc = { title: string; id: string };\n"
         "export function readJson<T>(res: Response): Promise<T> { return res.json() as Promise<T>; }\n"
-        "export const doc = (res: Response) => readJson<Doc>(res);\n",
+        "export const doc = (res: Response) => readJson<Doc>(res);\n"
+        # The value crosses a second `then` and a cache with no cast (#1045); the last one is not parsed data.
+        "export type Pr = { body: string };\n"
+        "export type Note = { body: string };\n"
+        "export type Local = { body: string };\n"
+        "export const prs = new Map<string, Pr>();\n"
+        "export const load = (k: string) => fetch(k).then((r) => r.json()).then((body) => { prs.set(k, body); });\n"
+        "export const note = async (r: Response): Promise<Note> => { const got = await r.json(); return got.note; };\n"
+        "export const local = new Map<string, Local>([['a', { body: 'b' }]]);\n",
     )
     write(
         root,
@@ -253,14 +261,18 @@ def test_a_fallback_on_a_type_that_also_types_parsed_json_is_low_confidence(tmp_
         'import type { Other } from "./session";\n'
         "export const labelOf = (o: Other) => o.label ?? o.id;\n"
         'import type { Doc } from "./session";\n'
-        "export const titleOf = (d: Doc) => d.title ?? d.id;\n",
+        "export const titleOf = (d: Doc) => d.title ?? d.id;\n"
+        'import { local, prs, type Note } from "./session";\n'
+        "export const prBody = (k: string) => { const pr = prs.get(k); return pr ? pr.body?.trim() : null; };\n"
+        "export const noteBody = (n: Note) => n.body?.trim();\n"
+        "export const localBody = (k: string) => { const l = local.get(k); return l ? l.body?.trim() : null; };\n",
     )
     tools = copied_type_casts.plan(root, root)
     _, findings = run(tools[0])
     got = {(Path(f.path).name, f.line): (f.confidence, f.why) for f in findings if f.rule == "dead-nullish-fallback"}
     assert {k: tier for k, (tier, _) in got.items()} == {
         ("history.ts", 4): "low", ("history.ts", 5): "high", ("history.ts", 6): "high", ("history.ts", 8): "low",
-        ("history.ts", 10): "low",
+        ("history.ts", 10): "low", ("history.ts", 12): "low", ("history.ts", 13): "low", ("history.ts", 14): "high",
     }
     assert got[("history.ts", 4)][1] == (
         "`scale` is `SerializedColorScale`, which also types what JSON.parse reads at src/session.ts:4: the data may not match it"
