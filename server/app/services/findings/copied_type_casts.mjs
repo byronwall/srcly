@@ -542,7 +542,14 @@ function walk(e, depth, direct) {
 // `if (!diff.pr) return; await save(); diff.pr?.key`: the checker keeps the narrowing over the `await`, but
 // other code can clear `diff.pr` meanwhile. So can a project function called in between.
 const isSuspension = (n) => ts.isAwaitExpression(n) || ts.isYieldExpression(n) || (ts.isForOfStatement(n) && !!n.awaitModifier);
+// A callback given to one of these runs after the current code is done, so it changes nothing before the next line.
+const LATER = new Set(["queueMicrotask", "setTimeout", "setInterval", "setImmediate", "requestAnimationFrame", "requestIdleCallback"]);
+const queues = (n) => {
+  const callee = unwrap(n.expression);
+  return LATER.has(ts.isPropertyAccessExpression(callee) ? callee.name.text : callee.getText()) && fromLib(symbolOf(callee));
+};
 const runsProjectCode = (n) =>
+  !(ts.isCallExpression(n) && queues(n)) &&
   (ts.isCallExpression(n) || ts.isNewExpression(n)) &&
   (!fromLib(symbolOf(unwrap(n.expression))) || !!n.arguments?.some((a) => isFnExpr(unwrap(a)) || checker.getTypeAtLocation(a).getCallSignatures().length > 0));
 const containerOf = (n) => {

@@ -202,6 +202,11 @@ export async function mentionedAgain(key: string) {
   await save(key);
   if (key === view.open?.key || key) return view.open?.at; // an `||` proves neither side
 }
+export function queuedAfter() {
+  if (!view.open) return;
+  queueMicrotask(close);
+  return view.open?.at; // flagged
+}
 function shown(row: Doc, notes: Doc) {
   const tags = notes.tags?.length; // `notes` came from a cast: it is there, its fields may not be
   return `${row?.title} ${tags}`; // flagged
