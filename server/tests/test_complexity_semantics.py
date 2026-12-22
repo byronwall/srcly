@@ -90,3 +90,31 @@ export function Branchy(a: number) {
     assert file_node.metrics.complexity == max(function_ccns) == 4
     assert file_node.metrics.complexity_avg == sum(function_ccns) / len(function_ccns)
     assert root.metrics.complexity == 4
+
+
+TS_COUNTS = '''\
+export function label(x: string) { switch (x) { case "a": return 1; case "b": case "c": return 2; default: return 3; } }
+export function same(x: string) { return x === "a" ? 1 : x === "b" ? 2 : x === "c" ? 2 : 3; }
+export function orSet(x: string) { return (x ||= read()); }
+export function andSet(x: string) { return (x &&= read()); }
+export function nullSet(x: string | null) { return (x ??= read()); }
+export function orRead(x: string) { return x || read(); }
+export function plain(x: string) { return (x = read()); }
+export const none = () => 1;
+export const bare = x => x;
+export const bareAsync = async x => x;
+export const one = (x /* the row */) => x;
+export const parts = ({ a, b }, c) => a + b + c;
+'''
+
+
+def test_typescript_counts_each_case_logical_assignment_and_bare_parameter(tmp_path: Path) -> None:
+    """#1054, #1055, #1056: the same decision or parameter counts once, however it is written."""
+    from app.services.typescript.typescript_analysis import TreeSitterAnalyzer
+
+    (tmp_path / "a.ts").write_text(TS_COUNTS)
+    found = {f.name: (f.cyclomatic_complexity, f.parameter_count) for f in TreeSitterAnalyzer().analyze_file(str(tmp_path / "a.ts")).function_list}
+    assert found == {
+        "label": (4, 1), "same": (4, 1), "orSet": (2, 1), "andSet": (2, 1), "nullSet": (2, 1), "orRead": (2, 1), "plain": (1, 1),
+        "none": (1, 0), "bare": (1, 1), "bareAsync": (1, 1), "one": (1, 1), "parts": (1, 2),
+    }
