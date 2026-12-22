@@ -151,6 +151,8 @@ test("same-named callbacks are separate: selecting the second one opens its own 
   await page.goto(`/?${new URLSearchParams({ repo, view: "treemap", at: "App.tsx", code: stale })}`);
   await expect.poll(() => param(page, "code")).toBe("App.tsx");
   await expect(page.getByText(`${stale} isn't in this scan; the code is the whole file`)).toBeVisible();
+  // Readable over the code view, not under its backdrop: a trial click checks that nothing covers it.
+  await page.getByRole("alert").getByRole("button", { name: "Dismiss" }).click({ trial: true });
   await expect(code).not.toHaveAttribute("data-code-start", /./);
 });
 
