@@ -26,3 +26,27 @@ If fewer than four runs fail in all, the result is "not enough failures", which 
 **`actions` passes** when its rank agreement with the median actions of finished runs is at least 0.6, and beats the plain step count.
 
 If `if_wrong` does not pass, it does not go into srcly.
+
+## Second option: score the wrong turns
+
+Byron asked a second model (Fable) for better options after the rule above was committed, and before any app was opened. It proposed this one. `if_wrong` is the baseline that it must beat.
+
+A job fails when a person takes a wrong turn and then either sees no sign of it or cannot find the right control. Maps already list `wrong_turns`. Each turn gets three values, written by a model that did not write the maps and has not seen the authors' `predictions.json`:
+
+- `take`: the chance, 0 to 1, that a run takes this turn.
+- `tell`: true if the screen shows the miss where the person is looking.
+- `find`: the chance, 0 to 1, that a person who knows they missed finds the right control, untold.
+
+A turn's risk is `take` × (1 if there is no tell, else 1 − `find`). A job's risk is its largest.
+
+**It passes** when all three hold:
+
+1. Jobs with risk 0.5 or more fail at least 30 points more often than the others.
+2. At least two thirds of failed runs end at a written turn.
+3. Risk's rank agreement with the fail rate beats both 1 − odds and the `looks-done` mark.
+
+**A blind walk** is scored too. Five times per job, a model gets the goal and the labels on each mapped screen, not the path, and says what it would click. The share of walks that take a written turn replaces `take`. It passes when its most common first pick matches the runs' in at least 7 of 10 jobs, and its risk passes the three tests above.
+
+Fewer than four failed runs is "not enough failures" for these too.
+
+One weakness is known now: each app's author chose the marked job and wrote its goal. A pass for `if_wrong` shows that a trap can be built from the code, not that the mark sorts any job.
