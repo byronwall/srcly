@@ -195,6 +195,8 @@ scenarios:
               p: 0.9,
               why: Each row has the three answers side by side.,
             }
+          # post-golden: with nobody answered yet this step is 12 clicks, or All in and then one Out. All in is
+          # below 12 rows, off the first screen. Build schedule stays disabled until every player has an answer.
           - {
               at: schedule,
               verbs: [Click],
@@ -203,6 +205,7 @@ scenarios:
               p: 0.85,
               why: The button names the job.,
             }
+          # post-golden: this is two clicks on two screens (Build schedule on the game page, then Fill all).
           - {
               at: schedule,
               verbs: [Click],
@@ -335,6 +338,8 @@ scenarios:
             why: >-
               Each cell holds two numbers. The large one is this game; the season figure is the small grey one, twelve
               rows long and not sorted.
+            # post-golden: with no plan yet both numbers are grey and close in size, and every first number is +0,
+            # so the second one stands out more than the why says.
     wrong_turns:
       - { at: roster, turn: "Opens each player's profile and compares them by hand", cost: "Twelve pages; right, but slow" }
       - { at: dashboard, turn: "Answers from Planned season minutes", cost: "That is all field time, not time in goal" }
