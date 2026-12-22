@@ -22,7 +22,8 @@ export default function Toast(props: ToastProps) {
       <div
         role={isError() ? "alert" : "status"}
         aria-live={isError() ? "assertive" : "polite"}
-        class="plc-floating plc-toast fixed bottom-4 right-4 z-50 flex max-w-sm items-start gap-2.5 rounded-lg border py-2.5 pl-3 pr-2 text-[13px]"
+        // An error can be about the open code view, so it sits over a dialog (z-50) and its blur.
+        class={`plc-floating plc-toast fixed bottom-4 right-4 flex max-w-sm items-start gap-2.5 rounded-lg border py-2.5 pl-3 pr-2 text-[13px] ${isError() ? "z-[60]" : "z-50"}`}
       >
         <span
           class={`mt-px shrink-0 ${

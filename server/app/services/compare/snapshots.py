@@ -57,7 +57,7 @@ def _repo_key(repo: Path) -> str:
 
 
 class SideCache:
-    """Gzipped side JSON keyed by repo + commit SHA + srcly version."""
+    """Gzipped side JSON keyed by repo + commit SHA + srcly version + the analysis tree's format."""
 
     def __init__(self, directory: Optional[Path] = None) -> None:
         self._directory = directory
@@ -69,7 +69,7 @@ class SideCache:
 
     def _path(self, repo: Path, sha: str) -> Path:
         version = cache._srcly_version()
-        key = hashlib.sha256(f"{repo.resolve()}\0{sha}\0{version}\0{SIDE_FORMAT}".encode()).hexdigest()[:32]
+        key = hashlib.sha256(f"{repo.resolve()}\0{sha}\0{version}\0{SIDE_FORMAT}\0{cache.CACHE_FORMAT}".encode()).hexdigest()[:32]
         return self.directory / f"{key}.json.gz"
 
     def load(self, repo: Path, ref: ResolvedRef) -> Optional[Side]:

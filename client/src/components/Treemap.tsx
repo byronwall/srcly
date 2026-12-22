@@ -41,6 +41,8 @@ import ArtLegend from "../viz/treemap/components/ArtLegend";
 import { MetricPicker } from "./MetricPicker";
 import { CutoffLegend } from "../viz/signal/CutoffLegend";
 import { useCutoffs } from "../viz/signal/context";
+import { useViewEscape } from "../navigation/escape";
+import { ScalePicker } from "../viz/signal/ScalePicker";
 import { reportSignals, signalCheckOn, signalKey } from "../viz/signal/check";
 import { SIGNAL_FILL } from "../viz/signal/cutoffs";
 import { activeExtensions, fileFilters, maxLoc, setActiveExtensions, setMaxLoc } from "../viz/treemap/filters";
@@ -270,18 +272,11 @@ export default function Treemap(props: TreemapProps) {
   const inspects = () => showScatter() || !covered();
   const inspectorOpen = () => inspects() && (!narrow() || location().sel !== undefined);
 
-  onMount(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key !== "Escape" || !inspects() || !hasInspector(location().view)) return;
-      // A dialog over the view (the code view) takes its own Escape; typing in a field keeps it too.
-      if (e.defaultPrevented || document.querySelector('[aria-modal="true"]')) return;
-      if (e.target instanceof HTMLElement && e.target.closest("input, textarea, select, [contenteditable]")) return;
-      const loc = location();
-      if (loc.sel !== undefined) replace({ sel: undefined });
-      else if (loc.at) go({ at: parentAt(loc.at) ?? "" });
-    };
-    window.addEventListener("keydown", onKey);
-    onCleanup(() => window.removeEventListener("keydown", onKey));
+  useViewEscape(() => {
+    const loc = location();
+    if (!inspects() || !hasInspector(loc.view)) return;
+    if (loc.sel !== undefined) replace({ sel: undefined });
+    else if (loc.at) go({ at: parentAt(loc.at) ?? "" });
   });
 
   const processedData = createMemo(() => {
@@ -371,7 +366,8 @@ export default function Treemap(props: TreemapProps) {
       <Show when={showDependencyGraph()}>
         <div class="flex min-h-9 shrink-0 flex-wrap items-center gap-x-3 gap-y-1 border-b border-[var(--plc-border)] bg-[var(--plc-surface)] px-2 py-1" data-graph-legend>
           <MetricPicker prefix="Color" placement="bottom-start" selected={primaryMetric()} onChange={setMetric} class="max-w-[220px]" />
-          <CutoffLegend untitled />
+          <ScalePicker />
+          <CutoffLegend untitled thresholds />
         </div>
       </Show>
 

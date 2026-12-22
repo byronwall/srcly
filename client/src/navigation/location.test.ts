@@ -10,6 +10,7 @@ describe("parseLocation / toSearch", () => {
     }
     expect(parseCode(encodeCode("src/a.ts", 42))).toEqual({ at: "src/a.ts", line: 42 });
     expect(parseCode("a.ts#A@type")).toEqual({ at: "a.ts#A@type" });
+    expect(parseCode("a.ts#App::useEffect(ƒ)@295")).toEqual({ at: "a.ts#App::useEffect(ƒ)@295" });
     expect(sameLocation({ repo: "", at: "", view: "treemap", code: "a.ts" }, { repo: "", at: "", view: "treemap" })).toBe(false);
   });
   it("round-trips folders, files and symbols", () => {
@@ -218,7 +219,35 @@ describe("resolveTreeAt", () => {
   });
 
   it("falls back to the file for an unknown symbol", () => {
-    expect(resolveTreeAt(tree, root, "a/b.py#nope")).toMatchObject({ match: "scope", at: "a/b.py" });
+    expect(resolveTreeAt(tree, root, "a/b.py#nope")).toMatchObject({ match: "file", at: "a/b.py" });
+  });
+
+  it("tells same-named siblings apart, and never guesses which one a stale link meant", () => {
+    const scope = (path: string, name: string, start_line: number, children: object[] = []) => ({ path: `/r/a.tsx::${path}`, name, start_line, children });
+    const t = {
+      path: "/r", name: "root", children: [
+        { path: "/r/a.tsx", name: "a.tsx", children: [
+          scope("App", "App", 1, [
+            scope("App::useEffect(ƒ)@5", "useEffect(ƒ)", 5),
+            scope("App::useEffect(ƒ)@30", "useEffect(ƒ)", 30, [scope("App::useEffect(ƒ)@30::run", "run", 31)]),
+          ]),
+          // CSS: one sibling's path starts with the other's.
+          scope("li", "li", 50),
+          scope("li::before", "li::before", 60),
+          scope(".pill::before@70", ".pill::before", 70),
+          scope(".pill::before@80", ".pill::before", 80),
+        ] },
+      ],
+    };
+    expect(resolveTreeAt(t, root, "a.tsx#App::useEffect(ƒ)@30")).toMatchObject({ match: "exact", node: { start_line: 30 } });
+    expect(resolveTreeAt(t, root, "a.tsx#App::useEffect(ƒ)@28::run")).toMatchObject({ match: "missing", at: "a.tsx#App" });
+    expect(resolveTreeAt(t, root, "a.tsx#App@9")).toMatchObject({ match: "missing", at: "a.tsx" });
+    // An old link with no line could mean either: show the scope around them, never the first.
+    expect(resolveTreeAt(t, root, "a.tsx#App::useEffect(ƒ)")).toMatchObject({ match: "missing", at: "a.tsx#App" });
+    expect(resolveTreeAt(t, root, "a.tsx#li::before")).toMatchObject({ match: "exact", node: { start_line: 60 } });
+    expect(resolveTreeAt(t, root, "a.tsx#.pill::before@80")).toMatchObject({ match: "exact", node: { start_line: 80 } });
+    expect(resolveTreeAt(t, root, "a.tsx#.pill::before@75")).toMatchObject({ match: "missing", at: "a.tsx" });
+    expect(symbolIdOf("a.tsx#run@12")).toBe("a.tsx#run");
   });
 
   it("falls back to the nearest ancestor for a deleted path", () => {

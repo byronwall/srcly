@@ -6,7 +6,7 @@ import pytest
 
 from app.models import Metrics, Node, Witness
 from app.run import main
-from app.services import metric_catalog, reporting, srcly_config
+from app.services import metric_catalog, reporting, scopes, srcly_config
 
 
 def _sample_tree(root_path: Path) -> Node:
@@ -647,30 +647,44 @@ def test_explain_finds_a_method_by_its_bare_name(
     assert json.loads(capsys.readouterr().out)["scope"] == "src/core/parse.py::(class) Parser::parse"
 
 
-def test_explain_tells_same_named_symbols_apart_by_line(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-) -> None:
-    root = tmp_path.resolve()
-    (root / "src/core").mkdir(parents=True)
-    (root / "src/core/parse.py").write_text("x = 1\n", encoding="utf-8")
-    tree = _audit_tree(root)
-    parse_file = tree.children[1].children[0].children[0]
-    path = str(root / "src/core/parse.py") + "::(anonymous)"
-    parse_file.children = [
-        Node(name="(anonymous)", type="function", kind="function", path=path, start_line=line, end_line=line + 5,
-             metrics=Metrics(complexity=ccn, loc=6))
-        for line, ccn in ((5, 1), (50, 20))
-    ]
-    monkeypatch.setattr(reporting, "scan_tree", lambda root_path, **kwargs: tree)
+def test_same_named_siblings_have_their_own_paths(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    from app.services import analysis
 
-    main(["explain", str(root), "--at", "src/core/parse.py", "--format", "json"])
-    worst = json.loads(capsys.readouterr().out)["symbols"][0]
-    assert worst["at"] == "src/core/parse.py::(anonymous)@50"
-    main(["explain", str(root), "--at", worst["at"], "--format", "json"])
-    assert json.loads(capsys.readouterr().out)["lines"] == [50, 55]
-    # The bare name is ambiguous: it names every match, worst first, instead of picking the first.
-    with pytest.raises(SystemExit, match=r"matches 2 symbols; pick one \(most complex first\): `src/core/parse.py::\(anonymous\)@50`"):
-        main(["explain", str(root), "--at", "src/core/parse.py::(anonymous)"])
+    root = tmp_path.resolve()
+    (root / "App.tsx").write_text(
+        "export function App({ a, b, c }) {\n"
+        "  useEffect(() => {\n    if (a) return;\n    b();\n  }, [a]);\n"
+        "  useEffect(() => {\n    if (a && b) c();\n    else if (b || c) a();\n  }, [b]);\n"
+        "  const pair = [{ x: 1 }, { x: 2 }];\n"
+        "  return pair;\n}\n",
+        encoding="utf-8",
+    )
+    tree = analysis.scan_codebase(root, verbose=False)
+    file = tree.children[0]
+    paths = [scopes.rel(n.path, root) for n in scopes._walk(tree)]
+    assert len(set(paths)) == len(paths)
+    # The witness names the complex effect, not the first one.
+    assert scopes.rel(file.metrics.complexity_witness.path, root) == "App.tsx::App::useEffect(ƒ)@6"
+
+    def explain(at: str) -> dict:
+        main(["explain", str(root), "--at", at, "--format", "json"])
+        return json.loads(capsys.readouterr().out)
+
+    assert explain("App.tsx")["symbols"][0]["at"] == "App.tsx::App::useEffect(ƒ)@6"
+    # The full path and the short name with a line both pick one.
+    assert explain("App.tsx::App::useEffect(ƒ)@6")["lines"] == [6, 9]
+    assert explain("App.tsx::useEffect(ƒ)@2")["lines"] == [2, 5]
+    # Without a line it is ambiguous: it names every match, worst first, instead of picking the first.
+    for at in ("App.tsx::useEffect(ƒ)", "App.tsx::App::useEffect(ƒ)"):
+        with pytest.raises(SystemExit, match=r"matches 2 symbols; pick one \(most complex first\): `App.tsx::App::useEffect\(ƒ\)@6`"):
+            explain(at)
+
+    # Tied siblings rank in source order, also across a digit boundary (`@10` sorts before `@9` as text).
+    ties = root / "ties"
+    ties.mkdir()
+    (ties / "a.ts").write_text("\n" * 8 + "const a = [1].map((x) => x + 1);\nconst b = [2].map((x) => x * 2);\n", encoding="utf-8")
+    main(["hotspots", str(ties), "--cohort", "function", "--metric", "complexity", "--format", "json"])
+    assert [r["start_line"] for r in json.loads(capsys.readouterr().out)["ranked"]] == [9, 10]
 
 
 def test_report_prints_top_findings_and_what_the_analysis_covers(

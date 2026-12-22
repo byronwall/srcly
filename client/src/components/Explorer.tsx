@@ -36,6 +36,7 @@ import {
 import { ExplorerScopeBar } from "./ExplorerScopeBar";
 import { linkedPathFor, nearestLinked, setHoverFrom } from "../utils/hoverLink";
 import { ColumnPickerPanel, ExplorerEmpty, ExplorerFilter } from "./ExplorerControls";
+import { chainTo } from "../navigation/resolveTree";
 import { location } from "../navigation/store";
 import { scanStore } from "../state/scanStore";
 import { cellAt, fetchFindingCounts, STAKES } from "../viz/findings/model";
@@ -308,13 +309,9 @@ export default function Explorer(props: {
       (sel) => {
         const root = props.data as Node | null;
         if (!sel || !root) return;
-        const open: string[] = [];
-        let node: Node | undefined = root;
-        while (node && node.path !== sel) {
-          if (node !== root) open.push(node.path);
-          node = node.children?.find((c) => sel === c.path || sel.startsWith(`${c.path}/`) || sel.startsWith(`${c.path}::`));
-        }
-        if (!node) return;
+        const chain = chainTo(root, sel);
+        if (chain[chain.length - 1].path !== sel) return;
+        const open = chain.slice(1, -1).map((n) => n.path);
         // A summary row folds repeated names; open the one that holds the selection.
         let parent: Node = root;
         for (const p of [...open, sel]) {

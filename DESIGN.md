@@ -418,6 +418,7 @@ Color usage rules:
 A metric gets color only when a value is worth a look. Every other unit is calm, and its value is text. One rule decides this for every surface, so a unit has the same color on the treemap, the sidebar, the Graph view, tooltips and the inspector.
 
 - **Two signal colors only:** red `#D63A2A` and yellow `#F4CB2C`. Calm is the warm field `#F7F5EF`; N/A is `#ECE9E1`.
+- **Ranked against the whole repo by default:** a color means the same at every zoom. The **Scale** picker beside the key changes it to "This view", which ranks only what is on screen. The key's ranges and counts are always the view's (`cutoffsInView`). The Graph's key gives only where red and yellow start, because its boxes mix folders, files and functions, some from outside the view.
 - **Cutoffs per scope:** `buildCutoffs(scope, metric)` (`client/src/viz/signal/cutoffs.ts`) ranks the scope's units by the raw value. A folder ranks its files by LOC; a file ranks its functions, one vote each. Red is the hottest 3% of the weight, yellow the next 5%.
 - **A floor keeps it honest:** red also needs the value at the metric's `color_domain` midpoint, yellow at 30% of the way there. A clean scope shows no color.
 - **Equal values share a color.** A strictly worse value never gets a calmer color.

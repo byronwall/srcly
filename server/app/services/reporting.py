@@ -428,7 +428,7 @@ def rank_by_metric(
             continue
         measured.append((float(raw), node))
     sign = -1 if spec.direction == "higher-worse" else 1
-    measured.sort(key=lambda item: (sign * item[0], item[1].path, item[1].start_line))
+    measured.sort(key=lambda item: (sign * item[0], scopes.bare(item[1].path), item[1].start_line))
     top = max((value for value, _ in measured), default=0.0)
 
     base = root_path.resolve() if root_path is not None else None
@@ -538,7 +538,7 @@ def rank_nodes(
             }
         )
 
-    ranked.sort(key=lambda item: (-item["score"], item["path"], item["start_line"]))
+    ranked.sort(key=lambda item: (-item["score"], scopes.bare(item["path"]), item["start_line"]))
     for index, item in enumerate(ranked, start=1):
         item["rank"] = index
     return ranked

@@ -15,6 +15,7 @@ sys.path[:] = [p for p in sys.path if p in _sys_path_before_lizard]
 del _sys_path_before_lizard
 import re
 from concurrent.futures import ThreadPoolExecutor
+from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Optional
@@ -166,6 +167,28 @@ def _scope_value(func, name: str):
     return getattr(func, name, 0) or 0
 
 
+def _sibling_paths(parent_path: str, funcs: list) -> list[str]:
+    """
+    One path per scope: a path names one node, so everything that looks a scope up by path finds that scope.
+    Scopes that share their name with a sibling (``useEffect(ƒ)``, ``object``) each add their first line, as
+    in ``f.tsx::App::useEffect(ƒ)@295``; two on one line add a count (``object@81``, ``object@81.2``).
+    """
+    counts = Counter(func.name for func in funcs)
+    taken = {name for name, n in counts.items() if n == 1}
+    out = []
+    for func in funcs:
+        name = func.name
+        if counts[name] > 1:
+            name = at_line = f"{name}@{getattr(func, 'start_line', 0)}"
+            n = 2
+            while name in taken:
+                name = f"{at_line}.{n}"
+                n += 1
+            taken.add(name)
+        out.append(f"{parent_path}::{name}")
+    return out
+
+
 def _compute_function_body_loc(func_node: Node) -> int:
     """
     LOC in a scope that no child scope covers:
@@ -213,8 +236,8 @@ def attach_file_metrics(node: Node, file_info) -> None:
             m.complexity_avg = sum(f.cyclomatic_complexity for f in functions) / len(functions)
             m.average_function_length = sum(f.nloc for f in functions) / len(functions)
 
-    def convert_function(func, parent_path: str) -> Node:
-        func_node = create_node(func.name, "function", f"{parent_path}::{func.name}")
+    def convert_function(func, path: str) -> Node:
+        func_node = create_node(func.name, "function", path)
         func_node.kind = scope_kind(func)
         func_node.metrics.loc = func.nloc
         for name in scope_measured:
@@ -225,8 +248,7 @@ def attach_file_metrics(node: Node, file_info) -> None:
         func_node.start_line = getattr(func, "start_line", 0)
         func_node.end_line = getattr(func, "end_line", 0)
 
-        for child in getattr(func, "children", None) or []:
-            func_node.children.append(convert_function(child, func_node.path))
+        func_node.children.extend(convert_all(getattr(func, "children", None) or [], path))
 
         # A "(body)" fragment holds the lines no child scope covers, so treemap
         # areas don't count nested lines twice. Its branches already count
@@ -242,8 +264,10 @@ def attach_file_metrics(node: Node, file_info) -> None:
 
         return func_node
 
-    for func in file_info.function_list:
-        node.children.append(convert_function(func, node.path))
+    def convert_all(funcs: list, parent_path: str) -> list[Node]:
+        return [convert_function(func, path) for func, path in zip(funcs, _sibling_paths(parent_path, funcs))]
+
+    node.children.extend(convert_all(file_info.function_list, node.path))
 
     if "complexity" in file_measured:
         witness = _most_complex_function(node)

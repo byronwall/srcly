@@ -20,9 +20,10 @@ import Treemap from "./components/Treemap";
 import { Button } from "./components/ui/Button";
 import { extractFilePath, filterData, filterTree, findScopeForSymbol, findTreeNodeByPath } from "./utils/dataProcessing";
 import { fileFilters } from "./viz/treemap/filters";
+import { colorScale } from "./state/colorScale";
 import { describeResult, formatCount } from "./utils/scanProgress";
 import { MetricsStoreProvider, metricDef, useMetricsStore } from "./utils/metricsStore";
-import { atFromTreePath, encodeCode, hasInspector, isDataFlow, isExternal, normalizeScopeName, parseCode, splitAt, treePathFromAt } from "./navigation/location";
+import { atFromTreePath, encodeCode, hasInspector, isDataFlow, isExternal, normalizeScopeName, parseCode, splitAt, treePathFromAt, type Location } from "./navigation/location";
 import { resolveTreeAt } from "./navigation/resolveTree";
 import { go, history, location, replace } from "./navigation/store";
 import { scanStore } from "./state/scanStore";
@@ -37,7 +38,7 @@ import { scopeDisplayName } from "./utils/explorerScope";
 import { rememberPath } from "./utils/recentPaths";
 import { retryableLazy } from "./utils/retryableLazy";
 import { ConnectionStatus, OpeningNote, Recoverable } from "./components/feedback/Connection";
-import { buildCutoffs, keyScan, SIGNAL_FILL } from "./viz/signal/cutoffs";
+import { buildCutoffs, cutoffsInView, keyScan, SIGNAL_FILL } from "./viz/signal/cutoffs";
 import { flattenExplorerTree } from "./utils/explorerTree";
 import { CutoffsProvider } from "./viz/signal/context";
 import { reportSignals, signalCheckOn, signalKey } from "./viz/signal/check";
@@ -229,17 +230,45 @@ function AppContent(props: { active: boolean }) {
   });
   const currentRoot = () => resolved()?.node ?? null;
 
-  // A location whose path is gone (deleted file, different repo): show the
-  // nearest ancestor that exists. Graph-only places (packages, files the scan
-  // skips) are left alone while the graph shows them.
-  createEffect(() => {
-    const r = resolved();
-    if (!r || r.match !== "missing" || location().view !== "treemap") return;
-    const message = `${location().at} isn't in this scan; showing ${r.at || "the root"}`;
-    replace({ at: r.at });
-    // While a scan is loading, its "Analyzed …" toast would hide this one.
+  /** An error notice. While a scan is loading, its "Analyzed …" toast would hide it, so it waits. */
+  const tell = (message: string) => {
     if (loading()) pendingNotice = message;
     else notify(message, "error");
+  };
+
+  // A link can name places the scan no longer has. The zoom, the selection and the code are checked together, so they
+  // are corrected in one step and one notice names what is gone:
+  // - the zoom shows the nearest ancestor. Only the treemap corrects it: the graph has places the scan lacks (packages,
+  //   skipped files, constants), and the treemap shows a constant's file without a notice.
+  // - the selection clears unless it is exactly there: the inspector shows nothing else.
+  // - the code shows its whole file. A file the scan skipped still opens.
+  createEffect(() => {
+    const { at, sel, code, view } = location();
+    const data = scanOwnsLocation() ? visualizationData() : null;
+    if (!data) return;
+    const find = (place: string) => resolveTreeAt(data, rootPath(), place);
+    const fix: Partial<Location> = {};
+    const gone = new Map<string, string[]>();
+    const lost = (place: string, shown: string) => gone.set(place, [...(gone.get(place) ?? []), shown]);
+
+    const zoom = view === "treemap" ? find(at) : null;
+    if (zoom?.match === "missing") {
+      // A new zoom drops the other two unless they are passed on. The code stays while its file is on screen.
+      Object.assign(fix, { at: zoom.at, sel, code: splitAt(zoom.at).file === splitAt(at).file ? code : undefined });
+      lost(at, `showing ${zoom.at || "the root"}`);
+    }
+    if (sel && hasInspector(view) && find(sel).match !== "exact") {
+      fix.sel = undefined;
+      lost(sel, "nothing is selected");
+    }
+    const codeAt = code && !("code" in fix && !fix.code) ? parseCode(code).at : "";
+    if (splitAt(codeAt).scopes.length && ["missing", "file"].includes(find(codeAt).match)) {
+      fix.code = splitAt(codeAt).file;
+      lost(codeAt, "the code is the whole file");
+    }
+    if (!gone.size) return;
+    replace(fix);
+    tell([...gone].map(([place, shown]) => `${place} isn't in this scan; ${shown.join(", ")}`).join(". "));
   });
 
   const zoomTo = (node: any) => {
@@ -389,7 +418,7 @@ function AppContent(props: { active: boolean }) {
     // A graph symbol also carries its line: use it to pick among duplicate
     // names, and to land on the symbol when its name matches no scope.
     const { file: symbolFile, scopes } = splitAt(at);
-    if (node && scopes.length === 1 && typeof line === "number") {
+    if (node && (r?.match === "scope" || r?.match === "file") && scopes.length === 1 && typeof line === "number") {
       const fileNode = node.type === "file" ? node : findTreeNodeByPath(data, treePathFromAt(symbolFile, rootPath()));
       const byLine = findScopeForSymbol(fileNode, scopes[0], line);
       if (byLine && (node.type === "file" || normalizeScopeName(String(byLine.name ?? "")) === normalizeScopeName(scopes[0]))) {
@@ -440,13 +469,20 @@ function AppContent(props: { active: boolean }) {
     return selectedPath ? findTreeNodeByPath(root, selectedPath) ?? root : root;
   });
 
-  // One set of color cutoffs for the scope the sidebar and the treemap show:
-  // every surface asks it, so a file has one color everywhere. They rank the
-  // files the treemap draws, so its own filters (extensions, LOC cap) count.
+  // One set of color cutoffs, ranked over the whole repo or over the view (the Scale picker): every
+  // surface asks it, so a file has one color everywhere. The treemap's own filters (extensions, LOC
+  // cap) count in both; a text filter or a hidden tile changes only the view.
+  const drawnIn = (root: any) => (root ? filterData(root, { ...fileFilters(root), excludedPaths: [] }) : null);
+  const repoCutoffs = createMemo(() => {
+    const data = visualizationData();
+    if (colorScale() !== "repo" || !data) return null;
+    keyScan(data);
+    return buildCutoffs(drawnIn(data), colorMetric());
+  });
   const cutoffs = createMemo(() => {
-    const root = explorerRoot();
-    const drawn = root && filterData(root, { ...fileFilters(root), excludedPaths: [] });
-    return buildCutoffs(drawn ?? null, colorMetric());
+    const view = drawnIn(explorerRoot());
+    const repo = repoCutoffs();
+    return repo ? cutoffsInView(repo, view) : buildCutoffs(view, colorMetric());
   });
   if (signalCheckOn) {
     createEffect(() => {
