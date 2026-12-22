@@ -119,3 +119,15 @@ export function Refs({ id }: { id: string }) {
   }, [id]);
   return <p>{text}</p>;
 }
+
+/** The list names a function, which changes with its own list. */
+export function Loader({ id }: { id: string }) {
+  const [text, setText] = useState("");
+  const load = useCallback(async () => {
+    setText(await api(id)); // @late
+  }, [id]);
+  useEffect(() => {
+    void load();
+  }, [load]);
+  return <p>{text}</p>;
+}

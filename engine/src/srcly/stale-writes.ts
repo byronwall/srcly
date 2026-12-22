@@ -568,8 +568,16 @@ export function staleWrites(kit: StaleKit, source: TypeScript.SourceFile, file: 
         const deps = n.arguments[1] && unwrap(n.arguments[1]);
         // With no list it runs after every render, and with an empty one once: no value starts it.
         if (f && deps && ts.isArrayLiteralExpression(deps)) {
-          const names = deps.elements.flatMap((e) => (ts.isIdentifier(e) ? (declarationOf(e) ?? []) : []));
-          walk(f, { names, paths: deps.elements.filter((e) => ts.isPropertyAccessExpression(e)).map((e) => e.getText()), reads: false }, label);
+          // A function from a `useCallback` changes with its own list: `[load]` stands for what `load` lists.
+          const values = [...deps.elements];
+          for (let i = 0; i < values.length && i < 50; i++) {
+            const d = ts.isIdentifier(values[i]) ? declarationOf(values[i]) : null;
+            const made = d && ts.isVariableDeclaration(d) && d.initializer ? unwrap(d.initializer) : null;
+            const list = made && ts.isCallExpression(made) && row(made.expression)?.model === "wraps" && made.arguments[1] ? unwrap(made.arguments[1]) : null;
+            if (list && ts.isArrayLiteralExpression(list)) values.push(...list.elements);
+          }
+          const names = values.flatMap((e) => (ts.isIdentifier(e) ? (declarationOf(e) ?? []) : []));
+          walk(f, { names, paths: values.filter((e) => ts.isPropertyAccessExpression(e)).map((e) => e.getText()), reads: false }, label);
         }
       } else if (reruns === "reads") {
         // `on(source, (value) => …)`: only the source re-runs it, and hands its value over.
