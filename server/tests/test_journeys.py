@@ -1190,6 +1190,10 @@ def test_viewport_meant_closes_a_finding_and_bad_values_are_named(tmp_path: Path
     )
     alone = [f for f in _viewport(tmp_path, text)["viewport"]["findings"] if f["rule"] == "one-pane-only"]
     assert sorted((bool(f["meant"]), "in Chart, nothing in Tree" in f["text"]) for f in alone) == [(False, True), (True, False)]
+    # Two reasons for two occurrences are both kept.
+    both = text.replace("does: Opens its menu, to: menu}", "does: Opens its menu, to: menu, meant: {one-pane-only: The chart is a tour}}")
+    alone = [f["meant"] for f in _viewport(tmp_path, both)["viewport"]["findings"] if f["rule"] == "one-pane-only"]
+    assert sorted(alone) == ["The chart is a tour", "The grid is the editor"]
 
     broken = (
         VIEWPORT.replace("main: chart}", "main: chrt}")

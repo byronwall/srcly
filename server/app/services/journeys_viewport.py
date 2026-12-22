@@ -276,7 +276,7 @@ def _findings(v: Dict[str, Any], titles: Dict[str, str]) -> tuple:
     def add(rule: str, key: str, text: str, at: List[str], acts: List[Dict[str, Any]] = ()) -> None:
         # A reason closes only what it was written for: what else the same words describe stays an open finding.
         why = reason(rule, acts or [states[s] for s in at])
-        fid = f"{rule}:{key}{':meant' if why else ''}"
+        fid = f"{rule}:{key}{':meant ' + _key(why) if why else ''}"
         f = found.setdefault(fid, {"id": fid, "rule": rule, "text": text[:1].upper() + text[1:], "states": [], "actions": [], "meant": why})
         f["states"] += [s for s in at if s not in f["states"]]
         f["actions"] += [a["id"] for a in acts if a["id"] not in f["actions"]]
@@ -356,13 +356,12 @@ def _findings(v: Dict[str, Any], titles: Dict[str, str]) -> tuple:
             both = [s for s in a["states"] if on in under[s].values()]
             twin = same.get((on, _key(a["object"]), _key(a["do"])), [])
             dead = [b for b in twin if b["dead"] and set(b["states"]) & set(both)]
-            if dead:
-                at = [s for s in both if any(s in b["states"] for b in dead)]
-                g = alone.setdefault((on, _key(a["object"]), _key(a["do"]), _key(a["does"]), reason("one-pane-only", [a, *dead])), {"in": [], "at": [], "acts": []})
+            for b in dead:
+                g = alone.setdefault((on, _key(a["object"]), _key(a["do"]), _key(a["does"]), reason("one-pane-only", [a, b])), {"in": [], "at": [], "acts": []})
                 g["in"] += [titles[a["in"]]] if titles[a["in"]] not in g["in"] else []
-                g["at"] += at
-                g["acts"] += [a, *dead]
-            elif both and not twin and a["gesture"] == "right-click" and (on, _key(a["object"])) not in asked:
+                g["at"] += [s for s in both if s in b["states"]]
+                g["acts"] += [a, b]
+            if both and not twin and a["gesture"] == "right-click" and (on, _key(a["object"])) not in asked:
                 asked.add((on, _key(a["object"])))
                 lacks(f"{a['do']} on {a['object']} in {titles[on]}: what it does there (does: nothing, when nothing happens); {titles[a['in']]} has it")
     for (on, obj, do, does_, _), g in alone.items():
