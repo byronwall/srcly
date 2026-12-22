@@ -155,7 +155,7 @@ async function handle(frame: RequestFrame) {
       const current = cache.currentHash();
       return { ...statusOp(null, latestProgress), built: true, generation: 1, programHash: cache.hash, currentHash: current, stale: current !== cache.hash };
     }
-    return statusOp(snapshot, latestProgress);
+    return statusOp(snapshot, latestProgress, frame.params?.declarations === true);
   }
   const cached = fromCache(frame);
   if (cached) return cached;

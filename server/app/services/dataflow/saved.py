@@ -8,6 +8,8 @@ match.
 tier-1 results (``facts.py`` and ``state.py``): which saved run belongs to a
 scan (root and fingerprint), which run a tree was drawn from (``key``), and
 whether a file still has the bytes the run read (``started`` and ``digests``).
+The fingerprint covers the files git lists; ``declarations`` covers the rest of
+what the Program read, such as a package's ``.d.ts`` files (#1146).
 """
 
 from __future__ import annotations
@@ -20,6 +22,8 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, ClassVar, Optional, TypeVar
+
+from app.services import inputs
 
 T = TypeVar("T")
 R = TypeVar("R", bound="Report")
@@ -90,6 +94,8 @@ class Report:
     """When the engine began reading the files: a file changed after it has lines this result does not match."""
     digests: dict[str, str] = field(default_factory=dict)
     """Absolute path → digest of each file the op read, taken when it finished: the code viewer marks a file only while its bytes match."""
+    declarations: dict[str, Any] = field(default_factory=dict)
+    """Absolute path → stamp (``inputs.stamp``) of each file the Program read beyond the project's own source."""
 
     KIND: ClassVar[str]
     OP: ClassVar[str]
@@ -121,6 +127,7 @@ class Report:
             "fingerprint": self.fingerprint,
             "started": self.started,
             "digests": self.digests,
+            "declarations": self.declarations,
             "result": self.result.model_dump(exclude_unset=True) if self.result else None,
         }
 
@@ -134,6 +141,7 @@ class Report:
             fingerprint=data.get("fingerprint"),
             started=data.get("started", 0.0),
             digests=data.get("digests") or {},
+            declarations=data.get("declarations") or {},
             result=cls.MODEL.model_validate(result) if result else None,
         )
 
@@ -151,6 +159,27 @@ def file_digests(report: Report) -> dict[str, str]:
     return {p: d for p in (report.path(f) for f in report.read_files()) if (d := digest(p)) is not None}
 
 
+def declaration_stamps(engines: Any, root: Path, started: float) -> dict[str, Any]:
+    """
+    The stamps of the other files the live engine's Program read. One written
+    after ``started`` gets a stamp that never matches, so the next run reads it;
+    so does every one when the Program is already older than its files.
+    """
+    from app.services.dataflow.engine import EngineError
+
+    engine = engines.get(root)
+    if engine is None:
+        return {}
+    try:
+        status = engine.request("status", {"declarations": True}, timeout=5.0)
+    except EngineError:
+        return {}
+    with inputs.recording() as stamps:
+        for path in status.get("declarations") or []:
+            inputs.note_read(Path(path), 0 if status.get("stale") else int(started * 1e9))
+    return {str(path): stamp for path, stamp in stamps.items()}
+
+
 def cached(cls: type[R], root: Path) -> Optional[R]:
     """The last saved result for ``root``; an entry from before ``started`` was recorded is a miss, so the next run recomputes it."""
     hit = load(cls.KIND, root, cls.from_dict)
@@ -166,7 +195,7 @@ def snapshot(cls: type[R], root: Path, fingerprint: Optional[str]) -> R:
     hit = cached(cls, root)
     if hit is None or fingerprint is None:
         return cls(str(root.resolve()), "na", cls.NOT_RUN)
-    if hit.fingerprint != fingerprint:
+    if hit.fingerprint != fingerprint or not inputs.unchanged(hit.declarations):
         return cls(str(root.resolve()), "na", cls.STALE)
     return hit
 
@@ -217,7 +246,7 @@ def collect(
     root = root.resolve()
     if use_cache and fingerprint:
         hit = cached(cls, root)
-        if hit is not None and hit.fingerprint == fingerprint and hit.status == "ok":
+        if hit is not None and hit.fingerprint == fingerprint and hit.status == "ok" and inputs.unchanged(hit.declarations):
             return hit
     registry = registry or dataflow_engine.registry
     started = time.time()
@@ -235,6 +264,8 @@ def collect(
     report.fingerprint, report.started = fingerprint, started
     # Taken after the run: a file written during it fails the viewer's mtime check instead.
     report.digests = file_digests(report)
+    if report.status == "ok":
+        report.declarations = declaration_stamps(registry, root, started)
     # An N/A result is saved too, so the app can say why the count is missing; the next run tries again.
     if fingerprint:
         save(cls.KIND, root, report.as_dict())

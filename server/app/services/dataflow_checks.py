@@ -60,7 +60,7 @@ class Check:
 
 _lock = threading.Lock()
 _checks: dict[Path, Check] = {}
-# Root → the fingerprint an auto run was last started for: a failed run is not retried on every scan.
+# Root → the fingerprint an auto run was last started for: a run that did not finish is not retried on every scan.
 _auto_tried: dict[Path, str] = {}
 # Root → the fingerprint of the last scan that ended while a run was going: that run checks it when it ends.
 _pending: dict[Path, str] = {}
@@ -107,7 +107,8 @@ def auto_start(root: Path, fingerprint: Optional[str], registry: Any = None) -> 
             if current is not None and current.status == "running":
                 _pending[root] = fingerprint
                 return None
-        if _auto_tried.get(root) == fingerprint:
+        # A run that finished for these files but no longer holds read a package that changed since: run again.
+        if _auto_tried.get(root) == fingerprint and not (current is not None and current.status == "done"):
             return None
         if facts.snapshot(root, fingerprint).status == "ok" and state.snapshot(root, fingerprint).status == "ok":
             return None

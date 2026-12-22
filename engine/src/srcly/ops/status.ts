@@ -8,8 +8,10 @@ export type SessionSnapshot = { generation: number; programHash: string; inputs:
 /**
  * Answered on the protocol thread, never queued behind a running query: the
  * hash is recomputed with one `stat` per file of the last built Program.
+ * `declarations` also lists the files outside the project's own source that
+ * the Program read, for a caller that keeps a result past this process.
  */
-export function statusOp(snapshot: SessionSnapshot | null, progress: ProgressPayload | null): StatusResult {
+export function statusOp(snapshot: SessionSnapshot | null, progress: ProgressPayload | null, declarations = false): StatusResult {
   const currentHash = snapshot ? hashProgramInputs(snapshot.inputs) : null;
   return statusResultSchema.parse({
     protocol: PROTOCOL_VERSION,
@@ -20,5 +22,6 @@ export function statusOp(snapshot: SessionSnapshot | null, progress: ProgressPay
     stale: snapshot !== null && currentHash !== snapshot.programHash,
     rssBytes: process.memoryUsage().rss,
     progress,
+    ...(declarations && snapshot ? { declarations: snapshot.inputs.declarations ?? [] } : {}),
   });
 }

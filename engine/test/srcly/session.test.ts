@@ -5,6 +5,7 @@ import { afterAll, describe, expect, it, vi } from "vitest";
 import type * as ReportBuilder from "../../src/analysis/report-builder";
 import { createEngineSession, requireTypescript } from "../../src/srcly/session";
 import { routesOp } from "../../src/srcly/ops/routes";
+import { statusOp } from "../../src/srcly/ops/status";
 import { ENGINE_PACKAGE_DIR } from "../../src/srcly/typescript-choice";
 import { solidRoute } from "./engine-process";
 
@@ -180,6 +181,18 @@ describe("the Program hash follows what the build reads", () => {
     const { engine, hash, write } = built();
     write("src/types.d.ts", "type Count = number | bigint;\n");
     expect(engine.currentHash()).not.toBe(hash);
+  }, 60_000);
+
+  it("changes for a package's types, and lists them with no file of TypeScript's own (#1146)", () => {
+    const { root, engine, write } = built();
+    write("node_modules/dep/package.json", JSON.stringify({ name: "dep", version: "1.0.0", types: "index.d.ts" }));
+    write("node_modules/dep/index.d.ts", "export declare const size: number;\n");
+    write("src/app.ts", 'import { size } from "dep";\nexport const app = size;\n');
+    engine.refresh();
+    const { generation, inputs } = engine.tier1();
+    expect(statusOp({ generation: 1, programHash: generation.programHash, inputs }, null, true).declarations).toEqual([path.join(fs.realpathSync(root), "node_modules/dep/index.d.ts")]);
+    write("node_modules/dep/index.d.ts", "export declare const size: number | null;\n");
+    expect(engine.currentHash()).not.toBe(generation.programHash);
   }, 60_000);
 
   it("keeps the hash for files the build does not read: an excluded test, a .d.ts nothing references", () => {

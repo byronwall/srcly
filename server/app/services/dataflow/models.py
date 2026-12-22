@@ -103,6 +103,7 @@ class StatusResult(BaseModel):
     stale: bool
     rssBytes: int
     progress: Progress | None
+    declarations: list[str] | None = None
 
 
 class RouteParameter(BaseModel):

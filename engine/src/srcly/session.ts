@@ -166,10 +166,10 @@ export function createEngineSession(config: EngineConfig, progress?: AnalyzerPro
       tsconfigs: args.tsconfigs ?? (args.tsconfig ? [args.tsconfig] : []),
       typescript: ts.version,
       project,
-      // The project's own `.d.ts` files the Program read (`vite-env.d.ts`, an imported `types.d.ts`); not its dependencies'.
+      // Its dependencies' too: a rebuilt or linked package changes types here with no edit in the project (#1146).
       declarations: program
         .getSourceFiles()
-        .filter((file) => file.isDeclarationFile && isWithin(file.fileName, root) && !file.fileName.split(/[\\/]/).includes("node_modules"))
+        .filter((file) => (file.isDeclarationFile || !isWithin(file.fileName, root)) && !program.isSourceFileDefaultLibrary(file))
         .map((file) => path.normalize(file.fileName)),
     };
     const generation: Generation = {
