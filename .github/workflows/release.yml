@@ -58,24 +58,24 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [heavy, rest]
-        variant: [base, w1, steal, noplug]
+        cfg: [heavy-base, heavy-w1, heavy-w1noplug, rest-base, rest-steal]
+        rep: [1, 2]
     env:
       HEAVY: tests/test_mutate.py tests/test_capabilities.py
-      SRCLY_MAX_ANALYSIS_WORKERS: ${{ matrix.variant == 'w1' && '1' || '' }}
-      SRCLY_TEST_NOPLUG: ${{ matrix.variant == 'noplug' && '1' || '' }}
-      EXTRA: ${{ matrix.variant == 'steal' && '--dist worksteal' || '' }}
+      SRCLY_MAX_ANALYSIS_WORKERS: ${{ contains(matrix.cfg, 'w1') && '1' || '' }}
+      SRCLY_TEST_NOPLUG: ${{ contains(matrix.cfg, 'noplug') && '1' || '' }}
+      EXTRA: ${{ contains(matrix.cfg, 'steal') && '--dist worksteal' || '' }}
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/setup
       - name: Lint server
-        if: matrix.part == 'rest'
+        if: startsWith(matrix.cfg, 'rest')
         working-directory: server
         run: uv run --locked ruff check
       - name: Test server
         working-directory: server
         run: |
-          if [ "${{ matrix.part }}" = heavy ]; then set -- $HEAVY; else set -- $(printf -- '--ignore=%s ' $HEAVY); fi
+          if [ "${{ startsWith(matrix.cfg, 'heavy') }}" = true ]; then set -- $HEAVY; else set -- $(printf -- '--ignore=%s ' $HEAVY); fi
           uv run --locked pytest -n 4 --durations=40 $EXTRA "$@"
 
   engine:
