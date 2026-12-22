@@ -234,7 +234,7 @@ scenarios:
               - Read
             do: the DOTS key
             p: 0.05
-            why: It says No churn data. Shallow clone: history is incomplete. Srcly does not count part of a history.
+            why: It says Shallow clone, and there are no dots. Srcly does not count part of a history.
             outcome: blocked
             cite: server/app/services/activity.py::_measure
     note: 'Walked once, on a clone with 60 commits. Srcly is right not to count part of a history. The dots key gives the reason. No change

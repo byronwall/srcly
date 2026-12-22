@@ -57,12 +57,11 @@ export default function ArtLegend(props: {
 }) {
   const short = () => metricDef(props.metricId)?.short_label ?? metricLabel(props.metricId);
   const pvar = () => patternVar();
-  /** Why no file has the dots' value: the scan's own reason when Git history could not be read. */
-  const missing = () => {
+  /** The scan's reason when Git history could not be read, so no file has the dots' value. */
+  const noHistory = () => {
     const history = scanStore.data()?.activity as ActivityInfo | undefined;
     const metric = pvar().metric;
-    const why = metric && isActivityMetric(metric) && history?.status === "na" ? history.reason : "";
-    return `No ${pvar().label.toLowerCase()} data${why ? `. ${why}` : " in this scan"}`;
+    return metric && isActivityMetric(metric) && history?.status === "na" ? history.reason : "";
   };
   return (
     <div
@@ -92,10 +91,13 @@ export default function ArtLegend(props: {
       <DotsPicker />
         <Show when={props.model}>
           <Show when={!props.model!.patternMissing} fallback={
-              <span class="whitespace-nowrap text-[var(--plc-on-subtle)]">
+              // Short, or the strip has no room and drops it: the tooltip has the whole reason.
+              <span class="whitespace-nowrap text-[var(--plc-on-subtle)]" title={noHistory() || undefined}>
                 {props.model!.unit === "function"
                   ? `${pvar().label} is measured per file, not per function`
-                  : missing()}
+                  : noHistory()
+                    ? noHistory().split(":")[0]
+                    : `No ${pvar().label.toLowerCase()} data in this scan`}
               </span>
             }>
             <Show when={props.model!.levels.length} fallback={<span class="whitespace-nowrap text-[var(--plc-on-subtle)]">None drawn here</span>}>
