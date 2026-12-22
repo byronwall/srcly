@@ -677,3 +677,33 @@ def test_a_file_git_restore_would_not_give_back_as_is_is_not_high(tmp_path: Path
     (app / "data" / "crlf.ts").write_bytes(b"export {};\r\n")
     got = {Path(f.path).relative_to(app).as_posix(): f.confidence for f in run(ReachabilityTool(app))[1]}
     assert got == {"data/plain.ts": "high", "data/skipped.ts": "low", "data/crlf.ts": "low"}
+
+
+def test_a_dispatch_table_a_static_page_and_a_spawned_preload_are_followed(tmp_path: Path) -> None:
+    """#1057 and #1058, in the shapes of Planboard's cli.ts, site/ and scripts/record-demo.ts."""
+    root = tmp_path.resolve()
+    _write(root / "package.json", '{"name": "board", "bin": {"board": "cli.ts"}}')
+    _write(
+        root / "cli.ts",
+        'const COMMANDS: Record<string, string> = { init: "init.ts", "follow-up": "follow-up.ts" };\n'
+        'const LAZY = { a: "./lazy.ts" } as const;\n'
+        'const HELP = ["orphan.ts", "./other.ts"];\n'
+        "const script = new URL(COMMANDS[process.argv[2]], import.meta.url);\n"
+        "await import(script.href);\nawait import(LAZY.a);\nconsole.log(HELP);\n",
+    )
+    for name in ("init", "follow-up", "lazy", "orphan", "other", "scripts/demo/data", "scripts/demo/server", "site/landing", "site/unused", "web/src/page"):
+        _write(root / f"{name}.ts", "export {};\n")
+    _write(root / "site/index.html", '<script src="landing.js" defer></script>')
+    _write(root / "site/about.html", '<script src="/dist/page.js"></script>')
+    _write(root / "examples/demo.html", '<script src="../orphan.js"></script>')
+    _write(root / "scripts/demo/clock.ts", 'import "./tick";\n')
+    _write(root / "scripts/demo/tick.ts", "export {};\n")
+    _write(
+        root / "scripts/record.ts",
+        'import { spawn } from "node:child_process";\n'
+        'spawn(process.execPath, ["--no-warnings", "--import", join(repo, "scripts/demo/clock.ts"), join(repo, "scripts/demo/server.ts"), "scripts/demo/data.ts"]);\n'
+        'spawn("git", ["add", "other.ts"]);\n',
+    )
+
+    got = {Path(f.path).relative_to(root).as_posix() for f in analyze(root) if f.rule == "unreachable-file"}
+    assert got == {"orphan.ts", "other.ts", "scripts/demo/data.ts", "site/unused.ts", "web/src/page.ts"}
