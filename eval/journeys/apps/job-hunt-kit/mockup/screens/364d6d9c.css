@@ -1,0 +1,1 @@
+:where(.popover){inset:auto;margin:0;border:0;padding:0;max-width:calc(100vw - 16px);overflow:auto;overscroll-behavior:contain;color:inherit;--pop-gap: 4px;--pop-x: 0px;--pop-align: start;--pop-max: 100vh}.popover{max-height:min(var(--pop-max),var(--pop-room, 100vh))}

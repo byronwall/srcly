@@ -1,0 +1,4 @@
+/* The part under design: one fixed line above the list. Always there, so nothing moves when the scope changes. */
+.wr-more { display: flex; align-items: center; justify-content: space-between; gap: 8px; height: 30px; padding: 0 8px 0 12px; border-top: 1px solid var(--line); background: var(--head-tint); font-size: var(--fs-sm); color: var(--muted); }
+.wr-more b { font-weight: var(--fw-medium); color: var(--text); font-variant-numeric: tabular-nums; }
+.wr-more button { flex: none; }

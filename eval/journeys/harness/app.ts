@@ -12,10 +12,10 @@ export const ROOT = resolve(HERE, "../..");
 export const TMP = join(ROOT, "tmp/journeys-eval");
 /** Clones come from the checkouts beside srcly's. */
 const SOURCES = process.env.EVAL_SOURCES ?? join(homedir(), "Projects");
-/** EVAL_SET=fields uses apps/<app>/fields/ for the map and cases, and results-fields/ for the runs. The app itself stays the same. */
+/** EVAL_SET=fields uses apps/<app>/fields/ for the map and cases, and results-fields/ for the runs. The app stays the same, unless the set exports its own. */
 export const SET = process.env.EVAL_SET ?? "";
 export const RESULTS = join(HERE, SET ? `results-${SET}` : "results");
-export const repoOf = (app: App) => join(TMP, "repos", app.name);
+export const repoOf = (app: App) => join(TMP, "repos", app.clone ?? app.name);
 
 export function setup(app: App) {
   const to = repoOf(app);
@@ -31,7 +31,8 @@ const { chromium } = createRequire(join(ROOT, "client/package.json"))("@playwrig
 
 export async function loadApp(name: string): Promise<{ app: App; cases: Case[] }> {
   const m = await import(join(HERE, "apps", name, "cases.ts"));
-  return { app: m.app, cases: SET ? (await import(join(HERE, "apps", name, SET, "cases.ts"))).cases : m.cases };
+  const set = SET ? await import(join(HERE, "apps", name, SET, "cases.ts")) : m;
+  return { app: set.app ?? m.app, cases: set.cases };
 }
 
 export async function openPage(url: string): Promise<{ browser: Browser; context: BrowserContext; page: Page }> {

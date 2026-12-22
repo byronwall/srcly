@@ -27,6 +27,8 @@ node score.ts                        # results/report.md
 
 The ten jobs of [`fields-test.md`](fields-test.md) are a second set. Put `EVAL_SET=fields` before `golden` or `drive`, and score them with `EVAL_SET=fields node fields.ts`.
 
+[`mockup-test.md`](mockup-test.md) drives one job on a clickable mockup of a fix (`EVAL_SET=mockup`) and on the built page (`EVAL_SET=built`). `node mockup.ts` scores both. A set can export its own `app`, to serve something else for the same job.
+
 `drive` uses the `claude` CLI. A run that has a result file is skipped; `--redo` runs it again. Screenshots and logs stay in `tmp/journeys-eval/`.
 
 ## Write an app's cases

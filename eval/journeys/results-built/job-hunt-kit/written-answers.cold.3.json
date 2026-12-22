@@ -1,0 +1,65 @@
+{
+ "case": "written-answers",
+ "brief": "cold",
+ "n": 3,
+ "model": "claude-sonnet-5-5",
+ "commit": "11e178bf2c78debd51935cfe2511026027445436",
+ "cost": 0.04142200000000001,
+ "end": {
+  "outcome": "done",
+  "answer": "Two employers got written answers. Lumen Ledger (Dec 3, \"Why are you interested in Lumen Ledger?\") rests on ACME-01, the Acme reporting dashboard work (export tickets down about 70%). Quillmark (Dec 6, \"What interests you about developer tools?\") rests on PROJ-02, the Chartlet 6 KB chart library. Both also list a source ANS-02, which I didn't open, so I don't know what it is.",
+  "ease": 5,
+  "hardest": "The Writing page only showed the newest date at first, so one answer was hidden until I clicked \"Show all dates\". I expected all answers to be listed by default.",
+  "ok": true,
+  "url": "/writing?sel=postings%2Flumen-ledger%2Fsenior-full-stack-engineer-reports.md%23a1&scope=all",
+  "actions": 3,
+  "seconds": 14
+ },
+ "log": [
+  {
+   "act": "click",
+   "expect": "open Writing",
+   "last": "first_action",
+   "ms": 3476,
+   "label": "a: Writing",
+   "editable": false,
+   "x": 67,
+   "y": 316,
+   "url": "/writing?sel=postings%2Fquillmark%2Ffrontend-engineer-developer-experience.md%23a1",
+   "hits": [
+    0
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "show all",
+   "last": "as_expected",
+   "ms": 5789,
+   "label": "button: Show all dates",
+   "editable": false,
+   "x": 604,
+   "y": 133,
+   "url": "/writing?sel=postings%2Fquillmark%2Ffrontend-engineer-developer-experience.md%23a1&scope=all",
+   "hits": [
+    0,
+    1
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "see Lumen sources",
+   "last": "as_expected",
+   "ms": 7830,
+   "label": "button: Why are you interested in Lumen Ledger? Dec 3 Lumen Ledger · Senior Full-Stack Engineer, Reports I like owning a feature from the sketch to the metric. At Acme ",
+   "editable": false,
+   "x": 380,
+   "y": 185,
+   "url": "/writing?sel=postings%2Flumen-ledger%2Fsenior-full-stack-engineer-reports.md%23a1&scope=all",
+   "hits": [
+    0,
+    1,
+    2
+   ]
+  }
+ ]
+}
