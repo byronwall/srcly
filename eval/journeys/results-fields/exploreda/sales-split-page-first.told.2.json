@@ -1,0 +1,116 @@
+{
+ "case": "sales-split-page-first",
+ "brief": "told",
+ "n": 2,
+ "model": "claude-sonnet-5-5",
+ "commit": "71066df89029ac60980380b2ee56dbead44e3222",
+ "cost": 0.0776599,
+ "end": {
+  "outcome": "done",
+  "answer": "I renamed the \"Sales mix\" page to \"Where the money comes from\" and moved it to the first tab. The tab order is now: Where the money comes from, Order book, Calendar, Contribution and delivery. I didn't change the other pages.\n\nI picked \"Sales mix\" because it has the revenue-by-region-and-channel charts. I didn't open \"Contribution and delivery\" to check that it isn't a better match. The \"Sales mix\" page has no chart split by product (it only has a category filter chart). So the match isn't perfect.",
+  "ease": 6,
+  "hardest": "Nothing was really hard. The only doubt was picking which page was the sales-split one, since I didn't open the \"Contribution and delivery\" page to compare.",
+  "ok": true,
+  "url": "/examples/shop-operations",
+  "actions": 7,
+  "seconds": 23
+ },
+ "log": [
+  {
+   "act": "click",
+   "expect": "open Sales mix",
+   "last": "as_expected",
+   "ms": 3845,
+   "label": "tab: Sales mix",
+   "editable": false,
+   "x": 177,
+   "y": 88,
+   "url": "/examples/shop-operations",
+   "hits": [
+    0
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "tab menu",
+   "last": "as_expected",
+   "ms": 7006,
+   "label": "button: Options for Sales mix",
+   "editable": false,
+   "x": 226,
+   "y": 88,
+   "url": "/examples/shop-operations",
+   "hits": [
+    0,
+    1
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "rename mode",
+   "last": "as_expected",
+   "ms": 9958,
+   "label": "menuitem: Rename F2",
+   "editable": false,
+   "x": 276,
+   "y": 125,
+   "url": "/examples/shop-operations",
+   "hits": [
+    4
+   ]
+  },
+  {
+   "act": "type",
+   "expect": "typed name",
+   "last": "as_expected",
+   "ms": 12612,
+   "text": "Where the money comes from",
+   "url": "/examples/shop-operations",
+   "hits": [
+    4
+   ]
+  },
+  {
+   "act": "press",
+   "expect": "commit",
+   "last": "as_expected",
+   "ms": 15056,
+   "key": "Enter",
+   "url": "/examples/shop-operations",
+   "hits": [
+    5
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "menu",
+   "last": "as_expected",
+   "ms": 17090,
+   "label": "button: Options for Where the money comes from",
+   "editable": false,
+   "x": 359,
+   "y": 88,
+   "url": "/examples/shop-operations",
+   "hits": [
+    1,
+    3,
+    5
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "moves first",
+   "last": "as_expected",
+   "ms": 19287,
+   "label": "menuitem: Move left",
+   "editable": false,
+   "x": 413,
+   "y": 189,
+   "url": "/examples/shop-operations",
+   "hits": [
+    2,
+    5
+   ]
+  }
+ ]
+}

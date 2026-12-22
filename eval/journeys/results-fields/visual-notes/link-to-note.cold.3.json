@@ -1,0 +1,136 @@
+{
+ "case": "link-to-note",
+ "brief": "cold",
+ "n": 3,
+ "model": "claude-sonnet-5-5",
+ "commit": "da2bedf3df4c9a805b4ccc6b4b9e21da2eb12ea4",
+ "cost": 0.10064970000000001,
+ "end": {
+  "outcome": "done",
+  "answer": "I added a new last line to \"Kitchen plan\": \"Price for the oak: Worktop quote\". \"Worktop quote\" is a link to that note. The header shows \"Saved just now\". I didn't click the link to test that it opens the note.",
+  "ease": 6,
+  "hardest": "Working out how to make a link to another note. Typing [[ in the editor opened a note picker, which solved it.",
+  "ok": true,
+  "url": "/docs/jn-kitchen-plan",
+  "actions": 9,
+  "seconds": 30
+ },
+ "log": [
+  {
+   "act": "click",
+   "expect": "search kitchen",
+   "last": "as_expected",
+   "ms": 3659,
+   "label": "input: Search notes",
+   "editable": true,
+   "x": 690,
+   "y": 35,
+   "url": "/",
+   "hits": []
+  },
+  {
+   "act": "type",
+   "expect": "results",
+   "last": "as_expected",
+   "ms": 6244,
+   "text": "kitchen",
+   "url": "/?q=kitchen",
+   "hits": [
+    0
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "open plan",
+   "last": "as_expected",
+   "ms": 8651,
+   "label": "a: Kitchen plan",
+   "editable": false,
+   "x": 329,
+   "y": 170,
+   "url": "/docs/jn-kitchen-plan",
+   "hits": [
+    1
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "cursor at end",
+   "last": "as_expected",
+   "ms": 11116,
+   "label": "textbox: Sink stays under the window. The fridge moves to the kitchen's short wall.",
+   "editable": true,
+   "x": 1000,
+   "y": 181,
+   "url": "/docs/jn-kitchen-plan",
+   "hits": [
+    1
+   ]
+  },
+  {
+   "act": "press",
+   "expect": "go end",
+   "last": "as_expected",
+   "ms": 14356,
+   "key": "End",
+   "url": "/docs/jn-kitchen-plan",
+   "hits": [
+    1
+   ]
+  },
+  {
+   "act": "press",
+   "expect": "new line",
+   "last": "as_expected",
+   "ms": 17577,
+   "key": "Enter",
+   "url": "/docs/jn-kitchen-plan",
+   "hits": [
+    1
+   ]
+  },
+  {
+   "act": "type",
+   "expect": "link picker appears",
+   "last": "as_expected",
+   "ms": 19716,
+   "text": "Price for the oak: [[",
+   "url": "/docs/jn-kitchen-plan",
+   "hits": [
+    1,
+    2,
+    3
+   ]
+  },
+  {
+   "act": "type",
+   "expect": "filter",
+   "last": "as_expected",
+   "ms": 22062,
+   "text": "Worktop",
+   "url": "/docs/jn-kitchen-plan",
+   "hits": [
+    1,
+    2,
+    3
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "insert link",
+   "last": "as_expected",
+   "ms": 24554,
+   "label": "option: ↗ Worktop quote",
+   "editable": false,
+   "x": 615,
+   "y": 260,
+   "url": "/docs/jn-kitchen-plan",
+   "hits": [
+    1,
+    2,
+    3,
+    4
+   ]
+  }
+ ]
+}

@@ -1,0 +1,124 @@
+{
+ "case": "player-left",
+ "brief": "cold",
+ "n": 3,
+ "model": "claude-sonnet-5-5",
+ "commit": "17cc9905f0b2696c8d0d390d13823e12fcb9ed48",
+ "cost": 0.0734148,
+ "end": {
+  "outcome": "done",
+  "answer": "On the Roster page, I deactivated Greer. She now shows as Inactive, and I didn't delete her, so her past games stay on record. I changed Linnea's jersey number from 9 to 21, and the roster now shows 21 for her.",
+  "ease": 6,
+  "hardest": "Typing into the jersey field failed the first time because the field wasn't focused. I clicked it and retyped, and it worked.",
+  "ok": true,
+  "url": "/roster",
+  "actions": 7,
+  "seconds": 21
+ },
+ "log": [
+  {
+   "act": "click",
+   "expect": "open roster",
+   "last": "as_expected",
+   "ms": 3482,
+   "label": "a: Roster",
+   "editable": false,
+   "x": 697,
+   "y": 33,
+   "url": "/roster",
+   "hits": [
+    0
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "deactivate Greer",
+   "last": "as_expected",
+   "ms": 6038,
+   "label": "button: Deactivate Greer",
+   "editable": false,
+   "x": 1166,
+   "y": 555,
+   "url": "/roster",
+   "hits": [
+    0,
+    1
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "edit Linnea",
+   "last": "as_expected",
+   "ms": 8380,
+   "label": "button: Edit Linnea",
+   "editable": false,
+   "x": 1122,
+   "y": 786,
+   "url": "/roster",
+   "hits": [
+    0,
+    1,
+    2
+   ]
+  },
+  {
+   "act": "type",
+   "expect": "number set",
+   "last": "as_expected",
+   "ms": 11069,
+   "text": "21",
+   "url": "/roster",
+   "hits": [
+    0,
+    1,
+    2
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "focus number",
+   "last": "surprised",
+   "ms": 13875,
+   "label": "input: 9",
+   "editable": true,
+   "x": 524,
+   "y": 400,
+   "url": "/roster",
+   "hits": [
+    0,
+    1,
+    2
+   ]
+  },
+  {
+   "act": "type",
+   "expect": "number set",
+   "last": "as_expected",
+   "ms": 16301,
+   "text": "21",
+   "url": "/roster",
+   "hits": [
+    0,
+    1,
+    2,
+    3
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "save",
+   "last": "as_expected",
+   "ms": 18453,
+   "label": "button: Save changes",
+   "editable": false,
+   "x": 914,
+   "y": 582,
+   "url": "/roster",
+   "hits": [
+    0,
+    1,
+    4
+   ]
+  }
+ ]
+}

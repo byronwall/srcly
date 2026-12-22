@@ -1,0 +1,80 @@
+{
+ "case": "minutes-so-far",
+ "brief": "told",
+ "n": 2,
+ "model": "claude-sonnet-5-5",
+ "commit": "17cc9905f0b2696c8d0d390d13823e12fcb9ed48",
+ "cost": 0.0669667,
+ "end": {
+  "outcome": "done",
+  "answer": "126 minutes (dashboard planned season total 161 includes the upcoming Harbor Foxes game, where Calla plays 5 of 8 seven-minute slots = 35 min; 161 - 35 = 126).",
+  "ease": 5,
+  "hardest": "The dashboard season total includes the upcoming game, and there was no per-game minutes view, so I subtracted the upcoming game's minutes by counting grid cells. I expected a completed-games-only total.",
+  "ok": true,
+  "url": "/games/00000000-0000-4000-8002-000000000005/schedule",
+  "actions": 5,
+  "seconds": 21
+ },
+ "log": [
+  {
+   "act": "click",
+   "expect": "games list",
+   "last": "as_expected",
+   "ms": 3649,
+   "label": "a: Games",
+   "editable": false,
+   "x": 601,
+   "y": 33,
+   "url": "/games",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "dashboard",
+   "last": "as_expected",
+   "ms": 6446,
+   "label": "a: Dashboard",
+   "editable": false,
+   "x": 490,
+   "y": 33,
+   "url": "/",
+   "hits": []
+  },
+  {
+   "act": "scroll",
+   "expect": "see Calla",
+   "last": "as_expected",
+   "ms": 8745,
+   "label": "div: Published plans",
+   "editable": false,
+   "x": 640,
+   "y": 500,
+   "url": "/",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "open upcoming plan",
+   "last": "as_expected",
+   "ms": 11005,
+   "label": "button: Review game plan",
+   "editable": false,
+   "x": 920,
+   "y": 111,
+   "url": "/games/00000000-0000-4000-8002-000000000005",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "open schedule",
+   "last": "as_expected",
+   "ms": 13320,
+   "label": "button: Build schedule",
+   "editable": false,
+   "x": 895,
+   "y": 173,
+   "url": "/games/00000000-0000-4000-8002-000000000005/schedule",
+   "hits": []
+  }
+ ]
+}

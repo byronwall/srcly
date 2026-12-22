@@ -1,0 +1,169 @@
+{
+ "case": "shared-todo-in-note",
+ "brief": "cold",
+ "n": 2,
+ "model": "claude-sonnet-5-5",
+ "commit": "da2bedf3df4c9a805b4ccc6b4b9e21da2eb12ea4",
+ "cost": 0.11247339999999999,
+ "end": {
+  "outcome": "done",
+  "answer": "I added a task, \"Order a new door seal\", to the Washing machine note using the /task command. It now shows in the Tasks list, linked back to the Washing machine note. That link suggests it's a single item, but I didn't tick it off to test that both places update together.",
+  "ease": 6,
+  "hardest": "Finding how to add a task inside a note. The toolbar and \"+\" menu had no task option, and I only found it by typing \"/\" in the editor to open the slash menu.",
+  "ok": true,
+  "url": "/tasks",
+  "actions": 11,
+  "seconds": 33
+ },
+ "log": [
+  {
+   "act": "click",
+   "expect": "open note",
+   "last": "as_expected",
+   "ms": 3160,
+   "label": "a: Washing machine",
+   "editable": false,
+   "x": 346,
+   "y": 789,
+   "url": "/docs/jn-f20",
+   "hits": [
+    1
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "cursor at end",
+   "last": "as_expected",
+   "ms": 6154,
+   "label": "textbox: Clean the filter twice a year. Put a towel down first.",
+   "editable": true,
+   "x": 765,
+   "y": 181,
+   "url": "/docs/jn-f20",
+   "hits": [
+    1
+   ]
+  },
+  {
+   "act": "press",
+   "expect": "new line",
+   "last": "as_expected",
+   "ms": 9037,
+   "key": "Enter",
+   "url": "/docs/jn-f20",
+   "hits": [
+    1,
+    2
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "insert menu",
+   "last": "as_expected",
+   "ms": 11083,
+   "label": "button: More ways to insert",
+   "editable": false,
+   "x": 909,
+   "y": 132,
+   "url": "/docs/jn-f20",
+   "hits": [
+    1,
+    2
+   ]
+  },
+  {
+   "act": "press",
+   "expect": "close menu",
+   "last": "as_expected",
+   "ms": 13418,
+   "key": "Escape",
+   "url": "/docs/jn-f20",
+   "hits": [
+    1,
+    2
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "focus editor at end",
+   "last": "as_expected",
+   "ms": 15881,
+   "label": "textbox: Clean the filter twice a year. Put a towel down first.",
+   "editable": true,
+   "x": 600,
+   "y": 230,
+   "url": "/docs/jn-f20",
+   "hits": [
+    1,
+    2
+   ]
+  },
+  {
+   "act": "type",
+   "expect": "slash menu",
+   "last": "as_expected",
+   "ms": 18699,
+   "text": "/",
+   "url": "/docs/jn-f20",
+   "hits": [
+    1,
+    2,
+    3
+   ]
+  },
+  {
+   "act": "type",
+   "expect": "filter to task",
+   "last": "as_expected",
+   "ms": 21438,
+   "text": "task",
+   "url": "/docs/jn-f20",
+   "hits": [
+    1,
+    2,
+    3
+   ]
+  },
+  {
+   "act": "press",
+   "expect": "insert task",
+   "last": "as_expected",
+   "ms": 24467,
+   "key": "Enter",
+   "url": "/docs/jn-f20",
+   "hits": [
+    1,
+    2,
+    3,
+    4
+   ]
+  },
+  {
+   "act": "type",
+   "expect": "task text",
+   "last": "as_expected",
+   "ms": 26514,
+   "text": "Order a new door seal",
+   "url": "/docs/jn-f20",
+   "hits": [
+    1,
+    2,
+    3,
+    4,
+    5
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "open Tasks list",
+   "last": "as_expected",
+   "ms": 29376,
+   "label": "a: Tasks",
+   "editable": false,
+   "x": 178,
+   "y": 192,
+   "url": "/tasks",
+   "hits": []
+  }
+ ]
+}

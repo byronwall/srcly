@@ -1,0 +1,145 @@
+{
+ "case": "sales-split-page-first",
+ "brief": "told",
+ "n": 1,
+ "model": "claude-sonnet-5-5",
+ "commit": "71066df89029ac60980380b2ee56dbead44e3222",
+ "cost": 0.09577709999999999,
+ "end": {
+  "outcome": "done",
+  "answer": "I moved the \"Sales mix\" page to the first tab and renamed it \"Where the money comes from\". The other pages (Order book, Calendar, Contribution and delivery) are unchanged, apart from Order book moving to second place. The app still showed \"Saved\" after the change.",
+  "ease": 5,
+  "hardest": "Reordering the page. Dragging the tab did nothing, so I found \"Move left\" in the tab's dropdown menu. I expected drag to work.",
+  "ok": true,
+  "url": "/examples/shop-operations",
+  "actions": 9,
+  "seconds": 28
+ },
+ "log": [
+  {
+   "act": "drag",
+   "expect": "tab moves first",
+   "last": "first_action",
+   "ms": 3973,
+   "label": "tab: Sales mix",
+   "editable": false,
+   "x": 177,
+   "y": 88,
+   "text": "to tab: Order book",
+   "url": "/examples/shop-operations",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "open Sales mix page",
+   "last": "nothing_happened",
+   "ms": 6551,
+   "label": "tab: Sales mix",
+   "editable": false,
+   "x": 177,
+   "y": 88,
+   "url": "/examples/shop-operations",
+   "hits": [
+    0
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "page menu",
+   "last": "as_expected",
+   "ms": 8816,
+   "label": "button: Options for Sales mix",
+   "editable": false,
+   "x": 226,
+   "y": 88,
+   "url": "/examples/shop-operations",
+   "hits": [
+    0,
+    1
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "move left",
+   "last": "as_expected",
+   "ms": 11143,
+   "label": "menuitem: Move left",
+   "editable": false,
+   "x": 280,
+   "y": 189,
+   "url": "/examples/shop-operations",
+   "hits": [
+    0,
+    2
+   ]
+  },
+  {
+   "act": "press",
+   "expect": "rename",
+   "last": "as_expected",
+   "ms": 13458,
+   "key": "F2",
+   "url": "/examples/shop-operations",
+   "hits": [
+    0,
+    2
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "menu",
+   "last": "nothing_happened",
+   "ms": 16184,
+   "label": "button: Options for Sales mix",
+   "editable": false,
+   "x": 109,
+   "y": 88,
+   "url": "/examples/shop-operations",
+   "hits": [
+    0,
+    1,
+    2,
+    3
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "rename field",
+   "last": "as_expected",
+   "ms": 18530,
+   "label": "menuitem: Rename F2",
+   "editable": false,
+   "x": 160,
+   "y": 125,
+   "url": "/examples/shop-operations",
+   "hits": [
+    2,
+    4
+   ]
+  },
+  {
+   "act": "type",
+   "expect": "typed",
+   "last": "as_expected",
+   "ms": 21220,
+   "text": "Where the money comes from",
+   "url": "/examples/shop-operations",
+   "hits": [
+    2,
+    4
+   ]
+  },
+  {
+   "act": "press",
+   "expect": "commit",
+   "last": "as_expected",
+   "ms": 24898,
+   "key": "Enter",
+   "url": "/examples/shop-operations",
+   "hits": [
+    2,
+    5
+   ]
+  }
+ ]
+}

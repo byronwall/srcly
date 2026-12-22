@@ -1,0 +1,326 @@
+{
+ "case": "written-answers",
+ "brief": "cold",
+ "n": 1,
+ "model": "claude-sonnet-5-5",
+ "commit": "6f4cbe83104e324e2e386261e49ef22f255532b1",
+ "cost": 0.21499890000000002,
+ "end": {
+  "outcome": "done",
+  "answer": "The Writing page lists two written answers from you since November.\n\n1. **Lumen Ledger** (Senior Full-Stack Engineer, Reports), answered Dec 3. The question was \"Why are you interested in Lumen Ledger?\" The answer rests on ACME-01, \"Reporting dashboard in React\". That is the customer reporting dashboard you built at Acme Logistics, and export-related support tickets fell about 70% after launch.\n\n2. **Quillmark** (Frontend Engineer, Developer Experience), answered Dec 6. The question was \"What interests you about developer tools?\" The answer rests on PROJ-02, \"Chartlet, a small chart library\". That is your open-source SVG chart library (about 6 KB, about 900 GitHub stars) that you maintain.\n\nBoth answers also list ANS-02 as a source, but I didn't open it.\n\nThe Writing list showed only one answer (Quillmark) until I changed its date range to Nov 1–Dec 22.",
+  "ease": 3,
+  "hardest": "The Writing page opened filtered to a single day (Dec 6), so it showed only 1 answer and looked complete. I had to open the date-range control and widen it to find the second answer. I expected an unfiltered list of all answers. The date inputs were also fiddly to type into.",
+  "ok": true,
+  "url": "/writing?scope=range&to=2026-12-22&from=2026-11-01&sel=postings%2Fquillmark%2Ffrontend-engineer-developer-experience.md%23a1",
+  "actions": 20,
+  "seconds": 59
+ },
+ "log": [
+  {
+   "act": "click",
+   "expect": "open Writing",
+   "last": "as_expected",
+   "ms": 4106,
+   "label": "a: Writing",
+   "editable": false,
+   "x": 67,
+   "y": 316,
+   "url": "/writing?sel=postings%2Fquillmark%2Ffrontend-engineer-developer-experience.md%23a1",
+   "hits": [
+    0
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "back to pipeline",
+   "last": "as_expected",
+   "ms": 7083,
+   "label": "a: Pipeline",
+   "editable": false,
+   "x": 69,
+   "y": 115,
+   "url": "/",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "open Answers sent",
+   "last": "as_expected",
+   "ms": 9050,
+   "label": "a: Answers sent 0",
+   "editable": false,
+   "x": 349,
+   "y": 676,
+   "url": "/postings?status=active&sel=postings%2Ftidewater-logistics%2Fsenior-software-engineer-fleet-dashboards.md#po-answers",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "application tab",
+   "last": "as_expected",
+   "ms": 11115,
+   "label": "button: Application 1",
+   "editable": false,
+   "x": 1006,
+   "y": 106,
+   "url": "/postings?status=active&sel=postings%2Ftidewater-logistics%2Fsenior-software-engineer-fleet-dashboards.md#po-answers",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "Writing",
+   "last": "as_expected",
+   "ms": 14846,
+   "label": "a: Writing",
+   "editable": false,
+   "x": 67,
+   "y": 316,
+   "url": "/writing?sel=postings%2Fquillmark%2Ffrontend-engineer-developer-experience.md%23a1",
+   "hits": [
+    0
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "see options",
+   "last": "as_expected",
+   "ms": 17684,
+   "label": "button: Dec 6 · newest",
+   "editable": false,
+   "x": 325,
+   "y": 30,
+   "url": "/writing?sel=postings%2Fquillmark%2Ffrontend-engineer-developer-experience.md%23a1",
+   "hits": [
+    0,
+    1
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "date range inputs",
+   "last": "as_expected",
+   "ms": 19640,
+   "label": "button: Date range",
+   "editable": false,
+   "x": 406,
+   "y": 70,
+   "url": "/writing?scope=range&from=2026-12-06&to=2026-12-06&sel=postings%2Fquillmark%2Ffrontend-engineer-developer-experience.md%23a1",
+   "hits": [
+    0,
+    1,
+    2
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "focus month",
+   "last": "as_expected",
+   "ms": 21981,
+   "label": "input: From",
+   "editable": true,
+   "x": 279,
+   "y": 106,
+   "url": "/writing?scope=range&from=2026-12-06&to=2026-12-06&sel=postings%2Fquillmark%2Ffrontend-engineer-developer-experience.md%23a1",
+   "hits": [
+    0,
+    1,
+    2
+   ]
+  },
+  {
+   "act": "type",
+   "expect": "start Nov 1",
+   "last": "as_expected",
+   "ms": 24071,
+   "text": "11012026",
+   "url": "/writing?scope=range&to=2026-12-12&from=0026-12-06&sel=postings%2Flumen-ledger%2Fsenior-full-stack-engineer-reports.md%23a1",
+   "hits": [
+    0,
+    1,
+    2,
+    3,
+    4
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "focus month",
+   "last": "as_expected",
+   "ms": 27053,
+   "label": "input: From",
+   "editable": true,
+   "x": 279,
+   "y": 106,
+   "url": "/writing?scope=range&to=2026-12-12&from=0026-12-06&sel=postings%2Flumen-ledger%2Fsenior-full-stack-engineer-reports.md%23a1",
+   "hits": [
+    0,
+    1,
+    2,
+    3,
+    4
+   ]
+  },
+  {
+   "act": "type",
+   "expect": "month 11",
+   "last": "as_expected",
+   "ms": 29381,
+   "text": "11",
+   "url": "/writing?scope=range&to=2026-12-12&from=0026-11-06&sel=postings%2Flumen-ledger%2Fsenior-full-stack-engineer-reports.md%23a1",
+   "hits": [
+    0,
+    1,
+    2,
+    3,
+    4
+   ]
+  },
+  {
+   "act": "type",
+   "expect": "day 01",
+   "last": "as_expected",
+   "ms": 32070,
+   "text": "01",
+   "url": "/writing?scope=range&to=2026-12-12&from=2026-12-01&sel=postings%2Flumen-ledger%2Fsenior-full-stack-engineer-reports.md%23a1",
+   "hits": [
+    0,
+    1,
+    2,
+    3,
+    4
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "focus month",
+   "last": "as_expected",
+   "ms": 35583,
+   "label": "input: From",
+   "editable": true,
+   "x": 277,
+   "y": 106,
+   "url": "/writing?scope=range&to=2026-12-12&from=2026-12-01&sel=postings%2Flumen-ledger%2Fsenior-full-stack-engineer-reports.md%23a1",
+   "hits": [
+    0,
+    1,
+    2,
+    3,
+    4
+   ]
+  },
+  {
+   "act": "type",
+   "expect": "month 11",
+   "last": "as_expected",
+   "ms": 38208,
+   "text": "11",
+   "url": "/writing?scope=range&to=2026-12-12&from=2026-11-01&sel=postings%2Flumen-ledger%2Fsenior-full-stack-engineer-reports.md%23a1",
+   "hits": [
+    0,
+    1,
+    2,
+    3,
+    4
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "focus end day",
+   "last": "as_expected",
+   "ms": 40636,
+   "label": "input: To",
+   "editable": true,
+   "x": 452,
+   "y": 106,
+   "url": "/writing?scope=range&to=2026-12-12&from=2026-11-01&sel=postings%2Flumen-ledger%2Fsenior-full-stack-engineer-reports.md%23a1",
+   "hits": [
+    0,
+    1,
+    2,
+    3,
+    4
+   ]
+  },
+  {
+   "act": "type",
+   "expect": "end Dec 22",
+   "last": "as_expected",
+   "ms": 42847,
+   "text": "22",
+   "url": "/writing?scope=range&to=2026-12-22&from=2026-11-01&sel=postings%2Flumen-ledger%2Fsenior-full-stack-engineer-reports.md%23a1",
+   "hits": [
+    0,
+    1,
+    2,
+    3,
+    4
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "close popup",
+   "last": "as_expected",
+   "ms": 45725,
+   "label": "article: Why are you interested in Lumen Ledger? Pin Posting Lumen Ledger · Senior Full-Stack Engineer, Reports · Dec 3 · Answer #1 · applied Dec 3 I like owning a featu",
+   "editable": false,
+   "x": 960,
+   "y": 350,
+   "url": "/writing?scope=range&to=2026-12-22&from=2026-11-01&sel=postings%2Flumen-ledger%2Fsenior-full-stack-engineer-reports.md%23a1",
+   "hits": [
+    0,
+    2,
+    3,
+    4
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "open ACME-01 details",
+   "last": "as_expected",
+   "ms": 48447,
+   "label": "a: ACME-01",
+   "editable": false,
+   "x": 995,
+   "y": 164,
+   "url": "/writing?scope=range&to=2026-12-22&from=2026-11-01&sel=postings%2Flumen-ledger%2Fsenior-full-stack-engineer-reports.md%23a1",
+   "hits": [
+    0,
+    2,
+    3,
+    4
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "select Quillmark",
+   "last": "as_expected",
+   "ms": 50751,
+   "label": "button: What interests you about developer tools? Dec 6 Quillmark · Frontend Engineer, Developer Experience I maintain Chartlet, a 6 KB chart library, so I know what it",
+   "editable": false,
+   "x": 400,
+   "y": 216,
+   "url": "/writing?scope=range&to=2026-12-22&from=2026-11-01&sel=postings%2Fquillmark%2Ffrontend-engineer-developer-experience.md%23a1",
+   "hits": [
+    0,
+    2,
+    3
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "PROJ-02 details",
+   "last": "as_expected",
+   "ms": 53765,
+   "label": "a: PROJ-02",
+   "editable": false,
+   "x": 997,
+   "y": 144,
+   "url": "/writing?scope=range&to=2026-12-22&from=2026-11-01&sel=postings%2Fquillmark%2Ffrontend-engineer-developer-experience.md%23a1",
+   "hits": [
+    0,
+    2,
+    3
+   ]
+  }
+ ]
+}

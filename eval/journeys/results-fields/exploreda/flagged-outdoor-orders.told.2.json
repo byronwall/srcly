@@ -1,0 +1,194 @@
+{
+ "case": "flagged-outdoor-orders",
+ "brief": "told",
+ "n": 2,
+ "model": "claude-sonnet-5-5",
+ "commit": "71066df89029ac60980380b2ee56dbead44e3222",
+ "cost": 0.1707513,
+ "end": {
+  "outcome": "done",
+  "answer": "18 of last year's outdoor orders are flagged. I filtered to the Outdoors category (166 orders). Then I filtered on the app's \"Needs review\" calculation set to true, which leaves 18.\n\n\"Needs review\" is true when an order has 5 or more risk points, or when its contribution (net sales minus cost) is below zero. An order gets 10 risk points if returned and 5 if not fulfilled. It gets 2 more if delivery took over 7 days, and that alone doesn't reach 5. I took \"Needs review\" as the shop's flag. The app has no field called \"flagged\", but this one covers returned, never sent and lost money.",
+  "ease": 5,
+  "hardest": "Finding which field means \"flagged\". There's no column with that name, so I searched the field list and then the calculations panel. There I found \"Needs review\", which matches the returned / not sent / lost money rule.",
+  "ok": true,
+  "url": "/examples/shop-operations",
+  "actions": 16,
+  "seconds": 48
+ },
+ "log": [
+  {
+   "act": "click",
+   "expect": "filter to Outdoors",
+   "last": "first_action",
+   "ms": 3966,
+   "label": "button: Outdoors: 166 rows",
+   "editable": false,
+   "x": 815,
+   "y": 378,
+   "url": "/examples/shop-operations",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "open table",
+   "last": "as_expected",
+   "ms": 6284,
+   "label": "button: Rows",
+   "editable": false,
+   "x": 739,
+   "y": 89,
+   "url": "/examples/shop-operations",
+   "hits": []
+  },
+  {
+   "act": "scroll",
+   "expect": "scroll horizontally (try)",
+   "last": "as_expected",
+   "ms": 9258,
+   "label": "div: Data rows, scroll to see more",
+   "editable": false,
+   "x": 700,
+   "y": 400,
+   "url": "/examples/shop-operations",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "columns list",
+   "last": "as_expected",
+   "ms": 11625,
+   "label": "button: Choose visible columns",
+   "editable": false,
+   "x": 1010,
+   "y": 23,
+   "url": "/examples/shop-operations",
+   "hits": []
+  },
+  {
+   "act": "type",
+   "expect": "search fields",
+   "last": "as_expected",
+   "ms": 13652,
+   "text": "flag",
+   "url": "/examples/shop-operations",
+   "hits": []
+  },
+  {
+   "act": "type",
+   "expect": "fields with s",
+   "last": "as_expected",
+   "ms": 16388,
+   "text": "s",
+   "url": "/examples/shop-operations",
+   "hits": []
+  },
+  {
+   "act": "type",
+   "expect": "fields with t",
+   "last": "as_expected",
+   "ms": 19563,
+   "text": "t",
+   "url": "/examples/shop-operations",
+   "hits": []
+  },
+  {
+   "act": "type",
+   "expect": "fields with a",
+   "last": "as_expected",
+   "ms": 23361,
+   "text": "a",
+   "url": "/examples/shop-operations",
+   "hits": []
+  },
+  {
+   "act": "type",
+   "expect": "risk field",
+   "last": "as_expected",
+   "ms": 26404,
+   "text": "risk",
+   "url": "/examples/shop-operations",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "close table",
+   "last": "as_expected",
+   "ms": 29041,
+   "label": "button: Close rows",
+   "editable": false,
+   "x": 1256,
+   "y": 23,
+   "url": "/examples/shop-operations",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "open calculated fields",
+   "last": "as_expected",
+   "ms": 31325,
+   "label": "button: Calculations",
+   "editable": false,
+   "x": 885,
+   "y": 89,
+   "url": "/examples/shop-operations",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "close panel",
+   "last": "as_expected",
+   "ms": 34140,
+   "label": "button: Close workspace settings",
+   "editable": false,
+   "x": 1238,
+   "y": 87,
+   "url": "/examples/shop-operations",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "add filter",
+   "last": "as_expected",
+   "ms": 36344,
+   "label": "button: Add filter",
+   "editable": false,
+   "x": 202,
+   "y": 781,
+   "url": "/examples/shop-operations",
+   "hits": []
+  },
+  {
+   "act": "type",
+   "expect": "find Needs review",
+   "last": "as_expected",
+   "ms": 38413,
+   "text": "Needs",
+   "url": "/examples/shop-operations",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "choose field",
+   "last": "as_expected",
+   "ms": 40957,
+   "label": "option: Needs review",
+   "editable": false,
+   "x": 247,
+   "y": 701,
+   "url": "/examples/shop-operations",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "filter true",
+   "last": "as_expected",
+   "ms": 43337,
+   "label": "checkbox: on",
+   "editable": false,
+   "x": 183,
+   "y": 677,
+   "url": "/examples/shop-operations",
+   "hits": []
+  }
+ ]
+}

@@ -1,0 +1,342 @@
+{
+ "case": "shared-todo-in-note",
+ "brief": "told",
+ "n": 3,
+ "model": "claude-sonnet-5-5",
+ "commit": "da2bedf3df4c9a805b4ccc6b4b9e21da2eb12ea4",
+ "cost": 0.28568039999999995,
+ "end": {
+  "outcome": "gave_up",
+  "answer": "I couldn't make one shared item. I added an unticked checkbox, \"order a new door seal\", to the Washing machine note by typing \"[]\" at the start of a line, and the note saved with it. It does not appear on the Tasks page, in \"Open tasks in notes\" (0 shown) or in the Inbox. The Tasks page has no way to link a task to a note. I didn't add a separate task there, because that would make two items that tick off separately. The checkbox is still in the note.",
+  "ease": 2,
+  "hardest": "After I typed \"[]\" in the note, the Tasks page and \"Open tasks in notes\" still didn't show the new item, even though the app says inline tasks also live in the list. I expected it to appear in both places, or to have a way to link a task to a note.",
+  "ok": false,
+  "url": "/tasks?group=source",
+  "actions": 26,
+  "seconds": 85
+ },
+ "log": [
+  {
+   "act": "click",
+   "expect": "open note",
+   "last": "as_expected",
+   "ms": 3333,
+   "label": "a: Washing machine",
+   "editable": false,
+   "x": 346,
+   "y": 789,
+   "url": "/docs/jn-f20",
+   "hits": [
+    1
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "cursor at end",
+   "last": "as_expected",
+   "ms": 5769,
+   "label": "textbox: Clean the filter twice a year. Put a towel down first.",
+   "editable": true,
+   "x": 800,
+   "y": 181,
+   "url": "/docs/jn-f20",
+   "hits": [
+    1
+   ]
+  },
+  {
+   "act": "press",
+   "expect": "new line",
+   "last": "as_expected",
+   "ms": 8288,
+   "key": "Enter",
+   "url": "/docs/jn-f20",
+   "hits": [
+    1,
+    2
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "insert menu",
+   "last": "as_expected",
+   "ms": 10794,
+   "label": "button: More ways to insert",
+   "editable": false,
+   "x": 909,
+   "y": 132,
+   "url": "/docs/jn-f20",
+   "hits": [
+    1,
+    2
+   ]
+  },
+  {
+   "act": "press",
+   "expect": "close menu",
+   "last": "as_expected",
+   "ms": 13414,
+   "key": "Escape",
+   "url": "/docs/jn-f20",
+   "hits": [
+    1,
+    2
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "focus editor",
+   "last": "as_expected",
+   "ms": 16263,
+   "label": "textbox: Clean the filter twice a year. Put a towel down first.",
+   "editable": true,
+   "x": 900,
+   "y": 181,
+   "url": "/docs/jn-f20",
+   "hits": [
+    1
+   ]
+  },
+  {
+   "act": "type",
+   "expect": "task item created",
+   "last": "as_expected",
+   "ms": 19600,
+   "text": "- [ ] order a new door seal",
+   "url": "/docs/jn-f20",
+   "hits": [
+    1
+   ]
+  },
+  {
+   "act": "press",
+   "expect": "undo typing",
+   "last": "as_expected",
+   "ms": 23786,
+   "key": "Meta+z",
+   "url": "/docs/jn-f20",
+   "hits": [
+    1
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "tasks page",
+   "last": "as_expected",
+   "ms": 26126,
+   "label": "a: Tasks",
+   "editable": false,
+   "x": 178,
+   "y": 192,
+   "url": "/tasks",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "see tasks in notes",
+   "last": "as_expected",
+   "ms": 29144,
+   "label": "a: Open tasks in notes →",
+   "editable": false,
+   "x": 344,
+   "y": 88,
+   "url": "/views/note-tasks",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "open note",
+   "last": "as_expected",
+   "ms": 32307,
+   "label": "a: Washing machine now",
+   "editable": false,
+   "x": 96,
+   "y": 344,
+   "url": "/docs/jn-f20",
+   "hits": [
+    1
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "cursor at end",
+   "last": "as_expected",
+   "ms": 35084,
+   "label": "textbox: Clean the filter twice a year. Put a towel down first.",
+   "editable": true,
+   "x": 900,
+   "y": 181,
+   "url": "/docs/jn-f20",
+   "hits": [
+    1
+   ]
+  },
+  {
+   "act": "press",
+   "expect": "new paragraph",
+   "last": "as_expected",
+   "ms": 37361,
+   "key": "Enter",
+   "url": "/docs/jn-f20",
+   "hits": [
+    1,
+    2
+   ]
+  },
+  {
+   "act": "type",
+   "expect": "task line",
+   "last": "as_expected",
+   "ms": 39566,
+   "text": "[] order a new door seal",
+   "url": "/docs/jn-f20",
+   "hits": [
+    1,
+    2
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "tasks list includes it",
+   "last": "as_expected",
+   "ms": 42450,
+   "label": "a: Tasks",
+   "editable": false,
+   "x": 178,
+   "y": 192,
+   "url": "/tasks",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "see inline tasks",
+   "last": "as_expected",
+   "ms": 44878,
+   "label": "a: Open tasks in notes →",
+   "editable": false,
+   "x": 344,
+   "y": 88,
+   "url": "/views/note-tasks",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "open note",
+   "last": "as_expected",
+   "ms": 47469,
+   "label": "a: Washing machine now",
+   "editable": false,
+   "x": 96,
+   "y": 344,
+   "url": "/docs/jn-f20",
+   "hits": [
+    1
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "inbox",
+   "last": "as_expected",
+   "ms": 49984,
+   "label": "a: Inbox",
+   "editable": false,
+   "x": 57,
+   "y": 132,
+   "url": "/inbox",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "tasks",
+   "last": "as_expected",
+   "ms": 52938,
+   "label": "a: Tasks",
+   "editable": false,
+   "x": 178,
+   "y": 192,
+   "url": "/tasks",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "task details",
+   "last": "as_expected",
+   "ms": 56374,
+   "label": "treeitem: Sharpen the shears",
+   "editable": false,
+   "x": 636,
+   "y": 520,
+   "url": "/tasks",
+   "hits": []
+  },
+  {
+   "act": "press",
+   "expect": "exit edit",
+   "last": "as_expected",
+   "ms": 59274,
+   "key": "Escape",
+   "url": "/tasks",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "task menu",
+   "last": "as_expected",
+   "ms": 62058,
+   "label": "button: Actions for Sharpen the shears",
+   "editable": false,
+   "x": 1247,
+   "y": 521,
+   "url": "/tasks",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "details with source note",
+   "last": "as_expected",
+   "ms": 64574,
+   "label": "menuitem: Edit details ⌘↵",
+   "editable": false,
+   "x": 1162,
+   "y": 359,
+   "url": "/tasks",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "advanced",
+   "last": "as_expected",
+   "ms": 66883,
+   "label": "button: Advanced details",
+   "editable": false,
+   "x": 640,
+   "y": 564,
+   "url": "/tasks",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "close",
+   "last": "as_expected",
+   "ms": 70061,
+   "label": "button: Cancel",
+   "editable": false,
+   "x": 868,
+   "y": 732,
+   "url": "/tasks",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "group by source",
+   "last": "as_expected",
+   "ms": 72743,
+   "label": "button: Source",
+   "editable": false,
+   "x": 442,
+   "y": 23,
+   "url": "/tasks?group=source",
+   "hits": []
+  }
+ ]
+}

@@ -1,0 +1,152 @@
+{
+ "case": "minutes-so-far",
+ "brief": "told",
+ "n": 3,
+ "model": "claude-sonnet-5-5",
+ "commit": "17cc9905f0b2696c8d0d390d13823e12fcb9ed48",
+ "cost": 0.12112800000000001,
+ "end": {
+  "outcome": "done",
+  "answer": "126 minutes. Calla's published plan minutes in the four completed games were Quarry Town 28, Mill Creek 35, Lakeshore Larks 35 and Copper Hill 28. That adds up to 126. The app's ledgers for these games are marked \"not trusted\", so this comes from the plans only. The 28 and 35 figures are the \"Published plan\" totals on each game page. I counted goalkeeper time as time on the field.",
+  "ease": 5,
+  "hardest": "Calla's season total wasn't shown for just the four finished games. The dashboard's season minutes include the upcoming game's plan. I had to open each completed game and add up her minutes by hand.",
+  "ok": true,
+  "url": "/games/00000000-0000-4000-8002-000000000001",
+  "actions": 12,
+  "seconds": 33
+ },
+ "log": [
+  {
+   "act": "click",
+   "expect": "games list",
+   "last": "as_expected",
+   "ms": 3438,
+   "label": "a: Games",
+   "editable": false,
+   "x": 601,
+   "y": 33,
+   "url": "/games",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "completed games",
+   "last": "as_expected",
+   "ms": 6218,
+   "label": "label: Completed",
+   "editable": false,
+   "x": 1093,
+   "y": 394,
+   "url": "/games",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "game plan",
+   "last": "as_expected",
+   "ms": 8396,
+   "label": "button: Manage",
+   "editable": false,
+   "x": 1182,
+   "y": 526,
+   "url": "/games/00000000-0000-4000-8002-000000000004",
+   "hits": []
+  },
+  {
+   "act": "back",
+   "expect": "games list",
+   "last": "as_expected",
+   "ms": 10443,
+   "url": "/games",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "completed",
+   "last": "as_expected",
+   "ms": 13238,
+   "label": "label: Completed",
+   "editable": false,
+   "x": 1093,
+   "y": 394,
+   "url": "/games",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "Mill Creek",
+   "last": "as_expected",
+   "ms": 15806,
+   "label": "button: Manage",
+   "editable": false,
+   "x": 1182,
+   "y": 607,
+   "url": "/games/00000000-0000-4000-8002-000000000003",
+   "hits": []
+  },
+  {
+   "act": "back",
+   "expect": "list",
+   "last": "as_expected",
+   "ms": 17972,
+   "url": "/games",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "completed",
+   "last": "as_expected",
+   "ms": 20087,
+   "label": "label: Completed",
+   "editable": false,
+   "x": 1093,
+   "y": 394,
+   "url": "/games",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "Lakeshore",
+   "last": "as_expected",
+   "ms": 22754,
+   "label": "button: Manage",
+   "editable": false,
+   "x": 1182,
+   "y": 688,
+   "url": "/games/00000000-0000-4000-8002-000000000002",
+   "hits": []
+  },
+  {
+   "act": "back",
+   "expect": "list",
+   "last": "as_expected",
+   "ms": 24984,
+   "url": "/games",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "completed",
+   "last": "as_expected",
+   "ms": 27466,
+   "label": "label: Completed",
+   "editable": false,
+   "x": 1093,
+   "y": 394,
+   "url": "/games",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "Copper Hill",
+   "last": "as_expected",
+   "ms": 29562,
+   "label": "button: Manage",
+   "editable": false,
+   "x": 1182,
+   "y": 769,
+   "url": "/games/00000000-0000-4000-8002-000000000001",
+   "hits": []
+  }
+ ]
+}

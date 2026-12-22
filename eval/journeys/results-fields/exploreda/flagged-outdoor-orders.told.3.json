@@ -1,0 +1,155 @@
+{
+ "case": "flagged-outdoor-orders",
+ "brief": "told",
+ "n": 3,
+ "model": "claude-sonnet-5-5",
+ "commit": "71066df89029ac60980380b2ee56dbead44e3222",
+ "cost": 0.12951259999999998,
+ "end": {
+  "outcome": "done",
+  "answer": "18 of last year's Outdoors orders are flagged. I filtered Category to Outdoors (166 orders), then filtered \"Needs review\" to true, which left 18. I assumed \"Needs review\" is the shop's flag. The app has no column named \"flag\" or \"returned\", and I didn't check how \"Needs review\" is calculated. I also didn't confirm that it covers all three reasons: returned, never sent, and lost money. The margins on the 18 rows I saw were all positive.",
+  "ease": 5,
+  "hardest": "Finding which field means \"flagged\". Searching the columns for \"flag\" found nothing. I had to scroll the column list to find the computed \"Needs review\" field and then guess it was the flag.",
+  "ok": true,
+  "url": "/examples/shop-operations",
+  "actions": 12,
+  "seconds": 37
+ },
+ "log": [
+  {
+   "act": "click",
+   "expect": "filter to Outdoors",
+   "last": "as_expected",
+   "ms": 4448,
+   "label": "button: Outdoors: 166 rows",
+   "editable": false,
+   "x": 815,
+   "y": 378,
+   "url": "/examples/shop-operations",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "open table",
+   "last": "as_expected",
+   "ms": 7472,
+   "label": "button: Rows",
+   "editable": false,
+   "x": 739,
+   "y": 89,
+   "url": "/examples/shop-operations",
+   "hits": []
+  },
+  {
+   "act": "scroll",
+   "expect": "scroll horizontally (probably not)",
+   "last": "as_expected",
+   "ms": 10439,
+   "label": "div: Data rows, scroll to see more",
+   "editable": false,
+   "x": 700,
+   "y": 400,
+   "url": "/examples/shop-operations",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "open column list",
+   "last": "as_expected",
+   "ms": 12569,
+   "label": "button: Choose visible columns",
+   "editable": false,
+   "x": 1010,
+   "y": 22,
+   "url": "/examples/shop-operations",
+   "hits": []
+  },
+  {
+   "act": "type",
+   "expect": "filter fields",
+   "last": "as_expected",
+   "ms": 14920,
+   "text": "flag",
+   "url": "/examples/shop-operations",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "clear",
+   "last": "as_expected",
+   "ms": 17542,
+   "label": "input: flag",
+   "editable": true,
+   "x": 1041,
+   "y": 109,
+   "url": "/examples/shop-operations",
+   "hits": []
+  },
+  {
+   "act": "scroll",
+   "expect": "see remaining fields",
+   "last": "as_expected",
+   "ms": 20044,
+   "label": "label: Discount Distinct values: 4 Missing values: 2 Range 0 to 0.2, median 0.1 0–0.2",
+   "editable": false,
+   "x": 825,
+   "y": 400,
+   "url": "/examples/shop-operations",
+   "hits": []
+  },
+  {
+   "act": "press",
+   "expect": "close popup",
+   "last": "as_expected",
+   "ms": 22686,
+   "key": "Escape",
+   "url": "/examples/shop-operations",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "add filter",
+   "last": "as_expected",
+   "ms": 25066,
+   "label": "button: Add filter",
+   "editable": false,
+   "x": 320,
+   "y": 22,
+   "url": "/examples/shop-operations",
+   "hits": []
+  },
+  {
+   "act": "type",
+   "expect": "find field",
+   "last": "as_expected",
+   "ms": 27384,
+   "text": "Needs",
+   "url": "/examples/shop-operations",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "filter options",
+   "last": "as_expected",
+   "ms": 29979,
+   "label": "option: Needs review",
+   "editable": false,
+   "x": 366,
+   "y": 103,
+   "url": "/examples/shop-operations",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "filter true",
+   "last": "as_expected",
+   "ms": 32382,
+   "label": "checkbox: on",
+   "editable": false,
+   "x": 301,
+   "y": 163,
+   "url": "/examples/shop-operations",
+   "hits": []
+  }
+ ]
+}

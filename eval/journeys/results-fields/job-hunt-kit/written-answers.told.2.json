@@ -1,0 +1,138 @@
+{
+ "case": "written-answers",
+ "brief": "told",
+ "n": 2,
+ "model": "claude-sonnet-5-5",
+ "commit": "6f4cbe83104e324e2e386261e49ef22f255532b1",
+ "cost": 0.1026599,
+ "end": {
+  "outcome": "done",
+  "answer": "The app holds one written answer, and it went to Quillmark (Frontend Engineer, Developer Experience). I wrote it on Dec 6, in reply to \"What interests you about developer tools?\". It rests on PROJ-02, \"Chartlet, a small chart library\". That entry is confirmed. It says Chartlet draws SVG charts in under 6 KB and has about 900 GitHub stars. It's used in 40 public repos. The limit noted is that you're a solo maintainer with a few contributors. The source line also shows ANS-02, which I didn't open.\n\nThe Writing page's Writing, Answers and All tabs each show only this one answer. Letters, Emails and Uncertain show none. I opened two postings, Tidewater and Quillmark SDK, and neither had an answer. I didn't open the other postings, so I can't rule out an answer recorded somewhere other than the Writing page.",
+  "ease": 4,
+  "hardest": "Confirming that this was the only answer. The Pipeline card showed \"Answers sent 0\" for Tidewater, and I didn't see a single list of answers by employer. The Writing page was the closest thing to one.",
+  "ok": false,
+  "url": "/writing?sel=postings%2Fquillmark%2Ffrontend-engineer-developer-experience.md%23a1",
+  "actions": 9,
+  "seconds": 32
+ },
+ "log": [
+  {
+   "act": "click",
+   "expect": "open Writing",
+   "last": "first_action",
+   "ms": 4622,
+   "label": "a: Writing",
+   "editable": false,
+   "x": 67,
+   "y": 316,
+   "url": "/writing?sel=postings%2Fquillmark%2Ffrontend-engineer-developer-experience.md%23a1",
+   "hits": [
+    0
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "see all writing",
+   "last": "as_expected",
+   "ms": 7910,
+   "label": "button: All 1",
+   "editable": false,
+   "x": 561,
+   "y": 59,
+   "url": "/writing?sel=postings%2Fquillmark%2Ffrontend-engineer-developer-experience.md%23a1&type=all",
+   "hits": [
+    0
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "back to pipeline",
+   "last": "as_expected",
+   "ms": 10531,
+   "label": "a: Pipeline",
+   "editable": false,
+   "x": 69,
+   "y": 115,
+   "url": "/",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "open answers sent",
+   "last": "as_expected",
+   "ms": 12603,
+   "label": "a: Answers sent 0",
+   "editable": false,
+   "x": 349,
+   "y": 676,
+   "url": "/postings?status=active&sel=postings%2Ftidewater-logistics%2Fsenior-software-engineer-fleet-dashboards.md#po-answers",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "see application tab",
+   "last": "as_expected",
+   "ms": 15745,
+   "label": "button: Application 1",
+   "editable": false,
+   "x": 1006,
+   "y": 107,
+   "url": "/postings?status=active&sel=postings%2Ftidewater-logistics%2Fsenior-software-engineer-fleet-dashboards.md#po-answers",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "open Quillmark SDK",
+   "last": "as_expected",
+   "ms": 18520,
+   "label": "div: Senior Engineer, SDK",
+   "editable": false,
+   "x": 300,
+   "y": 219,
+   "url": "/postings?status=active&sel=postings%2Fquillmark%2Fsenior-engineer-sdk.md#po-answers",
+   "hits": []
+  },
+  {
+   "act": "click",
+   "expect": "open Writing",
+   "last": "as_expected",
+   "ms": 21606,
+   "label": "a: Writing",
+   "editable": false,
+   "x": 67,
+   "y": 316,
+   "url": "/writing?sel=postings%2Fquillmark%2Ffrontend-engineer-developer-experience.md%23a1",
+   "hits": [
+    0
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "see filter options",
+   "last": "as_expected",
+   "ms": 24147,
+   "label": "button: Filter review, section, group",
+   "editable": false,
+   "x": 541,
+   "y": 97,
+   "url": "/writing?sel=postings%2Fquillmark%2Ffrontend-engineer-developer-experience.md%23a1",
+   "hits": [
+    0
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "open PROJ-02 details",
+   "last": "as_expected",
+   "ms": 27236,
+   "label": "a: PROJ-02",
+   "editable": false,
+   "x": 997,
+   "y": 144,
+   "url": "/writing?sel=postings%2Fquillmark%2Ffrontend-engineer-developer-experience.md%23a1",
+   "hits": [
+    0
+   ]
+  }
+ ]
+}

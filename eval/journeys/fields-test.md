@@ -2,6 +2,36 @@
 
 [findings.md](findings.md) proposes two new step fields. They were thought of after the first runs, so they have explained failures and predicted none. This test makes them predict.
 
+## Result: no field goes into srcly
+
+60 runs, 52 done, 8 failed. All 8 failures are in two jobs, and both are marked `looks-done`.
+
+| Option | Test 1 | Test 2 | Test 3 | Verdict |
+| --- | --- | --- | --- | --- |
+| `if_wrong` | 27 points apart, needs 30 | 5 of 5 | 2 of 5 marked jobs failed, needs 3 | **Fails** |
+| Wrong-turn risk | 33 points apart | 8 of 8 | 0.586, needs more than 0.588 for 1 − odds | **Fails**, by 0.003 |
+| Blind walk | first pick matches in 6 or 7 of 10 (one job is a tie) | | no written turn in 50 walks, so every risk is 0 | **Fails** |
+| `actions` | rank agreement −0.05, needs 0.6 | | step count alone gives 0.17 | **Fails** |
+
+| Job | Marked | Risk | Odds | Failed |
+| --- | --- | --- | --- | --- |
+| job-hunt-kit/written-answers | yes | 0.80 | 44% | 5 of 6 |
+| exploreda/flagged-outdoor-orders | yes | 0.60 | 48% | 0 of 6 |
+| coach-companion/minutes-so-far | yes | 0.55 | 52% | 0 of 6 |
+| visual-notes/shared-todo-in-note | yes | 0.55 | 14% | 3 of 6 |
+| plan-viewer/my-idle | yes | 0.30 | 51% | 0 of 6 |
+| visual-notes/link-to-note | no | 0.28 | 16% | 0 of 6 |
+| the other four | no | 0.04 to 0.05 | 45% to 58% | 0 of 24 |
+
+What the runs show:
+
+- **The code says where a job can fail, not whether it will.** Every failed run ended at a turn written down before the app was opened. But three of the five predicted traps caught nobody: 18 of 18 runs got those answers right.
+- **Two traps were real.** Job Hunt's Writing page opens on the newest date only, and its count reads "All 1". Five of six runs reported that one answer as the full list. In Visual Notes, a `[ ]` line makes a checkbox that never reaches Tasks. The three runs that typed one saw that it was missing there and could not find `/task`.
+- **Odds do not separate the Visual Notes pair.** 14% and 16%, against 3 of 6 and 6 of 6 done.
+- **Labels alone are not a prototype.** The blind walks named the right controls, because a map lists only the controls that matter. The traps are in what a screen shows.
+
+Limits: two failing jobs decide every rank figure, and runs of a job are close to copies. A tie this near is not evidence that risk is worse than odds, or better. The `told` text was written for the first 30 jobs and helps none of these. Turns and failed ends were matched by hand.
+
 ## Setup, fixed before any app is opened
 
 - Ten new jobs in five apps. None repeats a job, or the control that caused trouble, from the first 30.

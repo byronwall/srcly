@@ -1,0 +1,132 @@
+{
+ "case": "sales-split-page-first",
+ "brief": "told",
+ "n": 3,
+ "model": "claude-sonnet-5-5",
+ "commit": "71066df89029ac60980380b2ee56dbead44e3222",
+ "cost": 0.08406430000000001,
+ "end": {
+  "outcome": "done",
+  "answer": "I renamed the \"Sales mix\" page to \"Where the money comes from\" and moved it to the first tab. It's the page with revenue by region and channel and the channel share of each region's orders. I left the other pages as they were. I didn't open the Calendar or \"Contribution and delivery\" pages, so I picked this page from its charts and its old name.",
+  "ease": 6,
+  "hardest": "Renaming the page. Pressing F2 only focused the tab's dropdown arrow, so I used the tab's menu instead and chose Rename.",
+  "ok": true,
+  "url": "/examples/shop-operations",
+  "actions": 8,
+  "seconds": 24
+ },
+ "log": [
+  {
+   "act": "click",
+   "expect": "open Sales mix",
+   "last": "as_expected",
+   "ms": 3296,
+   "label": "tab: Sales mix",
+   "editable": false,
+   "x": 177,
+   "y": 88,
+   "url": "/examples/shop-operations",
+   "hits": [
+    0
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "tab menu",
+   "last": "as_expected",
+   "ms": 5502,
+   "label": "button: Options for Sales mix",
+   "editable": false,
+   "x": 226,
+   "y": 88,
+   "url": "/examples/shop-operations",
+   "hits": [
+    0,
+    1
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "move left",
+   "last": "as_expected",
+   "ms": 8070,
+   "label": "menuitem: Move left",
+   "editable": false,
+   "x": 281,
+   "y": 189,
+   "url": "/examples/shop-operations",
+   "hits": [
+    0,
+    2
+   ]
+  },
+  {
+   "act": "press",
+   "expect": "rename",
+   "last": "as_expected",
+   "ms": 10178,
+   "key": "F2",
+   "url": "/examples/shop-operations",
+   "hits": [
+    0,
+    2
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "menu",
+   "last": "nothing_happened",
+   "ms": 12383,
+   "label": "button: Options for Sales mix",
+   "editable": false,
+   "x": 109,
+   "y": 88,
+   "url": "/examples/shop-operations",
+   "hits": [
+    0,
+    1,
+    2,
+    3
+   ]
+  },
+  {
+   "act": "click",
+   "expect": "rename field",
+   "last": "as_expected",
+   "ms": 14993,
+   "label": "menuitem: Rename F2",
+   "editable": false,
+   "x": 160,
+   "y": 125,
+   "url": "/examples/shop-operations",
+   "hits": [
+    2,
+    4
+   ]
+  },
+  {
+   "act": "type",
+   "expect": "typed",
+   "last": "as_expected",
+   "ms": 17274,
+   "text": "Where the money comes from",
+   "url": "/examples/shop-operations",
+   "hits": [
+    2,
+    4
+   ]
+  },
+  {
+   "act": "press",
+   "expect": "commit",
+   "last": "as_expected",
+   "ms": 20442,
+   "key": "Enter",
+   "url": "/examples/shop-operations",
+   "hits": [
+    2,
+    5
+   ]
+  }
+ ]
+}
