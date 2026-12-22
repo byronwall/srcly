@@ -46,12 +46,15 @@ def _top(rankings: list[dict]) -> list[list]:
     return [[item["path"], item["value"]] for item in rankings[:TOP]]
 
 
-def test_report_and_client_rank_the_fixture_the_same() -> None:
+def test_report_and_client_rank_the_fixture_the_same(monkeypatch) -> None:
+    # The ranked metrics come from the scan. Lint findings and the engine's facts rank none of them,
+    # and on this fixture they take about 15 s.
+    monkeypatch.setattr(reporting.lint_findings, "collect", lambda *a, **k: None)
     root = FIXTURES.resolve()
     expected: dict[str, list[list]] = {}
     tree = None
     for metric in CASES:
-        payload = reporting.build_report_payload(root, metric=metric, limit=TOP, include_tree=True, verbose=False)
+        payload = reporting.build_report_payload(root, metric=metric, limit=TOP, include_tree=True, verbose=False, facts=False)
         expected[f"{metric}/file"] = _top(payload["hotspots"]["rankings"])
         expected[f"{metric}/function"] = _top(payload["hotspots"]["function_rankings"])
         tree = payload["tree"]

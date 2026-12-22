@@ -153,7 +153,10 @@ def test_srcly_server_handler_body_reaches_its_reads(monkeypatch):
         client = TestClient(app)
         root = str(SRCLY_SERVER)
         routes = client.get("/api/dataflow/routes", params={"path": root}).json()
-        assert "POST /api/dataflow/anchor-graph" in [route["pathPattern"] for route in routes["routes"]]
+        # The engine's facts list every router's handlers (this also covers engine/test/srcly/python-facts).
+        patterns = [route["pathPattern"] for route in routes["routes"]]
+        assert {"POST /api/dataflow/anchor-graph", "GET /api/scans/{job_id}/result", "GET /api/files/content"} <= set(patterns)
+        assert len(patterns) >= 30
         source = (SRCLY_SERVER / "app/routers/dataflow.py").read_text().splitlines()
         line = next(i for i, text in enumerate(source, 1) if text.startswith("def anchor_graph("))
         graph = client.post(
@@ -162,7 +165,7 @@ def test_srcly_server_handler_body_reaches_its_reads(monkeypatch):
         ).json()["graph"]
         assert graph["origins"] and graph["origins"][0]["roles"] == ["request"]
         reads = {node["label"]: node["typeText"] for node in graph["nodes"] if node.get("elementKind") == "field-read"}
-        assert reads.get("body.path") == "str"
+        assert reads.get("body.path") == "str" and "body.file" in reads
     finally:
         registry.close_all()
 
