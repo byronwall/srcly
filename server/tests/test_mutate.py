@@ -25,6 +25,8 @@ FIXTURES = Path(__file__).parent / "mutate_fixtures"  # outside fixtures/: the s
 def _mutant_records(tmp_path, monkeypatch):
     # Each run records its mutants for --replay; keep them out of the user's cache.
     monkeypatch.setenv("SRCLY_CACHE_DIR", str(tmp_path / "cache"))
+    if __import__("os").environ.get("SRCLY_TEST_NOPLUG"):
+        monkeypatch.setenv("PYTEST_DISABLE_PLUGIN_AUTOLOAD", "1")
 
 
 def _planned(file: str, symbol: str):

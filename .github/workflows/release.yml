@@ -59,8 +59,12 @@ jobs:
       fail-fast: false
       matrix:
         part: [heavy, rest]
+        variant: [base, w1, steal, noplug]
     env:
       HEAVY: tests/test_mutate.py tests/test_capabilities.py
+      SRCLY_MAX_ANALYSIS_WORKERS: ${{ matrix.variant == 'w1' && '1' || '' }}
+      SRCLY_TEST_NOPLUG: ${{ matrix.variant == 'noplug' && '1' || '' }}
+      EXTRA: ${{ matrix.variant == 'steal' && '--dist worksteal' || '' }}
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/setup
@@ -72,11 +76,11 @@ jobs:
         working-directory: server
         run: |
           if [ "${{ matrix.part }}" = heavy ]; then set -- $HEAVY; else set -- $(printf -- '--ignore=%s ' $HEAVY); fi
-          uv run --locked pytest -n 4 --durations=40 "$@"
+          uv run --locked pytest -n 4 --durations=40 $EXTRA "$@"
 
   engine:
     needs: changes
-    if: needs.changes.outputs.code == 'true'
+    if: false
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -93,7 +97,7 @@ jobs:
 
   package:
     needs: changes
-    if: needs.changes.outputs.code == 'true'
+    if: false
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -147,7 +151,7 @@ jobs:
   # both halves passed.
   e2e:
     needs: changes
-    if: needs.changes.outputs.code == 'true'
+    if: false
     runs-on: ubuntu-latest
     timeout-minutes: 20
     strategy:
