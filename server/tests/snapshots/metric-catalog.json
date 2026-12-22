@@ -70,6 +70,7 @@
       "languages": [
         "ts",
         "tsx",
+        "astro",
         "js",
         "jsx",
         "python",
@@ -100,6 +101,7 @@
       "languages": [
         "ts",
         "tsx",
+        "astro",
         "js",
         "jsx",
         "python"
@@ -129,6 +131,7 @@
       "languages": [
         "ts",
         "tsx",
+        "astro",
         "js",
         "jsx",
         "python",
@@ -205,6 +208,7 @@
       "languages": [
         "ts",
         "tsx",
+        "astro",
         "js",
         "jsx",
         "python"
@@ -234,6 +238,7 @@
       "languages": [
         "ts",
         "tsx",
+        "astro",
         "js",
         "jsx",
         "python"
@@ -263,6 +268,7 @@
       "languages": [
         "ts",
         "tsx",
+        "astro",
         "js",
         "jsx",
         "python",
@@ -293,6 +299,7 @@
       "languages": [
         "ts",
         "tsx",
+        "astro",
         "js",
         "jsx",
         "python",
@@ -504,7 +511,8 @@
       "label": "any Usage",
       "languages": [
         "ts",
-        "tsx"
+        "tsx",
+        "astro"
       ],
       "picker": true,
       "scope": "file",
@@ -530,7 +538,8 @@
       "label": "TS Ignores",
       "languages": [
         "ts",
-        "tsx"
+        "tsx",
+        "astro"
       ],
       "picker": true,
       "scope": "file",
@@ -946,6 +955,7 @@
       "languages": [
         "ts",
         "tsx",
+        "astro",
         "js",
         "jsx",
         "python"
@@ -975,6 +985,7 @@
       "languages": [
         "ts",
         "tsx",
+        "astro",
         "js",
         "jsx",
         "python"
@@ -1004,6 +1015,7 @@
       "languages": [
         "ts",
         "tsx",
+        "astro",
         "js",
         "jsx",
         "python"
@@ -1033,6 +1045,7 @@
       "languages": [
         "ts",
         "tsx",
+        "astro",
         "js",
         "jsx",
         "python"
@@ -1062,6 +1075,7 @@
       "languages": [
         "ts",
         "tsx",
+        "astro",
         "js",
         "jsx",
         "python"
@@ -1091,6 +1105,7 @@
       "languages": [
         "ts",
         "tsx",
+        "astro",
         "js",
         "jsx",
         "python",
@@ -1121,6 +1136,7 @@
       "languages": [
         "ts",
         "tsx",
+        "astro",
         "js",
         "jsx",
         "python"
@@ -1149,7 +1165,8 @@
       "label": "TS Imports",
       "languages": [
         "ts",
-        "tsx"
+        "tsx",
+        "astro"
       ],
       "picker": true,
       "scope": "file",
@@ -1175,7 +1192,8 @@
       "label": "Types/Interfaces",
       "languages": [
         "ts",
-        "tsx"
+        "tsx",
+        "astro"
       ],
       "picker": true,
       "scope": "any",
@@ -1201,7 +1219,8 @@
       "label": "Exports",
       "languages": [
         "ts",
-        "tsx"
+        "tsx",
+        "astro"
       ],
       "picker": true,
       "scope": "file",

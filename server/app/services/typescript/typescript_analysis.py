@@ -84,9 +84,25 @@ class TreeSitterAnalyzer:
         # Components only in .tsx/.jsx; plain JS still parses with the TSX grammar, since it may hold JSX.
         is_tsx = file_path.endswith('x')
         parser = self.ts_parser if file_path.endswith('ts') else self.tsx_parser
-        tree = parser.parse(content)
-        
         lines = content.splitlines()
+        component = None
+        if file_path.lower().endswith('.astro'):
+            from app.services.typescript.template_regions import astro_regions, parse_regions
+
+            regions = astro_regions(content)
+            roots = list(parse_regions(content, regions, TYPESCRIPT_LANGUAGE, TSX_LANGUAGE))
+            # The file is one component: Astro compiles the frontmatter and template into one render
+            # function, so every region's branches count on it, as a .tsx component's own body does
+            # (a <script>'s module-level code too, so a scope's value and its lines agree). Every
+            # other scope in the file nests inside it, so treemap areas never overlap. The name is
+            # fixed: a file at a git ref is parsed from a temporary path.
+            component = FunctionMetrics(
+                name="(component)", cyclomatic_complexity=1, nloc=len(lines),
+                start_line=1, end_line=max(len(lines), 1), origin_type="component",
+            )
+        else:
+            roots = [parser.parse(content).root_node]
+        
         nloc = len([l for l in lines if l.strip()])
         
         # Initialize file-level counters
@@ -109,12 +125,18 @@ class TreeSitterAnalyzer:
         # Run single-pass traversal
         top_level_functions: List[FunctionMetrics] = []
         
-        self._scan_tree(tree.root_node, top_level_functions, [], 0)
+        scopes = top_level_functions
+        if component is not None:
+            top_level_functions.append(component)
+            scopes = component.children
+        active = [{'metrics': component, 'base_nesting': 0, 'visiting_jsx_root': None}] if component else []
+        for root in roots:
+            self._scan_tree(root, scopes, list(active), 0)
         
         # Compute derived metrics
-        import_scope = self._compute_import_scope(tree.root_node, content)
+        import_scope = self._compute_import_scope(roots, content)
         if import_scope is not None:
-             top_level_functions.insert(0, import_scope)
+             scopes.insert(0, import_scope)
              
         self._attach_tsx_fragments(top_level_functions)
         
@@ -128,7 +150,7 @@ class TreeSitterAnalyzer:
         if self.markers is not None:
             self._mark_post_scan()
         if is_tsx:
-            self._attach_components(tree.root_node, top_level_functions)
+            self._attach_components(roots[0], top_level_functions)
 
         # Aggregate function metrics
         total_function_length = sum(f.nloc for f in real_functions)
@@ -542,7 +564,7 @@ class TreeSitterAnalyzer:
             return count
         return 0
 
-    def _compute_import_scope(self, root_node: Node, content: bytes) -> FunctionMetrics | None:
+    def _compute_import_scope(self, roots: List[Node], content: bytes) -> FunctionMetrics | None:
         import_spans: List[tuple[int, int]] = []
         lines = content.splitlines()
 
@@ -564,7 +586,8 @@ class TreeSitterAnalyzer:
             for child in n.children:
                 traverse(child)
 
-        traverse(root_node)
+        for root in roots:
+            traverse(root)
 
         if not import_spans:
             return None
