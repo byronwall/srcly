@@ -65,6 +65,7 @@ const inView = (find: string) => `(() => { const e = ${find}; if (!e) return fal
 const search = async (page: Page, words: string, id: string) => {
   await page.getByRole("searchbox", { name: "Search notes" }).fill(words);
   await page.locator(`main li[data-doc-id="${id}"] .dr-title-link`).waitFor();
+  await page.waitForTimeout(600); // golden samples the hits every 120 ms, and a busy machine is slower
 };
 const open = async (page: Page, id: string) => {
   await page.locator(`main li[data-doc-id="${id}"] .dr-title-link`).click();
