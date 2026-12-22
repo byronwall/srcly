@@ -83,3 +83,33 @@ def test_a_pattern_srcly_cannot_read_leaves_its_rules_unknown(tmp_path):
         at = result.scope_index(str(root / name))
         assert [result.coverage(at, rule)[0] for rule in ("F401", "F841", "F811")] == ["unknown", "unknown", "measured"], name
         assert "per-file-ignores" in result.coverage(at, "F401")[1]
+
+
+def test_ruff_coverage_follows_lint_exclude_and_an_escaped_pattern(tmp_path):
+    # #1150: `lint.exclude` counts from the config that sets it, and matches a file, never a folder above it.
+    root = tmp_path.resolve()
+    top = """
+[tool.ruff.lint]
+select = ["F"]
+exclude = ["gen/*.py", "old", "sub/keep.py"]
+
+[tool.ruff.lint.per-file-ignores]
+'back\\*.py' = ["F401"]
+"""
+    files = ["gen/a.py", "gen/deep/b.py", "old/c.py", "sub/keep.py", "sub/gen/d.py", "back*.py", "backx.py"]
+    result, reported = _repo(root, {"pyproject.toml": top, "sub/ruff.toml": 'extend = "../pyproject.toml"\n'}, files)
+    seen = {(n, r): (result.coverage(result.scope_index(str(root / n)), r)[0], (str(root / n), r) in reported) for n in files for r in ("F401", "F841")}
+    assert {k: v for k, v in seen.items() if (v[0] == "measured") != v[1]} == {}
+    assert [seen[(n, "F401")][1] for n in files] == [False, False, True, False, True, False, True]
+
+
+def test_a_python_file_ruff_cannot_parse_is_unread(tmp_path):
+    root = tmp_path.resolve()
+    binary = ruff.ruff_bin()
+    if binary is None:
+        pytest.skip("needs ruff")
+    (root / "ruff.toml").write_text('target-version = "py39"\n[lint]\nselect = ["F"]\n')
+    (root / "broken.py").write_text("import os\ndef f(:\n    x = 1\n")
+    (root / "newer.py").write_text("match 1:\n    case 1:\n        pass\n")  # too new for py39, but it parses
+    result, _ = run(ruff.RuffTool(root, binary, ruff.project_configs(root, root)))
+    assert result.unread == {str(root / "broken.py"): "parse error at line 2"}
