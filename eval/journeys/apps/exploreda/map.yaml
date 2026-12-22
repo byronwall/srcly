@@ -88,7 +88,7 @@ scenarios:
       - name: Click two bars, read the card
         kind: click
         steps:
-          - {at: order_book, verbs: [Click], do: "the Web bar in Sales channels", see: "Web stays colored, the other bars fade, and every card and chart narrows", p: 0.85, why: "A visible mark that filters, told about once. Nothing on the bar says it can be clicked."}
+          - {at: order_book, verbs: [Click], do: "the Web bar in Sales channels", see: "Web stays colored, the other bars fade, and every card and chart narrows", p: 0.85, why: "A visible mark that filters, told about once. Nothing on the bar says it can be clicked."} # post-golden: the page's own subtitle says 'Click any bar and every view narrows', so the move is told on screen. The why is wrong and p is likely low.
           - {at: order_book, verbs: [Click], do: "the Home bar in Orders by category", see: "The row count drops to 84 of 500", p: 0.85, why: "The same kind of mark, on the chart above."}
           - {at: order_book, verbs: [Read], do: "Average order value at the top", p: 0.97, why: "A labelled value, in view without scrolling."}
     wrong_turns:
@@ -106,8 +106,8 @@ scenarios:
         kind: click
         steps:
           - {at: order_book, verbs: [Click], do: "the Store bar in Sales channels", p: 0.85, why: "A visible mark that filters, told about once."}
-          - {at: orders_table, verbs: [Scroll, Click], do: "the Revenue column name", see: "Rows sort smallest first", p: 0.65, why: "The table is the last chart, well below the fold, and nothing says that a column name sorts."}
-          - {at: orders_table, verbs: [Click], do: "Revenue again, for largest first", p: 0.85, why: "The arrow and the tiny amounts show that the order is the wrong way round."}
+          - {at: orders_table, verbs: [Scroll, Click], do: "the Revenue column name", see: "Rows sort smallest first", p: 0.65, why: "The table is the last chart, well below the fold, and nothing says that a column name sorts."} # post-golden: on hover, a settings icon and a filter icon cover all but the right end of the name. A click on its middle opens the filter instead of sorting. p is likely high.
+          - {at: orders_table, verbs: [Click], do: "Revenue again, for largest first", p: 0.85, why: "The arrow and the tiny amounts show that the order is the wrong way round."} # post-golden: the same two icons cover the name, so the second click can miss too. p is likely high.
           - {at: orders_table, verbs: [Read], do: "the first row", p: 0.97, why: "Labelled columns hold the date, product and amount."}
           - {at: order_book, verbs: [Scroll, Click], do: "Store again to release it, and Wholesale", see: "Only Wholesale stays colored", p: 0.65, why: "A click adds a channel, it does not replace the last one. With both on, the top row is still the store order."}
           - {at: orders_table, verbs: [Read], do: "the first row again", p: 0.97, why: "The sort stays, and the same columns hold the answer."}
@@ -126,8 +126,8 @@ scenarios:
         steps:
           - {at: calendar, via: [toolbar], verbs: [Click], do: "the Calendar tab", p: 0.85, why: "Text tabs in the toolbar. Calendar is close to, but not, the word month."}
           - {at: calendar, verbs: [Read], do: "the highest point of Monthly revenue by channel", see: "Web peaks in November", p: 0.85, why: "Reading a peak from three lines is interpretation, not a labelled value."}
-          - {at: calendar, verbs: [Click], do: "the one dark day in November in Daily revenue through 2024", see: "Every chart narrows to that day", p: 0.85, why: "A visible mark that filters, told about once."}
-          - {at: calendar, verbs: [Read], do: "that day's order in Orders on the selected dates", p: 0.85, why: "A labelled value, but the table is the last chart on the tab and sits below the fold."}
+          - {at: calendar, verbs: [Click], do: "the one dark day in November in Daily revenue through 2024", see: "Every chart narrows to that day", p: 0.85, why: "A visible mark that filters, told about once."} # post-golden: the dark cell for 29 November sits under the Dec label, so a person can read it as December until the date shows.
+          - {at: calendar, verbs: [Read], do: "that day's order in Orders on the selected dates", p: 0.85, why: "A labelled value, but the table is the last chart on the tab and sits below the fold."} # post-golden: no scroll is needed. The date, the amount and the row count show in the chart's header while the pointer is on the day. p is likely low.
 
   - id: compare_regions_in_the_box_plot
     title: Make an existing chart compare regions
