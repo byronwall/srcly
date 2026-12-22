@@ -45,6 +45,8 @@ jobs:
                 });
                 for (const run of data.workflow_runs) {
                   if (approved.has(run.id)) continue;
+                  // The branch filter ignores the source repository. Skip fork runs.
+                  if (run.head_repository?.full_name !== `${context.repo.owner}/${context.repo.repo}` || run.head_repository.fork) continue;
                   try {
                     await github.request('POST /repos/{owner}/{repo}/actions/runs/{run_id}/approve', {
                       ...context.repo, run_id: run.id,
