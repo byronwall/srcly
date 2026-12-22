@@ -10,7 +10,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, Iterable, Literal, Optional
 
-from app.models import AnalysisInfo, Metrics, Node
+from app.models import AnalysisInfo, IgnoredRoot, Metrics, Node
 from app.services.analysis_types import ACTIVITY_METRICS, FACTS_METRICS, FINDINGS_METRICS, STATE_METRICS
 from app.services import activity, analysis, findings as lint_findings, metric_catalog, quadrants, scopes
 from app.services.capabilities import facts as capability_facts
@@ -94,6 +94,8 @@ def scan_tree(
         dataflow_state.apply_to_tree(data, state_report or dataflow_state.StateReport(str(root), "na", dataflow_state.NOT_RUN))
         dataflow_signals.apply_to_tree(data, signals or dataflow_signals.Signals(str(root), "na", dataflow_signals.NOT_RUN))
     tree = Node.model_validate(data)
+    if not tree.metrics.file_count and (tree := tree.model_copy(update={"ignored": analysis.ignored_root(root)})).ignored:
+        print(f"Warning: {ignored_note(tree.ignored)}", file=sys.stderr, flush=True)
     tree._facts = facts_report
     tree._dataflow = signals
     tree._checks = checked
@@ -106,6 +108,11 @@ def scan_tree(
         files_failed=tree.metrics.analysis_failed_count,
     )
     return tree
+
+
+def ignored_note(ignored: IgnoredRoot) -> str:
+    return (f"no file was scanned, because Git ignores {ignored.folder} (`{ignored.pattern}`, {ignored.source}). "
+            "The counts of 0 do not mean that the folder is empty.")
 
 
 def load_or_scan(root: Path, fingerprint: str, *, refresh: bool = False, verbose: bool = False):
@@ -217,6 +224,7 @@ def build_report_payload(
     capabilities_section = capability_facts.report_section(
         root_path, build_findings(ranked, limit=len(ranked), classes=include_classes), scopes.start_at, scan=tree._scan
     )
+    manifest["ignored"] = tree.ignored.model_dump() if tree.ignored else None
     manifest["activity"] = tree.activity.model_dump() if tree.activity else None
     manifest["checks"] = tree.findings.model_dump() if tree.findings else None
     signals = tree._dataflow
@@ -724,6 +732,7 @@ def render_markdown_report(
         "## Summary",
         "",
         f"- Root: `{manifest['root_path']}`",
+        *([f"- Not scanned: {ignored_note(IgnoredRoot(**manifest['ignored']))}"] if manifest.get("ignored") else []),
         f"- Ranked by: `{metric}` ({label}). Pick another with `--metric`.",
         f"- Findings profile: `{profile}`",
         _activity_line(manifest.get("activity")),

@@ -80,6 +80,7 @@ export const DEFAULT_NODE = {
   start_line: 0,
   end_line: 0,
   activity: null,
+  ignored: null,
   findings: null,
   dataflow: null,
 } as const;

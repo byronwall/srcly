@@ -187,6 +187,14 @@ class AnalysisInfo(BaseModel):
     files_failed: int = 0  # analyzer timeouts, crashes and errors (fallback LOC only)
 
 
+class IgnoredRoot(BaseModel):
+    """Why a scanned folder has no files: Git ignores it. ``folder`` is the topmost ignored folder, the root or one above it."""
+
+    folder: str
+    pattern: str
+    source: str  # the file that holds the pattern, with its line: ``.gitignore:3``
+
+
 class Node(BaseModel):
     name: str
     type: str  # "folder", "file", "function", "function_body"
@@ -206,6 +214,8 @@ class Node(BaseModel):
     findings: FindingsInfo | None = None
     # Root only: whether the data-flow signals ran (``services/dataflow/signals``).
     dataflow: DataflowInfo | None = None
+    # Root only: set when the scan has no files because Git ignores the root, so 0 files is not an empty folder.
+    ignored: IgnoredRoot | None = None
     # Root only, CLI only (never on the wire): whether ``reporting.scan_tree`` reused the saved scan.
     _analysis: AnalysisInfo | None = PrivateAttr(default=None)
     # Root only, CLI only: the data-flow runs ``scan_tree`` laid over the tree (file facts, render path, implicit state).

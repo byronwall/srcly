@@ -20,7 +20,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Optional
 
-from app.models import OPTIONAL_METRIC_FIELDS, Metrics, Node, Witness
+from app.models import OPTIONAL_METRIC_FIELDS, IgnoredRoot, Metrics, Node, Witness
 from app.services.analysis_types import (
     OVERLAY_METRICS,
     COMPONENT_METRICS,
@@ -873,6 +873,30 @@ def discover_files(
     result = DiscoveryResult(root=str(root_path))
     _discover_into(root_path, result, cancel, observer)
     return result
+
+
+def ignored_root(root: Path) -> IgnoredRoot | None:
+    """The Git ignore rule that hides ``root`` itself, else None. The topmost ignored folder is the one the rule names."""
+    root = root.resolve()
+    try:
+        top = Path(_git_text(root, "rev-parse", "--show-toplevel").strip()).resolve()
+        if root == top:
+            return None
+        rel = root.relative_to(top)
+        # No slash at the end: with one, a folder also matches a rule for its contents (`generated/*`), which can let files back in.
+        folders = [p.as_posix() for p in [*reversed(rel.parents), rel] if p != Path(".")]
+        out = _git_text(top, "check-ignore", "-v", "-z", "--stdin", stdin="\0".join(folders))
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return None
+    fields = out.split("\0")
+    for source, line, pattern, path in zip(*(fields[i::4] for i in range(4))):
+        if not pattern.startswith("!"):
+            return IgnoredRoot(folder=str(top / path.rstrip("/")), pattern=pattern, source=f"{source}:{line}")
+    return None
+
+
+def _git_text(cwd: Path, *args: str, stdin: str | None = None) -> str:
+    return subprocess.run(["git", *args], cwd=cwd, input=stdin, capture_output=True, text=True, check=True, timeout=10).stdout
 
 
 def _should_log_file_progress(completed_count: int, total_count: int) -> bool:
