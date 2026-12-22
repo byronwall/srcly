@@ -4,11 +4,11 @@
     "title": "Journeys for a whole viewport",
     "slug": "journey-viewport",
     "scale": "capability",
-    "current_phase": "shape",
+    "current_phase": "execution",
     "last_updated": "2026-12-22",
     "summary": "An optional viewport layer for journeys maps: panes, states and actions as facts, with findings worked out from them.",
-    "status": "planned",
-    "next_action": "Byron answers question round 1; then run the first proof on srcly's viewer"
+    "status": "active",
+    "next_action": "Milestone 1: load the viewport block and print its findings"
   },
   "artifacts": {
     "intent_brief": {
@@ -23,13 +23,13 @@
     },
     "shape_brief": {
       "path": "shape-brief.md",
-      "status": "draft",
+      "status": "current",
       "updated_at": "2026-12-22"
     },
     "implementation_plan": {
       "path": "implementation-plan.md",
-      "status": "not-created",
-      "updated_at": null
+      "status": "current",
+      "updated_at": "2026-12-22"
     }
   },
   "sources": [
@@ -74,6 +74,13 @@
       "location": "https://fuzzmap.pages.dev",
       "anchor": "home page",
       "authority": "inferred"
+    },
+    {
+      "id": "qa-round-1",
+      "type": "question-round",
+      "location": "conversation",
+      "anchor": "1",
+      "authority": "user"
     }
   ],
   "intent": {
@@ -199,6 +206,50 @@
           "S3"
         ],
         "confidence": "high"
+      },
+      {
+        "id": "C12",
+        "statement": "Surprise and recovery are recorded as facts, with no percentage.",
+        "kind": "decision",
+        "commitment": "explicit",
+        "status": "active",
+        "sources": [
+          "qa-round-1"
+        ],
+        "confidence": "high"
+      },
+      {
+        "id": "C13",
+        "statement": "A finding exists when nothing in the main view marks the pick.",
+        "kind": "decision",
+        "commitment": "explicit",
+        "status": "active",
+        "sources": [
+          "qa-round-1"
+        ],
+        "confidence": "high"
+      },
+      {
+        "id": "C14",
+        "statement": "The first view is a state map: panes drawn small, actions as arrows, findings on states.",
+        "kind": "decision",
+        "commitment": "explicit",
+        "status": "active",
+        "sources": [
+          "qa-round-1"
+        ],
+        "confidence": "high"
+      },
+      {
+        "id": "C15",
+        "statement": "A job can be walked for a regular user and for a power user who knows the shortcuts.",
+        "kind": "decision",
+        "commitment": "explicit",
+        "status": "active",
+        "sources": [
+          "qa-round-1"
+        ],
+        "confidence": "high"
       }
     ],
     "themes": [],
@@ -212,7 +263,7 @@
     "selected_option": null
   },
   "shape": {
-    "status": "draft",
+    "status": "current",
     "appetite": "Three or four stacked PRs",
     "problem": "A step stands on one surface, so a map cannot say what is on screen together.",
     "recommended_shape": "An optional viewport block of panes, inherited states and actions; findings derived from facts; a States view.",
@@ -225,19 +276,17 @@
     "first_proof": {
       "question": "Do findings worked out from pane facts name true problems that the current srcly map misses?",
       "artifact": "A hand-written viewport block for srcly's viewer and a throwaway script",
-      "decision_rule": "Build when at least 5 findings are true and new and at most 1 in 4 is noise; otherwise stop"
+      "decision_rule": "Build when at least 5 findings are true and new and at most 1 in 4 is noise; otherwise stop",
+      "result": "Passed 2026-12-22: 12 findings, 10 true on screen, at least 8 new, 2 noise. The one-pane rule now covers right-click only."
     },
     "rabbit_holes": [
       "A crawler that drives any app",
       "A score for coherence"
     ],
-    "open_decisions": [
-      "What counts as panes that agree",
-      "Which view comes first"
-    ]
+    "open_decisions": []
   },
   "implementation": {
-    "status": "not-started",
+    "status": "active",
     "repository_snapshot": {
       "root": null,
       "revision": null,
@@ -247,16 +296,75 @@
       "deployment_surfaces": []
     },
     "dependencies": [],
-    "fast_local_loop": null,
-    "milestones": [],
-    "cut_line": [],
+    "fast_local_loop": {
+      "command": "cd server && uv run pytest tests/test_journeys.py -q"
+    },
+    "milestones": [
+      {
+        "id": "m1",
+        "title": "check and show name the findings",
+        "status": "active"
+      },
+      {
+        "id": "m2",
+        "title": "A power user walk is compared apart",
+        "status": "planned"
+      },
+      {
+        "id": "m3",
+        "title": "The States view",
+        "status": "planned"
+      },
+      {
+        "id": "m4",
+        "title": "The srcly viewer is mapped",
+        "status": "planned"
+      }
+    ],
+    "cut_line": [
+      "Steps that name a state",
+      "A crawler",
+      "A coherence score",
+      "Fixes to the viewer"
+    ],
     "open_decisions": []
   },
   "history": [
     {
       "date": "2026-12-22",
       "change": "Intent recovered and shape drafted from the voice note, the evals and a probe of srcly's viewer."
+    },
+    {
+      "date": "2026-12-22",
+      "change": "Round 1 answered, first proof passed, plan written."
     }
   ],
-  "closure": null
+  "closure": null,
+  "question_rounds": {
+    "rounds": [
+      {
+        "round": 1,
+        "theme": "surprise, agreement, first view, fast routes",
+        "source": "qa-round-1",
+        "questions": [
+          {
+            "q": "How should surprise and recovery be recorded?",
+            "a": "Facts, no odds"
+          },
+          {
+            "q": "When do panes agree?",
+            "a": "Main must mark it"
+          },
+          {
+            "q": "Which view first?",
+            "a": "State map"
+          },
+          {
+            "q": "How are fast routes judged?",
+            "a": "Walk power users too"
+          }
+        ]
+      }
+    ]
+  }
 }

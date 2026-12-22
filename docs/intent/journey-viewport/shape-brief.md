@@ -2,13 +2,13 @@
 title: "Journeys for a whole viewport: shape brief"
 slug: "journey-viewport"
 phase: shape
-status: draft
+status: current
 last_updated: "2026-12-22"
 ---
 
 # Journeys for a whole viewport: what we are adding
 
-**Outcome:** A map of a dense app says what is on screen in each state, and srcly lists where the screen disagrees with itself, where one gesture means two things, and where an action is missing.
+**Outcome:** A map of a dense app says what is on screen in each state. Srcly then lists where the screen disagrees with itself, where one gesture means two things, and where an action is missing.
 
 **Primary flow:** Name the panes → write each state as what changed from the last one → `check` and `show` list the findings → open the States view and see them on the screens.
 
@@ -20,19 +20,22 @@ Viewport layer (an optional block in a map)
 │   ├── Panes and states
 │   │   ├── Panes: sidebar, main, inspector, overlay, each holding one surface
 │   │   ├── A state inherits from another and lists only what changed
-│   │   └── What each pane is about: a kind (folder, file) and which one
+│   │   └── What is picked, and what each pane shows as picked
 │   ├── Actions
-│   │   ├── Pane, gesture, object, result, and the way back
+│   │   ├── Pane, object, gesture, result, and the way back
+│   │   ├── Where the screen hints at it, and whether it uses the pick
 │   │   └── One control with several results, and what tells them apart
 │   ├── Findings, worked out from those facts, never guessed
-│   │   ├── Panes disagree; a selection is lost on a view change
-│   │   ├── One gesture, two results; no way back
-│   │   ├── An action one pane offers on an object and another pane does not
-│   │   └── A route no screen on the main route hints at
-│   └── States view: each state drawn as its panes, changed panes marked
-├── EVALUATE BEFORE COMMITTING
-│   └── Steps of a path that name the state they stand in
+│   │   ├── A pane does not mark the pick, or shows another one
+│   │   ├── The pick is lost on a view change; no way back
+│   │   ├── One gesture, two results; one result the person cannot foresee
+│   │   ├── A right-click menu in one pane and not in another
+│   │   └── An action no screen hints at
+│   ├── Routes: every way to one result, compared on facts
+│   ├── States view: each state drawn as its panes, findings on the states
+│   └── A path walked as a power user, compared apart from the regular path
 └── LATER POSSIBILITIES
+    ├── Steps of a path that name the state they stand in
     └── A crawler that finds the states by driving the app
 ```
 
@@ -40,29 +43,40 @@ Viewport layer (an optional block in a map)
 
 | Situation | Expected result |
 | --- | --- |
-| A map has no viewport block | Nothing changes: no new rule, tab or hint. |
-| Two routes reach one state | Both are listed. Neither is a finding. |
-| Panes differ on purpose | The state says why, and the finding is closed with that reason. |
+| A map has no `viewport` block | Nothing changes: no new rule, tab or hint. |
+| Several routes reach one state | All are listed. None is a finding. |
+| Panes differ on purpose | `meant` gives the reason, and the finding moves to the intended list. |
+| A proposal helps power users only | The decision says so. The regular odds do not change. |
 
-## Example (syntax not settled)
+## Example
 
 ```yaml
 viewport:
-  panes: {left: Sidebar, main: Main view, right: Inspector}
+  panes:
+    left: {title: Sidebar, at: left}
+    main: {title: Main view, at: main}
   states:
-    treemap: {shows: {left: explorer, main: treemap, right: inspector}}
-    picked: {from: treemap, about: {left: a folder, main: a folder, right: a folder}}
-    graph: {from: picked, shows: {main: graph, right: none}, about: {left: none, main: none}}
+    treemap: {title: Treemap, shows: {left: explorer, main: treemap}}
+    picked: {title: Folder picked, from: treemap, pick: a folder, about: {left: a folder, main: a folder}}
+    graph: {title: Import graph, from: treemap, shows: {main: graph}}
+  actions:
+    - {in: explorer, when: [treemap, picked], object: a folder, do: click, does: Picks it, to: picked, back: Esc}
+    - {in: explorer, when: [graph], object: a folder, do: click, does: Goes into it, to: graph, back: Back}
 ```
+
+Srcly reports `two-results`: a click on a folder in the sidebar picks it in Treemap and goes into it in Import graph.
 
 ## Decisions and boundaries
 
-**Key decision:** Record facts that a screenshot or the code can prove wrong, and work out the findings. `if_wrong` asked an author to predict the person. This layer asks what the app does.
+**Facts, not predictions.** Each field is something a screenshot or the code can prove wrong. `if_wrong` asked an author to predict the person, and it failed its test.
 
-**Evidence so far:** A 30-second probe of srcly's viewer found three facts the current map does not hold. A sidebar row click selects in Treemap and navigates in Graph (`client/src/App.tsx`, `selectNode`). Opening Graph drops the picked folder. Treemap tiles have a right-click menu and sidebar rows have none: all 6 earlier `hide_file` runs right-clicked a row first, and nothing happened.
+**Byron's answers, 2026-12-22:**
 
-**Boundary:** Findings never change a path's odds. srcly does not drive the app.
+- Surprise and recovery are facts with no percentage.
+- The main view must mark the pick. A pane that marks nothing is a finding.
+- The first view is a state map, like Fuzz Map.
+- Each job can be walked twice: for a regular user, and for a power user who knows the shortcuts.
 
-**First proof:** **Try:** write the layer for srcly's viewer by hand and run a throwaway script for the findings. **Observe:** which findings are true on screen, and which the current map misses. **Decide:** build when at least 5 findings are true and new, and at most 1 in 4 is noise. Otherwise stop.
+**Boundary:** Findings never change a path's odds. Srcly does not drive the app. No finding says that a control is not needed.
 
-**Open choices:** what counts as panes that agree, and which view comes first.
+**First proof, passed 2026-12-22:** **Try:** a hand-written block for srcly's viewer and a throwaway script. **Observe:** 12 findings, of which 10 are true on screen and at least 8 are not in the current map. **Decide:** the rule asked for 5 true and new findings and at most 1 in 4 noise, so the build goes ahead. Both noisy findings came from a keyboard version of the one-pane rule, so that rule now covers right-click only.

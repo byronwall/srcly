@@ -51,7 +51,6 @@ Source: Byron's voice note [Viewport Flow Mapping](https://notes.apps.byroni.us/
 ## Possibilities, not decisions
 
 - A drawing like [Fuzz Map](https://fuzzmap.pages.dev): each state is a node, and each input is an edge. This is the product Byron recalled.
-- A figure for the odds of a surprise and of a clean recovery.
 
 ## Current reality that matters
 
@@ -61,8 +60,8 @@ Source: Byron's voice note [Viewport Flow Mapping](https://notes.apps.byroni.us/
 
 ## What still needs your input
 
-The questions are in the shape brief, under Open choices.
+Nothing. The answers of 2026-12-22 are in the shape brief.
 
 ## Next step after confirmation
 
-Build the shape, starting with the proof on srcly's own viewer.
+The proof on srcly's own viewer passed. The implementation plan gives the build order.
