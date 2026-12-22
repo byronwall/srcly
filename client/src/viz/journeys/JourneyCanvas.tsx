@@ -1,6 +1,7 @@
-import { For, Show, createEffect, createMemo, createSignal, on, onCleanup, onMount, type JSX } from "solid-js";
+import { For, Show, createEffect, createMemo, createSignal, on, type JSX } from "solid-js";
 import { Maximize2 } from "lucide-solid";
 import { boxControls, graphInput, graphSignature, pageFrame, usageIndex, type JourneyMap, type JourneyPath, type LitPath, type Scenario } from "./model";
+import { createPanZoom, type Box } from "./panZoom";
 
 // The surface graph: groups as frames, surfaces as boxes, transitions as labeled lines, laid out by
 // draftably's graph layout (`@draftably/runtime/graph`, loaded only when this view opens) and drawn here,
@@ -9,8 +10,6 @@ import { boxControls, graphInput, graphSignature, pageFrame, usageIndex, type Jo
 // and a click on the frame selects the page.
 // Every click selects something and lands in the URL: a box (`jsurf`), a move (`jedge`) or a group (`jgroup`);
 // a click on empty canvas clears it. Hovering a move lights its two ends and names it in full.
-
-type Box = { x: number; y: number; width: number; height: number };
 
 /** A straight segment between two boxes, from border to border along the line joining their centres. */
 function hopLine(a: Box, b: Box) {
@@ -26,15 +25,12 @@ function hopLine(a: Box, b: Box) {
   const e = clip(cb, b, -dx, -dy);
   return { x1: s.x, y1: s.y, x2: e.x, y2: e.y, mx: (s.x + e.x) / 2, my: (s.y + e.y) / 2 };
 }
-type Placed = {
+export type Placed = {
   nodes: Record<string, Box>;
   groups: Record<string, Box>;
   edges: Record<string, { path: string; points: { x: number; y: number }[]; label: Box | null }>;
   bounds: Box;
 };
-
-// Room around what a fit frames, in screen pixels: the legend and the Fit button sit in the corners.
-const PAD = 56;
 
 export type CanvasSelection = { kind: "surface" | "edge" | "group"; id: string } | null;
 
@@ -62,7 +58,6 @@ export default function JourneyCanvas(props: {
   const [failed, setFailed] = createSignal<string | null>(null);
   const [hover, setHover] = createSignal<string | null>(null);
   const [hoverEdge, setHoverEdge] = createSignal<{ id: string; x: number; y: number } | null>(null);
-  const [cam, setCam] = createSignal({ x: 0, y: 0, k: 1 });
   let stage!: HTMLDivElement;
 
   let laidOut: string | null = null;
@@ -100,67 +95,21 @@ export default function JourneyCanvas(props: {
     // Step badges stick out above the top-left corner, and edge labels between boxes: frame those too.
     return { x: x - 24, y: y - 30, width: Math.max(...boxes.map((b) => b.x + b.width)) - x + 48, height: Math.max(...boxes.map((b) => b.y + b.height)) - y + 54 };
   };
-  const fit = () => {
-    const p = placed();
-    if (!p || !stage) return;
-    const b = litBounds(p) ?? p.bounds;
-    const w = stage.clientWidth;
-    const h = stage.clientHeight;
-    // The legend takes the bottom strip; keep the frame clear of it.
-    const k = Math.min(1.15, (w - PAD * 2) / b.width, (h - PAD * 2 - 24) / b.height);
-    setCam({ k, x: (w - b.width * k) / 2 - b.x * k, y: (h - 24 - b.height * k) / 2 - b.y * k });
-  };
-  createEffect(on(() => props.lit, () => fit(), { defer: true }));
-
-  onMount(() => {
-    const ro = new ResizeObserver(() => fit());
-    ro.observe(stage);
-    onCleanup(() => ro.disconnect());
+  const { cam, dragging, fit, handlers } = createPanZoom({
+    stage: () => stage,
+    bounds: () => (placed() ? litBounds(placed()!) ?? placed()!.bounds : null),
+    onDragStart: () => setHoverEdge(null),
+    onClick: (el) => {
+      const surface = el.closest("[data-surface]")?.getAttribute("data-surface");
+      const edge = el.closest("[data-edge]")?.getAttribute("data-edge");
+      const group = el.closest("[data-group]")?.getAttribute("data-group");
+      if (surface) props.onSelect({ kind: "surface", id: surface });
+      else if (edge) props.onSelect({ kind: "edge", id: edge });
+      else if (group) props.onSelect({ kind: "group", id: group });
+      else props.onSelect(null);
+    },
   });
-
-  // Wheel zooms around the pointer; drag pans. A click without a drag selects what is under it.
-  const onWheel = (e: WheelEvent) => {
-    e.preventDefault();
-    const r = stage.getBoundingClientRect();
-    const px = e.clientX - r.left;
-    const py = e.clientY - r.top;
-    const c = cam();
-    const k = Math.max(0.2, Math.min(3, c.k * Math.exp(-e.deltaY * 0.0015)));
-    setCam({ k, x: px - ((px - c.x) * k) / c.k, y: py - ((py - c.y) * k) / c.k });
-  };
-  let drag: { x: number; y: number; cx: number; cy: number; moved: boolean } | null = null;
-  const [dragging, setDragging] = createSignal(false);
-  const onDown = (e: PointerEvent) => {
-    if (e.button !== 0) return;
-    drag = { x: e.clientX, y: e.clientY, cx: cam().x, cy: cam().y, moved: false };
-  };
-  const onMove = (e: PointerEvent) => {
-    if (!drag) return;
-    const dx = e.clientX - drag.x;
-    const dy = e.clientY - drag.y;
-    if (!drag.moved && Math.hypot(dx, dy) < 4) return;
-    if (!drag.moved) {
-      drag.moved = true;
-      setDragging(true);
-      setHoverEdge(null);
-      stage.setPointerCapture(e.pointerId);
-    }
-    setCam({ ...cam(), x: drag.cx + dx, y: drag.cy + dy });
-  };
-  const onUp = (e: PointerEvent) => {
-    const was = drag;
-    drag = null;
-    setDragging(false);
-    if (was?.moved) return;
-    const el = e.target as Element;
-    const surface = el.closest("[data-surface]")?.getAttribute("data-surface");
-    const edge = el.closest("[data-edge]")?.getAttribute("data-edge");
-    const group = el.closest("[data-group]")?.getAttribute("data-group");
-    if (surface) props.onSelect({ kind: "surface", id: surface });
-    else if (edge) props.onSelect({ kind: "edge", id: edge });
-    else if (group) props.onSelect({ kind: "group", id: group });
-    else props.onSelect(null);
-  };
+  createEffect(on(() => props.lit, () => fit(), { defer: true }));
 
   const groupLabel = (gid: string) => props.map.groups.find((g) => `g:${g.id}` === gid)?.label ?? gid;
   // Groups first, then page frames outermost first, so a frame is drawn over the group that holds it.
@@ -233,10 +182,7 @@ export default function JourneyCanvas(props: {
       ref={stage}
       class="jr-stage"
       classList={{ "jr-dragging": dragging() }}
-      onWheel={onWheel}
-      onPointerDown={onDown}
-      onPointerMove={onMove}
-      onPointerUp={onUp}
+      {...handlers}
       data-journey-canvas={placed() ? "ready" : failed() ? "error" : "loading"}
     >
       <Show when={failed()}>

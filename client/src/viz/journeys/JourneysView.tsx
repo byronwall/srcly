@@ -5,6 +5,8 @@ import { ViewTools } from "../viewToolbar";
 import { go, location, replace } from "../../navigation/store";
 import { segmentedKeyDown } from "../../components/ui/segmentedKeys";
 import JourneyCanvas from "./JourneyCanvas";
+import JourneyStates from "./JourneyStates";
+import JourneyStatePanel from "./JourneyStatePanel";
 import JourneyRail from "./JourneyRail";
 import JourneyStrip from "./JourneyStrip";
 import JourneyScorecard from "./JourneyScorecard";
@@ -18,9 +20,10 @@ import { fetchJourneyList, fetchJourneyMap, fetchJourneyVersion, litPath, stampJ
 import "../../components/ui/toolbar.css";
 import "./journeys.css";
 
-const MODES = ["steps", "graph", "build"] as const;
+const MODES = ["steps", "graph", "build", "states"] as const;
 type Mode = (typeof MODES)[number] | "proposals";
-const MODE_LABEL = { steps: "Scenarios", graph: "Graph", build: "Build" } as const;
+const MODE_LABEL = { steps: "Scenarios", graph: "Graph", build: "Build", states: "States" } as const;
+const MODE_TITLE = { graph: "The surface graph, with the open path lit", build: "What the proposal needs built, ranked by value for its cost", states: "Every state of the whole window, and what its panes disagree on" } as const;
 // How often an open map asks whether its file, its lock, a proposal file or a linked file changed. Cheap: mtimes only.
 const POLL_MS = 2000;
 // The picker's entry that opens the Proposals page instead of picking one.
@@ -31,6 +34,7 @@ const RAIL_MAX = 720;
 
 // Journeys (`?view=journeys`): user flow maps from docs/journeys/*.yaml and map-shaped YAML under docs/, or any
 // map file by path (`jmap`), read with one proposal (`jprop`: today, a proposal file beside the map, or all).
+// A map with a viewport block has a fourth, the states of the whole window (`jmode=states`).
 // Three views: the scenarios (a scorecard, or an open scenario's paths as step lanes, `jstep`), the graph
 // (`jmode=graph`, with the open path lit), and what the proposal needs built (`jmode=build`). The Proposals page
 // (`jmode=proposals`) compares every proposal. Scenario (`jscen`), path (`jpath`) and one selection, a surface
@@ -74,8 +78,11 @@ export default function JourneysView(props: { rootPath: string; onOpenAt: (at: s
   const mode = (): Mode => {
     const m = location().jmode;
     if (m === "graph" || m === "build" || m === "proposals") return m;
+    if (m === "states" && map()?.viewport) return m;
     return hasScenarios() ? "steps" : "graph";
   };
+  // States only on a map with a viewport block, and last, so the other three never move.
+  const modes = () => (map()?.viewport ? MODES : MODES.slice(0, 3));
   const step = createMemo(() => {
     const p = path();
     if (!p) return 1;
@@ -133,7 +140,7 @@ export default function JourneysView(props: { rootPath: string; onOpenAt: (at: s
   // Back follows screens, not selections: opening or closing a scenario, switching view, map or proposal, and the
   // Proposals page add a history entry (`go`); picking a path, a step, a surface, a move or a group only rewrites
   // the URL (`replace`), so a refresh keeps it.
-  const NONE = { jsurf: undefined, jedge: undefined, jgroup: undefined };
+  const NONE = { jsurf: undefined, jedge: undefined, jgroup: undefined, jstate: undefined, jfind: undefined };
   const openScenario = (id: string | null, at?: { path?: string; step?: number }) => {
     const patch = { jscen: id ?? undefined, jpath: at?.path, jstep: at?.step ? String(at.step) : undefined, ...NONE };
     if ((id ?? undefined) === location().jscen) replace(patch);
@@ -142,6 +149,8 @@ export default function JourneysView(props: { rootPath: string; onOpenAt: (at: s
   const selectSurface = (id: string | null) => replace({ ...NONE, jsurf: id ?? undefined });
   const selectEdge = (id: string | null) => replace({ ...NONE, jedge: id ?? undefined });
   const selectGroup = (id: string | null) => replace({ ...NONE, jgroup: id ?? undefined });
+  const selectState = (id: string | null) => replace({ ...NONE, jstate: id ?? undefined });
+  const selectFinding = (id: string | null) => replace({ jfind: id ?? undefined });
   const openProblem = (p: Problem) => {
     if (p.proposal && p.proposal !== map()?.proposal && map()?.proposals.some((r) => r.id === p.proposal)) {
       // A proposal's own problem lives in that proposal's paths: read the map with it first.
@@ -160,8 +169,8 @@ export default function JourneysView(props: { rootPath: string; onOpenAt: (at: s
     const l = location();
     // The code viewer over the view (a cite opened from a step) takes its own Esc; the step stays as it was.
     if (l.code) return;
-    if (l.jsurf || l.jedge || l.jgroup) replace(NONE);
-    else if (l.jscen) openScenario(null);
+    if (l.jsurf || l.jedge || l.jgroup || (mode() === "states" && (l.jstate || l.jfind))) replace(NONE);
+    else if (l.jscen && mode() !== "states") openScenario(null);
     else if (l.jmode === "proposals") go({ jmode: undefined });
     else return;
     e.preventDefault();
@@ -429,10 +438,10 @@ export default function JourneysView(props: { rootPath: string; onOpenAt: (at: s
             class="cap-seg"
             role="radiogroup"
             aria-label="Show"
-            onKeyDown={(e) => mode() !== "proposals" && segmentedKeyDown(e, MODES, mode() as (typeof MODES)[number], setMode)}
+            onKeyDown={(e) => mode() !== "proposals" && segmentedKeyDown(e, modes(), mode() as (typeof MODES)[number], setMode)}
             data-journey-mode={mode()}
           >
-            <For each={MODES}>
+            <For each={modes()}>
               {(m) => (
                 <button
                   type="button"
@@ -445,9 +454,7 @@ export default function JourneysView(props: { rootPath: string; onOpenAt: (at: s
                       ? hasScenarios()
                         ? "Every scenario's odds, or the open scenario's paths as step lanes (←/→ walk, ↑/↓ switch path)"
                         : "This map has no scenarios yet"
-                      : m === "graph"
-                        ? "The surface graph, with the open path lit"
-                        : "What the proposal needs built, ranked by value for its cost"
+                      : MODE_TITLE[m]
                   }
                   onClick={() => setMode(m)}
                   data-journey-mode-option={m}
@@ -561,6 +568,9 @@ export default function JourneysView(props: { rootPath: string; onOpenAt: (at: s
                 }
               />
             </Show>
+            <Show when={mode() === "states"}>
+              <JourneyStates map={m()} state={location().jstate ?? null} finding={location().jfind ?? null} onState={selectState} />
+            </Show>
             <Show when={mode() === "build"}>
               <JourneyBuild
                 map={m()}
@@ -601,7 +611,9 @@ export default function JourneysView(props: { rootPath: string; onOpenAt: (at: s
                 onDblClick={() => (setRailW(360), localStorage.removeItem(RAIL_KEY))}
                 data-journey-rail-grip
               />
-              <JourneyRail {...railProps(m())} />
+              <Show when={mode() === "states"} fallback={<JourneyRail {...railProps(m())} />}>
+                <JourneyStatePanel map={m()} rootPath={props.rootPath} state={location().jstate ?? null} finding={location().jfind ?? null} onState={selectState} onFinding={selectFinding} onOpenCite={(f, line) => props.onOpenAt(f, line)} />
+              </Show>
               </div>
               </RightPanel>
             </Show>

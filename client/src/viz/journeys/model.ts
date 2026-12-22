@@ -307,7 +307,165 @@ export interface JourneyMap {
   proposals: ProposalRow[];
   /** The proposals in the order they can be built: each after the ones it uses, with its own size and the running total. */
   build_order: BuildStep[];
+  /** What is on screen together in a dense app, state by state; null for a map without the block. */
+  viewport: Viewport | null;
 }
+
+/** How a pane stands to what is picked: marks it, shows something else, marks nothing, or the map does not say. */
+export type PaneMark = "pick" | "other" | "nothing" | "unsaid";
+
+export interface ViewState {
+  id: string;
+  title: string;
+  from: string | null;
+  /** Pane id → the surface it holds; an empty pane is left out. */
+  shows: Record<string, string>;
+  pick: string | null;
+  about: Record<string, string | false | null>;
+  marks: Record<string, PaneMark>;
+  /** The panes this state changes against the one it comes from. */
+  changed: string[];
+  note?: string | null;
+  shots: Shot[];
+}
+
+export interface ViewAction {
+  id: string;
+  /** The surface it is done on; null for a key that works anywhere. */
+  in: string | null;
+  states: string[];
+  object: string | null;
+  do: string;
+  does: string;
+  /** Tried here, and nothing happened. */
+  dead: boolean;
+  to: string | null;
+  /** Text names it, false says there is none, null is not said. */
+  back: string | boolean | null;
+  hint: string | boolean | null;
+  uses_pick: boolean | null;
+  results: string[];
+  tells: string | boolean | null;
+  note?: string | null;
+  cites: Cite[];
+  stale: boolean;
+}
+
+export interface ViewFinding {
+  id: string;
+  rule: string;
+  text: string;
+  states: string[];
+  actions: string[];
+  /** The reason that closes it, when the map says it is intended. */
+  meant: string | null;
+}
+
+export interface ViewRoute {
+  object: string | null;
+  does: string;
+  ways: { in: string | null; do: string; states: string[]; actions: string[]; hint: string | boolean | null; uses_pick: boolean | null; one_meaning: boolean }[];
+}
+
+/** The viewport block as the server read it (services/journeys_viewport.py): the view draws it and works out nothing. */
+export interface Viewport {
+  window: string | null;
+  panes: { id: string; title: string; at: "left" | "main" | "right" | "top" | "bottom" | "over" }[];
+  states: ViewState[];
+  actions: ViewAction[];
+  findings: ViewFinding[];
+  unsaid: string[];
+  routes: ViewRoute[];
+}
+
+export const FINDING_LABEL: Record<string, string> = {
+  "pick-not-marked": "Pick not marked in the main view",
+  "panes-disagree": "Panes disagree",
+  "pick-lost": "Pick lost on a view change",
+  "two-results": "One gesture, two results",
+  "unclear-result": "Result not clear beforehand",
+  "no-way-back": "No way back",
+  "one-pane-only": "Works in one pane only",
+  unhinted: "Nothing on screen says so",
+  "pick-ignored": "Pick ignored",
+};
+
+export const STATE_W = 232;
+export const STATE_H = 160;
+const STATE_GAP_X = 44;
+const STATE_GAP_Y = 64;
+
+/**
+ * Where each state is drawn: a row for each surface the main pane holds, in map order, so a row reads as one view and
+ * what can happen in it. A row longer than the map is wide wraps.
+ */
+export function stateLayout(v: Viewport) {
+  const mains = v.panes.filter((p) => p.at === "main").map((p) => p.id);
+  const rows = new Map<string, ViewState[]>();
+  for (const s of v.states) {
+    const key = mains.map((m) => s.shows[m] ?? "").join("|");
+    rows.set(key, [...(rows.get(key) ?? []), s]);
+  }
+  const wide = Math.max(4, Math.ceil(Math.sqrt(v.states.length * 1.5)));
+  const at: Record<string, { col: number; row: number; x: number; y: number }> = {};
+  let row = 0;
+  for (const states of rows.values()) {
+    states.forEach((s, i) => {
+      const col = i % wide;
+      const r = row + Math.floor(i / wide);
+      at[s.id] = { col, row: r, x: col * (STATE_W + STATE_GAP_X), y: r * (STATE_H + STATE_GAP_Y) };
+    });
+    row += Math.ceil(states.length / wide);
+  }
+  const cols = Math.max(1, ...Object.values(at).map((p) => p.col + 1));
+  // Room above the first row for the labels an arrow puts on a state.
+  return { at, wide, bounds: { x: 0, y: -28, width: cols * (STATE_W + STATE_GAP_X) - STATE_GAP_X, height: row * (STATE_H + STATE_GAP_Y) - STATE_GAP_Y + 28 } };
+}
+
+/** An arrow between two states: straight to a neighbour, over the top along a row, from edge to edge across rows. */
+export function statePath(l: ReturnType<typeof stateLayout>, from: string, to: string): string {
+  const a = l.at[from];
+  const b = l.at[to];
+  // Each arrow leaves and lands at a place of its own along the edge, so two never lie on each other.
+  const port = (box: typeof a, other: typeof a) => box.x + STATE_W * (0.15 + (0.7 * (other.col + 0.5 * (other.row % 2) + 0.25)) / (l.wide + 0.5));
+  if (a.row === b.row) {
+    const right = b.col > a.col;
+    if (Math.abs(b.col - a.col) === 1) {
+      const y = a.y + STATE_H * (right ? 0.45 : 0.6);
+      return `M${right ? a.x + STATE_W : a.x},${y} L${right ? b.x : b.x + STATE_W},${y}`;
+    }
+    const x1 = port(a, b);
+    const x2 = port(b, a);
+    const up = 18 + 7 * Math.abs(b.col - a.col);
+    return `M${x1},${a.y} C${x1},${a.y - up} ${x2},${b.y - up} ${x2},${b.y}`;
+  }
+  const down = b.row > a.row;
+  if (a.col === b.col && Math.abs(b.row - a.row) > 1) {
+    // Past the states between them, down the side: behind them it would read as leaving each one.
+    const out = a.x - 14 * Math.abs(b.row - a.row);
+    const [y1, y2] = [a.y + STATE_H * (down ? 0.5 : 0.35), b.y + STATE_H * (down ? 0.35 : 0.5)];
+    return `M${a.x},${y1} C${out},${y1} ${out},${y1 + (y2 - y1) * 0.1} ${out},${(y1 + y2) / 2} C${out},${y1 + (y2 - y1) * 0.9} ${out},${y2} ${b.x},${y2}`;
+  }
+  const [x1, y1] = [port(a, b), down ? a.y + STATE_H : a.y];
+  const [x2, y2] = [port(b, a), down ? b.y : b.y + STATE_H];
+  const bend = (down ? 1 : -1) * STATE_GAP_Y * 0.8;
+  return `M${x1},${y1} C${x1},${y1 + bend} ${x2},${y2 - bend} ${x2},${y2}`;
+}
+
+/** The actions that lead from one state to another, one arrow a pair: several ways between two states share it. */
+export function stateEdges(v: Viewport): { id: string; from: string; to: string; actions: ViewAction[] }[] {
+  const by = new Map<string, { id: string; from: string; to: string; actions: ViewAction[] }>();
+  for (const a of v.actions)
+    for (const from of a.states) {
+      if (!a.to || a.to === from) continue;
+      const id = `${from}>${a.to}`;
+      if (!by.has(id)) by.set(id, { id, from, to: a.to, actions: [] });
+      by.get(id)!.actions.push(a);
+    }
+  return [...by.values()];
+}
+
+export const actionText = (a: Pick<ViewAction, "do" | "object">) => [a.do, a.object].filter(Boolean).join(" ");
 
 /**
  * The code a proposal's `touches` (capability IDs) and `concepts` (`file::symbol`) reach, measured by srcly
