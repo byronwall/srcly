@@ -234,7 +234,7 @@ export interface ScenarioFacts {
   /** Proposed odds minus the best odds today, when both exist. */
   lift: number | null;
   /** The proposed path's steps that need something built. */
-  needs: { step: number; at: string; adds: string | null; new_surface: boolean }[];
+  needs: { step: number; at: string; adds: string | null; new_surface: boolean; power?: true }[];
   flags: ("proposal-not-better" | "works-today")[];
   /** The best path a person clicks through today, and what the proposal adds over it. */
   best_click: string | null;

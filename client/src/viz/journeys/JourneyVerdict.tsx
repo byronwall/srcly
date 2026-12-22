@@ -22,7 +22,7 @@ export default function JourneyVerdict(props: {
   const sizeOf = (id: string) => props.map.surfaces.find((s) => s.id === id)?.effort?.size;
   const needsBy = createMemo(() => {
     const out = new Map<string, { at: string; new_surface: boolean; steps: number[] }>();
-    for (const n of facts()?.needs ?? []) {
+    for (const n of facts()?.needs.filter((n) => !n.power) ?? []) {
       const e = out.get(n.at) ?? { at: n.at, new_surface: n.new_surface, steps: [] };
       e.steps.push(n.step);
       out.set(n.at, e);
@@ -65,7 +65,7 @@ export default function JourneyVerdict(props: {
                     <b class={`jr-odds jr-odds-${resultTone(t().odds, t().outcome)}`}>{oddsText(t().odds, t().outcome)}</b>
                     <span class="jr-muted">{t().name}</span>
                   </button>
-                  <span class="jr-muted">· no proposed path to weigh against it</span>
+                  <span class="jr-muted">· no proposal</span>
                 </>
               )}
             </Show>

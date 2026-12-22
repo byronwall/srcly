@@ -282,7 +282,7 @@ def analyze(m: Dict[str, Any]) -> Dict[str, Any]:
                 adds = str(st.get("adds") or "").strip()
                 new_surface = surfaces.get(at, {}).get("status") == "proposed"
                 if adds and adds.lower().rstrip(".") != EXISTS_TODAY or new_surface:
-                    needs.append({"step": i + 1, "at": at, "adds": adds or None, "new_surface": new_surface})
+                    needs.append({"step": i + 1, "at": at, "adds": adds or None, "new_surface": new_surface, **({"power": True} if raw.get("user") == POWER else {})})
                 if new_surface:
                     entry = need(at, scen["id"], raw.get("user") == POWER)
                     entry["steps"] += 1
@@ -352,7 +352,10 @@ def analyze(m: Dict[str, Any]) -> Dict[str, Any]:
     unused = [t["id"] for t in m["transitions"] if (t["from"], t["to"]) not in walked and t["id"] not in walked_ids]
     # Ranking by value for cost mixes badly with unsized screens (an unsized +40 would sink under a sized +3), so the
     # list ranks by points per unit only once every screen has a size, and says which ones still need one.
-    rank = "value" if build and all(b["value"] is not None for b in build.values()) else "lift"
+    # A screen only a power walk needs adds no points, so its missing size does not change how the rest rank.
+    regular_screens = {at for at, _ in regular_needs}
+    unsized = [b["surface"] for b in build.values() if b["value"] is None and b["surface"] in regular_screens]
+    rank = "value" if build and not unsized else "lift"
     with_both = [s for s in scenarios if s["lift"] is not None]
     works = sum(1 for s in scenarios if "works-today" in s["flags"])
     lifted = sum(1 for s in with_both if s["lift"] > 0)
@@ -366,7 +369,7 @@ def analyze(m: Dict[str, Any]) -> Dict[str, Any]:
             if still:
                 headline += f"; {still} {'is' if still == 1 else 'are'} still not possible or wrong with the proposal"
         headline += "."
-    ranked = sorted(build.values(), key=lambda b: (-(b["value"] if rank == "value" else b["lift"]), -b["lift"], -len(b["scenarios"]), b["title"]))
+    ranked = sorted(build.values(), key=lambda b: (-((b["value"] or 0) if rank == "value" else b["lift"]), -b["lift"], -len(b["scenarios"]), b["title"]))
     return {
         "headline": headline,
         "scenarios": scenarios,
@@ -375,7 +378,7 @@ def analyze(m: Dict[str, Any]) -> Dict[str, Any]:
         "pages": _pages(ranked, surfaces),
         # "value" when every screen has an effort size, so the list ranks by points per unit of work; else "lift".
         "build_rank": rank,
-        "unsized": [b["surface"] for b in build.values() if b["value"] is None],
+        "unsized": unsized,
         "unused_moves": unused,
         "stood_on": stood,
         "counts": {
@@ -470,8 +473,10 @@ def _decision(s: Dict[str, Any], build: Dict[str, Dict[str, Any]], used: List[Di
         return None
     today = paths.get(s["best_today"] or "")
     click = paths.get(s["best_click"] or "")
-    screens = list(dict.fromkeys(x for n in s["needs"] if n["new_surface"] for x in [*reversed(_new_pages(n["at"], surfaces or {})), n["at"]]))
-    changes = list(dict.fromkeys(n["at"] for n in s["needs"] if not n["new_surface"]))
+    # The cost of what a regular user gets: a screen only the power walk needs is not part of it.
+    needs = [n for n in s["needs"] if not n.get("power")]
+    screens = list(dict.fromkeys(x for n in needs if n["new_surface"] for x in [*reversed(_new_pages(n["at"], surfaces or {})), n["at"]]))
+    changes = list(dict.fromkeys(n["at"] for n in needs if not n["new_surface"]))
     sizes = [(build.get(at, {}).get("effort") or {}).get("size") for at in screens]
     sized = f" ({' + '.join(sizes)})" if screens and all(sizes) else ""
     cost = f"{_plural(len(screens), 'new screen')}{sized} and {_plural(len(changes), 'change')}"

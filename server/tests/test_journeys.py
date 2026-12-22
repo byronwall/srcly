@@ -1241,3 +1241,13 @@ def test_a_power_users_walk_is_compared_apart(tmp_path: Path) -> None:
     alone = load("button")["analysis"]["scenarios"][0]
     assert (both["best_today"], both["lift"], both["best_by_kind"]) == (alone["best_today"], alone["lift"], alone["best_by_kind"])
     assert alone["power"] is None and both["power"]["better"] and both["decision"]["verdict"] == "build"
+
+    # A new screen only the power walk needs, with no size, changes neither the regular cost nor how the list ranks.
+    new = "surfaces: {%s: {title: %s%s}}\ntransitions: [{from: list, to: %s, label: x}]\n"
+    screen = "{at: %s, verbs: [Click], do: x, p: %s, adds: the screen}"
+    (folder / "button.yaml").write_text("proposal: button\n" + new % ("panel", "Panel", ", effort: S", "panel") + "paths:\n  s1:\n    - {name: b, steps: [%s]}\n" % (screen % ("panel", 1)))
+    before = load("all")["analysis"]
+    (folder / "palette.yaml").write_text("proposal: palette\n" + new % ("find_box", "Find box", "", "find_box") + "paths:\n  s1:\n    - {name: p, user: power, steps: [%s]}\n" % (screen % ("find_box", 1)))
+    after = load("all")["analysis"]
+    assert after["build_rank"] == before["build_rank"] == "value" and after["scenarios"][0]["decision"] == before["scenarios"][0]["decision"]
+    assert [b["surface"] for b in after["build"]] == ["panel", "find_box"] and after["unsized"] == []
