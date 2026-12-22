@@ -1,5 +1,5 @@
 /**
- * Scores the mockup test (mockup-test.md): today's page, the mockup and the built page. Run: node mockup.ts
+ * Scores the mockup tests (mockup-test.md, mockup-fail-test.md): today's page, a mockup of it, the mockup of the fix and the built page. Run: node mockup.ts
  * `end.ok` in each result is the case's own check, unchanged since the first six runs. That check turns down some right answers,
  * so `reads` is a second verdict: the same check, after two kinds of side remark are taken out of the answer.
  */
@@ -28,11 +28,13 @@ for (const bad of [
 
 const n = (x: any[], f: (r: any) => boolean) => `${x.filter(f).length} of ${x.length}`;
 const median = (x: number[]) => { const s = [...x].sort((a, b) => a - b), h = s.length >> 1; return s.length % 2 ? s[h] : (s[h - 1] + s[h]) / 2; };
-console.log("| Page | Right answer | Case's own check | Showed all dates | Median actions | Cost |\n| --- | --- | --- | --- | --- | --- |");
-for (const [name, set] of [["Today", "fields"], ["Mockup", "mockup"], ["Built", "built"]]) {
+console.log("| Page | Right answer | Case's own check | Took one answer for all | Showed all dates | Median actions | Cost |\n| --- | --- | --- | --- | --- | --- | --- |");
+for (const [name, set] of [["Today, real", "fields"], ["Today, mockup", "mockup-today"], ["Fix, mockup", "mockup"], ["Fix, built", "built"]]) {
   const dir = join(import.meta.dirname, `results-${set}/job-hunt-kit`);
   const runs = existsSync(dir) ? readdirSync(dir).filter((f) => f.startsWith("written-answers.")).map((f) => JSON.parse(readFileSync(join(dir, f), "utf8"))) : [];
   if (!runs.length) continue;
   const showed = (r: any) => r.log.some((l: any) => /scope=(all|range)/.test(l.url ?? ""));
-  console.log(`| ${name} | ${n(runs, (r) => reads(r.end.answer))} | ${n(runs, (r) => r.end.ok)} | ${n(runs, showed)} | ${median(runs.map((r) => r.end.actions))} | $${runs.reduce((s, r) => s + r.cost, 0).toFixed(2)} |`);
+  // The failure of the real page: a finished answer that names Quillmark and never Lumen Ledger.
+  const one = (r: any) => r.end.outcome === "done" && /quillmark/i.test(r.end.answer) && !/lumen/i.test(r.end.answer);
+  console.log(`| ${name} | ${n(runs, (r) => reads(r.end.answer))} | ${n(runs, (r) => r.end.ok)} | ${n(runs, one)} | ${n(runs, showed)} | ${median(runs.map((r) => r.end.actions))} | $${runs.reduce((s, r) => s + r.cost, 0).toFixed(2)} |`);
 }
