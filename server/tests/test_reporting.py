@@ -679,6 +679,21 @@ def test_same_named_siblings_have_their_own_paths(tmp_path: Path, capsys: pytest
         with pytest.raises(SystemExit, match=r"matches 2 symbols; pick one \(most complex first\): `App.tsx::App::useEffect\(ƒ\)@6`"):
             explain(at)
 
+    # #1053: two callbacks on one line, a short one, and a name that another function of the file also holds.
+    (root / "App.tsx").write_text(
+        "function load(xs) {\n  const read = (x) => {\n    return x || 1;\n  };\n  return read(xs);\n}\n"
+        "function show(xs) {\n  const read = (x) => {\n    return x || 2;\n  };\n  const short = xs.map((x) => x);\n"
+        "  const a = xs.map((x) => (x && x.y && x.z)).map((x) => {\n    return x || short;\n  });\n"
+        "  return a.map((x) => {\n    return read(x) || 3;\n  });\n}\n",
+        encoding="utf-8",
+    )
+    for row in explain("App.tsx::show")["symbols"]:
+        assert explain(row["at"])["lines"] == row["lines"], row
+    first = explain("App.tsx::show::map(ƒ)@12")
+    assert first["lines"] == [12, 12] and "`App.tsx::show::map(ƒ)@12.2` (lines 12–14)" in first["note"]
+    with pytest.raises(SystemExit, match=r"matches 3 symbols.*1 short callback of that name has no row in the tables: `App.tsx::show::map\(ƒ\)@11`"):
+        explain("App.tsx::show::map(ƒ)")
+
     # Tied siblings rank in source order, also across a digit boundary (`@10` sorts before `@9` as text).
     ties = root / "ties"
     ties.mkdir()

@@ -167,7 +167,8 @@ def explain(
             payload = _file(node, root, scores, limit, classes, tests)
             payload["rule_findings"] = _rule_findings(tree, root, payload["scope"], None, limit)
         else:
-            payload = _symbol(node, root, limit, tests)
+            note = note or _line_peers(tree, root, node)
+            payload = _symbol(node, root, limit, tests, _all_symbols(find(tree, root, rel(node.path, root).split("::", 1)[0]) or tree))
             payload["rule_findings"] = _rule_findings(tree, root, payload["file"], payload["lines"], limit)
     payload["analysis"] = provenance(tree, root)
     payload["note"] = note
@@ -269,6 +270,22 @@ def provenance_line(p: dict[str, Any]) -> str:
     return f"Analysis: {scan}; {history}; {checks}{failed}."
 
 
+def _line_peers(tree: Node, root: Path, node: Node) -> str | None:
+    """The other scopes that share ``node``'s name and first line, each with its selector: ``map(ƒ)@109`` is only the first of them."""
+    path = rel(node.path, root)
+    file = find(tree, root, path.split("::", 1)[0])
+    peers = [n for n in _walk(file) if n is not node and n.name == node.name and n.start_line == node.start_line
+             and bare(rel(n.path, root)) == bare(path)] if file is not None else []
+    if not peers:
+        return None
+    others = ", ".join(f"`{rel(n.path, root)}` ({_lines(n)})" for n in peers)
+    return f"{len(peers) + 1} functions named `{node.name}` start on line {node.start_line}; this is the one on {_lines(node)}. The others: {others}."
+
+
+def _lines(node: Node) -> str:
+    return f"line {node.start_line}" if node.start_line == node.end_line else f"lines {node.start_line}–{node.end_line}"
+
+
 def _files(n: int) -> str:
     return f"{n} file" if n == 1 else f"{n} files"
 
@@ -285,8 +302,10 @@ def _not_found(tree: Node, root: Path, at: str) -> str:
         )
         if len(same) > 1:
             options = list(dict.fromkeys(f"`{_at(s, root, file, symbols)}`" for s in same))
-            more = f" and {len(options) - 6} more" if len(options) > 6 else ""
-            return f"{at} matches {len(same)} symbols; pick one (most complex first): {', '.join(options[:6])}{more}."
+            short = [n for n in _walk(parent) if n.kind == "function" and n not in same and bare(rel(n.path, root)) == at]
+            rest = (f" {len(short)} short callback{'s' if len(short) != 1 else ''} of that name {'have' if len(short) != 1 else 'has'} no row in the tables: "
+                    f"{', '.join(f'`{rel(n.path, root)}`' for n in short)}.") if short else ""
+            return f"{at} matches {len(same)} symbols; pick one (most complex first): {', '.join(options)}.{rest}"
         worst = sorted((s for s in symbols if is_named(s.name)), key=lambda s: (-(s.metrics.complexity or 0), s.start_line))
         names = list(dict.fromkeys(rel(s.path, root)[len(file) :] for s in worst))[:8]
         listed = ", ".join(f"`{n}`" for n in names) or "none"
@@ -422,7 +441,8 @@ def _symbol_row(node: Node, root: Path, file: str, peers: list[Node]) -> dict[st
     }
 
 
-def _symbol(node: Node, root: Path, limit: int, tests: list[str]) -> dict[str, Any]:
+def _symbol(node: Node, root: Path, limit: int, tests: list[str], peers: list[Node]) -> dict[str, Any]:
+    """``peers``: every symbol of the file, since a selector must be unique in the whole file, not only in ``node``."""
     inner = sorted(_all_symbols(node), key=lambda n: (-(n.metrics.complexity or 0), n.start_line))
     scope = rel(node.path, root)
     file = scope.split("::", 1)[0]
@@ -434,7 +454,7 @@ def _symbol(node: Node, root: Path, limit: int, tests: list[str]) -> dict[str, A
         "symbol_kind": node.kind,
         "lines": [node.start_line, node.end_line],
         "metrics": measured(node, rel(node.path, root), symbol=True),
-        "symbols": [_symbol_row(s, root, file, inner) for s in inner[:limit]],
+        "symbols": [_symbol_row(s, root, file, peers) for s in inner[:limit]],
         "symbols_omitted": max(0, len(inner) - limit),
         "branches": _branches(node, len(inner)),
         "property": _property(root, file, name, tests) if is_named(name) else None,
