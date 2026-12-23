@@ -1,5 +1,6 @@
 # Values handed to code outside the program: named as external code, never an
 # untraced end. A call the checker cannot resolve is not named external.
+import asyncio
 import json
 import time
 
@@ -26,3 +27,12 @@ def connect(url: str):
     from notinstalled import Engine
 
     return Engine(url)
+
+
+async def pause(delay: float) -> None:
+    await asyncio.sleep(delay)
+
+
+async def waited(job, limit: float) -> object:
+    done = await asyncio.wait_for(job, limit)
+    return done

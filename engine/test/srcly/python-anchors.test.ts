@@ -280,9 +280,28 @@ describe.skipIf(!python.python)(`Python anchors by name (${python.reason})`, () 
 
   it("names a value handed to code outside the program as external code", () => {
     const graph = anchorGraphOp(session, { ...at("app/external.py", "payload", "def save"), direction: "forward" });
-    expect(boxes(graph, "frontier").map((node) => [node.reason, node.label, node.line])).toEqual([["external-code", "json.dumps", 8]]);
+    expect(boxes(graph, "frontier").map((node) => [node.reason, node.label, node.line])).toEqual([["external-code", "json.dumps", 9]]);
     const appended = anchorGraphOp(session, { ...at("app/external.py", "item: str", "def remember"), direction: "forward" });
     expect(boxes(appended, "frontier").map((node) => [node.reason, node.label])).toEqual([["external-code", "items.append"]]);
+    // An `await` whose result is dropped stops at the call it awaits; one whose result is used carries on.
+    const awaited = anchorGraphOp(session, { ...at("app/external.py", "delay", "asyncio.sleep"), direction: "forward" });
+    expect(boxes(awaited, "frontier").map((node) => [node.reason, node.label])).toEqual([["external-code", "asyncio.sleep"]]);
+    expect(boxes(awaited, "terminal")).toEqual([]);
+    const used = anchorGraphOp(session, { ...at("app/external.py", "job", "wait_for"), direction: "forward" });
+    expect(boxes(used, "frontier")).toEqual([]);
+    expect(boxes(used, "terminal").map((node) => node.label)).toEqual(["return done"]);
+  });
+
+  it("takes no origin from a key made only of constants, and keeps a name in a key", () => {
+    const origins = (text: string) => {
+      const graph = anchorGraphOp(session, { ...at("app/keys.py", text, text), direction: "backward" });
+      return [...new Set(boxes(graph).filter((node) => node.side === "up" && (node.elementKind === "literal" || node.elementKind === "parameter")).map((node) => node.label))].sort();
+    };
+    for (const text of ["rows[1]", "rows[-1]", "rows[1:3]", "rows[::-1]"]) expect(origins(text), text).toEqual(["rows"]);
+    for (const text of ['table[0, "a"]', 'table[["a", "b"]]']) expect(origins(text), text).toEqual(["table"]);
+    expect(origins("rows[i]")).toEqual(["i", "rows"]);
+    expect(origins("rows[i:-1]")).toEqual(["1", "i", "rows"]);
+    expect(origins('Literal["on", "off"]')).toEqual(['"off"', '"on"']);
   });
 
   it("begins a value at a call into code outside the program, walking upstream", () => {

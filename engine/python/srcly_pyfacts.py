@@ -147,6 +147,7 @@ WRAPPER_DECORATORS = {
 }
 MODEL_BASES = {"BaseModel", "pydantic.BaseModel", "pydantic.main.BaseModel", "SQLModel", "TypedDict", "NamedTuple"}
 # A settings model reads each of its fields from the environment (pydantic-settings).
+LITERAL_TYPES = {"typing.Literal", "typing_extensions.Literal"}
 SETTINGS_BASES = {"pydantic_settings.BaseSettings", "pydantic_settings.main.BaseSettings", "pydantic.BaseSettings", "pydantic.env_settings.BaseSettings"}
 # Calls on a model class's manager that set its fields by keyword: `Article.objects.create(title=…)` (Django).
 MODEL_KEYWORD_CALLS = {"objects.create", "objects.get_or_create"}
@@ -2161,7 +2162,9 @@ class BodyWalker:
             return element
         base = self.expr(node.value)
         # A constant key picks what is read; it is not part of the value.
-        index = None if isinstance(node.slice, ast.Constant) else self.expr(node.slice)
+        # `Literal["a", "b"]` reads nothing: the type is made of its constants.
+        picks = isinstance(node.slice, ast.Constant) or (only_constants(node.slice) and dotted not in LITERAL_TYPES)
+        index = None if picks else self.expr(node.slice)
         if isinstance(node.slice, ast.Constant) and isinstance(node.slice.value, (str, int)):
             metadata = {"indexKind": "string-literal" if isinstance(node.slice.value, str) else "numeric-literal", "indexValue": str(node.slice.value)}
         else:
@@ -2177,7 +2180,9 @@ class BodyWalker:
         inner = self.expr(node.value)
         if inner is None:
             return None
-        element = self.element("value", node, self.source.segment(node))
+        # An awaited call is named by the call: when that is code outside the program, the value left through it.
+        callee = self.program.elements[inner]["attributes"].get("externalCallee") if inner in self.program.elements else None
+        element = self.element("value", node, self.source.segment(node), attributes={"externalCallee": callee} if callee else None)
         self.note(node, "Await")
         self.relate(inner, element, "carrier", "awaited", node)
         return element
@@ -2626,6 +2631,11 @@ def constant_key(node: ast.AST | None) -> str | None:
     if isinstance(node, ast.Constant) and isinstance(node.value, (str, int)):
         return str(node.value)
     return None
+
+
+def only_constants(key: ast.expr) -> bool:
+    """A key with nothing but constants in it: `1`, `-1`, `1:3`, `::2`, `0, "a"`, `["a", "b"]`."""
+    return all(isinstance(node, (ast.Constant, ast.UnaryOp, ast.BinOp, ast.Slice, ast.Tuple, ast.List)) for node in ast.walk(key) if isinstance(node, ast.expr))
 
 
 def strip_optional(node: ast.expr) -> ast.expr:

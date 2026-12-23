@@ -50,9 +50,9 @@ export function pairedInSlice(sites: CallSites | null, elements: readonly Pick<P
  * from such a call is external code, not a dead end.
  */
 export function externalCallee(tier1: Tier1, element: Pick<ProgramElement, "kind" | "location" | "attributes">): string | null {
-  if (element.kind !== "call" && element.kind !== "call-result") return null;
-  // The Python helper records the callee mypy resolved outside the program (site-packages, typeshed, the stdlib).
+  // The Python helper records the callee mypy resolved outside the program (site-packages, typeshed, the stdlib), on the call and on an `await` of it.
   if (tier1.language !== "typescript") return typeof element.attributes?.externalCallee === "string" ? element.attributes.externalCallee : null;
+  if (element.kind !== "call" && element.kind !== "call-result") return null;
   const { ts } = tier1;
   const sourceFile = tier1.program.getSourceFile(path.resolve(tier1.args.root, element.location.file));
   const node = sourceFile ? nodeAtSpan(ts, sourceFile, element.location.span) : null;
