@@ -86,7 +86,7 @@ def controls(v: Dict[str, Any], titles: Dict[str, str]) -> Dict[str, Any]:
         views[EVERYWHERE] = {"id": EVERYWHERE, "title": "On every screen", "surfaces": loose}
 
     def answers(cells: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
-        """The row by what the gesture does, for a window with too many panes for a column each: ``[{does, kind, places, actions}]``."""
+        """The row by what the gesture does, for a window with too many panes for a column each: ``[{does, kind, places, actions, silent}]``."""
         by: Dict[tuple, Dict[str, Any]] = {}
         columns_of: Dict[Any, int] = {}
         for c in cells:
@@ -94,8 +94,9 @@ def controls(v: Dict[str, Any], titles: Dict[str, str]) -> Dict[str, Any]:
         for c in cells:
             said = [("works", d) for d in c["does"]] + ([("dead", "nothing")] if c["dead"] else []) + ([("untried", "?")] if c["untried"] else [])
             for kind, does in said:
-                g = by.setdefault((kind, _key(does)), {"does": does, "kind": kind, "at": {}, "actions": []})
+                g = by.setdefault((kind, _key(does)), {"does": does, "kind": kind, "at": {}, "actions": [], "silent": []})
                 g["at"].setdefault(c["in"], []).append(c["view"])
+                g["silent"] += [{"in": c["in"], "states": c["silent"]}] if c["silent"] else []
                 g["actions"] += [i for i in c["actions"] if i not in g["actions"] and by_id[i]["dead"] == (kind == "dead") and (kind == "dead" or _key(by_id[i]["does"]) == _key(does))]
         order = ("works", "dead", "untried")
         out = []
@@ -105,7 +106,7 @@ def controls(v: Dict[str, Any], titles: Dict[str, str]) -> Dict[str, Any]:
                 (titles[on] if on else "Any screen") + ("" if len(at) == columns_of[on] or EVERYWHERE in at else f" ({listed([views[x]['title'] for x in at])})")
                 for on, at in g["at"].items()
             ]
-            out.append({"does": g["does"], "kind": g["kind"], "places": places, "actions": g["actions"]})
+            out.append({"does": g["does"], "kind": g["kind"], "places": places, "actions": g["actions"], "silent": g["silent"]})
         return out
 
     by_id = {a["id"]: a for a in v["actions"]}
@@ -164,12 +165,12 @@ def evidence(f: Dict[str, Any], v: Dict[str, Any], titles: Dict[str, str]) -> Li
             show(sid, f"before: {states[sid]['pick']} is picked")
         show(acts[0]["to"], f"after {acts[0]['do']}{' ' + acts[0]['object'] if acts[0]['object'] else ''}: nothing is picked")
         return out
-    told = set()
+    # One result is one picture, however many views give it: the state it leads to, where an action names one.
+    by: Dict[str, List[Dict[str, Any]]] = {}
     for a in acts:
-        # One result is one picture, however many views give it.
-        if _key(a["does"]) in told:
-            continue
-        told.add(_key(a["does"]))
+        by.setdefault(_key(a["does"]), []).append(a)
+    for same in by.values():
+        a = next((a for a in same if a["to"]), same[0])
         here = next((s for s in a["states"] if s in f["states"]), a["states"][0])
         where = f" in {titles[a['in']]}" if a["in"] else ""
         if a["dead"]:

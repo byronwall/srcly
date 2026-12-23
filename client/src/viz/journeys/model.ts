@@ -394,6 +394,8 @@ export interface ControlAnswer {
   kind: "works" | "dead" | "untried";
   places: string[];
   actions: string[];
+  /** The states of its panes where the map says nothing of the gesture. */
+  silent: { in: string | null; states: string[] }[];
 }
 
 export interface ViewRoute {

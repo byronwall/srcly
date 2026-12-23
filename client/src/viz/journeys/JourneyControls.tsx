@@ -41,10 +41,11 @@ export default function JourneyControls(props: {
   });
   const wide = () => c().views.reduce((n, x) => n + x.surfaces.length, 0) > MAX_COLUMNS;
   const starts = (view: string, on: string | null) => c().views.find((x) => x.id === view)?.surfaces[0] === on;
+  const stateNames = (ids: string[]) => ids.map((s) => v().states.find((x) => x.id === s)?.title ?? s).join(", ");
   const hint = (cell: ControlCell) =>
     [
       ...findings(cell).map((f) => f.text),
-      cell.silent.length ? `Not said in ${cell.silent.map((s) => v().states.find((x) => x.id === s)?.title ?? s).join(", ")}` : null,
+      cell.silent.length ? `Not said in ${stateNames(cell.silent)}` : null,
     ].filter(Boolean).join("\n") || undefined;
 
   // The same rows by result: what a gesture does, then every pane where it does that. Two lines are two results.
@@ -74,7 +75,7 @@ export default function JourneyControls(props: {
                         type="button"
                         class="jr-cell"
                         classList={{ "jr-cell-found": findings(x.a).length > 0, "jr-cell-dead": x.a.kind === "dead", "jr-cell-on": lit(x.a) }}
-                        title={findings(x.a).map((f) => f.text).join("\n") || undefined}
+                        title={[...findings(x.a).map((f) => f.text), ...x.a.silent.map((s) => `${name(s.in)}: not said in ${stateNames(s.states)}`)].join("\n") || undefined}
                         onClick={() => open(x.a)}
                       >
                         {x.a.does}

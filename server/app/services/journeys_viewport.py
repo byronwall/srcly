@@ -392,7 +392,8 @@ def _findings(v: Dict[str, Any], titles: Dict[str, str]) -> tuple:
         add("unhinted", do, text, at, acts)
 
     # One gesture on one object, across the panes. It does different things in two of them, or it works in some and is
-    # dead beside them: one finding for the gesture, naming every pane. A pane whose own answers vary is `two-results`.
+    # dead beside them: one finding for the gesture, naming every pane. A pane whose own answers vary raises `two-results`,
+    # not this rule, but once two others differ its answers are listed with theirs.
     across: Dict[tuple, List[Dict[str, Any]]] = {}
     for a in v["actions"]:
         # An overlay has its own keys (Esc closes it), so a key with no object is compared in the window's panes only.
@@ -412,6 +413,7 @@ def _findings(v: Dict[str, Any], titles: Dict[str, str]) -> tuple:
             # An intended answer is read against all the others; an open one only against the open ones.
             mine = [a for a in differ if why or not reason("panes-differ", [a])]
             if why or len({_key(a["does"]) for a in mine}) > 1:
+                mine += [] if why else [a for a in works if a["in"] not in steady and not reason("panes-differ", [a])]
                 jobs.append(("panes-differ", why, mine))
         open_ = any(rule == "panes-differ" and not why for rule, why, _ in jobs)
         for why in dict.fromkeys(reason("one-pane-only", [*p]) for p in pairs):
@@ -419,7 +421,12 @@ def _findings(v: Dict[str, Any], titles: Dict[str, str]) -> tuple:
             if open_ and not why:
                 # The same gesture is already a finding: the dead panes are one more answer in it.
                 k = next(i for i, (rule, w, _) in enumerate(jobs) if rule == "panes-differ" and not w)
-                jobs[k] = (jobs[k][0], None, [*jobs[k][2], *(x for x in mine if x["dead"])])
+                still = [x for x in mine if x["dead"]]
+                jobs[k] = (jobs[k][0], None, [*jobs[k][2], *(x for x in still if not reason("panes-differ", [x]))])
+                # A dead pane with a reason is intended on its own; it says nothing for the panes that differ.
+                for w in dict.fromkeys(reason("panes-differ", [x]) for x in still):
+                    if w:
+                        jobs.append(("panes-differ", w, [x for x in still if reason("panes-differ", [x]) == w]))
             else:
                 jobs.append(("one-pane-only", why, mine))
         for rule, why, mine in jobs:
@@ -429,12 +436,12 @@ def _findings(v: Dict[str, Any], titles: Dict[str, str]) -> tuple:
                 answers.setdefault(_key(a["does"]), []).append(a)
             # Shift-click and Cmd-click with the same answer in every pane are one finding.
             same_as = (rule, why, obj, tuple(sorted((k, *sorted({a["in"] for a in g})) for k, g in answers.items())))
-            row = rows.setdefault(same_as, {"do": [], "answers": answers, "acts": []})
+            row = rows.setdefault(same_as, {"do": [], "answers": answers, "acts": [], "varies": {on for on in says if on not in steady}})
             row["do"] += [mine[0]["do"]] if mine[0]["do"] not in row["do"] else []
             row["acts"] += mine
     for (rule, why, obj, _), row in rows.items():
         first = row["acts"][0]
-        each = [(g[0]["does"], list(dict.fromkeys(titles[a["in"]] for a in g))) for g in row["answers"].values()]
+        each = [(g[0]["does"], list(dict.fromkeys(titles[a["in"]] + (" (sometimes)" if rule == "panes-differ" and not a["dead"] and a["in"] in row["varies"] else "") for a in g))) for g in row["answers"].values()]
         text = f"{_names(row['do'])}{' on ' + first['object'] if first['object'] else ''}: "
         if rule == "one-pane-only":
             *lives, (_, dead) = each

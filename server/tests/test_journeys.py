@@ -1282,6 +1282,19 @@ def test_a_window_with_many_panes_says_where_a_gesture_changes_its_meaning(tmp_p
     # A reason on one pane's action closes that pane's answer only.
     tour = _viewport(tmp_path, CHARTS.replace("does: Copies it}", "does: Copies it, meant: {panes-differ: The line is a picture}}"))["viewport"]
     assert [f["meant"] for f in tour["findings"] if f["rule"] == "panes-differ"] == [None, "The line is a picture"]
+    dead = "object: a value, do: click, does: nothing"
+    tour = _viewport(tmp_path, CHARTS.replace(dead, dead + ", meant: {panes-differ: A table is read only}"))["viewport"]
+    assert [(f["text"], f["meant"]) for f in tour["findings"] if f["rule"] == "panes-differ" and "Click on" in f["text"]] == [
+        ("Click on a value: Adds it in Bars; Replaces the pick with it in Line", None),
+        ("Click on a value: nothing in Table", "A table is read only"),
+    ]
+    # A pane whose own answers vary is listed with the others, and the evidence shows the state a result leads to.
+    line = "    - {in: line, object: a value, do: click, does: Replaces the pick with it}\n"
+    table = "    - {in: table, object: a value, do: click, does: nothing}\n"
+    more = _viewport(tmp_path, CHARTS.replace(table, "    - {in: side, when: [open], object: a value, do: click, does: Opens it}\n" + table).replace(line, line.replace("in: line", "in: line, when: [home]") + line.replace("in: line", "in: line, when: [picked]").replace("Replaces the pick with it", "Opens it, to: menu")))["viewport"]
+    f = next(f for f in more["findings"] if f["rule"] == "panes-differ" and f["text"].startswith("Click"))
+    assert f["text"] == "Click on a value: Adds it in Bars; Replaces the pick with it in Line (sometimes); Opens it in Line (sometimes) and Side panel; nothing in Table"
+    assert "menu" in [e["state"] for e in f["evidence"]]
 
 
 def test_viewport_controls_lay_out_each_gesture_and_changes_close_every_finding(tmp_path: Path) -> None:
