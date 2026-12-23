@@ -37,7 +37,8 @@ export function StateWindow(props: { map: JourneyMap; state: ViewState }) {
       {strip("jr-window-strip", "top")}
       <div class="jr-window-row">
         {strip("jr-window-side", "left")}
-        {strip("jr-window-main", "main")}
+        {/* A window of charts side by side: a grid, so each keeps a whole line for its name and its mark. */}
+        {strip(`jr-window-main${at("main").length > 2 ? " jr-window-grid" : ""}`, "main")}
         {strip("jr-window-side", "right")}
       </div>
       {strip("jr-window-strip", "bottom")}
@@ -127,7 +128,7 @@ export default function JourneyStates(props: { map: JourneyMap; state: string | 
                       <foreignObject x={b().x} y={b().y} width={STATE_W} height={STATE_H}>
                         <div class="jr-state-body">
                           <div class="jr-state-head">
-                            <span class="jr-node-title">{s.title}</span>
+                            <span class="jr-node-title" title={s.title}>{s.title}</span>
                             <Show when={counts().get(s.id)}>
                               <span class="jr-state-count tabular-nums" title={`${counts().get(s.id)} finding${counts().get(s.id) === 1 ? "" : "s"} here`} data-journey-state-count={counts().get(s.id)}>
                                 {counts().get(s.id)}

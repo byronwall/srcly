@@ -1222,6 +1222,68 @@ def test_viewport_meant_closes_a_finding_and_bad_values_are_named(tmp_path: Path
         assert any(p["code"] == "bad-viewport" for p in m["problems"])
 
 
+CHARTS = """
+schema: 1
+title: Charts
+surfaces:
+  bars: {title: Bars, files: [src/tree.ts]}
+  line: {title: Line, files: [src/tree.ts]}
+  table: {title: Table, files: [src/tree.ts]}
+  filters: {title: Filter bar, files: [src/tree.ts]}
+  side: {title: Side panel, files: [src/tree.ts]}
+  menu: {title: Menu, files: [src/tree.ts]}
+transitions: []
+viewport:
+  panes: {bar: {title: Filters, at: top}, a: {title: A, at: main}, b: {title: B, at: main}, c: {title: C, at: main}, panel: {title: Panel, at: right}, over: {title: Overlay, at: over}}
+  states:
+    home: {title: Sales, shows: {bar: filters, a: bars, b: line, c: table}, pick: null}
+    picked: {title: Two bars picked, from: home, pick: two bars, about: {bar: {pick: 10 to 20}, a: two bars, b: null, c: null}}
+    open: {title: Side open, from: picked, shows: {panel: side}}
+    menu: {title: Menu open, from: picked, shows: {over: menu}, about: {over: another bar}}
+  actions:
+    - {in: bars, object: a value, do: click, does: Adds it, to: picked, back: Esc}
+    - {in: line, object: a value, do: click, does: Replaces the pick with it}
+    - {in: table, object: a value, do: click, does: nothing}
+    - {in: bars, object: a value, do: shift-click, does: Adds it, hint: false}
+    - {in: line, object: a value, do: shift-click, does: Adds it, hint: false}
+    - {in: table, object: a value, do: shift-click, does: nothing}
+    - {in: bars, when: [home, picked, open], object: a value, do: right-click, does: Opens its menu, to: menu, back: Esc, hint: false}
+    - {in: table, object: a value, do: right-click, does: Opens its menu, to: menu, back: Esc, hint: false}
+    - {in: line, object: a value, do: cmd-click, does: Copies it}
+    - {in: table, object: a value, do: cmd-click, does: Opens it}
+    - {when: [home], do: key U, does: Takes back the last change}
+    - {when: [open], do: key U, does: Types u in the panel}
+"""
+
+
+def test_a_window_with_many_panes_says_where_a_gesture_changes_its_meaning(tmp_path: Path) -> None:
+    m = _viewport(tmp_path, CHARTS)
+    v = m["viewport"]
+    assert [p for p in m["problems"] if p["severity"] != "hint"] == []
+    text = {}
+    for f in v["findings"]:
+        text.setdefault(f["rule"], []).append(f["text"])
+    # One finding a gesture, with every pane's answer in it; the dead pane does not get one of its own.
+    assert text["panes-differ"] == [
+        "Click on a value: Adds it in Bars; Replaces the pick with it in Line; nothing in Table",
+        "Cmd-click on a value: Copies it in Line; Opens it in Table",
+    ]
+    assert text["one-pane-only"] == ["Shift-click on a value: Adds it in Bars and Line, nothing in Table beside them"]
+    assert text["unhinted"] == ["Shift-click works on a value in Bars and Line, and nothing on screen says so", "Right-click works on a value in Bars and Table, and nothing on screen says so"]
+    # The menu only opens on top, so the side panel and the pick are still there under it.
+    assert "pick-lost" not in text and "pick-not-marked" not in text
+    # A pane that shows the pick in other words agrees with it, and an overlay about something else does not.
+    assert text["panes-disagree"] == ["Menu open: Filter bar shows 10 to 20, Bars shows two bars, Menu shows another bar; the pick is two bars"]
+    assert next(s for s in v["states"] if s["id"] == "picked")["marks"] == {"bar": "pick", "a": "pick", "b": "nothing", "c": "nothing"}
+    assert "Give key U in any screen one result in every view" in [c["text"] for c in v["changes"]]
+    assert v["controls"]["views"][0]["title"] == "Sales"
+    click = next(r for r in v["controls"]["rows"] if r["do"] == "click")
+    assert [(a["kind"], a["places"]) for a in click["answers"]] == [("works", ["Bars"]), ("works", ["Line"]), ("dead", ["Table"])]
+    # A reason on one pane's action closes that pane's answer only.
+    tour = _viewport(tmp_path, CHARTS.replace("does: Copies it}", "does: Copies it, meant: {panes-differ: The line is a picture}}"))["viewport"]
+    assert [f["meant"] for f in tour["findings"] if f["rule"] == "panes-differ"] == [None, "The line is a picture"]
+
+
 def test_viewport_controls_lay_out_each_gesture_and_changes_close_every_finding(tmp_path: Path) -> None:
     v = _viewport(tmp_path)["viewport"]
     grid = {(r["object"], r["do"], c["view"], c["in"]): c for r in v["controls"]["rows"] for c in r["cells"]}

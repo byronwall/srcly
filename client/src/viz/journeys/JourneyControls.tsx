@@ -6,6 +6,9 @@ import { actionText, type ControlCell, type JourneyMap, type Viewport } from "./
 // never tried reads straight across. The server lays the grid out (services/journeys_controls.py); nothing is judged
 // here. A cell opens its finding (`jfind`), or the state it happens in (`jstate`).
 
+// Past this many columns a cell is too narrow for a sentence, so each gesture lists its results and their panes instead.
+const MAX_COLUMNS = 8;
+
 export default function JourneyControls(props: {
   map: JourneyMap;
   state: string | null;
@@ -36,6 +39,7 @@ export default function JourneyControls(props: {
     }
     return out;
   });
+  const wide = () => c().views.reduce((n, x) => n + x.surfaces.length, 0) > MAX_COLUMNS;
   const starts = (view: string, on: string | null) => c().views.find((x) => x.id === view)?.surfaces[0] === on;
   const hint = (cell: ControlCell) =>
     [
@@ -43,9 +47,54 @@ export default function JourneyControls(props: {
       cell.silent.length ? `Not said in ${cell.silent.map((s) => v().states.find((x) => x.id === s)?.title ?? s).join(", ")}` : null,
     ].filter(Boolean).join("\n") || undefined;
 
+  // The same rows by result: what a gesture does, then every pane where it does that. Two lines are two results.
+  const Answers = () => (
+    <table class="jr-controls-answers" data-journey-answers="">
+      <thead>
+        <tr>
+          <th class="jr-controls-object">Object</th>
+          <th class="jr-controls-do">Gesture</th>
+          <th class="jr-controls-does">What it does</th>
+          <th>In</th>
+        </tr>
+      </thead>
+      <For each={objects()}>
+        {(o) => (
+          <tbody>
+            <For each={o.rows.flatMap((r) => r.answers.map((a, i) => ({ r, a, first: i === 0 })))}>
+              {(x, i) => (
+                <tr classList={{ "jr-answer-first": x.first }} data-journey-answer={`${x.r.object}:${x.r.do}:${x.a.kind}`}>
+                  <Show when={i() === 0}>
+                    <th rowSpan={o.rows.reduce((n, r) => n + r.answers.length, 0)} class="jr-controls-object">{o.object}</th>
+                  </Show>
+                  <th class="jr-controls-do">{x.first ? x.r.do : ""}</th>
+                  <td>
+                    <Show when={x.a.kind !== "untried"} fallback={<span class="jr-cell-untried" title="Try it in the app and add what it does." data-journey-untried="">? not tried</span>}>
+                      <button
+                        type="button"
+                        class="jr-cell"
+                        classList={{ "jr-cell-found": findings(x.a).length > 0, "jr-cell-dead": x.a.kind === "dead", "jr-cell-on": lit(x.a) }}
+                        title={findings(x.a).map((f) => f.text).join("\n") || undefined}
+                        onClick={() => open(x.a)}
+                      >
+                        {x.a.does}
+                      </button>
+                    </Show>
+                  </td>
+                  <td class="jr-answer-places">{x.a.places.join(", ")}</td>
+                </tr>
+              )}
+            </For>
+          </tbody>
+        )}
+      </For>
+    </table>
+  );
+
   return (
     <div class="jr-controls" data-journey-controls="ready">
       <Show when={c().rows.length} fallback={<p class="jr-muted jr-controls-empty">No object on this map has two gestures or shows in two panes, so there is nothing to compare.</p>}>
+        <Show when={!wide()} fallback={<Answers />}>
         <table>
           <thead>
             <tr>
@@ -103,10 +152,13 @@ export default function JourneyControls(props: {
             )}
           </For>
         </table>
+        </Show>
         <p class="jr-controls-key">
           <span class="jr-cell jr-cell-found">tinted</span> in a finding, click to read it
           <span class="jr-cell-untried">?</span> {c().untried.length ? `not tried yet, ${c().untried.length} to try in the app` : "not tried yet: none"}
-          <span class="jr-muted">an empty cell: the pane does not show the object</span>
+          <Show when={!wide()}>
+            <span class="jr-muted">an empty cell: the pane does not show the object</span>
+          </Show>
         </p>
       </Show>
       {/* What has nothing beside it to compare: buttons, keys, and what an overlay offers. */}
