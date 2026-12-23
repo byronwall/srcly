@@ -325,6 +325,7 @@ def _load(root: Path, rel: str, with_hunks: bool = False, proposal: Optional[str
     """
     rel, text, data = _read(root, rel)
     raw, props, prop_problems = proposals_mod.gather(root, rel, data)
+    prop_problems = lint.repeated_keys(text) + prop_problems
     sel = proposals_mod.resolve(proposal, props)
     measured_all, measure_problems = proposals_mod.measure(root, props)
     prop_problems += measure_problems
@@ -416,7 +417,14 @@ def _normalize(
         )
 
     groups_raw = data.get("groups") or {}
-    groups = [{"id": str(k), "label": str(v)} for k, v in groups_raw.items()] if isinstance(groups_raw, dict) else []
+    groups_ok = isinstance(groups_raw, dict)
+    if not groups_ok:
+        warn(
+            f"groups must be a mapping of id → region title, not a {'list' if isinstance(groups_raw, list) else 'single value'}; no group is read",
+            code="bad-groups",
+            fix="groups:\n  <id>: <region title>",
+        )
+    groups = [{"id": str(k), "label": str(v)} for k, v in groups_raw.items()] if groups_ok else []
     group_ids = {g["id"] for g in groups}
 
     surfaces: List[Dict[str, Any]] = []
@@ -450,7 +458,7 @@ def _normalize(
         for key, value in raw.items():
             if key not in ("title", "group", "status", "controls", "note", "files", "capability", "capabilities", "shots", "summary", "global", "effort", "part_of") and not str(key).startswith("_"):
                 surface.setdefault("extra", {})[str(key)] = value
-        if surface["group"] is not None and surface["group"] not in group_ids:
+        if groups_ok and surface["group"] is not None and surface["group"] not in group_ids:
             warn(f"surface {sid!r} names group {surface['group']!r}, which groups does not list", str(sid), code="unknown-group", fix=f"groups:\n  {surface['group']}: <region title>")
         surfaces.append(surface)
     surface_ids = {s["id"] for s in surfaces}

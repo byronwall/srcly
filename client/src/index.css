@@ -635,7 +635,7 @@ samp {
 .plc-topbar {
   container-type: inline-size;
 }
-@container (max-width: 62rem) {
+@container (max-width: 68rem) {
   .plc-view-label {
     display: none;
   }
@@ -666,18 +666,29 @@ samp {
   }
 }
 
-/* Connection and loading states (components/feedback/Connection.tsx). The chip and card float, so an outage,
-   a reconnect or a slow request never moves the header or the view under it. */
+/* Connection and loading states (components/feedback/Connection.tsx). The chip sits in the header's free space
+   and the card floats, so an outage, a reconnect or a slow request never moves or covers the header's controls.
+   The slot's width never depends on the chip: it shortens its label to fit. */
+.cx-slot {
+  container: cx-slot / inline-size;
+  flex: 1 1 0;
+  min-width: 2.25rem;
+  /* Containment makes the slot a stacking context: keep its card above the view. */
+  position: relative;
+  z-index: 60;
+}
+/* With the path field in the header (no scan yet), the field takes the free space instead. */
+.cx-picker ~ .cx-slot {
+  flex: 0 1 12rem;
+}
 .cx-anchor {
   position: relative;
   display: flex;
   align-items: center;
+  justify-content: flex-end;
   height: 24px;
 }
 .cx-chip {
-  position: absolute;
-  right: calc(100% + 6px);
-  top: 0;
   display: inline-flex;
   align-items: center;
   gap: 6px;
@@ -691,6 +702,25 @@ samp {
   cursor: pointer;
   outline: none;
   transition: background-color 140ms ease, border-color 140ms ease;
+}
+/* Too narrow for the words, then for the time too: hidden from view, still read out. */
+@container cx-slot (max-width: 12rem) {
+  .cx-chip-label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+}
+@container cx-slot (max-width: 5.5rem) {
+  .cx-chip-time {
+    display: none;
+  }
+  .cx-chip {
+    padding: 0 8px;
+  }
 }
 .cx-chip:active {
   transform: scale(0.97);

@@ -676,6 +676,22 @@ def test_check_reports_a_map_it_cannot_read_and_explains_an_unquoted_comma(tmp_p
     assert "cannot be read" in out and "bad-yaml" in out and "fail: docs/journeys/flow.yaml has 1 error" in out
 
 
+def test_check_names_a_repeated_key_and_a_wrong_groups_shape(tmp_path: Path, capsys) -> None:
+    root = _repo(tmp_path)
+    listed = MAP.replace("groups: {start: Start}", "groups: [{id: start, label: Start}]")
+    repeated = listed.replace("transitions:", "  home: {title: Home again, group: start}\ntransitions:")
+    (root / "docs/journeys/demo.yaml").write_text(repeated)
+    first, second = (i for i, line in enumerate(repeated.splitlines(), 1) if line.startswith("  home:"))
+    codes = _codes(journeys.load(root, "docs/journeys/demo.yaml"))
+    (dup,) = codes["duplicate-key"]
+    assert f"line {second}: key 'home' repeats line {first}" in dup["message"]
+    (shape,) = codes["bad-groups"]
+    assert "mapping" in shape["message"] and "not a list" in shape["message"]
+    assert "unknown-group" not in codes
+    assert journeys.run_check(root, ["docs/journeys/demo.yaml"], "text") == 1
+    assert "duplicate-key" in capsys.readouterr().out
+
+
 def test_show_and_check_print_the_view_url(tmp_path: Path, capsys) -> None:
     root = _flow(tmp_path)
     for cmd in ("show", "check"):

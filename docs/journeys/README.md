@@ -22,6 +22,8 @@ Run every command from `server/` as `uv run srcly journeys <command> ..` (or `sr
 | `unknown-surface` | error | A step, `via` or transition names a surface the map does not have. |
 | `bad-odds` | error | A step's `p` is not an estimate from 0 to 1. |
 | `bad-transition` | error | A transition lacks `from` or `to`. |
+| `duplicate-key` | error | A map or proposal file writes one key twice in a mapping. YAML keeps only the last value. The message names both lines. |
+| `bad-groups` | warning | `groups` is not a mapping of id to region title (a list, for example). No group is read, and surfaces' `group` names are not checked. |
 | `unknown-page` | error | A surface's `part_of` names no other surface on the map or in the proposals it uses. The fix names the closest id. |
 | `page-cycle` | error | Surfaces' `part_of` form a loop, so no surface is the page at the top. The bad `part_of` is dropped. |
 | `bad-outcome` | error | A step's `outcome` is not `blocked`, `wrong-result` or `friction`. |

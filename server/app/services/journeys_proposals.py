@@ -28,6 +28,7 @@ from typing import Any, Callable, Dict, List, Optional, Set, Tuple
 import yaml
 
 from app.services import journeys_digest as digest
+from app.services import journeys_lint as lint
 
 INLINE = "in-map"
 INLINE_TITLE = "In the map"
@@ -178,13 +179,16 @@ def gather(root: Path, rel: str, data: Dict[str, Any]) -> Tuple[Dict[str, Any], 
         pid = path.stem
         prel = path.relative_to(root).as_posix() if path.is_relative_to(root) else str(path)
         try:
-            pdata = yaml.safe_load(path.read_text(encoding="utf-8"))
+            text = path.read_text(encoding="utf-8")
+            pdata = yaml.safe_load(text)
         except (OSError, yaml.YAMLError) as exc:
             problem(pid, f"{prel}: not valid YAML: {exc}".replace("\n", " "), code="bad-yaml", severity="error")
             continue
         if not isinstance(pdata, dict):
             problem(pid, f"{prel}: a proposal is a YAML mapping", code="bad-yaml", severity="error")
             continue
+        for p in lint.repeated_keys(text):
+            problem(pid, f"{prel}: {p['message']}", code=p["code"], severity=p["severity"], fix=p["fix"])
         for key in pdata:
             if str(key) not in FIELDS:
                 near = difflib.get_close_matches(str(key), sorted(FIELDS), n=1, cutoff=0.6)
