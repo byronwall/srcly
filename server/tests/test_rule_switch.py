@@ -64,6 +64,8 @@ def test_a_checker_with_every_rule_off_does_not_run(repo: Path):
 def test_a_name_that_is_no_srcly_rule_is_refused_and_named(repo: Path, capsys: pytest.CaptureFixture):
     with pytest.raises(SystemExit, match="Not a srcly rule: F401"):
         main(["rules", "off", "F401", "--path", str(repo)])
+    with pytest.raises(SystemExit, match="Not a srcly rule: nope"):
+        main(["rules", "on", "nope", "--path", str(repo)])
     assert not (repo / "srcly.toml").exists()
     (repo / "srcly.toml").write_text('[rules]\noff = ["all-caps"]\n', encoding="utf-8")
     assert srcly_config.load(repo).off == ()
@@ -92,6 +94,14 @@ def test_the_edit_changes_only_the_list(text: str, want: str):
 def test_a_file_it_cannot_edit_safely_is_left_alone(text: str):
     with pytest.raises(ValueError):
         edit(text, "off", ["x"])
+
+
+def test_a_refused_edit_exits_with_the_line_to_write(repo: Path):
+    toml = '[rules]\noff = [\n  # "explicit-any", too noisy\n]\n'
+    (repo / "srcly.toml").write_text(toml, encoding="utf-8")
+    with pytest.raises(SystemExit, match=r'was not changed: set it by hand, under \[rules\]: off = \["left-accent"\]'):
+        main(["rules", "off", "left-accent", "--path", str(repo)])
+    assert (repo / "srcly.toml").read_text(encoding="utf-8") == toml
 
 
 def test_a_listed_name_this_srcly_does_not_know_stays_until_it_is_taken_off(repo: Path):
