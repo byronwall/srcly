@@ -576,8 +576,10 @@ def _headless_parser() -> argparse.ArgumentParser:
     rules_parser = subparsers.add_parser(
         "rules", help="List srcly's rules and what each one finds; turn one off or on for this project (srcly.toml)."
     )
-    rules_parser.add_argument("action", nargs="?", choices=("list", "off", "on"), default="list", help="list (default), off or on.")
-    rules_parser.add_argument("names", nargs="*", help="The rules to turn off or on, such as await-in-loop.")
+    rules_parser.add_argument(
+        "words", nargs="*", metavar="[list|off|on] [rule ...] [path]",
+        help="list (default), off or on, then rules such as await-in-loop, then a folder of the project.",
+    )
     rules_parser.add_argument("--path", default=None, help="A folder of the project. Defaults to the enclosing Git repo root.")
     rules_parser.add_argument("--format", choices=("md", "json"), default="md", help="md (default) or json, for list.")
 
@@ -886,7 +888,7 @@ def _dispatch(args) -> None:
     if args.command == "rules":
         from app.services.findings import rules
 
-        print(rules.run(_resolve_target_path(args.path), args.action, args.names, args.format))
+        print(rules.main(args.words, args.path, args.format, _resolve_target_path))
         return
     if args.command == "state":
         from app.services.dataflow import state

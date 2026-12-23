@@ -88,6 +88,8 @@ uvx srcly rules on await-in-loop
 off = ["await-in-loop"]
 ```
 
+Srcly rewrites only that list. When it cannot do so safely, such as when the list holds a comment, it changes nothing and prints the line to write.
+
 A rule that is off is off in `srcly findings`, the report, the app and `srcly fix`. `srcly findings` names each one on an `Off:` line, with the command that turns it on again. The `boundary` rule is on that list until you declare a boundary. Metrics do not change: a data-flow rule that is off still counts in its metric column.
 
 The rules of `tsc`, ESLint, Ruff and ast-grep are not part of this list. Turn those off in the tool's own config.

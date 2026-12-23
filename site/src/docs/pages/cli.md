@@ -128,7 +128,7 @@ uvx srcly rules off await-in-loop explicit-any
 uvx srcly rules on explicit-any
 ```
 
-`--path` picks another project, and `--format json` prints the list as JSON. See [Configuration](../configuration/#turn-rules-off).
+A folder after the rules, or `--path`, picks another project, and `--format json` prints the list as JSON. See [Configuration](../configuration/#turn-rules-off).
 
 ## Fix and check
 

@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import json
 import subprocess
+import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import pytest
@@ -11,7 +13,7 @@ import pytest
 from app.run import main
 from app.services import srcly_config
 from app.services.dataflow import facts
-from app.services.findings import stakes
+from app.services.findings import rules, stakes
 from app.services.findings.rules import edit
 from app.services.findings.runner import plan_tools, run_tools, tools_signature
 
@@ -75,15 +77,52 @@ def test_a_name_that_is_no_srcly_rule_is_refused_and_named(repo: Path, capsys: p
         ("", '[rules]\noff = ["x"]\n'),
         ("# mine\n[classes]\ntest = []", '# mine\n[classes]\ntest = []\n\n[rules]\noff = ["x"]\n'),
         ("[rules]\n\n[classes]\n", '[rules]\noff = ["x"]\n\n[classes]\n'),
-        ('[rules] # why\noff = [\n  "a",\n]\n[classes]\n', '[rules] # why\noff = ["x"]\n[classes]\n'),
-        ('[flows]\noff = ["keep"]\n[rules]\noff = "a"\n', '[flows]\noff = ["keep"]\n[rules]\noff = ["x"]\n'),
+        ('[rules] # why\noff = [\n  "a",\n]\n[classes]\n', '[rules] # why\noff = ["a", "x"]\n[classes]\n'),
+        ('[flows]\noff = [ # keep\n"k"]\n[rules]\noff = \'a\'\n', '[flows]\noff = [ # keep\n"k"]\n[rules]\noff = ["a", "x"]\n'),
     ],
 )
 def test_the_edit_changes_only_the_list(text: str, want: str):
-    assert edit(text, ["x"]) == want
+    assert edit(text, "off", ["x"]) == want
 
 
-@pytest.mark.parametrize("text", ['rules = { off = ["a"] }\n', '[rules]\noff = [\n  "a", # too many\n]\n', '[rules]\noff = ["a" # ]\n]\n', "[rules\n"])
+@pytest.mark.parametrize(
+    "text",
+    ['rules = { off = ["a"] }\n', '[rules]\noff = [\n  "a", # too many\n]\n', '[rules]\noff = [\n  # "a",\n]\n', '[rules]\noff = ["a" # ]\n]\n', "[rules]\noff = 3\n", "[rules\n"],
+)
 def test_a_file_it_cannot_edit_safely_is_left_alone(text: str):
     with pytest.raises(ValueError):
-        edit(text, ["x"])
+        edit(text, "off", ["x"])
+
+
+def test_a_listed_name_this_srcly_does_not_know_stays_until_it_is_taken_off(repo: Path):
+    toml = repo / "srcly.toml"
+    toml.write_text('[rules]\noff = ["future-rule"]\n', encoding="utf-8")
+    main(["rules", "off", "left-accent", "--path", str(repo)])
+    assert toml.read_text(encoding="utf-8") == '[rules]\noff = ["future-rule", "left-accent"]\n'
+    main(["rules", "on", "future-rule", "--path", str(repo)])
+    assert toml.read_text(encoding="utf-8") == '[rules]\noff = ["left-accent"]\n'
+
+
+def test_a_folder_works_where_other_commands_take_one(repo: Path, capsys: pytest.CaptureFixture):
+    main(["rules", "off", "left-accent", str(repo)])
+    capsys.readouterr()
+    main(["rules", str(repo), "--format", "json"])
+    assert {r["rule"] for r in json.loads(capsys.readouterr().out)["rules"] if r["state"] == "off"} == {"left-accent"}
+    with pytest.raises(SystemExit, match="Did you mean left-accent"):
+        main(["rules", "off", "left-acent", str(repo)])
+
+
+def test_two_writers_at_once_keep_both_choices(repo: Path, monkeypatch: pytest.MonkeyPatch):
+    """Each call reads the list, then writes it: without the lock the slower one drops the other's rule."""
+    slow = rules.edit
+
+    def paused(*args):
+        out = slow(*args)
+        time.sleep(0.1)
+        return out
+
+    monkeypatch.setattr(rules, "edit", paused)
+    names = ["left-accent", "explicit-any", "ts-nocheck"]
+    with ThreadPoolExecutor(3) as pool:
+        list(pool.map(lambda n: rules.switch(repo, "off", [n]), names))
+    assert set(srcly_config.load(repo).off) == set(names)

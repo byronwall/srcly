@@ -11,12 +11,14 @@ agrees. The rules of tsc, eslint, ruff and ast-grep are not listed here: their o
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 import shlex
 import tomllib
+from difflib import get_close_matches
 from pathlib import Path
-from typing import Sequence
+from typing import Callable, Optional, Sequence
 
 from app.services import srcly_config
 from app.services.findings import stakes
@@ -67,75 +69,100 @@ def switched_off(root: Path) -> dict[str, str]:
     return off | {r: f"srcly.toml [rules] turns it off; `{command('on', r, root)}` turns it on" for r in config.off}
 
 
-def edit(text: str, off: Sequence[str]) -> str:
-    """``srcly.toml`` text with ``[rules] off`` set to ``off``; every other byte stays. ValueError when it cannot be sure."""
+def edit(text: str, action: str, names: Sequence[str]) -> str:
+    """``srcly.toml`` text with ``names`` put on or taken off its ``[rules] off`` list. Every other byte stays, and so
+    does a listed name this srcly does not know (a newer one may). ValueError when it cannot be sure."""
     want = tomllib.loads(text)
     table = want.setdefault("rules", {})
     if not isinstance(table, dict):
         raise ValueError("rules is not a table")
-    before = table.get("off")
-    table["off"] = list(off)
-    value = f"off = [{', '.join(json.dumps(r) for r in off)}]"
+    had = table.get("off")
+    was = [had] if isinstance(had, str) else had or []
+    if not isinstance(was, list) or not all(isinstance(n, str) for n in was):
+        raise ValueError("[rules] off is not a list of names")
+    off = [n for n in was if n not in names] if action == "on" else list(dict.fromkeys([*was, *names]))
+    if off == was:
+        return text
+    table["off"] = off
+    value = f"off = [{', '.join(json.dumps(n) for n in off)}]"
     header = re.search(r"^\[rules\][^\n]*(\n|\Z)", text, re.M)
-    if before is not None:
-        out = re.sub(r"^off[ \t]*=[ \t]*(\[[^\]]*\]|\"[^\"\n]*\")", lambda _: value, text[header.end():] if header else "", count=1, flags=re.M)
-        out = text[: header.end()] + out if header else text
+    listed = re.compile(r"^off[ \t]*=[ \t]*(\[[^\]]*\]|\"[^\"\n]*\"|'[^'\n]*')", re.M).search(text, header.end()) if header and had is not None else None
+    if listed:
+        out = text[: listed.start()] + value + text[listed.end():]
     elif header:
         head = text[: header.end()]
         out = f"{head}{'' if head.endswith(chr(10)) else chr(10)}{value}\n{text[header.end():]}"
     else:
         gap = "" if not text else "\n" if text.endswith("\n") else "\n\n"
         out = f"{text}{gap}[rules]\n{value}\n"
-    # The new text must say exactly what was meant: a table written some other way is left for a person.
+    # The new text must say exactly what was meant: a table written some other way, or a list with a comment in it
+    # (which the new list would drop), is left for a person.
     try:
         same = tomllib.loads(out) == want
     except tomllib.TOMLDecodeError:
         same = False
-    if not same or (before and "#" in _array(text)):
+    if not same or (listed and "#" in listed[0]):
         raise ValueError(f"set it by hand, under [rules]: {value}")
     return out
 
 
-def _array(text: str) -> str:
-    """The ``off`` list as written: a comment inside it would be lost."""
-    m = re.search(r"^off[ \t]*=[ \t]*\[[^\]]*\]", text, re.M)
-    return m.group(0) if m else ""
+def _unknown(names: Sequence[str]) -> str:
+    near = [m for n in names for m in get_close_matches(n.lower(), stakes.RULES, 1)]
+    return (
+        f"Not a srcly rule: {', '.join(names)}. " + (f"Did you mean {', '.join(near)}? " if near else "") + "`srcly rules` lists them. "
+        "Turn a tsc, eslint, ruff or ast-grep rule off in that tool's own config."
+    )
 
 
 def switch(root: Path, action: str, names: Sequence[str]) -> str:
     """Turn ``names`` ``off`` or ``on`` in ``srcly.toml`` at the Git root; SystemExit when a name or the file is wrong."""
+    from app.services.cache import cache_dir
+    from app.services.capabilities.summaries import locked
+
     if not names:
         raise SystemExit(f"Name a rule: srcly rules {action} <rule>. `srcly rules` lists them.")
-    if unknown := [n for n in names if n not in stakes.RULES]:
-        raise SystemExit(
-            f"Not a srcly rule: {', '.join(unknown)}. `srcly rules` lists them. "
-            "Turn a tsc, eslint, ruff or ast-grep rule off in that tool's own config."
-        )
-    config = srcly_config.load(root)
-    path = config.repo / srcly_config.FILE_NAME
-    off = [r for r in config.off if r not in names] + (list(dict.fromkeys(names)) if action == "off" else [])
-    lines = [] if set(off) == set(config.off) else [f"Wrote {path}"]
-    if lines:
+    path = srcly_config.load(root).repo / srcly_config.FILE_NAME
+    lock = cache_dir().parent / "locks" / f"{hashlib.sha256(str(path).encode()).hexdigest()[:16]}.lock"
+    # Agents run these side by side: each reads and writes the list alone, or one drops the other's choice.
+    with locked(lock):
         try:
             text = path.read_bytes().decode("utf-8") if path.exists() else ""
-            path.write_bytes(edit(text, off).encode("utf-8"))
+            new = edit(text, action, names)
+            # A name in the file that is no rule (a typo, a removed rule) can still be taken off the list.
+            if unknown := [n for n in names if n not in stakes.RULES and not (action == "on" and new != text and json.dumps(n) not in new)]:
+                raise SystemExit(_unknown(unknown))
+            if new != text:
+                path.write_bytes(new.encode("utf-8"))
         except (OSError, ValueError) as exc:
             raise SystemExit(f"{path} was not changed: {exc}") from exc
-    lines += [f"{n} is {action}." + (f" Undo: `{command('on', n, root)}`" if action == "off" else "") for n in dict.fromkeys(names)]
-    if action == "on" and "boundary" in names and not config.boundaries:
+    lines = [f"Wrote {path}"] if new != text else []
+    lines += [f"{n} is {action}." if n in stakes.RULES else f"{n} is off the list; it is not a srcly rule." for n in dict.fromkeys(names)] if action == "on" else [
+        f"{n} is off. Undo: `{command('on', n, root)}`" for n in dict.fromkeys(names)
+    ]
+    if action == "on" and "boundary" in names and not srcly_config.load(root).boundaries:
         lines.append("boundary checks nothing until srcly.toml has a [boundaries] table.")
     return "\n".join(lines)
+
+
+def main(words: Sequence[str], path: Optional[str], fmt: str, resolve: Callable[[Optional[str]], Path]) -> str:
+    """``srcly rules [list|off|on] [rule ...] [folder]``: a folder where the other commands take one works here too."""
+    action, rest = (words[0], list(words[1:])) if words and words[0] in ("list", "off", "on") else ("list", list(words))
+    if path is None and rest and rest[-1] not in stakes.RULES and Path(rest[-1]).exists():
+        path = rest.pop()
+    return run(resolve(path), action, rest, fmt)
 
 
 def run(root: Path, action: str = "list", names: Sequence[str] = (), fmt: str = "md") -> str:
     root = root.resolve()
     if action != "list":
         return switch(root, action, names)
+    if unknown := [n for n in names if n not in stakes.RULES]:
+        raise SystemExit(_unknown(unknown))
     config = srcly_config.load(root)
     idle = switched_off(root)
     rows = [
         {"rule": r, "state": "off" if r in config.off else "needs setup" if r in idle else "on", "stakes": level, "finds": WHAT[r]}
-        for level in stakes.LEVELS for r, own in stakes.RULES.items() if own == level
+        for level in stakes.LEVELS for r, own in stakes.RULES.items() if own == level and (not names or r in names)
     ]
     if fmt == "json":
         return json.dumps({"root": str(root), "rules": rows, "errors": list(config.errors)}, indent=2)

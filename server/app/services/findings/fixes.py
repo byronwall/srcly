@@ -28,6 +28,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Iterable, Optional
 
+from app.services import srcly_config
 from app.services.findings.model import Finding
 
 # Rules whose findings can carry an edit. A finding of one with no edit needs a manual change.
@@ -333,6 +334,8 @@ def run(root: Path, rules: Optional[set[str]] = None, apply: bool = False, verif
         lines.append(f"Skipped {f.rule} at {Path(f.path).relative_to(root).as_posix()}:{f.line}: {why}")
     # A finding of a rule that has fixes, with no fix of its own: say so, or the count reads as complete.
     manual = [f for f in result.findings if f.fix is None and f.rule in EDIT_RULES and (not rules or f.rule in rules)]
+    if off := [r for r in srcly_config.load(root).off if r in EDIT_RULES | DELETE_RULES and (not rules or r in rules)]:
+        lines.append(f"Off in srcly.toml, so not fixed: {', '.join(off)}.")
     if manual:
         lines.append(f"{len(manual)} findings of these rules have no safe automatic fix; edit them by hand:")
         lines += [f"  {Path(f.path).relative_to(root).as_posix()}:{f.line} {f.rule} {f.message}" for f in manual]
