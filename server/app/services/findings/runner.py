@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import Optional, Sequence
 
 from app.services import inputs
-from app.services.findings import astgrep, async_loops, boundaries, builtin_ts, stakes, copied_type_casts, duplicate_helpers, duplicate_types, effects, import_cycles, reachability, ruff, solid, typescript
+from app.services.findings import astgrep, async_loops, boundaries, builtin_ts, stakes, copied_type_casts, duplicate_helpers, duplicate_types, effects, import_cycles, reachability, ruff, solid, typescript, ui
 from app.services.findings.model import Finding, FindingsResult, ToolRun
 from app.services.findings.tools import SkippedTool, Tool, run, timed_out
 
@@ -44,6 +44,7 @@ def plan_tools(root: Path, *, portable: bool = False, stop: Optional[Path] = Non
     - its ``duplicate-helper`` rule over every non-test TS file;
     - its ``import-cycle`` rule over the repo's import graph;
     - the ``boundary`` rule, when ``srcly.toml`` has a ``[boundaries]`` table;
+    - the UI rules that ``srcly.toml`` ``[ui]`` names;
     - the project's ast-grep rule pack in ``.srcly/rules/``, when it has one.
     """
     root = root.resolve()
@@ -65,6 +66,7 @@ def plan_tools(root: Path, *, portable: bool = False, stop: Optional[Path] = Non
         duplicate_helpers.DuplicateHelperTool(root),
         import_cycles.ImportCycleTool(root),
         *boundaries.plan(root),
+        *ui.plan(root),
         *([] if portable else copied_type_casts.plan(root, stop)),
     ]
 

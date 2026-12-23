@@ -18,7 +18,7 @@ from collections import Counter
 from pathlib import Path
 from typing import Optional, Sequence
 
-from app.services.findings import boundaries, property_targets, stakes
+from app.services.findings import boundaries, property_targets, stakes, ui
 from app.services.findings.model import Finding, FindingsResult, RuleStatus, ToolRun, family
 from app.services.findings.projection import Projection
 from app.services.findings.runner import collect, plan_tools
@@ -187,11 +187,13 @@ def build(
         {"rule": rule, **entry([rule], found[rule]), "confidence": {t: tiers.get(rule, Counter())[t] for t in TIERS}}
         for rule in wanted or sorted(found, key=stakes.rule_key)
     ]
-    # `boundary` checks only what srcly.toml [boundaries] declares: without the table it is known, and its row says why.
-    unconfigured = {boundaries.RULE} - {r for t in tools for r in t.rules} if boundaries.RULE in wanted else set()
+    # `boundary` and the UI rules check only what srcly.toml asks for: without that they are known, and the row says why.
+    asked = {boundaries.RULE: "no [boundaries] table in srcly.toml: the boundary rule checks nothing until one exists"}
+    asked |= {r: f"srcly.toml [ui] rules does not name {r}: it checks nothing until it does" for r in ui.RULES}
+    unconfigured = (asked.keys() & set(wanted)) - set(known)
     for e in per_rule:
         if e["rule"] in unconfigured:
-            e.update(count=None, partial=False, status="not-applicable", reason="no [boundaries] table in srcly.toml: the boundary rule checks nothing until one exists")
+            e.update(count=None, partial=False, status="not-applicable", reason=asked[e["rule"]])
     counted = {e["rule"] for e in per_rule if e["count"] is not None}
     return {
         "root": str(root),
