@@ -25,6 +25,7 @@ FINDINGS = {
     "panes-disagree": "Two panes on screen together show different things as picked.",
     "pick-lost": "An action changes the view and drops what was picked.",
     "two-results": "One gesture on one object in one pane does different things in different states.",
+    "panes-differ": "One gesture on one object does different things in different panes.",
     "unclear-result": "One control can do several things and nothing tells the person which.",
     "no-way-back": "Nothing takes the person back after the action.",
     "one-pane-only": "A gesture works on an object in one pane and does nothing on it in another pane beside it.",
@@ -53,6 +54,11 @@ def _said(raw: Dict[str, Any], field: str) -> Any:
 
 def _list(v: Any) -> List[Any]:
     return [] if v is None else v if isinstance(v, list) else [v]
+
+
+def _names(xs: List[str]) -> str:
+    """"A", "A and B", "A, B and C": each once."""
+    return controls_mod.listed(xs)
 
 
 def _dict(v: Any) -> Dict[str, Any]:
@@ -116,8 +122,8 @@ def load(
         if parent is not None and parent in (*trail, sid):
             bad(f"state {sid}: from {parent} forms a loop")
             parent = None
-        base = state(parent, (*trail, sid)) if parent else {"shows": {}, "pick": None, "about": {}}
-        shows, about, pick = dict(base["shows"]), dict(base["about"]), base["pick"]
+        base = state(parent, (*trail, sid)) if parent else {"shows": {}, "pick": None, "about": {}, "words": {}}
+        shows, about, words, pick = dict(base["shows"]), dict(base["about"]), dict(base["words"]), base["pick"]
         for pane, surface in _dict(r.get("shows")).items():
             if pane not in pane_ids:
                 unknown(f"state {sid}, shows", pane, pane_ids, "unknown-pane")
@@ -129,19 +135,27 @@ def load(
             if now != shows.get(pane):
                 # What another surface marks in this pane says nothing about this one.
                 about.pop(pane, None)
+                words.pop(pane, None)
             shows[pane] = now
         if "pick" in r:
             new = _said(r, "pick")
             if _key(new) != _key(pick):
-                about = {}
+                about, words = {}, {}
             pick = new
-        for pane, _ in _dict(r.get("about")).items():
+        for pane, says in _dict(r.get("about")).items():
             if pane not in pane_ids:
                 unknown(f"state {sid}, about", pane, pane_ids, "unknown-pane")
             elif not shows.get(pane):
                 bad(f"state {sid}: about names {pane}, which shows nothing in this state")
+            elif isinstance(says, dict):
+                # The same pick in the pane's own words: a filter bar says "$20 to $50" for two boxed orders.
+                if list(says) != ["pick"] or not isinstance(says["pick"], (str, int, float)) or not pick:
+                    bad(f"state {sid}: about {pane} is not words, null or the pick in other words", f'about: {{{pane}: {{pick: "<what it shows for the pick>"}}}}')
+                    continue
+                about[pane], words[pane] = pick, str(says["pick"])
             else:
                 about[pane] = _said(_dict(r["about"]), pane)
+                words.pop(pane, None)
         done[sid] = {
             "id": sid,
             "title": str(r.get("title") or sid),
@@ -150,6 +164,8 @@ def load(
             # What is picked: words, False when the map says nothing is, None when it does not say.
             "pick": pick,
             "about": about,
+            # What a pane shows for the pick when it uses other words.
+            "words": words,
             # How each pane stands to the pick: marks it, shows something else, marks nothing, or the map does not say.
             "marks": {k: "unsaid" if about.get(k) is None else "nothing" if about[k] is False else "pick" if _key(about[k]) == _key(pick) else "other" for k, v in shows.items() if v} if pick else {},
             # The panes this state changes against the one it comes from, for the drawing.
@@ -265,6 +281,13 @@ def _findings(v: Dict[str, Any], titles: Dict[str, str]) -> tuple:
     states = {s["id"]: s for s in v["states"]}
     panes = {p["id"]: p for p in v["panes"]}
     under = {sid: {k: x for k, x in s["shows"].items() if panes[k]["at"] != "over"} for sid, s in states.items()}
+    views = controls_mod.view_names(v, titles)
+
+    def on_top(s: Dict[str, Any]) -> bool:
+        """The state only opens something over the one it comes from, so whatever was on screen and picked stays."""
+        base = states.get(s["from"] or "")
+        return bool(base) and under[base["id"]] == under[s["id"]] and base["pick"] == s["pick"] and base["shows"] != s["shows"] and under[s["id"]] != s["shows"]
+
     found: Dict[str, Dict[str, Any]] = {}
     unsaid: List[str] = []
 
@@ -283,7 +306,7 @@ def _findings(v: Dict[str, Any], titles: Dict[str, str]) -> tuple:
         why = reason(rule, acts or [states[s] for s in at])
         fid = f"{rule}:{key}{':meant ' + _key(why) if why else ''}"
         f = found.setdefault(fid, {"id": fid, "rule": rule, "text": text[:1].upper() + text[1:], "states": [], "actions": [], "meant": why})
-        f["states"] += [s for s in at if s not in f["states"]]
+        f["states"] += [s for s in dict.fromkeys(at) if s not in f["states"]]
         f["actions"] += [a["id"] for a in acts if a["id"] not in f["actions"]]
 
     def lacks(text: str) -> None:
@@ -294,7 +317,7 @@ def _findings(v: Dict[str, Any], titles: Dict[str, str]) -> tuple:
 
     for sid, s in states.items():
         base = states.get(s["from"] or "")
-        about = {k: s["about"].get(k) for k in under[sid]}
+        about = {k: s["about"].get(k) for k in s["shows"]}
         # A state that only opens something over its parent keeps the parent's panes, and the parent has the finding.
         if base and base["pick"] == s["pick"] and under[base["id"]] == under[sid] and all(base["about"].get(k) == x for k, x in about.items()):
             continue
@@ -303,10 +326,12 @@ def _findings(v: Dict[str, Any], titles: Dict[str, str]) -> tuple:
             if any(about[k] is None for k in mains):
                 lacks(f"{s['title']}: what {titles[s['shows'][mains[0]]]} marks when {s['pick']} is picked (about.{mains[0]}, or null for nothing)")
             else:
-                add("pick-not-marked", sid, f"{s['title']}: {s['pick']} is picked and {' and '.join(titles[s['shows'][k]] for k in mains)} does not mark it", [sid])
+                on = [titles[s["shows"][k]] for k in mains]
+                none = f"{on[0]} does not mark it" if len(on) == 1 else f"none of {_names(on)} marks it"
+                add("pick-not-marked", sid, f"{s['title']}: {s['pick']} is picked and {none}", [sid])
         shown = {k: x for k, x in about.items() if x}
         if len({_key(x) for x in [*shown.values(), *([s["pick"]] if s["pick"] else [])]}) > 1:
-            said = ", ".join(f"{titles[s['shows'][k]]} shows {x}" for k, x in shown.items())
+            said = ", ".join(f"{titles[s['shows'][k]]} shows {s['words'].get(k, x)}" for k, x in shown.items())
             add("panes-disagree", sid, f"{s['title']}: {said}" + (f"; the pick is {s['pick']}" if s["pick"] else ""), [sid])
 
     live = [a for a in v["actions"] if not a["dead"]]
@@ -315,7 +340,7 @@ def _findings(v: Dict[str, Any], titles: Dict[str, str]) -> tuple:
         picked = [s for s in a["states"] if states[s]["pick"]]
         if a["to"]:
             to = states[a["to"]]
-            moved = [s for s in picked if under[s] != under[to["id"]]]
+            moved = [] if on_top(to) else [s for s in picked if under[s] != under[to["id"]]]
             lost = moved if to["pick"] is False else []
             if moved and to["pick"] is None:
                 lacks(f"{to['title']}: what is picked after {name(a)} (pick: <what>, or null for nothing)")
@@ -325,9 +350,7 @@ def _findings(v: Dict[str, Any], titles: Dict[str, str]) -> tuple:
                 lacks(f"{name(a)}: what takes the person back from {to['title']} (back: Esc, or none)")
         if a["back"] is False:
             add("no-way-back", key, f"{name(a)}: {a['does']}, and nothing takes the person back", a["states"], [a])
-        if a["hint"] is False:
-            add("unhinted", key, f"{name(a)}: {a['does']}, and nothing on screen says so", a["states"], [a])
-        elif a["hint"] is None and a["gesture"] in _QUIET:
+        if a["hint"] is None and a["gesture"] in _QUIET:
             lacks(f"{name(a)}: where the screen says it exists (hint: <where>, or false)")
         if len(a["results"]) > 1:
             if a["tells"] is False:
@@ -347,31 +370,101 @@ def _findings(v: Dict[str, Any], titles: Dict[str, str]) -> tuple:
         if len(does) > 1:
             at = [list(dict.fromkeys(s for a in group for s in a["states"])) for group in does.values()]
             # The view is what a person sees differ; the states are named only when one view gives both results.
-            views = [list(dict.fromkeys(titles[states[s]["shows"][k]] for s in ids for k in panes if panes[k]["at"] == "main" and k in states[s]["shows"])) for ids in at]
-            split = all(views) and len({x for x_ in views for x in x_}) == sum(map(len, views))
-            each = "; ".join(f"{group[0]['does']} in {', '.join(views[i]) if split else names(at[i])}" for i, group in enumerate(does.values()))
+            seen = [list(dict.fromkeys(views[s] for s in ids)) for ids in at]
+            split = len({x for xs in seen for x in xs}) == sum(map(len, seen))
+            each = "; ".join(f"{group[0]['does']} in {', '.join(seen[i]) if split else names(at[i])}" for i, group in enumerate(does.values()))
             add("two-results", f"{on or 'anywhere'}:{obj}:{do}", f"{name(acts[0])}: {each}", [s for a in acts for s in a["states"]], acts)
 
-    # One gesture that works in several views and not in the pane beside them is one finding, naming each view.
-    alone: Dict[tuple, Dict[str, Any]] = {}
+    # A gesture nothing names is one thing to explain, however many panes and objects it works on.
+    quiet: Dict[tuple, List[Dict[str, Any]]] = {}
     for a in live:
-        if not a["object"] or not a["in"]:
-            continue
-        for on in dict.fromkeys(b["in"] for b in v["actions"] if b["in"] and b["in"] != a["in"] and _key(b["object"]) == _key(a["object"])):
-            both = [s for s in a["states"] if on in under[s].values()]
-            twin = same.get((on, _key(a["object"]), _key(a["do"])), [])
-            dead = [b for b in twin if b["dead"] and set(b["states"]) & set(both)]
-            for b in dead:
-                g = alone.setdefault((on, _key(a["object"]), _key(a["do"]), _key(a["does"]), reason("one-pane-only", [a, b])), {"in": [], "at": [], "acts": []})
-                g["in"] += [titles[a["in"]]] if titles[a["in"]] not in g["in"] else []
-                g["at"] += [s for s in both if s in b["states"]]
-                g["acts"] += [a, b]
-            if both and not twin and a["gesture"] == "right-click" and (on, _key(a["object"])) not in asked:
+        if a["hint"] is False:
+            quiet.setdefault((_key(a["do"]), reason("unhinted", [a])), []).append(a)
+    for (do, _), acts in quiet.items():
+        at = [s for a in acts for s in a["states"]]
+        if len(acts) == 1:
+            text = f"{name(acts[0])}: {acts[0]['does']}, and nothing on screen says so"
+        else:
+            by: Dict[str, List[Dict[str, Any]]] = {}
+            for a in acts:
+                by.setdefault(_key(a["object"]), []).append(a)
+            text = f"{acts[0]['do']} works " + "; ".join((f"on {g[0]['object']} " if g[0]["object"] else "") + f"in {_names([titles[a['in']] if a['in'] else 'any screen' for a in g])}" for g in by.values()) + ", and nothing on screen says so"
+        add("unhinted", do, text, at, acts)
+
+    # One gesture on one object, across the panes. It does different things in two of them, or it works in some and is
+    # dead beside them: one finding for the gesture, naming every pane. A pane whose own answers vary raises `two-results`,
+    # not this rule, but once two others differ its answers are listed with theirs.
+    across: Dict[tuple, List[Dict[str, Any]]] = {}
+    for a in v["actions"]:
+        # An overlay has its own keys (Esc closes it), so a key with no object is compared in the window's panes only.
+        if a["in"] and (a["object"] or any(a["in"] in x.values() for x in under.values())):
+            across.setdefault((_key(a["object"]), _key(a["do"])), []).append(a)
+    rows: Dict[tuple, Dict[str, Any]] = {}
+    for (obj, do), acts in across.items():
+        works = [a for a in acts if not a["dead"]]
+        says: Dict[str, set] = {}
+        for a in works:
+            says.setdefault(a["in"], set()).add(_key(a["does"]))
+        pairs = [(a, b) for a in works for b in acts if b["dead"] and a["in"] != b["in"] and any(b["in"] in under[s].values() for s in set(a["states"]) & set(b["states"]))]
+        steady = {on: xs for on, xs in says.items() if len(xs) == 1}
+        differ = [a for a in works if a["in"] in steady and any(xs != steady[a["in"]] for xs in steady.values())]
+        jobs: List[tuple] = []
+        for why in dict.fromkeys(reason("panes-differ", [a]) for a in differ):
+            # An intended answer is read against all the others; an open one only against the open ones.
+            mine = [a for a in differ if why or not reason("panes-differ", [a])]
+            if why or len({_key(a["does"]) for a in mine}) > 1:
+                mine += [] if why else [a for a in works if a["in"] not in steady and not reason("panes-differ", [a])]
+                jobs.append(("panes-differ", why, mine))
+        open_ = any(rule == "panes-differ" and not why for rule, why, _ in jobs)
+        for why in dict.fromkeys(reason("one-pane-only", [*p]) for p in pairs):
+            mine = [x for p in pairs if reason("one-pane-only", [*p]) == why for x in p]
+            if open_ and not why:
+                # The same gesture is already a finding: the dead panes are one more answer in it.
+                k = next(i for i, (rule, w, _) in enumerate(jobs) if rule == "panes-differ" and not w)
+                still = [x for x in mine if x["dead"]]
+                jobs[k] = (jobs[k][0], None, [*jobs[k][2], *(x for x in still if not reason("panes-differ", [x]))])
+                # A dead pane with a reason is intended on its own; it says nothing for the panes that differ.
+                for w in dict.fromkeys(reason("panes-differ", [x]) for x in still):
+                    if w:
+                        jobs.append(("panes-differ", w, [x for x in still if reason("panes-differ", [x]) == w]))
+            else:
+                jobs.append(("one-pane-only", why, mine))
+        for rule, why, mine in jobs:
+            mine = [a for a in acts if any(a is x for x in mine)]
+            answers: Dict[str, List[Dict[str, Any]]] = {}
+            for a in sorted(mine, key=lambda a: a["dead"]):
+                answers.setdefault(_key(a["does"]), []).append(a)
+            # Shift-click and Cmd-click with the same answer in every pane are one finding.
+            same_as = (rule, why, obj, tuple(sorted((k, *sorted({a["in"] for a in g})) for k, g in answers.items())))
+            row = rows.setdefault(same_as, {"do": [], "answers": answers, "acts": [], "varies": {on for on in says if on not in steady}})
+            row["do"] += [mine[0]["do"]] if mine[0]["do"] not in row["do"] else []
+            row["acts"] += mine
+    for (rule, why, obj, _), row in rows.items():
+        first = row["acts"][0]
+        each = [(g[0]["does"], list(dict.fromkeys(titles[a["in"]] + (" (sometimes)" if rule == "panes-differ" and not a["dead"] and a["in"] in row["varies"] else "") for a in g))) for g in row["answers"].values()]
+        text = f"{_names(row['do'])}{' on ' + first['object'] if first['object'] else ''}: "
+        if rule == "one-pane-only":
+            *lives, (_, dead) = each
+            on = [x for _, xs in lives for x in xs]
+            text += "; ".join(f"{d} in {_names(xs)}" for d, xs in lives) + f", nothing in {_names(dead)} beside {'it' if len(set(on)) == 1 else 'them'}"
+        else:
+            text += "; ".join(f"{d} in {_names(xs)}" for d, xs in each)
+        # The reason comes from the action that carries it, so that action leads.
+        acts = sorted(row["acts"], key=lambda a: a["meant"].get(rule) != why)
+        at = [s for a in row["acts"] for s in a["states"]]
+        if rule == "one-pane-only":
+            # Only where a pane it works in and one it is dead in are on screen together.
+            dead_at, live_at = ({s for a in row["acts"] if a["dead"] is d for s in a["states"]} for d in (True, False))
+            at = [s for s in at if s in dead_at & live_at]
+        add(rule, f"{obj}:{'+'.join(map(_key, row['do']))}", text, at, acts)
+
+    for a in live:
+        if a["object"] and a["in"] and a["gesture"] == "right-click":
+            for on in dict.fromkeys(b["in"] for b in v["actions"] if b["in"] and b["in"] != a["in"] and _key(b["object"]) == _key(a["object"])):
+                if (on, _key(a["object"])) in asked or same.get((on, _key(a["object"]), _key(a["do"]))) or not any(on in under[s].values() for s in a["states"]):
+                    continue
                 asked.add((on, _key(a["object"])))
                 lacks(f"{a['do']} on {a['object']} in {titles[on]}: what it does there (does: nothing, when nothing happens); {titles[a['in']]} has it")
-    for (on, obj, do, does_, _), g in alone.items():
-        a = g["acts"][0]
-        add("one-pane-only", f"{on}:{obj}:{do}:{does_}", f"{a['do']} on {a['object']}: {a['does']} in {' and '.join(g['in'])}, nothing in {titles[on]} beside {'it' if len(g['in']) == 1 else 'them'}", g["at"], g["acts"])
     rank = list(FINDINGS)
     return sorted(found.values(), key=lambda f: rank.index(f["rule"])), unsaid
 
@@ -382,7 +475,7 @@ def _routes(v: Dict[str, Any]) -> List[Dict[str, Any]]:
     people, so they are never a finding; what differs is where each works, whether the screen says so, and whether its
     gesture always means the same thing.
     """
-    clash = {aid for f in v["findings"] if f["rule"] in ("two-results", "unclear-result") for aid in f["actions"]}
+    clash = {aid for f in v["findings"] if f["rule"] in ("two-results", "panes-differ", "unclear-result") for aid in f["actions"]}
     by: Dict[tuple, List[Dict[str, Any]]] = {}
     for a in v["actions"]:
         if not a["dead"]:

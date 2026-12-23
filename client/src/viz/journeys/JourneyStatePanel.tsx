@@ -236,7 +236,7 @@ export default function JourneyStatePanel(props: {
                       <span>
                         {name(s().shows[p.id])}
                         <Show when={s().marks[p.id]}>
-                          <span class="jr-muted"> · marks {said(s().about[p.id] ?? null, "nothing")}</span>
+                          <span class="jr-muted"> · marks {s().words[p.id] ?? said(s().about[p.id] ?? null, "nothing")}</span>
                         </Show>
                       </span>
                     </div>

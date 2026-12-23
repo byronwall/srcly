@@ -323,6 +323,8 @@ export interface ViewState {
   /** What is picked; false: the map says nothing is; null: it does not say. */
   pick: string | false | null;
   about: Record<string, string | false | null>;
+  /** What a pane shows for the pick when it uses other words. */
+  words: Record<string, string>;
   marks: Record<string, PaneMark>;
   /** The panes this state changes against the one it comes from. */
   changed: string[];
@@ -386,6 +388,16 @@ export interface ControlCell {
   untried: boolean;
 }
 
+/** One thing a gesture does on one object, and every pane where it does it. */
+export interface ControlAnswer {
+  does: string;
+  kind: "works" | "dead" | "untried";
+  places: string[];
+  actions: string[];
+  /** The states of its panes where the map says nothing of the gesture. */
+  silent: { in: string | null; states: string[] }[];
+}
+
 export interface ViewRoute {
   object: string | null;
   does: string;
@@ -404,7 +416,7 @@ export interface Viewport {
   changes: ViewChange[];
   controls: {
     views: { id: string; title: string; surfaces: (string | null)[] }[];
-    rows: { object: string | null; do: string; cells: ControlCell[] }[];
+    rows: { object: string | null; do: string; cells: ControlCell[]; answers: ControlAnswer[] }[];
     /** Action ids with nothing to compare: a button, or what an overlay offers. */
     single: string[];
     untried: { object: string | null; do: string; in: string; view: string }[];
@@ -416,6 +428,7 @@ export const FINDING_LABEL: Record<string, string> = {
   "panes-disagree": "Panes disagree",
   "pick-lost": "Pick lost on a view change",
   "two-results": "One gesture, two results",
+  "panes-differ": "One gesture, a result per pane",
   "unclear-result": "Result not clear beforehand",
   "no-way-back": "No way back",
   "one-pane-only": "Works in one pane only",

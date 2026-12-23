@@ -22,9 +22,21 @@ def _key(x: Any) -> str:
     return " ".join(str(x or "").split()).casefold()
 
 
-def _list(xs: List[str]) -> str:
+def listed(xs: List[str]) -> str:
+    """"A", "A and B", "A, B and C": each once."""
     xs = list(dict.fromkeys(xs))
     return xs[0] if len(xs) == 1 else f"{', '.join(xs[:-1])} and {xs[-1]}" if xs else ""
+
+
+def view_names(v: Dict[str, Any], titles: Dict[str, str]) -> Dict[str, str]:
+    """Each state's view by a name short enough for a column: its main panes, or with more than two its first state."""
+    mains = [p["id"] for p in v["panes"] if p["at"] == "main"]
+    names: Dict[tuple, str] = {}
+    out = {}
+    for s in v["states"]:
+        on = [s["shows"][p] for p in mains if p in s["shows"]]
+        out[s["id"]] = names.setdefault(tuple(on), listed([titles[x] for x in on]) if 0 < len(on) < 3 else s["title"])
+    return out
 
 
 def controls(v: Dict[str, Any], titles: Dict[str, str]) -> Dict[str, Any]:
@@ -41,9 +53,10 @@ def controls(v: Dict[str, Any], titles: Dict[str, str]) -> Dict[str, Any]:
     overlays = {x for xs in floats.values() for x in xs}
     placed = {x for s in states.values() for x in s["shows"].values()}
 
+    names = view_names(v, titles)
     views: Dict[str, Dict[str, Any]] = {}
     for sid, s in states.items():
-        view = views.setdefault(view_of[sid], {"id": view_of[sid], "title": _list([titles[s["shows"][p]] for p in mains if p in s["shows"]]) or s["title"], "surfaces": []})
+        view = views.setdefault(view_of[sid], {"id": view_of[sid], "title": names[sid], "surfaces": []})
         # The main pane last: a side pane reads beside the view it stands next to.
         for p in sorted((p for p in s["shows"] if at[p] != "over"), key=lambda p: at[p] == "main"):
             if s["shows"][p] not in view["surfaces"]:
@@ -72,6 +85,31 @@ def controls(v: Dict[str, Any], titles: Dict[str, str]) -> Dict[str, Any]:
     if loose:
         views[EVERYWHERE] = {"id": EVERYWHERE, "title": "On every screen", "surfaces": loose}
 
+    def answers(cells: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+        """The row by what the gesture does, for a window with too many panes for a column each: ``[{does, kind, places, actions, silent}]``."""
+        by: Dict[tuple, Dict[str, Any]] = {}
+        columns_of: Dict[Any, int] = {}
+        for c in cells:
+            columns_of[c["in"]] = columns_of.get(c["in"], 0) + bool(c["actions"] or c["untried"])
+        for c in cells:
+            said = [("works", d) for d in c["does"]] + ([("dead", "nothing")] if c["dead"] else []) + ([("untried", "?")] if c["untried"] else [])
+            for kind, does in said:
+                g = by.setdefault((kind, _key(does)), {"does": does, "kind": kind, "at": {}, "actions": [], "silent": []})
+                g["at"].setdefault(c["in"], []).append(c["view"])
+                g["silent"] += [{"in": c["in"], "states": c["silent"]}] if c["silent"] else []
+                g["actions"] += [i for i in c["actions"] if i not in g["actions"] and by_id[i]["dead"] == (kind == "dead") and (kind == "dead" or _key(by_id[i]["does"]) == _key(does))]
+        order = ("works", "dead", "untried")
+        out = []
+        for g in sorted(by.values(), key=lambda g: order.index(g["kind"])):
+            # The view is named only when the pane answers in another way elsewhere.
+            places = [
+                (titles[on] if on else "Any screen") + ("" if len(at) == columns_of[on] or EVERYWHERE in at else f" ({listed([views[x]['title'] for x in at])})")
+                for on, at in g["at"].items()
+            ]
+            out.append({"does": g["does"], "kind": g["kind"], "places": places, "actions": g["actions"], "silent": g["silent"]})
+        return out
+
+    by_id = {a["id"]: a for a in v["actions"]}
     compared = [o for o in gestures if o and (len(homes[o]) > 1 or len(gestures[o]) > 1)]
     columns = [(view["id"], on) for view in views.values() for on in view["surfaces"]]
     used = {(k[2], k[3]) for k in cells if k[0] in compared}
@@ -91,6 +129,7 @@ def controls(v: Dict[str, Any], titles: Dict[str, str]) -> Dict[str, Any]:
                 if cell["untried"]:
                     untried.append({"object": name[obj], "do": do, "in": on, "view": vid})
                 row["cells"].append(cell)
+            row["answers"] = answers(row["cells"])
             rows.append(row)
     for view in views.values():
         view["surfaces"] = [on for on in view["surfaces"] if (view["id"], on) in used]
@@ -109,8 +148,13 @@ def evidence(f: Dict[str, Any], v: Dict[str, Any], titles: Dict[str, str]) -> Li
     out: List[Dict[str, str]] = []
 
     def show(sid: str, say: str) -> None:
-        if not any(e["state"] == sid for e in out):
-            out.append({"state": sid, "say": say[:1].upper() + say[1:]})
+        # Two results on one state share its picture, and both are said.
+        e = next((e for e in out if e["state"] == sid), None)
+        say = say[:1].upper() + say[1:]
+        if e is None:
+            out.append({"state": sid, "say": say})
+        elif say not in e["say"].split("; "):
+            e["say"] += f"; {say}"
 
     if not acts:
         for sid in f["states"]:
@@ -121,18 +165,23 @@ def evidence(f: Dict[str, Any], v: Dict[str, Any], titles: Dict[str, str]) -> Li
             show(sid, f"before: {states[sid]['pick']} is picked")
         show(acts[0]["to"], f"after {acts[0]['do']}{' ' + acts[0]['object'] if acts[0]['object'] else ''}: nothing is picked")
         return out
-    told = set()
+    # One result is one picture, however many views give it: the state it leads to, where an action names one.
+    by: Dict[str, List[Dict[str, Any]]] = {}
     for a in acts:
-        # One result is one picture, however many views give it.
-        if f["rule"] in ("two-results", "unhinted") and _key(a["does"]) in told:
-            continue
-        told.add(_key(a["does"]))
+        by.setdefault(_key(a["does"]), []).append(a)
+    says: Dict[Any, set] = {}
+    for a in acts:
+        says.setdefault(a["in"], set()).add(_key(a["does"]))
+    for same in by.values():
+        # A pane that always gives this result shows it better than one that gives two of them.
+        a = min(same, key=lambda a: (len(says[a["in"]]), not a["to"]))
         here = next((s for s in a["states"] if s in f["states"]), a["states"][0])
         where = f" in {titles[a['in']]}" if a["in"] else ""
         if a["dead"]:
             show(here, f"{a['do']}{where}: nothing happens")
         else:
-            show(a["to"] or here, f"{a['do']}{where}: {a['does']}")
+            # A missing hint is missing before the gesture, so that is the state to look at.
+            show(here if f["rule"] == "unhinted" else a["to"] or here, f"{a['do']}{where}: {a['does']}")
     return out
 
 
@@ -142,22 +191,25 @@ def _changes() -> Dict[str, tuple]:
     first = lambda g: g["acts"][0]  # noqa: E731
     place = lambda a, t: t[a["in"]] if a["in"] else "any screen"  # noqa: E731
     by_place: Callable = lambda f, acts, states: (acts[0]["in"], _key(acts[0]["do"]))  # noqa: E731
-    what = lambda g: _list([a["object"] for a in g["acts"] if a["object"]])  # noqa: E731
+    what = lambda g: listed([a["object"] for a in g["acts"] if a["object"]])  # noqa: E731
+    dos = lambda g: listed([a["do"] for a in g["acts"]])  # noqa: E731
     on = lambda g: f" on {what(g)}" if what(g) else ""  # noqa: E731
     return {
-        "pick-lost": (lambda f, acts, states: acts[0]["in"], lambda g, t: f"Keep the pick when {place(first(g), t)} opens {_list([g['states'][a['to']]['title'] for a in g['acts']])}"),
-        "two-results": (by_place, lambda g, t: f"Give {first(g)['do']} in {place(first(g), t)} one result in every view, for {what(g)}"),
+        "pick-lost": (lambda f, acts, states: acts[0]["in"], lambda g, t: f"Keep the pick when {place(first(g), t)} opens {listed([g['states'][a['to']]['title'] for a in g['acts']])}"),
+        "two-results": (by_place, lambda g, t: f"Give {first(g)['do']} in {place(first(g), t)} one result in every view{on(g)}"),
+        # An object's gestures should mean one thing each wherever it is drawn: one change for the object.
+        "panes-differ": (lambda f, acts, states: _key(acts[0]["object"]), lambda g, t: f"Give {dos(g)} one result in every pane{on(g)}"),
         "one-pane-only": (
             lambda f, acts, states: _key(acts[0]["do"]),
-            lambda g, t: f"Make {first(g)['do']} work in {_list([place(a, t) for a in g['acts'] if a['dead']])} too{on(g)}",
+            lambda g, t: f"Make {first(g)['do']} work in {listed([place(a, t) for a in g['acts'] if a['dead']])} too{on(g)}",
         ),
-        # One line of help can name every gesture of its pane.
-        "unhinted": (lambda f, acts, states: acts[0]["in"], lambda g, t: f"Say on screen what {_list([a['do'] for a in g['acts']])} {'do' if len({_key(a['do']) for a in g['acts']}) > 1 else 'does'} in {place(first(g), t)}{on(g)}"),
+        # One line of help, or one shortcuts dialog, can name them all.
+        "unhinted": (lambda f, acts, states: "hints", lambda g, t: f"Say on screen that {dos(g)} work{'' if len({_key(a['do']) for a in g['acts']}) > 1 else 's'}"),
         "unclear-result": (by_place, lambda g, t: f"Show which result {first(g)['do']} gives before it runs"),
         "no-way-back": (by_place, lambda g, t: f"Add a way back from {first(g)['do']} in {place(first(g), t)}{on(g)}"),
         "pick-ignored": (by_place, lambda g, t: f"Make {first(g)['do']} act on the pick when there is one"),
-        "pick-not-marked": (lambda f, acts, states: "main", lambda g, t: f"Mark the pick in the main view in {_list([g['states'][s]['title'] for f in g['findings'] for s in f['states']])}"),
-        "panes-disagree": (lambda f, acts, states: "panes", lambda g, t: f"Make every pane show one pick in {_list([g['states'][s]['title'] for f in g['findings'] for s in f['states']])}"),
+        "pick-not-marked": (lambda f, acts, states: "main", lambda g, t: f"Mark the pick in the main view in {listed([g['states'][s]['title'] for f in g['findings'] for s in f['states']])}"),
+        "panes-disagree": (lambda f, acts, states: "panes", lambda g, t: f"Make every pane show one pick in {listed([g['states'][s]['title'] for f in g['findings'] for s in f['states']])}"),
     }
 
 
@@ -192,7 +244,6 @@ def changes(v: Dict[str, Any], titles: Dict[str, str], map_file: str) -> List[Di
 def render(v: Dict[str, Any], titles: Dict[str, str]) -> List[str]:
     """The CHANGES and CONTROLS blocks of ``show --viewport``."""
     c = v["controls"]
-    view = {x["id"]: x["title"] for x in c["views"]}
     out = []
     if v["changes"]:
         n = sum(len(x["findings"]) for x in v["changes"])
@@ -205,11 +256,6 @@ def render(v: Dict[str, Any], titles: Dict[str, str]) -> List[str]:
             if r["object"] != last:
                 out.append(f"  {r['object']}")
                 last = r["object"]
-            said: Dict[str, List[str]] = {}
-            for x in r["cells"]:
-                word = "?" if x["untried"] else " / ".join([*x["does"], *(["nothing"] if x["dead"] else [])])
-                if word:
-                    where = titles[x["in"]] if x["in"] else "any screen"
-                    said.setdefault(word, []).append(where if x["view"] == EVERYWHERE or where == view[x["view"]] else f"{where} by {view[x['view']]}")
-            out.append(f"    {r['do']}: " + "; ".join(f"{word} in {', '.join(at)}" for word, at in said.items()))
+            out.append(f"    {r['do']}")
+            out += [f"      {x['does']}: {', '.join(x['places'])}" for x in r["answers"]]
     return out

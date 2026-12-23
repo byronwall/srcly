@@ -110,6 +110,25 @@ viewport:
     - {id: tab, in: tabs, when: [grid, picked], do: click Chart, does: Shows the chart, to: chart, back: Back}
 `;
 
+// A window of charts: more panes than a column each has room for, and a second click that means two things.
+// Its file sorts after demo.yaml, the map the view opens on.
+const CHARTS = `map: wide
+title: Charts
+surfaces:
+${["bars", "line", "box", "heat", "flow"].map((id) => `  ${id}: {title: The ${id} chart with a long name}`).join("\n")}
+  menu: {title: Menu}
+viewport:
+  panes: {a: {at: main}, b: {at: main}, c: {at: main}, d: {at: main}, e: {at: main}, over: {at: over}}
+  states:
+    top: {title: Sales, shows: {a: bars, b: line, c: box, d: heat, e: flow}, pick: a value, about: {a: a value, b: null, c: a value, d: {pick: 10 to 20}, e: null}}
+    next: {title: Stock, shows: {a: flow, b: heat, c: box, d: line}, pick: null}
+  actions:
+${["bars", "line", "box"].map((id) => `    - {in: ${id}, object: a value, do: click, does: Adds it}`).join("\n")}
+    - {in: heat, object: a value, do: click, does: Replaces the pick with it}
+    - {in: flow, object: a value, do: click, does: nothing}
+${["bars", "line", "box", "heat", "flow"].map((id) => `    - {in: ${id}, object: a value, do: hover, does: Shows its number, hint: true}`).join("\n")}
+`;
+
 function makeRepo(): string {
   const dir = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "srcly-e2e-journeys-")), "repo");
   const files: Record<string, string> = {
@@ -118,6 +137,7 @@ function makeRepo(): string {
     "src/detail.ts": "// The detail screen.\n\nexport function detail(id: number) {\n  return { id };\n}\n",
     "docs/journeys/demo.yaml": MAP,
     "docs/journeys/dense.yaml": DENSE,
+    "docs/journeys/wide.yaml": CHARTS,
   };
   for (const [rel, body] of Object.entries(files)) {
     fs.mkdirSync(path.dirname(path.join(dir, rel)), { recursive: true });
@@ -421,4 +441,31 @@ test("the States view lights a finding's states and arrows, and opens a state", 
   await page.goto(`/?${new URLSearchParams({ repo, view: "journeys", jmap: "docs/journeys/demo.yaml", jmode: "states" })}`);
   await expect(page.locator("[data-journey-mode=steps]")).toBeVisible({ timeout: 30_000 });
   await expect(page.locator("[data-journey-mode] [role=radio]")).toHaveCount(3);
+});
+
+test("a window of many charts keeps every pane readable, and lists a gesture by its results", async ({ page }) => {
+  await page.goto(`/?${new URLSearchParams({ repo, view: "journeys", jmap: "docs/journeys/wide.yaml", jmode: "states" })}`);
+  await expect(page.locator("[data-journey-states=ready]")).toBeVisible({ timeout: 30_000 });
+  // Each pane holds its whole line and its whole mark.
+  const cut = await page.locator('[data-journey-state="top"] [data-journey-pane]').evaluateAll((panes) =>
+    panes.filter((p) => {
+      const box = p.getBoundingClientRect();
+      return [...p.children].some((c) => {
+        const r = c.getBoundingClientRect();
+        return r.top < box.top - 0.5 || r.bottom > box.bottom + 0.5 || r.right > box.right + 0.5;
+      });
+    }).length,
+  );
+  expect(cut).toBe(0);
+  await expect(page.locator('[data-journey-state="top"] [data-journey-pane="d"]')).toHaveAttribute("data-mark", "pick");
+
+  await page.locator('[data-journey-mode-option="controls"]').click();
+  const click = page.locator('[data-journey-answer^="a value:click:"]');
+  await expect(click).toHaveCount(3);
+  await expect(click.nth(0)).toContainText("Adds it");
+  await expect(click.nth(1)).toContainText("Replaces the pick with it");
+  await expect(click.nth(2)).toContainText("nothing");
+  await click.nth(1).getByRole("button").click();
+  await expect(page).toHaveURL(/jfind=panes-differ/);
+  await expect(click.locator(".jr-cell-on")).toHaveCount(3);
 });

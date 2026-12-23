@@ -238,7 +238,8 @@ viewport:
 ```
 
 - **A state inherits.** `from` names the state it comes from, and the state lists only what changed. `shows` maps a pane to a surface; `null` empties the pane.
-- **`pick`** is what the person has picked, or `null` for nothing. Say it on the first state; the states that come from it inherit it. **`about`** says what each pane marks as picked: the same words when it marks the pick, other words when it shows something else, `null` when it marks nothing. A new `pick` clears what the parent state said, so say `about` again.
+- **`pick`** is what the person has picked, or `null` for nothing. Say it on the first state; the states that come from it inherit it. **`about`** says what each pane marks as picked: the same words when it marks the pick, other words when it shows something else, `null` when it marks nothing. A pane that shows the same pick in its own words, such as a filter bar that says "10 to 20" for two picked bars, says so with `{pick: 10 to 20}`. A new `pick` clears what the parent state said, so say `about` again.
+- **Several panes can be `at: main`**: a dashboard has one for each chart. **An overlay sits on top**: a state that only fills an `over` pane keeps the panes and the pick beneath it, so opening it loses nothing. What the overlay says it shows (`about`) is still compared with the rest.
 - **An action** is one gesture (`click`, `double-click`, `right-click`, `hover`, `drag`, `type`, `scroll`, or `key <name>`) on one `object` in one surface. Leave `in` out for a key that works anywhere. Without `when`, it works in every state that shows its surface with no overlay over it. Write `object:`, never `on:`, which YAML reads as `true`.
 - **Facts about an action:** `back` (what takes the person back, or `none`), `hint` (where the screen says the action exists, or `false`), `uses_pick`, `results` (when one control can do several things) with `tells` (what shows which one, or `false`), and `cite` (`file::symbol`).
 - **`does: nothing`** records a gesture you tried that did nothing. That is a fact. A gesture the map leaves out is not.
@@ -251,10 +252,11 @@ Every field is something a screenshot or the code can prove wrong. Do not write 
 | `panes-disagree` | Two panes on screen together show different things as picked. |
 | `pick-lost` | An action changes the view and drops the pick. |
 | `two-results` | One gesture on one object in one pane does different things in different states. |
+| `panes-differ` | One gesture on one object does different things in different panes: a second click adds in the bars and replaces in the next chart. One finding for the gesture, with every pane's answer. |
 | `unclear-result` | One control can do several things and nothing tells which. |
 | `no-way-back` | Nothing takes the person back. |
 | `one-pane-only` | A gesture works on an object in one pane and does nothing on it in another pane beside it. A context menu often belongs there. |
-| `unhinted` | Nothing on screen says the action exists. |
+| `unhinted` | Nothing on screen says the action exists. One finding for each gesture, naming every object and pane it works on. |
 | `pick-ignored` | An action starts with something picked and does not use it. A command palette that ignores the selection is the usual case. |
 
 - **A missing fact is never a finding.** It is listed under NOT SAID, for you to look up in the app.
@@ -265,7 +267,7 @@ Every field is something a screenshot or the code can prove wrong. Do not write 
 `show --viewport` also reads the block two more ways, and neither adds a finding:
 
 - **CHANGES** groups the open findings by the one change that would close them, most findings first and missing hints last. In the view, **Copy as a task** gives the change with its findings, screenshots, code and done condition.
-- **CONTROLS** lays out one gesture on one object across every pane that shows the object. A row that changes its answer, or says `nothing` beside a pane where it works, is where a context menu or a key belongs. **`?` marks a combination nobody has tried.** Try each one in the app, then add what it does (`does: nothing` when nothing happens). An object that a pane shows but no action names stays off the grid, so name at least one action for it.
+- **CONTROLS** lays out one gesture on one object across every pane that shows the object. A row that changes its answer, or says `nothing` beside a pane where it works, is where a context menu or a key belongs. **`?` marks a combination nobody has tried.** Try each one in the app, then add what it does (`does: nothing` when nothing happens). With more than eight columns the view lists each gesture by result instead: what it does, then every pane where it does that. An object that a pane shows but no action names stays off the grid, so name at least one action for it.
 
 The Journeys view gains **Controls** (that grid) and **States** for such a map: each state is a small drawing of the window, in a row per main view. A tinted pane is one the state changed; a dot says whether a pane marks the pick. Pick a finding to light the states and actions it stands on and to see its screenshots in order (`j` and `k` step through them), or a state to see its screenshot and everything a person can do there.
 
