@@ -698,6 +698,8 @@ def report(res: dict) -> str:
         out.append(ran)
         if t := res.get("together"):
             out.append(f"With all of them undone at once, {t['test']} fails: they protect the same behavior, so do not delete them all.")
+        if any(len(s["edits"]) > 1 for s in res["survivors"]):
+            out.append("Edits with one ID were undone together.")
         out.append("Add a test that fails without the edit, or delete the edit.")
     counts = [f"{c['protected']} protected", f"{c['survived']} not needed by these tests"]
     counts += [f"{c['load']} could not be undone alone"] if c["load"] else []
