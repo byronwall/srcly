@@ -2784,11 +2784,12 @@ def test_undo_reaches_a_package_that_an_editable_install_takes_from_the_checkout
 
 
 def test_undo_does_not_count_a_missing_renamed_module_as_a_test_that_needs_the_edit(repo, capsys):
-    (repo / "labels.py").write_text("def a(x):\n    return x\n")
+    (repo / "labels").mkdir()
+    (repo / "labels/__init__.py").write_text("def a(x):\n    return x\n")
     go = "def go(x):\n    from labels import a\n    return a(x)\n\n\ndef up(x):\n    return x\n"
     (repo / "go.py").write_text(go)
     _commit(repo, "old")
-    (repo / "labels.py").rename(repo / "words.py")
+    (repo / "labels").rename(repo / "words")
     (repo / "go.py").write_text(go.replace("labels", "words").replace("return x\n", "return x + 1\n"))
     (repo / "test_go.py").write_text("from go import go, up\n\n\ndef test_go():\n    assert go(1) == 1\n\n\ndef test_up():\n    assert up(1) == 2\n")
     subprocess.run(["git", "add", "-A"], cwd=repo, check=True)

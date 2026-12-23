@@ -191,7 +191,8 @@ def _params(node, scope: tuple[str, ...]) -> tuple[tuple, Params] | None:
         made = next((c for c in inner if c.type == "function_definition" and gen._own_name(c) == "__init__"), None)
         if made is None:  # a dataclass or a model: its typed fields
             rows = [c.named_children[0] for c in inner if c.type == "expression_statement" and c.named_child_count]
-            rows = [a for a in rows if a.type == "assignment" and a.child_by_field_name("type") is not None]
+            rows = [a for a in rows if a.type == "assignment" and a.child_by_field_name("type") is not None
+                    and not re.search(r"\binit=False|:\s*(?:\w+\.)?ClassVar\b", gen._text(a))]
             if not rows:
                 return None
             names = {a: gen._text(a.child_by_field_name("left")) for a in rows}
@@ -353,6 +354,11 @@ class UndoEdit:
         return [self.file.rel, list(self.at.key) if self.at else "added"]
 
 
+def module_name(path: Path) -> str:
+    """What an import calls the file: its stem, or its folder for an ``__init__.py`` or an ``index.ts``."""
+    return path.parent.name if path.stem in ("__init__", "index") else path.stem
+
+
 def lines_of(src: bytes) -> list[bytes]:
     """Lines as Git counts them: only ``\\n`` ends one."""
     return re.findall(rb"[^\n]*\n|[^\n]+", src)
@@ -486,10 +492,9 @@ class Change:
         if decl.scope or not same:
             return False
         imported = {n.text for n in facts.names if n.how == "import"}
-        module = home.path.stem if home.path.stem not in ("__init__", "index") else home.path.parent.name
         # An import statement and a re-export name it and are no ``use`` of an imported name.
         return any(n.how == "import" or n.how == "source" or n.how == "use" and decl.text in imported
-                   or n.how == "member" and module in imported for n in same)
+                   or n.how == "member" and module_name(home.path) in imported for n in same)
 
     def _needs(self, e: UndoEdit) -> set[UndoEdit]:
         out: set[UndoEdit] = set()

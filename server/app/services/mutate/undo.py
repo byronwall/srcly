@@ -257,7 +257,7 @@ def verdict(base: Tests, got: Tests, unit, others, gone=()) -> Verdict:
     test's opinion: it names the edits to undo too (``grow``), or the unit does not load. ``gone`` are the files the
     change deleted or renamed, which no undo brings back: old text that imports one cannot run.
     """
-    modules = {Path(f).stem for f in gone}
+    modules = {edits.module_name(Path(f)) for f in gone}
     if got.outcome == "timeout":
         return Verdict("timeout", got.why)
     new = {k: v for k, v in got.failed.items() if k not in base.failed}
@@ -366,15 +366,16 @@ class Step:
     limit: float = 0.0
 
 
-def open_box(top: Path, run_dir: Path, cmd: list[str], life, files: list[edits.CodeFile], notes: list[str]) -> mutate.Box:
+def open_box(top: Path, run_dir: Path, cmd: list[str], life, change: list[edits.UndoEdit], rows: list[dict]) -> mutate.Box:
     """
     The run's copy, where a package of this repository that the tests import by name is the copy's own too, not the
     checkout's: through ``node_modules`` (with its build folders), or through an editable install in the venv. An edit
-    undone in the copy would else change nothing that such a test loads.
+    undone in the copy would else change nothing that such a test loads. A package whose entry is a build still hides the
+    undo from the others' tests, and srcly does not build: ``rows`` (one per edit of ``change``) then say so.
     """
     from app.services.findings.verify import copy_ignored
 
-    box = mutate.open_copy(top, run_dir, cmd, life, {f.rel: f.new for f in files}, workspace_in_copy=True)
+    box = mutate.open_copy(top, run_dir, cmd, life, {e.file.rel: e.file.new for e in change}, workspace_in_copy=True)
     packages: set[Path] = set()
     paths: list[str] = []
     for d in box.guard.dirs:
@@ -387,12 +388,13 @@ def open_box(top: Path, run_dir: Path, cmd: list[str], life, files: list[edits.C
             paths += [os.path.dirname(p) for p in re.findall(r"""['"](/[^'"]+)['"]""", f.read_text(errors="replace"))]
     for p in sorted(packages):
         rel, manifest = p.relative_to(top).as_posix(), p / "package.json"
-        if not manifest.is_file() or not any(f.path.is_relative_to(p) for f in files):
+        if not manifest.is_file():
             continue
         entries = re.findall(r"""["'](?:\./)?([\w./-]+\.[cm]?jsx?)["']""", manifest.read_text())
         if any((p / e).is_file() and not (box.copy / rel / e).exists() for e in entries):
-            notes.append(f"other packages load {rel} as it was last built, and --undo does not build it: only its own tests can notice "
-                         "an edit in it")
+            for e, row in zip(change, rows):
+                if e.file.path.is_relative_to(p):
+                    row["built"] = rel
     if packages:
         copy_ignored(box.copy, top, {p.relative_to(top).as_posix() for p in packages})
     here = [p for p in dict.fromkeys(paths) if runners.Checkout(top).place(p) is not None]
@@ -456,7 +458,7 @@ def run(result: dict, commit: str | None, base: str | None, cmd: list[str], test
     ran: list[Step] = []  # the steps that judged the edits
     life.planned = lambda: [r | {"tests": [os.path.relpath(top / t, cwd) for s in ran for t in s.tests]}
                             for r in records.values()]
-    box = open_box(top, run_dir, cmd, life, change.files, notes)
+    box = open_box(top, run_dir, cmd, life, change.edits, result["edits"])
     result["copy_s"] = box.secs
     bench = Bench(box, change.files, top, run_dir)
     life.own("runner", bench.close)
@@ -688,7 +690,7 @@ def replay(result: dict, record: dict, cmd: list[str], tests: list[str], timeout
     if gone := [t for t, f in zip(tests, listed) if not f.exists()]:
         raise SystemExit(f"srcly mutate: --tests: {', '.join(gone)} not found")
     rels = [f.relative_to(top).as_posix() for f in listed]
-    box = open_box(top, run_dir, cmd, life, files, notes)
+    box = open_box(top, run_dir, cmd, life, unit, result["edits"])
     bench = Bench(box, files, top, run_dir)
     life.own("runner", bench.close)
     life.to("baseline")
@@ -756,6 +758,8 @@ def report(res: dict) -> str:
                 break
             out.append(f"{r['file']}:{r['line']} [{uid}]")
             out += _sample(r["old"], "-") + _sample(r["new"], "+")
+            if r.get("built"):
+                out.append(f"  ? not certain: tests of other packages load the last build of {r['built']}, which still holds this edit")
         out.append("")
     if res["survivors"]:
         ran = f"{mutate._n(passed, 'test')} in {mutate._n(len(res['tests']), 'file')} pass without " + (
