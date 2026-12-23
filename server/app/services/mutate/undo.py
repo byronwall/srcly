@@ -28,6 +28,7 @@ from app.services.mutate import command as mutate
 from app.services.mutate import mutants as gen
 
 BUDGET = 300.0  # seconds for the wider tests
+SLOW = 20.0  # seconds before a wider step is cut into its files, which run last, one at a time
 CHUNK = 8  # test files per wider step: each has its own baseline, so a killed edit drops out early
 LEVELS = 3  # tests that import a changed file, then a file that imports one, then one more
 LOAD = re.compile(r"\b(NameError|UnboundLocalError|ImportError|ModuleNotFoundError|AttributeError|TypeError|ReferenceError|"
@@ -386,7 +387,8 @@ def run(result: dict, commit: str | None, base: str | None, cmd: list[str], test
     steps = [Step(first), *(Step(wide[i : i + CHUNK]) for i in range(0, len(wide), CHUNK))]
 
     records: dict[str, dict] = {}
-    life.planned = lambda: [r | {"tests": [os.path.relpath(top / t, cwd) for s in steps if s.base for t in s.tests]}
+    ran: list[Step] = []  # the steps that judged the edits
+    life.planned = lambda: [r | {"tests": [os.path.relpath(top / t, cwd) for s in ran for t in s.tests]}
                             for r in records.values()]
     box = mutate.open_copy(top, run_dir, cmd, life, {f.rel: f.new for f in change.files})
     result["copy_s"] = box.secs
@@ -423,6 +425,7 @@ def run(result: dict, commit: str | None, base: str | None, cmd: list[str], test
         return ""
 
     done: dict[tuple, Verdict] = {}
+    needed = dict(units)  # the names alone, before any run adds to a group
 
     def judge(s: Step, unit) -> Verdict:
         k = (id(s), unit)
@@ -437,7 +440,7 @@ def run(result: dict, commit: str | None, base: str | None, cmd: list[str], test
         while True:
             unit = units[e]
             # A test needs an edit that needs this one: no run of its own.
-            user = next((x for x in unit if x is not e and x in status and status[x].status == "protected" and units[x] < unit), None)
+            user = next((x for x in needed[e] if x is not e and x in status and status[x].status == "protected" and units[x] < unit), None)
             if user:
                 status[e] = Verdict("protected", f"edit {user.n} needs it, and a test needs that one", status[user].test)
                 return
@@ -488,33 +491,33 @@ def run(result: dict, commit: str | None, base: str | None, cmd: list[str], test
     for e in sorted(units, key=order):
         settle(e, [main])
 
-    ran = [main]
+    ran.append(main)
     alive = lambda: {units[e] for e in units if status[e].status == "survived"}  # noqa: E731
     skipped_steps: list[str] = []
-    for s in steps[found + 1 :]:
-        if not alive():
-            break
+    queue = collections.deque(steps[found + 1 :])
+    while queue and alive():
+        s = queue.popleft()
         if left() <= 0:
             skipped_steps += s.tests
             continue
+        # The baseline, then one run for each survivor, must fit in the time that is left.
         t0 = time.perf_counter()
-        why = baseline(s, max(left(), mutate.MIN_LIMIT))
-        # Every survivor or none runs a step, so one sentence says what ran for all of them.
-        cost = s.base.secs * len(alive()) if s.base else 0
-        if s.base is None and left() > time.perf_counter() - t0:
+        share = left() / (1 + len(alive()))
+        limit = min(share, SLOW) if len(s.tests) > 1 else share
+        why = baseline(s, limit)
+        cost = time.perf_counter() - t0
+        if s.base is None and cost >= limit:
+            if len(s.tests) > 1:
+                queue += [Step([t]) for t in s.tests]
+            else:
+                skipped_steps += s.tests
+        elif s.base is None:
             notes.append(f"{mutate._some(s.tests)} did not run on the change as it is ({mutate._one_line(why, 100)}), left out")
-        elif s.base is None or time.perf_counter() - t0 + cost > left():
-            skipped_steps += s.tests
-            s.base = None
         else:
             ran.append(s)
             for e in sorted((e for e in units if status[e].status == "survived"), key=order):
                 settle(e, ran)
         spent += time.perf_counter() - t0
-    for s in steps:
-        if s not in ran:
-            s.base = None
-
     for u in alive():
         r = _record(u, top, cwd, result.get("command") or cmd)
         records[r["id"]] = r

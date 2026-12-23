@@ -2670,6 +2670,7 @@ def test_undo_groups_an_added_name_with_its_uses_and_skips_what_changes_nothing_
     ("a.py", "class A(B):\n    x: int = 0\n", "class A(B):\n    x: str = 0\n", False),  # a model reads its field types
     ("a.py", "def f(x):\n    if x:\n        g()\n    h()\n", "def f(x):\n    if x:\n        g()\n        h()\n", False),
     ("a.py", "CACHE_VERSION = 3\n", "CACHE_VERSION = 4\n", True),
+    ("a.py", 'DATE_FORMAT = "%Y"\n', 'DATE_FORMAT = "%d"\n', False),
     ("a.py", "LIMIT = 3\n", "LIMIT = 4\n", False),
     ("a.py", "Q = 'x'\n", "from typing import Any\nQ: Any = 'x'\n", True),
     ("a.py", "import a\n", "import a\nimport plugins\n", False),  # an unused import can be there for what it runs

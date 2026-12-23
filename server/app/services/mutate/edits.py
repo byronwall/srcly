@@ -42,7 +42,8 @@ MOVED = 20  # the least characters of code that count as moved, not as two equal
 FORMAT = frozenset({",", ";", ":", "(", ")", "?", "->"})  # punctuation whose meaning the tree's node types already carry
 SAME = {"optional_parameter": "required_parameter", "typed_default_parameter": "default_parameter"}  # one but for its type
 UNWRAP = frozenset({"as_expression", "satisfies_expression", "non_null_expression"})
-VERSION = re.compile(r"(?:^|_|[a-z])(?:VERSION|SCHEMA|REVISION|Version|Revision)$")
+VERSION = re.compile(r"(?:^|_|[a-z])(?:VERSION|SCHEMA|REVISION|FORMAT|Version|Revision)$")
+VERSION_TEXT = re.compile(r"""["']?v?\d+(?:[.-]\w+)*["']?""")  # 7, "v2", "1.4.0", and not "%Y-%m-%d" or SQL
 LOOKS = frozenset({"class", "className", "classList"})  # a JSX attribute that only styles
 
 
@@ -147,7 +148,7 @@ def _version_value(n) -> bool:
     if p is None or p.type not in ("assignment", "variable_declarator") or n.type not in ("integer", "number", "string"):
         return False
     name = p.child_by_field_name("left") or p.child_by_field_name("name")
-    return name is not None and bool(VERSION.search(gen._text(name)))
+    return name is not None and bool(VERSION.search(gen._text(name)) and VERSION_TEXT.fullmatch(gen._text(n)))
 
 
 def _message(text: str) -> bool:
