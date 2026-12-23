@@ -36,6 +36,7 @@ QUERY_TIMEOUT = 30.0
 BUILD_TIMEOUT = 600.0
 CANCEL_GRACE = 2.0
 STDERR_LINES = 64
+STDERR_DRAIN = 2.0
 
 
 class EngineError(Exception):
@@ -99,6 +100,7 @@ class EngineProcess:
         self.launch = launch
         self._env = env
         self._proc: subprocess.Popen | None = None
+        self._stderr_reader: threading.Thread | None = None
         self._lock = threading.Lock()
         self._write_lock = threading.Lock()
         self._pending: dict[int, _Pending] = {}
@@ -132,7 +134,8 @@ class EngineProcess:
             start_new_session=True,
         )
         threading.Thread(target=self._read_stdout, name=f"engine-stdout-{self._proc.pid}", daemon=True).start()
-        threading.Thread(target=self._read_stderr, name=f"engine-stderr-{self._proc.pid}", daemon=True).start()
+        self._stderr_reader = threading.Thread(target=self._read_stderr, name=f"engine-stderr-{self._proc.pid}", daemon=True)
+        self._stderr_reader.start()
 
     def handshake(self, timeout: float = HELLO_TIMEOUT) -> dict:
         hello = self.request("hello", {"protocol": PROTOCOL_VERSION, "root": str(self.root), "source": str(self.source)}, timeout=timeout)
@@ -345,7 +348,10 @@ class EngineProcess:
 
     def _crash(self, message: str) -> EngineCrashed:
         if self.crashed is None:
-            self.crashed = EngineCrashed(message, list(self.stderr_tail))
+            # A child that exited may still have output in its pipe: the reason it gave must be in the tail.
+            if self._stderr_reader and self._proc and self._proc.poll() is not None:
+                self._stderr_reader.join(STDERR_DRAIN)
+            self.crashed = self.crashed or EngineCrashed(message, list(self.stderr_tail))
         self._fail_all(None)
         return self.crashed
 
