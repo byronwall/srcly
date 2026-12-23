@@ -15,6 +15,8 @@ import difflib
 import re
 from typing import Any, Callable, Dict, Iterable, List, Optional
 
+import yaml
+
 from app.services.journeys_cite import tree
 
 # Every field schema v0 and its optional additions know, by level. A key outside these is almost always a typo
@@ -35,6 +37,8 @@ FIELDS = {
 
 # What each rule means, for `srcly journeys check --help`-style listings and the docs.
 RULES = {
+    "duplicate-key": "A mapping writes one key twice; only the last value is read.",
+    "bad-groups": "groups is not a mapping of id → region title.",
     "unknown-surface": "A step, via or transition names a surface the map does not have.",
     "bad-odds": "A step's p is not an estimate from 0 to 1.",
     "bad-effort": "A surface's effort is not a size (S, M, L or XL).",
@@ -93,6 +97,41 @@ EXISTS_TODAY = "exists today"
 def closest_hint(name: str, known: Iterable[str]) -> Optional[str]:
     match = difflib.get_close_matches(str(name), sorted(known), n=1, cutoff=0.6)
     return f"did you mean {match[0]!r}?" if match else None
+
+
+def repeated_keys(text: str) -> List[Dict[str, Any]]:
+    """
+    One ``duplicate-key`` problem per key a YAML mapping writes twice: the loader keeps only the last value and says
+    nothing. ``text`` must parse. A ``<<`` merge is not a repeat.
+    """
+    out: List[Dict[str, Any]] = []
+    todo: List[Any] = [yaml.compose(text, Loader=yaml.SafeLoader)]
+    walked = set()  # an alias repeats a node
+    while todo:
+        node = todo.pop()
+        if isinstance(node, yaml.SequenceNode) and id(node) not in walked:
+            todo.extend(node.value)
+        elif isinstance(node, yaml.MappingNode) and id(node) not in walked:
+            first: Dict[tuple, int] = {}
+            for key, value in node.value:
+                todo.append(value)
+                if not isinstance(key, yaml.ScalarNode) or key.tag == "tag:yaml.org,2002:merge":
+                    continue
+                line = key.start_mark.line + 1
+                if (key.tag, key.value) in first:
+                    out.append(
+                        {
+                            "severity": "error",
+                            "code": "duplicate-key",
+                            "line": line,
+                            "message": f"line {line}: key {key.value!r} repeats line {first[key.tag, key.value]}; only the last value is read",
+                            "fix": "rename one of the keys, or merge the two values under one",
+                        }
+                    )
+                else:
+                    first[key.tag, key.value] = line
+        walked.add(id(node))
+    return sorted(out, key=lambda p: p["line"])
 
 
 def missing_move_fix(a: str, b: str, transitions: List[Dict[str, Any]], surfaces: List[Dict[str, Any]], kind: str, groups: Optional[List[Dict[str, Any]]] = None) -> str:
