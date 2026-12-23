@@ -1279,6 +1279,20 @@ def test_a_window_with_many_panes_says_where_a_gesture_changes_its_meaning(tmp_p
     assert v["controls"]["views"][0]["title"] == "Sales"
     click = next(r for r in v["controls"]["rows"] if r["do"] == "click")
     assert [(a["kind"], a["places"]) for a in click["answers"]] == [("works", ["Bars"]), ("works", ["Line"]), ("dead", ["Table"])]
+    # An answer opens the findings of its own actions, and says where the map is silent.
+    part = _viewport(tmp_path, CHARTS.replace("{in: bars, object: a value, do: click,", "{in: bars, when: [home], object: a value, do: click,"))["viewport"]
+    click = next(r for r in part["controls"]["rows"] if r["do"] == "click")
+    does = {x["id"]: x["does"] for x in part["actions"]}
+    assert [(a["does"], [does[i] for i in a["actions"]], a["silent"]) for a in click["answers"]] == [
+        ("Adds it", ["Adds it"], [{"in": "bars", "states": ["picked", "open"]}]),
+        ("Replaces the pick with it", ["Replaces the pick with it"], []),
+        ("nothing", ["nothing"], []),
+    ]
+    # A menu drawn over the bare window, opened with a side panel and a pick beside it: it covers them and loses nothing.
+    bare = _viewport(tmp_path, CHARTS.replace("from: picked, shows: {over: menu}, about: {over: another bar}", "from: home, shows: {over: menu}"))["viewport"]
+    assert "pick-lost" not in {f["rule"] for f in bare["findings"]}
+    wrong = _viewport(tmp_path, CHARTS.replace("{pick: 10 to 20}", "{range: 10 to 20}"))
+    assert any("about bar is not words, null or the pick in other words" in p["message"] for p in wrong["problems"])
     # A reason on one pane's action closes that pane's answer only.
     tour = _viewport(tmp_path, CHARTS.replace("does: Copies it}", "does: Copies it, meant: {panes-differ: The line is a picture}}"))["viewport"]
     assert [f["meant"] for f in tour["findings"] if f["rule"] == "panes-differ"] == [None, "The line is a picture"]
