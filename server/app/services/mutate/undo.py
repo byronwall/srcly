@@ -682,7 +682,7 @@ def report(res: dict) -> str:
             if i == SHOWN:
                 rest = list(shown)[SHOWN:]
                 files = {rows[n]["file"]: ", ".join(str(rows[m]["line"]) for m in rest if rows[m]["file"] == rows[n]["file"]) for n in rest}
-                out.append(f"and {mutate._n(len(rest), 'edit')} that go with them: " + "; ".join(f"{f}:{at}" for f, at in files.items()))
+                out.append(f"also here, {mutate._n(len(rest), 'more edit')}: " + "; ".join(f"{f}:{at}" for f, at in files.items()))
                 break
             out.append(f"{r['file']}:{r['line']} [{uid}]")
             out += _sample(r["old"], "-") + _sample(r["new"], "+")
