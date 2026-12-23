@@ -28,6 +28,7 @@ from app.services.mutate import command as mutate
 from app.services.mutate import mutants as gen
 
 BUDGET = 300.0  # seconds for the wider tests
+SHOWN = 2  # edits of one place that the report shows in full; the rest are listed by line
 SLOW = 20.0  # seconds before a wider step is cut into its files, which run last, one at a time
 CHUNK = 8  # test files per wider step: each has its own baseline, so a killed edit drops out early
 LEVELS = 3  # tests that import a changed file, then a file that imports one, then one more
@@ -523,8 +524,8 @@ def run(result: dict, commit: str | None, base: str | None, cmd: list[str], test
         records[r["id"]] = r
     # A larger group that survives says all that its parts do.
     top_units = [u for u in alive() if not any(u < v for v in alive())]
-    top_units.sort(key=lambda u: min(e.n for e in u))
-    result["survivors"] = [{"id": _uid(u), "edits": sorted(e.n for e in u if not e.inert)} for u in top_units]
+    result["survivors"] = [{"id": _uid(u), "edits": sorted(e.n for e in u if not e.inert), "place": i}
+                           for i, g in enumerate(change.related(top_units)) for u in g]
     if len(top_units) > 1:
         both = change.unit(frozenset().union(*top_units))
         for s in ran:
@@ -629,7 +630,7 @@ def replay(result: dict, record: dict, cmd: list[str], tests: list[str], timeout
         v = verdict(base, bench.run(rels, timeout or max(mutate.MIN_LIMIT, 10 * base.secs)), unit, ())
     for row in result["edits"]:
         row.update(status=v.status, why=v.why, test=v.test)
-    result["survivors"] = [{"id": record["id"], "edits": [e.n for e in unit]}] if v.status == "survived" else []
+    result["survivors"] = [{"id": record["id"], "edits": [e.n for e in unit], "place": 0}] if v.status == "survived" else []
     result.update(counts={k: len(unit) if k == v.status else 0 for k in (*STATUS, "skipped")}, tests=rels, not_run=[],
                   runs=[{"tests": rels, "passed": base.passed, "skipped": base.skipped, "failing_before": sorted(base.failed),
                          "secs": round(base.secs, 2)}])
@@ -663,14 +664,27 @@ def report(res: dict) -> str:
     top, c = Path(res["checkout"]["top"]), res["counts"]
     cwd = Path.cwd()
     live = sum(c[k] for k in STATUS)
-    out = [f"{head}: {c['survived']} of {mutate._n(live, 'edit')} not needed by any test that ran", ""]
+    places: dict[int, list[dict]] = {}
+    for s in res["survivors"]:
+        places.setdefault(s["place"], []).append(s)
+    where = f", in {mutate._n(len(places), 'place')}" if len(res["survivors"]) > 1 else ""
+    out = [f"{head}: {c['survived']} of {mutate._n(live, 'edit')} not needed by any test that ran{where}", ""]
     skips = sum(r["skipped"] for r in res["runs"])
     before = sum(len(r["failing_before"]) for r in res["runs"])
     passed = sum(r["passed"] for r in res["runs"])
-    for s in res["survivors"]:
-        for i, n in enumerate(s["edits"]):
+    for group in places.values():
+        shown: dict[int, str] = {}  # each edit once, under the first id that undoes it
+        for s in group:
+            for n in s["edits"]:
+                shown.setdefault(n, s["id"])
+        for i, (n, uid) in enumerate(shown.items()):
             r = rows[n]
-            out.append(f"{r['file']}:{r['line']}" + (f" [{s['id']}]" if not i else " (undone together with the one above)"))
+            if i == SHOWN:
+                rest = list(shown)[SHOWN:]
+                files = {rows[n]["file"]: ", ".join(str(rows[m]["line"]) for m in rest if rows[m]["file"] == rows[n]["file"]) for n in rest}
+                out.append(f"and {mutate._n(len(rest), 'edit')} that go with them: " + "; ".join(f"{f}:{at}" for f, at in files.items()))
+                break
+            out.append(f"{r['file']}:{r['line']} [{uid}]")
             out += _sample(r["old"], "-") + _sample(r["new"], "+")
         out.append("")
     if res["survivors"]:

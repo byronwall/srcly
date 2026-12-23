@@ -16,6 +16,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field, replace
 from pathlib import Path
+from typing import NamedTuple
 
 from app.services.mutate import caller
 from app.services.mutate import mutants as gen
@@ -63,10 +64,18 @@ class Name:
         return self.how in ("declare", "import") and not (self.scope and self.scope[-1].startswith("c:"))
 
 
+class Params(NamedTuple):
+    lines: tuple[int, int]
+    text: str
+    required: frozenset[str]
+
+
 @dataclass
 class Facts:
     tokens: list[str] = field(default_factory=list)
     names: list[Name] = field(default_factory=list)
+    params: dict[tuple, Params] = field(default_factory=dict)  # (scope, function) of a Python function
+    calls: list[tuple[str, str, int, int]] = field(default_factory=list)  # Python: the callee's last name, arguments, lines
 
     def declared(self) -> set[tuple]:
         return {(n.scope, n.text) for n in self.names if n.how in ("declare", "import", "attr")}
@@ -236,6 +245,13 @@ def read(path: Path, src: bytes) -> Facts:
             if live:
                 raw.append((gen._text(source).strip("'\"") if source is not None else "", bound))
             continue
+        if py and t == "call" and (args := n.child_by_field_name("arguments")) is not None:
+            text = " ".join(gen._text(args).split())
+            out.calls.append((gen._callee_parts(n)[1], text, n.start_point.row + 1, n.end_point.row + 1))
+        if py and t == "function_definition" and (params := n.child_by_field_name("parameters")) is not None:
+            need = frozenset(gen._text(next(_leaves(p))) for p in params.named_children if p.type in ("identifier", "typed_parameter"))
+            out.params[scope, gen._own_name(n)] = Params((params.start_point.row + 1, params.end_point.row + 1),
+                                                         " ".join(gen._text(params).split()), need)
         inner = scope
         if t in gen.FN or t in gen.CONTAINERS:
             inner = (*scope, f"{'c' if t in gen.CONTAINERS else 'f'}:{gen._own_name(n) or ''}")
@@ -250,8 +266,8 @@ def read(path: Path, src: bytes) -> Facts:
             out.tokens.append(tok)
             continue
         module, bound = tok
-        # An unused import may be there for its side effects: only one that a type alone uses is left out.
-        kept = sorted({spec for name, spec in bound if name in alive or name not in typed})
+        # An unused import may be there for its side effects: only one that a type alone uses is left out. ``typing`` has none.
+        kept = sorted({spec for name, spec in bound if name in alive or name not in typed and module != "typing"})
         if kept or not bound:
             out.tokens.append(f"import {module}: {', '.join(kept)}")
     return out
@@ -390,6 +406,17 @@ def build_file(rel: str, path: Path, old: bytes | None, new: bytes, hunks: list[
     return f
 
 
+def _calls_new(sig: UndoEdit, call: UndoEdit) -> list[tuple[Params, Params]]:
+    """The parameter lists, old and new, that ``sig`` changed and that a call which ``call`` changed passes arguments to."""
+    def hits(lines, a: int, b: int) -> bool:
+        return lines[0] <= b and a <= lines[1]
+
+    was, now = sig.file.old_facts.params, sig.file.new_facts.params
+    names = {k[1]: (was[k], p) for k, p in now.items() if k in was and was[k].text != p.text and hits(sig.new_lines, *p.lines)}
+    before = {c[:2] for c in call.file.old_facts.calls}
+    return [names[c[0]] for c in call.file.new_facts.calls if c[0] in names and c[:2] not in before and hits(call.new_lines, *c[2:])]
+
+
 class Change:
     """The code files of one change, their edits numbered in file order, and the groups they must be undone in."""
 
@@ -436,6 +463,8 @@ class Change:
             gone = {n for n in d.old if n.binds and (n.scope, n.text) in dwas - dnow}
             if any(self._uses(e, n, d.file, old=True) for n in gone):
                 out.add(d)  # e's old text uses a name d removed
+            elif _calls_new(e, d) or any(new.required - old.required for old, new in _calls_new(d, e)):
+                out.add(d)  # a call and the parameters it passes: one without the other is a TypeError, which a route can hide
         return out
 
     def _moves(self) -> None:
@@ -457,7 +486,8 @@ class Change:
         if e.new or e.at is None or not e.old or e.at.new == "":
             return False
         gone = {n.text for n in e.old if n.how in ("declare", "import") and not n.scope}
-        used = {n.text for f in self.files for n in f.new_facts.names}
+        imports = all(n.how != "declare" for n in e.old)  # an import serves its own file alone
+        used = {n.text for f in ([e.file] if imports else self.files) for n in f.new_facts.names}
         if not gone or gone & used:
             return False
         root = gen._parse(e.file.path, e.file.old, gen.language(e.file.path))
@@ -467,6 +497,29 @@ class Change:
                  "class_declaration", "lexical_declaration", "export_statement", "interface_declaration", "type_alias_declaration")
         return all(n.type in plain and e.old_lines[0] <= n.start_point.row + 1 and n.end_point.row + 1 <= e.old_lines[1]
                    for n in nodes)
+
+    def related(self, units: list[frozenset[UndoEdit]]) -> list[list[frozenset[UndoEdit]]]:
+        """
+        Groups the units that one missing test most likely explains: they share an edit, one names what another adds (a
+        class's members too), or no edit of their file is noticed.
+        """
+        seen = {e for u in units for e in u}
+        whole = {f for f in self.files if all(e in seen for e in f.edits if not e.inert)}
+
+        def adds(u) -> set[str]:
+            return {n.text for e in u for n in e.new if n.how != "use" and n.how != "kwarg"
+                    and (n.scope, n.text) not in e.file.old_facts.declared() and (n.how != "declare" or not n.scope or n.scope[-1].startswith("c:"))}
+
+        def linked(u, v) -> bool:
+            return bool(u & v) or bool({e.file for e in u} & {e.file for e in v} & whole) or any(
+                n.text in adds(a) for a, b in ((u, v), (v, u)) for e in b for n in e.new)
+
+        groups: list[list[frozenset[UndoEdit]]] = []
+        for u in units:
+            near = [g for g in groups if any(linked(u, v) for v in g)]
+            groups = [g for g in groups if g not in near] + [[*(v for g in near for v in g), u]]
+        first = lambda u: min(e.n for e in u)  # noqa: E731
+        return sorted((sorted(g, key=first) for g in groups), key=lambda g: first(g[0]))
 
     def unit(self, start) -> frozenset[UndoEdit]:
         """The edits to undo with ``start``: what they need, and the nearest edits until each file parses again."""

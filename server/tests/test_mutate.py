@@ -2665,6 +2665,19 @@ def test_undo_groups_an_added_name_with_its_uses_and_skips_what_changes_nothing_
     assert unit(imp) == {imp, fee, use}
 
 
+@pytest.mark.parametrize("param, call_alone", [("root", False), ("root=None", True)])
+def test_undo_keeps_a_changed_parameter_list_with_the_calls_that_pass_it(repo, param, call_alone):
+    # A route turns the TypeError of one half alone into a 500, which reads as a test that needs the edit.
+    old = "def job(path):\n    return path\n\n\ndef route(path, root):\n    return job(path)\n"
+    (repo / "api.py").write_text(old)
+    _commit(repo, "old")
+    (repo / "api.py").write_text(old.replace("job(path):", f"job(path, {param}):").replace("job(path)\n", "job(path, root)\n"))
+    change, _ = undo.select(repo, repo, None, None)
+    sig, call = change.edits
+    assert change.unit([sig]) == {sig, call}
+    assert change.unit([call]) == ({call} if call_alone else {sig, call})
+
+
 @pytest.mark.parametrize("name, old, new, inert", [
     ("a.py", "def f(x):\n    return x\n", "def f(x: int) -> int:\n    \"\"\"Doc.\"\"\"\n    return (x)\n", True),
     ("a.py", "class A(B):\n    x: int = 0\n", "class A(B):\n    x: str = 0\n", False),  # a model reads its field types
