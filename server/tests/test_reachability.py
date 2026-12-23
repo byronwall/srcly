@@ -383,14 +383,15 @@ def test_a_published_library_keeps_its_api_through_its_build_config(tmp_path: Pa
         'import { viaName } from "lib/src/lib/dsl";\nimport { panel } from "formats/panel";\nvoid import("lib").then((m) => m.Main(viaName, panel));\n',
     )
 
-    # One output folder per module format, and no config that maps it. `dist/panel/` is no format folder: it is not `src/index.ts`.
+    # Outputs in `dist/` itself and in one folder per module format, and no config that maps them. `dist/panel/` is no format folder: it is not `src/index.ts`.
     formats = root / "packages" / "formats"
     _write(
         formats / "package.json",
         '{"name": "formats", "exports": {".": "./dist/esm/index.js", "./utils": {"types": "./dist/types/utils.d.ts", "require": "./dist/cjs/utils.cjs"},'
-        ' "./hooks/*": "./dist/esm/production/hooks/*.js", "./panel": "./dist/panel/index.js"}}',
+        ' "./hooks/*": "./dist/esm/production/hooks/*.js", "./panel": "./dist/panel/index.js",'
+        ' "./flat/a": "./dist/flat/a.js", "./deep/b": {"require": "./dist/cjs/deep/b.cjs"}}}',
     )
-    for name in ("index", "utils", "hooks/use", "panel", "dead"):
+    for name in ("index", "utils", "hooks/use", "panel", "flat/a", "deep/b", "dead"):
         _write(formats / "src" / f"{name}.ts", f"export const {name.split('/')[-1]} = 1;\n")
 
     # A package with no source of its own, built from the shared `src/`: its declarations mirror that tree.
