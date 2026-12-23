@@ -148,6 +148,8 @@ A Python root uses the same engine contracts as TypeScript. `engine/python/srcly
 - In `x = f(x)`, the read on the right sees the earlier `x`.
 - `global X` binds and reads the module's `X`; `nonlocal X` the nearest enclosing function's. Loads join their bindings after every body of the module is walked, so the order of the functions does not matter.
 - Module state: a write to a module name's constant key or attribute (`CURRENT["theme"] = theme`) can be what any read of that key in the module sees (partial, flow-insensitive). A read of another key is not joined.
+- A key made only of constants (`rows[-1]`, `rows[1:3]`, `df[["a", "b"]]`) picks what is read and is no origin of the value. A key with a name in it (`rows[i]`, `rows[i:3]`) keeps every part.
+- A statement that awaits a call outside the program (`await asyncio.sleep(delay)`) stops at that call as external code, as the call without `await` does.
 - A function returned as a value (`return apply`) goes to the caller of the function that returns it. When that function is an entry (nothing calls, holds, decorates or registers it), the closure's returns leave the program as `return`. Returned by a function the program calls, the closure escapes, and its return stays an unproven hand-off.
 - A call of a local `def` enters it. `to_ops = functools.partial(send, "ops")` bound once makes `to_ops(x)` a call of `send` with `"ops"` first.
 - `f(*items)` and `f(**options)` fill the parameters that nothing else binds: proven for a parameter with no default, partial otherwise.
