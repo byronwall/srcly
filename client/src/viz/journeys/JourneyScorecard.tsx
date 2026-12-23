@@ -5,8 +5,8 @@ import PathCard from "./PathCard";
 import { oddsText, resultTone, unscoredText, type JourneyMap, type Step } from "./model";
 
 // A map with scenarios opens here: one row per scenario, numbered in map order with its ID, with the best path of
-// each kind (click, agent, and the selected proposal's), the lift the proposal buys, its decision, and the step
-// where clicking loses the most people. Every column sorts. A row opens its scenario. What the proposal needs built
+// each kind (click, agent, and the selected proposal's) and, on one 0-100% scale, how far a power user and the
+// proposal get past a regular user today; then the lift, the decision, and the step where clicking loses the most. Every column sorts. A row opens its scenario. What the proposal needs built
 // is its own view (Build). Computed on the server (services/journeys_digest.py), the numbers `srcly journeys show`
 // prints.
 
@@ -15,7 +15,9 @@ const DECISION_RANK = { build: 4, weak: 3, power: 2, no: 1, unknown: 0 } as cons
 
 export default function JourneyScorecard(props: { map: JourneyMap; onScenario: (id: string) => void; onSurface: (id: string) => void }) {
   const a = () => props.map.analysis;
-  const kinds = createMemo(() => [...props.map.modalities.filter((k) => k !== "proposed"), "proposed"]);
+  // A map with no proposals has nothing to put under Proposed, Lift or Decision, whichever way it is read.
+  const proposes = () => props.map.proposals.length > 0 || !!a()?.scenarios.some((s) => s.best_proposed);
+  const kinds = createMemo(() => [...props.map.modalities.filter((k) => k !== "proposed"), ...(proposes() ? ["proposed"] : [])]);
   const title = (id?: string) => props.map.surfaces.find((s) => s.id === id)?.title ?? id ?? "";
   // Each kind's best scored path, as the server picked it (its first path when none is scored).
   const best = (s: Facts, kind: string) => s.paths.find((p) => p.id === s.best_by_kind[kind]) ?? null;
@@ -73,6 +75,7 @@ export default function JourneyScorecard(props: { map: JourneyMap; onScenario: (
     setSort((s) => (s?.key !== k ? { key: k, dir: 1 } : s.dir === 1 ? { key: k, dir: -1 } : null));
   const value = (s: Facts, key: Key): number | string => {
     if (key === "title") return s.title.toLowerCase();
+    if (key === "scale") return gap(s) ? -gap(s)!.points : 9;
     if (key === "lift") return s.lift ?? -9;
     if (key === "decision") return s.decision ? DECISION_RANK[s.decision.verdict] : -1;
     if (key === "drop") return title(dropOf(s)?.at).toLowerCase() || "~";
@@ -90,6 +93,23 @@ export default function JourneyScorecard(props: { map: JourneyMap; onScenario: (
       return c * s.dir || (number().get(x.id) ?? 0) - (number().get(y.id) ?? 0);
     });
   });
+  const pathOf = (s: Facts, id: string | null | undefined) => s.paths.find((p) => p.id === id) ?? null;
+  /** What each walk reaches on the shared scale: a regular user and a power user, today and proposed. */
+  const walks = (s: Facts) =>
+    ([
+      { who: "Regular user today", cls: "", p: pathOf(s, s.best_today) },
+      { who: "Power user today", cls: "jr-walk-power", p: pathOf(s, s.power?.today) },
+      { who: "Regular user, proposed", cls: "jr-walk-new", p: pathOf(s, s.best_proposed) },
+      { who: "Power user, proposed", cls: "jr-walk-new jr-walk-power", p: pathOf(s, s.power?.proposed) },
+    ] as const).flatMap((w) => (w.p && (w.p.odds != null || w.p.outcome) ? [{ ...w, p: w.p, at: w.p.outcome ? 0 : w.p.odds! }] : []));
+  const gap = (s: Facts) => {
+    const today = pathOf(s, s.best_today);
+    const power = pathOf(s, s.power?.today);
+    if (!today || power?.odds == null) return null;
+    return { points: Math.round((power.odds - (today.odds ?? 0)) * 100), odds: power.odds, saved: today.steps - power.steps };
+  };
+  const gapText = (g: { odds: number; saved: number }) =>
+    `${Math.round(g.odds * 100)}%, ${g.saved ? `${Math.abs(g.saved)} step${Math.abs(g.saved) === 1 ? "" : "s"} ${g.saved > 0 ? "fewer" : "more"}` : "same steps"}`;
   const verdictWord = { build: "Worth building", weak: "Small gain", power: "For power users", no: "Not on its own", unknown: "–" } as const;
 
   // A sortable head: the arrow keeps its room whether it shows or not, so sorting never widens a column.
@@ -118,9 +138,12 @@ export default function JourneyScorecard(props: { map: JourneyMap; onScenario: (
       </Show>
       <p class="jr-muted jr-small">
         Each cell is the best path of that kind: the share of read-in people who get there (the author's estimates per step, multiplied) · its steps. The shaded cell is the best way
-        today, which the lift is measured from. <b class="jr-score-proposal">{proposalName()}</b> is the proposal picked in the toolbar. Rest on a result to see its path step by step.
+        today<Show when={proposes()}>, which the lift is measured from. <b class="jr-score-proposal">{proposalName()}</b> is the proposal picked in the toolbar</Show>. Rest on a result to see its path step by step.
       </p>
       <p class="jr-score-key jr-muted jr-small" data-journey-score-key>
+        <span><i class="jr-walk" /> regular user</span>
+        <Show when={a()?.scenarios.some((s) => s.power)}><span><i class="jr-walk jr-walk-power" /> power user</span></Show>
+        <Show when={proposes()}><span><i class="jr-walk jr-walk-new" /> proposed</span></Show>
         <span><Mark kind="step" /> step</span>
         <span><Mark kind="proposed" /> proposed step</span>
         <span><Mark kind="loss" /> largest drop</span>
@@ -132,11 +155,14 @@ export default function JourneyScorecard(props: { map: JourneyMap; onScenario: (
         <thead>
           <tr>
             <Head k="title" label="Scenario" class="jr-score-name" />
+            <Head k="scale" label="Gets there, 0–100%" class="jr-score-scale" title="Sort by how much further a power user gets" />
             <For each={kinds()}>
               {(k) => <Head k={`kind:${k}`} label={k === "proposed" ? proposalName() : k[0].toUpperCase() + k.slice(1)} class={k === "proposed" ? "jr-score-num jr-score-path jr-score-propcol" : "jr-score-num jr-score-path"} />}
             </For>
+            <Show when={proposes()}>
             <Head k="lift" label="Lift" class="jr-score-num jr-score-lift" title="Sort by lift: the proposal's odds minus the best today, in points" />
             <Head k="decision" label="Decision" class="jr-score-verdict" />
+            </Show>
             <Head k="drop" label="Where clicking loses most" class="jr-score-drop" />
           </tr>
         </thead>
@@ -158,6 +184,17 @@ export default function JourneyScorecard(props: { map: JourneyMap; onScenario: (
                     <Show when={scen(s.id)?.question}>{scen(s.id)!.question} · </Show>
                     <span class="jr-scen-id">{s.id}</span>
                   </span>
+                </td>
+                <td class="jr-score-scale" data-journey-scale={s.id}>
+                  <span class="jr-scale" role="img" aria-label={walks(s).map((w) => `${w.who}: ${oddsText(w.p.odds, w.p.outcome)} in ${w.p.steps} steps`).join("; ") || "No estimates"}>
+                    <Show when={walks(s).length > 1}>
+                      <i class="jr-scale-span" style={{ left: `${Math.min(...walks(s).map((w) => w.at)) * 100}%`, right: `${100 - Math.max(...walks(s).map((w) => w.at)) * 100}%` }} />
+                    </Show>
+                    <For each={walks(s)}>{(w) => <i class={`jr-walk ${w.cls}`} style={{ left: `${w.at * 100}%` }} title={`${w.who}: ${oddsText(w.p.odds, w.p.outcome)} in ${w.p.steps} steps`} />}</For>
+                  </span>
+                  <Show when={gap(s)}>
+                    {(g) => <span class="jr-score-gap">{g().points ? "Power" : "Both"} {gapText(g())}</span>}
+                  </Show>
                 </td>
                 <For each={kinds()}>
                   {(k) => {
@@ -198,6 +235,7 @@ export default function JourneyScorecard(props: { map: JourneyMap; onScenario: (
                     );
                   }}
                 </For>
+                <Show when={proposes()}>
                 <td class="jr-score-num">
                   <Show when={s.lift != null} fallback={<span class="jr-muted">–</span>}>
                     <span classList={{ "jr-verdict-worse": s.lift! <= 0 }}>
@@ -211,6 +249,7 @@ export default function JourneyScorecard(props: { map: JourneyMap; onScenario: (
                     {(d) => <span class={`jr-decision jr-decision-${d().verdict}`}>{verdictWord[d().verdict]}</span>}
                   </Show>
                 </td>
+                </Show>
                 {/* The click path's biggest drop: the screen the proposal has to fix, which differs per scenario
                     (chat's drop is nearly always its answer page, so it would say the same thing on every row). */}
                 <td class="jr-small jr-score-drop">

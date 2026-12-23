@@ -34,7 +34,7 @@ export default function PathCard(props: {
       data-journey-pathcard={props.facts.id}
     >
       <div class="jr-pathcard-sum">
-        {oddsText(props.facts.odds, props.facts.outcome, props.facts.unscored_steps)} get there · {props.facts.steps} step{props.facts.steps === 1 ? "" : "s"}
+        {oddsText(props.facts.odds, props.facts.outcome, props.facts.unscored_steps)}{props.facts.outcome ? "" : " get there"} · {props.facts.steps} step{props.facts.steps === 1 ? "" : "s"}
       </div>
       <ol class="jr-pathcard-steps">
         <For each={kinds()}>
