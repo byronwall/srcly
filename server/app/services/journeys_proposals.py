@@ -516,10 +516,15 @@ def build_order(props: List[Dict[str, Any]], rows: List[Dict[str, Any]]) -> List
     return out
 
 
-def pick(raw: Dict[str, Any], structure: Set[str], paths: Dict[str, Set[str]] | Set[str]) -> Dict[str, Any]:
+def _user(path: Dict[str, Any]) -> str:
+    return digest.POWER if str(path.get("user") or "").strip().lower() == digest.POWER else digest.REGULAR
+
+
+def pick(raw: Dict[str, Any], structure: Set[str], paths: Dict[str, Set[Tuple[str, str]]] | Set[str]) -> Dict[str, Any]:
     """
     The raw map for one selection: today's items, the screens and moves of the proposals in ``structure``, and the
-    proposed paths of the proposals in ``paths`` (a set for every scenario, or a mapping scenario id → set).
+    proposed paths of the proposals in ``paths`` (a set for every scenario, or a mapping scenario id → a set of
+    ``(user, proposal)``).
     """
     out = dict(raw)
     out["surfaces"] = {sid: s for sid, s in raw["surfaces"].items() if not isinstance(s, dict) or s.get(TAG) in (None, *structure)}
@@ -530,31 +535,37 @@ def pick(raw: Dict[str, Any], structure: Set[str], paths: Dict[str, Set[str]] | 
             scenarios.append(s)
             continue
         sid = str(s.get("id") or f"s{i + 1}")
-        keep = paths.get(sid, set()) if isinstance(paths, dict) else paths
+        keep = paths.get(sid, set()) if isinstance(paths, dict) else {(user, pid) for user in (digest.REGULAR, digest.POWER) for pid in paths}
         s = dict(s)
-        s["paths"] = [p for p in _as_list(s.get("paths")) if not isinstance(p, dict) or p.get(TAG) is None or p.get(TAG) in keep]
+        s["paths"] = [p for p in _as_list(s.get("paths")) if not isinstance(p, dict) or p.get(TAG) is None or (_user(p), p[TAG]) in keep]
         scenarios.append(s)
     out["scenarios"] = scenarios
     return out
 
 
-def best_per_scenario(raw: Dict[str, Any], props: List[Dict[str, Any]]) -> Dict[str, Set[str]]:
-    """For All: each scenario keeps the paths of the one proposal whose best path gets the most people there."""
+def best_per_scenario(raw: Dict[str, Any], props: List[Dict[str, Any]]) -> Dict[str, Set[Tuple[str, str]]]:
+    """
+    For All: each scenario keeps the regular paths of the one proposal whose best path gets the most people there, and
+    the power paths of the one that does the most for power users. The two may be different proposals.
+    """
     order = {p["id"]: i for i, p in enumerate(props)}
-    out: Dict[str, Set[str]] = {}
+    out: Dict[str, Set[Tuple[str, str]]] = {}
     for i, s in enumerate(raw["scenarios"]):
         if not isinstance(s, dict):
             continue
         sid = str(s.get("id") or f"s{i + 1}")
-        best: Optional[Tuple[float, int, str]] = None
+        best: Dict[str, Tuple[tuple, str]] = {}
         for p in _as_list(s.get("paths")):
             if not isinstance(p, dict) or p.get(TAG) is None:
                 continue
             odds = _path_odds(p)
-            key = (odds if odds is not None else -1.0, -order.get(p[TAG], 0), p[TAG])
-            if best is None or key[:2] > best[:2]:
-                best = key
-        out[sid] = {best[2]} if best else set()
+            user = _user(p)
+            # At the same odds a power user takes the shorter path.
+            steps = len(_as_list(p.get("steps"))) if user == digest.POWER else 0
+            key = (odds if odds is not None else -1.0, -steps, -order.get(p[TAG], 0))
+            if user not in best or key > best[user][0]:
+                best[user] = (key, p[TAG])
+        out[sid] = {(user, pid) for user, (_, pid) in best.items()}
     return out
 
 
@@ -628,6 +639,8 @@ def summarize(meta: Dict[str, Any], m: Dict[str, Any], props: List[Dict[str, Any
         "moves": sum(1 for t in m["transitions"] if t.get("proposal") == meta["id"] or (meta["id"] == ALL and t.get("proposal"))),
         "scenarios": lifted,
         "covered": covered,
+        # The scenarios it makes better for a power user, by odds or by steps; points count regular users only.
+        "power": [{"scenario": s["id"], "path": s["power"]["proposed"], "text": s["power"]["text"]} for s in a["scenarios"] if (s["power"] or {}).get("better")],
         "lifted": sum(1 for x in lifted if (x["lift"] or 0) > 0),
         "points": round(points, 1),
         # Every screen it needs built: its own, then those of the proposals it uses; ``stood`` when one of its paths stands on it.

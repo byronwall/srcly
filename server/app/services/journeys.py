@@ -504,6 +504,10 @@ def _normalize(
             p["id"] = str(praw.get("id") or f"{scen['id']}-{j + 1}")
             p["name"] = str(praw.get("name") or p["id"])
             p["kind"] = str(praw.get("kind") or "click")
+            p["user"] = str(praw.get("user") or digest.REGULAR).strip().lower()
+            if p["user"] not in (digest.REGULAR, digest.POWER):
+                warn(f"{scen['id']} · {p['name']}: user {praw['user']!r} is not regular or power", scen["id"], code="bad-user", fix="user: power   # knows the shortcuts; leave it out for a regular user", scenario=scen["id"], path=p["id"])
+                p["user"] = digest.REGULAR
             p["end_shots"] = _shots(praw.get("end_shot"))
             p.pop("end_shot", None)
             steps = []

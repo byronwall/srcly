@@ -294,6 +294,7 @@
 .jr-decision { flex: none; font-weight: 600; }
 .jr-decision-build { color: var(--plc-success); }
 .jr-decision-weak { color: var(--plc-warning); }
+.jr-decision-power { color: var(--plc-success); }
 .jr-decision-no { color: var(--plc-error); }
 .jr-decision-unknown { color: var(--plc-on-muted); }
 

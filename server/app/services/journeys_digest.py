@@ -25,6 +25,10 @@ from typing import Any, Dict, Iterable, List, Optional, Tuple
 from app.services import journeys_viewport as viewport
 
 THINK = "think"
+# Who walks a path: a regular user, or a power user who knows the shortcuts. The two are never compared with each other.
+REGULAR, POWER = "regular", "power"
+# The lift that makes a proposal worth building: 15 points.
+WORTH = 0.15
 EXISTS_TODAY = "exists today"
 OUTCOMES = ("blocked", "wrong-result", "friction")
 # The outcomes that end a job: the app cannot do it, or it does it and the result is wrong.
@@ -90,6 +94,34 @@ def unscored_text(path: Dict[str, Any]) -> str:
 def _best(paths: List[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
     """The path that gets the most people there; between two at 0, a wrong result beats not possible."""
     return max(paths, key=lambda p: (p["odds"], _OUTCOME_RANK.get(p.get("outcome"), 2)), default=None)
+
+
+def _power(paths: List[Dict[str, Any]], today: Optional[Dict[str, Any]], proposed: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+    """
+    The same job for a person who knows the shortcuts: their best path today against the proposal's. A side with no
+    power path uses the regular one, which they can walk too. A power user mostly gains steps, not odds, so equal odds
+    in fewer steps is better. None when the scenario has no scored power path.
+    """
+    mine = [p for p in paths if p["user"] == POWER and p["odds"] is not None]
+    if not mine:
+        return None
+
+    def best(pool: List[Dict[str, Any]], other: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+        return min(pool, key=lambda p: (-p["odds"], -_OUTCOME_RANK.get(p["outcome"], 2), p["steps"]), default=other)
+
+    now = best([p for p in mine if p["kind"] != "proposed"], today)
+    then = best([p for p in mine if p["kind"] == "proposed"], proposed)
+    lift = round(then["odds"] - now["odds"], 4) if now and then else None
+    said = lambda p: f"{odds_text(p['odds'], p['outcome'])} in {_plural(p['steps'], 'step')}"  # noqa: E731
+    text = " → ".join([f"{said(now)} today ({now['name']})"] if now else []) + (f"{' → ' if now else ''}{said(then)} proposed ({then['name']})" if then else "")
+    return {
+        "today": now["id"] if now else None,
+        "proposed": then["id"] if then else None,
+        "lift": lift,
+        "steps_saved": now["steps"] - then["steps"] if now and then else None,
+        "better": lift is not None and not then["outcome"] and (lift >= WORTH or (lift >= 0 and then["steps"] < now["steps"])),
+        "text": text,
+    }
 
 
 def _state(p: Optional[Dict[str, Any]]) -> Optional[str]:
@@ -171,6 +203,7 @@ def _path(path: Dict[str, Any], verbs: Dict[str, str], unmapped: int) -> Dict[st
         "id": path["id"],
         "name": path["name"],
         "kind": path["kind"],
+        "user": path.get("user") or REGULAR,
         "steps": len(steps),
         "odds": odds,
         "outcome": outcome,
@@ -203,26 +236,31 @@ def analyze(m: Dict[str, Any]) -> Dict[str, Any]:
     walked_ids = set()
     stood: Dict[str, List[Dict[str, Any]]] = {}
     build: Dict[str, Dict[str, Any]] = {}
+    # The screens a scenario's regular paths need: its lift is theirs, not a power-only screen's.
+    regular_needs = set()
 
-    def need(at: str, scen_id: str) -> Dict[str, Any]:
+    def need(at: str, scen_id: str, power: bool) -> Dict[str, Any]:
         """A new screen the scenario needs built, with its page (``part_of``) when the page is new too."""
         entry = build.setdefault(
             at, {"surface": at, "title": surfaces[at]["title"], "scenarios": [], "steps": 0, "adds": [], "effort": surfaces[at].get("effort"), "page": _page(at, surfaces)}
         )
         if scen_id not in entry["scenarios"]:
             entry["scenarios"].append(scen_id)
+        if not power:
+            regular_needs.add((at, scen_id))
         return entry
     for scen in m["scenarios"]:
         paths = [_path(p, verbs, unmapped.get((scen["id"], p["id"]), 0)) for p in scen["paths"]]
-        today = [p for p in paths if p["kind"] != "proposed" and p["odds"] is not None]
-        proposed = [p for p in paths if p["kind"] == "proposed" and p["odds"] is not None]
+        regular = [p for p in paths if p["user"] != POWER]
+        today = [p for p in regular if p["kind"] != "proposed" and p["odds"] is not None]
+        proposed = [p for p in regular if p["kind"] == "proposed" and p["odds"] is not None]
         best_today = _best(today)
         best_proposed = _best(proposed)
         # Each kind's best scored path, else its first path (unscored): the comparison's cell for that kind.
         best_by_kind = {}
-        for p in paths:
+        for p in regular:
             if p["kind"] not in best_by_kind:
-                best_by_kind[p["kind"]] = (_best([x for x in paths if x["kind"] == p["kind"] and x["odds"] is not None]) or p)["id"]
+                best_by_kind[p["kind"]] = (_best([x for x in regular if x["kind"] == p["kind"] and x["odds"] is not None]) or p)["id"]
         needs: List[Dict[str, Any]] = []
         for raw in scen["paths"]:
             prev = None
@@ -244,15 +282,15 @@ def analyze(m: Dict[str, Any]) -> Dict[str, Any]:
                 adds = str(st.get("adds") or "").strip()
                 new_surface = surfaces.get(at, {}).get("status") == "proposed"
                 if adds and adds.lower().rstrip(".") != EXISTS_TODAY or new_surface:
-                    needs.append({"step": i + 1, "at": at, "adds": adds or None, "new_surface": new_surface})
+                    needs.append({"step": i + 1, "at": at, "adds": adds or None, "new_surface": new_surface, **({"power": True} if raw.get("user") == POWER else {})})
                 if new_surface:
-                    entry = need(at, scen["id"])
+                    entry = need(at, scen["id"], raw.get("user") == POWER)
                     entry["steps"] += 1
                     if adds and adds not in entry["adds"]:
                         entry["adds"].append(adds)
                     # A part cannot ship without its page: a new page is needed by every scenario that needs a part.
                     for page in _new_pages(at, surfaces):
-                        need(page, scen["id"])
+                        need(page, scen["id"], raw.get("user") == POWER)
         best_click = _best([p for p in today if p["kind"] == "click"])
         stale = set(m["freshness"].get("stale_surfaces") or [])
         # A step also goes stale when code it cites changed: its outcome may no longer hold.
@@ -285,6 +323,7 @@ def analyze(m: Dict[str, Any]) -> Dict[str, Any]:
                 "lift": round(best_proposed["odds"] - best_today["odds"], 4) if best_today and best_proposed else None,
                 "best_click": best_click["id"] if best_click else None,
                 "click_lift": round(best_proposed["odds"] - best_click["odds"], 4) if best_click and best_proposed else None,
+                "power": _power(paths, best_today, best_proposed),
                 "needs": needs,
                 "flags": flags,
                 "stale_steps": stale_steps,
@@ -296,8 +335,8 @@ def analyze(m: Dict[str, Any]) -> Dict[str, Any]:
     for b in build.values():
         share = 0.0
         for s in scenarios:
-            if s["id"] in b["scenarios"]:
-                screens = [x for x in build.values() if s["id"] in x["scenarios"]]
+            if (b["surface"], s["id"]) in regular_needs:
+                screens = [x for x in build.values() if (x["surface"], s["id"]) in regular_needs]
                 share += max(s["lift"] or 0, 0) / max(len(screens), 1)
         b["lift"] = round(share, 4)
         # Points a unit of work buys (an S is one unit, M two, L four, XL eight). None when the screen has no size.
@@ -306,14 +345,17 @@ def analyze(m: Dict[str, Any]) -> Dict[str, Any]:
     of_path = {(scen["id"], p["id"]): p.get("proposal") for scen in m["scenarios"] for p in scen["paths"]}
     closures = m.get("closures") or {}
     for s in scenarios:
-        pid = of_path.get((s["id"], s["best_proposed"]))
+        pid = of_path.get((s["id"], s["best_proposed"] or (s["power"] or {}).get("proposed")))
         uses = set(closures.get(pid) or []) - {pid}
-        s["decision"] = _decision(s, build, [x for x in m["surfaces"] if x.get("proposal") in uses], surfaces)
+        s["decision"] = _for_power(s, _decision(s, build, [x for x in m["surfaces"] if x.get("proposal") in uses], surfaces))
 
     unused = [t["id"] for t in m["transitions"] if (t["from"], t["to"]) not in walked and t["id"] not in walked_ids]
     # Ranking by value for cost mixes badly with unsized screens (an unsized +40 would sink under a sized +3), so the
     # list ranks by points per unit only once every screen has a size, and says which ones still need one.
-    rank = "value" if build and all(b["value"] is not None for b in build.values()) else "lift"
+    # A screen only a power walk needs adds no points, so its missing size does not change how the rest rank.
+    regular_screens = {at for at, _ in regular_needs}
+    unsized = [b["surface"] for b in build.values() if b["value"] is None and b["surface"] in regular_screens]
+    rank = "value" if build and not unsized else "lift"
     with_both = [s for s in scenarios if s["lift"] is not None]
     works = sum(1 for s in scenarios if "works-today" in s["flags"])
     lifted = sum(1 for s in with_both if s["lift"] > 0)
@@ -327,7 +369,7 @@ def analyze(m: Dict[str, Any]) -> Dict[str, Any]:
             if still:
                 headline += f"; {still} {'is' if still == 1 else 'are'} still not possible or wrong with the proposal"
         headline += "."
-    ranked = sorted(build.values(), key=lambda b: (-(b["value"] if rank == "value" else b["lift"]), -b["lift"], -len(b["scenarios"]), b["title"]))
+    ranked = sorted(build.values(), key=lambda b: (-((b["value"] or 0) if rank == "value" else b["lift"]), -b["lift"], -len(b["scenarios"]), b["title"]))
     return {
         "headline": headline,
         "scenarios": scenarios,
@@ -336,7 +378,7 @@ def analyze(m: Dict[str, Any]) -> Dict[str, Any]:
         "pages": _pages(ranked, surfaces),
         # "value" when every screen has an effort size, so the list ranks by points per unit of work; else "lift".
         "build_rank": rank,
-        "unsized": [b["surface"] for b in build.values() if b["value"] is None],
+        "unsized": unsized,
         "unused_moves": unused,
         "stood_on": stood,
         "counts": {
@@ -431,8 +473,10 @@ def _decision(s: Dict[str, Any], build: Dict[str, Dict[str, Any]], used: List[Di
         return None
     today = paths.get(s["best_today"] or "")
     click = paths.get(s["best_click"] or "")
-    screens = list(dict.fromkeys(x for n in s["needs"] if n["new_surface"] for x in [*reversed(_new_pages(n["at"], surfaces or {})), n["at"]]))
-    changes = list(dict.fromkeys(n["at"] for n in s["needs"] if not n["new_surface"]))
+    # The cost of what a regular user gets: a screen only the power walk needs is not part of it.
+    needs = [n for n in s["needs"] if not n.get("power")]
+    screens = list(dict.fromkeys(x for n in needs if n["new_surface"] for x in [*reversed(_new_pages(n["at"], surfaces or {})), n["at"]]))
+    changes = list(dict.fromkeys(n["at"] for n in needs if not n["new_surface"]))
     sizes = [(build.get(at, {}).get("effort") or {}).get("size") for at in screens]
     sized = f" ({' + '.join(sizes)})" if screens and all(sizes) else ""
     cost = f"{_plural(len(screens), 'new screen')}{sized} and {_plural(len(changes), 'change')}"
@@ -452,7 +496,7 @@ def _decision(s: Dict[str, Any], build: Dict[str, Dict[str, Any]], used: List[Di
     lift = s["lift"] or 0
     where = f"{today['name']}, step {today['outcome_step']}" if today.get("outcome") else today["name"]
     head = f"{odds_text(today['odds'], today.get('outcome'))} today ({where}) → {pct(prop['odds'])} proposed"
-    if lift >= 0.15:
+    if lift >= WORTH:
         return {"verdict": "build", "sentence": f"Worth building: {head}, +{round(lift * 100)} points for {cost}{shared}."}
     if lift > 0:
         return {"verdict": "weak", "sentence": f"Small gain: {head}, +{round(lift * 100)} points for {cost}{shared}."}
@@ -460,6 +504,17 @@ def _decision(s: Dict[str, Any], build: Dict[str, Dict[str, Any]], used: List[Di
     if click and click["id"] != today["id"] and (s["click_lift"] or 0) > 0:
         sentence += f"; it lifts clicking from {pct(click['odds'])} to {pct(prop['odds'])}"
     return {"verdict": "no", "sentence": sentence + f", for {cost}{shared}."}
+
+
+def _for_power(s: Dict[str, Any], decision: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+    """A proposal that does not lift regular users can still be worth building for power users: the decision says so."""
+    if not (s["power"] and s["power"]["better"]):
+        return decision
+    if decision is None:
+        return {"verdict": "power", "sentence": f"For power users only: {s['power']['text']}. No path is proposed for a regular user."}
+    if decision["verdict"] != "no":
+        return decision
+    return {"verdict": "power", "sentence": f"For power users only: {s['power']['text']}. For a regular user: {decision['sentence'].removeprefix('Not on its own: ')}"}
 
 
 # ---- `srcly journeys show` --------------------------------------------------------------------------------
@@ -549,6 +604,8 @@ def render_map(m: Dict[str, Any]) -> str:
                 f"  {r['id']:<18} {r['title'][:34]:<34} lifts {r['lifted']} of {r['covered']} scenarios, +{round(r['points']):>3} points · "
                 f"{_plural(len(r['surfaces']), 'new screen')} ({size}), {cost} · {per}{uses}"
             )
+            for x in r.get("power") or []:
+                out.append(f"      power user, {x['scenario']}: {x['text']}")
             if r.get("closes") and r["id"] != "all":
                 out.append(f"      closes: {'; '.join(r['closes'])}")
             if r.get("work"):
@@ -605,6 +662,8 @@ def render_map(m: Dict[str, Any]) -> str:
                 flag += f"  ? unscored: {by_id[pid]['name']}, {unscored_text(by_id[pid])}"
             name = f"{s['id']} {s['title']}"
             out.append("  ".join([(name[:43] + "…" if len(name) > 44 else name).ljust(44)] + [_cell(best.get(k)) for k in kinds] + [hard]) + flag)
+            if s["power"]:
+                out.append(f"      power user: {s['power']['text']}{'  + better' if s['power']['better'] else ''}")
     if m.get("viewport"):
         out += ["", *viewport.render_summary(m["viewport"])]
     if a["build"]:
@@ -691,6 +750,8 @@ def render_scenario(m: Dict[str, Any], sid: str) -> str:
             out.append(f"{label}: {' '.join(str(scen[key]).split())}")
     if a.get("decision"):
         out.append(f"Decision: {a['decision']['sentence']}")
+    if a.get("power") and (a.get("decision") or {}).get("verdict") != "power":
+        out.append(f"Power user: {a['power']['text']}")
     if a.get("stale_steps"):
         out.append(f"Stale: {len(a['stale_steps'])} steps stand on surfaces whose files changed since the stamp (srcly journeys diff)")
     out.append("")
@@ -703,7 +764,7 @@ def render_scenario(m: Dict[str, Any], sid: str) -> str:
                 out.append(f"      {evidence_text(e)}")
         out.append("")
     for raw, p in zip(scen["paths"], a["paths"]):
-        head = f"PATH {p['id']} · {p['name']} ({p['kind']}): {p['steps']} steps, "
+        head = f"PATH {p['id']} · {p['name']} ({p['kind']}{', power user' if p['user'] == POWER else ''}): {p['steps']} steps, "
         if p.get("outcome"):
             at = raw["steps"][p["outcome_step"] - 1].get("at")
             head += f"{OUTCOME_TEXT[p['outcome']]}: step {p['outcome_step']} ({titles.get(str(at), at)})"

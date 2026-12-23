@@ -11,7 +11,7 @@ import { oddsText, resultTone, unscoredText, type JourneyMap, type Step } from "
 // prints.
 
 type Facts = JourneyMap["analysis"]["scenarios"][number];
-const DECISION_RANK = { build: 3, weak: 2, no: 1, unknown: 0 } as const;
+const DECISION_RANK = { build: 4, weak: 3, power: 2, no: 1, unknown: 0 } as const;
 
 export default function JourneyScorecard(props: { map: JourneyMap; onScenario: (id: string) => void; onSurface: (id: string) => void }) {
   const a = () => props.map.analysis;
@@ -90,7 +90,7 @@ export default function JourneyScorecard(props: { map: JourneyMap; onScenario: (
       return c * s.dir || (number().get(x.id) ?? 0) - (number().get(y.id) ?? 0);
     });
   });
-  const verdictWord = { build: "Worth building", weak: "Small gain", no: "Not on its own", unknown: "–" } as const;
+  const verdictWord = { build: "Worth building", weak: "Small gain", power: "For power users", no: "Not on its own", unknown: "–" } as const;
 
   // A sortable head: the arrow keeps its room whether it shows or not, so sorting never widens a column.
   const Head = (p: { k: Key; label: string; class?: string; title?: string }) => {

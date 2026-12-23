@@ -1209,3 +1209,45 @@ def test_viewport_meant_closes_a_finding_and_bad_values_are_named(tmp_path: Path
     for junk in ("viewport: 3", "viewport: {panes: [a], states: x, actions: {b: 1}}", "viewport: {panes: {main: 1}, states: {1: null}, actions: [null, {do: click}]}"):
         m = _viewport(tmp_path, VIEWPORT.split("viewport:")[0] + junk)
         assert any(p["code"] == "bad-viewport" for p in m["problems"])
+
+
+def test_a_power_users_walk_is_compared_apart(tmp_path: Path) -> None:
+    root = _repo(tmp_path)
+    folder = root / "docs/journeys/demo"
+    folder.mkdir()
+    step = "{at: list, verbs: [Click], do: Open list, p: %s, adds: Exists today}"
+    (root / "docs/journeys/demo.yaml").write_text(
+        MAP.split("  - {from: list, to: nowhere")[0]
+        + "scenarios:\n  - id: s1\n    title: Find a row\n    paths:\n      - {name: Today, steps: [%s, %s, %s]}\n" % (step % 0.9, step % 0.9, step % 1)
+    )
+
+    def write(name: str, *paths: str) -> None:
+        (folder / f"{name}.yaml").write_text(f"proposal: {name}\npaths:\n  s1:\n" + "".join(f"    - {{name: {name}, {p}}}\n" for p in paths))
+
+    write("button", f"steps: [{step % 1}]")
+    write("palette", f"user: power, steps: [{step % 0.81}]")
+    load = lambda prop: journeys.load(root, "docs/journeys/demo.yaml", proposal=prop)  # noqa: E731
+
+    # The palette has no regular path, so it lifts no regular user; it saves a power user two steps at the same odds.
+    m = load("palette")
+    s = m["analysis"]["scenarios"][0]
+    assert (s["best_proposed"], s["lift"], s["decision"]["verdict"]) == (None, None, "power")
+    assert s["power"]["better"] and s["power"]["steps_saved"] == 2
+    row = next(r for r in m["proposals"] if r["id"] == "palette")
+    assert (row["points"], row["covered"], [x["scenario"] for x in row["power"]]) == (0, 0, ["s1"])
+
+    # All keeps the best proposal for each user, and the power path moves none of the regular figures.
+    both = load("all")["analysis"]["scenarios"][0]
+    alone = load("button")["analysis"]["scenarios"][0]
+    assert (both["best_today"], both["lift"], both["best_by_kind"]) == (alone["best_today"], alone["lift"], alone["best_by_kind"])
+    assert alone["power"] is None and both["power"]["better"] and both["decision"]["verdict"] == "build"
+
+    # A new screen only the power walk needs, with no size, changes neither the regular cost nor how the list ranks.
+    new = "surfaces: {%s: {title: %s%s}}\ntransitions: [{from: list, to: %s, label: x}]\n"
+    screen = "{at: %s, verbs: [Click], do: x, p: %s, adds: the screen}"
+    (folder / "button.yaml").write_text("proposal: button\n" + new % ("panel", "Panel", ", effort: S", "panel") + "paths:\n  s1:\n    - {name: b, steps: [%s]}\n" % (screen % ("panel", 1)))
+    before = load("all")["analysis"]
+    (folder / "palette.yaml").write_text("proposal: palette\n" + new % ("find_box", "Find box", "", "find_box") + "paths:\n  s1:\n    - {name: p, user: power, steps: [%s]}\n" % (screen % ("find_box", 1)))
+    after = load("all")["analysis"]
+    assert after["build_rank"] == before["build_rank"] == "value" and after["scenarios"][0]["decision"] == before["scenarios"][0]["decision"]
+    assert [b["surface"] for b in after["build"]] == ["panel", "find_box"] and after["unsized"] == []

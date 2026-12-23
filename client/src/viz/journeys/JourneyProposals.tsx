@@ -112,6 +112,20 @@ export default function JourneyProposals(props: {
                         )}
                       </For>
                     </span>
+                    <For each={r.power ?? []}>
+                      {(s) => (
+                        <button
+                          type="button"
+                          class="jr-props-chip tabular-nums"
+                          onClick={(e) => (e.stopPropagation(), props.onScenario(r.id, s.scenario, s.path))}
+                          onKeyDown={(e) => e.stopPropagation()}
+                          title={`Power user, ${scenTitle(s.scenario)}: ${s.text}`}
+                          data-journey-proposal-power={`${r.id}:${s.scenario}`}
+                        >
+                          <span class="jr-scen-num">{scenNo().get(s.scenario)}</span> better for a power user
+                        </button>
+                      )}
+                    </For>
                   </td>
                   <td class="jr-small jr-props-screens">
                     <Show when={r.surfaces.length || r.work?.length} fallback={<span class="jr-muted">–</span>}>
