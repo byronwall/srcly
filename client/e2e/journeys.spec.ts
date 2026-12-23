@@ -111,7 +111,8 @@ viewport:
 `;
 
 // A window of charts: more panes than a column each has room for, and a second click that means two things.
-const CHARTS = `map: charts
+// Its file sorts after demo.yaml, the map the view opens on.
+const CHARTS = `map: wide
 title: Charts
 surfaces:
 ${["bars", "line", "box", "heat", "flow"].map((id) => `  ${id}: {title: The ${id} chart with a long name}`).join("\n")}
@@ -136,7 +137,7 @@ function makeRepo(): string {
     "src/detail.ts": "// The detail screen.\n\nexport function detail(id: number) {\n  return { id };\n}\n",
     "docs/journeys/demo.yaml": MAP,
     "docs/journeys/dense.yaml": DENSE,
-    "docs/journeys/charts.yaml": CHARTS,
+    "docs/journeys/wide.yaml": CHARTS,
   };
   for (const [rel, body] of Object.entries(files)) {
     fs.mkdirSync(path.dirname(path.join(dir, rel)), { recursive: true });
@@ -443,7 +444,7 @@ test("the States view lights a finding's states and arrows, and opens a state", 
 });
 
 test("a window of many charts keeps every pane readable, and lists a gesture by its results", async ({ page }) => {
-  await page.goto(`/?${new URLSearchParams({ repo, view: "journeys", jmap: "docs/journeys/charts.yaml", jmode: "states" })}`);
+  await page.goto(`/?${new URLSearchParams({ repo, view: "journeys", jmap: "docs/journeys/wide.yaml", jmode: "states" })}`);
   await expect(page.locator("[data-journey-states=ready]")).toBeVisible({ timeout: 30_000 });
   // Each pane holds its whole line and its whole mark.
   const cut = await page.locator('[data-journey-state="top"] [data-journey-pane]').evaluateAll((panes) =>
