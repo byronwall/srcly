@@ -425,7 +425,11 @@ export function DependencyCanvas(props: {
     });
     const ro = new ResizeObserver(() => fit(false));
     ro.observe(svgRef);
-    onCleanup(() => ro.disconnect());
+    onCleanup(() => {
+      ro.disconnect();
+      // A fit still waiting for its first frame would measure an <svg> that has left the page, and throw.
+      d3.select(svgRef).interrupt();
+    });
   });
 
 

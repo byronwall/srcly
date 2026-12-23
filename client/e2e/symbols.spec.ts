@@ -77,6 +77,24 @@ test.describe("Symbols mode on solid-route", () => {
     expect(errors).toEqual([]);
   });
 
+  test("a canvas that closes in the frame its camera starts to move raises no error", async ({ page }) => {
+    const errors: string[] = [];
+    page.on("pageerror", (error) => errors.push(error.message));
+    await page.goto(url({ view: "graph", symbols: "src/components/ViewerCard.tsx#ViewerCard" }));
+    await expect(stats(page)).toHaveAttribute("data-symbol-stats", "ready", { timeout: 90_000 });
+    await expect(page.locator("[data-box]").first()).toBeVisible();
+    // One task, so no frame runs between the fit and the switch that removes the canvas.
+    const removed = await page.getByRole("radio", { name: "Imports" }).evaluate((imports: HTMLElement) => {
+      const svg = document.querySelector("[data-box]")!.closest("svg")!;
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "0" }));
+      imports.click();
+      return !svg.isConnected;
+    });
+    expect(removed).toBe(true);
+    await expect(page.locator("[data-box]").first()).toBeVisible();
+    expect(errors).toEqual([]);
+  });
+
   test("a source trace switches immediately from Symbols to Data flow and survives Back and Forward", async ({ page }) => {
     await page.goto(url({ view: "graph", symbols: "src/components/ViewerCard.tsx#ViewerCard" }));
     const mode = page.getByRole("radiogroup", { name: "Graph mode" });
