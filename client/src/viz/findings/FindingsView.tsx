@@ -396,6 +396,7 @@ function Row(props: { row: FindingRow; selected: boolean; onOpen: (row: FindingR
     <li
       class="border-b border-[var(--plc-divider)]"
       classList={{ "bg-[var(--plc-surface-selected)]": props.selected }}
+      aria-current={props.selected ? "true" : undefined}
       data-finding={r().id}
       data-finding-rule={r().rule}
     >
