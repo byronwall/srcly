@@ -20,13 +20,17 @@ from app.services.journeys_cite import tree
 # Every field schema v0 and its optional additions know, by level. A key outside these is almost always a typo
 # (``sees:`` for ``see:``), which a renderer would silently drop.
 FIELDS = {
-    "map": {"map", "title", "subtitle", "about", "modalities", "groups", "surfaces", "transitions", "scenarios", "verbs", "app", "repo", "source", "provenance", "shots_base", "schema", "context", "sources", "gaps", "layout_hints"},
+    "map": {"map", "title", "subtitle", "about", "modalities", "groups", "surfaces", "transitions", "scenarios", "verbs", "app", "repo", "source", "provenance", "shots_base", "schema", "context", "sources", "gaps", "layout_hints", "viewport"},
     "surface": {"title", "group", "status", "controls", "note", "files", "capability", "capabilities", "shots", "summary", "global", "effort", "part_of"},
     "transition": {"id", "from", "to", "label", "status", "kind", "note"},
     "scenario": {"id", "title", "who", "question", "story", "expect", "paths", "wrong_turns", "gaps", "context", "note"},
     "path": {"id", "name", "kind", "steps", "end_shot", "note", "summary"},
     "step": {"id", "at", "via", "verbs", "do", "see", "p", "why", "adds", "shot", "shots", "capture", "note", "outcome", "cite", "hidden", "told", "uptake", "check"},
     "wrong_turn": {"at", "turn", "cost", "step"},
+    "viewport": {"window", "panes", "states", "actions"},
+    "pane": {"title", "at"},
+    "state": {"title", "from", "shows", "pick", "about", "shot", "shots", "note", "meant"},
+    "action": {"id", "in", "when", "object", "do", "does", "to", "back", "hint", "uses_pick", "results", "tells", "cite", "note", "meant"},
 }
 
 # What each rule means, for `srcly journeys check --help`-style listings and the docs.
@@ -71,6 +75,13 @@ RULES = {
     "footprint-root": "A proposal names touches or concepts in a map read below the Git root, where they cannot be measured.",
     "ambiguous-concept": "A bare concept name matches several declarations; name one as <file>::<symbol>.",
     "duplicate-surface": "A proposal adds a screen whose id is already on the map or in another proposal.",
+    "bad-viewport": "The viewport block has a value of the wrong shape: a pane's place, a gesture, a loop of states.",
+    "unknown-pane": "A viewport state names a pane the block does not list.",
+    "unknown-state": "A viewport state or action names a state the block does not have.",
+    "meant-unused": "A viewport meant explains a finding that is no longer there.",
+    "state-unreached": "No action leads to a viewport state.",
+    "state-without-shot": "A viewport state has no screenshot.",
+    "viewport-unsaid": "A fact a viewport finding needs is not on the map: look it up in the app.",
     "bad-proposal": "A proposal's surfaces or paths are not the shape a proposal file has.",
 }
 
@@ -395,6 +406,8 @@ def _unknown_fields(data: Dict[str, Any], warn: Callable[..., None]) -> None:
                 hint = closest_hint(str(key), FIELDS[level])
                 # `{at: x, turn: Clicks it, then double-clicks it}`: YAML splits text at an unquoted comma inside
                 # braces, so the rest of the sentence arrives as a key with no value.
+                if key is True:
+                    hint = "YAML reads an unquoted on: or yes: as true; an action names what it acts on with object:"
                 if obj[key] is None and " " in str(key).strip():
                     hint = "it looks like the rest of a sentence after an unquoted comma inside { }: quote that value"
                 warn(
@@ -406,6 +419,14 @@ def _unknown_fields(data: Dict[str, Any], warn: Callable[..., None]) -> None:
                 )
 
     check(data, "map", "map")
+    view = data.get("viewport")
+    if isinstance(view, dict):
+        check(view, "viewport", "viewport")
+        for level, items in (("pane", view.get("panes")), ("state", view.get("states"))):
+            for key, raw in items.items() if isinstance(items, dict) else []:
+                check(raw, level, f"viewport {level} {key}")
+        for i, raw in enumerate(_as_list(view.get("actions"))):
+            check(raw, "action", f"viewport action {(isinstance(raw, dict) and raw.get('id')) or f'a{i + 1}'}")
     for sid, raw in (data.get("surfaces") or {}).items() if isinstance(data.get("surfaces"), dict) else []:
         check(raw, "surface", f"surface {sid}", surface=str(sid))
     for i, raw in enumerate(_as_list(data.get("transitions"))):

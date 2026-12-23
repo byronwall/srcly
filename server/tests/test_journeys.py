@@ -1096,3 +1096,116 @@ def test_a_page_frames_its_parts_moves_inside_it_are_free_and_the_build_list_rol
     bad = {p["code"]: p for p in m["problems"] if p["severity"] == "error"}
     assert set(bad) == {"unknown-page", "page-cycle"} and "did you mean 'page'?" in bad["unknown-page"]["fix"]
     assert all(s["part_of"] is None for s in m["surfaces"] if s["id"] in ("page", "part_a", "part_b"))
+
+
+VIEWPORT = """
+map: files
+title: File browser
+surfaces:
+  tree: {title: Tree, files: [src/tree.ts]}
+  grid: {title: Grid, files: [src/tree.ts]}
+  chart: {title: Chart, files: [src/tree.ts]}
+  details: {title: Details, files: [src/tree.ts]}
+  tabs: {title: Tabs, global: true, files: [src/tree.ts]}
+  menu: {title: Menu, files: [src/tree.ts]}
+transitions: []
+viewport:
+  panes:
+    side: {title: Sidebar, at: left}
+    main: {title: Main view, at: main}
+    info: {title: Inspector, at: right}
+    over: {title: Overlay, at: over}
+  states:
+    grid: {title: Grid, shows: {side: tree, main: grid, info: details}, pick: null}
+    picked: {title: Picked, from: grid, pick: a folder, about: {side: a folder, main: a folder, info: a folder}}
+    menu: {title: Menu open, from: picked, shows: {over: menu}}
+    second: {title: Second picked, from: picked, pick: another folder, about: {side: another folder, main: null, info: a folder}}
+    chart: {title: Chart, from: grid, shows: {main: chart}}
+    chart_picked: {title: Picked in chart, from: chart, pick: a folder}
+  actions:
+    - {in: tree, when: [grid, picked], object: a folder, do: click, does: Picks it, to: picked, back: Esc}
+    - {in: tree, when: [chart], object: A folder, do: click, does: Goes into it, back: none}
+    - {in: grid, object: a folder, do: click, does: Picks it, to: picked, back: Esc}
+    - {in: grid, object: a folder, do: right-click, does: Opens its menu, to: menu, back: Esc, hint: false}
+    - {in: tree, object: a folder, do: right-click, does: nothing}
+    - {in: tabs, object: Chart, do: click, does: Shows the chart, to: chart, back: Back, cite: "src/tree.ts::openChart"}
+    - {do: key Cmd-K, does: Opens the palette, uses_pick: false, hint: the search box, results: [a command, a file], tells: false}
+    - {in: chart, object: a folder, do: drag, does: Moves it}
+"""
+
+
+def _viewport(tmp_path: Path, text: str = VIEWPORT) -> dict:
+    (tmp_path / "src").mkdir(exist_ok=True)
+    (tmp_path / "src/tree.ts").write_text("export function openChart() {}\n")
+    (tmp_path / "docs/journeys").mkdir(parents=True, exist_ok=True)
+    (tmp_path / "docs/journeys/files.yaml").write_text(text)
+    return journeys.load(tmp_path, "docs/journeys/files.yaml")
+
+
+def test_viewport_findings_come_only_from_stated_facts(tmp_path: Path) -> None:
+    m = _viewport(tmp_path)
+    v = m["viewport"]
+    assert [p for p in m["problems"] if p["severity"] != "hint"] == []
+
+    found = {}
+    for f in v["findings"]:
+        found.setdefault(f["rule"], []).append(f)
+    # The menu state only opens over its parent, so it repeats none of the parent's findings.
+    assert [(rule, sorted(s for f in fs for s in f["states"])) for rule, fs in found.items()] == [
+        ("pick-not-marked", ["second"]),
+        ("panes-disagree", ["second"]),
+        ("pick-lost", ["picked", "second"]),
+        ("two-results", ["chart", "grid", "picked"]),
+        ("unclear-result", ["chart", "chart_picked", "grid", "picked", "second"]),
+        ("no-way-back", ["chart"]),
+        ("one-pane-only", ["grid", "picked", "second"]),
+        ("unhinted", ["grid", "picked", "second"]),
+        ("pick-ignored", ["chart_picked", "picked", "second"]),
+    ]
+    # What the map leaves out is a question for the author, never a finding.
+    assert len(v["unsaid"]) == 2
+    assert "what Chart marks when a folder is picked" in v["unsaid"][0]
+    assert "drag on a folder in Chart: where the screen says it exists" in v["unsaid"][1]
+    # Two ways to pick a folder are a choice: listed with facts, and no finding is about there being two.
+    pick = next(r for r in v["routes"] if r["does"] == "Picks it")
+    assert [(w["in"], w["one_meaning"]) for w in pick["ways"]] == [("tree", False), ("grid", True)]
+    # A map that never says whether something is picked in the chart gets a question, not a lost pick.
+    silent = _viewport(tmp_path, VIEWPORT.replace(", pick: null}", "}"))["viewport"]
+    assert "pick-lost" not in {f["rule"] for f in silent["findings"]}
+    assert any(t.startswith("Chart: what is picked after click on Chart in Tabs") for t in silent["unsaid"])
+    m = _viewport(tmp_path)
+    # A cited file is stamped with the rest, and findings leave the check green.
+    assert m["freshness"]["counts"] == {"unstamped": 1}
+    assert journeys.run_check(tmp_path, ["docs/journeys/files.yaml"], "text", strict=True) == 0
+
+
+def test_viewport_meant_closes_a_finding_and_bad_values_are_named(tmp_path: Path) -> None:
+    text = VIEWPORT.replace("does: Goes into it, back: none}", 'does: Goes into it, back: none, meant: {no-way-back: "The chart is a one-way tour."}}')
+    v = _viewport(tmp_path, text)["viewport"]
+    assert [f["rule"] for f in v["findings"] if f["meant"]] == ["no-way-back"]
+
+    # A reason closes only the occurrence it is written on: the grid's menu is intended, the chart's is still open.
+    text = VIEWPORT.replace("to: menu, back: Esc, hint: false}", "to: menu, back: Esc, hint: false, meant: {one-pane-only: The grid is the editor}}").replace(
+        "    - {in: chart, object: a folder, do: drag", "    - {in: chart, object: a folder, do: right-click, does: Opens its menu, to: menu}\n    - {in: chart, object: a folder, do: drag"
+    )
+    alone = [f for f in _viewport(tmp_path, text)["viewport"]["findings"] if f["rule"] == "one-pane-only"]
+    assert sorted((bool(f["meant"]), "in Chart, nothing in Tree" in f["text"]) for f in alone) == [(False, True), (True, False)]
+    # Two reasons for two occurrences are both kept.
+    both = text.replace("does: Opens its menu, to: menu}", "does: Opens its menu, to: menu, meant: {one-pane-only: The chart is a tour}}")
+    alone = [f["meant"] for f in _viewport(tmp_path, both)["viewport"]["findings"] if f["rule"] == "one-pane-only"]
+    assert sorted(alone) == ["The chart is a tour", "The grid is the editor"]
+
+    broken = (
+        VIEWPORT.replace("main: chart}", "main: chrt}")
+        .replace("from: picked, shows", "from: menu, shows")
+        .replace("in: chart, object: a folder, do: drag", "in: grid, object: a folder, do: shake")
+        .replace("object: Chart, do", "on: Chart, do")
+        .replace("to: menu", "to: menus")
+    )
+    messages = " | ".join(p["message"] for p in _viewport(tmp_path, broken)["problems"])
+    for part in ("'chrt' is not on the map", "from menu forms a loop", "do 'shake' does not start with a gesture", "YAML reads an unquoted on:", "'menus' is not on the map"):
+        assert part in messages
+    # A block of any other shape is a named problem, not a crash.
+    for junk in ("viewport: 3", "viewport: {panes: [a], states: x, actions: {b: 1}}", "viewport: {panes: {main: 1}, states: {1: null}, actions: [null, {do: click}]}"):
+        m = _viewport(tmp_path, VIEWPORT.split("viewport:")[0] + junk)
+        assert any(p["code"] == "bad-viewport" for p in m["problems"])

@@ -22,6 +22,8 @@ from __future__ import annotations
 import json
 from typing import Any, Dict, Iterable, List, Optional, Tuple
 
+from app.services import journeys_viewport as viewport
+
 THINK = "think"
 EXISTS_TODAY = "exists today"
 OUTCOMES = ("blocked", "wrong-result", "friction")
@@ -603,6 +605,8 @@ def render_map(m: Dict[str, Any]) -> str:
                 flag += f"  ? unscored: {by_id[pid]['name']}, {unscored_text(by_id[pid])}"
             name = f"{s['id']} {s['title']}"
             out.append("  ".join([(name[:43] + "…" if len(name) > 44 else name).ljust(44)] + [_cell(best.get(k)) for k in kinds] + [hard]) + flag)
+    if m.get("viewport"):
+        out += ["", *viewport.render_summary(m["viewport"])]
     if a["build"]:
         out.append("")
         order = "points per unit of work (S 1, M 2, L 4, XL 8)" if a["build_rank"] == "value" else "points"
@@ -805,6 +809,7 @@ def render_json(m: Dict[str, Any], scenario: Optional[str], surface: Optional[st
     keep = {k: m[k] for k in ("file", "map", "title", "subtitle", "modalities", "groups", "freshness", "problems", "analysis")}
     # Each proposal's row (lift, cost, measured footprint) and the build order, as text show prints them.
     keep["proposal"] = m.get("proposal")
+    keep["viewport"] = m.get("viewport")
     keep["proposals"] = m.get("proposals") or []
     keep["build_order"] = m.get("build_order") or []
     if scenario:
