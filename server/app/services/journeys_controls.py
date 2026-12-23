@@ -169,14 +169,19 @@ def evidence(f: Dict[str, Any], v: Dict[str, Any], titles: Dict[str, str]) -> Li
     by: Dict[str, List[Dict[str, Any]]] = {}
     for a in acts:
         by.setdefault(_key(a["does"]), []).append(a)
+    says: Dict[Any, set] = {}
+    for a in acts:
+        says.setdefault(a["in"], set()).add(_key(a["does"]))
     for same in by.values():
-        a = next((a for a in same if a["to"]), same[0])
+        # A pane that always gives this result shows it better than one that gives two of them.
+        a = min(same, key=lambda a: (len(says[a["in"]]), not a["to"]))
         here = next((s for s in a["states"] if s in f["states"]), a["states"][0])
         where = f" in {titles[a['in']]}" if a["in"] else ""
         if a["dead"]:
             show(here, f"{a['do']}{where}: nothing happens")
         else:
-            show(a["to"] or here, f"{a['do']}{where}: {a['does']}")
+            # A missing hint is missing before the gesture, so that is the state to look at.
+            show(here if f["rule"] == "unhinted" else a["to"] or here, f"{a['do']}{where}: {a['does']}")
     return out
 
 

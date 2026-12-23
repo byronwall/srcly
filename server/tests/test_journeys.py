@@ -1294,7 +1294,12 @@ def test_a_window_with_many_panes_says_where_a_gesture_changes_its_meaning(tmp_p
     more = _viewport(tmp_path, CHARTS.replace(table, "    - {in: side, when: [open], object: a value, do: click, does: Opens it}\n" + table).replace(line, line.replace("in: line", "in: line, when: [home]") + line.replace("in: line", "in: line, when: [picked]").replace("Replaces the pick with it", "Opens it, to: menu")))["viewport"]
     f = next(f for f in more["findings"] if f["rule"] == "panes-differ" and f["text"].startswith("Click"))
     assert f["text"] == "Click on a value: Adds it in Bars; Replaces the pick with it in Line (sometimes); Opens it in Line (sometimes) and Side panel; nothing in Table"
-    assert "menu" in [e["state"] for e in f["evidence"]]
+    # Each example comes from the pane that always gives it, and a missing hint is shown where it is missing.
+    assert [e["say"] for e in f["evidence"] if "Opens it" in e["say"]] == ["Click in Side panel: Opens it"]
+    hint = next(f for f in more["findings"] if f["id"] == "unhinted:right-click")
+    assert "menu" not in [e["state"] for e in hint["evidence"]]
+    menu = next(f for f in v["findings"] if f["id"] == "panes-differ:a value:click")
+    assert menu["evidence"][0]["state"] == "picked"
 
 
 def test_viewport_controls_lay_out_each_gesture_and_changes_close_every_finding(tmp_path: Path) -> None:
