@@ -385,7 +385,7 @@ test("strips follow their rows when sorted, and the row still opens its scenario
   await expect.poll(() => param(page, "jscen")).toBe("flat");
 });
 
-test("the States view lights a finding's states and arrows, and opens a state", async ({ page }) => {
+test("the States view lights a finding's windows, and opens a state", async ({ page }) => {
   await page.goto(`/?${new URLSearchParams({ repo, view: "journeys", jmap: "docs/journeys/dense.yaml", jmode: "states" })}`);
   await expect(page.locator("[data-journey-states=ready]")).toBeVisible({ timeout: 30_000 });
   await expect(page.locator("[data-journey-state]")).toHaveCount(4);
@@ -401,8 +401,7 @@ test("the States view lights a finding's states and arrows, and opens a state", 
   ]);
 
   await page.locator('[data-journey-finding^="pick-lost"]').click();
-  await expect(page.locator("[data-journey-state-edge].jr-lit")).toHaveCount(1);
-  await expect(page.locator('[data-journey-state-label="picked>chart"]')).toBeVisible();
+  await expect(page.locator("[data-journey-state]:not(.vp-off)")).toHaveCount(2);
   await expect(page).toHaveURL(/jfind=/);
   // It opens on what to look at, in order: the pick, then the view that lost it.
   expect(await page.locator("[data-journey-evidence-state]").evaluateAll((els) => els.map((e) => e.getAttribute("data-journey-evidence-state")))).toEqual(["picked", "chart"]);
@@ -419,11 +418,6 @@ test("the States view lights a finding's states and arrows, and opens a state", 
   await expect(page).not.toHaveURL(/jfind=/);
   await page.locator('[data-journey-mode-option="states"]').click();
 
-  // An arrow two actions share is named for the finding's own action.
-  await page.locator('[data-journey-finding^="unhinted"]').click();
-  await expect(page.locator('[data-journey-state-label="grid>menu"]')).toContainText("right-click");
-  await page.keyboard.press("Escape");
-
   await picked.click();
   await expect(page.locator('[data-journey-rail="state"]')).toBeVisible();
   await expect(page.locator('[data-journey-state-action="tab"]')).toBeVisible();
@@ -435,7 +429,7 @@ test("the States view lights a finding's states and arrows, and opens a state", 
   // A link to a state that is gone shows the whole map, not a dimmed one.
   await page.goto(`/?${new URLSearchParams({ repo, view: "journeys", jmap: "docs/journeys/dense.yaml", jmode: "states", jstate: "gone" })}`);
   await expect(page.locator("[data-journey-states=ready]")).toBeVisible({ timeout: 30_000 });
-  await expect(page.locator("[data-journey-state].jr-off")).toHaveCount(0);
+  await expect(page.locator("[data-journey-state].vp-off")).toHaveCount(0);
 
   // A map without the block has no States, even from a link.
   await page.goto(`/?${new URLSearchParams({ repo, view: "journeys", jmap: "docs/journeys/demo.yaml", jmode: "states" })}`);
