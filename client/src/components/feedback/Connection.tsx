@@ -98,6 +98,8 @@ function LivenessLine() {
   );
 }
 
+const CHIP_TITLE = { lost: "Server unreachable", back: "Reconnected", slow: "Waiting on server" };
+
 /** Header status: nothing while all is well, a chip for an outage, a reconnect, or a request that is taking long. */
 export function ConnectionStatus() {
   const [open, setOpen] = createSignal(false);
@@ -130,82 +132,84 @@ export function ConnectionStatus() {
   const longest = () => Math.max(0, ...slowRequests().map((r) => now() - r.start));
 
   return (
-    <div ref={root} class="cx-anchor" data-connection={kind() ?? "ok"}>
-      <Show when={kind()}>
-        {(k) => (
-          <button type="button" class={`cx-chip cx-chip-${k()}`} aria-expanded={open()} onClick={() => setOpen(!open())} data-connection-chip>
-            <Show when={k() === "lost"}>
-              <Unplug size={13} aria-hidden="true" />
-              <span>Server unreachable</span>
-              <span class="cx-num">{formatAgo(now() - lastOkAt())}</span>
-            </Show>
-            <Show when={k() === "back"}>
-              <Wifi size={13} aria-hidden="true" />
-              <span>Reconnected</span>
-            </Show>
-            <Show when={k() === "slow"}>
-              <Hourglass size={13} aria-hidden="true" />
-              <span>Waiting on server</span>
-              <span class="cx-num">{formatAgo(longest())}</span>
-            </Show>
-          </button>
-        )}
-      </Show>
-      <Show when={open() && kind()}>
-        <div class="cx-card plc-floating" role="dialog" aria-label="Server connection" data-connection-card>
-          <button type="button" class="cx-icon-btn cx-close" aria-label="Close" onClick={() => setOpen(false)}>
-            <X size={14} aria-hidden="true" />
-          </button>
-          <Show when={kind() === "lost"}>
-            <h2 class="cx-title cx-title-lost">The Srcly server stopped answering</h2>
-            <p>
-              <Show
-                when={liveness()?.state === "no-answer"}
-                fallback={<>Nothing answers at <b>{serverAddress()}</b> since {clockTime(lastOkAt())}.</>}
-              >
-                <b>{serverAddress()}</b> takes connections but hasn't answered since {clockTime(lastOkAt())}. It may be stuck.
-              </Show>{" "}
-              The page keeps what it showed then.
-            </p>
-            <h3 class="cx-label">Start it again</h3>
-            <CopyCommand command={restart().command} />
-            <p class="cx-muted cx-basis">{restart().basis}</p>
-            <Show when={waiting().length}>
-              <p class="cx-muted" data-waiting>Opens when it's back: {waiting().join(", ")}.</p>
-            </Show>
-            <div class="cx-row">
-              <span class="cx-muted cx-num" data-next-check>
-                {nextCheckAt() ? `Checks again in ${formatAgo(Math.max(0, nextCheckAt()! - now()))}` : "Checking…"}
-              </span>
-              <button type="button" class="cx-btn" onClick={() => checkNow()} data-check-now>
-                <RotateCw size={12} aria-hidden="true" /> Check now
-              </button>
-            </div>
-          </Show>
-          <Show when={kind() === "back"}>
-            <h2 class="cx-title cx-title-back">Reconnected at {clockTime(reconnectedAt()!)}</h2>
-            <p class="cx-muted">
-              <Show when={retried().length} fallback="Nothing was waiting on it.">
-                Loading again: {retried().join(", ")}.
+    <div ref={root} class="cx-slot" data-connection={kind() ?? "ok"}>
+      <div class="cx-anchor">
+        <Show when={kind()}>
+          {(k) => (
+            <button type="button" class={`cx-chip cx-chip-${k()}`} aria-expanded={open()} title={CHIP_TITLE[k()]} onClick={() => setOpen(!open())} data-connection-chip>
+              <Show when={k() === "lost"}>
+                <Unplug size={13} aria-hidden="true" />
+                <span class="cx-chip-label">Server unreachable</span>
+                <span class="cx-num cx-chip-time">{formatAgo(now() - lastOkAt())}</span>
               </Show>
-            </p>
-          </Show>
-          <Show when={kind() === "slow"}>
-            <h2 class="cx-title">Waiting on the server</h2>
-            <ul class="cx-list">
-              <For each={slowRequests()}>
-                {(r) => (
-                  <li>
-                    <span>{r.label}</span>
-                    <span class="cx-num cx-muted">{formatAgo(now() - r.start)}</span>
-                  </li>
-                )}
-              </For>
-            </ul>
-            <LivenessLine />
-          </Show>
-        </div>
-      </Show>
+              <Show when={k() === "back"}>
+                <Wifi size={13} aria-hidden="true" />
+                <span class="cx-chip-label">Reconnected</span>
+              </Show>
+              <Show when={k() === "slow"}>
+                <Hourglass size={13} aria-hidden="true" />
+                <span class="cx-chip-label">Waiting on server</span>
+                <span class="cx-num cx-chip-time">{formatAgo(longest())}</span>
+              </Show>
+            </button>
+          )}
+        </Show>
+        <Show when={open() && kind()}>
+          <div class="cx-card plc-floating" role="dialog" aria-label="Server connection" data-connection-card>
+            <button type="button" class="cx-icon-btn cx-close" aria-label="Close" onClick={() => setOpen(false)}>
+              <X size={14} aria-hidden="true" />
+            </button>
+            <Show when={kind() === "lost"}>
+              <h2 class="cx-title cx-title-lost">The Srcly server stopped answering</h2>
+              <p>
+                <Show
+                  when={liveness()?.state === "no-answer"}
+                  fallback={<>Nothing answers at <b>{serverAddress()}</b> since {clockTime(lastOkAt())}.</>}
+                >
+                  <b>{serverAddress()}</b> takes connections but hasn't answered since {clockTime(lastOkAt())}. It may be stuck.
+                </Show>{" "}
+                The page keeps what it showed then.
+              </p>
+              <h3 class="cx-label">Start it again</h3>
+              <CopyCommand command={restart().command} />
+              <p class="cx-muted cx-basis">{restart().basis}</p>
+              <Show when={waiting().length}>
+                <p class="cx-muted" data-waiting>Opens when it's back: {waiting().join(", ")}.</p>
+              </Show>
+              <div class="cx-row">
+                <span class="cx-muted cx-num" data-next-check>
+                  {nextCheckAt() ? `Checks again in ${formatAgo(Math.max(0, nextCheckAt()! - now()))}` : "Checking…"}
+                </span>
+                <button type="button" class="cx-btn" onClick={() => checkNow()} data-check-now>
+                  <RotateCw size={12} aria-hidden="true" /> Check now
+                </button>
+              </div>
+            </Show>
+            <Show when={kind() === "back"}>
+              <h2 class="cx-title cx-title-back">Reconnected at {clockTime(reconnectedAt()!)}</h2>
+              <p class="cx-muted">
+                <Show when={retried().length} fallback="Nothing was waiting on it.">
+                  Loading again: {retried().join(", ")}.
+                </Show>
+              </p>
+            </Show>
+            <Show when={kind() === "slow"}>
+              <h2 class="cx-title">Waiting on the server</h2>
+              <ul class="cx-list">
+                <For each={slowRequests()}>
+                  {(r) => (
+                    <li>
+                      <span>{r.label}</span>
+                      <span class="cx-num cx-muted">{formatAgo(now() - r.start)}</span>
+                    </li>
+                  )}
+                </For>
+              </ul>
+              <LivenessLine />
+            </Show>
+          </div>
+        </Show>
+      </div>
     </div>
   );
 }

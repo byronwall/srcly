@@ -518,13 +518,13 @@ function AppContent(props: { active: boolean }) {
         <Show
           when={scanOwnsLocation() && visualizationData()}
           fallback={
-            <div class="min-w-0 flex-1">
+            <div class="cx-picker min-w-0 flex-1">
               <FilePickerWithExternal onSelect={handleFileSelect} externalPath={analysisPath()} />
             </div>
           }
         >
           {(data) => (
-            <div class="flex min-w-0 flex-1 items-center gap-3">
+            <div class="flex min-w-0 items-center gap-3">
               <RepoMenu
                 rootPath={rootPath()}
                 menu={{
@@ -535,13 +535,12 @@ function AppContent(props: { active: boolean }) {
               />
               <span class="h-5 w-px shrink-0 bg-[var(--plc-border)]" aria-hidden="true" />
               <ViewTabs />
-              <div class="min-w-0 flex-1" />
             </div>
           )}
         </Show>
+        {/* Server outage, reconnect or a slow request: its own slot in the free space, so it covers and moves nothing. */}
+        <ConnectionStatus />
         <div class="flex shrink-0 items-center gap-0.5">
-          {/* Server outage, reconnect or a slow request: floats left of History, so nothing moves. */}
-          <ConnectionStatus />
           {/* Nothing to list before the first visit. */}
           <Show when={visualizationData() || history().length > 0}>
             <HistoryMenu />
