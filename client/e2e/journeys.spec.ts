@@ -373,7 +373,7 @@ test("the States view lights a finding's states and arrows, and opens a state", 
   const picked = page.locator('[data-journey-state="picked"]');
   await expect(picked.locator('[data-journey-pane="main"]')).toHaveAttribute("data-mark", "nothing");
   await expect(picked.locator('[data-journey-pane="side"]')).toHaveAttribute("data-mark", "pick");
-  expect(await page.locator("[data-journey-finding-rule]").evaluateAll((els) => els.map((e) => e.getAttribute("data-journey-finding-rule")))).toEqual([
+  expect(await page.locator("[data-journey-change]").evaluateAll((els) => els.map((e) => e.getAttribute("data-journey-change")))).toEqual([
     "pick-not-marked",
     "pick-lost",
     "one-pane-only",
@@ -384,8 +384,20 @@ test("the States view lights a finding's states and arrows, and opens a state", 
   await expect(page.locator("[data-journey-state-edge].jr-lit")).toHaveCount(1);
   await expect(page.locator('[data-journey-state-label="picked>chart"]')).toBeVisible();
   await expect(page).toHaveURL(/jfind=/);
+  // It opens on what to look at, in order: the pick, then the view that lost it.
+  expect(await page.locator("[data-journey-evidence-state]").evaluateAll((els) => els.map((e) => e.getAttribute("data-journey-evidence-state")))).toEqual(["picked", "chart"]);
+  await page.keyboard.press("j");
+  await expect(page).toHaveURL(/jfind=one-pane-only/);
+
+  // Controls shows the same selection in its grid, and reads one gesture across the panes.
+  await page.locator('[data-journey-mode-option="controls"]').click();
+  const right = page.locator('[data-journey-control="a row:right-click"]');
+  await expect(right.locator('[data-journey-cell="grid:tree"]')).toHaveText("nothing");
+  await expect(right.locator('[data-journey-cell="grid:tree"]')).toHaveClass(/jr-cell-on/);
+  await expect(page.locator('[data-journey-control="a row:click"] [data-journey-untried]')).toHaveCount(2);
   await page.keyboard.press("Escape");
   await expect(page).not.toHaveURL(/jfind=/);
+  await page.locator('[data-journey-mode-option="states"]').click();
 
   // An arrow two actions share is named for the finding's own action.
   await page.locator('[data-journey-finding^="unhinted"]').click();

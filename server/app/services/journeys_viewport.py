@@ -16,6 +16,7 @@ import re
 from typing import Any, Callable, Dict, List, Optional
 
 from app.services import journeys_cite as cite_mod
+from app.services import journeys_controls as controls_mod
 
 AT = ("left", "main", "right", "top", "bottom", "over")
 # What each finding means. `docs/journeys/README.md` lists the same rules with an example.
@@ -59,7 +60,7 @@ def _dict(v: Any) -> Dict[str, Any]:
 
 
 def load(
-    raw: Any, surfaces: List[Dict[str, Any]], shots: Callable[[Any], List[Dict[str, Any]]], resolver: Optional[cite_mod.Resolver], changed: set, warn: Callable[..., None]
+    raw: Any, rel: str, surfaces: List[Dict[str, Any]], shots: Callable[[Any], List[Dict[str, Any]]], resolver: Optional[cite_mod.Resolver], changed: set, warn: Callable[..., None]
 ) -> Optional[Dict[str, Any]]:
     """The block normalized, with every state resolved, and its findings, routes and unsaid facts. None without one."""
     if raw is None:
@@ -240,6 +241,10 @@ def load(
     out: Dict[str, Any] = {"window": str(raw["window"]) if raw.get("window") is not None else None, "panes": panes, "states": states, "actions": actions}
     out["findings"], out["unsaid"] = _findings(out, titles)
     out["routes"] = _routes(out)
+    for f in out["findings"]:
+        f["evidence"] = controls_mod.evidence(f, out, titles)
+    out["changes"] = controls_mod.changes(out, titles, rel)
+    out["controls"] = controls_mod.controls(out, titles)
     for owner in [*states, *actions]:
         for rule in owner["meant"]:
             if not any(f["rule"] == rule and owner["id"] in (f["states"] if owner in states else f["actions"]) for f in out["findings"]):
@@ -432,6 +437,7 @@ def render(m: Dict[str, Any]) -> str:
     where = lambda sid: titles[sid] if sid else "anywhere"  # noqa: E731
     out = [f"{m['title']} · viewport{' at ' + v['window'] if v['window'] else ''}: {headline(v)}", "", "FINDINGS, worked out from the facts below; they never change a path's odds"]
     out += _finding_lines(v) or ["  none"]
+    out += controls_mod.render(v, titles)
     closed = [f for f in v["findings"] if f["meant"]]
     if closed:
         out += ["", "INTENDED, each closed by its reason"] + [f"  {f['rule']:<16} {f['text']} — {f['meant']}" for f in closed]

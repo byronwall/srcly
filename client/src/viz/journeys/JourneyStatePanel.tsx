@@ -1,13 +1,15 @@
-import { For, Show, createMemo } from "solid-js";
+import { For, Show, createEffect, createMemo, createSignal, on } from "solid-js";
+import { ChevronLeft, ChevronRight } from "lucide-solid";
 import { RailPanel, RailRow, RailSection } from "../../components/rail/Rail";
 import { StateWindow } from "./JourneyStates";
 import { ShotFigure } from "./shots";
 import { FINDING_LABEL, actionText, assetUrl, type JourneyMap, type ViewAction, type ViewFinding } from "./model";
 
-// Beside the state map: every finding, grouped by rule, then what the map does not say and the routes to one result;
-// or one state: its screenshot, what each pane shows, and what the person can do there. A finding click lights its
-// states and arrows on the map (`jfind`) and keeps the list, so a reader can step through them.
+// Beside States and Controls: every finding under the one change that would close it, then what the map does not say
+// and the routes to one result. A finding (`jfind`) opens on its screenshots, in the order it happens; j and k step
+// through them. A state (`jstate`) opens on its screenshot, what each pane shows, and what the person can do there.
 
+const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
 const said = (v: string | boolean | null, none: string) => (v === null ? "not said" : v === false ? none : v === true ? "yes" : v);
 
 export default function JourneyStatePanel(props: {
@@ -25,15 +27,22 @@ export default function JourneyStatePanel(props: {
   const state = createMemo(() => v().states.find((s) => s.id === props.state) ?? null);
   const open = createMemo(() => v().findings.filter((f) => !f.meant));
   const meant = createMemo(() => v().findings.filter((f) => f.meant));
-  const rules = createMemo(() => [...new Set(open().map((f) => f.rule))].map((rule) => ({ rule, all: open().filter((f) => f.rule === rule) })));
-  const close = createMemo(() => (state() ? { label: "Back", onClick: () => props.onState(null) } : undefined));
+  const byId = (id: string) => v().findings.find((f) => f.id === id);
+  const finding = createMemo(() => (state() ? null : byId(props.finding ?? "") ?? null));
+  // The rail's order, which j and k follow too.
+  const order = createMemo(() => v().changes.flatMap((c) => c.findings));
+  const change = createMemo(() => v().changes.find((c) => c.findings.includes(finding()?.id ?? "")));
+  const close = createMemo(() => (state() || finding() ? { label: "Back (Esc)", onClick: () => (state() ? props.onState(null) : props.onFinding(null)) } : undefined));
+  const [copied, setCopied] = createSignal(false);
+  createEffect(on(() => props.finding, () => setCopied(false), { defer: true }));
+  const copy = (text: string) => void navigator.clipboard.writeText(text).then(() => setCopied(true));
 
   const Finding = (p: { f: ViewFinding; rule?: boolean }) => (
-    <div class="jr-find" classList={{ "jr-find-on": props.finding === p.f.id }}>
+    <div class="jr-find">
       <RailRow
         title={<span class="jr-small jr-find-text">{p.f.text}</span>}
         sub={[p.rule ? FINDING_LABEL[p.f.rule] : null, p.f.meant ? `Intended: ${p.f.meant}` : null].filter(Boolean).join(" · ") || undefined}
-        onClick={() => props.onFinding(props.finding === p.f.id ? null : p.f.id)}
+        onClick={() => props.onFinding(p.f.id)}
         data-journey-finding={p.f.id}
       />
     </div>
@@ -73,23 +82,85 @@ export default function JourneyStatePanel(props: {
     </div>
   );
 
+  const FindingDetail = (p: { f: ViewFinding }) => {
+    const at = () => order().indexOf(p.f.id);
+    const acts = () => v().actions.filter((a) => p.f.actions.includes(a.id));
+    return (
+      <>
+        <div>
+          <div class="jr-find-nav">
+            <button type="button" class="jr-crumb rail-kicker" onClick={() => props.onFinding(null)} title="Back (Esc)" data-journey-crumb="findings">
+              ‹ Every finding
+            </button>
+            <Show when={at() >= 0}>
+              <button type="button" class="jr-tool jr-tool-icon" disabled={at() === 0} onClick={() => props.onFinding(order()[at() - 1])} title="Previous finding (k)" data-journey-finding-prev>
+                <ChevronLeft size={13} />
+              </button>
+              <span class="jr-muted jr-small tabular-nums jr-find-no">{at() + 1} of {order().length}</span>
+              <button type="button" class="jr-tool jr-tool-icon" disabled={at() === order().length - 1} onClick={() => props.onFinding(order()[at() + 1])} title="Next finding (j)" data-journey-finding-next>
+                <ChevronRight size={13} />
+              </button>
+            </Show>
+          </div>
+          <h2 class="rail-title">{FINDING_LABEL[p.f.rule] ?? p.f.rule}</h2>
+          <p class="rail-prose">{p.f.text}</p>
+        </div>
+        <section class="jr-evidence" data-journey-evidence="">
+          <For each={p.f.evidence}>
+            {(e, i) => {
+              const s = () => v().states.find((x) => x.id === e.state)!;
+              return (
+                <div>
+                  <button type="button" class="jr-evidence-say" onClick={() => props.onState(e.state)} title={`Open ${s().title}`} data-journey-evidence-state={e.state}>
+                    <span class="jr-evidence-no">{i() + 1}</span> {e.say}
+                  </button>
+                  <Show when={s().shots[0]} fallback={<div class="jr-state-big"><StateWindow map={props.map} state={s()} /></div>}>
+                    {(shot) => <ShotFigure shot={shot()} alt={s().title} caption={false} url={(src) => assetUrl(props.rootPath, props.map.file, src)} />}
+                  </Show>
+                </div>
+              );
+            }}
+          </For>
+        </section>
+        <Show when={change()} fallback={<p class="rail-prose">Intended: {p.f.meant}</p>}>
+          {(c) => (
+            <RailSection title="What would close it">
+              <p class="rail-prose">
+                {c().text}.{c().findings.length > 1 ? ` It closes ${c().findings.length} findings.` : ""}
+              </p>
+              <button type="button" class="jr-tool jr-copy" onClick={() => copy(c().brief)} data-journey-copy>
+                {copied() ? "Copied" : "Copy as a task"}
+              </button>
+            </RailSection>
+          )}
+        </Show>
+        <Show when={acts().length}>
+          <RailSection title="Actions" count={acts().length}>
+            <For each={acts()}>{(a) => <Action a={a} />}</For>
+          </RailSection>
+        </Show>
+      </>
+    );
+  };
+
   return (
-    <RailPanel close={close()} data-journey-rail={state() ? "state" : "states"}>
+    <RailPanel close={close()} data-journey-rail={state() ? "state" : finding() ? "finding" : "states"}>
       <Show
         when={state()}
         fallback={
-          <>
+          <Show when={!finding()} fallback={<FindingDetail f={finding()!} />}>
             <div>
-              <h2 class="rail-title">{open().length === 1 ? "1 finding" : `${open().length} findings`}</h2>
+              <h2 class="rail-title">{plural(open().length, "finding")}{v().changes.length ? `, ${plural(v().changes.length, "change")}` : ""}</h2>
               <p class="jr-muted jr-small">
-                What the screen does in {v().states.length} states and {v().actions.length} actions, worked out from facts in the map. No finding changes a path's odds.
+                What the screen does in {v().states.length} states and {v().actions.length} actions. No finding changes a path's odds.
               </p>
             </div>
-            <For each={rules()}>
-              {(g) => (
-                <RailSection title={FINDING_LABEL[g.rule] ?? g.rule} count={g.all.length} data-journey-finding-rule={g.rule}>
-                  <For each={g.all}>{(f) => <Finding f={f} />}</For>
-                </RailSection>
+            <For each={v().changes}>
+              {(c) => (
+                <section data-journey-change={c.rule}>
+                  <h3 class="jr-change">{c.text}</h3>
+                  <For each={c.findings}>{(id) => <Finding f={byId(id)!} />}</For>
+                </section>
               )}
             </For>
             <Show when={v().unsaid.length}>
@@ -129,7 +200,7 @@ export default function JourneyStatePanel(props: {
                 <For each={meant()}>{(f) => <Finding f={f} rule />}</For>
               </RailSection>
             </Show>
-          </>
+          </Show>
         }
       >
         {(s) => {

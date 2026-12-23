@@ -1173,6 +1173,17 @@ def test_viewport_findings_come_only_from_stated_facts(tmp_path: Path) -> None:
     silent = _viewport(tmp_path, VIEWPORT.replace(", pick: null}", "}"))["viewport"]
     assert "pick-lost" not in {f["rule"] for f in silent["findings"]}
     assert any(t.startswith("Chart: what is picked after click on Chart in Tabs") for t in silent["unsaid"])
+    # Each pane's mark, as the drawing shows it.
+    assert next(s for s in v["states"] if s["id"] == "second")["marks"] == {"side": "pick", "main": "nothing", "info": "other"}
+    # Two results are told apart by view, the words a person would use.
+    assert found["two-results"][0]["text"].endswith("Picks it in Grid; Goes into it in Chart")
+    # A state that only opens something over another repeats none of its findings, and a gap is asked for once.
+    more = VIEWPORT.replace("    chart: {title: Chart, from", "    over: {title: Menu on second, from: second, shows: {over: menu}}\n    chart: {title: Chart, from").replace(", tells: false}", "}")
+    more = _viewport(tmp_path, more + "    - {in: grid, object: a file, do: right-click, does: Shows the chart, to: chart, hint: a line}\n    - {in: tree, object: a file, do: click, does: Picks it}\n")["viewport"]
+    assert not any("over" in f["states"] for f in more["findings"] if f["rule"] in ("pick-not-marked", "panes-disagree"))
+    asks = "\n".join(more["unsaid"])
+    for ask in ("which of its 2 results", "what takes the person back from Chart", "right-click on a file in Tree: what it does there"):
+        assert asks.count(ask) == 1, ask
     m = _viewport(tmp_path)
     # A cited file is stamped with the rest, and findings leave the check green.
     assert m["freshness"]["counts"] == {"unstamped": 1}
@@ -1209,6 +1220,27 @@ def test_viewport_meant_closes_a_finding_and_bad_values_are_named(tmp_path: Path
     for junk in ("viewport: 3", "viewport: {panes: [a], states: x, actions: {b: 1}}", "viewport: {panes: {main: 1}, states: {1: null}, actions: [null, {do: click}]}"):
         m = _viewport(tmp_path, VIEWPORT.split("viewport:")[0] + junk)
         assert any(p["code"] == "bad-viewport" for p in m["problems"])
+
+
+def test_viewport_controls_lay_out_each_gesture_and_changes_close_every_finding(tmp_path: Path) -> None:
+    v = _viewport(tmp_path)["viewport"]
+    grid = {(r["object"], r["do"], c["view"], c["in"]): c for r in v["controls"]["rows"] for c in r["cells"]}
+    # The same row reads across the panes: works in the grid, tried and dead in the tree beside it, not tried in the chart.
+    assert grid["a folder", "right-click", "grid", "grid"]["does"] == ["Opens its menu"]
+    assert grid["a folder", "right-click", "grid", "tree"]["dead"]
+    assert grid["a folder", "right-click", "chart", "chart"]["untried"] and not grid["a folder", "right-click", "chart", "chart"]["dead"]
+    # One gesture with two results: a cell for each view.
+    assert [grid["a folder", "click", x, "tree"]["does"] for x in ("grid", "chart")] == [["Picks it"], ["Goes into it"]]
+    # A pane that never shows the object has no cell to try, and a lone button is not in the grid.
+    assert not any(c["untried"] for (_, _, _, on), c in grid.items() if on == "details")
+    assert "Chart" not in {r["object"] for r in v["controls"]["rows"]}
+
+    # Every open finding is under exactly one change, and each has a state to look at.
+    assert sorted(i for c in v["changes"] for i in c["findings"]) == sorted(f["id"] for f in v["findings"] if not f["meant"])
+    assert all(f["evidence"] for f in v["findings"])
+    lost = next(f for f in v["findings"] if f["rule"] == "pick-lost")
+    assert [e["state"] for e in lost["evidence"]] == ["picked", "chart"]
+    assert next(c["text"] for c in v["changes"] if c["rule"] == "one-pane-only") == "Make right-click work in Tree too on a folder"
 
 
 def test_a_power_users_walk_is_compared_apart(tmp_path: Path) -> None:

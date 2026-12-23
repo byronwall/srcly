@@ -641,7 +641,7 @@ def _normalize(
         "extra": extra,
         # What is on screen together, for a dense app; None for a map without the block.
         "viewport": viewport_mod.load(
-            data.get("viewport"), surfaces, _shots, resolver, {f["path"] for f in fresh.get("files", []) if f["state"] in ("changed", "missing")}, warn
+            data.get("viewport"), rel, surfaces, _shots, resolver, {f["path"] for f in fresh.get("files", []) if f["state"] in ("changed", "missing")}, warn
         ),
         "problems": problems,
         "closures": data.get("_closures") or {},

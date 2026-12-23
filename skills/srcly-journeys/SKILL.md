@@ -102,7 +102,7 @@ Skip this step for a page-by-page app and for a clean sheet. Do it when a sideba
 3. Try click, double-click and right-click on the same object in every pane that shows it. Write `does: nothing` when nothing happens. This is where a missing context menu shows.
 4. Open the command palette with nothing picked, then with a pick. Record `uses_pick`, `results` and `tells`.
 5. For each action record `back` and `hint`. `false` means you looked and there is none. Leave a field out when you did not look.
-6. Run `srcly journeys show . --map docs/journeys/app.yaml --viewport`. Look up each fact under NOT SAID in the app.
+6. Run `srcly journeys show . --map docs/journeys/app.yaml --viewport`. Look up each fact under NOT SAID in the app. Then read CONTROLS: try every `?`, and record what it does. Stop when none is left, or say in your report which ones you left.
 
 Write facts only. Do not write what a person would expect, and do not add a finding by hand: srcly works findings out. Check every finding on screen before you report it. Several ways to one result are a choice the app gives. Never report a control as unneeded because another control could do its job.
 

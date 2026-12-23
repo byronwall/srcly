@@ -286,14 +286,33 @@ viewport:
     - {in: explorer, when: [treemap, picked], object: a folder, do: double-click, does: Goes into it, to: zoomed, back: the browser's Back, hint: false, cite: "client/src/App.tsx::actNode"}
     - {in: explorer, object: a folder, do: right-click, does: nothing}
     - {in: explorer, object: a file, do: right-click, does: nothing}
-    - {in: explorer, when: [treemap, picked, zoomed], object: a folder, do: key H, does: Hides it from the treemap, back: H again, hint: the eye button's tooltip}
+    - {in: explorer, when: [scatter, scatter_picked], object: a folder, do: double-click, does: Goes into it, back: the browser's Back, hint: false, cite: "client/src/App.tsx::actNode"}
+    # The first click already goes into the folder, the list moves, and the second click lands on a file of that folder.
+    - {in: explorer, when: [graph, graph_in, findings, findings_in], object: a folder, do: double-click, does: Goes into whatever row slides under the pointer, back: the browser's Back, hint: false, cite: "client/src/App.tsx::actNode"}
+    - {in: explorer, object: a file, do: double-click, does: Goes into it, back: the browser's Back, hint: false, cite: "client/src/App.tsx::actNode"}
+    - {in: explorer, object: a file, do: cmd-click, does: Goes into it, back: the browser's Back, hint: false, cite: "client/src/App.tsx::actNode"}
+    # H takes the row out of the sidebar too, so a second H has no row to act on.
+    - {in: explorer, object: a folder, do: key H, does: Hides it in every view, back: the Filters menu, hint: the eye button's tooltip, cite: "client/src/utils/metricsStore.tsx::toggleExcludedPath"}
     # The same objects in the main view.
     - {in: treemap, object: a folder, do: click, does: Picks it, to: picked, back: Esc, hint: the tile's hover card}
     - {in: treemap, object: a folder, do: double-click, does: Goes into it, to: zoomed, back: the browser's Back, hint: the tile's hover card}
+    - {in: treemap, object: a folder, do: key H, does: nothing}
+    - {in: treemap, object: a file, do: click, does: Picks it, back: Esc, hint: the tile's hover card}
+    - {in: treemap, object: a file, do: double-click, does: Goes into it, back: the browser's Back, hint: the tile's hover card}
     - {in: treemap, object: a file, do: cmd-click, does: Opens its code, to: code, back: Esc, hint: the tile's hover card}
     - {in: treemap, object: a folder, do: right-click, does: Opens its menu, to: tile_menu, back: Esc, hint: false, cite: client/src/components/Treemap.tsx}
     - {in: treemap, object: a file, do: right-click, does: Opens its menu, to: tile_menu, back: Esc, hint: false, cite: client/src/components/Treemap.tsx}
     - {in: node_menu, object: a file, do: click Open code, does: Opens its code, to: code, back: Esc}
+    # A point of the 2x2 is one file.
+    - {in: scatter, object: a file, do: click, does: Picks it, back: Esc}
+    - {in: scatter, object: a file, do: double-click, does: Goes into it, back: the browser's Back, hint: false}
+    - {in: scatter, object: a file, do: cmd-click, does: Goes into it, back: the browser's Back, hint: false}
+    - {in: scatter, object: a file, do: right-click, does: nothing}
+    - {in: graph, object: a folder, do: click, does: Goes into it, to: graph_in, back: the browser's Back, hint: the line under the graph}
+    - {in: graph, object: a folder, do: double-click, does: Goes into it, to: graph_in, back: the browser's Back, hint: the keys dialog}
+    - {in: graph, object: a folder, do: key H, does: nothing}
+    - {in: graph, object: a file, do: click, does: Goes into it, back: the browser's Back, hint: the line under the graph}
+    - {in: graph, object: a file, do: cmd-click, does: Opens its code, to: code, back: Esc}
     - {in: graph, object: a folder, do: right-click, does: Opens its menu, back: Esc, hint: the line under the graph}
     - {in: graph, object: a file, do: right-click, does: Opens its menu, back: Esc, hint: the line under the graph}
     - {in: graph, object: a file, do: double-click, does: Opens its code, to: code, back: Esc, hint: the line under the graph}
