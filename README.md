@@ -81,7 +81,7 @@ Each finding has a confidence tier (`high`, `medium` or `low`). `fix` touches on
 cd server && uvx srcly mutate --at app/services/file_classes.py:classify -- uv run pytest -q
 ```
 
-`mutate` changes one function's branches one at a time (negate a condition, drop a guard, `<` to `<=`, `&&` to `||`) in a scratch copy and runs its tests on each. A change no test notices is behavior no test checks. It is the only command that runs your tests, and only when you ask. See [docs/mutation.md](docs/mutation.md).
+`mutate` changes one function's branches one at a time (negate a condition, drop a guard, `<` to `<=`, `&&` to `||`) in a scratch copy and runs its tests on each. A change no test notices is behavior no test checks. It is the only command that runs your tests, and only when you ask. `mutate --undo` asks the same of your own change: it puts each edit back and lists the ones no test notices. See [docs/mutation.md](docs/mutation.md).
 
 ## For coding agents
 

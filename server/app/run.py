@@ -616,12 +616,14 @@ def _headless_parser() -> argparse.ArgumentParser:
             "run its tests on each. Survivors are leads: behavior no listed test checks. "
             "srcly picks the tests (srcly refs, or --tests); the command after -- names the runner (vitest, pytest, node --test or bun test) "
             "and its options only. --patch and --replace run mutants you write through the same checks; --replay "
-            "runs one again by its ID. "
+            "runs one again by its ID. --undo asks another question: which edits of your change does no test notice? "
             "Example: srcly mutate --at src/lib/query.ts:compareKeys -- pnpm vitest run"
         ),
     )
     mutate_parser.add_argument("--at", action="append", help="<file>:<symbol> (or file::symbol), or <file>@<line> for the innermost function around that line; Outer.name or name@line for one of several. The file is relative to the current folder, else the Git root. Needed unless --changed, --patch, --replace or --replay names the mutants. Repeat it to mutate several functions in one session.")
     mutate_parser.add_argument("--changed", action="store_true", help="Mutate every code function the diff changed under the current folder (srcly changes --mode net), in one session: one copy, one baseline, one control per function.")
+    mutate_parser.add_argument("--undo", nargs="?", const=True, metavar="COMMIT", help="Put each edit of a change back to its old text, one at a time, and list the edits whose tests still pass. The change is the uncommitted one, --base's, or COMMIT's (whose files must be as it left them).")
+    mutate_parser.add_argument("--budget", type=float, metavar="SECONDS", help="With --undo: time for the wider related tests that check each survivor (default 300; 0 runs none).")
     mutate_parser.add_argument("--max-functions", type=_positive_int, metavar="N", help="With --changed: only the N functions with mutants that the diff added the most lines to.")
     mutate_parser.add_argument("--patch", action="append", default=[], metavar="DIFF", help="A unified diff of one file: one mutant you wrote. Each hunk's old side must occur once in the file (its @@ line picks one of several). Repeat for more mutants, all in one file.")
     mutate_parser.add_argument("--replace", action="append", default=[], metavar="FILE:OLD::NEW", help="One mutant: OLD (exactly once in FILE) becomes NEW. FILE ends at the first ':', OLD at the next '::' that no third ':' follows (so 'if x:' reads as if x:::NEW); text holding '::' needs --patch. Repeat for more, all in one file.")
@@ -905,7 +907,7 @@ def _dispatch(args) -> None:
             args.at, args.command_words, tests=args.tests, cold=args.cold, timeout=args.timeout,
             limit=args.limit, fmt=args.format, list_only=args.list, patches=args.patch, replaces=args.replace,
             replay=args.replay, receipt=args.receipt, jobs=args.jobs, changed=args.changed, base=args.base,
-            max_functions=args.max_functions,
+            max_functions=args.max_functions, undo=args.undo, budget=args.budget,
         ))
     if args.command == "refs":
         from app.services.symbols import refs

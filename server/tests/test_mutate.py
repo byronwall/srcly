@@ -16,7 +16,7 @@ from pathlib import Path
 
 import pytest
 
-from app.services.mutate import command, lifecycle, mutants, runners
+from app.services.mutate import command, edits, lifecycle, mutants, runners, undo
 
 FIXTURES = Path(__file__).parent / "mutate_fixtures"  # outside fixtures/: the snapshot tests scan that
 
@@ -2576,3 +2576,157 @@ def test_test_runs_get_one_scan_worker_unless_set(tmp_path):
     # Each parallel test run that scans spawned cpu-1 workers; 5 jobs on a 11-core Mac swapped it (about 50 processes).
     assert runners._env(tmp_path, {})["SRCLY_MAX_ANALYSIS_WORKERS"] == "1"
     assert runners._env(tmp_path, {"SRCLY_MAX_ANALYSIS_WORKERS": "4"})["SRCLY_MAX_ANALYSIS_WORKERS"] == "4"
+
+
+# --- --undo -------------------------------------------------------------------------------------
+
+SHOP_OLD = '''\
+"""Prices."""
+
+
+def total(items):
+    return sum(items)
+
+
+def label(x):
+    return f"{x}"
+
+
+def ship(x):
+    return x
+
+
+def tax(x):
+    return x
+'''
+SHOP_NEW = '''\
+"""Prices."""
+
+from math import floor
+
+
+def total(items: list[int]) -> int:
+    return sum(i for i in items if i > 0)
+
+
+def label(x):
+    return f"{x}".strip()
+
+
+def fee(x):
+    return floor(x / 2)
+
+
+def ship(x):
+    return x + fee(x)
+
+
+def tax(x):
+    return x  # none yet
+'''
+SHOP_TEST = '''\
+import pytest
+
+from shop import label, ship, total
+
+
+def test_total():
+    assert total([1, -1]) == 1
+
+
+def test_ship():
+    assert ship(10) == 15
+'''
+
+
+@pytest.fixture
+def shop(repo):
+    for name, text in {"shop.py": SHOP_OLD, "test_shop.py": "from shop import total\n\n\ndef test_total():\n    assert total([1]) == 1\n"}.items():
+        (repo / name).write_text(text)
+    _commit(repo, "old")
+    (repo / "shop.py").write_text(SHOP_NEW)
+    (repo / "test_shop.py").write_text(SHOP_TEST)
+    return repo
+
+
+def _undo(capsys, **kw) -> tuple[int, dict]:
+    code = command.run(None, PYTEST, undo=True, fmt="json", **kw)
+    return code, json.loads(capsys.readouterr().out)
+
+
+def test_undo_groups_an_added_name_with_its_uses_and_skips_what_changes_nothing_at_run_time(shop):
+    change, _ = undo.select(shop, shop, None, None)
+    by = {e.at.old.strip().splitlines()[0]: e for e in change.edits}
+    assert {k for k, e in by.items() if e.inert} == {"return x  # none yet"}
+    unit = lambda start: {k for k, e in by.items() if e in change.unit([by[start]])}  # noqa: E731
+    imp, fee, use = "from math import floor", "def fee(x):", "return x + fee(x)"
+    assert unit(use) == {use}  # the call alone can go: fee stays, unused
+    assert unit(fee) == {fee, use}
+    assert unit(imp) == {imp, fee, use}
+
+
+@pytest.mark.parametrize("name, old, new, inert", [
+    ("a.py", "def f(x):\n    return x\n", "def f(x: int) -> int:\n    \"\"\"Doc.\"\"\"\n    return (x)\n", True),
+    ("a.py", "class A(B):\n    x: int = 0\n", "class A(B):\n    x: str = 0\n", False),  # a model reads its field types
+    ("a.py", "def f(x):\n    if x:\n        g()\n    h()\n", "def f(x):\n    if x:\n        g()\n        h()\n", False),
+    ("a.py", "CACHE_VERSION = 3\n", "CACHE_VERSION = 4\n", True),
+    ("a.py", "LIMIT = 3\n", "LIMIT = 4\n", False),
+    ("a.py", "Q = 'x'\n", "from typing import Any\nQ: Any = 'x'\n", True),
+    ("a.py", "import a\n", "import a\nimport plugins\n", False),  # an unused import can be there for what it runs
+    ("a.ts", "export const f = (x) => x;\n", "import type { T } from './t';\nexport interface P { a: T }\nexport const f = (x: T) => (x as T)\n", True),
+    ("a.ts", "f(1);\n", "f(1)!;\n", True),
+    ("a.ts", "f(a?.b);\n", "f(a.b);\n", False),
+    ("a.py", "S = \"const a = 1; if (b) { c() }\"\n", "S = \"const a = 2; if (b) { c() }\"\n", False),  # a program, not a sentence
+])
+def test_undo_skips_an_edit_only_when_no_run_time_token_changes(name, old, new, inert):
+    a, b = (edits.read(Path(name), t.encode()).tokens for t in (old, new))
+    assert (a == b) is inert
+
+
+def test_undo_reports_the_edit_no_test_needs_and_replays_it(shop, capsys):
+    code, res = _undo(capsys)
+    assert code == 0, res
+    rows = {r["new"].strip().splitlines()[0]: r for r in res["edits"]}
+    assert res["control"]["status"] == "protected"
+    assert rows['return f"{x}".strip()']["status"] == "survived"
+    assert rows["return x + fee(x)"]["status"] == "protected"
+    assert res["counts"]["survived"] == 1 and res["counts"]["skipped"] == 1, res["counts"]
+    assert (shop / "shop.py").read_text() == SHOP_NEW
+    with open(shop / "test_shop.py", "a") as f:
+        f.write("\n\ndef test_label():\n    assert label(' a ') == 'a'\n")
+    uid = res["survivors"][0]["id"]
+    assert command.run(None, [], replay=uid) == 0
+    text = capsys.readouterr().out
+    assert "1 protected" in text and "test_label fails without it" in text
+
+
+def test_undo_says_once_that_the_tests_do_not_cover_the_change(shop, capsys):
+    (shop / "test_shop.py").write_text("from shop import tax\n\n\ndef test_tax():\n    assert tax(1) == 1\n")
+    code, res = _undo(capsys)
+    assert code == command.NA_EXIT
+    assert "do not cover this change" in res["na"] and res["counts"] == {}
+    assert "survivors" not in res
+
+
+def test_undo_runs_wider_tests_before_it_reports_and_counts_a_failing_test_by_name(shop, capsys):
+    # test_wide checks label; test_shop alone would call its edit unneeded. test_old fails before any undo.
+    (shop / "test_wide.py").write_text("from shop import label\n\n\ndef test_label():\n    assert label(' a ') == 'a'\n")
+    _commit(shop, "wide")
+    (shop / "test_shop.py").write_text(SHOP_TEST + "\n\ndef test_old():\n    assert label(1) == 2\n")
+    code = command.run(None, PYTEST, undo=True, base="HEAD~1", fmt="json", tests=["test_shop.py"])
+    res = json.loads(capsys.readouterr().out)
+    assert code == 0 and res["counts"]["survived"] == 0, res
+    row = next(r for r in res["edits"] if "strip" in r["new"])
+    assert (row["status"], row["test"]) == ("protected", "test_wide.py::test_label")
+    # With no time for the wider tests, the survivor says which files did not run, and that a failing test proves nothing.
+    assert command.run(None, PYTEST, undo=True, base="HEAD~1", tests=["test_shop.py"], budget=0) == 0
+    text = capsys.readouterr().out
+    assert "1 more related test file did not run" in text and "1 already failing" in text
+
+
+def test_undo_stops_when_the_failure_count_and_the_names_disagree(tmp_path):
+    r = types.SimpleNamespace(kind="pytest", last_output="F\n2 failed, 1 passed in 0.1s\n", plugin=["-p"], evidence=[],
+                              failed_file=tmp_path / "failed.txt", failed=[])
+    r.failed_file.write_text("t.py::test_a\n")
+    with pytest.raises(SystemExit, match="counted 2 failing tests and named 1"):
+        undo.read_failures(r, "killed", "")

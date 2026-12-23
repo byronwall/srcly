@@ -478,12 +478,13 @@ def run(at: str | list[str] | None, cmd: list[str], *, tests: list[str] | None =
         timeout: float | None = None, limit: int | None = None, fmt: str = "md", list_only: bool = False,
         patches: list[str] | None = None, replaces: list[str] | None = None, replay: str | None = None,
         receipt: str | None = None, jobs: int | None = None, changed: bool = False, base: str | None = None,
-        max_functions: int | None = None) -> int:
+        max_functions: int | None = None, undo: str | bool | None = None, budget: float | None = None) -> int:
     """
     One run: ``--at``'s own mutants, the caller-written ``--patch`` and ``--replace`` mutants, or both, on one file;
     or ``--replay`` one recorded mutant; or one session for several functions: every function a diff changed
     (``changed``) or several ``--at``. Every run prints its report (or JSON receipt), writes the receipt to
-    ``receipt`` when given, and records each mutant it planned for ``--replay``.
+    ``receipt`` when given, and records each mutant it planned for ``--replay``. ``undo`` puts the edits of a change
+    back instead (``undo.py``): True for the uncommitted change or ``base``'s, else a commit.
     """
     here = Path.cwd().resolve()
     # Paths the caller gave are the caller's, also when --replay runs from the recorded folder.
@@ -494,12 +495,16 @@ def run(at: str | list[str] | None, cmd: list[str], *, tests: list[str] | None =
     # receipt and the --replay records (lifecycle.py).
     with lifecycle.Lifecycle(result, receipt) as life:
         code = _start(life, result, here, at, cmd, tests, cold, timeout, limit, fmt, list_only, patches, replaces, replay,
-                      jobs, changed, base, max_functions)
+                      jobs, changed, base, max_functions, undo, budget)
         life.to("report")
     planned = result.pop("_list", False)
     try:
         if fmt == "json":
             report = lifecycle.receipt_json(result)
+        elif "undo" in result:
+            from app.services.mutate.undo import report as undo_report
+
+            report = undo_report(result)
         elif "functions" in result:
             report = _format_many(result, planned)
         else:
@@ -515,9 +520,14 @@ def run(at: str | list[str] | None, cmd: list[str], *, tests: list[str] | None =
 
 
 def _start(life, result, here, at, cmd, tests, cold, timeout, limit, fmt, list_only, patches, replaces, replay, jobs,
-           changed, base, max_functions) -> int:
+           changed, base, max_functions, undo=None, budget=None) -> int:
     """The run from its arguments to its last mutant; ``run`` owns its end."""
     ats = [a for a in (at if isinstance(at, list) else [at]) if a]
+    if undo and (ats or changed or patches or replaces or replay or limit):
+        raise SystemExit("srcly mutate: --undo puts back the edits of a change; give no --at, --changed, --patch, --replace, "
+                         "--replay or --limit with it")
+    if budget is not None and not undo:
+        raise SystemExit("srcly mutate: --budget goes with --undo")
     many = changed or len(ats) > 1
     if many and (patches or replaces or replay):
         raise SystemExit("srcly mutate: --changed and several --at run srcly's own mutants; run --patch, --replace and "
@@ -540,8 +550,16 @@ def _start(life, result, here, at, cmd, tests, cold, timeout, limit, fmt, list_o
         os.chdir(folder)
         cmd = cmd or record.get("command") or []
         tests = tests or record.get("tests") or None
+        if record["source"] == "undo":
+            from app.services.mutate import undo as undo_run
+
+            return undo_run.replay(result, record, cmd, tests, timeout, life)
         if record["source"] == "srcly":
             at = f"{record['file_shown']}:{record['symbol']}"
+    if undo:
+        from app.services.mutate import undo as undo_run
+
+        return undo_run.run(result, None if undo is True else undo, base, cmd, tests, timeout, budget, list_only, life)
     jobs = jobs or default_jobs()
     if many:
         return _run_many(result, ats, changed, base, max_functions, cmd, tests, cold, timeout, limit, fmt, list_only,
@@ -1297,38 +1315,60 @@ class _Target:
     by_id: dict = field(default_factory=dict)  # mutant ID -> mutant
 
 
-def _run_in_copy(top, cwd, run_dir, targets, cmd, cands, cold, timeout, result, notes, fmt, life, jobs,
-                 many: bool = False) -> int:
+@dataclass
+class Box:
+    """The run's scratch copy, checked against the checkout, and the test command as it runs there."""
+    scratch: Path
+    copy: Path
+    ccwd: Path  # the folder in the copy the command runs from
+    env: dict
+    cmd: list[str]
+    named: dict  # the paths a venv can be named by, for a copy made later
+    guard: Integrity
+    secs: float
+
+
+def open_copy(top: Path, run_dir: Path, cmd: list[str], life, files: dict[str, bytes]) -> Box:
+    """
+    Copy the checkout for one run. ``files`` (Git-root-relative path to the bytes srcly planned from) must hold those
+    bytes in the checkout and in the copy, where each is a plain file.
+    """
     life.to("copy")
     t0 = time.perf_counter()
     scratch = life.scratch()
-    held = _Held()
-    life.own("runner", lambda: held.set(None))  # closed before the scratch folder it runs in
-    set_runner = held.set
     copy = scratch / "repo"
     linked = copy_checkout(top, copy)
     named = {**os.environ, **{f"the test command's env word {k}": v for k, v in runners.env_pairs(cmd)}}
     guard = Integrity()
     guard.watch(top, linked + link_named_venvs(top, copy, named))
     life.guard = guard  # after watch: a run it stopped before anything ran has nothing to check
-    for t in targets:
-        # The mutants' offsets point into the bytes srcly planned from; both files must still hold them.
-        target = copy / t.rel_top
-        if t.path.read_bytes() != t.plan.src:
-            raise SystemExit(f"srcly mutate: {t.rel_top} changed while srcly copied the checkout; run it again")
-        if target.is_symlink() or not target.resolve().is_relative_to(copy.resolve()) or target.read_bytes() != t.plan.src:
-            raise SystemExit(f"srcly mutate: the copy of {t.rel_top} is not a plain copy of the checkout's file")
+    for rel, src in files.items():
+        target = copy / rel
+        if (top / rel).read_bytes() != src:
+            raise SystemExit(f"srcly mutate: {rel} changed while srcly copied the checkout; run it again")
+        if target.is_symlink() or not target.resolve().is_relative_to(copy.resolve()) or target.read_bytes() != src:
+            raise SystemExit(f"srcly mutate: the copy of {rel} is not a plain copy of the checkout's file")
+    env = runners.copy_env(top, copy)
+    env["SRCLY_ROOT"] = str(copy)  # the kill evidence's project root; a parallel cold copy sets its own
+    cmd = runners.copy_cmd(top, copy, cmd)
+    if runners.kind_of(cmd) == "pytest":
+        env = runners.pytest_temp(env, scratch)
+    return Box(scratch, copy, copy / run_dir.relative_to(top), env, cmd, named, guard, round(time.perf_counter() - t0, 2))
+
+
+def _run_in_copy(top, cwd, run_dir, targets, cmd, cands, cold, timeout, result, notes, fmt, life, jobs,
+                 many: bool = False) -> int:
+    given_cmd = cmd
+    box = open_copy(top, run_dir, cmd, life, {t.rel_top: t.plan.src for t in targets})
+    result["copy_s"] = box.secs
+    scratch, copy, ccwd, env, cmd, named, guard = box.scratch, box.copy, box.ccwd, box.env, box.cmd, box.named, box.guard
+    held = _Held()
+    life.own("runner", lambda: held.set(None))  # closed before the scratch folder it runs in
+    set_runner = held.set
     files = list(dict.fromkeys(copy / t.rel_top for t in targets))  # each file the run mutates, in the copy
     # A whole-diff run is "many" even when one function is left to run (a diff that changed one function, or one with
     # a mutant): its receipt is the session's plus a function's, and a one-function run's rows would land in the session.
     owner = {id(m): t for t in targets for m in [*t.ms, *(c for c in t.controls.values() if c is not None)]}
-    ccwd = copy / run_dir.relative_to(top)
-    env = runners.copy_env(top, copy)
-    env["SRCLY_ROOT"] = str(copy)  # the kill evidence's project root; a parallel cold copy sets its own
-    given_cmd, cmd = cmd, runners.copy_cmd(top, copy, cmd)
-    if runners.kind_of(cmd) == "pytest":
-        env = runners.pytest_temp(env, scratch)
-    result["copy_s"] = round(time.perf_counter() - t0, 2)
     result["notes"] = notes
     clock = Clock()
     kind = runners.kind_of(cmd)

@@ -68,7 +68,7 @@ uvx srcly explain . --capability <id>
 
 ## Mutate one function
 
-`mutate` changes one function's branches one at a time (negate a condition, drop a guard, `<` to `<=`, `&&` to `||`) in a scratch copy, and runs the tests that import its file on each. A change that no test notices is a lead: behavior no test checks. It runs only when you ask, never in a scan:
+`mutate` changes one function's branches one at a time (negate a condition, drop a guard, `<` to `<=`, `&&` to `||`) in a scratch copy, and runs the tests that import its file on each. A change that no test notices is a lead: behavior no test checks. `mutate --undo -- <test command>` puts each edit of your change back instead, and lists the ones no test notices. It runs only when you ask, never in a scan:
 
 ```bash
 cd app && uvx srcly mutate --at src/lib/collections/query.ts:compareKeys -- pnpm vitest run
