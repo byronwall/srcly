@@ -1,5 +1,6 @@
 import os
 import subprocess
+import threading
 import time
 from pathlib import Path
 
@@ -223,9 +224,18 @@ def test_memory_tier_is_bounded(tmp_path: Path) -> None:
 # -- scan jobs and endpoints ----------------------------------------------------
 
 
+def wait_for_saves() -> None:
+    """A job reports done before it writes the cache: wait for its thread to end."""
+    for thread in threading.enumerate():
+        if thread.name.startswith("srcly-scan-"):
+            thread.join(30)
+            assert not thread.is_alive()
+
+
 def test_second_start_is_served_from_cache(counting_scan, repo: Path) -> None:
     first = scan_jobs.manager.start(repo)
     assert first.wait(10) and first.phase == "complete"
+    wait_for_saves()
 
     second = scan_jobs.manager.start(repo)
 
@@ -272,6 +282,7 @@ def test_analysis_endpoints_use_and_refresh_the_cache(counting_scan, repo: Path)
     client = TestClient(app)
 
     def scan_behind(response) -> int:
+        wait_for_saves()
         assert response.status_code == 200
         return response.json()["metrics"]["loc"]
 
@@ -288,6 +299,7 @@ def test_scan_job_api_reports_cache_hits_and_honours_force(counting_scan, repo: 
     client = TestClient(app)
     first = client.post("/api/scans", json={"path": str(repo)}).json()
     assert scan_jobs.manager.get(first["id"]).wait(10)
+    wait_for_saves()
 
     hit = client.post("/api/scans", json={"path": str(repo)})
     assert hit.status_code == 202

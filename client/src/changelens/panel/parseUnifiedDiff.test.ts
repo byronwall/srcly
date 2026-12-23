@@ -52,11 +52,9 @@ describe("parseUnifiedDiff", () => {
     expect(hunks[0].lines[3].spans).toBeUndefined();
   });
 
-  it("parses a 2,000-line diff quickly", () => {
-    const text = bigHunkDiff(2000).diff;
-    const start = performance.now();
-    const big = parseUnifiedDiff(text);
-    expect(big.reduce((n, h) => n + h.lines.length, 0)).toBeGreaterThanOrEqual(2000);
-    expect(performance.now() - start).toBeLessThan(100);
+  // No clock reading: a pause on a loaded machine is not a slow parser. A quadratic one passes the test's timeout.
+  it("parses a 200,000-line diff without going quadratic", () => {
+    const big = parseUnifiedDiff(bigHunkDiff(200_000).diff);
+    expect(big.reduce((n, h) => n + h.lines.length, 0)).toBeGreaterThanOrEqual(200_000);
   });
 });

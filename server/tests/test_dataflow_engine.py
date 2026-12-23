@@ -23,6 +23,13 @@ def process(tmp_path: Path, *flags: str) -> EngineProcess:
     return engine
 
 
+def wait_until(ready) -> None:
+    deadline = time.monotonic() + 30
+    while not ready():
+        assert time.monotonic() < deadline, "the engine never got there"
+        time.sleep(0.01)
+
+
 def test_handshake_reports_the_engine(tmp_path):
     engine = process(tmp_path)
     hello = engine.handshake()
@@ -47,15 +54,17 @@ def test_protocol_mismatch_is_refused(tmp_path):
 
 
 def test_replies_match_requests_out_of_order(tmp_path):
-    engine = process(tmp_path, "--delay", "routes=0.4")
+    go = tmp_path / "go"
+    engine = process(tmp_path, "--hold", f"routes={go}")
     engine.handshake()
     results: dict[str, dict] = {}
-    slow = threading.Thread(target=lambda: results.__setitem__("routes", engine.request("routes", timeout=5)))
+    slow = threading.Thread(target=lambda: results.__setitem__("routes", engine.request("routes", timeout=30)))
     slow.start()
-    time.sleep(0.05)
-    started = time.monotonic()
-    results["status"] = engine.request("status", timeout=5)
-    assert time.monotonic() - started < 0.3, "status waited behind the slow routes reply"
+    wait_until(lambda: engine.latest_progress)
+    # `routes` is held, so a `status` reply that waited behind it would time out.
+    results["status"] = engine.request("status", timeout=30)
+    assert "routes" not in results
+    go.touch()
     slow.join()
     assert results["routes"]["routes"][0]["pathPattern"] == "/records"
     assert "built" in results["status"]
@@ -63,13 +72,21 @@ def test_replies_match_requests_out_of_order(tmp_path):
 
 
 def test_progress_frames_reach_the_caller_and_latest_progress(tmp_path):
-    engine = process(tmp_path, "--delay", "routes=0.3")
+    go = tmp_path / "go"
+    engine = process(tmp_path, "--hold", f"routes={go}")
     engine.handshake()
     seen: list[dict] = []
-    thread = threading.Thread(target=lambda: engine.request("routes", timeout=5, on_progress=seen.append))
+    reported = threading.Event()
+
+    def on_progress(progress: dict) -> None:
+        seen.append(progress)
+        reported.set()
+
+    thread = threading.Thread(target=lambda: engine.request("routes", timeout=30, on_progress=on_progress))
     thread.start()
-    time.sleep(0.15)
+    assert reported.wait(30)
     assert engine.latest_progress == {"phase": "program", "message": "Building", "completed": 0, "total": 3}
+    go.touch()
     thread.join()
     assert seen and seen[0]["phase"] == "program"
     assert engine.latest_progress is None
@@ -181,7 +198,7 @@ def test_registry_caps_live_children(tmp_path):
     first = registry.ensure(roots[0])
     registry.ensure(roots[1])
     registry.ensure(roots[2])
-    time.sleep(0.5)
+    first._proc.wait(timeout=30)  # the registry closes it on a thread
     assert registry.live_count() == 2
     assert registry.get(roots[0]) is None and not first.alive
     registry.close_all()
@@ -193,7 +210,7 @@ def test_registry_closes_idle_children(tmp_path):
     engine = registry.ensure(tmp_path)
     time.sleep(0.2)
     assert registry.get(tmp_path) is None
-    time.sleep(0.5)
+    engine._proc.wait(timeout=30)
     assert not engine.alive
 
 
@@ -255,7 +272,12 @@ def test_cancel_all_releases_waiting_callers(tmp_path):
 
     thread = threading.Thread(target=wait)
     thread.start()
-    time.sleep(0.3)
+
+    def waiting() -> bool:
+        engine = registry.get(tmp_path)
+        return engine is not None and engine.queries == 1 and engine.busy
+
+    wait_until(waiting)
     registry.cancel_all()
     thread.join(timeout=5)
     assert not thread.is_alive()

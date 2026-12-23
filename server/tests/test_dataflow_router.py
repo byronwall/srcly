@@ -75,17 +75,23 @@ def test_routes_starts_the_engine_and_lists_routes(client, use_fake, tmp_path):
 
 
 def test_start_builds_in_the_background_with_progress(client, use_fake, tmp_path):
-    use_fake("--delay", "routes=0.6")
+    go = tmp_path / "go"
+    use_fake("--hold", f"routes={go}")
+
+    def status_until(ready) -> dict:
+        deadline = time.monotonic() + 30
+        while True:
+            body = client.get("/api/dataflow/status", params={"path": str(tmp_path)}).json()
+            if ready(body) or time.monotonic() > deadline:
+                return body
+            time.sleep(0.01)
+
     started = client.post("/api/dataflow/start", json={"path": str(tmp_path)}).json()
     assert started["available"] is True and started["state"] in ("starting", "running")
-    time.sleep(0.3)
-    middle = client.get("/api/dataflow/status", params={"path": str(tmp_path)}).json()
+    middle = status_until(lambda body: "progress" in body)
     assert middle["state"] == "starting" and middle["progress"]["phase"] == "program"
-    for _ in range(40):
-        done = client.get("/api/dataflow/status", params={"path": str(tmp_path)}).json()
-        if done["state"] == "ready":
-            break
-        time.sleep(0.05)
+    go.touch()
+    done = status_until(lambda body: body["state"] == "ready")
     assert done["state"] == "ready" and "progress" not in done
 
 
