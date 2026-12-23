@@ -56,8 +56,17 @@ export default function JourneyControls(props: {
     if (all.length) return props.onFinding(all[(i + 1) % all.length].id);
     props.onState(x.actions[0].states[0] ?? null);
   };
-  /** The screen, when one pane gives the result and its title does not say which: the field list, in Side panel. */
-  const elsewhere = (y: Result) => {
+  /**
+   * Where a result holds, when its letter does not say: the views, for a pane that answers in another way elsewhere,
+   * or the screen, when one pane gives the result and its title does not name it (the field list, in Side panel).
+   */
+  const where = (x: Row, y: Result) => {
+    const ids = new Set(y.actions.map((a) => a.id));
+    const split = r()
+      .v.controls.rows.find((w) => w.object === x.object && w.do === x.do)
+      ?.answers.find((a) => a.kind !== "untried" && a.actions.some((id) => ids.has(id)))
+      ?.places.filter((p) => p.endsWith(")"));
+    if (split?.length) return split.join(", ");
     const names = [...new Set(y.actions.filter((a) => a.in).map((a) => r().name(a.in)))];
     const panes = new Set(y.actions.flatMap((a) => r().panesOf(a)));
     if (names.length !== 1 || panes.size > 1) return "";
@@ -117,7 +126,7 @@ export default function JourneyControls(props: {
                         <>
                           <span class="vb-does" title={[...new Set(y.actions.map((a) => r().name(a.in)))].join(", ")}>
                             <Show when={results(x).length > 1}><Letter r={y} /></Show>
-                            <span>{y.does}<Show when={elsewhere(y)}>{(names) => <span class="vp-quiet"> {names()}</span>}</Show></span>
+                            <span>{y.does}<Show when={where(x, y)}>{(names) => <span class="vp-quiet"> {names()}</span>}</Show></span>
                           </span>
                           <span class="vb-back">
                             <For each={y.dead ? [] : [...new Set(y.actions.map((a) => a.back))]}>
