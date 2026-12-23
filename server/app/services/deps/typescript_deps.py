@@ -445,7 +445,7 @@ class TsModuleResolver:
     # A package's `exports`, `main` and `bin` often name build output (`./dist/core.js`), not source.
     # The build config says which source file each output comes from: an entry object maps an output
     # name to a source file (tsup's `entry: { core: "src/charts/registry.ts" }`, here or in a JSON file
-    # the config imports). Without one, `dist/x.js` is taken to come from `src/x.ts`.
+    # the config imports). Without one, `dist/x.js` and `dist/esm/x.js` are taken to come from `src/x.ts`.
 
     def package_entries(self, pkg: Path) -> Set[Path]:
         """Every source file that the package in ``pkg`` publishes: its ``exports``, ``main``, ``module``, ``source``, ``types`` and ``bin``."""
@@ -502,15 +502,9 @@ class TsModuleResolver:
                 return hits
         if len(parts) < 2:
             return []
-        tail = "/".join(parts[1:])
-        if "*" in tail:
-            src = pkg / "src"
-            return sorted(
-                f for f in self.files if src in f.parents and fnmatch.fnmatchcase(_OUTPUT_EXT.sub("", f.relative_to(src).as_posix()), tail)
-            )
-        hit = self._try_module(pkg / "src" / tail)
-        if hit is not None:
-            return [hit]
+        hits = self._under_src(pkg, "/".join(parts[1:]))
+        if hits:
+            return hits
         # Declarations mirror the source tree from the compiler's root, which can sit above the package:
         # `dist/types/src/runtime/host.d.ts` of `packages/runtime` comes from `<repo>/src/runtime/host.ts`.
         above = [a for a in pkg.parents if a == self.root or self.root in a.parents]
@@ -520,7 +514,22 @@ class TsModuleResolver:
                 hit = self._try_module(base / tail)
                 if hit is not None:
                     return [hit]
+        # A build that writes one folder per module format: `dist/esm/utils.js` and `dist/cjs/utils.js` come from `src/utils.ts`.
+        for i in range(2, len(parts)):
+            if parts[i - 1] not in _FORMAT_DIRS:
+                break
+            hits = self._under_src(pkg, "/".join(parts[i:]))
+            if hits:
+                return hits
         return []
+
+    def _under_src(self, pkg: Path, tail: str) -> List[Path]:
+        """The files of ``pkg``'s ``src/`` that an output path without its extension names (``core``, ``charts/*``)."""
+        src = pkg / "src"
+        if "*" in tail:
+            return sorted(f for f in self.files if src in f.parents and fnmatch.fnmatchcase(_OUTPUT_EXT.sub("", f.relative_to(src).as_posix()), tail))
+        hit = self._try_module(src / tail)
+        return [] if hit is None else [hit]
 
     def _package_json(self, pkg: Path) -> dict:
         if pkg not in self._manifests:
@@ -544,6 +553,9 @@ class TsModuleResolver:
 
 _DTS = re.compile(r"\.d\.[cm]?ts$")
 _OUTPUT_EXT = re.compile(r"(\.d)?\.[cm]?[jt]sx?$")
+# Output folders that name a module format or a build variant, not a source folder. A name that can also be an entry
+# of its own (`dist/core/index.js`, `dist/node/index.js`) stays out: without it, that path would name `src/index.ts`.
+_FORMAT_DIRS = frozenset("esm esm5 es cjs commonjs umd module modern legacy lib types dts development production".split())
 # `name: "src/x.ts"` or `"name": "./src/x.ts"`: one output of an entry object.
 _ENTRY_PAIR = re.compile(r"""(?:["']([^"'\n]+)["']|([\w$-]+))\s*:\s*["'`]([^"'`\s]+\.[cm]?[jt]sx?)["'`]""")
 _JSON_IMPORT = re.compile(r"""(?:from|require\()\s*["'](\.{1,2}/[^"']+\.json)["']""")
