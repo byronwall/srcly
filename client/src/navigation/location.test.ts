@@ -54,7 +54,7 @@ describe("parseLocation / toSearch", () => {
   });
 
   it("keeps the Journeys map, scenario, path, surface, step and mode in the Journeys view only", () => {
-    const loc = { repo: "/r", at: "", view: "journeys" as const, jmap: "docs/journeys/app.yaml", jprop: "sets", jscen: "w1", jpath: "w1-2", jsurf: "home", jedge: "t3", jgroup: "pages", jstep: "4", jmode: "graph" };
+    const loc = { repo: "/r", at: "", view: "journeys" as const, jmap: "docs/journeys/app.yaml", jprop: "sets", jscen: "w1", jpath: "w1-2", jsurf: "home", jedge: "t3", jgroup: "pages", jstep: "4", jmode: "graph", jstate: "picked", jfind: "pick-lost:tabs" };
     expect(parseLocation(toSearch(loc))).toEqual(loc);
     expect(toSearch({ ...loc, view: "flows" })).not.toContain("jmap");
     expect(parseLocation("?view=graph&jscen=w1")).toEqual({ repo: "", at: "", view: "graph" });

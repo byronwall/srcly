@@ -83,7 +83,7 @@ export interface Location {
   fread?: boolean;
   /**
    * Journeys view only: the map file (`jmap`), scenario (`jscen`), path (`jpath`), selected surface (`jsurf`), move
-   * (`jedge`) or group (`jgroup`), focused step (`jstep`, 1-based), the view (`jmode`: graph, build or proposals; the
+   * (`jedge`) or group (`jgroup`), focused step (`jstep`, 1-based), the view (`jmode`: graph, build, states or proposals; the
    * scenarios when absent) and the proposal it is read with (`jprop`: today, a proposal's id, or all when absent).
    */
   jmap?: string;
@@ -95,6 +95,9 @@ export interface Location {
   jprop?: string;
   jedge?: string;
   jgroup?: string;
+  /** The States view of a map with a viewport block: the selected state (`jstate`) or finding (`jfind`). */
+  jstate?: string;
+  jfind?: string;
   /**
    * Findings view only: the picked rule (`frule`), the stakes level it is filtered to (`fstakes`: bug, dead or
    * style) and the selected row (`frow`, the finding's id in the scan), which stays marked after the code closes.
@@ -199,7 +202,7 @@ const FGROUP_PARAM = "fgroup";
 const FSEL_PARAM = "fsel";
 const FFILE_PARAM = "ffile";
 const FREAD_PARAM = "fread";
-const JOURNEY_PARAMS = ["jmap", "jprop", "jmode", "jscen", "jpath", "jstep", "jsurf", "jedge", "jgroup"] as const;
+const JOURNEY_PARAMS = ["jmap", "jprop", "jmode", "jscen", "jpath", "jstep", "jsurf", "jedge", "jgroup", "jstate", "jfind"] as const;
 const FINDINGS_PARAMS = ["frule", "fstakes", "frow"] as const;
 /** The Changes view's parameters, in the order `changes` keeps them. */
 export const CHANGES_PARAMS = ["cw", "cm", "cl", "cc", "cs", "cbase", "chead", "csince", "cuntil", "clens", "chist", "cpanel", "cpath", "cpside", "cpline", "cworktree"] as const;

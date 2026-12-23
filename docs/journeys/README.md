@@ -262,6 +262,8 @@ Every field is something a screenshot or the code can prove wrong. Do not write 
 - **Close an intended finding** with a reason on the state or the action: `meant: {pick-lost: "Changes reads a commit range, not a folder."}`. It moves to the intended list. The reason closes only what that state or action does; the same fault elsewhere stays open.
 - Findings never change a path's odds, and they never fail `check`.
 
+The Journeys view gains **States** for such a map: each state is a small drawing of the window, in a row per main view. A tinted pane is one the state changed; a dot says whether a pane marks the pick. Pick a finding to light the states and actions it stands on, or a state to see its screenshot and everything a person can do there.
+
 ## The lock
 
 `<map>.lock.json` sits beside the map: the map's hash, the hash of each file a surface links or a step cites, the hash of each proposal file, the stamp time, the commit, and the reason when one was given. A change to cited code marks the citing step stale; adding, editing or removing a proposal counts as editing the map. A lock from before proposals and cited code were stamped needs review until it is stamped again. Commit it with the map. `check` compares hashes, so a stamp is only as old as the last review; `diff` uses the commit for its line diff.

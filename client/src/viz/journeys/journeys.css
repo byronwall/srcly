@@ -697,3 +697,36 @@ button.jr-props-screen:active, button.jr-props-screen:focus-visible { background
 .jr-mark-loss svg { fill: currentColor; stroke: none; }
 .jr-mark-unscored { background: transparent; border: 1px dashed var(--plc-tertiary); }
 .jr-mark-check { background: transparent; border: 1px solid var(--plc-tertiary); }
+
+/* The state map: each state a small drawing of the window. Panes are quiet boxes; only a changed pane is tinted. */
+.jr-state-body { display: flex; flex-direction: column; gap: 6px; height: 100%; padding: 7px 8px 8px; pointer-events: none; }
+.jr-state-head { display: flex; align-items: center; justify-content: space-between; gap: 6px; height: 18px; flex: none; }
+.jr-state-count { display: inline-grid; place-items: center; flex: none; min-width: 18px; height: 18px; padding: 0 5px; border-radius: 999px; font-size: 11px; font-weight: 600; color: var(--plc-warning); background: var(--plc-warning-subtle); }
+.jr-state-node.jr-state-found > rect { stroke: var(--plc-warning); stroke-width: 2; }
+.jr-state-node.jr-selected > rect { stroke: var(--plc-on-surface); }
+.jr-state-label { pointer-events: none; }
+.jr-state-label > div { display: inline-block; max-width: 100%; height: 16px; padding: 0 6px; overflow: hidden; border-radius: 3px; font-size: 11.5px; line-height: 16px; font-weight: 600; white-space: nowrap; text-overflow: ellipsis; color: var(--plc-surface); background: var(--plc-accent); }
+.jr-window { position: relative; display: flex; flex-direction: column; gap: 3px; flex: 1; min-height: 0; }
+.jr-window-row { display: flex; gap: 3px; flex: 1; min-height: 0; }
+.jr-window-strip { display: flex; gap: 3px; height: 20px; flex: none; }
+.jr-window-side, .jr-window-main { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.jr-window-side { flex: 0 0 29%; }
+.jr-window-main { flex: 1; }
+.jr-window-over { position: absolute; left: 24%; right: 14%; top: 34%; bottom: 10%; display: flex; }
+.jr-window-over .jr-pane { background: var(--plc-surface); border-color: var(--plc-border-strong); box-shadow: 0 3px 10px rgb(0 0 0 / 0.16); }
+.jr-pane { position: relative; flex: 1; min-width: 0; min-height: 0; padding: 2px 5px; overflow: hidden; border: 1px solid var(--plc-border); border-radius: 3px; background: var(--plc-surface-muted); }
+.jr-pane.jr-pane-changed, .jr-window-over .jr-pane.jr-pane-changed { border-color: var(--plc-accent); background: color-mix(in oklab, var(--plc-accent) 10%, var(--plc-surface)); }
+.jr-pane-title { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; font-size: 11px; line-height: 14px; color: var(--plc-on-surface); }
+.jr-pane-mark { position: absolute; right: 5px; bottom: 5px; width: 9px; height: 9px; border-radius: 999px; }
+.jr-graph-legend .jr-pane-mark { position: static; }
+.jr-pane-mark-pick { background: var(--plc-accent); }
+.jr-pane-mark-nothing { border: 1.5px solid var(--plc-error); }
+.jr-pane-mark-other { background: var(--plc-error); }
+.jr-pane-mark-unsaid { border: 1.5px dashed var(--plc-on-subtle); }
+.jr-pane-key { width: 12px; height: 12px; border-radius: 3px; border: 1px solid var(--plc-accent); background: color-mix(in oklab, var(--plc-accent) 10%, var(--plc-surface)); }
+.jr-state-big { height: 170px; display: flex; }
+.jr-state-pane { display: grid; grid-template-columns: 84px minmax(0, 1fr); gap: 8px; padding: 2px 0; }
+.jr-state-action { padding: 6px 0; border-top: 1px solid var(--plc-divider, var(--plc-border)); font-size: 12.5px; line-height: 1.45; }
+.jr-state-action:first-of-type { border-top: 0; }
+.jr-find-text { display: block; white-space: normal; line-height: 1.4; }
+.jr-find-on { border-radius: 4px; background: var(--plc-warning-subtle); }

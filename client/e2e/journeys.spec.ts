@@ -2,7 +2,8 @@
 // width, the selected step's detail sits under its card, a screen inspected from it opens beside it and is cleared by
 // the next step, a pointer resting on another card previews it without selecting it, Esc steps out one level at a
 // time, a cite opens the code and closing it returns to the same step, the scenario count lists every scenario, and
-// a server that goes away keeps the lanes and the selection.
+// a server that goes away keeps the lanes and the selection. The States view of a dense app: findings light their
+// states and arrows, a state opens its facts, Esc steps out, and a map without a viewport block has no States.
 import { expect, test, type Page } from "@playwright/test";
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
@@ -85,6 +86,30 @@ scenarios:
           - {at: detail, verbs: [Read], do: Three, see: C, p: 0.9}
 `;
 
+// A dense app, for the States view: a pick that the list loses, and a right-click that works in one pane only.
+const DENSE = `map: dense
+title: Dense app
+surfaces:
+  tree: {title: Tree}
+  grid: {title: Grid}
+  chart: {title: Chart}
+  menu: {title: Row menu}
+  tabs: {title: Tabs, global: true}
+viewport:
+  panes: {side: {at: left}, main: {at: main}, over: {at: over}}
+  states:
+    grid: {title: Grid, shows: {side: tree, main: grid}, pick: null}
+    picked: {title: Row picked, from: grid, pick: a row, about: {side: a row, main: null}}
+    chart: {title: Chart, from: grid, shows: {main: chart}}
+    menu: {title: Menu, from: grid, shows: {over: menu}}
+  actions:
+    - {in: tree, when: [grid, picked], object: a row, do: click, does: Picks it, to: picked, back: Esc}
+    - {in: tree, object: a row, do: right-click, does: nothing}
+    - {in: grid, object: the header, do: click, does: Opens its menu, to: menu, back: Esc}
+    - {in: grid, object: a row, do: right-click, does: Opens its menu, to: menu, back: Esc, hint: false}
+    - {id: tab, in: tabs, when: [grid, picked], do: click Chart, does: Shows the chart, to: chart, back: Back}
+`;
+
 function makeRepo(): string {
   const dir = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "srcly-e2e-journeys-")), "repo");
   const files: Record<string, string> = {
@@ -92,6 +117,7 @@ function makeRepo(): string {
     "src/list.ts": "export const list = [1, 2, 3];\n",
     "src/detail.ts": "// The detail screen.\n\nexport function detail(id: number) {\n  return { id };\n}\n",
     "docs/journeys/demo.yaml": MAP,
+    "docs/journeys/dense.yaml": DENSE,
   };
   for (const [rel, body] of Object.entries(files)) {
     fs.mkdirSync(path.dirname(path.join(dir, rel)), { recursive: true });
@@ -337,4 +363,50 @@ test("strips follow their rows when sorted, and the row still opens its scenario
   await row(page, "flat").focus();
   await page.keyboard.press("Enter");
   await expect.poll(() => param(page, "jscen")).toBe("flat");
+});
+
+test("the States view lights a finding's states and arrows, and opens a state", async ({ page }) => {
+  await page.goto(`/?${new URLSearchParams({ repo, view: "journeys", jmap: "docs/journeys/dense.yaml", jmode: "states" })}`);
+  await expect(page.locator("[data-journey-states=ready]")).toBeVisible({ timeout: 30_000 });
+  await expect(page.locator("[data-journey-state]")).toHaveCount(4);
+  // The main view does not mark the pick; the sidebar does.
+  const picked = page.locator('[data-journey-state="picked"]');
+  await expect(picked.locator('[data-journey-pane="main"]')).toHaveAttribute("data-mark", "nothing");
+  await expect(picked.locator('[data-journey-pane="side"]')).toHaveAttribute("data-mark", "pick");
+  expect(await page.locator("[data-journey-finding-rule]").evaluateAll((els) => els.map((e) => e.getAttribute("data-journey-finding-rule")))).toEqual([
+    "pick-not-marked",
+    "pick-lost",
+    "one-pane-only",
+    "unhinted",
+  ]);
+
+  await page.locator('[data-journey-finding^="pick-lost"]').click();
+  await expect(page.locator("[data-journey-state-edge].jr-lit")).toHaveCount(1);
+  await expect(page.locator('[data-journey-state-label="picked>chart"]')).toBeVisible();
+  await expect(page).toHaveURL(/jfind=/);
+  await page.keyboard.press("Escape");
+  await expect(page).not.toHaveURL(/jfind=/);
+
+  // An arrow two actions share is named for the finding's own action.
+  await page.locator('[data-journey-finding^="unhinted"]').click();
+  await expect(page.locator('[data-journey-state-label="grid>menu"]')).toContainText("right-click");
+  await page.keyboard.press("Escape");
+
+  await picked.click();
+  await expect(page.locator('[data-journey-rail="state"]')).toBeVisible();
+  await expect(page.locator('[data-journey-state-action="tab"]')).toBeVisible();
+  await page.reload();
+  await expect(page.locator('[data-journey-rail="state"]')).toBeVisible({ timeout: 30_000 });
+  await page.keyboard.press("Escape");
+  await expect(page.locator('[data-journey-rail="states"]')).toBeVisible();
+
+  // A link to a state that is gone shows the whole map, not a dimmed one.
+  await page.goto(`/?${new URLSearchParams({ repo, view: "journeys", jmap: "docs/journeys/dense.yaml", jmode: "states", jstate: "gone" })}`);
+  await expect(page.locator("[data-journey-states=ready]")).toBeVisible({ timeout: 30_000 });
+  await expect(page.locator("[data-journey-state].jr-off")).toHaveCount(0);
+
+  // A map without the block has no States, even from a link.
+  await page.goto(`/?${new URLSearchParams({ repo, view: "journeys", jmap: "docs/journeys/demo.yaml", jmode: "states" })}`);
+  await expect(page.locator("[data-journey-mode=steps]")).toBeVisible({ timeout: 30_000 });
+  await expect(page.locator("[data-journey-mode] [role=radio]")).toHaveCount(3);
 });
