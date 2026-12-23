@@ -41,7 +41,7 @@ export function ValueFlowLedger(props: {
   const open = (row: Row) => (inThisFile(row) ? props.onJump(row.line) : props.onOpen?.(row.absPath, row.line));
   return (
     <section class="mb-4 border-b border-[var(--plc-divider)] pb-2.5" aria-label="Value flow">
-      <h3 class="mb-1 flex items-center gap-2 pl-1.5 text-[11px] font-semibold uppercase tracking-wide text-[var(--plc-on-subtle)]">
+      <h3 class="mb-1 flex items-center gap-2 pl-1.5 text-[11px] font-semibold text-[var(--plc-on-subtle)]">
         Value flow
         <Show when={props.state.phase === "done"}>
           <button

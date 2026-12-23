@@ -21,7 +21,7 @@ export function SidebarRail(props: { name: string; onExpand: () => void }) {
         onClick={() => props.onExpand()}
       >
         <span class="plc-label-caps [writing-mode:vertical-rl]">
-          Files{props.name ? ` · ${props.name}` : ""}
+          {props.name ? `Files in ${props.name}` : "Files"}
         </span>
       </button>
     </div>

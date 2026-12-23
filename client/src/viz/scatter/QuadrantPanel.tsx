@@ -1,4 +1,4 @@
-import { For, Show, createEffect, createMemo, createSignal, on } from "solid-js";
+import { For, Show, createEffect, createSignal, on } from "solid-js";
 import { HotSpotItem } from "../../components/HotSpotItem";
 import type { Node } from "../../components/Explorer";
 import type { MetricId } from "../../utils/metricsStore";
@@ -29,7 +29,6 @@ export default function QuadrantPanel(props: {
 }) {
   const info = (id: QuadrantId) => props.preset.quadrants.find((q) => q.id === id);
   const members = () => props.groups[props.selected];
-  const noun = () => (props.cohort === "file" ? "files" : props.cohort === "component" ? "components" : "functions");
 
   const [limit, setLimit] = createSignal(PAGE);
   const [active, setActive] = createSignal(0);
@@ -39,13 +38,6 @@ export default function QuadrantPanel(props: {
     setActive(0);
     if (listRef) listRef.scrollTop = 0;
   }));
-
-  // The row bar: how far past both cut-offs, relative to the quadrant's furthest.
-  const reach = createMemo(() => {
-    const { x: cx, y: cy } = props.cut;
-    const of = (p: Point) => (cx > 0 ? p.x / cx : p.x) + (cy > 0 ? p.y / cy : p.y);
-    return { of, max: Math.max(0, ...members().map(of)) };
-  });
 
   const rows: HTMLDivElement[] = [];
   const shownCount = () => Math.min(limit(), members().length);
@@ -89,9 +81,7 @@ export default function QuadrantPanel(props: {
           )}
         </For>
       </div>
-      <div class="plc-data-sm shrink-0 border-b border-[var(--plc-border)] px-2 py-1 text-[var(--plc-on-subtle)]">
-        <span class="font-semibold" style={{ color: QUADRANT_COLORS[props.selected] }}>{info(props.selected)?.name}</span>
-        {` · ${members().length.toLocaleString("en-US")} ${noun()}, furthest past the cut-offs first. `}
+      <div class="shrink-0 border-b border-[var(--plc-border)] px-2 py-1 text-[12px] text-[var(--plc-on-muted)]" title="Furthest past the cut-offs first">
         {info(props.selected)?.description}
       </div>
       <div ref={listRef} class="min-h-0 flex-1 overflow-y-auto overflow-x-hidden" role="listbox" aria-label={`${info(props.selected)?.name ?? ""} members`}>
@@ -103,8 +93,7 @@ export default function QuadrantPanel(props: {
               rank={i() + 1}
               metric={props.witnessMetric}
               cohort={props.cohort === "file" ? "file" : "function"}
-              score={reach().max > 0 ? reach().of(p) / reach().max : 0}
-              valueText={`${withUnit(props.preset.x, p.x)} · ${withUnit(props.preset.y, p.y)}`}
+              valueText={<><span>{withUnit(props.preset.x, p.x)}</span><span class="ml-1.5">{withUnit(props.preset.y, p.y)}</span></>}
               findings={[props.preset.x.id, props.preset.y.id].includes("finding_count")}
               tabbable={i() === Math.min(active(), members().length - 1)}
               onFocus={() => setActive(i())}

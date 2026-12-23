@@ -61,7 +61,7 @@ test("the Findings view lists every finding, filters by rule and opens the code 
   await page.keyboard.press("Escape");
   await expect(page.getByRole("dialog")).toHaveCount(0);
   await expect(page).not.toHaveURL(/code=/);
-  await expect(page.locator(`[data-finding="${id}"]`)).toHaveClass(/border-l-\[var\(--plc-accent\)\]/);
+  await expect(page.locator(`[data-finding="${id}"]`)).toHaveAttribute("aria-current", "true");
   await page.screenshot({ path: "../tmp/e2e/findings.png" });
 
   // The path over the rows: Escape steps up one folder, a segment jumps to it, × clears it. The rule stays picked.

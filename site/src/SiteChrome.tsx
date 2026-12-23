@@ -18,7 +18,6 @@ export function Header(props: { base: string; active?: 'tour' | 'docs' }) {
 export function Footer(props: { base: string }) {
   return <footer class="site-footer">
     <a class="brand footer-brand" href={props.base}><Mark/><span>srcly</span></a>
-    <span>Read the shape of your code. Runs on your machine.</span>
     <div>
       <a href={`${props.base}docs/`}>Docs</a>
       <a href={`${props.base}docs/changelog/`}>Changelog</a>

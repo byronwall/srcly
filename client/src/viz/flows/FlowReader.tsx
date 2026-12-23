@@ -459,7 +459,7 @@ export default function FlowReader(props: {
     <div ref={root} class="relative flex h-full min-h-0 w-full" data-flow-reader="" data-flow-reader-state={tree.error ? "error" : tree.loading ? "loading" : "ready"}>
       {/* Flow list: the group's flows ranked as the grid ranks them. A click reads another flow. */}
       <nav class="flex shrink-0 flex-col overflow-y-auto border-r border-[var(--plc-border)] px-1.5 pb-4 pt-3" style={{ width: `${LIST_W}px`, "scrollbar-gutter": "stable" }} aria-label="Flows" data-flow-list="">
-        <div class="mb-1 flex items-baseline justify-between px-1.5 text-[10.5px] font-semibold uppercase tracking-[0.06em] text-[var(--plc-on-muted)]">
+        <div class="mb-1 flex items-baseline justify-between px-1.5 text-[10.5px] font-semibold text-[var(--plc-on-muted)]">
           <span>
             Flows <span class="font-normal tabular-nums text-[var(--plc-on-subtle)]">{nf.format(props.ranked.length)}</span>
           </span>

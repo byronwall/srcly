@@ -108,7 +108,7 @@ export function Inspector(props: {
           <div class="px-4 pb-3 pt-3">
             <div class="flex items-center gap-2">
               <StatusIcon status={f().status} />
-              <span class="text-[11px] font-semibold uppercase tracking-[0.06em] text-[var(--plc-on-subtle)]">
+              <span class="text-[11px] font-semibold text-[var(--plc-on-subtle)]">
                 {STATUS_LABEL[f().status]}
               </span>
               <span class="ml-auto">

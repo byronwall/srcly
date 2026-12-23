@@ -4,7 +4,7 @@ import { X } from "lucide-solid";
 import "./rail.css";
 
 // The right-hand inspector, shared by the treemap and Capabilities so both read and behave the
-// same: one panel, uppercase section heads with a count, signal rows, list rows and hover cards.
+// same: one panel, section heads, signal rows, list rows and hover cards.
 
 /**
  * The persistent right panel. `over` lays it over the view (narrow windows). `close` puts a × at its
@@ -24,7 +24,7 @@ export function RailPanel(props: { over?: boolean; close?: { label: string; onCl
   );
 }
 
-/** A section: an uppercase head (with a quiet count) over its rows. */
+/** A section: a head (with a quiet count when it says something the rows do not) over its rows. */
 export function RailSection(props: { title: string; count?: number | string; children: JSX.Element } & Record<`data-${string}`, string | undefined>) {
   const data = () => Object.fromEntries(Object.entries(props).filter(([k]) => k.startsWith("data-")));
   return (

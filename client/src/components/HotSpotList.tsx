@@ -81,14 +81,13 @@ export function HotSpotList(props: {
     e.preventDefault();
   };
 
-  const row = (node: Node, index: number, rank: number | null, score: number) => (
+  const row = (node: Node, index: number, rank: number | null) => (
     <HotSpotItem
       ref={(el) => (rows[index] = el)}
       node={node}
       rank={rank}
       metric={props.metric}
       cohort={props.cohort}
-      score={score}
       findings={props.metric === "finding_count" || props.metric === "error_count"}
       tabbable={index === Math.min(active(), rowCount() - 1)}
       onFocus={() => setActive(index)}
@@ -109,7 +108,7 @@ export function HotSpotList(props: {
         </Show>
       </div>
       <div ref={scroller} class="flex-1 overflow-y-auto overflow-x-hidden" role="listbox" aria-label={`Hot spots by ${metricLabel(props.metric)}`}>
-        <For each={shown()}>{(item, i) => row(item.node, i(), i() + 1, item.score)}</For>
+        <For each={shown()}>{(item, i) => row(item.node, i(), i() + 1)}</For>
         <Show when={ranking().ranked.length > limit()}>
           <button
             type="button"
@@ -130,7 +129,7 @@ export function HotSpotList(props: {
             <ChevronRight size={12} aria-hidden="true" class="transition-transform duration-150" classList={{ "rotate-90": naOpen() }} />
             N/A · {ranking().na.length.toLocaleString("en-US")} {noun()} not ranked
           </button>
-          <For each={naRows()}>{(node, i) => row(node, shown().length + i(), null, 0)}</For>
+          <For each={naRows()}>{(node, i) => row(node, shown().length + i(), null)}</For>
         </Show>
         <Show when={isRankingMetric(props.metric) && ranking().ranked.length === 0}>
           <Show

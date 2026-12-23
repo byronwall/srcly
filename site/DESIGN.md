@@ -1,23 +1,24 @@
 # Public site
 
 The site serves developers who want to try Srcly on their own code, and readers who want to know how it works.
-Its look comes from Srcly itself: the page is drawn like a scan.
+Its look comes from Srcly itself: a real scan of Srcly's own source is the one strong visual on the page.
 
-## The scope motif
+## Layout
 
-- Each landing section is a treemap scope: a 1px frame with a mono header strip (`views/`).
-- The strip's right side names the part of Srcly's source that implements the section, with its real LOC and maximum complexity from `src/data/tree.json`, and links to it on GitHub. These numbers are never typed by hand.
-- Blocks inside a section share 1px rules like treemap tiles (`.steps`, `.views`, `.workflows`). Do not use floating cards with gaps or shadows.
-- The hero is a real treemap of Srcly's own source at the captured revision, with the headline in a label block cut into it.
+- The hero is a real treemap of Srcly's own source at the captured revision, with the headline in a label block cut into it. It is the only framed section.
+- Every other section is a heading, an optional one-sentence lead, and its content. Do not frame a section or name the source files behind it: a visitor can't act on that.
+- Blocks inside a section share 1px rules like treemap tiles (`.steps`, `.views`, `.workflows`). Do not use floating cards with gaps or shadows, and do not nest frames.
+- Say each fact once. A view gets one or two sentences and a link to its guide.
+- Reference tables start closed. A link to a metric (`#metric-<id>`) opens its table.
 
 ## Tokens
 
 - Light follows the app's DESIGN.md (Precision Light Console): canvas `#f4f6f9`, paper `#fff`, ink `#0f172a`, rules `#e2e8f0` and `#cbd5e1`, links `#2563eb`.
 - Dark is ink: canvas `#0b1220`, paper `#0f172a`, links `#8ab4ff`. The calm field and frames darken; red and yellow stay the same, so tiles read the same in both themes.
 - Metric color is the app's calm plan (root `DESIGN.md`, "Metric color: calm by default"): calm field `#f7f5ef`, N/A `#ece9e1`, and two signal colors, red `#d63a2a` and yellow `#f4cb2c`. `signalFor` in `src/treemap.tsx` ranks the files in scope by the metric, with LOC as the weight: red is the hottest 3% of the weight, yellow the next 5%, each behind a floor from the catalog's color stops. A folder shows the worst color it holds. Use these colors only for data marks: tiles, swatches, the key, the logo.
-- The treemap art is the app's Mondrian look: calm tiles, 1px ink lines, 2px ink frames on top-level folders, and bold uppercase folder labels. Do not use the Transit art style; it is not on main.
+- The treemap art is the app's Mondrian look: calm tiles, 1px ink lines, 2px ink frames on top-level folders, and bold folder labels in the folder's own case. Do not use the Transit art style; it is not on main.
 - N/A is flat gray, never a signal color.
-- Type: Inter for prose; IBM Plex Mono for paths, numbers, scope names and commands.
+- Type: Inter for prose, labels and numbers; IBM Plex Mono only for paths, code and commands.
 
 ## Content rules
 

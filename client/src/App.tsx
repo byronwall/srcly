@@ -347,11 +347,8 @@ function AppContent(props: { active: boolean }) {
             ? ` (${formatCount(snapshot.files_failed)} skipped)`
             : "";
         if (pendingNotice) notify(pendingNotice, "error");
-        else
-          notify(
-            `${snapshot.cached ? "Loaded saved analysis: " : "Analyzed "}${describeResult(snapshot)}${skipped}`,
-            "success"
-          );
+        // A saved analysis just shows; only a new scan, or one with gaps, has news.
+        else if (!snapshot.cached || skipped) notify(`Analyzed ${describeResult(snapshot)}${skipped}`, "success");
         pendingNotice = null;
       },
     });

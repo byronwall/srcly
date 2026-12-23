@@ -60,7 +60,7 @@ export function createEffectsQuery(target: () => EffectsTarget | null): () => Ef
   return state;
 }
 
-const H = "pb-0.5 pt-2 text-[10.5px] font-semibold uppercase tracking-wide text-[var(--plc-on-subtle)]";
+const H = "pb-0.5 pt-2 text-[10.5px] font-semibold text-[var(--plc-on-subtle)]";
 const STATUS_TONE: Record<"proven" | "partial", string> = { proven: "var(--plc-success)", partial: "var(--plc-warning)" };
 
 /**

@@ -124,7 +124,7 @@ export function FlowGrid(props: {
           </div>
         </Show>
         <div
-          class="sticky left-0 z-[4] flex items-end bg-[var(--plc-surface)] pb-1 text-[10.5px] font-semibold uppercase tracking-[0.06em] text-[var(--plc-on-muted)]"
+          class="sticky left-0 z-[4] flex items-end bg-[var(--plc-surface)] pb-1 text-[10.5px] font-semibold text-[var(--plc-on-muted)]"
           style={{ top: `${BAND_H()}px`, "grid-column": "span 2", height: `${LABEL_H()}px`, "box-shadow": BAND_H() ? COVER_LEFT : COVER_BOTH }}
         >
           <span style={{ width: `${NAME_W()}px` }}>Flow</span>

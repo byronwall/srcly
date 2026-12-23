@@ -53,9 +53,9 @@ export function CutoffLegend(props: {
         when={!props.untitled}
         fallback={<Show when={!props.thresholds && cutoffs().unit === "function"}><span class="text-[var(--plc-on-subtle)]">per function</span></Show>}
       >
-        <span class="font-semibold uppercase tracking-wide text-[10px]" title={def()?.label}>
-          Color · {props.title ?? def()?.short_label ?? cutoffs().metricId}
-          <Show when={!props.title && cutoffs().unit === "function"}> · per function</Show>
+        <span class="font-semibold" title={def()?.label}>
+          {props.title ?? def()?.short_label ?? cutoffs().metricId}
+          <Show when={!props.title && cutoffs().unit === "function"}> per function</Show>
         </span>
       </Show>
       <Show when={props.thresholds}>

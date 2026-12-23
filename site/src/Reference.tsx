@@ -1,4 +1,4 @@
-import { For } from 'solid-js';
+import { For, onCleanup, onMount } from 'solid-js';
 import catalog from './data/catalog.json';
 
 type Metric = (typeof catalog.metrics)[number];
@@ -59,9 +59,22 @@ const env: [string, string][] = [
 
 export function Reference(props: { doc: (slug: string) => string }) {
   const groups = catalog.groups.map(group => ({ ...group, metrics: catalog.metrics.filter(metric => metric.group === group.id) }));
+  // A link to a metric opens the table that holds it.
+  onMount(() => {
+    const reveal = () => {
+      const target = document.getElementById(decodeURIComponent(location.hash.slice(1)));
+      const block = target?.closest<HTMLDetailsElement>('.ref-block');
+      if (!target || !block || block.open) return;
+      block.open = true;
+      target.scrollIntoView();
+    };
+    reveal();
+    window.addEventListener('hashchange', reveal);
+    onCleanup(() => window.removeEventListener('hashchange', reveal));
+  });
   return <div class="reference">
-    <section class="ref-block ref-metrics" aria-labelledby="ref-metrics">
-      <h3 id="ref-metrics">Metrics</h3>
+    <details class="ref-block ref-metrics" id="ref-metrics">
+      <summary>Metrics</summary>
       <p>Rollup is how a folder or file combines its children. <i>Max, named</i> also names the function or component that sets it. <a href={props.doc('metrics')}>How to read a metric</a></p>
       <div class="table-scroll">
         <table class="table metrics">
@@ -77,34 +90,34 @@ export function Reference(props: { doc: (slug: string) => string }) {
           </tbody>}</For>
         </table>
       </div>
-    </section>
+    </details>
 
-    <section class="ref-block" aria-labelledby="ref-languages">
-      <h3 id="ref-languages">Languages and analyzers</h3>
-      <p>Srcly picks an analyzer by file extension. Each file runs in a worker process with a hard timeout, so one bad file can't stop the scan. Git-ignored files and folders such as <code>node_modules</code> and <code>dist</code> are skipped.</p>
+    <details class="ref-block" id="ref-languages">
+      <summary>Languages and analyzers</summary>
+      <p>Srcly picks an analyzer by file extension. Git-ignored files and folders such as <code>node_modules</code> and <code>dist</code> are skipped.</p>
       <div class="table-scroll">
         <table class="table">
           <thead><tr><th>Files</th><th>Analyzer</th><th>What it adds</th></tr></thead>
           <tbody><For each={analyzers}>{([files, tool, adds]) => <tr><td>{files}</td><td>{tool}</td><td>{adds}</td></tr>}</For></tbody>
         </table>
       </div>
-    </section>
+    </details>
 
-    <section class="ref-block" aria-labelledby="ref-findings">
-      <h3 id="ref-findings">Findings checkers</h3>
+    <details class="ref-block" id="ref-findings">
+      <summary>Findings checkers</summary>
       <p>Checkers run in the background beside the scan, with no setup. A checker that is missing, fails or times out leaves its files N/A with the reason. <a href={props.doc('findings')}>Findings guide</a></p>
       <table class="table">
         <tbody><For each={checkers}>{([tool, text]) => <tr><td><code>{tool}</code></td><td>{text}</td></tr>}</For></tbody>
       </table>
-    </section>
+    </details>
 
-    <section class="ref-block" aria-labelledby="ref-config">
-      <h3 id="ref-config">Configuration</h3>
+    <details class="ref-block" id="ref-config">
+      <summary>Configuration</summary>
       <p>Most projects need none. Two files at the Git root change what Srcly checks. <a href={props.doc('configuration')}>Configuration guide</a></p>
       <pre><code>{'# srcly.toml: extra entry points for reachability\n[reachability]\nentries = ["app/scripts/**/*.ts"]\n\n# srcly.toml: file classes by glob (they win over the built-in rules)\n[classes]\nconfig = ["tools/**"]\n\n# .srcly/rules/*.yml: ast-grep rules reported beside tsc, eslint and ruff'}</code></pre>
       <table class="table env">
         <tbody><For each={env}>{([name, text]) => <tr><td><code>{name}</code></td><td>{text}</td></tr>}</For></tbody>
       </table>
-    </section>
+    </details>
   </div>;
 }

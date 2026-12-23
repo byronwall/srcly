@@ -179,7 +179,7 @@ function HoverCard(props: { tile: FileTile; metric: string; x: number; y: number
       <div class="flex items-center gap-1.5">
         <Show when={props.tile.status !== "unchanged"} fallback={<span class="text-[11px] text-[var(--plc-on-subtle)]">Unchanged</span>}>
           <StatusIcon status={props.tile.status as Exclude<FileTile["status"], "unchanged">} />
-          <span class="text-[11px] font-semibold uppercase tracking-[0.06em]" style={{ color: STATUS_COLOR[props.tile.status as keyof typeof STATUS_COLOR] }}>
+          <span class="text-[11px] font-semibold" style={{ color: STATUS_COLOR[props.tile.status as keyof typeof STATUS_COLOR] }}>
             {STATUS_LABEL[props.tile.status as keyof typeof STATUS_LABEL]}
           </span>
         </Show>

@@ -27,7 +27,7 @@ const POINT_R = 3.5;
 const TICK_GAP = 26;
 
 /**
- * The 2x2 plot: tinted quadrant fields with their names and counts, points
+ * The 2x2 plot: tinted quadrant fields with their names, points
  * colored by quadrant, and two dashed cut-off lines you can drag. Hovering
  * a point shows its card and lights it in the explorer; clicking selects it
  * (ringed), a double-click, ⌘/Ctrl-click or Enter acts on it; clicking empty
@@ -225,7 +225,7 @@ export default function ScatterPlot(props: {
     props.onAct(picked);
   };
 
-  const axisTitle = (axis: QuadrantAxis) => ` · ${axis.unit}${axis.scale === "log" ? ", log" : ""} →`;
+  const axisTitle = (axis: QuadrantAxis) => `  ${axis.unit}${axis.scale === "log" ? ", log scale" : ""} →`;
 
   return (
     <div ref={boxRef} class="relative min-h-[240px] min-w-0 flex-1 overflow-hidden">
@@ -292,7 +292,7 @@ export default function ScatterPlot(props: {
               <tspan class="fill-[var(--plc-on-subtle)] font-normal">{axisTitle(props.preset.y)}</tspan>
             </text>
 
-            {/* Quadrant names + counts in each field's outer corner */}
+            {/* Quadrant names in each field's outer corner */}
             <Show when={!props.unavailable}>
               <For each={QUADRANT_IDS}>
                 {(id) => {
@@ -310,7 +310,6 @@ export default function ScatterPlot(props: {
                         style={{ "paint-order": "stroke", stroke: "var(--plc-surface)", "stroke-width": "3px" }}
                       >
                         {nameOf(id)}
-                        <tspan class="font-normal tabular-nums" fill="var(--plc-on-subtle)">{`  ${props.counts[id].toLocaleString("en-US")}`}</tspan>
                       </text>
                     </Show>
                   );
