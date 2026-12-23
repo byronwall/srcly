@@ -262,7 +262,7 @@
 .jr-score-q { display: block; }
 .jr-score-peek .jr-marks { outline: 1px solid var(--plc-border-strong); outline-offset: 2px; border-radius: 2px; }
 /* The mark key under the intro: the same marks the strips draw. */
-.jr-score > p.jr-score-key { display: flex; flex-wrap: wrap; gap: 2px 14px; margin: 0 0 4px; }
+.jr-score > p.jr-score-key { display: flex; flex-wrap: wrap; gap: 2px 14px; margin: 0 0 4px; max-width: none; }
 .jr-score-key > span { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
 /* The path card: one row per step, aligned columns. */
 .jr-pathcard-via { font-weight: 500; color: var(--jr-proposed); }
@@ -494,12 +494,12 @@ p.jr-noted .jr-kind-icon { margin-top: 2px; }
 .jr-score-table th.jr-score-lift { width: 56px; }
 .jr-score-table th.jr-score-propcol { width: 136px; }
 .jr-score-table th.jr-score-verdict { width: 104px; }
-.jr-score-table th.jr-score-drop { width: 180px; }
+.jr-score-table th.jr-score-drop { width: 178px; }
 /* A path cell reads as one unit: its odds, its strip and its proposal name all start at the cell's left edge. */
 .jr-score-table .jr-score-path, .jr-score-table .jr-score-path .jr-score-via { text-align: left; }
 /* Narrow: the click strip's ◆ or × and its path card carry where clicking loses most, so that column goes first. */
 .jr-score { container-type: inline-size; }
-@container (max-width: 760px) { .jr-score-table .jr-score-drop { display: none; } }
+@container (max-width: 980px) { .jr-score-table .jr-score-drop { display: none; } }
 .jr-score-table th .jr-score-sort { max-width: 100%; }
 .jr-score-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .jr-score-table th.jr-score-num .jr-score-sort { flex-direction: row; }
@@ -790,3 +790,19 @@ button.jr-props-screen:active, button.jr-props-screen:focus-visible { background
 .jr-evidence-say:active { opacity: 0.7; }
 .jr-evidence-no { flex: none; min-width: 12px; color: var(--plc-on-subtle); font-variant-numeric: tabular-nums; }
 .jr-copy { min-width: 108px; justify-content: center; }
+
+:root { --jr-line: #b9c5d6; }
+/* Everyone who walks a scenario, on one 0-100% scale: filled is a regular user, a ring a power user, violet the proposal. */
+.jr-score-table th.jr-score-scale { width: 160px; padding-left: 12px; }
+.jr-score-table td.jr-score-scale { padding: 5px 12px; }
+.jr-scale { position: relative; display: block; height: 18px; margin: 0 6px; background: linear-gradient(var(--plc-border), var(--plc-border)) center / 100% 1px no-repeat, linear-gradient(90deg, var(--plc-border-strong) 1px, transparent 1px, transparent calc(50% - 0.5px), var(--plc-border-strong) calc(50% - 0.5px), var(--plc-border-strong) calc(50% + 0.5px), transparent calc(50% + 0.5px), transparent calc(100% - 1px), var(--plc-border-strong) calc(100% - 1px)) center / 100% 7px no-repeat; }
+.jr-scale-span { position: absolute; top: 8px; height: 3px; border-radius: 2px; background: var(--jr-line); }
+.jr-walk { display: inline-block; flex: none; width: 10px; height: 10px; border-radius: 50%; background: var(--plc-on-surface); }
+.jr-walk-new { background: #7c3aed; }
+.jr-walk-power { background: var(--plc-surface); box-shadow: inset 0 0 0 2.5px var(--plc-on-surface); }
+.jr-walk-new.jr-walk-power { box-shadow: inset 0 0 0 2.5px #7c3aed; }
+.jr-scale > .jr-walk { position: absolute; top: 4px; margin-left: -5px; }
+.jr-score-gap { display: block; margin-top: 2px; font-size: 11.5px; line-height: 16px; white-space: nowrap; color: var(--plc-secondary); font-variant-numeric: tabular-nums; }
+/* A long path name gives way before a number does. */
+.jr-verdict-line > .jr-verdict-link:has(> .jr-verdict-name) { flex-shrink: 1; }
+.jr-verdict-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

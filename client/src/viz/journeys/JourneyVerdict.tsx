@@ -63,7 +63,7 @@ export default function JourneyVerdict(props: {
                 <>
                   <button type="button" class="jr-verdict-link" onClick={() => props.onPick(t().id, 1)} data-journey-verdict-path={t().id}>
                     <b class={`jr-odds jr-odds-${resultTone(t().odds, t().outcome)}`}>{oddsText(t().odds, t().outcome)}</b>
-                    <span class="jr-muted">{t().name}</span>
+                    <span class="jr-muted jr-verdict-name">{t().name}</span>
                   </button>
                   <span class="jr-muted">· no proposal</span>
                 </>
@@ -80,7 +80,7 @@ export default function JourneyVerdict(props: {
                 {(t) => (
                   <button type="button" class="jr-verdict-link" onClick={() => props.onPick(t().id, 1)} data-journey-verdict-path={t().id}>
                     <b class={`jr-odds jr-odds-${resultTone(t().odds, t().outcome)}`}>{oddsText(t().odds, t().outcome)}</b>
-                    <span class="jr-muted">{/\btoday\b/i.test(t().name) ? t().name : `${t().name} today`}</span>
+                    <span class="jr-muted jr-verdict-name">{/\btoday\b/i.test(t().name) ? t().name : `${t().name} today`}</span>
                   </button>
                 )}
               </Show>
@@ -118,7 +118,7 @@ export default function JourneyVerdict(props: {
           {(p) => (
             <button
               type="button"
-              class="jr-verdict-link jr-verdict-extra"
+              class="jr-verdict-link"
               onClick={() => props.onPick((p().proposed ?? p().today)!, 1)}
               title={`Someone who knows the shortcuts: ${p().text}`}
               data-journey-power={p().better ? "better" : "same"}
