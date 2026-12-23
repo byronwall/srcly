@@ -13,6 +13,7 @@ import pytest
 
 from app.main import app
 from app.models import Metrics, Node
+from app.routers import analysis as analysis_router
 from app.services import scan_jobs
 from app.services.scan_jobs import ScanJobManager
 
@@ -45,7 +46,10 @@ def _client() -> httpx.AsyncClient:
     return httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://srcly.test")
 
 
-def test_other_endpoints_respond_while_a_scan_runs(blocking_scan, tmp_path: Path) -> None:
+def test_other_endpoints_respond_while_a_scan_runs(blocking_scan, monkeypatch, tmp_path: Path) -> None:
+    # `/api/analysis/context` walks the server's folder: an empty one, so only the scan can make it slow.
+    monkeypatch.setattr(analysis_router, "ROOT_PATH", tmp_path)
+
     async def scenario():
         async with _client() as client:
             scan = asyncio.create_task(client.get("/api/analysis", params={"path": str(tmp_path)}))
@@ -70,7 +74,17 @@ def test_other_endpoints_respond_while_a_scan_runs(blocking_scan, tmp_path: Path
     assert result.json()["name"] == "root"
 
 
-def test_concurrent_analysis_requests_share_one_scan(blocking_scan, tmp_path: Path) -> None:
+def test_concurrent_analysis_requests_share_one_scan(blocking_scan, monkeypatch, tmp_path: Path) -> None:
+    joined = threading.Semaphore(0)
+    real_start = scan_jobs.manager.start
+
+    def start(*args, **kwargs):
+        job = real_start(*args, **kwargs)
+        joined.release()
+        return job
+
+    monkeypatch.setattr(scan_jobs.manager, "start", start)
+
     async def scenario():
         async with _client() as client:
             first = asyncio.create_task(client.get("/api/analysis", params={"path": str(tmp_path)}))
@@ -78,7 +92,11 @@ def test_concurrent_analysis_requests_share_one_scan(blocking_scan, tmp_path: Pa
             second = asyncio.create_task(client.get("/api/analysis", params={"path": str(tmp_path)}))
             # The UI's job API joins the same scan as well.
             job = await client.post("/api/scans", json={"path": str(tmp_path)})
-            await asyncio.sleep(0.2)
+            # All three have the job before the scan may end, or a late one would start a second scan.
+            for _ in range(3):
+                assert await asyncio.to_thread(joined.acquire, True, 30)
+            # The checks end before either response is built: both carry the same checks.
+            assert await asyncio.to_thread(scan_jobs.manager.get(job.json()["id"]).findings_job.wait, 30)
             blocking_scan.release.set()
             return await asyncio.gather(first, second), job
 

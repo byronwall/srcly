@@ -134,6 +134,13 @@ test("same-named callbacks are separate: selecting the second one opens its own 
   await page.reload();
   await expect(code).toHaveAttribute("data-code-start", "6");
 
+  // A notice lives 4 s (App.tsx). The checks below are about its words and its place, not how long it lasts,
+  // and on a loaded machine the code viewer can take that long to open: keep it up.
+  await page.addInitScript(() => {
+    const later = window.setTimeout.bind(window);
+    window.setTimeout = ((run: TimerHandler, ms?: number) => later(run, ms === 4000 ? 600_000 : ms)) as typeof window.setTimeout;
+  });
+
   // A link whose line no callback starts on now could mean either, or a deleted one: nothing is picked.
   const stale = "App.tsx#App::useEffect(ƒ)@9";
   await page.goto(`/?${new URLSearchParams({ repo, view: "treemap", at: "App.tsx", sel: stale })}`);

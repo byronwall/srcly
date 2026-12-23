@@ -70,6 +70,8 @@ async function stopServer(page: Page, chunks: RegExp = /\/assets\/(?!index-).*\.
   };
 }
 
+// Detection takes several polls and probes, so how long it takes depends on the machine: these waits use the
+// suite's own timeout, not a budget of their own.
 const chip = (page: Page) => page.locator("[data-connection-chip]");
 const card = (page: Page) => page.locator("[data-connection-card]");
 
@@ -91,7 +93,7 @@ test("a server that stays away: the header says so, the map stays, polling waits
   page.on("request", (r) => calls.push(new URL(r.url()).pathname));
   await stopServer(page);
 
-  await expect(chip(page)).toContainText("Server unreachable", { timeout: 10_000 });
+  await expect(chip(page)).toContainText("Server unreachable");
   await expect(card(page)).toBeVisible();
   await expect(card(page).locator("[data-restart-command]")).toHaveText(restart);
   expect(restart).toContain("--port");
@@ -111,7 +113,7 @@ test("back after an outage: what failed loads by itself and the place is kept", 
   await openJourneys(page);
   // The code viewer's own chunk: some browsers keep a failed shared dependency until a reload (the next test).
   const start = await stopServer(page, /\/assets\/CodeModal-[^/]*\.js$/);
-  await expect(chip(page)).toContainText("Server unreachable", { timeout: 10_000 });
+  await expect(chip(page)).toContainText("Server unreachable");
 
   // Open a file while the server is away: the code viewer's chunk can't load, and the page says why.
   await page.evaluate(() => {
@@ -200,7 +202,7 @@ test("a short outage that answers 500 (a stopped API behind the dev proxy) still
 test("back after an outage that broke shared chunks: the file opens, or the notice offers a reload", async ({ page }) => {
   await openJourneys(page);
   const start = await stopServer(page);
-  await expect(chip(page)).toContainText("Server unreachable", { timeout: 10_000 });
+  await expect(chip(page)).toContainText("Server unreachable");
   await page.evaluate(() => {
     const u = new URL(location.href);
     u.searchParams.set("code", "src/home.ts");

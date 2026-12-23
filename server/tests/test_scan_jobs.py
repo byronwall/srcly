@@ -147,7 +147,16 @@ def test_sse_stream_emits_progress_then_complete(fake_scan, fresh_manager, tmp_p
     # The result is not available until the scan completes.
     assert client.get(f"/api/scans/{job_id}/result").status_code == 409
 
-    threading.Timer(0.3, fake_scan.release.set).start()
+    # Release the scan once the stream has read its first state, so that one is a scan still running.
+    job = scan_jobs.manager.get(job_id)
+    real_snapshot = job.snapshot
+
+    def snapshot():
+        state = real_snapshot()
+        fake_scan.release.set()
+        return state
+
+    job.snapshot = snapshot
     with client.stream("GET", f"/api/scans/{job_id}/events") as response:
         assert response.headers["content-type"].startswith("text/event-stream")
         events = _read_events(response)

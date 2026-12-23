@@ -591,8 +591,9 @@ def test_slow():
     try:
         mod.clamp(5, 0, 10)
     except RuntimeError:
-        with open(os.environ["MARK"], "w") as f:
+        with open(os.environ["MARK"] + ".tmp", "w") as f:
             f.write(str(os.getpid()))
+        os.replace(f.name, os.environ["MARK"])  # the test reads it as soon as it exists
         time.sleep(60)
     assert mod.clamp(5, 0, 10) == 5
 '''

@@ -14,7 +14,10 @@ fs.mkdirSync(SHOTS, { recursive: true });
 
 const url = (params: Record<string, string>) => `/?${new URLSearchParams({ repo: REPO, ...params })}`;
 const shot = (page: Page, name: string) => page.screenshot({ path: path.join(SHOTS, `${name}.png`) });
-/** The status line under the canvas: a route's counts, or an anchor's. */
+/**
+ * The status line under the canvas: a route's counts, or an anchor's. A route's backbone already counts its
+ * occurrences while no box is drawn; wait for "origins", which only the complete graph names, before reading boxes.
+ */
 const status = (page: Page) => page.getByText(/\d+ occurrences · \d+ boundaries|\d+ upstream · \d+ downstream/).first();
 /** A drawn box by its label text. */
 const box = (page: Page, label: string) => page.locator("[data-box]").filter({ hasText: label }).first();
@@ -191,7 +194,6 @@ test.describe("Data flow on solid-route", () => {
   test("route graph: picker, origin select, reach and the inspector", async ({ page }) => {
     await page.goto(url({ view: "graph", flow: "/records", lens: "components" }));
     // The backbone may draw first; the complete graph is the one with origins.
-    await expect(status(page)).toContainText("7 occurrences", { timeout: 90_000 });
     await expect(status(page)).toContainText("4 origins", { timeout: 90_000 });
     await expect(status(page)).not.toContainText("backbone");
     await shot(page, "route-graph");
@@ -235,7 +237,7 @@ test.describe("Data flow on solid-route", () => {
     await shot(page, "route-data");
     await lens.getByRole("radio", { name: "Components" }).click();
     await expect(page).toHaveURL(/lens=components/);
-    await expect(status(page)).toContainText("7 occurrences", { timeout: 90_000 });
+    await expect(status(page)).toContainText("4 origins", { timeout: 90_000 });
     await page.getByRole("radiogroup", { name: "Route lens" }).getByRole("radio", { name: "Data" }).click();
     await expect(page).toHaveURL(/anchor=.*RecordsRoute/);
   });
@@ -265,7 +267,7 @@ test.describe("Data flow on solid-route", () => {
 
   test("anchor from the code viewer: trace where a prop read goes", async ({ page }) => {
     await page.goto(url({ view: "graph", flow: "/records", lens: "components" }));
-    await expect(status(page)).toContainText("7 occurrences", { timeout: 90_000 });
+    await expect(status(page)).toContainText("4 origins", { timeout: 90_000 });
     // Double-click opens the box's code in the viewer: the render slot sits in ViewerCard.tsx.
     await boxLabelled(page, "props.viewer?.name").dblclick();
     const line = page.locator("span.line").filter({ hasText: "props.viewer?.name" }).first();
@@ -389,7 +391,7 @@ test.describe("Data flow on solid-route", () => {
 
   test("Return restores the place as it was left: camera, selection, metric", async ({ page }) => {
     await page.goto(url({ view: "graph", flow: "/records", lens: "components" }));
-    await expect(status(page)).toContainText("7 occurrences", { timeout: 90_000 });
+    await expect(status(page)).toContainText("4 origins", { timeout: 90_000 });
     const svg = page.getByLabel("Dependency graph");
     const camera = svg.locator("> g[transform]").first();
     // Leave the route graph as a particular place: zoomed in, a box selected, another metric.
@@ -429,7 +431,7 @@ test.describe("Data flow on solid-route", () => {
     // The trace started in the code view, which is a place in the URL: Return reopens it over the graph.
     await expect(page).toHaveURL(/code=/);
     await expect(page.locator("[data-code-file]")).toBeVisible();
-    await expect(status(page)).toContainText("7 occurrences", { timeout: 90_000 });
+    await expect(status(page)).toContainText("4 origins", { timeout: 90_000 });
     await expect(camera).toHaveAttribute("transform", left);
     await expect(svg.locator("[data-selected-ring]")).toHaveCount(1);
     await expect(metricButton).toContainText(metricLabel);
@@ -449,7 +451,7 @@ test.describe("Data flow on solid-route", () => {
     await page.getByRole("dialog", { name: "Start a data flow" }).getByRole("option", { name: /\/records/ }).click();
     await expect(page).toHaveURL(/anchor=.*RecordsRoute/);
     await page.getByRole("radiogroup", { name: "Route lens" }).getByRole("radio", { name: "Components" }).click();
-    await expect(status(page)).toContainText("7 occurrences", { timeout: 90_000 });
+    await expect(status(page)).toContainText("4 origins", { timeout: 90_000 });
     await page.getByRole("button", { name: "Recent anchors and routes" }).click();
     const menu = page.getByRole("menu", { name: "Recent anchors and routes" });
     await expect(menu).toBeVisible();
@@ -578,19 +580,21 @@ test.describe("Stale sources", () => {
     const original = fs.readFileSync(file, "utf8");
     try {
       await page.goto(url({ view: "graph", flow: "/records", lens: "components" }));
-      await expect(status(page)).toHaveAttribute("data-generation", "1", { timeout: 90_000 });
+      // The server outlives a retry, so the engine may have refreshed before: count on from what it has now.
+      await expect(status(page)).toHaveAttribute("data-generation", /^\d+$/, { timeout: 90_000 });
+      const built = Number(await status(page).getAttribute("data-generation"));
       await expect(page.getByRole("status").filter({ hasText: "Source changed" })).toBeHidden();
       // Touch a source file the route's program includes.
       fs.writeFileSync(file, `${original}\n// edited by the smoke test\n`);
       const banner = page.getByRole("status").filter({ hasText: "Source changed. Refresh." });
       await expect(banner).toBeVisible({ timeout: 20_000 });
-      // The old graph stays drawn, as generation 1, until the refresh lands.
-      await expect(status(page)).toHaveAttribute("data-generation", "1");
+      // The old graph stays drawn, as its own generation, until the refresh lands.
+      await expect(status(page)).toHaveAttribute("data-generation", String(built));
       await shot(page, "stale-banner");
       await banner.getByRole("button", { name: "Refresh" }).click();
-      await expect(status(page)).toHaveAttribute("data-generation", "2", { timeout: 90_000 });
+      await expect(status(page)).toHaveAttribute("data-generation", String(built + 1), { timeout: 90_000 });
       await expect(page.getByRole("status").filter({ hasText: "Source changed" })).toBeHidden();
-      await expect(status(page)).toContainText("7 occurrences");
+      await expect(status(page)).toContainText("4 origins");
       await shot(page, "stale-refreshed");
     } finally {
       fs.writeFileSync(file, original);
@@ -603,7 +607,7 @@ test.describe("Data flow in dark mode", () => {
 
   test("the route graph and its legend render under prefers-color-scheme: dark", async ({ page }) => {
     await page.goto(url({ view: "graph", flow: "/records", lens: "components" }));
-    await expect(status(page)).toContainText("7 occurrences", { timeout: 90_000 });
+    await expect(status(page)).toContainText("4 origins", { timeout: 90_000 });
     await page.getByRole("button", { name: "Show legend" }).click().catch(() => undefined);
     await shot(page, "route-graph-dark");
     // Every box stroke keeps contrast against the canvas: no stroke equals the background.
@@ -613,7 +617,8 @@ test.describe("Data flow in dark mode", () => {
     });
     expect(bad).toBe(0);
     // Every box label reads on its tinted fill (T21): WCAG contrast of at least 4.5 against the fill the mark's token mixed in.
-    const contrast = await page.evaluate(() => {
+    // The graph empties while it is read again, so wait for a read that finds the boxes.
+    const contrasts = () => page.evaluate(() => {
       const channel = (v: number) => (v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
       const luminance = (css: string) => {
         const m = /rgba?\((\d+),\s*(\d+),\s*(\d+)/.exec(css);
@@ -634,7 +639,8 @@ test.describe("Data flow in dark mode", () => {
       }
       return out;
     });
-    expect(contrast.length).toBeGreaterThan(5);
+    let contrast: Awaited<ReturnType<typeof contrasts>> = [];
+    await expect.poll(async () => (contrast = await contrasts()).length).toBeGreaterThan(5);
     expect(contrast.filter((c) => c.ratio < 4.5)).toEqual([]);
     // The marks are drawn in palette tokens, never a literal color.
     const literal = await page.evaluate(() => [...document.querySelectorAll('[aria-label="Dependency graph"] g[style]')].map((g) => g.getAttribute("style") ?? "").filter((s) => /color:\s*#|color:\s*rgb/.test(s)).length);

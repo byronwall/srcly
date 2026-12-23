@@ -12,6 +12,7 @@ If the schemas change, the fake changes with them, and
 Flags (after the ``--root``/``--source`` the server always passes):
   --delay OP=SECONDS   answer OP after a pause (requests run on threads, so
                        replies arrive in completion order)
+  --hold OP=PATH       answer OP once the file PATH exists: a test releases it
   --hang OP            never answer OP (a cancel still gets ``cancelled``)
   --working OP=SECONDS answer OP after a pause, sending a progress frame
                        every 50 ms meanwhile (a one-time build)
@@ -358,6 +359,7 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--python", default=None)
     parser.add_argument("--delay", action="append", default=[])
     parser.add_argument("--hang", action="append", default=[])
+    parser.add_argument("--hold", action="append", default=[])
     parser.add_argument("--working", action="append", default=[])
     parser.add_argument("--ignore-cancel", action="store_true")
     parser.add_argument("--crash", action="append", default=[])
@@ -371,6 +373,7 @@ def main(argv: list[str] | None = None) -> None:
 
     delays = {op: float(seconds) for op, seconds in (item.split("=", 1) for item in args.delay)}
     working = {op: float(seconds) for op, seconds in (item.split("=", 1) for item in args.working)}
+    holds = {op: Path(path) for op, path in (item.split("=", 1) for item in args.hold)}
     write_lock = threading.Lock()
     hanging: set[int] = set()
     cancelled: set[int] = set()
@@ -395,6 +398,8 @@ def main(argv: list[str] | None = None) -> None:
             return
         if op == "routes":
             send({"id": request_id, "progress": {"phase": "program", "message": "Building", "completed": 0, "total": 3}})
+        while op in holds and not holds[op].exists() and request_id not in cancelled:
+            time.sleep(0.01)
         if op in delays:
             time.sleep(delays[op])
         if op in working:

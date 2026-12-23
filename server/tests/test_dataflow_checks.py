@@ -315,6 +315,8 @@ def test_the_check_is_marked_running_before_the_scan_reports_done(engine, monkey
     (tmp_path / "a.ts").write_text("export const a = 1;\n")
     seen = []
     real = scan_jobs.ScanJob._finish
+    gate = threading.Event()
+    engine.on_query = lambda: gate.wait(30)  # the check cannot end before it is looked at
 
     def finish(self, phase, **changes):
         seen.append((phase, checks.latest(tmp_path)))
@@ -324,3 +326,5 @@ def test_the_check_is_marked_running_before_the_scan_reports_done(engine, monkey
     assert scan_jobs.manager.start(tmp_path).wait(60)
     phase, check = seen[0]
     assert phase == "complete" and check is not None and check.status == "running"
+    gate.set()
+    _wait(check)
