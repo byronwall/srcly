@@ -1,13 +1,18 @@
-import { For, Show, createMemo } from "solid-js";
-import { actionText, type ControlCell, type JourneyMap, type Viewport } from "./model";
+import { For, Show, createMemo, createSignal } from "solid-js";
+import type { JourneyMap, ViewAction } from "./model";
+import { hover, reading, tier, type Result } from "./viewport";
+import { Gesture, Letter, ResultCells, onWhat, paneHover, wayBackKey } from "./ViewportMarks";
+import { segmentedKeyDown } from "../../components/ui/segmentedKeys";
 
-// Controls (`jmode=controls`): one gesture on one object, across every pane that shows the object, view by view. A
-// person who learned a gesture in one pane tries it in the next, so a row that changes its answer, goes dead, or was
-// never tried reads straight across. The server lays the grid out (services/journeys_controls.py); nothing is judged
-// here. A cell opens its finding (`jfind`), or the state it happens in (`jstate`).
+// The gesture board (`jmode=controls`): every gesture the map names, by what it is done on, across the same pane
+// columns as the overview. A letter is a result, so a row with two letters is a gesture with two meanings, a split
+// cell gives both in one pane, × does nothing and ? was never tried. A row opens its finding (`jfind`), the next one
+// on a second click, or the window it happens in (`jstate`).
 
-// Past this many columns a cell is too narrow for a sentence, so each gesture lists its results and their panes instead.
-const MAX_COLUMNS = 8;
+type Row = { key: string; object: string | null; do: string; actions: ViewAction[]; untried: Map<string, string[]> };
+const FILTERS = ["all", "two", "back", "untried"] as const;
+type Filter = (typeof FILTERS)[number];
+const FILTER_LABEL: Record<Filter, string> = { all: "Every gesture", two: "Two results", back: "No way back", untried: "Not tried" };
 
 export default function JourneyControls(props: {
   map: JourneyMap;
@@ -16,185 +21,126 @@ export default function JourneyControls(props: {
   onState: (id: string | null) => void;
   onFinding: (id: string | null) => void;
 }) {
-  const v = () => props.map.viewport!;
-  const c = () => v().controls;
-  const name = (id: string | null) => (id ? props.map.surfaces.find((s) => s.id === id)?.title ?? id : "Any screen");
-  const actions = createMemo(() => new Map(v().actions.map((a) => [a.id, a])));
-  // The open findings a cell stands on, first the one that is picked, so a cell in two keeps the selection.
-  const findings = (cell: Pick<ControlCell, "actions">) => v().findings.filter((f) => !f.meant && f.actions.some((a) => cell.actions.includes(a)));
-  const open = (cell: Pick<ControlCell, "actions">) => {
-    const all = findings(cell);
-    const i = all.findIndex((f) => f.id === props.finding);
-    // A second click on a cell with several findings goes to its next one.
-    if (all.length) return props.onFinding(all[(i + 1) % all.length].id);
-    props.onState(actions().get(cell.actions[0])!.states[0]);
-  };
-  const lit = (cell: Pick<ControlCell, "actions">) => findings(cell).some((f) => f.id === props.finding);
-  const objects = createMemo(() => {
-    const out: { object: string | null; rows: Viewport["controls"]["rows"] }[] = [];
-    for (const r of c().rows) {
-      const last = out[out.length - 1];
-      if (last?.object === r.object) last.rows.push(r);
-      else out.push({ object: r.object, rows: [r] });
+  const r = () => reading(props.map);
+  const [filter, setFilter] = createSignal<Filter>("all");
+  const rows = createMemo(() => {
+    const out = new Map<string, Row>();
+    for (const a of r().v.actions) {
+      const key = `${a.object ?? ""}:${a.do}`;
+      if (!out.has(key)) out.set(key, { key, object: a.object, do: a.do, actions: [], untried: new Map() });
+      out.get(key)!.actions.push(a);
     }
-    return out;
+    for (const u of r().v.controls.untried)
+      for (const pane of new Set(r().v.states.flatMap((s) => Object.keys(s.shows).filter((p) => s.shows[p] === u.in)))) {
+        const at = out.get(`${u.object ?? ""}:${u.do}`)?.untried;
+        at?.set(pane, [...(at.get(pane) ?? []), r().v.controls.views.find((x) => x.id === u.view)?.title ?? u.view]);
+      }
+    // A pane with a result shows it, so only a pane without one is left to try.
+    return [...out.values()];
   });
-  const wide = () => c().views.reduce((n, x) => n + x.surfaces.length, 0) > MAX_COLUMNS;
-  const starts = (view: string, on: string | null) => c().views.find((x) => x.id === view)?.surfaces[0] === on;
-  const stateNames = (ids: string[]) => ids.map((s) => v().states.find((x) => x.id === s)?.title ?? s).join(", ");
-  const hint = (cell: ControlCell) =>
-    [
-      ...findings(cell).map((f) => f.text),
-      cell.silent.length ? `Not said in ${stateNames(cell.silent)}` : null,
-    ].filter(Boolean).join("\n") || undefined;
-
-  // The same rows by result: what a gesture does, then every pane where it does that. Two lines are two results.
-  const Answers = () => (
-    <table class="jr-controls-answers" data-journey-answers="">
-      <thead>
-        <tr>
-          <th class="jr-controls-object">Object</th>
-          <th class="jr-controls-do">Gesture</th>
-          <th class="jr-controls-does">What it does</th>
-          <th>In</th>
-        </tr>
-      </thead>
-      <For each={objects()}>
-        {(o) => (
-          <tbody>
-            <For each={o.rows.flatMap((r) => r.answers.map((a, i) => ({ r, a, first: i === 0 })))}>
-              {(x, i) => (
-                <tr classList={{ "jr-answer-first": x.first }} data-journey-answer={`${x.r.object}:${x.r.do}:${x.a.kind}`}>
-                  <Show when={i() === 0}>
-                    <th rowSpan={o.rows.reduce((n, r) => n + r.answers.length, 0)} class="jr-controls-object">{o.object}</th>
-                  </Show>
-                  <th class="jr-controls-do">{x.first ? x.r.do : ""}</th>
-                  <td>
-                    <Show when={x.a.kind !== "untried"} fallback={<span class="jr-cell-untried" title="Try it in the app and add what it does." data-journey-untried="">? not tried</span>}>
-                      <button
-                        type="button"
-                        class="jr-cell"
-                        classList={{ "jr-cell-found": findings(x.a).length > 0, "jr-cell-dead": x.a.kind === "dead", "jr-cell-on": lit(x.a) }}
-                        title={[...findings(x.a).map((f) => f.text), ...x.a.silent.map((s) => `${name(s.in)}: not said in ${stateNames(s.states)}`)].join("\n") || undefined}
-                        onClick={() => open(x.a)}
-                      >
-                        {x.a.does}
-                      </button>
-                    </Show>
-                  </td>
-                  <td class="jr-answer-places">{x.a.places.join(", ")}</td>
-                </tr>
-              )}
-            </For>
-          </tbody>
-        )}
-      </For>
-    </table>
-  );
+  const findings = (x: Row) => r().open.filter((f) => x.actions.some((a) => f.actions.includes(a.id))).sort((a, b) => tier(a.rule) - tier(b.rule));
+  const results = (x: Row) => r().results(x.actions);
+  const worst = (x: Row) => Math.min(3, ...findings(x).map((f) => tier(f.rule)));
+  const passes = (x: Row, f: Filter) => f === "all" || (f === "two" ? results(x).length > 1 : f === "back" ? x.actions.some((a) => !a.dead && a.back === false) : x.untried.size > 0);
+  const objects = createMemo(() => {
+    const out = new Map<string, Row[]>();
+    for (const x of rows()) if (passes(x, filter())) out.set(x.object ?? "", [...(out.get(x.object ?? "") ?? []), x]);
+    // What has the most to compare first; what stands on no object, the buttons and keys, last.
+    return [...out].map(([object, all]) => ({ object, rows: all })).sort((a, b) => Number(!a.object) - Number(!b.object) || Math.min(...a.rows.map(worst)) - Math.min(...b.rows.map(worst)) || b.rows.length - a.rows.length);
+  });
+  const lit = (x: Row) => !!props.finding && findings(x).some((f) => f.id === props.finding);
+  const quiet = () => !!props.finding && r().finding.has(props.finding);
+  const open = (x: Row) => {
+    const all = findings(x);
+    const i = all.findIndex((f) => f.id === props.finding);
+    if (all.length) return props.onFinding(all[(i + 1) % all.length].id);
+    props.onState(x.actions[0].states[0] ?? null);
+  };
+  /** The screen, when one pane gives the result and its title does not say which: the field list, in Side panel. */
+  const elsewhere = (y: Result) => {
+    const names = [...new Set(y.actions.filter((a) => a.in).map((a) => r().name(a.in)))];
+    const panes = new Set(y.actions.flatMap((a) => r().panesOf(a)));
+    if (names.length !== 1 || panes.size > 1) return "";
+    const named = names[0].toLowerCase();
+    return r().v.panes.some((p) => named.includes(p.title.toLowerCase()) || p.title.toLowerCase().includes(named)) ? "" : names[0];
+  };
+  const upright = () => r().v.panes.length > 6;
 
   return (
-    <div class="jr-controls" data-journey-controls="ready">
-      <Show when={c().rows.length} fallback={<p class="jr-muted jr-controls-empty">No object on this map has two gestures or shows in two panes, so there is nothing to compare.</p>}>
-        <Show when={!wide()} fallback={<Answers />}>
-        <table>
-          <thead>
-            <tr>
-              <th rowSpan={2} class="jr-controls-object">Object</th>
-              <th rowSpan={2} class="jr-controls-do">Gesture</th>
-              <For each={c().views}>{(x) => <th colSpan={x.surfaces.length} class="jr-controls-view">{x.title}</th>}</For>
-            </tr>
-            <tr>
-              <For each={c().views}>
-                {(x) => <For each={x.surfaces}>{(on, i) => <th classList={{ "jr-controls-first": i() === 0 }}>{name(on) === x.title ? "Main view" : name(on)}</th>}</For>}
-              </For>
-            </tr>
-          </thead>
-          <For each={objects()}>
-            {(o) => (
-              <tbody>
-                <For each={o.rows}>
-                  {(r, i) => (
-                    <tr data-journey-control={`${r.object}:${r.do}`}>
-                      <Show when={i() === 0}>
-                        <th rowSpan={o.rows.length} class="jr-controls-object">{o.object}</th>
-                      </Show>
-                      <th class="jr-controls-do">{r.do}</th>
-                      <For each={r.cells}>
-                        {(cell) => (
-                          <td classList={{ "jr-controls-first": starts(cell.view, cell.in) }}>
-                            <Show
-                              when={cell.actions.length}
-                              fallback={
-                                <Show when={cell.untried}>
-                                  <span class="jr-cell-untried" title={`Not tried: ${r.do} on ${r.object} here. Try it in the app and add what it does.`} data-journey-untried="">
-                                    ?
-                                  </span>
-                                </Show>
-                              }
-                            >
-                              <button
-                                type="button"
-                                class="jr-cell"
-                                classList={{ "jr-cell-found": findings(cell).length > 0, "jr-cell-dead": !cell.does.length, "jr-cell-on": lit(cell) }}
-                                title={hint(cell)}
-                                onClick={() => open(cell)}
-                                data-journey-cell={`${cell.view}:${cell.in}`}
-                              >
-                                {[...cell.does, ...(cell.dead ? ["nothing"] : [])].join(" / ")}
-                              </button>
-                            </Show>
-                          </td>
-                        )}
-                      </For>
-                    </tr>
-                  )}
-                </For>
-              </tbody>
-            )}
-          </For>
-        </table>
-        </Show>
-        <p class="jr-controls-key">
-          <span class="jr-cell jr-cell-found">tinted</span> in a finding, click to read it
-          <span class="jr-cell-untried">?</span> {c().untried.length ? `not tried yet, ${c().untried.length} to try in the app` : "not tried yet: none"}
-          <Show when={!wide()}>
-            <span class="jr-muted">an empty cell: the pane does not show the object</span>
-          </Show>
-        </p>
-      </Show>
-      {/* What has nothing beside it to compare: buttons, keys, and what an overlay offers. */}
-      <Show when={c().single.length}>
-        <table class="jr-controls-single">
-          <thead>
-            <tr>
-              <th class="jr-controls-where">Buttons and keys</th>
-              <th>Action</th>
-              <th>What it does</th>
-              <th>Way back</th>
-            </tr>
-          </thead>
-          <tbody>
-            <For each={c().single.map((id) => actions().get(id)!)}>
-              {(a, i) => {
-                const cell = { actions: [a.id] };
-                const above = () => actions().get(c().single[i() - 1]);
-                return (
-                  <tr data-journey-single={a.id}>
-                    <td>{above() && above()!.in === a.in ? "" : name(a.in)}</td>
-                    <td>{actionText(a)}</td>
-                    <td>
-                      <button type="button" class="jr-cell" classList={{ "jr-cell-found": findings(cell).length > 0, "jr-cell-dead": a.dead, "jr-cell-on": lit(cell) }} title={findings(cell).map((f) => f.text).join("\n") || undefined} onClick={() => open(cell)}>
-                        {a.does}
-                      </button>
-                    </td>
-                    <td class="jr-muted">{a.back === null ? "not said" : a.back === false ? "none" : a.back === true ? "yes" : a.back}</td>
-                  </tr>
-                );
-              }}
+    <div class="vb-board" style={{ "--vp-panes": r().v.panes.length }} {...paneHover} data-journey-controls="ready">
+      <div class="vb-top">
+        <div class="vb-filters">
+          <div class="cap-seg" role="radiogroup" aria-label="Gestures shown" onKeyDown={(e) => segmentedKeyDown(e, [...FILTERS], filter(), setFilter)}>
+            <For each={FILTERS}>
+              {(f) => (
+                <button type="button" role="radio" aria-checked={filter() === f} tabIndex={filter() === f ? 0 : -1} onClick={() => setFilter(f)} data-journey-board-filter={f}>
+                  {FILTER_LABEL[f]} <span class="vb-count">{rows().filter((x) => passes(x, f)).length}</span>
+                </button>
+              )}
             </For>
-          </tbody>
-        </table>
-      </Show>
+          </div>
+          <span class="vb-key"><span class="vp-letter vp-letter-0">A</span><span class="vp-letter vp-letter-1">B</span> two results</span>
+          <span class="vb-key"><span class="vp-letter vp-letter-dead">×</span> nothing happens</span>
+          <span class="vb-key"><span class="vp-letter vb-untried">?</span> not tried</span>
+          <span class="vb-key"><span class="vb-ticks"><i class="vp-tick-0" /><i class="vp-tick-1" /></span> its findings</span>
+          <span class="vb-key"><span class="vb-blank" /> not in that pane</span>
+        </div>
+        <div class="vb-row vb-heads" aria-hidden="true">
+          <span />
+          <For each={r().v.panes}>{(p) => <span class={upright() ? "vp-pane-name" : "vb-pane-name"} classList={{ "vp-lit": hover().pane === p.id }} title={p.title} data-pane={p.id}>{p.title}</span>}</For>
+          <span class="vb-results vb-head-text"><span>What it does</span><span>Way back</span></span>
+        </div>
+      </div>
+      <For each={objects()} fallback={<p class="vb-empty">No gesture on this map is {filter() === "untried" ? "left to try" : filter() === "back" ? "without a way back" : "like that"}.</p>}>
+        {(o) => (
+          <section>
+            <h3 class="vb-object">{o.object ? o.object : "Buttons and keys"}</h3>
+            <For each={o.rows}>
+              {(x) => (
+                <button
+                  type="button"
+                  class="vb-row vb-gesture"
+                  classList={{ "vp-lit": lit(x), "vp-off": quiet() && !lit(x) }}
+                  aria-label={`${x.do}${x.object ? ` on ${x.object}` : ""}: ${results(x).map((y) => `${y.does} in ${[...new Set(y.actions.map((a) => r().name(a.in)))].join(", ")}`).join("; ")}`}
+                  onClick={() => open(x)}
+                  data-journey-control={x.key}
+                >
+                  <span class="vb-name">
+                    <span class="vb-ticks"><For each={findings(x)}>{(f) => <i class={`vp-tick-${tier(f.rule)}`} />}</For></span>
+                    <Gesture do={x.do} />
+                    <span class="vp-cut">{onWhat({ do: x.do, object: null }) || x.do.replace(/^key .*/, "")}</span>
+                  </span>
+                  <ResultCells r={r()} results={results(x)} untried={x.untried} />
+                  <span class="vb-results">
+                    <For each={results(x)}>
+                      {(y) => (
+                        <>
+                          <span class="vb-does" title={[...new Set(y.actions.map((a) => r().name(a.in)))].join(", ")}>
+                            <Show when={results(x).length > 1}><Letter r={y} /></Show>
+                            <span>{y.does}<Show when={elsewhere(y)}>{(names) => <span class="vp-quiet"> {names()}</span>}</Show></span>
+                          </span>
+                          <span class="vb-back">
+                            <For each={y.dead ? [] : [...new Set(y.actions.map((a) => a.back))]}>
+                              {(b, i) => (
+                                <>
+                                  <Show when={i()}><span class="vp-quiet">or</span></Show>
+                                  <Show when={typeof b === "string"} fallback={<span class={b === false ? "vp-bad" : "vp-quiet"}>{b === false ? "None" : b ? "Yes" : "Not said"}</span>}>
+                                    <Show when={wayBackKey(b as string)} fallback={<span>{b}</span>}>{(k) => <Gesture do={k()} />}</Show>
+                                  </Show>
+                                </>
+                              )}
+                            </For>
+                          </span>
+                        </>
+                      )}
+                    </For>
+                  </span>
+                </button>
+              )}
+            </For>
+          </section>
+        )}
+      </For>
     </div>
   );
 }
