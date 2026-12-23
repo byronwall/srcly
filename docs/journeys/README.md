@@ -269,9 +269,13 @@ Every field is something a screenshot or the code can prove wrong. Do not write 
 `show --viewport` also reads the block two more ways, and neither adds a finding:
 
 - **CHANGES** groups the open findings by the one change that would close them, most findings first and missing hints last. In the view, **Copy as a task** gives the change with its findings, screenshots, code and done condition.
-- **CONTROLS** lays out one gesture on one object across every pane that shows the object. A row that changes its answer, or says `nothing` beside a pane where it works, is where a context menu or a key belongs. **`?` marks a combination nobody has tried.** Try each one in the app, then add what it does (`does: nothing` when nothing happens). With more than eight columns the view lists each gesture by result instead: what it does, then every pane where it does that. An object that a pane shows but no action names stays off the grid, so name at least one action for it.
+- **CONTROLS** lays out one gesture on one object across every pane that shows the object. A row that changes its answer, or says `nothing` beside a pane where it works, is where a context menu or a key belongs. **`?` marks a combination nobody has tried.** Try each one in the app, then add what it does (`does: nothing` when nothing happens). An object that a pane shows but no action names stays off the grid, so name at least one action for it.
 
-The Journeys view gains **Controls** (that grid) and **States** for such a map: each state is a small drawing of the window, in a row per main view. A tinted pane is one the state changed; a dot says whether a pane marks the pick. Pick a finding to light the states and actions it stands on and to see its screenshots in order (`j` and `k` step through them), or a state to see its screenshot and everything a person can do there.
+The Journeys view gains **States** and **Controls** for such a map. A pane keeps one column in both, a picked value keeps one color, and a window keeps one number.
+
+- **States** shows every window as its screenshot. A box goes around what changed since the window it opens from; there is no box when nearly all of it is new. Point at a window to mark the way to it and where it leads. Under it: what each pane marks, the way in (`2 →` and the gesture) and the way back (`↩`). A window whose panes disagree is wider and lists each answer. A state without a `shot` is drawn as its panes.
+- **Controls** is that grid.
+- The panel beside them lists the changes that close the findings, worst first. Pick a finding to see its results and screenshots in order (`j` and `k` step through them), or a window to see everything a person can do there.
 
 ## The lock
 

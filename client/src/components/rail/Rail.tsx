@@ -6,12 +6,15 @@ import "./rail.css";
 // The right-hand inspector, shared by the treemap and Capabilities so both read and behave the
 // same: one panel, section heads, signal rows, list rows and hover cards.
 
+/** The `data-*` props alone: reading every prop would build the children a second time. */
+const dataOf = (props: object) => Object.fromEntries(Object.keys(props).filter((k) => k.startsWith("data-")).map((k) => [k, (props as Record<string, string | undefined>)[k]]));
+
 /**
  * The persistent right panel. `over` lays it over the view (narrow windows). `close` puts a × at its
  * top right: with a selection it clears it at any width, so the way back needs no keyboard.
  */
 export function RailPanel(props: { over?: boolean; close?: { label: string; onClick: () => void }; children: JSX.Element } & Record<`data-${string}`, string | undefined>) {
-  const data = () => Object.fromEntries(Object.entries(props).filter(([k]) => k.startsWith("data-")));
+  const data = () => dataOf(props);
   return (
     <aside class="rail" classList={{ "rail-over": !!props.over }} {...data()}>
       <Show when={props.close}>
@@ -26,7 +29,7 @@ export function RailPanel(props: { over?: boolean; close?: { label: string; onCl
 
 /** A section: a head (with a quiet count when it says something the rows do not) over its rows. */
 export function RailSection(props: { title: string; count?: number | string; children: JSX.Element } & Record<`data-${string}`, string | undefined>) {
-  const data = () => Object.fromEntries(Object.entries(props).filter(([k]) => k.startsWith("data-")));
+  const data = () => dataOf(props);
   return (
     <section {...data()}>
       <h3 class="rail-h">
@@ -76,7 +79,7 @@ export function RailRow(props: {
   onPointerLeave?: () => void;
   class?: string;
 } & Record<`data-${string}`, string | undefined>) {
-  const data = () => Object.fromEntries(Object.entries(props).filter(([k]) => k.startsWith("data-")));
+  const data = () => dataOf(props);
   return (
     <button
       type="button"
@@ -118,7 +121,7 @@ export function HoverCard(props: {
   width?: number;
   children?: JSX.Element;
 } & Record<`data-${string}`, string | undefined>) {
-  const data = () => Object.fromEntries(Object.entries(props).filter(([k]) => k.startsWith("data-")));
+  const data = () => dataOf(props);
   let card: HTMLDivElement | undefined;
   const [cardH, setCardH] = createSignal(220);
   onMount(() => card && setCardH(card.offsetHeight));

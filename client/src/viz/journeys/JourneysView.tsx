@@ -6,6 +6,7 @@ import { go, location, replace } from "../../navigation/store";
 import { segmentedKeyDown } from "../../components/ui/segmentedKeys";
 import JourneyCanvas from "./JourneyCanvas";
 import JourneyControls from "./JourneyControls";
+import { reading } from "./viewport";
 import JourneyStates from "./JourneyStates";
 import JourneyStatePanel from "./JourneyStatePanel";
 import JourneyRail from "./JourneyRail";
@@ -202,7 +203,7 @@ export default function JourneysView(props: { rootPath: string; onOpenAt: (at: s
     if (e.defaultPrevented || e.altKey || e.metaKey || e.ctrlKey || e.shiftKey) return;
     // Over the whole window, j and k step through the findings in the rail's order.
     if (dense() && (e.key === "j" || e.key === "k") && !location().code && !document.querySelector("[data-journey-lightbox]") && !(e.target instanceof Element && e.target.closest("input, textarea, select, [contenteditable], [role=dialog]"))) {
-      const all = map()!.viewport!.changes.flatMap((c) => c.findings);
+      const all = reading(map()!).changes.flatMap((c) => c.findings);
       const i = all.indexOf(location().jfind ?? "");
       const next = i < 0 ? all[e.key === "j" ? 0 : all.length - 1] : all[i + (e.key === "j" ? 1 : -1)];
       if (next) selectFinding(next);
@@ -581,7 +582,7 @@ export default function JourneysView(props: { rootPath: string; onOpenAt: (at: s
               />
             </Show>
             <Show when={mode() === "states"}>
-              <JourneyStates map={m()} state={location().jstate ?? null} finding={location().jfind ?? null} onState={selectState} />
+              <JourneyStates map={m()} rootPath={props.rootPath} state={location().jstate ?? null} finding={location().jfind ?? null} onState={selectState} />
             </Show>
             <Show when={mode() === "controls"}>
               <JourneyControls map={m()} state={location().jstate ?? null} finding={location().jfind ?? null} onState={selectState} onFinding={selectFinding} />
