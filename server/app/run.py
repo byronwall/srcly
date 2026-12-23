@@ -573,6 +573,16 @@ def _headless_parser() -> argparse.ArgumentParser:
     )
     findings_parser.add_argument("--all", action="store_true", dest="every", help="Every finding, in rank order.")
 
+    rules_parser = subparsers.add_parser(
+        "rules", help="List srcly's rules and what each one finds; turn one off or on for this project (srcly.toml)."
+    )
+    rules_parser.add_argument(
+        "words", nargs="*", metavar="[list|off|on] [rule ...] [path]",
+        help="list (default), off or on, then rules such as await-in-loop, then a folder of the project.",
+    )
+    rules_parser.add_argument("--path", default=None, help="A folder of the project. Defaults to the enclosing Git repo root.")
+    rules_parser.add_argument("--format", choices=("md", "json"), default="md", help="md (default) or json, for list.")
+
     state_parser = subparsers.add_parser(
         "state",
         help="Find implicit state machines in TypeScript (needs Node 18+): clusters, stuck busy flags, status fields.",
@@ -877,6 +887,11 @@ def _dispatch(args) -> None:
             _resolve_target_path(args.path), args.rule or (), args.format,
             refresh=args.refresh, summary=args.summary, top=args.top, every=args.every,
         ))
+        return
+    if args.command == "rules":
+        from app.services.findings import rules
+
+        print(rules.main(args.words, args.path, args.format, _resolve_target_path))
         return
     if args.command == "state":
         from app.services.dataflow import state

@@ -93,6 +93,8 @@ Progress, version banners and cache warnings go to stderr, so stdout stays parse
 - High LOC: look for separable responsibilities; do not split files blindly.
 - TSX render branching, prop count, inline handlers, and nesting: UI complexity and test-surface risk.
 - `any` usage and TS ignore directives: type-safety debt.
+- `weight-on-select`, `all-caps-label`, `left-accent`: UI rules. Keep one font weight and show selection with color or a background; write labels in sentence case; drop the colored left border.
+- Every srcly rule is on by default. `uvx srcly rules` lists them. When the user finds a rule too noisy, or the project's own guide asks for what it flags, run `uvx srcly rules off <rule>` (it writes `[rules] off` in `srcly.toml`). Do not turn a rule off to make a count reach 0.
 - `duplicate-type`: a local type copies one another file exports. Run `srcly refs <name>`, move the callers to the exported type, delete the copy and any casts that hid it, all in one change. Compare `srcly findings . --rule duplicate-type` before and after.
 - `copied-type-cast`: a cast onto a same-name copy of the value's type (`fetchDoc(id) as Promise<DocDetail>`, `t.status as RunStatus` onto a local copy of a Prisma enum). Import the one declaration, delete the copy, drop the cast; tsc then checks the two sides. Fix it together with any `duplicate-type` hit on the same name.
 - Import coupling and dependency graph density: dependency-boundary review targets.

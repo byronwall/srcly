@@ -43,17 +43,18 @@ def every(result: FindingsResult, flow: "Optional[FactsReport]" = None) -> list[
     The checks' findings, then the saved data-flow faults for these very files (none when not ``ok``). Outside
     writes and I/O sites are facts, not faults: never rows.
     """
-    from app.services.dataflow.facts import LISTED
+    from app.services.dataflow.facts import listed
 
     if flow is None or flow.status != "ok" or flow.result is None:
         return list(result.findings)
+    on = listed(flow.root)
     return [
         *result.findings,
         *(
             Finding(path=os.path.join(flow.root, d.file), line=d.line, end_line=d.endLine, column=d.column,
                     rule=d.rule, message=d.message, severity="warning", tool=DATAFLOW_TOOL)
             for d in flow.result.findings
-            if d.rule in LISTED
+            if d.rule in on
         ),
     ]
 
@@ -121,7 +122,7 @@ class Projection:
         self, root: Path, result: FindingsResult, flow: "Optional[FactsReport]" = None, files: Optional[frozenset[str]] = None,
         flow_running: bool = False,
     ) -> None:
-        from app.services.dataflow.facts import COUNTED, LISTED
+        from app.services.dataflow.facts import COUNTED, listed
 
         self.root, self.result, self.flow, self.flow_running = root, result, flow, flow_running
         self.files = files or frozenset()
@@ -138,8 +139,9 @@ class Projection:
         # The data-flow rules each file was measured for: the facts metric column's own numbers, so the two agree
         # (repeated forks need JSX, impossible defenses a null proof). A rule the facts count in no metric (the
         # relay rules) is measured wherever the check read the file.
+        flow_on = listed(flow.root) if flow is not None else ()
         flow_rules = {
-            path: frozenset(r for r in LISTED if r not in COUNTED or values.get(COUNTED[r]) is not None)
+            path: frozenset(r for r in flow_on if r not in COUNTED or values.get(COUNTED[r]) is not None)
             for path, values in (flow.per_file() if flow is not None and flow.status == "ok" else {}).items()
         }
         # Each file's signature: its extension, the data-flow rules measured in it (None: not read), and for each run that reaches it (its

@@ -18,7 +18,8 @@ from collections import Counter
 from pathlib import Path
 from typing import Optional, Sequence
 
-from app.services.findings import boundaries, property_targets, stakes
+from app.services import srcly_config
+from app.services.findings import boundaries, property_targets, rules as rule_switch, stakes
 from app.services.findings.model import Finding, FindingsResult, RuleStatus, ToolRun, family
 from app.services.findings.projection import Projection
 from app.services.findings.runner import collect, plan_tools
@@ -187,11 +188,14 @@ def build(
         {"rule": rule, **entry([rule], found[rule]), "confidence": {t: tiers.get(rule, Counter())[t] for t in TIERS}}
         for rule in wanted or sorted(found, key=stakes.rule_key)
     ]
-    # `boundary` checks only what srcly.toml [boundaries] declares: without the table it is known, and its row says why.
-    unconfigured = {boundaries.RULE} - {r for t in tools for r in t.rules} if boundaries.RULE in wanted else set()
+    # A rule that is off is known: its row says why, and every full listing names it with the way to turn it on.
+    turned_off = srcly_config.load(root).off
+    off = {r: why for r, why in rule_switch.switched_off(root).items() if r in turned_off or r not in known}
+    known = [r for r in known if r not in off]
+    unconfigured = off.keys() & set(wanted)
     for e in per_rule:
         if e["rule"] in unconfigured:
-            e.update(count=None, partial=False, status="not-applicable", reason="no [boundaries] table in srcly.toml: the boundary rule checks nothing until one exists")
+            e.update(count=None, partial=False, status="not-applicable", reason=off[e["rule"]])
     counted = {e["rule"] for e in per_rule if e["count"] is not None}
     return {
         "root": str(root),
@@ -203,6 +207,9 @@ def build(
         # needs no note: its count already says why it is N/A.
         "unknown_rules": [r for r in wanted if r not in known and r not in unconfigured and not found[r] and _unknown_code(r, r in counted)],
         "known_rules": known,
+        # Rules that check nothing here, with why and how to turn them on.
+        "off": [{"rule": rule, "reason": why} for rule, why in off.items() if not wanted],
+        "config_errors": [e for e in srcly_config.load(root).errors if "[rules]" in e or "valid TOML" in e],
         # Findings per stakes level. A finding's own stakes win over its rule's, so a rule may count in two levels.
         "levels": dict(Counter(row["stakes"] for row in rows)),
         # Ranked: stakes, confidence, the rule's place in stakes.RULES, file (``stakes.py``).
@@ -302,6 +309,10 @@ def render(payload: dict, summary: bool = False, total: Optional[int] = None) ->
         lines.append(f"{label('Total', payload)}: {count(payload)}")
     lines += [f"Not checked: {t['checker']}: {t['reason']}" for t in payload["not_checked"]]
     lines += [f"Note on {n['rule']}: {n['note']}" for n in payload["notes"]]
+    lines += [f"Off: {o['rule']}: {o['reason']}" for o in payload["off"]]
+    lines += payload["config_errors"]
+    if not payload["filter"]:
+        lines.append(f"Turn a rule off: `{rule_switch.command('off', '<rule>', payload['root'])}`. `srcly rules` lists every rule.")
     if payload["unknown_rules"]:
         lines.append(
             f"No finding and not a known rule: {', '.join(payload['unknown_rules'])}. Check the spelling. "
@@ -362,7 +373,10 @@ def report_section(rows: list[dict], result: Optional[FindingsResult], n: int = 
         return "\n".join([*head, f"Not checked: {reason}.", ""])
     missing = not_checked(result)[:-1]
     # A note (a boundary target that matches nothing) leaves the count whole, but a reader of the report must see it too.
-    gaps = [f"Not checked: {why}" for why in [*missing, NOT_IN_REPORT]] + [
+    off = srcly_config.load(Path(result.root)).off
+    gaps = [f"Not checked: {why}" for why in [*missing, *([] if property_targets.RULE in off else [NOT_IN_REPORT])]] + [
+        f"Off in srcly.toml: {', '.join(off)}." for _ in off[:1]
+    ] + [
         f"Note on {rule}: {note}" for t in result.tools if t.ok for rule, note in t.notes.items()
     ]
     if not rows:
@@ -411,7 +425,7 @@ def run(
     tools = plan_tools(root, stop=stop)
     result = collect(root, fingerprint=cache.fingerprint(root), tools=tools, use_cache=not refresh)
     # Only `srcly findings` starts the data-flow engine for this rule, and only when asked for it or for every rule.
-    if not rules or property_targets.RULE in rules:
+    if (not rules or property_targets.RULE in rules) and property_targets.RULE not in srcly_config.load(root).off:
         # The scan's own dead-code findings: a target only unused code calls is no finding.
         unused = {
             (Path(f.path).relative_to(root).as_posix(), m.group(1) if f.rule == "unused-export" else "*")

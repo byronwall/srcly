@@ -69,6 +69,7 @@ A finding comes from a checker or from srcly's own rules. Srcly runs `tsc` and `
 ```bash
 uvx srcly findings . --summary            # a count per rule
 uvx srcly findings . --rule duplicate-type  # path:line rule message
+uvx srcly rules                          # every rule; `srcly rules off <rule>` turns one off
 uvx srcly fix .                           # diff of the safe fixes; --write applies them
 ```
 

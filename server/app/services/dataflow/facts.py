@@ -187,6 +187,14 @@ def markers_for(path: str, report: Optional[FactsReport]) -> dict[str, list[dict
 LISTED = ("impossible-defense", "repeated-fork", "context-relay", "broad-prop-bundle", "dropped-promise")
 
 
+def listed(root: Path | str) -> tuple[str, ...]:
+    """``LISTED`` less the rules ``srcly.toml`` turns off."""
+    from app.services import srcly_config
+
+    off = srcly_config.load(Path(root)).off
+    return tuple(r for r in LISTED if r not in off)
+
+
 def render_section(report: FactsReport, where: Callable[[str], str] = lambda f: f, *, render_ran: bool = False, limit: int = 15) -> str:
     """``report.md``'s data-flow section: counts per rule, then the first findings of the listed rules."""
     lines = ["## Data flow", ""]
@@ -212,12 +220,13 @@ def render_section(report: FactsReport, where: Callable[[str], str] = lambda f: 
         f"{plural(counts['io-site'], 'I/O site', 'I/O sites')}: facts, not faults."
         + (" Read `dataflow.md` for ranked work packets, candidate edits, the risk queue and the stop recommendation." if render_ran else "")
     )
-    listed = [f for f in r.findings if f.rule in LISTED]
+    on = listed(report.root)
+    rows = [f for f in r.findings if f.rule in on]
     lines.extend(["", "| Rule | Where | Finding |", "| --- | --- | --- |"])
-    for f in listed[:limit]:
+    for f in rows[:limit]:
         lines.append(f"| {f.rule} | `{where(f.file)}:{f.line}` | {f.message.replace('|', '\\|')} |")
-    if not listed:
+    if not rows:
         lines.append("| – | | No data-flow findings |")
-    elif len(listed) > limit:
-        lines.append(f"| +{len(listed) - limit} more | | Each one is also a code-viewer mark. |")
+    elif len(rows) > limit:
+        lines.append(f"| +{len(rows) - limit} more | | Each one is also a code-viewer mark. |")
     return "\n".join([*lines, ""])

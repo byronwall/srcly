@@ -1,0 +1,5 @@
+.tab {
+  color: gray;
+  &.is-active { font-weight: 600; } // want: weight-on-select
+  .title { text-transform: uppercase; } // want: all-caps-label
+}

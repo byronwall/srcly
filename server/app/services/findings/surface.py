@@ -74,7 +74,7 @@ def payload(view: Projection, at: str = "") -> dict[str, Any]:
     rows, and the data-flow source's state (``ok`` with its subtotal, or N/A naming why). Every count and N/A
     here is a projection cell: the tree and the Explorer's column read the same ones.
     """
-    from app.services.dataflow.facts import LISTED
+    from app.services.dataflow.facts import listed as flow_rules
 
     result, flow = view.result, view.flow
     checks = [t.summary() for t in result.tools]
@@ -85,8 +85,8 @@ def payload(view: Projection, at: str = "") -> dict[str, Any]:
     found = rows(view, at)
     here = view.cell(at=at)
     if dataflow["status"] == "ok":
-        cells = {r: view.cell(r, at=at) for r in LISTED}
-        flowed = next((c for c in cells.values() if c["count"] is not None), cells[LISTED[0]])
+        cells = {r: view.cell(r, at=at) for r in flow_rules(flow.root)}
+        flowed = next((c for c in cells.values() if c["count"] is not None), next(iter(cells.values()), {"count": None, "reason": "srcly.toml turns every data-flow rule off"}))
         # Every kind data flow can report, with a 0 where it looked and found none, and N/A (null) where it could not.
         dataflow["kinds"] = [{"rule": r, "stakes": stakes.level(r), "count": c["count"], "status": STATUS.get(c["state"], c["state"]), "reason": c["reason"]}
                              for r, c in cells.items()]

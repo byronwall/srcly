@@ -1,0 +1,25 @@
+/* Each line that must be found ends with `want:` and the rule. */
+.tab[aria-selected="true"] { font-weight: 600; } /* want: weight-on-select */
+.nav a.is-active { font-weight: 700; } /* want: weight-on-select */
+.nav__item--current { font-weight: 700; } /* want: weight-on-select */
+.pick[data-selected] text { font-weight: 600; } /* want: weight-on-select */
+.tab:not(.is-active) { font-weight: 400; }
+.tab[aria-selected="false"] { font-weight: 400; }
+.list-current { font-weight: 600; }
+.interactive { font-weight: 600; }
+.crumbs [aria-current="page"] { font-weight: 600; }
+.seg { font-weight: 500; }
+.seg.is-active { font-weight: 500; }
+
+.eyebrow { text-transform: uppercase; } /* want: all-caps-label */
+.apply { @apply text-xs uppercase; } /* want: all-caps-label */
+.lead::first-letter { text-transform: uppercase; }
+/* srcly: ui-ok - currency codes */
+.code { text-transform: uppercase; }
+
+.callout { border-left: 3px solid var(--warning); } /* want: left-accent */
+.note { border-inline-start: 4px solid #2563eb; } /* want: left-accent */
+.tree { border-left: 2px solid var(--border); }
+.card { border: 1px solid #ddd; border-left: 4px solid red; }
+.thin { border-left: 1px solid red; }
+blockquote { border-left: 3px solid blue; }

@@ -118,6 +118,18 @@ It runs the same checks as `report` and shares their cache, so a second run on u
 
 A count is N/A, with the reason, when a checker that could report the rule failed, timed out, was configured but not run (no `node_modules/.bin` binary, or over the project limit) or checked no file. In JSON, `count` is then `null` and `found` holds what the other checkers reported. Only the rule's own checkers matter: Srcly's own rules and ast-grep rule ids are known, a `TS2322` rule belongs to tsc, an `F401` rule to ruff, and any other name to eslint. An ast-grep id may also name an eslint rule, so eslint must have run too. A ruff or eslint rule with no finding is N/A, because Srcly cannot tell whether the project switches the rule on; run that linter with the rule selected to prove a zero. The total without `--rule` needs every checker. A misspelled rule is named in a note (`unknown_rules`). The exit code is 0 either way, so read the count.
 
+## Turn rules off
+
+`rules` lists every Srcly rule, what it finds and whether it is on. All are on by default. `off` and `on` save the choice in `srcly.toml` at the Git root:
+
+```bash
+uvx srcly rules
+uvx srcly rules off await-in-loop explicit-any
+uvx srcly rules on explicit-any
+```
+
+A folder after the rules, or `--path`, picks another project, and `--format json` prints the list as JSON. See [Configuration](../configuration/#turn-rules-off).
+
 ## Fix and check
 
 `fix` prints a diff of supported mechanical fixes. It applies changes only with `--write`:

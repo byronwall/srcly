@@ -30,7 +30,7 @@ from typing import Any, Dict, Iterator, List, Optional, Set, Tuple
 
 try:
     import fcntl
-except ImportError:  # Windows: ``_locked`` takes a lock file instead
+except ImportError:  # Windows: ``locked`` takes a lock file instead
     fcntl = None  # type: ignore[assignment]
 
 from app.services.cache import cache_dir, write_atomic
@@ -230,7 +230,7 @@ def apply(root: Path, answers: Any) -> Tuple[int, int, List[str]]:
     from app.services.capabilities.check import _head_tree
 
     listed = _head_tree(root).files  # Reject stale index spellings just as the map check does.
-    with _locked(root):
+    with locked(store_path(root).with_suffix(".lock")):
         store = load(root)
         stored, stale, problems = _merge(root, answers, listed, store)
         if stored:
@@ -242,11 +242,10 @@ LOCK_WAIT = 30.0  # a lock file older than this is a crashed run's: break it (a 
 
 
 @contextmanager
-def _locked(root: Path) -> Iterator[None]:
-    """One writer at a time per repo, across processes: two agents applying at once keep both answers.
+def locked(path: Path) -> Iterator[None]:
+    """One holder of the lock file ``path`` at a time, across processes: two agents writing at once keep both answers.
     Unix holds ``flock`` on a lock file. Where ``fcntl`` is missing (Windows), the lock is the file's
     existence: ``O_EXCL`` creates it, a second writer retries until it is removed."""
-    path = store_path(root).with_suffix(".lock")
     path.parent.mkdir(parents=True, exist_ok=True)
     if fcntl is None:
         with _lock_file(path):
@@ -276,7 +275,7 @@ def _lock_file(path: Path) -> Iterator[None]:
             except OSError:
                 continue
             if time.monotonic() > deadline:
-                raise TimeoutError(f"Another `describe --apply` holds {held}; remove it if no run is active")
+                raise TimeoutError(f"Another srcly command holds {held}; remove it if no run is active")
             time.sleep(0.02)
     try:
         yield
