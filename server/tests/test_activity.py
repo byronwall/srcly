@@ -275,6 +275,8 @@ def test_tree_overlay_na_carries_the_reason(tmp_path: Path) -> None:
 def test_window_change_reuses_the_ast_result(repo: Path) -> None:
     job = ScanJob(root_path=repo)
     job.run()
+    # The background lint check changes the overlay when it ends, so let it end first.
+    assert job.findings_job is not None and job.findings_job.wait(30)
     base = job.result_json()
     ninety = json.loads(job.result_json_overlaid("90d"))
     everything = json.loads(job.result_json_overlaid("all"))
