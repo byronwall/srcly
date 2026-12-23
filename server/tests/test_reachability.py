@@ -378,7 +378,21 @@ def test_a_published_library_keeps_its_api_through_its_build_config(tmp_path: Pa
     # An app imports the library by its package name: a deep path and, as a whole, the root entry.
     app = root / "apps" / "web"
     _write(app / "package.json", '{"name": "web"}')
-    _write(app / "src" / "main.ts", 'import { viaName } from "lib/src/lib/dsl";\nvoid import("lib").then((m) => m.Main(viaName));\n')
+    _write(
+        app / "src" / "main.ts",
+        'import { viaName } from "lib/src/lib/dsl";\nimport { panel } from "formats/panel";\nvoid import("lib").then((m) => m.Main(viaName, panel));\n',
+    )
+
+    # Outputs in `dist/` itself and in one folder per module format, and no config that maps them. `dist/panel/` is no format folder: it is not `src/index.ts`.
+    formats = root / "packages" / "formats"
+    _write(
+        formats / "package.json",
+        '{"name": "formats", "exports": {".": "./dist/esm/index.js", "./utils": {"types": "./dist/types/utils.d.ts", "require": "./dist/cjs/utils.cjs"},'
+        ' "./hooks/*": "./dist/esm/production/hooks/*.js", "./panel": "./dist/panel/index.js",'
+        ' "./flat/a": "./dist/flat/a.js", "./deep/b": {"require": "./dist/cjs/deep/b.cjs"}}}',
+    )
+    for name in ("index", "utils", "hooks/use", "panel", "flat/a", "deep/b", "dead"):
+        _write(formats / "src" / f"{name}.ts", f"export const {name.split('/')[-1]} = 1;\n")
 
     # A package with no source of its own, built from the shared `src/`: its declarations mirror that tree.
     _write(root / "packages" / "runtime" / "package.json", '{"name": "runtime", "exports": {"./host": {"types": "./dist/types/src/runtime/host.d.ts"}}}')
@@ -395,6 +409,7 @@ def test_a_published_library_keeps_its_api_through_its_build_config(tmp_path: Pa
     assert got == {
         ("packages/lib/src/lib/dsl.ts", "unused-export", 2),
         ("packages/lib/src/lib/dead.ts", "unreachable-file", 1),
+        ("packages/formats/src/dead.ts", "unreachable-file", 1),
     }
 
 
