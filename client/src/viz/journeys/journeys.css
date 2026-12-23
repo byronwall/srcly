@@ -720,49 +720,6 @@ button.jr-props-screen:active, button.jr-props-screen:focus-visible { background
 .jr-state-action:first-of-type { border-top: 0; }
 .jr-find-text { display: block; white-space: normal; line-height: 1.4; }
 
-/* ---- Controls: one gesture on one object, pane by pane ---- */
-.jr-controls { height: 100%; padding: 12px 16px 16px; overflow: auto; scrollbar-gutter: stable; background: var(--plc-surface); }
-.jr-controls table { width: 100%; min-width: 860px; table-layout: fixed; border-collapse: separate; border-spacing: 0; font-size: 12.5px; line-height: 1.35; }
-.jr-controls th { font-weight: 500; text-align: left; vertical-align: top; }
-/* The whole head sticks as one block, so a name that wraps never slides under the row below it. */
-.jr-controls thead { position: sticky; top: -12px; z-index: 1; }
-.jr-controls thead th { padding: 6px 8px; font-size: 11.5px; color: var(--plc-on-subtle); background: var(--plc-surface); }
-.jr-controls thead tr:last-child th { border-bottom: 1px solid var(--plc-border); }
-.jr-controls thead th[rowspan] { vertical-align: bottom; border-bottom: 1px solid var(--plc-border); }
-.jr-controls thead .jr-controls-view { font-size: 13px; font-weight: 600; color: var(--plc-on-surface); }
-.jr-controls-object { width: 84px; }
-.jr-controls-do { width: 104px; }
-.jr-controls tbody .jr-controls-object { padding: 9px 8px; font-size: 13px; font-weight: 600; }
-.jr-controls tbody .jr-controls-do { padding: 9px 8px; color: var(--plc-on-subtle); }
-.jr-controls tbody tr:last-child > * , .jr-controls tbody .jr-controls-object { border-bottom: 1px solid var(--plc-border); }
-.jr-controls td { height: 36px; padding: 2px 3px; vertical-align: top; }
-.jr-controls td.jr-controls-first, .jr-controls th.jr-controls-first, .jr-controls .jr-controls-view { padding-left: 14px; }
-.jr-cell { display: flex; align-items: flex-start; width: 100%; min-height: 32px; padding: 7px 6px; border-radius: 4px; text-align: left; color: var(--plc-on-surface); cursor: pointer; transition: background-color 120ms; }
-.jr-cell:hover { background: var(--plc-surface-muted); }
-.jr-cell:active { background: var(--plc-border); }
-.jr-cell.jr-cell-found { background: var(--plc-warning-subtle); }
-.jr-cell.jr-cell-found:hover { background: color-mix(in oklab, var(--plc-warning) 18%, var(--plc-surface)); }
-.jr-cell.jr-cell-dead { font-weight: 600; color: var(--plc-error); }
-.jr-cell.jr-cell-on { box-shadow: inset 0 0 0 1.5px var(--plc-warning); }
-.jr-cell-untried { display: inline-block; padding: 7px 6px; color: var(--plc-on-subtle); }
-.jr-controls-key { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 10px; font-size: 12px; color: var(--plc-on-subtle); }
-.jr-controls-key .jr-cell { display: inline-block; width: auto; min-height: 0; padding: 1px 6px; cursor: default; }
-.jr-controls-key .jr-cell-untried { padding: 1px 0 1px 12px; font-weight: 600; }
-.jr-controls-key .jr-muted { padding-left: 12px; }
-.jr-controls-empty { padding: 24px; }
-.jr-controls .jr-controls-single { margin-top: 24px; }
-.jr-controls .jr-controls-single thead { position: static; }
-.jr-controls .jr-controls-single thead th { padding: 0 8px 6px; border-bottom: 1px solid var(--plc-border); }
-.jr-controls-answers .jr-controls-does { width: 44%; }
-.jr-controls-answers .jr-controls-object { width: 120px; }
-.jr-controls .jr-controls-answers td { height: 28px; padding-top: 1px; padding-bottom: 1px; }
-.jr-controls-answers .jr-cell, .jr-controls-answers .jr-cell-untried { min-height: 26px; padding: 4px 6px; }
-.jr-controls .jr-controls-answers td.jr-answer-places { padding: 5px 8px; color: var(--plc-on-subtle); }
-.jr-controls .jr-controls-answers tbody :is(.jr-controls-do, .jr-controls-object) { padding: 5px 8px; }
-.jr-controls-answers tbody .jr-answer-first:not(:first-child) > * { border-top: 1px solid color-mix(in oklab, var(--plc-border) 45%, transparent); }
-.jr-controls-single thead .jr-controls-where { width: 188px; font-size: 13px; font-weight: 600; color: var(--plc-on-surface); }
-.jr-controls-single td:not(:nth-child(3)) { padding: 9px 8px; }
-
 /* A finding in the rail: the change it belongs to, then its screenshots in the order it happens. */
 .jr-find-nav { display: flex; align-items: center; gap: 4px; padding-right: 28px; }
 .jr-find-nav .jr-crumb { margin-right: auto; }
@@ -895,6 +852,42 @@ button.jr-props-screen:active, button.jr-props-screen:focus-visible { background
 .vp-results p { display: flex; gap: 7px; margin: 0; }
 .vp-results b { font-weight: 500; color: var(--plc-on-surface); }
 
+/* The gesture board: the overview's pane columns with room for a letter, then the results in words. */
+.vb-board { container-type: inline-size; flex: 1; min-width: 0; overflow: auto; padding: 0 16px 24px; scrollbar-gutter: stable; background: var(--plc-surface); font-size: 12.5px; line-height: 18px; color: var(--jr-ink); }
+.vb-top { position: sticky; top: 0; z-index: 2; padding-top: 10px; border-bottom: 1px solid var(--plc-border); background: var(--plc-surface); }
+.vb-filters { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 16px; padding-bottom: 8px; }
+.vb-count { margin-left: 5px; font-weight: 400; color: var(--plc-tertiary); font-variant-numeric: tabular-nums; }
+.vb-key { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; color: var(--plc-secondary); }
+.vb-untried { color: var(--plc-tertiary); }
+.vb-row { display: grid; grid-template-columns: 168px repeat(var(--vp-panes), minmax(18px, min(64px, calc(420px / var(--vp-panes))))) minmax(300px, 1fr); align-items: center; width: 100%; text-align: left; }
+.vb-heads { align-items: end; padding-bottom: 6px; font-size: 11.5px; color: var(--plc-secondary); }
+.vb-pane-name { overflow: hidden; text-align: center; white-space: nowrap; text-overflow: ellipsis; }
+.vb-pane-name.vp-lit { font-weight: 600; color: var(--plc-on-surface); }
+.vb-head-text { padding-left: 14px; }
+.vb-object { margin: 0; padding: 14px 0 3px; font-size: 14px; font-weight: 600; letter-spacing: -0.01em; color: var(--plc-on-surface); }
+.vb-object::first-letter { text-transform: uppercase; }
+/* The board has room for whole names: they wrap, they are never cut. */
+.vb-board .vp-cut { overflow: visible; white-space: normal; overflow-wrap: anywhere; }
+.vb-heads .vp-pane-name { max-height: 124px; }
+.vb-gesture { min-height: 26px; padding: 3px 0; border-radius: 4px; cursor: pointer; outline: none; }
+@media (hover: hover) { .vb-gesture:hover { background: var(--plc-surface-muted); } }
+.vb-gesture:active { background: var(--plc-surface-pressed); }
+.vb-gesture.vp-lit { background: var(--plc-surface-selected); }
+.vb-gesture.vp-off { opacity: 0.35; }
+.vb-name { display: flex; align-items: center; gap: 6px; min-width: 0; padding-right: 8px; }
+.vb-ticks { display: flex; gap: 1px; flex: none; width: 14px; height: 12px; }
+.vb-ticks i { width: 2px; border-radius: 1px; background: var(--jr-line); }
+.vb-ticks .vp-tick-0 { background: var(--jr-red); }
+.vb-ticks .vp-tick-1 { background: var(--plc-secondary); }
+.vb-gesture .vp-result { height: 19px; margin: 0 1.5px; border-radius: 3px; font-size: 11px; line-height: 19px; }
+.vb-gesture .vp-result-any { margin-right: 1.5px; }
+.vb-gesture .vp-result-any { grid-column: 2 / span var(--vp-panes); }
+.vb-results { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 132px); gap: 3px 14px; min-width: 0; padding-left: 14px; }
+.vb-does { display: flex; align-items: baseline; gap: 6px; min-width: 0; }
+.vb-blank { width: 1px; height: 9px; background: var(--jr-line); }
+.vb-does .vp-letter { align-self: center; width: 15px; height: 15px; font-size: 10px; }
+.vb-back { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 5px; min-width: 0; }
+.vb-empty { padding: 24px 0; color: var(--plc-tertiary); }
 .vp-gesture-said { display: flex; align-items: center; gap: 7px; }
 
 /* Everyone who walks a scenario, on one 0-100% scale: filled is a regular user, a ring a power user, violet the proposal. */
@@ -912,6 +905,14 @@ button.jr-props-screen:active, button.jr-props-screen:focus-visible { background
 .jr-verdict-line > .jr-verdict-link:has(> .jr-verdict-name) { flex-shrink: 1; }
 .jr-verdict-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
+/* Narrow: the words go under their letters, so every pane column stays in view. */
+@container (max-width: 780px) {
+  .vb-row { grid-template-columns: 124px repeat(var(--vp-panes), minmax(14px, 1fr)); }
+  .vb-head-text { display: none; }
+  .vb-results { grid-column: 2 / -1; grid-template-columns: minmax(0, 1fr) minmax(0, 84px); padding: 2px 0 4px 2px; }
+  .vb-filters .cap-seg button { padding-inline: 5px; }
+  .vb-count { margin-left: 3px; }
+}
 /* The way to the window pointed at, by its numbers: solid on the way in, outlined where it leads. */
 .vp-card.vp-on-path .vp-no { color: #fff; background: var(--plc-on-surface); box-shadow: 0 0 0 3px var(--plc-on-surface); border-radius: 2px; }
 .vp-card.vp-leads .vp-no { color: var(--plc-on-surface); box-shadow: 0 0 0 1.5px var(--plc-on-surface), 0 0 0 3px var(--jr-ground); border-radius: 2px; }

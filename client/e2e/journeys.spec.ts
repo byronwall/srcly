@@ -411,8 +411,8 @@ test("the States view lights a finding's windows, and opens a state", async ({ p
   // Controls shows the same selection in its grid, and reads one gesture across the panes.
   await page.locator('[data-journey-mode-option="controls"]').click();
   const right = page.locator('[data-journey-control="a row:right-click"]');
-  await expect(right.locator('[data-journey-cell="grid:tree"]')).toHaveText("nothing");
-  await expect(right.locator('[data-journey-cell="grid:tree"]')).toHaveClass(/jr-cell-on/);
+  await expect(right).toHaveClass(/vp-lit/);
+  await expect(right.locator('[data-journey-cell="side"]')).toHaveText("×");
   await expect(page.locator('[data-journey-control="a row:click"] [data-journey-untried]')).toHaveCount(2);
   await page.keyboard.press("Escape");
   await expect(page).not.toHaveURL(/jfind=/);
@@ -454,12 +454,11 @@ test("a window of many charts keeps every pane readable, and lists a gesture by 
   await expect(page.locator('[data-journey-state="top"] [data-journey-pane="d"]')).toHaveAttribute("data-mark", "pick");
 
   await page.locator('[data-journey-mode-option="controls"]').click();
-  const click = page.locator('[data-journey-answer^="a value:click:"]');
-  await expect(click).toHaveCount(3);
-  await expect(click.nth(0)).toContainText("Adds it");
-  await expect(click.nth(1)).toContainText("Replaces the pick with it");
-  await expect(click.nth(2)).toContainText("nothing");
-  await click.nth(1).getByRole("button").click();
+  // Three results of one gesture: a letter each, and the words beside them.
+  const click = page.locator('[data-journey-control="a value:click"]');
+  for (const words of ["Adds it", "Replaces the pick with it", "nothing"]) await expect(click).toContainText(words);
+  expect(new Set(await click.locator("[data-journey-cell]").allTextContents()).size).toBeGreaterThanOrEqual(3);
+  await click.click();
   await expect(page).toHaveURL(/jfind=panes-differ/);
-  await expect(click.locator(".jr-cell-on")).toHaveCount(3);
+  await expect(click).toHaveClass(/vp-lit/);
 });

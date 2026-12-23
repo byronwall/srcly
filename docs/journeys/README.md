@@ -274,7 +274,7 @@ Every field is something a screenshot or the code can prove wrong. Do not write 
 The Journeys view gains **States** and **Controls** for such a map. A pane keeps one column in both, a picked value keeps one color, and a window keeps one number.
 
 - **States** shows every window as its screenshot. A box goes around what changed since the window it opens from; there is no box when nearly all of it is new. Point at a window to mark the way to it and where it leads. Under it: what each pane marks, the way in (`2 →` and the gesture) and the way back (`↩`). A window whose panes disagree is wider and lists each answer. A state without a `shot` is drawn as its panes.
-- **Controls** is that grid.
+- **Controls** gives each gesture a row. **A letter is a result**, so two letters in a row are one gesture with two meanings. `×` does nothing, and `?` was not tried.
 - The panel beside them lists the changes that close the findings, worst first. Pick a finding to see its results and screenshots in order (`j` and `k` step through them), or a window to see everything a person can do there.
 
 ## The lock
