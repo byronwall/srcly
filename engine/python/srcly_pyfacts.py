@@ -147,6 +147,7 @@ WRAPPER_DECORATORS = {
 }
 MODEL_BASES = {"BaseModel", "pydantic.BaseModel", "pydantic.main.BaseModel", "SQLModel", "TypedDict", "NamedTuple"}
 # A settings model reads each of its fields from the environment (pydantic-settings).
+LITERAL_TYPES = {"typing.Literal", "typing_extensions.Literal"}
 SETTINGS_BASES = {"pydantic_settings.BaseSettings", "pydantic_settings.main.BaseSettings", "pydantic.BaseSettings", "pydantic.env_settings.BaseSettings"}
 # Calls on a model class's manager that set its fields by keyword: `Article.objects.create(title=…)` (Django).
 MODEL_KEYWORD_CALLS = {"objects.create", "objects.get_or_create"}
@@ -2161,7 +2162,9 @@ class BodyWalker:
             return element
         base = self.expr(node.value)
         # A constant key picks what is read; it is not part of the value.
-        index = None if only_constants(node.slice) else self.expr(node.slice)
+        # `Literal["a", "b"]` reads nothing: the type is made of its constants.
+        picks = isinstance(node.slice, ast.Constant) or (only_constants(node.slice) and dotted not in LITERAL_TYPES)
+        index = None if picks else self.expr(node.slice)
         if isinstance(node.slice, ast.Constant) and isinstance(node.slice.value, (str, int)):
             metadata = {"indexKind": "string-literal" if isinstance(node.slice.value, str) else "numeric-literal", "indexValue": str(node.slice.value)}
         else:

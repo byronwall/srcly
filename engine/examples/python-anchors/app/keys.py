@@ -1,5 +1,9 @@
 # A key made only of constants picks what is read: it is no origin of the
-# value. A key with a name in it keeps the name.
+# value. A key with a name in it keeps the name, and a `Literal` type is made
+# of its constants.
+from typing import Literal
+
+Mode = Literal["on", "off"]
 
 
 def picks(rows, table):
