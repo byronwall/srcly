@@ -284,5 +284,26 @@
       "A stakes pick with no rule uses all-checks coverage, so a folder where no checker runs any rule of that level reads 0 (break-it X2).",
       "ruff lint.exclude and nested configs srcly does not find are not read into coverage (break-it C9)."
     ]
+  },
+  {
+    "title": "Journeys for a whole viewport",
+    "slug": "journey-viewport",
+    "outcome": "completed",
+    "retired_at": "2026-12-22",
+    "summary": "A journeys map can describe a whole window: its panes, the states they show together, and what each gesture does. srcly works out findings from those facts (a pick the main view does not mark, a pick lost on a view change, one gesture with two results, a gesture that works in one pane only, no way back, nothing on screen says so) and never changes a path's odds. The States view draws the states; the Controls view lays out every gesture pane by pane and groups findings by the change that closes them. A path can be walked for a power user and is compared apart. On srcly's own viewer the map has 12 states and 39 actions and gives 18 findings that 8 changes close.",
+    "reason": "All milestones built as one stack, plus a Controls layer Byron asked for during the build.",
+    "documentation": [
+      "docs/journeys/README.md",
+      "docs/CODE_MAP.md",
+      "docs/journeys/srcly-ui.yaml",
+      "skills/srcly-journeys/SKILL.md"
+    ],
+    "revision": "",
+    "follow_ups": [
+      "Keep the pick when the viewer switches from Treemap to Graph, 2x2 or Findings.",
+      "Give Explorer sidebar rows the right-click menu, one meaning for a click, and a double-click that lands on the row under the pointer when it started.",
+      "Review the rest of the srcly-ui map: linked files changed since its last stamp.",
+      "Small gaps from the break-it review (X5, X6, X7, X10) are listed in the findings and power-walk PRs."
+    ]
   }
 ]
