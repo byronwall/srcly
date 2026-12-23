@@ -96,7 +96,7 @@ class Tool:
         return _under(path, str(self.home or self.root)) and not any(_under(path, str(d)) for d in self.home_exclude)
 
     def signature(self) -> str:
-        parts = [self.id, self.label, str(self.home or ""), *map(str, self.home_exclude)]
+        parts = [self.id, self.label, str(self.home or ""), *map(str, self.home_exclude), f"off={self.off()}"]
         for path in self.signature_paths:
             try:
                 parts.append(f"{path}:{path.stat().st_mtime_ns}")
@@ -104,7 +104,14 @@ class Tool:
                 parts.append(f"{path}:-")
         return "|".join(parts)
 
+    def off(self) -> tuple[str, ...]:
+        """The rules ``srcly.toml`` turned off: ``run`` drops their findings."""
+        from app.services import srcly_config
+
+        return srcly_config.load(self.root).off
+
     def new_run(self) -> ToolRun:
+        off = self.off()
         return ToolRun(
             id=self.id,
             tool=self.tool,
@@ -115,7 +122,7 @@ class Tool:
             exclude_dirs=[str(d) for d in self.exclude_dirs],
             home=str(self.home) if self.home else None,
             home_exclude=[str(d) for d in self.home_exclude],
-            rules=list(self.rules) if self.rules else None,
+            rules=[r for r in self.rules if r not in off] if self.rules else None,
         )
 
 
@@ -195,6 +202,7 @@ class MissingTool(Tool):
 def run(tool: Tool) -> tuple[ToolRun, list[Finding]]:
     """Run one tool; any failure becomes an N/A ``ToolRun`` with the reason, never zero findings."""
     result = tool.new_run()
+    off = tool.off()
     started = time.monotonic()
     try:
         findings, files = tool.check()
@@ -206,18 +214,20 @@ def run(tool: Tool) -> tuple[ToolRun, list[Finding]]:
         findings = []
     except ToolFailed as exc:
         result.status, result.outcome, result.reason = "na", "failed", f"{tool.label} failed: {exc}"
-        findings = exc.findings
+        findings = [f for f in exc.findings if f.rule not in off]
     except Exception as exc:  # noqa: BLE001 - a broken tool must not break the scan
         result.status, result.outcome, result.reason = "na", "failed", f"{tool.label} crashed: {type(exc).__name__}: {exc}"
         findings = []
     else:
         result.files = files
-        result.unchecked = dict(tool.unchecked)
+        findings = [f for f in findings if f.rule not in off]
+        result.unchecked = {r: why for r, why in tool.unchecked.items() if r not in off}
         result.unread = dict(tool.unread)
         result.idle = list(tool.idle)
-        result.notes = dict(tool.notes)
+        result.notes = {r: note for r, note in tool.notes.items() if r not in off}
         result.scopes = tool.scopes
-        result.rules = tool.reports if tool.reports is not None else (list(tool.rules) if tool.rules else None)
+        if tool.reports is not None:
+            result.rules = tool.reports
         result.finding_count = len(findings)
         result.error_count = sum(1 for f in findings if f.severity == "error")
     result.seconds = time.monotonic() - started

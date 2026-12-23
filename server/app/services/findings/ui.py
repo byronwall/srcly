@@ -1,9 +1,4 @@
-"""srcly's UI rules: how a screen should look, for a project that asks in ``srcly.toml`` ``[ui]``.
-
-    [ui]
-    rules = ["weight-on-select", "all-caps-label", "left-accent"]
-
-These are a matter of taste, so none runs until the table names it.
+"""srcly's UI rules: how a screen should look.
 
 - ``weight-on-select``: a font weight that only the selected (active, current,
   checked) state has. Bolder text is wider, so selecting an item can move its
@@ -30,7 +25,6 @@ import time
 from pathlib import Path
 from typing import Iterator, Optional
 
-from app.services import srcly_config
 from app.services.findings.model import Finding
 from app.services.findings.tools import Tool, ToolTimeout, timeout_for
 
@@ -385,33 +379,28 @@ def check_source(path: str, source: bytes, tool_id: str, rules: tuple[str, ...] 
 
 
 class UiTool(Tool):
-    def __init__(self, root: Path, config: srcly_config.Config) -> None:
+    rules = RULES
+
+    def __init__(self, root: Path) -> None:
         super().__init__(
             id="srcly-ui",
             tool="srcly-ui",
             label="srcly UI rules",
-            source="project",
+            source="srcly defaults",
             root=root,
             extensions=TS_EXTENSIONS + CSS_EXTENSIONS,
             timeout=timeout_for("srcly-ui"),
-            signature_paths=(config.repo / srcly_config.FILE_NAME,),
         )
-        self.enabled = config.ui
-        self.errors = [e for e in config.errors if "[ui]" in e]
-        # A misspelled name may stand for any rule that is not on, so each of those reads "not checked", never clean.
-        self.rules = RULES if self.errors else config.ui
 
     def check(self):
         from app.services.analysis import discover_files
 
         deadline = time.monotonic() + self.timeout
-        why = "; ".join(self.errors)
-        self.unchecked = {r: why for r in self.rules if r not in self.enabled}
         findings: list[Finding] = []
         checked: list[str] = []
         self.unread = {}
         skipped = 0
-        for path in discover_files(self.root).files if self.enabled else []:
+        for path in discover_files(self.root).files:
             if not path.endswith(self.extensions):
                 skipped += path.endswith(UNREAD_EXTENSIONS)
                 continue
@@ -423,17 +412,7 @@ class UiTool(Tool):
                 self.unread[path] = (exc.strerror or type(exc).__name__).lower()
                 continue
             checked.append(path)
-            findings.extend(check_source(path, source, self.id, self.enabled))
-        notes = [why] if why and not self.unchecked else []
-        if skipped:
-            notes.append(f"{skipped} Vue, Svelte or Astro file{'s' if skipped != 1 else ''} not read: these rules read JS, TS, CSS and SCSS files")
-        self.notes = {r: "; ".join(notes) for r in self.enabled} if notes else {}
+            findings.extend(check_source(path, source, self.id))
+        note = f"{skipped} Vue, Svelte or Astro file{'s' if skipped != 1 else ''} not read: these rules read JS, TS, CSS and SCSS files"
+        self.notes = {r: note for r in RULES} if skipped else {}
         return findings, checked
-
-
-def plan(root: Path) -> list[Tool]:
-    """The UI tool, when ``srcly.toml`` has a ``[ui]`` table."""
-    config = srcly_config.load(root)
-    if not config.ui and not any("[ui]" in e for e in config.errors):
-        return []
-    return [UiTool(root, config)]

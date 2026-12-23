@@ -21,8 +21,8 @@
     "core never imports UI" = { from = ["src/lib/**"], import = ["src/components/**"] }
     "transforms never import UI" = { from = ["layer:transforms"], import = ["layer:ui"], except = ["src/ui/format.ts"] }
 
-    [ui]                                # rules about looks (``findings/ui.py``); none runs unless named here
-    rules = ["weight-on-select", "all-caps-label", "left-accent"]
+    [rules]                             # every srcly rule is on until it is listed here (`srcly rules off <rule>`)
+    off = ["await-in-loop"]
 
 A ``reach`` rule: nothing a ``from`` file reaches over value imports may be one of the targets (a package
 name or a glob of files). An ``import`` rule: a ``from`` file must not import a target directly.
@@ -66,7 +66,7 @@ class Config:
     layers: Tuple[Tuple[str, Tuple[str, ...]], ...] = ()  # (layer, globs) in file order
     flows: Tuple[Tuple[str, object], ...] = ()  # (group, globs or {"called_by": globs}) in file order
     boundaries: Tuple[Boundary, ...] = ()
-    ui: Tuple[str, ...] = ()  # `[ui] rules`: the UI rules to run
+    off: Tuple[str, ...] = ()  # `[rules] off`: the srcly rules this project turned off
     errors: Tuple[str, ...] = field(default=())
 
     def rel(self, path: str) -> str:
@@ -217,16 +217,13 @@ def load(root: Path) -> Config:
             errs.append(f'{FILE_NAME} [boundaries] "{name}" stakes must be "bug" or "style", not {stakes!r}')
             continue
         boundaries.append(Boundary(str(name), sources, kinds[0], targets, exceptions, stakes))
-    ui: Tuple[str, ...] = ()
-    if "ui" in data:
-        from app.services.findings.ui import RULES
+    from app.services.findings.stakes import RULES
 
-        table = _table(data, "ui", errs)
-        named = _globs(table.get("rules"))
-        if isinstance(data["ui"], dict) and (not named or set(table) - {"rules"}):
-            errs.append(f"{FILE_NAME} [ui] must be rules = [names], from {', '.join(RULES)}")
-        errs.extend(f"{FILE_NAME} [ui] {r} is not a UI rule; use one of {', '.join(RULES)}" for r in named if r not in RULES)
-        ui = tuple(r for r in RULES if r in named)
+    rules = _table(data, "rules", errs)
+    named = _globs(rules.get("off"))
+    if set(rules) - {"off"} or not isinstance(rules.get("off", []), (list, str)):
+        errs.append(f"{FILE_NAME} [rules] must be off = [rule names]")
+    errs.extend(f"{FILE_NAME} [rules] off names {r}, which is not a srcly rule; `srcly rules` lists them" for r in named if r not in RULES)
     return Config(
         repo=repo,
         prefix=prefix,
@@ -235,6 +232,6 @@ def load(root: Path) -> Config:
         layers=tuple(layers.items()),
         flows=tuple(flows),
         boundaries=tuple(boundaries),
-        ui=ui,
+        off=tuple(dict.fromkeys(r for r in named if r in RULES)),
         errors=tuple(errs),
     )

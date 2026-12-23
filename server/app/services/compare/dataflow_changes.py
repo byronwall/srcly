@@ -312,20 +312,21 @@ def _findings_delta(
     base_facts: Any, head_facts: Any, base_signals: Any, head_signals: Any, changes: list[FileChange], not_measured: list[dict]
 ) -> list[dict[str, Any]]:
     """Added and removed ``fileFacts`` findings (the rules report.md lists), and ``fileSignals`` relay-hop moves, in the changed files."""
-    from app.services.dataflow.facts import LISTED
+    from app.services.dataflow.facts import listed
 
     findings = _ok(base_facts, head_facts, "findings (impossible defenses, repeated forks, prop relays, dropped promises)", "Data-flow facts were not run", not_measured)
     relays = _ok(base_signals, head_signals, "relay hops", "The render-path report was not run", not_measured)
     out: list[dict[str, Any]] = []
     b_metrics = {item.file: item.metrics for item in base_signals.result.files} if relays else {}
     h_metrics = {item.file: item.metrics for item in head_signals.result.files} if relays else {}
+    on = listed(head_facts.root) if findings else ()
     for change in changes:
         old_path = change.old_path or change.path
 
         def keyed(facts: Any, path: str) -> dict[tuple[str, str], list[dict]]:
             found: dict[tuple[str, str], list[dict]] = {}
             for finding in facts.result.findings if findings else []:
-                if finding.file == path and finding.rule in LISTED:
+                if finding.file == path and finding.rule in on:
                     found.setdefault(_finding_key(finding.model_dump()), []).append(finding.model_dump())
             return found
 

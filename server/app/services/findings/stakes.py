@@ -59,7 +59,7 @@ RULES: dict[str, Stakes] = {
     "non-null-chain": "style",
     "explicit-any": "style",
     "export-used-in-file-only": "style",  # the code is used; only its `export` is not
-    "weight-on-select": "style",  # the UI rules: a project asks for them in srcly.toml [ui]
+    "weight-on-select": "style",
     "left-accent": "style",
     "all-caps-label": "style",
     # Data-flow findings (the data-flow check's file facts; ``facts.LISTED``).

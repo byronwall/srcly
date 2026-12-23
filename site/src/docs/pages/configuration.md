@@ -71,14 +71,30 @@ A target that matches no file, that no file imports and that no `package.json` d
 
 Srcly follows its import graph, so tsconfig paths, workspace packages and barrels resolve as in the Imports view. An import whose names are used only as types is not followed, with or without the `type` keyword, because the build drops it. A file that starts with `"use server"` is not followed either: its imports stay on the server. In a file whose functions say `"use server"`, such as SolidStart's `query(async () => { "use server"; ... })`, a `reach` rule does not follow an import that only those functions (and helpers only they call) use; the other imports are followed. An `import` rule still reports such an import, because the file imports it. A worker URL, `new URL("./x.worker.ts", import.meta.url)`, is followed when it names a code file. A reach finding sits on the import where the path first lands on a target and names the whole path, for example `analysis.ts → lib/dsl/compile.ts → charts/registry.ts:8 (react)`; a target behind that import, such as `@prisma/client` behind `server/db.ts`, is listed in the same finding, because the same cut removes it. Imports of one forbidden file are one finding, on the first importer, that lists every importer: nine UI files that import `server/lib/markdown.ts` are one fix, to move that file. The finding still counts on every importer it lists: `srcly explain --at` on any of them shows it, and so do the file's finding count and its code view. The file is the first forbidden one the import names, a barrel before the files it passes through; an import of two forbidden files is in both findings. A match on a package name or a written subpath only, such as `react` or `exploreda/analysis`, is one finding per import. An import that Srcly cannot resolve could lead anywhere, so the rule is named as not fully checked, with the import, instead of clean. Srcly never guesses boundaries: without a `[boundaries]` table there are no `boundary` findings.
 
-## Turn on UI rules
+## Turn rules off
 
-These rules check how a screen looks. They are a matter of taste, so none runs until you name it:
+Every Srcly rule is on by default. Turn one off when it finds too much, or too little of use, in your project:
+
+```bash
+uvx srcly rules
+uvx srcly rules off await-in-loop
+uvx srcly rules on await-in-loop
+```
+
+`srcly rules` lists each rule, what it finds and whether it is on. `off` and `on` take one or more rules and edit `srcly.toml` at the Git root:
 
 ```toml
-[ui]
-rules = ["weight-on-select", "all-caps-label", "left-accent"]
+[rules]
+off = ["await-in-loop"]
 ```
+
+A rule that is off is off in `srcly findings`, the report, the app and `srcly fix`. `srcly findings` names each one on an `Off:` line, with the command that turns it on again. The `boundary` rule is on that list until you declare a boundary. Metrics do not change: a data-flow rule that is off still counts in its metric column.
+
+The rules of `tsc`, ESLint, Ruff and ast-grep are not part of this list. Turn those off in the tool's own config.
+
+## UI rules
+
+Three rules check how a screen looks:
 
 - `weight-on-select`: the font weight changes only in the selected, active, current or checked state. Bolder text is wider, so a selection can move the items beside it. Srcly skips breadcrumbs and items whose own classes fix their width, such as `w-full`.
 - `all-caps-label`: text drawn in capitals with `uppercase` or `text-transform: uppercase`.

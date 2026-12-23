@@ -15,7 +15,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Optional, Sequence
 
-from app.services import inputs
+from app.services import inputs, srcly_config
 from app.services.findings import astgrep, async_loops, boundaries, builtin_ts, stakes, copied_type_casts, duplicate_helpers, duplicate_types, effects, import_cycles, reachability, ruff, solid, typescript, ui
 from app.services.findings.model import Finding, FindingsResult, ToolRun
 from app.services.findings.tools import SkippedTool, Tool, run, timed_out
@@ -44,8 +44,10 @@ def plan_tools(root: Path, *, portable: bool = False, stop: Optional[Path] = Non
     - its ``duplicate-helper`` rule over every non-test TS file;
     - its ``import-cycle`` rule over the repo's import graph;
     - the ``boundary`` rule, when ``srcly.toml`` has a ``[boundaries]`` table;
-    - the UI rules that ``srcly.toml`` ``[ui]`` names;
+    - its UI rules on every JS, TS, CSS and SCSS file;
     - the project's ast-grep rule pack in ``.srcly/rules/``, when it has one.
+
+    A tool whose every rule ``srcly.toml`` ``[rules]`` turns off is left out.
     """
     root = root.resolve()
     if stop is None:
@@ -53,7 +55,8 @@ def plan_tools(root: Path, *, portable: bool = False, stop: Optional[Path] = Non
 
         stop = find_repo_root(root if root.is_dir() else root.parent)
     project_ts = [] if portable else typescript.plan(root, stop)
-    return [
+    off = set(srcly_config.load(root).off)
+    tools = [
         *project_ts,
         *ruff.plan(root, stop),
         *astgrep.plan(root, stop),
@@ -66,9 +69,10 @@ def plan_tools(root: Path, *, portable: bool = False, stop: Optional[Path] = Non
         duplicate_helpers.DuplicateHelperTool(root),
         import_cycles.ImportCycleTool(root),
         *boundaries.plan(root),
-        *ui.plan(root),
+        ui.UiTool(root),
         *([] if portable else copied_type_casts.plan(root, stop)),
     ]
+    return [t for t in tools if not t.rules or set(t.rules) - off]
 
 
 def _dedupe(findings: list[Finding]) -> list[Finding]:
